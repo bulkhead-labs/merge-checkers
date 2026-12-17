@@ -1,0 +1,78 @@
+# AGENTS.md
+
+Rules for every agent working in this repo, on any model and any harness.
+Read this file first, then [`docs/product.md`](docs/product.md),
+[`docs/technical-design.md`](docs/technical-design.md) and
+[`docs/process.md`](docs/process.md).
+
+## What this is
+
+Merge Checkers is Exit Checkers for code: a required GitHub check that only
+the team's own gate can pass. Rules, signals and LLM checks on models the team
+picks judge every PR; a PR they hold is released only with passkeys or
+hardware keys, in the gate, never in GitHub. Self-hosted first, open source at
+launch. The repo is private and pre-v0.1.
+
+The maintainer is Abdul (GitHub `abdulrabbani00`).
+
+## Rules
+
+1. **Every task is a GitHub issue.** Every PR closes or references one. No
+   issue yet: open one from the task template first.
+2. **Every PR follows the same loop: plan, implement, review, iterate.**
+   - **Plan:** the planning agent posts the plan on the issue: approach, files,
+     tests, which design sections change, and whether a blocking condition
+     (rule 3) applies.
+   - **Implement:** a fresh agent, given the issue, the plan and the docs,
+     writes the code and the tests and opens the PR.
+   - **Review:** a different fresh agent, given the issue, the diff and the
+     docs but not the implementer's reasoning, reviews it.
+   - **Iterate:** each fix round uses a fresh implementer, then a fresh
+     review, until the review passes.
+   
+   The PR body records each step. "Fresh" means a separate session or context
+   with no memory of the other steps.
+3. **Stop and wait for Abdul** when a PR or task would do one of the things
+   below. "Change" means departing from, or adding to, what `product.md` and
+   `technical-design.md` say; building what they already describe is not a
+   change.
+   - **change critical design:** architecture or trust boundaries; the
+     signer, the engine, keys and WebAuthn, secrets, the event log, network
+     rules; or any product decision in `docs/product.md`;
+   - **change the user experience:** UI screens or flows, CLI commands or
+     output, the API or MCP surface, install steps, the alert format;
+   - **hit a blocker:** missing access, an account, money, a secret, infra
+     you can't fix, or a spec you can't read one way.
+   
+   Label the PR or issue `needs-abdul` (plus `critical-design`, `ux` or
+   `blocker`), say plainly what needs deciding and your recommendation, and
+   do not merge. Work on something else meanwhile.
+4. **Otherwise agents merge their own PRs** (squash, branch deleted) once CI
+   is green and the review passes. Until CI exists, `make check` must pass
+   locally; before `make check` exists, the review alone gates. This rule
+   changes when Merge Checkers gates this repo.
+5. **The technical design is part of every PR.** Each PR links the sections
+   of `docs/technical-design.md` it relates to. In the same PR, update the
+   doc when the work changes the design, finishes something on the status
+   tables, or departs from the plan (add a change-log row with the reason).
+6. **Nothing sensitive in the repo, ever.** It will be public. No secrets or
+   keys, no business plans, pricing, market analysis or strategy, no customer,
+   prospect or client data, no details of Bulkhead's internal infrastructure.
+   Test mirror repos copy public open source only. Business material stays in
+   Bulkhead's private docs.
+7. **No bypass in the product.** No flag, mode or env var that skips keys,
+   signatures, checks or encryption, not even for tests. Tests use the
+   virtual authenticator, `ghfake` and the fake model server.
+8. **Security code gets a security review pass:** the signer, the engine,
+   keys, secrets, egress and the event log. Label those PRs `security`.
+
+## Working
+
+- Branches: `<issue>-<short-slug>`. Commits in the imperative, referencing the
+  issue.
+- Build and test commands arrive with milestone 1 (`make check`, `make e2e`,
+  `mc dev`); this file will list them.
+- Milestones M1 to M7 on GitHub follow the build order in the technical
+  design.
+- This file is the single source of rules. Harness-specific files (such as
+  `CLAUDE.md`) only point here.

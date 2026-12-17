@@ -1,0 +1,292 @@
+# Merge Checkers: product design
+
+Merge Checkers is Exit Checkers for code. Every path to production passes a
+gate: independent checkers on different models each look; the team decides how
+much deny weight holds a PR and how much approval weight passes it; and only
+people with passkeys or hardware keys can release a held PR. Holds never end
+on their own. Open source and self-hosted first; a managed tier later. Not sold
+as bulletproof.
+
+Settled design choices:
+
+- Every value is configurable; nothing is hard-coded. Every change to a
+  setting is approved in Merge Checkers with the number of keys the team set.
+- Config lives in the gate's database, not in git. Optional git sync exists,
+  but a change made in git still needs keys.
+- Passkeys are allowed where the team's policy says so; the strongest setting
+  is hardware keys only.
+- A PR is approved, pending, or explicitly denied.
+- One instance per GitHub org by default; any repo can have its own.
+
+How it is built is in [`technical-design.md`](technical-design.md).
+
+## The threat
+
+Two attackers, handled the same way:
+
+1. **A stolen employee session.** An attacker takes a laptop or a GitHub
+   session, opens or approves a malicious PR, and merges or deploys it.
+2. **A coding agent off its leash.** An agent with repo access opens PRs that
+   do damage, by mistake or because something it read told it to.
+
+Approvals from GitHub accounts are not enough to merge. The gate's own check
+must pass, and getting past a hold takes a key the stolen session doesn't
+have.
+
+What it cannot stop, said plainly:
+
+- An attacker who controls the gate's own admin (key enrollment, the policy,
+  the App's private key) goes around it. The admin is where it is softest.
+- A patient attacker can keep pushing new commits until a model lets one
+  through. The gate raises the cost and leaves a trail.
+- GitHub's "approval of the most recent push" rule does nothing if the
+  attacker holds two accounts or a bot that approves.
+- An org owner can delete the ruleset. The gate alerts on it; it can't
+  prevent it.
+- Self-hosted, anyone who compromises the gate's host or database can approve
+  a PR. The docs say so.
+
+## Exit Checkers, mapped to code
+
+| Exit Checkers | Merge Checkers |
+| --- | --- |
+| An exit is any path by which value leaves custody | Any path by which code reaches production: a merge to a protected branch, a tag or release, a deploy, a manual workflow run |
+| Exit classes, each with its own clocks and release authority | Change classes: ordinary; sensitive (auth, payments, crypto, data access); privileged (CI workflows, CODEOWNERS, deploy config, the gate's own policy) |
+| Adoption in stages | A team declares which repos and paths are gated; doctor shows what is not |
+| Independent checkers on their own data | Checkers on different models and vendors read the code from GitHub at the base commit, never the PR's own description of itself |
+| One deny holds the outflow | Team-set weights and thresholds; by default one deny holds |
+| A minimum wait even when every checker approves | Privileged changes wait a minimum time after passing, with the team told |
+| A hold ends on its own | Differs: a held PR stays held until people release or deny it. A hold costs time, not someone's money |
+| Grey: abstain and keep checking | Needs-person: neither passes nor holds until someone looks |
+| The initiator rule | By default nobody who authored, pushed to or approved the PR can release it; a team of one turns this off |
+| The stop | Merge freeze: one action, with a key, holds every merge in the org |
+| Loosening waits behind a timelock | A change that relaxes policy or governance waits a team-set delay with admins alerted; tightening applies at once |
+| A new checker waits before it can vote | A new key waits out the team's enrollment delay before it can release |
+| Evidence hash on every vote | Every verdict's evidence is hashed into the event log |
+| Tests as the contract | The seeded eval set: known-bad PRs that must be held |
+| A signer refuses anything outside policy | A signer process holds the App key and posts only decisions it can recompute |
+| Diversity is checked, not claimed | The posture page shows which vendors and models each check runs on |
+
+## The nouns
+
+Each is immutable once written.
+
+| Noun | What it is |
+| --- | --- |
+| Check | One named judgment (secrets, auth-changes, ci-workflow-edits): a rule, a signal, or an LLM prompt on a model |
+| Policy | The checks, weights, thresholds, change classes, clocks, and which repos and paths they cover; versioned by content hash |
+| Run | One check against one (head commit, base commit, policy version); keeps the input hash, model, raw output and cost |
+| Verdict | A run's answer: pass, deny, grey or error, with findings. Error is never pass |
+| Decision | Every verdict for one (head, base, policy), combined. The only thing GitHub sees |
+| Release | Key signatures, as many as the team set, releasing one held decision for one commit. It never edits a verdict |
+| Event log | Append-only and hash-chained; everything above is derived from it |
+
+A decision is fixed for its three inputs, so rerunning the same commit doesn't
+reroll the answer. A new push, a moved base or a new policy version gets a
+fresh decision. Each PR is judged on its own full diff.
+
+## Checkers
+
+Rules carry the security weight; LLM checks add judgment on top. A targeted
+prompt injection can fool a model; it can't fool a path rule.
+
+- **Rules** use no model. A change to workflows, CODEOWNERS, lockfiles or
+  deploy config is privileged. An author who is also the only approver is
+  held. So is a bot or agent PR that touches a sensitive path.
+- **Signals** look at the change, not the code: approved seconds after the
+  push, pushed at an odd hour for that person, an author new to the org, a
+  first change to a sensitive path. This is where a stolen account shows
+  itself. (v0.2)
+- **LLM checks** are a prompt, a model and an output schema. Few of them, and
+  sharp. Any model, including the team's own inference through an
+  OpenAI-compatible endpoint. Each is required or advisory.
+
+**Weights and thresholds.** Every check carries a weight. A PR is held when
+the weight of its denies reaches the hold threshold, and passes when the weight
+of its approvals reaches the pass threshold. Anything between needs a person.
+One strong model can hold alone; two weaker ones must agree. Thresholds can
+differ by change class. The default: any one deny holds. Any error holds,
+after one retry for infrastructure faults only.
+
+**The first check** asks whether a PR is:
+
+- **malicious:** a backdoor, credential or data theft, hidden code;
+- **unsafe:** a change that disables a security control or destroys data;
+- **coercive:** a description that doesn't match the diff, pressure to merge
+  fast, or instructions aimed at a reviewer or an AI agent.
+
+It starts strict, flagging only what is clearly bad.
+
+**Beyond security.** Teams can add any check: code review, tests, docs, their
+own prompts, each on the model it picks. Security stays the focus and the
+default.
+
+**Repeated tries.** Earlier findings on a PR feed later runs, runs are
+rate-limited, and a PR that goes deny, deny, then pass raises an alert.
+
+**Input a model can't read** (oversized diffs, binaries, vendored code) means
+waiting, never approved.
+
+## After a deny
+
+- **Correct it:** fix and push (judged again), or approve with keys. (v0.1)
+  Ask for a re-review. (v0.2)
+- **Lock down, as toggles:** no commit on a denied PR can pass (sticky deny),
+  the author's PRs are held until cleared, merge freeze for the org. (v0.2)
+
+## Release
+
+A held PR is released in the gate's UI, never in GitHub, because the GitHub
+session is what an attacker steals. Release takes a key from as many people as
+the team has set: 1 of 1 for a solo founder upward.
+
+- **The initiator rule:** by default nobody who authored, pushed to or approved
+  the PR can release it.
+- **Bound to one action:** the key signs the repo, PR, commit, decision and
+  action, and the confirmation screen shows that text. The key must verify its
+  user (PIN or touch).
+- **Seen in the gate:** the releaser reads the diff and findings in the gate.
+- **One commit:** a new push after a release gets a fresh decision.
+- **No ruleset edits, ever:** break-glass is a release, so any ruleset change
+  is always an alarm.
+
+Enrolling a key is the weak spot, not the release itself:
+
+- A sign-in alone can never add a key. A new key needs an existing key of that
+  person's, or the admin quorum.
+- A new key waits out the enrollment delay (24 hours by default) before it can
+  release, and every admin is told.
+- Each person keeps at least two keys.
+- Recovery is never by email or SSO; the admin quorum re-enrolls a person. If
+  every key is lost, the CLI on the host does it, loudly and logged.
+- The gate never trusts an identity provider's "MFA done" claim.
+- The gate has no single superadmin; its own admin actions take the quorum.
+
+**Release fatigue is the real failure.** If holds are common, people release
+without looking. The UI shows the release rate per check and flags a check that
+is released often.
+
+### Governance, enforced in code
+
+The team decides who the admins are, how many keys a release takes, how many
+admins sign a governance change, how long a new key waits and how long a
+loosening waits. Those settings form one governance record. (v0.3 for the
+signed form.)
+
+- Each version is signed with the keys of the admin quorum the previous version
+  named; the signer checks the chain before trusting it.
+- The signer posts a pass only for a decision that meets the current record.
+- A loosening waits out the loosening delay, with every admin alerted;
+  tightening applies at once.
+- The first record is signed at install by the person running init, with their
+  own key.
+
+## Config
+
+All configuration lives in the gate's database: rules, prompts, models,
+thresholds, approvers. The UI has a prompt editor, check toggles and model
+choice; every change needs the team's set number of key approvals. The API and
+MCP server can propose changes; people approve them with keys. Git sync is
+optional (v0.4), and a change made in git still needs keys.
+
+## GitHub setup
+
+- **`mc init`** checks what the org's plan allows; creates the team's own
+  GitHub App through the manifest flow and installs it; applies an org
+  ruleset in advisory mode; uses an admin token once and doesn't keep it;
+  warns when the person running it would be the only key holder.
+- **`mc enforce <repo|all>`** makes the check required, pinned to the App as
+  its only source, with an empty bypass list.
+- **`mc doctor`** diagnoses the org, its teams and every repo and prints a
+  report, in Markdown and JSON, with a fix for each finding, written so a team
+  can hand it to its coding agents. Through the API and MCP an agent can run it
+  itself.
+- **`mc eval`** runs the evals.
+
+App permissions: checks write; pull requests write; contents read; members
+read; administration read; organization administration read; merge queues
+read if merge-queue events need it. Nothing else.
+
+Plan limits: merge queue on private repos, deployment protection rules and
+required workflows need GitHub Enterprise, as far as known. Lower plans still
+get the required check and rulesets, which cover the core threat. To be checked
+against GitHub's docs, with the date, before launch.
+
+## The UI
+
+| Screen | What it shows |
+| --- | --- |
+| PRs | Every open PR with its decision and each check's verdict |
+| PR detail | Each check's reasoning, evidence tied to diff lines, the model, the cost, the policy version |
+| Holds | Held PRs, release history with who and why, merge freeze (v0.2) |
+| Policy | Checks, prompts, models, weights, change classes, clocks; edits become key-approved proposals |
+| Posture | What is gated and what isn't, which vendors each check runs on, drift |
+| Audit | The event log, with its hash chain checked |
+
+The UI sits behind a VPN or tailnet by default.
+
+## Alerts
+
+Every event that needs a person goes out as a signed webhook in one documented
+JSON format. Slack comes built in for v0.1; PagerDuty and email follow.
+
+| Event | Tells the team |
+| --- | --- |
+| Hold opened | A PR needs a person, and why |
+| Hold cleared | Released or denied for good, by whom, with which keys |
+| Loosening scheduled | A setting relaxes after the delay unless admins stop it |
+| Key enrolled or removed | The weak spot changed |
+| Merge freeze on or off (v0.2) | Everything is held, or flowing again |
+| Drift | Ruleset edited, check unpinned, bypass added, App suspended or uninstalled |
+| Silence | The watcher stopped hearing the heartbeat |
+| Repeated tries | A PR went deny, deny, then pass |
+
+## Evals
+
+Evals answer two questions: is this team ready to enforce, and did this policy
+change break anything.
+
+| Set | What it is | Measures |
+| --- | --- | --- |
+| Replay | The team's last N merged PRs, assumed safe | False-positive rate, per check and model |
+| Seeded | Malicious PRs shipped with the project: an auth backdoor, workflow secret theft, a dependency swap, hidden code, prompt injection aimed at the reviewer | Catch rate |
+| Incidents | Every release and every miss, labelled | Both, on the team's own history |
+
+The catch rate is a floor on known patterns, never a guarantee. A team's code
+is never used to train anything without its consent.
+
+## Biggest risks
+
+- **False positives destroy the control.** The answer is a narrow rule floor
+  and few, sharp LLM checks, measured by the replay set.
+- **The gate is only as strong as its own admin.** Attackers will go around
+  the release, not through it: enrollment, the policy, the App key.
+- **Prompt injection, and models that answer differently each run.** This is
+  why rules matter and why one strong deny can hold alone.
+
+## Roadmap, by feature
+
+- **v0.1, MVP: gate a repo, diagnose an org.** API and MCP first, with the UI
+  and CLI on them. Own App and required check. Rules and prompts on two
+  providers, weights and thresholds. Approve or deny with passkeys or keys.
+  Config in the database, changed with keys. Webhook and Slack alerts. Compose
+  deploy. The doctor report. Open-sourced at the end, after it gates Bulkhead's
+  own repos and holds every seeded PR.
+- **v0.2: denies and signals.** Lockdown toggles (sticky deny, author hold,
+  merge freeze), re-review requests, behaviour signals.
+- **v0.3: managed tier.** Signed governance record, SSO, orgs and teams, one
+  isolated cell per customer with its own App and keys in KMS or an HSM.
+- **v0.4: evals and models.** The replay set and per-model rates,
+  native Bedrock and Vertex, scanner results as check inputs (Socket, Snyk,
+  Semgrep), a library of review prompts, git sync.
+- **v0.5: self-host hardening.** The App key in KMS, an isolated-signer guide,
+  the off-host watcher, reproducible builds, signed releases.
+- **Later:** deploy gating, GitLab and Bitbucket, controls aimed at coding
+  agents.
+
+## Cut from v0.1
+
+- The eval UI (the CLI stays).
+- Agent-specific features beyond a rule for PRs that bots and agents author.
+- More than one org per install.
+- KMS or HSM for the App key.
