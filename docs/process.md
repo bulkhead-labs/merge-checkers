@@ -1,0 +1,101 @@
+# How work gets done
+
+Every change goes issue → plan → implement → review → iterate → merge. A
+person steps in only for critical design, user experience, blockers, taste and
+the hardware-key test before a release. The rules are in
+[`AGENTS.md`](../AGENTS.md); this page is the detail.
+
+## 1. The issue
+
+Open it from the task template. It holds:
+
+- **Goal:** one or two sentences.
+- **Acceptance scenarios** in Given / When / Then. Each scenario gets an id
+  (`S-<issue>-<n>`), and the test that proves it carries the same id.
+- **Design references:** the sections of `technical-design.md` and
+  `product.md` it touches.
+- **Blocking check:** critical design, UX or a blocker (see `AGENTS.md` rule 3).
+- **Out of scope.**
+
+Put it on the right milestone and label it `task`.
+
+## 2. The plan
+
+The planning agent posts the plan as a comment on the issue:
+
+- the approach in a few lines;
+- the files it expects to touch;
+- the tests that prove each scenario;
+- the design-doc sections that change;
+- the blocking check, answered.
+
+If a blocking condition applies, label the issue `needs-abdul`, state the
+decision needed with a recommendation, and stop there.
+
+## 3. Implement
+
+A fresh agent gets the issue, the plan, `AGENTS.md` and the design docs. It
+writes the code and tests on a branch named `<issue>-<short-slug>`, runs the
+checks, and opens the PR from the template. It doesn't review its own work.
+
+## 4. Review
+
+A different fresh agent gets the issue, the diff and the docs. It doesn't see
+the implementer's reasoning. It checks:
+
+- **Correctness:** does the code do what the scenarios say, including the
+  failure paths?
+- **Tests:** does each scenario have a test with its id, and does the test
+  fail without the change?
+- **Design:** does it match `technical-design.md`, and does the PR update the
+  doc where it should?
+- **No bypass:** nothing skips keys, signatures, checks or encryption.
+- **Nothing sensitive:** no secrets, business material or internal
+  infrastructure.
+- **Security pass,** for PRs labelled `security`: hostile input, injection
+  into prompts, authorization on every API and MCP path, crypto use, and
+  errors that could turn into a pass.
+
+Findings go in a PR comment, each marked blocking or minor.
+
+## 5. Iterate
+
+Each round of fixes goes to a new implementer agent with the findings, then to
+a new reviewer. Repeat until the review has no blocking findings. Record each
+round in the PR body.
+
+## 6. Merge
+
+Agents squash-merge their own PRs when CI is green (before CI exists, when
+`make check` passes locally; before that exists, on the review alone), the
+review passes and no blocking label applies. A PR labelled `needs-abdul` waits for Abdul. The
+branch is deleted on merge. Afterwards, close the issue if the PR didn't, and
+update the status tables in `technical-design.md` if the PR didn't.
+
+## Labels
+
+These labels and the milestones M1 to M7 already exist on GitHub; add new ones
+there, not by renaming these.
+
+| Label | Meaning |
+| --- | --- |
+| `task` | a unit of work |
+| `needs-abdul` | waits for Abdul; never merge with it on |
+| `critical-design` | changes architecture, trust boundaries, security code or a product decision |
+| `ux` | changes what users see or do |
+| `blocker` | needs access, an account, money, a secret, or a decision on an unclear spec |
+| `security` | needs the security review pass |
+
+## Where a person comes in
+
+- Decisions on `needs-abdul` items.
+- Taste: UI PRs carry screenshots at 2x and a short recording.
+- A real YubiKey test before each release tag.
+- Go or no-go on releases.
+
+## Definition of done
+
+- The scenarios pass, with their ids, in `make check` / `make e2e`.
+- The review passed, with any security pass it needed.
+- `technical-design.md` reflects the change: status, design, change log.
+- The issue is closed.

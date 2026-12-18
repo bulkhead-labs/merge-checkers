@@ -1,0 +1,42 @@
+name: Task
+description: One unit of work. Every PR closes or references a task.
+labels: [task]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: One or two sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: scenarios
+    attributes:
+      label: Acceptance scenarios
+      description: Given / When / Then, each with an id S-<issue>-<n>. The test that proves it carries the same id.
+      placeholder: |
+        S-12-1: Given a PR that edits .github/workflows/ci.yml
+        When the gate decides it
+        Then the decision is held and the merge is refused
+    validations:
+      required: true
+  - type: textarea
+    id: design
+    attributes:
+      label: Design references
+      description: Sections of docs/technical-design.md and docs/product.md this touches.
+    validations:
+      required: true
+  - type: checkboxes
+    id: blocking
+    attributes:
+      label: Blocking check (AGENTS.md rule 3)
+      description: If any applies, label the issue needs-abdul and wait.
+      options:
+        - label: Changes critical design (architecture, trust boundaries, signer, engine, keys, secrets, event log, network rules, a product decision)
+        - label: Changes the user experience (UI, CLI, API or MCP surface, install, alert format)
+        - label: Blocked (access, account, money, secret, unclear spec)
+  - type: textarea
+    id: out
+    attributes:
+      label: Out of scope

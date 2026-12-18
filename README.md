@@ -1,3 +1,13 @@
 # Merge Checkers
 
-Exit Checkers for code. Pre-v0.1; see docs/ once the bootstrap PR lands.
+Exit Checkers for code: a required GitHub check that only your own gate can
+pass. Rules, signals and LLM checks on models you pick judge every PR; a PR
+they hold is released only with passkeys or hardware keys, in the gate, never
+in GitHub. Self-hosted, with your own models.
+
+**Status:** pre-v0.1, private. It will be open-sourced at the end of v0.1.
+
+- [`docs/product.md`](docs/product.md): what it does and why
+- [`docs/technical-design.md`](docs/technical-design.md): how it is built, and progress
+- [`docs/process.md`](docs/process.md): how work gets done here
+- [`AGENTS.md`](AGENTS.md): rules for agents (and people)

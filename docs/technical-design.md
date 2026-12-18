@@ -1,0 +1,509 @@
+# Merge Checkers: technical design
+
+This is the canonical technical design, and it stays current. Every PR links
+the sections it relates to and updates this file when the work changes the
+design, finishes an item on the status tables, or departs from the plan (a
+change-log row with the reason). Product decisions are in
+[`product.md`](product.md).
+
+## Status
+
+v0.1 is designed and not yet built.
+
+| Area | Status | In v0.1 |
+| --- | --- | --- |
+| [Stack and repo layout](#stack-and-repo-layout) | Planned | Go binary `mc`, React UI embedded, Postgres, OpenAPI first |
+| [Architecture](#architecture-and-trust-boundaries) | Planned | app, worker, signer, egress; the signer alone holds the App key |
+| [Data model and event log](#data-model-and-the-event-log) | Planned | per-org hash chain, insert-only, projections in the same transaction |
+| [API and MCP](#api-and-mcp) | Planned | REST `/v1`, SSE, MCP read and propose; keys never via token |
+| [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | Planned | own App, required check, a local GitHub fake, doctor report |
+| [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | Planned | passkeys or hardware keys by policy, release bound to one commit |
+| [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
+| [Secrets and boot](#secrets-and-boot) | Planned | SOPS files per service; TPM unattended, passphrase sealed |
+| [Deployment](#deployment) | Planned | compose, locked-down networks, optional gVisor |
+| [Build pipeline](#build-pipeline-and-the-iteration-loop) | Planned | throwaway agent sessions (where: open), offline loops, nightly real GitHub |
+
+Status values: Planned, In progress, Done, Deviated (with a change-log row).
+
+## Stack and repo layout
+
+One Go binary, `mc`, runs every server role and the CLI; the UI is a React SPA
+built into it; Postgres holds everything. Chosen for build speed with agents
+and for the gate's own supply chain: one signed image, a small dependency tree,
+crypto from the standard library.
+
+| Layer | Choice | Why |
+| --- | --- | --- |
+| Server and CLI | Go; one binary with roles `serve`, `worker`, `signer`, `egress` and commands `init`, `enforce`, `doctor`, `eval`, `models probe`, `mcp`, `unseal`, `secrets`, `migrate`, `backup`, `audit verify`, `demo`, `dev` | Static binary, one image to sign; agents write Go well and the compiler catches what tests miss |
+| UI | React + TypeScript (Vite), built in Docker, embedded with `go:embed` | Talks only to the public API through a generated client |
+| Contract | OpenAPI 3.1 in `api/openapi.yaml`, written first; oapi-codegen (Go), openapi-typescript (UI) | One source of truth for UI, CLI, MCP and agents |
+| Database | Postgres; sqlc for typed queries, goose for migrations | Needed for the managed tier anyway; the queue lives in it too |
+| Queue | River (Postgres) | No Redis |
+| Libraries | go-github, go-webauthn, anthropic-sdk-go, openai-go, the MCP Go SDK, getsops/sops, filippo.io/age | Official or mature; no second runtime |
+| Tests | Go tests, property tests on the engine, Playwright (TypeScript) | Playwright drives the virtual authenticator |
+
+Given up: two languages instead of one. npm is used only when building the UI,
+never at runtime. We don't build on PR-Agent: our LLM check is only a prompt, a
+model and a schema, and PR-Agent would bring Python into the trust boundary. We
+borrow its ideas for large diffs.
+
+```
+cmd/mc/              one binary: all roles and the CLI
+internal/engine/     Decide(): pure function, shared by app and signer
+internal/{api,mcp,signer,github,doctor,webauthn,checks,models,events,store,alerts,secrets}
+internal/ghfake/     the local GitHub fake
+api/openapi.yaml     db/migrations/     web/ (SPA)     e2e/ (Playwright)
+evals/seeded/        deploy/compose/    docs/ (design, process, spec/)
+```
+
+## Architecture and trust boundaries
+
+Only the signer can pass the check: it alone holds the GitHub App key, and it
+posts a pass only for a decision it recomputes itself.
+
+```
+            inbound                       gate host (every network internal)                     outbound
+ GitHub webhooks ─┐                                                                          ┌─> GitHub API
+                  ├─> Caddy ──> app (API, UI, MCP, webhook receiver) ──┐                     │   (checks, reads)
+ People (tailnet)─┘              │ settle                                ├──> egress proxy ───┤
+                                 v                                       │   (allowlist per  │
+                               signer (holds the App key, posts check) ──┤    service)       └─> Models
+                               worker (runs checks, no GitHub access) ───┘                       (open weights,
+                               Postgres (config, event log, encrypted secrets; no route out)       Anthropic)
+```
+
+| Service | Holds | Can reach |
+| --- | --- | --- |
+| `postgres` | config, events, projections, encrypted runtime secrets | nothing |
+| `app` (`mc serve`) | API, UI, MCP, webhook receiver, doctor and watcher jobs | GitHub, with read-only tokens the signer mints |
+| `worker` | model keys | the model endpoints, through `egress` only |
+| `signer` | the GitHub App private key, nothing else | api.github.com only |
+| `egress` | per-service allowlists | the outside, for the others |
+| `caddy` (optional) | TLS | inbound only |
+
+- **The signer** answers two calls on the internal network.
+  `mint-read-token(repo, purpose)` returns an installation token cut down to
+  what that purpose needs: for ingest, contents, pull requests and members
+  read; for doctor, administration and organization administration read as
+  well. Never checks write. `settle(decision)` reloads the events,
+  recomputes the outcome with the same `engine` package, verifies the release
+  signatures, and only then posts the check run. Its database role reads
+  everything and can only append events.
+- **The webhook receiver** treats a delivery as a trigger: it checks the
+  signature, then re-reads the PR from the API. A reconciler polls open PRs
+  with ETags (a 304 doesn't count against the rate limit), so a lost delivery
+  never strands a PR.
+- **The flow:** ingest the PR → snapshot the diff and base files as
+  content-addressed blobs → one run per check on the queue → each verdict is an
+  event → combine into a decision → the signer settles it with GitHub.
+- **The engine** is a pure function, `Decide(policy, verdicts, releases)`, with
+  property tests. The app and the signer import the same package, so they can't
+  disagree.
+- **The watcher** in v0.1 runs inside the app: doctor on a timer, plus a signed
+  heartbeat webhook so any outside dead-man's switch notices silence. The
+  off-host watcher comes in v0.5.
+
+Said plainly: in v0.1 the signer is a key and process boundary, not yet a
+boundary against someone who can write the database. That matches the
+self-host risk statement. In v0.3 the same code path starts verifying the
+signed governance record.
+
+## Data model and the event log
+
+Every fact is an event in an append-only, hash-chained log per org; the tables
+people query are projections written in the same transaction.
+
+- **The log:** `events(org_id, seq, at, type, actor, subject, payload,
+  prev_hash, hash)` with `hash = sha256(prev_hash ‖ JCS(event))`, JCS being RFC
+  8785 canonical JSON. No role has UPDATE or DELETE on it, and a trigger
+  refuses them too. `mc audit verify` walks the chain; the Audit screen shows
+  the result.
+- **Off-host anchor:** each heartbeat carries the chain head, so a truncated or
+  rewritten log shows up outside the host.
+- **Projections** are ordinary tables. A test replays the log into empty
+  tables and compares, proving every table can be rebuilt from events.
+- **`org_id` on every row** from day one. v0.1 runs one org per install; the
+  managed tier needs the column.
+- **"Never rerolls" is in the schema:** a unique index on
+  `decision(repo, head_sha, base_sha, policy_hash)`.
+
+| Entity | What it holds |
+| --- | --- |
+| person | GitHub login and id, roles |
+| credential | WebAuthn public key, AAGUID, backup-eligible flag, sign counter, enrolled and usable-after times |
+| api_token | hashed token, scope (`read` or `propose`), owner, expiry |
+| policy_version | checks, weights, thresholds, change classes, clocks, paths; immutable, named by its content hash |
+| proposal | a settings change, its approvals (key signatures) and the time it applies |
+| run | one check on one input: input hash, provider, model, raw request and response as blobs, tokens, cost, latency |
+| verdict | pass, deny, grey or error, with findings tied to diff lines |
+| decision | the combined outcome for (head, base, policy) |
+| release | key signatures releasing one decision for one commit |
+| alert_endpoint, delivery | where alerts go and each signed delivery |
+| secret | a runtime secret, encrypted to the one service that uses it |
+| blob | content-addressed bytes; Postgres in v0.1, S3 later behind the same interface |
+
+## API and MCP
+
+The API is the product: the UI, the CLI and the MCP server are all its clients,
+and agents can do everything except the act that needs a key.
+
+- **REST under `/v1`**, defined by the OpenAPI spec. Errors are problem+json
+  with stable codes an agent can act on; writes take idempotency keys; lists
+  page by cursor.
+- **Live updates:** `GET /v1/events?after=<seq>` streams the event log over
+  SSE.
+- **Two credentials.** A browser session, created by a WebAuthn sign-in.
+  Scoped API tokens for the CLI and agents: `read`, or `read` + `propose`. No
+  token can release, approve, enroll a key or change a setting.
+- **Two phases for anything that needs keys.** A call creates a proposal or a
+  release request and returns the exact text to be signed and an
+  `approve_url`. A person opens it, reads, and touches their key.
+- **MCP** over streamable HTTP at `/mcp`, and `mc mcp` as a stdio bridge.
+  Tools: `list_prs`, `get_decision`, `explain_hold`, `run_doctor`,
+  `list_events`, `get_policy`, `propose_change`. Outputs are small by default,
+  with a flag for detail.
+- **One door, tested.** MCP tools call the same service layer as the API
+  handlers. A test fails if any tool lacks a matching API operation or skips
+  its authorization check.
+
+## GitHub, ghfake and doctor
+
+Each team gets its own GitHub App and one required check; daily development
+runs against `ghfake`, a local fake of GitHub, and real GitHub every night.
+
+### The GitHub App
+
+- **`mc init` runs the manifest flow.** The App's private key goes straight
+  into the signer's encrypted secrets file and never touches the database. The
+  admin token used at install isn't kept.
+- **Permissions:** checks write, pull requests write, contents read, members
+  read, administration read, organization administration read, and merge
+  queues read if `merge_group` events need it (to confirm in GitHub's docs).
+  Nothing else.
+- **The check** has a stable name, `merge-checkers`; `mc enforce` makes it
+  required in a ruleset pinned to the App's integration id, with an empty
+  bypass list.
+- **Merge queue:** a `merge_group` event gets a decision on the merged result,
+  where the plan has it.
+
+### ghfake
+
+Nothing off the shelf will do: Gitea and Forgejo have their own API with no
+Apps, check runs or rulesets, and stateless mocks enforce nothing. `ghfake` is
+a stateful fake of the slice of GitHub we use, backed by real git repos on
+disk.
+
+- **Covers:** App JWTs and installation tokens with reduced permissions; the
+  manifest flow and user sign-in; orgs, teams, members, repos; pushes, PRs,
+  reviews, compare and diff; check runs; rulesets with required checks, App
+  pinning and bypass actors; branch protection; the Actions settings doctor
+  reads; HMAC-signed webhooks; and a merge that enforces the rules, so "the
+  gate blocks it" is tested end to end.
+- **Stages what real GitHub makes hard:** an owner deleting the ruleset, the
+  App suspended, a lost webhook, an approval two seconds after a push, a second
+  account approving.
+- **Parity is measured.** The goal is one-to-one on the slice we use. Types
+  come from GitHub's published OpenAPI description, and responses are validated
+  against it. Each night the same scenario suite runs on the real test org;
+  requests and responses are recorded, replayed against ghfake and diffed (ids
+  and times normalised). Parity = the share of scenario steps that match; the
+  nightly report shows it, and every mismatch is a bug in the fake.
+- **If it stalls short,** the nightly real-GitHub run covers the rest; we lose
+  speed, not coverage.
+- **Ships to users:** `mc demo` runs the whole gate against ghfake, so anyone
+  can try it in two minutes with no GitHub App.
+
+### doctor
+
+- **A catalogue of probes.** Each has an id (`MC-D-014`), a scope (org, team,
+  repo), a severity, the evidence, what was expected, and the fix as an exact
+  `gh api` call or UI path.
+- **Output:** versioned JSON, with Markdown rendered from it. `--format agent`
+  adds a preamble telling an agent what it may fix and what must go to a
+  person, such as bypass lists.
+- **v0.1 probes:** rulesets or branch protection on default and release
+  branches; the check required and pinned to the App; bypass actors; admins,
+  org owners, outside collaborators; force pushes and branch deletion; approval
+  of the most recent push and stale approvals; 2FA required; deploy keys and
+  Apps with write; Actions token defaults, "Actions may create and approve
+  PRs", workflow-run approvals for forks, protected environments; the App
+  installed on every gated repo and not suspended.
+- **Never a false OK:** a probe without the permission to look reports
+  unknown.
+- **`mc doctor --host`** checks the deployment itself: the network self-test,
+  gVisor on or off, no secrets in environment variables.
+- **Tests** replay recorded responses from the test org in known-good and
+  known-bad states, refreshed nightly.
+
+## Keys: WebAuthn with passkeys and hardware keys
+
+Every release, approval and settings change is a WebAuthn signature over the
+exact action, checked by the app and again by the signer.
+
+- **Libraries:** go-webauthn on the server, a thin TypeScript wrapper in the
+  browser. User verification is required (PIN or touch); credentials are
+  discoverable, so sign-in needs no username.
+- **The RP ID is the gate's hostname, fixed at init.** Changing it means
+  re-enrolling every key, so init asks once and warns. WebAuthn needs HTTPS:
+  `tailscale serve`, or Caddy with a DNS-01 certificate.
+- **Hardware key or passkey is read from the authenticator, not trusted.**
+  Synced passkeys set the backup-eligible flag; hardware keys don't. "Hardware
+  keys only" requires the flag off, plus an optional allowlist of key models
+  (AAGUIDs) checked against FIDO MDS3, bundled offline in the image.
+- **What a release signs:** `sha256(JCS({action, org, repo, pr, head, base,
+  decision, policy_hash, nonce, expires}))`. The screen shows the same fields;
+  the challenge is single-use and short-lived; the sign counter is checked (0
+  means the authenticator keeps none).
+- **Enrollment:** a new key needs the person's existing key or the admin
+  quorum, waits out the enrollment delay, and every admin is told. The first
+  key is enrolled at init through a one-time local link.
+- **Identity in v0.1** is GitHub sign-in through the same App (to link a
+  person to their login, for the initiator rule) plus a key. GitHub's own MFA
+  is never trusted. OIDC SSO arrives in v0.3.
+- **Tests** use Chrome's virtual authenticator through Playwright, with its
+  backup flags set to exercise both policies. Its AAGUID goes into the test
+  instance's allowlist through config, the way a team adds a YubiKey model.
+  Nothing bypasses keys; a real YubiKey is tested by hand before each release.
+
+## Model providers
+
+OpenAI-compatible is the main path, since most teams will run open-weight
+models; Anthropic is the second adapter in v0.1.
+
+- **OpenAI-compatible covers** DeepSeek, GLM, Qwen, Kimi, gpt-oss, Llama,
+  Mistral and any other open-weight model, on its maker's API, on an aggregator
+  (OpenRouter, Together, Fireworks, DeepInfra, Groq), or self-hosted (vLLM,
+  SGLang, Ollama, llama.cpp, LM Studio).
+- **Anthropic** through the official Go SDK, with structured outputs
+  (`output_config.format`) and refusal handling. Bedrock and Vertex adapters
+  come in v0.4.
+- **No tools for the model.** It sees the diff, the changed files at the base
+  commit, and the PR text, marked untrusted inside delimiters with a random
+  tag. An injection can at worst flip that one verdict.
+
+### Capability profiles
+
+Each endpoint has a profile, built by `mc models probe` when it is added and
+stored with the config.
+
+| Capability | How it's handled |
+| --- | --- |
+| Structured output | Tier 1: a JSON schema the server enforces (vLLM, SGLang guided decoding, some hosts). Tier 2: JSON mode, validated by us; DeepSeek and Z.ai document JSON mode on their own APIs (as of 2026-12-16; recheck when building the adapter). Tier 3: plain text, extracted and validated. Invalid output gets one repair retry, then it is an error |
+| Reasoning output | `<think>` blocks and `reasoning_content` stripped before parsing, kept in the stored record |
+| Context and output limits | diff cap per model; a diff over the cap, binaries or vendored code mean waiting, never a pass |
+| Refusals | a refusal is an error, which holds; a security prompt over real malware can trip a provider's classifier. Anthropic's server-side fallback can be turned on per check, recording which model answered |
+
+- **Outcomes:** a schema-valid verdict counts; a timeout or provider fault gets
+  one retry, then it is an error. Error never passes.
+- **Determinism** comes from the decision key, not temperature: a commit's
+  decision is computed once and never rerun.
+- **Where code goes:** the posture page shows provider, host and jurisdiction
+  per check.
+- **Self-hosted inference on the team's network** is reachable only when its
+  address is named in the egress allowlist.
+- **Model keys** live only in the worker. Each check has a spending cap, and
+  runs are rate-limited per PR.
+- **Managed tier:** default models come from an inference provider that
+  contractually guarantees zero data retention and no training; teams can bring
+  their own.
+- **Tests:** a fake OpenAI-compatible server feeds scripted verdicts, broken
+  JSON, think tags and timeouts into the offline loops; one open-weight model
+  runs nightly through a hosted API on a capped key.
+
+## Secrets and boot
+
+No secret ever sits in plaintext on disk or in an environment variable: each
+service's secrets are an encrypted SOPS file, decrypted in memory at start, and
+the default boot unlocks them with the machine's TPM, with a YubiKey for
+recovery.
+
+- **One file per service:** `secrets/signer.sops.yaml`,
+  `secrets/worker.sops.yaml`, `secrets/app.sops.yaml`, each mounted only into
+  its own service. `mc` embeds SOPS and age; `mc secrets edit | rotate |
+  add-keyslot` manages them, and teams that use sops can use it directly.
+- **Keyslots, like LUKS.** Each file's data key is wrapped to one or more
+  unlock methods; init requires two, one to boot and one to recover.
+- **Two boot modes.** Unattended: the TPM unlocks at start. Sealed: the gate
+  starts closed, posts no passes and holds every PR until someone runs
+  `mc unseal`. Sealed fails closed.
+- **Runtime secrets are write-only.** Model keys and alert URLs entered in the
+  UI are stored in Postgres, encrypted to the age public key of the one service
+  that uses them. The app can write a model key; only the worker can read it.
+- **`.env` holds deployment settings, never secrets.** Init writes none there, and
+  `mc doctor --host` flags any secret-looking value in a container's
+  environment.
+- **No plaintext mode.** Tests use an age key-file keyslot, which is still the
+  encrypted path.
+- **What it doesn't stop:** root on a running host, where secrets sit in
+  memory. The self-host risk statement says so.
+
+| Unlock method | Boots unattended | Ships |
+| --- | --- | --- |
+| TPM 2.0 (age-plugin-tpm): the key is sealed to this machine, so a copied disk or backup can't open it. Proxmox, AWS (NitroTPM), GCP (Shielded VM) and Azure (Trusted Launch) offer virtual TPMs | yes | v0.1, the default where `/dev/tpmrm0` exists |
+| YubiKey (age-plugin-yubikey, shipped in the image) | no, needs a touch | v0.1, the default recovery keyslot |
+| Passphrase (age scrypt) | no | v0.1, for sealed boot and as recovery |
+| SSH key (age reads ed25519 and RSA keys natively) | no | v0.1, recovery |
+| Cloud KMS: AWS, GCP, Azure (SOPS native) | yes | v0.3 |
+| OpenBao or Vault transit (SOPS native) | yes | v0.3 |
+| The App key held in KMS; GitHub JWTs signed there, so the key never leaves | yes | v0.5 |
+| Unseal from the browser with the team's WebAuthn keys (PRF extension), with an admin quorum | no | v0.5 |
+
+A host with no TPM gets sealed boot by default: init never writes an unlock key
+to disk.
+
+## Deployment
+
+Self-host is one compose file on one VM (2 vCPU, 4 GB is enough), with every
+network closed by default: only the egress proxy can reach out and only Caddy
+can be reached.
+
+### Network rules
+
+Every network is `internal: true` except the two edges. The compose file
+comments each rule, and the same rules become NetworkPolicies in the managed
+tier's Helm chart.
+
+| From | May reach | Through |
+| --- | --- | --- |
+| `signer` | api.github.com:443 | egress |
+| `app` | api.github.com and github.com (sign-in); the alert hosts the team set | egress |
+| `worker` | the model endpoints in config | egress |
+| `postgres` | nothing | — |
+| the internet | `/webhooks/github` only, on the address the team exposes | caddy |
+| the tailnet or loopback | the UI and API (loopback by default) | caddy |
+
+- **The egress proxy** keeps a separate allowlist per source network, resolves
+  DNS itself, refuses private and link-local addresses unless named (no SSRF,
+  no DNS rebinding) and refuses plain HTTP.
+- **Published ports bind explicit addresses.** Docker's published ports bypass
+  ufw; the docs say why.
+- **Tested like code.** At boot, on every end-to-end run and in
+  `mc doctor --host`, each service tries a connection it must not make. If one
+  succeeds, the gate raises an alert.
+
+### Containers
+
+- Non-root, distroless static image; read-only root filesystem with a tmpfs
+  for `/tmp`; `cap_drop: [ALL]`; `no-new-privileges`; process and memory
+  limits; no Docker socket. Postgres gets back only the capabilities its
+  entrypoint needs.
+- One image, `mc`, pinned by digest, signed with cosign, with an SBOM and build
+  provenance. Postgres pinned by digest.
+- `/dev/tpmrm0` is passed only to services that unlock secrets, and only when
+  the TPM keyslot is used.
+
+### gVisor, optional
+
+`compose.gvisor.yaml` sets `runtime: runsc` on the worker (and optionally the
+app), since the worker reads hostile input. Off by default because teams must
+install gVisor on the host; `mc doctor --host` reports whether it's on. CI runs
+the end-to-end suite once under gVisor so the option can't rot.
+
+### Install and upkeep
+
+1. Download the compose file and `.env` (deployment settings only).
+2. `docker compose run --rm app mc init`: picks keyslots, writes the encrypted
+   secrets files, runs the App manifest flow in the browser, enrolls the first
+   key.
+3. The repos start advisory; `mc enforce` when the team is ready.
+
+Upgrades run a one-shot `migrate` service with expand-then-contract
+migrations. `mc backup` wraps pg_dump; CI restores a backup on every release.
+
+### Managed tier, later: one cell per customer
+
+The managed tier runs this same stack once per customer: its own database, its
+own signer with keys in KMS or an HSM, its own network policy. A thin control
+plane handles sign-up and SSO and never reads cell data. v0.1 prepares by
+keeping deployment settings in env and secrets files, the app and worker stateless, blobs
+and keys behind interfaces, and `org_id` everywhere.
+
+## Build pipeline and the iteration loop
+
+Agents build in throwaway sessions that hold nothing but this repo, iterate
+offline against ghfake and a fake model, and meet real GitHub only in nightly
+CI. The workflow itself is in [`process.md`](process.md).
+
+### Where the work runs
+
+| Work | Runs on | State |
+| --- | --- | --- |
+| Coding agents | throwaway sessions (cloud sessions or microVMs, harness-neutral): one container each, a network policy allowing GitHub, the Go and npm registries and test model endpoints | none; everything lives in git and issues |
+| Inner and stack loops | inside the session: `mc dev` runs every role as a process with Postgres, ghfake and the fake model; no Docker needed | none |
+| Compose, network self-test, gVisor | GitHub Actions, on PRs touching `deploy/` and nightly | none |
+| Real-GitHub contract run and live evals | GitHub Actions nightly, with the test-org token and a capped model key as Actions secrets | recordings committed back |
+| Dogfood gate | a small VM (2 vCPU, 4 GB) on its own host, by milestone 7 | the only stateful piece |
+
+- **Why isolated sessions:** the seeded PRs carry prompt injection aimed at
+  agents, so the agents that read them must not share a machine with
+  credentials or services they could be steered toward.
+- **Why so little hardware:** with ghfake and processes instead of Docker
+  stacks, one session needs roughly 2 vCPU and 4–8 GB; parallel work means more
+  sessions, not a bigger machine.
+- **Taste reviews:** each UI PR carries Playwright screenshots at 2x and a
+  short recording; `mc demo` runs anywhere for an interactive look.
+
+### The loop
+
+1. **Spec:** each issue carries acceptance scenarios. Agents write them;
+   Abdul decides only issues and PRs labelled `needs-abdul`.
+2. **Inner loop, seconds:** `make check`: lint, unit tests, engine property
+   tests, recorded doctor and model responses, an OpenAPI diff.
+3. **Stack loop, minutes:** `make e2e`: `mc dev` up, then the scenario through
+   the API, MCP and Playwright with the virtual key against ghfake; traces and
+   screenshots kept on failure.
+4. **Review:** a fresh reviewer agent per PR; security code also gets a
+   security pass.
+5. **Merge:** agents squash-merge on green unless the PR needs Abdul
+   (`AGENTS.md` rule 3).
+6. **Nightly, unattended:** compose and gVisor runs, the real-GitHub contract
+   run with the ghfake parity score, live seeded evals on a capped key, an
+   image scan. Output: one report of what merged, what broke, what needs a
+   person.
+7. **Dogfooding:** once release works, Merge Checkers gates this repo, and
+   agent merges go through it.
+
+### Accounts and tokens
+
+- **This repo** is private until launch. Agent sessions use a fine-grained
+  token limited to it: contents, pull requests, issues and workflows
+  read/write, Actions read.
+- **The test org** is on the GitHub Team plan so private-repo rulesets are
+  enforced. A dedicated agent account owns it, with a maintainer as second
+  owner; that account's token lives only in Actions secrets.
+- **Persona accounts** play author, approver and attacker for the
+  initiator-rule and stolen-session scenarios on real GitHub; needed before
+  launch.
+- **Test Apps:** one in the test org for nightly runs; `mc init`'s own manifest
+  flow is tested on a fresh App before each release.
+
+## Build order for v0.1
+
+| # | Milestone | Done when | Status |
+| --- | --- | --- | --- |
+| M1 | **Walking skeleton:** repo, `mc dev`, event log, engine, signer, ghfake core (repos, PRs, check runs, rulesets, an enforcing merge), one path rule | a PR touching `.github/workflows` is held on ghfake and its merge is refused | Planned |
+| M2 | **Keys:** enrollment, sign-in, release, settings proposals approved with keys, virtual-authenticator tests | a held PR is released with a key for one commit, and a new push holds it again | Planned |
+| M3 | **Model checks:** both adapters, capability probe, fake model, the first check's prompt, weights and thresholds | the seeded set is held on two open-weight models | Planned |
+| M4 | **Secrets and deploy:** SOPS keyslots (TPM, YubiKey, passphrase, SSH), sealed boot, compose with network rules and self-test, gVisor overlay, Actions runs | a fresh VM reaches advisory mode in 10 minutes, the self-test passes, and no secret is in plaintext | Planned |
+| M5 | **Real GitHub:** `init` manifest flow, `enforce`, doctor probes, nightly contract run, parity score | the nightly run passes on the test org and reports parity | Planned |
+| M6 | **Alerts and MCP:** signed webhooks and Slack, MCP tools, `doctor --format agent` | an agent fixes a doctor finding through MCP, and its settings change waits for a key | Planned |
+| M7 | **Dogfood and launch:** UI taste rounds, docs and risk statement, the gate on Bulkhead's repos, YubiKey pass, open-sourcing | it gates Bulkhead's repos and holds every seeded PR | Planned |
+
+## Open items
+
+- **Where agent sessions run:** cloud sessions, microVMs on a dedicated VM, or
+  a dedicated VM. The repo is harness-neutral either way. (Abdul)
+- **The cloud-session spike:** confirm Go, Postgres and Playwright run in the
+  chosen environment's setup and that its network policy holds to the list
+  above.
+- **Where the dogfood VM lives:** decided at M7.
+
+## Change log
+
+Newest first. Every departure from this plan gets a row with the reason.
+
+| Date | Change | Why |
+| --- | --- | --- |
+| 2026-12-17 | Re-review requests placed in v0.2 (the source listed them under both v0.1 and v0.2); doctor gets its own read token; agent token gains workflows write | Bootstrap review |
+| 2026-12-17 | Agents merge their own PRs unless a PR needs Abdul; this file is canonical in the repo | Abdul's standards for the repo |
+| 2026-12-17 | Design written: Go and Postgres; encrypted secrets with TPM boot; open-weight models first; locked-down compose with optional gVisor; ghfake; throwaway agent sessions instead of a build VM | Two design passes with Abdul |

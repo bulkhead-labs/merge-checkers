@@ -1,0 +1,21 @@
+# Go
+/bin/
+/dist/
+*.test
+*.out
+coverage.*
+# UI
+node_modules/
+web/dist/
+# Playwright
+e2e/test-results/
+e2e/playwright-report/
+# Local settings and anything that could hold a secret
+.env
+.env.*
+!.env.example
+*.age
+*.key
+*.pem
+secrets/*.dec*
+.DS_Store
