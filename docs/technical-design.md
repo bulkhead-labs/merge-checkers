@@ -213,6 +213,8 @@ disk.
   requests and responses are recorded, replayed against ghfake and diffed (ids
   and times normalised). Parity = the share of scenario steps that match; the
   nightly report shows it, and every mismatch is a bug in the fake.
+  Multi-person scenarios run on ghfake only, since the test org has no
+  persona accounts, and are outside the parity score.
 - **If it stalls short,** the nightly real-GitHub run covers the rest; we lose
   speed, not coverage.
 - **Ships to users:** `mc demo` runs the whole gate against ghfake, so anyone
@@ -225,7 +227,8 @@ disk.
   `gh api` call or UI path.
 - **Output:** versioned JSON, with Markdown rendered from it. `--format agent`
   adds a preamble telling an agent what it may fix and what must go to a
-  person, such as bypass lists.
+  person, such as bypass lists and the org's plan. An agent never acts on a
+  person-only fix.
 - **v0.1 probes:** rulesets or branch protection on default and release
   branches; the check required and pinned to the App; bypass actors; admins,
   org owners, outside collaborators; force pushes and branch deletion; approval
@@ -233,8 +236,9 @@ disk.
   Apps with write; Actions token defaults, "Actions may create and approve
   PRs", workflow-run approvals for forks, protected environments; the App
   installed on every gated repo and not suspended; a private repo that can't
-  be gated on the org's plan (Free), with the fix "move the org to Team, or
-  make the repo public".
+  be gated on the org's plan (Free). That fix is person-only: org Settings →
+  Billing and licensing → Upgrade to Team. Making the repo public instead is
+  the person's own choice, and it can't be undone.
 - **Never a false OK:** a probe without the permission to look reports
   unknown.
 - **`mc doctor --host`** checks the deployment itself: the network self-test,
@@ -436,7 +440,7 @@ model, and meet real GitHub only in nightly CI. The workflow itself is in
 
 | Work | Runs on | State |
 | --- | --- | --- |
-| Coding agents | a dedicated Linux build VM with KVM (8 vCPU, 12–24 GB ballooned), holding only this repo's token and a capped model key, with open egress and no route to other networks; each task in its own microVM sandbox (for example Docker Sandboxes) made from a clean image and thrown away when the PR merges; harness-neutral | none; everything lives in git and issues |
+| Coding agents | a dedicated build VM; each task in its own microVM sandbox (for example Docker Sandboxes), made from a clean image and thrown away when the PR merges; harness-neutral | none; everything lives in git and issues |
 | Inner and stack loops | inside the task's microVM: `mc dev` runs every role as a process with Postgres, ghfake and the fake model; no Docker needed | none |
 | Compose, network self-test, gVisor | GitHub Actions, on PRs touching `deploy/` and nightly | none |
 | Real-GitHub contract run and live evals | GitHub Actions nightly, with the test-org token and a capped model key as Actions secrets | recordings committed back |
@@ -445,10 +449,12 @@ model, and meet real GitHub only in nightly CI. The workflow itself is in
 - **Why a microVM per task:** the seeded PRs carry prompt injection aimed at
   agents, so each agent that reads them gets its own kernel and a clean image,
   and nothing it does outlives the task.
-- **Why a dedicated build VM:** it holds no credentials but this repo's token
-  and a capped model key, and has no route to other networks, so a steered
-  agent has nothing else to reach. The dogfood gate stays off it, so a steered
-  agent can't touch the gate that judges its own PRs.
+- **Why a dedicated build VM:** a Linux VM with KVM (8 vCPU, 12–24 GB
+  ballooned) that holds no credentials but this repo's token and a capped
+  model key, with open egress and no route to other networks, so a steered
+  agent has nothing internal to reach. The accepted risk is the token's write
+  access to this repo. The dogfood gate stays off it, so a steered agent can't
+  touch the gate that judges its own PRs.
 - **Why so little hardware:** with ghfake and processes instead of Docker
   stacks, one task needs roughly 2 vCPU and 4–8 GB; ballooned memory lets
   several microVMs share the build VM.
@@ -492,7 +498,8 @@ model, and meet real GitHub only in nightly CI. The workflow itself is in
   private repos get only on Enterprise Cloud.
 - **No persona accounts.** Multi-person scenarios (author, approver, attacker,
   the initiator rule, a stolen session) run on ghfake.
-- **The production org** gets read-only doctor runs now, and the gate in M7.
+- **The production org** gets read-only doctor runs once doctor exists (M5),
+  with doctor's own read token, and the gate in M7.
 - **Enterprise:** an Enterprise Cloud trial runs before launch, to cover what
   only Enterprise has.
 - **Test Apps:** one in the test org for nightly runs; `mc init`'s manifest
@@ -512,8 +519,9 @@ model, and meet real GitHub only in nightly CI. The workflow itself is in
 
 ## Open items
 
-- **The sandbox spike:** confirm Go, Postgres, Chromium and ghfake run inside
-  one microVM, and measure memory per task.
+- **The sandbox spike:** confirm Docker Sandboxes give microVM isolation on a
+  Linux host, not only containers, else use Firecracker; confirm Go, Postgres,
+  Chromium and ghfake run inside one microVM; measure memory per task.
 - **Create the test org** at the end of M1. (Abdul)
 - **The Enterprise Cloud trial** before launch. (Abdul)
 - **Where the dogfood VM lives:** decided at M7.

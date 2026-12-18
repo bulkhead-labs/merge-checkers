@@ -41,8 +41,10 @@ What it cannot stop, said plainly:
   through. The gate raises the cost and leaves a trail.
 - GitHub's "approval of the most recent push" rule does nothing if the
   attacker holds two accounts or a bot that approves.
-- An org owner can delete the ruleset. The gate alerts on it; it can't
-  prevent it.
+- An org owner can delete the ruleset, and with per-repo rulesets so can a
+  repo admin. The gate alerts on it; it can't prevent it. Per-repo rulesets
+  also miss new repos until `mc enforce` runs again; doctor's ruleset probe
+  catches them.
 - Self-hosted, anyone who compromises the gate's host or database can approve
   a PR. The docs say so.
 
@@ -227,7 +229,9 @@ The required check and rulesets cover the core threat, so every plan that has
 rulesets can be gated. Where org rulesets are missing, `mc enforce` falls back
 to per-repo rulesets. A private repo in an org on the Free plan can't be gated
 at all: `mc init` says so up front, and `mc doctor` reports each such repo as
-a finding whose fix is "move the org to Team, or make the repo public".
+a finding for a person only; an agent never acts on it, as with bypass lists.
+The fix: org Settings → Billing and licensing → Upgrade to Team. Making the
+repo public instead is the person's own choice, and it can't be undone.
 
 ## The UI
 
