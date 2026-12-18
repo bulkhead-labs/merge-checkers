@@ -21,7 +21,7 @@ v0.1 is designed and not yet built.
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
 | [Secrets and boot](#secrets-and-boot) | Planned | SOPS files per service; TPM unattended, passphrase sealed |
 | [Deployment](#deployment) | Planned | compose, locked-down networks, optional gVisor |
-| [Build pipeline](#build-pipeline-and-the-iteration-loop) | Planned | a dedicated build VM, a microVM per task; offline loops; nightly real GitHub |
+| [Build pipeline](#build-pipeline-and-the-iteration-loop) | Planned | a dedicated build VM, a worktree per task; offline loops; nightly real GitHub |
 
 Status values: Planned, In progress, Done, Deviated (with a change-log row).
 
@@ -431,33 +431,35 @@ and keys behind interfaces, and `org_id` everywhere.
 
 ## Build pipeline and the iteration loop
 
-Agents build on a dedicated build VM, each task in its own throwaway microVM
-that holds nothing but this repo, iterate offline against ghfake and a fake
-model, and meet real GitHub only in nightly CI. The workflow itself is in
-[`process.md`](process.md).
+Agents build on a dedicated build VM that holds nothing but this repo's token
+and a capped model key. Tasks run side by side, each in its own git worktree,
+iterate offline against ghfake and a fake model, and meet real GitHub only in
+nightly CI. The workflow itself is in [`process.md`](process.md).
 
 ### Where the work runs
 
 | Work | Runs on | State |
 | --- | --- | --- |
-| Coding agents | a dedicated build VM; each task in its own microVM sandbox (for example Docker Sandboxes), made from a clean image and thrown away when the PR merges; harness-neutral | none; everything lives in git and issues |
-| Inner and stack loops | inside the task's microVM: `mc dev` runs every role as a process with Postgres, ghfake and the fake model; no Docker needed | none |
+| Coding agents | a dedicated build VM, which is the boundary; each task in its own git worktree, removed when the PR merges; an open-source harness; the repo stays harness-neutral | none; everything lives in git and issues |
+| Inner and stack loops | in the task's worktree: `mc dev` runs every role as a process with ghfake, the fake model and the task's own Postgres database and ports; no Docker needed | none |
 | Compose, network self-test, gVisor | GitHub Actions, on PRs touching `deploy/` and nightly | none |
 | Real-GitHub contract run and live evals | GitHub Actions nightly, with the test-org token and a capped model key as Actions secrets | recordings committed back |
 | Dogfood gate | a separate small VM (2 vCPU, 4 GB), never the build VM, by milestone 7 | the only stateful piece |
 
-- **Why a microVM per task:** the seeded PRs carry prompt injection aimed at
-  agents, so each agent that reads them gets its own kernel and a clean image,
-  and nothing it does outlives the task.
-- **Why a dedicated build VM:** a Linux VM with KVM (8 vCPU, 12–24 GB
-  ballooned) that holds no credentials but this repo's token and a capped
-  model key, with open egress and no route to other networks, so a steered
-  agent has nothing internal to reach. The accepted risk is the token's write
+- **Why the VM is the boundary:** the seeded PRs carry prompt injection aimed
+  at agents. The build VM, a Linux VM (8 vCPU, 12–24 GB), holds no credentials
+  but this repo's token and a capped model key, with open egress and no route
+  to other networks, so a steered agent has nothing internal to reach. The accepted risk is the token's write
   access to this repo. The dogfood gate stays off it, so a steered agent can't
   touch the gate that judges its own PRs.
+- **How parallel tasks stay apart:** each task has its own git worktree, and
+  `mc dev` gives it its own Postgres database and ports, so stacks run side by
+  side without clashing. What we give up: there is no wall between tasks, so a
+  steered agent can disturb another task's files on the same VM. The fix is to
+  rebuild the VM, which holds no state.
 - **Why so little hardware:** with ghfake and processes instead of Docker
-  stacks, one task needs roughly 2 vCPU and 4–8 GB; ballooned memory lets
-  several microVMs share the build VM.
+  stacks, one task needs roughly 2 vCPU and 4–8 GB; parallel tasks share the
+  build VM.
 - **Taste reviews:** each UI PR carries Playwright screenshots at 2x and a
   short recording; `mc demo` runs anywhere for an interactive look.
 
@@ -519,9 +521,9 @@ model, and meet real GitHub only in nightly CI. The workflow itself is in
 
 ## Open items
 
-- **The sandbox spike:** confirm Docker Sandboxes give microVM isolation on a
-  Linux host, not only containers, else use Firecracker; confirm Go, Postgres,
-  Chromium and ghfake run inside one microVM; measure memory per task.
+- **The parallel-stack check:** confirm `mc dev` runs several stacks side by
+  side on the build VM without port or database clashes; measure memory per
+  task.
 - **Create the test org** at the end of M1. (Abdul)
 - **The Enterprise Cloud trial** before launch. (Abdul)
 - **Where the dogfood VM lives:** decided at M7.
@@ -532,7 +534,8 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
-| 2026-12-18 | Agents work on a dedicated build VM with a microVM per task, not cloud sessions; test org settled (separate Team org, no persona accounts, Enterprise trial before launch); `mc enforce` falls back to per-repo rulesets, and init and doctor report private repos the Free plan can't gate | Where agents run decided; GitHub's plan limits checked |
+| 2026-12-18 | No per-task sandboxes: the VM is the boundary. Tasks run in parallel in separate worktrees, each with its own database and ports, through `mc dev` | Abdul's decision: the build VM holds only this repo's token and a capped model key, so a sandbox per task adds little |
+| 2026-12-18 | Agents work on a dedicated build VM, not cloud sessions; test org settled (separate Team org, no persona accounts, Enterprise trial before launch); `mc enforce` falls back to per-repo rulesets, and init and doctor report private repos the Free plan can't gate | Where agents run decided; GitHub's plan limits checked |
 | 2026-12-17 | Re-review requests placed in v0.2 (the source listed them under both v0.1 and v0.2); doctor gets its own read token; agent token gains workflows write | Bootstrap review |
 | 2026-12-17 | Agents merge their own PRs unless a PR needs Abdul; this file is canonical in the repo | Abdul's standards for the repo |
 | 2026-12-17 | Design written: Go and Postgres; encrypted secrets with TPM boot; open-weight models first; locked-down compose with optional gVisor; ghfake; throwaway agent sessions instead of a build VM | Two design passes with Abdul |
