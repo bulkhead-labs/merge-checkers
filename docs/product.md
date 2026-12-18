@@ -193,10 +193,13 @@ optional (v0.4), and a change made in git still needs keys.
 
 - **`mc init`** checks what the org's plan allows; creates the team's own
   GitHub App through the manifest flow and installs it; applies an org
-  ruleset in advisory mode; uses an admin token once and doesn't keep it;
-  warns when the person running it would be the only key holder.
+  ruleset in advisory mode, or per-repo rulesets where the plan has no org
+  rulesets; uses an admin token once and doesn't keep it; warns when the
+  person running it would be the only key holder. It says up front which
+  private repos it can't gate on the org's plan.
 - **`mc enforce <repo|all>`** makes the check required, pinned to the App as
-  its only source, with an empty bypass list.
+  its only source, with an empty bypass list. It uses an org ruleset where the
+  plan has them, and per-repo rulesets otherwise.
 - **`mc doctor`** diagnoses the org, its teams and every repo and prints a
   report, in Markdown and JSON, with a fix for each finding, written so a team
   can hand it to its coding agents. Through the API and MCP an agent can run it
@@ -207,10 +210,24 @@ App permissions: checks write; pull requests write; contents read; members
 read; administration read; organization administration read; merge queues
 read if merge-queue events need it. Nothing else.
 
-Plan limits: merge queue on private repos, deployment protection rules and
-required workflows need GitHub Enterprise, as far as known. Lower plans still
-get the required check and rulesets, which cover the core threat. To be checked
-against GitHub's docs, with the date, before launch.
+Plan limits, checked against GitHub's docs on 2026-12-18:
+
+- **[Repository rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets):**
+  public repos on every plan, GitHub Free for organizations included; private
+  repos need Pro, Team or Enterprise Cloud.
+- **[Organization rulesets](https://docs.github.com/en/organizations/managing-organization-settings/creating-rulesets-for-repositories-in-your-organization):**
+  Team or Enterprise.
+- **[Merge queue](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue):**
+  public repos owned by an organization, on any plan; private repos only on
+  Enterprise Cloud.
+- **Required workflows and deployment protection rules:** Enterprise; still to
+  confirm before launch.
+
+The required check and rulesets cover the core threat, so every plan that has
+rulesets can be gated. Where org rulesets are missing, `mc enforce` falls back
+to per-repo rulesets. A private repo in an org on the Free plan can't be gated
+at all: `mc init` says so up front, and `mc doctor` reports each such repo as
+a finding whose fix is "move the org to Team, or make the repo public".
 
 ## The UI
 

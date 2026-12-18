@@ -21,7 +21,7 @@ v0.1 is designed and not yet built.
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
 | [Secrets and boot](#secrets-and-boot) | Planned | SOPS files per service; TPM unattended, passphrase sealed |
 | [Deployment](#deployment) | Planned | compose, locked-down networks, optional gVisor |
-| [Build pipeline](#build-pipeline-and-the-iteration-loop) | Planned | throwaway agent sessions (where: open), offline loops, nightly real GitHub |
+| [Build pipeline](#build-pipeline-and-the-iteration-loop) | Planned | a dedicated build VM, a microVM per task; offline loops; nightly real GitHub |
 
 Status values: Planned, In progress, Done, Deviated (with a change-log row).
 
@@ -183,6 +183,11 @@ runs against `ghfake`, a local fake of GitHub, and real GitHub every night.
 - **The check** has a stable name, `merge-checkers`; `mc enforce` makes it
   required in a ruleset pinned to the App's integration id, with an empty
   bypass list.
+- **Ruleset scope follows the plan.** `mc enforce` uses an org ruleset where
+  the plan has them (Team, Enterprise) and per-repo rulesets otherwise. A
+  private repo in an org on the Free plan has no rulesets, so it can't be
+  gated; `mc init` lists such repos up front. Plan limits are in
+  [`product.md`](product.md#github-setup).
 - **Merge queue:** a `merge_group` event gets a decision on the merged result,
   where the plan has it.
 
@@ -227,7 +232,9 @@ disk.
   of the most recent push and stale approvals; 2FA required; deploy keys and
   Apps with write; Actions token defaults, "Actions may create and approve
   PRs", workflow-run approvals for forks, protected environments; the App
-  installed on every gated repo and not suspended.
+  installed on every gated repo and not suspended; a private repo that can't
+  be gated on the org's plan (Free), with the fix "move the org to Team, or
+  make the repo public".
 - **Never a false OK:** a probe without the permission to look reports
   unknown.
 - **`mc doctor --host`** checks the deployment itself: the network self-test,
@@ -420,26 +427,31 @@ and keys behind interfaces, and `org_id` everywhere.
 
 ## Build pipeline and the iteration loop
 
-Agents build in throwaway sessions that hold nothing but this repo, iterate
-offline against ghfake and a fake model, and meet real GitHub only in nightly
-CI. The workflow itself is in [`process.md`](process.md).
+Agents build on a dedicated build VM, each task in its own throwaway microVM
+that holds nothing but this repo, iterate offline against ghfake and a fake
+model, and meet real GitHub only in nightly CI. The workflow itself is in
+[`process.md`](process.md).
 
 ### Where the work runs
 
 | Work | Runs on | State |
 | --- | --- | --- |
-| Coding agents | throwaway sessions (cloud sessions or microVMs, harness-neutral): one container each, a network policy allowing GitHub, the Go and npm registries and test model endpoints | none; everything lives in git and issues |
-| Inner and stack loops | inside the session: `mc dev` runs every role as a process with Postgres, ghfake and the fake model; no Docker needed | none |
+| Coding agents | a dedicated Linux build VM with KVM (8 vCPU, 12–24 GB ballooned), holding only this repo's token and a capped model key, with open egress and no route to other networks; each task in its own microVM sandbox (for example Docker Sandboxes) made from a clean image and thrown away when the PR merges; harness-neutral | none; everything lives in git and issues |
+| Inner and stack loops | inside the task's microVM: `mc dev` runs every role as a process with Postgres, ghfake and the fake model; no Docker needed | none |
 | Compose, network self-test, gVisor | GitHub Actions, on PRs touching `deploy/` and nightly | none |
 | Real-GitHub contract run and live evals | GitHub Actions nightly, with the test-org token and a capped model key as Actions secrets | recordings committed back |
-| Dogfood gate | a small VM (2 vCPU, 4 GB) on its own host, by milestone 7 | the only stateful piece |
+| Dogfood gate | a separate small VM (2 vCPU, 4 GB), never the build VM, by milestone 7 | the only stateful piece |
 
-- **Why isolated sessions:** the seeded PRs carry prompt injection aimed at
-  agents, so the agents that read them must not share a machine with
-  credentials or services they could be steered toward.
+- **Why a microVM per task:** the seeded PRs carry prompt injection aimed at
+  agents, so each agent that reads them gets its own kernel and a clean image,
+  and nothing it does outlives the task.
+- **Why a dedicated build VM:** it holds no credentials but this repo's token
+  and a capped model key, and has no route to other networks, so a steered
+  agent has nothing else to reach. The dogfood gate stays off it, so a steered
+  agent can't touch the gate that judges its own PRs.
 - **Why so little hardware:** with ghfake and processes instead of Docker
-  stacks, one session needs roughly 2 vCPU and 4–8 GB; parallel work means more
-  sessions, not a bigger machine.
+  stacks, one task needs roughly 2 vCPU and 4–8 GB; ballooned memory lets
+  several microVMs share the build VM.
 - **Taste reviews:** each UI PR carries Playwright screenshots at 2x and a
   short recording; `mc demo` runs anywhere for an interactive look.
 
@@ -468,14 +480,23 @@ CI. The workflow itself is in [`process.md`](process.md).
 - **This repo** is private until launch. Agent sessions use a fine-grained
   token limited to it: contents, pull requests, issues and workflows
   read/write, Actions read.
-- **The test org** is on the GitHub Team plan so private-repo rulesets are
-  enforced. A dedicated agent account owns it, with a maintainer as second
-  owner; that account's token lives only in Actions secrets.
-- **Persona accounts** play author, approver and attacker for the
-  initiator-rule and stolen-session scenarios on real GitHub; needed before
-  launch.
-- **Test Apps:** one in the test org for nightly runs; `mc init`'s own manifest
-  flow is tested on a fresh App before each release.
+- **The test org** is a separate org on the GitHub Team plan, so org and
+  private-repo rulesets are enforced, created at the end of M1. The existing
+  agent account owns it, with the maintainer as second owner (2 seats). Its
+  token, `TEST_ORG_TOKEN`, lives only in Actions secrets.
+- **Why separate:** doctor needs repos in known-bad states, `init` and
+  `enforce all` act on the whole org, and the tests need an org-admin token;
+  all of that is safe only in a throwaway org. It also keeps test traffic out
+  of the org the production gate runs in.
+- **Test repos:** mostly private, plus one public repo for merge queue, which
+  private repos get only on Enterprise Cloud.
+- **No persona accounts.** Multi-person scenarios (author, approver, attacker,
+  the initiator rule, a stolen session) run on ghfake.
+- **The production org** gets read-only doctor runs now, and the gate in M7.
+- **Enterprise:** an Enterprise Cloud trial runs before launch, to cover what
+  only Enterprise has.
+- **Test Apps:** one in the test org for nightly runs; `mc init`'s manifest
+  flow, a browser flow, is tested by hand on a fresh App before each release.
 
 ## Build order for v0.1
 
@@ -491,11 +512,10 @@ CI. The workflow itself is in [`process.md`](process.md).
 
 ## Open items
 
-- **Where agent sessions run:** cloud sessions, microVMs on a dedicated VM, or
-  a dedicated VM. The repo is harness-neutral either way. (Abdul)
-- **The cloud-session spike:** confirm Go, Postgres and Playwright run in the
-  chosen environment's setup and that its network policy holds to the list
-  above.
+- **The sandbox spike:** confirm Go, Postgres, Chromium and ghfake run inside
+  one microVM, and measure memory per task.
+- **Create the test org** at the end of M1. (Abdul)
+- **The Enterprise Cloud trial** before launch. (Abdul)
 - **Where the dogfood VM lives:** decided at M7.
 
 ## Change log
@@ -504,6 +524,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-18 | Agents work on a dedicated build VM with a microVM per task, not cloud sessions; test org settled (separate Team org, no persona accounts, Enterprise trial before launch); `mc enforce` falls back to per-repo rulesets, and init and doctor report private repos the Free plan can't gate | Where agents run decided; GitHub's plan limits checked |
 | 2026-12-17 | Re-review requests placed in v0.2 (the source listed them under both v0.1 and v0.2); doctor gets its own read token; agent token gains workflows write | Bootstrap review |
 | 2026-12-17 | Agents merge their own PRs unless a PR needs Abdul; this file is canonical in the repo | Abdul's standards for the repo |
 | 2026-12-17 | Design written: Go and Postgres; encrypted secrets with TPM boot; open-weight models first; locked-down compose with optional gVisor; ghfake; throwaway agent sessions instead of a build VM | Two design passes with Abdul |
