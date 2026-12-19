@@ -1,0 +1,197 @@
+{
+  "name": "release_refused",
+  "input": {
+    "policy": {
+      "checks": [
+        {
+          "id": "secrets",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null
+        },
+        {
+          "id": "tests",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 2
+        },
+        "privileged": {
+          "hold": 1,
+          "pass": 2
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 2
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "alice"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": false,
+        "aaguids": null
+      }
+    },
+    "subject": {
+      "key": {
+        "org": "acme",
+        "repo": "app",
+        "head": "0123456789abcdef0123456789abcdef01234567",
+        "base": "fedcba9876543210fedcba9876543210fedcba98",
+        "policy_hash": "204b7150b7a1cc23e5351fc30a451a03b112b64e21fd0a4467706ede5d38e97f"
+      },
+      "pr": 7,
+      "class": "ordinary",
+      "initiators": [
+        101
+      ]
+    },
+    "verdicts": [
+      {
+        "check": "secrets",
+        "decision": "ba2c4c1b6306a95365202540de2ad4306b81032587afbc604c7f2d86fbd8dadb",
+        "kind": "deny",
+        "at": 10,
+        "run": "run-secrets"
+      },
+      {
+        "check": "tests",
+        "decision": "ba2c4c1b6306a95365202540de2ad4306b81032587afbc604c7f2d86fbd8dadb",
+        "kind": "pass",
+        "at": 20,
+        "run": "run-tests"
+      }
+    ],
+    "releases": [
+      {
+        "action": {
+          "action": "release",
+          "org": "acme",
+          "repo": "app",
+          "pr": 7,
+          "head": "0123456789abcdef0123456789abcdef01234567",
+          "base": "fedcba9876543210fedcba9876543210fedcba98",
+          "decision": "ba2c4c1b6306a95365202540de2ad4306b81032587afbc604c7f2d86fbd8dadb",
+          "policy_hash": "204b7150b7a1cc23e5351fc30a451a03b112b64e21fd0a4467706ede5d38e97f",
+          "nonce": "golden-refused",
+          "expires": 300
+        },
+        "signatures": [
+          {
+            "person": "alice",
+            "github_id": 101,
+            "credential": "cred-alice",
+            "digest": [
+              155,
+              173,
+              110,
+              125,
+              108,
+              81,
+              93,
+              205,
+              82,
+              173,
+              118,
+              46,
+              26,
+              66,
+              150,
+              53,
+              221,
+              164,
+              121,
+              149,
+              214,
+              127,
+              139,
+              220,
+              0,
+              145,
+              162,
+              102,
+              159,
+              240,
+              122,
+              53
+            ],
+            "user_verified": true,
+            "backup_eligible": false,
+            "aaguid": "aaguid-test",
+            "usable_after": 0,
+            "signed_at": 100
+          }
+        ]
+      }
+    ]
+  },
+  "decision_id": "ba2c4c1b6306a95365202540de2ad4306b81032587afbc604c7f2d86fbd8dadb",
+  "passes": false,
+  "decision": {
+    "id": "ba2c4c1b6306a95365202540de2ad4306b81032587afbc604c7f2d86fbd8dadb",
+    "key": {
+      "org": "acme",
+      "repo": "app",
+      "head": "0123456789abcdef0123456789abcdef01234567",
+      "base": "fedcba9876543210fedcba9876543210fedcba98",
+      "policy_hash": "204b7150b7a1cc23e5351fc30a451a03b112b64e21fd0a4467706ede5d38e97f"
+    },
+    "class": "ordinary",
+    "outcome": "held",
+    "valid": true,
+    "complete": true,
+    "deny_weight": 1,
+    "pass_weight": 1,
+    "thresholds": {
+      "hold": 1,
+      "pass": 2
+    },
+    "verdicts": [
+      {
+        "check": "secrets",
+        "mode": "required",
+        "present": true,
+        "kind": "deny",
+        "weight": 1
+      },
+      {
+        "check": "tests",
+        "mode": "required",
+        "present": true,
+        "kind": "pass",
+        "weight": 1
+      }
+    ],
+    "reasons": [
+      {
+        "code": "deny_threshold"
+      }
+    ],
+    "releasable": true,
+    "released": false,
+    "releases": [
+      {
+        "nonce": "golden-refused",
+        "counted": false,
+        "people": [],
+        "reasons": [
+          {
+            "code": "initiator",
+            "subject": "alice"
+          },
+          {
+            "code": "too_few_people"
+          }
+        ]
+      }
+    ]
+  }
+}

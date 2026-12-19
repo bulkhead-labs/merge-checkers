@@ -1,0 +1,241 @@
+package engine
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"unicode/utf8"
+
+	"github.com/bulkhead-labs/merge-checkers/internal/jcs"
+)
+
+const maxChecks = 256
+
+var checkIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
+// CheckMode is required or advisory. The zero value is required.
+type CheckMode uint8
+
+const (
+	ModeRequired CheckMode = iota
+	ModeAdvisory
+)
+
+// Check is one named judgment in a policy.
+type Check struct {
+	ID           string              `json:"id"`
+	Mode         CheckMode           `json:"mode"`
+	Weight       int                 `json:"weight"`
+	ClassWeights map[ChangeClass]int `json:"class_weights"`
+}
+
+// Thresholds are the hold and pass weights for one change class.
+type Thresholds struct {
+	Hold int `json:"hold"`
+	Pass int `json:"pass"`
+}
+
+// ReleaseRule configures who and how many distinct people can release a
+// decision. Zero values are the strict defaults: initiator rule on, synced
+// passkeys refused.
+type ReleaseRule struct {
+	Required            int      `json:"required"`
+	Approvers           []string `json:"approvers"`
+	AllowInitiators     bool     `json:"allow_initiators"`
+	AllowSyncedPasskeys bool     `json:"allow_synced_passkeys"`
+	AAGUIDs             []string `json:"aaguids"`
+}
+
+// Policy is the complete policy document hashed by HashPolicy.
+type Policy struct {
+	Checks     []Check                    `json:"checks"`
+	Thresholds map[ChangeClass]Thresholds `json:"thresholds"`
+	Release    ReleaseRule                `json:"release"`
+}
+
+// DefaultPolicy returns a policy with weight 1 on every check, Hold=1 and
+// Pass equal to the total required weight in every class, and
+// Release.Required=1. The caller fills in Release.Approvers (and any other
+// team settings) before the policy is valid.
+func DefaultPolicy(checks []Check) Policy {
+	out := make([]Check, len(checks))
+	required := 0
+	for i, c := range checks {
+		c.Weight = 1
+		c.ClassWeights = nil
+		if c.Mode == ModeRequired {
+			required++
+		}
+		out[i] = c
+	}
+	th := Thresholds{Hold: 1, Pass: required}
+	return Policy{
+		Checks: out,
+		Thresholds: map[ChangeClass]Thresholds{
+			ClassOrdinary:   th,
+			ClassSensitive:  th,
+			ClassPrivileged: th,
+		},
+		Release: ReleaseRule{Required: 1},
+	}
+}
+
+// weightFor returns the effective weight of a check for a change class.
+func weightFor(c Check, class ChangeClass) int {
+	if w, ok := c.ClassWeights[class]; ok {
+		return w
+	}
+	return c.Weight
+}
+
+func totalRequiredWeight(p Policy, class ChangeClass) int {
+	total := 0
+	for _, c := range p.Checks {
+		if c.Mode == ModeRequired {
+			total += weightFor(c, class)
+		}
+	}
+	return total
+}
+
+// ValidatePolicy checks every policy constraint Decide enforces. It is also
+// intended for config-time validation of proposals.
+func ValidatePolicy(p Policy) error {
+	if len(p.Checks) == 0 {
+		return errors.New("engine: policy has no checks")
+	}
+	if len(p.Checks) > maxChecks {
+		return fmt.Errorf("engine: policy has %d checks, more than %d", len(p.Checks), maxChecks)
+	}
+	seen := make(map[string]bool, len(p.Checks))
+	requiredCount := 0
+	for _, c := range p.Checks {
+		if !checkIDPattern.MatchString(c.ID) {
+			return fmt.Errorf("engine: malformed check id %q", c.ID)
+		}
+		if seen[c.ID] {
+			return fmt.Errorf("engine: duplicate check id %q", c.ID)
+		}
+		seen[c.ID] = true
+		if c.Mode != ModeRequired && c.Mode != ModeAdvisory {
+			return fmt.Errorf("engine: check %q has invalid mode", c.ID)
+		}
+		if c.Weight < 1 || c.Weight > 1000 {
+			return fmt.Errorf("engine: check %q weight %d out of range", c.ID, c.Weight)
+		}
+		if len(c.ClassWeights) > 0 {
+			keys := make([]string, 0, len(c.ClassWeights))
+			for k := range c.ClassWeights {
+				keys = append(keys, string(k))
+			}
+			slices.Sort(keys)
+			for _, raw := range keys {
+				class := ChangeClass(raw)
+				if !validClass(class) {
+					return fmt.Errorf("engine: check %q has unknown class %q", c.ID, raw)
+				}
+				w := c.ClassWeights[class]
+				if w < 1 || w > 1000 {
+					return fmt.Errorf("engine: check %q class weight for %s is %d, out of range", c.ID, class, w)
+				}
+			}
+		}
+		if c.Mode == ModeRequired {
+			requiredCount++
+		}
+	}
+	if requiredCount == 0 {
+		return errors.New("engine: policy has no required check")
+	}
+
+	thresholdKeys := make([]string, 0, len(p.Thresholds))
+	for k := range p.Thresholds {
+		thresholdKeys = append(thresholdKeys, string(k))
+	}
+	slices.Sort(thresholdKeys)
+	for _, raw := range thresholdKeys {
+		if !validClass(ChangeClass(raw)) {
+			return fmt.Errorf("engine: policy has unknown change class %q", raw)
+		}
+	}
+	for _, class := range []ChangeClass{ClassOrdinary, ClassSensitive, ClassPrivileged} {
+		th, ok := p.Thresholds[class]
+		if !ok {
+			return fmt.Errorf("engine: policy is missing thresholds for %s", class)
+		}
+		total := totalRequiredWeight(p, class)
+		if th.Hold < 1 || th.Hold > total {
+			return fmt.Errorf("engine: %s hold threshold %d out of range 1..%d", class, th.Hold, total)
+		}
+		if th.Pass < 1 || th.Pass > total {
+			return fmt.Errorf("engine: %s pass threshold %d out of range 1..%d", class, th.Pass, total)
+		}
+	}
+
+	approvers := make(map[string]bool, len(p.Release.Approvers))
+	for _, a := range p.Release.Approvers {
+		if a == "" {
+			return errors.New("engine: release approver id is empty")
+		}
+		if !utf8.ValidString(a) {
+			return errors.New("engine: release approver id is not valid UTF-8")
+		}
+		if approvers[a] {
+			return fmt.Errorf("engine: duplicate release approver %q", a)
+		}
+		approvers[a] = true
+	}
+	if p.Release.Required < 1 || p.Release.Required > len(p.Release.Approvers) {
+		return fmt.Errorf("engine: release requires %d people, out of range 1..%d", p.Release.Required, len(p.Release.Approvers))
+	}
+	for _, a := range p.Release.AAGUIDs {
+		if a == "" {
+			return errors.New("engine: release AAGUID allowlist contains empty value")
+		}
+		if !utf8.ValidString(a) {
+			return errors.New("engine: release AAGUID allowlist contains invalid UTF-8")
+		}
+	}
+	return nil
+}
+
+// HashPolicy returns hex(sha256(JCS(policy))). The JSON field names of Policy
+// are part of this hash format. It returns "" when the policy cannot be
+// canonicalized; callers must treat "" as invalid, never as a hash.
+func HashPolicy(p Policy) string {
+	b, err := jcs.Marshal(p)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// DecisionID returns hex(sha256(JCS({org, repo, head, base, policy_hash}))).
+// It matches the unique decision(repo, head_sha, base_sha, policy_hash) key.
+// It returns "" when the key cannot be canonicalized; callers must treat ""
+// as invalid, never as an id.
+func DecisionID(k Key) string {
+	doc := struct {
+		Org        string `json:"org"`
+		Repo       string `json:"repo"`
+		Head       string `json:"head"`
+		Base       string `json:"base"`
+		PolicyHash string `json:"policy_hash"`
+	}{
+		Org:        k.Org,
+		Repo:       k.Repo,
+		Head:       k.Head,
+		Base:       k.Base,
+		PolicyHash: k.PolicyHash,
+	}
+	b, err := jcs.Marshal(doc)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
