@@ -12,7 +12,7 @@ v0.1 is designed and not yet built.
 
 | Area | Status | In v0.1 |
 | --- | --- | --- |
-| [Stack and repo layout](#stack-and-repo-layout) | Planned | Go binary `mc`, React UI embedded, Postgres, OpenAPI first |
+| [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first |
 | [Architecture](#architecture-and-trust-boundaries) | Planned | app, worker, signer, egress; the signer alone holds the App key |
 | [Data model and event log](#data-model-and-the-event-log) | Planned | per-org hash chain, insert-only, projections in the same transaction |
 | [API and MCP](#api-and-mcp) | Planned | REST `/v1`, SSE, MCP read and propose; keys never via token |
@@ -21,7 +21,7 @@ v0.1 is designed and not yet built.
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
 | [Secrets and boot](#secrets-and-boot) | Planned | SOPS files per service; TPM unattended, passphrase sealed |
 | [Deployment](#deployment) | Planned | compose, locked-down networks, optional gVisor |
-| [Build pipeline](#build-pipeline-and-the-iteration-loop) | Planned | a dedicated build VM, a worktree per task; offline loops; nightly real GitHub |
+| [Build pipeline](#build-pipeline-and-the-iteration-loop) | In progress | a dedicated build VM, a worktree per task; offline loops; nightly real GitHub |
 
 Status values: Planned, In progress, Done, Deviated (with a change-log row).
 
@@ -54,6 +54,8 @@ internal/{api,mcp,signer,github,doctor,webauthn,checks,models,events,store,alert
 internal/ghfake/     the local GitHub fake
 api/openapi.yaml     db/migrations/     web/ (SPA)     e2e/ (Playwright)
 evals/seeded/        deploy/compose/    docs/ (design, process, spec/)
+scripts/             no-root developer setup
+.github/workflows/   CI
 ```
 
 ## Architecture and trust boundaries
@@ -443,6 +445,7 @@ against it (M5), and in nightly CI. The workflow itself is in [`process.md`](pro
 | --- | --- | --- |
 | Coding agents | a dedicated build VM, which is the boundary; each task in its own git worktree, removed when the PR merges; an open-source harness; the repo stays harness-neutral | none; everything lives in git and issues |
 | Inner and stack loops | in the task's worktree: `mc dev` runs every role as a process with ghfake, the fake model and the task's own Postgres database and ports; no Docker needed | none |
+| `make check` on every PR and push to `main` | GitHub Actions, one job `check` on ubuntu-latest, 10-minute cap | none |
 | Compose, network self-test, gVisor | GitHub Actions, on PRs touching `deploy/` and nightly | none |
 | Real-GitHub contract run and live evals | GitHub Actions nightly, with the test-org token and a capped model key as Actions secrets | recordings committed back |
 | Dogfood gate | a separate small VM (2 vCPU, 4 GB), never the build VM, by milestone 7 | the only stateful piece |
@@ -452,7 +455,8 @@ against it (M5), and in nightly CI. The workflow itself is in [`process.md`](pro
   but this repo's token, the test org's token and a capped model key, with open egress and no route
   to other networks, so a steered agent has nothing internal to reach. The accepted risks are the token's write
   access to this repo and admin of the throwaway test org. The dogfood gate stays off it, so a steered agent can't
-  touch the gate that judges its own PRs.
+  touch the gate that judges its own PRs. The VM has no root, and `make` is
+  installed user-locally by `scripts/install-make.sh`.
 - **How parallel tasks stay apart:** each task has its own git worktree, and
   `mc dev` gives it its own Postgres database and ports, so stacks run side by
   side without clashing. What we give up: there is no wall between tasks, so a
@@ -469,7 +473,10 @@ against it (M5), and in nightly CI. The workflow itself is in [`process.md`](pro
 1. **Spec:** each issue carries acceptance scenarios. Agents write them;
    Abdul decides only issues and PRs labelled `needs-abdul`.
 2. **Inner loop, seconds:** `make check`: lint, unit tests, engine property
-   tests, recorded doctor and model responses, an OpenAPI diff.
+   tests, recorded doctor and model responses, an OpenAPI diff. Today it runs
+   gofmt, `go vet`, OpenAPI validation and tests; the engine property tests,
+   recorded responses and the OpenAPI diff arrive with the tasks that build
+   those pieces.
 3. **Stack loop, minutes:** `make e2e`: `mc dev` up, then the scenario through
    the API, MCP and Playwright with the virtual key against ghfake; traces and
    screenshots kept on failure.
@@ -523,7 +530,7 @@ against it (M5), and in nightly CI. The workflow itself is in [`process.md`](pro
 
 | # | Milestone | Done when | Status |
 | --- | --- | --- | --- |
-| M1 | **Walking skeleton:** repo, `mc dev`, event log, engine, signer, ghfake core (repos, PRs, check runs, rulesets, an enforcing merge), one path rule | a PR touching `.github/workflows` is held on ghfake and its merge is refused | Planned |
+| M1 | **Walking skeleton:** repo, `mc dev`, event log, engine, signer, ghfake core (repos, PRs, check runs, rulesets, an enforcing merge), one path rule | a PR touching `.github/workflows` is held on ghfake and its merge is refused | In progress |
 | M2 | **Keys:** enrollment, sign-in, release, settings proposals approved with keys, virtual-authenticator tests | a held PR is released with a key for one commit, and a new push holds it again | Planned |
 | M3 | **Model checks:** both adapters, capability probe, fake model, the first check's prompt, weights and thresholds | the seeded set is held on two open-weight models | Planned |
 | M4 | **Secrets and deploy:** SOPS keyslots (TPM, YubiKey, passphrase, SSH), sealed boot, compose with network rules and self-test, gVisor overlay, Actions runs | a fresh VM reaches advisory mode in 10 minutes, the self-test passes, and no secret is in plaintext | Planned |
@@ -547,6 +554,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-19 | CI runs `make check` on PRs and pushes to `main` in one `check` job; `scripts/` and `.github/workflows/` join the layout | #9 S-9-4/S-9-6: the pipeline described PR CI but not the job, and the repo scaffold exists now |
 | 2026-12-19 | The test org's token also lives on the build VM, as a separate token from CI's, and the test App's key will too; the org is created now, not at the end of M1 | Agents building `init`, `enforce` and doctor need to create repos and set org-wide states directly; the org is throwaway, so its admin is an accepted risk (Abdul) |
 | 2026-12-18 | No per-task sandboxes: the VM is the boundary. Tasks run in parallel in separate worktrees, each with its own database and ports, through `mc dev` | Abdul's decision: the build VM holds only this repo's token and a capped model key, so a sandbox per task adds little |
 | 2026-12-18 | Agents work on a dedicated build VM, not cloud sessions; test org settled (separate Team org, no persona accounts, Enterprise trial before launch); `mc enforce` falls back to per-repo rulesets, and init and doctor report private repos the Free plan can't gate | Where agents run decided; GitHub's plan limits checked |
