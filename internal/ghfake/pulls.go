@@ -1,0 +1,439 @@
+package ghfake
+
+import (
+	"encoding/json"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+func (f *Fake) pullByNumber(repoKeyName string, number int) *PullRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p := f.store.state.PullRequests[prKey(repoKeyName, number)]
+	if p == nil {
+		return nil
+	}
+	c := *p
+	if p.Body != nil {
+		b := *p.Body
+		c.Body = &b
+	}
+	return &c
+}
+
+func prDiffInfo(f *Fake, repo *Repo, p *PullRequest) (mergeBase, headSHA string, files []*DiffFile, err error) {
+	dir := f.store.repoDir(repo.Owner, repo.Name)
+	headSHA, err = f.git.resolveCommit(dir, p.HeadSHA)
+	if err != nil {
+		return "", "", nil, err
+	}
+	baseSHA := p.BaseSHA
+	if cur, err := f.git.resolveBranch(dir, p.BaseRef); err == nil && cur != "" {
+		baseSHA = cur
+	}
+	mergeBase, err = f.git.mergeBase(dir, baseSHA, headSHA)
+	if err != nil {
+		return "", "", nil, err
+	}
+	files, err = f.git.diffEntries(dir, mergeBase, headSHA)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return mergeBase, headSHA, files, nil
+}
+
+func (f *Fake) handleCreatePull(rc *reqCtx) *apiError {
+	repo := f.repoCopy(rc.params["owner"], rc.params["repo"])
+	if repo == nil {
+		return refusalNotFound
+	}
+	implemented := map[string]bool{"title": true, "head": true, "base": true, "body": true}
+	raw, apiErr := decodeStrictBody(rc, implemented)
+	if apiErr != nil {
+		return apiErr
+	}
+	var title, head, base string
+	if apiErr := decodeBodyField(raw, "title", &title); apiErr != nil {
+		return apiErr
+	}
+	if apiErr := decodeBodyField(raw, "head", &head); apiErr != nil {
+		return apiErr
+	}
+	if apiErr := decodeBodyField(raw, "base", &base); apiErr != nil {
+		return apiErr
+	}
+	if _, ok := raw["base"]; !ok || base == "" {
+		return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "base", Code: "missing"})
+	}
+	if _, ok := raw["head"]; !ok || head == "" {
+		return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "head", Code: "missing"})
+	}
+	if strings.Contains(head, ":") {
+		return newAPIError(http.StatusNotImplemented, "ghfake: not implemented: cross-repo pull request")
+	}
+	if err := validateBranchName(head); err != nil {
+		return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "head", Code: "invalid"})
+	}
+	if err := validateBranchName(base); err != nil {
+		return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "base", Code: "invalid"})
+	}
+	if _, ok := raw["title"]; !ok {
+		return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "title", Code: "missing"})
+	}
+	if title == "" {
+		return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "title", Code: "invalid"})
+	}
+	var body *string
+	if _, ok := raw["body"]; ok {
+		var b *string
+		if err := json.Unmarshal(raw["body"], &b); err != nil {
+			return validationError("Validation Failed", apiErrorItem{Resource: "Field", Field: "body", Code: "invalid"})
+		}
+		body = b
+	}
+
+	dir := f.store.repoDir(repo.Owner, repo.Name)
+	headSHA, err := f.git.resolveBranch(dir, head)
+	if err != nil {
+		return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "head", Code: "invalid"})
+	}
+	baseSHA, err := f.git.resolveBranch(dir, base)
+	if err != nil {
+		return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "base", Code: "invalid"})
+	}
+	mergeBase, err := f.git.mergeBase(dir, baseSHA, headSHA)
+	if err != nil {
+		return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "head", Code: "custom"})
+	}
+	commits, err := f.git.revListRange(dir, mergeBase, headSHA)
+	if err != nil || len(commits) == 0 {
+		return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "head", Code: "custom"})
+	}
+
+	rk := repoKey(repo.Owner, repo.Name)
+	f.mu.Lock()
+	for _, existing := range f.store.state.PullRequests {
+		if existing.Repo == rk && existing.State == "open" && existing.HeadRef == head && existing.BaseRef == base {
+			f.mu.Unlock()
+			return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "head", Code: "custom"})
+		}
+	}
+	storedRepo := f.repoByOwnerNameLocked(repo.Owner, repo.Name)
+	if storedRepo == nil {
+		f.mu.Unlock()
+		return refusalNotFound
+	}
+	if storedRepo.PRNext < 1 {
+		storedRepo.PRNext = 1
+	}
+	number := storedRepo.PRNext
+	storedRepo.PRNext++
+	now := f.nowFunc()
+	user := rc.auth.UserLogin
+	if user == "" {
+		user = "ghfake[bot]"
+		if app := f.store.state.Apps[rc.auth.AppID]; app != nil {
+			user = app.Slug + "[bot]"
+		}
+	}
+	p := &PullRequest{
+		ID:        f.store.state.nextID("pull_request"),
+		Number:    number,
+		Repo:      rk,
+		Title:     title,
+		Body:      body,
+		State:     "open",
+		User:      user,
+		HeadRef:   head,
+		HeadSHA:   headSHA,
+		BaseRef:   base,
+		BaseSHA:   baseSHA,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	f.store.state.PullRequests[prKey(rk, number)] = p
+	if err := f.persistLocked(); err != nil {
+		f.mu.Unlock()
+		return newAPIError(http.StatusInternalServerError, "Internal error")
+	}
+	cp := *p
+	f.mu.Unlock()
+	payload := prEventPayload(&cp, repo)
+	payload["action"] = "opened"
+	f.emit(Event{Type: "pull_request", Action: "opened", Payload: payload})
+	writeJSON(rc.w, http.StatusCreated, f.prJSON(&cp, repo, rc.base, false))
+	return nil
+}
+
+func (f *Fake) handleListPulls(rc *reqCtx) *apiError {
+	repo := f.repoCopy(rc.params["owner"], rc.params["repo"])
+	if repo == nil {
+		return refusalNotFound
+	}
+	pp, apiErr := parsePageParams(rc.r)
+	if apiErr != nil {
+		return apiErr
+	}
+	q := rc.r.URL.Query()
+	state := q.Get("state")
+	if state == "" {
+		state = "open"
+	}
+	if state != "open" && state != "closed" && state != "all" {
+		return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "state", Code: "invalid"})
+	}
+	headFilter := q.Get("head")
+	if idx := strings.Index(headFilter, ":"); idx >= 0 {
+		headFilter = headFilter[idx+1:]
+	}
+	baseFilter := q.Get("base")
+	rk := repoKey(repo.Owner, repo.Name)
+	f.mu.Lock()
+	var list []*PullRequest
+	for _, p := range f.store.state.PullRequests {
+		if p.Repo != rk {
+			continue
+		}
+		if state != "all" && p.State != state {
+			continue
+		}
+		if headFilter != "" && p.HeadRef != headFilter {
+			continue
+		}
+		if baseFilter != "" && p.BaseRef != baseFilter {
+			continue
+		}
+		c := *p
+		if p.Body != nil {
+			b := *p.Body
+			c.Body = &b
+		}
+		list = append(list, &c)
+	}
+	f.mu.Unlock()
+	sort.Slice(list, func(i, j int) bool { return list[i].Number < list[j].Number })
+	total := len(list)
+	start, end := pageBounds(total, pp)
+	out := make([]any, 0, end-start)
+	for _, p := range list[start:end] {
+		out = append(out, f.prJSON(p, repo, rc.base, true))
+	}
+	setLinkHeader(rc.w, rc.r, total, pp)
+	writeJSON(rc.w, http.StatusOK, out)
+	return nil
+}
+
+func (f *Fake) handleGetPull(rc *reqCtx) *apiError {
+	repo := f.repoCopy(rc.params["owner"], rc.params["repo"])
+	if repo == nil {
+		return refusalNotFound
+	}
+	num, err := strconv.Atoi(rc.params["pull_number"])
+	if err != nil {
+		return refusalNotFound
+	}
+	p := f.pullByNumber(repoKey(repo.Owner, repo.Name), num)
+	if p == nil {
+		return refusalNotFound
+	}
+	if rc.media == mediaDiff || rc.media == mediaPatch {
+		mergeBase, headSHA, _, err := prDiffInfo(f, repo, p)
+		if err != nil {
+			return newAPIError(http.StatusInternalServerError, "Internal error")
+		}
+		dir := f.store.repoDir(repo.Owner, repo.Name)
+		if rc.media == mediaDiff {
+			text, err := f.git.diffText(dir, mergeBase, headSHA)
+			if err != nil {
+				return newAPIError(http.StatusInternalServerError, "Internal error")
+			}
+			rc.w.Header().Set("Content-Type", "application/vnd.github.diff; charset=utf-8")
+			rc.w.WriteHeader(http.StatusOK)
+			_, _ = rc.w.Write([]byte(text))
+			return nil
+		}
+		text, err := f.git.formatPatch(dir, mergeBase, headSHA)
+		if err != nil {
+			return newAPIError(http.StatusInternalServerError, "Internal error")
+		}
+		rc.w.Header().Set("Content-Type", "application/vnd.github.patch; charset=utf-8")
+		rc.w.WriteHeader(http.StatusOK)
+		_, _ = rc.w.Write([]byte(text))
+		return nil
+	}
+	writeJSON(rc.w, http.StatusOK, f.prJSON(p, repo, rc.base, false))
+	return nil
+}
+
+func (f *Fake) handleUpdatePull(rc *reqCtx) *apiError {
+	repo := f.repoCopy(rc.params["owner"], rc.params["repo"])
+	if repo == nil {
+		return refusalNotFound
+	}
+	num, err := strconv.Atoi(rc.params["pull_number"])
+	if err != nil {
+		return refusalNotFound
+	}
+	rk := repoKey(repo.Owner, repo.Name)
+	existing := f.pullByNumber(rk, num)
+	if existing == nil {
+		return refusalNotFound
+	}
+	implemented := map[string]bool{"title": true, "body": true, "state": true}
+	raw, apiErr := decodeStrictBody(rc, implemented)
+	if apiErr != nil {
+		return apiErr
+	}
+	var title string
+	titleSet := false
+	if _, ok := raw["title"]; ok {
+		titleSet = true
+		if apiErr := decodeBodyField(raw, "title", &title); apiErr != nil {
+			return apiErr
+		}
+		if title == "" {
+			return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "title", Code: "invalid"})
+		}
+	}
+	var body *string
+	bodySet := false
+	if _, ok := raw["body"]; ok {
+		bodySet = true
+		if err := json.Unmarshal(raw["body"], &body); err != nil {
+			return validationError("Validation Failed", apiErrorItem{Resource: "Field", Field: "body", Code: "invalid"})
+		}
+	}
+	var state string
+	stateSet := false
+	if _, ok := raw["state"]; ok {
+		stateSet = true
+		if apiErr := decodeBodyField(raw, "state", &state); apiErr != nil {
+			return apiErr
+		}
+		if state != "open" && state != "closed" {
+			return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "state", Code: "invalid"})
+		}
+	}
+	now := f.nowFunc()
+	f.mu.Lock()
+	p := f.store.state.PullRequests[prKey(rk, num)]
+	if p == nil {
+		f.mu.Unlock()
+		return refusalNotFound
+	}
+	wasClosed := p.State == "closed"
+	if titleSet {
+		p.Title = title
+	}
+	if bodySet {
+		p.Body = body
+	}
+	emittedClosed := false
+	if stateSet {
+		p.State = state
+		if state == "closed" && !wasClosed {
+			p.ClosedAt = &now
+			emittedClosed = true
+		}
+		if state == "open" && wasClosed {
+			p.ClosedAt = nil
+		}
+	}
+	p.UpdatedAt = now
+	if err := f.persistLocked(); err != nil {
+		f.mu.Unlock()
+		return newAPIError(http.StatusInternalServerError, "Internal error")
+	}
+	cp := *p
+	if p.Body != nil {
+		b := *p.Body
+		cp.Body = &b
+	}
+	if p.ClosedAt != nil {
+		t := *p.ClosedAt
+		cp.ClosedAt = &t
+	}
+	f.mu.Unlock()
+	if emittedClosed {
+		payload := prEventPayload(&cp, repo)
+		payload["action"] = "closed"
+		f.emit(Event{Type: "pull_request", Action: "closed", Payload: payload})
+	}
+	writeJSON(rc.w, http.StatusOK, f.prJSON(&cp, repo, rc.base, false))
+	return nil
+}
+
+func (f *Fake) handleListPullFiles(rc *reqCtx) *apiError {
+	repo := f.repoCopy(rc.params["owner"], rc.params["repo"])
+	if repo == nil {
+		return refusalNotFound
+	}
+	pp, apiErr := parsePageParams(rc.r)
+	if apiErr != nil {
+		return apiErr
+	}
+	num, err := strconv.Atoi(rc.params["pull_number"])
+	if err != nil {
+		return refusalNotFound
+	}
+	p := f.pullByNumber(repoKey(repo.Owner, repo.Name), num)
+	if p == nil {
+		return refusalNotFound
+	}
+	_, headSHA, files, err := prDiffInfo(f, repo, p)
+	if err != nil {
+		return newAPIError(http.StatusInternalServerError, "Internal error")
+	}
+	total := len(files)
+	start, end := pageBounds(total, pp)
+	out := make([]any, 0, end-start)
+	for _, df := range files[start:end] {
+		out = append(out, diffEntryMap(df, repo.Owner, repo.Name, headSHA, rc.base))
+	}
+	setLinkHeader(rc.w, rc.r, total, pp)
+	writeJSON(rc.w, http.StatusOK, out)
+	return nil
+}
+
+func (f *Fake) handleListPullCommits(rc *reqCtx) *apiError {
+	repo := f.repoCopy(rc.params["owner"], rc.params["repo"])
+	if repo == nil {
+		return refusalNotFound
+	}
+	pp, apiErr := parsePageParams(rc.r)
+	if apiErr != nil {
+		return apiErr
+	}
+	num, err := strconv.Atoi(rc.params["pull_number"])
+	if err != nil {
+		return refusalNotFound
+	}
+	p := f.pullByNumber(repoKey(repo.Owner, repo.Name), num)
+	if p == nil {
+		return refusalNotFound
+	}
+	mergeBase, headSHA, _, err := prDiffInfo(f, repo, p)
+	if err != nil {
+		return newAPIError(http.StatusInternalServerError, "Internal error")
+	}
+	dir := f.store.repoDir(repo.Owner, repo.Name)
+	shas, err := f.git.revListRange(dir, mergeBase, headSHA)
+	if err != nil {
+		return newAPIError(http.StatusInternalServerError, "Internal error")
+	}
+	total := len(shas)
+	start, end := pageBounds(total, pp)
+	out := make([]any, 0, end-start)
+	for _, sha := range shas[start:end] {
+		info, err := f.git.commitInfo(dir, sha)
+		if err != nil {
+			return newAPIError(http.StatusInternalServerError, "Internal error")
+		}
+		out = append(out, f.commitJSON(repo, info, rc.base))
+	}
+	setLinkHeader(rc.w, rc.r, total, pp)
+	writeJSON(rc.w, http.StatusOK, out)
+	return nil
+}
