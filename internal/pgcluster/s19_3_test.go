@@ -12,7 +12,7 @@ import (
 
 func TestS_19_3_ParallelClustersStaySeparateAndCleanUp(t *testing.T) {
 	shortXDG(t)
-	base := newUnitBase(t, "s19-3")
+	base := nonTempUnitBase(t, "s19-3")
 	aDir := filepath.Join(base, "a")
 	bDir := filepath.Join(base, "b")
 	a := startClusterT(t, aDir, true)

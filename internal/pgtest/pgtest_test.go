@@ -52,25 +52,31 @@ func TestMain(m *testing.M) {
 
 func TestS_19_2_ParallelTestsGetIsolatedClones(t *testing.T) {
 	const workers = 4
-	var ready sync.WaitGroup
-	ready.Add(workers)
-	var allInserted sync.WaitGroup
-	allInserted.Add(workers)
 	var namesMu sync.Mutex
 	names := make(map[string]int, workers)
+	t.Cleanup(func() {
+		namesMu.Lock()
+		defer namesMu.Unlock()
+		if len(names) != workers {
+			t.Errorf("saw %d database names, want %d: %v", len(names), workers, names)
+			return
+		}
+		for name, count := range names {
+			if name == "" || count != 1 {
+				t.Errorf("parallel tests received duplicate or empty database names: %v", names)
+				return
+			}
+		}
+	})
 	for i := 0; i < workers; i++ {
 		i := i
 		t.Run(fmt.Sprintf("worker%d", i), func(t *testing.T) {
+			// No cross-worker barrier: t.Parallel only runs up to -parallel
+			// subtests at once, so waiting for all workers deadlocks when
+			// -parallel is lower than workers. Each worker still inserts a
+			// unique row and verifies its clone sees only that row; if clones
+			// shared state, later workers would see earlier workers' rows.
 			t.Parallel()
-			ready.Done()
-			ready.Wait()
-
-			inserted := false
-			defer func() {
-				if !inserted {
-					allInserted.Done()
-				}
-			}()
 			db := pgtest.NewDB(t)
 			pool := db.Pool(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -81,19 +87,19 @@ func TestS_19_2_ParallelTestsGetIsolatedClones(t *testing.T) {
 				t.Fatalf("insert own row: %v", err)
 			}
 
-			var templateRows int
+			var templateRows, extraRows, ownRows int
 			if err := pool.QueryRow(ctx, "SELECT count(*) FROM template_things WHERE id = 1 AND label = 'from template'").Scan(&templateRows); err != nil {
 				t.Fatalf("query template row: %v", err)
 			}
 			if templateRows != 1 {
 				t.Errorf("template rows = %d, want 1 (clone missing migrated data)", templateRows)
 			}
-			// Wait until every worker has inserted into its own database, then
-			// verify this one still has only its own extra row.
-			allInserted.Done()
-			inserted = true
-			allInserted.Wait()
-			var extraRows int
+			if err := pool.QueryRow(ctx, "SELECT count(*) FROM template_things WHERE id = $1 AND label = $2", 100+i, fmt.Sprintf("w%d", i)).Scan(&ownRows); err != nil {
+				t.Fatalf("query own row: %v", err)
+			}
+			if ownRows != 1 {
+				t.Errorf("own rows = %d, want 1", ownRows)
+			}
 			if err := pool.QueryRow(ctx, "SELECT count(*) FROM template_things WHERE id <> 1").Scan(&extraRows); err != nil {
 				t.Fatalf("count non-template rows: %v", err)
 			}
@@ -103,17 +109,7 @@ func TestS_19_2_ParallelTestsGetIsolatedClones(t *testing.T) {
 
 			namesMu.Lock()
 			names[db.Name]++
-			seen := len(names)
-			unique := true
-			for name, count := range names {
-				if name == "" || count != 1 {
-					unique = false
-				}
-			}
 			namesMu.Unlock()
-			if seen == workers && !unique {
-				t.Errorf("parallel tests received duplicate or empty database names: %v", names)
-			}
 		})
 	}
 }

@@ -272,6 +272,9 @@ func extractTar(dst string, tr *tar.Reader) error {
 				return fmt.Errorf("pgcluster: set mode on %s: %w", name, err)
 			}
 		case tar.TypeSymlink:
+			if filepath.IsAbs(hdr.Linkname) {
+				return fmt.Errorf("pgcluster: symlink %s has absolute target %q", name, hdr.Linkname)
+			}
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 				return fmt.Errorf("pgcluster: create parent of %s: %w", name, err)
 			}

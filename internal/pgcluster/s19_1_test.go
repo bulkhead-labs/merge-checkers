@@ -1,6 +1,7 @@
 package pgcluster
 
 import (
+	"archive/tar"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -117,6 +118,40 @@ func TestS_19_1_EnsureBinariesFetchCacheAndVerify(t *testing.T) {
 			t.Errorf("bin dir = %s", dir)
 		}
 	})
+}
+
+func TestS_19_1_AbsoluteSymlinkIsRejected(t *testing.T) {
+	jar, sha := buildSyntheticJarWith(t, []syntheticTarEntry{
+		{name: "lib/evil", mode: 0o777, link: "/etc/passwd", typ: tar.TypeSymlink},
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(jar)
+	}))
+	defer srv.Close()
+
+	cache := t.TempDir()
+	opts := binaryOptions{
+		CacheBase: cache,
+		Version:   "18.7.0",
+		Arch:      "abs-symlink",
+		JarURL:    srv.URL + "/postgres.jar",
+		SHA256:    sha,
+	}
+	dir, err := ensureBinaries(context.Background(), opts)
+	if err == nil {
+		t.Fatalf("ensureBinaries accepted an absolute symlink entry (dir %s)", dir)
+	}
+	if !strings.Contains(err.Error(), "symlink") || !strings.Contains(err.Error(), "absolute") {
+		t.Fatalf("error = %v, want absolute symlink rejection", err)
+	}
+	if _, err := os.Stat(filepath.Join(cache, "18.7.0-abs-symlink")); !os.IsNotExist(err) {
+		t.Fatalf("rejected jar left an extracted cache directory: %v", err)
+	}
+	for _, entry := range mustReadDir(t, cache) {
+		if strings.HasPrefix(entry, ".extract-") {
+			t.Errorf("rejected jar left extraction staging dir %q", entry)
+		}
+	}
 }
 
 func mustReadDir(t *testing.T, dir string) []string {

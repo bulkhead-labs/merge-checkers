@@ -52,6 +52,41 @@ func newUnitBase(t *testing.T, name string) string {
 	return base
 }
 
+// nonTempUnitBase is newUnitBase when the checkout is outside os.TempDir.
+// If the checkout itself lives under os.TempDir (for example a review clone in
+// /tmp), <repo>/.mc is under temp too, so this relocates the test state to a
+// non-temp directory to keep the S-19-3 "state is not under os.TempDir"
+// assertion meaningful.
+func nonTempUnitBase(t *testing.T, name string) string {
+	t.Helper()
+	base := newUnitBase(t, name)
+	temp := filepath.Clean(os.TempDir())
+	if !underDir(base, temp) {
+		return base
+	}
+	candidates := []string{"/var/tmp"}
+	if home, err := os.UserHomeDir(); err == nil {
+		candidates = append(candidates, home)
+	}
+	for _, root := range candidates {
+		if root == "" {
+			continue
+		}
+		absRoot, err := filepath.Abs(root)
+		if err != nil || absRoot == temp || underDir(absRoot, temp) {
+			continue
+		}
+		dir, err := os.MkdirTemp(absRoot, "mc-"+name+"-")
+		if err != nil {
+			continue
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		return dir
+	}
+	t.Fatalf("cannot create a test state directory outside os.TempDir() (%s)", temp)
+	return ""
+}
+
 func startClusterT(t *testing.T, stateDir string, temporary bool) *Cluster {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -89,7 +124,20 @@ func underDir(path, dir string) bool {
 	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+type syntheticTarEntry struct {
+	name string
+	mode int64
+	body string
+	link string
+	typ  byte
+}
+
 func buildSyntheticJar(t *testing.T) ([]byte, string) {
+	t.Helper()
+	return buildSyntheticJarWith(t, nil)
+}
+
+func buildSyntheticJarWith(t *testing.T, extra []syntheticTarEntry) ([]byte, string) {
 	t.Helper()
 	var xzBuf bytes.Buffer
 	xzWriter, err := xz.NewWriter(&xzBuf)
@@ -97,13 +145,7 @@ func buildSyntheticJar(t *testing.T) ([]byte, string) {
 		t.Fatalf("xz.NewWriter: %v", err)
 	}
 	tw := tar.NewWriter(xzWriter)
-	entries := []struct {
-		name string
-		mode int64
-		body string
-		link string
-		typ  byte
-	}{
+	entries := []syntheticTarEntry{
 		{name: "bin", mode: 0o755, typ: tar.TypeDir},
 		{name: "bin/initdb", mode: 0o755, body: "#!/bin/sh\nexit 0\n", typ: tar.TypeReg},
 		{name: "bin/postgres", mode: 0o755, body: "#!/bin/sh\nexit 0\n", typ: tar.TypeReg},
@@ -113,6 +155,7 @@ func buildSyntheticJar(t *testing.T) ([]byte, string) {
 		{name: "lib/libx.so.1", mode: 0o644, body: "lib\n", typ: tar.TypeReg},
 		{name: "lib/libx.so", mode: 0o777, link: "libx.so.1", typ: tar.TypeSymlink},
 	}
+	entries = append(entries, extra...)
 	for _, e := range entries {
 		hdr := &tar.Header{Name: e.name, Mode: e.mode, Typeflag: e.typ, Linkname: e.link}
 		if e.typ == tar.TypeReg {
