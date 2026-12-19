@@ -1,0 +1,40 @@
+package secrets
+
+import "errors"
+
+// Service names one role with its own encrypted secrets file.
+type Service string
+
+const (
+	Signer Service = "signer"
+	Worker Service = "worker"
+	App    Service = "app"
+)
+
+// AppPrivateKey is the key name holding the GitHub App private key in the
+// signer's secrets file.
+const AppPrivateKey = "github_app_private_key"
+
+// Sentinel errors returned by the secrets packages.
+var (
+	ErrNotFound   = errors.New("secrets: file not found")
+	ErrIdentity   = errors.New("secrets: invalid identity")
+	ErrFormat     = errors.New("secrets: invalid file format")
+	ErrDecrypt    = errors.New("secrets: decryption failed")
+	ErrMissingKey = errors.New("secrets: missing key")
+)
+
+// Valid reports whether s is one of the known services.
+func (s Service) Valid() bool {
+	switch s {
+	case Signer, Worker, App:
+		return true
+	default:
+		return false
+	}
+}
+
+// FileName is the SOPS file name for the service.
+func (s Service) FileName() string {
+	return string(s) + ".sops.yaml"
+}

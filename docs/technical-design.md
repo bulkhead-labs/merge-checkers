@@ -19,7 +19,7 @@ v0.1 is designed and not yet built.
 | [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake, doctor report |
 | [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | Planned | passkeys or hardware keys by policy, release bound to one commit |
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
-| [Secrets and boot](#secrets-and-boot) | Planned | SOPS files per service; TPM unattended, passphrase sealed |
+| [Secrets and boot](#secrets-and-boot) | In progress | SOPS files per service; TPM unattended, passphrase sealed |
 | [Deployment](#deployment) | Planned | compose, locked-down networks, optional gVisor |
 | [Build pipeline](#build-pipeline-and-the-iteration-loop) | In progress | a dedicated build VM, a worktree per task; offline loops; nightly real GitHub |
 
@@ -50,7 +50,8 @@ borrow its ideas for large diffs.
 ```
 cmd/mc/              one binary: all roles and the CLI
 internal/engine/     Decide(): pure function, shared by app and signer
-internal/{api,mcp,signer,github,doctor,webauthn,checks,models,events,store,alerts,secrets}
+internal/{api,mcp,signer,github,doctor,webauthn,checks,models,events,store,alerts}
+internal/secrets/    SOPS+age read path; sopsage/ is the only SOPS importer (linked only by cmd/mc); appkey/ the JWTSigner seam
 internal/ghfake/     the local GitHub fake
 internal/pgcluster/  pinned socket-only Postgres runner (tests, dev)
 internal/pgtest/     one test cluster per package, a cloned database per test
@@ -406,8 +407,24 @@ recovery.
 - **`.env` holds deployment settings, never secrets.** Init writes none there, and
   `mc doctor --host` flags any secret-looking value in a container's
   environment.
-- **No plaintext mode.** Tests use an age key-file keyslot, which is still the
-  encrypted path.
+- **No plaintext mode.** Tests and `mc dev` use an age key-file keyslot, which
+  is still the encrypted path; `mc init` still never writes an unlock key to
+  disk.
+- **The age key-file read path is built** (`internal/secrets`,
+  `internal/secrets/sopsage`, `internal/secrets/appkey`). Each service has one
+  standard SOPS YAML file (`<service>.sops.yaml`) with flat string values,
+  age X25519 recipients only, and every leaf encrypted. The loader takes
+  parsed identities from a regular 0600 identity file supplied by the caller,
+  ignores `SOPS_AGE_KEY` and every other SOPS age environment variable or
+  default path, refuses non-age key types before any network or exec, checks
+  the metadata and every encrypted leaf before decrypting, and compares the
+  MAC in constant time. `sopsage` is the only importer of `getsops/sops`;
+  only `cmd/mc` links it, through an in-process age-only key service.
+  `appkey.JWTSigner` is the sign-this-JWT seam that the v0.5 KMS keyslot
+  fills, and the signer file holds only the App private key. In dev and tests
+  every role runs as one OS user, so mode 0600 keeps key files from other
+  users, not from other roles; #14 and #24 reuse the leak scanner on real role
+  processes.
 - **What it doesn't stop:** root on a running host, where secrets sit in
   memory. The self-host risk statement says so.
 
@@ -616,7 +633,7 @@ compiler; CI caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
 | M1 | **Walking skeleton:** repo, `mc dev`, event log, engine, signer, ghfake core (repos, PRs, check runs, rulesets, an enforcing merge), one path rule | a PR touching `.github/workflows` is held on ghfake and its merge is refused | In progress |
 | M2 | **Keys:** enrollment, sign-in, release, settings proposals approved with keys, virtual-authenticator tests | a held PR is released with a key for one commit, and a new push holds it again | Planned |
 | M3 | **Model checks:** both adapters, capability probe, fake model, the first check's prompt, weights and thresholds | the seeded set is held on two open-weight models | Planned |
-| M4 | **Secrets and deploy:** SOPS keyslots (TPM, YubiKey, passphrase, SSH), sealed boot, compose with network rules and self-test, gVisor overlay, Actions runs | a fresh VM reaches advisory mode in 10 minutes, the self-test passes, and no secret is in plaintext | Planned |
+| M4 | **Secrets and deploy:** SOPS keyslots (TPM, YubiKey, passphrase, SSH), sealed boot, compose with network rules and self-test, gVisor overlay, Actions runs | a fresh VM reaches advisory mode in 10 minutes, the self-test passes, and no secret is in plaintext (age key-file read path landed early in M1, #20) | Planned |
 | M5 | **Real GitHub:** `init` manifest flow, `enforce`, doctor probes, nightly contract run, parity score | the nightly run passes on the test org and reports parity | Planned |
 | M6 | **Alerts and MCP:** signed webhooks and Slack, MCP tools, `doctor --format agent` | an agent fixes a doctor finding through MCP, and its settings change waits for a key | Planned |
 | M7 | **Dogfood and launch:** UI taste rounds, docs and risk statement, the gate on Bulkhead's repos, YubiKey pass, open-sourcing | it gates Bulkhead's repos and holds every seeded PR | Planned |
@@ -633,6 +650,12 @@ compiler; CI caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
   pure-Go backend.
 - **Create the test org** (Abdul, 2026-12-19): the org, the agent account
   as owner, both tokens. The test App follows when M5 needs it.
+- **SOPS dependency weight:** `getsops/sops` adds about 64 MB unstripped
+  (about 44 MB with `-s -w`), about 800 non-standard packages (cloud KMS SDKs,
+  gRPC) and about 470 lines to `go.sum` (495 total); because `cmd/mc` imports
+  `sopsage`, `bin/mc` is now about 54 MB too. At M4, decide whether to keep it
+  or read and write the SOPS format with `filippo.io/age` plus the standard
+  library.
 - **The Enterprise Cloud trial** before launch. (Abdul)
 - **Where the dogfood VM lives:** decided at M7.
 
@@ -642,6 +665,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-19 | The age key-file read path of Secrets (one SOPS file per service, decrypted in memory with injected identities, the App key used only through a sign-this-JWT seam) is built in M1, ahead of M4; other keyslots, sealed boot and runtime secrets stay in M4 | The signer (#14) needs its App key in M1 without plaintext on disk, in env, argv or stdin; SOPS is linked only by cmd/mc |
 | 2026-12-19 | Path rule package (`internal/checks/pathrule`, check `ci-workflow-edits`): matches old and new paths, normalizes path tricks, follows symlinks into protected paths, and holds truncated lists; x/text added for NFKC and case folding | #21: the .github/workflows rule described in M1 and product.md; the standard library has no NFKC |
 | 2026-12-19 | Engine digests and canonical hashes reject invalid UTF-8 and integers outside ±2^53 instead of failing open or replacing bytes; release actions with failing digests/invalid fields are refused with `invalid_action` and signatures with `invalid_signature`; release ordering uses a total field comparison without canonical JSON; `Decision.Passes()` requires a valid, complete `Decide`-produced decision | #11 fix round: a digest error could match a zero digest and count a release, `json.Marshal` UTF-8 replacement collided hashes, and `Passes()` trusted public fields on constructed/unmarshaled decisions |
 | 2026-12-19 | `Decide` takes the subject as a fourth input and reads no clock; release expiry is judged at signing time. Fail-closed readings of open points: the default pass threshold is all required weight; advisory checks carry no weight but their errors hold and approval waits for their verdicts; complete held and needs-person decisions are releasable; releases must be signed at or after the last verdict; duplicate verdicts take the most severe; unreachable thresholds and unreleasable quorums are invalid policy; synced passkeys and initiator releases are off by default | #11: the engine must be pure and deterministic, and the design left these choices open; each reading is the strictest one |
