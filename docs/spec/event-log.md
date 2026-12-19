@@ -92,8 +92,11 @@ Then it compares the last row and hash with the head row:
   `head_mismatch`.
 
 Without `--dsn` the command reads libpq `PG*` environment variables. A DSN
-containing a password, or `PGPASSWORD` set, is refused with exit 2: no
-passwords in flags or environment. Output is one line per org:
+containing `password`, `passfile`, `service` or `servicefile`, or
+`PGPASSWORD`, `PGPASSFILE`, `PGSERVICE` or `PGSERVICEFILE` set, is refused
+with exit 2: no passwords in flags or environment. A password read from the
+default `~/.pgpass` is discarded and never used for authentication. Output is
+one line per org:
 
 ```
 ok org="acme" events=4 head=<64 hex chars>

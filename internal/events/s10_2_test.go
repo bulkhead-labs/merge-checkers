@@ -2,12 +2,14 @@ package events_test
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/pgtest"
 )
@@ -44,6 +46,79 @@ func TestS_10_2_RuntimeRolesCannotMutateEvents(t *testing.T) {
 				expectPgCode(t, err, "42501")
 			})
 		}
+	}
+}
+
+func TestS_10_2_TempTriggerCannotBypassEventLog(t *testing.T) {
+	db := pgtest.NewDB(t)
+	admin := db.Pool(t)
+	app := db.PoolAs(t, roleApp)
+	signer := db.PoolAs(t, roleSigner)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	appendN(t, ctx, app, "acme", 1)
+
+	headSnapshot := func() string {
+		t.Helper()
+		rows, err := admin.Query(ctx, `
+			SELECT org_id, seq, pg_catalog.encode(hash, 'hex'), updated_at
+			FROM public.event_heads
+			ORDER BY org_id`)
+		if err != nil {
+			t.Fatalf("snapshot event_heads: %v", err)
+		}
+		defer rows.Close()
+		var lines []string
+		for rows.Next() {
+			var org, hash string
+			var seq int64
+			var updated time.Time
+			if err := rows.Scan(&org, &seq, &hash, &updated); err != nil {
+				t.Fatalf("scan head: %v", err)
+			}
+			lines = append(lines, org+"|"+strconv.FormatInt(seq, 10)+"|"+hash+"|"+updated.UTC().Format(time.RFC3339Nano))
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatalf("snapshot event_heads: %v", err)
+		}
+		return strings.Join(lines, "\n")
+	}
+	before := headSnapshot()
+
+	for _, tc := range []struct {
+		name string
+		pool *pgxpool.Pool
+	}{
+		{roleApp, app},
+		{roleSigner, signer},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn, err := tc.pool.Acquire(ctx)
+			if err != nil {
+				t.Fatalf("acquire connection: %v", err)
+			}
+			defer conn.Release()
+			_, err = conn.Exec(ctx, `
+				CREATE TEMP TABLE evil (
+					org_id text, seq bigint, at timestamptz, type text,
+					actor text, subject text, writer name, body bytea,
+					prev_hash bytea, hash bytea
+				)`)
+			if err != nil {
+				t.Fatalf("create temp table: %v", err)
+			}
+			_, err = conn.Exec(ctx, `
+				CREATE TRIGGER evil_trig BEFORE INSERT ON evil
+				FOR EACH ROW EXECUTE FUNCTION public.events_before_insert()`)
+			expectPgCode(t, err, "42501")
+		})
+	}
+
+	if after := headSnapshot(); after != before {
+		t.Errorf("event_heads changed after refused TEMP trigger attempt:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	if n := eventCount(t, ctx, admin, "acme"); n != 1 {
+		t.Errorf("event count = %d, want 1", n)
 	}
 }
 
@@ -225,5 +300,87 @@ func TestS_10_2_GrantMatrix(t *testing.T) {
 	}
 	if lockExecPublic {
 		t.Error("PUBLIC can execute mc_lock_head")
+	}
+
+	expectedFuncs := map[string]map[string]bool{
+		"mc_lock_head(text)": {
+			roleApp:    true,
+			roleSigner: true,
+		},
+		"events_before_insert()": {
+			roleApp:    false,
+			roleSigner: false,
+		},
+		"events_refuse_change()": {
+			roleApp:    false,
+			roleSigner: false,
+		},
+		"event_heads_guard()": {
+			roleApp:    false,
+			roleSigner: false,
+		},
+	}
+	frows, err := admin.Query(ctx, `
+		SELECT p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')'
+		FROM pg_catalog.pg_proc p
+		JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+		WHERE n.nspname = 'public' AND p.prokind IN ('f', 'p')
+		ORDER BY 1`)
+	if err != nil {
+		t.Fatalf("list public functions: %v", err)
+	}
+	var foundFuncs []string
+	for frows.Next() {
+		var name string
+		if err := frows.Scan(&name); err != nil {
+			t.Fatalf("scan function name: %v", err)
+		}
+		foundFuncs = append(foundFuncs, name)
+	}
+	if err := frows.Err(); err != nil {
+		t.Fatalf("list public functions: %v", err)
+	}
+	frows.Close()
+
+	seenFuncs := map[string]bool{}
+	for _, fn := range foundFuncs {
+		wantRoles, ok := expectedFuncs[fn]
+		if !ok {
+			t.Errorf("unexpected function %q in public; declare its grants in the grant matrix test", fn)
+			continue
+		}
+		seenFuncs[fn] = true
+		for _, role := range []string{roleApp, roleSigner} {
+			var has bool
+			if err := admin.QueryRow(ctx,
+				`SELECT pg_catalog.has_function_privilege($1::name, $2, 'EXECUTE')`,
+				role, "public."+fn,
+			).Scan(&has); err != nil {
+				t.Fatalf("has_function_privilege(%s, %s, EXECUTE): %v", role, fn, err)
+			}
+			if has != wantRoles[role] {
+				t.Errorf("role %s EXECUTE on %s = %v, want %v", role, fn, has, wantRoles[role])
+			}
+		}
+		var execPublic bool
+		if err := admin.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1
+				FROM pg_catalog.pg_proc p,
+				     pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a
+				WHERE p.pronamespace = 'public'::regnamespace
+				  AND p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')' = $1
+				  AND a.grantee = 0 AND a.privilege_type = 'EXECUTE'
+			)`, fn).Scan(&execPublic); err != nil {
+			t.Fatalf("check PUBLIC execute on %s: %v", fn, err)
+		}
+		if execPublic {
+			t.Errorf("PUBLIC can execute %s", fn)
+		}
+	}
+	for fn := range expectedFuncs {
+		if !seenFuncs[fn] {
+			t.Errorf("expected function %q not found in public", fn)
+		}
 	}
 }

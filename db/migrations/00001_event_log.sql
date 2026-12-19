@@ -219,6 +219,14 @@ GRANT SELECT ON TABLE public.signer_facts TO mc_app, mc_signer;
 REVOKE ALL ON FUNCTION public.mc_lock_head(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.mc_lock_head(text) TO mc_app, mc_signer;
 
+-- Trigger functions default to PUBLIC EXECUTE. Runtime roles must not be able
+-- to attach them to their own TEMP tables and run the SECURITY DEFINER body
+-- outside the public.events insert path. Trigger execution itself does not
+-- require the invoking role to hold EXECUTE.
+REVOKE ALL ON FUNCTION public.events_before_insert() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.events_refuse_change() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.event_heads_guard() FROM PUBLIC;
+
 -- +goose Down
 -- No destructive down migration: a migration never drops the event log.
 SELECT 1;

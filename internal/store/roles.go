@@ -29,7 +29,7 @@ type Roles struct {
 var DefaultRoles = Roles{Owner: RoleOwner, App: RoleApp, Signer: RoleSigner}
 
 // EnsureRoles creates the default roles if missing and fails closed if an
-// existing role has dangerous attributes or is a member of mc_owner.
+// existing role has dangerous attributes or belongs to any other role.
 func EnsureRoles(ctx context.Context, conn *pgx.Conn) error {
 	return EnsureRolesNamed(ctx, conn, DefaultRoles)
 }
@@ -48,16 +48,17 @@ func EnsureRolesNamed(ctx context.Context, conn *pgx.Conn, roles Roles) error {
 	}
 
 	type roleRow struct {
-		name       string
-		super      bool
-		createRole bool
-		createDB   bool
-		bypassRLS  bool
-		canLogin   bool
+		name        string
+		super       bool
+		createRole  bool
+		createDB    bool
+		replication bool
+		bypassRLS   bool
+		canLogin    bool
 	}
 	existing := map[string]roleRow{}
 	rows, err := conn.Query(ctx, `
-		SELECT rolname, rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, rolcanlogin
+		SELECT rolname, rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, rolcanlogin
 		FROM pg_catalog.pg_roles
 		WHERE rolname = ANY($1::text[])`, names)
 	if err != nil {
@@ -65,7 +66,7 @@ func EnsureRolesNamed(ctx context.Context, conn *pgx.Conn, roles Roles) error {
 	}
 	for rows.Next() {
 		var r roleRow
-		if err := rows.Scan(&r.name, &r.super, &r.createRole, &r.createDB, &r.bypassRLS, &r.canLogin); err != nil {
+		if err := rows.Scan(&r.name, &r.super, &r.createRole, &r.createDB, &r.replication, &r.bypassRLS, &r.canLogin); err != nil {
 			rows.Close()
 			return fmt.Errorf("store: scan role: %w", err)
 		}
@@ -85,24 +86,43 @@ func EnsureRolesNamed(ctx context.Context, conn *pgx.Conn, roles Roles) error {
 			return fmt.Errorf("store: role %s has CREATEROLE; refusing", r.name)
 		case r.createDB:
 			return fmt.Errorf("store: role %s has CREATEDB; refusing", r.name)
+		case r.replication:
+			return fmt.Errorf("store: role %s has REPLICATION; refusing", r.name)
 		case r.bypassRLS:
 			return fmt.Errorf("store: role %s has BYPASSRLS; refusing", r.name)
 		case !r.canLogin:
 			return fmt.Errorf("store: role %s is not LOGIN; refusing", r.name)
 		}
 	}
-	for _, name := range []string{roles.App, roles.Signer} {
+	for _, name := range names {
 		if _, ok := existing[name]; !ok {
 			continue
 		}
-		var member bool
-		if err := conn.QueryRow(ctx,
-			`SELECT pg_catalog.pg_has_role($1::name, $2::name, 'MEMBER')`, name, roles.Owner,
-		).Scan(&member); err != nil {
-			return fmt.Errorf("store: check membership of %s in %s: %w", name, roles.Owner, err)
+		qrows, err := conn.Query(ctx, `
+			SELECT r.rolname
+			FROM pg_catalog.pg_roles r
+			WHERE r.rolname <> $1
+			  AND pg_catalog.pg_has_role($1::name, r.rolname, 'MEMBER')
+			ORDER BY r.rolname`, name)
+		if err != nil {
+			return fmt.Errorf("store: check memberships of %s: %w", name, err)
 		}
-		if member {
-			return fmt.Errorf("store: role %s is a member of %s; refusing", name, roles.Owner)
+		var members []string
+		for qrows.Next() {
+			var member string
+			if err := qrows.Scan(&member); err != nil {
+				qrows.Close()
+				return fmt.Errorf("store: scan membership of %s: %w", name, err)
+			}
+			members = append(members, member)
+		}
+		if err := qrows.Err(); err != nil {
+			qrows.Close()
+			return fmt.Errorf("store: check memberships of %s: %w", name, err)
+		}
+		qrows.Close()
+		if len(members) > 0 {
+			return fmt.Errorf("store: role %s is a member of %s; refusing", name, strings.Join(members, ", "))
 		}
 	}
 

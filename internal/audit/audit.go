@@ -35,23 +35,33 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	if _, set := os.LookupEnv("PGPASSWORD"); set {
-		fmt.Fprintln(stderr, "mc audit verify: PGPASSWORD must not be set; passwords are not allowed in the environment")
-		return 2
+	for _, name := range []string{"PGPASSWORD", "PGPASSFILE", "PGSERVICE", "PGSERVICEFILE"} {
+		if _, set := os.LookupEnv(name); set {
+			fmt.Fprintf(stderr, "mc audit verify: %s must not be set; passwords and service files are not allowed in the environment\n", name)
+			return 2
+		}
 	}
 	if *dsn != "" {
-		has, err := dsnHasPassword(*dsn)
+		key, found, err := dsnForbiddenKey(*dsn)
 		if err != nil {
 			fmt.Fprintln(stderr, "mc audit verify: invalid --dsn")
 			return 2
 		}
-		if has {
-			fmt.Fprintln(stderr, "mc audit verify: --dsn must not contain a password")
+		if found {
+			fmt.Fprintf(stderr, "mc audit verify: --dsn must not contain %s\n", key)
 			return 2
 		}
 	}
 
-	pool, err := pgxpool.New(ctx, *dsn)
+	poolCfg, err := pgxpool.ParseConfig(*dsn)
+	if err != nil {
+		fmt.Fprintf(stderr, "mc audit verify: connect: %v\n", err)
+		return 2
+	}
+	// pgx reads ~/.pgpass by default during ParseConfig. Refuse to use any
+	// password supplied that way; connections must authenticate without one.
+	poolCfg.ConnConfig.Password = ""
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		fmt.Fprintf(stderr, "mc audit verify: connect: %v\n", err)
 		return 2
@@ -87,32 +97,42 @@ func writeUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage: mc audit verify [--org ORG] [--dsn CONNINFO]")
 }
 
-// dsnHasPassword reports whether a libpq conninfo or URL contains a password
-// keyword. It inspects the raw string so no environment or pgpass defaults
-// can hide a password supplied in the flag.
-func dsnHasPassword(dsn string) (bool, error) {
+// forbiddenDSNKeys are connection string parameters that could supply a
+// password or load settings (including a password) from a file.
+var forbiddenDSNKeys = map[string]bool{
+	"password":    true,
+	"passfile":    true,
+	"service":     true,
+	"servicefile": true,
+}
+
+// dsnForbiddenKey reports whether a libpq conninfo or URL contains a password
+// or password-source keyword. It inspects the raw string so no environment or
+// pgpass defaults can hide a password supplied in the flag.
+func dsnForbiddenKey(dsn string) (string, bool, error) {
 	trimmed := strings.TrimSpace(dsn)
 	if strings.HasPrefix(trimmed, "postgres://") || strings.HasPrefix(trimmed, "postgresql://") {
 		u, err := url.Parse(trimmed)
 		if err != nil {
-			return false, err
+			return "", false, err
 		}
 		if u.User != nil {
 			if _, has := u.User.Password(); has {
-				return true, nil
+				return "password", true, nil
 			}
 		}
 		for key := range u.Query() {
-			if strings.EqualFold(key, "password") {
-				return true, nil
+			lower := strings.ToLower(key)
+			if forbiddenDSNKeys[lower] {
+				return lower, true, nil
 			}
 		}
-		return false, nil
+		return "", false, nil
 	}
-	return conninfoHasPassword(trimmed)
+	return conninfoForbiddenKey(trimmed)
 }
 
-func conninfoHasPassword(s string) (bool, error) {
+func conninfoForbiddenKey(s string) (string, bool, error) {
 	i := 0
 	for i < len(s) {
 		for i < len(s) && isSpace(s[i]) {
@@ -127,28 +147,27 @@ func conninfoHasPassword(s string) (bool, error) {
 		}
 		key := s[keyStart:i]
 		if key == "" {
-			return false, errors.New("empty conninfo key")
+			return "", false, errors.New("empty conninfo key")
 		}
 		for i < len(s) && isSpace(s[i]) {
 			i++
 		}
 		if i >= len(s) || s[i] != '=' {
-			return false, errors.New("missing = in conninfo")
+			return "", false, errors.New("missing = in conninfo")
 		}
 		i++
 		for i < len(s) && isSpace(s[i]) {
 			i++
 		}
-		value, err := readConninfoValue(s, &i)
-		if err != nil {
-			return false, err
+		if _, err := readConninfoValue(s, &i); err != nil {
+			return "", false, err
 		}
-		if strings.EqualFold(key, "password") {
-			return true, nil
+		lower := strings.ToLower(key)
+		if forbiddenDSNKeys[lower] {
+			return lower, true, nil
 		}
-		_ = value
 	}
-	return false, nil
+	return "", false, nil
 }
 
 func readConninfoValue(s string, i *int) (string, error) {

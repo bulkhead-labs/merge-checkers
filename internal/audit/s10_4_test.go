@@ -23,17 +23,19 @@ var fixedTime = time.Date(2026, 12, 19, 12, 0, 0, 123456000, time.UTC)
 
 func withoutPGPASSWORD(t *testing.T) {
 	t.Helper()
-	old, had := os.LookupEnv("PGPASSWORD")
-	if err := os.Unsetenv("PGPASSWORD"); err != nil {
-		t.Fatalf("unset PGPASSWORD: %v", err)
-	}
-	t.Cleanup(func() {
-		if had {
-			_ = os.Setenv("PGPASSWORD", old)
-		} else {
-			_ = os.Unsetenv("PGPASSWORD")
+	for _, name := range []string{"PGPASSWORD", "PGPASSFILE", "PGSERVICE", "PGSERVICEFILE"} {
+		old, had := os.LookupEnv(name)
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatalf("unset %s: %v", name, err)
 		}
-	})
+		t.Cleanup(func() {
+			if had {
+				_ = os.Setenv(name, old)
+			} else {
+				_ = os.Unsetenv(name)
+			}
+		})
+	}
 }
 
 func appendAuditEvents(t *testing.T, ctx context.Context, pool *pgxpool.Pool, org string, n int) {
@@ -188,6 +190,36 @@ func TestS_10_4_CLIRefusesPasswordAndBadUsage(t *testing.T) {
 			want: "password",
 		},
 		{
+			name: "keyword dsn passfile",
+			args: []string{"--dsn", "host=/nonexistent user=postgres dbname=x passfile=/tmp/pgpass"},
+			want: "passfile",
+		},
+		{
+			name: "url query passfile",
+			args: []string{"--dsn", "postgres://user@127.0.0.1:1/db?passfile=/tmp/pgpass"},
+			want: "passfile",
+		},
+		{
+			name: "url query percent-encoded passfile",
+			args: []string{"--dsn", "postgres://user@127.0.0.1:1/db?pass%66ile=/tmp/pgpass"},
+			want: "passfile",
+		},
+		{
+			name: "keyword dsn service",
+			args: []string{"--dsn", "host=/nonexistent user=postgres dbname=x service=prod"},
+			want: "service",
+		},
+		{
+			name: "url query service",
+			args: []string{"--dsn", "postgres://user@127.0.0.1:1/db?service=prod"},
+			want: "service",
+		},
+		{
+			name: "keyword dsn servicefile",
+			args: []string{"--dsn", "host=/nonexistent user=postgres dbname=x servicefile=/tmp/pg_service.conf"},
+			want: "servicefile",
+		},
+		{
 			name: "unknown flag",
 			args: []string{"--bogus"},
 			want: "usage",
@@ -219,18 +251,20 @@ func TestS_10_4_CLIRefusesPasswordAndBadUsage(t *testing.T) {
 		})
 	}
 
-	t.Run("PGPASSWORD set", func(t *testing.T) {
-		t.Setenv("PGPASSWORD", "secret")
-		var stdout, stderr bytes.Buffer
-		code := audit.Run(ctx, []string{"--dsn", "host=/nonexistent user=postgres dbname=x"}, &stdout, &stderr)
-		if code != 2 {
-			t.Errorf("exit code = %d, want 2; stderr=%q", code, stderr.String())
-		}
-		if stdout.Len() != 0 {
-			t.Errorf("stdout = %q, want empty", stdout.String())
-		}
-		if !strings.Contains(stderr.String(), "PGPASSWORD") {
-			t.Errorf("stderr = %q, want mention of PGPASSWORD", stderr.String())
-		}
-	})
+	for _, name := range []string{"PGPASSWORD", "PGPASSFILE", "PGSERVICE", "PGSERVICEFILE"} {
+		t.Run(name+" set", func(t *testing.T) {
+			t.Setenv(name, "secret")
+			var stdout, stderr bytes.Buffer
+			code := audit.Run(ctx, []string{"--dsn", "host=/nonexistent user=postgres dbname=x"}, &stdout, &stderr)
+			if code != 2 {
+				t.Errorf("exit code = %d, want 2; stderr=%q", code, stderr.String())
+			}
+			if stdout.Len() != 0 {
+				t.Errorf("stdout = %q, want empty", stdout.String())
+			}
+			if !strings.Contains(stderr.String(), name) {
+				t.Errorf("stderr = %q, want mention of %s", stderr.String(), name)
+			}
+		})
+	}
 }

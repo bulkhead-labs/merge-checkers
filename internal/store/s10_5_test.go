@@ -187,8 +187,8 @@ func TestS_10_5_EnsureRolesIdempotentAndStrict(t *testing.T) {
 	t.Cleanup(func() {
 		cctx, ccancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer ccancel()
-		for _, name := range cleanup {
-			_, _ = pool.Exec(cctx, "DROP ROLE IF EXISTS "+pgx.Identifier{name}.Sanitize())
+		for i := len(cleanup) - 1; i >= 0; i-- {
+			_, _ = pool.Exec(cctx, "DROP ROLE IF EXISTS "+pgx.Identifier{cleanup[i]}.Sanitize())
 		}
 	})
 	create := func(name, attrs string) {
@@ -214,16 +214,16 @@ func TestS_10_5_EnsureRolesIdempotentAndStrict(t *testing.T) {
 		t.Fatalf("EnsureRolesNamed second run: %v", err)
 	}
 	for _, name := range []string{owner, app, signer} {
-		var super, createRole, createDB, bypass, canLogin bool
+		var super, createRole, createDB, replication, bypass, canLogin bool
 		if err := pool.QueryRow(ctx, `
-			SELECT rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, rolcanlogin
+			SELECT rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, rolcanlogin
 			FROM pg_roles WHERE rolname = $1`, name,
-		).Scan(&super, &createRole, &createDB, &bypass, &canLogin); err != nil {
+		).Scan(&super, &createRole, &createDB, &replication, &bypass, &canLogin); err != nil {
 			t.Fatalf("inspect scratch role %s: %v", name, err)
 		}
-		if super || createRole || createDB || bypass || !canLogin {
-			t.Errorf("role %s attributes super=%v createrole=%v createdb=%v bypassrls=%v login=%v",
-				name, super, createRole, createDB, bypass, canLogin)
+		if super || createRole || createDB || replication || bypass || !canLogin {
+			t.Errorf("role %s attributes super=%v createrole=%v createdb=%v replication=%v bypassrls=%v login=%v",
+				name, super, createRole, createDB, replication, bypass, canLogin)
 		}
 	}
 
@@ -255,6 +255,65 @@ func TestS_10_5_EnsureRolesIdempotentAndStrict(t *testing.T) {
 		return store.EnsureRolesNamed(ctx, c, memberRoles)
 	}); err == nil {
 		t.Error("EnsureRolesNamed accepted a role that is a member of mc_owner")
+	}
+
+	repl := roleName("repl")
+	create(repl, " LOGIN REPLICATION")
+	replRoles := store.Roles{Owner: roleName("replowner"), App: repl, Signer: roleName("replsigner")}
+	if err := withAdminConn(ctx, t, pool, func(c *pgx.Conn) error {
+		return store.EnsureRolesNamed(ctx, c, replRoles)
+	}); err == nil {
+		t.Error("EnsureRolesNamed accepted a role with REPLICATION")
+	} else if !strings.Contains(err.Error(), "REPLICATION") {
+		t.Errorf("error = %v, want mention of REPLICATION", err)
+	}
+
+	privMember := roleName("privmember")
+	create(privMember, " LOGIN")
+	if _, err := pool.Exec(ctx, "GRANT pg_write_all_data TO "+pgx.Identifier{privMember}.Sanitize()); err != nil {
+		t.Fatalf("grant pg_write_all_data to scratch role: %v", err)
+	}
+	privRoles := store.Roles{Owner: roleName("privowner"), App: privMember, Signer: roleName("privsigner")}
+	if err := withAdminConn(ctx, t, pool, func(c *pgx.Conn) error {
+		return store.EnsureRolesNamed(ctx, c, privRoles)
+	}); err == nil {
+		t.Error("EnsureRolesNamed accepted a role that is a member of pg_write_all_data")
+	} else if !strings.Contains(err.Error(), "pg_write_all_data") {
+		t.Errorf("error = %v, want mention of pg_write_all_data", err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		// granted is granted to member; create granted first so reverse-order
+		// cleanup drops member before granted.
+		granted string
+		member  string
+	}{
+		{"app-member-of-signer", roleName("crosssigner"), roleName("crossapp")},
+		{"signer-member-of-app", roleName("crossapp2"), roleName("crosssigner2")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			granted := tc.granted
+			member := tc.member
+			create(granted, " LOGIN")
+			create(member, " LOGIN")
+			if _, err := pool.Exec(ctx,
+				"GRANT "+pgx.Identifier{granted}.Sanitize()+" TO "+pgx.Identifier{member}.Sanitize(),
+			); err != nil {
+				t.Fatalf("grant %s to %s: %v", granted, member, err)
+			}
+			roles := store.Roles{Owner: roleName("crossowner"), App: member, Signer: granted}
+			if tc.name == "signer-member-of-app" {
+				roles.App, roles.Signer = granted, member
+			}
+			if err := withAdminConn(ctx, t, pool, func(c *pgx.Conn) error {
+				return store.EnsureRolesNamed(ctx, c, roles)
+			}); err == nil {
+				t.Errorf("EnsureRolesNamed accepted %s", tc.name)
+			} else if !strings.Contains(err.Error(), "member of") {
+				t.Errorf("error = %v, want mention of membership", err)
+			}
+		})
 	}
 }
 

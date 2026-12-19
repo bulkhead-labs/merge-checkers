@@ -221,6 +221,8 @@ func TestS_10_1_RefusesNonCanonicalInput(t *testing.T) {
 		{"below -(2^53)", "acme", events.Draft{Type: "fixture.added", Actor: "a", Subject: "s", Payload: map[string]any{"x": int64(-9007199254740993)}}},
 		{"invalid utf8", "acme", events.Draft{Type: "fixture.added", Actor: "\xff", Subject: "s", Payload: map[string]any{}}},
 		{"duplicate key", "acme", events.Draft{Type: "fixture.added", Actor: "a", Subject: "s", Payload: json.RawMessage(`{"a":1,"a":2}`)}},
+		{"lone high surrogate", "acme", events.Draft{Type: "fixture.added", Actor: "a", Subject: "s", Payload: json.RawMessage(`{"x":"\ud800"}`)}},
+		{"lone low surrogate", "acme", events.Draft{Type: "fixture.added", Actor: "a", Subject: "s", Payload: json.RawMessage(`{"x":"\udc00"}`)}},
 		{"non-object payload", "acme", events.Draft{Type: "fixture.added", Actor: "a", Subject: "s", Payload: []any{1}}},
 		{"bad type", "acme", events.Draft{Type: "BadType", Actor: "a", Subject: "s", Payload: map[string]any{}}},
 		{"empty org", "", draftFixture(2)},
@@ -246,6 +248,11 @@ func TestS_10_1_RefusesNonCanonicalInput(t *testing.T) {
 				t.Errorf("event count = %d, want 1", n)
 			}
 		})
+	}
+
+	rawBody := []byte(`{"v":1,"org":"acme","seq":1,"at":"2026-12-19T12:00:00.000000Z","type":"fixture.added","actor":"a","subject":"s","writer":"mc_app","payload":{"x":"\ud800"}}`)
+	if _, err := events.Decode(rawBody); err == nil {
+		t.Error("Decode accepted a body with a lone surrogate escape")
 	}
 }
 

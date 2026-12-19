@@ -19,9 +19,10 @@ import (
 const maxSafeInteger = uint64(1) << 53
 
 var (
-	errFloat       = errors.New("jcs: non-integer number")
-	errOutOfRange  = errors.New("jcs: integer outside +/-2^53")
-	errInvalidUTF8 = errors.New("jcs: invalid UTF-8 string")
+	errFloat         = errors.New("jcs: non-integer number")
+	errOutOfRange    = errors.New("jcs: integer outside +/-2^53")
+	errInvalidUTF8   = errors.New("jcs: invalid UTF-8 string")
+	errLoneSurrogate = errors.New("jcs: lone UTF-16 surrogate escape")
 )
 
 // Marshal canonicalizes the JSON encoding of v. Struct fields follow their
@@ -132,6 +133,9 @@ func Canonicalize(raw []byte) ([]byte, error) {
 	if !utf8.Valid(raw) {
 		return nil, errInvalidUTF8
 	}
+	if err := CheckSurrogates(raw); err != nil {
+		return nil, err
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var v any
@@ -146,6 +150,86 @@ func Canonicalize(raw []byte) ([]byte, error) {
 		return nil, err
 	}
 	return marshalValue(v)
+}
+
+// CheckSurrogates refuses unpaired UTF-16 surrogate escapes in JSON strings.
+// encoding/json silently replaces them with U+FFFD, which would let distinct
+// inputs canonicalize to the same bytes.
+func CheckSurrogates(data []byte) error {
+	inString := false
+	for i := 0; i < len(data); {
+		c := data[i]
+		if !inString {
+			if c == '"' {
+				inString = true
+			}
+			i++
+			continue
+		}
+		switch c {
+		case '"':
+			inString = false
+			i++
+		case '\\':
+			if i+1 >= len(data) {
+				return errors.New("jcs: truncated string escape")
+			}
+			if data[i+1] != 'u' {
+				i += 2
+				continue
+			}
+			if i+6 > len(data) {
+				return errors.New("jcs: truncated unicode escape")
+			}
+			u, ok := parseHex4(data[i+2 : i+6])
+			if !ok {
+				return errors.New("jcs: invalid unicode escape")
+			}
+			switch {
+			case u >= 0xD800 && u <= 0xDBFF:
+				if i+12 > len(data) || data[i+6] != '\\' || data[i+7] != 'u' {
+					return errLoneSurrogate
+				}
+				lo, ok := parseHex4(data[i+8 : i+12])
+				if !ok {
+					return errors.New("jcs: invalid unicode escape")
+				}
+				if lo < 0xDC00 || lo > 0xDFFF {
+					return errLoneSurrogate
+				}
+				i += 12
+			case u >= 0xDC00 && u <= 0xDFFF:
+				return errLoneSurrogate
+			default:
+				i += 6
+			}
+		default:
+			i++
+		}
+	}
+	return nil
+}
+
+func parseHex4(b []byte) (uint16, bool) {
+	if len(b) != 4 {
+		return 0, false
+	}
+	var v uint16
+	for _, c := range b {
+		var nibble uint16
+		switch {
+		case c >= '0' && c <= '9':
+			nibble = uint16(c - '0')
+		case c >= 'a' && c <= 'f':
+			nibble = uint16(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			nibble = uint16(c-'A') + 10
+		default:
+			return 0, false
+		}
+		v = v<<4 | nibble
+	}
+	return v, true
 }
 
 func marshalValue(v any) ([]byte, error) {
