@@ -5,6 +5,8 @@
 *.test
 *.out
 coverage.*
+# Per-task local state (Postgres clusters, dev stacks)
+/.mc/
 # UI
 node_modules/
 web/dist/

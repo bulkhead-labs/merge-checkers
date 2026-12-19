@@ -24,3 +24,8 @@ make build                # writes bin/mc
 ./bin/mc help
 make check
 ```
+
+Tests that need Postgres use the pinned, socket-only `pgtest` harness (no root
+or Docker). The first run downloads about 15 MB to `~/.cache/mc/postgres`; later
+runs are offline, and per-task state lives in `.mc/` (gitignored). `make race`
+is CI-only because the build VM has no C compiler.

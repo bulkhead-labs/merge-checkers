@@ -74,6 +74,18 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   `scripts/install-make.sh` if `make` is missing.
 - `make check`: formatting, `go vet`, OpenAPI validation and tests; must pass
   before every PR (rule 4).
+- Tests that need Postgres use `pgtest`, the pinned socket-only harness in
+  `internal/pgtest` and `internal/pgcluster` (no root, no Docker). Opt in per
+  package:
+  ```go
+  func TestMain(m *testing.M) { pgtest.Main(m, pgtest.Options{}) }
+  ```
+  then `db := pgtest.NewDB(t)` and `pool := db.Pool(t)`. The first run
+  downloads about 15 MB to `~/.cache/mc/postgres`; later runs are offline.
+  Per-task state lives under `.mc/` (gitignored). Tests never skip for a
+  missing database.
+- `make race` runs the race detector; it needs a C compiler and is CI-only
+  (the build VM has no C compiler).
 - `make build`: builds `bin/mc`. `make fmt` rewrites Go files.
 - `make e2e` and `mc dev` arrive with #16.
 - Milestones M1 to M7 on GitHub follow the build order in the technical
