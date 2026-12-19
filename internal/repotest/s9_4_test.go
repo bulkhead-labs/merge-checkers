@@ -154,10 +154,23 @@ func TestS_9_4_CIWorkflowIsOneCheapCheckJob(t *testing.T) {
 		t.Error("workflow does not use actions/setup-go")
 	}
 
-	last := stringMap(t, steps[len(steps)-1], "jobs.check.steps last")
-	run, ok := last["run"].(string)
-	if !ok || strings.TrimSpace(run) != "make check" {
-		t.Errorf("last step run = %v, want make check", last["run"])
+	var runSteps []string
+	for i, stepRaw := range steps {
+		step := stringMap(t, stepRaw, "jobs.check.steps")
+		if run, ok := step["run"].(string); ok {
+			runSteps = append(runSteps, strings.TrimSpace(run))
+			if step["uses"] != nil {
+				t.Errorf("step %d has both run and uses", i)
+			}
+		}
+	}
+	// One cheap job: make check, then the race detector (CI-only on the build
+	// VM); no other shell steps.
+	if len(runSteps) == 0 || runSteps[0] != "make check" {
+		t.Errorf("run steps = %v, want make check first", runSteps)
+	}
+	if len(runSteps) > 2 || (len(runSteps) == 2 && runSteps[1] != "make race") {
+		t.Errorf("run steps = %v, want only make check and optionally make race after it", runSteps)
 	}
 }
 

@@ -52,6 +52,9 @@ cmd/mc/              one binary: all roles and the CLI
 internal/engine/     Decide(): pure function, shared by app and signer
 internal/{api,mcp,signer,github,doctor,webauthn,checks,models,events,store,alerts,secrets}
 internal/ghfake/     the local GitHub fake
+internal/pgcluster/  pinned socket-only Postgres runner (tests, dev)
+internal/pgtest/     one test cluster per package, a cloned database per test
+.mc/                 gitignored per-task state (Postgres data, logs, sockets)
 api/openapi.yaml     db/migrations/     web/ (SPA)     e2e/ (Playwright)
 evals/seeded/        deploy/compose/    docs/ (design, process, spec/)
 scripts/             no-root developer setup
@@ -455,7 +458,7 @@ against it (M5), and in nightly CI. The workflow itself is in [`process.md`](pro
 | Work | Runs on | State |
 | --- | --- | --- |
 | Coding agents | a dedicated build VM, which is the boundary; each task in its own git worktree, removed when the PR merges; an open-source harness; the repo stays harness-neutral | none; everything lives in git and issues |
-| Inner and stack loops | in the task's worktree: `mc dev` runs every role as a process with ghfake, the fake model and the task's own Postgres database and ports; no Docker needed | none |
+| Inner and stack loops | in the task's worktree: `mc dev` runs every role as a process with ghfake, the fake model and the task's own Postgres database and ports, using the pinned socket-only Postgres harness; no Docker needed | none |
 | `make check` on every PR and push to `main` | GitHub Actions, one job `check` on ubuntu-latest, 10-minute cap | none |
 | Compose, network self-test, gVisor | GitHub Actions, on PRs touching `deploy/` and nightly | none |
 | Real-GitHub contract run and live evals | GitHub Actions nightly, with the test-org token and a capped model key as Actions secrets | recordings committed back |
@@ -478,6 +481,28 @@ against it (M5), and in nightly CI. The workflow itself is in [`process.md`](pro
   build VM.
 - **Taste reviews:** each UI PR carries Playwright screenshots at 2x and a
   short recording; `mc demo` runs anywhere for an interactive look.
+
+### Test Postgres
+
+Tests and `mc dev` run Postgres 18.7.0 from pinned zonky
+`embedded-postgres-binaries` jars, each jar's sha256 pinned in
+`internal/pgcluster/pins.go`. The first fetch (about 15 MB) is cached under
+`~/.cache/mc/postgres` (`${XDG_CACHE_HOME:-~/.cache}/mc/postgres`, flocked so
+parallel packages fetch once) and later runs are offline. An in-repo runner
+starts `initdb` and `postgres` directly, without a daemonizing library: each
+cluster is socket-only in a 0700 directory `$XDG_RUNTIME_DIR/mc-<hash>`, under
+the 107-byte socket limit, trusts only local socket connections, and opens no
+TCP port. Task state lives under gitignored `.mc/<name>/`; an owner `flock` and
+the data directory's own `postmaster.pid` reclaim a dead cluster, never
+matching processes by name, and `Pdeathsig` stops Postgres when its parent is
+killed with `kill -9`.
+
+A package opts into `pgtest` with
+`func TestMain(m *testing.M) { pgtest.Main(m, pgtest.Options{}) }`; each test
+gets its own database cloned from a once-migrated `mc_template` (roles are
+created once at cluster bootstrap). Tests never skip for a missing database.
+`make race` runs with cgo and is CI-only because the build VM has no C
+compiler; CI caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
 
 ### The loop
 
@@ -553,7 +578,8 @@ against it (M5), and in nightly CI. The workflow itself is in [`process.md`](pro
 
 - **The parallel-stack check:** confirm `mc dev` runs several stacks side by
   side on the build VM without port or database clashes; measure memory per
-  task.
+  task. A test Postgres cluster is about 35 MB RSS (postmaster plus 8 aux
+  processes), measured by #19; the stack half stays with #24.
 - **`mc demo` and `git` in the distroless image:** `mc demo` runs against
   ghfake, which uses the system `git`, but the distroless image has no `git`.
   Decide when `mc demo` is built: add `git` to the demo image, or use a
@@ -569,6 +595,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-19 | Test and dev Postgres comes from pinned zonky binaries via an in-repo runner (no Docker, no daemonizing library); tests use Postgres 18 and compose (M4) pins the same major; race tests are CI-only | #19: no root or Docker on the build VM, and stability under parallel tasks |
 | 2026-12-19 | ghfake encodes responses with its own GitHub-shaped types instead of go-github's structs | #12: go-github's `omitempty` pointers drop required `null` fields, so its structs can't produce valid GitHub responses; go-github stays the test client |
 | 2026-12-19 | ghfake backs repos by bare git repositories through the system `git` instead of go-git | #12: diff fidelity and receive-pack behaviour match GitHub's git, and the system `git` is already present on the build VM and CI |
 | 2026-12-19 | CI runs `make check` on PRs and pushes to `main` in one `check` job; `scripts/` and `.github/workflows/` join the layout | #9 S-9-4/S-9-6: the pipeline described PR CI but not the job, and the repo scaffold exists now |
