@@ -251,15 +251,10 @@ func pktLine(s string) string {
 }
 
 func (f *Fake) serveInfoRefs(w http.ResponseWriter, r *http.Request, repo *Repo, service string) {
-	dir := f.store.repoDir(repo.Owner, repo.Name)
-	var out []byte
-	var err error
-	extra := gitProtocolEnv(r)
+	out, err := f.advertiseGitRefs(repo, service, gitProtocolEnv(r))
 	if service == "git-upload-pack" {
-		out, _, err = f.git.run("", nil, extra, "upload-pack", "--stateless-rpc", "--advertise-refs", dir)
 		w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
 	} else {
-		out, _, err = f.git.run("", nil, extra, "receive-pack", "--stateless-rpc", "--advertise-refs", dir)
 		w.Header().Set("Content-Type", "application/x-git-receive-pack-advertisement")
 	}
 	if err != nil {
@@ -297,34 +292,33 @@ func (f *Fake) serveReceivePack(w http.ResponseWriter, r *http.Request, repo *Re
 		writeAPIError(w, newAPIError(http.StatusBadRequest, "bad request body"))
 		return
 	}
-	updates, caps, err := parseReceivePackCommands(data)
+	updates, caps, packOffset, err := parseReceivePackCommandsAt(data)
 	if err != nil {
 		writeAPIError(w, newAPIError(http.StatusBadRequest, "bad receive-pack request"))
 		return
 	}
-	refusals := f.authorizePush(actor, repo, updates)
-	if len(refusals) > 0 {
-		// Answer in receive-pack report-status format before git sees objects.
+	res := f.updateRefs(repo, refUpdateCtx{
+		Actor:          actor,
+		Path:           "push",
+		PushData:       data,
+		PushPackOffset: packOffset,
+		PushExtraEnv:   gitProtocolEnv(r),
+	}, updates)
+	if res.Err != nil {
+		writeAPIError(w, res.Err)
+		return
+	}
+	if len(res.Refusals) > 0 {
 		w.Header().Set("Content-Type", "application/x-git-receive-pack-result")
 		w.Header().Set("Cache-Control", "no-cache")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(buildReceiveReport(updates, refusals, caps)))
-		return
-	}
-	dir := f.store.repoDir(repo.Owner, repo.Name)
-	unlock := f.repoLock(repoKey(repo.Owner, repo.Name))
-	defer unlock()
-	out, errOut, err := f.git.run("", data, gitProtocolEnv(r), "receive-pack", "--stateless-rpc", dir)
-	if err != nil {
-		_ = errOut
-		writeAPIError(w, newAPIError(http.StatusInternalServerError, "git receive-pack failed"))
+		_, _ = w.Write([]byte(buildReceiveReport(updates, res.Refusals, caps)))
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-git-receive-pack-result")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(out)
-	f.afterPush(repo, updates, actor)
+	_, _ = w.Write(res.Output)
 }
 
 func readAllBody(r *http.Request) ([]byte, error) {
@@ -350,7 +344,7 @@ func parsePktLine(data []byte, offset int) (payload []byte, next int, flush bool
 	return data[offset+4 : offset+length], offset + length, false, nil
 }
 
-func parseReceivePackCommands(data []byte) ([]RefUpdate, string, error) {
+func parseReceivePackCommandsAt(data []byte) ([]RefUpdate, string, int, error) {
 	var updates []RefUpdate
 	var caps string
 	offset := 0
@@ -358,9 +352,10 @@ func parseReceivePackCommands(data []byte) ([]RefUpdate, string, error) {
 	for {
 		line, next, flush, err := parsePktLine(data, offset)
 		if err != nil {
-			return nil, "", err
+			return nil, "", 0, err
 		}
 		if flush {
+			offset = next
 			break
 		}
 		offset = next
@@ -375,20 +370,20 @@ func parseReceivePackCommands(data []byte) ([]RefUpdate, string, error) {
 		text = strings.TrimRight(text, "\n")
 		fields := strings.Fields(text)
 		if len(fields) != 3 {
-			return nil, "", fmt.Errorf("malformed ref update")
+			return nil, "", 0, fmt.Errorf("malformed ref update")
 		}
 		if !isZeroOrSHA(fields[0]) || !isZeroOrSHA(fields[1]) || !strings.HasPrefix(fields[2], "refs/") {
-			return nil, "", fmt.Errorf("malformed ref update")
+			return nil, "", 0, fmt.Errorf("malformed ref update")
 		}
 		updates = append(updates, RefUpdate{Old: fields[0], New: fields[1], Ref: fields[2]})
 		if len(updates) > 1000 {
-			return nil, "", errors.New("too many ref updates")
+			return nil, "", 0, errors.New("too many ref updates")
 		}
 	}
 	if len(updates) == 0 {
-		return nil, "", errors.New("no ref updates")
+		return nil, "", 0, errors.New("no ref updates")
 	}
-	return updates, caps, nil
+	return updates, caps, offset, nil
 }
 
 func isZeroOrSHA(s string) bool {
@@ -413,44 +408,48 @@ func buildReceiveReport(updates []RefUpdate, refusals []PushRefusal, caps string
 	for _, r := range refusals {
 		refused[r.Ref] = r.Reason
 	}
-	var b strings.Builder
-	b.WriteString(pktLine("unpack ok\n"))
+	var inner strings.Builder
+	inner.WriteString(pktLine("unpack ok\n"))
 	for _, u := range updates {
 		if reason, bad := refused[u.Ref]; bad {
-			b.WriteString(pktLine("ng " + u.Ref + " " + reason + "\n"))
+			inner.WriteString(pktLine("ng " + u.Ref + " " + reason + "\n"))
+		} else if len(refusals) > 0 {
+			inner.WriteString(pktLine("ng " + u.Ref + " " + pushDeclinedReason + "\n"))
 		} else {
-			b.WriteString(pktLine("ok " + u.Ref + "\n"))
+			inner.WriteString(pktLine("ok " + u.Ref + "\n"))
 		}
 	}
-	b.WriteString("0000")
-	return b.String()
-}
-
-// authorizePush is the single push choke point. #12 checks contents write and
-// valid ref names; #13 adds rulesets (non-fast-forward, deletion, required
-// checks) here.
-func (f *Fake) authorizePush(actor *pushActor, repo *Repo, updates []RefUpdate) []PushRefusal {
-	var refusals []PushRefusal
-	canWrite := false
-	switch actor.Kind {
-	case authInstallation:
-		canWrite = permissionAtLeast(actor.Permissions, "contents", "write")
-	case authUser:
-		canWrite = roleAtLeast(actor.RepoRole, "write")
-	}
-	for _, u := range updates {
-		if !canWrite {
-			refusals = append(refusals, PushRefusal{Ref: u.Ref, Reason: "permission denied"})
-			continue
+	inner.WriteString("0000")
+	payload := inner.String()
+	if strings.Contains(caps, "side-band-64k") {
+		var b strings.Builder
+		const chunk = 65000
+		for len(payload) > 0 {
+			n := len(payload)
+			if n > chunk {
+				n = chunk
+			}
+			b.WriteString(pktLine("\x01" + payload[:n]))
+			payload = payload[n:]
 		}
-		dir := f.store.repoDir(repo.Owner, repo.Name)
-		if err := f.git.checkRefFormat(u.Ref); err != nil {
-			refusals = append(refusals, PushRefusal{Ref: u.Ref, Reason: "invalid ref"})
-			continue
-		}
-		_ = dir
+		b.WriteString("0000")
+		return b.String()
 	}
-	return refusals
+	if strings.Contains(caps, "side-band") {
+		var b strings.Builder
+		const chunk = 900
+		for len(payload) > 0 {
+			n := len(payload)
+			if n > chunk {
+				n = chunk
+			}
+			b.WriteString(pktLine("\x01" + payload[:n]))
+			payload = payload[n:]
+		}
+		b.WriteString("0000")
+		return b.String()
+	}
+	return payload
 }
 
 func (f *Fake) afterPush(repo *Repo, updates []RefUpdate, actor *pushActor) {
@@ -499,11 +498,11 @@ func (f *Fake) afterPush(repo *Repo, updates []RefUpdate, actor *pushActor) {
 			"repository": repoEventPayload(repo),
 			"sender":     senderPayload(sender),
 		}
-		f.emit(Event{Type: "push", Payload: payload})
+		f.emit(Event{Type: "push", Repo: rk, Payload: payload})
 	}
 	for _, s := range syncs {
 		payload := prEventPayload(&s.pr, repo)
 		payload["action"] = "synchronize"
-		f.emit(Event{Type: "pull_request", Action: "synchronize", Payload: payload})
+		f.emit(Event{Type: "pull_request", Action: "synchronize", Repo: rk, Payload: payload})
 	}
 }

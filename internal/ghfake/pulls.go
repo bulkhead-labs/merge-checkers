@@ -162,7 +162,7 @@ func (f *Fake) handleCreatePull(rc *reqCtx) *apiError {
 	f.mu.Unlock()
 	payload := prEventPayload(&cp, repo)
 	payload["action"] = "opened"
-	f.emit(Event{Type: "pull_request", Action: "opened", Payload: payload})
+	f.emit(Event{Type: "pull_request", Action: "opened", Repo: rk, Payload: payload})
 	writeJSON(rc.w, http.StatusCreated, f.prJSON(&cp, repo, rc.base, false))
 	return nil
 }
@@ -359,7 +359,7 @@ func (f *Fake) handleUpdatePull(rc *reqCtx) *apiError {
 	if emittedClosed {
 		payload := prEventPayload(&cp, repo)
 		payload["action"] = "closed"
-		f.emit(Event{Type: "pull_request", Action: "closed", Payload: payload})
+		f.emit(Event{Type: "pull_request", Action: "closed", Repo: rk, Payload: payload})
 	}
 	writeJSON(rc.w, http.StatusOK, f.prJSON(&cp, repo, rc.base, false))
 	return nil

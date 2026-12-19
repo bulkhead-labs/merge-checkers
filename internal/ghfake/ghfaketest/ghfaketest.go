@@ -4,7 +4,9 @@ package ghfaketest
 
 import (
 	"bytes"
+	"context"
 	"crypto"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -12,6 +14,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -192,6 +196,14 @@ func (e *Env) User(t *testing.T, login string) (*ghfake.User, string) {
 	return u, token
 }
 
+// UseToken records an existing token for a persona user, e.g. after reopening
+// a state directory in a new Env.
+func (e *Env) UseToken(login, token string) {
+	e.mu.Lock()
+	e.tokens[strings.ToLower(login)] = token
+	e.mu.Unlock()
+}
+
 // Token returns the stored token for a persona user.
 func (e *Env) Token(t *testing.T, login string) string {
 	t.Helper()
@@ -279,6 +291,99 @@ func runGit(t *testing.T, dir string, env []string, args ...string) string {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 	return string(out)
+}
+
+// PushOutcome is the result of a git push attempt against ghfake.
+type PushOutcome struct {
+	SHA      string
+	Output   string
+	Err      error
+	Reason   string
+	Rejected bool
+}
+
+func parsePushRejection(output string) (string, bool) {
+	for _, line := range strings.Split(output, "\n") {
+		if strings.Contains(line, "[remote rejected]") || strings.Contains(line, "[remote failure]") {
+			if idx := strings.LastIndex(line, " ("); idx >= 0 && strings.HasSuffix(strings.TrimSpace(line), ")") {
+				line = strings.TrimRight(line, "\r\n")
+				return line[idx+2 : len(line)-1], true
+			}
+			return strings.TrimSpace(line), true
+		}
+	}
+	return "", false
+}
+
+func (e *Env) prepareWorkTree(t *testing.T, login, owner, name, branch string, mutate func(dir string), commit bool, message string, fetchExisting bool) (work, home string, env []string, remote, sha string) {
+	t.Helper()
+	work = filepath.Join(t.TempDir(), "work")
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	home = filepath.Join(filepath.Dir(work), "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	token := e.Token(t, login)
+	env = gitClientEnv(home, token)
+	remote = e.GitURL + owner + "/" + name + ".git"
+	runGit(t, work, env, "init", "-q", "-b", branch)
+	runGit(t, work, env, "config", "user.name", login)
+	runGit(t, work, env, "config", "user.email", login+"@ghfake.local")
+	runGit(t, work, env, "remote", "add", "origin", remote)
+	if fetchExisting {
+		cmd := exec.Command("git", "ls-remote", "--heads", "origin")
+		cmd.Dir = work
+		cmd.Env = env
+		lsOut, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git ls-remote: %v", err)
+		}
+		hasBranch, hasAny := false, len(bytes.TrimSpace(lsOut)) > 0
+		for _, line := range strings.Split(string(lsOut), "\n") {
+			if strings.HasSuffix(line, "\trefs/heads/"+branch) {
+				hasBranch = true
+			}
+		}
+		if hasBranch {
+			runGit(t, work, env, "fetch", "-q", "origin", branch)
+			runGit(t, work, env, "reset", "--hard", "-q", "FETCH_HEAD")
+		} else if hasAny {
+			base := "main"
+			if !strings.Contains(string(lsOut), "\trefs/heads/main") {
+				for _, line := range strings.Split(strings.TrimSpace(string(lsOut)), "\n") {
+					if idx := strings.Index(line, "refs/heads/"); idx >= 0 {
+						base = strings.TrimPrefix(line[idx:], "refs/heads/")
+						break
+					}
+				}
+			}
+			runGit(t, work, env, "fetch", "-q", "origin", base)
+			runGit(t, work, env, "reset", "--hard", "-q", "FETCH_HEAD")
+		}
+	}
+	if mutate != nil {
+		mutate(work)
+	}
+	if commit {
+		runGit(t, work, env, "add", "-A")
+		runGit(t, work, env, "commit", "-q", "-m", message)
+		sha = strings.TrimSpace(runGit(t, work, env, "rev-parse", "HEAD"))
+	}
+	return work, home, env, remote, sha
+}
+
+func runGitAttempt(dir string, env []string, args ...string) PushOutcome {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	res := PushOutcome{Output: string(out), Err: err}
+	if err != nil {
+		res.Reason, res.Rejected = parsePushRejection(string(out))
+	}
+	return res
 }
 
 // Push pushes files as a new commit to branch in owner/name using the real git
@@ -370,4 +475,209 @@ func (e *Env) PushWith(t *testing.T, login, owner, name, branch, message string,
 	sha := strings.TrimSpace(runGit(t, work, env, "rev-parse", "HEAD"))
 	runGit(t, work, env, "push", "-q", "origin", "HEAD:refs/heads/"+branch)
 	return sha
+}
+
+func mutateFiles(t *testing.T, files map[string]any) func(dir string) {
+	return func(dir string) {
+		for p, v := range files {
+			full := filepath.Join(dir, filepath.FromSlash(p))
+			switch val := v.(type) {
+			case nil:
+				if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
+					t.Fatalf("remove %s: %v", p, err)
+				}
+			case string:
+				if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+					t.Fatalf("mkdir %s: %v", p, err)
+				}
+				if err := os.WriteFile(full, []byte(val), 0o644); err != nil {
+					t.Fatalf("write %s: %v", p, err)
+				}
+			case []byte:
+				if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+					t.Fatalf("mkdir %s: %v", p, err)
+				}
+				if err := os.WriteFile(full, val, 0o644); err != nil {
+					t.Fatalf("write %s: %v", p, err)
+				}
+			default:
+				t.Fatalf("unsupported file value %T for %s", v, p)
+			}
+		}
+	}
+}
+
+// PushResult is Push but returns the remote's rejection reason instead of
+// failing the test when the fake refuses the push.
+func (e *Env) PushResult(t *testing.T, login, owner, name, branch string, files map[string]any, message string) PushOutcome {
+	t.Helper()
+	work, _, env, _, sha := e.prepareWorkTree(t, login, owner, name, branch, mutateFiles(t, files), true, message, true)
+	res := runGitAttempt(work, env, "push", "origin", "HEAD:refs/heads/"+branch)
+	res.SHA = sha
+	return res
+}
+
+// PushForce creates a rewritten commit and force-pushes it to branch.
+func (e *Env) PushForce(t *testing.T, login, owner, name, branch string, files map[string]any, message string) PushOutcome {
+	t.Helper()
+	work, _, env, _, _ := e.prepareWorkTree(t, login, owner, name, branch, mutateFiles(t, files), true, message, true)
+	runGit(t, work, env, "commit", "-q", "--amend", "--no-edit")
+	sha := strings.TrimSpace(runGit(t, work, env, "rev-parse", "HEAD"))
+	res := runGitAttempt(work, env, "push", "--force", "origin", "HEAD:refs/heads/"+branch)
+	res.SHA = sha
+	return res
+}
+
+// DeleteBranch attempts to delete branch with git push --delete.
+func (e *Env) DeleteBranch(t *testing.T, login, owner, name, branch string) PushOutcome {
+	t.Helper()
+	work, _, env, _, _ := e.prepareWorkTree(t, login, owner, name, branch, nil, false, "", false)
+	return runGitAttempt(work, env, "push", "origin", "--delete", "refs/heads/"+branch)
+}
+
+// PushExisting pushes an existing remote ref (srcRef) to dstRef without
+// creating new commits, preserving the commit SHA.
+func (e *Env) PushExisting(t *testing.T, login, owner, name, srcRef, dstRef string, force bool) PushOutcome {
+	t.Helper()
+	work, _, env, remote, _ := e.prepareWorkTree(t, login, owner, name, srcRef, nil, false, "", false)
+	runGit(t, work, env, "remote", "set-url", "origin", remote)
+	runGit(t, work, env, "fetch", "-q", "origin", srcRef)
+	args := []string{"push"}
+	if force {
+		args = append(args, "--force")
+	}
+	args = append(args, "origin", "FETCH_HEAD:refs/heads/"+dstRef)
+	return runGitAttempt(work, env, args...)
+}
+
+// CreateRuleset creates a ruleset through go-github's Repositories.CreateRuleset.
+func (e *Env) CreateRuleset(t *testing.T, login, owner, repo string, body github.RepositoryRuleset) *github.RepositoryRuleset {
+	t.Helper()
+	ctx := t.Context()
+	rs, _, err := e.Client(t, e.Token(t, login)).Repositories.CreateRuleset(ctx, owner, repo, body)
+	if err != nil {
+		t.Fatalf("CreateRuleset: %v", err)
+	}
+	return rs
+}
+
+// ReceivedDelivery is one webhook request captured by Receiver.
+type ReceivedDelivery struct {
+	Event                      string
+	DeliveryID                 string
+	HookID                     string
+	HookInstallationTargetType string
+	HookInstallationTargetID   string
+	Signature                  string
+	UserAgent                  string
+	Header                     http.Header
+	Body                       []byte
+}
+
+// Receiver is a loopback webhook receiver for tests.
+type Receiver struct {
+	Server *httptest.Server
+	URL    string
+
+	mu         sync.Mutex
+	deliveries []ReceivedDelivery
+	status     int
+}
+
+func NewReceiver(t *testing.T) *Receiver {
+	t.Helper()
+	r := &Receiver{status: http.StatusOK}
+	r.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		body, _ := io.ReadAll(req.Body)
+		h := req.Header.Clone()
+		r.mu.Lock()
+		r.deliveries = append(r.deliveries, ReceivedDelivery{
+			Event:                      h.Get("X-GitHub-Event"),
+			DeliveryID:                 h.Get("X-GitHub-Delivery"),
+			HookID:                     h.Get("X-GitHub-Hook-ID"),
+			HookInstallationTargetType: h.Get("X-GitHub-Hook-Installation-Target-Type"),
+			HookInstallationTargetID:   h.Get("X-GitHub-Hook-Installation-Target-ID"),
+			Signature:                  h.Get("X-Hub-Signature-256"),
+			UserAgent:                  h.Get("User-Agent"),
+			Header:                     h,
+			Body:                       body,
+		})
+		status := r.status
+		r.mu.Unlock()
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	r.URL = r.Server.URL
+	t.Cleanup(r.Server.Close)
+	return r
+}
+
+func (r *Receiver) SetStatus(code int) {
+	r.mu.Lock()
+	r.status = code
+	r.mu.Unlock()
+}
+
+func (r *Receiver) Deliveries() []ReceivedDelivery {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]ReceivedDelivery, len(r.deliveries))
+	copy(out, r.deliveries)
+	return out
+}
+
+func (r *Receiver) Reset() {
+	r.mu.Lock()
+	r.deliveries = nil
+	r.mu.Unlock()
+}
+
+// Verify checks a delivery's X-Hub-Signature-256 HMAC with hmac.Equal.
+func (r *Receiver) Verify(secret string, d ReceivedDelivery) bool {
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write(d.Body)
+	want := "sha256=" + fmt.Sprintf("%x", mac.Sum(nil))
+	return hmac.Equal([]byte(d.Signature), []byte(want))
+}
+
+// PushNewRoot creates an orphan commit (no parent) and pushes it to branch.
+func (e *Env) PushNewRoot(t *testing.T, login, owner, name, branch string, files map[string]any, message string) PushOutcome {
+	t.Helper()
+	work, _, env, _, sha := e.prepareWorkTree(t, login, owner, name, branch, mutateFiles(t, files), true, message, false)
+	res := runGitAttempt(work, env, "push", "origin", "HEAD:refs/heads/"+branch)
+	res.SHA = sha
+	return res
+}
+
+// PushMany pushes refspecs from a local repo whose checkout is baseBranch.
+func (e *Env) PushMany(t *testing.T, login, owner, name, baseBranch string, force bool, refspecs ...string) PushOutcome {
+	t.Helper()
+	work, _, env, _, _ := e.prepareWorkTree(t, login, owner, name, baseBranch, nil, false, "", true)
+	args := []string{"push"}
+	if force {
+		args = append(args, "--force")
+	}
+	args = append(args, "origin")
+	args = append(args, refspecs...)
+	return runGitAttempt(work, env, args...)
+}
+
+// Merge calls go-github's PullRequests.Merge as login. Optional trailing
+// arguments may include a commit message string and/or PullRequestOptions.
+func (e *Env) Merge(t *testing.T, login, owner, repo string, number int, args ...any) (*github.PullRequestMergeResult, *github.Response, error) {
+	t.Helper()
+	var msg string
+	var opts *github.PullRequestOptions
+	for _, a := range args {
+		switch v := a.(type) {
+		case string:
+			msg = v
+		case *github.PullRequestOptions:
+			opts = v
+		case github.PullRequestOptions:
+			cp := v
+			opts = &cp
+		}
+	}
+	return e.Client(t, e.Token(t, login)).PullRequests.Merge(context.Background(), owner, repo, number, msg, opts)
 }

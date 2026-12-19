@@ -90,6 +90,24 @@ func validateContentPath(p string) error {
 	return nil
 }
 
+func (g *gitRunner) checkVersion() error {
+	out, errOut, err := g.run("", nil, nil, "--version")
+	if err != nil {
+		return fmt.Errorf("ghfake: git --version: %v: %s", err, strings.TrimSpace(string(errOut)))
+	}
+	version := strings.TrimSpace(string(out))
+	m := regexp.MustCompile(`^git version (\d+)\.(\d+)`).FindStringSubmatch(version)
+	if m == nil {
+		return fmt.Errorf("ghfake: cannot parse git version %q", version)
+	}
+	major, _ := strconv.Atoi(m[1])
+	minor, _ := strconv.Atoi(m[2])
+	if major < 2 || (major == 2 && minor < 40) {
+		return fmt.Errorf("ghfake: git >= 2.40 required, found %s", version)
+	}
+	return nil
+}
+
 func (g *gitRunner) initBareRepo(dir string) error {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return err
@@ -379,6 +397,99 @@ func (g *gitRunner) formatPatch(repoDir, baseSHA, headSHA string) (string, error
 		return "", fmt.Errorf("git format-patch: %v: %s", err, strings.TrimSpace(string(errOut)))
 	}
 	return string(out), nil
+}
+
+func (g *gitRunner) indexPack(repoDir, quarantineDir string, pack []byte) error {
+	env := []string{
+		"GIT_OBJECT_DIRECTORY=" + quarantineDir,
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES=" + filepath.Join(repoDir, "objects"),
+	}
+	_, errOut, err := g.run(repoDir, pack, env, "index-pack", "--stdin", "--fix-thin")
+	if err != nil {
+		return fmt.Errorf("index-pack: %v: %s", err, strings.TrimSpace(string(errOut)))
+	}
+	return nil
+}
+
+// mergeTreeWriteTree runs merge-tree --write-tree and returns the resulting
+// tree SHA. conflict is true when git reports a merge conflict.
+func (g *gitRunner) mergeTreeWriteTree(repoDir string, env []string, args ...string) (tree string, conflict bool, err error) {
+	full := append([]string{"merge-tree", "--write-tree"}, args...)
+	out, errOut, err := g.run(repoDir, nil, env, full...)
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return "", true, nil
+		}
+		return "", false, fmt.Errorf("merge-tree: %v: %s", err, strings.TrimSpace(string(errOut)))
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) == 0 || !isHexSHA(strings.TrimSpace(lines[0])) {
+		return "", false, fmt.Errorf("merge-tree returned malformed output: %q", string(out))
+	}
+	return strings.TrimSpace(lines[0]), false, nil
+}
+
+type gitAuthor struct {
+	Name  string
+	Email string
+	Date  time.Time
+}
+
+func gitEnvDate(t time.Time) string {
+	return fmt.Sprintf("%d +0000", t.UTC().Unix())
+}
+
+func (g *gitRunner) commitTree(repoDir, tree string, parents []string, message string, author *gitAuthor, now time.Time) (string, error) {
+	if !isHexSHA(tree) {
+		return "", errors.New("invalid tree")
+	}
+	args := []string{"commit-tree", tree}
+	for _, p := range parents {
+		if !isHexSHA(p) {
+			return "", errors.New("invalid parent")
+		}
+		args = append(args, "-p", p)
+	}
+	a := gitAuthor{Name: "GitHub", Email: "noreply@github.com", Date: now}
+	if author != nil {
+		a = *author
+	}
+	env := []string{
+		"GIT_AUTHOR_NAME=" + a.Name,
+		"GIT_AUTHOR_EMAIL=" + a.Email,
+		"GIT_AUTHOR_DATE=" + gitEnvDate(a.Date),
+		"GIT_COMMITTER_NAME=GitHub",
+		"GIT_COMMITTER_EMAIL=noreply@github.com",
+		"GIT_COMMITTER_DATE=" + gitEnvDate(now),
+	}
+	if message == "" {
+		message = "merge"
+	}
+	if !strings.HasSuffix(message, "\n") {
+		message += "\n"
+	}
+	out, errOut, err := g.run(repoDir, []byte(message), env, args...)
+	if err != nil {
+		return "", fmt.Errorf("commit-tree: %v: %s", err, strings.TrimSpace(string(errOut)))
+	}
+	sha := strings.TrimSpace(string(out))
+	if !isHexSHA(sha) {
+		return "", errors.New("commit-tree returned bad sha")
+	}
+	return sha, nil
+}
+
+func (g *gitRunner) revParseRef(repoDir string, ref string, env []string) (string, error) {
+	out, _, err := g.run(repoDir, nil, env, "rev-parse", "--verify", "--quiet", ref)
+	if err != nil {
+		return "", err
+	}
+	sha := strings.TrimSpace(string(out))
+	if !isHexSHA(sha) {
+		return "", errors.New("bad ref value")
+	}
+	return sha, nil
 }
 
 type gitCommitInfo struct {

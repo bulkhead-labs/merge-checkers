@@ -243,12 +243,31 @@ disk.
   loopback address with the port chosen at start and a ready line on stdout.
   State lives under the task's own directory: bare git repos plus `state.json`
   holding token hashes and App public keys only. It serves `/api/v3/`
-  (GitHub Enterprise-style URLs) and git smart HTTP, uses the system `git`,
-  and has a fake-only control surface that sets up orgs, users, Apps and
-  installations but can't mint installation tokens or post checks.
+  (GitHub Enterprise-style URLs) and git smart HTTP, uses the system `git`
+  (2.40 or newer), and has a fake-only control surface that sets up orgs,
+  users, Apps and installations but can't mint installation tokens or post
+  checks.
+- **One ref-update point:** every path that moves a ref — git push
+  receive-pack, the merge endpoint, and git ref create/update/delete API
+  routes — goes through one guarded point under the repo lock. It re-reads
+  the ref, checks permissions and the rulesets, and writes only after every
+  check passes; pushed objects are checked in a quarantine object directory,
+  and a push is all-or-nothing. Rulesets enforce required status checks
+  (context and optional App integration id, strict policy,
+  `do_not_enforce_on_create`), bypass actors (Integration,
+  OrganizationAdmin, RepositoryRole), deletion, non-fast-forward and
+  pull-request merge methods; nobody bypasses unless listed, and a rule
+  ghfake can't enforce is refused when created.
+- **Webhooks:** repository hooks and the App webhook configuration deliver to
+  loopback URLs only, as JSON only, with one attempt and no automatic retry.
+  Deliveries carry `X-Hub-Signature-256` HMAC-SHA256 when a secret is set (no
+  SHA-1 header); secrets live in memory only and never in `state.json`, and a
+  hook whose secret is unavailable after a reopen sends nothing rather than an
+  unsigned delivery. App deliveries include `installation.id` and `check_run`
+  deliveries go only to the App that owns the run.
 - **Stages what real GitHub makes hard:** an owner deleting the ruleset, the
-  App suspended, a lost webhook, an approval two seconds after a push, a second
-  account approving.
+  App suspended, a staged lost webhook delivery (recorded as lost, never
+  sent), an approval two seconds after a push, a second account approving.
 - **Parity is measured.** The goal is one-to-one on the slice we use.
   ghfake's own request and response types are written against a pinned,
   committed slice of GitHub's published OpenAPI description, and responses are
@@ -666,6 +685,12 @@ Newest first. Every departure from this plan gets a row with the reason.
 | Date | Change | Why |
 | --- | --- | --- |
 | 2026-12-19 | The age key-file read path of Secrets (one SOPS file per service, decrypted in memory with injected identities, the App key used only through a sign-this-JWT seam) is built in M1, ahead of M4; other keyslots, sealed boot and runtime secrets stay in M4 | The signer (#14) needs its App key in M1 without plaintext on disk, in env, argv or stdin; SOPS is linked only by cmd/mc |
+| 2026-12-19 | ghfake push is all-or-nothing: when any ref in a push is refused, every ref is reported `ng` (refused refs with their rule reason, the rest `push declined due to repository rule violations`) and nothing is written, fixing #12's `ok` for unwritten refs | #13: real GitHub applies refs one by one, but ghfake must never report `ok` for a ref it did not write |
+| 2026-12-19 | ghfake refuses fake-only 422s for rule types, rule fields, bypass actors and enforcement `evaluate` it cannot enforce | #13: accepting a rule ghfake can't enforce would silently skip enforcement in gate tests |
+| 2026-12-19 | ghfake counts a completed `neutral` check as passing, matching GitHub; the signer must never post `neutral` for a held PR | #13: coordinator approved GitHub parity; #14 and #22 were told to post failure, not neutral, for a hold |
+| 2026-12-19 | ghfake's merge endpoint builds merge, squash and rebase commits with the system `git` (`merge-tree --write-tree`, `--merge-base`, `commit-tree`) and refuses non-linear rebase heads | #13: the enforcing merge needs real commits; system git was already required by ghfake |
+| 2026-12-19 | ghfake webhooks are JSON-only, loopback-only, one attempt with no retry, HMAC-SHA256 only with no SHA-1 header, and hook secrets live in memory only (masked as `********`, never in `state.json`; unavailable secrets fail closed after reopen) | #13: keep the fake from relaying to arbitrary hosts (SSRF) and keep state limited to token hashes and App public keys |
+| 2026-12-19 | ghfake requires git >= 2.40 | #13: the merge endpoint and rebase need `merge-tree --write-tree` and `--merge-base` |
 | 2026-12-19 | Path rule package (`internal/checks/pathrule`, check `ci-workflow-edits`): matches old and new paths, normalizes path tricks, follows symlinks into protected paths, and holds truncated lists; x/text added for NFKC and case folding | #21: the .github/workflows rule described in M1 and product.md; the standard library has no NFKC |
 | 2026-12-19 | Engine digests and canonical hashes reject invalid UTF-8 and integers outside ±2^53 instead of failing open or replacing bytes; release actions with failing digests/invalid fields are refused with `invalid_action` and signatures with `invalid_signature`; release ordering uses a total field comparison without canonical JSON; `Decision.Passes()` requires a valid, complete `Decide`-produced decision | #11 fix round: a digest error could match a zero digest and count a release, `json.Marshal` UTF-8 replacement collided hashes, and `Passes()` trusted public fields on constructed/unmarshaled decisions |
 | 2026-12-19 | `Decide` takes the subject as a fourth input and reads no clock; release expiry is judged at signing time. Fail-closed readings of open points: the default pass threshold is all required weight; advisory checks carry no weight but their errors hold and approval waits for their verdicts; complete held and needs-person decisions are releasable; releases must be signed at or after the last verdict; duplicate verdicts take the most severe; unreachable thresholds and unreleasable quorums are invalid policy; synced passkeys and initiator releases are off by default | #11: the engine must be pure and deterministic, and the design left these choices open; each reading is the strictest one |

@@ -87,6 +87,8 @@ func routeTable() []*Route {
 			{Method: "GET", Pattern: "/app", OperationID: "apps/get-authenticated", Auth: authSpecAppJWT, Permission: "metadata", Level: "read"},
 			{Method: "GET", Pattern: "/app/installations", OperationID: "apps/list-installations", Auth: authSpecAppJWT, Permission: "metadata", Level: "read"},
 			{Method: "GET", Pattern: "/app/installations/{installation_id}", OperationID: "apps/get-installation", Auth: authSpecAppJWT, Permission: "metadata", Level: "read"},
+			{Method: "GET", Pattern: "/app/hook/config", OperationID: "apps/get-webhook-config-for-app", Auth: authSpecAppJWT, Permission: "metadata", Level: "read"},
+			{Method: "PATCH", Pattern: "/app/hook/config", OperationID: "apps/update-webhook-config-for-app", Auth: authSpecAppJWT, Permission: "metadata", Level: "read"},
 			{Method: "POST", Pattern: "/app/installations/{installation_id}/access_tokens", OperationID: "apps/create-installation-access-token", Auth: authSpecAppJWT, Permission: "metadata", Level: "read"},
 			{Method: "GET", Pattern: "/repos/{owner}/{repo}/installation", OperationID: "apps/get-repo-installation", Auth: authSpecAppJWT, RepoScoped: true, Permission: "metadata", Level: "read"},
 			{Method: "GET", Pattern: "/orgs/{org}/installation", OperationID: "apps/get-org-installation", Auth: authSpecAppJWT, OrgScoped: true, Permission: "metadata", Level: "read"},
@@ -102,6 +104,9 @@ func routeTable() []*Route {
 			// Git data.
 			{Method: "GET", Pattern: "/repos/{owner}/{repo}/branches/{branch}", OperationID: "repos/get-branch", Auth: authSpecInstUser, RepoScoped: true, Permission: "contents", Level: "read"},
 			{Method: "GET", Pattern: "/repos/{owner}/{repo}/git/ref/{ref}", OperationID: "git/get-ref", Auth: authSpecInstUser, RepoScoped: true, Permission: "contents", Level: "read"},
+			{Method: "POST", Pattern: "/repos/{owner}/{repo}/git/refs", OperationID: "git/create-ref", Auth: authSpecInstUser, RepoScoped: true, Permission: "contents", Level: "write"},
+			{Method: "PATCH", Pattern: "/repos/{owner}/{repo}/git/refs/{ref}", OperationID: "git/update-ref", Auth: authSpecInstUser, RepoScoped: true, Permission: "contents", Level: "write"},
+			{Method: "DELETE", Pattern: "/repos/{owner}/{repo}/git/refs/{ref}", OperationID: "git/delete-ref", Auth: authSpecInstUser, RepoScoped: true, Permission: "contents", Level: "write"},
 			{Method: "GET", Pattern: "/repos/{owner}/{repo}/commits/{ref}", OperationID: "repos/get-commit", Auth: authSpecInstUser, RepoScoped: true, Permission: "contents", Level: "read"},
 			{Method: "GET", Pattern: "/repos/{owner}/{repo}/contents/{path}", OperationID: "repos/get-content", Auth: authSpecInstUser, RepoScoped: true, Permission: "contents", Level: "read", Media: []mediaKind{mediaJSON, mediaRaw}},
 			{Method: "GET", Pattern: "/repos/{owner}/{repo}/compare/{basehead}", OperationID: "repos/compare-commits", Auth: authSpecInstUser, RepoScoped: true, Permission: "contents", Level: "read", Media: []mediaKind{mediaJSON, mediaDiff, mediaPatch}},
@@ -121,18 +126,18 @@ func routeTable() []*Route {
 			{Method: "GET", Pattern: "/repos/{owner}/{repo}/commits/{ref}/check-runs", OperationID: "checks/list-for-ref", Auth: authSpecInstall, RepoScoped: true, Permission: "checks", Level: "read"},
 
 			// Registered 501 stubs for #13 and later.
-			{Method: "PUT", Pattern: "/repos/{owner}/{repo}/pulls/{pull_number}/merge", OperationID: "pulls/merge", Auth: authSpecInstUser, RepoScoped: true, Permission: "pull_requests", Level: "write", Stub: true},
+			{Method: "PUT", Pattern: "/repos/{owner}/{repo}/pulls/{pull_number}/merge", OperationID: "pulls/merge", Auth: authSpecInstUser, RepoScoped: true, Permission: "pull_requests", Level: "write"},
 			{Method: "GET", Pattern: "/repos/{owner}/{repo}/pulls/{pull_number}/reviews", OperationID: "pulls/list-reviews", Auth: authSpecInstUser, RepoScoped: true, Permission: "pull_requests", Level: "read", Stub: true},
 			{Method: "POST", Pattern: "/repos/{owner}/{repo}/pulls/{pull_number}/reviews", OperationID: "pulls/create-review", Auth: authSpecInstUser, RepoScoped: true, Permission: "pull_requests", Level: "write", Stub: true},
 			{Method: "GET", Pattern: "/repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}", OperationID: "pulls/get-review", Auth: authSpecInstUser, RepoScoped: true, Permission: "pull_requests", Level: "read", Stub: true},
 			{Method: "PUT", Pattern: "/repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}", OperationID: "pulls/update-review", Auth: authSpecInstUser, RepoScoped: true, Permission: "pull_requests", Level: "write", Stub: true},
 			{Method: "POST", Pattern: "/repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}/events", OperationID: "pulls/submit-review", Auth: authSpecInstUser, RepoScoped: true, Permission: "pull_requests", Level: "write", Stub: true},
 
-			{Method: "GET", Pattern: "/repos/{owner}/{repo}/rulesets", OperationID: "repos/get-repo-rulesets", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "read", Stub: true},
-			{Method: "POST", Pattern: "/repos/{owner}/{repo}/rulesets", OperationID: "repos/create-repo-ruleset", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "write", Stub: true},
-			{Method: "GET", Pattern: "/repos/{owner}/{repo}/rulesets/{ruleset_id}", OperationID: "repos/get-repo-ruleset", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "read", Stub: true},
-			{Method: "PUT", Pattern: "/repos/{owner}/{repo}/rulesets/{ruleset_id}", OperationID: "repos/update-repo-ruleset", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "write", Stub: true},
-			{Method: "DELETE", Pattern: "/repos/{owner}/{repo}/rulesets/{ruleset_id}", OperationID: "repos/delete-repo-ruleset", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "write", Stub: true},
+			{Method: "GET", Pattern: "/repos/{owner}/{repo}/rulesets", OperationID: "repos/get-repo-rulesets", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "read"},
+			{Method: "POST", Pattern: "/repos/{owner}/{repo}/rulesets", OperationID: "repos/create-repo-ruleset", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "write"},
+			{Method: "GET", Pattern: "/repos/{owner}/{repo}/rulesets/{ruleset_id}", OperationID: "repos/get-repo-ruleset", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "read"},
+			{Method: "PUT", Pattern: "/repos/{owner}/{repo}/rulesets/{ruleset_id}", OperationID: "repos/update-repo-ruleset", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "write"},
+			{Method: "DELETE", Pattern: "/repos/{owner}/{repo}/rulesets/{ruleset_id}", OperationID: "repos/delete-repo-ruleset", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "write"},
 			{Method: "GET", Pattern: "/orgs/{org}/rulesets", OperationID: "repos/get-org-rulesets", Auth: authSpecInstUser, OrgScoped: true, Permission: "organization_administration", Level: "read", Stub: true},
 			{Method: "POST", Pattern: "/orgs/{org}/rulesets", OperationID: "repos/create-org-ruleset", Auth: authSpecInstUser, OrgScoped: true, Permission: "organization_administration", Level: "write", Stub: true},
 			{Method: "GET", Pattern: "/orgs/{org}/rulesets/{ruleset_id}", OperationID: "repos/get-org-ruleset", Auth: authSpecInstUser, OrgScoped: true, Permission: "organization_administration", Level: "read", Stub: true},
@@ -143,11 +148,11 @@ func routeTable() []*Route {
 			{Method: "PUT", Pattern: "/repos/{owner}/{repo}/branches/{branch}/protection", OperationID: "repos/update-branch-protection", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "write", Stub: true},
 			{Method: "DELETE", Pattern: "/repos/{owner}/{repo}/branches/{branch}/protection", OperationID: "repos/delete-branch-protection", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "write", Stub: true},
 
-			{Method: "GET", Pattern: "/repos/{owner}/{repo}/hooks", OperationID: "repos/list-webhooks", Auth: authSpecInstUser, RepoScoped: true, Permission: "repository_hooks", Level: "read", Stub: true},
-			{Method: "POST", Pattern: "/repos/{owner}/{repo}/hooks", OperationID: "repos/create-webhook", Auth: authSpecInstUser, RepoScoped: true, Permission: "repository_hooks", Level: "write", Stub: true},
-			{Method: "GET", Pattern: "/repos/{owner}/{repo}/hooks/{hook_id}", OperationID: "repos/get-webhook", Auth: authSpecInstUser, RepoScoped: true, Permission: "repository_hooks", Level: "read", Stub: true},
-			{Method: "PATCH", Pattern: "/repos/{owner}/{repo}/hooks/{hook_id}", OperationID: "repos/update-webhook", Auth: authSpecInstUser, RepoScoped: true, Permission: "repository_hooks", Level: "write", Stub: true},
-			{Method: "DELETE", Pattern: "/repos/{owner}/{repo}/hooks/{hook_id}", OperationID: "repos/delete-webhook", Auth: authSpecInstUser, RepoScoped: true, Permission: "repository_hooks", Level: "write", Stub: true},
+			{Method: "GET", Pattern: "/repos/{owner}/{repo}/hooks", OperationID: "repos/list-webhooks", Auth: authSpecInstUser, RepoScoped: true, Permission: "repository_hooks", Level: "read"},
+			{Method: "POST", Pattern: "/repos/{owner}/{repo}/hooks", OperationID: "repos/create-webhook", Auth: authSpecInstUser, RepoScoped: true, Permission: "repository_hooks", Level: "write"},
+			{Method: "GET", Pattern: "/repos/{owner}/{repo}/hooks/{hook_id}", OperationID: "repos/get-webhook", Auth: authSpecInstUser, RepoScoped: true, Permission: "repository_hooks", Level: "read"},
+			{Method: "PATCH", Pattern: "/repos/{owner}/{repo}/hooks/{hook_id}", OperationID: "repos/update-webhook", Auth: authSpecInstUser, RepoScoped: true, Permission: "repository_hooks", Level: "write"},
+			{Method: "DELETE", Pattern: "/repos/{owner}/{repo}/hooks/{hook_id}", OperationID: "repos/delete-webhook", Auth: authSpecInstUser, RepoScoped: true, Permission: "repository_hooks", Level: "write"},
 			{Method: "GET", Pattern: "/repos/{owner}/{repo}/hooks/{hook_id}/deliveries", OperationID: "repos/list-webhook-deliveries", Auth: authSpecInstUser, RepoScoped: true, Permission: "repository_hooks", Level: "read", Stub: true},
 			{Method: "GET", Pattern: "/repos/{owner}/{repo}/hooks/{hook_id}/deliveries/{delivery_id}", OperationID: "repos/get-webhook-delivery", Auth: authSpecInstUser, RepoScoped: true, Permission: "repository_hooks", Level: "read", Stub: true},
 			{Method: "POST", Pattern: "/repos/{owner}/{repo}/hooks/{hook_id}/deliveries/{delivery_id}/attempts", OperationID: "repos/redeliver-webhook-delivery", Auth: authSpecInstUser, RepoScoped: true, Permission: "repository_hooks", Level: "write", Stub: true},
@@ -203,6 +208,10 @@ func handlerFor(op string) func(*reqCtx) *apiError {
 			return rc.f.handleGetInstallation(rc)
 		case "apps/create-installation-access-token":
 			return rc.f.handleCreateInstallationToken(rc)
+		case "apps/get-webhook-config-for-app":
+			return rc.f.handleGetAppHookConfig(rc)
+		case "apps/update-webhook-config-for-app":
+			return rc.f.handleUpdateAppHookConfig(rc)
 		case "apps/get-repo-installation":
 			return rc.f.handleGetRepoInstallation(rc)
 		case "apps/get-org-installation":
@@ -223,6 +232,12 @@ func handlerFor(op string) func(*reqCtx) *apiError {
 			return rc.f.handleGetBranch(rc)
 		case "git/get-ref":
 			return rc.f.handleGetRef(rc)
+		case "git/create-ref":
+			return rc.f.handleCreateRef(rc)
+		case "git/update-ref":
+			return rc.f.handleUpdateRef(rc)
+		case "git/delete-ref":
+			return rc.f.handleDeleteRef(rc)
 		case "repos/get-commit":
 			return rc.f.handleGetCommit(rc)
 		case "repos/get-content":
@@ -241,6 +256,8 @@ func handlerFor(op string) func(*reqCtx) *apiError {
 			return rc.f.handleListPullFiles(rc)
 		case "pulls/list-commits":
 			return rc.f.handleListPullCommits(rc)
+		case "pulls/merge":
+			return rc.f.handleMergePull(rc)
 		case "checks/create":
 			return rc.f.handleCreateCheckRun(rc)
 		case "checks/update":
@@ -249,6 +266,26 @@ func handlerFor(op string) func(*reqCtx) *apiError {
 			return rc.f.handleGetCheckRun(rc)
 		case "checks/list-for-ref":
 			return rc.f.handleListCheckRuns(rc)
+		case "repos/get-repo-rulesets":
+			return rc.f.handleListRepoRulesets(rc)
+		case "repos/create-repo-ruleset":
+			return rc.f.handleCreateRepoRuleset(rc)
+		case "repos/get-repo-ruleset":
+			return rc.f.handleGetRepoRuleset(rc)
+		case "repos/update-repo-ruleset":
+			return rc.f.handleUpdateRepoRuleset(rc)
+		case "repos/delete-repo-ruleset":
+			return rc.f.handleDeleteRepoRuleset(rc)
+		case "repos/list-webhooks":
+			return rc.f.handleListWebhooks(rc)
+		case "repos/create-webhook":
+			return rc.f.handleCreateWebhook(rc)
+		case "repos/get-webhook":
+			return rc.f.handleGetWebhook(rc)
+		case "repos/update-webhook":
+			return rc.f.handleUpdateWebhook(rc)
+		case "repos/delete-webhook":
+			return rc.f.handleDeleteWebhook(rc)
 		}
 		return notImplemented(rc.route.Method, rc.route.Pattern)
 	}

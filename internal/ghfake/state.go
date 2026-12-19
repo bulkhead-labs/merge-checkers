@@ -28,6 +28,95 @@ type State struct {
 	RateLimits    map[string]*RateLimit        `json:"rate_limits"`
 	OrgRoles      map[string]map[string]string `json:"org_roles"`
 	RepoRoles     map[string]map[string]string `json:"repo_roles"`
+	Rulesets      map[int64]*Ruleset           `json:"rulesets"`
+	Hooks         map[int64]*Hook              `json:"hooks"`
+	AppHookConfig map[int64]*AppHookConfig     `json:"app_hook_config"`
+}
+
+// Ruleset is a repository ruleset stored by ghfake. Only rules ghfake can
+// enforce are ever stored; see rulesets.go.
+type Ruleset struct {
+	ID           int64             `json:"id"`
+	Repo         string            `json:"repo"`
+	Name         string            `json:"name"`
+	Target       string            `json:"target"`
+	SourceType   string            `json:"source_type"`
+	Source       string            `json:"source"`
+	Enforcement  string            `json:"enforcement"`
+	BypassActors []BypassActor     `json:"bypass_actors"`
+	Conditions   RulesetConditions `json:"conditions"`
+	Rules        []RulesetRule     `json:"rules"`
+	CreatedAt    time.Time         `json:"created_at"`
+	UpdatedAt    time.Time         `json:"updated_at"`
+}
+
+type RulesetConditions struct {
+	RefName *RefNameCondition `json:"ref_name,omitempty"`
+}
+
+type RefNameCondition struct {
+	Include []string `json:"include,omitempty"`
+	Exclude []string `json:"exclude,omitempty"`
+}
+
+type BypassActor struct {
+	ActorID    *int64 `json:"actor_id,omitempty"`
+	ActorType  string `json:"actor_type"`
+	BypassMode string `json:"bypass_mode"`
+}
+
+type RulesetRule struct {
+	Type       string                 `json:"type"`
+	Parameters *RulesetRuleParameters `json:"parameters,omitempty"`
+}
+
+type RulesetRuleParameters struct {
+	// required_status_checks
+	RequiredStatusChecks             []RequiredStatusCheck `json:"required_status_checks,omitempty"`
+	StrictRequiredStatusChecksPolicy *bool                 `json:"strict_required_status_checks_policy,omitempty"`
+	DoNotEnforceOnCreate             *bool                 `json:"do_not_enforce_on_create,omitempty"`
+
+	// pull_request
+	AllowedMergeMethods            []string `json:"allowed_merge_methods,omitempty"`
+	DismissStaleReviewsOnPush      bool     `json:"dismiss_stale_reviews_on_push,omitempty"`
+	RequireCodeOwnerReview         bool     `json:"require_code_owner_review,omitempty"`
+	RequireLastPushApproval        bool     `json:"require_last_push_approval,omitempty"`
+	RequiredApprovingReviewCount   int      `json:"required_approving_review_count,omitempty"`
+	RequiredReviewThreadResolution bool     `json:"require_review_thread_resolution,omitempty"`
+}
+
+type RequiredStatusCheck struct {
+	Context       string `json:"context"`
+	IntegrationID *int64 `json:"integration_id,omitempty"`
+}
+
+// Hook is a repository webhook. The secret itself is never persisted here:
+// SecretConfigured records that one was set so deliveries after a reopen are
+// refused instead of silently becoming unsigned.
+type Hook struct {
+	ID               int64     `json:"id"`
+	Repo             string    `json:"repo"`
+	Type             string    `json:"type"`
+	Name             string    `json:"name"`
+	Active           bool      `json:"active"`
+	Events           []string  `json:"events"`
+	URL              string    `json:"url"`
+	ContentType      string    `json:"content_type"`
+	InsecureSSL      string    `json:"insecure_ssl"`
+	SecretConfigured bool      `json:"secret_configured"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+// AppHookConfig is an App webhook configuration. Like Hook, SecretConfigured
+// records presence of a secret without storing the secret on disk.
+type AppHookConfig struct {
+	AppID            int64     `json:"app_id"`
+	URL              string    `json:"url"`
+	ContentType      string    `json:"content_type"`
+	InsecureSSL      string    `json:"insecure_ssl"`
+	SecretConfigured bool      `json:"secret_configured"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 type Org struct {
@@ -86,23 +175,25 @@ type Repo struct {
 }
 
 type PullRequest struct {
-	ID        int64      `json:"id"`
-	Number    int        `json:"number"`
-	Repo      string     `json:"repo"`
-	Title     string     `json:"title"`
-	Body      *string    `json:"body,omitempty"`
-	State     string     `json:"state"`
-	User      string     `json:"user"`
-	HeadRef   string     `json:"head_ref"`
-	HeadSHA   string     `json:"head_sha"`
-	BaseRef   string     `json:"base_ref"`
-	BaseSHA   string     `json:"base_sha"`
-	Draft     bool       `json:"draft,omitempty"`
-	Merged    bool       `json:"merged"`
-	MergedAt  *time.Time `json:"merged_at,omitempty"`
-	ClosedAt  *time.Time `json:"closed_at,omitempty"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	ID             int64      `json:"id"`
+	Number         int        `json:"number"`
+	Repo           string     `json:"repo"`
+	Title          string     `json:"title"`
+	Body           *string    `json:"body,omitempty"`
+	State          string     `json:"state"`
+	User           string     `json:"user"`
+	HeadRef        string     `json:"head_ref"`
+	HeadSHA        string     `json:"head_sha"`
+	BaseRef        string     `json:"base_ref"`
+	BaseSHA        string     `json:"base_sha"`
+	Draft          bool       `json:"draft,omitempty"`
+	Merged         bool       `json:"merged"`
+	MergedAt       *time.Time `json:"merged_at,omitempty"`
+	MergedBy       string     `json:"merged_by,omitempty"`
+	MergeCommitSHA string     `json:"merge_commit_sha,omitempty"`
+	ClosedAt       *time.Time `json:"closed_at,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 type CheckOutput struct {
@@ -163,6 +254,9 @@ func newState() *State {
 		RateLimits:    map[string]*RateLimit{},
 		OrgRoles:      map[string]map[string]string{},
 		RepoRoles:     map[string]map[string]string{},
+		Rulesets:      map[int64]*Ruleset{},
+		Hooks:         map[int64]*Hook{},
+		AppHookConfig: map[int64]*AppHookConfig{},
 	}
 }
 
@@ -202,6 +296,15 @@ func (s *State) ensureMaps() {
 	}
 	if s.RepoRoles == nil {
 		s.RepoRoles = map[string]map[string]string{}
+	}
+	if s.Rulesets == nil {
+		s.Rulesets = map[int64]*Ruleset{}
+	}
+	if s.Hooks == nil {
+		s.Hooks = map[int64]*Hook{}
+	}
+	if s.AppHookConfig == nil {
+		s.AppHookConfig = map[int64]*AppHookConfig{}
 	}
 }
 
