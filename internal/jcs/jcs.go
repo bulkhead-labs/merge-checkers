@@ -19,14 +19,20 @@ import (
 const maxSafeInteger = uint64(1) << 53
 
 var (
-	errFloat      = errors.New("jcs: non-integer number")
-	errOutOfRange = errors.New("jcs: integer outside +/-2^53")
+	errFloat       = errors.New("jcs: non-integer number")
+	errOutOfRange  = errors.New("jcs: integer outside +/-2^53")
+	errInvalidUTF8 = errors.New("jcs: invalid UTF-8 string")
 )
 
 // Marshal canonicalizes the JSON encoding of v. Struct fields follow their
-// encoding/json tags; map keys are sorted by UTF-16 code units.
+// encoding/json tags; map keys are sorted by UTF-16 code units. Invalid UTF-8
+// strings and map keys are rejected rather than replaced with U+FFFD, which
+// would make distinct Go values hash the same.
 func Marshal(v any) ([]byte, error) {
 	if err := rejectFloats(reflect.ValueOf(v), 0); err != nil {
+		return nil, err
+	}
+	if err := rejectInvalidUTF8(reflect.ValueOf(v), 0); err != nil {
 		return nil, err
 	}
 	raw, err := json.Marshal(v)
@@ -34,6 +40,51 @@ func Marshal(v any) ([]byte, error) {
 		return nil, err
 	}
 	return Canonicalize(raw)
+}
+
+func rejectInvalidUTF8(v reflect.Value, depth int) error {
+	if !v.IsValid() || depth > 64 {
+		return nil
+	}
+	switch v.Kind() {
+	case reflect.String:
+		if !utf8.ValidString(v.String()) {
+			return errInvalidUTF8
+		}
+	case reflect.Interface, reflect.Pointer:
+		if v.IsNil() {
+			return nil
+		}
+		return rejectInvalidUTF8(v.Elem(), depth+1)
+	case reflect.Slice, reflect.Array:
+		for i := 0; i < v.Len(); i++ {
+			if err := rejectInvalidUTF8(v.Index(i), depth+1); err != nil {
+				return err
+			}
+		}
+	case reflect.Map:
+		iter := v.MapRange()
+		for iter.Next() {
+			if iter.Key().Kind() == reflect.String && !utf8.ValidString(iter.Key().String()) {
+				return errInvalidUTF8
+			}
+			if err := rejectInvalidUTF8(iter.Value(), depth+1); err != nil {
+				return err
+			}
+		}
+	case reflect.Struct:
+		t := v.Type()
+		for i := 0; i < v.NumField(); i++ {
+			field := t.Field(i)
+			if !field.IsExported() || field.Tag.Get("json") == "-" {
+				continue
+			}
+			if err := rejectInvalidUTF8(v.Field(i), depth+1); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func rejectFloats(v reflect.Value, depth int) error {
@@ -78,6 +129,9 @@ func rejectFloats(v reflect.Value, depth int) error {
 // Canonicalize rewrites one JSON value as RFC 8785 canonical JSON. The value
 // may contain only the subset supported by this package.
 func Canonicalize(raw []byte) ([]byte, error) {
+	if !utf8.Valid(raw) {
+		return nil, errInvalidUTF8
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var v any
@@ -189,7 +243,7 @@ func marshalNumber(n json.Number) ([]byte, error) {
 
 func marshalString(s string) ([]byte, error) {
 	if !utf8.ValidString(s) {
-		return nil, errors.New("jcs: invalid UTF-8 string")
+		return nil, errInvalidUTF8
 	}
 	out := make([]byte, 0, len(s)+2)
 	out = append(out, '"')

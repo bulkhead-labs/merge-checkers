@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"testing"
+	"unicode/utf8"
 )
 
 func outcomeRank(o Outcome) int {
@@ -207,6 +208,11 @@ func checkP5(in Input) string {
 	if err != nil {
 		return fmt.Sprintf("marshal decision: %v", err)
 	}
+	// encoding/json replaces invalid UTF-8, so hostile invalid-UTF-8 inputs
+	// cannot round-trip faithfully; determinism above still applies.
+	if hasInvalidUTF8(in) {
+		return ""
+	}
 	raw, err := json.Marshal(in)
 	if err != nil {
 		return fmt.Sprintf("marshal input: %v", err)
@@ -227,6 +233,51 @@ func checkP5(in Input) string {
 		return "json round-trip decision JSON differs"
 	}
 	return ""
+}
+
+func hasInvalidUTF8(v any) bool {
+	return hasInvalidUTF8Value(reflect.ValueOf(v), 0)
+}
+
+func hasInvalidUTF8Value(v reflect.Value, depth int) bool {
+	if !v.IsValid() || depth > 64 {
+		return false
+	}
+	switch v.Kind() {
+	case reflect.String:
+		return !utf8.ValidString(v.String())
+	case reflect.Interface, reflect.Pointer:
+		if v.IsNil() {
+			return false
+		}
+		return hasInvalidUTF8Value(v.Elem(), depth+1)
+	case reflect.Slice, reflect.Array:
+		for i := 0; i < v.Len(); i++ {
+			if hasInvalidUTF8Value(v.Index(i), depth+1) {
+				return true
+			}
+		}
+	case reflect.Map:
+		iter := v.MapRange()
+		for iter.Next() {
+			if iter.Key().Kind() == reflect.String && !utf8.ValidString(iter.Key().String()) {
+				return true
+			}
+			if hasInvalidUTF8Value(iter.Value(), depth+1) {
+				return true
+			}
+		}
+	case reflect.Struct:
+		for i := 0; i < v.NumField(); i++ {
+			if !v.Type().Field(i).IsExported() {
+				continue
+			}
+			if hasInvalidUTF8Value(v.Field(i), depth+1) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func checkP6(in Input) string {
@@ -400,9 +451,15 @@ func refCountedReleaseExists(in Input) bool {
 		if conflict {
 			continue
 		}
-		digest := a.Digest()
+		digest, err := a.Digest()
+		if err != nil {
+			continue
+		}
 		people := make(map[string]bool)
 		for _, sig := range rel.Signatures {
+			if !validSignature(sig) {
+				continue
+			}
 			if sig.Digest != digest || sig.SignedAt > a.Expires || sig.SignedAt < sig.UsableAfter ||
 				sig.SignedAt < maxAt || !sig.UserVerified {
 				continue

@@ -195,9 +195,17 @@ func TestS_11_1_ZeroValuesNeverPass(t *testing.T) {
 			s.Key.PolicyHash = "0000000000000000000000000000000000000000000000000000000000000000"
 		}},
 		{"negative pr", func(s *Subject, _ *[]Verdict) { s.PR = -1 }},
+		{"pr above safe integer", func(s *Subject, _ *[]Verdict) { s.PR = maxJCSInteger + 1 }},
+		{"org invalid utf8", func(s *Subject, _ *[]Verdict) { s.Key.Org = "acme\xff" }},
+		{"repo invalid utf8", func(s *Subject, _ *[]Verdict) { s.Key.Repo = "app\xfe" }},
+		{"initiator above safe integer", func(s *Subject, _ *[]Verdict) {
+			s.Initiators = []int64{maxJCSInteger + 1}
+		}},
 		{"bad class", func(s *Subject, _ *[]Verdict) { s.Class = "other" }},
 		{"wrong verdict decision", func(s *Subject, v *[]Verdict) { (*v)[0].Decision = "other" }},
 		{"unknown check verdict", func(s *Subject, v *[]Verdict) { (*v)[0].Check = "nope" }},
+		{"verdict at above safe integer", func(_ *Subject, v *[]Verdict) { (*v)[0].At = maxJCSInteger + 1 }},
+		{"verdict run invalid utf8", func(_ *Subject, v *[]Verdict) { (*v)[0].Run = "run-\xff" }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

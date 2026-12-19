@@ -3,7 +3,17 @@ package engine
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
+
+// maxJCSInteger is the largest integer magnitude RFC 8785 / internal/jcs can
+// represent exactly (2^53). Every integer that feeds a hash or digest must be
+// inside [-maxJCSInteger, maxJCSInteger].
+const maxJCSInteger int64 = 1 << 53
+
+func inJCSRange(n int64) bool {
+	return n >= -maxJCSInteger && n <= maxJCSInteger
+}
 
 // Decide evaluates a policy, verdicts and releases for a subject. It never
 // returns an error: invalid input yields a held, invalid, non-releasable
@@ -14,8 +24,14 @@ func Decide(p Policy, vs []Verdict, rs []Release, s Subject) Decision {
 		return invalidDecision(s)
 	}
 	id := DecisionID(s.Key)
-	if id == "" || !validKey(s.Key) || s.PR < 0 || !validClass(s.Class) || s.Key.PolicyHash != HashPolicy(p) {
+	if id == "" || !validKey(s.Key) || s.PR < 0 || s.PR > maxJCSInteger || !validClass(s.Class) ||
+		s.Key.PolicyHash != HashPolicy(p) {
 		return invalidDecision(s)
+	}
+	for _, init := range s.Initiators {
+		if !inJCSRange(init) {
+			return invalidDecision(s)
+		}
 	}
 
 	checkSet := make(map[string]bool, len(p.Checks))
@@ -23,7 +39,7 @@ func Decide(p Policy, vs []Verdict, rs []Release, s Subject) Decision {
 		checkSet[c.ID] = true
 	}
 	for _, v := range vs {
-		if !checkSet[v.Check] || v.Decision != id {
+		if !checkSet[v.Check] || v.Decision != id || !utf8.ValidString(v.Run) || !inJCSRange(v.At) {
 			return invalidDecision(s)
 		}
 	}
@@ -161,6 +177,8 @@ func Decide(p Policy, vs []Verdict, rs []Release, s Subject) Decision {
 		Releasable: releasable,
 		Released:   released,
 		Releases:   releases,
+		decided:    true,
+		pass:       complete && (outcome == OutcomeApproved || (releasable && released)),
 	}
 }
 
@@ -177,11 +195,15 @@ func invalidDecision(s Subject) Decision {
 		Releasable: false,
 		Released:   false,
 		Releases:   make([]ReleaseResult, 0),
+		decided:    true,
 	}
 }
 
 func validKey(k Key) bool {
 	if k.Org == "" || k.Repo == "" {
+		return false
+	}
+	if !utf8.ValidString(k.Org) || !utf8.ValidString(k.Repo) {
 		return false
 	}
 	if !isLowerHexLen(k.Head, 40, 64) || !isLowerHexLen(k.Base, 40, 64) {

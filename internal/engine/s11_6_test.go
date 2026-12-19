@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"go/parser"
 	"go/token"
@@ -48,8 +49,19 @@ func TestS_11_6_RecomputeFromSerializedInput(t *testing.T) {
 		if got.Passes() != gv.Passes {
 			t.Errorf("%s: Passes() = %v, want %v", path, got.Passes(), gv.Passes)
 		}
-		if !reflect.DeepEqual(got, gv.Decision) {
-			t.Errorf("%s: decision mismatch:\n got %+v\nwant %+v", path, got, gv.Decision)
+		if gv.Decision.Passes() {
+			t.Errorf("%s: unmarshaled decision claims a pass", path)
+		}
+		gotJSON, err := json.Marshal(got)
+		if err != nil {
+			t.Fatalf("%s: marshal decision: %v", path, err)
+		}
+		wantJSON, err := json.Marshal(gv.Decision)
+		if err != nil {
+			t.Fatalf("%s: marshal golden decision: %v", path, err)
+		}
+		if !bytes.Equal(gotJSON, wantJSON) {
+			t.Errorf("%s: decision mismatch:\n got %s\nwant %s", path, gotJSON, wantJSON)
 		}
 		// Re-encoding the serialized input and deciding again is stable.
 		raw, err := json.Marshal(gv.Input)
@@ -122,7 +134,10 @@ func TestS_11_6_ReleaseDigestVector(t *testing.T) {
 		Nonce:      "nonce-1",
 		Expires:    1700000000,
 	}
-	digest := action.Digest()
+	digest, err := action.Digest()
+	if err != nil {
+		t.Fatalf("ReleaseAction.Digest: %v", err)
+	}
 	gotDigest := make([]byte, 0, 64)
 	for _, b := range digest {
 		const hex = "0123456789abcdef"
@@ -130,6 +145,91 @@ func TestS_11_6_ReleaseDigestVector(t *testing.T) {
 	}
 	if string(gotDigest) != wantDigest {
 		t.Errorf("ReleaseAction.Digest = %s, want %s", gotDigest, wantDigest)
+	}
+}
+
+func TestS_11_6_DecisionPassesRequiresDecide(t *testing.T) {
+	forged := []engine.Decision{
+		{},
+		{Outcome: engine.OutcomeApproved},
+		{Outcome: engine.OutcomeApproved, Valid: true, Complete: true},
+		{Outcome: engine.OutcomeHeld, Valid: true, Complete: true, Releasable: true, Released: true},
+		{Outcome: engine.OutcomePending, Valid: true, Complete: true, Releasable: true, Released: true},
+	}
+	for i, d := range forged {
+		if d.Passes() {
+			t.Errorf("forged decision %d passes: %+v", i, d)
+		}
+	}
+	var decoded engine.Decision
+	if err := json.Unmarshal([]byte(`{"outcome":"approved","valid":true,"complete":true}`), &decoded); err != nil {
+		t.Fatalf("unmarshal approved decision: %v", err)
+	}
+	if decoded.Passes() {
+		t.Error("unmarshaled approved decision passes")
+	}
+	if err := json.Unmarshal([]byte(`{"outcome":"held","valid":true,"complete":true,"releasable":true,"released":true}`), &decoded); err != nil {
+		t.Fatalf("unmarshal released decision: %v", err)
+	}
+	if decoded.Passes() {
+		t.Error("unmarshaled released decision passes")
+	}
+
+	// Editing public fields on a non-passing Decide result cannot make it pass.
+	pEdit := engine.DefaultPolicy([]engine.Check{{ID: "secrets"}})
+	pEdit.Release.Approvers = []string{"alice"}
+	keyEdit := engine.Key{
+		Org:        "acme",
+		Repo:       "app",
+		Head:       strings.Repeat("a", 40),
+		Base:       strings.Repeat("b", 40),
+		PolicyHash: engine.HashPolicy(pEdit),
+	}
+	sEdit := engine.Subject{Key: keyEdit, PR: 7, Class: engine.ClassOrdinary}
+	vEdit := engine.Verdict{Check: "secrets", Decision: engine.DecisionID(keyEdit), Kind: engine.VerdictDeny, At: 10, Run: "run-1"}
+	dEdit := engine.Decide(pEdit, []engine.Verdict{vEdit}, nil, sEdit)
+	if dEdit.Passes() {
+		t.Fatalf("denied decision passes: %+v", dEdit)
+	}
+	dEdit.Outcome = engine.OutcomeApproved
+	dEdit.Releasable = true
+	dEdit.Released = true
+	if dEdit.Passes() {
+		t.Error("edited non-passing decision passes")
+	}
+
+	p := engine.DefaultPolicy([]engine.Check{{ID: "secrets"}})
+	p.Release.Approvers = []string{"alice"}
+	key := engine.Key{
+		Org:        "acme",
+		Repo:       "app",
+		Head:       strings.Repeat("a", 40),
+		Base:       strings.Repeat("b", 40),
+		PolicyHash: engine.HashPolicy(p),
+	}
+	s := engine.Subject{Key: key, PR: 7, Class: engine.ClassOrdinary}
+	v := engine.Verdict{Check: "secrets", Decision: engine.DecisionID(key), Kind: engine.VerdictPass, At: 10, Run: "run-1"}
+	d := engine.Decide(p, []engine.Verdict{v}, nil, s)
+	if !d.Passes() {
+		t.Fatalf("Decide approved decision does not pass: %+v", d)
+	}
+	raw, err := json.Marshal(d)
+	if err != nil {
+		t.Fatalf("marshal decision: %v", err)
+	}
+	var roundTrip engine.Decision
+	if err := json.Unmarshal(raw, &roundTrip); err != nil {
+		t.Fatalf("unmarshal decision: %v", err)
+	}
+	if roundTrip.Passes() {
+		t.Error("unmarshaled Decide decision passes without recomputation")
+	}
+	raw2, err := json.Marshal(roundTrip)
+	if err != nil {
+		t.Fatalf("marshal round-trip decision: %v", err)
+	}
+	if !bytes.Equal(raw, raw2) {
+		t.Errorf("round-trip decision JSON changed:\n%s\n%s", raw, raw2)
 	}
 }
 

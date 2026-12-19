@@ -73,11 +73,15 @@ func testAction(s Subject, nonce string, expires int64) ReleaseAction {
 }
 
 func testSig(person string, githubID int64, action ReleaseAction, signedAt int64) Signature {
+	digest, err := action.Digest()
+	if err != nil {
+		panic("testSig: action digest: " + err.Error())
+	}
 	return Signature{
 		Person:       person,
 		GitHubID:     githubID,
 		Credential:   "cred-" + person,
-		Digest:       action.Digest(),
+		Digest:       digest,
 		UserVerified: true,
 		AAGUID:       "aaguid-test",
 		UsableAfter:  0,

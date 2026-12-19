@@ -112,8 +112,15 @@ posts a pass only for a decision it recomputes itself.
   threshold approves; anything else needs a person. A release is separate and
   never edits a verdict, and GitHub sees a pass only when `Decision.Passes()`.
   Zero values are the strict ones (held, error, required, initiator rule on,
-  hardware keys only); invalid input holds and can't be released. The app and
-  the signer import the same package, so they can't disagree.
+  hardware keys only); invalid input holds and can't be released. Every hash
+  or digest failure fails closed: invalid UTF-8 is rejected rather than
+  replaced by U+FFFD, integers outside ±2^53 are invalid, a release whose
+  action digest cannot be computed is refused (`invalid_action`), and a
+  signature with invalid UTF-8 or out-of-range numeric fields is refused
+  (`invalid_signature`). `Decision.Passes()` accepts only a valid, complete
+  decision produced by `Decide`; an unmarshaled or hand-built `Decision`
+  cannot claim a pass. The app and the signer import the same package, so
+  they can't disagree.
 - **The watcher** in v0.1 runs inside the app: doctor on a timer, plus a signed
   heartbeat webhook so any outside dead-man's switch notices silence. The
   off-host watcher comes in v0.5.
@@ -627,6 +634,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-19 | Engine digests and canonical hashes reject invalid UTF-8 and integers outside ±2^53 instead of failing open or replacing bytes; release actions with failing digests/invalid fields are refused with `invalid_action` and signatures with `invalid_signature`; release ordering uses a total field comparison without canonical JSON; `Decision.Passes()` requires a valid, complete `Decide`-produced decision | #11 fix round: a digest error could match a zero digest and count a release, `json.Marshal` UTF-8 replacement collided hashes, and `Passes()` trusted public fields on constructed/unmarshaled decisions |
 | 2026-12-19 | `Decide` takes the subject as a fourth input and reads no clock; release expiry is judged at signing time. Fail-closed readings of open points: the default pass threshold is all required weight; advisory checks carry no weight but their errors hold and approval waits for their verdicts; complete held and needs-person decisions are releasable; releases must be signed at or after the last verdict; duplicate verdicts take the most severe; unreachable thresholds and unreleasable quorums are invalid policy; synced passkeys and initiator releases are off by default | #11: the engine must be pure and deterministic, and the design left these choices open; each reading is the strictest one |
 | 2026-12-19 | Test and dev Postgres comes from pinned zonky binaries via an in-repo runner (no Docker, no daemonizing library); tests use Postgres 18 and compose (M4) pins the same major; race tests are CI-only | #19: no root or Docker on the build VM, and stability under parallel tasks |
 | 2026-12-19 | ghfake encodes responses with its own GitHub-shaped types instead of go-github's structs | #12: go-github's `omitempty` pointers drop required `null` fields, so its structs can't produce valid GitHub responses; go-github stays the test client |

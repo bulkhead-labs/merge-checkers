@@ -117,6 +117,44 @@ func TestMarshalRejectsOutOfRangeIntegers(t *testing.T) {
 	}
 }
 
+func TestMarshalRejectsInvalidUTF8(t *testing.T) {
+	invalid := []string{"alice\xff", "alice\xfe", "\xc3", "\xed\xa0\x80"}
+	for _, s := range invalid {
+		if got, err := Marshal(struct {
+			S string `json:"s"`
+		}{S: s}); err == nil {
+			t.Errorf("Marshal(string %q) = %s, want error", s, got)
+		}
+		if got, err := Marshal(map[string]string{s: "v"}); err == nil {
+			t.Errorf("Marshal(map key %q) = %s, want error", s, got)
+		}
+		if got, err := Marshal(map[string]string{"k": s}); err == nil {
+			t.Errorf("Marshal(map value %q) = %s, want error", s, got)
+		}
+		if got, err := Canonicalize([]byte("{\"a\":\"" + s + "\"}")); err == nil {
+			t.Errorf("Canonicalize(raw %q) = %s, want error", s, got)
+		}
+	}
+	// The real replacement character is valid UTF-8 and distinct from invalid
+	// byte sequences, which are rejected instead of hashing the same.
+	got, err := Marshal(struct {
+		S string `json:"s"`
+	}{S: "alice\ufffd"})
+	if err != nil {
+		t.Fatalf("Marshal(U+FFFD): %v", err)
+	}
+	if string(got) != `{"s":"alice`+"\ufffd"+`"}` {
+		t.Errorf("Marshal(U+FFFD) = %s", got)
+	}
+	// Skipped fields and raw bytes are not JSON strings and stay accepted.
+	if _, err := Marshal(struct {
+		S []byte `json:"s"`
+		X string `json:"-"`
+	}{S: []byte{0xff}, X: "\xff"}); err != nil {
+		t.Errorf("Marshal with skipped/bytes: %v", err)
+	}
+}
+
 func TestMarshalRejectsBadJSON(t *testing.T) {
 	for _, in := range []string{``, ` `, `{`, `{} {}`, `[1,]`, `{"a":1} trailing`, `NaN`} {
 		if got, err := Canonicalize([]byte(in)); err == nil {

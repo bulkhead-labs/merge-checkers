@@ -128,7 +128,7 @@ func genPolicy(r *rand.Rand, allowInvalid bool) Policy {
 }
 
 func mutateInvalidPolicy(r *rand.Rand, p *Policy) {
-	switch r.IntN(8) {
+	switch r.IntN(10) {
 	case 0:
 		p.Checks = nil
 	case 1:
@@ -170,6 +170,14 @@ func mutateInvalidPolicy(r *rand.Rand, p *Policy) {
 		if len(p.Release.Approvers) > 0 {
 			p.Release.Approvers = append(append([]string{}, p.Release.Approvers...), p.Release.Approvers[0])
 		}
+	case 8:
+		if len(p.Release.Approvers) > 0 {
+			p.Release.Approvers[0] = "alice\xff"
+		} else {
+			p.Release.Approvers = []string{"alice\xff"}
+		}
+	case 9:
+		p.Release.AAGUIDs = []string{"aaguid-\xff"}
 	}
 }
 
@@ -185,9 +193,15 @@ func genInput(r *rand.Rand, allowInvalid bool) Input {
 	if r.IntN(10) == 0 {
 		key.Head = genHex(r, 64)
 	}
+	if allowInvalid && r.IntN(20) == 0 {
+		key.Org = "acme\xff"
+	}
 	pr := int64(1 + r.IntN(10))
 	if r.IntN(10) == 0 {
 		pr = 0
+	}
+	if allowInvalid && r.IntN(24) == 0 {
+		pr = maxJCSInteger + 1
 	}
 	cls := genClasses()[r.IntN(3)]
 	people := genPeople()
@@ -196,6 +210,9 @@ func genInput(r *rand.Rand, allowInvalid bool) Input {
 		if r.IntN(4) == 0 {
 			initiators = append(initiators, person.GitHubID)
 		}
+	}
+	if allowInvalid && r.IntN(24) == 0 {
+		initiators = append(initiators, maxJCSInteger+1)
 	}
 	s := Subject{Key: key, PR: pr, Class: cls, Initiators: initiators}
 	id := DecisionID(key)
@@ -295,7 +312,7 @@ func genValidRelease(r *rand.Rand, p Policy, s Subject, idx int, maxAt int64) Re
 			signers = append(signers, pi)
 		}
 	}
-	digest := action.Digest()
+	digest, _ := action.Digest()
 	sigs := make([]Signature, 0, len(signers))
 	for _, pi := range signers {
 		sig := Signature{
@@ -327,7 +344,7 @@ func genValidRelease(r *rand.Rand, p Policy, s Subject, idx int, maxAt int64) Re
 
 func mutateRelease(r *rand.Rand, p Policy, rel *Release, s Subject, maxAt int64) {
 	actionMutated := false
-	switch r.IntN(19) {
+	switch r.IntN(24) {
 	case 0:
 		rel.Action.Action = "approve"
 		actionMutated = true
@@ -411,9 +428,35 @@ func mutateRelease(r *rand.Rand, p Policy, rel *Release, s Subject, maxAt int64)
 			rel.Action.Action = "approve"
 			actionMutated = true
 		}
+	case 19:
+		rel.Action.Expires = maxJCSInteger + 1
+		actionMutated = true
+	case 20:
+		rel.Action.PR = maxJCSInteger + 1
+		actionMutated = true
+	case 21:
+		rel.Action.Nonce = "nonce-\xff"
+		actionMutated = true
+	case 22:
+		if len(rel.Signatures) > 0 {
+			rel.Signatures[0].Person = "alice\xff"
+		} else {
+			rel.Action.Action = "approve"
+			actionMutated = true
+		}
+	case 23:
+		if len(rel.Signatures) > 0 {
+			rel.Signatures[0].SignedAt = maxJCSInteger + 1
+		} else {
+			rel.Action.Action = "approve"
+			actionMutated = true
+		}
 	}
 	if actionMutated {
-		d := rel.Action.Digest()
+		d, err := rel.Action.Digest()
+		if err != nil {
+			d = [32]byte{}
+		}
 		for i := range rel.Signatures {
 			rel.Signatures[i].Digest = d
 		}

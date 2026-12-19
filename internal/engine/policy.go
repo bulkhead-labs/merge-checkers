@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/jcs"
 )
@@ -179,6 +180,9 @@ func ValidatePolicy(p Policy) error {
 		if a == "" {
 			return errors.New("engine: release approver id is empty")
 		}
+		if !utf8.ValidString(a) {
+			return errors.New("engine: release approver id is not valid UTF-8")
+		}
 		if approvers[a] {
 			return fmt.Errorf("engine: duplicate release approver %q", a)
 		}
@@ -191,12 +195,16 @@ func ValidatePolicy(p Policy) error {
 		if a == "" {
 			return errors.New("engine: release AAGUID allowlist contains empty value")
 		}
+		if !utf8.ValidString(a) {
+			return errors.New("engine: release AAGUID allowlist contains invalid UTF-8")
+		}
 	}
 	return nil
 }
 
 // HashPolicy returns hex(sha256(JCS(policy))). The JSON field names of Policy
-// are part of this hash format.
+// are part of this hash format. It returns "" when the policy cannot be
+// canonicalized; callers must treat "" as invalid, never as a hash.
 func HashPolicy(p Policy) string {
 	b, err := jcs.Marshal(p)
 	if err != nil {
@@ -208,6 +216,8 @@ func HashPolicy(p Policy) string {
 
 // DecisionID returns hex(sha256(JCS({org, repo, head, base, policy_hash}))).
 // It matches the unique decision(repo, head_sha, base_sha, policy_hash) key.
+// It returns "" when the key cannot be canonicalized; callers must treat ""
+// as invalid, never as an id.
 func DecisionID(k Key) string {
 	doc := struct {
 		Org        string `json:"org"`

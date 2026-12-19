@@ -15,4 +15,9 @@
 // pure facts about a release: the action binding, signatures' digests, flags,
 // timestamps, enrollment delay, key allowlist, approver and initiator rules,
 // nonce reuse in its input, and distinct-person quorum.
+//
+// Every canonicalization or digest failure fails closed: invalid UTF-8 and
+// integers outside +/-2^53 are rejected rather than normalized, release
+// actions whose digest cannot be computed are refused, and Decision.Passes
+// only accepts a valid, complete Decision produced by Decide.
 package engine

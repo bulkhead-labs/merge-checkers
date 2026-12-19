@@ -107,12 +107,22 @@ type Decision struct {
 	Releasable bool            `json:"releasable"`
 	Released   bool            `json:"released"`
 	Releases   []ReleaseResult `json:"releases"`
+
+	// decided and pass are set only by Decide. They are not serialized, so a
+	// Decision constructed, unmarshaled or edited by hand cannot claim a pass.
+	decided bool
+	pass    bool
 }
 
 // Passes reports whether GitHub should see a pass: the verdicts approved the
 // change, or a counted release released a valid, complete held or needs-person
-// decision. A release never changes Outcome.
+// decision. A release never changes Outcome. Only a valid, complete Decision
+// produced by Decide can pass; an unmarshaled, hand-built or edited Decision
+// fails closed.
 func (d Decision) Passes() bool {
+	if !d.decided || !d.pass || !d.Valid || !d.Complete {
+		return false
+	}
 	return d.Outcome == OutcomeApproved || (d.Releasable && d.Released)
 }
 
