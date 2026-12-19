@@ -1,0 +1,71 @@
+// Command mc is Merge Checkers' single binary: its servers and CLI.
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"strings"
+)
+
+// commands are the roles and commands listed in the technical design's
+// "Stack and repo layout" section. None are built in this scaffold yet.
+var commands = []string{
+	"serve",
+	"worker",
+	"signer",
+	"egress",
+	"init",
+	"enforce",
+	"doctor",
+	"eval",
+	"models",
+	"mcp",
+	"unseal",
+	"secrets",
+	"migrate",
+	"backup",
+	"audit",
+	"demo",
+	"dev",
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		writeUsage(stderr)
+		return 2
+	}
+
+	switch args[0] {
+	case "help", "-h":
+		writeUsage(stdout)
+		return 0
+	}
+
+	if isCommand(args[0]) {
+		fmt.Fprintf(stderr, "mc %s: not implemented\n", args[0])
+		return 1
+	}
+
+	fmt.Fprintf(stderr, "mc: unknown command %q\n", args[0])
+	writeUsage(stderr)
+	return 2
+}
+
+func isCommand(name string) bool {
+	for _, command := range commands {
+		if name == command {
+			return true
+		}
+	}
+	return false
+}
+
+func writeUsage(w io.Writer) {
+	fmt.Fprintln(w, "usage: mc <command> [args...]")
+	fmt.Fprintf(w, "commands: %s\n", strings.Join(commands, ", "))
+}

@@ -70,8 +70,12 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
 
 - Branches: `<issue>-<short-slug>`. Commits in the imperative, referencing the
   issue.
-- Build and test commands arrive with milestone 1 (`make check`, `make e2e`,
-  `mc dev`); this file will list them.
+- Setup once, with no root: Go as in `go.mod`, and run
+  `scripts/install-make.sh` if `make` is missing.
+- `make check`: formatting, `go vet`, OpenAPI validation and tests; must pass
+  before every PR (rule 4).
+- `make build`: builds `bin/mc`. `make fmt` rewrites Go files.
+- `make e2e` and `mc dev` arrive with #16.
 - Milestones M1 to M7 on GitHub follow the build order in the technical
   design.
 - This file is the single source of rules. Harness-specific files (such as

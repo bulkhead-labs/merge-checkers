@@ -1,0 +1,10 @@
+openapi: 3.1.1
+info:
+  title: Merge Checkers API
+  version: 0.0.0
+paths:
+  health:
+    get:
+      responses:
+        "200":
+          description: ok

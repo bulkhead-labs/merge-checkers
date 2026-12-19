@@ -11,3 +11,16 @@ in GitHub. Self-hosted, with your own models.
 - [`docs/technical-design.md`](docs/technical-design.md): how it is built, and progress
 - [`docs/process.md`](docs/process.md): how work gets done here
 - [`AGENTS.md`](AGENTS.md): rules for agents (and people)
+
+## Build
+
+Requires Go as listed in `go.mod` and GNU Make. On a machine without `make`
+and without root, run `scripts/install-make.sh` once to install it under
+`~/.local`.
+
+```sh
+scripts/install-make.sh   # only if make is missing
+make build                # writes bin/mc
+./bin/mc help
+make check
+```
