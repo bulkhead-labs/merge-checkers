@@ -68,9 +68,11 @@ round in the PR body.
 
 Agents squash-merge their own PRs when CI is green (before CI exists, when
 `make check` passes locally; before that exists, on the review alone), the
-review passes and no blocking label applies. A PR labelled `needs-abdul` waits for Abdul. The
-branch is deleted on merge. Afterwards, close the issue if the PR didn't, and
-update the status tables in `technical-design.md` if the PR didn't.
+review passes and no blocking label applies. The `main` ruleset requires the
+`check` job, so a red or missing check blocks the merge in GitHub. A PR
+labelled `needs-abdul` waits for Abdul. The branch is deleted on merge.
+Afterwards, close the issue if the PR didn't, and update the status tables in
+`technical-design.md` if the PR didn't.
 
 ## Labels
 

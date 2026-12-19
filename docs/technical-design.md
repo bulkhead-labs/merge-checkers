@@ -542,7 +542,7 @@ against it (M5), and in nightly CI. The workflow itself is in [`process.md`](pro
 | --- | --- | --- |
 | Coding agents | a dedicated build VM, which is the boundary; each task in its own git worktree, removed when the PR merges; an open-source harness; the repo stays harness-neutral | none; everything lives in git and issues |
 | Inner and stack loops | in the task's worktree: `mc dev` runs every role as a process with ghfake, the fake model and the task's own Postgres database and ports, using the pinned socket-only Postgres harness; no Docker needed | none |
-| `make check` on every PR and push to `main` | GitHub Actions, one job `check` on ubuntu-latest, 10-minute cap | none |
+| `make check` on every PR and push to `main` | GitHub Actions, one job `check` on ubuntu-latest, 10-minute cap | none; `check` is required by ruleset `main`, pinned to GitHub Actions (15368), with no bypass |
 | Compose, network self-test, gVisor | GitHub Actions, on PRs touching `deploy/` and nightly | none |
 | Real-GitHub contract run and live evals | GitHub Actions nightly, with the test-org token and a capped model key as Actions secrets | recordings committed back |
 | Dogfood gate | a separate small VM (2 vCPU, 4 GB), never the build VM, by milestone 7 | the only stateful piece |
@@ -684,6 +684,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-19 | Ruleset `main` requires the `check` job, pinned to GitHub Actions (15368), bypass list empty | #6 S-1/S-2: CI exists now; pinned for the same reason `mc enforce` pins |
 | 2026-12-19 | The age key-file read path of Secrets (one SOPS file per service, decrypted in memory with injected identities, the App key used only through a sign-this-JWT seam) is built in M1, ahead of M4; other keyslots, sealed boot and runtime secrets stay in M4 | The signer (#14) needs its App key in M1 without plaintext on disk, in env, argv or stdin; SOPS is linked only by cmd/mc |
 | 2026-12-19 | ghfake push is all-or-nothing: when any ref in a push is refused, every ref is reported `ng` (refused refs with their rule reason, the rest `push declined due to repository rule violations`) and nothing is written, fixing #12's `ok` for unwritten refs | #13: real GitHub applies refs one by one, but ghfake must never report `ok` for a ref it did not write |
 | 2026-12-19 | ghfake refuses fake-only 422s for rule types, rule fields, bypass actors and enforcement `evaluate` it cannot enforce | #13: accepting a rule ghfake can't enforce would silently skip enforcement in gate tests |
