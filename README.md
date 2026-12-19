@@ -29,3 +29,12 @@ Tests that need Postgres use the pinned, socket-only `pgtest` harness (no root
 or Docker). The first run downloads about 15 MB to `~/.cache/mc/postgres`; later
 runs are offline, and per-task state lives in `.mc/` (gitignored). `make race`
 is CI-only because the build VM has no C compiler.
+
+## Secrets
+
+Each service gets one standard SOPS YAML file (`signer.sops.yaml`,
+`worker.sops.yaml`, `app.sops.yaml`) encrypted to age recipients; the `sops`
+CLI can read and edit them with an age key file. In dev and tests, use
+`sopsagetest` or the `Sealer` with a fresh age identity per test (mode 0600).
+Never put a key in env, argv, stdin or a plaintext file; `SOPS_AGE_KEY` is
+ignored by design.
