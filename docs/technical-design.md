@@ -523,7 +523,7 @@ against it (M5), and in nightly CI. The workflow itself is in [`process.md`](pro
 | --- | --- | --- |
 | Coding agents | a dedicated build VM, which is the boundary; each task in its own git worktree, removed when the PR merges; an open-source harness; the repo stays harness-neutral | none; everything lives in git and issues |
 | Inner and stack loops | in the task's worktree: `mc dev` runs every role as a process with ghfake, the fake model and the task's own Postgres database and ports, using the pinned socket-only Postgres harness; no Docker needed | none |
-| `make check` on every PR and push to `main` | GitHub Actions, one job `check` on ubuntu-latest, 10-minute cap | none |
+| `make check` on every PR and push to `main` | GitHub Actions, one job `check` on ubuntu-latest, 10-minute cap | none; `check` is required by ruleset `main`, pinned to GitHub Actions (15368), with no bypass |
 | Compose, network self-test, gVisor | GitHub Actions, on PRs touching `deploy/` and nightly | none |
 | Real-GitHub contract run and live evals | GitHub Actions nightly, with the test-org token and a capped model key as Actions secrets | recordings committed back |
 | Dogfood gate | a separate small VM (2 vCPU, 4 GB), never the build VM, by milestone 7 | the only stateful piece |
@@ -665,6 +665,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-19 | Ruleset `main` requires the `check` job, pinned to GitHub Actions (15368), bypass list empty | #6 S-1/S-2: CI exists now; pinned for the same reason `mc enforce` pins |
 | 2026-12-19 | The age key-file read path of Secrets (one SOPS file per service, decrypted in memory with injected identities, the App key used only through a sign-this-JWT seam) is built in M1, ahead of M4; other keyslots, sealed boot and runtime secrets stay in M4 | The signer (#14) needs its App key in M1 without plaintext on disk, in env, argv or stdin; SOPS is linked only by cmd/mc |
 | 2026-12-19 | Path rule package (`internal/checks/pathrule`, check `ci-workflow-edits`): matches old and new paths, normalizes path tricks, follows symlinks into protected paths, and holds truncated lists; x/text added for NFKC and case folding | #21: the .github/workflows rule described in M1 and product.md; the standard library has no NFKC |
 | 2026-12-19 | Engine digests and canonical hashes reject invalid UTF-8 and integers outside ±2^53 instead of failing open or replacing bytes; release actions with failing digests/invalid fields are refused with `invalid_action` and signatures with `invalid_signature`; release ordering uses a total field comparison without canonical JSON; `Decision.Passes()` requires a valid, complete `Decide`-produced decision | #11 fix round: a digest error could match a zero digest and count a release, `json.Marshal` UTF-8 replacement collided hashes, and `Passes()` trusted public fields on constructed/unmarshaled decisions |
