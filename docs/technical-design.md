@@ -384,7 +384,7 @@ people query are projections written in the same transaction.
 | person | GitHub login and id, roles |
 | credential | WebAuthn public key, AAGUID, backup-eligible flag, sign counter, enrolled and usable-after times |
 | api_token | hashed token, scope (`read` or `propose`), owner, expiry |
-| policy_version | checks, weights, thresholds, change classes, clocks, paths, gated repos; immutable, named by its content hash |
+| policy_version | checks, weights, thresholds, change classes, clocks, protected branches, paths, gated repos; immutable, named by its content hash |
 | proposal | a settings change, its approvals (key signatures) and the time it applies |
 | run | one check on one input: input hash, check, attempts, outcome, error, provider/model (empty for rules), raw output blob digest, cost, tokens, latency |
 | verdict | pass, deny, grey or error, with findings tied to diff lines |
@@ -414,6 +414,10 @@ and agents can do everything except the act that needs a key.
   Tools: `list_prs`, `get_decision`, `explain_hold`, `run_doctor`,
   `list_events`, `get_policy`, `propose_change`. Outputs are small by default,
   with a flag for detail.
+- **The enforce plan** (the generated `gh api` commands) is a `read`-scope API
+  operation the CLI calls. There is no new MCP tool in v0.1: agents get the
+  protection review through `run_doctor`, and the commands are person-only,
+  like bypass-list fixes.
 - **One door, tested.** MCP tools call the same service layer as the API
   handlers. A test fails if any tool lacks a matching API operation or skips
   its authorization check.
@@ -470,14 +474,25 @@ runs against `ghfake`, a local fake of GitHub, and real GitHub every night.
   large to `ErrDiffTooLarge`, and response-cap hits stay typed
   `ErrResponseTooLarge`. It remains the only package that creates GitHub HTTP
   clients; ingest and blob do not import go-github.
-- **The check** has a stable name, `merge-checkers`; `mc enforce` makes it
-  required in a ruleset pinned to the App's integration id, with an empty
-  bypass list.
-- **Ruleset scope follows the plan.** `mc enforce` uses an org ruleset where
-  the plan has them (Team, Enterprise) and per-repo rulesets otherwise. A
-  private repo in an org on the Free plan has no rulesets, so it can't be
-  gated; `mc init` lists such repos up front. Plan limits are in
-  [`product.md`](product.md#github-setup).
+- **Advisory mode, then enforce.** Advisory mode is read-only: `mc init` runs
+  doctor's protection probes over the protected-branch set (proposed from the
+  default branch plus every branch that already has a ruleset or branch
+  protection, and confirmed by the person) and reports each hole with its fix,
+  writing no ruleset and no branch protection. The App's existing read
+  permissions are enough, and it doesn't use GitHub's Enterprise-only
+  "Evaluate" status. A repo's mode is observed from GitHub, not stored: a repo
+  is enforced once the gate sees its required ruleset in place (check
+  required, pinned to the App, empty bypass list), and advisory again if that
+  ruleset is deleted. `mc enforce` generates the exact `gh api` commands and
+  holds no admin token.
+- **The check** has a stable name, `merge-checkers`; `mc enforce` writes the
+  commands that make it required in a ruleset pinned to the App's integration
+  id, with an empty bypass list.
+- **Ruleset scope follows the plan.** `mc enforce` writes the commands for an
+  org ruleset where the plan has them (Team, Enterprise) and for per-repo
+  rulesets otherwise. A private repo in an org on the Free plan has no
+  rulesets, so it can't be gated; `mc init` lists such repos up front. Plan
+  limits are in [`product.md`](product.md#github-setup).
 - **Merge queue:** a `merge_group` event gets a decision on the merged result,
   where the plan has it.
 
@@ -556,8 +571,9 @@ disk.
   adds a preamble telling an agent what it may fix and what must go to a
   person, such as bypass lists and the org's plan. An agent never acts on a
   person-only fix.
-- **v0.1 probes:** rulesets or branch protection on default and release
-  branches; the check required and pinned to the App; bypass actors; admins,
+- **v0.1 probes:** rulesets or branch protection on every branch in the team's
+  protected-branch set (by default the default branch and release branches);
+  the check required and pinned to the App; bypass actors; admins,
   org owners, outside collaborators; force pushes and branch deletion; approval
   of the most recent push and stale approvals; 2FA required; deploy keys and
   Apps with write; Actions token defaults, "Actions may create and approve
@@ -566,6 +582,8 @@ disk.
   be gated on the org's plan (Free). That fix is person-only: org Settings →
   Billing and licensing → Upgrade to Team. Making the repo public instead is
   the person's own choice, and it can't be undone.
+- **Advisory review:** `mc init`'s advisory review is these protection probes,
+  run once at install.
 - **Never a false OK:** a probe without the permission to look reports
   unknown.
 - **`mc doctor --host`** checks the deployment itself: the network self-test,
@@ -795,7 +813,9 @@ the end-to-end suite once under gVisor so the option can't rot.
 2. `docker compose run --rm app mc init`: picks keyslots, writes the encrypted
    secrets files, runs the App manifest flow in the browser, enrolls the first
    key.
-3. The repos start advisory; `mc enforce` when the team is ready.
+3. Every repo starts in advisory mode, and init prints the protection review.
+   When the team is ready, `mc enforce` prints the commands, a person runs
+   them, and `mc enforce` run again confirms.
 
 Upgrades run a one-shot `migrate` service with expand-then-contract
 migrations. `mc backup` wraps pg_dump; CI restores a backup on every release.
@@ -1113,6 +1133,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 | 2026-12-20 | S-16-2 and S-16-3 tolerate identical duplicate `merge-checkers` check runs (same `external_id` and conclusion) after a crash between the check-run post and `signer.settled`; a contradicting run is still a failure | #16: the signer posts then appends in two steps; deduplicating by `external_id` would be a signer change (critical design) |
 | 2026-12-20 | M1 flow wired: River queue schema shipped as goose migrations `00006`–`00013` (one per River v0.51.3 schema version, drift-tested; River tables are the second named `org_id` exception after `goose_db_version`), flow projections migration `00005`, new app-written facts `decision.opened`, `run.recorded`, `decision.recorded`, `engine.Policy.Repos` carrying the gated repo list inside the policy hash (no separate gated-repos event), `decisions` unique index `(org_id, repo, head_sha, base_sha, policy_hash)`, settle once per settleable decision with `runs.sweep` recording `run_lost` after 10 minutes, serve's `app.sops.yaml` webhook secret and ghfake control route `PATCH /_ghfake/v1/apps/{id}/hook-config` in `mc dev` | #22 plan accepted with coordinator decisions: new event types accepted as app-only facts the signer never reads; River tables accepted as named exception with goose migration + drift test + change-log; gated repo list kept in the policy per `product.md`/design so no `needs-abdul`; M1 now passes S-22-1 |
 | 2026-12-20 | Ingest snapshots PRs from API truth into content-addressed `blobs` (new migration `00004_blobs.sql`, insert-only with DB digest/size checks), adds app-written `pr.input` fact with input hash and readable/reasons, the `internal/blob` + `pgblob` store, `internal/ingest` Receiver with mandatory HMAC-SHA256 verification and ETag/rate-limit-aware Reconciler; extends `internal/github` with reads/conditional/rate/error types; ghfake adds git trees/blobs, list/create reviews, the 3,000-file cap, open-PR `base.sha` updates and primary rate-limit refusal. Receiver/reconciler/webhook secret wiring into `mc serve` stays with #22 | #15 (coordinator accepted all three additions: `pr.input` fact, insert-only `blobs` non-projection table, and `complete=false` when the symlink walk is cut short or loops). `decision-events.md` documents sorted snapshot entries/links and the closed reason set; design requires recording the input hash and unreadable input waiting, never passing |
+| 2026-12-19 | Advisory mode is a read-only protection review on every plan; `mc enforce` generates the commands instead of applying rulesets; protected branches join the policy | Why: Evaluate status is Enterprise-only, and the gate shouldn't hold a write credential for protections (Abdul, #5) |
 | 2026-12-19 | `GET /v1/events` is generated with oapi-codegen v2.9.0's `std-http-server` target (no strict server) and puts its SSE item schema in `x-mc-sse-data` referencing `EventRecord`, because OpenAPI 3.1 has no SSE item schema (that is 3.2); the stream wakes by 1s polling rather than `LISTEN/NOTIFY` so the event-log trigger is unchanged | #23: SSE needs the raw `http.ResponseWriter` to flush and set deadlines; `LISTEN/NOTIFY` would change the event-log trigger (critical design) |
 | 2026-12-19 | API tokens are `mct_` + base64url(32 random bytes), stored only as SHA-256; `api_token` is a projection of `api_token.issued`/`api_token.revoked` with the hash in the event body; `make check` adds the oapi-codegen drift check (`api-check`); tokens are issued only by the test helper `internal/api/apitest` until first-token issuance is decided | #23 (coordinator accepted): the event log is the source of truth and a SHA-256 of a 256-bit random token cannot be inverted; token issuance UX and PR/decision read endpoints are split to #36 (`needs-abdul` + `ux`) |
 | 2026-12-19 | `engine.Policy` gains `class_paths` (sensitive and privileged root-anchored path prefixes) inside `policy_hash`; the empty map is omitted so existing hashes and golden vectors stay byte-identical | #14 (coordinator accepted): the policy holds change classes and paths from the design, and changing a path must produce a new decision key |
