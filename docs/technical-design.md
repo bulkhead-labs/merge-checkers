@@ -39,7 +39,7 @@ crypto from the standard library.
 | Contract | OpenAPI 3.1 in `api/openapi.yaml`, written first; oapi-codegen (Go), openapi-typescript (UI) | One source of truth for UI, CLI, MCP and agents |
 | Database | Postgres; sqlc for typed queries, goose for migrations | Needed for the managed tier anyway; the queue lives in it too |
 | Queue | River (Postgres) | No Redis |
-| Libraries | go-github, go-webauthn, anthropic-sdk-go, openai-go, the MCP Go SDK, getsops/sops, filippo.io/age | Official or mature; no second runtime |
+| Libraries | go-github, go-webauthn, anthropic-sdk-go, openai-go, the MCP Go SDK, getsops/sops, filippo.io/age, golang.org/x/text | Official or mature; no second runtime; x/text provides Unicode NFKC and case folding for path rules |
 | Tests | Go tests, property tests on the engine, Playwright (TypeScript) | Playwright drives the virtual authenticator |
 
 Given up: two languages instead of one. npm is used only when building the UI,
@@ -103,6 +103,14 @@ posts a pass only for a decision it recomputes itself.
 - **The flow:** ingest the PR → snapshot the diff and base files as
   content-addressed blobs → one run per check on the queue → each verdict is an
   event → combine into a decision → the signer settles it with GitHub.
+- **Path rules** read only snapshot paths, both sides of every change, and
+  normalize path tricks (git quoting, repeated percent-encoding, look-alike
+  slashes and backslashes, NFKC, case folding, invisible characters, Windows
+  trailing dots and spaces, dot segments and duplicate slashes), over-matching
+  rather than under-matching. They return error, never pass, on a truncated
+  file list or a malformed entry. Ingest supplies `Complete` and symlinks under
+  `.github/` in the base and head trees, which the rule follows into protected
+  paths.
 - **The engine** is a pure function, `Decide(policy, verdicts, releases,
   subject)`, with property tests and no clock. The subject is the fourth input
   because the change class, the PR's people and the decision key are inputs,
@@ -634,6 +642,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-19 | Path rule package (`internal/checks/pathrule`, check `ci-workflow-edits`): matches old and new paths, normalizes path tricks, follows symlinks into protected paths, and holds truncated lists; x/text added for NFKC and case folding | #21: the .github/workflows rule described in M1 and product.md; the standard library has no NFKC |
 | 2026-12-19 | Engine digests and canonical hashes reject invalid UTF-8 and integers outside ±2^53 instead of failing open or replacing bytes; release actions with failing digests/invalid fields are refused with `invalid_action` and signatures with `invalid_signature`; release ordering uses a total field comparison without canonical JSON; `Decision.Passes()` requires a valid, complete `Decide`-produced decision | #11 fix round: a digest error could match a zero digest and count a release, `json.Marshal` UTF-8 replacement collided hashes, and `Passes()` trusted public fields on constructed/unmarshaled decisions |
 | 2026-12-19 | `Decide` takes the subject as a fourth input and reads no clock; release expiry is judged at signing time. Fail-closed readings of open points: the default pass threshold is all required weight; advisory checks carry no weight but their errors hold and approval waits for their verdicts; complete held and needs-person decisions are releasable; releases must be signed at or after the last verdict; duplicate verdicts take the most severe; unreachable thresholds and unreleasable quorums are invalid policy; synced passkeys and initiator releases are off by default | #11: the engine must be pure and deterministic, and the design left these choices open; each reading is the strictest one |
 | 2026-12-19 | Test and dev Postgres comes from pinned zonky binaries via an in-repo runner (no Docker, no daemonizing library); tests use Postgres 18 and compose (M4) pins the same major; race tests are CI-only | #19: no root or Docker on the build VM, and stability under parallel tasks |
