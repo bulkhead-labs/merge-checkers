@@ -431,10 +431,11 @@ and keys behind interfaces, and `org_id` everywhere.
 
 ## Build pipeline and the iteration loop
 
-Agents build on a dedicated build VM that holds nothing but this repo's token
-and a capped model key. Tasks run side by side, each in its own git worktree,
-iterate offline against ghfake and a fake model, and meet real GitHub only in
-nightly CI. The workflow itself is in [`process.md`](process.md).
+Agents build on a dedicated build VM that holds nothing but this repo's token,
+the test org's token and a capped model key. Tasks run side by side, each in
+its own git worktree, and iterate offline against ghfake and a fake model.
+They meet real GitHub in the test org: directly from the VM while building
+against it (M5), and in nightly CI. The workflow itself is in [`process.md`](process.md).
 
 ### Where the work runs
 
@@ -448,9 +449,9 @@ nightly CI. The workflow itself is in [`process.md`](process.md).
 
 - **Why the VM is the boundary:** the seeded PRs carry prompt injection aimed
   at agents. The build VM, a Linux VM (8 vCPU, 12–24 GB), holds no credentials
-  but this repo's token and a capped model key, with open egress and no route
-  to other networks, so a steered agent has nothing internal to reach. The accepted risk is the token's write
-  access to this repo. The dogfood gate stays off it, so a steered agent can't
+  but this repo's token, the test org's token and a capped model key, with open egress and no route
+  to other networks, so a steered agent has nothing internal to reach. The accepted risks are the token's write
+  access to this repo and admin of the throwaway test org. The dogfood gate stays off it, so a steered agent can't
   touch the gate that judges its own PRs.
 - **How parallel tasks stay apart:** each task has its own git worktree, and
   `mc dev` gives it its own Postgres database and ports, so stacks run side by
@@ -490,8 +491,15 @@ nightly CI. The workflow itself is in [`process.md`](process.md).
   read/write, Actions read.
 - **The test org** is a separate org on the GitHub Team plan, so org and
   private-repo rulesets are enforced, created at the end of M1. The existing
-  agent account owns it, with the maintainer as second owner (2 seats). Its
-  token, `TEST_ORG_TOKEN`, lives only in Actions secrets.
+  agent account owns it, with the maintainer as second owner (2 seats). Two
+  fine-grained tokens of the agent account, scoped to the test org and all
+  its repos, so either can be revoked alone: `TEST_ORG_TOKEN` in Actions
+  secrets for nightly runs, and one on the build VM (the agent user's
+  `~/.config/mc-test-org.env`, mode 600, with `TEST_ORG`) so agents can
+  create repos, seed PRs and set org-wide states while they build. Repository
+  permissions: administration, contents, pull requests, issues, webhooks and
+  workflows read/write. Organization permissions: administration, members
+  and webhooks read/write.
 - **Why separate:** doctor needs repos in known-bad states, `init` and
   `enforce all` act on the whole org, and the tests need an org-admin token;
   all of that is safe only in a throwaway org. It also keeps test traffic out
@@ -504,8 +512,12 @@ nightly CI. The workflow itself is in [`process.md`](process.md).
   with doctor's own read token, and the gate in M7.
 - **Enterprise:** an Enterprise Cloud trial runs before launch, to cover what
   only Enterprise has.
-- **Test Apps:** one in the test org for nightly runs; `mc init`'s manifest
-  flow, a browser flow, is tested by hand on a fresh App before each release.
+- **Test Apps:** one in the test org for nightly runs and agents' work.
+  GitHub has no API for creating an App, so the maintainer makes it in the
+  browser. Its private key is an Actions secret, and goes on the build VM
+  too, since it only reaches the test org's installation. `mc init`'s
+  manifest flow, also a browser flow, is tested by hand on a fresh App
+  before each release.
 
 ## Build order for v0.1
 
@@ -524,7 +536,8 @@ nightly CI. The workflow itself is in [`process.md`](process.md).
 - **The parallel-stack check:** confirm `mc dev` runs several stacks side by
   side on the build VM without port or database clashes; measure memory per
   task.
-- **Create the test org** at the end of M1. (Abdul)
+- **Create the test org** (Abdul, 2026-12-19): the org, the agent account
+  as owner, both tokens. The test App follows when M5 needs it.
 - **The Enterprise Cloud trial** before launch. (Abdul)
 - **Where the dogfood VM lives:** decided at M7.
 
@@ -534,6 +547,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-19 | The test org's token also lives on the build VM, as a separate token from CI's, and the test App's key will too; the org is created now, not at the end of M1 | Agents building `init`, `enforce` and doctor need to create repos and set org-wide states directly; the org is throwaway, so its admin is an accepted risk (Abdul) |
 | 2026-12-18 | No per-task sandboxes: the VM is the boundary. Tasks run in parallel in separate worktrees, each with its own database and ports, through `mc dev` | Abdul's decision: the build VM holds only this repo's token and a capped model key, so a sandbox per task adds little |
 | 2026-12-18 | Agents work on a dedicated build VM, not cloud sessions; test org settled (separate Team org, no persona accounts, Enterprise trial before launch); `mc enforce` falls back to per-repo rulesets, and init and doctor report private repos the Free plan can't gate | Where agents run decided; GitHub's plan limits checked |
 | 2026-12-17 | Re-review requests placed in v0.2 (the source listed them under both v0.1 and v0.2); doctor gets its own read token; agent token gains workflows write | Bootstrap review |
