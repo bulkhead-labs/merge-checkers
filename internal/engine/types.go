@@ -1,0 +1,126 @@
+package engine
+
+// ChangeClass is the class of a change: ordinary, sensitive or privileged.
+// Any other value is invalid input.
+type ChangeClass string
+
+const (
+	ClassOrdinary   ChangeClass = "ordinary"
+	ClassSensitive  ChangeClass = "sensitive"
+	ClassPrivileged ChangeClass = "privileged"
+)
+
+func validClass(c ChangeClass) bool {
+	return c == ClassOrdinary || c == ClassSensitive || c == ClassPrivileged
+}
+
+// Key is the decision key: one decision per (org, repo, head, base, policy).
+type Key struct {
+	Org        string `json:"org"`
+	Repo       string `json:"repo"`
+	Head       string `json:"head"`
+	Base       string `json:"base"`
+	PolicyHash string `json:"policy_hash"`
+}
+
+// Subject carries the decision key, the PR number (0 for a merge group), the
+// change class and the GitHub ids of the people who authored, pushed to or
+// approved the PR.
+type Subject struct {
+	Key        Key         `json:"key"`
+	PR         int64       `json:"pr"`
+	Class      ChangeClass `json:"class"`
+	Initiators []int64     `json:"initiators"`
+}
+
+// Outcome is the decision outcome computed from verdicts alone. The zero
+// value is OutcomeHeld.
+type Outcome uint8
+
+const (
+	OutcomeHeld Outcome = iota
+	OutcomePending
+	OutcomeApproved
+)
+
+// VerdictKind is a run's answer. The zero value is VerdictError: an error
+// verdict, like a known error, never passes.
+type VerdictKind uint8
+
+const (
+	VerdictError VerdictKind = iota
+	VerdictPass
+	VerdictDeny
+	VerdictGrey
+)
+
+// Verdict is one run's answer for one check.
+type Verdict struct {
+	Check    string      `json:"check"`
+	Decision string      `json:"decision"`
+	Kind     VerdictKind `json:"kind"`
+	At       int64       `json:"at"`
+	Run      string      `json:"run"`
+}
+
+// Reason is a stable code with an optional subject (check id or person) and
+// run id. Reasons are sorted.
+type Reason struct {
+	Code    string `json:"code"`
+	Subject string `json:"subject,omitempty"`
+	Run     string `json:"run,omitempty"`
+}
+
+// CheckResult is the effective verdict for one policy check. Present is false
+// when no verdict has arrived; Kind is then the zero value (error) and must
+// not be read as an error verdict.
+type CheckResult struct {
+	Check   string      `json:"check"`
+	Mode    CheckMode   `json:"mode"`
+	Present bool        `json:"present"`
+	Kind    VerdictKind `json:"kind"`
+	Weight  int         `json:"weight"`
+}
+
+// ReleaseResult explains one release in the input. Releases are sorted by
+// nonce (with a canonical tie-break).
+type ReleaseResult struct {
+	Nonce   string   `json:"nonce"`
+	Counted bool     `json:"counted"`
+	People  []string `json:"people"`
+	Reasons []Reason `json:"reasons"`
+}
+
+// Decision is the output of Decide.
+type Decision struct {
+	ID         string          `json:"id"`
+	Key        Key             `json:"key"`
+	Class      ChangeClass     `json:"class"`
+	Outcome    Outcome         `json:"outcome"`
+	Valid      bool            `json:"valid"`
+	Complete   bool            `json:"complete"`
+	DenyWeight int             `json:"deny_weight"`
+	PassWeight int             `json:"pass_weight"`
+	Thresholds Thresholds      `json:"thresholds"`
+	Verdicts   []CheckResult   `json:"verdicts"`
+	Reasons    []Reason        `json:"reasons"`
+	Releasable bool            `json:"releasable"`
+	Released   bool            `json:"released"`
+	Releases   []ReleaseResult `json:"releases"`
+}
+
+// Passes reports whether GitHub should see a pass: the verdicts approved the
+// change, or a counted release released a valid, complete held or needs-person
+// decision. A release never changes Outcome.
+func (d Decision) Passes() bool {
+	return d.Outcome == OutcomeApproved || (d.Releasable && d.Released)
+}
+
+// Input is the complete, JSON-serialisable input to Decide, used for
+// recomputation and golden vectors.
+type Input struct {
+	Policy   Policy    `json:"policy"`
+	Subject  Subject   `json:"subject"`
+	Verdicts []Verdict `json:"verdicts"`
+	Releases []Release `json:"releases"`
+}

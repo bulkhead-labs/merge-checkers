@@ -13,7 +13,7 @@ v0.1 is designed and not yet built.
 | Area | Status | In v0.1 |
 | --- | --- | --- |
 | [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first |
-| [Architecture](#architecture-and-trust-boundaries) | Planned | app, worker, signer, egress; the signer alone holds the App key |
+| [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key |
 | [Data model and event log](#data-model-and-the-event-log) | Planned | per-org hash chain, insert-only, projections in the same transaction |
 | [API and MCP](#api-and-mcp) | Planned | REST `/v1`, SSE, MCP read and propose; keys never via token |
 | [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake, doctor report |
@@ -90,9 +90,11 @@ posts a pass only for a decision it recomputes itself.
   `mint-read-token(repo, purpose)` returns an installation token cut down to
   what that purpose needs: for ingest, contents, pull requests and members
   read; for doctor, administration and organization administration read as
-  well. Never checks write. `settle(decision)` reloads the events,
-  recomputes the outcome with the same `engine` package, verifies the release
-  signatures, and only then posts the check run. Its database role reads
+  well. Never checks write. `settle(decision)` reloads the events, builds the
+  engine input from them (never from the settle request), recomputes the
+  decision with the same `engine` package, verifies the WebAuthn release
+  assertions, and posts the check run only if `Decide(...).Passes()` and the
+  decision id equals the one it was asked to settle. Its database role reads
   everything and can only append events.
 - **The webhook receiver** treats a delivery as a trigger: it checks the
   signature, then re-reads the PR from the API. A reconciler polls open PRs
@@ -101,9 +103,17 @@ posts a pass only for a decision it recomputes itself.
 - **The flow:** ingest the PR → snapshot the diff and base files as
   content-addressed blobs → one run per check on the queue → each verdict is an
   event → combine into a decision → the signer settles it with GitHub.
-- **The engine** is a pure function, `Decide(policy, verdicts, releases)`, with
-  property tests. The app and the signer import the same package, so they can't
-  disagree.
+- **The engine** is a pure function, `Decide(policy, verdicts, releases,
+  subject)`, with property tests and no clock. The subject is the fourth input
+  because the change class, the PR's people and the decision key are inputs,
+  never lookups. Outcome is computed from verdicts only: any error holds; a
+  deny reaching the hold threshold holds, and deny wins over pass; approval
+  waits for every check's verdict, advisory included; a pass reaching the pass
+  threshold approves; anything else needs a person. A release is separate and
+  never edits a verdict, and GitHub sees a pass only when `Decision.Passes()`.
+  Zero values are the strict ones (held, error, required, initiator rule on,
+  hardware keys only); invalid input holds and can't be released. The app and
+  the signer import the same package, so they can't disagree.
 - **The watcher** in v0.1 runs inside the app: doctor on a timer, plus a signed
   heartbeat webhook so any outside dead-man's switch notices silence. The
   off-host watcher comes in v0.5.
@@ -130,7 +140,10 @@ people query are projections written in the same transaction.
 - **`org_id` on every row** from day one. v0.1 runs one org per install; the
   managed tier needs the column.
 - **"Never rerolls" is in the schema:** a unique index on
-  `decision(repo, head_sha, base_sha, policy_hash)`.
+  `decision(repo, head_sha, base_sha, policy_hash)`. The decision id is
+  `sha256(JCS({org, repo, head, base, policy_hash}))` and the policy hash is
+  `sha256(JCS(policy))`, both computed by `engine`; the index columns are the
+  decision id's inputs.
 
 | Entity | What it holds |
 | --- | --- |
@@ -279,8 +292,27 @@ exact action, checked by the app and again by the signer.
   (AAGUIDs) checked against FIDO MDS3, bundled offline in the image.
 - **What a release signs:** `sha256(JCS({action, org, repo, pr, head, base,
   decision, policy_hash, nonce, expires}))`. The screen shows the same fields;
-  the challenge is single-use and short-lived; the sign counter is checked (0
-  means the authenticator keeps none).
+  the sign counter is checked (0 means the authenticator keeps none).
+- **What the verifier checks:** the WebAuthn assertion over
+  `authenticatorData ‖ sha256(clientDataJSON)` with the stored public key, the
+  type, origin, RP ID hash, user-verification flag and sign counter; challenge
+  equals the action digest; the nonce is single-use (a unique `(nonce,
+  credential)` row in the store) and fresh against the verifier's own clock
+  (`now <= expires`); `usable_after`, backup-eligible, the AAGUID against the
+  bundled MDS3 and the person's linked GitHub id all come from the event log,
+  never from the request.
+- **What the engine checks (pure):** the action binding (`action == release`,
+  org, repo, PR, head, base and policy hash equal the decision key, decision id
+  matches); a non-empty nonce not shared with a release for a different action
+  in its input; per signature, the digest equals the action digest,
+  `usable_after <= signed_at <= expires` (enrollment delay and expiry judged at
+  signing time), `signed_at` at or after the latest verdict (the releaser saw
+  the complete decision), user verification, backup-eligible refused unless
+  policy allows synced passkeys, the AAGUID allowlist, approver membership,
+  the initiator rule unless the team turns it off; and enough distinct people,
+  where two keys of one person count once. Signatures from different releases
+  never add up. A new push, moved base or new policy version is a fresh
+  decision the old release does not cover.
 - **Enrollment:** a new key needs the person's existing key or the admin
   quorum, waits out the enrollment delay, and every admin is told. The first
   key is enrolled at init through a one-time local link.
@@ -510,9 +542,9 @@ compiler; CI caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
    Abdul decides only issues and PRs labelled `needs-abdul`.
 2. **Inner loop, seconds:** `make check`: lint, unit tests, engine property
    tests, recorded doctor and model responses, an OpenAPI diff. Today it runs
-   gofmt, `go vet`, OpenAPI validation and tests; the engine property tests,
-   recorded responses and the OpenAPI diff arrive with the tasks that build
-   those pieces.
+   gofmt, `go vet`, OpenAPI validation and tests, including the engine property
+   tests; recorded responses and the OpenAPI diff arrive with the tasks that
+   build those pieces.
 3. **Stack loop, minutes:** `make e2e`: `mc dev` up, then the scenario through
    the API, MCP and Playwright with the virtual key against ghfake; traces and
    screenshots kept on failure.
@@ -595,6 +627,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-19 | `Decide` takes the subject as a fourth input and reads no clock; release expiry is judged at signing time. Fail-closed readings of open points: the default pass threshold is all required weight; advisory checks carry no weight but their errors hold and approval waits for their verdicts; complete held and needs-person decisions are releasable; releases must be signed at or after the last verdict; duplicate verdicts take the most severe; unreachable thresholds and unreleasable quorums are invalid policy; synced passkeys and initiator releases are off by default | #11: the engine must be pure and deterministic, and the design left these choices open; each reading is the strictest one |
 | 2026-12-19 | Test and dev Postgres comes from pinned zonky binaries via an in-repo runner (no Docker, no daemonizing library); tests use Postgres 18 and compose (M4) pins the same major; race tests are CI-only | #19: no root or Docker on the build VM, and stability under parallel tasks |
 | 2026-12-19 | ghfake encodes responses with its own GitHub-shaped types instead of go-github's structs | #12: go-github's `omitempty` pointers drop required `null` fields, so its structs can't produce valid GitHub responses; go-github stays the test client |
 | 2026-12-19 | ghfake backs repos by bare git repositories through the system `git` instead of go-git | #12: diff fidelity and receive-pack behaviour match GitHub's git, and the system `git` is already present on the build VM and CI |
