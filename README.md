@@ -30,6 +30,16 @@ or Docker). The first run downloads about 15 MB to `~/.cache/mc/postgres`; later
 runs are offline, and per-task state lives in `.mc/` (gitignored). `make race`
 is CI-only because the build VM has no C compiler.
 
+### Dev stack
+
+`mc dev` runs one task's stack as local processes, with no Docker or root:
+Postgres through the pinned harness, ghfake and the roles. Until the role
+commands land, `mc dev --roles none` runs Postgres and ghfake only. Each stack
+lives in `.mc/<name>/` (gitignored); `mc dev` prints a ready line pointing at
+`.mc/<name>/stack.json`, which holds the loopback URLs, the database DSN and
+the dev App id. Tests read `stack.json` and never assume a port. Stop the stack
+with `mc dev stop [--name NAME]`; add `--remove` to delete its state directory.
+
 ## Secrets
 
 Each service gets one standard SOPS YAML file (`signer.sops.yaml`,

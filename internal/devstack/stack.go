@@ -1,0 +1,466 @@
+package devstack
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/bulkhead-labs/merge-checkers/internal/pgcluster"
+	"github.com/bulkhead-labs/merge-checkers/internal/settings"
+)
+
+// ProvisionRequest is passed to the injected Provision hook after ghfake is
+// ready and before the signer role starts.
+type ProvisionRequest struct {
+	StackDir     string
+	GhfakeAPIURL string
+	ControlToken string
+}
+
+// ProvisionFunc ensures the stack's dev signer key exists (sealed through the
+// SOPS age key-file path), registers the App public key with ghfake on first
+// start, and returns the non-secret dev App id. devstack never imports SOPS;
+// cmd/mc supplies the hook.
+type ProvisionFunc func(ctx context.Context, req ProvisionRequest) (appID string, err error)
+
+// Config configures one stack run.
+type Config struct {
+	Root string
+	Name string
+	// Roles is any subset of serve, worker and signer. Empty runs Postgres
+	// and ghfake only.
+	Roles []string
+	// Provision is required when Roles includes signer.
+	Provision ProvisionFunc
+	// Executable is the mc binary used for ghfake and roles. It defaults to
+	// the current executable.
+	Executable string
+	// RoleExecutable overrides Executable for role children (tests use a fake
+	// role binary).
+	RoleExecutable string
+	// RoleArgs appends test-only arguments after <role> for a role child.
+	RoleArgs map[string][]string
+	// StopGrace overrides the SIGTERM-to-SIGKILL grace period for children.
+	StopGrace time.Duration
+}
+
+var stackNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+
+// validateName checks a stack name. Names starting with "test-" are refused
+// because pgtest sweeps dead .mc/test-* directories.
+func validateName(name string) error {
+	if !stackNamePattern.MatchString(name) {
+		return fmt.Errorf("invalid stack name %q: must match ^[a-z][a-z0-9-]{0,31}$", name)
+	}
+	if strings.HasPrefix(name, "test-") {
+		return fmt.Errorf("invalid stack name %q: names may not start with test-", name)
+	}
+	return nil
+}
+
+// StackDir returns <root>/.mc/<name> after validating name and root.
+func StackDir(root, name string) (string, error) {
+	if err := validateName(name); err != nil {
+		return "", err
+	}
+	if root == "" {
+		return "", errors.New("devstack: root directory is required")
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("resolve root: %w", err)
+	}
+	return filepath.Join(filepath.Clean(abs), ".mc", name), nil
+}
+
+var roleOrder = []string{"signer", "worker", "serve"}
+
+func canonicalRoles(roles []string) ([]string, error) {
+	seen := map[string]bool{}
+	for _, role := range roles {
+		switch role {
+		case "serve", "worker", "signer":
+			seen[role] = true
+		default:
+			return nil, fmt.Errorf("unknown role %q (known roles: serve, worker, signer)", role)
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for _, role := range roleOrder {
+		if seen[role] {
+			out = append(out, role)
+		}
+	}
+	return out, nil
+}
+
+func hasRole(roles []string, role string) bool {
+	for _, r := range roles {
+		if r == role {
+			return true
+		}
+	}
+	return false
+}
+
+// Run starts one stack in the foreground, prints one ready line when all
+// children are ready, waits until ctx is canceled or a child exits, and then
+// stops everything in reverse order. It returns nil on a clean stop.
+func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) {
+	if !platformSupported() {
+		return errors.New("mc dev: Linux only for now")
+	}
+	if err := validateName(cfg.Name); err != nil {
+		return err
+	}
+	roles, err := canonicalRoles(cfg.Roles)
+	if err != nil {
+		return err
+	}
+	stackDir, err := StackDir(cfg.Root, cfg.Name)
+	if err != nil {
+		return err
+	}
+	exe := cfg.Executable
+	if exe == "" {
+		exe, err = os.Executable()
+		if err != nil {
+			return fmt.Errorf("resolve mc executable: %w", err)
+		}
+	}
+	if abs, absErr := filepath.Abs(exe); absErr == nil {
+		exe = abs
+	}
+	roleExe := exe
+	if cfg.RoleExecutable != "" {
+		roleExe = cfg.RoleExecutable
+		if abs, absErr := filepath.Abs(roleExe); absErr == nil {
+			roleExe = abs
+		}
+	}
+	grace := cfg.StopGrace
+	if grace <= 0 {
+		grace = defaultStopGrace
+	}
+
+	if err := prepareStackDir(cfg.Root, stackDir); err != nil {
+		return err
+	}
+	lockPath := filepath.Join(stackDir, stackLockName)
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("open stack lock: %w", err)
+	}
+	defer lockFile.Close()
+	if err := platformLock(lockFile); err != nil {
+		if isLockBusy(err) {
+			pid := 0
+			if rec, rerr := readProcessRecord(filepath.Join(stackDir, supervisorPIDName)); rerr == nil {
+				pid = rec.PID
+			}
+			if pid > 0 {
+				return fmt.Errorf("stack %s is already running (pid %d)", cfg.Name, pid)
+			}
+			return fmt.Errorf("stack %s is already running", cfg.Name)
+		}
+		return fmt.Errorf("lock stack: %w", err)
+	}
+	defer func() { _ = platformUnlock(lockFile) }()
+
+	supRec, err := currentProcessRecord(os.Getpid(), "", os.Args)
+	if err != nil {
+		return fmt.Errorf("inspect supervisor process: %w", err)
+	}
+	if err := writeProcessRecord(filepath.Join(stackDir, supervisorPIDName), supRec); err != nil {
+		return fmt.Errorf("write supervisor pidfile: %w", err)
+	}
+	_ = os.Remove(StackFilePath(stackDir))
+	if err := reclaimStack(stackDir, grace); err != nil {
+		return err
+	}
+
+	parentEnv := os.Environ()
+	base := baseEnv(parentEnv)
+	for _, dir := range []string{logsDir(stackDir), ghfakeDirName} {
+		path := filepath.Join(stackDir, dir)
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			return fmt.Errorf("create %s directory: %w", path, err)
+		}
+	}
+
+	var cluster *pgcluster.Cluster
+	var started []*child
+	stopped := false
+	shutdown := func() error {
+		if stopped {
+			return nil
+		}
+		stopped = true
+		var errs []error
+		for i := len(started) - 1; i >= 0; i-- {
+			if serr := stopChild(started[i], grace); serr != nil {
+				errs = append(errs, fmt.Errorf("stop %s: %w", started[i].name, serr))
+			}
+		}
+		if cluster != nil {
+			stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			if serr := cluster.Stop(stopCtx); serr != nil {
+				errs = append(errs, fmt.Errorf("stop postgres: %w", serr))
+			}
+			cancel()
+		}
+		if cerr := cleanupTemporary(stackDir); cerr != nil {
+			errs = append(errs, cerr)
+		}
+		return errors.Join(errs...)
+	}
+	defer func() {
+		if !stopped {
+			if serr := shutdown(); serr != nil {
+				if err == nil {
+					err = serr
+				} else {
+					err = errors.Join(err, serr)
+				}
+			}
+		}
+	}()
+
+	pgCtx, cancelPG := context.WithTimeout(ctx, postgresTimeout)
+	cluster, err = pgcluster.Start(pgCtx, pgcluster.Config{
+		StateDir: stackDir,
+		Env:      base,
+		Bootstrap: func(ctx context.Context, conn *pgx.Conn) error {
+			_, err := conn.Exec(ctx, "CREATE DATABASE mc")
+			return err
+		},
+	})
+	cancelPG()
+	if err != nil {
+		return fmt.Errorf("start postgres: %w", err)
+	}
+	databaseURL := cluster.DSN("mc")
+	postgresDSN := cluster.DSN("postgres")
+
+	alloc := newPortAllocator(stackDir)
+
+	// ghfake: loopback listener, state under <stack>/ghfake, fresh control
+	// token on stdin.
+	ghPort, err := alloc.alloc("ghfake")
+	if err != nil {
+		return err
+	}
+	tokenBytes, err := generateControlToken()
+	if err != nil {
+		return err
+	}
+	token := string(tokenBytes)
+	ghSpec := childSpec{
+		name:      "ghfake",
+		service:   "ghfake",
+		exe:       exe,
+		needsPort: true,
+		port:      ghPort,
+		argsForPort: func(port int) []string {
+			return []string{"dev", "ghfake", "--addr", fmt.Sprintf("127.0.0.1:%d", port), "--state-dir", filepath.Join(stackDir, ghfakeDirName)}
+		},
+		envForPort: func(int) []string { return base },
+		env:        base,
+		stdin:      append([]byte(nil), tokenBytes...),
+		timeout:    defaultStartTimeout,
+		ghfake:     true,
+	}
+	clear(tokenBytes)
+	gh, err := startChild(ctx, stackDir, ghSpec, alloc, grace)
+	if err != nil {
+		token = ""
+		return err
+	}
+	started = append(started, gh)
+	if err := writeFileAtomic(filepath.Join(stackDir, ghfakeDirName, "control.token"), []byte(token+"\n"), 0o600); err != nil {
+		token = ""
+		return fmt.Errorf("write ghfake control token file: %w", err)
+	}
+
+	var appID string
+	if hasRole(roles, "signer") {
+		if cfg.Provision == nil {
+			token = ""
+			return errors.New("signer key provisioning is not configured")
+		}
+		appID, err = cfg.Provision(ctx, ProvisionRequest{
+			StackDir:     stackDir,
+			GhfakeAPIURL: gh.ready.APIURL,
+			ControlToken: token,
+		})
+		token = ""
+		if err != nil {
+			return fmt.Errorf("provision signer key: %w", err)
+		}
+	} else {
+		token = ""
+	}
+
+	common := settings.Settings{
+		DatabaseURL:     databaseURL,
+		GitHubAPIURL:    gh.ready.APIURL,
+		SecretsDir:      filepath.Join(stackDir, secretsDirName),
+		AgeIdentityFile: filepath.Join(stackDir, keysDirName, "signer.agekey"),
+	}
+	var appInfo, signerInfo *ServiceInfo
+	signerURL := ""
+	for _, role := range roles {
+		s := common
+		s.SignerURL = signerURL
+		needsPort := role == "serve" || role == "signer"
+		service := role
+		if role == "serve" {
+			service = "app"
+		}
+		port := 0
+		if needsPort {
+			port, err = alloc.alloc(service)
+			if err != nil {
+				return err
+			}
+			s.ListenAddr = fmt.Sprintf("127.0.0.1:%d", port)
+		}
+		args := []string{role}
+		if cfg.RoleArgs != nil {
+			args = append(args, cfg.RoleArgs[role]...)
+		}
+		roleSettings := s
+		spec := childSpec{
+			name:      role,
+			service:   service,
+			exe:       roleExe,
+			args:      args,
+			env:       roleEnv(parentEnv, role, s),
+			needsPort: needsPort,
+			port:      port,
+			timeout:   defaultStartTimeout,
+			listen:    needsPort,
+		}
+		if needsPort {
+			spec.argsForPort = func(int) []string { return append([]string(nil), args...) }
+			spec.envForPort = func(p int) []string {
+				rs := roleSettings
+				rs.ListenAddr = fmt.Sprintf("127.0.0.1:%d", p)
+				return roleEnv(parentEnv, role, rs)
+			}
+		}
+		c, err := startChild(ctx, stackDir, spec, alloc, grace)
+		if err != nil {
+			return err
+		}
+		started = append(started, c)
+		switch role {
+		case "signer":
+			signerURL = c.ready.URL
+			signerInfo = &ServiceInfo{URL: c.ready.URL}
+		case "serve":
+			appInfo = &ServiceInfo{URL: c.ready.URL}
+		}
+	}
+
+	sf := &StackFile{
+		Version:     StackFileVersion,
+		Name:        cfg.Name,
+		StackDir:    stackDir,
+		Roles:       append([]string{}, roles...),
+		DatabaseURL: databaseURL,
+		PostgresDSN: postgresDSN,
+		Ghfake: GhfakeInfo{
+			APIURL: gh.ready.APIURL,
+			GitURL: gh.ready.GitURL,
+		},
+		App:    appInfo,
+		Signer: signerInfo,
+		AppID:  appID,
+	}
+	if err := writeStack(stackDir, sf); err != nil {
+		return fmt.Errorf("write stack.json: %w", err)
+	}
+
+	events := make(chan childExit, len(started)+2)
+	for _, c := range started {
+		c := c
+		go func() {
+			events <- <-c.exitCh
+		}()
+	}
+	go func() {
+		<-cluster.Done()
+		events <- childExit{name: "postgres", code: 1, postgres: true}
+	}()
+
+	readyMsg, err := json.Marshal(struct {
+		Event string `json:"event"`
+		Stack string `json:"stack"`
+	}{Event: "ready", Stack: StackFilePath(stackDir)})
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintln(stdout, string(readyMsg)); err != nil {
+		return fmt.Errorf("write ready line: %w", err)
+	}
+
+	select {
+	case <-ctx.Done():
+		if serr := shutdown(); serr != nil {
+			return serr
+		}
+		return nil
+	case ex := <-events:
+		serr := shutdown()
+		msg := fmt.Errorf("%s exited after ready", ex.name)
+		if serr != nil {
+			return errors.Join(msg, serr)
+		}
+		return msg
+	}
+}
+
+func prepareStackDir(root, stackDir string) error {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return fmt.Errorf("resolve root: %w", err)
+	}
+	absRoot = filepath.Clean(absRoot)
+	mcDir := filepath.Join(absRoot, ".mc")
+	if info, err := os.Lstat(mcDir); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return fmt.Errorf("%s is not a directory", mcDir)
+		}
+	} else if os.IsNotExist(err) {
+		if err := os.Mkdir(mcDir, 0o700); err != nil {
+			return fmt.Errorf("create .mc directory: %w", err)
+		}
+	} else {
+		return fmt.Errorf("inspect .mc directory: %w", err)
+	}
+	if info, err := os.Lstat(stackDir); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return fmt.Errorf("stack directory %s is not a directory", stackDir)
+		}
+	} else if os.IsNotExist(err) {
+		if err := os.Mkdir(stackDir, 0o700); err != nil {
+			return fmt.Errorf("create stack directory: %w", err)
+		}
+	} else {
+		return fmt.Errorf("inspect stack directory: %w", err)
+	}
+	if err := os.Chmod(stackDir, 0o700); err != nil {
+		return fmt.Errorf("set stack directory mode: %w", err)
+	}
+	return nil
+}

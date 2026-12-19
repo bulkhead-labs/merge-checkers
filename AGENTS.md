@@ -90,7 +90,14 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   fresh age identity per test (mode 0600). Never put a key in env, argv,
   stdin or a plaintext file; `SOPS_AGE_KEY` is ignored by design.
 - `make build`: builds `bin/mc`. `make fmt` rewrites Go files.
-- `make e2e` and `mc dev` arrive with #16.
+- `mc dev [--name NAME] [--roles serve,worker,signer|none]` runs a task's
+  stack under `.mc/<name>/` (Postgres, ghfake and the roles; `--roles none`
+  runs Postgres and ghfake only until the role commands land). Names match
+  `^[a-z][a-z0-9-]{0,31}$` and may not start with `test-`. Wait for its ready
+  line, then read `.mc/<name>/stack.json` for URLs, the database DSN and the
+  dev App id; tests read `stack.json` and never assume a port. Stop the stack
+  with `mc dev stop [--name NAME] [--remove]`. `mc dev ghfake` stays the
+  process form of ghfake. `make e2e` arrives with #16.
 - Milestones M1 to M7 on GitHub follow the build order in the technical
   design.
 - This file is the single source of rules. Harness-specific files (such as
