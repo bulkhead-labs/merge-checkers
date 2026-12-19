@@ -45,3 +45,41 @@ func refusalBadAccept() *apiError {
 func refusalBadAPIVersion() *apiError {
 	return newAPIError(http.StatusBadRequest, "Invalid X-GitHub-Api-Version header")
 }
+
+func refusalAdminRequired() *apiError {
+	e := newAPIError(http.StatusForbidden, "Must have admin rights to Repository.")
+	e.Headers = map[string]string{"X-Accepted-GitHub-Permissions": "administration=admin"}
+	return e
+}
+
+// Rule refusal messages. Push returns them as receive-pack ng reasons; the
+// API paths return them in the error body; merge wraps them in a 405.
+const (
+	ruleReasonDelete       = "Cannot delete this branch"
+	ruleReasonDeleteTag    = "Cannot delete this tag"
+	ruleReasonNonFastFwd   = "Cannot force-push to this branch"
+	ruleReasonPullRequest  = "Changes must be made through a pull request."
+	ruleReasonEvaluatorErr = "Repository rules could not be evaluated"
+	pushDeclinedReason     = "push declined due to repository rule violations"
+)
+
+func ruleReasonMergeMethod(method string) string {
+	return fmt.Sprintf("Merge method %q is not allowed.", method)
+}
+
+func ruleReasonRequiredCheck(context string) string {
+	return fmt.Sprintf("Required status check %q is expected.", context)
+}
+
+func refusalMergeRuleViolations(reasons []string) *apiError {
+	e := newAPIError(http.StatusMethodNotAllowed, "Repository rule violations found")
+	for _, r := range reasons {
+		e.Errors = append(e.Errors, apiErrorItem{Message: r, Code: "custom"})
+	}
+	return e
+}
+
+func refusalAPIUpdate(reason string) *apiError {
+	e := newAPIError(http.StatusUnprocessableEntity, reason)
+	return e
+}

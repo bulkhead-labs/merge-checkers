@@ -80,6 +80,8 @@ func fillRoute(pattern, repo string, instID, checkRunID int64) string {
 	ref := "main"
 	if strings.Contains(pattern, "/git/ref/") {
 		ref = "heads/main"
+	} else if strings.Contains(pattern, "/git/refs/") {
+		ref = "heads/created"
 	}
 	repl := map[string]string{
 		"{owner}":           "acme",
@@ -159,6 +161,22 @@ func TestS_12_4_EveryRouteEnforcesAuth(t *testing.T) {
 		t.Fatalf("create check run fixture: %v", err)
 	}
 	checkRunID := checkRun.GetID()
+	// Seed resources for routes that look up an existing ruleset or hook.
+	seedRuleset := map[string]any{
+		"name": "seed", "target": "branch", "enforcement": "active",
+		"conditions": map[string]any{"ref_name": map[string]any{"include": []string{"~DEFAULT_BRANCH"}}},
+		"rules":      []any{map[string]any{"type": "deletion"}},
+	}
+	if res := doAPI(t, env, "POST", "/repos/acme/r1/rulesets", aliceToken, nil, seedRuleset); res.Status != http.StatusCreated {
+		t.Fatalf("seed ruleset: %d %s", res.Status, res.Body)
+	}
+	seedHook := map[string]any{
+		"config": map[string]any{"url": "http://127.0.0.1:1/hook", "content_type": "json"},
+		"events": []string{"push"}, "active": true,
+	}
+	if res := doAPI(t, env, "POST", "/repos/acme/r1/hooks", aliceToken, nil, seedHook); res.Status != http.StatusCreated {
+		t.Fatalf("seed hook: %d %s", res.Status, res.Body)
+	}
 
 	for _, route := range ghfake.RoutesForTest() {
 		name := route.Method + " " + route.Pattern
@@ -210,7 +228,11 @@ func TestS_12_4_EveryRouteEnforcesAuth(t *testing.T) {
 				if route.Permission == "" || route.Level == "admin" {
 					return
 				}
-				exact := minter.token(map[string]string{route.Permission: route.Level}, []string{"r1"})
+				exactPerms := map[string]string{route.Permission: route.Level}
+				if route.OperationID == "pulls/merge" {
+					exactPerms["contents"] = "write"
+				}
+				exact := minter.token(exactPerms, []string{"r1"})
 				resPass := routeRequest(t, env, route, "r1", exact, inst.ID, checkRunID)
 				if route.Stub {
 					if resPass.Status != http.StatusNotImplemented {

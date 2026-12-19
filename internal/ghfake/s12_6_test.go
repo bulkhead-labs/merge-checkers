@@ -111,6 +111,45 @@ func successBodyFor(op string, mainSHA string) any {
 		return map[string]any{"status": "completed", "conclusion": "success"}
 	case "apps/create-installation-access-token":
 		return map[string]any{}
+	case "git/create-ref":
+		return map[string]any{"ref": "refs/heads/created", "sha": mainSHA}
+	case "git/update-ref":
+		return map[string]any{"sha": mainSHA, "force": true}
+	case "pulls/merge":
+		return map[string]any{"merge_method": "merge"}
+	case "repos/create-repo-ruleset":
+		return map[string]any{
+			"name": "fixture", "target": "branch", "enforcement": "active",
+			"conditions":    map[string]any{"ref_name": map[string]any{"include": []string{"~DEFAULT_BRANCH"}, "exclude": []string{"refs/heads/tmp/*"}}},
+			"bypass_actors": []any{},
+			"rules": []any{
+				map[string]any{"type": "deletion"},
+				map[string]any{"type": "non_fast_forward"},
+				map[string]any{"type": "required_status_checks", "parameters": map[string]any{
+					"required_status_checks":               []any{map[string]any{"context": "merge-checkers"}},
+					"strict_required_status_checks_policy": false,
+				}},
+				map[string]any{"type": "pull_request", "parameters": map[string]any{
+					"allowed_merge_methods":             []string{"merge", "squash", "rebase"},
+					"dismiss_stale_reviews_on_push":     false,
+					"require_code_owner_review":         false,
+					"require_last_push_approval":        false,
+					"required_approving_review_count":   0,
+					"required_review_thread_resolution": false,
+				}},
+			},
+		}
+	case "repos/update-repo-ruleset":
+		return successBodyFor("repos/create-repo-ruleset", mainSHA)
+	case "repos/create-webhook":
+		return map[string]any{
+			"config": map[string]any{"url": "http://127.0.0.1:1/hook", "content_type": "json", "secret": "fixture"},
+			"events": []string{"push"}, "active": true,
+		}
+	case "repos/update-webhook":
+		return map[string]any{"active": true}
+	case "apps/update-webhook-config-for-app":
+		return map[string]any{"url": "http://127.0.0.1:1/app-hook", "content_type": "json"}
 	}
 	return nil
 }
@@ -164,6 +203,9 @@ func exerciseImplementedRoutes(t *testing.T) {
 			} else {
 				token = minter.token(map[string]string{route.Permission: route.Level}, []string{"r1"})
 			}
+		}
+		if route.OperationID == "pulls/merge" {
+			token = aliceToken
 		}
 		path := fillRoute(route.Pattern, "r1", inst.ID, runID)
 		body := successBodyFor(route.OperationID, mainSHA)

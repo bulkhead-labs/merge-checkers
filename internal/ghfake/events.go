@@ -3,8 +3,9 @@ package ghfake
 // Event is an internal fake event emitted when state changes the way a GitHub
 // webhook would report it. #13 turns these into HMAC-signed webhooks.
 type Event struct {
-	Type    string         `json:"type"`             // "push", "pull_request" or "check_run"
+	Type    string         `json:"type"`             // push, pull_request, check_run, repository_ruleset, ...
 	Action  string         `json:"action,omitempty"` // e.g. opened, synchronize, closed, created, completed
+	Repo    string         `json:"repo,omitempty"`   // lowercased owner/name
 	Payload map[string]any `json:"payload"`
 }
 

@@ -5596,6 +5596,14 @@
       "url": "https://api.github.com/users/octocat"
      }
     ]
+   },
+   "webhook-config": {
+    "value": {
+     "content_type": "json",
+     "insecure_ssl": "0",
+     "secret": "********",
+     "url": "https://example.com/webhook"
+    }
    }
   },
   "headers": {
@@ -18772,6 +18780,112 @@
     }
    }
   },
+  "/app/hook/config": {
+   "get": {
+    "description": "Returns the webhook configuration for a GitHub App. For more information about configuring a webhook for your app, see \"[Creating a GitHub App](/developers/apps/creating-a-github-app).\"\n\nYou must use a [JWT](https://docs.github.com/apps/building-github-apps/authenticating-with-github-apps/#authenticating-as-a-github-app) to access this endpoint.",
+    "externalDocs": {
+     "description": "API method documentation",
+     "url": "https://docs.github.com/rest/apps/webhooks#get-a-webhook-configuration-for-an-app"
+    },
+    "operationId": "apps/get-webhook-config-for-app",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "examples": {
+         "default": {
+          "$ref": "#/components/examples/webhook-config"
+         }
+        },
+        "schema": {
+         "$ref": "#/components/schemas/webhook-config"
+        }
+       }
+      },
+      "description": "Response"
+     }
+    },
+    "summary": "Get a webhook configuration for an app",
+    "tags": [
+     "apps"
+    ],
+    "x-github": {
+     "category": "apps",
+     "enabledForGitHubApps": false,
+     "githubCloudOnly": false,
+     "subcategory": "webhooks"
+    }
+   },
+   "patch": {
+    "description": "Updates the webhook configuration for a GitHub App. For more information about configuring a webhook for your app, see \"[Creating a GitHub App](/developers/apps/creating-a-github-app).\"\n\nYou must use a [JWT](https://docs.github.com/apps/building-github-apps/authenticating-with-github-apps/#authenticating-as-a-github-app) to access this endpoint.",
+    "externalDocs": {
+     "description": "API method documentation",
+     "url": "https://docs.github.com/rest/apps/webhooks#update-a-webhook-configuration-for-an-app"
+    },
+    "operationId": "apps/update-webhook-config-for-app",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "examples": {
+        "default": {
+         "value": {
+          "content_type": "json",
+          "insecure_ssl": "0",
+          "secret": "********",
+          "url": "https://example.com/webhook"
+         }
+        }
+       },
+       "schema": {
+        "properties": {
+         "content_type": {
+          "$ref": "#/components/schemas/webhook-config-content-type"
+         },
+         "insecure_ssl": {
+          "$ref": "#/components/schemas/webhook-config-insecure-ssl"
+         },
+         "secret": {
+          "$ref": "#/components/schemas/webhook-config-secret"
+         },
+         "url": {
+          "$ref": "#/components/schemas/webhook-config-url"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "examples": {
+         "default": {
+          "$ref": "#/components/examples/webhook-config"
+         }
+        },
+        "schema": {
+         "$ref": "#/components/schemas/webhook-config"
+        }
+       }
+      },
+      "description": "Response"
+     }
+    },
+    "summary": "Update a webhook configuration for an app",
+    "tags": [
+     "apps"
+    ],
+    "x-github": {
+     "category": "apps",
+     "enabledForGitHubApps": false,
+     "githubCloudOnly": false,
+     "subcategory": "webhooks"
+    }
+   }
+  },
   "/app/installations": {
    "get": {
     "description": "The permissions the installation has are included under the `permissions` key.\n\nYou must use a [JWT](https://docs.github.com/apps/building-github-apps/authenticating-with-github-apps/#authenticating-as-a-github-app) to access this endpoint.",
@@ -23194,6 +23308,223 @@
      }
     },
     "summary": "Get a reference",
+    "tags": [
+     "git"
+    ],
+    "x-github": {
+     "category": "git",
+     "enabledForGitHubApps": true,
+     "githubCloudOnly": false,
+     "subcategory": "refs"
+    }
+   }
+  },
+  "/repos/{owner}/{repo}/git/refs": {
+   "post": {
+    "description": "Creates a reference for your repository. You are unable to create new references for empty repositories, even if the commit object ID used exists. Empty repositories are repositories without branches.",
+    "externalDocs": {
+     "description": "API method documentation",
+     "url": "https://docs.github.com/rest/git/refs#create-a-reference"
+    },
+    "operationId": "git/create-ref",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/owner"
+     },
+     {
+      "$ref": "#/components/parameters/repo"
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "examples": {
+        "default": {
+         "value": {
+          "ref": "refs/heads/featureA",
+          "sha": "aa218f56b14c9653891f9e74264a383fa43fefbd"
+         }
+        }
+       },
+       "schema": {
+        "properties": {
+         "ref": {
+          "description": "The name of the fully qualified reference (ie: `refs/heads/master`). If it doesn't start with 'refs' and have at least two slashes, it will be rejected.",
+          "type": "string"
+         },
+         "sha": {
+          "description": "The SHA1 value for this reference.",
+          "type": "string"
+         }
+        },
+        "required": [
+         "ref",
+         "sha"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "examples": {
+         "default": {
+          "$ref": "#/components/examples/git-ref"
+         }
+        },
+        "schema": {
+         "$ref": "#/components/schemas/git-ref"
+        }
+       }
+      },
+      "description": "Response",
+      "headers": {
+       "Location": {
+        "example": "https://api.github.com/repos/octocat/Hello-World/git/refs/heads/featureA",
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "409": {
+      "$ref": "#/components/responses/conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/validation_failed"
+     }
+    },
+    "summary": "Create a reference",
+    "tags": [
+     "git"
+    ],
+    "x-github": {
+     "category": "git",
+     "enabledForGitHubApps": true,
+     "githubCloudOnly": false,
+     "subcategory": "refs"
+    }
+   }
+  },
+  "/repos/{owner}/{repo}/git/refs/{ref}": {
+   "delete": {
+    "description": "Deletes the provided reference.",
+    "externalDocs": {
+     "description": "API method documentation",
+     "url": "https://docs.github.com/rest/git/refs#delete-a-reference"
+    },
+    "operationId": "git/delete-ref",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/owner"
+     },
+     {
+      "$ref": "#/components/parameters/repo"
+     },
+     {
+      "$ref": "#/components/parameters/git-ref-only"
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Response"
+     },
+     "409": {
+      "$ref": "#/components/responses/conflict"
+     },
+     "422": {
+      "description": "Validation failed, an attempt was made to delete the default branch, or the endpoint has been spammed."
+     }
+    },
+    "summary": "Delete a reference",
+    "tags": [
+     "git"
+    ],
+    "x-github": {
+     "category": "git",
+     "enabledForGitHubApps": true,
+     "githubCloudOnly": false,
+     "subcategory": "refs"
+    }
+   },
+   "patch": {
+    "description": "Updates the provided reference to point to a new SHA. For more information, see \"[Git References](https://git-scm.com/book/en/v2/Git-Internals-Git-References)\" in the Git documentation.",
+    "externalDocs": {
+     "description": "API method documentation",
+     "url": "https://docs.github.com/rest/git/refs#update-a-reference"
+    },
+    "operationId": "git/update-ref",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/owner"
+     },
+     {
+      "$ref": "#/components/parameters/repo"
+     },
+     {
+      "$ref": "#/components/parameters/git-ref-only"
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "examples": {
+        "default": {
+         "value": {
+          "force": true,
+          "sha": "aa218f56b14c9653891f9e74264a383fa43fefbd"
+         }
+        }
+       },
+       "schema": {
+        "properties": {
+         "force": {
+          "default": false,
+          "description": "Indicates whether to force the update or to make sure the update is a fast-forward update. Leaving this out or setting it to `false` will make sure you're not overwriting work.",
+          "type": "boolean"
+         },
+         "sha": {
+          "description": "The SHA1 value to set this reference to",
+          "type": "string"
+         }
+        },
+        "required": [
+         "sha"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "examples": {
+         "default": {
+          "$ref": "#/components/examples/git-ref"
+         }
+        },
+        "schema": {
+         "$ref": "#/components/schemas/git-ref"
+        }
+       }
+      },
+      "description": "Response"
+     },
+     "409": {
+      "$ref": "#/components/responses/conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/validation_failed"
+     }
+    },
+    "summary": "Update a reference",
     "tags": [
      "git"
     ],

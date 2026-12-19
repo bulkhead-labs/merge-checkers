@@ -146,6 +146,12 @@ func (f *Fake) SetRole(login, org, repo, role string) error {
 }
 
 func (f *Fake) RegisterApp(publicKeyPEM []byte, permissions map[string]string) (*App, error) {
+	return f.RegisterAppWithEvents(publicKeyPEM, permissions, nil)
+}
+
+// RegisterAppWithEvents registers an App with an optional explicit event
+// subscription list. nil uses the default M1 events.
+func (f *Fake) RegisterAppWithEvents(publicKeyPEM []byte, permissions map[string]string, events []string) (*App, error) {
 	if _, err := parseRSAPublicKey(string(publicKeyPEM)); err != nil {
 		return nil, fmt.Errorf("ghfake: invalid RSA public key: %w", err)
 	}
@@ -172,9 +178,14 @@ func (f *Fake) RegisterApp(publicKeyPEM []byte, permissions map[string]string) (
 		ClientID:     "Iv1." + hex.EncodeToString(clientRaw),
 		PublicKeyPEM: string(publicKeyPEM),
 		Permissions:  perms,
-		Events:       []string{"push", "pull_request", "check_run"},
-		CreatedAt:    now,
-		UpdatedAt:    now,
+		Events: func() []string {
+			if events != nil {
+				return append([]string(nil), events...)
+			}
+			return []string{"push", "pull_request", "check_run", "repository_ruleset"}
+		}(),
+		CreatedAt: now,
+		UpdatedAt: now,
 	}
 	f.store.state.Apps[id] = app
 	if err := f.persistLocked(); err != nil {
@@ -400,11 +411,19 @@ func (f *Fake) handleControlHTTP(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			PublicKey   string            `json:"public_key"`
 			Permissions map[string]string `json:"permissions"`
+			Events      *[]string         `json:"events"`
 		}
 		if !decodeControlBody(w, r, &body) {
 			return
 		}
-		app, err := f.RegisterApp([]byte(body.PublicKey), body.Permissions)
+		var events []string
+		if body.Events != nil {
+			events = *body.Events
+			if events == nil {
+				events = []string{}
+			}
+		}
+		app, err := f.RegisterAppWithEvents([]byte(body.PublicKey), body.Permissions, events)
 		if err != nil {
 			writeControlError(w, http.StatusUnprocessableEntity, err.Error())
 			return
@@ -446,6 +465,21 @@ func (f *Fake) handleControlHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"suspended": true})
+	case r.Method == http.MethodPost && path == "/webhooks/drop":
+		var body map[string]any
+		if !decodeControlBody(w, r, &body) {
+			return
+		}
+		filter := parseDeliveryFilter(body)
+		count := int(anyInt64(body["count"]))
+		if count == 0 {
+			count = int(anyInt64(body["n"]))
+		}
+		if count <= 0 {
+			count = 1
+		}
+		staged := f.DropDeliveries(filter, count)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "staged": staged})
 	case r.Method == http.MethodPost && path == "/repos":
 		var body struct {
 			Owner       string `json:"owner"`

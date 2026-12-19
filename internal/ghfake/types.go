@@ -418,7 +418,7 @@ func (f *Fake) prJSON(p *PullRequest, repo *Repo, base string, simple bool) map[
 		"updated_at":          formatTime(p.UpdatedAt),
 		"closed_at":           formatTimePtr(p.ClosedAt),
 		"merged_at":           formatTimePtr(p.MergedAt),
-		"merge_commit_sha":    nil,
+		"merge_commit_sha":    mergeCommitSHA(p),
 		"assignee":            nil,
 		"assignees":           []any{},
 		"requested_reviewers": []any{},
@@ -453,9 +453,20 @@ func (f *Fake) prJSON(p *PullRequest, repo *Repo, base string, simple bool) map[
 		m["mergeable"] = true
 		m["mergeable_state"] = "clean"
 		m["merged"] = p.Merged
-		m["merged_by"] = nil
+		if p.MergedBy != "" {
+			m["merged_by"] = f.userMap(base, p.MergedBy)
+		} else {
+			m["merged_by"] = nil
+		}
 	}
 	return m
+}
+
+func mergeCommitSHA(p *PullRequest) any {
+	if p.MergeCommitSHA != "" {
+		return p.MergeCommitSHA
+	}
+	return nil
 }
 
 func (f *Fake) integrationJSON(app *App, base string) map[string]any {

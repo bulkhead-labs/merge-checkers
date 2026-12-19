@@ -43,6 +43,10 @@ type Fake struct {
 	subsMu sync.Mutex
 	subs   []func(Event)
 
+	hookSecrets map[int64]string
+	appSecrets  map[int64]string
+	wh          *webhookWorker
+
 	closed bool
 }
 
@@ -66,6 +70,11 @@ func Open(cfg Config) (*Fake, error) {
 	if err != nil {
 		return nil, err
 	}
+	gitRunner := &gitRunner{path: gitPath, stateDir: cfg.StateDir}
+	if err := gitRunner.checkVersion(); err != nil {
+		store.close()
+		return nil, err
+	}
 	nowFunc := cfg.Now
 	if nowFunc == nil {
 		nowFunc = time.Now
@@ -78,11 +87,14 @@ func Open(cfg Config) (*Fake, error) {
 		cfg:          cfg,
 		nowFunc:      nowFunc,
 		log:          logger,
-		git:          &gitRunner{path: gitPath, stateDir: cfg.StateDir},
+		git:          gitRunner,
 		controlToken: cfg.ControlToken,
 		store:        store,
 		repoLocks:    map[string]*sync.Mutex{},
+		hookSecrets:  map[int64]string{},
+		appSecrets:   map[int64]string{},
 	}
+	f.wh = newWebhookWorker(f)
 	return f, nil
 }
 
@@ -100,6 +112,7 @@ func (f *Fake) Close() error {
 		return nil
 	}
 	f.closed = true
+	f.stopWebhookWorker()
 	f.store.close()
 	return nil
 }
@@ -139,6 +152,7 @@ func (f *Fake) emit(ev Event) {
 			fn(ev)
 		}
 	}
+	f.enqueueWebhookEvent(ev)
 }
 
 // persistLocked saves state; callers hold f.mu.

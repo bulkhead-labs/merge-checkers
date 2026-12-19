@@ -230,11 +230,11 @@ func (f *Fake) handleCreateCheckRun(rc *reqCtx) *apiError {
 	f.mu.Unlock()
 	createdPayload := checkRunEventPayload(&cp, repo)
 	createdPayload["action"] = "created"
-	f.emit(Event{Type: "check_run", Action: "created", Payload: createdPayload})
+	f.emit(Event{Type: "check_run", Action: "created", Repo: rk, Payload: createdPayload})
 	if cp.Status == "completed" {
 		donePayload := checkRunEventPayload(&cp, repo)
 		donePayload["action"] = "completed"
-		f.emit(Event{Type: "check_run", Action: "completed", Payload: donePayload})
+		f.emit(Event{Type: "check_run", Action: "completed", Repo: rk, Payload: donePayload})
 	}
 	writeJSON(rc.w, http.StatusCreated, f.checkRunJSON(&cp, repo, rc.base))
 	return nil
@@ -362,7 +362,7 @@ func (f *Fake) handleUpdateCheckRun(rc *reqCtx) *apiError {
 	if cp.Status == "completed" && oldStatus != "completed" {
 		payload := checkRunEventPayload(&cp, repo)
 		payload["action"] = "completed"
-		f.emit(Event{Type: "check_run", Action: "completed", Payload: payload})
+		f.emit(Event{Type: "check_run", Action: "completed", Repo: rk, Payload: payload})
 	}
 	writeJSON(rc.w, http.StatusOK, f.checkRunJSON(&cp, repo, rc.base))
 	return nil
