@@ -16,7 +16,7 @@ v0.1 is designed and not yet built.
 | [Architecture](#architecture-and-trust-boundaries) | Planned | app, worker, signer, egress; the signer alone holds the App key |
 | [Data model and event log](#data-model-and-the-event-log) | Planned | per-org hash chain, insert-only, projections in the same transaction |
 | [API and MCP](#api-and-mcp) | Planned | REST `/v1`, SSE, MCP read and propose; keys never via token |
-| [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | Planned | own App, required check, a local GitHub fake, doctor report |
+| [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake, doctor report |
 | [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | Planned | passkeys or hardware keys by policy, release bound to one commit |
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
 | [Secrets and boot](#secrets-and-boot) | Planned | SOPS files per service; TPM unattended, passphrase sealed |
@@ -206,12 +206,23 @@ disk.
   pinning and bypass actors; branch protection; the Actions settings doctor
   reads; HMAC-signed webhooks; and a merge that enforces the rules, so "the
   gate blocks it" is tested end to end.
+- **How it runs:** in-process for tests, or as `mc dev ghfake` (part of the
+  existing `mc dev` dev loop, not a separate product CLI command) on a
+  loopback address with the port chosen at start and a ready line on stdout.
+  State lives under the task's own directory: bare git repos plus `state.json`
+  holding token hashes and App public keys only. It serves `/api/v3/`
+  (GitHub Enterprise-style URLs) and git smart HTTP, uses the system `git`,
+  and has a fake-only control surface that sets up orgs, users, Apps and
+  installations but can't mint installation tokens or post checks.
 - **Stages what real GitHub makes hard:** an owner deleting the ruleset, the
   App suspended, a lost webhook, an approval two seconds after a push, a second
   account approving.
-- **Parity is measured.** The goal is one-to-one on the slice we use. Types
-  come from GitHub's published OpenAPI description, and responses are validated
-  against it. Each night the same scenario suite runs on the real test org;
+- **Parity is measured.** The goal is one-to-one on the slice we use.
+  ghfake's own request and response types are written against a pinned,
+  committed slice of GitHub's published OpenAPI description, and responses are
+  validated against it in `make check`; go-github is the client in every test,
+  so the client the gate uses reads every response. Each night the same
+  scenario suite runs on the real test org;
   requests and responses are recorded, replayed against ghfake and diffed (ids
   and times normalised). Parity = the share of scenario steps that match; the
   nightly report shows it, and every mismatch is a bug in the fake.
@@ -543,6 +554,10 @@ against it (M5), and in nightly CI. The workflow itself is in [`process.md`](pro
 - **The parallel-stack check:** confirm `mc dev` runs several stacks side by
   side on the build VM without port or database clashes; measure memory per
   task.
+- **`mc demo` and `git` in the distroless image:** `mc demo` runs against
+  ghfake, which uses the system `git`, but the distroless image has no `git`.
+  Decide when `mc demo` is built: add `git` to the demo image, or use a
+  pure-Go backend.
 - **Create the test org** (Abdul, 2026-12-19): the org, the agent account
   as owner, both tokens. The test App follows when M5 needs it.
 - **The Enterprise Cloud trial** before launch. (Abdul)
@@ -554,6 +569,8 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-19 | ghfake encodes responses with its own GitHub-shaped types instead of go-github's structs | #12: go-github's `omitempty` pointers drop required `null` fields, so its structs can't produce valid GitHub responses; go-github stays the test client |
+| 2026-12-19 | ghfake backs repos by bare git repositories through the system `git` instead of go-git | #12: diff fidelity and receive-pack behaviour match GitHub's git, and the system `git` is already present on the build VM and CI |
 | 2026-12-19 | CI runs `make check` on PRs and pushes to `main` in one `check` job; `scripts/` and `.github/workflows/` join the layout | #9 S-9-4/S-9-6: the pipeline described PR CI but not the job, and the repo scaffold exists now |
 | 2026-12-19 | The test org's token also lives on the build VM, as a separate token from CI's, and the test App's key will too; the org is created now, not at the end of M1 | Agents building `init`, `enforce` and doctor need to create repos and set org-wide states directly; the org is throwaway, so its admin is an accepted risk (Abdul) |
 | 2026-12-18 | No per-task sandboxes: the VM is the boundary. Tasks run in parallel in separate worktrees, each with its own database and ports, through `mc dev` | Abdul's decision: the build VM holds only this repo's token and a capped model key, so a sandbox per task adds little |

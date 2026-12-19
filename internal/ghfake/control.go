@@ -1,0 +1,491 @@
+package ghfake
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+)
+
+func copyApp(a *App) *App {
+	if a == nil {
+		return nil
+	}
+	c := *a
+	c.Permissions = copyPermissions(a.Permissions)
+	c.Events = append([]string(nil), a.Events...)
+	return &c
+}
+
+func copyInstallation(in *Installation) *Installation {
+	if in == nil {
+		return nil
+	}
+	c := *in
+	c.Permissions = copyPermissions(in.Permissions)
+	c.Repos = append([]string(nil), in.Repos...)
+	return &c
+}
+
+func copyRepo(r *Repo) *Repo {
+	if r == nil {
+		return nil
+	}
+	c := *r
+	if r.PushedAt != nil {
+		t := *r.PushedAt
+		c.PushedAt = &t
+	}
+	return &c
+}
+
+// CreateOrg creates an organization. It is one of the Go control methods the
+// HTTP control surface maps onto.
+func (f *Fake) CreateOrg(login string) (*Org, error) {
+	if err := validateOwnerOrRepoName("org", login); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.orgLocked(login) != nil {
+		return nil, fmt.Errorf("ghfake: org %s already exists", login)
+	}
+	now := f.nowFunc()
+	o := &Org{ID: f.store.state.nextID("org"), Login: login, Name: login, CreatedAt: now, UpdatedAt: now}
+	f.store.state.Orgs[lower(login)] = o
+	if f.store.state.OrgRoles[lower(login)] == nil {
+		f.store.state.OrgRoles[lower(login)] = map[string]string{}
+	}
+	if err := f.persistLocked(); err != nil {
+		return nil, err
+	}
+	c := *o
+	return &c, nil
+}
+
+func (f *Fake) CreateUser(login string) (*User, error) {
+	if err := validateOwnerOrRepoName("user", login); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.userLocked(login) != nil {
+		return nil, fmt.Errorf("ghfake: user %s already exists", login)
+	}
+	now := f.nowFunc()
+	u := &User{ID: f.store.state.nextID("user"), Login: login, Name: login, CreatedAt: now, UpdatedAt: now}
+	f.store.state.Users[lower(login)] = u
+	if err := f.persistLocked(); err != nil {
+		return nil, err
+	}
+	c := *u
+	return &c, nil
+}
+
+func (f *Fake) IssueUserToken(login string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.issueUserTokenLocked(login)
+}
+
+func (f *Fake) SetRole(login, org, repo, role string) error {
+	role = lower(role)
+	switch role {
+	case "owner", "admin", "write", "read":
+	default:
+		return fmt.Errorf("ghfake: unknown role %q", role)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.userLocked(login) == nil {
+		return fmt.Errorf("ghfake: unknown user %s", login)
+	}
+	if repo == "" {
+		if f.orgLocked(org) == nil {
+			return fmt.Errorf("ghfake: unknown org %s", org)
+		}
+		m := f.store.state.OrgRoles[lower(org)]
+		if m == nil {
+			m = map[string]string{}
+			f.store.state.OrgRoles[lower(org)] = m
+		}
+		m[lower(login)] = role
+		return f.persistLocked()
+	}
+	r := f.repoByOwnerNameLocked(org, repo)
+	if r == nil {
+		// Allow callers to pass the full "owner/repo" in repo with org empty or matching.
+		if org == "" && strings.Contains(repo, "/") {
+			parts := strings.SplitN(repo, "/", 2)
+			r = f.repoByOwnerNameLocked(parts[0], parts[1])
+			if r != nil {
+				org = r.Owner
+				repo = r.Name
+			}
+		}
+	}
+	if r == nil {
+		return fmt.Errorf("ghfake: unknown repo %s/%s", org, repo)
+	}
+	if org != "" && !strings.EqualFold(org, r.Owner) {
+		return fmt.Errorf("ghfake: repo %s/%s is not in org %s", org, repo, org)
+	}
+	key := repoKey(r.Owner, r.Name)
+	m := f.store.state.RepoRoles[key]
+	if m == nil {
+		m = map[string]string{}
+		f.store.state.RepoRoles[key] = m
+	}
+	m[lower(login)] = role
+	return f.persistLocked()
+}
+
+func (f *Fake) RegisterApp(publicKeyPEM []byte, permissions map[string]string) (*App, error) {
+	if _, err := parseRSAPublicKey(string(publicKeyPEM)); err != nil {
+		return nil, fmt.Errorf("ghfake: invalid RSA public key: %w", err)
+	}
+	perms := map[string]string{}
+	for k, v := range permissions {
+		v = lower(v)
+		if permissionRank(v) < 1 || permissionRank(v) > 2 {
+			return nil, fmt.Errorf("ghfake: invalid permission %s=%s", k, v)
+		}
+		perms[k] = v
+	}
+	perms = copyPermissions(perms)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := f.nowFunc()
+	id := f.store.state.nextID("app")
+	clientRaw := make([]byte, 8)
+	_, _ = rand.Read(clientRaw)
+	slug := fmt.Sprintf("ghfake-app-%d", id)
+	app := &App{
+		ID:           id,
+		Slug:         slug,
+		Name:         slug,
+		ClientID:     "Iv1." + hex.EncodeToString(clientRaw),
+		PublicKeyPEM: string(publicKeyPEM),
+		Permissions:  perms,
+		Events:       []string{"push", "pull_request", "check_run"},
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	f.store.state.Apps[id] = app
+	if err := f.persistLocked(); err != nil {
+		return nil, err
+	}
+	return copyApp(app), nil
+}
+
+func (f *Fake) Install(appID int64, account string, repos []string, permissions map[string]string) (*Installation, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	app := f.store.state.Apps[appID]
+	if app == nil {
+		return nil, fmt.Errorf("ghfake: unknown app %d", appID)
+	}
+	accountType := ""
+	var accountID int64
+	if o := f.orgLocked(account); o != nil {
+		accountType = "Organization"
+		accountID = o.ID
+	} else if u := f.userLocked(account); u != nil {
+		accountType = "User"
+		accountID = u.ID
+	} else {
+		return nil, fmt.Errorf("ghfake: unknown account %s", account)
+	}
+	_ = accountID
+	var perms map[string]string
+	if len(permissions) == 0 {
+		perms = copyPermissions(app.Permissions)
+	} else {
+		perms = map[string]string{}
+		for k, v := range permissions {
+			v = lower(v)
+			if permissionRank(v) == 0 {
+				return nil, fmt.Errorf("ghfake: invalid permission %s=%s", k, v)
+			}
+			have, ok := app.Permissions[k]
+			if !ok || permissionRank(have) < permissionRank(v) {
+				return nil, fmt.Errorf("ghfake: app lacks permission %s=%s", k, v)
+			}
+			perms[k] = v
+		}
+		perms = copyPermissions(perms)
+	}
+	selection := "all"
+	var repoList []string
+	if repos != nil {
+		selection = "selected"
+		seen := map[string]bool{}
+		for _, full := range repos {
+			owner, name := account, full
+			if strings.Contains(full, "/") {
+				parts := strings.SplitN(full, "/", 2)
+				owner, name = parts[0], parts[1]
+			}
+			r := f.repoByOwnerNameLocked(owner, name)
+			if r == nil || lower(r.Owner) != lower(account) {
+				return nil, fmt.Errorf("ghfake: repo %s is not in account %s", full, account)
+			}
+			key := r.Owner + "/" + r.Name
+			if !seen[strings.ToLower(key)] {
+				seen[strings.ToLower(key)] = true
+				repoList = append(repoList, key)
+			}
+		}
+		sort.Strings(repoList)
+	}
+	now := f.nowFunc()
+	inst := &Installation{
+		ID:                  f.store.state.nextID("installation"),
+		AppID:               appID,
+		Account:             account,
+		AccountType:         accountType,
+		RepositorySelection: selection,
+		Repos:               repoList,
+		Permissions:         perms,
+		CreatedAt:           now,
+		UpdatedAt:           now,
+	}
+	f.store.state.Installations[inst.ID] = inst
+	if err := f.persistLocked(); err != nil {
+		return nil, err
+	}
+	return copyInstallation(inst), nil
+}
+
+func (f *Fake) SuspendInstallation(id int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	inst := f.store.state.Installations[id]
+	if inst == nil {
+		return fmt.Errorf("ghfake: unknown installation %d", id)
+	}
+	now := f.nowFunc()
+	inst.Suspended = true
+	inst.SuspendedAt = &now
+	inst.UpdatedAt = now
+	return f.persistLocked()
+}
+
+func (f *Fake) CreateRepo(owner, name string, private bool) (*Repo, error) {
+	return f.createRepo(owner, name, private, "")
+}
+
+func (f *Fake) createRepo(owner, name string, private bool, description string) (*Repo, error) {
+	if err := validateOwnerOrRepoName("owner", owner); err != nil {
+		return nil, err
+	}
+	if err := validateOwnerOrRepoName("repo", name); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, apiErr := f.createRepoLocked(owner, name, private, description)
+	if apiErr != nil {
+		return nil, errors.New(apiErr.Message)
+	}
+	return copyRepo(r), nil
+}
+
+func (f *Fake) createRepoLocked(owner, name string, private bool, description string) (*Repo, *apiError) {
+	if f.orgLocked(owner) == nil && f.userLocked(owner) == nil {
+		return nil, validationError("Owner does not exist", apiErrorItem{Resource: "Repository", Field: "owner", Code: "custom"})
+	}
+	if f.repoByOwnerNameLocked(owner, name) != nil {
+		return nil, validationError("name already exists on this account",
+			apiErrorItem{Resource: "Repository", Field: "name", Code: "custom"})
+	}
+	dir := f.store.repoDir(owner, name)
+	if err := f.git.initBareRepo(dir); err != nil {
+		return nil, newAPIError(http.StatusInternalServerError, "Internal error")
+	}
+	now := f.nowFunc()
+	canonicalOwner := owner
+	if o := f.orgLocked(owner); o != nil {
+		canonicalOwner = o.Login
+	} else if u := f.userLocked(owner); u != nil {
+		canonicalOwner = u.Login
+	}
+	repo := &Repo{
+		ID:            f.store.state.nextID("repo"),
+		Owner:         canonicalOwner,
+		Name:          name,
+		Private:       private,
+		Description:   description,
+		DefaultBranch: defaultBranch,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+	f.store.state.Repos[repoKey(canonicalOwner, name)] = repo
+	if err := f.persistLocked(); err != nil {
+		return nil, newAPIError(http.StatusInternalServerError, "Internal error")
+	}
+	return repo, nil
+}
+
+// ---- HTTP control surface ----
+
+func (f *Fake) handleControlHTTP(w http.ResponseWriter, r *http.Request) {
+	// The control token is required and compared in constant time. It is never
+	// logged or stored.
+	provided := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	provided = strings.TrimSpace(provided)
+	if f.controlToken == "" || provided == "" || !constantTimeEqual(provided, f.controlToken) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeControlError(w, http.StatusUnauthorized, "control token required")
+		return
+	}
+	path := strings.TrimPrefix(r.URL.Path, "/_ghfake/v1")
+	switch {
+	case r.Method == http.MethodPost && path == "/orgs":
+		var body struct {
+			Login string `json:"login"`
+		}
+		if !decodeControlBody(w, r, &body) {
+			return
+		}
+		o, err := f.CreateOrg(body.Login)
+		if err != nil {
+			writeControlError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, o)
+	case r.Method == http.MethodPost && path == "/users":
+		var body struct {
+			Login string `json:"login"`
+		}
+		if !decodeControlBody(w, r, &body) {
+			return
+		}
+		u, err := f.CreateUser(body.Login)
+		if err != nil {
+			writeControlError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, u)
+	case r.Method == http.MethodPost && strings.HasPrefix(path, "/users/") && strings.HasSuffix(path, "/token"):
+		login := strings.TrimSuffix(strings.TrimPrefix(path, "/users/"), "/token")
+		login = strings.Trim(login, "/")
+		token, err := f.IssueUserToken(login)
+		if err != nil {
+			writeControlError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"token": token})
+	case r.Method == http.MethodPut && path == "/roles":
+		var body struct {
+			User string `json:"user"`
+			Org  string `json:"org"`
+			Repo string `json:"repo"`
+			Role string `json:"role"`
+		}
+		if !decodeControlBody(w, r, &body) {
+			return
+		}
+		if err := f.SetRole(body.User, body.Org, body.Repo, body.Role); err != nil {
+			writeControlError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	case r.Method == http.MethodPost && path == "/apps":
+		var body struct {
+			PublicKey   string            `json:"public_key"`
+			Permissions map[string]string `json:"permissions"`
+		}
+		if !decodeControlBody(w, r, &body) {
+			return
+		}
+		app, err := f.RegisterApp([]byte(body.PublicKey), body.Permissions)
+		if err != nil {
+			writeControlError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, app)
+	case r.Method == http.MethodPost && path == "/installations":
+		var body struct {
+			AppID       int64             `json:"app_id"`
+			Account     string            `json:"account"`
+			Repos       *[]string         `json:"repos"`
+			Permissions map[string]string `json:"permissions"`
+		}
+		if !decodeControlBody(w, r, &body) {
+			return
+		}
+		var repos []string
+		if body.Repos != nil {
+			repos = *body.Repos
+			if repos == nil {
+				repos = []string{}
+			}
+		}
+		inst, err := f.Install(body.AppID, body.Account, repos, body.Permissions)
+		if err != nil {
+			writeControlError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, inst)
+	case r.Method == http.MethodPost && strings.HasPrefix(path, "/installations/") && strings.HasSuffix(path, "/suspend"):
+		idStr := strings.TrimSuffix(strings.TrimPrefix(path, "/installations/"), "/suspend")
+		idStr = strings.Trim(idStr, "/")
+		var id int64
+		if _, err := fmt.Sscanf(idStr, "%d", &id); err != nil {
+			writeControlError(w, http.StatusBadRequest, "invalid installation id")
+			return
+		}
+		if err := f.SuspendInstallation(id); err != nil {
+			writeControlError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"suspended": true})
+	case r.Method == http.MethodPost && path == "/repos":
+		var body struct {
+			Owner       string `json:"owner"`
+			Name        string `json:"name"`
+			Private     bool   `json:"private"`
+			Description string `json:"description"`
+		}
+		if !decodeControlBody(w, r, &body) {
+			return
+		}
+		repo, err := f.createRepo(body.Owner, body.Name, body.Private, body.Description)
+		if err != nil {
+			writeControlError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, repo)
+	default:
+		writeControlError(w, http.StatusNotFound, "unknown control route")
+	}
+}
+
+func decodeControlBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	data, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	if err != nil {
+		writeControlError(w, http.StatusBadRequest, "bad body")
+		return false
+	}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		writeControlError(w, http.StatusBadRequest, "bad body")
+		return false
+	}
+	if err := json.Unmarshal(data, v); err != nil {
+		writeControlError(w, http.StatusBadRequest, "bad body")
+		return false
+	}
+	return true
+}
+
+func writeControlError(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"message": msg, "status": status})
+}

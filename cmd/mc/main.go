@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"github.com/bulkhead-labs/merge-checkers/internal/ghfake"
 )
 
 // commands are the roles and commands listed in the technical design's
@@ -44,6 +46,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "help", "-h":
 		writeUsage(stdout)
 		return 0
+	case "dev":
+		if len(args) >= 2 && args[1] == "ghfake" {
+			return ghfake.Run(args[2:], os.Stdin, os.Stdout, os.Stderr)
+		}
 	}
 
 	if isCommand(args[0]) {
