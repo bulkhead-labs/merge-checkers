@@ -207,3 +207,36 @@ func (d *DB) Pool(t testing.TB) *pgxpool.Pool {
 	t.Cleanup(pool.Close)
 	return pool
 }
+
+// DSNAs returns the test database's trusted socket DSN with the user
+// rewritten to role.
+func (d *DB) DSNAs(role string) string {
+	cfg, err := pgx.ParseConfig(d.DSN)
+	if err != nil {
+		panic(fmt.Sprintf("pgtest: parse internal DSN for %s: %v", d.Name, err))
+	}
+	return fmt.Sprintf("host=%s port=%d user=%s dbname=%s sslmode=disable",
+		conninfoValue(cfg.Host), cfg.Port, conninfoValue(role), conninfoValue(cfg.Database))
+}
+
+// PoolAs opens a pgx pool against the test database as role and closes it on
+// test cleanup.
+func (d *DB) PoolAs(t testing.TB, role string) *pgxpool.Pool {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, d.DSNAs(role))
+	if err != nil {
+		t.Fatalf("pgtest: open pool for %s as %s: %v", d.Name, role, err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+func conninfoValue(v string) string {
+	if v == "" || strings.ContainsAny(v, " \t\r\n'\\") {
+		v = strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(v)
+		return "'" + v + "'"
+	}
+	return v
+}

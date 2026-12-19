@@ -72,8 +72,8 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   issue.
 - Setup once, with no root: Go as in `go.mod`, and run
   `scripts/install-make.sh` if `make` is missing.
-- `make check`: formatting, `go vet`, OpenAPI validation and tests; must pass
-  before every PR (rule 4).
+- `make check`: formatting, `go vet`, OpenAPI validation, sqlc drift and tests
+  (failing on any skipped test); must pass before every PR (rule 4).
 - Tests that need Postgres use `pgtest`, the pinned socket-only harness in
   `internal/pgtest` and `internal/pgcluster` (no root, no Docker). Opt in per
   package:

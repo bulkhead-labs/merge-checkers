@@ -2,16 +2,19 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/audit"
 	"github.com/bulkhead-labs/merge-checkers/internal/ghfake"
 )
 
 // commands are the roles and commands listed in the technical design's
-// "Stack and repo layout" section. None are built in this scaffold yet.
+// "Stack and repo layout" section. Only audit verify and dev ghfake are built
+// so far.
 var commands = []string{
 	"serve",
 	"worker",
@@ -51,6 +54,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return ghfake.Run(args[2:], os.Stdin, os.Stdout, os.Stderr)
 		}
 		return runDev(args[1:], os.Stdout, os.Stderr)
+	case "audit":
+		if len(args) >= 2 && args[1] == "verify" {
+			return audit.Run(context.Background(), args[2:], stdout, stderr)
+		}
+		fmt.Fprintln(stderr, "usage: mc audit verify [--org ORG] [--dsn CONNINFO]")
+		return 2
 	}
 
 	if isCommand(args[0]) {

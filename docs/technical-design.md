@@ -14,7 +14,7 @@ v0.1 is designed and not yet built.
 | --- | --- | --- |
 | [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first |
 | [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key |
-| [Data model and event log](#data-model-and-the-event-log) | Planned | per-org hash chain, insert-only, projections in the same transaction |
+| [Data model and event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction |
 | [API and MCP](#api-and-mcp) | Planned | REST `/v1`, SSE, MCP read and propose; keys never via token |
 | [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake, doctor report |
 | [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | Planned | passkeys or hardware keys by policy, release bound to one commit |
@@ -52,17 +52,27 @@ cmd/mc/              one binary: all roles and the CLI
 internal/engine/     Decide(): pure function, shared by app and signer
 internal/{api,mcp,signer,github,doctor,webauthn,checks,models,events,store,alerts}
 internal/secrets/    SOPS+age read path; sopsage/ is the only SOPS importer (linked only by cmd/mc); appkey/ the JWTSigner seam
+internal/audit/      mc audit verify: walks the chain and head
+internal/store/queries/  sqlc output (committed); storetest/ shares pgtest Options
 internal/ghfake/     the local GitHub fake
 internal/pgcluster/  pinned socket-only Postgres runner (tests, dev)
 internal/pgtest/     one test cluster per package, a cloned database per test
 internal/devstack/   `mc dev` supervisor: ports, children, stack.json, reclaim
 internal/settings/   non-secret deployment settings roles read from MC_* env
+internal/tools/      small build/test helpers (noskip)
 .mc/                 gitignored per-task state (test clusters, dev stacks, Postgres data, logs, sockets)
-api/openapi.yaml     db/migrations/     web/ (SPA)     e2e/ (Playwright)
+api/openapi.yaml     db/migrations/     db/queries/     sqlc.yaml
+web/ (SPA)           e2e/ (Playwright)
 evals/seeded/        deploy/compose/    docs/ (design, process, spec/)
 scripts/             no-root developer setup
 .github/workflows/   CI
 ```
+
+sqlc is run through `go run
+github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1`, pinned in the Makefile and verified
+by sumdb, so the build VM needs no cgo; its generated output lives in
+`internal/store/queries` and `make check` fails on drift. Goose v3.30.2 is a
+library dependency (`db/migrations` is embedded).
 
 ## Architecture and trust boundaries
 
@@ -146,17 +156,43 @@ signed governance record.
 Every fact is an event in an append-only, hash-chained log per org; the tables
 people query are projections written in the same transaction.
 
-- **The log:** `events(org_id, seq, at, type, actor, subject, payload,
-  prev_hash, hash)` with `hash = sha256(prev_hash ‖ JCS(event))`, JCS being RFC
-  8785 canonical JSON. No role has UPDATE or DELETE on it, and a trigger
-  refuses them too. `mc audit verify` walks the chain; the Audit screen shows
-  the result.
+- **The log:** `events(org_id, seq, at, type, actor, subject, writer, body,
+  prev_hash, hash)` with `hash = sha256(prev_hash ‖ body)`. `body` holds the
+  exact canonical JCS bytes (RFC 8785) produced and checked in Go, never a
+  hashed `jsonb` column (`jsonb` rewrites numbers and key order); the other
+  columns are copies of envelope fields kept for indexing and checked against
+  the body. The full envelope, field rules, vectors and reason codes are in
+  [`docs/spec/event-log.md`](spec/event-log.md). `seq` starts at 1 with a
+  32-zero-byte genesis `prev_hash`; `writer` is the database session user.
+  `mc_lock_head(org)` is a `SECURITY DEFINER` function that creates and locks
+  the org's `event_heads` row so concurrent appends serialize per org, and a
+  `BEFORE INSERT` trigger refuses a wrong seq, `prev_hash`, hash, forged
+  `writer` or mismatched columns and advances the head in the same transaction.
+  No role has UPDATE or DELETE on the log, and triggers refuse UPDATE, DELETE
+  and TRUNCATE even for the owner and under `session_replication_role =
+  replica` (`ENABLE ALWAYS`). `event_heads` refuses delete/truncate and
+  non-increasing seq the same way. `mc audit verify` walks the chain in a
+  read-only `REPEATABLE READ` snapshot per org and compares the head;
+  the Audit screen shows the result.
 - **Off-host anchor:** each heartbeat carries the chain head, so a truncated or
-  rewritten log shows up outside the host.
-- **Projections** are ordinary tables. A test replays the log into empty
-  tables and compares, proving every table can be rebuilt from events.
+  rewritten log shows up outside the host. The head row catches tail
+  truncation by someone who can bypass the trigger but does not rewrite the
+  head; someone who can rewrite both is left to the off-host anchor.
+- **Roles and grants:** `mc_owner` owns the schema and runs goose; `mc_app` is
+  the app and worker; `mc_signer` reads everything and can only append events.
+  Runtime roles get `SELECT, INSERT` on `events`, `SELECT` on `event_heads`, a
+  read-only view `signer_facts` over events where `writer = 'mc_signer'`, and
+  `EXECUTE` on `mc_lock_head`; public gets nothing. `store.EnsureRoles` creates
+  the roles LOGIN without passwords and fails closed on privileged attributes
+  or membership in `mc_owner`. Signer-written facts need no projection table,
+  so the signer still writes nothing but events.
+- **Projections** are ordinary tables written by projectors inside the append
+  transaction; a projector failure rolls the whole append back. A test replays
+  the log through the same verifying reader into empty tables and compares,
+  proving every table can be rebuilt from events.
 - **`org_id` on every row** from day one. v0.1 runs one org per install; the
-  managed tier needs the column.
+  managed tier needs the column. Goose's own `goose_db_version` bookkeeping
+  table is the single named exception without `org_id`.
 - **"Never rerolls" is in the schema:** a unique index on
   `decision(repo, head_sha, base_sha, policy_hash)`. The decision id is
   `sha256(JCS({org, repo, head, base, policy_hash}))` and the policy hash is
@@ -678,12 +714,15 @@ matching processes by name, and `Pdeathsig` stops Postgres when its parent is
 killed with `kill -9`.
 
 A package opts into `pgtest` with
-`func TestMain(m *testing.M) { pgtest.Main(m, pgtest.Options{}) }`; each test
-gets its own database cloned from a once-migrated `mc_template` (roles are
-created once at cluster bootstrap). Tests never skip for a missing database.
-`make race` runs with cgo, is CI-only because the build VM has no C compiler,
-and runs on pushes to `main`, not on PRs; CI caches `~/.cache/mc/postgres`.
-The harness is Linux-only for now.
+`func TestMain(m *testing.M) { pgtest.Main(m, storetest.Options()) }`; each
+test gets its own database cloned from a once-migrated `mc_template`. Roles
+come from `store.EnsureRoles` at cluster bootstrap, and the template is
+prepared and migrated as `mc_owner`; tests connect as runtime roles with
+`(*DB).DSNAs` or `(*DB).PoolAs`. Tests never skip for a missing database, and
+`make check` pipes `go test -json ./...` through `internal/tools/noskip`, which
+fails if any test is skipped. `make race` runs with cgo, is CI-only because
+the build VM has no C compiler, and runs on pushes to `main`, not on PRs; CI
+caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
 
 ### The loop
 
@@ -691,9 +730,10 @@ The harness is Linux-only for now.
    Abdul decides only issues and PRs labelled `needs-abdul`.
 2. **Inner loop, seconds:** `make check`: lint, unit tests, engine property
    tests, recorded doctor and model responses, an OpenAPI diff. Today it runs
-   gofmt, `go vet`, OpenAPI validation and tests, including the engine property
-   tests; recorded responses and the OpenAPI diff arrive with the tasks that
-   build those pieces.
+   gofmt, `go vet`, OpenAPI validation, a sqlc drift check and tests (failing
+   on any skipped test), including the engine property tests and the
+   database-backed tests; recorded responses and the OpenAPI diff arrive with
+   the tasks that build those pieces.
 3. **Stack loop, minutes:** `make e2e`: `mc dev` up, then the scenario through
    the API, MCP and Playwright with the virtual key against ghfake; traces and
    screenshots kept on failure.
@@ -784,6 +824,9 @@ Newest first. Every departure from this plan gets a row with the reason.
 | --- | --- | --- |
 | 2026-12-19 | CI runs `make race` only on pushes to `main`; the `check` job cap goes to 20 minutes with 10-minute caps per make step | #34: PR #31 finished check and race green but was cancelled at 10:00 during the post-job cache save; PR runs halve in length and cost, and `main` still runs the race detector |
 | 2026-12-19 | Ruleset `main` requires the `check` job, pinned to GitHub Actions (15368), bypass list empty | #6 S-1/S-2: CI exists now; pinned for the same reason `mc enforce` pins |
+| 2026-12-19 | `events` stores the canonical JCS bytes (`body`) as the hash preimage instead of a `payload jsonb` column, and adds `writer` | #10: jsonb rewrites numbers and key order; `writer` binds signer facts to the signer's role |
+| 2026-12-19 | The `event_heads` row is maintained by the insert trigger in the same transaction, and `mc_lock_head` serializes appenders per org | #10 S-10-4 tail truncation detection and no forks under concurrent appends |
+| 2026-12-19 | sqlc runs through `go run` at pinned v1.31.1 with committed output in `internal/store/queries`; goose v3.30.2 is a library | #10: no cgo on the build VM; the database layer stays typed and drift-checked |
 | 2026-12-19 | Stack names may not start with `test-`; `pgtest` sweeps dead `.mc/test-*` directories | #24: a dev stack must never be deleted by another package's test sweep |
 | 2026-12-19 | `mc dev` does not start `egress`; how dev exercises egress against ghfake is decided with the egress task in M4 | #24: design egress refuses plain HTTP and loopback, ghfake is plain HTTP on loopback, and a dev exception would be a dev-mode branch; dev has no network isolation to enforce |
 | 2026-12-19 | Roles read non-secret deployment settings from `MC_*` env (`internal/settings`) and `mc dev` children get an env allowlist only, never the supervisor's environment | #24: roles stay free of a dev mode, parent tokens and model keys do not leak, and no secret goes in env or argv |
