@@ -242,10 +242,32 @@ func startChildAttempt(ctx context.Context, stackDir string, spec childSpec, gra
 		_ = stdin.Close()
 	}
 
-	rec, err := currentProcessRecord(pid, "", nil)
+	rec, err := waitExecRecord(pid, cmd.Path, cmd.Args, 5*time.Second)
 	if err != nil {
+		if !processAlive(pid) {
+			// The child exited before its exec record settled. Report it like
+			// the exited-before-ready path so bind-error reprobe still runs.
+			code := 1
+			select {
+			case ex := <-exitCh:
+				code = ex.code
+			case <-time.After(2 * time.Second):
+			}
+			cleanupFailed()
+			last := lastLogLine(logPath)
+			return nil, &ChildError{
+				Child:     spec.name,
+				ExitCode:  code,
+				LastLine:  last,
+				BindError: isBindError(last),
+			}
+		}
 		cleanupFailed()
 		return nil, fmt.Errorf("inspect %s process: %w", spec.name, err)
+	}
+	if rec.PGID != pid {
+		cleanupFailed()
+		return nil, fmt.Errorf("inspect %s process: pgid %d != pid %d", spec.name, rec.PGID, pid)
 	}
 	pidPath := childPIDPath(stackDir, spec.name)
 	if err := writeProcessRecord(pidPath, rec); err != nil {

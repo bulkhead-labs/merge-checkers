@@ -902,7 +902,9 @@ variables and print a ready line.
   SIGTERM to `-pgid` (catching ghfake's git grandchildren), waits 10 s, then
   sends SIGKILL to `-pgid`; Postgres stops through `Cluster.Stop`.
 - **Pidfiles and reclaim, never by name:** `run/<child>.pid` is JSON
-  `{pid, pgid, start_ticks, exe, argv}`. Once the stack lock is held, a stale
+  `{pid, pgid, start_ticks, exe, argv}`. A child's record is written only after
+  `/proc/<pid>` shows the started exe and argv (`exec` has finished); an
+  incomplete record is never written. Once the stack lock is held, a stale
   pidfile signals `-pgid` only if `/proc/<pid>` exists and its start time, exe
   and cmdline match the record; otherwise the process is left alone and the
   pidfile deleted. Postgres is reclaimed with `pgcluster.Reclaim(<stack>,

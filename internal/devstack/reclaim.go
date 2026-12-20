@@ -37,7 +37,19 @@ type ProcessRecord struct {
 	Argv       []string `json:"argv"`
 }
 
+// complete reports whether the record names a process strongly enough to be
+// written or used for reclaim.
+func (r ProcessRecord) complete() error {
+	if r.PID <= 0 || r.StartTicks == 0 || r.Exe == "" || len(r.Argv) == 0 {
+		return errors.New("incomplete process record")
+	}
+	return nil
+}
+
 func writeProcessRecord(path string, rec ProcessRecord) error {
+	if err := rec.complete(); err != nil {
+		return err
+	}
 	data, err := json.Marshal(rec)
 	if err != nil {
 		return err
@@ -54,8 +66,8 @@ func readProcessRecord(path string) (ProcessRecord, error) {
 	if err := json.Unmarshal(data, &rec); err != nil {
 		return ProcessRecord{}, err
 	}
-	if rec.PID <= 0 || rec.StartTicks == 0 || rec.Exe == "" || len(rec.Argv) == 0 {
-		return ProcessRecord{}, errors.New("incomplete process record")
+	if err := rec.complete(); err != nil {
+		return ProcessRecord{}, err
 	}
 	return rec, nil
 }
