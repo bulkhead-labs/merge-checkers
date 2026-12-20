@@ -43,8 +43,8 @@ What it cannot stop, said plainly:
   attacker holds two accounts or a bot that approves.
 - An org owner can delete the ruleset, and with per-repo rulesets so can a
   repo admin. The gate alerts on it; it can't prevent it. Per-repo rulesets
-  also miss new repos until `mc enforce` runs again; doctor's ruleset probe
-  catches them.
+  also miss new repos until `mc enforce` is run again and its commands for
+  them are run; doctor's ruleset probe catches them.
 - Self-hosted, anyone who compromises the gate's host or database can approve
   a PR. The docs say so.
 
@@ -76,7 +76,7 @@ Each is immutable once written.
 | Noun | What it is |
 | --- | --- |
 | Check | One named judgment (secrets, auth-changes, ci-workflow-edits): a rule, a signal, or an LLM prompt on a model |
-| Policy | The checks, weights, thresholds, change classes, clocks, and which repos and paths they cover; versioned by content hash |
+| Policy | The checks, weights, thresholds, change classes, clocks, and which repos, branches and paths they cover; versioned by content hash |
 | Run | One check against one (head commit, base commit, policy version); keeps the input hash, model, raw output and cost |
 | Verdict | A run's answer: pass, deny, grey or error, with findings. Error is never pass |
 | Decision | Every verdict for one (head, base, policy), combined. The only thing GitHub sees |
@@ -194,19 +194,38 @@ optional (v0.4), and a change made in git still needs keys.
 ## GitHub setup
 
 - **`mc init`** checks what the org's plan allows; creates the team's own
-  GitHub App through the manifest flow and installs it; applies an org
-  ruleset in advisory mode, or per-repo rulesets where the plan has no org
-  rulesets; uses an admin token once and doesn't keep it; warns when the
-  person running it would be the only key holder. It says up front which
-  private repos it can't gate on the org's plan.
-- **`mc enforce <repo|all>`** makes the check required, pinned to the App as
-  its only source, with an empty bypass list. It uses an org ruleset where the
-  plan has them, and per-repo rulesets otherwise.
+  GitHub App through the manifest flow and installs it; leaves every repo in
+  advisory mode, and its first act is the protection review; uses an admin
+  token once and doesn't keep it; warns when the person running it would be
+  the only key holder. It says up front which private repos it can't gate on
+  the org's plan.
+- **Advisory mode** is where every install starts, and it changes nothing in
+  GitHub's settings. It reviews the protections the org already has on the
+  team's protected branches (`main`, or a chain such as
+  `dev → stage → main`), which `mc init` proposes from the default branch
+  plus every branch that already has a ruleset or branch protection, and the
+  person confirms. Each hole is a finding with its fix, in doctor's format.
+  The gate judges PRs and posts its check, but the check isn't required, so a
+  hold warns and doesn't block. It uses no ruleset and no "Evaluate" status,
+  so it works on every
+  plan, the Free-plan per-repo case included. On a Free-plan private repo, the
+  review reports the existing person-only finding (upgrade to Team), because
+  that repo has no rules to read.
+- **`mc enforce <repo|all>`** writes the exact `gh api` commands that make the
+  check required, pinned to the App as its only source, with an empty bypass
+  list, and that close the holes the review found; a person with admin rights
+  runs them. It uses an org ruleset where the plan has them, and per-repo
+  rulesets otherwise: one `POST /orgs/{org}/rulesets` on Team and Enterprise,
+  one `POST /repos/{owner}/{repo}/rulesets` per repo otherwise. Run again, it
+  re-reads GitHub and reports what is still open, new repos included.
 - **`mc doctor`** diagnoses the org, its teams and every repo and prints a
   report, in Markdown and JSON, with a fix for each finding, written so a team
   can hand it to its coding agents. Through the API and MCP an agent can run it
   itself.
 - **`mc eval`** runs the evals.
+
+Advisory *mode* (the org's state before enforce) is unrelated to an advisory
+*check* (an LLM check that doesn't hold a PR).
 
 App permissions: checks write; pull requests write; contents read; members
 read; administration read; organization administration read; merge queues
@@ -224,12 +243,15 @@ Plan limits, checked against GitHub's docs on 2026-12-18:
   Enterprise Cloud.
 - **Required workflows and deployment protection rules:** Enterprise; still to
   confirm before launch.
+- **Ruleset enforcement status:** "Evaluate" is Enterprise only (checked
+  2026-12-18). Merge Checkers doesn't use it.
 
 The required check and rulesets cover the core threat, so every plan that has
-rulesets can be gated. Where org rulesets are missing, `mc enforce` falls back
-to per-repo rulesets. A private repo in an org on the Free plan can't be gated
-at all: `mc init` says so up front, and `mc doctor` reports each such repo as
-a finding for a person only; an agent never acts on it, as with bypass lists.
+rulesets can be gated. Where org rulesets are missing, `mc enforce` writes
+per-repo ruleset commands instead. A private repo in an org on the Free plan
+can't be gated at all: `mc init` says so up front, and `mc doctor` reports
+each such repo as a finding for a person only; an agent never acts on it, as
+with bypass lists.
 The fix: org Settings → Billing and licensing → Upgrade to Team. Making the
 repo public instead is the person's own choice, and it can't be undone.
 
