@@ -77,7 +77,7 @@ func TestS_23_5_ProblemErrors(t *testing.T) {
 		checkProblem(t, resp, http.StatusBadRequest, apigen.InvalidParameter)
 	})
 	t.Run("unacceptable Accept", func(t *testing.T) {
-		resp := do(http.MethodGet, "/v1/events", token, http.Header{"Accept": {"application/json"}})
+		resp := do(http.MethodGet, "/v1/events", token, http.Header{"Accept": {"text/plain"}})
 		checkProblem(t, resp, http.StatusNotAcceptable, apigen.NotAcceptable)
 	})
 	t.Run("cursor beyond head", func(t *testing.T) {

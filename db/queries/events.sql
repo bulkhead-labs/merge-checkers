@@ -49,3 +49,10 @@ SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
 FROM public.events
 WHERE org_id = $1 AND type = $2 AND subject = $3
 ORDER BY seq ASC;
+
+-- name: LatestEventByTypeSubjectFold :one
+SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+FROM public.events
+WHERE org_id = $1 AND type = $2 AND lower(subject) = lower($3)
+ORDER BY seq DESC
+LIMIT 1;

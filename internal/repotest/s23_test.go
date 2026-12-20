@@ -36,7 +36,7 @@ func TestS_23_ApitestIsTestOnlyAndNotLinkedByCmd(t *testing.T) {
 	deps := strings.Fields(goList(t, "list", "-deps", "-f", "{{.ImportPath}}", "./cmd/mc"))
 	for _, dep := range deps {
 		if dep == apitestPkg {
-			t.Errorf("./cmd/mc links apitest; token issuance must return in #36 instead")
+			t.Errorf("./cmd/mc links apitest; it is test-only")
 		}
 		if dep == module+"e2e" || strings.HasPrefix(dep, module+"e2e/") {
 			t.Errorf("./cmd/mc links %s; e2e is test-only behind //go:build e2e", dep)

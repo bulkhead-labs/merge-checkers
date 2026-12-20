@@ -36,10 +36,10 @@ func LatestPolicy(ctx context.Context, tx pgx.Tx, org string) (engine.Policy, st
 	}
 	var pv PolicyVersion
 	if err := decodePayload(policyRow.Body, []string{"policy"}, &pv); err != nil {
-		return engine.Policy{}, "", fmt.Errorf("facts: policy.version seq %d payload: %w", policyRow.Seq, err)
+		return engine.Policy{}, "", fmt.Errorf("%w: facts: policy.version seq %d payload: %v", ErrInvalid, policyRow.Seq, err)
 	}
 	if got := engine.HashPolicy(pv.Policy); got == "" || got != policyRow.Subject {
-		return engine.Policy{}, "", fmt.Errorf("facts: policy.version seq %d payload hash does not match subject", policyRow.Seq)
+		return engine.Policy{}, "", fmt.Errorf("%w: facts: policy.version seq %d payload hash does not match subject", ErrInvalid, policyRow.Seq)
 	}
 	return pv.Policy, policyRow.Subject, nil
 }
@@ -108,10 +108,10 @@ func decodeSnapshotRow(row queries.Event, org, repo string, pr int64) (PRSnapsho
 		return nil
 	})
 	if err != nil {
-		return PRSnapshot{}, fmt.Errorf("facts: pr.snapshot seq %d payload: %w", row.Seq, err)
+		return PRSnapshot{}, fmt.Errorf("%w: facts: pr.snapshot seq %d payload: %v", ErrInvalid, row.Seq, err)
 	}
 	if snap.Repo != repo || snap.PR != pr {
-		return PRSnapshot{}, fmt.Errorf("facts: pr.snapshot seq %d repo/pr does not match subject", row.Seq)
+		return PRSnapshot{}, fmt.Errorf("%w: facts: pr.snapshot seq %d repo/pr does not match subject", ErrInvalid, row.Seq)
 	}
 	return snap, nil
 }
@@ -135,13 +135,13 @@ func LatestInput(ctx context.Context, tx pgx.Tx, org, repo string, pr int64) (PR
 	}
 	var in PRInput
 	if err := decodePayload(row.Body, []string{"repo", "pr", "head", "base", "input_hash", "complete", "readable", "reasons"}, &in); err != nil {
-		return PRInput{}, fmt.Errorf("facts: pr.input seq %d payload: %w", row.Seq, err)
+		return PRInput{}, fmt.Errorf("%w: facts: pr.input seq %d payload: %v", ErrInvalid, row.Seq, err)
 	}
 	if in.Repo != repo || in.PR != pr {
-		return PRInput{}, fmt.Errorf("facts: pr.input seq %d repo/pr does not match subject", row.Seq)
+		return PRInput{}, fmt.Errorf("%w: facts: pr.input seq %d repo/pr does not match subject", ErrInvalid, row.Seq)
 	}
 	if err := ValidatePRInput(in); err != nil {
-		return PRInput{}, fmt.Errorf("facts: pr.input seq %d payload: %w", row.Seq, err)
+		return PRInput{}, fmt.Errorf("%w: facts: pr.input seq %d payload: %v", ErrInvalid, row.Seq, err)
 	}
 	return in, nil
 }
@@ -222,7 +222,7 @@ func LoadInput(ctx context.Context, tx pgx.Tx, org string, req Request) (Input, 
 		}
 		var v engine.Verdict
 		if err := decodePayload(row.Body, []string{"check", "decision", "kind", "at", "run"}, &v); err != nil {
-			return Input{}, fmt.Errorf("facts: verdict.recorded seq %d payload: %w", row.Seq, err)
+			return Input{}, fmt.Errorf("%w: facts: verdict.recorded seq %d payload: %v", ErrInvalid, row.Seq, err)
 		}
 		verdicts = append(verdicts, v)
 	}
@@ -242,7 +242,7 @@ func LoadInput(ctx context.Context, tx pgx.Tx, org string, req Request) (Input, 
 		}
 		var rec ReleaseRecord
 		if err := decodePayload(row.Body, []string{"action", "assertions"}, &rec); err != nil {
-			return Input{}, fmt.Errorf("facts: release.recorded seq %d payload: %w", row.Seq, err)
+			return Input{}, fmt.Errorf("%w: facts: release.recorded seq %d payload: %v", ErrInvalid, row.Seq, err)
 		}
 		releases = append(releases, rec)
 	}
@@ -258,17 +258,17 @@ func LoadInput(ctx context.Context, tx pgx.Tx, org string, req Request) (Input, 
 
 func verifyRow(row queries.Event, wantOrg, wantType, wantSubject, wantWriter string) error {
 	if len(row.PrevHash) != 32 || len(row.Hash) != 32 {
-		return errors.New("hash lengths are not 32 bytes")
+		return fmt.Errorf("%w: hash lengths are not 32 bytes", ErrInvalid)
 	}
 	var prev [32]byte
 	copy(prev[:], row.PrevHash)
 	got := events.Hash(prev, row.Body)
 	if !bytes.Equal(got[:], row.Hash) {
-		return errors.New("row hash does not match prev_hash and body")
+		return fmt.Errorf("%w: row hash does not match prev_hash and body", ErrInvalid)
 	}
 	env, err := events.Decode(row.Body)
 	if err != nil {
-		return fmt.Errorf("decode body: %w", err)
+		return fmt.Errorf("%w: decode body: %v", ErrInvalid, err)
 	}
 	if row.OrgID != env.Org || row.OrgID != wantOrg ||
 		row.Seq != env.Seq ||
@@ -276,16 +276,129 @@ func verifyRow(row queries.Event, wantOrg, wantType, wantSubject, wantWriter str
 		row.Actor != env.Actor ||
 		row.Subject != env.Subject || (wantSubject != "" && row.Subject != wantSubject) ||
 		row.Writer != env.Writer {
-		return errors.New("copied columns do not match body")
+		return fmt.Errorf("%w: copied columns do not match body", ErrInvalid)
 	}
 	at, err := time.Parse(events.AtLayout, env.At)
 	if err != nil || !row.At.Equal(at) {
-		return errors.New("at column does not match body")
+		return fmt.Errorf("%w: at column does not match body", ErrInvalid)
 	}
 	if env.Writer != wantWriter {
-		return fmt.Errorf("unexpected writer %q, want %q", env.Writer, wantWriter)
+		return fmt.Errorf("%w: unexpected writer %q, want %q", ErrInvalid, env.Writer, wantWriter)
 	}
 	return nil
+}
+
+// LatestSnapshotFoldWithSeq is LatestSnapshotWithSeq matching the repository
+// name case-insensitively, for read endpoints that bound owner but match repo
+// case-insensitively. The returned snapshot carries the stored repository name.
+func LatestSnapshotFoldWithSeq(ctx context.Context, tx pgx.Tx, org, repo string, pr int64) (PRSnapshot, int64, error) {
+	subject := fmt.Sprintf("%s#%d", repo, pr)
+	row, err := queries.New(tx).LatestEventByTypeSubjectFold(ctx, queries.LatestEventByTypeSubjectFoldParams{
+		OrgID: org,
+		Type:  TypePRSnapshot,
+		Lower: subject,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return PRSnapshot{}, 0, fmt.Errorf("pr.snapshot %q: %w", subject, ErrNotFound)
+		}
+		return PRSnapshot{}, 0, fmt.Errorf("facts: load pr.snapshot: %w", err)
+	}
+	// The stored repo name is in the payload; decode against it after checking
+	// the hash and envelope. decodeSnapshotRow checks repo/pr against subject,
+	// so pass the stored repo from the payload's subject prefix.
+	storedRepo, ok := snapshotSubjectRepo(row.Subject, pr)
+	if !ok {
+		return PRSnapshot{}, 0, fmt.Errorf("%w: pr.snapshot subject %q is malformed", ErrInvalid, row.Subject)
+	}
+	snap, err := decodeSnapshotRow(row, org, storedRepo, pr)
+	if err != nil {
+		return PRSnapshot{}, 0, err
+	}
+	return snap, row.Seq, nil
+}
+
+func snapshotSubjectRepo(subject string, pr int64) (string, bool) {
+	wantSuffix := fmt.Sprintf("#%d", pr)
+	if len(subject) <= len(wantSuffix) || subject[len(subject)-len(wantSuffix):] != wantSuffix {
+		return "", false
+	}
+	return subject[:len(subject)-len(wantSuffix)], true
+}
+
+// LoadDecisionRecorded loads and verifies the decision.recorded event at seq
+// for wantDecisionID. Any hash, writer, copied-column or strict payload
+// mismatch returns an error wrapping ErrInvalid.
+func LoadDecisionRecorded(ctx context.Context, tx pgx.Tx, org, wantDecisionID string, seq int64) (DecisionRecorded, error) {
+	row, err := queries.New(tx).GetEvent(ctx, queries.GetEventParams{OrgID: org, Seq: seq})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return DecisionRecorded{}, fmt.Errorf("%w: decision.recorded seq %d not found", ErrInvalid, seq)
+		}
+		return DecisionRecorded{}, fmt.Errorf("facts: load decision.recorded seq %d: %w", seq, err)
+	}
+	if row.Type != TypeDecisionRecorded || row.Subject != wantDecisionID {
+		return DecisionRecorded{}, fmt.Errorf("%w: seq %d is not a decision.recorded for %s", ErrInvalid, seq, wantDecisionID)
+	}
+	if err := verifyRow(row, org, TypeDecisionRecorded, wantDecisionID, WriterApp); err != nil {
+		return DecisionRecorded{}, fmt.Errorf("facts: decision.recorded seq %d: %w", seq, err)
+	}
+	d, err := DecodeDecisionRecorded(row.Body)
+	if err != nil {
+		return DecisionRecorded{}, fmt.Errorf("%w: facts: decision.recorded seq %d payload: %v", ErrInvalid, seq, err)
+	}
+	if d.DecisionID != wantDecisionID {
+		return DecisionRecorded{}, fmt.Errorf("%w: facts: decision.recorded seq %d decision id does not match subject", ErrInvalid, seq)
+	}
+	return d, nil
+}
+
+// LatestSettled loads and verifies the latest signer.settled event for
+// decisionID and returns the fact with its event seq. It fails closed on any
+// hash, writer, copied-column or strict payload mismatch.
+func LatestSettled(ctx context.Context, tx pgx.Tx, org, decisionID string) (SettledFact, int64, error) {
+	row, err := queries.New(tx).LatestEventByTypeSubject(ctx, queries.LatestEventByTypeSubjectParams{
+		OrgID:   org,
+		Type:    TypeSignerSettled,
+		Subject: decisionID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return SettledFact{}, 0, fmt.Errorf("signer.settled for %q: %w", decisionID, ErrNotFound)
+		}
+		return SettledFact{}, 0, fmt.Errorf("facts: load signer.settled: %w", err)
+	}
+	if err := verifyRow(row, org, TypeSignerSettled, decisionID, WriterSigner); err != nil {
+		return SettledFact{}, 0, fmt.Errorf("facts: signer.settled seq %d: %w", row.Seq, err)
+	}
+	var s SettledFact
+	if err := decodePayload(row.Body, []string{"decision_id", "key", "class", "outcome", "passes", "conclusion", "check_run_id", "reasons"}, &s); err != nil {
+		return SettledFact{}, 0, fmt.Errorf("%w: facts: signer.settled seq %d payload: %v", ErrInvalid, row.Seq, err)
+	}
+	if s.DecisionID != decisionID {
+		return SettledFact{}, 0, fmt.Errorf("%w: facts: signer.settled seq %d decision id does not match subject", ErrInvalid, row.Seq)
+	}
+	if s.Key.Org != org || s.Key.Repo == "" ||
+		!(validLowerHex(s.Key.Head, 40) || validLowerHex(s.Key.Head, 64)) ||
+		!(validLowerHex(s.Key.Base, 40) || validLowerHex(s.Key.Base, 64)) ||
+		!validLowerHex(s.Key.PolicyHash, 64) || engine.DecisionID(s.Key) != decisionID {
+		return SettledFact{}, 0, fmt.Errorf("%w: facts: signer.settled seq %d key is malformed", ErrInvalid, row.Seq)
+	}
+	if s.Conclusion != "success" && s.Conclusion != "failure" {
+		return SettledFact{}, 0, fmt.Errorf("%w: facts: signer.settled seq %d conclusion is invalid", ErrInvalid, row.Seq)
+	}
+	if s.Class != "" && !validClass(s.Class) {
+		return SettledFact{}, 0, fmt.Errorf("%w: facts: signer.settled seq %d class is invalid", ErrInvalid, row.Seq)
+	}
+	if _, ok := outcomeName(s.Outcome); !ok {
+		return SettledFact{}, 0, fmt.Errorf("%w: facts: signer.settled seq %d outcome is invalid", ErrInvalid, row.Seq)
+	}
+	for _, r := range s.Reasons {
+		if r.Code == "" || len(r.Code) > 128 || len(r.Subject) > 128 || len(r.Run) > 128 {
+			return SettledFact{}, 0, fmt.Errorf("%w: facts: signer.settled seq %d reason is malformed", ErrInvalid, row.Seq)
+		}
+	}
+	return s, row.Seq, nil
 }
 
 // DecodePayload strictly decodes an event payload with exactly the required

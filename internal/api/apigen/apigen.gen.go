@@ -17,6 +17,144 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for DecisionClass.
+const (
+	DecisionClassOrdinary   DecisionClass = "ordinary"
+	DecisionClassPrivileged DecisionClass = "privileged"
+	DecisionClassSensitive  DecisionClass = "sensitive"
+)
+
+// Valid indicates whether the value is a known member of the DecisionClass enum.
+func (e DecisionClass) Valid() bool {
+	switch e {
+	case DecisionClassOrdinary:
+		return true
+	case DecisionClassPrivileged:
+		return true
+	case DecisionClassSensitive:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionStatus.
+const (
+	DecisionStatusApproved DecisionStatus = "approved"
+	DecisionStatusDeciding DecisionStatus = "deciding"
+	DecisionStatusHeld     DecisionStatus = "held"
+	DecisionStatusPending  DecisionStatus = "pending"
+)
+
+// Valid indicates whether the value is a known member of the DecisionStatus enum.
+func (e DecisionStatus) Valid() bool {
+	switch e {
+	case DecisionStatusApproved:
+		return true
+	case DecisionStatusDeciding:
+		return true
+	case DecisionStatusHeld:
+		return true
+	case DecisionStatusPending:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionRunOutcome.
+const (
+	DecisionRunOutcomeDeny  DecisionRunOutcome = "deny"
+	DecisionRunOutcomeError DecisionRunOutcome = "error"
+	DecisionRunOutcomeGrey  DecisionRunOutcome = "grey"
+	DecisionRunOutcomePass  DecisionRunOutcome = "pass"
+)
+
+// Valid indicates whether the value is a known member of the DecisionRunOutcome enum.
+func (e DecisionRunOutcome) Valid() bool {
+	switch e {
+	case DecisionRunOutcomeDeny:
+		return true
+	case DecisionRunOutcomeError:
+		return true
+	case DecisionRunOutcomeGrey:
+		return true
+	case DecisionRunOutcomePass:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionSummaryClass.
+const (
+	DecisionSummaryClassOrdinary   DecisionSummaryClass = "ordinary"
+	DecisionSummaryClassPrivileged DecisionSummaryClass = "privileged"
+	DecisionSummaryClassSensitive  DecisionSummaryClass = "sensitive"
+)
+
+// Valid indicates whether the value is a known member of the DecisionSummaryClass enum.
+func (e DecisionSummaryClass) Valid() bool {
+	switch e {
+	case DecisionSummaryClassOrdinary:
+		return true
+	case DecisionSummaryClassPrivileged:
+		return true
+	case DecisionSummaryClassSensitive:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionSummaryStatus.
+const (
+	DecisionSummaryStatusApproved DecisionSummaryStatus = "approved"
+	DecisionSummaryStatusDeciding DecisionSummaryStatus = "deciding"
+	DecisionSummaryStatusHeld     DecisionSummaryStatus = "held"
+	DecisionSummaryStatusPending  DecisionSummaryStatus = "pending"
+)
+
+// Valid indicates whether the value is a known member of the DecisionSummaryStatus enum.
+func (e DecisionSummaryStatus) Valid() bool {
+	switch e {
+	case DecisionSummaryStatusApproved:
+		return true
+	case DecisionSummaryStatusDeciding:
+		return true
+	case DecisionSummaryStatusHeld:
+		return true
+	case DecisionSummaryStatusPending:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionVerdictKind.
+const (
+	DecisionVerdictKindDeny  DecisionVerdictKind = "deny"
+	DecisionVerdictKindError DecisionVerdictKind = "error"
+	DecisionVerdictKindGrey  DecisionVerdictKind = "grey"
+	DecisionVerdictKindPass  DecisionVerdictKind = "pass"
+)
+
+// Valid indicates whether the value is a known member of the DecisionVerdictKind enum.
+func (e DecisionVerdictKind) Valid() bool {
+	switch e {
+	case DecisionVerdictKindDeny:
+		return true
+	case DecisionVerdictKindError:
+		return true
+	case DecisionVerdictKindGrey:
+		return true
+	case DecisionVerdictKindPass:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProblemCode.
 const (
 	ChainInvalid      ProblemCode = "chain_invalid"
@@ -59,6 +197,151 @@ func (e ProblemCode) Valid() bool {
 	}
 }
 
+// Defines values for SettlementConclusion.
+const (
+	Failure SettlementConclusion = "failure"
+	Success SettlementConclusion = "success"
+)
+
+// Valid indicates whether the value is a known member of the SettlementConclusion enum.
+func (e SettlementConclusion) Valid() bool {
+	switch e {
+	case Failure:
+		return true
+	case Success:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VerdictSummaryKind.
+const (
+	VerdictSummaryKindDeny  VerdictSummaryKind = "deny"
+	VerdictSummaryKindError VerdictSummaryKind = "error"
+	VerdictSummaryKindGrey  VerdictSummaryKind = "grey"
+	VerdictSummaryKindPass  VerdictSummaryKind = "pass"
+)
+
+// Valid indicates whether the value is a known member of the VerdictSummaryKind enum.
+func (e VerdictSummaryKind) Valid() bool {
+	switch e {
+	case VerdictSummaryKindDeny:
+		return true
+	case VerdictSummaryKindError:
+		return true
+	case VerdictSummaryKindGrey:
+		return true
+	case VerdictSummaryKindPass:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListPRsParamsStatus.
+const (
+	ListPRsParamsStatusApproved ListPRsParamsStatus = "approved"
+	ListPRsParamsStatusDeciding ListPRsParamsStatus = "deciding"
+	ListPRsParamsStatusHeld     ListPRsParamsStatus = "held"
+	ListPRsParamsStatusPending  ListPRsParamsStatus = "pending"
+)
+
+// Valid indicates whether the value is a known member of the ListPRsParamsStatus enum.
+func (e ListPRsParamsStatus) Valid() bool {
+	switch e {
+	case ListPRsParamsStatusApproved:
+		return true
+	case ListPRsParamsStatusDeciding:
+		return true
+	case ListPRsParamsStatusHeld:
+		return true
+	case ListPRsParamsStatusPending:
+		return true
+	default:
+		return false
+	}
+}
+
+// Decision defines model for Decision.
+type Decision struct {
+	BaseSha     string            `json:"base_sha"`
+	Class       DecisionClass     `json:"class"`
+	Complete    bool              `json:"complete"`
+	DecisionId  string            `json:"decision_id"`
+	HeadSha     string            `json:"head_sha"`
+	InputHash   string            `json:"input_hash"`
+	Number      int64             `json:"number"`
+	OpenedSeq   int64             `json:"opened_seq"`
+	Passes      *bool             `json:"passes"`
+	PolicyHash  string            `json:"policy_hash"`
+	Reasons     *[]Reason         `json:"reasons"`
+	RecordedSeq *int64            `json:"recorded_seq"`
+	Repo        string            `json:"repo"`
+	Settlement  *Settlement       `json:"settlement"`
+	SnapshotSeq int64             `json:"snapshot_seq"`
+	Status      DecisionStatus    `json:"status"`
+	Valid       bool              `json:"valid"`
+	Verdicts    []DecisionVerdict `json:"verdicts"`
+}
+
+// DecisionClass defines model for Decision.Class.
+type DecisionClass string
+
+// DecisionStatus defines model for Decision.Status.
+type DecisionStatus string
+
+// DecisionRun defines model for DecisionRun.
+type DecisionRun struct {
+	Attempts     int64              `json:"attempts"`
+	CostMicros   int64              `json:"cost_micros"`
+	Error        string             `json:"error"`
+	LatencyMs    int64              `json:"latency_ms"`
+	Model        string             `json:"model"`
+	Outcome      DecisionRunOutcome `json:"outcome"`
+	OutputDigest string             `json:"output_digest"`
+	Provider     string             `json:"provider"`
+	RunId        string             `json:"run_id"`
+	TokensIn     int64              `json:"tokens_in"`
+	TokensOut    int64              `json:"tokens_out"`
+}
+
+// DecisionRunOutcome defines model for DecisionRun.Outcome.
+type DecisionRunOutcome string
+
+// DecisionSummary defines model for DecisionSummary.
+type DecisionSummary struct {
+	BaseSha     string                `json:"base_sha"`
+	Class       DecisionSummaryClass  `json:"class"`
+	Complete    bool                  `json:"complete"`
+	DecisionId  string                `json:"decision_id"`
+	HeadSha     string                `json:"head_sha"`
+	OpenedSeq   int64                 `json:"opened_seq"`
+	PolicyHash  string                `json:"policy_hash"`
+	RecordedSeq *int64                `json:"recorded_seq"`
+	Status      DecisionSummaryStatus `json:"status"`
+	Valid       bool                  `json:"valid"`
+	Verdicts    []VerdictSummary      `json:"verdicts"`
+}
+
+// DecisionSummaryClass defines model for DecisionSummary.Class.
+type DecisionSummaryClass string
+
+// DecisionSummaryStatus defines model for DecisionSummary.Status.
+type DecisionSummaryStatus string
+
+// DecisionVerdict defines model for DecisionVerdict.
+type DecisionVerdict struct {
+	At    int64               `json:"at"`
+	Check string              `json:"check"`
+	Kind  DecisionVerdictKind `json:"kind"`
+	Run   *DecisionRun        `json:"run"`
+	Seq   int64               `json:"seq"`
+}
+
+// DecisionVerdictKind defines model for DecisionVerdict.Kind.
+type DecisionVerdictKind string
+
 // EventRecord One verified event-log row with its decoded envelope and chain hashes.
 type EventRecord struct {
 	Actor    string         `json:"actor"`
@@ -72,6 +355,56 @@ type EventRecord struct {
 	Type     string         `json:"type"`
 	V        int            `json:"v"`
 	Writer   string         `json:"writer"`
+}
+
+// EventsPage One verified page of the org's event log (the JSON form of /events).
+type EventsPage struct {
+	Events    []EventRecord `json:"events"`
+	Head      int64         `json:"head"`
+	More      bool          `json:"more"`
+	NextAfter int64         `json:"next_after"`
+}
+
+// PRDetail defines model for PRDetail.
+type PRDetail struct {
+	Current          bool               `json:"current"`
+	Decision         *Decision          `json:"decision"`
+	History          []DecisionSummary  `json:"history"`
+	HistoryTruncated bool               `json:"history_truncated"`
+	Input            *PRInputSummary    `json:"input"`
+	Number           int64              `json:"number"`
+	Owner            string             `json:"owner"`
+	Repo             string             `json:"repo"`
+	Snapshot         *PRSnapshotSummary `json:"snapshot"`
+}
+
+// PRInputSummary defines model for PRInputSummary.
+type PRInputSummary struct {
+	InputHash string   `json:"input_hash"`
+	Readable  bool     `json:"readable"`
+	Reasons   []string `json:"reasons"`
+}
+
+// PRList defines model for PRList.
+type PRList struct {
+	Items      []PRSummary `json:"items"`
+	NextCursor *string     `json:"next_cursor"`
+}
+
+// PRSnapshotSummary defines model for PRSnapshotSummary.
+type PRSnapshotSummary struct {
+	BaseSha  string `json:"base_sha"`
+	Complete bool   `json:"complete"`
+	HeadSha  string `json:"head_sha"`
+	Seq      int64  `json:"seq"`
+}
+
+// PRSummary defines model for PRSummary.
+type PRSummary struct {
+	Decision DecisionSummary `json:"decision"`
+	Number   int64           `json:"number"`
+	Owner    string          `json:"owner"`
+	Repo     string          `json:"repo"`
 }
 
 // Problem An RFC 9457 problem+json error body with a stable callers' code.
@@ -88,14 +421,61 @@ type Problem struct {
 // ProblemCode defines model for Problem.Code.
 type ProblemCode string
 
+// Reason defines model for Reason.
+type Reason struct {
+	Code    string  `json:"code"`
+	Run     *string `json:"run,omitempty"`
+	Subject *string `json:"subject,omitempty"`
+}
+
+// Settlement defines model for Settlement.
+type Settlement struct {
+	CheckRunId int64                `json:"check_run_id"`
+	Conclusion SettlementConclusion `json:"conclusion"`
+	Seq        int64                `json:"seq"`
+}
+
+// SettlementConclusion defines model for Settlement.Conclusion.
+type SettlementConclusion string
+
+// VerdictSummary defines model for VerdictSummary.
+type VerdictSummary struct {
+	Check string             `json:"check"`
+	Kind  VerdictSummaryKind `json:"kind"`
+}
+
+// VerdictSummaryKind defines model for VerdictSummary.Kind.
+type VerdictSummaryKind string
+
 // StreamEventsParams defines parameters for StreamEvents.
 type StreamEventsParams struct {
 	// After Return events with seq greater than this cursor.
 	After *int64 `form:"after,omitempty" json:"after,omitempty"`
 
+	// Limit Maximum events for the JSON page form (1-500, default 100); rejected with SSE.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
 	// LastEventID SSE reconnect cursor; wins over `after` when present.
 	LastEventID *string `json:"Last-Event-ID,omitempty"`
 }
+
+// ListPRsParams defines parameters for ListPRs.
+type ListPRsParams struct {
+	// Limit Page size, 1-100 (default 50).
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Opaque next_cursor from the previous page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Repo Filter to one bare repository name (case-insensitive).
+	Repo *string `form:"repo,omitempty" json:"repo,omitempty"`
+
+	// Status Filter by gate state (`deciding` while no outcome is recorded).
+	Status *ListPRsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+}
+
+// ListPRsParamsStatus defines parameters for ListPRs.
+type ListPRsParamsStatus string
 
 // RequestEditorFn is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
@@ -171,27 +551,75 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 // The interface specification for the client above.
 type ClientInterface interface {
 
-	// StreamEvents Stream the org's event log over SSE
+	// GetDecision Get one decision with verdicts, runs and settlement
+	//
+	// Decisions in another org return 404. `passes` and `reasons` come from
+	// the verified decision.recorded fact; `settlement` comes from the latest
+	// verified signer.settled fact.
+	//
+	// Corresponds with GET /decisions/{decision_id} (the `GetDecision` operationId).
+	GetDecision(ctx context.Context, decisionId string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// StreamEvents Stream or page the org's event log
 	//
 	// Streams events from the org's append-only hash-chained log as
-	// Server-Sent Events (docs/spec/api.md). The stream resumes after the
-	// cursor given by Last-Event-ID (when present) or the `after` query
-	// parameter. Every row is verified against the chain before it is sent;
-	// an invalid row ends the stream with a terminal `event: error` carrying
-	// a problem+json body with code `chain_invalid` and is never sent.
+	// Server-Sent Events (docs/spec/api.md), or returns one JSON page when
+	// `Accept: application/json` is negotiated explicitly. The cursor resumes
+	// after Last-Event-ID (when present) or `after`; Last-Event-ID wins.
+	// Every row is verified against the chain before it is returned; a bad
+	// row yields a terminal `event: error` with code `chain_invalid` (SSE)
+	// or a 500 problem+json body (JSON) and is never sent.
 	//
 	// Corresponds with GET /events (the `StreamEvents` operationId).
 	StreamEvents(ctx context.Context, params *StreamEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListPRs List PRs that have at least one decision
+	//
+	// One item per (repo, PR) with at least one decision, using each PR's
+	// latest decision (highest opened_seq), newest first. A PR that gets a
+	// new decision during traversal moves to the front of the list.
+	//
+	// Corresponds with GET /prs (the `ListPRs` operationId).
+	ListPRs(ctx context.Context, params *ListPRsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetPR Get one PR's snapshot, input and decisions
+	//
+	// Owner must equal the token's org case-insensitively; a mismatch is 404.
+	// The repo is matched case-insensitively. Returns 404 when the PR has
+	// neither a snapshot nor a decision.
+	//
+	// Corresponds with GET /prs/{owner}/{repo}/{number} (the `GetPR` operationId).
+	GetPR(ctx context.Context, owner string, repo string, number int64, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
-// StreamEvents Stream the org's event log over SSE
+// GetDecision Get one decision with verdicts, runs and settlement
+//
+// Decisions in another org return 404. `passes` and `reasons` come from
+// the verified decision.recorded fact; `settlement` comes from the latest
+// verified signer.settled fact.
+//
+// Corresponds with GET /decisions/{decision_id} (the `GetDecision` operationId).
+func (c *Client) GetDecision(ctx context.Context, decisionId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetDecisionRequest(c.Server, decisionId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// StreamEvents Stream or page the org's event log
 //
 // Streams events from the org's append-only hash-chained log as
-// Server-Sent Events (docs/spec/api.md). The stream resumes after the
-// cursor given by Last-Event-ID (when present) or the `after` query
-// parameter. Every row is verified against the chain before it is sent;
-// an invalid row ends the stream with a terminal `event: error` carrying
-// a problem+json body with code `chain_invalid` and is never sent.
+// Server-Sent Events (docs/spec/api.md), or returns one JSON page when
+// `Accept: application/json` is negotiated explicitly. The cursor resumes
+// after Last-Event-ID (when present) or `after`; Last-Event-ID wins.
+// Every row is verified against the chain before it is returned; a bad
+// row yields a terminal `event: error` with code `chain_invalid` (SSE)
+// or a 500 problem+json body (JSON) and is never sent.
 //
 // Corresponds with GET /events (the `StreamEvents` operationId).
 func (c *Client) StreamEvents(ctx context.Context, params *StreamEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -204,6 +632,78 @@ func (c *Client) StreamEvents(ctx context.Context, params *StreamEventsParams, r
 		return nil, err
 	}
 	return c.Client.Do(req)
+}
+
+// ListPRs List PRs that have at least one decision
+//
+// One item per (repo, PR) with at least one decision, using each PR's
+// latest decision (highest opened_seq), newest first. A PR that gets a
+// new decision during traversal moves to the front of the list.
+//
+// Corresponds with GET /prs (the `ListPRs` operationId).
+func (c *Client) ListPRs(ctx context.Context, params *ListPRsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListPRsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetPR Get one PR's snapshot, input and decisions
+//
+// Owner must equal the token's org case-insensitively; a mismatch is 404.
+// The repo is matched case-insensitively. Returns 404 when the PR has
+// neither a snapshot nor a decision.
+//
+// Corresponds with GET /prs/{owner}/{repo}/{number} (the `GetPR` operationId).
+func (c *Client) GetPR(ctx context.Context, owner string, repo string, number int64, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetPRRequest(c.Server, owner, repo, number)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// NewGetDecisionRequest constructs an http.Request for the GetDecision method
+func NewGetDecisionRequest(server string, decisionId string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "decision_id", decisionId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/decisions/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
 }
 
 // NewStreamEventsRequest constructs an http.Request for the StreamEvents method
@@ -246,6 +746,18 @@ func NewStreamEventsRequest(server string, params *StreamEventsParams) (*http.Re
 
 		}
 
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if encoded := queryValues.Encode(); encoded != "" {
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
@@ -270,6 +782,144 @@ func NewStreamEventsRequest(server string, params *StreamEventsParams) (*http.Re
 			req.Header.Set("Last-Event-ID", headerParam0)
 		}
 
+	}
+
+	return req, nil
+}
+
+// NewListPRsRequest constructs an http.Request for the ListPRs method
+func NewListPRsRequest(server string, params *ListPRsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/prs"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Repo != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "repo", *params.Repo, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Status != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetPRRequest constructs an http.Request for the GetPR method
+func NewGetPRRequest(server string, owner string, repo string, number int64) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "owner", owner, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "repo", repo, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "number", number, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: "int64"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/prs/" + pathParam0 + "/" + pathParam1 + "/" + pathParam2
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
 	}
 
 	return req, nil
@@ -319,26 +969,115 @@ func WithBaseURL(baseURL string) ClientOption {
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
 
-	// StreamEventsWithResponse Stream the org's event log over SSE
+	// GetDecisionWithResponse Get one decision with verdicts, runs and settlement
+	//
+	// Decisions in another org return 404. `passes` and `reasons` come from
+	// the verified decision.recorded fact; `settlement` comes from the latest
+	// verified signer.settled fact.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /decisions/{decision_id} (the `GetDecision` operationId).
+	GetDecisionWithResponse(ctx context.Context, decisionId string, reqEditors ...RequestEditorFn) (*GetDecisionResponse, error)
+
+	// StreamEventsWithResponse Stream or page the org's event log
 	//
 	// Streams events from the org's append-only hash-chained log as
-	// Server-Sent Events (docs/spec/api.md). The stream resumes after the
-	// cursor given by Last-Event-ID (when present) or the `after` query
-	// parameter. Every row is verified against the chain before it is sent;
-	// an invalid row ends the stream with a terminal `event: error` carrying
-	// a problem+json body with code `chain_invalid` and is never sent.
+	// Server-Sent Events (docs/spec/api.md), or returns one JSON page when
+	// `Accept: application/json` is negotiated explicitly. The cursor resumes
+	// after Last-Event-ID (when present) or `after`; Last-Event-ID wins.
+	// Every row is verified against the chain before it is returned; a bad
+	// row yields a terminal `event: error` with code `chain_invalid` (SSE)
+	// or a 500 problem+json body (JSON) and is never sent.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /events (the `StreamEvents` operationId).
 	StreamEventsWithResponse(ctx context.Context, params *StreamEventsParams, reqEditors ...RequestEditorFn) (*StreamEventsResponse, error)
+
+	// ListPRsWithResponse List PRs that have at least one decision
+	//
+	// One item per (repo, PR) with at least one decision, using each PR's
+	// latest decision (highest opened_seq), newest first. A PR that gets a
+	// new decision during traversal moves to the front of the list.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /prs (the `ListPRs` operationId).
+	ListPRsWithResponse(ctx context.Context, params *ListPRsParams, reqEditors ...RequestEditorFn) (*ListPRsResponse, error)
+
+	// GetPRWithResponse Get one PR's snapshot, input and decisions
+	//
+	// Owner must equal the token's org case-insensitively; a mismatch is 404.
+	// The repo is matched case-insensitively. Returns 404 when the PR has
+	// neither a snapshot nor a decision.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /prs/{owner}/{repo}/{number} (the `GetPR` operationId).
+	GetPRWithResponse(ctx context.Context, owner string, repo string, number int64, reqEditors ...RequestEditorFn) (*GetPRResponse, error)
+}
+
+type GetDecisionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Decision
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetDecisionResponse) GetJSON200() *Decision {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetDecisionResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetDecisionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetDecisionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetDecisionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetDecisionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
 }
 
 type StreamEventsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EventsPage
 	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
 	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r StreamEventsResponse) GetJSON200() *EventsPage {
+	return r.JSON200
 }
 
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
@@ -375,14 +1114,128 @@ func (r StreamEventsResponse) ContentType() string {
 	return ""
 }
 
-// StreamEventsWithResponse Stream the org's event log over SSE
+type ListPRsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PRList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListPRsResponse) GetJSON200() *PRList {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListPRsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListPRsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListPRsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListPRsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListPRsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetPRResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PRDetail
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetPRResponse) GetJSON200() *PRDetail {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetPRResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetPRResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetPRResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetPRResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetPRResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetDecisionWithResponse Get one decision with verdicts, runs and settlement
+//
+// Decisions in another org return 404. `passes` and `reasons` come from
+// the verified decision.recorded fact; `settlement` comes from the latest
+// verified signer.settled fact.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /decisions/{decision_id} (the `GetDecision` operationId).
+func (c *ClientWithResponses) GetDecisionWithResponse(ctx context.Context, decisionId string, reqEditors ...RequestEditorFn) (*GetDecisionResponse, error) {
+	rsp, err := c.GetDecision(ctx, decisionId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetDecisionResponse(rsp)
+}
+
+// StreamEventsWithResponse Stream or page the org's event log
 //
 // Streams events from the org's append-only hash-chained log as
-// Server-Sent Events (docs/spec/api.md). The stream resumes after the
-// cursor given by Last-Event-ID (when present) or the `after` query
-// parameter. Every row is verified against the chain before it is sent;
-// an invalid row ends the stream with a terminal `event: error` carrying
-// a problem+json body with code `chain_invalid` and is never sent.
+// Server-Sent Events (docs/spec/api.md), or returns one JSON page when
+// `Accept: application/json` is negotiated explicitly. The cursor resumes
+// after Last-Event-ID (when present) or `after`; Last-Event-ID wins.
+// Every row is verified against the chain before it is returned; a bad
+// row yields a terminal `event: error` with code `chain_invalid` (SSE)
+// or a 500 problem+json body (JSON) and is never sent.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -393,6 +1246,73 @@ func (c *ClientWithResponses) StreamEventsWithResponse(ctx context.Context, para
 		return nil, err
 	}
 	return ParseStreamEventsResponse(rsp)
+}
+
+// ListPRsWithResponse List PRs that have at least one decision
+//
+// One item per (repo, PR) with at least one decision, using each PR's
+// latest decision (highest opened_seq), newest first. A PR that gets a
+// new decision during traversal moves to the front of the list.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /prs (the `ListPRs` operationId).
+func (c *ClientWithResponses) ListPRsWithResponse(ctx context.Context, params *ListPRsParams, reqEditors ...RequestEditorFn) (*ListPRsResponse, error) {
+	rsp, err := c.ListPRs(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListPRsResponse(rsp)
+}
+
+// GetPRWithResponse Get one PR's snapshot, input and decisions
+//
+// Owner must equal the token's org case-insensitively; a mismatch is 404.
+// The repo is matched case-insensitively. Returns 404 when the PR has
+// neither a snapshot nor a decision.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /prs/{owner}/{repo}/{number} (the `GetPR` operationId).
+func (c *ClientWithResponses) GetPRWithResponse(ctx context.Context, owner string, repo string, number int64, reqEditors ...RequestEditorFn) (*GetPRResponse, error) {
+	rsp, err := c.GetPR(ctx, owner, repo, number, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetPRResponse(rsp)
+}
+
+// ParseGetDecisionResponse parses an HTTP response from a GetDecisionWithResponse call
+func ParseGetDecisionResponse(rsp *http.Response) (*GetDecisionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetDecisionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Decision
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
 }
 
 // ParseStreamEventsResponse parses an HTTP response from a StreamEventsWithResponse call
@@ -409,6 +1329,82 @@ func ParseStreamEventsResponse(rsp *http.Response) (*StreamEventsResponse, error
 	}
 
 	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EventsPage
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	case rsp.StatusCode == 200:
+		// Content-type (text/event-stream) unsupported
+
+	}
+
+	return response, nil
+}
+
+// ParseListPRsResponse parses an HTTP response from a ListPRsWithResponse call
+func ParseListPRsResponse(rsp *http.Response) (*ListPRsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListPRsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PRList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetPRResponse parses an HTTP response from a GetPRWithResponse call
+func ParseGetPRResponse(rsp *http.Response) (*GetPRResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetPRResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PRDetail
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
@@ -423,9 +1419,18 @@ func ParseStreamEventsResponse(rsp *http.Response) (*StreamEventsResponse, error
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
-	// StreamEvents Stream the org's event log over SSE
+	// GetDecision Get one decision with verdicts, runs and settlement
+	// (GET /decisions/{decision_id})
+	GetDecision(w http.ResponseWriter, r *http.Request, decisionId string)
+	// StreamEvents Stream or page the org's event log
 	// (GET /events)
 	StreamEvents(w http.ResponseWriter, r *http.Request, params StreamEventsParams)
+	// ListPRs List PRs that have at least one decision
+	// (GET /prs)
+	ListPRs(w http.ResponseWriter, r *http.Request, params ListPRsParams)
+	// GetPR Get one PR's snapshot, input and decisions
+	// (GET /prs/{owner}/{repo}/{number})
+	GetPR(w http.ResponseWriter, r *http.Request, owner string, repo string, number int64)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -436,6 +1441,32 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// GetDecision operation middleware
+func (siw *ServerInterfaceWrapper) GetDecision(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "decision_id" -------------
+	var decisionId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "decision_id", r.PathValue("decision_id"), &decisionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "decision_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetDecision(w, r, decisionId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // StreamEvents operation middleware
 func (siw *ServerInterfaceWrapper) StreamEvents(w http.ResponseWriter, r *http.Request) {
@@ -455,6 +1486,19 @@ func (siw *ServerInterfaceWrapper) StreamEvents(w http.ResponseWriter, r *http.R
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "after"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "after", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
 		}
 		return
 	}
@@ -482,6 +1526,122 @@ func (siw *ServerInterfaceWrapper) StreamEvents(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.StreamEvents(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListPRs operation middleware
+func (siw *ServerInterfaceWrapper) ListPRs(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListPRsParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "repo" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "repo", r.URL.Query(), &params.Repo, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "repo"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "repo", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListPRs(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetPR operation middleware
+func (siw *ServerInterfaceWrapper) GetPR(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "owner" -------------
+	var owner string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "owner", r.PathValue("owner"), &owner, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "owner", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "repo" -------------
+	var repo string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "repo", r.PathValue("repo"), &repo, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "repo", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "number" -------------
+	var number int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "number", r.PathValue("number"), &number, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "number", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPR(w, r, owner, repo, number)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -612,6 +1772,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	}
 
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/events", wrapper.StreamEvents)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/prs", wrapper.ListPRs)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/prs/{owner}/{repo}/{number}", wrapper.GetPR)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/decisions/{decision_id}", wrapper.GetDecision)
 
 	return m
 }

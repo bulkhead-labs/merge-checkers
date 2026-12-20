@@ -36,6 +36,9 @@ var (
 	// ErrNotFound means the org has no current policy or the PR has no current
 	// snapshot.
 	ErrNotFound = errors.New("facts: not found")
+	// ErrInvalid means a stored fact row failed hash, writer, column or strict
+	// payload verification. Callers fail closed and never return partial data.
+	ErrInvalid = errors.New("facts: invalid fact")
 	// ErrStale means the requested policy hash, head or base is not current.
 	ErrStale = errors.New("facts: stale")
 )

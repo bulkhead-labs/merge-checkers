@@ -1,5 +1,5 @@
 // Package api holds the service layer for the REST API and future MCP tools:
-// scoped principals, token authentication, the event-stream reads and the API
+// scoped principals, token authentication, event/PR/decision reads and the API
 // token projection.
 package api
 
@@ -13,8 +13,13 @@ var (
 	// ErrInsufficientScope means the credential is valid but its scope does
 	// not allow the operation.
 	ErrInsufficientScope = errors.New("api: insufficient scope")
-	// ErrInvalidCursor means the cursor is negative or beyond the org's head.
+	// ErrInvalidParameter means a query or path parameter is malformed.
+	ErrInvalidParameter = errors.New("api: invalid parameter")
+	// ErrInvalidCursor means the cursor is malformed or beyond the org's head.
 	ErrInvalidCursor = errors.New("api: invalid cursor")
+	// ErrNotFound means the requested resource does not exist in the caller's
+	// org.
+	ErrNotFound = errors.New("api: not found")
 	// ErrChainInvalid means a stored row failed hash-chain verification.
 	ErrChainInvalid = errors.New("api: event chain invalid")
 )

@@ -127,6 +127,44 @@ func (q *Queries) GetDecisionByKey(ctx context.Context, arg GetDecisionByKeyPara
 	return i, err
 }
 
+const getLatestDecisionForPR = `-- name: GetLatestDecisionForPR :one
+SELECT org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
+       class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq
+FROM public.decisions
+WHERE org_id = $1 AND lower(repo) = lower($2::text) AND pr = $3::bigint
+ORDER BY opened_seq DESC
+LIMIT 1
+`
+
+type GetLatestDecisionForPRParams struct {
+	OrgID   string
+	Column2 string
+	Column3 int64
+}
+
+func (q *Queries) GetLatestDecisionForPR(ctx context.Context, arg GetLatestDecisionForPRParams) (Decision, error) {
+	row := q.db.QueryRow(ctx, getLatestDecisionForPR, arg.OrgID, arg.Column2, arg.Column3)
+	var i Decision
+	err := row.Scan(
+		&i.OrgID,
+		&i.DecisionID,
+		&i.Repo,
+		&i.Pr,
+		&i.HeadSha,
+		&i.BaseSha,
+		&i.PolicyHash,
+		&i.Class,
+		&i.SnapshotSeq,
+		&i.InputHash,
+		&i.OpenedSeq,
+		&i.Outcome,
+		&i.Complete,
+		&i.Valid,
+		&i.RecordedSeq,
+	)
+	return i, err
+}
+
 const getVerdict = `-- name: GetVerdict :one
 SELECT org_id, decision_id, check_id, kind, run_id, at, seq
 FROM public.verdicts
@@ -292,6 +330,150 @@ func (q *Queries) InsertVerdict(ctx context.Context, arg InsertVerdictParams) er
 	return err
 }
 
+const listDecisionsForPR = `-- name: ListDecisionsForPR :many
+SELECT org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
+       class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq
+FROM public.decisions
+WHERE org_id = $1 AND lower(repo) = lower($2::text) AND pr = $3::bigint
+ORDER BY opened_seq DESC
+LIMIT $4::int
+`
+
+type ListDecisionsForPRParams struct {
+	OrgID   string
+	Column2 string
+	Column3 int64
+	Column4 int32
+}
+
+func (q *Queries) ListDecisionsForPR(ctx context.Context, arg ListDecisionsForPRParams) ([]Decision, error) {
+	rows, err := q.db.Query(ctx, listDecisionsForPR,
+		arg.OrgID,
+		arg.Column2,
+		arg.Column3,
+		arg.Column4,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Decision
+	for rows.Next() {
+		var i Decision
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.DecisionID,
+			&i.Repo,
+			&i.Pr,
+			&i.HeadSha,
+			&i.BaseSha,
+			&i.PolicyHash,
+			&i.Class,
+			&i.SnapshotSeq,
+			&i.InputHash,
+			&i.OpenedSeq,
+			&i.Outcome,
+			&i.Complete,
+			&i.Valid,
+			&i.RecordedSeq,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLatestDecisionPerPRPage = `-- name: ListLatestDecisionPerPRPage :many
+WITH latest AS (
+    SELECT DISTINCT ON (repo, pr)
+        org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
+        class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq
+    FROM public.decisions
+    WHERE org_id = $1
+    ORDER BY repo, pr, opened_seq DESC
+)
+SELECT org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
+       class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq
+FROM latest
+WHERE ($2::bigint = 0 OR opened_seq < $2::bigint)
+  AND ($3::text = '' OR lower(repo) = lower($3::text))
+  AND ($4::text = '' OR COALESCE(outcome, 'deciding') = $4::text)
+ORDER BY opened_seq DESC
+LIMIT $5::int
+`
+
+type ListLatestDecisionPerPRPageParams struct {
+	OrgID   string
+	Column2 int64
+	Column3 string
+	Column4 string
+	Column5 int32
+}
+
+type ListLatestDecisionPerPRPageRow struct {
+	OrgID       string
+	DecisionID  string
+	Repo        string
+	Pr          int64
+	HeadSha     string
+	BaseSha     string
+	PolicyHash  string
+	Class       string
+	SnapshotSeq int64
+	InputHash   string
+	OpenedSeq   int64
+	Outcome     pgtype.Text
+	Complete    bool
+	Valid       bool
+	RecordedSeq pgtype.Int8
+}
+
+func (q *Queries) ListLatestDecisionPerPRPage(ctx context.Context, arg ListLatestDecisionPerPRPageParams) ([]ListLatestDecisionPerPRPageRow, error) {
+	rows, err := q.db.Query(ctx, listLatestDecisionPerPRPage,
+		arg.OrgID,
+		arg.Column2,
+		arg.Column3,
+		arg.Column4,
+		arg.Column5,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLatestDecisionPerPRPageRow
+	for rows.Next() {
+		var i ListLatestDecisionPerPRPageRow
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.DecisionID,
+			&i.Repo,
+			&i.Pr,
+			&i.HeadSha,
+			&i.BaseSha,
+			&i.PolicyHash,
+			&i.Class,
+			&i.SnapshotSeq,
+			&i.InputHash,
+			&i.OpenedSeq,
+			&i.Outcome,
+			&i.Complete,
+			&i.Valid,
+			&i.RecordedSeq,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSweepCandidates = `-- name: ListSweepCandidates :many
 SELECT d.org_id, d.decision_id, d.opened_seq, d.snapshot_seq, d.input_hash,
        d.repo, d.pr, d.head_sha, d.base_sha, d.policy_hash
@@ -369,6 +551,91 @@ func (q *Queries) ListVerdictChecks(ctx context.Context, arg ListVerdictChecksPa
 			return nil, err
 		}
 		items = append(items, check_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listVerdictsWithRuns = `-- name: ListVerdictsWithRuns :many
+SELECT v.org_id, v.decision_id, v.check_id, v.kind, v.run_id, v.at, v.seq,
+       r.run_id AS run_run_id,
+       r.attempts AS run_attempts,
+       r.outcome AS run_outcome,
+       r.error AS run_error,
+       r.provider AS run_provider,
+       r.model AS run_model,
+       r.output_digest AS run_output_digest,
+       r.cost_micros AS run_cost_micros,
+       r.tokens_in AS run_tokens_in,
+       r.tokens_out AS run_tokens_out,
+       r.latency_ms AS run_latency_ms
+FROM public.verdicts v
+LEFT JOIN public.runs r
+  ON r.org_id = v.org_id AND r.run_id = v.run_id
+WHERE v.org_id = $1 AND v.decision_id = $2
+ORDER BY v.check_id ASC
+`
+
+type ListVerdictsWithRunsParams struct {
+	OrgID      string
+	DecisionID string
+}
+
+type ListVerdictsWithRunsRow struct {
+	OrgID           string
+	DecisionID      string
+	CheckID         string
+	Kind            string
+	RunID           string
+	At              int64
+	Seq             int64
+	RunRunID        pgtype.Text
+	RunAttempts     pgtype.Int8
+	RunOutcome      pgtype.Text
+	RunError        pgtype.Text
+	RunProvider     pgtype.Text
+	RunModel        pgtype.Text
+	RunOutputDigest pgtype.Text
+	RunCostMicros   pgtype.Int8
+	RunTokensIn     pgtype.Int8
+	RunTokensOut    pgtype.Int8
+	RunLatencyMs    pgtype.Int8
+}
+
+func (q *Queries) ListVerdictsWithRuns(ctx context.Context, arg ListVerdictsWithRunsParams) ([]ListVerdictsWithRunsRow, error) {
+	rows, err := q.db.Query(ctx, listVerdictsWithRuns, arg.OrgID, arg.DecisionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListVerdictsWithRunsRow
+	for rows.Next() {
+		var i ListVerdictsWithRunsRow
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.DecisionID,
+			&i.CheckID,
+			&i.Kind,
+			&i.RunID,
+			&i.At,
+			&i.Seq,
+			&i.RunRunID,
+			&i.RunAttempts,
+			&i.RunOutcome,
+			&i.RunError,
+			&i.RunProvider,
+			&i.RunModel,
+			&i.RunOutputDigest,
+			&i.RunCostMicros,
+			&i.RunTokensIn,
+			&i.RunTokensOut,
+			&i.RunLatencyMs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

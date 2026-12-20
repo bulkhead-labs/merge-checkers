@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 // Scope is an API token scope. There are exactly two: read, and propose,
@@ -62,17 +63,72 @@ var operationScopes = map[string]Operation{
 		Path:   "/v1/events",
 		Scope:  ScopeRead,
 	},
+	"ListPRs": {
+		ID:     "listPRs",
+		Method: http.MethodGet,
+		Path:   "/v1/prs",
+		Scope:  ScopeRead,
+	},
+	"GetPR": {
+		ID:     "getPR",
+		Method: http.MethodGet,
+		Path:   "/v1/prs/{owner}/{repo}/{number}",
+		Scope:  ScopeRead,
+	},
+	"GetDecision": {
+		ID:     "getDecision",
+		Method: http.MethodGet,
+		Path:   "/v1/decisions/{decision_id}",
+		Scope:  ScopeRead,
+	},
 }
 
 // RequiredScope returns the scope required for method and path, if the route
-// is an authorized operation.
+// matches an authorized operation. Templated path segments ({name}) match one
+// non-empty segment.
 func RequiredScope(method, path string) (Scope, bool) {
+	reqSegs, ok := splitPath(path)
+	if !ok {
+		return "", false
+	}
 	for _, op := range operationScopes {
-		if op.Method == method && op.Path == path {
+		if op.Method != method {
+			continue
+		}
+		opSegs, ok := splitPath(op.Path)
+		if !ok || len(opSegs) != len(reqSegs) {
+			continue
+		}
+		match := true
+		for i := range opSegs {
+			if strings.HasPrefix(opSegs[i], "{") && strings.HasSuffix(opSegs[i], "}") {
+				if reqSegs[i] == "" {
+					match = false
+					break
+				}
+				continue
+			}
+			if opSegs[i] != reqSegs[i] {
+				match = false
+				break
+			}
+		}
+		if match {
 			return op.Scope, true
 		}
 	}
 	return "", false
+}
+
+// splitPath splits an absolute path into segments. Leading slash is required,
+// and a trailing slash produces a final empty segment (which never matches a
+// templated segment or a non-empty literal).
+func splitPath(path string) ([]string, bool) {
+	if !strings.HasPrefix(path, "/") {
+		return nil, false
+	}
+	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	return parts, true
 }
 
 // OperationScopes returns a copy of the per-operation scope table keyed by

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
@@ -27,8 +26,17 @@ func (s *Server) StreamEvents(w http.ResponseWriter, r *http.Request, params api
 		writeProblem(w, http.StatusBadRequest, apigen.InvalidParameter, "invalid cursor parameter")
 		return
 	}
-	if !acceptsEventStream(r.Header.Get("Accept")) {
-		writeProblem(w, http.StatusNotAcceptable, apigen.NotAcceptable, "Accept must allow text/event-stream")
+	format := negotiateEventsAccept(r.Header.Get("Accept"))
+	switch format {
+	case eventsFormatNone:
+		writeProblem(w, http.StatusNotAcceptable, apigen.NotAcceptable, "Accept must allow text/event-stream or application/json")
+		return
+	case eventsFormatJSON:
+		s.serveEventsJSON(w, r, p, after, params)
+		return
+	}
+	if params.Limit != nil {
+		writeProblem(w, http.StatusBadRequest, apigen.InvalidParameter, "limit is only allowed for the JSON event page")
 		return
 	}
 	if !s.acquireStream() {
@@ -136,34 +144,6 @@ func cursorParam(params apigen.StreamEventsParams) (int64, bool) {
 	return *params.After, true
 }
 
-func acceptsEventStream(header string) bool {
-	if strings.TrimSpace(header) == "" {
-		return true
-	}
-	for _, part := range strings.Split(header, ",") {
-		mediaRange, params, _ := strings.Cut(strings.TrimSpace(part), ";")
-		mediaRange = strings.ToLower(strings.TrimSpace(mediaRange))
-		if mediaRange != "text/event-stream" && mediaRange != "*/*" {
-			continue
-		}
-		// A zero or invalid q value explicitly refuses the media type.
-		refused := false
-		for _, param := range strings.Split(params, ";") {
-			name, value, found := strings.Cut(strings.TrimSpace(param), "=")
-			if found && strings.EqualFold(strings.TrimSpace(name), "q") {
-				q, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-				if err != nil || q <= 0 {
-					refused = true
-				}
-			}
-		}
-		if !refused {
-			return true
-		}
-	}
-	return false
-}
-
 func startStream(w http.ResponseWriter, r *http.Request, opts Options) {
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
@@ -214,8 +194,12 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		unauthorized(w)
 	case errors.Is(err, api.ErrInsufficientScope):
 		writeProblem(w, http.StatusForbidden, apigen.InsufficientScope, "token scope does not allow this operation")
+	case errors.Is(err, api.ErrInvalidParameter):
+		writeProblem(w, http.StatusBadRequest, apigen.InvalidParameter, "invalid request parameter")
 	case errors.Is(err, api.ErrInvalidCursor):
-		writeProblem(w, http.StatusBadRequest, apigen.InvalidCursor, "cursor is beyond the org event head")
+		writeProblem(w, http.StatusBadRequest, apigen.InvalidCursor, "malformed or out-of-range cursor")
+	case errors.Is(err, api.ErrNotFound):
+		writeProblem(w, http.StatusNotFound, apigen.NotFound, "not found")
 	case errors.Is(err, api.ErrChainInvalid):
 		writeProblem(w, http.StatusInternalServerError, apigen.ChainInvalid, "event log chain verification failed")
 	default:
@@ -233,7 +217,7 @@ func writeStreamError(w http.ResponseWriter, r *http.Request, opts Options, err 
 	case errors.Is(err, api.ErrInsufficientScope):
 		status, code, detail = http.StatusForbidden, apigen.InsufficientScope, "token scope no longer allows this operation"
 	case errors.Is(err, api.ErrInvalidCursor):
-		status, code, detail = http.StatusBadRequest, apigen.InvalidCursor, "cursor is beyond the org event head"
+		status, code, detail = http.StatusBadRequest, apigen.InvalidCursor, "malformed or out-of-range cursor"
 	case errors.Is(err, api.ErrChainInvalid):
 		status, code, detail = http.StatusInternalServerError, apigen.ChainInvalid, "event log chain verification failed"
 	}

@@ -251,6 +251,9 @@ and issuance state are in [`api.md`](api.md).
   never appears in the event, the projection or server logs.
 - The projector inserts the row with `created_at` from the event `at` time and
   `expires_at` from the payload; `revoked_at` starts NULL.
+- Actor values: `host-cli` for `mc token create/revoke`, `apitest` for the
+  test helper (`internal/tokenadmin`). The API, MCP and UI never write token
+  facts and never import `internal/tokenadmin`.
 
 #### `api_token.revoked`
 
@@ -259,6 +262,24 @@ and issuance state are in [`api.md`](api.md).
 - `token_id` must equal the subject. The projector sets `revoked_at` to the
   event `at` time only if the row exists and is not already revoked; otherwise
   it fails the append.
+
+## Read-only API use of facts
+
+The PR and decision read endpoints (`docs/spec/api.md`) read two existing
+facts through verified `internal/facts` loaders, never as a new write path:
+
+- `decision.recorded` at the decisions row's `recorded_seq` via
+  `facts.LoadDecisionRecorded(org, decisionID, seq)` supplies `passes` and
+  `reasons` for `GET /v1/decisions/{id}` and the decision in the PR detail.
+- The latest `signer.settled` for the decision via
+  `facts.LatestSettled(org, decisionID)` supplies `settlement`
+  (`conclusion`, `check_run_id`, and the event `seq`).
+
+Both use the same row checks as the signer (hash, strict decode, copied
+columns, expected writer, strict payload) and fail closed: any mismatch is
+`500 chain_invalid`, never a partial or unverified body. The latest
+`policy.version`, `pr.snapshot` and `pr.input` are likewise read only through
+the strict loaders. No API read writes events or projections.
 
 ## Signer-written fact
 

@@ -160,10 +160,17 @@ func (s *Server) Handler() http.Handler {
 	// The generated mux only registers method-qualified operation patterns.
 	// Path-only fallbacks turn method mismatches and unknown paths into
 	// problem+json responses.
-	apiMux.HandleFunc("/v1/events", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Allow", http.MethodGet)
-		writeProblem(w, http.StatusMethodNotAllowed, apigen.MethodNotAllowed, "method not allowed")
-	})
+	for _, pattern := range []string{
+		"/v1/events",
+		"/v1/prs",
+		"/v1/prs/{owner}/{repo}/{number}",
+		"/v1/decisions/{decision_id}",
+	} {
+		apiMux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Allow", http.MethodGet)
+			writeProblem(w, http.StatusMethodNotAllowed, apigen.MethodNotAllowed, "method not allowed")
+		})
+	}
 	apiMux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, http.StatusNotFound, apigen.NotFound, "not found")
 	})

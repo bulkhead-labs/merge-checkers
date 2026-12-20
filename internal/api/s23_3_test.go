@@ -181,22 +181,37 @@ func TestS_23_3_TokenProjectionAndOrgBinding(t *testing.T) {
 func TestS_23_3_ScopeChecks(t *testing.T) {
 	_, _, app, ctx := testDB(t)
 	svc := api.NewService(app)
-	readPrincipal := api.Principal{Org: "acme", TokenID: "tok_x", Scope: api.ScopeRead}
-	proposePrincipal := api.Principal{Org: "acme", TokenID: "tok_y", Scope: api.ScopePropose}
+	auth := api.NewAuthenticator(app)
+	readToken, err := apitest.IssueToken(ctx, app, "acme", api.ScopeRead, "alice", time.Hour)
+	if err != nil {
+		t.Fatalf("IssueToken read: %v", err)
+	}
+	proposeToken, err := apitest.IssueToken(ctx, app, "acme", api.ScopePropose, "alice", time.Hour)
+	if err != nil {
+		t.Fatalf("IssueToken propose: %v", err)
+	}
+	readPrincipal, err := auth.Authenticate(ctx, readToken)
+	if err != nil {
+		t.Fatalf("Authenticate read: %v", err)
+	}
+	proposePrincipal, err := auth.Authenticate(ctx, proposeToken)
+	if err != nil {
+		t.Fatalf("Authenticate propose: %v", err)
+	}
 
-	if err := svc.CheckScope(api.Principal{}, api.ScopeRead); !errors.Is(err, api.ErrUnauthenticated) {
+	if err := svc.CheckScope(ctx, api.Principal{}, api.ScopeRead); !errors.Is(err, api.ErrUnauthenticated) {
 		t.Errorf("zero principal = %v, want ErrUnauthenticated", err)
 	}
-	if err := svc.CheckScope(readPrincipal, api.ScopePropose); !errors.Is(err, api.ErrInsufficientScope) {
+	if err := svc.CheckScope(ctx, readPrincipal, api.ScopePropose); !errors.Is(err, api.ErrInsufficientScope) {
 		t.Errorf("read scope on propose = %v, want ErrInsufficientScope", err)
 	}
-	if err := svc.CheckScope(readPrincipal, api.ScopeRead); err != nil {
+	if err := svc.CheckScope(ctx, readPrincipal, api.ScopeRead); err != nil {
 		t.Errorf("read scope on read = %v", err)
 	}
-	if err := svc.CheckScope(proposePrincipal, api.ScopeRead); err != nil {
+	if err := svc.CheckScope(ctx, proposePrincipal, api.ScopeRead); err != nil {
 		t.Errorf("propose scope on read = %v", err)
 	}
-	if err := svc.CheckScope(proposePrincipal, api.ScopePropose); err != nil {
+	if err := svc.CheckScope(ctx, proposePrincipal, api.ScopePropose); err != nil {
 		t.Errorf("propose scope on propose = %v", err)
 	}
 	if _, err := svc.ListEvents(ctx, api.Principal{}, 0, 10); !errors.Is(err, api.ErrUnauthenticated) {

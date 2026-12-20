@@ -24,3 +24,9 @@ WHERE org_id = $1 AND token_id = $2;
 SELECT org_id, token_id, hash, scope, owner, created_at, expires_at, revoked_at
 FROM public.api_tokens
 WHERE org_id = $1 AND hash = $2;
+
+-- name: ListAPITokens :many
+SELECT org_id, token_id, hash, scope, owner, created_at, expires_at, revoked_at
+FROM public.api_tokens
+WHERE org_id = $1
+ORDER BY created_at DESC, token_id DESC;

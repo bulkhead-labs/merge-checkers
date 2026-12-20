@@ -19,10 +19,14 @@ import (
 const MaxPageSize = 500
 
 // Page is one verified batch of event records and the cursor to resume after.
-// Next is the last emitted seq, or the input cursor when Events is empty.
+// Next is the last emitted seq, or the input cursor when Events is empty. Head
+// is the org's current head seq and More reports whether events remain after
+// this page.
 type Page struct {
 	Events []apigen.EventRecord
 	Next   int64
+	Head   int64
+	More   bool
 }
 
 // Service is the single door for API handlers and future MCP tools. Every
@@ -47,10 +51,19 @@ func authorize(p Principal, required Scope) error {
 	return nil
 }
 
-// CheckScope authorizes p for an operation requiring the given scope. It is
+// CheckScope authorizes p for an operation requiring the given scope and
+// revalidates p's token against the database in a read-only snapshot. It is
 // the shared authorization gate for service methods and future MCP tools.
-func (s *Service) CheckScope(p Principal, required Scope) error {
-	return authorize(p, required)
+func (s *Service) CheckScope(ctx context.Context, p Principal, required Scope) error {
+	if err := authorize(p, required); err != nil {
+		return err
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return fmt.Errorf("api: begin scope read: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	return s.revalidate(ctx, queries.New(tx), p, required)
 }
 
 func (s *Service) revalidate(ctx context.Context, q *queries.Queries, p Principal, required Scope) error {
@@ -79,14 +92,8 @@ func (s *Service) revalidate(ctx context.Context, q *queries.Queries, p Principa
 // invalid row returns ErrChainInvalid and no partial page. A cursor beyond the
 // org's head returns ErrInvalidCursor.
 func (s *Service) ListEvents(ctx context.Context, p Principal, after int64, limit int) (Page, error) {
-	if err := s.CheckScope(p, ScopeRead); err != nil {
+	if err := authorize(p, ScopeRead); err != nil {
 		return Page{}, err
-	}
-	if after < 0 {
-		return Page{}, ErrInvalidCursor
-	}
-	if limit <= 0 || limit > MaxPageSize {
-		limit = MaxPageSize
 	}
 
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
@@ -98,6 +105,12 @@ func (s *Service) ListEvents(ctx context.Context, p Principal, after int64, limi
 
 	if err := s.revalidate(ctx, q, p, ScopeRead); err != nil {
 		return Page{}, err
+	}
+	if after < 0 {
+		return Page{}, ErrInvalidCursor
+	}
+	if limit <= 0 || limit > MaxPageSize {
+		limit = MaxPageSize
 	}
 
 	head, err := q.GetHead(ctx, p.Org)
@@ -115,7 +128,7 @@ func (s *Service) ListEvents(ctx context.Context, p Principal, after int64, limi
 			if after != 0 {
 				return Page{}, ErrInvalidCursor
 			}
-			return Page{Events: []apigen.EventRecord{}, Next: 0}, nil
+			return Page{Events: []apigen.EventRecord{}, Next: 0, Head: 0, More: false}, nil
 		}
 		return Page{}, fmt.Errorf("api: get head: %w", err)
 	}
@@ -191,5 +204,5 @@ func (s *Service) ListEvents(ctx context.Context, p Principal, after int64, limi
 		// The log ended before the head row says it should.
 		return Page{}, ErrChainInvalid
 	}
-	return Page{Events: out, Next: lastSeq}, nil
+	return Page{Events: out, Next: lastSeq, Head: head.Seq, More: lastSeq < head.Seq}, nil
 }

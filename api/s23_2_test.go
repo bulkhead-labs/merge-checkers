@@ -50,15 +50,28 @@ func specOperations(t *testing.T) map[string]specOpInfo {
 
 func TestS_23_2_OnlyTheDesignNamedEventStreamExists(t *testing.T) {
 	ops := specOperations(t)
-	if len(ops) != 1 {
-		t.Fatalf("operations = %v, want exactly {streamEvents}", ops)
+	want := map[string]struct{ method, path string }{
+		"streamEvents": {"get", "/events"},
+		"listPRs":      {"get", "/prs"},
+		"getPR":        {"get", "/prs/{owner}/{repo}/{number}"},
+		"getDecision":  {"get", "/decisions/{decision_id}"},
+	}
+	if len(ops) != len(want) {
+		t.Fatalf("operations = %v, want exactly %v", ops, want)
+	}
+	for id, w := range want {
+		op, ok := ops[id]
+		if !ok {
+			t.Errorf("operations missing %s", id)
+			continue
+		}
+		if op.Path != w.path || op.Method != w.method {
+			t.Errorf("%s = %s %s, want %s %s", id, op.Method, op.Path, w.method, w.path)
+		}
 	}
 	op, ok := ops["streamEvents"]
 	if !ok {
 		t.Fatalf("operations = %v, want streamEvents", ops)
-	}
-	if op.Path != "/events" || op.Method != "get" {
-		t.Errorf("streamEvents = %s %s, want GET /events", op.Method, op.Path)
 	}
 	responses, ok := op.Op["responses"].(map[string]any)
 	if !ok {
@@ -83,5 +96,8 @@ func TestS_23_2_OnlyTheDesignNamedEventStreamExists(t *testing.T) {
 	ref, _ := dataSchema["$ref"].(string)
 	if ref != "#/components/schemas/EventRecord" {
 		t.Errorf("x-mc-sse-data $ref = %q, want EventRecord", ref)
+	}
+	if _, ok := content["application/json"]; !ok {
+		t.Errorf("streamEvents 200 content = %v, want application/json page form", content)
 	}
 }
