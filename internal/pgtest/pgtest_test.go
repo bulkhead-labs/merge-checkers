@@ -189,6 +189,24 @@ func TestS_19_2_NewDBWithoutMainFails(t *testing.T) {
 	}
 }
 
+func TestS_19_2_PoolAsConnectsAsRole(t *testing.T) {
+	db := pgtest.NewDB(t)
+	dsn := db.DSNAs(testRole)
+	if !strings.Contains(dsn, "user="+testRole) {
+		t.Errorf("DSNAs(%s) = %q, want user=%s", testRole, dsn, testRole)
+	}
+	pool := db.PoolAs(t, testRole)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var current string
+	if err := pool.QueryRow(ctx, "SELECT current_user").Scan(&current); err != nil {
+		t.Fatalf("query current_user as %s: %v", testRole, err)
+	}
+	if current != testRole {
+		t.Errorf("current_user = %q, want %q", current, testRole)
+	}
+}
+
 func TestHelperSweepChild(t *testing.T) {
 	// Does nothing; the child process exists so pgtest.Main sweeps dead dirs.
 	_ = os.Getenv("PGTEST_SWEEP_HELPER")

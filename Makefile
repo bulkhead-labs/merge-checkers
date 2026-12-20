@@ -3,9 +3,9 @@ SHELL := bash
 .NOTPARALLEL:
 export CGO_ENABLED := 0
 
-.PHONY: check fmt-check vet openapi test fmt build race help
+.PHONY: check fmt-check vet openapi sqlc sqlc-check test fmt build race help
 
-check: fmt-check vet openapi test
+check: fmt-check vet openapi sqlc-check test
 
 fmt-check:
 	@echo "==> fmt"
@@ -24,9 +24,17 @@ openapi:
 	@echo "==> openapi"
 	@go test ./api -run '^TestS_9_3_'
 
+sqlc:
+	@echo "==> sqlc"
+	@go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate
+
+sqlc-check:
+	@echo "==> sqlc-check"
+	@go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 diff
+
 test:
 	@echo "==> test"
-	@go test ./...
+	@go test -json ./... | go run ./internal/tools/noskip
 
 fmt:
 	gofmt -w .
@@ -45,7 +53,8 @@ race:
 
 help:
 	@echo "Targets:"
-	@echo "  check  run formatting, vet, OpenAPI validation and tests"
+	@echo "  check  run formatting, vet, OpenAPI validation, sqlc drift and tests"
+	@echo "  sqlc   regenerate sqlc queries (pinned v1.31.1)"
 	@echo "  race   run tests with the race detector (CI-only; needs a C compiler)"
 	@echo "  fmt    rewrite Go files with gofmt"
 	@echo "  build  build bin/mc"

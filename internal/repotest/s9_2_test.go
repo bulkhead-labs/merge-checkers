@@ -73,9 +73,35 @@ import "testing"
 func TestS_9_3_Fixture(t *testing.T) {
 }
 `,
+		// make check runs sqlc-check and pipes tests through noskip, so the
+		// fixture carries those inputs too. Generated code lives in a hidden
+		// directory so `go test ./...` in the fixture module does not try to
+		// compile it without pgx in go.mod.
+		"internal/tools/noskip/main.go":     readRepoFile(t, "internal/tools/noskip/main.go"),
+		"db/queries/events.sql":             readRepoFile(t, "db/queries/events.sql"),
+		"db/migrations/00001_event_log.sql": readRepoFile(t, "db/migrations/00001_event_log.sql"),
+		"sqlc.yaml": strings.Replace(
+			readRepoFile(t, "sqlc.yaml"),
+			`out: "internal/store/queries"`,
+			`out: "_sqlc_out"`, 1),
 	}
 	for rel, content := range files {
 		writeFixtureFile(t, dir, rel, content)
+	}
+	genDir := filepath.Join(repoRoot(t), "internal", "store", "queries")
+	entries, err := os.ReadDir(genDir)
+	if err != nil {
+		t.Fatalf("read generated queries: %v", err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(genDir, entry.Name()))
+		if err != nil {
+			t.Fatalf("read generated %s: %v", entry.Name(), err)
+		}
+		writeFixtureFile(t, dir, filepath.Join("_sqlc_out", entry.Name()), string(data))
 	}
 	return dir
 }
@@ -91,7 +117,7 @@ func TestS_9_2_CheckOrderAndStopOnFirstError(t *testing.T) {
 		if result.err != nil {
 			t.Fatalf("make check failed on clean fixture: %v\n%s", result.err, result.output)
 		}
-		markers := []string{"==> fmt", "==> vet", "==> openapi", "==> test"}
+		markers := []string{"==> fmt", "==> vet", "==> openapi", "==> sqlc-check", "==> test"}
 		last := -1
 		for _, marker := range markers {
 			idx := strings.Index(result.output, marker)

@@ -163,6 +163,27 @@ func TestMarshalRejectsBadJSON(t *testing.T) {
 	}
 }
 
+func TestCanonicalizeRejectsLoneSurrogates(t *testing.T) {
+	for _, in := range []string{
+		`{"x":"\ud800"}`,
+		`{"x":"\udc00"}`,
+		`{"x":"\ud800x"}`,
+		`{"\ud800":1}`,
+		`{"x":"\ud800\ud800"}`,
+	} {
+		if got, err := Canonicalize([]byte(in)); err == nil {
+			t.Errorf("Canonicalize(%s) = %s, want error", in, got)
+		}
+	}
+	got, err := Canonicalize([]byte(`{"x":"\ud83d\ude00"}`))
+	if err != nil {
+		t.Fatalf("Canonicalize(valid surrogate pair): %v", err)
+	}
+	if string(got) != "{\"x\":\"\U0001f600\"}" {
+		t.Errorf("Canonicalize(valid surrogate pair) = %s", got)
+	}
+}
+
 func TestMarshalNoTrailingNewlineOrWhitespace(t *testing.T) {
 	got, err := Canonicalize([]byte(" { \"b\" : 2 , \"a\" : 1 } \n"))
 	if err != nil {

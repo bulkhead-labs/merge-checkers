@@ -95,6 +95,19 @@ func TestS_19_2_PackagesUsingPgtestHaveMainAndNoSkips(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read %s: %v", dir, err)
 		}
+		// A shared test helper package (internal/store/storetest) imports
+		// pgtest to build Options but has no tests of its own; the rule is
+		// about test packages that actually run against Postgres.
+		hasTests := false
+		for _, name := range entries {
+			if strings.HasSuffix(name, "_test.go") {
+				hasTests = true
+				break
+			}
+		}
+		if !hasTests {
+			continue
+		}
 		foundMain := false
 		for _, name := range entries {
 			if !strings.HasSuffix(name, "_test.go") {
