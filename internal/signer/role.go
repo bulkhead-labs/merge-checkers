@@ -19,7 +19,8 @@ import (
 const databaseRole = "mc_signer"
 
 // RoleConfig is the non-secret deployment configuration plus the App JWT
-// signer seam loaded by cmd/mc from the encrypted secrets path.
+// signer seam loaded by cmd/mc from the encrypted secrets path. Verifier is a
+// test seam; nil uses the default WebAuthnVerifier.
 type RoleConfig struct {
 	DatabaseURL  string
 	ListenAddr   string

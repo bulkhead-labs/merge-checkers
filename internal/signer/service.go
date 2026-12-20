@@ -28,8 +28,7 @@ type Service struct {
 	locks    lockSet
 }
 
-// NewService builds a signer service. verifier nil uses the M1
-// NoSignatureVerifier.
+// NewService builds a signer service. verifier nil uses WebAuthnVerifier.
 func NewService(pool *pgxpool.Pool, app *gh.AppClient, verifier ReleaseVerifier) (*Service, error) {
 	if pool == nil {
 		return nil, errors.New("signer: database pool is required")
@@ -38,7 +37,7 @@ func NewService(pool *pgxpool.Pool, app *gh.AppClient, verifier ReleaseVerifier)
 		return nil, errors.New("signer: GitHub App client is required")
 	}
 	if verifier == nil {
-		verifier = NoSignatureVerifier{}
+		verifier = WebAuthnVerifier{}
 	}
 	return &Service{pool: pool, app: app, verifier: verifier}, nil
 }

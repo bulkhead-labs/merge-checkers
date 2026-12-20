@@ -263,6 +263,12 @@ func TestS_14_3_ReleaseSignaturesInEventCannotPass(t *testing.T) {
 	env := newTestEnv(t, nil)
 	p := basePolicy()
 	env.seedPolicy(p)
+	env.appendDrafts(events.Draft{
+		Type:    facts.TypeGateRPConfigured,
+		Actor:   "init",
+		Subject: "gate.example.com",
+		Payload: facts.GateRPConfigured{RPID: "gate.example.com", Origin: "https://gate.example.com"},
+	})
 	k, id := decisionFor(p, "app", 1, env.head, env.base)
 	env.seedSnapshot(defaultSnapshot("app", 1, env.head, env.base))
 	env.seedVerdicts(id, makeVerdict(id, "review", engine.VerdictDeny, 100))
@@ -274,15 +280,13 @@ func TestS_14_3_ReleaseSignaturesInEventCannotPass(t *testing.T) {
 	assertion := json.RawMessage(`{"signature":"fake","person":"alice","credential":"cred","digest":"0000000000000000000000000000000000000000000000000000000000000000","user_verified":true,"backup_eligible":false,"aaguid":"test","usable_after":0,"signed_at":200}`)
 	env.seedRelease(id, facts.ReleaseRecord{Action: action, Assertions: []json.RawMessage{assertion}})
 
-	resp, apiErr := env.httpClient.Settle(context.Background(), settleReq(k, id, 1))
-	if apiErr != nil {
-		t.Fatalf("settle: %v", apiErr)
-	}
-	if resp.Conclusion != "failure" {
-		t.Errorf("conclusion = %q, want failure", resp.Conclusion)
+	_, err := env.httpClient.Settle(context.Background(), settleReq(k, id, 1))
+	apiErr := asAPIError(t, err)
+	if apiErr.Code != "recompute_error" {
+		t.Fatalf("settle error = %v, want recompute_error", apiErr)
 	}
 	env.assertNoSuccessEver(env.head)
-	if latest := env.latestRun(env.head); latest.GetConclusion() != "failure" {
-		t.Errorf("latest check = %q, want failure", latest.GetConclusion())
+	if latest := env.latestRun(env.head); latest.GetConclusion() != "failure" || latest.GetOutput().GetTitle() != "Error" {
+		t.Errorf("latest check = %q/%q, want failure/Error", latest.GetConclusion(), latest.GetOutput().GetTitle())
 	}
 }

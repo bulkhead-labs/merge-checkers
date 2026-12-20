@@ -39,6 +39,7 @@ type testEnv struct {
 	fake       *ghfaketest.Env
 	ghApp      *ghfaketest.App
 	inst       *ghfake.Installation
+	appSigner  appkey.JWTSigner
 	appClient  *gh.AppClient
 	service    *Service
 	server     *httptest.Server
@@ -101,6 +102,7 @@ func newTestEnv(t *testing.T, wrap func(http.Handler) http.Handler) *testEnv {
 		fake:       fake,
 		ghApp:      ghApp,
 		inst:       inst,
+		appSigner:  signerKey,
 		appClient:  appClient,
 		service:    service,
 		server:     server,

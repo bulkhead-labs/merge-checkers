@@ -8,9 +8,11 @@ fields (nonce, expiry, `usable_after`), and owns recording the accepted
 counter and any regression event.
 
 The package does not import `internal/engine`, and it does not decode the
-opaque assertion JSON carried by `release.recorded`; that wire shape belongs
-to the release flow (#53/#56). Registration and attestation parsing are out
-of scope here (#54, #61).
+assertion JSON carried by `release.recorded`. That wire shape is defined in
+[`decision-events.md`](decision-events.md) and decoded by
+`internal/facts.DecodeReleaseAssertion`; this package still takes the decoded
+bytes and does no JSON parsing or clock reads. Registration and attestation
+parsing are out of scope here (#54, #61).
 
 ## Inputs
 
@@ -126,7 +128,10 @@ success: a refusal never returns a counter for the caller to record.
 
    The caller passes as `Credential.SignCount` the counter it accepted
    before this assertion. Recording a regression without auto-revoking, and
-   reading/writing the counter, is the caller's job (#53/#55/#57).
+   reading/writing the counter, is the caller's job (#53/#55/#57). The signer's
+   `WebAuthnVerifier` passes the counter from the assertion timeline before the
+   matching `credential.asserted` entry and never writes nonce or credential
+   rows.
 
 ## Reason codes
 
