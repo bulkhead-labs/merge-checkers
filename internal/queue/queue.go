@@ -28,8 +28,19 @@ const (
 // DefaultRetryDelay is the fixed delay between retries on a failed job.
 const DefaultRetryDelay = 2 * time.Second
 
-// Config configures a River client. RetryDelay, FetchPollInterval and
-// JobTimeout are tunable in tests only; roles never read them from the
+// DefaultJobTimeout is the maximum time a job may run before River cancels
+// its context. It is River's default made explicit: the M1 path rule takes
+// milliseconds, and M3 model checks will use per-worker timeouts.
+const DefaultJobTimeout = time.Minute
+
+// DefaultRescueAfter is how long a job may stay running before River's
+// rescuer treats it as stuck and retries it. It must exceed JobTimeout so a
+// live job is never rescued; keeping it at two minutes bounds recovery after
+// a mid-job SIGKILL, well below flow.DefaultRunDeadline's ten minutes.
+const DefaultRescueAfter = 2 * time.Minute
+
+// Config configures a River client. RetryDelay, FetchPollInterval, JobTimeout
+// and RescueAfter are tunable in tests only; roles never read them from the
 // environment.
 type Config struct {
 	Queues            map[string]river.QueueConfig
@@ -38,6 +49,7 @@ type Config struct {
 	RetryDelay        time.Duration
 	FetchPollInterval time.Duration
 	JobTimeout        time.Duration
+	RescueAfter       time.Duration
 }
 
 // Client is a thin wrapper around a River client on pgx.Tx.
@@ -55,12 +67,22 @@ func NewClient(pool *pgxpool.Pool, cfg Config) (*Client, error) {
 	if delay <= 0 {
 		delay = DefaultRetryDelay
 	}
+	jobTimeout := cfg.JobTimeout
+	if jobTimeout == 0 {
+		jobTimeout = DefaultJobTimeout
+	}
+	rescueAfter := cfg.RescueAfter
+	if rescueAfter == 0 {
+		rescueAfter = DefaultRescueAfter
+	}
 	rcfg := &river.Config{
-		Queues:       cfg.Queues,
-		Workers:      cfg.Workers,
-		PeriodicJobs: cfg.PeriodicJobs,
-		RetryPolicy:  FixedRetryPolicy{Delay: delay},
-		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Queues:               cfg.Queues,
+		Workers:              cfg.Workers,
+		PeriodicJobs:         cfg.PeriodicJobs,
+		RetryPolicy:          FixedRetryPolicy{Delay: delay},
+		Logger:               slog.New(slog.NewTextHandler(io.Discard, nil)),
+		JobTimeout:           jobTimeout,
+		RescueStuckJobsAfter: rescueAfter,
 	}
 	if cfg.FetchPollInterval > 0 {
 		interval := cfg.FetchPollInterval
@@ -77,9 +99,6 @@ func NewClient(pool *pgxpool.Pool, cfg Config) (*Client, error) {
 		if rcfg.FetchPollInterval < rcfg.FetchCooldown {
 			rcfg.FetchPollInterval = rcfg.FetchCooldown
 		}
-	}
-	if cfg.JobTimeout != 0 {
-		rcfg.JobTimeout = cfg.JobTimeout
 	}
 	rc, err := river.NewClient(riverpgxv5.New(pool), rcfg)
 	if err != nil {

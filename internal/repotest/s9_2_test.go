@@ -76,6 +76,14 @@ import "testing"
 func TestS_9_3_Fixture(t *testing.T) {
 }
 `,
+		"e2e/stack/smoke_test.go": `//go:build e2e
+
+package e2e
+
+import "testing"
+
+func TestE2EFixture(t *testing.T) {}
+`,
 		// make check runs sqlc-check, api-check and pipes tests through
 		// noskip, so the fixture carries those inputs too. Generated code
 		// lives in hidden directories so `go test ./...` in the fixture

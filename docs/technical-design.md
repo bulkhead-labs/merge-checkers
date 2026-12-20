@@ -21,7 +21,7 @@ v0.1 is designed and its M1 walking skeleton is built.
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
 | [Secrets and boot](#secrets-and-boot) | In progress | SOPS files per service; TPM unattended, passphrase sealed |
 | [Deployment](#deployment) | Planned | compose, locked-down networks, optional gVisor |
-| [Build pipeline](#build-pipeline-and-the-iteration-loop) | In progress | a dedicated build VM, a worktree per task; offline loops; nightly real GitHub |
+| [Build pipeline](#build-pipeline-and-the-iteration-loop) | In progress | a dedicated build VM, a worktree per task; offline loops; `make e2e` stack loop for M1 built (local); nightly real GitHub |
 
 Status values: Planned, In progress, Done, Deviated (with a change-log row).
 
@@ -64,11 +64,12 @@ internal/ghfake/     the local GitHub fake
 internal/pgcluster/  pinned socket-only Postgres runner (tests, dev)
 internal/pgtest/     one test cluster per package, a cloned database per test
 internal/devstack/   `mc dev` supervisor: ports, children, stack.json, reclaim
+internal/devstack/devstacktest/  test Stack handle: start, kill -9, restart, stop, failure artifacts, stale e2e- sweep
 internal/settings/   non-secret deployment settings roles read from MC_* env
 internal/tools/      small build/test helpers (noskip)
-.mc/                 gitignored per-task state (test clusters, dev stacks, Postgres data, logs, sockets)
+.mc/                 gitignored per-task state (test clusters, dev stacks, Postgres data, logs, sockets, e2e artifacts)
 api/openapi.yaml     db/migrations/     db/queries/     sqlc.yaml
-web/ (SPA)           e2e/ (Playwright)
+web/ (SPA)           e2e/stack/ Go stack e2e (build tag `e2e`); e2e/ (Playwright) later
 evals/seeded/        deploy/compose/    docs/ (design, process, spec/)
 scripts/             no-root developer setup
 .github/workflows/   CI
@@ -234,6 +235,16 @@ posts a pass only for a decision it recomputes itself.
     `check.run` job gets an `error` verdict (`run_lost`, with a matching
     `run.recorded`) and a combine; until then the decision stays pending and
     nothing is posted.
+  - **Queue timeouts and rescue:** every River client sets `JobTimeout`
+    explicitly to River's 1-minute default (the M1 path rule takes
+    milliseconds) and `RescueStuckJobsAfter` to 2 minutes, above `JobTimeout`
+    and well below `RunDeadline`, so a job left `running` by a mid-job SIGKILL
+    is rescued and retried after about 2.5 minutes (rescue horizon plus River's
+    30-second rescuer interval) instead of River's one-hour default. Both are
+    test-tunable in `queue.Config` (`RescueAfter` beside `RetryDelay`,
+    `FetchPollInterval` and `JobTimeout`); roles never read them from env. M3
+    model checks will need per-worker timeouts; the client default stays the
+    fast flow steps' bound.
   - **Grants and graphs:** `mc_signer` and `PUBLIC` get nothing on the River
     tables; `mc_app` gets the DML River needs. The worker side
     (`internal/flow/checkrun` and its flow base) links no GitHub, signer,
@@ -811,12 +822,14 @@ against it (M5), and in nightly CI. The workflow itself is in [`process.md`](pro
 | --- | --- | --- |
 | Coding agents | a dedicated build VM, which is the boundary; each task in its own git worktree, removed when the PR merges; an open-source harness; the repo stays harness-neutral | none; everything lives in git and issues |
 | Inner and stack loops | in the task's worktree: `mc dev` runs every role as a process with ghfake, the fake model and the task's own Postgres database and ports, using the pinned socket-only Postgres harness; no Docker needed | none |
+| Stack e2e (`make e2e`) | locally in the task's worktree in M1: brings stacks up through `mc dev` and drives the M1 scenario through `GET /v1/events` and ghfake; Actions runs deferred to M4 | none; failure artifacts under `.mc/e2e-artifacts/` |
 | `make check` on every PR and push to `main`; `make race` on pushes to `main` only | GitHub Actions, one job `check` on ubuntu-latest, 20-minute cap (10 per make step) | none; `check` is required by ruleset `main`, pinned to GitHub Actions (15368), with no bypass |
 | Compose, network self-test, gVisor | GitHub Actions, on PRs touching `deploy/` and nightly | none |
 | Real-GitHub contract run and live evals | GitHub Actions nightly, with the test-org token and a capped model key as Actions secrets | recordings committed back |
 | Dogfood gate | a separate small VM (2 vCPU, 4 GB), never the build VM, by milestone 7 | the only stateful piece |
 
 - **Why race runs only on `main`:** PR runs stay about half as long and cheap, and every merge is still raced. A red `check` on `main` gets a `task` issue and a fix forward.
+- **Why `make e2e` is local in M1:** the stack loop runs in the task's worktree, as the loop in "Where the work runs" describes; Actions e2e runs wait for M4, when `ci.yml` changes.
 - **Why the VM is the boundary:** the seeded PRs carry prompt injection aimed
   at agents. The build VM, a Linux VM (8 vCPU, 12–24 GB), holds no credentials
   but this repo's token, the test org's token and a capped model key, with open egress and no route
@@ -931,9 +944,9 @@ variables and print a ready line.
   task in M4. `mc dev` is Linux-only for now, like pgcluster.
 - **Memory:** summed PSS over the supervisor, Postgres (postmaster and its
   descendants, since aux processes get their own process groups), ghfake and
-  the roles measures about 65 MiB per stack for Postgres, ghfake and the
-  supervisor, and about 104 MiB with three fake Go role processes. This
-  closes the parallel-stack open item; re-measure in #16 with the real roles.
+  the real serve, worker and signer roles measures about 130–160 MiB per stack
+  across 22–23 processes in side-by-side runs. This closes the parallel-stack
+  open item; re-measured in #16 with the real roles.
 
 ### Test Postgres
 
@@ -971,9 +984,14 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
    drift check and tests (failing on any skipped test), including the engine
    property tests and the database-backed tests; recorded responses and the
    OpenAPI diff arrive with the tasks that build those pieces.
-3. **Stack loop, minutes:** `make e2e`: `mc dev` up, then the scenario through
-   the API, MCP and Playwright with the virtual key against ghfake; traces and
-   screenshots kept on failure.
+3. **Stack loop, minutes:** `make e2e`: `go test -tags e2e -count=1 ./e2e/...`
+   through noskip, bringing stacks up through `mc dev` and driving the M1
+   scenario through `GET /v1/events` and ghfake, including the
+   restart-after-SIGKILL scenario; failure artifacts (allowlisted logs,
+   `stack.json`, ghfake state, Postgres log, SSE transcript, HTTP trace and
+   `mc audit verify` output) go under `.mc/e2e-artifacts/` after a secret scan.
+   `make check` only vets `e2e/`, never runs it. MCP and Playwright with the
+   virtual key arrive with M2 and M6.
 4. **Review:** a fresh reviewer agent per PR; security code also gets a
    security pass.
 5. **Merge:** agents squash-merge on green unless the PR needs Abdul
@@ -1070,6 +1088,16 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
   means the initiator list may be incomplete. M2 release verification must
   refuse in that case, or the field moves into `pr.snapshot` with M2's signer
   change.
+- **`make e2e` in CI (M4 Actions):** `make e2e` runs locally in the task's
+  worktree in M1. Add Actions runs (pushes to `main` or nightly) that upload
+  `.mc/e2e-artifacts/`; then decide whether to move the existing real-stack
+  tests (S-22-7, S-23-6, S-24-*) from `make check` to `make e2e` so the
+  required CI check returns to seconds. Moving stack coverage out of the
+  required CI check is a coordinator decision.
+- **`make check` is minutes, not seconds:** it still runs real-stack tests
+  through `devstacktest` (S-22-7, S-23-6, S-24-*) plus the unit, engine
+  property and database tests. #16 adds only compiling and vetting `e2e/`,
+  no runtime; the M4 split above brings it towards seconds.
 - **Where the dogfood VM lives:** decided at M7.
 
 ## Change log
@@ -1078,6 +1106,9 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-20 | River clients set `JobTimeout` to 1 minute explicitly and `RescueStuckJobsAfter` to 2 minutes (test-only `queue.Config.RescueAfter`), so a job left `running` by a mid-job SIGKILL is retried after about 2.5 minutes instead of River's one-hour default | #16: S-16-3 requires restart without stranding an open PR; queue liveness tuning, not signer or engine design |
+| 2026-12-20 | `e2e/stack` carries `//go:build e2e`; `make e2e` runs `go test -tags e2e -count=1 -timeout 20m -json ./e2e/...` through noskip locally for M1, while `make check` only vets `e2e/` with `-tags e2e`; CI Actions e2e runs deferred to M4 | #16: M1 e2e is the local stack loop; `make check` stays the every-PR loop and adds no runtime |
+| 2026-12-20 | S-16-2 and S-16-3 tolerate identical duplicate `merge-checkers` check runs (same `external_id` and conclusion) after a crash between the check-run post and `signer.settled`; a contradicting run is still a failure | #16: the signer posts then appends in two steps; deduplicating by `external_id` would be a signer change (critical design) |
 | 2026-12-20 | M1 flow wired: River queue schema shipped as goose migrations `00006`–`00013` (one per River v0.51.3 schema version, drift-tested; River tables are the second named `org_id` exception after `goose_db_version`), flow projections migration `00005`, new app-written facts `decision.opened`, `run.recorded`, `decision.recorded`, `engine.Policy.Repos` carrying the gated repo list inside the policy hash (no separate gated-repos event), `decisions` unique index `(org_id, repo, head_sha, base_sha, policy_hash)`, settle once per settleable decision with `runs.sweep` recording `run_lost` after 10 minutes, serve's `app.sops.yaml` webhook secret and ghfake control route `PATCH /_ghfake/v1/apps/{id}/hook-config` in `mc dev` | #22 plan accepted with coordinator decisions: new event types accepted as app-only facts the signer never reads; River tables accepted as named exception with goose migration + drift test + change-log; gated repo list kept in the policy per `product.md`/design so no `needs-abdul`; M1 now passes S-22-1 |
 | 2026-12-20 | Ingest snapshots PRs from API truth into content-addressed `blobs` (new migration `00004_blobs.sql`, insert-only with DB digest/size checks), adds app-written `pr.input` fact with input hash and readable/reasons, the `internal/blob` + `pgblob` store, `internal/ingest` Receiver with mandatory HMAC-SHA256 verification and ETag/rate-limit-aware Reconciler; extends `internal/github` with reads/conditional/rate/error types; ghfake adds git trees/blobs, list/create reviews, the 3,000-file cap, open-PR `base.sha` updates and primary rate-limit refusal. Receiver/reconciler/webhook secret wiring into `mc serve` stays with #22 | #15 (coordinator accepted all three additions: `pr.input` fact, insert-only `blobs` non-projection table, and `complete=false` when the symlink walk is cut short or loops). `decision-events.md` documents sorted snapshot entries/links and the closed reason set; design requires recording the input hash and unreadable input waiting, never passing |
 | 2026-12-19 | `GET /v1/events` is generated with oapi-codegen v2.9.0's `std-http-server` target (no strict server) and puts its SSE item schema in `x-mc-sse-data` referencing `EventRecord`, because OpenAPI 3.1 has no SSE item schema (that is 3.2); the stream wakes by 1s polling rather than `LISTEN/NOTIFY` so the event-log trigger is unchanged | #23: SSE needs the raw `http.ResponseWriter` to flush and set deadlines; `LISTEN/NOTIFY` would change the event-log trigger (critical design) |

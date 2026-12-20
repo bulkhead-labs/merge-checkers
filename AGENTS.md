@@ -98,7 +98,18 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   line, then read `.mc/<name>/stack.json` for URLs, the database DSN and the
   dev App id; tests read `stack.json` and never assume a port. Stop the stack
   with `mc dev stop [--name NAME] [--remove]`. `mc dev ghfake` stays the
-  process form of ghfake. `make e2e` arrives with #16.
+  process form of ghfake.
+- `make e2e` runs the real-stack M1 loop locally with
+  `go test -tags e2e -count=1 -timeout 20m -json ./e2e/...` piped through
+  `internal/tools/noskip`; the Makefile sets `pipefail`, so a failure or skip
+  exits non-zero. It starts stacks through `mc dev`, reads everything from
+  `stack.json`, observes the gate only through `GET /v1/events`, drives ghfake
+  through its REST and control APIs, and proves the SIGKILL restart scenario.
+  `e2e/` is behind `//go:build e2e`: `make check` only vets it and stays fast;
+  CI e2e runs wait for M4. On failure, allowlisted logs, state, SSE transcript,
+  HTTP trace and `mc audit verify` output are kept under `.mc/e2e-artifacts/`
+  after a secret scan; keys, sealed secrets, control tokens and Postgres data
+  are never copied.
 - Milestones M1 to M7 on GitHub follow the build order in the technical
   design.
 - This file is the single source of rules. Harness-specific files (such as

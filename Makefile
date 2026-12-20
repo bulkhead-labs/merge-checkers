@@ -3,7 +3,7 @@ SHELL := bash
 .NOTPARALLEL:
 export CGO_ENABLED := 0
 
-.PHONY: check fmt-check vet openapi sqlc sqlc-check api-gen api-check test fmt build race help
+.PHONY: check fmt-check vet openapi sqlc sqlc-check api-gen api-check test e2e fmt build race help
 
 OAPI_CODEGEN := github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.9.0
 
@@ -21,6 +21,7 @@ fmt-check:
 vet:
 	@echo "==> vet"
 	@go vet ./...
+	@go vet -tags e2e ./e2e/...
 
 openapi:
 	@echo "==> openapi"
@@ -53,6 +54,10 @@ test:
 	@echo "==> test"
 	@go test -json ./... | go run ./internal/tools/noskip
 
+e2e:
+	@echo "==> e2e"
+	@go test -tags e2e -count=1 -timeout 20m -json ./e2e/... | go run ./internal/tools/noskip
+
 fmt:
 	gofmt -w .
 
@@ -73,6 +78,7 @@ help:
 	@echo "  check  run formatting, vet, OpenAPI validation, sqlc drift, oapi-codegen drift and tests"
 	@echo "  sqlc   regenerate sqlc queries (pinned v1.31.1)"
 	@echo "  api-gen  regenerate the API server/models/client (pinned oapi-codegen v2.9.0)"
+	@echo "  e2e    run the real-stack e2e tests locally through mc dev"
 	@echo "  race   run tests with the race detector (CI-only; needs a C compiler)"
 	@echo "  fmt    rewrite Go files with gofmt"
 	@echo "  build  build bin/mc"
