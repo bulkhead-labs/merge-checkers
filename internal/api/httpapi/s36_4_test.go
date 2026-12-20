@@ -132,11 +132,11 @@ func TestS_36_4_JSONPageMatchesSSEAndCursors(t *testing.T) {
 		query string
 		code  apigen.ProblemCode
 	}{
-		{"after=7", apigen.InvalidCursor},
-		{"after=-1", apigen.InvalidParameter},
-		{"limit=0", apigen.InvalidParameter},
-		{"limit=501", apigen.InvalidParameter},
-		{"limit=abc", apigen.InvalidParameter},
+		{"after=7", apigen.ProblemCodeInvalidCursor},
+		{"after=-1", apigen.ProblemCodeInvalidParameter},
+		{"limit=0", apigen.ProblemCodeInvalidParameter},
+		{"limit=501", apigen.ProblemCodeInvalidParameter},
+		{"limit=abc", apigen.ProblemCodeInvalidParameter},
 	} {
 		resp := eventsRequest(t, ctx, srv.URL, token, tc.query, "application/json", "")
 		checkProblem(t, resp, http.StatusBadRequest, tc.code)
@@ -220,7 +220,7 @@ func TestS_36_4_NegotiationLimitRevocationAndNoStreamSlot(t *testing.T) {
 			}
 			resp := eventsRequest(t, rctx, srv.URL, token, "after=0", accept, "")
 			if tc.wantStatus != http.StatusOK {
-				checkProblem(t, resp, tc.wantStatus, apigen.NotAcceptable)
+				checkProblem(t, resp, tc.wantStatus, apigen.ProblemCodeNotAcceptable)
 				return
 			}
 			if resp.StatusCode != http.StatusOK {
@@ -241,7 +241,7 @@ func TestS_36_4_NegotiationLimitRevocationAndNoStreamSlot(t *testing.T) {
 
 	// limit with SSE is 400; JSON accepts it.
 	resp := eventsRequest(t, ctx, srv.URL, token, "limit=10", "text/event-stream", "")
-	checkProblem(t, resp, http.StatusBadRequest, apigen.InvalidParameter)
+	checkProblem(t, resp, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter)
 	resp = eventsRequest(t, ctx, srv.URL, token, "after=0&limit=2", "application/json", "")
 	page := decodeEventsPage(t, resp)
 	if len(page.Events) != 2 || page.Head != 3 || !page.More {
@@ -276,7 +276,7 @@ func TestS_36_4_NegotiationLimitRevocationAndNoStreamSlot(t *testing.T) {
 		t.Fatalf("RevokeToken: %v", err)
 	}
 	resp = eventsRequest(t, ctx, srv.URL, token, "", "application/json", "")
-	checkProblem(t, resp, http.StatusUnauthorized, apigen.Unauthenticated)
+	checkProblem(t, resp, http.StatusUnauthorized, apigen.ProblemCodeUnauthenticated)
 }
 
 func TestS_36_4_JSONChainInvalidIs500Problem(t *testing.T) {
@@ -309,7 +309,7 @@ func TestS_36_4_JSONChainInvalidIs500Problem(t *testing.T) {
 	if err := json.Unmarshal(body, &p); err != nil {
 		t.Fatalf("decode problem %q: %v", body, err)
 	}
-	if p.Code != apigen.ChainInvalid || p.Status != http.StatusInternalServerError {
+	if p.Code != apigen.ProblemCodeChainInvalid || p.Status != http.StatusInternalServerError {
 		t.Errorf("problem = %+v, want 500 chain_invalid", p)
 	}
 	if strings.Contains(string(body), `"events"`) || strings.Contains(string(body), "fixture.added") {

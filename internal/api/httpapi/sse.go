@@ -23,25 +23,25 @@ func (s *Server) StreamEvents(w http.ResponseWriter, r *http.Request, params api
 
 	after, ok := cursorParam(params)
 	if !ok {
-		writeProblem(w, http.StatusBadRequest, apigen.InvalidParameter, "invalid cursor parameter")
+		writeProblem(w, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter, "invalid cursor parameter")
 		return
 	}
 	format := negotiateEventsAccept(r.Header.Get("Accept"))
 	switch format {
 	case eventsFormatNone:
-		writeProblem(w, http.StatusNotAcceptable, apigen.NotAcceptable, "Accept must allow text/event-stream or application/json")
+		writeProblem(w, http.StatusNotAcceptable, apigen.ProblemCodeNotAcceptable, "Accept must allow text/event-stream or application/json")
 		return
 	case eventsFormatJSON:
 		s.serveEventsJSON(w, r, p, after, params)
 		return
 	}
 	if params.Limit != nil {
-		writeProblem(w, http.StatusBadRequest, apigen.InvalidParameter, "limit is only allowed for the JSON event page")
+		writeProblem(w, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter, "limit is only allowed for the JSON event page")
 		return
 	}
 	if !s.acquireStream() {
 		w.Header().Set("Retry-After", "1")
-		writeProblem(w, http.StatusServiceUnavailable, apigen.TooManyStreams, "too many concurrent event streams")
+		writeProblem(w, http.StatusServiceUnavailable, apigen.ProblemCodeTooManyStreams, "too many concurrent event streams")
 		return
 	}
 	defer s.releaseStream()
@@ -193,33 +193,41 @@ func writeServiceError(w http.ResponseWriter, err error) {
 	case errors.Is(err, api.ErrUnauthenticated):
 		unauthorized(w)
 	case errors.Is(err, api.ErrInsufficientScope):
-		writeProblem(w, http.StatusForbidden, apigen.InsufficientScope, "token scope does not allow this operation")
+		writeProblem(w, http.StatusForbidden, apigen.ProblemCodeInsufficientScope, "token scope does not allow this operation")
 	case errors.Is(err, api.ErrInvalidParameter):
-		writeProblem(w, http.StatusBadRequest, apigen.InvalidParameter, "invalid request parameter")
+		writeProblem(w, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter, "invalid request parameter")
 	case errors.Is(err, api.ErrInvalidCursor):
-		writeProblem(w, http.StatusBadRequest, apigen.InvalidCursor, "malformed or out-of-range cursor")
+		writeProblem(w, http.StatusBadRequest, apigen.ProblemCodeInvalidCursor, "malformed or out-of-range cursor")
 	case errors.Is(err, api.ErrNotFound):
-		writeProblem(w, http.StatusNotFound, apigen.NotFound, "not found")
+		writeProblem(w, http.StatusNotFound, apigen.ProblemCodeNotFound, "not found")
+	case errors.Is(err, api.ErrForbidden):
+		writeProblem(w, http.StatusForbidden, apigen.ProblemCodeForbidden, "caller is not allowed to perform this operation")
+	case errors.Is(err, api.ErrInvalidState):
+		writeProblem(w, http.StatusConflict, apigen.ProblemCodeInvalidState, "resource state does not allow this operation")
+	case errors.Is(err, api.ErrConflict):
+		writeProblem(w, http.StatusConflict, apigen.ProblemCodeConflict, "resource conflict")
+	case errors.Is(err, api.ErrNotImplemented):
+		writeProblem(w, http.StatusNotImplemented, apigen.ProblemCodeNotImplemented, "operation is not implemented")
 	case errors.Is(err, api.ErrChainInvalid):
-		writeProblem(w, http.StatusInternalServerError, apigen.ChainInvalid, "event log chain verification failed")
+		writeProblem(w, http.StatusInternalServerError, apigen.ProblemCodeChainInvalid, "event log chain verification failed")
 	default:
-		writeProblem(w, http.StatusInternalServerError, apigen.Internal, "internal error")
+		writeProblem(w, http.StatusInternalServerError, apigen.ProblemCodeInternal, "internal error")
 	}
 }
 
 func writeStreamError(w http.ResponseWriter, r *http.Request, opts Options, err error) {
 	status := http.StatusInternalServerError
-	code := apigen.Internal
+	code := apigen.ProblemCodeInternal
 	detail := "internal error"
 	switch {
 	case errors.Is(err, api.ErrUnauthenticated):
-		status, code, detail = http.StatusUnauthorized, apigen.Unauthenticated, "token is no longer valid"
+		status, code, detail = http.StatusUnauthorized, apigen.ProblemCodeUnauthenticated, "token is no longer valid"
 	case errors.Is(err, api.ErrInsufficientScope):
-		status, code, detail = http.StatusForbidden, apigen.InsufficientScope, "token scope no longer allows this operation"
+		status, code, detail = http.StatusForbidden, apigen.ProblemCodeInsufficientScope, "token scope no longer allows this operation"
 	case errors.Is(err, api.ErrInvalidCursor):
-		status, code, detail = http.StatusBadRequest, apigen.InvalidCursor, "malformed or out-of-range cursor"
+		status, code, detail = http.StatusBadRequest, apigen.ProblemCodeInvalidCursor, "malformed or out-of-range cursor"
 	case errors.Is(err, api.ErrChainInvalid):
-		status, code, detail = http.StatusInternalServerError, apigen.ChainInvalid, "event log chain verification failed"
+		status, code, detail = http.StatusInternalServerError, apigen.ProblemCodeChainInvalid, "event log chain verification failed"
 	}
 	body, merr := json.Marshal(problemBody(status, code, detail))
 	if merr != nil {

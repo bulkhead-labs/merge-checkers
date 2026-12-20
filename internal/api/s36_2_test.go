@@ -713,36 +713,33 @@ func TestS_36_2_PRDetailAndDecision(t *testing.T) {
 func TestS_36_2_SpecOperationsMatchGeneratedAndScopes(t *testing.T) {
 	doc := loadSpec(t)
 	base := strings.TrimSuffix(doc.Servers[0].URL, "/")
-	want := map[string]struct{ method, path string }{
-		"streamEvents": {"GET", base + "/events"},
-		"listPRs":      {"GET", base + "/prs"},
-		"getPR":        {"GET", base + "/prs/{owner}/{repo}/{number}"},
-		"getDecision":  {"GET", base + "/decisions/{decision_id}"},
-	}
 	table := api.OperationScopes()
-	if len(table) != len(want) {
-		t.Fatalf("scope table = %v, want %d ops", table, len(want))
-	}
-	for id, w := range want {
-		found := false
-		for path, item := range doc.Paths {
-			for method, op := range item {
-				if op.OperationID != id {
-					continue
-				}
-				found = true
-				if strings.ToUpper(method) != w.method || base+path != w.path {
-					t.Errorf("%s = %s %s, want %s %s", id, strings.ToUpper(method), base+path, w.method, w.path)
-				}
+	specByID := map[string]struct{ method, path string }{}
+	for path, item := range doc.Paths {
+		for method, op := range item {
+			if method != "get" && method != "post" && method != "put" && method != "patch" && method != "delete" {
+				continue
 			}
+			specByID[op.OperationID] = struct{ method, path string }{strings.ToUpper(method), base + path}
 		}
-		if !found {
-			t.Errorf("spec missing operation %s", id)
-		}
+	}
+	if len(table) != len(specByID) {
+		t.Fatalf("credential table has %d ops, spec has %d", len(table), len(specByID))
 	}
 	for method, op := range table {
-		if op.Scope != api.ScopeRead || op.Method != "GET" {
-			t.Errorf("table[%s] = %+v, want GET read", method, op)
+		spec, ok := specByID[op.ID]
+		if !ok {
+			t.Errorf("table[%s] names unknown operation %q", method, op.ID)
+			continue
+		}
+		if spec.method != op.Method || spec.path != op.Path {
+			t.Errorf("table[%s] = %s %s, spec has %s %s", method, op.Method, op.Path, spec.method, spec.path)
+		}
+		if !op.AllowsBearer() && op.BearerScope != "" {
+			t.Errorf("table[%s] has bearer scope %q but does not allow bearer", method, op.BearerScope)
+		}
+		if op.AllowsBearer() && !op.BearerScope.Valid() {
+			t.Errorf("table[%s] has invalid bearer scope %q", method, op.BearerScope)
 		}
 	}
 }

@@ -15,7 +15,7 @@ v0.1 is designed and its M1 walking skeleton is built.
 | [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first; UI scaffold in `web/` with pinned deps, committed openapi-typescript types, typed fetch client, embedded placeholder and CSP headers; Playwright 1.66.1 harness in `e2e/web/` (Chromium revision 1260) with Go `e2e/stack` bridge and virtual-authenticator spike |
 | [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key; ingest receiver, reconciler and the M1 flow are wired into `mc serve` and `mc worker` |
 | [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store and M1 flow projections built; River schema in goose |
-| [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE + JSON events, PR/decision read endpoints, host-only `mc token` CLI, MCP read and propose; keys never via token |
+| [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE + JSON events, PR/decision read endpoints, full M2 `/v1` contract (22 operations, bearer+session credential declarations, problem codes, `501 not_implemented` stubs), host-only `mc token` CLI, MCP read and propose; keys never via token |
 | [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake with ingest reads, trees/blobs, reviews, file cap and rate refusal, GitHub App user sign-in (OAuth + PKCE, `GET /user`, revoke), doctor report; `mc demo` built from a checkout |
 | [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, release bound to one commit |
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
@@ -525,6 +525,30 @@ and agents can do everything except the act that needs a key.
   responses keep their existing behavior. `mc serve` keeps `/webhooks/github`
   ahead of the UI fallback in its root mux, and `httpapi.Options.UIFS` lets
   tests inject a deterministic filesystem.
+- **Built in #47 (spec in [`docs/spec/api.md`](spec/api.md)):** the full M2
+  `/v1` contract landed in one PR: 22 operations (the 4 backed reads plus 18
+  declared sign-in/session, enrollment, key, release request and proposal
+  operations) with `bearer` (`mct_`, read/propose) and `session` (cookie
+  `__Host-mc_session`: `Secure; HttpOnly; SameSite=Strict; Path=/`, no
+  `Domain`, hash at rest; browser writes need exact `Origin` and
+  `http.CrossOriginProtection` #55; cookie and bearer are mutually exclusive)
+  security declarations; `x-mc-fresh-assertion: true` on
+  `approveReleaseRequest` and `approveProposal` whose body is only the
+  WebAuthn assertion over the server-computed digest; per-operation
+  `x-mc-error-codes` over an extended `Problem.code` enum adding `forbidden`,
+  `invalid_state`, `conflict` and `not_implemented`; optional
+  `Idempotency-Key` on every non-GET operation. `internal/api.LookupOperation`
+  holds the credential table (no bearer on approve, revoke, enroll, session or
+  other privileged operations; bearer reaches only reads and the two propose
+  starts), and `Server.Auth` refuses a valid bearer on any operation that does
+  not declare bearer with `403 insufficient_scope`. The 18 new handlers return
+  `501 not_implemented` problem+json with `Cache-Control: no-store` after the
+  credential gate and parameter checks, touching no state, keys or events;
+  path-only `405`/`Allow` fallbacks are generated from the table. Generated Go
+  (`internal/api/apigen/apigen.gen.go`) and TypeScript
+  (`web/src/api/schema.d.ts`) files were regenerated once so later M2 PRs
+  implement handlers without contract collisions; no migrations, events,
+  service methods or runtime behavior beyond the stubs were added.
 
 ## GitHub, ghfake and doctor
 
@@ -1385,6 +1409,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 | Date | Change | Why |
 | --- | --- | --- |
 | 2026-12-20 | Playwright harness and virtual-authenticator spike: new `e2e/web/` project with exact-pinned `playwright@1.66.1`, committed `package-lock.json` and Chromium revision **1260** (headless shell); `make web-e2e-deps` (`npm ci --ignore-scripts`), `make web-e2e-check` (`tsc --noEmit` only, in `make check`), `make e2e` depends on `web-e2e-deps` and the Go `e2e/stack` S-52-1 test runs `npx --no-install playwright test --reporter=json` as a bounded subprocess with only non-secret `MC_APP_URL`; pinned helper `e2e/web/tests/support/webauthn.ts` drives Chrome's virtual authenticator directly through CDP (`WebAuthn.enable`/`addVirtualAuthenticator`/`getCredentials`/`removeVirtualAuthenticator`/`disable`, CTAP2.1/internal, UV required, backup flags) with no third-party WebAuthn/CBOR library and no experimental Playwright WebAuthn API; spike proved AAGUID `01020304-0506-0708-0102-030405060708` (nonzero), resident/discoverable credentials with `userHandle`, UV failure `NotAllowedError`, all four BE/BS backup combinations, `none` attestation/ES256 P-256, 37-byte assertion authenticator data with no AT/ED/extensions and counter 1→2→3; bounded Playwright JSON/stdout/stderr registers through `devstacktest` artifact allowlist/secret scan while raw results/traces are never copied; CI's single `check` job `setup-node` cache also keys on `e2e/web/package-lock.json` and installs no browser; no production, UI, API, verifier or ghfake changes | #52 plan accepted by coordinator: exercises the design's Playwright virtual-authenticator tests already named in Keys and Build pipeline; local-only browser tests until M4, no auth UI (#59), no bypass or secrets |
+| 2026-12-20 | Full M2 `/v1` contract in one PR: 22 operations, `bearer` + `session` (`__Host-mc_session`, hash at rest, exact `Origin`/CSRF, mutually exclusive credentials) security declarations, `x-mc-fresh-assertion` on the two approve operations, per-operation `x-mc-error-codes` over `Problem.code` plus `forbidden`/`invalid_state`/`conflict`/`not_implemented`, optional `Idempotency-Key` on every non-GET operation, `501 not_implemented` stub handlers after the credential gate, router credential table refusing scoped tokens on non-bearer operations, and regenerated Go + TypeScript generated files landed once; pre-M2 GET-only/all-bearer contract tests updated/superseded; no migrations, events, service methods or runtime behavior beyond the stubs | #47 plan accepted by the coordinator: #46 resolved the API surface decisions (governance/delays configurable, app-only proposal approvals), so this lands the contract without new `needs-abdul` labels and lets #54-#59 implement behavior without generated-file collisions |
 | 2026-12-20 | UI scaffold: `web/` React + TypeScript Vite with exact-pinned deps, `.nvmrc`, committed `package-lock.json`, `npm ci --ignore-scripts`, committed `openapi-typescript` types `web/src/api/schema.d.ts` and a tiny typed fetch client; `make web-api-gen`, `make web-check` (drift + `tsc --noEmit` + Vitest, in `make check`), `make web` builds and copies into `internal/webui/assets/` beside the committed placeholder, `make build` depends on `web`; `internal/webui` serves the SPA or RFC 9457 `ui_not_built` (503) when `index.html` is absent, with CSP `default-src 'self'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` on every UI response; `httpapi.Options.UIFS` and root fallback compose the UI while `/v1` and `/webhooks/github` keep precedence; CI adds pinned `actions/setup-node` in the existing single `check` job | #51 plan accepted by the coordinator: stands up the UI stack the design already names, with no router/state/UI kit and no new screens, API contract, trust-boundary or keys changes; the placeholder keeps Go-only builds npm-free |
 | 2026-12-20 | Docs refreshed after M1: `mc dev` wording says all three roles are real and run by default (`--roles` picks a subset, `none` runs Postgres and ghfake only); `stack.json` docs say `app`/`signer` and `app_id` are omitted when those roles don't run; the SOPS open item records the measured M1 `bin/mc` (about 81 MiB unstripped, 56 MiB with `-s -w`) instead of the earlier size figure | #44: the M1 dogfood found the docs stale; the earlier figure predates the M1 roles. No behaviour change |
 | 2026-12-20 | ghfake checks App JWTs against GitHub's time rules: `exp` after now and at most 10 minutes ahead, `iat` at most 60 s ahead, and an older `iat` is fine while `exp` holds; the old `iat >= now-60` and `exp-iat <= 600` bounds are gone | #66: the old `iat` lower bound refused the signer's GitHub-shaped JWTs whenever a second boundary fell between signing and verifying, losing ingest triggers in CI |

@@ -46,6 +46,16 @@ paths:
             default: 100
       security:
         - bearer: [read]
+        - session: []
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - invalid_parameter
+        - invalid_cursor
+        - not_acceptable
+        - too_many_streams
+        - chain_invalid
+        - internal
       responses:
         '200':
           description: A text/event-stream of EventRecord messages, or a JSON page of EventRecord rows.
@@ -104,6 +114,13 @@ paths:
             enum: [deciding, held, pending, approved]
       security:
         - bearer: [read]
+        - session: []
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - invalid_parameter
+        - invalid_cursor
+        - internal
       responses:
         '200':
           description: A page of PR summaries ordered by latest decision opened_seq, newest first.
@@ -147,6 +164,14 @@ paths:
             minimum: 1
       security:
         - bearer: [read]
+        - session: []
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - invalid_parameter
+        - not_found
+        - chain_invalid
+        - internal
       responses:
         '200':
           description: The PR's latest snapshot, input and decision with recent history.
@@ -177,6 +202,14 @@ paths:
             pattern: '^[0-9a-f]{64}$'
       security:
         - bearer: [read]
+        - session: []
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - invalid_parameter
+        - not_found
+        - chain_invalid
+        - internal
       responses:
         '200':
           description: The decision with its verdicts and verification details.
@@ -190,12 +223,803 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /auth/sign-in/begin:
+    post:
+      operationId: beginSignIn
+      summary: Begin discoverable WebAuthn sign-in
+      description: |
+        Starts a username-less WebAuthn sign-in and returns a single-use
+        challenge_id with request options for navigator.credentials.get.
+        No credential is required.
+      security: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      x-mc-error-codes:
+        - invalid_parameter
+        - internal
+        - not_implemented
+      responses:
+        '200':
+          description: A sign-in challenge and WebAuthn request options.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignInBeginResponse'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /auth/sign-in/finish:
+    post:
+      operationId: finishSignIn
+      summary: Finish WebAuthn sign-in
+      description: |
+        Verifies the WebAuthn assertion for a sign-in challenge, creates a
+        browser session and sets the `__Host-mc_session` cookie (`Secure;
+        HttpOnly; SameSite=Strict; Path=/`, no `Domain`). Returns the signed-in
+        person and the session's absolute expiry.
+      security: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignInFinishRequest'
+      x-mc-error-codes:
+        - unauthenticated
+        - invalid_parameter
+        - internal
+        - not_implemented
+      responses:
+        '200':
+          description: The signed-in session; the session cookie is set.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /session:
+    get:
+      operationId: getSession
+      summary: Get the current browser session
+      description: Returns the current person and the session's absolute expiry.
+      security:
+        - session: []
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - internal
+        - not_implemented
+      responses:
+        '200':
+          description: The current session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    delete:
+      operationId: endSession
+      summary: End the browser session
+      description: |
+        Signs out: requires an exact Origin match and cross-origin protection,
+        clears the session cookie and ends the session.
+      security:
+        - session: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - forbidden
+        - internal
+        - not_implemented
+      responses:
+        '204':
+          description: Session ended; the session cookie is cleared.
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /enroll/github/start:
+    post:
+      operationId: beginEnrollGitHubLink
+      summary: Begin linking a GitHub account during enrollment
+      description: |
+        Starts the GitHub OAuth link step for an approved person using a
+        one-time enrollment invite token in the body (never a path or query
+        parameter). Returns the GitHub authorize URL; state and PKCE verifier
+        live in the `__Host-mc_oauth` cookie.
+      security: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnrollGitHubStartRequest'
+      x-mc-error-codes:
+        - unauthenticated
+        - invalid_parameter
+        - internal
+        - not_implemented
+      responses:
+        '200':
+          description: The GitHub authorize URL to open in the browser.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnrollGitHubStartResponse'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /enroll/github/finish:
+    post:
+      operationId: finishEnrollGitHubLink
+      summary: Finish linking a GitHub account during enrollment
+      description: |
+        Exchanges the GitHub OAuth code and links the GitHub account to the
+        approved person. The GitHub user id must match the approved person.
+      security: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnrollGitHubFinishRequest'
+      x-mc-error-codes:
+        - unauthenticated
+        - invalid_parameter
+        - forbidden
+        - internal
+        - not_implemented
+      responses:
+        '200':
+          description: The person with the linked GitHub account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnrollGitHubFinishResponse'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /enroll/invites:
+    post:
+      operationId: createEnrollInvite
+      summary: Create a one-time enrollment invite
+      description: |
+        Creates a short-lived, one-time enrollment invite for an approved
+        `key.enroll` proposal. The invite URL is returned once and carries the
+        token in the fragment, never in a path, query or log.
+      security:
+        - session: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnrollInviteCreateRequest'
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - invalid_parameter
+        - not_found
+        - invalid_state
+        - internal
+        - not_implemented
+      responses:
+        '201':
+          description: The new one-time enrollment invite.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnrollmentInvite'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /enroll/redeem:
+    post:
+      operationId: redeemEnrollInvite
+      summary: Redeem a one-time enrollment invite
+      description: |
+        Redeems an enrollment invite token from the body and returns the
+        person info, challenge_id and WebAuthn creation options for
+        navigator.credentials.create.
+      security: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnrollRedeemRequest'
+      x-mc-error-codes:
+        - unauthenticated
+        - invalid_parameter
+        - internal
+        - not_implemented
+      responses:
+        '200':
+          description: Invite details and WebAuthn creation options.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnrollRedeemResponse'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /enroll/register:
+    post:
+      operationId: finishEnroll
+      summary: Finish enrollment with a WebAuthn registration
+      description: |
+        Verifies the WebAuthn attestation for the invite's creation challenge,
+        creates the person's credential and returns the enrolled person and
+        credential. The invite token is accepted only in the body.
+      security: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnrollRegisterRequest'
+      x-mc-error-codes:
+        - unauthenticated
+        - invalid_parameter
+        - forbidden
+        - conflict
+        - internal
+        - not_implemented
+      responses:
+        '201':
+          description: The enrolled person and credential.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnrollRegisterResponse'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /keys:
+    get:
+      operationId: listKeys
+      summary: List enrolled keys
+      description: Lists the org's enrolled credentials with status and usable-after times.
+      security:
+        - bearer: [read]
+        - session: []
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - internal
+        - not_implemented
+      responses:
+        '200':
+          description: The org's credentials.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KeyList'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /keys/{credential_id}/revoke:
+    post:
+      operationId: revokeKey
+      summary: Request revocation of an enrolled key
+      description: |
+        Creates (or returns the existing open) `key.revoke` proposal for the
+        credential. Revocation takes effect only when the proposal is approved
+        with fresh WebAuthn assertions; no bearer token can revoke a key.
+      security:
+        - session: []
+      parameters:
+        - name: credential_id
+          in: path
+          required: true
+          description: WebAuthn credential id (base64url, no padding).
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9_-]{1,1365}$'
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - invalid_parameter
+        - not_found
+        - invalid_state
+        - conflict
+        - internal
+        - not_implemented
+      responses:
+        '200':
+          description: The existing open key.revoke proposal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Proposal'
+        '201':
+          description: A new key.revoke proposal; approval revokes the key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Proposal'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /release-requests:
+    post:
+      operationId: createReleaseRequest
+      summary: Create or fetch a release request for a held decision
+      description: |
+        Creates a pending release request for a decision (or returns the
+        existing one) with the exact action, digest, display text and
+        approve_url. Only approving the request with a fresh WebAuthn
+        assertion releases. A bearer token can start a request but never
+        approve it.
+      security:
+        - bearer: [propose]
+        - session: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - decision_id
+              properties:
+                decision_id:
+                  type: string
+                  pattern: '^[0-9a-f]{64}$'
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - invalid_parameter
+        - not_found
+        - invalid_state
+        - conflict
+        - internal
+        - not_implemented
+      responses:
+        '200':
+          description: The existing open release request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReleaseRequest'
+        '201':
+          description: A new release request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReleaseRequest'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /release-requests/{request_id}:
+    get:
+      operationId: getReleaseRequest
+      summary: Get a release request
+      description: Returns the release request with its action, digest, display text, approvals and quorum state.
+      security:
+        - bearer: [read]
+        - session: []
+      parameters:
+        - name: request_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^rrq_[0-9a-f]{32}$'
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - invalid_parameter
+        - not_found
+        - internal
+        - not_implemented
+      responses:
+        '200':
+          description: The release request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReleaseRequest'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /release-requests/{request_id}/approve:
+    post:
+      operationId: approveReleaseRequest
+      summary: Approve a release request with a fresh WebAuthn assertion
+      description: |
+        Verifies a fresh WebAuthn assertion over the server-computed action
+        digest and records one release.recorded event for this approval. The
+        request body is only the assertion; the action is never client-supplied.
+        Session and fresh assertion only; no bearer token is accepted.
+      security:
+        - session: []
+      x-mc-fresh-assertion: true
+      parameters:
+        - name: request_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^rrq_[0-9a-f]{32}$'
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssertionApprovalRequest'
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - forbidden
+        - invalid_parameter
+        - not_found
+        - invalid_state
+        - conflict
+        - internal
+        - not_implemented
+      responses:
+        '200':
+          description: The release request after this approval.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReleaseRequest'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /proposals:
+    post:
+      operationId: createProposal
+      summary: Create a proposal for a settings or key change
+      description: |
+        Creates a proposal (or returns the existing one) with the exact action,
+        digest, display text, base policy hash, applies_at and approve_url.
+        It stays pending until approvals are recorded with fresh WebAuthn
+        assertions; a bearer token can start a proposal but never approve it.
+      security:
+        - bearer: [propose]
+        - session: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProposalRequest'
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - invalid_parameter
+        - invalid_state
+        - conflict
+        - internal
+        - not_implemented
+      responses:
+        '200':
+          description: The existing open proposal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Proposal'
+        '201':
+          description: A new proposal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Proposal'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    get:
+      operationId: listProposals
+      summary: List proposals
+      description: Lists proposals newest first with cursor paging.
+      security:
+        - bearer: [read]
+        - session: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1-100 (default 50).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque next_cursor from the previous page.
+          schema:
+            type: string
+        - name: status
+          in: query
+          required: false
+          description: Filter by proposal status.
+          schema:
+            type: string
+            enum: [pending, approved, applied, expired, superseded]
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - invalid_parameter
+        - invalid_cursor
+        - internal
+        - not_implemented
+      responses:
+        '200':
+          description: A page of proposal summaries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProposalList'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /proposals/{proposal_id}:
+    get:
+      operationId: getProposal
+      summary: Get a proposal
+      description: Returns a proposal with its action, digest, display text, approvals and quorum state.
+      security:
+        - bearer: [read]
+        - session: []
+      parameters:
+        - name: proposal_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^prp_[0-9a-f]{32}$'
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - invalid_parameter
+        - not_found
+        - internal
+        - not_implemented
+      responses:
+        '200':
+          description: The proposal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Proposal'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /proposals/{proposal_id}/approve:
+    post:
+      operationId: approveProposal
+      summary: Approve a proposal with a fresh WebAuthn assertion
+      description: |
+        Verifies a fresh WebAuthn assertion over the server-computed proposal
+        digest. A stale base policy hash is 409 invalid_state; replaying a
+        nonce is 409 conflict. The request body is only the assertion; the
+        action is never client-supplied. Session and fresh assertion only; no
+        bearer token is accepted.
+      security:
+        - session: []
+      x-mc-fresh-assertion: true
+      parameters:
+        - name: proposal_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^prp_[0-9a-f]{32}$'
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssertionApprovalRequest'
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - forbidden
+        - invalid_parameter
+        - not_found
+        - invalid_state
+        - conflict
+        - internal
+        - not_implemented
+      responses:
+        '200':
+          description: The proposal after this approval.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Proposal'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
 components:
   securitySchemes:
     bearer:
       type: http
       scheme: bearer
       description: Scoped Merge Checkers API token (`mct_` prefix).
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-mc_session
+      description: |
+        Browser session cookie created by WebAuthn sign-in (`finishSignIn`),
+        stored only as a hash at rest. Attributes: `Secure; HttpOnly;
+        SameSite=Strict; Path=/`, no `Domain`. Browser cookie writes require
+        an exact `Origin` match and cross-origin protection, and a request
+        sends only a cookie or a bearer token, never both.
   schemas:
     EventRecord:
       type: object
@@ -592,6 +1416,795 @@ components:
             $ref: '#/components/schemas/DecisionSummary'
         history_truncated:
           type: boolean
+    PersonRole:
+      type: string
+      description: A person's role in the org.
+      enum: [admin, member]
+    PersonSummary:
+      type: object
+      description: Minimal person reference used on invite and list views.
+      required:
+        - person_id
+        - github_login
+      properties:
+        person_id:
+          type: string
+          pattern: '^per_[0-9a-f]{32}$'
+        github_login:
+          type: string
+    Person:
+      type: object
+      description: A person in the org with their linked GitHub identity and roles.
+      required:
+        - person_id
+        - github_login
+        - github_id
+        - roles
+      properties:
+        person_id:
+          type: string
+          pattern: '^per_[0-9a-f]{32}$'
+        github_login:
+          type: string
+        github_id:
+          type: [integer, 'null']
+          format: int64
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/PersonRole'
+    Session:
+      type: object
+      description: A signed-in browser session.
+      required:
+        - person
+        - expires_at
+      properties:
+        person:
+          $ref: '#/components/schemas/Person'
+        expires_at:
+          type: string
+          format: date-time
+          description: Absolute session expiry.
+    WebAuthnAssertion:
+      type: object
+      description: A WebAuthn assertion; binary fields are unpadded base64url.
+      required:
+        - credential_id
+        - authenticator_data
+        - client_data_json
+        - signature
+      properties:
+        credential_id:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{1,1365}$'
+        authenticator_data:
+          type: string
+          pattern: '^[A-Za-z0-9_-]+$'
+        client_data_json:
+          type: string
+          pattern: '^[A-Za-z0-9_-]+$'
+        signature:
+          type: string
+          pattern: '^[A-Za-z0-9_-]+$'
+        user_handle:
+          type: string
+          pattern: '^[A-Za-z0-9_-]*$'
+    WebAuthnAttestation:
+      type: object
+      description: A WebAuthn attestation from registration; binary fields are unpadded base64url.
+      required:
+        - credential_id
+        - client_data_json
+        - attestation_object
+      properties:
+        credential_id:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{1,1365}$'
+        client_data_json:
+          type: string
+          pattern: '^[A-Za-z0-9_-]+$'
+        attestation_object:
+          type: string
+          pattern: '^[A-Za-z0-9_-]+$'
+        transports:
+          type: array
+          items:
+            type: string
+            enum: [usb, nfc, ble, internal]
+    WebAuthnRequestOptions:
+      type: object
+      description: Request options the UI maps to navigator.credentials.get.
+      required:
+        - challenge
+        - rp_id
+        - timeout_ms
+        - user_verification
+      properties:
+        challenge:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+        rp_id:
+          type: string
+        timeout_ms:
+          type: integer
+          minimum: 1
+        user_verification:
+          type: string
+          enum: [required]
+        allow_credential_ids:
+          type: array
+          items:
+            type: string
+            pattern: '^[A-Za-z0-9_-]{1,1365}$'
+    WebAuthnCreationOptions:
+      type: object
+      description: Creation options the UI maps to navigator.credentials.create.
+      required:
+        - challenge
+        - rp_id
+        - rp_name
+        - user_id
+        - user_name
+        - user_display_name
+        - timeout_ms
+        - attestation
+        - resident_key
+        - user_verification
+        - exclude_credential_ids
+      properties:
+        challenge:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+        rp_id:
+          type: string
+        rp_name:
+          type: string
+        user_id:
+          type: string
+        user_name:
+          type: string
+        user_display_name:
+          type: string
+        timeout_ms:
+          type: integer
+          minimum: 1
+        attestation:
+          type: string
+          enum: [none]
+        resident_key:
+          type: string
+          enum: [required]
+        user_verification:
+          type: string
+          enum: [required]
+        exclude_credential_ids:
+          type: array
+          items:
+            type: string
+            pattern: '^[A-Za-z0-9_-]{1,1365}$'
+    SignInBeginResponse:
+      type: object
+      description: A discovered-credential sign-in challenge.
+      required:
+        - challenge_id
+        - options
+      properties:
+        challenge_id:
+          type: string
+          pattern: '^chl_[0-9a-f]{32}$'
+        options:
+          $ref: '#/components/schemas/WebAuthnRequestOptions'
+    SignInFinishRequest:
+      type: object
+      description: The assertion finishing a sign-in challenge.
+      required:
+        - assertion
+      properties:
+        assertion:
+          $ref: '#/components/schemas/WebAuthnAssertion'
+    InviteToken:
+      type: string
+      description: |
+        One-time enrollment invite token: 32 random bytes as unpadded base64url
+        (43 characters). Sent only in the invite URL fragment and request
+        bodies, never in paths, query strings or logs.
+      pattern: '^[A-Za-z0-9_-]{43}$'
+    EnrollGitHubStartRequest:
+      type: object
+      required:
+        - invite_token
+      properties:
+        invite_token:
+          $ref: '#/components/schemas/InviteToken'
+    EnrollGitHubStartResponse:
+      type: object
+      required:
+        - authorize_url
+      properties:
+        authorize_url:
+          type: string
+          format: uri
+    EnrollGitHubFinishRequest:
+      type: object
+      required:
+        - invite_token
+        - code
+        - state
+      properties:
+        invite_token:
+          $ref: '#/components/schemas/InviteToken'
+        code:
+          type: string
+          minLength: 1
+        state:
+          type: string
+          minLength: 1
+    EnrollGitHubFinishResponse:
+      type: object
+      required:
+        - person
+      properties:
+        person:
+          $ref: '#/components/schemas/Person'
+    EnrollInviteCreateRequest:
+      type: object
+      description: Create an enrollment invite for an approved key.enroll proposal.
+      required:
+        - proposal_id
+      properties:
+        proposal_id:
+          type: string
+          pattern: '^prp_[0-9a-f]{32}$'
+    EnrollmentInvite:
+      type: object
+      required:
+        - invite_id
+        - url
+        - expires_at
+        - person
+      properties:
+        invite_id:
+          type: string
+          pattern: '^inv_[0-9a-f]{32}$'
+        url:
+          type: string
+          description: Invite URL with the token in a `#token=` fragment; shown once.
+        expires_at:
+          type: string
+          format: date-time
+        person:
+          $ref: '#/components/schemas/PersonSummary'
+    EnrollRedeemRequest:
+      type: object
+      required:
+        - invite_token
+      properties:
+        invite_token:
+          $ref: '#/components/schemas/InviteToken'
+    EnrollRedeemResponse:
+      type: object
+      required:
+        - person
+        - expires_at
+        - challenge_id
+        - options
+      properties:
+        person:
+          $ref: '#/components/schemas/PersonSummary'
+        expires_at:
+          type: string
+          format: date-time
+        challenge_id:
+          type: string
+          pattern: '^chl_[0-9a-f]{32}$'
+        options:
+          $ref: '#/components/schemas/WebAuthnCreationOptions'
+    EnrollRegisterRequest:
+      type: object
+      required:
+        - invite_token
+        - challenge_id
+        - attestation
+      properties:
+        invite_token:
+          $ref: '#/components/schemas/InviteToken'
+        challenge_id:
+          type: string
+          pattern: '^chl_[0-9a-f]{32}$'
+        attestation:
+          $ref: '#/components/schemas/WebAuthnAttestation'
+    CredentialSummary:
+      type: object
+      description: An enrolled WebAuthn credential.
+      required:
+        - credential_id
+        - person
+        - algorithm
+        - aaguid
+        - backup_eligible
+        - sign_count
+        - enrolled_at
+        - usable_after
+        - status
+        - revoked_at
+      properties:
+        credential_id:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{1,1365}$'
+        person:
+          $ref: '#/components/schemas/PersonSummary'
+        algorithm:
+          type: string
+          enum: [ES256]
+        aaguid:
+          type: string
+        backup_eligible:
+          type: boolean
+        sign_count:
+          type: integer
+          format: int64
+          minimum: 0
+        enrolled_at:
+          type: string
+          format: date-time
+        usable_after:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [active, revoked]
+        revoked_at:
+          type: [string, 'null']
+    EnrollRegisterResponse:
+      type: object
+      required:
+        - person
+        - credential
+      properties:
+        person:
+          $ref: '#/components/schemas/Person'
+        credential:
+          $ref: '#/components/schemas/CredentialSummary'
+    KeyList:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CredentialSummary'
+    AssertionApprovalRequest:
+      type: object
+      description: A fresh WebAuthn assertion approving a stored release request or proposal.
+      required:
+        - assertion
+      properties:
+        assertion:
+          $ref: '#/components/schemas/WebAuthnAssertion'
+    Approval:
+      type: object
+      description: One recorded approval signature over a release request or proposal.
+      required:
+        - person_id
+        - credential_id
+        - signed_at
+        - seq
+      properties:
+        person_id:
+          type: string
+          pattern: '^per_[0-9a-f]{32}$'
+        credential_id:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{1,1365}$'
+        signed_at:
+          type: string
+          format: date-time
+        seq:
+          type: integer
+          format: int64
+          minimum: 1
+    QuorumState:
+      type: object
+      required:
+        - required_people
+        - approved_people
+        - satisfied
+      properties:
+        required_people:
+          type: integer
+          minimum: 1
+        approved_people:
+          type: integer
+          minimum: 0
+        satisfied:
+          type: boolean
+    ReleaseAction:
+      type: object
+      description: Mirrors engine.ReleaseAction; exactly what a release signs.
+      required:
+        - action
+        - org
+        - repo
+        - pr
+        - head
+        - base
+        - decision
+        - policy_hash
+        - nonce
+        - expires
+      properties:
+        action:
+          type: string
+          enum: [release]
+        org:
+          type: string
+        repo:
+          type: string
+        pr:
+          type: integer
+          format: int64
+          minimum: 1
+        head:
+          type: string
+        base:
+          type: string
+        decision:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        policy_hash:
+          type: string
+        nonce:
+          type: string
+        expires:
+          type: integer
+          format: int64
+    ReleaseRequest:
+      type: object
+      description: A two-phase release request; approving with a fresh assertion records a release.
+      required:
+        - release_request_id
+        - action
+        - digest
+        - display
+        - approve_url
+        - created_at
+        - expires_at
+        - status
+        - approvals
+        - quorum
+      properties:
+        release_request_id:
+          type: string
+          pattern: '^rrq_[0-9a-f]{32}$'
+        action:
+          $ref: '#/components/schemas/ReleaseAction'
+        digest:
+          type: string
+          description: Unpadded base64url of the 32-byte JCS action digest.
+          pattern: '^[A-Za-z0-9_-]{43}$'
+        display:
+          type: string
+          description: Server-rendered defensive display text of exactly what is signed.
+        approve_url:
+          type: string
+          description: UI approval route; absolute or origin-relative.
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [open, released, expired, superseded]
+        approvals:
+          type: array
+          items:
+            $ref: '#/components/schemas/Approval'
+        quorum:
+          $ref: '#/components/schemas/QuorumState'
+    PolicyCheck:
+      type: object
+      description: One check entry in engine.Policy.
+      required:
+        - id
+        - mode
+        - weight
+        - class_weights
+      properties:
+        id:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9-]{0,62}$'
+        mode:
+          type: string
+          enum: [required, advisory]
+        weight:
+          type: integer
+          minimum: 1
+          maximum: 1000
+        class_weights:
+          type: [object, 'null']
+          additionalProperties:
+            type: integer
+            minimum: 1
+            maximum: 1000
+    PolicyThresholds:
+      type: object
+      required:
+        - hold
+        - pass
+      properties:
+        hold:
+          type: integer
+          minimum: 1
+        pass:
+          type: integer
+          minimum: 1
+    PolicyReleaseRule:
+      type: object
+      required:
+        - required
+        - approvers
+        - allow_initiators
+        - allow_synced_passkeys
+        - aaguids
+      properties:
+        required:
+          type: integer
+          minimum: 1
+        approvers:
+          type: array
+          items:
+            type: string
+        allow_initiators:
+          type: boolean
+        allow_synced_passkeys:
+          type: boolean
+        aaguids:
+          type: array
+          items:
+            type: string
+    PolicyGovernance:
+      type: object
+      description: |
+        Optional governance block per the M2 decisions (#46): admins,
+        admin quorum and the configurable enrollment change delays. Omitted
+        fields or zero values disable the delay / let implementation defaults
+        and #58 tune them.
+      properties:
+        admins:
+          type: array
+          items:
+            type: string
+        admin_quorum:
+          type: integer
+          minimum: 0
+        enrollment_delay_seconds:
+          type: integer
+          minimum: 0
+        change_delay_seconds:
+          type: integer
+          minimum: 0
+    PolicyDocument:
+      type: object
+      description: Mirrors engine.Policy JSON plus the optional governance block.
+      required:
+        - checks
+        - thresholds
+        - release
+      properties:
+        checks:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicyCheck'
+        thresholds:
+          type: object
+          required:
+            - ordinary
+            - sensitive
+            - privileged
+          properties:
+            ordinary:
+              $ref: '#/components/schemas/PolicyThresholds'
+            sensitive:
+              $ref: '#/components/schemas/PolicyThresholds'
+            privileged:
+              $ref: '#/components/schemas/PolicyThresholds'
+        release:
+          $ref: '#/components/schemas/PolicyReleaseRule'
+        class_paths:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        repos:
+          type: array
+          items:
+            type: string
+        governance:
+          $ref: '#/components/schemas/PolicyGovernance'
+    PolicyChangeAction:
+      type: object
+      required:
+        - type
+        - policy
+      properties:
+        type:
+          type: string
+          enum: [policy.change]
+        policy:
+          $ref: '#/components/schemas/PolicyDocument'
+    PersonAddAction:
+      type: object
+      required:
+        - type
+        - github_login
+        - roles
+      properties:
+        type:
+          type: string
+          enum: [person.add]
+        github_login:
+          type: string
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/PersonRole'
+    KeyEnrollAction:
+      type: object
+      required:
+        - type
+        - person_id
+      properties:
+        type:
+          type: string
+          enum: [key.enroll]
+        person_id:
+          type: string
+          pattern: '^per_[0-9a-f]{32}$'
+    KeyRevokeAction:
+      type: object
+      required:
+        - type
+        - credential_id
+      properties:
+        type:
+          type: string
+          enum: [key.revoke]
+        credential_id:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{1,1365}$'
+    ProposalAction:
+      description: Discriminated union of proposal actions by `type`.
+      oneOf:
+        - $ref: '#/components/schemas/PolicyChangeAction'
+        - $ref: '#/components/schemas/PersonAddAction'
+        - $ref: '#/components/schemas/KeyEnrollAction'
+        - $ref: '#/components/schemas/KeyRevokeAction'
+      discriminator:
+        propertyName: type
+        mapping:
+          policy.change: '#/components/schemas/PolicyChangeAction'
+          person.add: '#/components/schemas/PersonAddAction'
+          key.enroll: '#/components/schemas/KeyEnrollAction'
+          key.revoke: '#/components/schemas/KeyRevokeAction'
+    CreateProposalRequest:
+      type: object
+      required:
+        - action
+      properties:
+        action:
+          $ref: '#/components/schemas/ProposalAction'
+    Proposal:
+      type: object
+      description: A settings or key change proposal awaiting approvals and its delay.
+      required:
+        - proposal_id
+        - action
+        - digest
+        - display
+        - base_policy_hash
+        - applies_at
+        - expires_at
+        - created_at
+        - status
+        - approvals
+        - quorum
+        - approve_url
+      properties:
+        proposal_id:
+          type: string
+          pattern: '^prp_[0-9a-f]{32}$'
+        action:
+          $ref: '#/components/schemas/ProposalAction'
+        digest:
+          type: string
+          description: Unpadded base64url of the 32-byte JCS proposal digest.
+          pattern: '^[A-Za-z0-9_-]{43}$'
+        display:
+          type: string
+          description: Server-rendered defensive display text of the exact change.
+        base_policy_hash:
+          type: string
+        applies_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [pending, approved, applied, expired, superseded]
+        approvals:
+          type: array
+          items:
+            $ref: '#/components/schemas/Approval'
+        quorum:
+          $ref: '#/components/schemas/QuorumState'
+        approve_url:
+          type: string
+          description: UI approval route; absolute or origin-relative.
+    ProposalSummary:
+      type: object
+      required:
+        - proposal_id
+        - action
+        - digest
+        - display
+        - base_policy_hash
+        - applies_at
+        - expires_at
+        - created_at
+        - status
+        - quorum
+        - approve_url
+      properties:
+        proposal_id:
+          type: string
+          pattern: '^prp_[0-9a-f]{32}$'
+        action:
+          $ref: '#/components/schemas/ProposalAction'
+        digest:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+        display:
+          type: string
+        base_policy_hash:
+          type: string
+        applies_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [pending, approved, applied, expired, superseded]
+        quorum:
+          $ref: '#/components/schemas/QuorumState'
+        approve_url:
+          type: string
+    ProposalList:
+      type: object
+      required:
+        - items
+        - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProposalSummary'
+        next_cursor:
+          type: [string, 'null']
     Problem:
       type: object
       description: An RFC 9457 problem+json error body with a stable callers' code.
@@ -615,11 +2228,15 @@ components:
           enum:
             - unauthenticated
             - insufficient_scope
+            - forbidden
             - invalid_parameter
             - invalid_cursor
             - not_found
+            - invalid_state
+            - conflict
             - method_not_allowed
             - not_acceptable
             - too_many_streams
+            - not_implemented
             - internal
             - chain_invalid

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -90,30 +91,84 @@ func PrincipalFromContext(ctx context.Context) (api.Principal, bool) {
 	return p, ok
 }
 
-// Auth authenticates the bearer token on every /v1 request before routing or
-// parameter binding, stores the Principal in the request context, and refuses
-// an operation whose table scope the token lacks.
+// sessionKey marks a context that already carries an authenticated browser
+// session. Until #55 verifies the __Host-mc_session cookie nothing in
+// production populates it; in-package tests inject it to exercise the
+// session-only route stubs behind the real credential gate. No HTTP input can
+// set a context value, so this is not a request-reachable bypass.
+type sessionKey struct{}
+
+func hasSession(ctx context.Context) bool {
+	v, _ := ctx.Value(sessionKey{}).(bool)
+	return v
+}
+
+// Auth authenticates and authorizes every /v1 request before routing or
+// parameter binding. It looks up the matched operation in the credential
+// table: operations declaring no credential are public; operations declaring
+// only session reject a bearer with 403 insufficient_scope and require the
+// session seam; operations declaring bearer accept a valid token with enough
+// scope (or a session until #55 wires cookies). A valid bearer presented to
+// an operation that does not declare bearer is always 403 insufficient_scope;
+// a missing, malformed, expired or revoked bearer is 401 unauthenticated.
 func (s *Server) Auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token, ok := bearerToken(r)
-		if !ok {
+		op, known := api.LookupOperation(r.Method, r.URL.Path)
+		hasAuth := len(r.Header.Values("Authorization")) > 0
+		var (
+			principal api.Principal
+			authErr   error
+		)
+		if hasAuth {
+			token, ok := bearerToken(r)
+			if !ok {
+				authErr = api.ErrUnauthenticated
+			} else {
+				principal, authErr = s.authenticator.Authenticate(r.Context(), token)
+			}
+			if authErr != nil {
+				if errors.Is(authErr, api.ErrUnauthenticated) {
+					unauthorized(w)
+					return
+				}
+				writeProblem(w, http.StatusInternalServerError, apigen.ProblemCodeInternal, "internal error")
+				return
+			}
+		}
+
+		if known {
+			if hasAuth {
+				if !op.AllowsBearer() || !principal.Scope.Allows(op.BearerScope) {
+					writeProblem(w, http.StatusForbidden, apigen.ProblemCodeInsufficientScope, "token scope does not allow this operation")
+					return
+				}
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, principal)))
+				return
+			}
+			if op.Public() {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if op.AllowsSession() && hasSession(r.Context()) {
+				next.ServeHTTP(w, r)
+				return
+			}
 			unauthorized(w)
 			return
 		}
-		p, err := s.authenticator.Authenticate(r.Context(), token)
-		if err != nil {
-			if errors.Is(err, api.ErrUnauthenticated) {
-				unauthorized(w)
-				return
-			}
-			writeProblem(w, http.StatusInternalServerError, apigen.Internal, "internal error")
+
+		// No operation matches this method+path (an unknown path, a wrong
+		// method, or a synthetic route): authenticate any bearer as before and
+		// let the mux produce 404/405 or the synthetic handler.
+		if hasAuth {
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, principal)))
 			return
 		}
-		if scope, known := api.RequiredScope(r.Method, r.URL.Path); known && !p.Scope.Allows(scope) {
-			writeProblem(w, http.StatusForbidden, apigen.InsufficientScope, "token scope does not allow this operation")
+		if hasSession(r.Context()) {
+			next.ServeHTTP(w, r)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))
+		unauthorized(w)
 	})
 }
 
@@ -129,7 +184,7 @@ func (s *Server) RequireScope(required api.Scope, next http.Handler) http.Handle
 			return
 		}
 		if !p.Scope.Allows(required) {
-			writeProblem(w, http.StatusForbidden, apigen.InsufficientScope, "token scope does not allow this operation")
+			writeProblem(w, http.StatusForbidden, apigen.ProblemCodeInsufficientScope, "token scope does not allow this operation")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -150,7 +205,7 @@ func bearerToken(r *http.Request) (string, bool) {
 
 func unauthorized(w http.ResponseWriter) {
 	w.Header().Set("WWW-Authenticate", "Bearer")
-	writeProblem(w, http.StatusUnauthorized, apigen.Unauthenticated, "authentication required")
+	writeProblem(w, http.StatusUnauthorized, apigen.ProblemCodeUnauthenticated, "authentication required")
 }
 
 // Handler returns the root handler serving /v1 with bearer authentication
@@ -163,21 +218,45 @@ func (s *Server) Handler() http.Handler {
 		ErrorHandlerFunc: generatedParamError,
 	})
 	// The generated mux only registers method-qualified operation patterns.
-	// Path-only fallbacks turn method mismatches and unknown paths into
-	// problem+json responses.
-	for _, pattern := range []string{
-		"/v1/events",
-		"/v1/prs",
-		"/v1/prs/{owner}/{repo}/{number}",
-		"/v1/decisions/{decision_id}",
-	} {
+	// Path-only fallbacks generated from the credential table turn method
+	// mismatches and unknown paths into problem+json responses with an exact
+	// Allow header covering every operation declared for the path.
+	byPath := map[string]map[string]bool{}
+	for _, op := range api.OperationScopes() {
+		if byPath[op.Path] == nil {
+			byPath[op.Path] = map[string]bool{}
+		}
+		byPath[op.Path][op.Method] = true
+	}
+	patterns := make([]string, 0, len(byPath))
+	for pattern := range byPath {
+		patterns = append(patterns, pattern)
+	}
+	sort.Strings(patterns)
+	methodOrder := []string{
+		http.MethodGet,
+		http.MethodPost,
+		http.MethodPut,
+		http.MethodPatch,
+		http.MethodDelete,
+		http.MethodHead,
+		http.MethodOptions,
+	}
+	for _, pattern := range patterns {
+		allowed := make([]string, 0, len(byPath[pattern]))
+		for _, method := range methodOrder {
+			if byPath[pattern][method] {
+				allowed = append(allowed, method)
+			}
+		}
+		allow := strings.Join(allowed, ", ")
 		apiMux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Allow", http.MethodGet)
-			writeProblem(w, http.StatusMethodNotAllowed, apigen.MethodNotAllowed, "method not allowed")
+			w.Header().Set("Allow", allow)
+			writeProblem(w, http.StatusMethodNotAllowed, apigen.ProblemCodeMethodNotAllowed, "method not allowed")
 		})
 	}
 	apiMux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
-		writeProblem(w, http.StatusNotFound, apigen.NotFound, "not found")
+		writeProblem(w, http.StatusNotFound, apigen.ProblemCodeNotFound, "not found")
 	})
 
 	root := http.NewServeMux()

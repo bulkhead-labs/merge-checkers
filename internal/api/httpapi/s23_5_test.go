@@ -66,41 +66,41 @@ func TestS_23_5_ProblemErrors(t *testing.T) {
 
 	t.Run("invalid query parameter from generated binder", func(t *testing.T) {
 		resp := do(http.MethodGet, "/v1/events?after=abc", token, nil)
-		checkProblem(t, resp, http.StatusBadRequest, apigen.InvalidParameter)
+		checkProblem(t, resp, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter)
 	})
 	t.Run("negative after", func(t *testing.T) {
 		resp := do(http.MethodGet, "/v1/events?after=-1", token, nil)
-		checkProblem(t, resp, http.StatusBadRequest, apigen.InvalidParameter)
+		checkProblem(t, resp, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter)
 	})
 	t.Run("non-decimal Last-Event-ID", func(t *testing.T) {
 		resp := do(http.MethodGet, "/v1/events", token, http.Header{"Last-Event-ID": {"abc"}})
-		checkProblem(t, resp, http.StatusBadRequest, apigen.InvalidParameter)
+		checkProblem(t, resp, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter)
 	})
 	t.Run("unacceptable Accept", func(t *testing.T) {
 		resp := do(http.MethodGet, "/v1/events", token, http.Header{"Accept": {"text/plain"}})
-		checkProblem(t, resp, http.StatusNotAcceptable, apigen.NotAcceptable)
+		checkProblem(t, resp, http.StatusNotAcceptable, apigen.ProblemCodeNotAcceptable)
 	})
 	t.Run("cursor beyond head", func(t *testing.T) {
 		resp := do(http.MethodGet, "/v1/events?after=999", token, nil)
-		checkProblem(t, resp, http.StatusBadRequest, apigen.InvalidCursor)
+		checkProblem(t, resp, http.StatusBadRequest, apigen.ProblemCodeInvalidCursor)
 	})
 	t.Run("not found", func(t *testing.T) {
 		resp := do(http.MethodGet, "/v1/nope", token, nil)
-		checkProblem(t, resp, http.StatusNotFound, apigen.NotFound)
+		checkProblem(t, resp, http.StatusNotFound, apigen.ProblemCodeNotFound)
 	})
 	t.Run("method not allowed", func(t *testing.T) {
 		resp := do(http.MethodPost, "/v1/events", token, nil)
 		if got := resp.Header.Get("Allow"); got != http.MethodGet {
 			t.Errorf("Allow = %q, want GET", got)
 		}
-		checkProblem(t, resp, http.StatusMethodNotAllowed, apigen.MethodNotAllowed)
+		checkProblem(t, resp, http.StatusMethodNotAllowed, apigen.ProblemCodeMethodNotAllowed)
 	})
 	t.Run("unauthenticated", func(t *testing.T) {
 		resp := do(http.MethodGet, "/v1/events", "", nil)
 		if got := resp.Header.Get("WWW-Authenticate"); got != "Bearer" {
 			t.Errorf("WWW-Authenticate = %q, want Bearer", got)
 		}
-		checkProblem(t, resp, http.StatusUnauthorized, apigen.Unauthenticated)
+		checkProblem(t, resp, http.StatusUnauthorized, apigen.ProblemCodeUnauthenticated)
 	})
 
 	t.Run("too many streams", func(t *testing.T) {
@@ -132,7 +132,7 @@ func TestS_23_5_ProblemErrors(t *testing.T) {
 		if got := resp.Header.Get("Retry-After"); got == "" {
 			t.Errorf("Retry-After missing on too_many_streams")
 		}
-		checkProblem(t, resp, http.StatusServiceUnavailable, apigen.TooManyStreams)
+		checkProblem(t, resp, http.StatusServiceUnavailable, apigen.ProblemCodeTooManyStreams)
 	})
 
 	t.Run("internal error on closed pool", func(t *testing.T) {
@@ -149,7 +149,7 @@ func TestS_23_5_ProblemErrors(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		checkProblem(t, resp, http.StatusInternalServerError, apigen.Internal)
+		checkProblem(t, resp, http.StatusInternalServerError, apigen.ProblemCodeInternal)
 	})
 }
 

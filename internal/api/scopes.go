@@ -44,52 +44,194 @@ func (s Scope) Allows(required Scope) bool {
 	}
 }
 
-// Operation describes one OpenAPI operation and the token scope it requires.
+// Operation describes one OpenAPI operation and the credentials it accepts
+// per api/openapi.yaml's security declarations.
+//
+// BearerScope is non-empty exactly when the operation accepts a bearer token,
+// and names the token scope required. Session reports whether the browser
+// session cookie is accepted. An operation with neither is public (for
+// example WebAuthn sign-in begin and enrollment invite redemption, which
+// authenticate with a one-time invite token in the body).
 type Operation struct {
-	ID     string
-	Method string
-	Path   string
-	Scope  Scope
+	ID             string
+	Method         string
+	Path           string
+	BearerScope    Scope
+	Session        bool
+	FreshAssertion bool
+	Implemented    bool
+}
+
+// AllowsBearer reports whether the operation accepts a bearer token.
+func (o Operation) AllowsBearer() bool {
+	return o.BearerScope != ""
+}
+
+// AllowsSession reports whether the operation accepts a browser session.
+func (o Operation) AllowsSession() bool {
+	return o.Session
+}
+
+// Public reports whether the operation accepts no API credential at all.
+func (o Operation) Public() bool {
+	return !o.AllowsBearer() && !o.AllowsSession()
 }
 
 // operationScopes maps every generated apigen.ServerInterface method to the
-// OpenAPI operation it serves and the scope that operation requires. A test
-// checks this table against api/openapi.yaml and against the generated
+// OpenAPI operation it serves and the credentials that operation accepts. A
+// test checks this table against api/openapi.yaml and against the generated
 // ServerInterface so an operation cannot skip its authorization check.
 var operationScopes = map[string]Operation{
 	"StreamEvents": {
-		ID:     "streamEvents",
-		Method: http.MethodGet,
-		Path:   "/v1/events",
-		Scope:  ScopeRead,
+		ID:          "streamEvents",
+		Method:      http.MethodGet,
+		Path:        "/v1/events",
+		BearerScope: ScopeRead,
+		Session:     true,
+		Implemented: true,
 	},
 	"ListPRs": {
-		ID:     "listPRs",
-		Method: http.MethodGet,
-		Path:   "/v1/prs",
-		Scope:  ScopeRead,
+		ID:          "listPRs",
+		Method:      http.MethodGet,
+		Path:        "/v1/prs",
+		BearerScope: ScopeRead,
+		Session:     true,
+		Implemented: true,
 	},
 	"GetPR": {
-		ID:     "getPR",
-		Method: http.MethodGet,
-		Path:   "/v1/prs/{owner}/{repo}/{number}",
-		Scope:  ScopeRead,
+		ID:          "getPR",
+		Method:      http.MethodGet,
+		Path:        "/v1/prs/{owner}/{repo}/{number}",
+		BearerScope: ScopeRead,
+		Session:     true,
+		Implemented: true,
 	},
 	"GetDecision": {
-		ID:     "getDecision",
-		Method: http.MethodGet,
-		Path:   "/v1/decisions/{decision_id}",
-		Scope:  ScopeRead,
+		ID:          "getDecision",
+		Method:      http.MethodGet,
+		Path:        "/v1/decisions/{decision_id}",
+		BearerScope: ScopeRead,
+		Session:     true,
+		Implemented: true,
+	},
+	"BeginSignIn": {
+		ID:     "beginSignIn",
+		Method: http.MethodPost,
+		Path:   "/v1/auth/sign-in/begin",
+	},
+	"FinishSignIn": {
+		ID:     "finishSignIn",
+		Method: http.MethodPost,
+		Path:   "/v1/auth/sign-in/finish",
+	},
+	"GetSession": {
+		ID:      "getSession",
+		Method:  http.MethodGet,
+		Path:    "/v1/session",
+		Session: true,
+	},
+	"EndSession": {
+		ID:      "endSession",
+		Method:  http.MethodDelete,
+		Path:    "/v1/session",
+		Session: true,
+	},
+	"BeginEnrollGitHubLink": {
+		ID:     "beginEnrollGitHubLink",
+		Method: http.MethodPost,
+		Path:   "/v1/enroll/github/start",
+	},
+	"FinishEnrollGitHubLink": {
+		ID:     "finishEnrollGitHubLink",
+		Method: http.MethodPost,
+		Path:   "/v1/enroll/github/finish",
+	},
+	"CreateEnrollInvite": {
+		ID:      "createEnrollInvite",
+		Method:  http.MethodPost,
+		Path:    "/v1/enroll/invites",
+		Session: true,
+	},
+	"RedeemEnrollInvite": {
+		ID:     "redeemEnrollInvite",
+		Method: http.MethodPost,
+		Path:   "/v1/enroll/redeem",
+	},
+	"FinishEnroll": {
+		ID:     "finishEnroll",
+		Method: http.MethodPost,
+		Path:   "/v1/enroll/register",
+	},
+	"ListKeys": {
+		ID:          "listKeys",
+		Method:      http.MethodGet,
+		Path:        "/v1/keys",
+		BearerScope: ScopeRead,
+		Session:     true,
+	},
+	"RevokeKey": {
+		ID:      "revokeKey",
+		Method:  http.MethodPost,
+		Path:    "/v1/keys/{credential_id}/revoke",
+		Session: true,
+	},
+	"CreateReleaseRequest": {
+		ID:          "createReleaseRequest",
+		Method:      http.MethodPost,
+		Path:        "/v1/release-requests",
+		BearerScope: ScopePropose,
+		Session:     true,
+	},
+	"GetReleaseRequest": {
+		ID:          "getReleaseRequest",
+		Method:      http.MethodGet,
+		Path:        "/v1/release-requests/{request_id}",
+		BearerScope: ScopeRead,
+		Session:     true,
+	},
+	"ApproveReleaseRequest": {
+		ID:             "approveReleaseRequest",
+		Method:         http.MethodPost,
+		Path:           "/v1/release-requests/{request_id}/approve",
+		Session:        true,
+		FreshAssertion: true,
+	},
+	"CreateProposal": {
+		ID:          "createProposal",
+		Method:      http.MethodPost,
+		Path:        "/v1/proposals",
+		BearerScope: ScopePropose,
+		Session:     true,
+	},
+	"ListProposals": {
+		ID:          "listProposals",
+		Method:      http.MethodGet,
+		Path:        "/v1/proposals",
+		BearerScope: ScopeRead,
+		Session:     true,
+	},
+	"GetProposal": {
+		ID:          "getProposal",
+		Method:      http.MethodGet,
+		Path:        "/v1/proposals/{proposal_id}",
+		BearerScope: ScopeRead,
+		Session:     true,
+	},
+	"ApproveProposal": {
+		ID:             "approveProposal",
+		Method:         http.MethodPost,
+		Path:           "/v1/proposals/{proposal_id}/approve",
+		Session:        true,
+		FreshAssertion: true,
 	},
 }
 
-// RequiredScope returns the scope required for method and path, if the route
-// matches an authorized operation. Templated path segments ({name}) match one
-// non-empty segment.
-func RequiredScope(method, path string) (Scope, bool) {
+// LookupOperation returns the operation matching method and path, if any.
+// Templated path segments ({name}) match one non-empty segment.
+func LookupOperation(method, path string) (Operation, bool) {
 	reqSegs, ok := splitPath(path)
 	if !ok {
-		return "", false
+		return Operation{}, false
 	}
 	for _, op := range operationScopes {
 		if op.Method != method {
@@ -114,10 +256,21 @@ func RequiredScope(method, path string) (Scope, bool) {
 			}
 		}
 		if match {
-			return op.Scope, true
+			return op, true
 		}
 	}
-	return "", false
+	return Operation{}, false
+}
+
+// RequiredScope returns the bearer scope required for method and path when
+// the route matches an operation that accepts a bearer token. Session-only
+// and public operations return false.
+func RequiredScope(method, path string) (Scope, bool) {
+	op, ok := LookupOperation(method, path)
+	if !ok || !op.AllowsBearer() {
+		return "", false
+	}
+	return op.BearerScope, true
 }
 
 // splitPath splits an absolute path into segments. Leading slash is required,
@@ -131,8 +284,8 @@ func splitPath(path string) ([]string, bool) {
 	return parts, true
 }
 
-// OperationScopes returns a copy of the per-operation scope table keyed by
-// generated ServerInterface method name.
+// OperationScopes returns a copy of the per-operation credential table keyed
+// by generated ServerInterface method name.
 func OperationScopes() map[string]Operation {
 	out := make(map[string]Operation, len(operationScopes))
 	for name, op := range operationScopes {

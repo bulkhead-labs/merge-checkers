@@ -94,19 +94,19 @@ func TestS_36_2_ReadEndpointsHTTP(t *testing.T) {
 		path string
 		code apigen.ProblemCode
 	}{
-		{"/v1/prs?limit=0", apigen.InvalidParameter},
-		{"/v1/prs?limit=101", apigen.InvalidParameter},
-		{"/v1/prs?limit=abc", apigen.InvalidParameter},
-		{"/v1/prs?status=nope", apigen.InvalidParameter},
-		{"/v1/prs?repo=bad%2Frepo", apigen.InvalidParameter},
-		{"/v1/prs?cursor=!!!", apigen.InvalidCursor},
-		{"/v1/prs/acme/app/abc", apigen.InvalidParameter},
-		{"/v1/prs/acme/app/0", apigen.InvalidParameter},
-		{"/v1/prs/bad_owner/app/1", apigen.InvalidParameter},
-		{"/v1/prs/acme/app/999", apigen.NotFound},
-		{"/v1/prs/other/app/1", apigen.NotFound},
-		{"/v1/decisions/nothex", apigen.InvalidParameter},
-		{"/v1/decisions/" + strings.Repeat("0", 64), apigen.NotFound},
+		{"/v1/prs?limit=0", apigen.ProblemCodeInvalidParameter},
+		{"/v1/prs?limit=101", apigen.ProblemCodeInvalidParameter},
+		{"/v1/prs?limit=abc", apigen.ProblemCodeInvalidParameter},
+		{"/v1/prs?status=nope", apigen.ProblemCodeInvalidParameter},
+		{"/v1/prs?repo=bad%2Frepo", apigen.ProblemCodeInvalidParameter},
+		{"/v1/prs?cursor=!!!", apigen.ProblemCodeInvalidCursor},
+		{"/v1/prs/acme/app/abc", apigen.ProblemCodeInvalidParameter},
+		{"/v1/prs/acme/app/0", apigen.ProblemCodeInvalidParameter},
+		{"/v1/prs/bad_owner/app/1", apigen.ProblemCodeInvalidParameter},
+		{"/v1/prs/acme/app/999", apigen.ProblemCodeNotFound},
+		{"/v1/prs/other/app/1", apigen.ProblemCodeNotFound},
+		{"/v1/decisions/nothex", apigen.ProblemCodeInvalidParameter},
+		{"/v1/decisions/" + strings.Repeat("0", 64), apigen.ProblemCodeNotFound},
 	} {
 		resp := doJSONGet(t, srv.URL, tc.path, token, "")
 		checkProblem(t, resp, problemStatus(tc.code), tc.code)
@@ -157,19 +157,19 @@ func TestS_36_2_ReadEndpointsHTTP(t *testing.T) {
 
 func problemStatus(code apigen.ProblemCode) int {
 	switch code {
-	case apigen.Unauthenticated:
+	case apigen.ProblemCodeUnauthenticated:
 		return http.StatusUnauthorized
-	case apigen.InsufficientScope:
+	case apigen.ProblemCodeInsufficientScope:
 		return http.StatusForbidden
-	case apigen.InvalidParameter, apigen.InvalidCursor:
+	case apigen.ProblemCodeInvalidParameter, apigen.ProblemCodeInvalidCursor:
 		return http.StatusBadRequest
-	case apigen.NotFound:
+	case apigen.ProblemCodeNotFound:
 		return http.StatusNotFound
-	case apigen.MethodNotAllowed:
+	case apigen.ProblemCodeMethodNotAllowed:
 		return http.StatusMethodNotAllowed
-	case apigen.NotAcceptable:
+	case apigen.ProblemCodeNotAcceptable:
 		return http.StatusNotAcceptable
-	case apigen.TooManyStreams:
+	case apigen.ProblemCodeTooManyStreams:
 		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError
@@ -200,7 +200,7 @@ func TestS_36_2_ChainInvalidIs500Problem(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp := doJSONGet(t, srv.URL, "/v1/prs/acme/app/1", token, "")
-		checkProblem(t, resp, http.StatusInternalServerError, apigen.ChainInvalid)
+		checkProblem(t, resp, http.StatusInternalServerError, apigen.ProblemCodeChainInvalid)
 	})
 	t.Run("decision recorded", func(t *testing.T) {
 		db := pgtest.NewDB(t)
@@ -225,6 +225,6 @@ func TestS_36_2_ChainInvalidIs500Problem(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp := doJSONGet(t, srv.URL, "/v1/decisions/"+decisionID, token, "")
-		checkProblem(t, resp, http.StatusInternalServerError, apigen.ChainInvalid)
+		checkProblem(t, resp, http.StatusInternalServerError, apigen.ProblemCodeChainInvalid)
 	})
 }

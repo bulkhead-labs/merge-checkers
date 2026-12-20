@@ -51,10 +51,28 @@ func specOperations(t *testing.T) map[string]specOpInfo {
 func TestS_23_2_OnlyTheDesignNamedEventStreamExists(t *testing.T) {
 	ops := specOperations(t)
 	want := map[string]struct{ method, path string }{
-		"streamEvents": {"get", "/events"},
-		"listPRs":      {"get", "/prs"},
-		"getPR":        {"get", "/prs/{owner}/{repo}/{number}"},
-		"getDecision":  {"get", "/decisions/{decision_id}"},
+		"streamEvents":           {"get", "/events"},
+		"listPRs":                {"get", "/prs"},
+		"getPR":                  {"get", "/prs/{owner}/{repo}/{number}"},
+		"getDecision":            {"get", "/decisions/{decision_id}"},
+		"beginSignIn":            {"post", "/auth/sign-in/begin"},
+		"finishSignIn":           {"post", "/auth/sign-in/finish"},
+		"getSession":             {"get", "/session"},
+		"endSession":             {"delete", "/session"},
+		"beginEnrollGitHubLink":  {"post", "/enroll/github/start"},
+		"finishEnrollGitHubLink": {"post", "/enroll/github/finish"},
+		"createEnrollInvite":     {"post", "/enroll/invites"},
+		"redeemEnrollInvite":     {"post", "/enroll/redeem"},
+		"finishEnroll":           {"post", "/enroll/register"},
+		"listKeys":               {"get", "/keys"},
+		"revokeKey":              {"post", "/keys/{credential_id}/revoke"},
+		"createReleaseRequest":   {"post", "/release-requests"},
+		"getReleaseRequest":      {"get", "/release-requests/{request_id}"},
+		"approveReleaseRequest":  {"post", "/release-requests/{request_id}/approve"},
+		"createProposal":         {"post", "/proposals"},
+		"listProposals":          {"get", "/proposals"},
+		"getProposal":            {"get", "/proposals/{proposal_id}"},
+		"approveProposal":        {"post", "/proposals/{proposal_id}/approve"},
 	}
 	if len(ops) != len(want) {
 		t.Fatalf("operations = %v, want exactly %v", ops, want)

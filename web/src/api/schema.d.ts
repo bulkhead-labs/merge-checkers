@@ -96,6 +96,366 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/sign-in/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Begin discoverable WebAuthn sign-in
+         * @description Starts a username-less WebAuthn sign-in and returns a single-use
+         *     challenge_id with request options for navigator.credentials.get.
+         *     No credential is required.
+         */
+        post: operations["beginSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/sign-in/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish WebAuthn sign-in
+         * @description Verifies the WebAuthn assertion for a sign-in challenge, creates a
+         *     browser session and sets the `__Host-mc_session` cookie (`Secure;
+         *     HttpOnly; SameSite=Strict; Path=/`, no `Domain`). Returns the signed-in
+         *     person and the session's absolute expiry.
+         */
+        post: operations["finishSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the current browser session
+         * @description Returns the current person and the session's absolute expiry.
+         */
+        get: operations["getSession"];
+        put?: never;
+        post?: never;
+        /**
+         * End the browser session
+         * @description Signs out: requires an exact Origin match and cross-origin protection,
+         *     clears the session cookie and ends the session.
+         */
+        delete: operations["endSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/enroll/github/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Begin linking a GitHub account during enrollment
+         * @description Starts the GitHub OAuth link step for an approved person using a
+         *     one-time enrollment invite token in the body (never a path or query
+         *     parameter). Returns the GitHub authorize URL; state and PKCE verifier
+         *     live in the `__Host-mc_oauth` cookie.
+         */
+        post: operations["beginEnrollGitHubLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/enroll/github/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish linking a GitHub account during enrollment
+         * @description Exchanges the GitHub OAuth code and links the GitHub account to the
+         *     approved person. The GitHub user id must match the approved person.
+         */
+        post: operations["finishEnrollGitHubLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/enroll/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a one-time enrollment invite
+         * @description Creates a short-lived, one-time enrollment invite for an approved
+         *     `key.enroll` proposal. The invite URL is returned once and carries the
+         *     token in the fragment, never in a path, query or log.
+         */
+        post: operations["createEnrollInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/enroll/redeem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Redeem a one-time enrollment invite
+         * @description Redeems an enrollment invite token from the body and returns the
+         *     person info, challenge_id and WebAuthn creation options for
+         *     navigator.credentials.create.
+         */
+        post: operations["redeemEnrollInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/enroll/register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish enrollment with a WebAuthn registration
+         * @description Verifies the WebAuthn attestation for the invite's creation challenge,
+         *     creates the person's credential and returns the enrolled person and
+         *     credential. The invite token is accepted only in the body.
+         */
+        post: operations["finishEnroll"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List enrolled keys
+         * @description Lists the org's enrolled credentials with status and usable-after times.
+         */
+        get: operations["listKeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/keys/{credential_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request revocation of an enrolled key
+         * @description Creates (or returns the existing open) `key.revoke` proposal for the
+         *     credential. Revocation takes effect only when the proposal is approved
+         *     with fresh WebAuthn assertions; no bearer token can revoke a key.
+         */
+        post: operations["revokeKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/release-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create or fetch a release request for a held decision
+         * @description Creates a pending release request for a decision (or returns the
+         *     existing one) with the exact action, digest, display text and
+         *     approve_url. Only approving the request with a fresh WebAuthn
+         *     assertion releases. A bearer token can start a request but never
+         *     approve it.
+         */
+        post: operations["createReleaseRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/release-requests/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a release request
+         * @description Returns the release request with its action, digest, display text, approvals and quorum state.
+         */
+        get: operations["getReleaseRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/release-requests/{request_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a release request with a fresh WebAuthn assertion
+         * @description Verifies a fresh WebAuthn assertion over the server-computed action
+         *     digest and records one release.recorded event for this approval. The
+         *     request body is only the assertion; the action is never client-supplied.
+         *     Session and fresh assertion only; no bearer token is accepted.
+         */
+        post: operations["approveReleaseRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List proposals
+         * @description Lists proposals newest first with cursor paging.
+         */
+        get: operations["listProposals"];
+        put?: never;
+        /**
+         * Create a proposal for a settings or key change
+         * @description Creates a proposal (or returns the existing one) with the exact action,
+         *     digest, display text, base policy hash, applies_at and approve_url.
+         *     It stays pending until approvals are recorded with fresh WebAuthn
+         *     assertions; a bearer token can start a proposal but never approve it.
+         */
+        post: operations["createProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/proposals/{proposal_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a proposal
+         * @description Returns a proposal with its action, digest, display text, approvals and quorum state.
+         */
+        get: operations["getProposal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/proposals/{proposal_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a proposal with a fresh WebAuthn assertion
+         * @description Verifies a fresh WebAuthn assertion over the server-computed proposal
+         *     digest. A stale base policy hash is 409 invalid_state; replaying a
+         *     nonce is 409 conflict. The request body is only the assertion; the
+         *     action is never client-supplied. Session and fresh assertion only; no
+         *     bearer token is accepted.
+         */
+        post: operations["approveProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -251,6 +611,338 @@ export interface components {
             history: components["schemas"]["DecisionSummary"][];
             history_truncated: boolean;
         };
+        /**
+         * @description A person's role in the org.
+         * @enum {string}
+         */
+        PersonRole: "admin" | "member";
+        /** @description Minimal person reference used on invite and list views. */
+        PersonSummary: {
+            person_id: string;
+            github_login: string;
+        };
+        /** @description A person in the org with their linked GitHub identity and roles. */
+        Person: {
+            person_id: string;
+            github_login: string;
+            /** Format: int64 */
+            github_id: number | null;
+            roles: components["schemas"]["PersonRole"][];
+        };
+        /** @description A signed-in browser session. */
+        Session: {
+            person: components["schemas"]["Person"];
+            /**
+             * Format: date-time
+             * @description Absolute session expiry.
+             */
+            expires_at: string;
+        };
+        /** @description A WebAuthn assertion; binary fields are unpadded base64url. */
+        WebAuthnAssertion: {
+            credential_id: string;
+            authenticator_data: string;
+            client_data_json: string;
+            signature: string;
+            user_handle?: string;
+        };
+        /** @description A WebAuthn attestation from registration; binary fields are unpadded base64url. */
+        WebAuthnAttestation: {
+            credential_id: string;
+            client_data_json: string;
+            attestation_object: string;
+            transports?: ("usb" | "nfc" | "ble" | "internal")[];
+        };
+        /** @description Request options the UI maps to navigator.credentials.get. */
+        WebAuthnRequestOptions: {
+            challenge: string;
+            rp_id: string;
+            timeout_ms: number;
+            /** @enum {string} */
+            user_verification: "required";
+            allow_credential_ids?: string[];
+        };
+        /** @description Creation options the UI maps to navigator.credentials.create. */
+        WebAuthnCreationOptions: {
+            challenge: string;
+            rp_id: string;
+            rp_name: string;
+            user_id: string;
+            user_name: string;
+            user_display_name: string;
+            timeout_ms: number;
+            /** @enum {string} */
+            attestation: "none";
+            /** @enum {string} */
+            resident_key: "required";
+            /** @enum {string} */
+            user_verification: "required";
+            exclude_credential_ids: string[];
+        };
+        /** @description A discovered-credential sign-in challenge. */
+        SignInBeginResponse: {
+            challenge_id: string;
+            options: components["schemas"]["WebAuthnRequestOptions"];
+        };
+        /** @description The assertion finishing a sign-in challenge. */
+        SignInFinishRequest: {
+            assertion: components["schemas"]["WebAuthnAssertion"];
+        };
+        /**
+         * @description One-time enrollment invite token: 32 random bytes as unpadded base64url
+         *     (43 characters). Sent only in the invite URL fragment and request
+         *     bodies, never in paths, query strings or logs.
+         */
+        InviteToken: string;
+        EnrollGitHubStartRequest: {
+            invite_token: components["schemas"]["InviteToken"];
+        };
+        EnrollGitHubStartResponse: {
+            /** Format: uri */
+            authorize_url: string;
+        };
+        EnrollGitHubFinishRequest: {
+            invite_token: components["schemas"]["InviteToken"];
+            code: string;
+            state: string;
+        };
+        EnrollGitHubFinishResponse: {
+            person: components["schemas"]["Person"];
+        };
+        /** @description Create an enrollment invite for an approved key.enroll proposal. */
+        EnrollInviteCreateRequest: {
+            proposal_id: string;
+        };
+        EnrollmentInvite: {
+            invite_id: string;
+            /** @description Invite URL with the token in a `#token=` fragment; shown once. */
+            url: string;
+            /** Format: date-time */
+            expires_at: string;
+            person: components["schemas"]["PersonSummary"];
+        };
+        EnrollRedeemRequest: {
+            invite_token: components["schemas"]["InviteToken"];
+        };
+        EnrollRedeemResponse: {
+            person: components["schemas"]["PersonSummary"];
+            /** Format: date-time */
+            expires_at: string;
+            challenge_id: string;
+            options: components["schemas"]["WebAuthnCreationOptions"];
+        };
+        EnrollRegisterRequest: {
+            invite_token: components["schemas"]["InviteToken"];
+            challenge_id: string;
+            attestation: components["schemas"]["WebAuthnAttestation"];
+        };
+        /** @description An enrolled WebAuthn credential. */
+        CredentialSummary: {
+            credential_id: string;
+            person: components["schemas"]["PersonSummary"];
+            /** @enum {string} */
+            algorithm: "ES256";
+            aaguid: string;
+            backup_eligible: boolean;
+            /** Format: int64 */
+            sign_count: number;
+            /** Format: date-time */
+            enrolled_at: string;
+            /** Format: date-time */
+            usable_after: string;
+            /** @enum {string} */
+            status: "active" | "revoked";
+            revoked_at: string | null;
+        };
+        EnrollRegisterResponse: {
+            person: components["schemas"]["Person"];
+            credential: components["schemas"]["CredentialSummary"];
+        };
+        KeyList: {
+            items: components["schemas"]["CredentialSummary"][];
+        };
+        /** @description A fresh WebAuthn assertion approving a stored release request or proposal. */
+        AssertionApprovalRequest: {
+            assertion: components["schemas"]["WebAuthnAssertion"];
+        };
+        /** @description One recorded approval signature over a release request or proposal. */
+        Approval: {
+            person_id: string;
+            credential_id: string;
+            /** Format: date-time */
+            signed_at: string;
+            /** Format: int64 */
+            seq: number;
+        };
+        QuorumState: {
+            required_people: number;
+            approved_people: number;
+            satisfied: boolean;
+        };
+        /** @description Mirrors engine.ReleaseAction; exactly what a release signs. */
+        ReleaseAction: {
+            /** @enum {string} */
+            action: "release";
+            org: string;
+            repo: string;
+            /** Format: int64 */
+            pr: number;
+            head: string;
+            base: string;
+            decision: string;
+            policy_hash: string;
+            nonce: string;
+            /** Format: int64 */
+            expires: number;
+        };
+        /** @description A two-phase release request; approving with a fresh assertion records a release. */
+        ReleaseRequest: {
+            release_request_id: string;
+            action: components["schemas"]["ReleaseAction"];
+            /** @description Unpadded base64url of the 32-byte JCS action digest. */
+            digest: string;
+            /** @description Server-rendered defensive display text of exactly what is signed. */
+            display: string;
+            /** @description UI approval route; absolute or origin-relative. */
+            approve_url: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** @enum {string} */
+            status: "open" | "released" | "expired" | "superseded";
+            approvals: components["schemas"]["Approval"][];
+            quorum: components["schemas"]["QuorumState"];
+        };
+        /** @description One check entry in engine.Policy. */
+        PolicyCheck: {
+            id: string;
+            /** @enum {string} */
+            mode: "required" | "advisory";
+            weight: number;
+            class_weights: {
+                [key: string]: number;
+            } | null;
+        };
+        PolicyThresholds: {
+            hold: number;
+            pass: number;
+        };
+        PolicyReleaseRule: {
+            required: number;
+            approvers: string[];
+            allow_initiators: boolean;
+            allow_synced_passkeys: boolean;
+            aaguids: string[];
+        };
+        /**
+         * @description Optional governance block per the M2 decisions (#46): admins,
+         *     admin quorum and the configurable enrollment change delays. Omitted
+         *     fields or zero values disable the delay / let implementation defaults
+         *     and #58 tune them.
+         */
+        PolicyGovernance: {
+            admins?: string[];
+            admin_quorum?: number;
+            enrollment_delay_seconds?: number;
+            change_delay_seconds?: number;
+        };
+        /** @description Mirrors engine.Policy JSON plus the optional governance block. */
+        PolicyDocument: {
+            checks: components["schemas"]["PolicyCheck"][];
+            thresholds: {
+                ordinary: components["schemas"]["PolicyThresholds"];
+                sensitive: components["schemas"]["PolicyThresholds"];
+                privileged: components["schemas"]["PolicyThresholds"];
+            };
+            release: components["schemas"]["PolicyReleaseRule"];
+            class_paths?: {
+                [key: string]: string[];
+            };
+            repos?: string[];
+            governance?: components["schemas"]["PolicyGovernance"];
+        };
+        PolicyChangeAction: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "policy.change";
+            policy: components["schemas"]["PolicyDocument"];
+        };
+        PersonAddAction: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "person.add";
+            github_login: string;
+            roles: components["schemas"]["PersonRole"][];
+        };
+        KeyEnrollAction: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "key.enroll";
+            person_id: string;
+        };
+        KeyRevokeAction: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "key.revoke";
+            credential_id: string;
+        };
+        /** @description Discriminated union of proposal actions by `type`. */
+        ProposalAction: components["schemas"]["PolicyChangeAction"] | components["schemas"]["PersonAddAction"] | components["schemas"]["KeyEnrollAction"] | components["schemas"]["KeyRevokeAction"];
+        CreateProposalRequest: {
+            action: components["schemas"]["ProposalAction"];
+        };
+        /** @description A settings or key change proposal awaiting approvals and its delay. */
+        Proposal: {
+            proposal_id: string;
+            action: components["schemas"]["ProposalAction"];
+            /** @description Unpadded base64url of the 32-byte JCS proposal digest. */
+            digest: string;
+            /** @description Server-rendered defensive display text of the exact change. */
+            display: string;
+            base_policy_hash: string;
+            /** Format: date-time */
+            applies_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @enum {string} */
+            status: "pending" | "approved" | "applied" | "expired" | "superseded";
+            approvals: components["schemas"]["Approval"][];
+            quorum: components["schemas"]["QuorumState"];
+            /** @description UI approval route; absolute or origin-relative. */
+            approve_url: string;
+        };
+        ProposalSummary: {
+            proposal_id: string;
+            action: components["schemas"]["ProposalAction"];
+            digest: string;
+            display: string;
+            base_policy_hash: string;
+            /** Format: date-time */
+            applies_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @enum {string} */
+            status: "pending" | "approved" | "applied" | "expired" | "superseded";
+            quorum: components["schemas"]["QuorumState"];
+            approve_url: string;
+        };
+        ProposalList: {
+            items: components["schemas"]["ProposalSummary"][];
+            next_cursor: string | null;
+        };
         /** @description An RFC 9457 problem+json error body with a stable callers' code. */
         Problem: {
             /** @description Always `about:blank`. */
@@ -259,7 +951,7 @@ export interface components {
             status: number;
             detail?: string;
             /** @enum {string} */
-            code: "unauthenticated" | "insufficient_scope" | "invalid_parameter" | "invalid_cursor" | "not_found" | "method_not_allowed" | "not_acceptable" | "too_many_streams" | "internal" | "chain_invalid";
+            code: "unauthenticated" | "insufficient_scope" | "forbidden" | "invalid_parameter" | "invalid_cursor" | "not_found" | "invalid_state" | "conflict" | "method_not_allowed" | "not_acceptable" | "too_many_streams" | "not_implemented" | "internal" | "chain_invalid";
         };
     };
     responses: never;
@@ -397,6 +1089,652 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Decision"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    beginSignIn: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A sign-in challenge and WebAuthn request options. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInBeginResponse"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    finishSignIn: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInFinishRequest"];
+            };
+        };
+        responses: {
+            /** @description The signed-in session; the session cookie is set. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current session. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endSession: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session ended; the session cookie is cleared. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    beginEnrollGitHubLink: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnrollGitHubStartRequest"];
+            };
+        };
+        responses: {
+            /** @description The GitHub authorize URL to open in the browser. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrollGitHubStartResponse"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    finishEnrollGitHubLink: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnrollGitHubFinishRequest"];
+            };
+        };
+        responses: {
+            /** @description The person with the linked GitHub account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrollGitHubFinishResponse"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createEnrollInvite: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnrollInviteCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description The new one-time enrollment invite. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrollmentInvite"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    redeemEnrollInvite: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnrollRedeemRequest"];
+            };
+        };
+        responses: {
+            /** @description Invite details and WebAuthn creation options. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrollRedeemResponse"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    finishEnroll: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnrollRegisterRequest"];
+            };
+        };
+        responses: {
+            /** @description The enrolled person and credential. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrollRegisterResponse"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The org's credentials. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyList"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revokeKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description WebAuthn credential id (base64url, no padding). */
+                credential_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The existing open key.revoke proposal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            /** @description A new key.revoke proposal; approval revokes the key. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createReleaseRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    decision_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The existing open release request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseRequest"];
+                };
+            };
+            /** @description A new release request. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseRequest"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getReleaseRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The release request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseRequest"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    approveReleaseRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssertionApprovalRequest"];
+            };
+        };
+        responses: {
+            /** @description The release request after this approval. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseRequest"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listProposals: {
+        parameters: {
+            query?: {
+                /** @description Page size, 1-100 (default 50). */
+                limit?: number;
+                /** @description Opaque next_cursor from the previous page. */
+                cursor?: string;
+                /** @description Filter by proposal status. */
+                status?: "pending" | "approved" | "applied" | "expired" | "superseded";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of proposal summaries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalList"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createProposal: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProposalRequest"];
+            };
+        };
+        responses: {
+            /** @description The existing open proposal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            /** @description A new proposal. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The proposal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    approveProposal: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssertionApprovalRequest"];
+            };
+        };
+        responses: {
+            /** @description The proposal after this approval. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
                 };
             };
             /** @description A problem+json error response. */

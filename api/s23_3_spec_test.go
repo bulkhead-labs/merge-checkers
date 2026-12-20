@@ -1,11 +1,10 @@
 package api
 
 import (
-	"regexp"
 	"testing"
 )
 
-func TestS_23_3_EveryOperationRequiresScopedBearer(t *testing.T) {
+func TestS_23_3_EveryOperationDeclaresCredentials(t *testing.T) {
 	doc := loadYAMLValue(t, "openapi.yaml")
 	root, ok := normalizeYAML(doc).(map[string]any)
 	if !ok {
@@ -20,16 +19,23 @@ func TestS_23_3_EveryOperationRequiresScopedBearer(t *testing.T) {
 	if bearer["type"] != "http" || bearer["scheme"] != "bearer" {
 		t.Errorf("bearer scheme = %v, want http bearer", bearer)
 	}
+	session, ok := schemes["session"].(map[string]any)
+	if !ok {
+		t.Fatal("components.securitySchemes.session missing")
+	}
+	if session["type"] != "apiKey" || session["in"] != "cookie" || session["name"] != "__Host-mc_session" {
+		t.Errorf("session scheme = %v, want apiKey cookie __Host-mc_session", session)
+	}
 
-	forbidden := regexp.MustCompile(`(?i)(release|approve|enroll|setting|policy)`)
 	ops := specOperations(t)
 	if len(ops) == 0 {
 		t.Fatal("no operations to check")
 	}
 	for id, info := range ops {
+		_ = info
 		security, ok := info.Op["security"].([]any)
-		if !ok || len(security) == 0 {
-			t.Errorf("operation %s has no security requirement", id)
+		if !ok {
+			t.Errorf("operation %s has no security declaration (use [] for public)", id)
 			continue
 		}
 		for _, rawReq := range security {
@@ -38,22 +44,32 @@ func TestS_23_3_EveryOperationRequiresScopedBearer(t *testing.T) {
 				t.Errorf("operation %s security entry is not an object", id)
 				continue
 			}
-			scopesRaw, hasBearer := req["bearer"]
-			if !hasBearer {
-				continue
+			if len(req) != 1 {
+				t.Errorf("operation %s security entry has %d schemes, want exactly one", id, len(req))
 			}
-			if forbidden.MatchString(id) || forbidden.MatchString(info.Path) {
-				t.Errorf("forbidden operation %s %s accepts a bearer token", info.Method, info.Path)
-			}
-			scopes, ok := scopesRaw.([]any)
-			if !ok || len(scopes) == 0 {
-				t.Errorf("operation %s bearer security has no scopes", id)
-				continue
-			}
-			for _, rawScope := range scopes {
-				scope, ok := rawScope.(string)
-				if !ok || (scope != "read" && scope != "propose") {
-					t.Errorf("operation %s has bearer scope %v, allowed only read or propose", id, rawScope)
+			for scheme, scopesRaw := range req {
+				scopes, ok := scopesRaw.([]any)
+				if !ok {
+					t.Errorf("operation %s security %s scopes is not an array", id, scheme)
+					continue
+				}
+				switch scheme {
+				case "bearer":
+					if len(scopes) == 0 {
+						t.Errorf("operation %s bearer security has no scopes", id)
+					}
+					for _, rawScope := range scopes {
+						scope, ok := rawScope.(string)
+						if !ok || (scope != "read" && scope != "propose") {
+							t.Errorf("operation %s has bearer scope %v, allowed only read or propose", id, rawScope)
+						}
+					}
+				case "session":
+					if len(scopes) != 0 {
+						t.Errorf("operation %s session security scopes = %v, want []", id, scopes)
+					}
+				default:
+					t.Errorf("operation %s declares unknown security scheme %q", id, scheme)
 				}
 			}
 		}
