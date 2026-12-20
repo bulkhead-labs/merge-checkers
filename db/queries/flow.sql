@@ -64,3 +64,56 @@ WHERE org_id = $1 AND decision_id = $2 AND check_id = $3;
 
 -- name: PolicyVersionOrgs :many
 SELECT DISTINCT org_id FROM public.policy_versions ORDER BY org_id;
+
+-- name: ListLatestDecisionPerPRPage :many
+WITH latest AS (
+    SELECT DISTINCT ON (repo, pr)
+        org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
+        class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq
+    FROM public.decisions
+    WHERE org_id = $1
+    ORDER BY repo, pr, opened_seq DESC
+)
+SELECT org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
+       class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq
+FROM latest
+WHERE ($2::bigint = 0 OR opened_seq < $2::bigint)
+  AND ($3::text = '' OR lower(repo) = lower($3::text))
+  AND ($4::text = '' OR COALESCE(outcome, 'deciding') = $4::text)
+ORDER BY opened_seq DESC
+LIMIT $5::int;
+
+-- name: ListDecisionsForPR :many
+SELECT org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
+       class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq
+FROM public.decisions
+WHERE org_id = $1 AND lower(repo) = lower($2::text) AND pr = $3::bigint
+ORDER BY opened_seq DESC
+LIMIT $4::int;
+
+-- name: GetLatestDecisionForPR :one
+SELECT org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
+       class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq
+FROM public.decisions
+WHERE org_id = $1 AND lower(repo) = lower($2::text) AND pr = $3::bigint
+ORDER BY opened_seq DESC
+LIMIT 1;
+
+-- name: ListVerdictsWithRuns :many
+SELECT v.org_id, v.decision_id, v.check_id, v.kind, v.run_id, v.at, v.seq,
+       r.run_id AS run_run_id,
+       r.attempts AS run_attempts,
+       r.outcome AS run_outcome,
+       r.error AS run_error,
+       r.provider AS run_provider,
+       r.model AS run_model,
+       r.output_digest AS run_output_digest,
+       r.cost_micros AS run_cost_micros,
+       r.tokens_in AS run_tokens_in,
+       r.tokens_out AS run_tokens_out,
+       r.latency_ms AS run_latency_ms
+FROM public.verdicts v
+LEFT JOIN public.runs r
+  ON r.org_id = v.org_id AND r.run_id = v.run_id
+WHERE v.org_id = $1 AND v.decision_id = $2
+ORDER BY v.check_id ASC;

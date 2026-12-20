@@ -15,7 +15,7 @@ v0.1 is designed and its M1 walking skeleton is built.
 | [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first |
 | [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key; ingest receiver, reconciler and the M1 flow are wired into `mc serve` and `mc worker` |
 | [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store and M1 flow projections built; River schema in goose |
-| [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE, MCP read and propose; keys never via token |
+| [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE + JSON events, PR/decision read endpoints, host-only `mc token` CLI, MCP read and propose; keys never via token |
 | [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake with ingest reads, trees/blobs, reviews, file cap and rate refusal, doctor report |
 | [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | Planned | passkeys or hardware keys by policy, release bound to one commit |
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
@@ -34,7 +34,7 @@ crypto from the standard library.
 
 | Layer | Choice | Why |
 | --- | --- | --- |
-| Server and CLI | Go; one binary with roles `serve`, `worker`, `signer`, `egress` and commands `init`, `enforce`, `doctor`, `eval`, `models probe`, `mcp`, `unseal`, `secrets`, `migrate`, `backup`, `audit verify`, `demo`, `dev` | Static binary, one image to sign; agents write Go well and the compiler catches what tests miss |
+| Server and CLI | Go; one binary with roles `serve`, `worker`, `signer`, `egress` and commands `init`, `enforce`, `doctor`, `eval`, `models probe`, `mcp`, `unseal`, `secrets`, `migrate`, `backup`, `audit verify`, `token`, `demo`, `dev` | Static binary, one image to sign; agents write Go well and the compiler catches what tests miss |
 | UI | React + TypeScript (Vite), built in Docker, embedded with `go:embed` | Talks only to the public API through a generated client |
 | Contract | OpenAPI 3.1 in `api/openapi.yaml`, written first; oapi-codegen (Go), openapi-typescript (UI) | One source of truth for UI, CLI, MCP and agents |
 | Database | Postgres; sqlc for typed queries, goose for migrations | Needed for the managed tier anyway; the queue lives in it too |
@@ -57,6 +57,7 @@ internal/{queue,flow,flow/checkrun,policystore}  River wrapper, transactional fl
 internal/checks/   check registry, path rules, M1 policy
 internal/secrets/    SOPS+age read path; sopsage/ is the only SOPS importer (linked only by cmd/mc); appkey/ the JWTSigner seam
 internal/audit/      mc audit verify: walks the chain and head
+internal/tokenadmin/ host-only token create/revoke/list via the event log (cmd/mc + apitest only)
 internal/blob/       content-addressed blob Store interface; pgblob/ Postgres insert-only implementation
 internal/ingest/     PR snapshotter, webhook receiver and ETag reconciler
 internal/store/queries/  sqlc output (committed); storetest/ shares pgtest Options
@@ -352,7 +353,8 @@ people query are projections written in the same transaction.
   the log through the same verifying reader into empty tables and compares,
   proving every table can be rebuilt from events. `api_token` is a projection
   of `api_token.issued` and `api_token.revoked`; the SHA-256 token hash is in
-  the event body and the plaintext token never is.
+  the event body and the plaintext token never is. The token facts' actor is
+  `host-cli` (from `mc token`) or `apitest` (tests).
 - **Blobs:** `blobs(org_id, digest, size, data, created_at)` is
   insert-only content-addressed storage, keyed by `(org_id, digest)` where
   `digest` is the 32-byte SHA-256 of `data`. A `BEFORE INSERT` trigger refuses
@@ -381,7 +383,9 @@ people query are projections written in the same transaction.
   outcome, error, provider, model, output digest, cost, tokens, latency, seq)
   and `verdicts(org_id, decision_id, check_id, kind, run_id, at, seq)` with
   unique `(org_id, decision_id, check_id)`. `mc_app` has SELECT/INSERT (plus
-  UPDATE on `decisions` only); `mc_signer` has SELECT on all four.
+  UPDATE on `decisions` only); `mc_signer` has SELECT on all four. Additive
+  migration `00014_decisions_pr_index.sql` adds
+  `decisions(org_id, repo, pr, opened_seq DESC)` for the PR read endpoints.
 
 | Entity | What it holds |
 | --- | --- |
@@ -442,9 +446,30 @@ and agents can do everything except the act that needs a key.
   `method_not_allowed`, `not_acceptable`, `too_many_streams`, `internal`,
   `chain_invalid`. Every service method takes a `Principal`; tests check
   per-operation scopes against the spec and generated interface and reflect
-  every exported service method. Until #36 decides first-token issuance,
-  tokens are created only by the test helper `internal/api/apitest` (not
-  linked by `cmd/mc`).
+  every exported service method.
+- **Built in #36 (spec in [`docs/spec/api.md`](spec/api.md)):** host-only
+  `mc token create|revoke|list` issues, revokes and lists scoped tokens
+  through the real event log and `api.TokenProjector`, connecting directly to
+  Postgres as `mc_app` and refusing any other role or a password in the DSN;
+  the token is printed once on stdout and only its SHA-256 hash is stored
+  (actor `host-cli`). There is no token path in OpenAPI, HTTP, MCP or UI;
+  `internal/tokenadmin` is imported only by `cmd/mc` and
+  `internal/api/apitest` (repotest-checked), and `cmd/mc` still never links
+  `apitest`. `GET /v1/prs` (`listPRs`) lists one item per PR with a decision
+  using its latest decision, newest first, with opaque base64url
+  `prs.v1.<opened_seq>` cursor paging and `repo`/`status` filters;
+  `GET /v1/prs/{owner}/{repo}/{number}` (`getPR`) returns the latest verified
+  snapshot/input, the `current` flag, the latest decision and the 20 newest
+  decision summaries; `GET /v1/decisions/{decision_id}` (`getDecision`)
+  returns the decision with verdict/run joins, verified `passes`/`reasons`
+  from `decision.recorded` and verified `settlement` from `signer.settled`.
+  `GET /v1/events` keeps SSE as the default and adds a JSON page form when
+  `Accept: application/json` is negotiated explicitly (with `limit` 1–500 and
+  no stream slot). All four operations are `GET` and require `read`; every
+  service method revalidates the token in one `REPEATABLE READ, READ ONLY`
+  transaction and fails closed with `500 chain_invalid` on any unverified
+  fact. No new event types or write paths were added; additive migration
+  `00014` indexes `decisions(org_id, repo, pr, opened_seq DESC)`.
 
 ## GitHub, ghfake and doctor
 
@@ -1096,15 +1121,6 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
   `sopsage`, `bin/mc` is now about 54 MB too. At M4, decide whether to keep it
   or read and write the SOPS format with `filippo.io/age` plus the standard
   library.
-- **First API token issuance** (Abdul, #36): before WebAuthn keys exist in
-  M2, how does the first `read` or `propose` token get created? Recommendation:
-  a host-only CLI (`mc token create/revoke/list`, printed once, never through
-  API/MCP/UI). Until decided, tokens come only from the test helper
-  `internal/api/apitest`.
-- **PR and decision read endpoints** (#36, after #22): `GET /v1/prs`,
-  `GET /v1/prs/{owner}/{repo}/{number}`, `GET /v1/decisions/{decision_id}`
-  and a JSON page form of `/v1/events` (`Accept: application/json`). New input
-  surface, so they wait for Abdul with the token decision.
 - **The Enterprise Cloud trial** before launch. (Abdul)
 - **Blob retention and GC:** `blobs` is insert-only and events refer to it
   by digest; nothing garbage-collects unreferenced or superseded blobs yet.
@@ -1131,6 +1147,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 | Date | Change | Why |
 | --- | --- | --- |
 | 2026-12-20 | `pr.snapshot` gains `initiators_complete` (JSON boolean, exact 9-field strict decode; `complete` also checked as a JSON boolean) and `engine.Subject` gains `InitiatorsComplete` (zero value false); ingest sets it false past 250 commits or `MaxCommits`, or when commit/review pagination (including the 100-page review bound) is cut short; `engine.Decide` refuses every release with `initiators_incomplete` when the initiator rule is on and the list is incomplete, while ordinary verdict outcomes stay unchanged; `allow_initiators: true` does not refuse; `facts.NewSubject` builds the subject for both app and signer, which still reads only snapshot facts; old snapshot rows without the field fail closed, so dev stacks are recreated with `mc dev stop --remove` | #49: resolves the initiator-list open item by moving the completeness flag into `pr.snapshot` for the signer rather than reading `pr.input`; nothing is deployed before v0.1, so old snapshots need no migration |
+| 2026-12-20 | Host-only `mc token create/revoke/list` issues/revokes/lists scoped tokens through the real event log as `mc_app` only and refuses password DSNs (`internal/tokenadmin` limited to `cmd/mc` + `apitest`, OpenAPI has no token route); `GET /v1/prs`, `GET /v1/prs/{owner}/{repo}/{number}`, `GET /v1/decisions/{decision_id}` and a JSON page form of `GET /v1/events` (`Accept: application/json`, explicit negotiation, no stream slot); PR list covers PRs with a decision using each PR's latest decision; `not_found` and `invalid_cursor` broaden as documented and `chain_invalid` is also HTTP 500 for JSON/read responses; additive migration `00014_decisions_pr_index.sql`; no new event types or write paths | #36: Abdul approved the host-only token CLI and endpoint names; coordinator accepted the five detail points (CLI flags, mc_app-only/no-password DSN, PR list from decisions, error/cursor semantics + 500 on integrity failure, index 00014) |
 | 2026-12-20 | River clients set `JobTimeout` to 1 minute explicitly and `RescueStuckJobsAfter` to 2 minutes (test-only `queue.Config.RescueAfter`), so a job left `running` by a mid-job SIGKILL is retried after about 2.5 minutes instead of River's one-hour default | #16: S-16-3 requires restart without stranding an open PR; queue liveness tuning, not signer or engine design |
 | 2026-12-20 | `e2e/stack` carries `//go:build e2e`; `make e2e` runs `go test -tags e2e -count=1 -timeout 20m -json ./e2e/...` through noskip locally for M1, while `make check` only vets `e2e/` with `-tags e2e`; CI Actions e2e runs deferred to M4 | #16: M1 e2e is the local stack loop; `make check` stays the every-PR loop and adds no runtime |
 | 2026-12-20 | S-16-2 and S-16-3 tolerate identical duplicate `merge-checkers` check runs (same `external_id` and conclusion) after a crash between the check-run post and `signer.settled`; a contradicting run is still a failure | #16: the signer posts then appends in two steps; deduplicating by `external_id` would be a signer change (critical design) |

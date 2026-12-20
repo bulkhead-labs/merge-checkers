@@ -9,14 +9,15 @@ paths:
   /events:
     get:
       operationId: streamEvents
-      summary: Stream the org's event log over SSE
+      summary: Stream or page the org's event log
       description: |
         Streams events from the org's append-only hash-chained log as
-        Server-Sent Events (docs/spec/api.md). The stream resumes after the
-        cursor given by Last-Event-ID (when present) or the `after` query
-        parameter. Every row is verified against the chain before it is sent;
-        an invalid row ends the stream with a terminal `event: error` carrying
-        a problem+json body with code `chain_invalid` and is never sent.
+        Server-Sent Events (docs/spec/api.md), or returns one JSON page when
+        `Accept: application/json` is negotiated explicitly. The cursor resumes
+        after Last-Event-ID (when present) or `after`; Last-Event-ID wins.
+        Every row is verified against the chain before it is returned; a bad
+        row yields a terminal `event: error` with code `chain_invalid` (SSE)
+        or a 500 problem+json body (JSON) and is never sent.
       parameters:
         - name: after
           in: query
@@ -34,17 +35,155 @@ paths:
           schema:
             type: string
             pattern: '^[0-9]+$'
+        - name: limit
+          in: query
+          required: false
+          description: Maximum events for the JSON page form (1-500, default 100); rejected with SSE.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
       security:
         - bearer: [read]
       responses:
         '200':
-          description: A text/event-stream of EventRecord messages.
+          description: A text/event-stream of EventRecord messages, or a JSON page of EventRecord rows.
           content:
             text/event-stream:
               schema:
                 type: string
               x-mc-sse-data:
                 $ref: '#/components/schemas/EventRecord'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventsPage'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /prs:
+    get:
+      operationId: listPRs
+      summary: List PRs that have at least one decision
+      description: |
+        One item per (repo, PR) with at least one decision, using each PR's
+        latest decision (highest opened_seq), newest first. A PR that gets a
+        new decision during traversal moves to the front of the list.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1-100 (default 50).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque next_cursor from the previous page.
+          schema:
+            type: string
+        - name: repo
+          in: query
+          required: false
+          description: Filter to one bare repository name (case-insensitive).
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9._-]{1,100}$'
+        - name: status
+          in: query
+          required: false
+          description: Filter by gate state (`deciding` while no outcome is recorded).
+          schema:
+            type: string
+            enum: [deciding, held, pending, approved]
+      security:
+        - bearer: [read]
+      responses:
+        '200':
+          description: A page of PR summaries ordered by latest decision opened_seq, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PRList'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /prs/{owner}/{repo}/{number}:
+    get:
+      operationId: getPR
+      summary: Get one PR's snapshot, input and decisions
+      description: |
+        Owner must equal the token's org case-insensitively; a mismatch is 404.
+        The repo is matched case-insensitively. Returns 404 when the PR has
+        neither a snapshot nor a decision.
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9-]{1,39}$'
+        - name: repo
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9._-]{1,100}$'
+        - name: number
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      security:
+        - bearer: [read]
+      responses:
+        '200':
+          description: The PR's latest snapshot, input and decision with recent history.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PRDetail'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /decisions/{decision_id}:
+    get:
+      operationId: getDecision
+      summary: Get one decision with verdicts, runs and settlement
+      description: |
+        Decisions in another org return 404. `passes` and `reasons` come from
+        the verified decision.recorded fact; `settlement` comes from the latest
+        verified signer.settled fact.
+      parameters:
+        - name: decision_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[0-9a-f]{64}$'
+      security:
+        - bearer: [read]
+      responses:
+        '200':
+          description: The decision with its verdicts and verification details.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Decision'
         default:
           description: A problem+json error response.
           content:
@@ -102,6 +241,357 @@ components:
         hash:
           type: string
           pattern: '^[0-9a-f]{64}$'
+    EventsPage:
+      type: object
+      description: One verified page of the org's event log (the JSON form of /events).
+      required:
+        - events
+        - next_after
+        - head
+        - more
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventRecord'
+        next_after:
+          type: integer
+          format: int64
+          minimum: 0
+        head:
+          type: integer
+          format: int64
+          minimum: 0
+        more:
+          type: boolean
+    VerdictSummary:
+      type: object
+      required:
+        - check
+        - kind
+      properties:
+        check:
+          type: string
+        kind:
+          type: string
+          enum: [pass, deny, grey, error]
+    DecisionSummary:
+      type: object
+      required:
+        - decision_id
+        - head_sha
+        - base_sha
+        - policy_hash
+        - class
+        - status
+        - complete
+        - valid
+        - opened_seq
+        - recorded_seq
+        - verdicts
+      properties:
+        decision_id:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        head_sha:
+          type: string
+        base_sha:
+          type: string
+        policy_hash:
+          type: string
+        class:
+          type: string
+          enum: [ordinary, sensitive, privileged]
+        status:
+          type: string
+          enum: [deciding, held, pending, approved]
+        complete:
+          type: boolean
+        valid:
+          type: boolean
+        opened_seq:
+          type: integer
+          format: int64
+          minimum: 1
+        recorded_seq:
+          type: [integer, 'null']
+          format: int64
+        verdicts:
+          type: array
+          items:
+            $ref: '#/components/schemas/VerdictSummary'
+    PRSummary:
+      type: object
+      required:
+        - owner
+        - repo
+        - number
+        - decision
+      properties:
+        owner:
+          type: string
+        repo:
+          type: string
+        number:
+          type: integer
+          format: int64
+          minimum: 1
+        decision:
+          $ref: '#/components/schemas/DecisionSummary'
+    PRList:
+      type: object
+      required:
+        - items
+        - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PRSummary'
+        next_cursor:
+          type: [string, 'null']
+    PRSnapshotSummary:
+      type: object
+      required:
+        - seq
+        - head_sha
+        - base_sha
+        - complete
+      properties:
+        seq:
+          type: integer
+          format: int64
+          minimum: 1
+        head_sha:
+          type: string
+        base_sha:
+          type: string
+        complete:
+          type: boolean
+    PRInputSummary:
+      type: object
+      required:
+        - input_hash
+        - readable
+        - reasons
+      properties:
+        input_hash:
+          type: string
+        readable:
+          type: boolean
+        reasons:
+          type: array
+          items:
+            type: string
+    Reason:
+      type: object
+      required:
+        - code
+      properties:
+        code:
+          type: string
+        subject:
+          type: string
+        run:
+          type: string
+    DecisionRun:
+      type: object
+      required:
+        - run_id
+        - attempts
+        - outcome
+        - error
+        - provider
+        - model
+        - output_digest
+        - cost_micros
+        - tokens_in
+        - tokens_out
+        - latency_ms
+      properties:
+        run_id:
+          type: string
+        attempts:
+          type: integer
+          format: int64
+        outcome:
+          type: string
+          enum: [pass, deny, grey, error]
+        error:
+          type: string
+        provider:
+          type: string
+        model:
+          type: string
+        output_digest:
+          type: string
+        cost_micros:
+          type: integer
+          format: int64
+        tokens_in:
+          type: integer
+          format: int64
+        tokens_out:
+          type: integer
+          format: int64
+        latency_ms:
+          type: integer
+          format: int64
+    DecisionVerdict:
+      type: object
+      required:
+        - check
+        - kind
+        - at
+        - seq
+        - run
+      properties:
+        check:
+          type: string
+        kind:
+          type: string
+          enum: [pass, deny, grey, error]
+        at:
+          type: integer
+          format: int64
+        seq:
+          type: integer
+          format: int64
+        run:
+          anyOf:
+            - $ref: '#/components/schemas/DecisionRun'
+            - type: 'null'
+    Settlement:
+      type: object
+      required:
+        - conclusion
+        - check_run_id
+        - seq
+      properties:
+        conclusion:
+          type: string
+          enum: [success, failure]
+        check_run_id:
+          type: integer
+          format: int64
+        seq:
+          type: integer
+          format: int64
+    Decision:
+      type: object
+      required:
+        - decision_id
+        - repo
+        - number
+        - head_sha
+        - base_sha
+        - policy_hash
+        - class
+        - status
+        - complete
+        - valid
+        - opened_seq
+        - recorded_seq
+        - input_hash
+        - snapshot_seq
+        - passes
+        - reasons
+        - verdicts
+        - settlement
+      properties:
+        decision_id:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        repo:
+          type: string
+        number:
+          type: integer
+          format: int64
+          minimum: 1
+        head_sha:
+          type: string
+        base_sha:
+          type: string
+        policy_hash:
+          type: string
+        class:
+          type: string
+          enum: [ordinary, sensitive, privileged]
+        status:
+          type: string
+          enum: [deciding, held, pending, approved]
+        complete:
+          type: boolean
+        valid:
+          type: boolean
+        opened_seq:
+          type: integer
+          format: int64
+          minimum: 1
+        recorded_seq:
+          type: [integer, 'null']
+          format: int64
+        input_hash:
+          type: string
+        snapshot_seq:
+          type: integer
+          format: int64
+          minimum: 1
+        passes:
+          type: [boolean, 'null']
+        reasons:
+          type: [array, 'null']
+          items:
+            $ref: '#/components/schemas/Reason'
+        verdicts:
+          type: array
+          items:
+            $ref: '#/components/schemas/DecisionVerdict'
+        settlement:
+          anyOf:
+            - $ref: '#/components/schemas/Settlement'
+            - type: 'null'
+    PRDetail:
+      type: object
+      required:
+        - owner
+        - repo
+        - number
+        - snapshot
+        - input
+        - current
+        - decision
+        - history
+        - history_truncated
+      properties:
+        owner:
+          type: string
+        repo:
+          type: string
+        number:
+          type: integer
+          format: int64
+          minimum: 1
+        snapshot:
+          anyOf:
+            - $ref: '#/components/schemas/PRSnapshotSummary'
+            - type: 'null'
+        input:
+          anyOf:
+            - $ref: '#/components/schemas/PRInputSummary'
+            - type: 'null'
+        current:
+          type: boolean
+        decision:
+          anyOf:
+            - $ref: '#/components/schemas/Decision'
+            - type: 'null'
+        history:
+          type: array
+          items:
+            $ref: '#/components/schemas/DecisionSummary'
+        history_truncated:
+          type: boolean
     Problem:
       type: object
       description: An RFC 9457 problem+json error body with a stable callers' code.

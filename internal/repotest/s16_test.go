@@ -134,7 +134,7 @@ func TestS_16_5_CheckDoesNotRunE2E(t *testing.T) {
 	deps := strings.Fields(goList(t, "list", "-deps", "-f", "{{.ImportPath}}", "./cmd/mc"))
 	for _, dep := range deps {
 		if dep == apitestPkg {
-			t.Errorf("./cmd/mc links apitest; token issuance must return in #36 instead")
+			t.Errorf("./cmd/mc links apitest; it is test-only")
 		}
 		if dep == e2ePkg || strings.HasPrefix(dep, e2ePkg+"/") {
 			t.Errorf("./cmd/mc links %s; e2e is test-only behind //go:build e2e", dep)

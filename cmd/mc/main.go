@@ -31,6 +31,7 @@ var commands = []string{
 	"migrate",
 	"backup",
 	"audit",
+	"token",
 	"demo",
 	"dev",
 }
@@ -66,6 +67,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stderr, "usage: mc audit verify [--org ORG] [--dsn CONNINFO]")
 		return 2
+	case "token":
+		return runToken(args[1:], stdout, stderr)
 	}
 
 	if isCommand(args[0]) {

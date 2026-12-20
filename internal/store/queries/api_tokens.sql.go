@@ -119,6 +119,42 @@ func (q *Queries) InsertAPIToken(ctx context.Context, arg InsertAPITokenParams) 
 	return err
 }
 
+const listAPITokens = `-- name: ListAPITokens :many
+SELECT org_id, token_id, hash, scope, owner, created_at, expires_at, revoked_at
+FROM public.api_tokens
+WHERE org_id = $1
+ORDER BY created_at DESC, token_id DESC
+`
+
+func (q *Queries) ListAPITokens(ctx context.Context, orgID string) ([]ApiToken, error) {
+	rows, err := q.db.Query(ctx, listAPITokens, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ApiToken
+	for rows.Next() {
+		var i ApiToken
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.TokenID,
+			&i.Hash,
+			&i.Scope,
+			&i.Owner,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.RevokedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const revokeAPIToken = `-- name: RevokeAPIToken :execrows
 UPDATE public.api_tokens
 SET revoked_at = $3
