@@ -17,6 +17,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/flow"
 	"github.com/bulkhead-labs/merge-checkers/internal/flow/checkrun"
+	"github.com/bulkhead-labs/merge-checkers/internal/keys"
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
 	"github.com/bulkhead-labs/merge-checkers/internal/settings"
 )
@@ -55,7 +56,7 @@ func runWorkerRole(ctx context.Context, s settings.Settings, stdout io.Writer) e
 	if err != nil {
 		return fmt.Errorf("blob store: %w", err)
 	}
-	log := events.NewLog(flow.Projectors()...)
+	log := events.NewLog(append(flow.Projectors(), keys.Projectors()...)...)
 	svc, err := checkrun.NewService(checkrun.Options{
 		Pool:     pool,
 		Producer: producer,

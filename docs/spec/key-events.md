@@ -1,0 +1,209 @@
+# Key fact events
+
+The people, credential, session and relying-party facts the keys flows read
+are app-written events (`writer = mc_app`) in the event log. The envelope,
+canonical JSON and hash chain are unchanged and specified in
+[`event-log.md`](event-log.md); this spec is the contract for the event types,
+verified loaders, projectors and projections added by #53. #54 (enrollment and
+sign-in), #55 (keys API), #56 (release/proposal flows) and #57 (signer
+verifier) build on these facts.
+
+All nine event types are written by `mc_app`. `actor` is informational (`init`
+for the keys stage, `app` for browser/API actions); every row check enforces
+`writer = mc_app`, not a particular actor.
+
+## Row checks
+
+Every verified loader in `internal/facts` checks all of the following and fails
+closed on any mismatch (never skips a row):
+
+1. `prev_hash` and `hash` are 32 bytes and `hash == sha256(prev_hash || body)`;
+2. `body` decodes with `events.Decode` (strict canonical envelope, no unknown
+   fields or duplicate keys, integer bounds, valid UTF-8);
+3. the copied columns (`org_id`, `seq`, `at`, `type`, `actor`, `subject`,
+   `writer`) equal the decoded body;
+4. `writer` is `mc_app`;
+5. the payload has exactly the fields below, decoded with
+   `DisallowUnknownFields`, no trailing data and the raw JSON type checked for
+   every field: strings are JSON strings (not `null`), integers are JSON
+   integers within `±2^53` (and the per-field bounds below), booleans are JSON
+   booleans, and arrays are arrays of strings.
+
+Payload bytes encoded as base64url must be canonical unpadded base64url (the
+base64url alphabet, no padding, canonical trailing bits, re-encoding equals the
+string); hex must be lowercase; control characters and invalid UTF-8 are
+refused. The strict decoders are exported from `internal/facts`
+(`DecodeGateRPConfigured`, `DecodePersonAdded`, `DecodePersonGitHubLinked`,
+`DecodeCredentialEnrolled`, `DecodeCredentialRevoked`,
+`DecodeCredentialAsserted`, `DecodeCredentialCounterRegression`,
+`DecodeSessionStarted`, `DecodeSessionEnded`) alongside the loaders.
+
+## Event model
+
+| Event | Subject | Exact payload |
+| --- | --- | --- |
+| `gate.rp_configured` | `rp_id` | `{"rp_id":"gate.example.com","origin":"https://gate.example.com"}` |
+| `person.added` | `person_id` (`per_` + 32 lower hex) | `{"person_id":"per_…","roles":["admin"]}` |
+| `person.github_linked` | `person_id` | `{"person_id":"per_…","github_login":"alice","github_id":12345}` |
+| `credential.enrolled` | `credential_id` (canonical unpadded base64url of 1..1023 bytes) | `{"credential_id":"…","person_id":"per_…","alg":-7,"public_key":"<canonical unpadded base64url SPKI DER>","aaguid":"<32 lower hex>","backup_eligible":false,"usable_after":1766200000}` |
+| `credential.revoked` | `credential_id` | `{"credential_id":"…"}` |
+| `credential.asserted` | `credential_id` | `{"credential_id":"…","person_id":"per_…","nonce":"…","sign_count":5,"purpose":"sign_in|enroll|release|proposal|revoke","action":"<subject id or empty>"}` |
+| `credential.counter_regression` | `credential_id` | `{"credential_id":"…","person_id":"per_…","nonce":"…","presented_sign_count":4,"stored_sign_count":5,"purpose":"…","action":"…"}` |
+| `session.started` | `session_id` (`ses_` + 32 lower hex) | `{"session_id":"ses_…","person_id":"per_…","credential_id":"…","token_hash":"<64 lower hex sha256(token)>","expires_at":1766203600}` |
+| `session.ended` | `session_id` | `{"session_id":"ses_…"}` |
+
+### `gate.rp_configured`
+
+- One per org, immutable. `rp_id` is a lowercase DNS hostname: 1..253 bytes,
+  labels 1..63 bytes of `a-z`, `0-9` and `-`, no leading or trailing hyphen in
+  a label, no trailing dot and no IP literal.
+- `origin` is canonical `scheme://host[:port]` with no userinfo, path, query,
+  fragment or trailing slash. The host equals `rp_id`. `https` is the only
+  scheme except `http` is allowed only when `rp_id` is `localhost` (the
+  `mc dev` origin). A port, when present, is canonical decimal `1..65535` with
+  no leading zero.
+- Subject equals `rp_id`.
+- The projector refuses a second row for the org and refuses the event if any
+  person or credential already exists for the org; the writer helper checks the
+  same under the head lock.
+
+### Persons
+
+- `person.added` creates a person with a non-empty, sorted, unique `roles`
+  array drawn from the closed v0.1 set `admin`, `member`.
+- `person.github_linked` sets the verified GitHub identity once: the person
+  must exist and not already be linked; `github_login` is a valid GitHub login
+  (1..39 characters of ASCII letters, digits and single hyphens, not starting
+  or ending with a hyphen); `github_id` is a positive integer within `±2^53`.
+  `github_id` and `lower(github_login)` are unique within the org. Identity is
+  linked by its own event so OAuth proof (#54) is recorded separately.
+
+### `credential.enrolled`
+
+- Requires the person and `gate.rp_configured` for the org to exist.
+- `credential_id` is canonical unpadded base64url of 1..1023 bytes.
+- `alg` is exactly `-7` (ES256); only ES256 is accepted in v0.1.
+- `public_key` is canonical unpadded base64url of a valid ECDSA P-256
+  SubjectPublicKeyInfo DER, checked with `crypto/x509` in the standard library
+  (the signer and `internal/keys` link no CBOR or go-webauthn).
+- `aaguid` is 32 lowercase hex characters. `backup_eligible` is a JSON
+  boolean. `usable_after` is Unix seconds in `0..2^53` and is stored exactly
+  as enrolled; it is never recomputed on later reads or policy changes (the
+  first key is enrolled with the enrollment time, later keys with enrollment
+  plus policy delay, set by #54).
+- The sign counter starts at 0. Duplicate `credential_id` fails.
+
+### `credential.revoked`
+
+- Requires an existing, not-yet-revoked credential with matching subject.
+- The projector sets `revoked_at` from the event `at` and `revoked_seq` from
+  the event `seq`; a second revoke fails the append and rolls back.
+- Any `credential.asserted` or `session.started` for a credential after its
+  revoke event is refused.
+
+### `credential.asserted`
+
+- Written once per accepted assertion (sign-in, enrollment approval, release
+  approval, proposal approval, key revoke).
+- Requires an existing, non-revoked credential whose `person_id` matches the
+  payload.
+- `nonce` is 1..256 bytes of valid UTF-8 with no control characters, compared
+  byte for byte with no normalization. `purpose` is in the closed set
+  `sign_in`, `enroll`, `release`, `proposal`, `revoke`. `action` is 1..256
+  bytes of valid UTF-8 with no control characters, or empty when `purpose` is
+  `sign_in`; any other purpose requires a non-empty action.
+- `sign_count` is an integer `0..2^32-1` that satisfies the verifier's counter
+  rule against the stored counter: stored `0` accepts `0` as "no counter";
+  otherwise the new value must be strictly greater.
+- The projector inserts the `nonce_uses` row first and then updates
+  `credentials.sign_count`. A duplicate `(org, credential, nonce)` or losing
+  the unique constraint fails the whole append and transaction.
+
+### `credential.counter_regression`
+
+- Written when the #48 verifier returns `counter_regression` for an otherwise
+  valid assertion; the action is refused.
+- Payload fields follow the assertion rules (`nonce`, `purpose`, `action`),
+  with `presented_sign_count` and `stored_sign_count` in `0..2^32-1`, and the
+  presented counter must actually be a regression from the stored counter
+  (equal non-zero, lower, or non-zero stored followed by `0`).
+- Requires an existing credential, a matching `person_id`, and
+  `stored_sign_count` equal to the current projected `credentials.sign_count`.
+- It never changes `credentials.sign_count`, never inserts a `nonce_uses` row
+  and never auto-revokes.
+
+### Sessions
+
+- `session.started` requires the person and credential to exist, the
+  credential to belong to the person and not be revoked, `session_id` as
+  `ses_` + 32 lowercase hex, `token_hash` as 64 lowercase hex characters
+  (SHA-256 of the random token), and `expires_at` Unix seconds strictly after
+  the event time. The plaintext token never appears in the event, projection,
+  logs or error text.
+- `session.ended` requires an active (not yet ended) session and sets
+  `ended_at`/`ended_seq` from the event; a second end fails.
+
+## Projections and grants
+
+Migration `00015_keys_projections.sql` adds five ordinary, rebuildable
+projection tables. Every table carries `org_id` and CHECK constraints for its
+formats and ranges:
+
+- `gate_rp(org_id PK, rp_id, origin, seq, at)` — write-once.
+- `persons(org_id, person_id, roles text[], github_login, github_id,
+  added_seq, added_at, linked_seq, linked_at, PK(org_id, person_id))` — partial
+  unique indexes on `(org_id, github_id)` and `(org_id, lower(github_login))`
+  where not null; CHECKs tie `github_login`, `github_id`, `linked_seq` and
+  `linked_at` together.
+- `credentials(org_id, credential_id, person_id, alg, public_key bytea,
+  aaguid, backup_eligible, usable_after, sign_count, enrolled_seq, enrolled_at,
+  revoked_seq, revoked_at, PK(org_id, credential_id))` — `alg = -7`,
+  `sign_count` in `0..4294967295`, `(revoked_at IS NULL) = (revoked_seq IS NULL)`.
+- `nonce_uses(org_id, credential_id, nonce, seq, purpose, action, at,
+  PK(org_id, credential_id, nonce))` — the database-level unique
+  `(credential, nonce)` enforcement; insert-only.
+- `sessions(org_id, session_id, person_id, credential_id, token_hash bytea
+  UNIQUE CHECK octet_length(token_hash) = 32, created_at, expires_at,
+  started_seq, ended_at, ended_seq, PK(org_id, session_id))` — `token_hash` is
+  the 32-byte SHA-256 hash at rest; CHECKs tie the ended columns together and
+  require `expires_at > created_at`.
+
+Grants: `PUBLIC` gets nothing. `mc_app` gets `SELECT, INSERT` on `gate_rp`;
+`SELECT, INSERT, UPDATE` on `persons`, `credentials` and `sessions`;
+`SELECT, INSERT` on `nonce_uses`; no `DELETE` anywhere and no `UPDATE` on
+`nonce_uses`. `mc_signer` gets `SELECT` only on all five tables.
+
+Projectors (`internal/keys.Projectors()`) enforce the state rules during every
+append and during `events.Replay`, so invariants hold on both paths. They are
+registered on the live log in `mc serve` and `mc worker` beside
+`flow.Projectors()`; `mc signer` is unchanged.
+
+## Verified loaders and signer reads
+
+The signer (and the app) read key facts only through the verified loaders in
+`internal/facts`, never from projection rows:
+
+- `LatestRP(org)`, `LatestPersonAdded(org, personID)`,
+  `LatestPersonLink(org, personID)`, `LatestCredentialEnrolled(org,
+  credentialID)`, `LatestCredentialRevoked(org, credentialID)`,
+  `CredentialAssertions(org, credentialID)`,
+  `CredentialCounterRegressions(org, credentialID)`, `CredentialTimeline(org,
+  credentialID)`, `LoadCredentialState(org, credentialID)`,
+  `LatestSessionStarted(org, sessionID)` and `LatestSessionEnded(org,
+  sessionID)`.
+
+`LoadCredentialState` also checks the timeline: enrollment exists, at most one
+revocation after enrollment, no assertion after revocation, each asserted
+counter follows the counter rule, and each regression matches the current
+counter without changing it.
+
+No new `events` index is needed: the loaders use the existing
+`events(org_id, type, subject)` index from migration `00002`, and nonce
+uniqueness is the `nonce_uses` primary key.
+
+## Replay
+
+`events.Replay(ctx, tx, org, keys.Projectors()...)` streams the verified log
+into empty projection tables and applies the same projectors as a live append.
+The five tables rebuild from events byte for byte; a tampered log fails replay
+and leaves the tables empty after rollback.

@@ -79,6 +79,22 @@ type Blob struct {
 	CreatedAt time.Time
 }
 
+type Credential struct {
+	OrgID          string
+	CredentialID   string
+	PersonID       string
+	Alg            int64
+	PublicKey      []byte
+	Aaguid         string
+	BackupEligible bool
+	UsableAfter    int64
+	SignCount      int64
+	EnrolledSeq    int64
+	EnrolledAt     time.Time
+	RevokedSeq     pgtype.Int8
+	RevokedAt      pgtype.Timestamptz
+}
+
 type Decision struct {
 	OrgID       string
 	DecisionID  string
@@ -115,6 +131,36 @@ type EventHead struct {
 	Seq       int64
 	Hash      []byte
 	UpdatedAt time.Time
+}
+
+type GateRp struct {
+	OrgID  string
+	RpID   string
+	Origin string
+	Seq    int64
+	At     time.Time
+}
+
+type NonceUse struct {
+	OrgID        string
+	CredentialID string
+	Nonce        string
+	Seq          int64
+	Purpose      string
+	Action       string
+	At           time.Time
+}
+
+type Person struct {
+	OrgID       string
+	PersonID    string
+	Roles       []string
+	GithubLogin pgtype.Text
+	GithubID    pgtype.Int8
+	AddedSeq    int64
+	AddedAt     time.Time
+	LinkedSeq   pgtype.Int8
+	LinkedAt    pgtype.Timestamptz
 }
 
 type PolicyVersion struct {
@@ -190,6 +236,19 @@ type Run struct {
 	TokensOut    int64
 	LatencyMs    int64
 	Seq          int64
+}
+
+type Session struct {
+	OrgID        string
+	SessionID    string
+	PersonID     string
+	CredentialID string
+	TokenHash    []byte
+	CreatedAt    time.Time
+	ExpiresAt    time.Time
+	StartedSeq   int64
+	EndedAt      pgtype.Timestamptz
+	EndedSeq     pgtype.Int8
 }
 
 type SignerFact struct {

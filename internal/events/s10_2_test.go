@@ -219,6 +219,26 @@ func TestS_10_2_GrantMatrix(t *testing.T) {
 			roleApp:    {"SELECT": true, "INSERT": true},
 			roleSigner: {"SELECT": true},
 		},
+		"gate_rp": {
+			roleApp:    {"SELECT": true, "INSERT": true},
+			roleSigner: {"SELECT": true},
+		},
+		"persons": {
+			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true},
+			roleSigner: {"SELECT": true},
+		},
+		"credentials": {
+			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true},
+			roleSigner: {"SELECT": true},
+		},
+		"nonce_uses": {
+			roleApp:    {"SELECT": true, "INSERT": true},
+			roleSigner: {"SELECT": true},
+		},
+		"sessions": {
+			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true},
+			roleSigner: {"SELECT": true},
+		},
 		"river_job": {
 			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true},
 			roleSigner: {},
