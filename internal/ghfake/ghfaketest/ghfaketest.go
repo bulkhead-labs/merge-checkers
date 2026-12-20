@@ -18,9 +18,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,6 +31,7 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/ghfake"
 	"github.com/google/go-github/v93/github"
+	"golang.org/x/oauth2"
 )
 
 // Env is one in-process ghfake server.
@@ -253,6 +256,82 @@ func (e *Env) Client(t *testing.T, token string) *github.Client {
 		t.Fatalf("github.NewClient: %v", err)
 	}
 	return client
+}
+
+// EnableOAuth configures an App's OAuth callback URLs and returns its client
+// ID and a fresh client secret. Each call rotates the secret; the previous one
+// stops working.
+func (e *Env) EnableOAuth(t *testing.T, app *App, callbackURLs []string) (clientID, clientSecret string) {
+	t.Helper()
+	clientID, clientSecret, err := e.Fake.ConfigureOAuth(app.ID, callbackURLs)
+	if err != nil {
+		t.Fatalf("ConfigureOAuth: %v", err)
+	}
+	return clientID, clientSecret
+}
+
+// OAuthEndpoint returns the ghfake OAuth endpoints at the web root with
+// client credentials sent in the token request form body.
+func (e *Env) OAuthEndpoint() oauth2.Endpoint {
+	return oauth2.Endpoint{
+		AuthURL:   e.URL + "/login/oauth/authorize",
+		TokenURL:  e.URL + "/login/oauth/access_token",
+		AuthStyle: oauth2.AuthStyleInParams,
+	}
+}
+
+var oauthPendingIDPattern = regexp.MustCompile(`name="pending_id" value="([^"]+)"`)
+
+// OAuthSignIn drives ghfake's no-JS persona picker over plain HTTP without
+// following redirects and returns the callback URL. An empty login submits
+// Cancel.
+func (e *Env) OAuthSignIn(t *testing.T, authURL, login string) *url.URL {
+	t.Helper()
+	client := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	resp, err := client.Get(authURL)
+	if err != nil {
+		t.Fatalf("GET authorize: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET authorize status = %d; body=%s", resp.StatusCode, body)
+	}
+	m := oauthPendingIDPattern.FindSubmatch(body)
+	if m == nil {
+		t.Fatalf("authorize page has no pending_id: %s", body)
+	}
+	form := url.Values{"pending_id": {string(m[1])}}
+	if login == "" {
+		form.Set("cancel", "1")
+	} else {
+		form.Set("login", login)
+	}
+	req, err := http.NewRequest(http.MethodPost, e.URL+"/login/oauth/authorize", strings.NewReader(form.Encode()))
+	if err != nil {
+		t.Fatalf("new POST authorize: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp2, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("POST authorize: %v", err)
+	}
+	body2, _ := io.ReadAll(resp2.Body)
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != http.StatusFound {
+		t.Fatalf("POST authorize status = %d; body=%s", resp2.StatusCode, body2)
+	}
+	loc := resp2.Header.Get("Location")
+	if loc == "" {
+		t.Fatalf("POST authorize returned no Location")
+	}
+	u, err := url.Parse(loc)
+	if err != nil {
+		t.Fatalf("parse callback URL: %v", err)
+	}
+	return u
 }
 
 // InstallationToken mints an installation token through the App JWT flow.

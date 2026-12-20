@@ -137,15 +137,17 @@ type User struct {
 }
 
 type App struct {
-	ID           int64             `json:"id"`
-	Slug         string            `json:"slug"`
-	Name         string            `json:"name"`
-	ClientID     string            `json:"client_id"`
-	PublicKeyPEM string            `json:"public_key_pem"`
-	Permissions  map[string]string `json:"permissions"`
-	Events       []string          `json:"events"`
-	CreatedAt    time.Time         `json:"created_at"`
-	UpdatedAt    time.Time         `json:"updated_at"`
+	ID               int64             `json:"id"`
+	Slug             string            `json:"slug"`
+	Name             string            `json:"name"`
+	ClientID         string            `json:"client_id"`
+	ClientSecretHash string            `json:"client_secret_hash,omitempty"`
+	CallbackURLs     []string          `json:"callback_urls,omitempty"`
+	PublicKeyPEM     string            `json:"public_key_pem"`
+	Permissions      map[string]string `json:"permissions"`
+	Events           []string          `json:"events"`
+	CreatedAt        time.Time         `json:"created_at"`
+	UpdatedAt        time.Time         `json:"updated_at"`
 }
 
 type Installation struct {
@@ -240,7 +242,7 @@ type RateLimit struct {
 
 type TokenRecord struct {
 	Hash           string            `json:"hash"`
-	Kind           string            `json:"kind"` // "installation" or "user"
+	Kind           string            `json:"kind"` // "installation", "user" or "user_oauth"
 	InstallationID int64             `json:"installation_id,omitempty"`
 	AppID          int64             `json:"app_id,omitempty"`
 	UserLogin      string            `json:"user_login,omitempty"`

@@ -20,6 +20,7 @@ type authSpec string
 
 const (
 	authSpecAppJWT   authSpec = "app_jwt"
+	authSpecAppBasic authSpec = "app_basic"
 	authSpecInstall  authSpec = "installation"
 	authSpecUser     authSpec = "user"
 	authSpecInstUser authSpec = "installation|user"
@@ -93,6 +94,7 @@ func routeTable() []*Route {
 			{Method: "GET", Pattern: "/repos/{owner}/{repo}/installation", OperationID: "apps/get-repo-installation", Auth: authSpecAppJWT, RepoScoped: true, Permission: "metadata", Level: "read"},
 			{Method: "GET", Pattern: "/orgs/{org}/installation", OperationID: "apps/get-org-installation", Auth: authSpecAppJWT, OrgScoped: true, Permission: "metadata", Level: "read"},
 			{Method: "GET", Pattern: "/installation/repositories", OperationID: "apps/list-repos-accessible-to-installation", Auth: authSpecInstall, Permission: "metadata", Level: "read"},
+			{Method: "DELETE", Pattern: "/applications/{client_id}/token", OperationID: "apps/delete-token", Auth: authSpecAppBasic},
 
 			// Orgs, users and repos.
 			{Method: "GET", Pattern: "/orgs/{org}", OperationID: "orgs/get", Auth: authSpecInstUser, OrgScoped: true, Permission: "members", Level: "read"},
@@ -220,6 +222,8 @@ func handlerFor(op string) func(*reqCtx) *apiError {
 			return rc.f.handleGetOrgInstallation(rc)
 		case "apps/list-repos-accessible-to-installation":
 			return rc.f.handleListInstallationRepos(rc)
+		case "apps/delete-token":
+			return rc.f.handleDeleteAppToken(rc)
 		case "orgs/get":
 			return rc.f.handleGetOrg(rc)
 		case "repos/list-for-org":
@@ -391,6 +395,10 @@ func (f *Fake) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			apiPath = "/"
 		}
 		f.handleAPIPath(w, r, apiPath)
+	case path == "/login/oauth/authorize":
+		f.handleOAuthAuthorize(w, r)
+	case path == "/login/oauth/access_token":
+		f.handleOAuthAccessToken(w, r)
 	default:
 		if f.isSmartHTTPPath(path) {
 			f.handleSmartHTTP(w, r)
@@ -411,7 +419,7 @@ func (f *Fake) handleAPIPath(w http.ResponseWriter, r *http.Request, apiPath str
 		writeAPIError(w, refusalBadAPIVersion())
 		return
 	}
-	auth, apiErr := f.authenticateRequest(r)
+	auth, apiErr := f.authenticateRequest(r, route)
 	if apiErr != nil {
 		writeAPIError(w, apiErr)
 		return
@@ -540,6 +548,16 @@ func (f *Fake) consumeRate(key string, skip bool) (int, int, time.Time) {
 func (f *Fake) authorize(rc *reqCtx) *apiError {
 	r := rc.route
 	a := rc.auth
+	// App user-to-server tokens prove identity only; they work on GET /user.
+	if a.Kind == authUser && a.UserOAuth && r.OperationID != "users/get-authenticated" {
+		return refusalNotAccessible
+	}
+	if r.Auth == authSpecAppBasic {
+		if a.Kind != authAppBasic || a.ClientID != rc.params["client_id"] {
+			return refusalNotFound
+		}
+		return nil
+	}
 	// Token kind checks.
 	switch r.Auth {
 	case authSpecAppJWT:

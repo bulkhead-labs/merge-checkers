@@ -19,6 +19,8 @@ func copyApp(a *App) *App {
 	c := *a
 	c.Permissions = copyPermissions(a.Permissions)
 	c.Events = append([]string(nil), a.Events...)
+	c.CallbackURLs = append([]string(nil), a.CallbackURLs...)
+	c.ClientSecretHash = ""
 	return &c
 }
 
@@ -379,6 +381,43 @@ func (f *Fake) SetAppHookConfig(appID int64, hookURL, secret string) (*AppHookCo
 	return &cp, nil
 }
 
+// ConfigureOAuth sets an App's OAuth callback URLs and rotates its client
+// secret. It returns the App's existing client ID and the new secret once;
+// state.json keeps only the SHA-256 hash of the secret and the callback URLs.
+// Each call invalidates the previous secret.
+func (f *Fake) ConfigureOAuth(appID int64, callbackURLs []string) (string, string, error) {
+	if len(callbackURLs) > oauthMaxCallbacks {
+		return "", "", fmt.Errorf("ghfake: at most %d callback URLs are allowed", oauthMaxCallbacks)
+	}
+	callbacks := make([]string, 0, len(callbackURLs))
+	for _, cb := range callbackURLs {
+		if err := validateOAuthCallbackURL(cb); err != nil {
+			return "", "", err
+		}
+		callbacks = append(callbacks, cb)
+	}
+	secret, err := randomBase62(40)
+	if err != nil {
+		return "", "", err
+	}
+	hash := hashToken(secret)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	app := f.store.state.Apps[appID]
+	if app == nil {
+		return "", "", fmt.Errorf("ghfake: unknown app %d", appID)
+	}
+	oldHash, oldCallbacks, oldUpdated := app.ClientSecretHash, app.CallbackURLs, app.UpdatedAt
+	app.ClientSecretHash = hash
+	app.CallbackURLs = callbacks
+	app.UpdatedAt = f.nowFunc()
+	if err := f.persistLocked(); err != nil {
+		app.ClientSecretHash, app.CallbackURLs, app.UpdatedAt = oldHash, oldCallbacks, oldUpdated
+		return "", "", err
+	}
+	return app.ClientID, secret, nil
+}
+
 // ---- HTTP control surface ----
 
 func (f *Fake) handleControlHTTP(w http.ResponseWriter, r *http.Request) {
@@ -532,6 +571,33 @@ func (f *Fake) handleControlHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusCreated, repo)
+	case r.Method == http.MethodPut && strings.HasPrefix(path, "/apps/") && strings.HasSuffix(path, "/oauth"):
+		idStr := strings.TrimSuffix(strings.TrimPrefix(path, "/apps/"), "/oauth")
+		idStr = strings.Trim(idStr, "/")
+		var id int64
+		if _, err := fmt.Sscanf(idStr, "%d", &id); err != nil || id <= 0 {
+			writeControlError(w, http.StatusBadRequest, "invalid app id")
+			return
+		}
+		var body struct {
+			CallbackURLs []string `json:"callback_urls"`
+		}
+		if !decodeControlBody(w, r, &body) {
+			return
+		}
+		clientID, clientSecret, err := f.ConfigureOAuth(id, body.CallbackURLs)
+		if err != nil {
+			status := http.StatusUnprocessableEntity
+			if strings.Contains(err.Error(), "unknown app") {
+				status = http.StatusNotFound
+			}
+			writeControlError(w, status, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"client_id":     clientID,
+			"client_secret": clientSecret,
+		})
 	case r.Method == http.MethodPatch && strings.HasPrefix(path, "/apps/") && strings.HasSuffix(path, "/hook-config"):
 		idStr := strings.TrimSuffix(strings.TrimPrefix(path, "/apps/"), "/hook-config")
 		idStr = strings.Trim(idStr, "/")

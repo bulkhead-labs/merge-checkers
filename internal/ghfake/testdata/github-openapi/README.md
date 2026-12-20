@@ -4,7 +4,8 @@
 covering exactly the `operationId`s in `internal/ghfake/router.go`: the M1
 routes ghfake implements plus the explicitly registered 501 stubs, including
 the git ref create/update/delete and App webhook config operations added by
-#13, and the git tree/blob operations added by #15. It is committed so `make check` never needs the network.
+#13, the git tree/blob operations added by #15, and the App token revocation
+operation (`apps/delete-token`) added by #50. It is committed so `make check` never needs the network.
 
 ## Provenance
 
@@ -13,8 +14,8 @@ the git ref create/update/delete and App webhook config operations added by
 - Source commit: `d8b85842374ccd9fcb57bcaddae461ed98274794` (2026-12-18).
 - Source file sha256: `483e5c5275b0c0481c6ff739ecca8688eba4201b2d7f657c1ffe0bd01a6c8215`.
 - Source URL: <https://raw.githubusercontent.com/github/rest-api-description/d8b85842374ccd9fcb57bcaddae461ed98274794/descriptions-next/api.github.com/api.github.com.json>.
-- Slice sha256: `0424953f6d8f85f04cb657c066aea0c4e63be9f42f21b4575d1ebaccf72c91bb`
-  (after #15 added `git/get-tree` and `git/get-blob`).
+- Slice sha256: `18c85ffed1098f1fbc7c6d52c9342d0fc7371022789b4dae790d490944fb5c6e`
+  (after #50 added `apps/delete-token`).
 
 The source file is OpenAPI 3.1, so no 3.0 `nullable` conversion is needed.
 The generator keeps only the route table's operations and the components they

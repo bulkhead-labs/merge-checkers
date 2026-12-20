@@ -83,3 +83,40 @@ func refusalAPIUpdate(reason string) *apiError {
 	e := newAPIError(http.StatusUnprocessableEntity, reason)
 	return e
 }
+
+// OAuth error codes returned by the authorization picker and token endpoint.
+// GitHub sends token errors as HTTP 200 with an error field, not an HTTP error.
+const (
+	oauthErrorIncorrectClientCredentials = "incorrect_client_credentials"
+	oauthErrorRedirectURIMismatch        = "redirect_uri_mismatch"
+	oauthErrorBadVerificationCode        = "bad_verification_code"
+	oauthErrorAccessDenied               = "access_denied"
+)
+
+func oauthErrorDescription(code string) string {
+	switch code {
+	case oauthErrorIncorrectClientCredentials:
+		return "The client_id and/or client_secret passed are incorrect."
+	case oauthErrorRedirectURIMismatch:
+		return "The redirect_uri MUST match the registered callback URL for this application."
+	case oauthErrorBadVerificationCode:
+		return "The code passed is incorrect or expired."
+	case oauthErrorAccessDenied:
+		return "The user has denied your application access."
+	default:
+		return "There was a problem with the request."
+	}
+}
+
+func oauthErrorURI(code string) string {
+	switch code {
+	case oauthErrorIncorrectClientCredentials:
+		return "https://docs.github.com/apps/managing-oauth-apps/troubleshooting-oauth-app-access-token-request-errors/#incorrect-client-credentials"
+	case oauthErrorRedirectURIMismatch:
+		return "https://docs.github.com/apps/managing-oauth-apps/troubleshooting-oauth-app-access-token-request-errors/#redirect-uri-mismatch"
+	case oauthErrorBadVerificationCode:
+		return "https://docs.github.com/apps/managing-oauth-apps/troubleshooting-oauth-app-access-token-request-errors/#bad-verification-code"
+	default:
+		return ""
+	}
+}

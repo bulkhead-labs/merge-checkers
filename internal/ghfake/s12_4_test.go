@@ -103,6 +103,7 @@ func fillRoute(pattern, repo string, instID, checkRunID int64) string {
 		"{check_suite_id}":  "1",
 		"{delivery_id}":     "1",
 		"{team_slug}":       "team",
+		"{client_id}":       "client",
 	}
 	out := pattern
 	for k, v := range repl {
@@ -198,10 +199,15 @@ func TestS_12_4_EveryRouteEnforcesAuth(t *testing.T) {
 	for _, route := range ghfake.RoutesForTest() {
 		name := route.Method + " " + route.Pattern
 		t.Run(name, func(t *testing.T) {
-			// No auth -> 401 on every route.
+			// No auth -> 401 on every route except Basic-client routes, which
+			// answer 404 like GitHub does to unauthenticated callers.
 			res := routeRequest(t, env, route, "r1", "", inst.ID, checkRunID)
-			if res.Status != http.StatusUnauthorized {
-				t.Fatalf("no auth status = %d, want 401; body=%s", res.Status, res.Body)
+			wantNoAuth := http.StatusUnauthorized
+			if route.Auth == "app_basic" {
+				wantNoAuth = http.StatusNotFound
+			}
+			if res.Status != wantNoAuth {
+				t.Fatalf("no auth status = %d, want %d; body=%s", res.Status, wantNoAuth, res.Body)
 			}
 
 			// Wrong token kind is refused.
@@ -235,6 +241,11 @@ func TestS_12_4_EveryRouteEnforcesAuth(t *testing.T) {
 				res := routeRequest(t, env, route, "r1", jwt, inst.ID, checkRunID)
 				if !refused(res.Status) {
 					t.Fatalf("jwt on installation|user route status = %d, want refusal; body=%s", res.Status, res.Body)
+				}
+			case "app_basic":
+				res := routeRequest(t, env, route, "r1", mustPass, inst.ID, checkRunID)
+				if res.Status != http.StatusNotFound {
+					t.Fatalf("bearer token on app_basic route status = %d, want 404; body=%s", res.Status, res.Body)
 				}
 			default:
 				t.Fatalf("unknown auth spec %q", route.Auth)
@@ -370,7 +381,7 @@ func TestS_12_4_RouteTableComplete(t *testing.T) {
 		t.Fatal("empty route table")
 	}
 	seen := map[string]bool{}
-	validAuth := map[string]bool{"app_jwt": true, "installation": true, "user": true, "installation|user": true}
+	validAuth := map[string]bool{"app_jwt": true, "app_basic": true, "installation": true, "user": true, "installation|user": true}
 	validMethods := map[string]bool{"GET": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true}
 	for _, r := range routes {
 		if !validMethods[r.Method] {
@@ -391,7 +402,7 @@ func TestS_12_4_RouteTableComplete(t *testing.T) {
 		if r.Level != "" && r.Permission == "" {
 			t.Errorf("route %s %s declares level %q without permission", r.Method, r.Pattern, r.Level)
 		}
-		if r.Auth != "user" && r.Permission == "" {
+		if r.Auth != "user" && r.Auth != "app_basic" && r.Permission == "" {
 			t.Errorf("route %s %s lacks permission metadata", r.Method, r.Pattern)
 		}
 		if r.Auth == "user" && r.OperationID != "users/get-authenticated" && r.Permission == "" {
