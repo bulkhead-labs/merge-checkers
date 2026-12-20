@@ -34,10 +34,22 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/signer"
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
 
+	"bytes"
 	"crypto/x509"
 	"encoding/pem"
+	"log/slog"
 	"strconv"
 )
+
+// testLogWriter sends the webhook receiver's log lines to the test log so a
+// swallowed ingest-trigger error surfaces instead of a bare timeout.
+type testLogWriter struct{ t *testing.T }
+
+func (w testLogWriter) Write(p []byte) (int, error) {
+	w.t.Helper()
+	w.t.Logf("flow receiver: %s", bytes.TrimRight(p, "\n"))
+	return len(p), nil
+}
 
 type flowOptions struct {
 	registry    *checks.Registry
@@ -206,6 +218,7 @@ func newEnv(t *testing.T, opts flowOptions) *flowEnv {
 		Secret:  secret,
 		Repos:   []string{"acme/app"},
 		Service: ingestSvc,
+		Logger:  slog.New(slog.NewTextHandler(testLogWriter{t: t}, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	})
 	if err != nil {
 		t.Fatalf("ingest.NewReceiver: %v", err)

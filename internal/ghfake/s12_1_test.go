@@ -177,7 +177,10 @@ func TestS_12_1_BadCredentialsAre401(t *testing.T) {
 			"iss": "999999999", "iat": clock.Unix() - 30, "exp": clock.Unix() + 300,
 		})},
 		{"exp_over_10_min", "Bearer " + ghfaketest.SignJWT(app, map[string]any{"alg": "RS256", "typ": "JWT"}, map[string]any{
-			"iss": itoa(app.ID), "iat": clock.Unix() - 30, "exp": clock.Unix() - 30 + 601,
+			"iss": itoa(app.ID), "iat": clock.Unix() - 30, "exp": clock.Unix() + 601,
+		})},
+		{"iat_in_future", "Bearer " + ghfaketest.SignJWT(app, map[string]any{"alg": "RS256", "typ": "JWT"}, map[string]any{
+			"iss": itoa(app.ID), "iat": clock.Unix() + 61, "exp": clock.Unix() + 300,
 		})},
 		{"expired", "Bearer " + ghfaketest.SignJWT(app, map[string]any{"alg": "RS256", "typ": "JWT"}, map[string]any{
 			"iss": itoa(app.ID), "iat": clock.Unix() - 30, "exp": clock.Unix() - 5,

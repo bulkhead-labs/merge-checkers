@@ -533,8 +533,11 @@ Apps, check runs or rulesets, and stateless mocks enforce nothing. `ghfake` is
 a stateful fake of the slice of GitHub we use, backed by real git repos on
 disk.
 
-- **Covers:** App JWTs and installation tokens with reduced permissions;
-  GitHub App user sign-in (authorize/token at `/login/oauth/*`, PKCE S256,
+- **Covers:** App JWTs and installation tokens with reduced permissions; App
+  JWTs are checked against GitHub's time rules: `exp` after now and at most
+  10 minutes ahead, `iat` at most 60 s ahead, and an older `iat` is fine
+  while `exp` holds; GitHub App user sign-in (authorize/token at
+  `/login/oauth/*`, PKCE S256,
   `ghu_` identity-only tokens, `apps/delete-token`); the manifest flow (M5);
   orgs, teams, members, repos; pushes, PRs,
   reviews (list and create, submitted at once, emitting
@@ -1186,6 +1189,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-20 | ghfake checks App JWTs against GitHub's time rules: `exp` after now and at most 10 minutes ahead, `iat` at most 60 s ahead, and an older `iat` is fine while `exp` holds; the old `iat >= now-60` and `exp-iat <= 600` bounds are gone | #66: the old `iat` lower bound refused the signer's GitHub-shaped JWTs whenever a second boundary fell between signing and verifying, losing ingest triggers in CI |
 | 2026-12-20 | ghfake OAuth is stricter than GitHub in places: `state`, PKCE S256 and `redirect_uri` are required at both steps; a bad `redirect_uri` shows an error page instead of redirecting to the registered callback; there are no refresh tokens; `ghu_` tokens work only on `GET /user`; the persona picker signs in as any persona; the client secret is returned once and only its SHA-256 hash is stored | #50: the gate must not depend on GitHub's lenient defaults, and exact matching keeps #54's refusal tests meaningful. Browser OAuth isn't part of the nightly parity run, because the test org has no persona accounts |
 | 2026-12-20 | `pr.snapshot` gains `initiators_complete` (JSON boolean, exact 9-field strict decode; `complete` also checked as a JSON boolean) and `engine.Subject` gains `InitiatorsComplete` (zero value false); ingest sets it false past 250 commits or `MaxCommits`, or when commit/review pagination (including the 100-page review bound) is cut short; `engine.Decide` refuses every release with `initiators_incomplete` when the initiator rule is on and the list is incomplete, while ordinary verdict outcomes stay unchanged; `allow_initiators: true` does not refuse; `facts.NewSubject` builds the subject for both app and signer, which still reads only snapshot facts; old snapshot rows without the field fail closed, so dev stacks are recreated with `mc dev stop --remove` | #49: resolves the initiator-list open item by moving the completeness flag into `pr.snapshot` for the signer rather than reading `pr.input`; nothing is deployed before v0.1, so old snapshots need no migration |
 | 2026-12-20 | Host-only `mc token create/revoke/list` issues/revokes/lists scoped tokens through the real event log as `mc_app` only and refuses password DSNs (`internal/tokenadmin` limited to `cmd/mc` + `apitest`, OpenAPI has no token route); `GET /v1/prs`, `GET /v1/prs/{owner}/{repo}/{number}`, `GET /v1/decisions/{decision_id}` and a JSON page form of `GET /v1/events` (`Accept: application/json`, explicit negotiation, no stream slot); PR list covers PRs with a decision using each PR's latest decision; `not_found` and `invalid_cursor` broaden as documented and `chain_invalid` is also HTTP 500 for JSON/read responses; additive migration `00014_decisions_pr_index.sql`; no new event types or write paths | #36: Abdul approved the host-only token CLI and endpoint names; coordinator accepted the five detail points (CLI flags, mc_app-only/no-password DSN, PR list from decisions, error/cursor semantics + 500 on integrity failure, index 00014) |
