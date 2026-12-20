@@ -92,6 +92,7 @@ func TestS_14_4_ImportGraph(t *testing.T) {
 		module + "internal/facts":           true,
 		module + "internal/changeclass":     true,
 		module + "internal/checks/pathrule": true,
+		module + "internal/webauthn":        true,
 		module + "internal/github":          true,
 		module + "internal/secrets/appkey":  true,
 		module + "internal/settings":        true,
