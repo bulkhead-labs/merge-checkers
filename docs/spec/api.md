@@ -229,6 +229,53 @@ a bad row ends the stream with a terminal `event: error` carrying
 still starts with `200 text/event-stream` and sends only the terminal error
 event.
 
+## `GET /v1/events` (`streamEvents`)
+
+The same operation serves an SSE stream by default and a JSON page form when
+negotiated.
+
+- Cursors: `after` query (int64, `>= 0`, default `0`) and `Last-Event-ID`
+  header (decimal digits, int64). When `Last-Event-ID` is present it wins over
+  `after`, as SSE reconnects expect. A malformed or negative value is
+  `invalid_parameter`. A cursor greater than the org's head seq is
+  `invalid_cursor` (it may come from another log).
+- **Negotiation:** SSE stays the default for a missing `Accept`, `*/*` and
+  `text/event-stream`. JSON is chosen only when `application/json` is listed
+  explicitly with a q value at least as high as `text/event-stream` (or
+  `text/event-stream` is absent). Neither allowed is `406 not_acceptable`.
+- **JSON page form** (`Accept: application/json`): body is
+  `{"events":[EventRecord],"next_after":int64,"head":int64,"more":bool}`.
+  `limit` is 1–500 (default 100); `limit` sent with the SSE form is
+  `400 invalid_parameter`. An empty org returns
+  `{"events":[],"next_after":0,"head":0,"more":false}`. The JSON form takes no
+  stream slot: with the stream cap full, JSON still returns 200. Records are
+  the same verified `EventRecord`s the stream sends, built by the same
+  `ListEvents`.
+- **SSE form:** at most 64 concurrent streams per process; over the cap is
+  `503 too_many_streams` with `Retry-After: 1`. A successful response is `200
+  text/event-stream`, starting with `retry: 1000`. Each event is one message:
+  `id: <seq>` and `data: <EventRecord JSON>` on a single line, followed by a
+  blank line. JCS escapes newlines, so a payload never spans data lines. The
+  default SSE event name is `message`.
+- `EventRecord` carries the decoded envelope (`v`, `org`, `seq`, `at`,
+  `type`, `actor`, `subject`, `writer`, `payload`) plus `prev_hash` and `hash`
+  in lowercase hex, so a client can re-canonicalize and check the chain.
+- Every row is checked against the hash chain before it is sent/returned:
+  contiguous `seq`, `prev_hash` chaining (the first row chains from row
+  `after`'s hash, or the 32-zero-byte genesis when `after` is 0),
+  `hash = sha256(prev_hash || body)`, strict envelope decoding and copied
+  columns matching the body. Any failure returns `ErrChainInvalid` and no row
+  from that batch is returned.
+- Wake-up is polling, not `LISTEN/NOTIFY`: the server polls the log (default
+  every 1s in production; tests shorten the interval through a `Server`
+  option, never an environment variable). Every poll re-checks the token;
+  expiry or revocation ends the stream with a terminal `event: error` carrying
+  `code: unauthenticated`. `: keepalive` comments are sent every 15s while
+  idle. Each write sets a 30s deadline through `http.ResponseController`, so a
+  stalled client is dropped.
+- Appends serialize on the org's head-row lock, so sequence numbers are dense;
+  the stream also checks contiguity and fails closed on any gap or duplicate.
+
 ## M2 operations (stubs until backed)
 
 All new operations are unbacked in this slice. Every non-GET operation
