@@ -104,6 +104,8 @@ func routeTable() []*Route {
 			// Git data.
 			{Method: "GET", Pattern: "/repos/{owner}/{repo}/branches/{branch}", OperationID: "repos/get-branch", Auth: authSpecInstUser, RepoScoped: true, Permission: "contents", Level: "read"},
 			{Method: "GET", Pattern: "/repos/{owner}/{repo}/git/ref/{ref}", OperationID: "git/get-ref", Auth: authSpecInstUser, RepoScoped: true, Permission: "contents", Level: "read"},
+			{Method: "GET", Pattern: "/repos/{owner}/{repo}/git/trees/{tree_sha}", OperationID: "git/get-tree", Auth: authSpecInstUser, RepoScoped: true, Permission: "contents", Level: "read"},
+			{Method: "GET", Pattern: "/repos/{owner}/{repo}/git/blobs/{file_sha}", OperationID: "git/get-blob", Auth: authSpecInstUser, RepoScoped: true, Permission: "contents", Level: "read"},
 			{Method: "POST", Pattern: "/repos/{owner}/{repo}/git/refs", OperationID: "git/create-ref", Auth: authSpecInstUser, RepoScoped: true, Permission: "contents", Level: "write"},
 			{Method: "PATCH", Pattern: "/repos/{owner}/{repo}/git/refs/{ref}", OperationID: "git/update-ref", Auth: authSpecInstUser, RepoScoped: true, Permission: "contents", Level: "write"},
 			{Method: "DELETE", Pattern: "/repos/{owner}/{repo}/git/refs/{ref}", OperationID: "git/delete-ref", Auth: authSpecInstUser, RepoScoped: true, Permission: "contents", Level: "write"},
@@ -127,8 +129,8 @@ func routeTable() []*Route {
 
 			// Registered 501 stubs for #13 and later.
 			{Method: "PUT", Pattern: "/repos/{owner}/{repo}/pulls/{pull_number}/merge", OperationID: "pulls/merge", Auth: authSpecInstUser, RepoScoped: true, Permission: "pull_requests", Level: "write"},
-			{Method: "GET", Pattern: "/repos/{owner}/{repo}/pulls/{pull_number}/reviews", OperationID: "pulls/list-reviews", Auth: authSpecInstUser, RepoScoped: true, Permission: "pull_requests", Level: "read", Stub: true},
-			{Method: "POST", Pattern: "/repos/{owner}/{repo}/pulls/{pull_number}/reviews", OperationID: "pulls/create-review", Auth: authSpecInstUser, RepoScoped: true, Permission: "pull_requests", Level: "write", Stub: true},
+			{Method: "GET", Pattern: "/repos/{owner}/{repo}/pulls/{pull_number}/reviews", OperationID: "pulls/list-reviews", Auth: authSpecInstUser, RepoScoped: true, Permission: "pull_requests", Level: "read"},
+			{Method: "POST", Pattern: "/repos/{owner}/{repo}/pulls/{pull_number}/reviews", OperationID: "pulls/create-review", Auth: authSpecInstUser, RepoScoped: true, Permission: "pull_requests", Level: "write"},
 			{Method: "GET", Pattern: "/repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}", OperationID: "pulls/get-review", Auth: authSpecInstUser, RepoScoped: true, Permission: "pull_requests", Level: "read", Stub: true},
 			{Method: "PUT", Pattern: "/repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}", OperationID: "pulls/update-review", Auth: authSpecInstUser, RepoScoped: true, Permission: "pull_requests", Level: "write", Stub: true},
 			{Method: "POST", Pattern: "/repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}/events", OperationID: "pulls/submit-review", Auth: authSpecInstUser, RepoScoped: true, Permission: "pull_requests", Level: "write", Stub: true},
@@ -244,6 +246,10 @@ func handlerFor(op string) func(*reqCtx) *apiError {
 			return rc.f.handleGetContents(rc)
 		case "repos/compare-commits":
 			return rc.f.handleCompare(rc)
+		case "git/get-tree":
+			return rc.f.handleGetTree(rc)
+		case "git/get-blob":
+			return rc.f.handleGetBlob(rc)
 		case "pulls/create":
 			return rc.f.handleCreatePull(rc)
 		case "pulls/list":
@@ -256,6 +262,10 @@ func handlerFor(op string) func(*reqCtx) *apiError {
 			return rc.f.handleListPullFiles(rc)
 		case "pulls/list-commits":
 			return rc.f.handleListPullCommits(rc)
+		case "pulls/list-reviews":
+			return rc.f.handleListPullReviews(rc)
+		case "pulls/create-review":
+			return rc.f.handleCreatePullReview(rc)
 		case "pulls/merge":
 			return rc.f.handleMergePull(rc)
 		case "checks/create":
@@ -421,10 +431,18 @@ func (f *Fake) handleAPIPath(w http.ResponseWriter, r *http.Request, apiPath str
 	buf.header.Set("X-GitHub-Request-Id", w.Header().Get("X-GitHub-Request-Id"))
 	rc.w = buf
 
+	var limit, remaining int
+	var reset time.Time
+	limited := false
+	if auth.RateKey != "" {
+		limit, remaining, reset, limited = f.peekRate(auth.RateKey)
+	}
 	if err := f.authorize(rc); err != nil {
 		writeAPIError(buf, err)
 	} else if kind, err := negotiateMedia(r, route.Media); err != nil {
 		writeAPIError(buf, err)
+	} else if limited {
+		writeAPIError(buf, newAPIError(http.StatusForbidden, "API rate limit exceeded"))
 	} else {
 		rc.media = kind
 		if err := route.Handler(rc); err != nil {
@@ -449,7 +467,9 @@ func (f *Fake) handleAPIPath(w http.ResponseWriter, r *http.Request, apiPath str
 	}
 	// Rate limit headers and accounting. A 304 does not consume a request.
 	if auth.RateKey != "" {
-		limit, remaining, reset := f.consumeRate(auth.RateKey, buf.status == http.StatusNotModified)
+		if !limited {
+			limit, remaining, reset = f.consumeRate(auth.RateKey, buf.status == http.StatusNotModified)
+		}
 		buf.header.Set("X-RateLimit-Limit", fmt.Sprintf("%d", limit))
 		buf.header.Set("X-RateLimit-Remaining", fmt.Sprintf("%d", remaining))
 		buf.header.Set("X-RateLimit-Reset", fmt.Sprintf("%d", reset.Unix()))
@@ -465,10 +485,7 @@ func (f *Fake) handleAPIPath(w http.ResponseWriter, r *http.Request, apiPath str
 	}
 }
 
-func (f *Fake) consumeRate(key string, skip bool) (int, int, time.Time) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	now := f.nowFunc()
+func (f *Fake) rateBucketLocked(key string, now time.Time) *RateLimit {
 	rl := f.store.state.RateLimits[key]
 	if rl == nil {
 		rl = &RateLimit{Limit: defaultRateLimit, Remaining: defaultRateLimit, Reset: now.Add(rateLimitWindow)}
@@ -478,6 +495,39 @@ func (f *Fake) consumeRate(key string, skip bool) (int, int, time.Time) {
 		rl.Remaining = rl.Limit
 		rl.Reset = now.Add(rateLimitWindow)
 	}
+	return rl
+}
+
+func (f *Fake) peekRate(key string) (int, int, time.Time, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := f.nowFunc()
+	rl := f.rateBucketLocked(key, now)
+	_ = f.persistLocked()
+	return rl.Limit, rl.Remaining, rl.Reset, rl.Remaining <= 0
+}
+
+// SetRateLimit stages a primary rate-limit bucket in-process for tests. The
+// key may be a token string (hashed to its rate key) or a raw rate key.
+func (f *Fake) SetRateLimit(key string, limit, remaining int, reset time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rk := key
+	if rec := f.store.state.Tokens[hashToken(key)]; rec != nil && rec.RateKey != "" {
+		rk = rec.RateKey
+	}
+	if limit <= 0 {
+		limit = defaultRateLimit
+	}
+	f.store.state.RateLimits[rk] = &RateLimit{Limit: limit, Remaining: remaining, Reset: reset}
+	_ = f.persistLocked()
+}
+
+func (f *Fake) consumeRate(key string, skip bool) (int, int, time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := f.nowFunc()
+	rl := f.rateBucketLocked(key, now)
 	if !skip {
 		if rl.Remaining > 0 {
 			rl.Remaining--

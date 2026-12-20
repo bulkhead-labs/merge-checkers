@@ -105,6 +105,8 @@ func successBodyFor(op string, mainSHA string) any {
 		return map[string]any{"title": "API PR", "head": "feature2", "base": "main"}
 	case "pulls/update":
 		return map[string]any{"title": "Retitled"}
+	case "pulls/create-review":
+		return map[string]any{"body": "ok", "event": "APPROVE"}
 	case "checks/create":
 		return map[string]any{"name": "merge-checkers", "head_sha": mainSHA, "status": "queued"}
 	case "checks/update":
@@ -207,7 +209,7 @@ func exerciseImplementedRoutes(t *testing.T) {
 		if route.OperationID == "pulls/merge" {
 			token = aliceToken
 		}
-		path := fillRoute(route.Pattern, "r1", inst.ID, runID)
+		path := fixtureRoutePath(t, env, route.Pattern, "r1", inst.ID, runID)
 		body := successBodyFor(route.OperationID, mainSHA)
 		if body == nil && (route.Method == "POST" || route.Method == "PATCH" || route.Method == "PUT") {
 			body = map[string]any{}

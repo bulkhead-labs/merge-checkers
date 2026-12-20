@@ -31,6 +31,8 @@ var operations = []string{
 	"users/get-authenticated",
 	"repos/get-branch",
 	"git/get-ref",
+	"git/get-tree",
+	"git/get-blob",
 	"git/create-ref",
 	"git/update-ref",
 	"git/delete-ref",
