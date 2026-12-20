@@ -155,6 +155,9 @@ func TestS_23_6_ServeRefusesSuperuserAndOwnerDSNs(t *testing.T) {
 		"HOME=" + os.Getenv("HOME"),
 		"TMPDIR=" + os.Getenv("TMPDIR"),
 		"MC_LISTEN_ADDR=127.0.0.1:0",
+		"MC_GITHUB_API_URL=" + sf.Ghfake.APIURL,
+		"MC_SECRETS_DIR=" + filepath.Join(sf.StackDir, "secrets"),
+		"MC_AGE_IDENTITY_FILE=" + filepath.Join(sf.StackDir, "keys", "app.agekey"),
 	}
 	for name, dsn := range map[string]string{
 		"superuser": sf.DatabaseURL,

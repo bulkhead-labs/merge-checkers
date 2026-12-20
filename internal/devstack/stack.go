@@ -19,12 +19,23 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
 )
 
-// ProvisionRequest is passed to the injected Provision hook after ghfake is
+// ProvisionRequest is passed to the injected Provision hooks after ghfake is
 // ready and before the signer role starts.
 type ProvisionRequest struct {
 	StackDir     string
 	GhfakeAPIURL string
 	ControlToken string
+	AppID        string
+}
+
+// AfterServeRequest is passed to the injected AfterServe hook once serve is
+// ready.
+type AfterServeRequest struct {
+	StackDir     string
+	GhfakeAPIURL string
+	ControlToken string
+	AppID        string
+	AppURL       string
 }
 
 // ProvisionFunc ensures the stack's dev signer key exists (sealed through the
@@ -42,6 +53,12 @@ type Config struct {
 	Roles []string
 	// Provision is required when Roles includes signer.
 	Provision ProvisionFunc
+	// ProvisionServe, when set and Roles includes serve, seals a fresh app
+	// webhook secret before serve starts.
+	ProvisionServe func(ctx context.Context, req ProvisionRequest) error
+	// AfterServe, when set and Roles includes serve, runs after serve is ready
+	// (mc dev points ghfake's App hook at serve here).
+	AfterServe func(ctx context.Context, req AfterServeRequest) error
 	// Executable is the mc binary used for ghfake and roles. It defaults to
 	// the current executable.
 	Executable string
@@ -314,28 +331,39 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 			GhfakeAPIURL: gh.ready.APIURL,
 			ControlToken: token,
 		})
-		token = ""
 		if err != nil {
+			token = ""
 			return fmt.Errorf("provision signer key: %w", err)
 		}
-	} else {
-		token = ""
+	}
+	if hasRole(roles, "serve") && cfg.ProvisionServe != nil {
+		if err := cfg.ProvisionServe(ctx, ProvisionRequest{
+			StackDir:     stackDir,
+			GhfakeAPIURL: gh.ready.APIURL,
+			ControlToken: token,
+			AppID:        appID,
+		}); err != nil {
+			token = ""
+			return fmt.Errorf("provision serve secrets: %w", err)
+		}
 	}
 
-	common := settings.Settings{
-		GitHubAPIURL:    gh.ready.APIURL,
-		SecretsDir:      filepath.Join(stackDir, secretsDirName),
-		AgeIdentityFile: filepath.Join(stackDir, keysDirName, "signer.agekey"),
-		GitHubAppID:     appID,
-	}
 	var appInfo, signerInfo *ServiceInfo
 	signerURL := ""
+	var appURL string
 	for _, role := range roles {
-		s := common
+		s := settings.Settings{GitHubAPIURL: gh.ready.APIURL}
 		if role == "signer" {
 			s.DatabaseURL = signerDatabaseURL
+			s.SecretsDir = filepath.Join(stackDir, secretsDirName)
+			s.AgeIdentityFile = filepath.Join(stackDir, keysDirName, "signer.agekey")
+			s.GitHubAppID = appID
 		} else {
 			s.DatabaseURL = appDatabaseURL
+		}
+		if role == "serve" {
+			s.SecretsDir = filepath.Join(stackDir, secretsDirName)
+			s.AgeIdentityFile = filepath.Join(stackDir, keysDirName, "app.agekey")
 		}
 		s.SignerURL = signerURL
 		needsPort := role == "serve" || role == "signer"
@@ -347,6 +375,7 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 		if needsPort {
 			port, err = alloc.alloc(service)
 			if err != nil {
+				token = ""
 				return err
 			}
 			s.ListenAddr = fmt.Sprintf("127.0.0.1:%d", port)
@@ -377,6 +406,7 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 		}
 		c, err := startChild(ctx, stackDir, spec, alloc, grace)
 		if err != nil {
+			token = ""
 			return err
 		}
 		started = append(started, c)
@@ -385,9 +415,23 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 			signerURL = c.ready.URL
 			signerInfo = &ServiceInfo{URL: c.ready.URL}
 		case "serve":
+			appURL = c.ready.URL
 			appInfo = &ServiceInfo{URL: c.ready.URL}
 		}
 	}
+	if hasRole(roles, "serve") && cfg.AfterServe != nil {
+		if err := cfg.AfterServe(ctx, AfterServeRequest{
+			StackDir:     stackDir,
+			GhfakeAPIURL: gh.ready.APIURL,
+			ControlToken: token,
+			AppID:        appID,
+			AppURL:       appURL,
+		}); err != nil {
+			token = ""
+			return fmt.Errorf("after serve ready: %w", err)
+		}
+	}
+	token = ""
 
 	sf := &StackFile{
 		Version:     StackFileVersion,

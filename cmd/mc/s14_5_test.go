@@ -393,9 +393,27 @@ func TestS_14_5_RealSignerProcessLeakScan(t *testing.T) {
 			t.Errorf("%s environment has secret markers: %v", role, findings)
 		}
 		text := string(envData)
-		for _, forbidden := range []string{"MC_SECRETS_DIR=", "MC_AGE_IDENTITY_FILE=", "MC_GITHUB_APP_ID="} {
-			if strings.Contains(text, forbidden) {
-				t.Errorf("%s environment carries %s", role, forbidden)
+		if strings.Contains(text, "MC_GITHUB_APP_ID=") {
+			t.Errorf("%s environment carries MC_GITHUB_APP_ID", role)
+		}
+		if strings.Contains(text, "signer.agekey") {
+			t.Errorf("%s environment carries the signer identity path", role)
+		}
+		if role == "worker" {
+			for _, forbidden := range []string{"MC_SECRETS_DIR=", "MC_AGE_IDENTITY_FILE="} {
+				if strings.Contains(text, forbidden) {
+					t.Errorf("%s environment carries %s", role, forbidden)
+				}
+			}
+		}
+		if role == "serve" {
+			for _, want := range []string{
+				"MC_SECRETS_DIR=" + filepath.Join(envStackDir, "secrets"),
+				"MC_AGE_IDENTITY_FILE=" + filepath.Join(envStackDir, "keys", "app.agekey"),
+			} {
+				if !strings.Contains(text, want) {
+					t.Errorf("%s environment missing %s", role, want)
+				}
 			}
 		}
 	}

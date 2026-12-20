@@ -15,6 +15,10 @@ const (
 // signer's secrets file.
 const AppPrivateKey = "github_app_private_key"
 
+// GitHubWebhookSecret is the key name holding the GitHub webhook HMAC secret
+// in the app's secrets file.
+const GitHubWebhookSecret = "github_webhook_secret"
+
 // Sentinel errors returned by the secrets packages.
 var (
 	ErrNotFound   = errors.New("secrets: file not found")

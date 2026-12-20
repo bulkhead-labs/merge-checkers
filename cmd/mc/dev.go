@@ -45,11 +45,13 @@ func runDev(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	cfg := devstack.Config{
-		Root:       root,
-		Name:       *name,
-		Roles:      roles,
-		Provision:  provisionDevSigner,
-		Executable: "",
+		Root:           root,
+		Name:           *name,
+		Roles:          roles,
+		Provision:      provisionDevSigner,
+		ProvisionServe: provisionDevAppSecret,
+		AfterServe:     afterServeReady,
+		Executable:     "",
 	}
 	if err := devstack.Run(ctx, cfg, stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "mc dev: %v\n", err)

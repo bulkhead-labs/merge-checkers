@@ -1,23 +1,29 @@
 package facts
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
+	"github.com/bulkhead-labs/merge-checkers/internal/jcs"
 )
 
 // Event types the signer reads (written by mc_app) and writes (by mc_signer),
 // plus the app-written API token fact types projected into api_tokens.
 const (
-	TypePolicyVersion   = "policy.version"
-	TypePRSnapshot      = "pr.snapshot"
-	TypePRInput         = "pr.input"
-	TypeVerdictRecorded = "verdict.recorded"
-	TypeReleaseRecorded = "release.recorded"
-	TypeSignerSettled   = "signer.settled"
-	TypeAPITokenIssued  = "api_token.issued"
-	TypeAPITokenRevoked = "api_token.revoked"
+	TypePolicyVersion    = "policy.version"
+	TypePRSnapshot       = "pr.snapshot"
+	TypePRInput          = "pr.input"
+	TypeDecisionOpened   = "decision.opened"
+	TypeRunRecorded      = "run.recorded"
+	TypeVerdictRecorded  = "verdict.recorded"
+	TypeDecisionRecorded = "decision.recorded"
+	TypeReleaseRecorded  = "release.recorded"
+	TypeSignerSettled    = "signer.settled"
+	TypeAPITokenIssued   = "api_token.issued"
+	TypeAPITokenRevoked  = "api_token.revoked"
 )
 
 // Fact writers, checked on every loaded row.
@@ -92,6 +98,70 @@ type PRInput struct {
 	Complete  bool     `json:"complete"`
 	Readable  bool     `json:"readable"`
 	Reasons   []string `json:"reasons"`
+}
+
+// DecisionOpened is the payload of a decision.opened event. Subject is the
+// decision id. The signer never reads it.
+type DecisionOpened struct {
+	DecisionID  string             `json:"decision_id"`
+	Key         engine.Key         `json:"key"`
+	PR          int64              `json:"pr"`
+	Class       engine.ChangeClass `json:"class"`
+	SnapshotSeq int64              `json:"snapshot_seq"`
+	InputHash   string             `json:"input_hash"`
+	Checks      []string           `json:"checks"`
+}
+
+// RunRecorded is the payload of a run.recorded event. Subject is the decision
+// id. Output is the hex digest of the raw output blob. The signer never reads
+// it.
+type RunRecorded struct {
+	Run        string             `json:"run"`
+	Decision   string             `json:"decision"`
+	Check      string             `json:"check"`
+	InputHash  string             `json:"input_hash"`
+	Attempts   int64              `json:"attempts"`
+	Outcome    engine.VerdictKind `json:"outcome"`
+	Error      string             `json:"error"`
+	Provider   string             `json:"provider"`
+	Model      string             `json:"model"`
+	Output     string             `json:"output"`
+	CostMicros int64              `json:"cost_micros"`
+	TokensIn   int64              `json:"tokens_in"`
+	TokensOut  int64              `json:"tokens_out"`
+	LatencyMS  int64              `json:"latency_ms"`
+}
+
+// DecisionRecorded is the payload of a decision.recorded event. Subject is the
+// decision id. It is the app's view; the signer recomputes and never reads it.
+type DecisionRecorded struct {
+	DecisionID string             `json:"decision_id"`
+	Class      engine.ChangeClass `json:"class"`
+	Outcome    engine.Outcome     `json:"outcome"`
+	Valid      bool               `json:"valid"`
+	Complete   bool               `json:"complete"`
+	Passes     bool               `json:"passes"`
+	Reasons    []engine.Reason    `json:"reasons"`
+}
+
+// RunID returns the deterministic run id for one (decision, check, input)
+// triple: hex(sha256(JCS({decision_id, check, input_hash}))).
+func RunID(decisionID, checkID, inputHash string) string {
+	doc := struct {
+		Decision  string `json:"decision_id"`
+		Check     string `json:"check"`
+		InputHash string `json:"input_hash"`
+	}{
+		Decision:  decisionID,
+		Check:     checkID,
+		InputHash: inputHash,
+	}
+	b, err := jcs.Marshal(doc)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 // ReleaseRecord is the payload of a release.recorded event. Assertions stay

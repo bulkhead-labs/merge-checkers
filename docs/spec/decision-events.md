@@ -43,9 +43,10 @@ boundary against a database writer.
 - Payload: `{"policy": <engine.Policy>}`.
 - `engine.HashPolicy(policy)` must equal the subject. The current policy for
   the org is the latest `policy.version` event. The policy document includes
-  checks, thresholds, release rules and `class_paths` (sensitive and
-  privileged root-anchored path prefixes); all of it is covered by the policy
-  hash, so any change is a new decision key.
+  checks, thresholds, release rules, `class_paths` (sensitive and privileged
+  root-anchored path prefixes) and `repos` (the gated repositories as
+  `owner/name`); all of it is covered by the policy hash, so any change is a
+  new decision key.
 
 ### `pr.snapshot`
 
@@ -82,6 +83,8 @@ boundary against a database writer.
 - Subject: the decision id, `engine.DecisionID(key)`.
 - Payload: an `engine.Verdict`:
   `{"check": "...", "decision": "<decision id>", "kind": "pass|deny|grey|error", "at": 100, "run": "..."}`.
+- `at` is the log clock in Unix seconds, the same unit as
+  `ReleaseSignature.SignedAt`, never a request value.
 - A verdict whose payload `decision` does not match the decision being settled
   makes the engine return an invalid, held decision.
 
@@ -131,6 +134,91 @@ boundary against a database writer.
   file list incomplete.
 - This fact is separate from the signer-read facts above: the signer never
   reads `pr.input`.
+
+## App-written facts the signer does not read
+
+The flow appends these facts through `mc_app`; the signer never loads them.
+They carry the projections (runs, decisions and verdicts) and the transactional
+outbox arguments. Every row follows the same row checks and strict envelope
+rules as the facts above.
+
+### `decision.opened`
+
+- Subject: the decision id, `engine.DecisionID(key)`.
+- Payload:
+
+```json
+{
+  "decision_id": "<decision id>",
+  "key": {"org": "acme", "repo": "app", "head": "...", "base": "...", "policy_hash": "..."},
+  "pr": 1,
+  "class": "ordinary|sensitive|privileged",
+  "snapshot_seq": 12,
+  "input_hash": "<64 lowercase hex>",
+  "checks": ["ci-workflow-edits"]
+}
+```
+
+- `decision_id` must equal `DecisionID(key)` and the subject; `key.org` equals
+  the event org. `checks` is the sorted list of policy check ids for this
+  decision. One decision exists per `(org_id, repo, head_sha, base_sha,
+  policy_hash)`, enforced by a unique database index.
+
+### `run.recorded`
+
+- Subject: the decision id.
+- Payload:
+
+```json
+{
+  "run": "<64 lowercase hex>",
+  "decision": "<decision id>",
+  "check": "ci-workflow-edits",
+  "input_hash": "<64 lowercase hex>",
+  "attempts": 1,
+  "outcome": "pass|deny|grey|error",
+  "error": "",
+  "provider": "",
+  "model": "",
+  "output": "<64 lowercase hex blob digest>",
+  "cost_micros": 0,
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "latency_ms": 0
+}
+```
+
+- `run` is deterministic:
+  `hex(sha256(JCS({decision_id, check, input_hash})))`, so there is one run
+  per `(decision, check)`. `output` is the SHA-256 digest of the raw output
+  blob in `blobs` (canonical JCS of the check result). `error` is empty or a
+  stable code such as `rule_error`, `invalid_outcome`, `no_implementation`,
+  `check_panic`, `infra_fault` or `run_lost`. Rules leave `provider` and
+  `model` empty and cost/tokens zero.
+
+### `decision.recorded`
+
+- Subject: the decision id.
+- Payload:
+
+```json
+{
+  "decision_id": "<decision id>",
+  "class": "ordinary|sensitive|privileged",
+  "outcome": "held|pending|approved",
+  "valid": true,
+  "complete": true,
+  "passes": false,
+  "reasons": [{"code": "deny_threshold"}]
+}
+```
+
+- This is the app's combined view at the moment the decision was recorded;
+  it is written once per decision. A decision is recorded when it is complete
+  or already held; held is monotone, so a hold settles early and a later
+  verdict cannot change it. `passes` is true only for a valid, complete,
+  approved decision (M1 has no releases). The signer recomputes from the
+  signer-read facts and never trusts these fields.
 
 ### `api_token.issued` and `api_token.revoked`
 
