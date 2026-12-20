@@ -92,13 +92,15 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   stdin or a plaintext file; `SOPS_AGE_KEY` is ignored by design.
 - `make build`: builds `bin/mc`. `make fmt` rewrites Go files.
 - `mc dev [--name NAME] [--roles serve,worker,signer|none]` runs a task's
-  stack under `.mc/<name>/` (Postgres, ghfake and the roles; `--roles none`
-  runs Postgres and ghfake only until the role commands land). Names match
-  `^[a-z][a-z0-9-]{0,31}$` and may not start with `test-`. Wait for its ready
-  line, then read `.mc/<name>/stack.json` for URLs, the database DSN and the
-  dev App id; tests read `stack.json` and never assume a port. Stop the stack
-  with `mc dev stop [--name NAME] [--remove]`. `mc dev ghfake` stays the
-  process form of ghfake.
+  stack under `.mc/<name>/`: Postgres, ghfake and, by default, all three
+  roles; `--roles` picks a subset and `--roles none` runs Postgres and ghfake
+  only. Names match `^[a-z][a-z0-9-]{0,31}$` and may not start with `test-`.
+  Wait for its ready line, then read `.mc/<name>/stack.json` for URLs, the
+  database DSN and the dev App id (`app_id`, present only when the signer role
+  runs; the `app` and `signer` URLs only when those roles run); tests read
+  `stack.json` and never assume a port. Stop the stack with
+  `mc dev stop [--name NAME] [--remove]`. `mc dev ghfake` stays the process
+  form of ghfake.
 - `mc demo [--keep] [--name NAME]` runs the M1 walkthrough from a Linux
   checkout (Go and system `git` 2.40+) against ghfake in `.mc/<name>/`
   (default `demo`), narrating a held workflow PR and a clean merged PR and

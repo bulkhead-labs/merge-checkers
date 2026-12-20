@@ -976,10 +976,13 @@ variables and print a ready line.
   ready, stdout and stderr go to `logs/<child>.log`. When every child is ready
   the supervisor writes `stack.json` atomically (0600) and prints
   `{"event":"ready","stack":"<path to stack.json>"}`.
-- **`stack.json` v1:** `version`, `name`, `stack_dir`, `roles`,
-  `database_url` (DSN to `mc`), `postgres_dsn`, `ghfake` (`api_url`,
-  `git_url`), `app`/`signer` (`url`) when those roles run, and `app_id` for the
-  dev App. Tests and `devstacktest` find ports only through this file.
+- **`stack.json` v1:** `version`, `name`, `stack_dir`, `roles` (`[]` with
+  `--roles none`), `database_url` (DSN to `mc`), `postgres_dsn` and `ghfake`
+  (`api_url`, `git_url`) are always present. `app` and `signer` (`url`) are
+  present only when those roles run, and `app_id` (the dev App) only when the
+  signer role runs, because the signer's provisioning creates the App. Absent
+  fields are omitted from the JSON, never written as `null` or `""`. Tests and
+  `devstacktest` find ports only through this file.
 - **Role settings:** `internal/settings` defines the non-secret settings roles
   read from env: `MC_DATABASE_URL`, `MC_LISTEN_ADDR`, `MC_GITHUB_API_URL`,
   `MC_SIGNER_URL`, `MC_SECRETS_DIR`, `MC_AGE_IDENTITY_FILE` and
@@ -1025,8 +1028,9 @@ variables and print a ready line.
   `<role> exited before ready (exit N): <last stderr line>`, tears down what
   started, writes no `stack.json` and exits 1. A child that dies after ready
   stops the whole stack with exit 1; there is no restart loop. `--roles
-  serve,worker,signer` is the default, `--roles none` runs Postgres and ghfake
-  only, and only known role names are accepted, never arbitrary commands.
+  serve,worker,signer` is the default, any subset of those roles may be given,
+  `--roles none` runs Postgres and ghfake only, and only known role names are
+  accepted, never arbitrary commands.
   `serve`, `worker` and `signer` are all real, so the default stack starts and
   runs the M1 flow. `mc dev ghfake` is unchanged.
 - **Egress and platform:** dev omits `egress`: the design egress refuses plain
@@ -1245,10 +1249,12 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
   as owner, both tokens. The test App follows when M5 needs it.
 - **SOPS dependency weight:** `getsops/sops` adds about 64 MB unstripped
   (about 44 MB with `-s -w`), about 800 non-standard packages (cloud KMS SDKs,
-  gRPC) and about 470 lines to `go.sum` (495 total); because `cmd/mc` imports
-  `sopsage`, `bin/mc` is now about 54 MB too. At M4, decide whether to keep it
-  or read and write the SOPS format with `filippo.io/age` plus the standard
-  library.
+  gRPC) and about 470 lines to `go.sum` (570 total at the end of M1). Because
+  `cmd/mc` imports `sopsage`, every `bin/mc` carries it. Measured at the end of
+  M1 (#44, Go 1.27.5), `make build` (`-trimpath`, unstripped) gives a `bin/mc`
+  of about 81 MiB, or about 56 MiB with `-s -w`; whether to strip release
+  builds is not decided. At M4, decide whether to keep SOPS or read and write
+  the SOPS format with `filippo.io/age` plus the standard library.
 - **The Enterprise Cloud trial** before launch. (Abdul)
 - **Blob retention and GC:** `blobs` is insert-only and events refer to it
   by digest; nothing garbage-collects unreferenced or superseded blobs yet.
@@ -1280,6 +1286,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-20 | Docs refreshed after M1: `mc dev` wording says all three roles are real and run by default (`--roles` picks a subset, `none` runs Postgres and ghfake only); `stack.json` docs say `app`/`signer` and `app_id` are omitted when those roles don't run; the SOPS open item records the measured M1 `bin/mc` (about 81 MiB unstripped, 56 MiB with `-s -w`) instead of the earlier size figure | #44: the M1 dogfood found the docs stale; the earlier figure predates the M1 roles. No behaviour change |
 | 2026-12-20 | ghfake checks App JWTs against GitHub's time rules: `exp` after now and at most 10 minutes ahead, `iat` at most 60 s ahead, and an older `iat` is fine while `exp` holds; the old `iat >= now-60` and `exp-iat <= 600` bounds are gone | #66: the old `iat` lower bound refused the signer's GitHub-shaped JWTs whenever a second boundary fell between signing and verifying, losing ingest triggers in CI |
 | 2026-12-20 | `mc demo` built: in-process `devstack.Run` with additive `Config.OnReady(ctx, *StackFile)` hook; `internal/demo` ghfake world setup via control API, person-side REST client, git pushes, SSE tail on the #36 read token, narration and failure log tails with token redaction; default removes `.mc/<name>/`, `--keep` leaves the stack up; no new event types, token paths or role flags | #45 plan accepted by the coordinator (`--keep`/`--name` are task, not `needs-abdul`); the plan required the small additive `OnReady` hook so the demo runs the real stack without a role dev-mode branch |
 | 2026-12-20 | ghfake OAuth is stricter than GitHub in places: `state`, PKCE S256 and `redirect_uri` are required at both steps; a bad `redirect_uri` shows an error page instead of redirecting to the registered callback; there are no refresh tokens; `ghu_` tokens work only on `GET /user`; the persona picker signs in as any persona; the client secret is returned once and only its SHA-256 hash is stored | #50: the gate must not depend on GitHub's lenient defaults, and exact matching keeps #54's refusal tests meaningful. Browser OAuth isn't part of the nightly parity run, because the test org has no persona accounts |

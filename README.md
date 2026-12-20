@@ -33,12 +33,15 @@ is CI-only because the build VM has no C compiler.
 ### Dev stack
 
 `mc dev` runs one task's stack as local processes, with no Docker or root:
-Postgres through the pinned harness, ghfake and the roles. Until the role
-commands land, `mc dev --roles none` runs Postgres and ghfake only. Each stack
-lives in `.mc/<name>/` (gitignored); `mc dev` prints a ready line pointing at
-`.mc/<name>/stack.json`, which holds the loopback URLs, the database DSN and
-the dev App id. Tests read `stack.json` and never assume a port. Stop the stack
-with `mc dev stop [--name NAME]`; add `--remove` to delete its state directory.
+Postgres through the pinned harness, ghfake and the roles. By default it runs
+all three roles (`serve`, `worker`, `signer`), which run the M1 flow;
+`--roles` picks a subset, and `mc dev --roles none` runs Postgres and ghfake
+only. Each stack lives in `.mc/<name>/` (gitignored); `mc dev` prints a ready
+line pointing at `.mc/<name>/stack.json`, which holds the loopback URLs, the
+database DSN and, when the signer role runs, the dev App id (`app_id`). Fields
+for roles that don't run are left out. Tests read `stack.json` and never
+assume a port. Stop the stack with `mc dev stop [--name NAME]`; add `--remove`
+to delete its state directory.
 
 ## Try it: `mc demo`
 
