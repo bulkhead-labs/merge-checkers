@@ -38,6 +38,9 @@ func TestS_23_ApitestIsTestOnlyAndNotLinkedByCmd(t *testing.T) {
 		if dep == apitestPkg {
 			t.Errorf("./cmd/mc links apitest; token issuance must return in #36 instead")
 		}
+		if dep == module+"e2e" || strings.HasPrefix(dep, module+"e2e/") {
+			t.Errorf("./cmd/mc links %s; e2e is test-only behind //go:build e2e", dep)
+		}
 	}
 }
 
