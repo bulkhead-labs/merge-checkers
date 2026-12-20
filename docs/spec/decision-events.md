@@ -6,8 +6,8 @@ reads and recomputes the decision with `internal/engine`. This spec is the
 contract #15 (ingest), #22 (decision) and M2 (release verification) write and
 read; the envelope and hash chain are in [`event-log.md`](event-log.md).
 
-All four app-written fact types below are written by `mc_app` and read through
-an additive index on `events(org_id, type, subject)`
+The four signer-read app-written fact types below are written by `mc_app` and
+read through an additive index on `events(org_id, type, subject)`
 (`00002_events_subject_index.sql`). The signer reads only the rows it needs for
 one settle, in one `REPEATABLE READ, READ ONLY` transaction:
 
@@ -92,6 +92,34 @@ boundary against a database writer.
   (`NoSignatureVerifier`) accepts no signatures and passes every action with an
   empty signature list, so a `release.recorded` event can never release a held
   decision in M1.
+
+### `api_token.issued` and `api_token.revoked`
+
+These two app-written facts (`writer` is `mc_app`) are not read by the signer;
+they are projected into `api_tokens` by `internal/api.TokenProjector` inside
+the append transaction, and are documented here because every fact follows the
+same row checks and strict payload contract. The API token format, hashing
+and issuance state are in [`api.md`](api.md).
+
+#### `api_token.issued`
+
+- Subject: the non-secret token id (`tok_` + 32 hex characters).
+- Payload:
+  `{"token_id": "...", "scope": "read|propose", "owner": "...", "expires_at": 1766200000, "hash": "<64 lowercase hex>"}`.
+- `token_id` must equal the subject; `scope` is exactly `read` or `propose`;
+  `owner` is non-empty; `expires_at` is Unix seconds (positive integer);
+  `hash` is the lowercase hex SHA-256 of the plaintext token. The plaintext
+  never appears in the event, the projection or server logs.
+- The projector inserts the row with `created_at` from the event `at` time and
+  `expires_at` from the payload; `revoked_at` starts NULL.
+
+#### `api_token.revoked`
+
+- Subject: the token id.
+- Payload: `{"token_id": "..."}`.
+- `token_id` must equal the subject. The projector sets `revoked_at` to the
+  event `at` time only if the row exists and is not already revoked; otherwise
+  it fails the append.
 
 ## Signer-written fact
 

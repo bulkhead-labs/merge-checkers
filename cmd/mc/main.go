@@ -13,8 +13,8 @@ import (
 )
 
 // commands are the roles and commands listed in the technical design's
-// "Stack and repo layout" section. Only signer, audit verify and dev are built
-// so far.
+// "Stack and repo layout" section. Only serve, signer, audit verify and dev
+// are built so far.
 var commands = []string{
 	"serve",
 	"worker",
@@ -56,6 +56,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runDev(args[1:], os.Stdout, os.Stderr)
 	case "signer":
 		return runSigner(args[1:], os.Stdout, os.Stderr)
+	case "serve":
+		return runServe(args[1:], os.Stdout, os.Stderr)
 	case "audit":
 		if len(args) >= 2 && args[1] == "verify" {
 			return audit.Run(context.Background(), args[2:], stdout, stderr)

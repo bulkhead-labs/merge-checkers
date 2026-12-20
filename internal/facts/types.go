@@ -7,13 +7,16 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 )
 
-// Event types the signer reads (written by mc_app) and writes (by mc_signer).
+// Event types the signer reads (written by mc_app) and writes (by mc_signer),
+// plus the app-written API token fact types projected into api_tokens.
 const (
 	TypePolicyVersion   = "policy.version"
 	TypePRSnapshot      = "pr.snapshot"
 	TypeVerdictRecorded = "verdict.recorded"
 	TypeReleaseRecorded = "release.recorded"
 	TypeSignerSettled   = "signer.settled"
+	TypeAPITokenIssued  = "api_token.issued"
+	TypeAPITokenRevoked = "api_token.revoked"
 )
 
 // Fact writers, checked on every loaded row.
@@ -81,6 +84,23 @@ type SettledFact struct {
 	Conclusion string             `json:"conclusion"`
 	CheckRunID int64              `json:"check_run_id"`
 	Reasons    []engine.Reason    `json:"reasons"`
+}
+
+// APITokenIssued is the payload of an api_token.issued event. Subject is the
+// token id. Hash is lowercase hex SHA-256 of the plaintext token; the
+// plaintext is never written to the log.
+type APITokenIssued struct {
+	TokenID   string `json:"token_id"`
+	Scope     string `json:"scope"`
+	Owner     string `json:"owner"`
+	ExpiresAt int64  `json:"expires_at"`
+	Hash      string `json:"hash"`
+}
+
+// APITokenRevoked is the payload of an api_token.revoked event. Subject is
+// the token id.
+type APITokenRevoked struct {
+	TokenID string `json:"token_id"`
 }
 
 // Request identifies the decision to load. It carries identifiers only.

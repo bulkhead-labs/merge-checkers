@@ -94,6 +94,42 @@ func Replay(ctx context.Context, tx pgx.Tx, org string, projectors ...Projector)
 	return nil
 }
 
+// VerifyRow checks one stored event row against the expected org, sequence
+// and previous hash. It returns the decoded Event with its exact bytes and
+// chain hashes, and an empty reason when the row is valid; otherwise the
+// returned reason is one of the Reason* codes. It performs the same checks as
+// Verify/Replay for a single row and never returns a partial Event.
+func VerifyRow(row queries.Event, wantOrg string, expectedSeq int64, prev [32]byte) (Event, string) {
+	if row.Seq != expectedSeq {
+		return Event{}, ReasonSeqGap
+	}
+	if row.OrgID != wantOrg {
+		return Event{}, ReasonColumnMismatch
+	}
+	if len(row.PrevHash) != 32 || !bytes.Equal(row.PrevHash, prev[:]) {
+		return Event{}, ReasonPrevHashMismatch
+	}
+	if len(row.Hash) != 32 {
+		return Event{}, ReasonHashMismatch
+	}
+	var rowHash [32]byte
+	copy(rowHash[:], row.Hash)
+	if Hash(prev, row.Body) != rowHash {
+		return Event{}, ReasonHashMismatch
+	}
+	env, err := Decode(row.Body)
+	if err != nil {
+		if errors.Is(err, ErrNotCanonical) {
+			return Event{}, ReasonNotCanonical
+		}
+		return Event{}, ReasonInvalidBody
+	}
+	if !columnsMatch(row, env) {
+		return Event{}, ReasonColumnMismatch
+	}
+	return Event{Envelope: env, Body: row.Body, PrevHash: prev, Hash: rowHash}, ""
+}
+
 // scanOrg walks the org's log in pages, checking each row and then the head.
 // apply, when non-nil, runs for each verified row (used by Replay).
 func scanOrg(ctx context.Context, tx pgx.Tx, org string, apply func(Event) error) (Report, error) {
@@ -128,50 +164,22 @@ func scanOrg(ctx context.Context, tx pgx.Tx, org string, apply func(Event) error
 			break
 		}
 		for _, row := range rows {
-			if row.Seq != expectedSeq {
-				report.FirstBad = expectedSeq
-				report.Reason = ReasonSeqGap
-				return report, nil
-			}
-			if len(row.PrevHash) != 32 || !bytes.Equal(row.PrevHash, prev[:]) {
-				report.FirstBad = row.Seq
-				report.Reason = ReasonPrevHashMismatch
-				return report, nil
-			}
-			if len(row.Hash) != 32 {
-				report.FirstBad = row.Seq
-				report.Reason = ReasonHashMismatch
-				return report, nil
-			}
-			var rowHash [32]byte
-			copy(rowHash[:], row.Hash)
-			if got := Hash(prev, row.Body); got != rowHash {
-				report.FirstBad = row.Seq
-				report.Reason = ReasonHashMismatch
-				return report, nil
-			}
-			env, err := Decode(row.Body)
-			if err != nil {
-				report.FirstBad = row.Seq
-				if errors.Is(err, ErrNotCanonical) {
-					report.Reason = ReasonNotCanonical
+			ev, reason := VerifyRow(row, org, expectedSeq, prev)
+			if reason != "" {
+				if reason == ReasonSeqGap {
+					report.FirstBad = expectedSeq
 				} else {
-					report.Reason = ReasonInvalidBody
+					report.FirstBad = row.Seq
 				}
-				return report, nil
-			}
-			if !columnsMatch(row, env) {
-				report.FirstBad = row.Seq
-				report.Reason = ReasonColumnMismatch
+				report.Reason = reason
 				return report, nil
 			}
 			if apply != nil {
-				ev := Event{Envelope: env, Body: row.Body, PrevHash: prev, Hash: rowHash}
 				if err := apply(ev); err != nil {
 					return report, err
 				}
 			}
-			prev = rowHash
+			prev = ev.Hash
 			expectedSeq++
 			report.Events++
 		}

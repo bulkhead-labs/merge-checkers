@@ -156,6 +156,12 @@ func verifyRow(row queries.Event, wantOrg, wantType, wantSubject, wantWriter str
 	return nil
 }
 
+// DecodePayload strictly decodes an event payload with exactly the required
+// fields into out, rejecting unknown fields and trailing data.
+func DecodePayload(body []byte, required []string, out any) error {
+	return decodePayload(body, required, out)
+}
+
 func decodePayload(body []byte, required []string, out any) error {
 	env, err := events.Decode(body)
 	if err != nil {

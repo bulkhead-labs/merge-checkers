@@ -15,7 +15,7 @@ v0.1 is designed and not yet built.
 | [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first |
 | [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key |
 | [Data model and event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction |
-| [API and MCP](#api-and-mcp) | Planned | REST `/v1`, SSE, MCP read and propose; keys never via token |
+| [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE, MCP read and propose; keys never via token |
 | [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake, doctor report |
 | [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | Planned | passkeys or hardware keys by policy, release bound to one commit |
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
@@ -51,6 +51,7 @@ borrow its ideas for large diffs.
 cmd/mc/              one binary: all roles and the CLI
 internal/engine/     Decide(): pure function, shared by app and signer
 internal/{api,mcp,signer,github,doctor,webauthn,checks,models,events,store,alerts}
+internal/api/{apigen,httpapi,apitest}  generated contract, HTTP/SSE handlers, test-only token helper
 internal/{facts,changeclass}  decision fact loader and pure path-to-class mapper
 internal/secrets/    SOPS+age read path; sopsage/ is the only SOPS importer (linked only by cmd/mc); appkey/ the JWTSigner seam
 internal/audit/      mc audit verify: walks the chain and head
@@ -72,8 +73,11 @@ scripts/             no-root developer setup
 sqlc is run through `go run
 github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1`, pinned in the Makefile and verified
 by sumdb, so the build VM needs no cgo; its generated output lives in
-`internal/store/queries` and `make check` fails on drift. Goose v3.30.2 is a
-library dependency (`db/migrations` is embedded).
+`internal/store/queries` and `make check` fails on drift. oapi-codegen v2.9.0
+is run the same way through `go run` (`make api-gen`), generating the
+`std-http-server`, models and client into `internal/api/apigen/apigen.gen.go`;
+`make api-check` fails on drift. Goose v3.30.2 is a library dependency
+(`db/migrations` is embedded).
 
 ## Architecture and trust boundaries
 
@@ -225,7 +229,9 @@ people query are projections written in the same transaction.
 - **Projections** are ordinary tables written by projectors inside the append
   transaction; a projector failure rolls the whole append back. A test replays
   the log through the same verifying reader into empty tables and compares,
-  proving every table can be rebuilt from events.
+  proving every table can be rebuilt from events. `api_token` is a projection
+  of `api_token.issued` and `api_token.revoked`; the SHA-256 token hash is in
+  the event body and the plaintext token never is.
 - **`org_id` on every row** from day one. v0.1 runs one org per install; the
   managed tier needs the column. Goose's own `goose_db_version` bookkeeping
   table is the single named exception without `org_id`.
@@ -273,6 +279,26 @@ and agents can do everything except the act that needs a key.
 - **One door, tested.** MCP tools call the same service layer as the API
   handlers. A test fails if any tool lacks a matching API operation or skips
   its authorization check.
+- **Built in #23 (spec in [`docs/spec/api.md`](spec/api.md)):** `GET
+  /v1/events?after=<seq>` streams verified `EventRecord` messages over SSE;
+  `Last-Event-ID` wins over `after`; each message carries `id: <seq>` and one
+  `data:` line with the decoded envelope plus `prev_hash`/`hash`; keepalive
+  comments every 15s; polling (1s default) instead of `LISTEN/NOTIFY` so the
+  event-log trigger is untouched; every poll re-checks the token; expiry or
+  revocation ends the stream with a terminal `event: error` (`unauthenticated`),
+  and a row failing chain verification ends it with `chain_invalid` and is
+  never sent; at most 64 concurrent streams. Bearer tokens are `mct_` plus
+  base64url of 32 random bytes, strict-parsed before lookup, stored only as
+  SHA-256 in `api_tokens`, scoped `read` or `propose` (propose includes read;
+  no token can release, approve, enroll or change settings), and bound to one
+  org. Errors are problem+json with stable `code` values: `unauthenticated`,
+  `insufficient_scope`, `invalid_parameter`, `invalid_cursor`, `not_found`,
+  `method_not_allowed`, `not_acceptable`, `too_many_streams`, `internal`,
+  `chain_invalid`. Every service method takes a `Principal`; tests check
+  per-operation scopes against the spec and generated interface and reflect
+  every exported service method. Until #36 decides first-token issuance,
+  tokens are created only by the test helper `internal/api/apitest` (not
+  linked by `cmd/mc`).
 
 ## GitHub, ghfake and doctor
 
@@ -790,10 +816,10 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
    Abdul decides only issues and PRs labelled `needs-abdul`.
 2. **Inner loop, seconds:** `make check`: lint, unit tests, engine property
    tests, recorded doctor and model responses, an OpenAPI diff. Today it runs
-   gofmt, `go vet`, OpenAPI validation, a sqlc drift check and tests (failing
-   on any skipped test), including the engine property tests and the
-   database-backed tests; recorded responses and the OpenAPI diff arrive with
-   the tasks that build those pieces.
+   gofmt, `go vet`, OpenAPI validation, a sqlc drift check, an oapi-codegen
+   drift check and tests (failing on any skipped test), including the engine
+   property tests and the database-backed tests; recorded responses and the
+   OpenAPI diff arrive with the tasks that build those pieces.
 3. **Stack loop, minutes:** `make e2e`: `mc dev` up, then the scenario through
    the API, MCP and Playwright with the virtual key against ghfake; traces and
    screenshots kept on failure.
@@ -873,6 +899,15 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
   `sopsage`, `bin/mc` is now about 54 MB too. At M4, decide whether to keep it
   or read and write the SOPS format with `filippo.io/age` plus the standard
   library.
+- **First API token issuance** (Abdul, #36): before WebAuthn keys exist in
+  M2, how does the first `read` or `propose` token get created? Recommendation:
+  a host-only CLI (`mc token create/revoke/list`, printed once, never through
+  API/MCP/UI). Until decided, tokens come only from the test helper
+  `internal/api/apitest`.
+- **PR and decision read endpoints** (#36, after #22): `GET /v1/prs`,
+  `GET /v1/prs/{owner}/{repo}/{number}`, `GET /v1/decisions/{decision_id}`
+  and a JSON page form of `/v1/events` (`Accept: application/json`). New input
+  surface, so they wait for Abdul with the token decision.
 - **The Enterprise Cloud trial** before launch. (Abdul)
 - **Where the dogfood VM lives:** decided at M7.
 
@@ -882,6 +917,8 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-19 | `GET /v1/events` is generated with oapi-codegen v2.9.0's `std-http-server` target (no strict server) and puts its SSE item schema in `x-mc-sse-data` referencing `EventRecord`, because OpenAPI 3.1 has no SSE item schema (that is 3.2); the stream wakes by 1s polling rather than `LISTEN/NOTIFY` so the event-log trigger is unchanged | #23: SSE needs the raw `http.ResponseWriter` to flush and set deadlines; `LISTEN/NOTIFY` would change the event-log trigger (critical design) |
+| 2026-12-19 | API tokens are `mct_` + base64url(32 random bytes), stored only as SHA-256; `api_token` is a projection of `api_token.issued`/`api_token.revoked` with the hash in the event body; `make check` adds the oapi-codegen drift check (`api-check`); tokens are issued only by the test helper `internal/api/apitest` until first-token issuance is decided | #23 (coordinator accepted): the event log is the source of truth and a SHA-256 of a 256-bit random token cannot be inverted; token issuance UX and PR/decision read endpoints are split to #36 (`needs-abdul` + `ux`) |
 | 2026-12-19 | `engine.Policy` gains `class_paths` (sensitive and privileged root-anchored path prefixes) inside `policy_hash`; the empty map is omitted so existing hashes and golden vectors stay byte-identical | #14 (coordinator accepted): the policy holds change classes and paths from the design, and changing a path must produce a new decision key |
 | 2026-12-19 | Decision fact event types `policy.version`, `pr.snapshot`, `verdict.recorded`, `release.recorded` and signer fact `signer.settled`, specified in `docs/spec/decision-events.md`, plus additive migration `00002` indexing `events(org_id, type, subject)` | #14 (coordinator accepted): the design says the signer reloads events but did not name the fact shapes; #15 and #22 reuse this contract |
 | 2026-12-19 | A stale settle (request policy hash/head/base not current) returns 409 and posts nothing; a missing current policy or snapshot returns 404 and posts nothing | #14 (coordinator accepted): strict reading of "a moved base or a new policy gets a fresh decision"; a replay must not put success back on the same head |
