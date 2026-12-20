@@ -21,6 +21,14 @@ type ApiToken struct {
 	RevokedAt pgtype.Timestamptz
 }
 
+type Blob struct {
+	OrgID     string
+	Digest    []byte
+	Size      int64
+	Data      []byte
+	CreatedAt time.Time
+}
+
 type Event struct {
 	OrgID    string
 	Seq      int64

@@ -199,6 +199,10 @@ func TestS_10_2_GrantMatrix(t *testing.T) {
 			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true},
 			roleSigner: {},
 		},
+		"blobs": {
+			roleApp:    {"SELECT": true, "INSERT": true},
+			roleSigner: {"SELECT": true},
+		},
 		"goose_db_version": {
 			roleApp:    {},
 			roleSigner: {},
@@ -320,6 +324,14 @@ func TestS_10_2_GrantMatrix(t *testing.T) {
 			roleSigner: false,
 		},
 		"event_heads_guard()": {
+			roleApp:    false,
+			roleSigner: false,
+		},
+		"blobs_before_insert()": {
+			roleApp:    false,
+			roleSigner: false,
+		},
+		"blobs_refuse_change()": {
 			roleApp:    false,
 			roleSigner: false,
 		},
