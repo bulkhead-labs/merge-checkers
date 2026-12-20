@@ -37,14 +37,15 @@ func testPolicy() engine.Policy {
 
 func testSnapshot() facts.PRSnapshot {
 	return facts.PRSnapshot{
-		Repo:       repo,
-		PR:         1,
-		Head:       head,
-		Base:       base,
-		Entries:    []facts.SnapshotEntry{{Status: "modified", Path: "docs/readme.md"}},
-		Links:      []facts.SnapshotLink{},
-		Complete:   true,
-		Initiators: []int64{101},
+		Repo:               repo,
+		PR:                 1,
+		Head:               head,
+		Base:               base,
+		Entries:            []facts.SnapshotEntry{{Status: "modified", Path: "docs/readme.md"}},
+		Links:              []facts.SnapshotLink{},
+		Complete:           true,
+		Initiators:         []int64{101},
+		InitiatorsComplete: true,
 	}
 }
 

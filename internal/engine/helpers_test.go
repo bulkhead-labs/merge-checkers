@@ -24,10 +24,11 @@ func testKey(p Policy) Key {
 
 func testSubject(p Policy, class ChangeClass, pr int64, initiators []int64) Subject {
 	return Subject{
-		Key:        testKey(p),
-		PR:         pr,
-		Class:      class,
-		Initiators: initiators,
+		Key:                testKey(p),
+		PR:                 pr,
+		Class:              class,
+		Initiators:         initiators,
+		InitiatorsComplete: true,
 	}
 }
 

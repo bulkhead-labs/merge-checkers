@@ -61,15 +61,31 @@ type SnapshotLink struct {
 }
 
 // PRSnapshot is the payload of a pr.snapshot event. Subject is "<repo>#<pr>".
+// InitiatorsComplete is true only when every commit and review page was read
+// in full; false means the initiator list may be missing people.
 type PRSnapshot struct {
-	Repo       string          `json:"repo"`
-	PR         int64           `json:"pr"`
-	Head       string          `json:"head"`
-	Base       string          `json:"base"`
-	Entries    []SnapshotEntry `json:"entries"`
-	Links      []SnapshotLink  `json:"links"`
-	Complete   bool            `json:"complete"`
-	Initiators []int64         `json:"initiators"`
+	Repo               string          `json:"repo"`
+	PR                 int64           `json:"pr"`
+	Head               string          `json:"head"`
+	Base               string          `json:"base"`
+	Entries            []SnapshotEntry `json:"entries"`
+	Links              []SnapshotLink  `json:"links"`
+	Complete           bool            `json:"complete"`
+	Initiators         []int64         `json:"initiators"`
+	InitiatorsComplete bool            `json:"initiators_complete"`
+}
+
+// NewSubject builds an engine subject from a snapshot, copying the initiators
+// and whether the initiator list is complete. The app and the signer both use
+// it so they cannot build different subjects for the same decision.
+func NewSubject(key engine.Key, pr int64, class engine.ChangeClass, snap PRSnapshot) engine.Subject {
+	return engine.Subject{
+		Key:                key,
+		PR:                 pr,
+		Class:              class,
+		Initiators:         append([]int64(nil), snap.Initiators...),
+		InitiatorsComplete: snap.InitiatorsComplete,
+	}
 }
 
 // Reason codes carried by pr.input. They are a closed set and sorted.

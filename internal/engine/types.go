@@ -25,12 +25,15 @@ type Key struct {
 
 // Subject carries the decision key, the PR number (0 for a merge group), the
 // change class and the GitHub ids of the people who authored, pushed to or
-// approved the PR.
+// approved the PR. InitiatorsComplete is true only when that list is known to
+// be complete; the zero value, false, means the list may be incomplete, so the
+// default initiator rule refuses every release.
 type Subject struct {
-	Key        Key         `json:"key"`
-	PR         int64       `json:"pr"`
-	Class      ChangeClass `json:"class"`
-	Initiators []int64     `json:"initiators"`
+	Key                Key         `json:"key"`
+	PR                 int64       `json:"pr"`
+	Class              ChangeClass `json:"class"`
+	Initiators         []int64     `json:"initiators"`
+	InitiatorsComplete bool        `json:"initiators_complete"`
 }
 
 // Outcome is the decision outcome computed from verdicts alone. The zero

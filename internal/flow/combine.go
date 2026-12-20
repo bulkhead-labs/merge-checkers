@@ -101,12 +101,7 @@ func (s *Service) combine(ctx context.Context, args DecisionCombineArgs, complet
 	}
 
 	class := changeclass.Classify(in.Policy, in.Snapshot)
-	subject := engine.Subject{
-		Key:        key,
-		PR:         row.Pr,
-		Class:      class,
-		Initiators: append([]int64(nil), in.Snapshot.Initiators...),
-	}
+	subject := facts.NewSubject(key, row.Pr, class, in.Snapshot)
 	// M1 has no release verifier: combine ignores release.recorded facts and
 	// recomputes from verdicts alone.
 	d := engine.Decide(in.Policy, in.Verdicts, nil, subject)

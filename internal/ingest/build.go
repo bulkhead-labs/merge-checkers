@@ -185,11 +185,11 @@ func (s *Service) buildAttempt(ctx context.Context, initOwner, initName string, 
 		reasons = append(reasons, facts.ReasonLinkLoop)
 	}
 
-	initiators, initiatorsTruncated, err := s.fetchInitiators(ctx, ic, owner, name, p)
+	initiators, initiatorsComplete, err := s.fetchInitiators(ctx, ic, owner, name, p)
 	if err != nil {
 		return nil, err
 	}
-	if initiatorsTruncated {
+	if !initiatorsComplete {
 		reasons = append(reasons, facts.ReasonInitiatorsTruncated)
 	}
 
@@ -214,16 +214,20 @@ func (s *Service) buildAttempt(ctx context.Context, initOwner, initName string, 
 		}
 	}
 	reasons = sortedUniqueReasons(reasons)
+	if reasonsContain(reasons, facts.ReasonInitiatorsTruncated) == initiatorsComplete {
+		return nil, errors.New("ingest: initiators_complete and initiators_truncated disagree")
+	}
 
 	snap := facts.PRSnapshot{
-		Repo:       name,
-		PR:         pr,
-		Head:       head,
-		Base:       base,
-		Entries:    entries,
-		Links:      links,
-		Complete:   complete,
-		Initiators: initiators,
+		Repo:               name,
+		PR:                 pr,
+		Head:               head,
+		Base:               base,
+		Entries:            entries,
+		Links:              links,
+		Complete:           complete,
+		Initiators:         initiators,
+		InitiatorsComplete: initiatorsComplete,
 	}
 	snapDigest, err := snapshotDigestHex(snap)
 	if err != nil {
@@ -285,6 +289,15 @@ func (s *Service) buildAttempt(ctx context.Context, initOwner, initName string, 
 		manifestJS: manifestJS,
 		pending:    pending,
 	}, nil
+}
+
+func reasonsContain(reasons []string, want string) bool {
+	for _, r := range reasons {
+		if r == want {
+			return true
+		}
+	}
+	return false
 }
 
 func sortFileRefs(files []FileRef) []FileRef {

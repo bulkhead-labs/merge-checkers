@@ -180,6 +180,20 @@ func evaluateReleases(p Policy, s Subject, id string, maxVerdictAt int64, rs []R
 		return compareRelease(a, b)
 	})
 
+	// An incomplete initiator list cannot prove a releaser is not an
+	// initiator, so with the default initiator rule every release is refused.
+	if !p.Release.AllowInitiators && !s.InitiatorsComplete {
+		for _, r := range rlist {
+			results = append(results, ReleaseResult{
+				Nonce:   r.Action.Nonce,
+				Counted: false,
+				People:  make([]string, 0),
+				Reasons: normalizeReasons([]Reason{{Code: "initiators_incomplete"}}),
+			})
+		}
+		return results
+	}
+
 	approvers := make(map[string]bool, len(p.Release.Approvers))
 	for _, a := range p.Release.Approvers {
 		approvers[a] = true

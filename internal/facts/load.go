@@ -92,7 +92,22 @@ func decodeSnapshotRow(row queries.Event, org, repo string, pr int64) (PRSnapsho
 		return PRSnapshot{}, fmt.Errorf("facts: pr.snapshot seq %d: %w", row.Seq, err)
 	}
 	var snap PRSnapshot
-	if err := decodePayload(row.Body, []string{"repo", "pr", "head", "base", "entries", "links", "complete", "initiators"}, &snap); err != nil {
+	required := []string{"repo", "pr", "head", "base", "entries", "links", "complete", "initiators", "initiators_complete"}
+	err := decodePayloadChecked(row.Body, required, &snap, func(obj map[string]any) error {
+		// encoding/json decodes null into false for a bool, so require an
+		// actual JSON boolean for both completeness flags.
+		for _, field := range []string{"complete", "initiators_complete"} {
+			v, ok := obj[field]
+			if !ok {
+				return fmt.Errorf("payload missing field %q", field)
+			}
+			if _, ok := v.(bool); !ok {
+				return fmt.Errorf("payload field %q must be a JSON boolean", field)
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		return PRSnapshot{}, fmt.Errorf("facts: pr.snapshot seq %d payload: %w", row.Seq, err)
 	}
 	if snap.Repo != repo || snap.PR != pr {
@@ -280,6 +295,10 @@ func DecodePayload(body []byte, required []string, out any) error {
 }
 
 func decodePayload(body []byte, required []string, out any) error {
+	return decodePayloadChecked(body, required, out, nil)
+}
+
+func decodePayloadChecked(body []byte, required []string, out any, check func(map[string]any) error) error {
 	env, err := events.Decode(body)
 	if err != nil {
 		return err
@@ -294,6 +313,11 @@ func decodePayload(body []byte, required []string, out any) error {
 	for _, key := range required {
 		if _, ok := obj[key]; !ok {
 			return fmt.Errorf("payload missing field %q", key)
+		}
+	}
+	if check != nil {
+		if err := check(obj); err != nil {
+			return err
 		}
 	}
 	raw, err := jcs.Marshal(obj)

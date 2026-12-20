@@ -183,7 +183,10 @@ posts a pass only for a decision it recomputes itself.
   `mc_lock_head`; byte-identical payloads append nothing. `pr.snapshot` keeps
   paths byte-for-byte, sorts entries/links, sets `complete=false` on a
   truncated changed-file list (including the 3,000-file cap), invalid UTF-8
-  path, or a cut-short/looping symlink walk. Ingest records `pr.input` with
+  path, or a cut-short/looping symlink walk, and records
+  `initiators_complete=true` only when every commit and review page was read
+  in full (`false` past 250 commits or `MaxCommits`, a leftover commit page,
+  or a commit/review page bound cut short). Ingest records `pr.input` with
   the input hash (SHA-256 of the canonical JCS manifest blob) and `readable`
   plus sorted closed-set reasons; unreadable input means later checks wait,
   never pass.
@@ -275,7 +278,8 @@ posts a pass only for a decision it recomputes itself.
   threshold approves; anything else needs a person. A release is separate and
   never edits a verdict, and GitHub sees a pass only when `Decision.Passes()`.
   Zero values are the strict ones (held, error, required, initiator rule on,
-  hardware keys only); invalid input holds and can't be released. Every hash
+  initiator list incomplete, hardware keys only); invalid input holds and
+  can't be released. Every hash
   or digest failure fails closed: invalid UTF-8 is rejected rather than
   replaced by U+FFFD, integers outside ±2^53 are invalid, a release whose
   action digest cannot be computed is refused (`invalid_action`), and a
@@ -627,10 +631,12 @@ exact action, checked by the app and again by the signer.
   signing time), `signed_at` at or after the latest verdict (the releaser saw
   the complete decision), user verification, backup-eligible refused unless
   policy allows synced passkeys, the AAGUID allowlist, approver membership,
-  the initiator rule unless the team turns it off; and enough distinct people,
-  where two keys of one person count once. Signatures from different releases
-  never add up. A new push, moved base or new policy version is a fresh
-  decision the old release does not cover.
+  the initiator rule unless the team turns it off (which refuses every release
+  with `initiators_incomplete` when the snapshot's initiator list is
+  incomplete); and enough distinct people, where two keys of one person count
+  once. Signatures from different releases never add up. A new push, moved
+  base or new policy version is a fresh decision the old release does not
+  cover.
 - **Enrollment:** a new key needs the person's existing key or the admin
   quorum, waits out the enrollment delay, and every admin is told. The first
   key is enrolled at init through a one-time local link.
@@ -1106,10 +1112,6 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
 - **Fork PRs:** ingest currently assumes base and head live in the PR's
   repository (`base.repo`); cross-repo fork PRs (and private forks) need
   token/contents decisions before M5's real-GitHub work.
-- **Initiators over 250 commits:** `pr.input` reason `initiators_truncated`
-  means the initiator list may be incomplete. M2 release verification must
-  refuse in that case, or the field moves into `pr.snapshot` with M2's signer
-  change.
 - **`make e2e` in CI (M4 Actions):** `make e2e` runs locally in the task's
   worktree in M1. Add Actions runs (pushes to `main` or nightly) that upload
   `.mc/e2e-artifacts/`; then decide whether to move the existing real-stack
@@ -1128,6 +1130,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-20 | `pr.snapshot` gains `initiators_complete` (JSON boolean, exact 9-field strict decode; `complete` also checked as a JSON boolean) and `engine.Subject` gains `InitiatorsComplete` (zero value false); ingest sets it false past 250 commits or `MaxCommits`, or when commit/review pagination (including the 100-page review bound) is cut short; `engine.Decide` refuses every release with `initiators_incomplete` when the initiator rule is on and the list is incomplete, while ordinary verdict outcomes stay unchanged; `allow_initiators: true` does not refuse; `facts.NewSubject` builds the subject for both app and signer, which still reads only snapshot facts; old snapshot rows without the field fail closed, so dev stacks are recreated with `mc dev stop --remove` | #49: resolves the initiator-list open item by moving the completeness flag into `pr.snapshot` for the signer rather than reading `pr.input`; nothing is deployed before v0.1, so old snapshots need no migration |
 | 2026-12-20 | River clients set `JobTimeout` to 1 minute explicitly and `RescueStuckJobsAfter` to 2 minutes (test-only `queue.Config.RescueAfter`), so a job left `running` by a mid-job SIGKILL is retried after about 2.5 minutes instead of River's one-hour default | #16: S-16-3 requires restart without stranding an open PR; queue liveness tuning, not signer or engine design |
 | 2026-12-20 | `e2e/stack` carries `//go:build e2e`; `make e2e` runs `go test -tags e2e -count=1 -timeout 20m -json ./e2e/...` through noskip locally for M1, while `make check` only vets `e2e/` with `-tags e2e`; CI Actions e2e runs deferred to M4 | #16: M1 e2e is the local stack loop; `make check` stays the every-PR loop and adds no runtime |
 | 2026-12-20 | S-16-2 and S-16-3 tolerate identical duplicate `merge-checkers` check runs (same `external_id` and conclusion) after a crash between the check-run post and `signer.settled`; a contradicting run is still a failure | #16: the signer posts then appends in two steps; deduplicating by `external_id` would be a signer change (critical design) |

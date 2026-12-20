@@ -177,10 +177,11 @@ func TestS_22_4_ErrorNeverPasses(t *testing.T) {
 		snap := facts.PRSnapshot{
 			Repo: "app", PR: 1,
 			Head: head, Base: e.baseSHA,
-			Entries:    []facts.SnapshotEntry{{Status: "added", Path: "docs/a.md"}},
-			Links:      []facts.SnapshotLink{},
-			Complete:   false,
-			Initiators: []int64{1},
+			Entries:            []facts.SnapshotEntry{{Status: "added", Path: "docs/a.md"}},
+			Links:              []facts.SnapshotLink{},
+			Complete:           false,
+			Initiators:         []int64{1},
+			InitiatorsComplete: true,
 		}
 		in := facts.PRInput{
 			Repo: "app", PR: 1, Head: snap.Head, Base: snap.Base,
