@@ -16,6 +16,8 @@ web/dist/
 # Playwright
 e2e/test-results/
 e2e/playwright-report/
+e2e/web/test-results/
+e2e/web/playwright-report/
 # Local settings and anything that could hold a secret
 .env
 .env.*

@@ -53,8 +53,8 @@ func TestS_23_CodegenPinnedAndCheckedInMakeCheck(t *testing.T) {
 	if !strings.Contains(makefile, "github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.9.0") {
 		t.Error("Makefile does not pin oapi-codegen v2.9.0 through go run")
 	}
-	if !strings.Contains(makefile, "check: fmt-check vet openapi sqlc-check api-check web-check test") {
-		t.Error("make check does not include api-check and web-check")
+	if !strings.Contains(makefile, "check: fmt-check vet openapi sqlc-check api-check web-check web-e2e-check test") {
+		t.Error("make check does not include api-check, web-check and web-e2e-check")
 	}
 	if !strings.Contains(makefile, "api-check:") || !strings.Contains(makefile, "cmp -s") {
 		t.Error("make api-check does not compare generated output")

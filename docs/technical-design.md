@@ -12,7 +12,7 @@ v0.1 is designed and its M1 walking skeleton is built.
 
 | Area | Status | In v0.1 |
 | --- | --- | --- |
-| [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first; UI scaffold in `web/` with pinned deps, committed openapi-typescript types, typed fetch client, embedded placeholder and CSP headers |
+| [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first; UI scaffold in `web/` with pinned deps, committed openapi-typescript types, typed fetch client, embedded placeholder and CSP headers; Playwright 1.66.1 harness in `e2e/web/` (Chromium revision 1260) with Go `e2e/stack` bridge and virtual-authenticator spike |
 | [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key; ingest receiver, reconciler and the M1 flow are wired into `mc serve` and `mc worker` |
 | [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store and M1 flow projections built; River schema in goose |
 | [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE + JSON events, PR/decision read endpoints, host-only `mc token` CLI, MCP read and propose; keys never via token |
@@ -21,7 +21,7 @@ v0.1 is designed and its M1 walking skeleton is built.
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
 | [Secrets and boot](#secrets-and-boot) | In progress | SOPS files per service; TPM unattended, passphrase sealed |
 | [Deployment](#deployment) | Planned | compose, locked-down networks, optional gVisor |
-| [Build pipeline](#build-pipeline-and-the-iteration-loop) | In progress | a dedicated build VM, a worktree per task; offline loops; `mc demo` and the `make e2e` stack loop for M1 built (local); `web-check` with pinned Node in the existing CI job; nightly real GitHub |
+| [Build pipeline](#build-pipeline-and-the-iteration-loop) | In progress | a dedicated build VM, a worktree per task; offline loops; `mc demo` and the `make e2e` stack loop for M1 built (local); `web-check` and `web-e2e-check` with pinned Node in the existing CI job; Playwright browser tests local in `make e2e` until M4; nightly real GitHub |
 
 Status values: Planned, In progress, Done, Deviated (with a change-log row).
 
@@ -73,7 +73,9 @@ internal/webui/      embedded UI handler: assets/ placeholder, SPA serving, ui_n
 internal/tools/      small build/test helpers (noskip)
 .mc/                 gitignored per-task state (test clusters, dev stacks, Postgres data, logs, sockets, e2e artifacts)
 api/openapi.yaml     db/migrations/     db/queries/     sqlc.yaml
-web/ (SPA)           React + TypeScript Vite scaffold, committed generated API types and typed fetch client; e2e/stack/ Go stack e2e (build tag `e2e`); e2e/ (Playwright) later
+web/ (SPA)           React + TypeScript Vite scaffold, committed generated API types and typed fetch client
+e2e/web/             Playwright 1.66.1 project, own lockfile, Chromium revision 1260
+e2e/stack/           Go stack e2e (build tag `e2e`)
 evals/seeded/        deploy/compose/    docs/ (design, process, spec/)
 scripts/             no-root developer setup
 .github/workflows/   CI
@@ -106,6 +108,26 @@ need no npm or Node: `internal/webui` embeds the placeholder, reports
 `ui_not_built` until the real build is present, and serves CSP
 `default-src 'self'; frame-ancestors 'none'` plus `X-Content-Type-Options:
 nosniff` and `Referrer-Policy: no-referrer` on every UI response.
+
+`e2e/web/` is a separate npm project with its own exact-pinned
+`package-lock.json` (`playwright@1.66.1`, whose `browsers.json` pins Chromium
+revision **1260**, matching the build VM's cached
+`chromium_headless_shell-1260`). It installs with `npm ci --ignore-scripts`
+(no browser download) and runs one headless-shell worker with `retries: 0`,
+no `webServer` and bounded timeouts. `make web-e2e-deps` installs it;
+`make web-e2e-check` runs only `tsc --noEmit` and is part of `make check` (no
+Playwright test and no browser). `make e2e` depends on `web-e2e-deps`; the Go
+`e2e/stack` test starts a stack, seeds ghfake, runs `npx --no-install
+playwright test --reporter=json` in `e2e/web` as a bounded subprocess with
+only the non-secret loopback `MC_APP_URL` (allowlisted env), and asserts exit
+0, expected passing test ids and a parsed JSON report. Only bounded
+Playwright JSON/stdout/stderr are registered through `devstacktest`'s
+artifact allowlist and secret scan; raw `test-results/`, reports, browser
+profiles and traces are never copied. Tests drive Chrome's virtual
+authenticator directly through the CDP WebAuthn domain (`WebAuthn.enable`,
+`WebAuthn.addVirtualAuthenticator`, `WebAuthn.getCredentials`,
+`WebAuthn.removeVirtualAuthenticator`, `WebAuthn.disable`), not Playwright's
+experimental WebAuthn API and no third-party WebAuthn or CBOR library.
 
 ## Architecture and trust boundaries
 
@@ -739,9 +761,25 @@ exact action, checked by the app and again by the signer.
   (`internal/webauthn/testdata/assertions.json`) through both the verifier
   and go-webauthn, documenting where go-webauthn is more lenient. Chrome's
   virtual authenticator through Playwright adds browser coverage, with its
-  backup flags set to exercise both policies. Its AAGUID goes into the test
-  instance's allowlist through config, the way a team adds a YubiKey model.
-  Nothing bypasses keys; a real YubiKey is tested by hand before each release.
+  backup flags set to exercise both policies. The harness pins
+  `playwright@1.66.1` and Chromium revision **1260** (`e2e/web/` owns the
+  lockfile) and drives the virtual authenticator through the CDP WebAuthn
+  domain. The S-52-2 spike proved its AAGUID is fixed and nonzero
+  (`01020304-0506-0708-0102-030405060708`), so tests allowlist it through
+  config the way a team adds a YubiKey model. It creates discoverable
+  (resident) ES256/P-256 credentials with UV required (`isResidentCredential`
+  true, discovery `get()` with empty `allowCredentials` returns the credential
+  and `userHandle`; `isUserVerified: false` makes UV-required creation fail
+  with `NotAllowedError`), returns `none` attestation with an empty `attStmt`,
+  accepts CTAP2.0/2.1/2.2 (the harness pins `ctap2Version: "ctap2_1"` on
+  `internal`), and its `defaultBackupEligibility`/`defaultBackupState`
+  options map directly to the BE/BS flags on registration and assertion and to
+  the CDP credential properties across all four combinations, so passkey and
+  hardware-key policies can both be exercised. Assertions keep 37-byte
+  authenticator data with UP+UV and no AT/ED/extension data, matching the
+  verifier contract; the signature counter starts at 1 after registration and
+  increments on every assertion. Nothing bypasses keys; a real YubiKey is
+  tested by hand before each release.
 
 ## Model providers
 
@@ -943,8 +981,8 @@ against it (M5), and in nightly CI. The workflow itself is in [`process.md`](pro
 | --- | --- | --- |
 | Coding agents | a dedicated build VM, which is the boundary; each task in its own git worktree, removed when the PR merges; an open-source harness; the repo stays harness-neutral | none; everything lives in git and issues |
 | Inner and stack loops | in the task's worktree: `mc dev` runs every role as a process with ghfake, the fake model and the task's own Postgres database and ports, using the pinned socket-only Postgres harness; no Docker needed | none |
-| Stack e2e (`make e2e`) | locally in the task's worktree in M1: brings stacks up through `mc dev` and drives the M1 scenario through `GET /v1/events` and ghfake; Actions runs deferred to M4 | none; failure artifacts under `.mc/e2e-artifacts/` |
-| `make check` on every PR and push to `main`; `make race` on pushes to `main` only | GitHub Actions, one job `check` on ubuntu-latest, 20-minute cap (10 per make step); pinned `actions/setup-node` from `.nvmrc` runs before `make check` for `web-check` | none; `check` is required by ruleset `main`, pinned to GitHub Actions (15368), with no bypass |
+| Stack e2e (`make e2e`) | locally in the task's worktree in M1: brings stacks up through `mc dev` and drives the M1 scenario through `GET /v1/events` and ghfake; `e2e/stack` also runs `e2e/web` Playwright (`npx --no-install playwright test --reporter=json`) as a bounded subprocess with only non-secret `MC_APP_URL`; Actions runs deferred to M4 | none; failure artifacts under `.mc/e2e-artifacts/` (bounded Playwright JSON/stdout/stderr allowlisted and secret-scanned; raw results/traces never copied) |
+| `make check` on every PR and push to `main`; `make race` on pushes to `main` only | GitHub Actions, one job `check` on ubuntu-latest, 20-minute cap (10 per make step); pinned `actions/setup-node` from `.nvmrc` runs before `make check` for `web-check` and `web-e2e-check`, with npm cache keyed on both `web/package-lock.json` and `e2e/web/package-lock.json`; no browser install | none; `check` is required by ruleset `main`, pinned to GitHub Actions (15368), with no bypass |
 | Compose, network self-test, gVisor | GitHub Actions, on PRs touching `deploy/` and nightly | none |
 | Real-GitHub contract run and live evals | GitHub Actions nightly, with the test-org token and a capped model key as Actions secrets | recordings committed back |
 | Dogfood gate | a separate small VM (2 vCPU, 4 GB), never the build VM, by milestone 7 | the only stateful piece |
@@ -973,7 +1011,12 @@ against it (M5), and in nightly CI. The workflow itself is in [`process.md`](pro
   copies the build into `internal/webui/assets/` beside the committed
   placeholder. Plain Go commands never invoke Node, and CI adds pinned
   `actions/setup-node` as a step in the existing single `check` job, with npm
-  cache keyed on `web/package-lock.json` and no second job or workflow.
+  cache keyed on both `web/package-lock.json` and `e2e/web/package-lock.json`
+  and no second job or workflow. `make check` runs `web-check` and
+  `web-e2e-check` (`npm ci --ignore-scripts` plus `tsc --noEmit` in `e2e/web`);
+  neither installs nor launches a browser. `make e2e` runs Playwright locally
+  with the cached Chromium revision 1260; Actions e2e runs and browser
+  availability or caching in CI wait for M4.
 
 ### `mc dev`
 
@@ -1203,18 +1246,27 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
    tests, recorded doctor and model responses, an OpenAPI diff. Today it runs
    gofmt, `go vet`, OpenAPI validation, a sqlc drift check, an oapi-codegen
    drift check, `web-check` (openapi-typescript drift, `tsc --noEmit` and
-   Vitest unit tests, after `npm ci --ignore-scripts`) and tests (failing on
-   any skipped test), including the engine property tests and the
-   database-backed tests; recorded responses and the OpenAPI diff arrive with
-   the tasks that build those pieces.
-3. **Stack loop, minutes:** `make e2e`: `go test -tags e2e -count=1 ./e2e/...`
-   through noskip, bringing stacks up through `mc dev` and driving the M1
+   Vitest unit tests, after `npm ci --ignore-scripts`), `web-e2e-check`
+   (`npm ci --ignore-scripts` in `e2e/web` then `tsc --noEmit` only; no
+   Playwright test or browser) and tests (failing on any skipped test),
+   including the engine property tests and the database-backed tests;
+   recorded responses and the OpenAPI diff arrive with the tasks that build
+   those pieces.
+3. **Stack loop, minutes:** `make e2e`: `go test -tags e2e -count=1 -timeout
+   20m -json ./e2e/...` through noskip (after `npm ci --ignore-scripts` in
+   `e2e/web`), bringing stacks up through `mc dev` and driving the M1
    scenario through `GET /v1/events` and ghfake, including the
-   restart-after-SIGKILL scenario; failure artifacts (allowlisted logs,
-   `stack.json`, ghfake state, Postgres log, SSE transcript, HTTP trace and
-   `mc audit verify` output) go under `.mc/e2e-artifacts/` after a secret scan.
-   `make check` only vets `e2e/`, never runs it. MCP and Playwright with the
-   virtual key arrive with M2 and M6.
+   restart-after-SIGKILL scenario; the Go stack test runs `npx --no-install
+   playwright test --reporter=json` in `e2e/web` as a bounded subprocess with
+   only non-secret `MC_APP_URL` (local only until M4), asserts its report and
+   `/v1/events`/ghfake agreement, and failure artifacts (allowlisted logs,
+   `stack.json`, ghfake state, Postgres log, SSE transcript, HTTP trace,
+   bounded Playwright JSON/stdout/stderr and `mc audit verify` output) go
+   under `.mc/e2e-artifacts/` after a secret scan; raw Playwright
+   `test-results/`, reports, browser profiles and traces are never copied.
+   `make check` only vets Go `e2e/` and typechecks `e2e/web`, never runs a
+   browser. MCP arrives with M2 and M6; the Playwright harness and
+   virtual-authenticator helper are in place for M2 browser tests.
 4. **Review:** a fresh reviewer agent per PR; security code also gets a
    security pass.
 5. **Merge:** agents squash-merge on green unless the PR needs Abdul
@@ -1316,8 +1368,15 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
   for RS256 (Windows Hello) and EdDSA, and the `Alg` switch for them, is
   decided with #54 enrollment.
 - **Extensions in assertions:** the verifier refuses the ED flag and any
-  assertion carrying extension data. Revisit if a supported authenticator
-  sends unrequested extensions (#52 and #60 will show this).
+  assertion carrying extension data. The #52 Chrome virtual-authenticator
+  spike confirmed its assertions stay 37 bytes with UP/UV and no AT, ED or
+  extension data, so the verifier contract holds for the browser harness;
+  revisit if a supported authenticator or #60 sends unrequested extensions.
+- **Playwright browsers in CI (M4):** local `make e2e` uses the build VM's
+  cached Chromium revision 1260 (headless shell); `make check` and CI only
+  typecheck `e2e/web` and install no browser. When Actions e2e runs arrive in
+  M4, cache or install the pinned revision 1260 or adjust the pin with the
+  Playwright upgrade.
 
 ## Change log
 
@@ -1325,6 +1384,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-20 | Playwright harness and virtual-authenticator spike: new `e2e/web/` project with exact-pinned `playwright@1.66.1`, committed `package-lock.json` and Chromium revision **1260** (headless shell); `make web-e2e-deps` (`npm ci --ignore-scripts`), `make web-e2e-check` (`tsc --noEmit` only, in `make check`), `make e2e` depends on `web-e2e-deps` and the Go `e2e/stack` S-52-1 test runs `npx --no-install playwright test --reporter=json` as a bounded subprocess with only non-secret `MC_APP_URL`; pinned helper `e2e/web/tests/support/webauthn.ts` drives Chrome's virtual authenticator directly through CDP (`WebAuthn.enable`/`addVirtualAuthenticator`/`getCredentials`/`removeVirtualAuthenticator`/`disable`, CTAP2.1/internal, UV required, backup flags) with no third-party WebAuthn/CBOR library and no experimental Playwright WebAuthn API; spike proved AAGUID `01020304-0506-0708-0102-030405060708` (nonzero), resident/discoverable credentials with `userHandle`, UV failure `NotAllowedError`, all four BE/BS backup combinations, `none` attestation/ES256 P-256, 37-byte assertion authenticator data with no AT/ED/extensions and counter 1→2→3; bounded Playwright JSON/stdout/stderr registers through `devstacktest` artifact allowlist/secret scan while raw results/traces are never copied; CI's single `check` job `setup-node` cache also keys on `e2e/web/package-lock.json` and installs no browser; no production, UI, API, verifier or ghfake changes | #52 plan accepted by coordinator: exercises the design's Playwright virtual-authenticator tests already named in Keys and Build pipeline; local-only browser tests until M4, no auth UI (#59), no bypass or secrets |
 | 2026-12-20 | UI scaffold: `web/` React + TypeScript Vite with exact-pinned deps, `.nvmrc`, committed `package-lock.json`, `npm ci --ignore-scripts`, committed `openapi-typescript` types `web/src/api/schema.d.ts` and a tiny typed fetch client; `make web-api-gen`, `make web-check` (drift + `tsc --noEmit` + Vitest, in `make check`), `make web` builds and copies into `internal/webui/assets/` beside the committed placeholder, `make build` depends on `web`; `internal/webui` serves the SPA or RFC 9457 `ui_not_built` (503) when `index.html` is absent, with CSP `default-src 'self'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` on every UI response; `httpapi.Options.UIFS` and root fallback compose the UI while `/v1` and `/webhooks/github` keep precedence; CI adds pinned `actions/setup-node` in the existing single `check` job | #51 plan accepted by the coordinator: stands up the UI stack the design already names, with no router/state/UI kit and no new screens, API contract, trust-boundary or keys changes; the placeholder keeps Go-only builds npm-free |
 | 2026-12-20 | Docs refreshed after M1: `mc dev` wording says all three roles are real and run by default (`--roles` picks a subset, `none` runs Postgres and ghfake only); `stack.json` docs say `app`/`signer` and `app_id` are omitted when those roles don't run; the SOPS open item records the measured M1 `bin/mc` (about 81 MiB unstripped, 56 MiB with `-s -w`) instead of the earlier size figure | #44: the M1 dogfood found the docs stale; the earlier figure predates the M1 roles. No behaviour change |
 | 2026-12-20 | ghfake checks App JWTs against GitHub's time rules: `exp` after now and at most 10 minutes ahead, `iat` at most 60 s ahead, and an older `iat` is fine while `exp` holds; the old `iat >= now-60` and `exp-iat <= 600` bounds are gone | #66: the old `iat` lower bound refused the signer's GitHub-shaped JWTs whenever a second boundary fell between signing and verifying, losing ingest triggers in CI |
