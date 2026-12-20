@@ -141,7 +141,7 @@ func (s *Service) GetDecision(ctx context.Context, p Principal, decisionID strin
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	q := queries.New(tx)
-	if err := s.revalidate(ctx, q, p, ScopeRead); err != nil {
+	if err := s.revalidate(ctx, tx, p, ScopeRead); err != nil {
 		return apigen.Decision{}, err
 	}
 	if !decisionPattern.MatchString(decisionID) {

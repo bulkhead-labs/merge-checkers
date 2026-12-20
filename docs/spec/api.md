@@ -2,12 +2,14 @@
 
 The REST API is served under `/v1`, defined first in `api/openapi.yaml`
 (OpenAPI 3.1) and generated with oapi-codegen v2.9.0. This document covers the
-full M2 `/v1` contract (22 operations): the four backed read operations
-`streamEvents` (the SSE stream and its JSON page form), `listPRs`, `getPR` and
-`getDecision`, plus 18 declared M2 operations for sign-in/session, enrollment,
-keys, release requests and proposals that return `501 not_implemented` until
-backed by later tasks. Token issuance is host-only through `mc token`; there
-is no HTTP, MCP or UI token path.
+full M2 `/v1` contract (22 operations). Eight are backed (#55): the four read
+operations `streamEvents` (the SSE stream and its JSON page form), `listPRs`,
+`getPR` and `getDecision`, plus discoverable WebAuthn sign-in
+(`beginSignIn`, `finishSignIn`) and browser sessions (`getSession`,
+`endSession`). The remaining 14 operations for enrollment, keys, release
+requests and proposals return `501 not_implemented` until backed by later
+tasks. Token issuance is host-only through `mc token`; there is no HTTP, MCP
+or UI token path.
 
 ## Credentials
 
@@ -34,18 +36,37 @@ is no HTTP, MCP or UI token path.
 
 `components.securitySchemes.session` is an `apiKey` credential in a cookie,
 named `__Host-mc_session`. A browser obtains it from `finishSignIn` after a
-WebAuthn sign-in; it is stored only as a hash at rest and the cookie carries
-`Secure; HttpOnly; SameSite=Strict; Path=/` with no `Domain` attribute.
+discoverable WebAuthn sign-in; the session token is `mcs_` followed by the
+canonical unpadded base64url encoding of 32 random bytes, strictly parsed
+before lookup, and only `sha256(token)` is stored (`session.started.token_hash`
+and `sessions.token_hash`). The plaintext token appears only in `Set-Cookie`
+and never in Postgres, the event log, logs or errors. The cookie carries
+`Secure; HttpOnly; SameSite=Strict; Path=/`, no `Domain`, and `Max-Age` equal
+to the remaining lifetime of an absolute 12-hour session expiry (test-injectable
+clock/TTL through server options, never an environment variable).
 
-- Browser cookie writes also require an exact `Origin` match and
-  `http.CrossOriginProtection` (#55); an origin/CSRF mismatch is
-  `403 forbidden`.
 - A request sends either the session cookie or a bearer token, never both;
-  sending both is `400 invalid_parameter`.
+  sending both is `400 invalid_parameter` before either credential is checked.
+  A malformed or duplicate `__Host-mc_session` cookie is also
+  `400 invalid_parameter`; unknown, expired, ended or revoked-credential
+  sessions are `401 unauthenticated`.
+- Session validity is revalidated from verified facts on every request and
+  every SSE poll: the `session.started` and `session.ended` facts are loaded
+  and verified, `expires_at > now`, the person exists and the session's
+  credential is not revoked. Any unverified key fact fails closed.
+- Session-authenticated writes (POST/PUT/PATCH/DELETE with the cookie) require
+  Go `http.CrossOriginProtection` and exactly one `Origin` header byte-equal
+  to the org's verified `gate.rp_configured` origin; missing, multiple,
+  different or scheme-mismatched origins are `403 forbidden` with
+  `Cache-Control: no-store` and no state change. Bearer and public writes need
+  no Origin header.
 - Session-only operations (session, enrollment invites, key revocation and
-  both approve operations) return `401 unauthenticated` without a session.
-  Until #55 verifies the cookie, the server answers session-only operations
-  `401 unauthenticated`; the stubs exist behind that gate.
+  both approve operations) return `401 unauthenticated` without a session and
+  `403 forbidden` for a valid session on an operation that does not declare
+  `session`. A bearer on a session-only operation is `403 insufficient_scope`.
+- Public operations ignore any session cookie (a stale or expired cookie never
+  blocks sign-in); a request with both a cookie and a bearer header is still
+  `400 invalid_parameter`.
 - Every operation's `security` lists exactly the credentials it accepts:
   public operations use `security: []`; session-only operations list only
   `session`; read/propose operations list `bearer` with the scope and also
@@ -54,7 +75,8 @@ WebAuthn sign-in; it is stored only as a hash at rest and the cookie carries
 ### Public and invite-token operations
 
 Sign-in begin/finish and enrollment GitHub-link begin/finish, invite redeem
-and key registration declare `security: []`: no API credential is accepted.
+and key registration declare `security: []`: no API credential is accepted
+(and `beginSignIn`/`finishSignIn` are backed; the other four remain stubs).
 Enrollment instead authenticates with a one-time invite token passed in the
 request body (`invite_token`, schema `InviteToken`: 32 random bytes as
 unpadded base64url, pattern `^[A-Za-z0-9_-]{43}$`). The token is never in a
@@ -118,23 +140,35 @@ There are exactly two token scopes:
 
 `api.LookupOperation(method, path)` matches operation templates segment by
 segment (`{name}` matches one non-empty segment) and returns the declared
-credentials, `x-mc-fresh-assertion` flag and whether a handler backs the
-operation. `api.RequiredScope(method, path)` returns the bearer scope for
-operations that declare `bearer` and `false` for public/session-only routes.
-`Server.Auth` enforces the credential table before routing or parameter
-binding: missing/invalid bearer is `401`, a valid bearer without the required
-scope or on a non-bearer operation is `403 insufficient_scope`, public
-operations pass without a credential, and session-only operations wait on the
-session seam (`401` until #55).
+credentials, `x-mc-fresh-assertion` flag, whether a handler backs the
+operation, and kind helpers (`SessionOnly`, `ReadOrProposeStart`,
+`PrivilegedAction`). `api.RequiredScope(method, path)` returns the bearer
+scope for operations that declare `bearer` and `false` for public/session-only
+routes. `Server.Auth` enforces the credential table before routing or
+parameter binding: a request with both a cookie and a bearer is `400
+invalid_parameter`; missing/invalid bearer is `401`; a valid bearer without
+the required scope or on a non-bearer operation is `403 insufficient_scope`;
+public operations pass and ignore any session cookie; a valid session is
+revalidated from verified facts and a session on an operation without session
+access is `403 forbidden`; cookie-authenticated writes also pass the CSRF and
+exact-Origin checks.
 
-The per-operation credential table lives in `internal/api/scopes.go` and is
-checked against `api/openapi.yaml` and the generated `ServerInterface` by
-tests. The service layer (`internal/api.Service`) is the single door future
-MCP tools call: `CheckScope`, `ListEvents`, `ListPRs`, `GetPR` and
-`GetDecision` each take a `Principal`, authorize its scope and then revalidate
-the token inside one `REPEATABLE READ, READ ONLY` transaction, so a token
-revoked mid-request is refused. No new service methods exist for the M2
-stubs.
+Principals now carry a credential kind: `bearer` (org, token id, scope) or
+`session` (org, session id, person id, credential id, absolute expiry). A
+zero, incomplete or mixed principal is always `ErrUnauthenticated`; a bearer
+on a session-only service method is `ErrInsufficientScope`. The per-operation
+credential table lives in `internal/api/scopes.go` and is checked against
+`api/openapi.yaml` and the generated `ServerInterface` by tests. The service
+layer (`internal/api.Service`) is the single door future MCP tools call:
+`CheckScope`, `ListEvents`, `ListPRs`, `GetPR`, `GetDecision`, `GetSession`
+and `EndSession` each take a `Principal`, authorize it by kind and then
+revalidate its token or session (verified facts) inside one `REPEATABLE READ,
+READ ONLY` transaction, so a token or session revoked mid-request is refused.
+Read and propose-start service methods accept a session; `GetSession` and
+`EndSession` are session-only and refuse bearers. Sign-in lives on a separate
+`api.SignInService` (`BeginSignIn`, `FinishSignIn`) so every `Service` method
+still takes a `Principal`; one-door tests cover both services. The 14
+remaining M2 stubs have no service methods and mutate nothing.
 
 ### Credential table
 
@@ -148,10 +182,10 @@ stubs.
 | `listPRs` | GET `/prs` | read | backed |
 | `getPR` | GET `/prs/{owner}/{repo}/{number}` | read | backed |
 | `getDecision` | GET `/decisions/{decision_id}` | read | backed |
-| `beginSignIn` | POST `/auth/sign-in/begin` | none | `501` stub |
-| `finishSignIn` | POST `/auth/sign-in/finish` | none | `501` stub |
-| `getSession` | GET `/session` | session | `501` stub |
-| `endSession` | DELETE `/session` | session | `501` stub |
+| `beginSignIn` | POST `/auth/sign-in/begin` | none | backed (#55) |
+| `finishSignIn` | POST `/auth/sign-in/finish` | none | backed (#55) |
+| `getSession` | GET `/session` | session | backed (#55) |
+| `endSession` | DELETE `/session` | session | backed (#55) |
 | `beginEnrollGitHubLink` | POST `/enroll/github/start` | none (invite token in body) | `501` stub |
 | `finishEnrollGitHubLink` | POST `/enroll/github/finish` | none (invite token in body) | `501` stub |
 | `createEnrollInvite` | POST `/enroll/invites` | session | `501` stub |
@@ -186,10 +220,10 @@ string an agent can act on:
 
 | Code | HTTP status | Meaning |
 | --- | --- | --- |
-| `unauthenticated` | 401 | missing, malformed, unknown, expired or revoked bearer token (or missing session) |
-| `insufficient_scope` | 403 | valid token whose scope does not allow the operation, or a valid bearer on an operation that does not declare `bearer` |
-| `forbidden` | 403 | authenticated caller or valid assertion refused: not an admin, wrong GitHub account, backup-flag/AAGUID/initiator policy refusal, missing/failed fresh assertion, origin/CSRF mismatch |
-| `invalid_parameter` | 400 | malformed query, header, body or path parameter, including binder errors, both cookie and bearer, bad limits/patterns |
+| `unauthenticated` | 401 | missing, malformed, unknown, expired or revoked bearer token; missing, unknown, expired, ended or revoked-credential session; failed sign-in assertion |
+| `insufficient_scope` | 403 | valid token whose scope does not allow the operation, or a valid bearer on an operation that does not declare `bearer` (including session-only operations) |
+| `forbidden` | 403 | authenticated caller or valid assertion refused: not an admin, wrong GitHub account, backup-flag/AAGUID/initiator policy refusal, missing/failed fresh assertion, origin/CSRF mismatch, a session on an operation that does not declare `session` |
+| `invalid_parameter` | 400 | malformed query, header, body or path parameter, including binder errors, both cookie and bearer, malformed/duplicate session cookie, malformed sign-in body/assertion fields, bad limits/patterns |
 | `invalid_cursor` | 400 | malformed or out-of-range cursor |
 | `not_found` | 404 | no such operation or resource (another org's resource is 404) |
 | `invalid_state` | 409 | resource exists but its state refuses the act: expired/superseded/redeemed invite, request or proposal closed, decision not held, stale base policy hash |
@@ -211,11 +245,11 @@ the spec.
 
 ### `not_implemented` stubs
 
-The 18 unbacked M2 operations are real generated handlers returning `501`
+The 14 unbacked M2 operations are real generated handlers returning `501`
 problem+json `{"type":"about:blank","title":"Not Implemented","status":501,
 "code":"not_implemented"}` with `Cache-Control: no-store`, after the
-credential gate and parameter checks. Request bodies are not decoded and no
-state, key or event operation exists behind them. Path-only `405`/`Allow`
+credential/CSRF gate and parameter checks. Request bodies are not decoded and
+no state, key or event operation exists behind them. Path-only `405`/`Allow`
 fallbacks are generated from the same credential table for every declared
 path; unknown `/v1` paths are `404 not_found`.
 
@@ -276,9 +310,10 @@ negotiated.
 - Appends serialize on the org's head-row lock, so sequence numbers are dense;
   the stream also checks contiguity and fails closed on any gap or duplicate.
 
-## M2 operations (stubs until backed)
+## M2 operations (remaining stubs until backed)
 
-All new operations are unbacked in this slice. Every non-GET operation
+Sign-in and session are backed (#55); the enrollment, keys, release-request
+and proposal operations are still unbacked stubs. Every non-GET operation
 declares the optional `Idempotency-Key` header: replaying a key with the same
 body returns the same resource, and the same key with a different body is
 `409 conflict`. Identifiers use fixed patterns: `person_id` `^per_[0-9a-f]{32}$`,
@@ -303,19 +338,51 @@ delay (governance/delay settings are optional/configurable per #46).
 
 ### Auth and session
 
-- `POST /v1/auth/sign-in/begin` (`beginSignIn`, public) — returns
-  `SignInBeginResponse = {challenge_id, options: WebAuthnRequestOptions}` for
-  discoverable sign-in.
-- `POST /v1/auth/sign-in/finish` (`finishSignIn`, public) — body
-  `SignInFinishRequest = {assertion: WebAuthnAssertion}`; verifies the
-  assertion, sets `__Host-mc_session`, returns `Session =
-  {person, expires_at}`.
-- `GET /v1/session` (`getSession`, session) — returns `Session`.
-- `DELETE /v1/session` (`endSession`, session) — Origin/CSRF checked, clears
-  the cookie, `204`.
+- `POST /v1/auth/sign-in/begin` (`beginSignIn`, public, backed #55) — loads
+  the install's single verified `gate.rp_configured` (no/multiple configured
+  orgs fail closed `500 internal`) and returns `SignInBeginResponse =
+  {challenge_id, options: WebAuthnRequestOptions}` for discoverable sign-in:
+  a canonical 32-byte base64url challenge, `rp_id`, `timeout_ms: 60000`,
+  `user_verification: required` and no `allow_credential_ids`. Challenges live
+  in a bounded in-process store (5-minute default TTL, tunable in tests, max
+  1024 entries, expired entries pruned) bound to the org, RP ID and origin;
+  no table or migration is added and a restart only aborts in-flight
+  sign-ins. Each challenge is single-use and burned atomically on the first
+  finish attempt even when the assertion fails.
+- `POST /v1/auth/sign-in/finish` (`finishSignIn`, public, backed #55) — body
+  `SignInFinishRequest = {assertion: WebAuthnAssertion}`. Fields are decoded
+  strictly as canonical unpadded base64url (malformed body/fields are
+  `400 invalid_parameter`). The canonical challenge is parsed from
+  `client_data_json` with the shared strict parser (`internal/webauthn`
+  helper); unknown/expired/consumed challenge, malformed client data, unknown
+  or ambiguous credential, revoked credential or any verifier failure is
+  `401 unauthenticated` with no state change. Verification uses the shared
+  `webauthn.VerifyAssertion` over the credential's verified fact state; sign-in
+  does not apply `usable_after` or release backup/AAGUID policy, but UP, UV,
+  exact origin, RP ID, backup-flag and counter rules still apply. A counter
+  regression is recorded as `credential.counter_regression` (purpose
+  `sign_in`, empty action, canonical challenge nonce, presented/stored counts)
+  and refused `401` without changing the counter, inserting a nonce,
+  auto-revoking or creating a session. On success, `credential.asserted`
+  (purpose `sign_in`, empty action, nonce = canonical challenge, sign count)
+  and `session.started` (fresh `ses_` id, token hash, absolute expiry) are
+  appended atomically in one transaction under the org head lock; anything
+  that fails rolls back both. The response is `200 Session` with the
+  `__Host-mc_session` cookie; the plaintext token appears only in
+  `Set-Cookie`. Exact `Origin` is not required for this public call.
+- `GET /v1/session` (`getSession`, session, backed #55) — revalidates the
+  session and returns the current `Session` built from verified facts. An
+  unlinked person has `github_login: ""` and `github_id: null`.
+- `DELETE /v1/session` (`endSession`, session, backed #55) — Origin/CSRF
+  checked; appends `session.ended`, clears the cookie (`Max-Age=0` with the
+  same attributes) and returns `204`. Expired, ended or revoked-credential
+  sessions get `401 unauthenticated`.
 
 `Person = {person_id, github_login, github_id|null, roles:[admin|member]}`;
-`PersonSummary = {person_id, github_login}`.
+`PersonSummary = {person_id, github_login}`. `x-mc-fresh-assertion` stays on
+`approveReleaseRequest` and `approveProposal` as session-only table entries;
+verification of the fresh assertion over the server-computed digest lands with
+the handlers that own the release/proposal digest (#56/#58).
 
 ### Enrollment
 

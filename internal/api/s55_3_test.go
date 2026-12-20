@@ -1,0 +1,358 @@
+package api_test
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bulkhead-labs/merge-checkers/internal/api"
+	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/engine"
+	"github.com/bulkhead-labs/merge-checkers/internal/store"
+)
+
+func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
+	iface := reflect.TypeOf((*apigen.ServerInterface)(nil)).Elem()
+	table := api.OperationScopes()
+	if iface.NumMethod() != 22 || len(table) != 22 {
+		t.Fatalf("ServerInterface=%d table=%d, want 22", iface.NumMethod(), len(table))
+	}
+	for i := 0; i < iface.NumMethod(); i++ {
+		name := iface.Method(i).Name
+		if _, ok := table[name]; !ok {
+			t.Errorf("ServerInterface.%s has no credential table entry", name)
+		}
+	}
+	wantImplemented := map[string]bool{
+		"StreamEvents": true, "ListPRs": true, "GetPR": true, "GetDecision": true,
+		"BeginSignIn": true, "FinishSignIn": true, "GetSession": true, "EndSession": true,
+	}
+	implemented, stubs := 0, 0
+	wantBearer := map[string]api.Scope{
+		"StreamEvents": api.ScopeRead, "ListPRs": api.ScopeRead, "GetPR": api.ScopeRead,
+		"GetDecision": api.ScopeRead, "ListKeys": api.ScopeRead, "GetReleaseRequest": api.ScopeRead,
+		"ListProposals": api.ScopeRead, "GetProposal": api.ScopeRead,
+		"CreateReleaseRequest": api.ScopePropose, "CreateProposal": api.ScopePropose,
+	}
+	fresh := map[string]bool{"ApproveReleaseRequest": true, "ApproveProposal": true}
+	publicOps, sessionOnly, readOrPropose := 0, 0, 0
+	for name, op := range table {
+		if op.ID == "" || op.Method == "" || op.Path == "" {
+			t.Errorf("%s has incomplete Operation: %+v", name, op)
+		}
+		if op.Implemented {
+			implemented++
+		} else {
+			stubs++
+		}
+		if op.Implemented != wantImplemented[name] {
+			t.Errorf("%s Implemented = %v, want %v", name, op.Implemented, wantImplemented[name])
+		}
+		if want, ok := wantBearer[name]; ok {
+			if !op.AllowsBearer() || op.BearerScope != want || !op.AllowsSession() {
+				t.Errorf("%s bearer/session = %+v, want bearer %q and session", name, op, want)
+			}
+		} else if op.AllowsBearer() {
+			t.Errorf("privileged/other operation %s accepts bearer %q", name, op.BearerScope)
+		}
+		if op.FreshAssertion != fresh[name] {
+			t.Errorf("%s FreshAssertion = %v, want %v", name, op.FreshAssertion, fresh[name])
+		}
+		if op.FreshAssertion && !op.SessionOnly() {
+			t.Errorf("%s fresh assertion must be session-only: %+v", name, op)
+		}
+		if op.SessionOnly() != (op.Session && !op.AllowsBearer()) {
+			t.Errorf("%s SessionOnly helper disagrees: %+v", name, op)
+		}
+		if op.PrivilegedAction() != op.SessionOnly() {
+			t.Errorf("%s PrivilegedAction helper disagrees: %+v", name, op)
+		}
+		if op.ReadOrProposeStart() != (op.Session && op.AllowsBearer()) {
+			t.Errorf("%s ReadOrProposeStart helper disagrees: %+v", name, op)
+		}
+		if op.Public() {
+			publicOps++
+			if op.Session || op.AllowsBearer() {
+				t.Errorf("%s public but accepts a credential: %+v", name, op)
+			}
+		}
+		if op.SessionOnly() {
+			sessionOnly++
+		}
+		if op.ReadOrProposeStart() {
+			readOrPropose++
+		}
+		if !op.Public() && !op.AllowsSession() {
+			t.Errorf("%s must be public or accept session: %+v", name, op)
+		}
+	}
+	if implemented != 8 || stubs != 14 {
+		t.Errorf("implemented=%d stubs=%d, want 8 and 14", implemented, stubs)
+	}
+	if len(wantBearer) != 10 || len(fresh) != 2 || publicOps != 6 || sessionOnly != 6 || readOrPropose != 10 {
+		t.Errorf("bearer=%d fresh=%d public=%d sessionOnly=%d readOrPropose=%d, want 10/2/6/6/10",
+			len(wantBearer), len(fresh), publicOps, sessionOnly, readOrPropose)
+	}
+
+	// The OpenAPI spec agrees on which operations are backed and which still
+	// declare not_implemented.
+	doc := loadSpec(t)
+	specByID := map[string]specOperation{}
+	for _, item := range doc.Paths {
+		for method, op := range item {
+			if method != "get" && method != "post" && method != "put" && method != "patch" && method != "delete" {
+				continue
+			}
+			specByID[op.OperationID] = op
+		}
+	}
+	if len(specByID) != 22 {
+		t.Fatalf("spec operations = %d, want 22", len(specByID))
+	}
+	for _, op := range table {
+		spec, ok := specByID[op.ID]
+		if !ok {
+			t.Errorf("spec missing operation %s", op.ID)
+			continue
+		}
+		hasNotImplemented := false
+		for _, code := range spec.ErrorCodes {
+			if code == "not_implemented" {
+				hasNotImplemented = true
+			}
+		}
+		if op.Implemented && hasNotImplemented {
+			t.Errorf("backed operation %s still declares not_implemented", op.ID)
+		}
+		if !op.Implemented && !hasNotImplemented {
+			t.Errorf("stub operation %s does not declare not_implemented", op.ID)
+		}
+		hasSession := false
+		for _, sec := range spec.Security {
+			if _, ok := sec["session"]; ok {
+				hasSession = true
+			}
+		}
+		if hasSession != op.Session {
+			t.Errorf("%s spec session = %v, table = %v", op.ID, hasSession, op.Session)
+		}
+		hasForbidden := false
+		for _, code := range spec.ErrorCodes {
+			if code == "forbidden" {
+				hasForbidden = true
+			}
+		}
+		if op.Session && !op.Public() && op.Method != "GET" && !hasForbidden {
+			t.Errorf("session-capable write %s lacks forbidden error code", op.ID)
+		}
+	}
+}
+
+func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
+	db, _, app, ctx := testDB(t)
+	signer := db.PoolAs(t, store.RoleSigner)
+	policy, policyHash := seedAPIPolicy(t, ctx, app, "acme")
+	decisionID, _, _, _ := seedDecision(t, ctx, app, signer, decisionSeed{
+		Org: "acme", Repo: "app", PR: 1, Head: "0123456789abcdef0123456789abcdef01234567",
+		Policy: policy, PolicyHash: policyHash, Outcome: engine.OutcomeHeld,
+		VerdictKind: engine.VerdictDeny, Settle: true,
+	})
+	world := seedKeyWorld(t, ctx, app, "acme", keyWorldOpts{GitHubLogin: "alice", GitHubID: 42, CounterStep: 1})
+	clock := newTestClock(time.Now().UTC().Truncate(time.Second))
+	signIn := api.NewSignInService(app, api.SignInOptions{Now: clock.Now})
+	auth := api.NewAuthenticatorWithClock(app, clock.Now)
+	svc := api.NewServiceWithClock(app, clock.Now)
+	_, readP := issueAndAuth(t, ctx, app, "acme", api.ScopeRead)
+	_, proposeP := issueAndAuth(t, ctx, app, "acme", api.ScopePropose)
+	newSessionP := func() api.Principal {
+		t.Helper()
+		res := beginAndSignIn(t, ctx, app, signIn, world)
+		p, err := auth.AuthenticateSession(ctx, res.Token)
+		if err != nil {
+			t.Fatalf("AuthenticateSession: %v", err)
+		}
+		return p
+	}
+	sessionP := newSessionP()
+
+	badPrincipals := map[string]api.Principal{
+		"zero":                 {},
+		"unknown":              {Kind: "bogus", Org: "acme"},
+		"bearer missing token": {Kind: api.KindBearer, Org: "acme", Scope: api.ScopeRead},
+		"bearer missing org":   {Kind: api.KindBearer, TokenID: readP.TokenID, Scope: api.ScopeRead},
+		"bearer bad scope":     {Kind: api.KindBearer, Org: "acme", TokenID: readP.TokenID, Scope: "admin"},
+		"bearer mixed":         {Kind: api.KindBearer, Org: "acme", TokenID: readP.TokenID, Scope: api.ScopeRead, SessionID: sessionP.SessionID},
+		"session incomplete":   {Kind: api.KindSession, Org: "acme", SessionID: sessionP.SessionID, PersonID: sessionP.PersonID},
+		"session mixed":        {Kind: api.KindSession, Org: "acme", SessionID: sessionP.SessionID, PersonID: sessionP.PersonID, CredentialID: sessionP.CredentialID, ExpiresAt: sessionP.ExpiresAt, TokenID: readP.TokenID},
+	}
+	entries := map[string]struct {
+		read        func(context.Context, api.Principal) error
+		sessionOnly bool
+	}{
+		"CheckScope": {
+			read: func(ctx context.Context, p api.Principal) error {
+				return svc.CheckScope(ctx, p, api.ScopeRead)
+			},
+		},
+		"ListEvents": {
+			read: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.ListEvents(ctx, p, 0, 100)
+				return err
+			},
+		},
+		"ListPRs": {
+			read: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.ListPRs(ctx, p, api.ListPRsParams{Limit: 50})
+				return err
+			},
+		},
+		"GetPR": {
+			read: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.GetPR(ctx, p, api.GetPRParams{Owner: "acme", Repo: "app", Number: 1})
+				return err
+			},
+		},
+		"GetDecision": {
+			read: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.GetDecision(ctx, p, decisionID)
+				return err
+			},
+		},
+		"GetSession": {
+			sessionOnly: true,
+			read: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.GetSession(ctx, p)
+				return err
+			},
+		},
+		"EndSession": {
+			sessionOnly: true,
+			read: func(ctx context.Context, p api.Principal) error {
+				return svc.EndSession(ctx, p)
+			},
+		},
+	}
+	rt := reflect.TypeOf(svc)
+	if rt.NumMethod() != len(entries) {
+		t.Fatalf("Service has %d exported methods, table has %d", rt.NumMethod(), len(entries))
+	}
+	principalType := reflect.TypeOf(api.Principal{})
+	for i := 0; i < rt.NumMethod(); i++ {
+		if !strings.Contains(rt.Method(i).Type.String(), "api.Principal") {
+			t.Errorf("Service.%s does not take a Principal: %s", rt.Method(i).Name, rt.Method(i).Type)
+		}
+		_ = principalType
+	}
+	for name, entry := range entries {
+		t.Run(name, func(t *testing.T) {
+			for label, p := range badPrincipals {
+				if err := entry.read(ctx, p); !errors.Is(err, api.ErrUnauthenticated) {
+					t.Errorf("%s principal = %v, want ErrUnauthenticated", label, err)
+				}
+			}
+			if entry.sessionOnly {
+				for label, p := range map[string]api.Principal{"read": readP, "propose": proposeP} {
+					if err := entry.read(ctx, p); !errors.Is(err, api.ErrInsufficientScope) {
+						t.Errorf("%s bearer = %v, want ErrInsufficientScope", label, err)
+					}
+				}
+				p := sessionP
+				if name == "EndSession" {
+					p = newSessionP()
+				}
+				if err := entry.read(ctx, p); err != nil {
+					t.Errorf("session principal = %v, want nil", err)
+				}
+				return
+			}
+			if err := entry.read(ctx, readP); err != nil {
+				t.Errorf("read bearer = %v, want nil", err)
+			}
+			if err := entry.read(ctx, proposeP); err != nil {
+				t.Errorf("propose bearer = %v, want nil", err)
+			}
+			if err := entry.read(ctx, sessionP); err != nil {
+				t.Errorf("session principal = %v, want nil", err)
+			}
+		})
+	}
+	// CheckScope obeys the bearer scope matrix and accepts sessions for both.
+	if err := svc.CheckScope(ctx, readP, api.ScopePropose); !errors.Is(err, api.ErrInsufficientScope) {
+		t.Errorf("read bearer on propose = %v, want ErrInsufficientScope", err)
+	}
+	if err := svc.CheckScope(ctx, proposeP, api.ScopePropose); err != nil {
+		t.Errorf("propose bearer on propose = %v", err)
+	}
+	if err := svc.CheckScope(ctx, sessionP, api.ScopePropose); err != nil {
+		t.Errorf("session on propose = %v", err)
+	}
+
+	// Session principals are revalidated on every service method: after
+	// sign-out the read methods refuse the old principal.
+	if err := svc.EndSession(ctx, newSessionP()); err != nil {
+		t.Fatalf("EndSession fresh: %v", err)
+	}
+	ended := newSessionP()
+	if err := svc.EndSession(ctx, ended); err != nil {
+		t.Fatalf("EndSession: %v", err)
+	}
+	for label, call := range map[string]func(context.Context, api.Principal) error{
+		"CheckScope": func(ctx context.Context, p api.Principal) error { return svc.CheckScope(ctx, p, api.ScopeRead) },
+		"ListEvents": func(ctx context.Context, p api.Principal) error { _, err := svc.ListEvents(ctx, p, 0, 10); return err },
+		"ListPRs": func(ctx context.Context, p api.Principal) error {
+			_, err := svc.ListPRs(ctx, p, api.ListPRsParams{Limit: 10})
+			return err
+		},
+		"GetPR": func(ctx context.Context, p api.Principal) error {
+			_, err := svc.GetPR(ctx, p, api.GetPRParams{Owner: "acme", Repo: "app", Number: 1})
+			return err
+		},
+		"GetDecision": func(ctx context.Context, p api.Principal) error {
+			_, err := svc.GetDecision(ctx, p, decisionID)
+			return err
+		},
+		"GetSession": func(ctx context.Context, p api.Principal) error { _, err := svc.GetSession(ctx, p); return err },
+	} {
+		if err := call(ctx, ended); !errors.Is(err, api.ErrUnauthenticated) {
+			t.Errorf("%s with ended session = %v, want ErrUnauthenticated", label, err)
+		}
+	}
+
+	// SignInService is the separate public service; nothing on it takes a
+	// Principal and every exported method is covered.
+	siType := reflect.TypeOf(&api.SignInService{})
+	if siType.NumMethod() != 2 {
+		t.Fatalf("SignInService has %d exported methods, want 2", siType.NumMethod())
+	}
+	siEntries := map[string]func() error{
+		"BeginSignIn": func() error {
+			_, err := signIn.BeginSignIn(ctx)
+			return err
+		},
+		"FinishSignIn": func() error {
+			_, err := signIn.FinishSignIn(ctx, api.SignInAssertion{})
+			return err
+		},
+	}
+	for i := 0; i < siType.NumMethod(); i++ {
+		m := siType.Method(i)
+		if _, ok := siEntries[m.Name]; !ok {
+			t.Errorf("SignInService.%s has no one-door entry", m.Name)
+		}
+		if strings.Contains(m.Type.String(), "api.Principal") {
+			t.Errorf("SignInService.%s must not take a Principal: %s", m.Name, m.Type)
+		}
+		if m.Type.NumOut() == 0 || m.Type.Out(m.Type.NumOut()-1).String() != "error" {
+			t.Errorf("SignInService.%s does not return an error", m.Name)
+		}
+	}
+	if err := siEntries["BeginSignIn"](); err != nil {
+		t.Errorf("BeginSignIn = %v", err)
+	}
+	if err := siEntries["FinishSignIn"](); !errors.Is(err, api.ErrInvalidParameter) {
+		t.Errorf("FinishSignIn with empty assertion = %v, want ErrInvalidParameter", err)
+	}
+}

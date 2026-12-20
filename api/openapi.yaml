@@ -244,7 +244,6 @@ paths:
       x-mc-error-codes:
         - invalid_parameter
         - internal
-        - not_implemented
       responses:
         '200':
           description: A sign-in challenge and WebAuthn request options.
@@ -287,7 +286,6 @@ paths:
         - unauthenticated
         - invalid_parameter
         - internal
-        - not_implemented
       responses:
         '200':
           description: The signed-in session; the session cookie is set.
@@ -311,8 +309,8 @@ paths:
       x-mc-error-codes:
         - unauthenticated
         - insufficient_scope
+        - invalid_parameter
         - internal
-        - not_implemented
       responses:
         '200':
           description: The current session.
@@ -347,8 +345,8 @@ paths:
         - unauthenticated
         - insufficient_scope
         - forbidden
+        - invalid_parameter
         - internal
-        - not_implemented
       responses:
         '204':
           description: Session ended; the session cookie is cleared.
@@ -471,6 +469,7 @@ paths:
       x-mc-error-codes:
         - unauthenticated
         - insufficient_scope
+        - forbidden
         - invalid_parameter
         - not_found
         - invalid_state
@@ -630,6 +629,7 @@ paths:
       x-mc-error-codes:
         - unauthenticated
         - insufficient_scope
+        - forbidden
         - invalid_parameter
         - not_found
         - invalid_state
@@ -692,6 +692,7 @@ paths:
       x-mc-error-codes:
         - unauthenticated
         - insufficient_scope
+        - forbidden
         - invalid_parameter
         - not_found
         - invalid_state
@@ -838,6 +839,7 @@ paths:
       x-mc-error-codes:
         - unauthenticated
         - insufficient_scope
+        - forbidden
         - invalid_parameter
         - invalid_state
         - conflict

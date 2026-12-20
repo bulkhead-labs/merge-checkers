@@ -33,4 +33,7 @@ var (
 	ErrNotImplemented = errors.New("api: not implemented")
 	// ErrChainInvalid means a stored row failed hash-chain verification.
 	ErrChainInvalid = errors.New("api: event chain invalid")
+	// ErrInternal means a fail-closed internal condition (for example no
+	// configured relying party for sign-in).
+	ErrInternal = errors.New("api: internal error")
 )

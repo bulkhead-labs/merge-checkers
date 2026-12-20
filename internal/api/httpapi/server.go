@@ -25,8 +25,8 @@ const (
 	defaultMaxStreams        = 64
 )
 
-// Options tunes the SSE server. Tests shorten the intervals; roles never read
-// these from the environment.
+// Options tunes the HTTP server. Tests shorten intervals and inject clock/TTLs;
+// roles never read these from the environment.
 type Options struct {
 	PollInterval      time.Duration
 	KeepAliveInterval time.Duration
@@ -35,16 +35,26 @@ type Options struct {
 	// UIFS is the embedded UI filesystem. Tests inject a deterministic
 	// filesystem; nil uses the embedded UI (placeholder in a clean checkout).
 	UIFS fs.FS
+	// Now supplies the clock for session/challenge expiry. Nil means time.Now.
+	Now func() time.Time
+	// SessionTTL is the absolute browser session lifetime (12h default).
+	SessionTTL time.Duration
+	// SignInChallengeTTL is how long a sign-in challenge stays valid (5m default).
+	SignInChallengeTTL time.Duration
 }
 
 // DefaultOptions returns the production defaults: poll every 1s, keepalive
-// every 15s, a 30s per-write deadline and at most 64 concurrent streams.
+// every 15s, a 30s per-write deadline, at most 64 concurrent streams, a 12h
+// session TTL, a 5m sign-in challenge TTL and the system clock.
 func DefaultOptions() Options {
 	return Options{
-		PollInterval:      defaultPollInterval,
-		KeepAliveInterval: defaultKeepAliveInterval,
-		WriteTimeout:      defaultWriteTimeout,
-		MaxStreams:        defaultMaxStreams,
+		PollInterval:       defaultPollInterval,
+		KeepAliveInterval:  defaultKeepAliveInterval,
+		WriteTimeout:       defaultWriteTimeout,
+		MaxStreams:         defaultMaxStreams,
+		Now:                time.Now,
+		SessionTTL:         api.DefaultSessionTTL,
+		SignInChallengeTTL: api.DefaultChallengeTTL,
 	}
 }
 
@@ -61,13 +71,24 @@ func (o Options) withDefaults() Options {
 	if o.MaxStreams <= 0 {
 		o.MaxStreams = defaultMaxStreams
 	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.SessionTTL <= 0 {
+		o.SessionTTL = api.DefaultSessionTTL
+	}
+	if o.SignInChallengeTTL <= 0 {
+		o.SignInChallengeTTL = api.DefaultChallengeTTL
+	}
 	return o
 }
 
 // Server implements the generated API server interface.
 type Server struct {
 	service       *api.Service
+	signIn        *api.SignInService
 	authenticator *api.Authenticator
+	csrf          *http.CrossOriginProtection
 	opts          Options
 
 	streamsMu     sync.Mutex
@@ -76,10 +97,13 @@ type Server struct {
 
 // NewServer returns a Server backed by pool.
 func NewServer(pool *pgxpool.Pool, opts Options) *Server {
+	opts = opts.withDefaults()
 	return &Server{
-		service:       api.NewService(pool),
-		authenticator: api.NewAuthenticator(pool),
-		opts:          opts.withDefaults(),
+		service:       api.NewServiceWithClock(pool, opts.Now),
+		signIn:        api.NewSignInService(pool, api.SignInOptions{Now: opts.Now, SessionTTL: opts.SessionTTL, ChallengeTTL: opts.SignInChallengeTTL}),
+		authenticator: api.NewAuthenticatorWithClock(pool, opts.Now),
+		csrf:          http.NewCrossOriginProtection(),
+		opts:          opts,
 	}
 }
 
@@ -91,36 +115,30 @@ func PrincipalFromContext(ctx context.Context) (api.Principal, bool) {
 	return p, ok
 }
 
-// sessionKey marks a context that already carries an authenticated browser
-// session. Until #55 verifies the __Host-mc_session cookie nothing in
-// production populates it; in-package tests inject it to exercise the
-// session-only route stubs behind the real credential gate. No HTTP input can
-// set a context value, so this is not a request-reachable bypass.
-type sessionKey struct{}
-
-func hasSession(ctx context.Context) bool {
-	v, _ := ctx.Value(sessionKey{}).(bool)
-	return v
-}
-
 // Auth authenticates and authorizes every /v1 request before routing or
-// parameter binding. It looks up the matched operation in the credential
-// table: operations declaring no credential are public; operations declaring
-// only session reject a bearer with 403 insufficient_scope and require the
-// session seam; operations declaring bearer accept a valid token with enough
-// scope (or a session until #55 wires cookies). A valid bearer presented to
-// an operation that does not declare bearer is always 403 insufficient_scope;
-// a missing, malformed, expired or revoked bearer is 401 unauthenticated.
+// parameter binding. A request presents either a bearer token or the browser
+// session cookie, never both. Public operations ignore any session cookie.
+// Session-authenticated writes require http.CrossOriginProtection and an exact
+// Origin matching the org's verified gate.rp_configured origin.
 func (s *Server) Auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		op, known := api.LookupOperation(r.Method, r.URL.Path)
 		hasAuth := len(r.Header.Values("Authorization")) > 0
-		var (
-			principal api.Principal
-			authErr   error
-		)
+		cookieValue, hasCookie, cookieBad := readSessionCookie(r)
+		if hasAuth && hasCookie {
+			writeProblem(w, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter, "cookie and bearer credentials are mutually exclusive")
+			return
+		}
+		if cookieBad {
+			writeProblem(w, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter, "malformed session cookie")
+			return
+		}
 		if hasAuth {
 			token, ok := bearerToken(r)
+			var (
+				principal api.Principal
+				authErr   error
+			)
 			if !ok {
 				authErr = api.ErrUnauthenticated
 			} else {
@@ -134,42 +152,136 @@ func (s *Server) Auth(next http.Handler) http.Handler {
 				writeProblem(w, http.StatusInternalServerError, apigen.ProblemCodeInternal, "internal error")
 				return
 			}
-		}
-
-		if known {
-			if hasAuth {
-				if !op.AllowsBearer() || !principal.Scope.Allows(op.BearerScope) {
-					writeProblem(w, http.StatusForbidden, apigen.ProblemCodeInsufficientScope, "token scope does not allow this operation")
-					return
-				}
-				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, principal)))
+			if known && (!op.AllowsBearer() || !principal.Scope.Allows(op.BearerScope)) {
+				writeProblem(w, http.StatusForbidden, apigen.ProblemCodeInsufficientScope, "token scope does not allow this operation")
 				return
 			}
-			if op.Public() {
-				next.ServeHTTP(w, r)
+			p := principal
+			if !s.crossOriginCheck(w, r, &p) {
 				return
 			}
-			if op.AllowsSession() && hasSession(r.Context()) {
-				next.ServeHTTP(w, r)
-				return
-			}
-			unauthorized(w)
-			return
-		}
-
-		// No operation matches this method+path (an unknown path, a wrong
-		// method, or a synthetic route): authenticate any bearer as before and
-		// let the mux produce 404/405 or the synthetic handler.
-		if hasAuth {
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, principal)))
 			return
 		}
-		if hasSession(r.Context()) {
+		if known && op.Public() {
+			if !s.crossOriginCheck(w, r, nil) {
+				return
+			}
 			next.ServeHTTP(w, r)
+			return
+		}
+		if hasCookie {
+			principal, err := s.authenticator.AuthenticateSession(r.Context(), cookieValue)
+			if err != nil {
+				writeAuthError(w, err)
+				return
+			}
+			if known && !op.AllowsSession() {
+				writeProblem(w, http.StatusForbidden, apigen.ProblemCodeForbidden, "session does not allow this operation")
+				return
+			}
+			p := principal
+			if !s.crossOriginCheck(w, r, &p) {
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, principal)))
+			return
+		}
+		if known {
+			unauthorized(w)
 			return
 		}
 		unauthorized(w)
 	})
+}
+
+func writeAuthError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, api.ErrInvalidParameter):
+		writeProblem(w, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter, "invalid request parameter")
+	case errors.Is(err, api.ErrUnauthenticated):
+		unauthorized(w)
+	case errors.Is(err, api.ErrInsufficientScope):
+		writeProblem(w, http.StatusForbidden, apigen.ProblemCodeInsufficientScope, "token scope does not allow this operation")
+	case errors.Is(err, api.ErrForbidden):
+		writeProblem(w, http.StatusForbidden, apigen.ProblemCodeForbidden, "caller is not allowed to perform this operation")
+	case errors.Is(err, api.ErrChainInvalid):
+		writeProblem(w, http.StatusInternalServerError, apigen.ProblemCodeChainInvalid, "event log chain verification failed")
+	default:
+		writeProblem(w, http.StatusInternalServerError, apigen.ProblemCodeInternal, "internal error")
+	}
+}
+
+func isSafeMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	default:
+		return false
+	}
+}
+
+// crossOriginCheck applies http.CrossOriginProtection and the exact gate
+// Origin requirement to session-authenticated browser writes. Bearer and
+// public writes keep their API-client behavior and need no Origin header.
+func (s *Server) crossOriginCheck(w http.ResponseWriter, r *http.Request, p *api.Principal) bool {
+	if isSafeMethod(r.Method) {
+		return true
+	}
+	if p == nil || p.Kind != api.KindSession {
+		return true
+	}
+	if err := s.csrf.Check(r); err != nil {
+		writeProblem(w, http.StatusForbidden, apigen.ProblemCodeForbidden, "cross-origin request refused")
+		return false
+	}
+	origin, err := s.authenticator.VerifiedRPOrigin(r.Context(), p.Org)
+	if err != nil {
+		writeAuthError(w, err)
+		return false
+	}
+	values := r.Header.Values("Origin")
+	if len(values) != 1 || values[0] != origin {
+		writeProblem(w, http.StatusForbidden, apigen.ProblemCodeForbidden, "origin does not match")
+		return false
+	}
+	return true
+}
+
+// readSessionCookie extracts the __Host-mc_session cookie strictly. Duplicate
+// or malformed cookie pairs are reported so Auth can return 400 invalid_parameter.
+func readSessionCookie(r *http.Request) (value string, present, malformed bool) {
+	count := 0
+	for _, header := range r.Header.Values("Cookie") {
+		for _, part := range strings.Split(header, ";") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			name, val, ok := strings.Cut(part, "=")
+			name = strings.TrimSpace(name)
+			if !ok || name == "" || strings.ContainsAny(name, " \t\r\n\"\\") {
+				malformed = true
+				continue
+			}
+			if name != api.SessionCookieName {
+				continue
+			}
+			present = true
+			if strings.ContainsAny(val, " \t\r\n\"\\,") {
+				malformed = true
+				continue
+			}
+			if count == 0 {
+				value = val
+			}
+			count++
+			if count > 1 {
+				malformed = true
+			}
+		}
+	}
+	return value, present, malformed
 }
 
 // RequireScope wraps a handler and refuses a principal whose scope does not
@@ -183,8 +295,19 @@ func (s *Server) RequireScope(required api.Scope, next http.Handler) http.Handle
 			unauthorized(w)
 			return
 		}
-		if !p.Scope.Allows(required) {
-			writeProblem(w, http.StatusForbidden, apigen.ProblemCodeInsufficientScope, "token scope does not allow this operation")
+		switch p.Kind {
+		case api.KindBearer:
+			if !p.Scope.Allows(required) {
+				writeProblem(w, http.StatusForbidden, apigen.ProblemCodeInsufficientScope, "token scope does not allow this operation")
+				return
+			}
+		case api.KindSession:
+			if !required.Valid() {
+				writeProblem(w, http.StatusForbidden, apigen.ProblemCodeInsufficientScope, "token scope does not allow this operation")
+				return
+			}
+		default:
+			unauthorized(w)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -208,8 +331,8 @@ func unauthorized(w http.ResponseWriter) {
 	writeProblem(w, http.StatusUnauthorized, apigen.ProblemCodeUnauthenticated, "authentication required")
 }
 
-// Handler returns the root handler serving /v1 with bearer authentication
-// wrapped around the whole /v1 mux.
+// Handler returns the root handler serving /v1 with bearer/session
+// authentication wrapped around the whole /v1 mux.
 func (s *Server) Handler() http.Handler {
 	apiMux := http.NewServeMux()
 	apigen.HandlerWithOptions(s, apigen.StdHTTPServerOptions{

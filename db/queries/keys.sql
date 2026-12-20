@@ -7,6 +7,11 @@ SELECT org_id, rp_id, origin, seq, at
 FROM public.gate_rp
 WHERE org_id = $1;
 
+-- name: ListGateRPOrgs :many
+SELECT org_id
+FROM public.gate_rp
+ORDER BY org_id;
+
 -- name: OrgHasPeopleOrCredentials :one
 SELECT (
     EXISTS (SELECT 1 FROM public.persons WHERE persons.org_id = $1::text)
@@ -49,6 +54,12 @@ SELECT org_id, credential_id, person_id, alg, public_key, aaguid, backup_eligibl
 FROM public.credentials
 WHERE org_id = $1 AND credential_id = $2;
 
+-- name: ListCredentialOrgs :many
+SELECT org_id
+FROM public.credentials
+WHERE credential_id = $1
+ORDER BY org_id;
+
 -- name: RevokeCredential :execrows
 UPDATE public.credentials
 SET revoked_at = $3, revoked_seq = $4
@@ -86,6 +97,12 @@ SELECT org_id, session_id, person_id, credential_id, token_hash, created_at,
        expires_at, started_seq, ended_at, ended_seq
 FROM public.sessions
 WHERE org_id = $1 AND token_hash = $2;
+
+-- name: GetSessionByTokenHashAnyOrg :one
+SELECT org_id, session_id, person_id, credential_id, token_hash, created_at,
+       expires_at, started_seq, ended_at, ended_seq
+FROM public.sessions
+WHERE token_hash = $1;
 
 -- name: EndSession :execrows
 UPDATE public.sessions

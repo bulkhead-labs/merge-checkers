@@ -77,6 +77,23 @@ func (o Operation) Public() bool {
 	return !o.AllowsBearer() && !o.AllowsSession()
 }
 
+// SessionOnly reports whether the operation accepts only a browser session.
+func (o Operation) SessionOnly() bool {
+	return o.Session && !o.AllowsBearer()
+}
+
+// PrivilegedAction reports whether the operation is session-only (a key,
+// enrollment, session or approval act no bearer token can perform).
+func (o Operation) PrivilegedAction() bool {
+	return o.SessionOnly()
+}
+
+// ReadOrProposeStart reports whether a browser session may perform this
+// operation: a read or a propose-start operation that also accepts bearer.
+func (o Operation) ReadOrProposeStart() bool {
+	return o.Session && o.AllowsBearer()
+}
+
 // operationScopes maps every generated apigen.ServerInterface method to the
 // OpenAPI operation it serves and the credentials that operation accepts. A
 // test checks this table against api/openapi.yaml and against the generated
@@ -115,26 +132,30 @@ var operationScopes = map[string]Operation{
 		Implemented: true,
 	},
 	"BeginSignIn": {
-		ID:     "beginSignIn",
-		Method: http.MethodPost,
-		Path:   "/v1/auth/sign-in/begin",
+		ID:          "beginSignIn",
+		Method:      http.MethodPost,
+		Path:        "/v1/auth/sign-in/begin",
+		Implemented: true,
 	},
 	"FinishSignIn": {
-		ID:     "finishSignIn",
-		Method: http.MethodPost,
-		Path:   "/v1/auth/sign-in/finish",
+		ID:          "finishSignIn",
+		Method:      http.MethodPost,
+		Path:        "/v1/auth/sign-in/finish",
+		Implemented: true,
 	},
 	"GetSession": {
-		ID:      "getSession",
-		Method:  http.MethodGet,
-		Path:    "/v1/session",
-		Session: true,
+		ID:          "getSession",
+		Method:      http.MethodGet,
+		Path:        "/v1/session",
+		Session:     true,
+		Implemented: true,
 	},
 	"EndSession": {
-		ID:      "endSession",
-		Method:  http.MethodDelete,
-		Path:    "/v1/session",
-		Session: true,
+		ID:          "endSession",
+		Method:      http.MethodDelete,
+		Path:        "/v1/session",
+		Session:     true,
+		Implemented: true,
 	},
 	"BeginEnrollGitHubLink": {
 		ID:     "beginEnrollGitHubLink",

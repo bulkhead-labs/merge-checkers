@@ -38,10 +38,29 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 	if err := apitest.RevokeToken(ctx, app, "acme", revokedToken); err != nil {
 		t.Fatal(err)
 	}
+	world := seedKeyWorld(t, ctx, app, "acme", keyWorldOpts{GitHubLogin: "alice", GitHubID: 42})
+	clock := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	signIn := api.NewSignInService(app, api.SignInOptions{Now: func() time.Time { return clock }})
+	res := beginAndSignIn(t, ctx, app, signIn, world)
+	sessionP, err := api.NewAuthenticatorWithClock(app, func() time.Time { return clock }).AuthenticateSession(ctx, res.Token)
+	if err != nil {
+		t.Fatalf("AuthenticateSession: %v", err)
+	}
+
+	freshSessionP := func() api.Principal {
+		t.Helper()
+		res := beginAndSignIn(t, ctx, app, signIn, world)
+		p, err := api.NewAuthenticatorWithClock(app, func() time.Time { return clock }).AuthenticateSession(ctx, res.Token)
+		if err != nil {
+			t.Fatalf("AuthenticateSession fresh: %v", err)
+		}
+		return p
+	}
 
 	svc := api.NewService(app)
 	entries := map[string]struct {
-		call func(context.Context, api.Principal) error
+		call        func(context.Context, api.Principal) error
+		sessionOnly bool
 	}{
 		"CheckScope": {
 			call: func(ctx context.Context, p api.Principal) error {
@@ -72,6 +91,19 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 				return err
 			},
 		},
+		"GetSession": {
+			sessionOnly: true,
+			call: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.GetSession(ctx, p)
+				return err
+			},
+		},
+		"EndSession": {
+			sessionOnly: true,
+			call: func(ctx context.Context, p api.Principal) error {
+				return svc.EndSession(ctx, p)
+			},
+		},
 	}
 
 	rt := reflect.TypeOf(svc)
@@ -88,6 +120,23 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 		if err := entry.call(ctx, api.Principal{}); !errors.Is(err, api.ErrUnauthenticated) {
 			t.Errorf("%s zero principal = %v, want ErrUnauthenticated", name, err)
 		}
+		if entry.sessionOnly {
+			for label, p := range map[string]api.Principal{
+				"revoked": revokedP, "read": readP, "propose": proposeP,
+			} {
+				if err := entry.call(ctx, p); !errors.Is(err, api.ErrInsufficientScope) {
+					t.Errorf("%s %s bearer principal = %v, want ErrInsufficientScope", name, label, err)
+				}
+			}
+			sp := sessionP
+			if name == "EndSession" {
+				sp = freshSessionP()
+			}
+			if err := entry.call(ctx, sp); err != nil {
+				t.Errorf("%s session principal = %v, want nil", name, err)
+			}
+			continue
+		}
 		if err := entry.call(ctx, revokedP); !errors.Is(err, api.ErrUnauthenticated) {
 			t.Errorf("%s revoked principal = %v, want ErrUnauthenticated", name, err)
 		}
@@ -96,6 +145,9 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 		}
 		if err := entry.call(ctx, proposeP); err != nil {
 			t.Errorf("%s propose principal = %v, want nil", name, err)
+		}
+		if err := entry.call(ctx, sessionP); err != nil {
+			t.Errorf("%s session principal = %v, want nil", name, err)
 		}
 	}
 	if len(entries) != rt.NumMethod() {
@@ -125,8 +177,8 @@ func TestS_36_3_StaticReadOnlySurface(t *testing.T) {
 
 	forbidden := regexp.MustCompile(`(?i)(release|approve|enroll|setting|key|token)`)
 	rt := reflect.TypeOf(&api.Service{})
-	if rt.NumMethod() != 5 {
-		t.Errorf("Service has %d exported methods, want the 5 read methods", rt.NumMethod())
+	if rt.NumMethod() != 7 {
+		t.Errorf("Service has %d exported methods, want 5 read methods plus GetSession/EndSession", rt.NumMethod())
 	}
 	for i := 0; i < rt.NumMethod(); i++ {
 		if forbidden.MatchString(rt.Method(i).Name) {

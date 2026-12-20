@@ -210,6 +210,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeProblem(w, http.StatusNotImplemented, apigen.ProblemCodeNotImplemented, "operation is not implemented")
 	case errors.Is(err, api.ErrChainInvalid):
 		writeProblem(w, http.StatusInternalServerError, apigen.ProblemCodeChainInvalid, "event log chain verification failed")
+	case errors.Is(err, api.ErrInternal):
+		writeProblem(w, http.StatusInternalServerError, apigen.ProblemCodeInternal, "internal error")
 	default:
 		writeProblem(w, http.StatusInternalServerError, apigen.ProblemCodeInternal, "internal error")
 	}

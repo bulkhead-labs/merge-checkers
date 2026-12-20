@@ -54,10 +54,6 @@ func TestS_47_2_UnbackedOperationsReturnNotImplemented(t *testing.T) {
 	requests := map[string]struct {
 		method, path, kind string
 	}{
-		"BeginSignIn":            {http.MethodPost, "/v1/auth/sign-in/begin", kindPublic},
-		"FinishSignIn":           {http.MethodPost, "/v1/auth/sign-in/finish", kindPublic},
-		"GetSession":             {http.MethodGet, "/v1/session", kindSession},
-		"EndSession":             {http.MethodDelete, "/v1/session", kindSession},
 		"BeginEnrollGitHubLink":  {http.MethodPost, "/v1/enroll/github/start", kindPublic},
 		"FinishEnrollGitHubLink": {http.MethodPost, "/v1/enroll/github/finish", kindPublic},
 		"CreateEnrollInvite":     {http.MethodPost, "/v1/enroll/invites", kindSession},
@@ -112,8 +108,8 @@ func TestS_47_2_UnbackedOperationsReturnNotImplemented(t *testing.T) {
 			}
 		}
 	}
-	if unimplemented != 18 || len(requests) != 18 {
-		t.Fatalf("unimplemented operations = %d, request table = %d, want 18", unimplemented, len(requests))
+	if unimplemented != 14 || len(requests) != 14 {
+		t.Fatalf("unimplemented operations = %d, request table = %d, want 14", unimplemented, len(requests))
 	}
 
 	expectNotImplemented := func(t *testing.T, resp *http.Response, label string) {

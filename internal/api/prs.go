@@ -182,7 +182,7 @@ func (s *Service) ListPRs(ctx context.Context, p Principal, params ListPRsParams
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	q := queries.New(tx)
-	if err := s.revalidate(ctx, q, p, ScopeRead); err != nil {
+	if err := s.revalidate(ctx, tx, p, ScopeRead); err != nil {
 		return apigen.PRList{}, err
 	}
 	if params.Limit < 1 || params.Limit > maxPRLimit {
@@ -253,7 +253,7 @@ func (s *Service) GetPR(ctx context.Context, p Principal, params GetPRParams) (a
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	q := queries.New(tx)
-	if err := s.revalidate(ctx, q, p, ScopeRead); err != nil {
+	if err := s.revalidate(ctx, tx, p, ScopeRead); err != nil {
 		return apigen.PRDetail{}, err
 	}
 	if params.Number < 1 || !ownerPattern.MatchString(params.Owner) || !repoPattern.MatchString(params.Repo) {

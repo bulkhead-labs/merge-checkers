@@ -22,6 +22,10 @@ func TestS_47_2_UnbackedOperationsDeclareNotImplemented(t *testing.T) {
 		"listPRs":      true,
 		"getPR":        true,
 		"getDecision":  true,
+		"beginSignIn":  true,
+		"finishSignIn": true,
+		"getSession":   true,
+		"endSession":   true,
 	}
 	ops := specOperations(t)
 	if len(ops) != 22 {
