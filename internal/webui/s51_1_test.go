@@ -2,6 +2,7 @@ package webui_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -140,8 +141,15 @@ func TestS_51_1_WebScaffoldAndCIWiring(t *testing.T) {
 				if with["node-version-file"] != ".nvmrc" {
 					t.Errorf("setup-node node-version-file = %#v, want .nvmrc", with["node-version-file"])
 				}
-				if with["cache"] != "npm" || with["cache-dependency-path"] != "web/package-lock.json" {
-					t.Errorf("setup-node cache config = %#v", with)
+				cachePaths := strings.Fields(strings.ReplaceAll(fmt.Sprint(with["cache-dependency-path"]), "\n", " "))
+				hasWebLock := false
+				for _, path := range cachePaths {
+					if path == "web/package-lock.json" {
+						hasWebLock = true
+					}
+				}
+				if with["cache"] != "npm" || !hasWebLock {
+					t.Errorf("setup-node cache config = %#v, want npm cache including web/package-lock.json", with)
 				}
 			}
 		}

@@ -1,0 +1,19 @@
+{
+  "name": "merge-checkers-e2e-web",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "engines": {
+    "node": "26.15.1",
+    "npm": "11.21.3"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "playwright": "1.66.1",
+    "typescript": "5.9.3"
+  }
+}

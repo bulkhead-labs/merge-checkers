@@ -30,15 +30,28 @@ make check
 `make web` builds the Vite app and copies it into `internal/webui/assets/`.
 `make check` includes `web-check`, which checks the committed openapi-typescript
 types against `api/openapi.yaml` (`make web-api-gen` regenerates them), runs
-`tsc --noEmit` and runs Vitest unit tests. Plain `go build ./...`,
-`go vet ./...` and `go test ./...` never need Node or npm: a clean checkout
-embeds only the committed placeholder, and `mc serve` returns a 503
-`ui_not_built` problem+json for the UI until `make web` puts a real build there.
+`tsc --noEmit` and runs Vitest unit tests. A separate Playwright project lives
+in `e2e/web/` with its own exact-pinned `package-lock.json` (`playwright@1.66.1`,
+whose browsers.json pins Chromium revision 1260); `make web-e2e-deps` installs
+it with `npm ci --ignore-scripts`, and `make web-e2e-check` (also in
+`make check`) only runs `tsc --noEmit` there. No Playwright test or browser runs
+in `make check`. Plain `go build ./...`, `go vet ./...` and `go test ./...`
+never need Node or npm: a clean checkout embeds only the committed placeholder,
+and `mc serve` returns a 503 `ui_not_built` problem+json for the UI until
+`make web` puts a real build there.
 
 Tests that need Postgres use the pinned, socket-only `pgtest` harness (no root
 or Docker). The first run downloads about 15 MB to `~/.cache/mc/postgres`; later
 runs are offline, and per-task state lives in `.mc/` (gitignored). `make race`
 is CI-only because the build VM has no C compiler.
+
+`make e2e` runs locally with Node and the cached Chromium revision 1260
+(`~/.cache/ms-playwright/chromium_headless_shell-1260` on the build VM): the Go
+`e2e/stack` test starts a stack through `mc dev`, seeds ghfake, runs
+`npx --no-install playwright test --reporter=json` in `e2e/web` as a bounded
+subprocess with only the non-secret loopback `MC_APP_URL`, and asserts both
+`/v1/events` and ghfake. Browser tests in CI wait for M4; `make check` only
+typechecks `e2e/web`.
 
 ### Dev stack
 

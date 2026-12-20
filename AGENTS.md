@@ -72,7 +72,8 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   issue.
 - Setup once, with no root: Go as in `go.mod`, and run
   `scripts/install-make.sh` if `make` is missing.
-- `make check`: formatting, `go vet`, OpenAPI validation, sqlc drift, oapi-codegen drift and tests
+- `make check`: formatting, `go vet`, OpenAPI validation, sqlc drift, oapi-codegen drift,
+  `web-check`, `web-e2e-check` (`tsc --noEmit` only, no browser) and tests
   (failing on any skipped test); must pass before every PR (rule 4).
 - Tests that need Postgres use `pgtest`, the pinned socket-only harness in
   `internal/pgtest` and `internal/pgcluster` (no root, no Docker). Opt in per
@@ -91,6 +92,13 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   fresh age identity per test (mode 0600). Never put a key in env, argv,
   stdin or a plaintext file; `SOPS_AGE_KEY` is ignored by design.
 - `make build`: builds `bin/mc`. `make fmt` rewrites Go files.
+- `e2e/web/` is a separate npm Playwright project with its own exact-pinned
+  `package-lock.json` (`playwright@1.66.1`, Chromium revision 1260);
+  `make web-e2e-deps` installs it with `npm ci --ignore-scripts` (no browser
+  download) and `make web-e2e-check` only runs `tsc --noEmit`. Browser tests
+  drive Chrome's virtual authenticator directly through the CDP WebAuthn
+  domain in `e2e/web/tests/support/webauthn.ts`; no third-party WebAuthn or
+  CBOR library and no experimental Playwright WebAuthn API.
 - `mc dev [--name NAME] [--roles serve,worker,signer|none]` runs a task's
   stack under `.mc/<name>/`: Postgres, ghfake and, by default, all three
   roles; `--roles` picks a subset and `--roles none` runs Postgres and ghfake
@@ -108,14 +116,20 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   never call `mc demo` except the S-45 e2e tests in `make e2e`.
 - `make e2e` runs the real-stack M1 loop locally with
   `go test -tags e2e -count=1 -timeout 20m -json ./e2e/...` piped through
-  `internal/tools/noskip`; the Makefile sets `pipefail`, so a failure or skip
-  exits non-zero. It starts stacks through `mc dev`, reads everything from
-  `stack.json`, observes the gate only through `GET /v1/events`, drives ghfake
-  through its REST and control APIs, and proves the SIGKILL restart scenario.
-  `e2e/` is behind `//go:build e2e`: `make check` only vets it and stays fast;
-  CI e2e runs wait for M4. On failure, allowlisted logs, state, SSE transcript,
-  HTTP trace and `mc audit verify` output are kept under `.mc/e2e-artifacts/`
-  after a secret scan; keys, sealed secrets, control tokens and Postgres data
+  `internal/tools/noskip` after `npm ci --ignore-scripts` in `e2e/web`; the
+  Makefile sets `pipefail`, so a failure or skip exits non-zero. It starts
+  stacks through `mc dev`, reads everything from `stack.json`, observes the
+  gate only through `GET /v1/events`, drives ghfake through its REST and
+  control APIs, proves the SIGKILL restart scenario, and runs
+  `npx --no-install playwright test --reporter=json` in `e2e/web` as a bounded
+  subprocess with only the non-secret loopback `MC_APP_URL`. It needs Node and
+  the cached Chromium revision 1260 locally; browser e2e in CI waits for M4.
+  `e2e/` is behind `//go:build e2e`: `make check` only vets it and typechecks
+  `e2e/web` (no browser) and stays fast. On failure, allowlisted logs, state,
+  SSE transcript, HTTP trace, bounded Playwright JSON/stdout/stderr and
+  `mc audit verify` output are kept under `.mc/e2e-artifacts/` after a secret
+  scan; raw Playwright `test-results/`, reports, browser profiles and traces
+  are never copied, and keys, sealed secrets, control tokens and Postgres data
   are never copied.
 - Milestones M1 to M7 on GitHub follow the build order in the technical
   design.

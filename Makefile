@@ -3,11 +3,11 @@ SHELL := bash
 .NOTPARALLEL:
 export CGO_ENABLED := 0
 
-.PHONY: check fmt-check vet openapi sqlc sqlc-check api-gen api-check web-deps web web-api-gen web-check test e2e fmt build race help
+.PHONY: check fmt-check vet openapi sqlc sqlc-check api-gen api-check web-deps web web-api-gen web-check web-e2e-deps web-e2e-check test e2e fmt build race help
 
 OAPI_CODEGEN := github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.9.0
 
-check: fmt-check vet openapi sqlc-check api-check web-check test
+check: fmt-check vet openapi sqlc-check api-check web-check web-e2e-check test
 
 fmt-check:
 	@echo "==> fmt"
@@ -78,11 +78,19 @@ web-check: web-deps
 	@cd web && npm run typecheck
 	@cd web && npm run test
 
+web-e2e-deps:
+	@echo "==> web-e2e-deps"
+	@cd e2e/web && npm ci --ignore-scripts --no-audit --no-fund
+
+web-e2e-check: web-e2e-deps
+	@echo "==> web-e2e-check"
+	@cd e2e/web && ./node_modules/.bin/tsc --noEmit
+
 test:
 	@echo "==> test"
 	@go test -json ./... | go run ./internal/tools/noskip
 
-e2e:
+e2e: web-e2e-deps
 	@echo "==> e2e"
 	@go test -tags e2e -count=1 -timeout 20m -json ./e2e/... | go run ./internal/tools/noskip
 
@@ -110,7 +118,9 @@ help:
 	@echo "  web    build the Vite UI and sync it into internal/webui/assets"
 	@echo "  web-api-gen  regenerate the TypeScript API types (pinned openapi-typescript)"
 	@echo "  web-check  check TypeScript API type drift, tsc --noEmit and Vitest unit tests"
-	@echo "  e2e    run the real-stack e2e tests locally through mc dev"
+	@echo "  web-e2e-deps  install Playwright e2e dependencies with npm ci --ignore-scripts"
+	@echo "  web-e2e-check  typecheck the Playwright e2e tests with tsc --noEmit (no browser)"
+	@echo "  e2e    run the real-stack e2e tests locally through mc dev (includes Playwright)"
 	@echo "  race   run tests with the race detector (CI-only; needs a C compiler)"
 	@echo "  fmt    rewrite Go files with gofmt"
 	@echo "  build  build bin/mc (depends on web)"
