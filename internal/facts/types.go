@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/jcs"
@@ -183,12 +184,15 @@ func RunID(decisionID, checkID, inputHash string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ReleaseRecord is the payload of a release.recorded event. Assertions stay
-// opaque until M2's verifier plugs into the signer; the signer never reads an
+// ReleaseRecord is the payload of a release.recorded event. Seq and At are
+// metadata from the already verified event row: At is the signing time
+// (signed_at) for assertions from this record. The signer never reads an
 // engine.Signature from an event.
 type ReleaseRecord struct {
 	Action     engine.ReleaseAction `json:"action"`
 	Assertions []json.RawMessage    `json:"assertions"`
+	Seq        int64                `json:"-"`
+	At         time.Time            `json:"-"`
 }
 
 // SettledFact is the payload of a signer.settled event, written by mc_signer

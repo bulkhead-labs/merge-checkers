@@ -111,7 +111,11 @@ refused. The strict decoders are exported from `internal/facts`
   byte for byte with no normalization. `purpose` is in the closed set
   `sign_in`, `enroll`, `release`, `proposal`, `revoke`. `action` is 1..256
   bytes of valid UTF-8 with no control characters, or empty when `purpose` is
-  `sign_in`; any other purpose requires a non-empty action.
+  `sign_in`; any other purpose requires a non-empty action. For purpose
+  `release`, `action` is the decision id (`engine.DecisionID(key)`) of the
+  held decision being released, and `nonce` is the release action's nonce; the
+  signer's `WebAuthnVerifier` matches the single timeline entry with that
+  purpose, action and nonce to take the counter baseline before that assertion.
 - `sign_count` is an integer `0..2^32-1` that satisfies the verifier's counter
   rule against the stored counter: stored `0` accepts `0` as "no counter";
   otherwise the new value must be strictly greater.
@@ -195,7 +199,11 @@ The signer (and the app) read key facts only through the verified loaders in
 `LoadCredentialState` also checks the timeline: enrollment exists, at most one
 revocation after enrollment, no assertion after revocation, each asserted
 counter follows the counter rule, and each regression matches the current
-counter without changing it.
+counter without changing it. The signer reads key facts only through these
+verified loaders, including the assertion timeline. The signer role stays
+SELECT-only and writes no credential, nonce or other projection rows; the app
+owns nonce uniqueness and writes `nonce_uses` in the same transaction as the
+accepted `credential.asserted` and `release.recorded` facts.
 
 No new `events` index is needed: the loaders use the existing
 `events(org_id, type, subject)` index from migration `00002`, and nonce

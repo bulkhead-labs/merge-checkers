@@ -13,11 +13,11 @@ v0.1 is designed and its M1 walking skeleton is built.
 | Area | Status | In v0.1 |
 | --- | --- | --- |
 | [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first; UI scaffold in `web/` with pinned deps, committed openapi-typescript types, typed fetch client, embedded placeholder and CSP headers; Playwright 1.66.1 harness in `e2e/web/` (Chromium revision 1260) with Go `e2e/stack` bridge and virtual-authenticator spike |
-| [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key; ingest receiver, reconciler and the M1 flow are wired into `mc serve` and `mc worker` |
+| [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key; ingest receiver, reconciler and the M1 flow are wired into `mc serve` and `mc worker`; signer WebAuthn release verifier built (#57) |
 | [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store and M1 flow projections built; key event model and people/credential/session projections built (#53); River schema in goose |
 | [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE + JSON events, PR/decision read endpoints, full M2 `/v1` contract (22 operations, bearer+session credential declarations, problem codes, `501 not_implemented` stubs), host-only `mc token` CLI, MCP read and propose; keys never via token |
 | [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake with ingest reads, trees/blobs, reviews, file cap and rate refusal, GitHub App user sign-in (OAuth + PKCE, `GET /user`, revoke), doctor report; `mc demo` built from a checkout |
-| [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, release bound to one commit; key event model, projections and `key-events` spec built (#53) |
+| [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, release bound to one commit; key event model, projections and `key-events` spec built (#53); signer `WebAuthnVerifier` and release assertion facts built (#57) |
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
 | [Secrets and boot](#secrets-and-boot) | In progress | SOPS files per service; TPM unattended, passphrase sealed |
 | [Deployment](#deployment) | Planned | compose, locked-down networks, optional gVisor |
@@ -178,7 +178,17 @@ posts a pass only for a decision it recomputes itself.
   builds the engine input from those facts (never from the request), including
   the change class from policy paths and the snapshot, recomputes with the
   same `engine` package, and verifies releases through the `ReleaseVerifier`
-  seam (M1's verifier accepts no signatures; M2 plugs WebAuthn in there). A
+  seam with `WebAuthnVerifier` (#57): it loads verified key facts (RP
+  configuration, person and GitHub link, credential enrollment, revocation and
+  assertion timeline) in the same read-only transaction, refuses missing,
+  tampered or revoked facts, checks `now <= expires` on the signer's own
+  clock, takes `signed_at` from the `release.recorded` row `at`, matches the
+  single `credential.asserted` timeline entry (purpose `release`, action =
+  decision id, nonce) for the counter baseline, verifies each assertion over
+  the action digest with `internal/webauthn`, and merges records with
+  identical actions into one `engine.Release`. The signer never reads an
+  `engine.Signature` from an event or request, stays SELECT-only and writes no
+  nonce rows; verifier failures fail closed as `recompute_error`. A
   request whose policy hash, head or base is not current is stale: 409 and
   nothing posted. It posts `merge-checkers` with its own single-repo
   `checks:write` token (never returned), `status: completed` and `external_id`
@@ -782,14 +792,29 @@ exact action, checked by the app and again by the signer.
   `counter_regression`, returned only for an otherwise valid signature).
   ES256/P-256 is the only algorithm in v0.1. Every failure is a distinct
   reason code in
-  [`docs/spec/webauthn-assertion.md`](spec/webauthn-assertion.md). The nonce
-  is single-use (a unique `(nonce, credential)` row in the store) and fresh
-  against the verifier's own clock (`now <= expires`); `usable_after`,
-  backup-eligible, the AAGUID against the bundled MDS3 and the person's
-  linked GitHub id all come from the event log, never from the request. This
-  verification plugs into the signer's `ReleaseVerifier` seam during settle
-  (M2); M1's verifier accepts no signatures, so a release fact alone can
-  never pass a held decision.
+  [`docs/spec/webauthn-assertion.md`](spec/webauthn-assertion.md). The
+  `release.recorded.assertions` wire shape is the API contract's
+  `WebAuthnAssertion` strict object, decoded by
+  `internal/facts.DecodeReleaseAssertion` (see
+  [`docs/spec/decision-events.md`](spec/decision-events.md)).
+- **The signer verifier (#57):** `signer.WebAuthnVerifier` runs inside
+  settle's `REPEATABLE READ, READ ONLY` transaction. It loads `gate.rp_configured`,
+  the enrolled person and GitHub link, and `LoadCredentialState` (enrollment,
+  revocation and the assertion/regression timeline) through the verified
+  `internal/facts` loaders, refusing missing, tampered, revoked or malformed
+  facts. It uses its own clock for `now <= expires`, takes `signed_at` from
+  the `release.recorded` row `at` (Unix seconds), requires exactly one
+  matching `credential.asserted` timeline entry (purpose `release`, action =
+  decision id, nonce = action nonce), passes the counter accepted before that
+  entry as the verifier baseline, and requires the verified result's sign
+  counter to equal the entry's `sign_count`. It builds `engine.Signature`
+  entirely from log facts and the verified result, merges records with
+  identical actions into one `engine.Release`, and fails closed on any
+  verifier error (`recompute_error`). The nonce is single-use (the app owns
+  the unique `(credential, nonce)` row in its transaction); the signer stays
+  SELECT-only, reads no `nonce_uses` rows and writes no nonce rows.
+  `usable_after`, backup-eligible, the AAGUID and the person's linked GitHub
+  id all come from the event log, never from the request.
 - **What the engine checks (pure):** the action binding (`action == release`,
   org, repo, PR, head, base and policy hash equal the decision key, decision id
   matches); a non-empty nonce not shared with a release for a different action
@@ -797,7 +822,10 @@ exact action, checked by the app and again by the signer.
   `usable_after <= signed_at <= expires` (enrollment delay and expiry judged at
   signing time), `signed_at` at or after the latest verdict (the releaser saw
   the complete decision), user verification, backup-eligible refused unless
-  policy allows synced passkeys, the AAGUID allowlist, approver membership,
+  policy allows synced passkeys, the AAGUID allowlist (membership only: a
+  listed AAGUID passes, a non-empty allowlist refuses unlisted AAGUIDs, and an
+  empty allowlist allows any AAGUID subject to the backup-flag policy; MDS3
+  bundling is not in this task), approver membership,
   the initiator rule unless the team turns it off (which refuses every release
   with `initiators_incomplete` when the snapshot's initiator list is
   incomplete); and enough distinct people, where two keys of one person count
@@ -1441,6 +1469,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-20 | Signer `WebAuthnVerifier` replaces `NoSignatureVerifier` as the default `ReleaseVerifier` in settle's `REPEATABLE READ, READ ONLY` transaction: `facts.ReleaseRecord` carries row `Seq`/`At` metadata so `signed_at` is the `release.recorded` event `at`; `facts.DecodeReleaseAssertion` strictly decodes the API contract's `WebAuthnAssertion` shape for `release.recorded.assertions`; the verifier loads `LatestRP`, person/link and `LoadCredentialState`, refuses missing/tampered/revoked facts and `now > expires` on its own clock, requires the single `credential.asserted` timeline entry (purpose `release`, action = decision id, nonce) for the counter baseline, calls `internal/webauthn.VerifyAssertion`, merges records with identical actions into one `engine.Release`, and fails closed on verifier errors while engine refusals settle `Held`; AAGUID allowlist is membership-only (listed passes, non-empty refuses unlisted, empty allows subject to flag policy; MDS3 bundling not in #57); signer stays SELECT-only and writes no nonce rows; `signer.settled` unchanged; `NoSignatureVerifier` removed | #57 plan accepted by the coordinator: pins the release assertion wire shape, takes `signed_at` from the event and freshness from the signer's clock, uses the accepted assertion timeline for the counter baseline, and keeps policy checks in the pure engine with no bypass or new event types |
 | 2026-12-20 | Key event model and projections: `gate.rp_configured`, `person.added`, `person.github_linked`, `credential.enrolled` (ES256 P-256 SPKI, AAGUID, backup-eligible, `usable_after` fixed at enrollment, person link), `credential.revoked`, `credential.asserted` (counter-carrying), `credential.counter_regression`, `session.started` and `session.ended`; migration `00015_keys_projections.sql` adds `gate_rp`, `persons`, `credentials`, `nonce_uses` (unique `(credential, nonce)`), `sessions` (token hashes at rest), `mc_signer` SELECT only and no `DELETE` for `mc_app`; key projectors registered on `mc serve` and `mc worker`; verified loaders and strict decoders in `internal/facts` (pure validation helpers live there beside the decoders so projectors and loaders share one implementation) and spec `docs/spec/key-events.md`; no new `events` index | #53 plan accepted by the coordinator: adds the people/credential/session facts flows read with #46's RP config, single-use nonce, counter-regression and signer SELECT-only decisions; no endpoints, UI or verifier changes |
 | 2026-12-20 | Playwright harness and virtual-authenticator spike: new `e2e/web/` project with exact-pinned `playwright@1.66.1`, committed `package-lock.json` and Chromium revision **1260** (headless shell); `make web-e2e-deps` (`npm ci --ignore-scripts`), `make web-e2e-check` (`tsc --noEmit` only, in `make check`), `make e2e` depends on `web-e2e-deps` and the Go `e2e/stack` S-52-1 test runs `npx --no-install playwright test --reporter=json` as a bounded subprocess with only non-secret `MC_APP_URL`; pinned helper `e2e/web/tests/support/webauthn.ts` drives Chrome's virtual authenticator directly through CDP (`WebAuthn.enable`/`addVirtualAuthenticator`/`getCredentials`/`removeVirtualAuthenticator`/`disable`, CTAP2.1/internal, UV required, backup flags) with no third-party WebAuthn/CBOR library and no experimental Playwright WebAuthn API; spike proved AAGUID `01020304-0506-0708-0102-030405060708` (nonzero), resident/discoverable credentials with `userHandle`, UV failure `NotAllowedError`, all four BE/BS backup combinations, `none` attestation/ES256 P-256, 37-byte assertion authenticator data with no AT/ED/extensions and counter 1→2→3; bounded Playwright JSON/stdout/stderr registers through `devstacktest` artifact allowlist/secret scan while raw results/traces are never copied; CI's single `check` job `setup-node` cache also keys on `e2e/web/package-lock.json` and installs no browser; no production, UI, API, verifier or ghfake changes | #52 plan accepted by coordinator: exercises the design's Playwright virtual-authenticator tests already named in Keys and Build pipeline; local-only browser tests until M4, no auth UI (#59), no bypass or secrets |
 | 2026-12-20 | Full M2 `/v1` contract in one PR: 22 operations, `bearer` + `session` (`__Host-mc_session`, hash at rest, exact `Origin`/CSRF, mutually exclusive credentials) security declarations, `x-mc-fresh-assertion` on the two approve operations, per-operation `x-mc-error-codes` over `Problem.code` plus `forbidden`/`invalid_state`/`conflict`/`not_implemented`, optional `Idempotency-Key` on every non-GET operation, `501 not_implemented` stub handlers after the credential gate, router credential table refusing scoped tokens on non-bearer operations, and regenerated Go + TypeScript generated files landed once; pre-M2 GET-only/all-bearer contract tests updated/superseded; no migrations, events, service methods or runtime behavior beyond the stubs | #47 plan accepted by the coordinator: #46 resolved the API surface decisions (governance/delays configurable, app-only proposal approvals), so this lands the contract without new `needs-abdul` labels and lets #54-#59 implement behavior without generated-file collisions |

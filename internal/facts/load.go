@@ -244,6 +244,8 @@ func LoadInput(ctx context.Context, tx pgx.Tx, org string, req Request) (Input, 
 		if err := decodePayload(row.Body, []string{"action", "assertions"}, &rec); err != nil {
 			return Input{}, fmt.Errorf("%w: facts: release.recorded seq %d payload: %v", ErrInvalid, row.Seq, err)
 		}
+		rec.Seq = row.Seq
+		rec.At = row.At.UTC()
 		releases = append(releases, rec)
 	}
 

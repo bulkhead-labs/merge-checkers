@@ -102,15 +102,42 @@ boundary against a database writer.
 ### `release.recorded`
 
 - Subject: the decision id.
-- Payload: `{"action": <engine.ReleaseAction>, "assertions": [<opaque JSON>]}`.
-- Assertions are kept opaque until M2's WebAuthn verifier plugs into the
-  signer's `ReleaseVerifier` seam. The signer never reads an
-  `engine.Signature` from an event or a request. M1's verifier
-  (`NoSignatureVerifier`) accepts no signatures and passes every action with an
-  empty signature list, so a `release.recorded` event can never release a held
-  decision in M1.
-- Credential and assertion facts are in [`key-events.md`](key-events.md); #56
-  defines the assertion wire shape and writes `credential.asserted` and
+- Payload: `{"action": <engine.ReleaseAction>, "assertions": [<WebAuthnAssertion>]}`.
+- Each element of `assertions` is a strict JSON object in the same wire shape
+  as the API contract's `WebAuthnAssertion` (`docs/spec/api.md`): required
+  string fields `credential_id`, `authenticator_data`, `client_data_json` and
+  `signature`, optional `user_handle`. All are canonical unpadded base64url
+  with the verifier's caps: `credential_id` 1..1023 bytes,
+  `authenticator_data` 1..4096, `client_data_json` 1..8192, `signature`
+  1..1024, and optional `user_handle` empty or 1..1024. Unknown, missing,
+  duplicate or non-string fields and trailing data are refused by
+  `facts.DecodeReleaseAssertion`. Protocol checks (37-byte authenticator data,
+  ES256, signature, flags and counter) stay in `internal/webauthn`.
+- The event row's `at` is the signing time (`signed_at`, in Unix seconds) for
+  every assertion in that record. The signer uses its own clock for
+  `now <= expires`, never the event time or the request. The signer never
+  reads an `engine.Signature` from an event or a request.
+- The signer's `WebAuthnVerifier` loads verified key facts through
+  `internal/facts` (`gate.rp_configured`, person and GitHub link, credential
+  state with its enrollment, revocation and assertion/regression timeline)
+  and refuses missing, tampered, revoked or malformed facts. Each assertion is
+  verified over the action digest with the shared `internal/webauthn`
+  verifier. The app writes the accepted assertion as `credential.asserted`
+  with purpose `release`, action equal to the decision id and the action's
+  nonce in the same transaction as `release.recorded`; the signer finds
+  exactly one matching timeline entry per assertion, uses the counter accepted
+  before it as the verifier baseline, and requires the verified result's
+  counter to equal the entry's `sign_count`. The signer stays SELECT-only,
+  reads no `nonce_uses` rows and writes no nonce rows; the app owns nonce
+  uniqueness in the store transaction. Multiple `release.recorded` events with
+  exactly equal `action` merge into one `engine.Release` with all verified
+  signatures; a record with no assertions yields an empty-signature release,
+  which the engine refuses. Any verifier error fails closed.
+- The engine still checks the action/key/decision binding, policy rules
+  (synced passkeys, AAGUID allowlist, enrollment delay, user verification,
+  approver membership, initiator rule, incomplete initiators and distinct
+  people) and the quorum. Credential and assertion facts are in
+  [`key-events.md`](key-events.md); #56 writes `credential.asserted` and
   `release.recorded` in one transaction.
 
 ### `pr.input` (ingest fact, not read by the signer)
