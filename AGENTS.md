@@ -85,7 +85,8 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   Per-task state lives under `.mc/` (gitignored). Tests never skip for a
   missing database.
 - `make race` runs the race detector; it needs a C compiler and is CI-only
-  (the build VM has no C compiler).
+  (the build VM has no C compiler), and CI runs it on pushes to `main`, not on
+  PRs.
 - Secrets in dev and tests go through `sopsagetest` or the `Sealer` with a
   fresh age identity per test (mode 0600). Never put a key in env, argv,
   stdin or a plaintext file; `SOPS_AGE_KEY` is ignored by design.
