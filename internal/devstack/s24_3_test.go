@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -372,7 +373,7 @@ func TestS_24_3_StopReclaimsMatchingStaleProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	sleeper := exec.Command("sleep", "300")
-	configureSysProcAttr(sleeper)
+	sleeper.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := sleeper.Start(); err != nil {
 		t.Fatalf("start sleeper: %v", err)
 	}
@@ -388,9 +389,21 @@ func TestS_24_3_StopReclaimsMatchingStaleProcess(t *testing.T) {
 		case <-time.After(5 * time.Second):
 		}
 	})
-	rec, err := currentProcessRecord(sleeper.Process.Pid, "", nil)
+	rec, err := waitExecRecord(sleeper.Process.Pid, sleeper.Path, sleeper.Args, 5*time.Second)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("capture sleeper record: %v", err)
+	}
+	if err := rec.complete(); err != nil {
+		t.Fatalf("sleeper record incomplete: %v", err)
+	}
+	if !processAlive(sleeper.Process.Pid) {
+		t.Fatalf("sleeper pid %d is not alive before Stop", sleeper.Process.Pid)
+	}
+	if !processMatches(rec) {
+		t.Fatalf("sleeper record %+v does not match live process before Stop", rec)
+	}
+	if rec.PGID != sleeper.Process.Pid {
+		t.Fatalf("sleeper pgid %d != pid %d before Stop", rec.PGID, sleeper.Process.Pid)
 	}
 	if err := writeProcessRecord(filepath.Join(stackDir, runDirName, "sleeper.pid"), rec); err != nil {
 		t.Fatal(err)

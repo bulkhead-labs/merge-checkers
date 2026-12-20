@@ -132,7 +132,8 @@ func samePath(a, b string) bool {
 }
 
 // currentProcessRecord captures pid, pgid, start ticks, exe and argv so a
-// later reclaim can verify it before signalling.
+// later reclaim can verify it before signalling. It refuses to return an
+// incomplete record.
 func currentProcessRecord(pid int, exe string, argv []string) (ProcessRecord, error) {
 	_, pgrp, startTicks, err := procStat(pid)
 	if err != nil {
@@ -141,19 +142,50 @@ func currentProcessRecord(pid int, exe string, argv []string) (ProcessRecord, er
 	if exe == "" {
 		exe = readExe(pid)
 	}
-	if exe == "" {
-		return ProcessRecord{}, errors.New("cannot resolve executable")
-	}
 	if len(argv) == 0 {
 		argv = readCmdline(pid)
 	}
-	return ProcessRecord{
+	rec := ProcessRecord{
 		PID:        pid,
 		PGID:       pgrp,
 		StartTicks: startTicks,
 		Exe:        exe,
 		Argv:       append([]string(nil), argv...),
-	}, nil
+	}
+	if err := rec.complete(); err != nil {
+		return ProcessRecord{}, err
+	}
+	return rec, nil
+}
+
+// waitExecRecord waits for the started child's /proc entry to settle on the
+// executed image and command line before capturing its record. Right after
+// Start, /proc can still show the parent's exe or an empty cmdline until exec
+// finishes; it polls for the exact expected record and fails fast if the
+// child exits first.
+func waitExecRecord(pid int, wantExe string, wantArgv []string, timeout time.Duration) (ProcessRecord, error) {
+	if pid <= 0 {
+		return ProcessRecord{}, errors.New("invalid pid")
+	}
+	if wantExe == "" || len(wantArgv) == 0 {
+		return ProcessRecord{}, errors.New("waitExecRecord: want exe and argv")
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		if !processAlive(pid) {
+			return ProcessRecord{}, fmt.Errorf("process %d exited before its exec record settled", pid)
+		}
+		if samePath(readExe(pid), wantExe) && sameSlice(readCmdline(pid), wantArgv) {
+			rec, err := currentProcessRecord(pid, wantExe, wantArgv)
+			if err == nil {
+				return rec, nil
+			}
+		}
+		if !time.Now().Before(deadline) {
+			return ProcessRecord{}, fmt.Errorf("process %d exec record did not settle within %s", pid, timeout)
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 // processMatches reports whether rec still names the same live process: same
