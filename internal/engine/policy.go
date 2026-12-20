@@ -15,7 +15,34 @@ import (
 
 const maxChecks = 256
 
+const (
+	// DefaultEnrollmentDelaySeconds is the enrollment delay for a later key
+	// when the policy omits governance.enrollment_delay_seconds (24 hours).
+	DefaultEnrollmentDelaySeconds int64 = 24 * 60 * 60
+	// MaxDelaySeconds is the largest configurable enrollment or change delay
+	// (30 days).
+	MaxDelaySeconds int64 = 30 * 24 * 60 * 60
+)
+
 var checkIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+var personIDPattern = regexp.MustCompile(`^per_[0-9a-f]{32}$`)
+
+// Governance is the optional policy governance block. Pointer numeric fields
+// distinguish an omitted field from an explicit zero. An omitted block or
+// field leaves existing policy bytes and hashes unchanged.
+type Governance struct {
+	// Admins names the people who form the admin quorum, as person ids. When
+	// omitted or empty, people with the admin role are the effective admins.
+	Admins []string `json:"admins,omitempty"`
+	// AdminQuorum is the number of distinct admins that must sign a governance
+	// or enrollment action. Nil or 0 means all effective admins.
+	AdminQuorum *int `json:"admin_quorum,omitempty"`
+	// EnrollmentDelaySeconds is how long a later key waits before it can
+	// release. Nil means the 24-hour default; explicit 0 disables the delay.
+	EnrollmentDelaySeconds *int `json:"enrollment_delay_seconds,omitempty"`
+	// ChangeDelaySeconds is the loosening delay for governance changes.
+	ChangeDelaySeconds *int `json:"change_delay_seconds,omitempty"`
+}
 
 // CheckMode is required or advisory. The zero value is required.
 type CheckMode uint8
@@ -63,6 +90,19 @@ type Policy struct {
 	// policy document and its hash, and omitted when empty so older policy
 	// documents and hashes stay byte-identical.
 	Repos []string `json:"repos,omitempty"`
+	// Governance is the optional governance block. It is omitted when nil so
+	// existing policy documents and hashes stay byte-identical.
+	Governance *Governance `json:"governance,omitempty"`
+}
+
+// EnrollmentDelay returns the effective enrollment delay in seconds: the
+// 24-hour default when the block or field is omitted, and the explicit value
+// otherwise (0 disables the delay).
+func (p Policy) EnrollmentDelay() int64 {
+	if p.Governance == nil || p.Governance.EnrollmentDelaySeconds == nil {
+		return DefaultEnrollmentDelaySeconds
+	}
+	return int64(*p.Governance.EnrollmentDelaySeconds)
 }
 
 // DefaultPolicy returns a policy with weight 1 on every check, Hold=1 and
@@ -213,6 +253,56 @@ func ValidatePolicy(p Policy) error {
 	}
 	if err := validateRepos(p.Repos); err != nil {
 		return err
+	}
+	if err := validateGovernance(p.Governance); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateGovernance(g *Governance) error {
+	if g == nil {
+		return nil
+	}
+	for i, admin := range g.Admins {
+		if admin == "" {
+			return errors.New("engine: governance admin id is empty")
+		}
+		if !utf8.ValidString(admin) {
+			return errors.New("engine: governance admin id is not valid UTF-8")
+		}
+		if !personIDPattern.MatchString(admin) {
+			return fmt.Errorf("engine: governance admin id %q is not a person id", admin)
+		}
+		if i > 0 && !(g.Admins[i-1] < admin) {
+			return errors.New("engine: governance admins must be sorted and unique")
+		}
+	}
+	if g.AdminQuorum != nil {
+		q := *g.AdminQuorum
+		if q < 0 {
+			return errors.New("engine: governance admin_quorum is negative")
+		}
+		if q > 0 && (len(g.Admins) == 0 || q > len(g.Admins)) {
+			return fmt.Errorf("engine: governance admin_quorum %d out of range 1..%d admins", q, len(g.Admins))
+		}
+	}
+	if g.EnrollmentDelaySeconds != nil {
+		if err := validateDelay("enrollment_delay_seconds", *g.EnrollmentDelaySeconds); err != nil {
+			return err
+		}
+	}
+	if g.ChangeDelaySeconds != nil {
+		if err := validateDelay("change_delay_seconds", *g.ChangeDelaySeconds); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateDelay(name string, seconds int) error {
+	if seconds < 0 || int64(seconds) > MaxDelaySeconds {
+		return fmt.Errorf("engine: governance %s %d out of range 0..%d", name, seconds, MaxDelaySeconds)
 	}
 	return nil
 }

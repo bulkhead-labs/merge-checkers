@@ -2,14 +2,16 @@
 
 The REST API is served under `/v1`, defined first in `api/openapi.yaml`
 (OpenAPI 3.1) and generated with oapi-codegen v2.9.0. This document covers the
-full M2 `/v1` contract (22 operations). Eight are backed (#55): the four read
-operations `streamEvents` (the SSE stream and its JSON page form), `listPRs`,
-`getPR` and `getDecision`, plus discoverable WebAuthn sign-in
+full M2 `/v1` contract (22 operations). Twelve are backed (#55, #54): the four
+read operations `streamEvents` (the SSE stream and its JSON page form),
+`listPRs`, `getPR` and `getDecision`; discoverable WebAuthn sign-in
 (`beginSignIn`, `finishSignIn`) and browser sessions (`getSession`,
-`endSession`). The remaining 14 operations for enrollment, keys, release
-requests and proposals return `501 not_implemented` until backed by later
-tasks. Token issuance is host-only through `mc token`; there is no HTTP, MCP
-or UI token path.
+`endSession`); and the four public enrollment operations
+(`beginEnrollGitHubLink`, `finishEnrollGitHubLink`, `redeemEnrollInvite`,
+`finishEnroll`). The remaining 10 operations (`createEnrollInvite`, keys,
+release requests and proposals) return `501 not_implemented` until backed by
+later tasks. Token issuance is host-only through `mc token`; there is no
+HTTP, MCP or UI token path.
 
 ## Credentials
 
@@ -76,12 +78,17 @@ clock/TTL through server options, never an environment variable).
 
 Sign-in begin/finish and enrollment GitHub-link begin/finish, invite redeem
 and key registration declare `security: []`: no API credential is accepted
-(and `beginSignIn`/`finishSignIn` are backed; the other four remain stubs).
-Enrollment instead authenticates with a one-time invite token passed in the
-request body (`invite_token`, schema `InviteToken`: 32 random bytes as
-unpadded base64url, pattern `^[A-Za-z0-9_-]{43}$`). The token is never in a
-path or query parameter, never logged, and invitation URLs carry it only in
-the `#token=` fragment.
+and all six were backed by #55/#54. Enrollment instead authenticates with a
+one-time invite token passed in the request body (`invite_token`, schema
+`InviteToken`: 32 random bytes as unpadded base64url, pattern
+`^[A-Za-z0-9_-]{43}$`). The token is never in a path or query parameter,
+never logged, never in an error, and invitation URLs carry it only in the
+`#token=` fragment. Only its SHA-256 hash is stored at rest in
+`enroll_invites`; invites expire after 15 minutes and are single-use. Every
+enrollment operation responds with `Cache-Control: no-store`; malformed
+bodies/fields are `400 invalid_parameter`, unknown/expired/consumed invite
+tokens are `401 unauthenticated`, mismatches are `403 forbidden`, and
+duplicate/used challenge or credential is `409 conflict`.
 
 A bearer token presented to any operation that does not declare `bearer`
 (public or session-only) is refused `403 insufficient_scope`; an invalid,
@@ -167,7 +174,7 @@ READ ONLY` transaction, so a token or session revoked mid-request is refused.
 Read and propose-start service methods accept a session; `GetSession` and
 `EndSession` are session-only and refuse bearers. Sign-in lives on a separate
 `api.SignInService` (`BeginSignIn`, `FinishSignIn`) so every `Service` method
-still takes a `Principal`; one-door tests cover both services. The 14
+still takes a `Principal`; one-door tests cover both services. The 10
 remaining M2 stubs have no service methods and mutate nothing.
 
 ### Credential table
@@ -186,11 +193,11 @@ remaining M2 stubs have no service methods and mutate nothing.
 | `finishSignIn` | POST `/auth/sign-in/finish` | none | backed (#55) |
 | `getSession` | GET `/session` | session | backed (#55) |
 | `endSession` | DELETE `/session` | session | backed (#55) |
-| `beginEnrollGitHubLink` | POST `/enroll/github/start` | none (invite token in body) | `501` stub |
-| `finishEnrollGitHubLink` | POST `/enroll/github/finish` | none (invite token in body) | `501` stub |
+| `beginEnrollGitHubLink` | POST `/enroll/github/start` | none (invite token in body) | backed (#54) |
+| `finishEnrollGitHubLink` | POST `/enroll/github/finish` | none (invite token in body) | backed (#54) |
 | `createEnrollInvite` | POST `/enroll/invites` | session | `501` stub |
-| `redeemEnrollInvite` | POST `/enroll/redeem` | none (invite token in body) | `501` stub |
-| `finishEnroll` | POST `/enroll/register` | none (invite token in body) | `501` stub |
+| `redeemEnrollInvite` | POST `/enroll/redeem` | none (invite token in body) | backed (#54) |
+| `finishEnroll` | POST `/enroll/register` | none (invite token in body) | backed (#54) |
 | `listKeys` | GET `/keys` | read | `501` stub |
 | `revokeKey` | POST `/keys/{credential_id}/revoke` | session | `501` stub |
 | `createReleaseRequest` | POST `/release-requests` | propose | `501` stub |
@@ -220,14 +227,14 @@ string an agent can act on:
 
 | Code | HTTP status | Meaning |
 | --- | --- | --- |
-| `unauthenticated` | 401 | missing, malformed, unknown, expired or revoked bearer token; missing, unknown, expired, ended or revoked-credential session; failed sign-in assertion |
+| `unauthenticated` | 401 | missing, malformed, unknown, expired or revoked bearer token; missing, unknown, expired, ended or revoked-credential session; failed sign-in assertion; malformed, unknown, expired or consumed enrollment invite token or challenge/cookie |
 | `insufficient_scope` | 403 | valid token whose scope does not allow the operation, or a valid bearer on an operation that does not declare `bearer` (including session-only operations) |
-| `forbidden` | 403 | authenticated caller or valid assertion refused: not an admin, wrong GitHub account, backup-flag/AAGUID/initiator policy refusal, missing/failed fresh assertion, origin/CSRF mismatch, a session on an operation that does not declare `session` |
+| `forbidden` | 403 | authenticated caller or valid assertion refused: not an admin, wrong GitHub account or approved-person mismatch, backup-flag/AAGUID/initiator policy refusal, missing/failed fresh assertion, origin/CSRF mismatch, a session on an operation that does not declare `session` |
 | `invalid_parameter` | 400 | malformed query, header, body or path parameter, including binder errors, both cookie and bearer, malformed/duplicate session cookie, malformed sign-in body/assertion fields, bad limits/patterns |
 | `invalid_cursor` | 400 | malformed or out-of-range cursor |
 | `not_found` | 404 | no such operation or resource (another org's resource is 404) |
-| `invalid_state` | 409 | resource exists but its state refuses the act: expired/superseded/redeemed invite, request or proposal closed, decision not held, stale base policy hash |
-| `conflict` | 409 | duplicate, race, replay or idempotency conflict: nonce reuse, credential already enrolled, same `Idempotency-Key` with a different body |
+| `invalid_state` | 409 | resource exists but its state refuses the act: expired/superseded/redeemed invite, request or proposal closed, decision not held, stale base policy hash, expired `key.enroll` action |
+| `conflict` | 409 | duplicate, race, replay or idempotency conflict: nonce reuse, credential already enrolled, consumed/used registration challenge, same `Idempotency-Key` with a different body |
 | `method_not_allowed` | 405 | path exists, method does not (`Allow` lists every method declared for the path) |
 | `not_acceptable` | 406 | `Accept` allows neither `text/event-stream` nor `application/json` |
 | `too_many_streams` | 503 | concurrent stream cap reached (`Retry-After` set) |
@@ -245,7 +252,7 @@ the spec.
 
 ### `not_implemented` stubs
 
-The 14 unbacked M2 operations are real generated handlers returning `501`
+The 10 unbacked M2 operations are real generated handlers returning `501`
 problem+json `{"type":"about:blank","title":"Not Implemented","status":501,
 "code":"not_implemented"}` with `Cache-Control: no-store`, after the
 credential/CSRF gate and parameter checks. Request bodies are not decoded and
@@ -312,8 +319,9 @@ negotiated.
 
 ## M2 operations (remaining stubs until backed)
 
-Sign-in and session are backed (#55); the enrollment, keys, release-request
-and proposal operations are still unbacked stubs. Every non-GET operation
+Sign-in and session (#55) and the four public enrollment operations (#54) are
+backed; `createEnrollInvite`, keys, release-request and proposal operations
+are still unbacked stubs. Every non-GET operation
 declares the optional `Idempotency-Key` header: replaying a key with the same
 body returns the same resource, and the same key with a different body is
 `409 conflict`. Identifiers use fixed patterns: `person_id` `^per_[0-9a-f]{32}$`,
@@ -386,26 +394,69 @@ the handlers that own the release/proposal digest (#56/#58).
 
 ### Enrollment
 
-- `POST /v1/enroll/github/start` (`beginEnrollGitHubLink`, public, invite token
-  in body) — body `EnrollGitHubStartRequest = {invite_token}`; returns
-  `EnrollGitHubStartResponse = {authorize_url}`; state + PKCE live in the
-  `__Host-mc_oauth` cookie.
+All four public operations are backed (#54) and return `Cache-Control:
+no-store`. Invite tokens are body-only; unknown, expired or consumed tokens
+are `401 unauthenticated`; identity/coordinate mismatches are `403
+forbidden`; duplicate/used challenge or credential is `409 conflict`;
+malformed bodies/fields (including unknown fields and non-canonical
+base64url) are `400 invalid_parameter`.
+
+- `POST /v1/enroll/github/start` (`beginEnrollGitHubLink`, public, invite
+  token in body) — body `EnrollGitHubStartRequest = {invite_token}`; returns
+  `EnrollGitHubStartResponse = {authorize_url}`. The URL targets the App's
+  OAuth authorize endpoint at `MC_GITHUB_WEB_URL` (`/login/oauth/authorize`)
+  with exact redirect URI `<origin>/enroll/github/callback`, random state,
+  PKCE `S256` and **no scopes**. The response sets `__Host-mc_oauth` (sealed
+  AES-256-GCM with a key derived from the App OAuth client secret; `Secure;
+  HttpOnly; SameSite=Lax; Path=/`; no `Domain`; 10m default TTL) containing
+  state, verifier, invite hash and expiry; the plaintext invite token is not
+  in the cookie.
 - `POST /v1/enroll/github/finish` (`finishEnrollGitHubLink`, public, invite
   token in body) — body `EnrollGitHubFinishRequest = {invite_token, code,
-  state}`; GitHub id must match the approved person; returns
-  `EnrollGitHubFinishResponse = {person}`.
+  state}` and the `__Host-mc_oauth` cookie. Missing/malformed/tampered/expired
+  cookie, state mismatch, invite hash mismatch, or OAuth code/PKCE/redirect
+  refusal is `401 unauthenticated` and appends nothing. The token exchange
+  uses the App client id/secret from `app.sops.yaml`, reads `GET /user` and
+  discards the token (never stored, logged, returned or refreshed). An unlinked
+  person requires the GitHub login to match the invite's approved login
+  case-insensitively; an already-linked person requires the stored `github_id`
+  to match exactly, otherwise `403 forbidden` with no event. A successful
+  link appends `person.github_linked` (or is a no-op for an already-linked
+  match), clears the cookie and returns `EnrollGitHubFinishResponse =
+  {person}`.
 - `POST /v1/enroll/invites` (`createEnrollInvite`, session) — body
   `EnrollInviteCreateRequest = {proposal_id}` for an approved/applied
-  `key.enroll` proposal; `201` `EnrollmentInvite = {invite_id, url,
-  expires_at, person}` with the URL shown once and token in `#token=`.
+  `key.enroll` proposal; **still `501 not_implemented` for #55/#58**. Its
+  eventual service path calls `enroll.Service.IssueEnrollInvite` (existing
+  usable key assertion or admin quorum, JCS-SHA-256 `key.enroll` action
+  `{action, org, person_id, nonce, expires}`, accepted assertions recorded as
+  `credential.asserted` purpose `enroll`, action = person id, counter
+  regressions recorded and refused without auto-revoke). `201`
+  `EnrollmentInvite = {invite_id, url, expires_at, person}` with the URL
+  shown once and token in `#token=`.
 - `POST /v1/enroll/redeem` (`redeemEnrollInvite`, public, invite token in
   body) — body `EnrollRedeemRequest = {invite_token}`; returns
   `EnrollRedeemResponse = {person, expires_at, challenge_id, options:
-  WebAuthnCreationOptions}`.
+  WebAuthnCreationOptions}`. Each redeem issues a fresh stored challenge (10m
+  expiry) bound to the invite and the verified `gate_rp`; options exclude the
+  person's active credential ids.
 - `POST /v1/enroll/register` (`finishEnroll`, public, invite token in body) —
   body `EnrollRegisterRequest = {invite_token, challenge_id, attestation:
   WebAuthnAttestation}`; `201` `EnrollRegisterResponse = {person,
-  credential: CredentialSummary}`.
+  credential: CredentialSummary}`. The app verifies the registration with
+  go-webauthn against the verified `gate_rp` (ES256/P-256 only, attestation
+  none, discoverable credential, UV required, active credential exclusions),
+  requires the person to be GitHub-linked (`403 forbidden` if not), consumes
+  the invite and challenge atomically, rejects duplicate credentials (`409
+  conflict`), appends `credential.enrolled`, and fixes `usable_after` at
+  enrollment: the first credential in an org uses enrollment time (zero
+  delay); every later credential uses enrollment time plus the current
+  verified policy's `governance.enrollment_delay_seconds` (omitted = 24h
+  default, explicit 0 disables). The bootstrap invite transaction also seeds
+  the first policy (`checks.M1Policy` with the linked login as approver,
+  `governance.admins=[person]`, `admin_quorum=1`, default 24h delay).
+  Delays come only from policy plus the injected clock, never an env var or
+  flag. Registration does not record an assertion beyond the enrollment fact.
 
 `WebAuthnCreationOptions` is the flat field set the UI maps to
 `navigator.credentials`: `challenge`, `rp_id`, `rp_name`, `user_id`,
@@ -462,9 +513,25 @@ github_login, roles}`), `key.enroll` (`{type, person_id}`) and `key.revoke`
 (`checks` with `id/mode/weight/class_weights`, `thresholds` with
 `ordinary/sensitive/privileged`, `release` with
 `required/approvers/allow_initiators/allow_synced_passkeys/aaguids`, optional
-`class_paths`/`repos`) plus an optional `governance` block (`admins`,
-`admin_quorum`, `enrollment_delay_seconds`, `change_delay_seconds`; omitted
-or zero disables the delay or lets #58 tune it). `Proposal = {proposal_id,
+`class_paths`/`repos`) plus the optional `governance` block (`admins`,
+`admin_quorum`, `enrollment_delay_seconds`, `change_delay_seconds`).
+`engine.Policy` now carries that optional `governance` block itself;
+`omitempty` on the whole block keeps existing policy bytes and hashes
+unchanged. Numeric fields are pointers to distinguish omitted from explicit
+0; validation requires sorted unique `per_…` admin person ids, quorum 0
+(default) or 1..admins, and delays 0..30 days. For enrollment, omitted
+`enrollment_delay_seconds` means 24h and explicit 0 disables the delay;
+`admin_quorum` 0/unset means all effective admins (`governance.admins` when
+set, otherwise people with the `admin` role, each of whom must hold that role).
+Governance and auth settings: `MC_GITHUB_WEB_URL` is a non-secret setting
+validated like the GitHub API URL (http only for localhost/loopback);
+`github_oauth_client_id` and `github_oauth_client_secret` live in the app's
+`app.sops.yaml`, never in env, argv, `stack.json` or logs. `mc dev`
+pre-allocates the app port, configures ghfake OAuth with the localhost
+callback, seals those secrets with the webhook secret, runs the shared
+localhost bootstrap (org `local`, `rp_id=localhost`) and prints the one-time
+invite URL only on its stdout ready line (`invite_url`), never in
+`stack.json`, logs or artifacts. `Proposal = {proposal_id,
 action, digest, display, base_policy_hash, applies_at, expires_at, created_at,
 status: pending|approved|applied|expired|superseded, approvals, quorum,
 approve_url}`; `ProposalSummary` carries the same list fields without

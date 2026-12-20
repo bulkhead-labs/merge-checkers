@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -18,7 +17,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
-	"github.com/bulkhead-labs/merge-checkers/internal/store"
 	"github.com/bulkhead-labs/merge-checkers/internal/tokenadmin"
 )
 
@@ -119,51 +117,7 @@ func parseTokenTTL(raw string) (time.Duration, error) {
 // defaults), refuses any password or password source, connects as mc_app and
 // returns a ready pool. On error it prints to stderr and returns the exit code.
 func connectToken(ctx context.Context, dsnFlag string, stderr io.Writer) (*pgxpool.Pool, int) {
-	for _, name := range []string{"PGPASSWORD", "PGPASSFILE", "PGSERVICE", "PGSERVICEFILE"} {
-		if _, set := os.LookupEnv(name); set {
-			fmt.Fprintf(stderr, "mc token: %s must not be set; passwords and service files are not allowed in the environment\n", name)
-			return nil, 2
-		}
-	}
-	dsn := dsnFlag
-	if dsn == "" {
-		dsn = os.Getenv("MC_DATABASE_URL")
-	}
-	if dsn != "" {
-		key, found, err := store.DSNForbiddenKey(dsn)
-		if err != nil {
-			fmt.Fprintln(stderr, "mc token: invalid connection string")
-			return nil, 2
-		}
-		if found {
-			fmt.Fprintf(stderr, "mc token: connection string must not contain %s\n", key)
-			return nil, 2
-		}
-	}
-	poolCfg, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		fmt.Fprintf(stderr, "mc token: invalid connection string: %v\n", err)
-		return nil, 2
-	}
-	// Never use a password from ~/.pgpass or any other implicit source:
-	// connections must authenticate without one.
-	poolCfg.ConnConfig.Password = ""
-	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
-	if err != nil {
-		fmt.Fprintf(stderr, "mc token: connect: %v\n", err)
-		return nil, 1
-	}
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		fmt.Fprintf(stderr, "mc token: connect: %v\n", err)
-		return nil, 1
-	}
-	if err := tokenadmin.RequireAppRole(ctx, pool); err != nil {
-		pool.Close()
-		fmt.Fprintf(stderr, "mc token: %v\n", err)
-		return nil, 1
-	}
-	return pool, 0
+	return connectAppDSN(ctx, "mc token", dsnFlag, stderr)
 }
 
 func runTokenCreate(args []string, stdout, stderr io.Writer) int {

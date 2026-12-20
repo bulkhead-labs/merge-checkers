@@ -188,7 +188,8 @@ func runPlaywrightTests(t *testing.T, fx *fixture) map[string]any {
 
 	ctx, cancel := context.WithTimeout(context.Background(), playwrightTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "npx", "--no-install", "playwright", "test", "--reporter=json")
+	cmd := exec.CommandContext(ctx, "npx", "--no-install", "playwright", "test",
+		"tests/s52_1_harness.spec.ts", "tests/s52_2_virtual_authenticator.spec.ts", "--reporter=json")
 	cmd.Dir = webDir
 	cmd.Env = playwrightSubprocessEnv(fx.sf.App.URL)
 	cmd.Stdout = stdout

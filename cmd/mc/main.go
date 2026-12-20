@@ -67,6 +67,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stderr, "usage: mc audit verify [--org ORG] [--dsn CONNINFO]")
 		return 2
+	case "init":
+		return runInit(args[1:], stdout, stderr)
 	case "token":
 		return runToken(args[1:], stdout, stderr)
 	case "demo":

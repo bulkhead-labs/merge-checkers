@@ -60,28 +60,22 @@ func TestS_55_1_RealStackSignInSessionSignOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	credID := base64.RawURLEncoding.EncodeToString(reg.CredentialID)
-	personID, err := keys.NewPersonID()
-	if err != nil {
-		t.Fatal(err)
+	// mc dev bootstrap already configured the localhost RP and created the
+	// first admin person in org local; attach the software credential to it.
+	var personID string
+	if err := appPool.QueryRow(ctx, `SELECT person_id FROM public.persons WHERE org_id = 'local'`).Scan(&personID); err != nil {
+		t.Fatalf("load bootstrap person: %v", err)
 	}
 	seedTx, err := appPool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	writer := keys.NewWriter(nil)
-	if _, err := writer.ConfigureRP(ctx, seedTx, "acme", "init", rpID, origin); err != nil {
-		_ = seedTx.Rollback(ctx)
-		t.Fatalf("ConfigureRP: %v", err)
-	}
-	if _, err := writer.AddPerson(ctx, seedTx, "acme", "init", personID, []string{"admin"}); err != nil {
-		_ = seedTx.Rollback(ctx)
-		t.Fatalf("AddPerson: %v", err)
-	}
-	if _, err := writer.LinkGitHub(ctx, seedTx, "acme", "init", personID, "alice", 12345); err != nil {
+	if _, err := writer.LinkGitHub(ctx, seedTx, "local", "init", personID, "alice", 12345); err != nil {
 		_ = seedTx.Rollback(ctx)
 		t.Fatalf("LinkGitHub: %v", err)
 	}
-	if _, err := writer.EnrollCredential(ctx, seedTx, "acme", "init", facts.CredentialEnrolled{
+	if _, err := writer.EnrollCredential(ctx, seedTx, "local", "init", facts.CredentialEnrolled{
 		CredentialID:   credID,
 		PersonID:       personID,
 		Alg:            facts.AlgES256,
@@ -262,17 +256,17 @@ func TestS_55_1_RealStackSignInSessionSignOut(t *testing.T) {
 	var startedSeq int64
 	var startedBody, endedBody, assertedBody []byte
 	if err := adminPool.QueryRow(ctx, `
-		SELECT seq, body FROM public.events WHERE org_id = 'acme' AND type = $1 ORDER BY seq DESC LIMIT 1`,
+		SELECT seq, body FROM public.events WHERE org_id = 'local' AND type = $1 ORDER BY seq DESC LIMIT 1`,
 		facts.TypeSessionStarted).Scan(&startedSeq, &startedBody); err != nil {
 		t.Fatalf("load session.started: %v", err)
 	}
 	if err := adminPool.QueryRow(ctx, `
-		SELECT body FROM public.events WHERE org_id = 'acme' AND type = $1 ORDER BY seq DESC LIMIT 1`,
+		SELECT body FROM public.events WHERE org_id = 'local' AND type = $1 ORDER BY seq DESC LIMIT 1`,
 		facts.TypeSessionEnded).Scan(&endedBody); err != nil {
 		t.Fatalf("load session.ended: %v", err)
 	}
 	if err := adminPool.QueryRow(ctx, `
-		SELECT body FROM public.events WHERE org_id = 'acme' AND type = $1 ORDER BY seq DESC LIMIT 1`,
+		SELECT body FROM public.events WHERE org_id = 'local' AND type = $1 ORDER BY seq DESC LIMIT 1`,
 		facts.TypeCredentialAsserted).Scan(&assertedBody); err != nil {
 		t.Fatalf("load credential.asserted: %v", err)
 	}
@@ -304,13 +298,13 @@ func TestS_55_1_RealStackSignInSessionSignOut(t *testing.T) {
 	}
 	var storedHash []byte
 	if err := adminPool.QueryRow(ctx, `
-		SELECT token_hash FROM public.sessions WHERE org_id = 'acme' AND session_id = $1`, started.SessionID).Scan(&storedHash); err != nil {
+		SELECT token_hash FROM public.sessions WHERE org_id = 'local' AND session_id = $1`, started.SessionID).Scan(&storedHash); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(storedHash, wantHash[:]) {
 		t.Errorf("stored session token hash mismatch")
 	}
-	rows, err := adminPool.Query(ctx, `SELECT body FROM public.events WHERE org_id = 'acme'`)
+	rows, err := adminPool.Query(ctx, `SELECT body FROM public.events WHERE org_id = 'local'`)
 	if err != nil {
 		t.Fatal(err)
 	}

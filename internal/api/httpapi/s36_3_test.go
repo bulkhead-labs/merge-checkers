@@ -102,14 +102,13 @@ func TestS_36_3_EveryOperationRequiresDeclaredCredential(t *testing.T) {
 		switch tokenScope {
 		case "":
 			if op.Public() {
-				switch op.ID {
-				case "beginSignIn":
-					return http.StatusOK
-				case "finishSignIn":
+				if op.Implemented {
+					if op.ID == "beginSignIn" {
+						return http.StatusOK
+					}
 					return http.StatusBadRequest
-				default:
-					return http.StatusNotImplemented
 				}
+				return http.StatusNotImplemented
 			}
 			return http.StatusUnauthorized
 		case "revoked":

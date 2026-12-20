@@ -51,6 +51,7 @@ func roleEnv(parent []string, role string, s settings.Settings) []string {
 		roleSettings.DatabaseURL = s.DatabaseURL
 		roleSettings.ListenAddr = s.ListenAddr
 		roleSettings.GitHubAPIURL = s.GitHubAPIURL
+		roleSettings.GitHubWebURL = s.GitHubWebURL
 		roleSettings.SignerURL = s.SignerURL
 		roleSettings.SecretsDir = s.SecretsDir
 		roleSettings.AgeIdentityFile = s.AgeIdentityFile

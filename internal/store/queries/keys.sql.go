@@ -12,6 +12,19 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countPersonsForOrg = `-- name: CountPersonsForOrg :one
+SELECT count(*)::bigint AS count
+FROM public.persons
+WHERE org_id = $1
+`
+
+func (q *Queries) CountPersonsForOrg(ctx context.Context, orgID string) (int64, error) {
+	row := q.db.QueryRow(ctx, countPersonsForOrg, orgID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const endSession = `-- name: EndSession :execrows
 UPDATE public.sessions
 SET ended_at = $3, ended_seq = $4
@@ -479,6 +492,43 @@ func (q *Queries) ListGateRPOrgs(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 		items = append(items, org_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPersonsByOrg = `-- name: ListPersonsByOrg :many
+SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at
+FROM public.persons
+WHERE org_id = $1
+ORDER BY person_id
+`
+
+func (q *Queries) ListPersonsByOrg(ctx context.Context, orgID string) ([]Person, error) {
+	rows, err := q.db.Query(ctx, listPersonsByOrg, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Person
+	for rows.Next() {
+		var i Person
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.PersonID,
+			&i.Roles,
+			&i.GithubLogin,
+			&i.GithubID,
+			&i.AddedSeq,
+			&i.AddedAt,
+			&i.LinkedSeq,
+			&i.LinkedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

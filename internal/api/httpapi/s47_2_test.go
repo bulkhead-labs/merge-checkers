@@ -54,20 +54,16 @@ func TestS_47_2_UnbackedOperationsReturnNotImplemented(t *testing.T) {
 	requests := map[string]struct {
 		method, path, kind string
 	}{
-		"BeginEnrollGitHubLink":  {http.MethodPost, "/v1/enroll/github/start", kindPublic},
-		"FinishEnrollGitHubLink": {http.MethodPost, "/v1/enroll/github/finish", kindPublic},
-		"CreateEnrollInvite":     {http.MethodPost, "/v1/enroll/invites", kindSession},
-		"RedeemEnrollInvite":     {http.MethodPost, "/v1/enroll/redeem", kindPublic},
-		"FinishEnroll":           {http.MethodPost, "/v1/enroll/register", kindPublic},
-		"ListKeys":               {http.MethodGet, "/v1/keys", kindRead},
-		"RevokeKey":              {http.MethodPost, "/v1/keys/AQID/revoke", kindSession},
-		"CreateReleaseRequest":   {http.MethodPost, "/v1/release-requests", kindPropose},
-		"GetReleaseRequest":      {http.MethodGet, "/v1/release-requests/" + requestID, kindRead},
-		"ApproveReleaseRequest":  {http.MethodPost, "/v1/release-requests/" + requestID + "/approve", kindSession},
-		"CreateProposal":         {http.MethodPost, "/v1/proposals", kindPropose},
-		"ListProposals":          {http.MethodGet, "/v1/proposals", kindRead},
-		"GetProposal":            {http.MethodGet, "/v1/proposals/" + proposalID, kindRead},
-		"ApproveProposal":        {http.MethodPost, "/v1/proposals/" + proposalID + "/approve", kindSession},
+		"CreateEnrollInvite":    {http.MethodPost, "/v1/enroll/invites", kindSession},
+		"ListKeys":              {http.MethodGet, "/v1/keys", kindRead},
+		"RevokeKey":             {http.MethodPost, "/v1/keys/AQID/revoke", kindSession},
+		"CreateReleaseRequest":  {http.MethodPost, "/v1/release-requests", kindPropose},
+		"GetReleaseRequest":     {http.MethodGet, "/v1/release-requests/" + requestID, kindRead},
+		"ApproveReleaseRequest": {http.MethodPost, "/v1/release-requests/" + requestID + "/approve", kindSession},
+		"CreateProposal":        {http.MethodPost, "/v1/proposals", kindPropose},
+		"ListProposals":         {http.MethodGet, "/v1/proposals", kindRead},
+		"GetProposal":           {http.MethodGet, "/v1/proposals/" + proposalID, kindRead},
+		"ApproveProposal":       {http.MethodPost, "/v1/proposals/" + proposalID + "/approve", kindSession},
 	}
 
 	table := api.OperationScopes()
@@ -108,8 +104,8 @@ func TestS_47_2_UnbackedOperationsReturnNotImplemented(t *testing.T) {
 			}
 		}
 	}
-	if unimplemented != 14 || len(requests) != 14 {
-		t.Fatalf("unimplemented operations = %d, request table = %d, want 14", unimplemented, len(requests))
+	if unimplemented != 10 || len(requests) != 10 {
+		t.Fatalf("unimplemented operations = %d, request table = %d, want 10", unimplemented, len(requests))
 	}
 
 	expectNotImplemented := func(t *testing.T, resp *http.Response, label string) {

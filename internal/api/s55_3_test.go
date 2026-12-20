@@ -29,6 +29,8 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 	wantImplemented := map[string]bool{
 		"StreamEvents": true, "ListPRs": true, "GetPR": true, "GetDecision": true,
 		"BeginSignIn": true, "FinishSignIn": true, "GetSession": true, "EndSession": true,
+		"BeginEnrollGitHubLink": true, "FinishEnrollGitHubLink": true,
+		"RedeemEnrollInvite": true, "FinishEnroll": true,
 	}
 	implemented, stubs := 0, 0
 	wantBearer := map[string]api.Scope{
@@ -89,8 +91,8 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 			t.Errorf("%s must be public or accept session: %+v", name, op)
 		}
 	}
-	if implemented != 8 || stubs != 14 {
-		t.Errorf("implemented=%d stubs=%d, want 8 and 14", implemented, stubs)
+	if implemented != 12 || stubs != 10 {
+		t.Errorf("implemented=%d stubs=%d, want 12 and 10", implemented, stubs)
 	}
 	if len(wantBearer) != 10 || len(fresh) != 2 || publicOps != 6 || sessionOnly != 6 || readOrPropose != 10 {
 		t.Errorf("bearer=%d fresh=%d public=%d sessionOnly=%d readOrPropose=%d, want 10/2/6/6/10",

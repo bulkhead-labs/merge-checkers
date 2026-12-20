@@ -108,3 +108,14 @@ WHERE token_hash = $1;
 UPDATE public.sessions
 SET ended_at = $3, ended_seq = $4
 WHERE org_id = $1 AND session_id = $2 AND ended_seq IS NULL;
+
+-- name: CountPersonsForOrg :one
+SELECT count(*)::bigint AS count
+FROM public.persons
+WHERE org_id = $1;
+
+-- name: ListPersonsByOrg :many
+SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at
+FROM public.persons
+WHERE org_id = $1
+ORDER BY person_id;

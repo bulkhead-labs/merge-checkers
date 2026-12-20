@@ -1,0 +1,478 @@
+package enroll
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"time"
+
+	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/protocol/webauthncose"
+	"github.com/go-webauthn/webauthn/webauthn"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/checks"
+	"github.com/bulkhead-labs/merge-checkers/internal/engine"
+	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/keys"
+	"github.com/bulkhead-labs/merge-checkers/internal/policystore"
+	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
+)
+
+var challengeIDPattern = regexp.MustCompile(`^chl_[0-9a-f]{32}$`)
+
+// RegisterInput is the finishEnroll body after base64url validation. Binary
+// fields are strings because the canonical base64url form is re-checked.
+type RegisterInput struct {
+	InviteToken       string
+	ChallengeID       string
+	CredentialID      string
+	ClientDataJSON    string
+	AttestationObject string
+	Transports        []string
+}
+
+// Redeem validates a one-time invite and issues a registration challenge and
+// WebAuthn creation options bound to the verified gate.rp_configured.
+func (s *Service) Redeem(ctx context.Context, inviteToken string) (apigen.EnrollRedeemResponse, error) {
+	if s == nil || s.pool == nil {
+		return apigen.EnrollRedeemResponse{}, ErrInternal
+	}
+	if !validInviteToken(inviteToken) {
+		return apigen.EnrollRedeemResponse{}, ErrInvalidParameter
+	}
+	at := s.clock()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return apigen.EnrollRedeemResponse{}, fmt.Errorf("enroll: begin redeem: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	inv, err := lookupActiveInvite(ctx, tx, inviteToken, at)
+	if err != nil {
+		return apigen.EnrollRedeemResponse{}, err
+	}
+	added, link, err := loadPersonFacts(ctx, tx, inv.OrgID, inv.PersonID)
+	if err != nil {
+		return apigen.EnrollRedeemResponse{}, err
+	}
+	rp, err := loadRP(ctx, tx, inv.OrgID)
+	if err != nil {
+		return apigen.EnrollRedeemResponse{}, err
+	}
+	q := queries.New(tx)
+	challengeID, err := newChallengeID()
+	if err != nil {
+		return apigen.EnrollRedeemResponse{}, err
+	}
+	challenge, err := newChallenge()
+	if err != nil {
+		return apigen.EnrollRedeemResponse{}, err
+	}
+	expiresAt := at.Add(s.challengeTTL)
+	if err := q.InsertEnrollChallenge(ctx, queries.InsertEnrollChallengeParams{
+		OrgID:       inv.OrgID,
+		ChallengeID: challengeID,
+		InviteID:    inv.InviteID,
+		Challenge:   challenge,
+		ExpiresAt:   expiresAt,
+		CreatedAt:   at,
+	}); err != nil {
+		return apigen.EnrollRedeemResponse{}, fmt.Errorf("enroll: insert challenge: %w", err)
+	}
+	if _, err := q.MarkEnrollInviteRedeemed(ctx, queries.MarkEnrollInviteRedeemedParams{
+		OrgID:      inv.OrgID,
+		InviteID:   inv.InviteID,
+		RedeemedAt: pgtype.Timestamptz{Time: at, Valid: true},
+	}); err != nil {
+		return apigen.EnrollRedeemResponse{}, fmt.Errorf("enroll: mark invite redeemed: %w", err)
+	}
+	exclude, err := q.ListActiveCredentialsForPerson(ctx, queries.ListActiveCredentialsForPersonParams{
+		OrgID:    inv.OrgID,
+		PersonID: inv.PersonID,
+	})
+	if err != nil {
+		return apigen.EnrollRedeemResponse{}, fmt.Errorf("enroll: list active credentials: %w", err)
+	}
+	if exclude == nil {
+		exclude = []string{}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return apigen.EnrollRedeemResponse{}, fmt.Errorf("enroll: commit redeem: %w", err)
+	}
+	userName := inv.PersonID
+	if link != nil {
+		userName = link.GitHubLogin
+	}
+	return apigen.EnrollRedeemResponse{
+		Person:      personSummary(inv.PersonID, added, link),
+		ExpiresAt:   expiresAt.UTC(),
+		ChallengeId: challengeID,
+		Options: apigen.WebAuthnCreationOptions{
+			Challenge:            base64.RawURLEncoding.EncodeToString(challenge),
+			RpId:                 rp.RPID,
+			RpName:               "Merge Checkers",
+			UserId:               base64.RawURLEncoding.EncodeToString([]byte(inv.PersonID)),
+			UserName:             userName,
+			UserDisplayName:      userName,
+			TimeoutMs:            60000,
+			Attestation:          apigen.None,
+			ResidentKey:          apigen.WebAuthnCreationOptionsResidentKeyRequired,
+			UserVerification:     apigen.WebAuthnCreationOptionsUserVerificationRequired,
+			ExcludeCredentialIds: exclude,
+		},
+	}, nil
+}
+
+type enrollUser struct {
+	id      []byte
+	name    string
+	display string
+}
+
+func (u enrollUser) WebAuthnID() []byte                         { return u.id }
+func (u enrollUser) WebAuthnName() string                       { return u.name }
+func (u enrollUser) WebAuthnDisplayName() string                { return u.display }
+func (u enrollUser) WebAuthnCredentials() []webauthn.Credential { return nil }
+
+// FinishEnroll verifies a registration attestation with go-webauthn, enforces
+// the invite/challenge one-time rules, writes credential.enrolled and sets
+// usable_after from the first-key rule or the current policy enrollment delay.
+// For the bootstrap invite it also seeds the first policy in the same
+// transaction.
+func (s *Service) FinishEnroll(ctx context.Context, in RegisterInput) (apigen.EnrollRegisterResponse, error) {
+	if s == nil || s.pool == nil {
+		return apigen.EnrollRegisterResponse{}, ErrInternal
+	}
+	if !validInviteToken(in.InviteToken) || !challengeIDPattern.MatchString(in.ChallengeID) {
+		return apigen.EnrollRegisterResponse{}, ErrInvalidParameter
+	}
+	credID, err := facts.DecodeCanonicalBase64URL(in.CredentialID, 1, 1023)
+	if err != nil {
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: credential_id", ErrInvalidParameter)
+	}
+	if _, err := facts.DecodeCanonicalBase64URL(in.ClientDataJSON, 1, 8192); err != nil {
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: client_data_json", ErrInvalidParameter)
+	}
+	if _, err := facts.DecodeCanonicalBase64URL(in.AttestationObject, 1, 64*1024); err != nil {
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: attestation_object", ErrInvalidParameter)
+	}
+	for _, tr := range in.Transports {
+		switch tr {
+		case "usb", "nfc", "ble", "cable", "hybrid", "smart-card", "internal":
+		default:
+			return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: transports", ErrInvalidParameter)
+		}
+	}
+	at := s.clock()
+
+	// Read the verified facts and challenge in one read-only snapshot.
+	readTx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: begin register read: %w", err)
+	}
+	inv, err := lookupActiveInvite(ctx, readTx, in.InviteToken, at)
+	if err != nil {
+		_ = readTx.Rollback(context.Background())
+		return apigen.EnrollRegisterResponse{}, err
+	}
+	q := queries.New(readTx)
+	chRow, err := q.GetEnrollChallenge(ctx, queries.GetEnrollChallengeParams{OrgID: inv.OrgID, ChallengeID: in.ChallengeID})
+	if err != nil {
+		_ = readTx.Rollback(context.Background())
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apigen.EnrollRegisterResponse{}, ErrUnauthenticated
+		}
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: load challenge: %w", err)
+	}
+	if chRow.InviteID != inv.InviteID {
+		_ = readTx.Rollback(context.Background())
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: challenge does not belong to the invite", ErrForbidden)
+	}
+	if chRow.ConsumedAt.Valid {
+		_ = readTx.Rollback(context.Background())
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: challenge already used", ErrConflict)
+	}
+	if !chRow.ExpiresAt.After(at) {
+		_ = readTx.Rollback(context.Background())
+		return apigen.EnrollRegisterResponse{}, ErrUnauthenticated
+	}
+	if len(chRow.Challenge) != 32 {
+		_ = readTx.Rollback(context.Background())
+		return apigen.EnrollRegisterResponse{}, ErrChainInvalid
+	}
+	added, link, err := loadPersonFacts(ctx, readTx, inv.OrgID, inv.PersonID)
+	if err != nil {
+		_ = readTx.Rollback(context.Background())
+		return apigen.EnrollRegisterResponse{}, err
+	}
+	if link == nil {
+		_ = readTx.Rollback(context.Background())
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: person has not linked GitHub", ErrForbidden)
+	}
+	rp, err := loadRP(ctx, readTx, inv.OrgID)
+	if err != nil {
+		_ = readTx.Rollback(context.Background())
+		return apigen.EnrollRegisterResponse{}, err
+	}
+	_ = readTx.Rollback(context.Background())
+
+	// Verify the registration attestation with go-webauthn (app only).
+	verified, err := verifyRegistration(rp, inv.PersonID, link.GitHubLogin, chRow.Challenge, credID, in)
+	if err != nil {
+		return apigen.EnrollRegisterResponse{}, err
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: begin register write: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	var headSeq int64
+	var headHash []byte
+	var headWriter string
+	if err := tx.QueryRow(ctx, `SELECT seq, hash, writer FROM public.mc_lock_head($1::text)`, inv.OrgID).
+		Scan(&headSeq, &headHash, &headWriter); err != nil {
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: lock head: %w", err)
+	}
+	qw := queries.New(tx)
+	invRow, err := qw.GetEnrollInviteByTokenHash(ctx, inv.TokenHash)
+	if err != nil {
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: reload invite: %w", err)
+	}
+	if invRow.OrgID != inv.OrgID || invRow.InviteID != inv.InviteID || invRow.ConsumedAt.Valid || !invRow.ExpiresAt.After(at) {
+		return apigen.EnrollRegisterResponse{}, ErrUnauthenticated
+	}
+	chNow, err := qw.GetEnrollChallenge(ctx, queries.GetEnrollChallengeParams{OrgID: inv.OrgID, ChallengeID: in.ChallengeID})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apigen.EnrollRegisterResponse{}, ErrUnauthenticated
+		}
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: reload challenge: %w", err)
+	}
+	if chNow.InviteID != inv.InviteID {
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: challenge does not belong to the invite", ErrForbidden)
+	}
+	if chNow.ConsumedAt.Valid {
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: challenge already used", ErrConflict)
+	}
+	if !chNow.ExpiresAt.After(at) || len(chNow.Challenge) != 32 {
+		return apigen.EnrollRegisterResponse{}, ErrUnauthenticated
+	}
+	// Re-check the person is still linked inside the write transaction.
+	added, link, err = loadPersonFacts(ctx, tx, inv.OrgID, inv.PersonID)
+	if err != nil {
+		return apigen.EnrollRegisterResponse{}, err
+	}
+	if link == nil {
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: person has not linked GitHub", ErrForbidden)
+	}
+	if _, err := qw.GetCredential(ctx, queries.GetCredentialParams{OrgID: inv.OrgID, CredentialID: in.CredentialID}); err == nil {
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: credential already enrolled", ErrConflict)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: check credential: %w", err)
+	}
+	count, err := qw.CountCredentialsForOrg(ctx, inv.OrgID)
+	if err != nil {
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: count credentials: %w", err)
+	}
+	first := count == 0
+	var usableAfter int64
+	if first {
+		usableAfter = at.Unix()
+	} else {
+		policy, _, err := facts.LatestPolicy(ctx, tx, inv.OrgID)
+		if err != nil {
+			if errors.Is(err, facts.ErrNotFound) {
+				return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: policy is required for later keys", ErrInternal)
+			}
+			if errors.Is(err, facts.ErrInvalid) {
+				return apigen.EnrollRegisterResponse{}, ErrChainInvalid
+			}
+			return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: load policy: %w", err)
+		}
+		delay := policy.EnrollmentDelay()
+		if delay < 0 || delay > engine.MaxDelaySeconds || at.Unix() > facts.MaxSafeInteger-delay {
+			return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: enrollment delay out of range", ErrInternal)
+		}
+		usableAfter = at.Unix() + delay
+	}
+	log := newFullLog(at)
+	kw := keys.NewWriter(log)
+	if _, err := kw.EnrollCredential(ctx, tx, inv.OrgID, actorApp, facts.CredentialEnrolled{
+		CredentialID:   in.CredentialID,
+		PersonID:       inv.PersonID,
+		Alg:            facts.AlgES256,
+		PublicKey:      verified.PublicKeySPKI,
+		AAGUID:         verified.AAGUID,
+		BackupEligible: verified.BackupEligible,
+		UsableAfter:    usableAfter,
+	}); err != nil {
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: append credential.enrolled: %w", err)
+	}
+	if inv.Kind == "bootstrap" && first {
+		policy := checks.M1Policy([]string{link.GitHubLogin}, nil)
+		quorum := 1
+		policy.Governance = &engine.Governance{
+			Admins:      []string{inv.PersonID},
+			AdminQuorum: &quorum,
+		}
+		if _, err := policystore.SeedFirstTx(ctx, tx, log, policystore.Seed{
+			Org:    inv.OrgID,
+			Actor:  actorApp,
+			Policy: policy,
+		}); err != nil {
+			return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: seed first policy: %w", err)
+		}
+	}
+	if _, err := qw.ConsumeEnrollChallenge(ctx, queries.ConsumeEnrollChallengeParams{
+		OrgID:       inv.OrgID,
+		ChallengeID: in.ChallengeID,
+		ConsumedAt:  pgtype.Timestamptz{Time: at, Valid: true},
+	}); err != nil {
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: consume challenge: %w", err)
+	}
+	if _, err := qw.ConsumeEnrollInvite(ctx, queries.ConsumeEnrollInviteParams{
+		OrgID:      inv.OrgID,
+		InviteID:   inv.InviteID,
+		ConsumedAt: pgtype.Timestamptz{Time: at, Valid: true},
+	}); err != nil {
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: consume invite: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: commit register: %w", err)
+	}
+	return apigen.EnrollRegisterResponse{
+		Person: personView(inv.PersonID, added, link),
+		Credential: apigen.CredentialSummary{
+			CredentialId:   in.CredentialID,
+			Person:         personSummary(inv.PersonID, added, link),
+			Algorithm:      apigen.ES256,
+			Aaguid:         verified.AAGUID,
+			BackupEligible: verified.BackupEligible,
+			SignCount:      0,
+			EnrolledAt:     at.UTC(),
+			UsableAfter:    time.Unix(usableAfter, 0).UTC(),
+			Status:         apigen.Active,
+			RevokedAt:      nil,
+		},
+	}, nil
+}
+
+type verifiedRegistration struct {
+	PublicKeySPKI  string
+	AAGUID         string
+	BackupEligible bool
+}
+
+func verifyRegistration(rp facts.GateRPConfigured, personID, login string, challenge, credID []byte, in RegisterInput) (verifiedRegistration, error) {
+	reqBody := map[string]any{
+		"id":    in.CredentialID,
+		"rawId": in.CredentialID,
+		"type":  "public-key",
+		"response": map[string]any{
+			"clientDataJSON":    in.ClientDataJSON,
+			"attestationObject": in.AttestationObject,
+		},
+		"clientExtensionResults": map[string]any{},
+	}
+	if len(in.Transports) > 0 {
+		reqBody["response"].(map[string]any)["transports"] = in.Transports
+	}
+	raw, err := json.Marshal(reqBody)
+	if err != nil {
+		return verifiedRegistration{}, ErrInvalidParameter
+	}
+	defer clear(raw)
+	parsed, err := protocol.ParseCredentialCreationResponseBytes(raw)
+	if err != nil {
+		return verifiedRegistration{}, fmt.Errorf("%w: registration response malformed", ErrInvalidParameter)
+	}
+	if !byteEqual(parsed.RawID, credID) {
+		return verifiedRegistration{}, fmt.Errorf("%w: credential id mismatch", ErrInvalidParameter)
+	}
+	wa, err := webauthn.New(&webauthn.Config{
+		RPID:          rp.RPID,
+		RPDisplayName: "Merge Checkers",
+		RPOrigins:     []string{rp.Origin},
+	})
+	if err != nil {
+		return verifiedRegistration{}, fmt.Errorf("enroll: webauthn config: %w", ErrInternal)
+	}
+	user := enrollUser{id: []byte(personID), name: login, display: login}
+	session := webauthn.SessionData{
+		Challenge:        base64.RawURLEncoding.EncodeToString(challenge),
+		RelyingPartyID:   rp.RPID,
+		Origin:           rp.Origin,
+		UserID:           []byte(personID),
+		UserVerification: protocol.VerificationRequired,
+		CredParams: []protocol.CredentialParameter{
+			{Type: protocol.PublicKeyCredentialType, Algorithm: webauthncose.AlgES256},
+		},
+		Mediation: protocol.MediationDefault,
+	}
+	cred, err := wa.CreateCredential(user, session, parsed)
+	if err != nil {
+		return verifiedRegistration{}, fmt.Errorf("%w: registration attestation refused", ErrForbidden)
+	}
+	if !byteEqual(cred.ID, credID) {
+		return verifiedRegistration{}, fmt.Errorf("%w: credential id mismatch", ErrForbidden)
+	}
+	if cred.Attestation.PublicKeyAlgorithm != int64(webauthncose.AlgES256) && cred.Attestation.PublicKeyAlgorithm != 0 {
+		return verifiedRegistration{}, fmt.Errorf("%w: unsupported algorithm", ErrForbidden)
+	}
+	pubAny, err := webauthncose.ParsePublicKey(cred.PublicKey)
+	if err != nil {
+		return verifiedRegistration{}, fmt.Errorf("%w: malformed credential public key", ErrForbidden)
+	}
+	var ec *ecdsa.PublicKey
+	switch pk := pubAny.(type) {
+	case webauthncose.EC2PublicKeyData:
+		ec, err = pk.ToECDSA()
+	case *webauthncose.EC2PublicKeyData:
+		ec, err = pk.ToECDSA()
+	default:
+		return verifiedRegistration{}, fmt.Errorf("%w: only ES256/P-256 credentials are accepted", ErrForbidden)
+	}
+	if err != nil || ec == nil || ec.Curve != elliptic.P256() || ec.X == nil || ec.Y == nil || !ec.Curve.IsOnCurve(ec.X, ec.Y) {
+		return verifiedRegistration{}, fmt.Errorf("%w: only ES256/P-256 credentials are accepted", ErrForbidden)
+	}
+	spki, err := x509.MarshalPKIXPublicKey(ec)
+	if err != nil {
+		return verifiedRegistration{}, fmt.Errorf("%w: marshal public key", ErrForbidden)
+	}
+	if err := facts.ValidateSPKIP256(spki); err != nil {
+		return verifiedRegistration{}, fmt.Errorf("%w: %v", ErrForbidden, err)
+	}
+	if len(cred.Authenticator.AAGUID) != 16 {
+		return verifiedRegistration{}, fmt.Errorf("%w: malformed AAGUID", ErrForbidden)
+	}
+	aaguid := hex.EncodeToString(cred.Authenticator.AAGUID)
+	if err := facts.ValidateAAGUID(aaguid); err != nil {
+		return verifiedRegistration{}, fmt.Errorf("%w: malformed AAGUID", ErrForbidden)
+	}
+	return verifiedRegistration{
+		PublicKeySPKI:  base64.RawURLEncoding.EncodeToString(spki),
+		AAGUID:         aaguid,
+		BackupEligible: cred.Flags.BackupEligible,
+	}, nil
+}
+
+func byteEqual(a, b []byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	var diff byte
+	for i := range a {
+		diff |= a[i] ^ b[i]
+	}
+	return diff == 0
+}

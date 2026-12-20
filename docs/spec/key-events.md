@@ -224,3 +224,38 @@ uniqueness is the `nonce_uses` primary key.
 into empty projection tables and applies the same projectors as a live append.
 The five tables rebuild from events byte for byte; a tampered log fails replay
 and leaves the tables empty after rollback.
+
+
+## Enrollment notes (#54)
+
+#54 adds no event types or payload fields; it uses the facts above:
+
+- `credential.enrolled.usable_after` is fixed at enrollment: the first
+  credential in an org (no credential rows yet) uses the enrollment event's
+  `at` Unix second (zero delay); every later credential uses the enrollment
+  time plus the current verified policy's `governance.enrollment_delay_seconds`
+  (omitted = 24h default, explicit 0 = no delay). The bootstrap invite's first
+  credential transaction also seeds the first `policy.version` (M1 policy with
+  the linked GitHub login as approver, `governance.admins=[person_id]`,
+  `admin_quorum=1`, default 24h delay).
+- Enrollment approvals for later keys sign the JCS-SHA-256 action
+  `{action:"key.enroll", org, person_id, nonce, expires}` as the WebAuthn
+  challenge. Each accepted approval assertion is written as
+  `credential.asserted` with `purpose: "enroll"`, `action` = the target
+  `person_id`, `nonce` = the action nonce, and the accepted sign counter, in
+  the same transaction as the invite creation. One valid assertion from an
+  active, usable credential of the person, or distinct admin people meeting
+  the admin quorum, satisfies the approval; two keys of one admin count once.
+- A valid signature with a regressed counter on an enrollment approval writes
+  `credential.counter_regression` (purpose `enroll`, action = person id) and
+  refuses the invite without changing the counter, inserting a nonce or
+  auto-revoking; it does not create an invite.
+- Sign-in and enrollment both use `keys.VerifyAndRecordAssertion` so nonce
+  uniqueness, counter checks and `credential.asserted` /
+  `credential.counter_regression` recording follow one path.
+- Migration `00016_enrollment.sql` adds transient `enroll_invites` and
+  `enroll_challenges` tables for one-time invite hashes and registration
+  challenges. They are a named non-projection exception (not rebuildable from
+  events): `mc_app` has SELECT/INSERT/UPDATE only, no DELETE, and `mc_signer`
+  has no privileges. The plaintext invite token never appears in an event,
+  projection or log.

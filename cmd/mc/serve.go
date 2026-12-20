@@ -69,28 +69,63 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func loadAppWebhookSecret(s settings.Settings) (string, error) {
+type appSecrets struct {
+	WebhookSecret     string
+	OAuthClientID     string
+	OAuthClientSecret []byte
+}
+
+func (a *appSecrets) clear() {
+	if a == nil {
+		return
+	}
+	a.WebhookSecret = ""
+	clear(a.OAuthClientSecret)
+	a.OAuthClientSecret = nil
+}
+
+func loadAppSecrets(s settings.Settings) (appSecrets, error) {
 	if s.SecretsDir == "" || s.AgeIdentityFile == "" {
-		return "", errors.New("app secrets directory and age identity are required")
+		return appSecrets{}, errors.New("app secrets directory and age identity are required")
 	}
 	ids, err := secrets.LoadIdentityFile(s.AgeIdentityFile)
 	if err != nil {
-		return "", fmt.Errorf("load app age identity: %w", err)
+		return appSecrets{}, fmt.Errorf("load app age identity: %w", err)
 	}
 	bundle, err := sopsage.Load(s.SecretsDir, secrets.App, ids)
 	if err != nil {
-		return "", fmt.Errorf("load app secrets: %w", err)
+		return appSecrets{}, fmt.Errorf("load app secrets: %w", err)
 	}
 	defer bundle.Destroy()
-	raw, err := bundle.Bytes(secrets.GitHubWebhookSecret)
+	rawHook, err := bundle.Bytes(secrets.GitHubWebhookSecret)
 	if err != nil {
-		return "", fmt.Errorf("read %s: %w", secrets.GitHubWebhookSecret, err)
+		return appSecrets{}, fmt.Errorf("read %s: %w", secrets.GitHubWebhookSecret, err)
 	}
-	defer clear(raw)
-	if len(raw) == 0 {
-		return "", errors.New("webhook secret is empty")
+	defer clear(rawHook)
+	if len(rawHook) == 0 {
+		return appSecrets{}, errors.New("webhook secret is empty")
 	}
-	return string(raw), nil
+	rawID, err := bundle.Bytes(secrets.GitHubOAuthClientID)
+	if err != nil {
+		return appSecrets{}, fmt.Errorf("read %s: %w", secrets.GitHubOAuthClientID, err)
+	}
+	defer clear(rawID)
+	if len(rawID) == 0 {
+		return appSecrets{}, errors.New("OAuth client id is empty")
+	}
+	rawSecret, err := bundle.Bytes(secrets.GitHubOAuthClientSecret)
+	if err != nil {
+		return appSecrets{}, fmt.Errorf("read %s: %w", secrets.GitHubOAuthClientSecret, err)
+	}
+	if len(rawSecret) == 0 {
+		clear(rawSecret)
+		return appSecrets{}, errors.New("OAuth client secret is empty")
+	}
+	return appSecrets{
+		WebhookSecret:     string(rawHook),
+		OAuthClientID:     string(rawID),
+		OAuthClientSecret: append([]byte(nil), rawSecret...),
+	}, nil
 }
 
 type signerSettler struct {
@@ -126,10 +161,21 @@ func runServeRole(ctx context.Context, s settings.Settings, stdout io.Writer) er
 		return err
 	}
 	defer pool.Close()
-	webhookSecret, err := loadAppWebhookSecret(s)
+	appSec, err := loadAppSecrets(s)
 	if err != nil {
 		return fmt.Errorf("webhook secret: %w", err)
 	}
+	defer appSec.clear()
+	if err := settings.ValidateGitHubWebURL(s.GitHubWebURL); err != nil {
+		return fmt.Errorf("%s: %w", settings.EnvGitHubWebURL, err)
+	}
+	webhookSecret := appSec.WebhookSecret
+	oauthClient, err := gh.NewOAuth(s.GitHubAPIURL, s.GitHubWebURL, appSec.OAuthClientID, appSec.OAuthClientSecret, nil)
+	if err != nil {
+		return fmt.Errorf("github OAuth client: %w", err)
+	}
+	clear(appSec.OAuthClientSecret)
+	appSec.OAuthClientSecret = nil
 
 	ghClient, err := gh.New(s.GitHubAPIURL, nil)
 	if err != nil {
@@ -200,7 +246,9 @@ func runServeRole(ctx context.Context, s settings.Settings, stdout io.Writer) er
 	}
 	go manager.run(ctx)
 
-	apiHandler := httpapi.NewServer(pool, httpapi.DefaultOptions()).Handler()
+	httpOpts := httpapi.DefaultOptions()
+	httpOpts.OAuth = oauthClient
+	apiHandler := httpapi.NewServer(pool, httpOpts).Handler()
 	root := serveRootHandler(apiHandler, manager)
 
 	listener, err := net.Listen("tcp", s.ListenAddr)

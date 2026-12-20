@@ -18,14 +18,18 @@ func TestS_47_2_UnbackedOperationsDeclareNotImplemented(t *testing.T) {
 		enum[c] = true
 	}
 	backed := map[string]bool{
-		"streamEvents": true,
-		"listPRs":      true,
-		"getPR":        true,
-		"getDecision":  true,
-		"beginSignIn":  true,
-		"finishSignIn": true,
-		"getSession":   true,
-		"endSession":   true,
+		"streamEvents":           true,
+		"listPRs":                true,
+		"getPR":                  true,
+		"getDecision":            true,
+		"beginSignIn":            true,
+		"finishSignIn":           true,
+		"getSession":             true,
+		"endSession":             true,
+		"beginEnrollGitHubLink":  true,
+		"finishEnrollGitHubLink": true,
+		"redeemEnrollInvite":     true,
+		"finishEnroll":           true,
 	}
 	ops := specOperations(t)
 	if len(ops) != 22 {
