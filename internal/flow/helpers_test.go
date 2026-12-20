@@ -45,6 +45,7 @@ type flowOptions struct {
 	clock       func() time.Time
 	startQueues bool
 	noRuleset   bool
+	maxCommits  int
 }
 
 type flowEnv struct {
@@ -183,13 +184,14 @@ func newEnv(t *testing.T, opts flowOptions) *flowEnv {
 	}
 	liveLog := flow.LiveLog(producer)
 	ingestSvc, err := ingest.New(ingest.Options{
-		Org:    "acme",
-		Github: ghClient,
-		Tokens: ingest.SignerTokenSource{Client: signerClient},
-		Blobs:  blobs,
-		Pool:   appPool,
-		Log:    liveLog,
-		Clock:  opts.clock,
+		Org:        "acme",
+		Github:     ghClient,
+		Tokens:     ingest.SignerTokenSource{Client: signerClient},
+		Blobs:      blobs,
+		Pool:       appPool,
+		Log:        liveLog,
+		Clock:      opts.clock,
+		MaxCommits: opts.maxCommits,
 	})
 	if err != nil {
 		t.Fatalf("ingest.New: %v", err)

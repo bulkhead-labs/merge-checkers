@@ -214,7 +214,7 @@ func genInput(r *rand.Rand, allowInvalid bool) Input {
 	if allowInvalid && r.IntN(24) == 0 {
 		initiators = append(initiators, maxJCSInteger+1)
 	}
-	s := Subject{Key: key, PR: pr, Class: cls, Initiators: initiators}
+	s := Subject{Key: key, PR: pr, Class: cls, Initiators: initiators, InitiatorsComplete: r.IntN(2) == 0}
 	id := DecisionID(key)
 
 	var verdicts []Verdict

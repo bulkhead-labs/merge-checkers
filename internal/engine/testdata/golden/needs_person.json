@@ -50,7 +50,8 @@
       },
       "pr": 7,
       "class": "ordinary",
-      "initiators": null
+      "initiators": null,
+      "initiators_complete": true
     },
     "verdicts": [
       {

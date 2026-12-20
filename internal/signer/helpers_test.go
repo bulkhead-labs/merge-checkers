@@ -121,14 +121,15 @@ func basePolicy() engine.Policy {
 
 func defaultSnapshot(repo string, pr int64, head, base string) facts.PRSnapshot {
 	return facts.PRSnapshot{
-		Repo:       repo,
-		PR:         pr,
-		Head:       head,
-		Base:       base,
-		Entries:    []facts.SnapshotEntry{{Status: "modified", Path: "docs/readme.md"}},
-		Links:      []facts.SnapshotLink{},
-		Complete:   true,
-		Initiators: []int64{101},
+		Repo:               repo,
+		PR:                 pr,
+		Head:               head,
+		Base:               base,
+		Entries:            []facts.SnapshotEntry{{Status: "modified", Path: "docs/readme.md"}},
+		Links:              []facts.SnapshotLink{},
+		Complete:           true,
+		Initiators:         []int64{101},
+		InitiatorsComplete: true,
 	}
 }
 

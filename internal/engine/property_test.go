@@ -407,6 +407,9 @@ func refOutcome(in Input) (Outcome, bool) {
 
 func refCountedReleaseExists(in Input) bool {
 	s := in.Subject
+	if !in.Policy.Release.AllowInitiators && !s.InitiatorsComplete {
+		return false
+	}
 	id := DecisionID(s.Key)
 	var maxAt int64
 	if len(in.Verdicts) > 0 {
@@ -523,6 +526,48 @@ func checkP8(in Input) string {
 	return ""
 }
 
+func checkP9(in Input) string {
+	d1 := Decide(in.Policy, in.Verdicts, in.Releases, in.Subject)
+	flipped := cloneInput(in)
+	flipped.Subject.InitiatorsComplete = !flipped.Subject.InitiatorsComplete
+	d2 := Decide(flipped.Policy, flipped.Verdicts, flipped.Releases, flipped.Subject)
+	if d1.Outcome != d2.Outcome || d1.Valid != d2.Valid || d1.Complete != d2.Complete ||
+		d1.Releasable != d2.Releasable {
+		return fmt.Sprintf("flipping InitiatorsComplete changed summary: %+v vs %+v", d1, d2)
+	}
+	if !reflect.DeepEqual(d1.Reasons, d2.Reasons) {
+		return fmt.Sprintf("flipping InitiatorsComplete changed Reasons: %+v vs %+v", d1.Reasons, d2.Reasons)
+	}
+	if !reflect.DeepEqual(d1.Verdicts, d2.Verdicts) {
+		return "flipping InitiatorsComplete changed Verdicts"
+	}
+	if d1.Outcome == OutcomeApproved && d1.Passes() != d2.Passes() {
+		return fmt.Sprintf("flipping InitiatorsComplete changed Passes for approved: %v vs %v", d1.Passes(), d2.Passes())
+	}
+	return ""
+}
+
+func checkP10(in Input) string {
+	cand := cloneInput(in)
+	cand.Subject.InitiatorsComplete = false
+	if cand.Policy.Release.AllowInitiators {
+		return ""
+	}
+	d := Decide(cand.Policy, cand.Verdicts, cand.Releases, cand.Subject)
+	if d.Released {
+		return "incomplete initiators released the decision"
+	}
+	for _, rr := range d.Releases {
+		if rr.Counted {
+			return fmt.Sprintf("incomplete initiators counted release %q", rr.Nonce)
+		}
+	}
+	if d.Outcome != OutcomeApproved && d.Passes() {
+		return fmt.Sprintf("incomplete initiators passed non-approved outcome %v", d.Outcome)
+	}
+	return ""
+}
+
 const propertySeeds = 500
 
 func runProperty(t *testing.T, name string, base uint64, check func(Input) string) {
@@ -547,6 +592,12 @@ func TestS_11_5_Property_P5(t *testing.T) { runProperty(t, "P5", 110500, checkP5
 func TestS_11_5_Property_P6(t *testing.T) { runProperty(t, "P6", 110600, checkP6) }
 func TestS_11_5_Property_P7(t *testing.T) { runProperty(t, "P7", 110700, checkP7) }
 func TestS_11_5_Property_P8(t *testing.T) { runProperty(t, "P8", 110800, checkP8) }
+func TestS_49_3_Property_InitiatorsCompleteDoesNotChangeOutcome(t *testing.T) {
+	runProperty(t, "P9", 490100, checkP9)
+}
+func TestS_49_3_Property_IncompleteInitiatorsNeverCount(t *testing.T) {
+	runProperty(t, "P10", 490200, checkP10)
+}
 
 func runFuzzProperty(f *testing.F, check func(Input) string) {
 	f.Add([]byte("engine-seed-1"))

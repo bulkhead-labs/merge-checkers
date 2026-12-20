@@ -62,6 +62,7 @@ type envOptions struct {
 	clockMu     *sync.Mutex
 	tokenSource ingest.TokenSource
 	serviceOpts func(*ingest.Options)
+	maxCommits  int
 }
 
 func newEnv(t *testing.T, opts envOptions) *testEnv {
@@ -134,6 +135,9 @@ func newEnv(t *testing.T, opts envOptions) *testEnv {
 		Tokens: tokSource,
 		Blobs:  blobs,
 		Pool:   appPool,
+	}
+	if opts.maxCommits > 0 {
+		sopts.MaxCommits = opts.maxCommits
 	}
 	if opts.clock != nil {
 		clk := opts.clock

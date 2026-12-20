@@ -177,10 +177,11 @@ func TestS_22_5_StaleRequestsPostNothing(t *testing.T) {
 	newHead := strings.Repeat("f", 40)
 	snap := facts.PRSnapshot{
 		Repo: "app", PR: int64(pr), Head: newHead, Base: e.baseSHA,
-		Entries:    []facts.SnapshotEntry{{Status: "added", Path: "docs/a.md"}},
-		Links:      []facts.SnapshotLink{},
-		Complete:   true,
-		Initiators: []int64{1},
+		Entries:            []facts.SnapshotEntry{{Status: "added", Path: "docs/a.md"}},
+		Links:              []facts.SnapshotLink{},
+		Complete:           true,
+		Initiators:         []int64{1},
+		InitiatorsComplete: true,
 	}
 	tx, err := e.appPool.Begin(ctx)
 	if err != nil {

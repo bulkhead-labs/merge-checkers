@@ -62,7 +62,8 @@ boundary against a database writer.
   "entries": [{"status": "modified", "path": "docs/readme.md", "previous_path": ""}],
   "links": [{"side": "head", "path": ".github/workflows/x.yml", "target": "../../scripts/x.yml"}],
   "complete": true,
-  "initiators": [101]
+  "initiators": [101],
+  "initiators_complete": true
 }
 ```
 
@@ -77,6 +78,16 @@ boundary against a database writer.
   under a protected path. `initiators` are the GitHub ids of authors, pushers
   and approvers; the signer never takes them from the request. The latest
   snapshot for `(repo, pr)` is current.
+- `initiators_complete` is a JSON boolean: `true` only when every commit page
+  and every review page was read in full; `false` when the PR has more than
+  250 commits or `MaxCommits`, a commit page was left over, or commit or review
+  pagination stopped at the 100-page bound with more pages pending. The signer
+  reads it from the snapshot (never from `pr.input`) and copies it into
+  `engine.Subject` through `facts.NewSubject`. The payload has exactly nine
+  fields; `complete` and `initiators_complete` must be JSON booleans, so a
+  missing, `null` or non-boolean value is rejected. Old snapshot rows without
+  `initiators_complete` fail closed, so pre-v0.1 dev stacks are recreated with
+  `mc dev stop --remove`.
 
 ### `verdict.recorded`
 
@@ -129,9 +140,10 @@ boundary against a database writer.
 - `readable=false` whenever the diff was too large, unavailable or binary, the
   merge base was unavailable, a base file is `too_large`, `budget` or
   `binary`, or `complete=false`. Model checks wait on `readable=false` and
-  never pass unseen input. `initiators_truncated` (more than 250 commits)
-  records that the initiator list may be incomplete without making the changed
-  file list incomplete.
+  never pass unseen input. `initiators_truncated` mirrors
+  `pr.snapshot.initiators_complete=false` (more than 250 commits or
+  `MaxCommits`, or commit/review pagination cut short) without making the
+  changed file list incomplete.
 - This fact is separate from the signer-read facts above: the signer never
   reads `pr.input`.
 

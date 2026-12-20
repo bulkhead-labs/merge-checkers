@@ -77,7 +77,7 @@ func TestS_11_6_RecomputeFromSerializedInput(t *testing.T) {
 			t.Errorf("%s: decision not stable across input round-trip", path)
 		}
 	}
-	for _, name := range []string{"approved", "held_by_deny", "held_by_error", "needs_person", "released", "release_refused"} {
+	for _, name := range []string{"approved", "held_by_deny", "held_by_error", "needs_person", "released", "release_refused", "release_refused_initiators_incomplete"} {
 		if !seen[name] {
 			t.Errorf("missing golden vector %q", name)
 		}

@@ -52,7 +52,8 @@
       "class": "ordinary",
       "initiators": [
         101
-      ]
+      ],
+      "initiators_complete": true
     },
     "verdicts": [
       {

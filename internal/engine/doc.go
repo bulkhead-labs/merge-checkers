@@ -5,10 +5,13 @@
 // and no package-level mutable state. The app and the signer import this same
 // package, so they cannot disagree about an outcome.
 //
-// Every Go zero value is the strict one: OutcomeHeld, VerdictError and
-// ModeRequired. Any input Decide cannot validate yields OutcomeHeld with
-// Valid false and is never releasable or passing. A release never edits a
-// verdict: Outcome is computed from verdicts alone, and Released is separate.
+// Every Go zero value is the strict one: OutcomeHeld, VerdictError,
+// ModeRequired and an incomplete initiator list. Any input Decide cannot
+// validate yields OutcomeHeld with Valid false and is never releasable or
+// passing. A release never edits a verdict: Outcome is computed from verdicts
+// alone, and Released is separate. An incomplete initiator list refuses every
+// release with initiators_incomplete unless the policy turns the initiator rule
+// off.
 //
 // Signature verification is the caller's job (WebAuthn assertion, nonce
 // single-use and expiry against the verifier's clock). The engine checks the

@@ -182,10 +182,11 @@ func TestS_14_5_RealSignerProcessLeakScan(t *testing.T) {
 		events.Draft{Type: facts.TypePolicyVersion, Actor: "ingest", Subject: ph, Payload: facts.PolicyVersion{Policy: p}},
 		events.Draft{Type: facts.TypePRSnapshot, Actor: "ingest", Subject: "app#1", Payload: facts.PRSnapshot{
 			Repo: "app", PR: 1, Head: headSHA, Base: baseSHA,
-			Entries:    []facts.SnapshotEntry{{Status: "modified", Path: "docs/readme.md"}},
-			Links:      []facts.SnapshotLink{},
-			Complete:   true,
-			Initiators: []int64{101},
+			Entries:            []facts.SnapshotEntry{{Status: "modified", Path: "docs/readme.md"}},
+			Links:              []facts.SnapshotLink{},
+			Complete:           true,
+			Initiators:         []int64{101},
+			InitiatorsComplete: true,
 		}},
 		events.Draft{Type: facts.TypeVerdictRecorded, Actor: "worker", Subject: id, Payload: engine.Verdict{
 			Check: "review", Decision: id, Kind: engine.VerdictPass, At: 100, Run: "run-1",

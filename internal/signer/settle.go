@@ -127,18 +127,13 @@ func (s *Service) Settle(ctx context.Context, req SettleRequest) (SettleResponse
 	_ = tx.Rollback(ctx)
 
 	class := changeclass.Classify(in.Policy, in.Snapshot)
-	subject := engine.Subject{
-		Key: engine.Key{
-			Org:        req.Org,
-			Repo:       req.Repo,
-			Head:       req.Head,
-			Base:       req.Base,
-			PolicyHash: req.PolicyHash,
-		},
-		PR:         req.PR,
-		Class:      class,
-		Initiators: append([]int64(nil), in.Snapshot.Initiators...),
-	}
+	subject := facts.NewSubject(engine.Key{
+		Org:        req.Org,
+		Repo:       req.Repo,
+		Head:       req.Head,
+		Base:       req.Base,
+		PolicyHash: req.PolicyHash,
+	}, req.PR, class, in.Snapshot)
 	d := engine.Decide(in.Policy, in.Verdicts, releases, subject)
 	conclusion, title := conclusionFor(d, req.DecisionID)
 	run, err := s.postCheckRun(ctx, req, conclusion, title, checkSummary(req.DecisionID, d.Reasons))
