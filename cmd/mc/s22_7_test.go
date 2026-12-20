@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -27,6 +29,57 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/secrets/sopsage"
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
 )
+
+type secretScanReporter interface {
+	Errorf(format string, args ...any)
+}
+
+// scanTreeForSecret walks root for mark and then re-reads
+// ghfake/state.json, which ghfake rewrites through a temp file and rename.
+// An entry that vanished (fs.ErrNotExist) is skipped because a file that is
+// gone holds nothing at rest; any other error is returned. A file holding
+// mark is reported through t.
+func scanTreeForSecret(t secretScanReporter, root string, mark []byte, readFile func(string) ([]byte, error)) error {
+	if readFile == nil {
+		readFile = os.ReadFile
+	}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if d.IsDir() || !d.Type().IsRegular() {
+			return nil
+		}
+		data, err := readFile(path)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if bytes.Contains(data, mark) {
+			t.Errorf("webhook secret found in stack file %s", path)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// The rename target must exist, and reading it after the walk means
+	// whatever a vanished temp file held is scanned (or a newer version).
+	statePath := filepath.Join(root, "ghfake", "state.json")
+	data, err := readFile(statePath)
+	if err != nil {
+		return fmt.Errorf("read ghfake state.json for secret scan: %w", err)
+	}
+	if bytes.Contains(data, mark) {
+		t.Errorf("webhook secret found in stack file %s", statePath)
+	}
+	return nil
+}
 
 func TestS_22_7_RealStackFlowWebhookAndSecrets(t *testing.T) {
 	sf := devstacktest.Start(t, devstacktest.Options{})
@@ -260,23 +313,7 @@ func TestS_22_7_RealStackFlowWebhookAndSecrets(t *testing.T) {
 		t.Fatalf("webhook secret is unexpectedly short")
 	}
 	secretMark := []byte(secret)
-	err = filepath.Walk(sf.StackDir, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		if info.IsDir() || !info.Mode().IsRegular() {
-			return nil
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if bytes.Contains(data, secretMark) {
-			t.Errorf("webhook secret found in stack file %s", path)
-		}
-		return nil
-	})
-	if err != nil {
+	if err := scanTreeForSecret(t, sf.StackDir, secretMark, nil); err != nil {
 		t.Fatalf("scan stack dir: %v", err)
 	}
 	// Check the supervisor and every role process environment/cmdline.

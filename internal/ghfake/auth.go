@@ -150,14 +150,13 @@ func (f *Fake) verifyJWT(token string, now time.Time) (int64, *apiError) {
 		return 0, refusalBadJWT
 	}
 	nowUnix := now.Unix()
-	// iat may be up to 60s in the past (small future skew tolerated).
-	if iat < nowUnix-60 || iat > nowUnix+60 {
+	// GitHub's App JWT time rules: exp must be in the future and at most 10
+	// minutes ahead; iat may be up to 60s ahead; an older iat is fine while
+	// exp holds.
+	if exp <= nowUnix || exp > nowUnix+600 {
 		return 0, refusalBadJWT
 	}
-	if exp <= nowUnix {
-		return 0, refusalBadJWT
-	}
-	if exp <= iat || exp-iat > 600 {
+	if iat > nowUnix+60 || exp <= iat {
 		return 0, refusalBadJWT
 	}
 
