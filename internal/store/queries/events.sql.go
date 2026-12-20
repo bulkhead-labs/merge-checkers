@@ -10,6 +10,50 @@ import (
 	"time"
 )
 
+const eventsByTypeSubject = `-- name: EventsByTypeSubject :many
+SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+FROM public.events
+WHERE org_id = $1 AND type = $2 AND subject = $3
+ORDER BY seq ASC
+`
+
+type EventsByTypeSubjectParams struct {
+	OrgID   string
+	Type    string
+	Subject string
+}
+
+func (q *Queries) EventsByTypeSubject(ctx context.Context, arg EventsByTypeSubjectParams) ([]Event, error) {
+	rows, err := q.db.Query(ctx, eventsByTypeSubject, arg.OrgID, arg.Type, arg.Subject)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Event
+	for rows.Next() {
+		var i Event
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.Seq,
+			&i.At,
+			&i.Type,
+			&i.Actor,
+			&i.Subject,
+			&i.Writer,
+			&i.Body,
+			&i.PrevHash,
+			&i.Hash,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const eventsPage = `-- name: EventsPage :many
 SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
 FROM public.events
@@ -108,6 +152,69 @@ func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) error 
 		arg.Hash,
 	)
 	return err
+}
+
+const latestEventByType = `-- name: LatestEventByType :one
+SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+FROM public.events
+WHERE org_id = $1 AND type = $2
+ORDER BY seq DESC
+LIMIT 1
+`
+
+type LatestEventByTypeParams struct {
+	OrgID string
+	Type  string
+}
+
+func (q *Queries) LatestEventByType(ctx context.Context, arg LatestEventByTypeParams) (Event, error) {
+	row := q.db.QueryRow(ctx, latestEventByType, arg.OrgID, arg.Type)
+	var i Event
+	err := row.Scan(
+		&i.OrgID,
+		&i.Seq,
+		&i.At,
+		&i.Type,
+		&i.Actor,
+		&i.Subject,
+		&i.Writer,
+		&i.Body,
+		&i.PrevHash,
+		&i.Hash,
+	)
+	return i, err
+}
+
+const latestEventByTypeSubject = `-- name: LatestEventByTypeSubject :one
+SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+FROM public.events
+WHERE org_id = $1 AND type = $2 AND subject = $3
+ORDER BY seq DESC
+LIMIT 1
+`
+
+type LatestEventByTypeSubjectParams struct {
+	OrgID   string
+	Type    string
+	Subject string
+}
+
+func (q *Queries) LatestEventByTypeSubject(ctx context.Context, arg LatestEventByTypeSubjectParams) (Event, error) {
+	row := q.db.QueryRow(ctx, latestEventByTypeSubject, arg.OrgID, arg.Type, arg.Subject)
+	var i Event
+	err := row.Scan(
+		&i.OrgID,
+		&i.Seq,
+		&i.At,
+		&i.Type,
+		&i.Actor,
+		&i.Subject,
+		&i.Writer,
+		&i.Body,
+		&i.PrevHash,
+		&i.Hash,
+	)
+	return i, err
 }
 
 const listOrgs = `-- name: ListOrgs :many

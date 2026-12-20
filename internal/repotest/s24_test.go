@@ -108,6 +108,7 @@ func TestS_24_4_DevstackOnlyFromCmdMcAndSettingsHasNoSecrets(t *testing.T) {
 		"SignerURL":       true,
 		"SecretsDir":      true,
 		"AgeIdentityFile": true,
+		"GitHubAppID":     true,
 	}
 	foundStruct := false
 	for _, decl := range file.Decls {

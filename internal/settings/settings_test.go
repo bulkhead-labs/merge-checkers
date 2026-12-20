@@ -14,6 +14,7 @@ func TestS_24_4_SettingsLoadAndEnviron(t *testing.T) {
 		EnvSignerURL:       "http://127.0.0.1:20003/",
 		EnvSecretsDir:      "/stack/secrets",
 		EnvAgeIdentityFile: "/stack/keys/signer.agekey",
+		EnvGitHubAppID:     "12345",
 	}
 	got := Load(func(name string) string { return env[name] })
 	if got.DatabaseURL != env[EnvDatabaseURL] ||
@@ -21,7 +22,8 @@ func TestS_24_4_SettingsLoadAndEnviron(t *testing.T) {
 		got.GitHubAPIURL != env[EnvGitHubAPIURL] ||
 		got.SignerURL != env[EnvSignerURL] ||
 		got.SecretsDir != env[EnvSecretsDir] ||
-		got.AgeIdentityFile != env[EnvAgeIdentityFile] {
+		got.AgeIdentityFile != env[EnvAgeIdentityFile] ||
+		got.GitHubAppID != env[EnvGitHubAppID] {
 		t.Fatalf("Load returned %+v", got)
 	}
 
@@ -59,6 +61,7 @@ func TestS_24_4_SettingsHaveNoSecretFields(t *testing.T) {
 		"SignerURL":       true,
 		"SecretsDir":      true,
 		"AgeIdentityFile": true,
+		"GitHubAppID":     true,
 	}
 	if typ.NumField() != len(want) {
 		t.Fatalf("Settings has %d fields, want %d", typ.NumField(), len(want))

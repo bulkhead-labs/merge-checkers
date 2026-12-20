@@ -51,6 +51,7 @@ borrow its ideas for large diffs.
 cmd/mc/              one binary: all roles and the CLI
 internal/engine/     Decide(): pure function, shared by app and signer
 internal/{api,mcp,signer,github,doctor,webauthn,checks,models,events,store,alerts}
+internal/{facts,changeclass}  decision fact loader and pure path-to-class mapper
 internal/secrets/    SOPS+age read path; sopsage/ is the only SOPS importer (linked only by cmd/mc); appkey/ the JWTSigner seam
 internal/audit/      mc audit verify: walks the chain and head
 internal/store/queries/  sqlc output (committed); storetest/ shares pgtest Options
@@ -99,16 +100,42 @@ posts a pass only for a decision it recomputes itself.
 | `egress` | per-service allowlists | the outside, for the others |
 | `caddy` (optional) | TLS | inbound only |
 
-- **The signer** answers two calls on the internal network.
-  `mint-read-token(repo, purpose)` returns an installation token cut down to
-  what that purpose needs: for ingest, contents, pull requests and members
-  read; for doctor, administration and organization administration read as
-  well. Never checks write. `settle(decision)` reloads the events, builds the
-  engine input from them (never from the settle request), recomputes the
-  decision with the same `engine` package, verifies the WebAuthn release
-  assertions, and posts the check run only if `Decide(...).Passes()` and the
-  decision id equals the one it was asked to settle. Its database role reads
-  everything and can only append events.
+- **The signer** (`mc signer`, loopback only) answers two JSON calls on the
+  internal network, `POST /internal/v1/mint-read-token` and
+  `POST /internal/v1/settle`; v0.1 has no caller authentication, since the
+  internal network is the boundary (enforced in M4). The typed internal client
+  stays out of `/v1`. It boots with required non-secret settings
+  (`MC_DATABASE_URL`, `MC_LISTEN_ADDR`, `MC_GITHUB_API_URL`,
+  `MC_SECRETS_DIR`, `MC_AGE_IDENTITY_FILE`, `MC_GITHUB_APP_ID`), loads the App
+  key only through the encrypted secrets path, destroys the bundle and PEM
+  copy after parsing, connects only as `mc_signer` (it refuses another
+  session user) and never links SOPS itself.
+  `mint-read-token(repo, purpose)` uses a fixed table and nothing else: for
+  ingest, contents, pull requests and members read; for doctor, administration
+  and organization administration read as well. Never checks write. It limits
+  the token to that one repository and refuses the token unless the returned
+  permissions match the request (only an added `metadata:read` is allowed; any
+  broader permission, write or checks permission fails).
+  `settle(decision)` carries identifiers only (`org`, `repo`, `pr`, `head`,
+  `base`, `policy_hash`, `decision_id`) and rejects unknown fields. It loads
+  the current policy, latest snapshot, verdicts and releases in one
+  `REPEATABLE READ, READ ONLY` transaction, checks every loaded row's hash,
+  copied columns, writer and strict payload (`docs/spec/decision-events.md`),
+  builds the engine input from those facts (never from the request), including
+  the change class from policy paths and the snapshot, recomputes with the
+  same `engine` package, and verifies releases through the `ReleaseVerifier`
+  seam (M1's verifier accepts no signatures; M2 plugs WebAuthn in there). A
+  request whose policy hash, head or base is not current is stale: 409 and
+  nothing posted. It posts `merge-checkers` with its own single-repo
+  `checks:write` token (never returned), `status: completed` and `external_id`
+  equal to the decision id. Conclusion is `success` only if
+  `Decide(...).Passes()` and the decision id matches; held, pending,
+  needs-person, invalid, load and recomputation failures on a current key all
+  post `failure`, never `neutral`, with fixed minimal titles (`Approved`,
+  `Released`, `Held`, `Pending`, `Needs a person`, `Error`) and a summary with
+  the decision id and reason codes. After posting it appends a
+  `signer.settled` fact as `mc_signer`. Its database role reads everything and
+  can only append events.
 - **The webhook receiver** treats a delivery as a trigger: it checks the
   signature, then re-reads the PR from the API. A reconciler polls open PRs
   with ETags (a 304 doesn't count against the rate limit), so a lost delivery
@@ -186,6 +213,15 @@ people query are projections written in the same transaction.
   the roles LOGIN without passwords and fails closed on privileged attributes
   or membership in `mc_owner`. Signer-written facts need no projection table,
   so the signer still writes nothing but events.
+- **Decision facts:** `policy.version`, `pr.snapshot`, `verdict.recorded` and
+  `release.recorded` are written by `mc_app`; `signer.settled` is written by
+  `mc_signer`. The envelope, exact payload fields and writers are in
+  [`docs/spec/decision-events.md`](spec/decision-events.md), and migration
+  `00002` adds the additive `events(org_id, type, subject)` index the signer's
+  fact loader uses. For every loaded row the signer checks
+  `hash == sha256(prev_hash || body)`, strict body decode, copied columns and
+  the expected writer; any failure is an error, never a skip. A settle does
+  not walk the whole chain (`mc audit verify` does).
 - **Projections** are ordinary tables written by projectors inside the append
   transaction; a projector failure rolls the whole append back. A test replays
   the log through the same verifying reader into empty tables and compares,
@@ -252,6 +288,16 @@ runs against `ghfake`, a local fake of GitHub, and real GitHub every night.
   read, administration read, organization administration read, and merge
   queues read if `merge_group` events need it (to confirm in GitHub's docs).
   Nothing else.
+- **Client (`internal/github`):** wraps go-github behind an explicit API base
+  URL (`MC_GITHUB_API_URL`) with no fallback to api.github.com, validates and
+  normalizes the URL, refuses redirects, sets timeouts and caps response
+  sizes. Its App client signs a fresh JWT through `appkey.JWTSigner` and
+  refuses an empty or nil permission map (GitHub would inherit every grant).
+  The signer mints read tokens from the fixed purpose table (`ingest`:
+  contents, pull requests and members read; `doctor` adds administration and
+  organization administration read; both one repository, metadata read only
+  besides) and its own settle token with only `checks:write`; a returned
+  permission outside the request fails closed. #15 extends this package.
 - **The check** has a stable name, `merge-checkers`; `mc enforce` makes it
   required in a ruleset pinned to the App's integration id, with an empty
   bypass list.
@@ -373,7 +419,9 @@ exact action, checked by the app and again by the signer.
   credential)` row in the store) and fresh against the verifier's own clock
   (`now <= expires`); `usable_after`, backup-eligible, the AAGUID against the
   bundled MDS3 and the person's linked GitHub id all come from the event log,
-  never from the request.
+  never from the request. This verification plugs into the signer's
+  `ReleaseVerifier` seam during settle (M2); M1's verifier accepts no
+  signatures, so a release fact alone can never pass a held decision.
 - **What the engine checks (pure):** the action binding (`action == release`,
   org, repo, PR, head, base and policy hash equal the decision key, decision id
   matches); a non-empty nonce not shared with a release for a different action
@@ -480,10 +528,17 @@ recovery.
   MAC in constant time. `sopsage` is the only importer of `getsops/sops`;
   only `cmd/mc` links it, through an in-process age-only key service.
   `appkey.JWTSigner` is the sign-this-JWT seam that the v0.5 KMS keyslot
-  fills, and the signer file holds only the App private key. In dev and tests
+  fills, and the signer file holds only the App private key. The signer boot
+  path is `secrets.LoadIdentityFile` → `sopsage.Load` →
+  `appkey.FromPEM`, then clears the PEM copy and destroys the bundle so only
+  the signer seam stays in memory; missing `MC_SECRETS_DIR`,
+  `MC_AGE_IDENTITY_FILE`, `MC_GITHUB_APP_ID` or any other required setting
+  fails start (there is no default key path or GitHub URL). In dev and tests
   every role runs as one OS user, so mode 0600 keeps key files from other
-  users, not from other roles; #14 and #24 reuse the leak scanner on real role
-  processes.
+  users, not from other roles; #14 and #24 run the leak scanner over the real
+  role processes and state directory. ghfake's `state.json` holds only public
+  App keys and token hashes; its public-key PEM header is the one non-secret
+  header the dev stack allows.
 - **What it doesn't stop:** root on a running host, where secrets sit in
   memory. The self-host risk statement says so.
 
@@ -648,11 +703,16 @@ variables and print a ready line.
   dev App. Tests and `devstacktest` find ports only through this file.
 - **Role settings:** `internal/settings` defines the non-secret settings roles
   read from env: `MC_DATABASE_URL`, `MC_LISTEN_ADDR`, `MC_GITHUB_API_URL`,
-  `MC_SIGNER_URL`, `MC_SECRETS_DIR` and `MC_AGE_IDENTITY_FILE`. A child's
-  environment is an allowlist only: `PATH`, `HOME`, `TMPDIR`, `LANG`,
-  `XDG_RUNTIME_DIR`, `XDG_CACHE_HOME`, plus the `MC_*` settings for that role.
-  The supervisor's own environment (tokens, model keys) is never inherited,
-  and no secret goes in env or argv.
+  `MC_SIGNER_URL`, `MC_SECRETS_DIR`, `MC_AGE_IDENTITY_FILE` and
+  `MC_GITHUB_APP_ID`. A child's environment is an allowlist only: `PATH`,
+  `HOME`, `TMPDIR`, `LANG`, `XDG_RUNTIME_DIR`, `XDG_CACHE_HOME`, plus the
+  `MC_*` settings for that role. The supervisor's own environment (tokens,
+  model keys) is never inherited, and no secret goes in env or argv. On start
+  the dev database is prepared and migrated (`store.EnsureRoles`,
+  `PrepareDatabase`, goose as `mc_owner`), and each role gets its own DSN:
+  `signer` connects as `mc_signer`; `serve` and `worker` as `mc_app`; only
+  `signer` gets `MC_SECRETS_DIR`, `MC_AGE_IDENTITY_FILE` and
+  `MC_GITHUB_APP_ID`.
 - **Dev signer key:** on first start with the signer role, `cmd/mc` generates
   an age identity (`keys/signer.agekey`, 0600) and an RSA App key in memory,
   seals the key with the SOPS sealer into `secrets/signer.sops.yaml`, registers
@@ -685,8 +745,8 @@ variables and print a ready line.
   stops the whole stack with exit 1; there is no restart loop. `--roles
   serve,worker,signer` is the default, `--roles none` runs Postgres and ghfake
   only, and only known role names are accepted, never arbitrary commands.
-  Until the role commands land, default `mc dev` fails clearly on the first
-  stub. `mc dev ghfake` is unchanged.
+  The `signer` role is real now; default `mc dev` still fails clearly on the
+  first remaining stub (`worker`). `mc dev ghfake` is unchanged.
 - **Egress and platform:** dev omits `egress`: the design egress refuses plain
   HTTP and loopback, but ghfake is plain HTTP on loopback, and adding a dev
   exception would be a dev-mode branch. Dev also has no network isolation to
@@ -822,6 +882,11 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-19 | `engine.Policy` gains `class_paths` (sensitive and privileged root-anchored path prefixes) inside `policy_hash`; the empty map is omitted so existing hashes and golden vectors stay byte-identical | #14 (coordinator accepted): the policy holds change classes and paths from the design, and changing a path must produce a new decision key |
+| 2026-12-19 | Decision fact event types `policy.version`, `pr.snapshot`, `verdict.recorded`, `release.recorded` and signer fact `signer.settled`, specified in `docs/spec/decision-events.md`, plus additive migration `00002` indexing `events(org_id, type, subject)` | #14 (coordinator accepted): the design says the signer reloads events but did not name the fact shapes; #15 and #22 reuse this contract |
+| 2026-12-19 | A stale settle (request policy hash/head/base not current) returns 409 and posts nothing; a missing current policy or snapshot returns 404 and posts nothing | #14 (coordinator accepted): strict reading of "a moved base or a new policy gets a fresh decision"; a replay must not put success back on the same head |
+| 2026-12-19 | Signer check-run text is minimal and fixed (`Approved`, `Released`, `Held`, `Pending`, `Needs a person`, `Error`, summary with decision id and reason codes) and never `neutral`; settle failures post `failure` | #14 (coordinator accepted): #22 owns final wording; ghfake counts `neutral` as passing, so a hold must be `failure` |
+| 2026-12-19 | `MC_GITHUB_APP_ID` joins the non-secret `MC_*` settings; `mc dev` prepares/migrates the dev database, gives each role its own database user DSN and passes the App id to the signer | #14: the signer needs its non-secret App id, and roles connect as least-privilege `mc_signer` / `mc_app` |
 | 2026-12-19 | CI runs `make race` only on pushes to `main`; the `check` job cap goes to 20 minutes with 10-minute caps per make step | #34: PR #31 finished check and race green but was cancelled at 10:00 during the post-job cache save; PR runs halve in length and cost, and `main` still runs the race detector |
 | 2026-12-19 | Ruleset `main` requires the `check` job, pinned to GitHub Actions (15368), bypass list empty | #6 S-1/S-2: CI exists now; pinned for the same reason `mc enforce` pins |
 | 2026-12-19 | `events` stores the canonical JCS bytes (`body`) as the hash preimage instead of a `payload jsonb` column, and adds `writer` | #10: jsonb rewrites numbers and key order; `writer` binds signer facts to the signer's role |
