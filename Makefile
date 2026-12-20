@@ -3,11 +3,11 @@ SHELL := bash
 .NOTPARALLEL:
 export CGO_ENABLED := 0
 
-.PHONY: check fmt-check vet openapi sqlc sqlc-check api-gen api-check test e2e fmt build race help
+.PHONY: check fmt-check vet openapi sqlc sqlc-check api-gen api-check web-deps web web-api-gen web-check test e2e fmt build race help
 
 OAPI_CODEGEN := github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.9.0
 
-check: fmt-check vet openapi sqlc-check api-check test
+check: fmt-check vet openapi sqlc-check api-check web-check test
 
 fmt-check:
 	@echo "==> fmt"
@@ -50,6 +50,34 @@ api-check:
 		exit 1; \
 	fi
 
+web-deps:
+	@echo "==> web-deps"
+	@cd web && npm ci --ignore-scripts --no-audit --no-fund
+
+web: web-deps
+	@echo "==> web"
+	@cd web && npm run build
+	@mkdir -p internal/webui/assets
+	@rm -rf internal/webui/assets/assets internal/webui/assets/index.html
+	@cp web/dist/index.html internal/webui/assets/index.html
+	@cp -R web/dist/assets internal/webui/assets/assets
+
+web-api-gen: web-deps
+	@echo "==> web-api-gen"
+	@cd web && npm run api:gen
+
+web-check: web-deps
+	@echo "==> web-check"
+	@tmp="$$(mktemp)"; trap 'rm -f "$$tmp"' EXIT; \
+	(cd web && ./node_modules/.bin/openapi-typescript ../api/openapi.yaml -o "$$tmp"); \
+	if ! cmp -s "$$tmp" web/src/api/schema.d.ts; then \
+		echo "generated TypeScript API types are out of date; run make web-api-gen"; \
+		diff -u web/src/api/schema.d.ts "$$tmp" || true; \
+		exit 1; \
+	fi
+	@cd web && npm run typecheck
+	@cd web && npm run test
+
 test:
 	@echo "==> test"
 	@go test -json ./... | go run ./internal/tools/noskip
@@ -61,7 +89,7 @@ e2e:
 fmt:
 	gofmt -w .
 
-build:
+build: web
 	@mkdir -p bin
 	@go build -trimpath -o bin/mc ./cmd/mc
 
@@ -75,10 +103,14 @@ race:
 
 help:
 	@echo "Targets:"
-	@echo "  check  run formatting, vet, OpenAPI validation, sqlc drift, oapi-codegen drift and tests"
+	@echo "  check  run formatting, vet, OpenAPI validation, sqlc drift, oapi-codegen drift, web-check and tests"
 	@echo "  sqlc   regenerate sqlc queries (pinned v1.31.1)"
 	@echo "  api-gen  regenerate the API server/models/client (pinned oapi-codegen v2.9.0)"
+	@echo "  web-deps  install UI dependencies with npm ci --ignore-scripts"
+	@echo "  web    build the Vite UI and sync it into internal/webui/assets"
+	@echo "  web-api-gen  regenerate the TypeScript API types (pinned openapi-typescript)"
+	@echo "  web-check  check TypeScript API type drift, tsc --noEmit and Vitest unit tests"
 	@echo "  e2e    run the real-stack e2e tests locally through mc dev"
 	@echo "  race   run tests with the race detector (CI-only; needs a C compiler)"
 	@echo "  fmt    rewrite Go files with gofmt"
-	@echo "  build  build bin/mc"
+	@echo "  build  build bin/mc (depends on web)"

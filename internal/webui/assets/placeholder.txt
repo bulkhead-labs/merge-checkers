@@ -1,0 +1,5 @@
+This directory is the go:embed source for the Merge Checkers UI.
+
+A clean checkout contains only this placeholder. `make web` builds the Vite
+app in web/ and copies web/dist/index.html and web/dist/assets/ here; those
+generated files are gitignored and never committed.

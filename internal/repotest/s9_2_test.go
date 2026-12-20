@@ -46,6 +46,9 @@ func newFixture(t *testing.T) string {
 		readRepoFile(t, "Makefile"),
 		"internal/api/apigen/apigen.gen.go",
 		"_api_out/apigen.gen.go")
+	// The fixture has no web/ tree or Node modules; web-check is covered by
+	// the real repo's tests, so this fixture exercises the Go check pipeline.
+	makefile = strings.Replace(makefile, " api-check web-check test", " api-check test", 1)
 	files := map[string]string{
 		"Makefile": makefile,
 		"go.mod":   "module fixture\n\ngo 1.27.5\n",
