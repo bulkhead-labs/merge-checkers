@@ -12,7 +12,7 @@ v0.1 is designed and its M1 walking skeleton is built.
 
 | Area | Status | In v0.1 |
 | --- | --- | --- |
-| [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first |
+| [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first; UI scaffold in `web/` with pinned deps, committed openapi-typescript types, typed fetch client, embedded placeholder and CSP headers |
 | [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key; ingest receiver, reconciler and the M1 flow are wired into `mc serve` and `mc worker` |
 | [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store and M1 flow projections built; River schema in goose |
 | [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE + JSON events, PR/decision read endpoints, host-only `mc token` CLI, MCP read and propose; keys never via token |
@@ -21,7 +21,7 @@ v0.1 is designed and its M1 walking skeleton is built.
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
 | [Secrets and boot](#secrets-and-boot) | In progress | SOPS files per service; TPM unattended, passphrase sealed |
 | [Deployment](#deployment) | Planned | compose, locked-down networks, optional gVisor |
-| [Build pipeline](#build-pipeline-and-the-iteration-loop) | In progress | a dedicated build VM, a worktree per task; offline loops; `mc demo` and the `make e2e` stack loop for M1 built (local); nightly real GitHub |
+| [Build pipeline](#build-pipeline-and-the-iteration-loop) | In progress | a dedicated build VM, a worktree per task; offline loops; `mc demo` and the `make e2e` stack loop for M1 built (local); `web-check` with pinned Node in the existing CI job; nightly real GitHub |
 
 Status values: Planned, In progress, Done, Deviated (with a change-log row).
 
@@ -69,10 +69,11 @@ internal/devstack/   `mc dev` supervisor: ports, children, stack.json, reclaim, 
 internal/devstack/devstacktest/  test Stack handle: start, kill -9, restart, stop, failure artifacts, stale e2e- sweep
 internal/demo/       `mc demo` walkthrough: ghfake world setup, person-side REST client, git pushes, SSE tail, narration and redaction
 internal/settings/   non-secret deployment settings roles read from MC_* env
+internal/webui/      embedded UI handler: assets/ placeholder, SPA serving, ui_not_built, CSP/security headers
 internal/tools/      small build/test helpers (noskip)
 .mc/                 gitignored per-task state (test clusters, dev stacks, Postgres data, logs, sockets, e2e artifacts)
 api/openapi.yaml     db/migrations/     db/queries/     sqlc.yaml
-web/ (SPA)           e2e/stack/ Go stack e2e (build tag `e2e`); e2e/ (Playwright) later
+web/ (SPA)           React + TypeScript Vite scaffold, committed generated API types and typed fetch client; e2e/stack/ Go stack e2e (build tag `e2e`); e2e/ (Playwright) later
 evals/seeded/        deploy/compose/    docs/ (design, process, spec/)
 scripts/             no-root developer setup
 .github/workflows/   CI
@@ -90,6 +91,21 @@ its schema ships as goose migrations `00006_river_001.sql`–`00013_river_008.sq
 (one per River schema version so each migration is atomic and the enum change
 commits before later use), generated from the pinned module's `rivermigrate`
 SQL with a drift test in `internal/queue`.
+
+The UI uses Node pinned in `.nvmrc` (also in `web/package.json` engines) and
+exact-pinned npm dependencies installed with `npm ci --ignore-scripts`. The
+pinned `openapi-typescript` dev dependency generates `web/src/api/schema.d.ts`
+from `api/openapi.yaml` (`make web-api-gen`); the generated file is committed
+and `make web-check` (part of `make check`) regenerates to a temp file and
+`cmp`s it against the committed copy, then runs `tsc --noEmit` and Vitest unit
+tests. `make web-deps` installs the packages, `make web` builds Vite and copies
+`index.html` and hashed `assets/` into `internal/webui/assets/` while keeping
+the committed `placeholder.txt`; those copies are gitignored. `make build`
+depends on `web`, while `go build`, `go vet`, `go test` and a clean checkout
+need no npm or Node: `internal/webui` embeds the placeholder, reports
+`ui_not_built` until the real build is present, and serves CSP
+`default-src 'self'; frame-ancestors 'none'` plus `X-Content-Type-Options:
+nosniff` and `Referrer-Policy: no-referrer` on every UI response.
 
 ## Architecture and trust boundaries
 
@@ -472,6 +488,21 @@ and agents can do everything except the act that needs a key.
   transaction and fails closed with `500 chain_invalid` on any unverified
   fact. No new event types or write paths were added; additive migration
   `00014` indexes `decisions(org_id, repo, pr, opened_seq DESC)`.
+- **Built in #51:** `httpapi.Server.Handler` keeps `/v1/` on the existing
+  bearer-auth API mux and sends every other non-webhook path to
+  `internal/webui`, which serves the embedded SPA from the `go:embed`
+  directory (static assets, index, and SPA fallback for extension-less client
+  routes; traversal, directory listings and unknown assets are refused). When
+  the real `index.html` is absent (a clean checkout embeds only the committed
+  placeholder) it returns an RFC 9457 `application/problem+json` with stable
+  code `ui_not_built` and status 503, `Cache-Control: no-store`, no HTML; this
+  is a UI response, not a `/v1` operation, so it does not widen the OpenAPI
+  error-code enum. Every UI response carries
+  `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`,
+  `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`; `/v1`
+  responses keep their existing behavior. `mc serve` keeps `/webhooks/github`
+  ahead of the UI fallback in its root mux, and `httpapi.Options.UIFS` lets
+  tests inject a deterministic filesystem.
 
 ## GitHub, ghfake and doctor
 
@@ -913,7 +944,7 @@ against it (M5), and in nightly CI. The workflow itself is in [`process.md`](pro
 | Coding agents | a dedicated build VM, which is the boundary; each task in its own git worktree, removed when the PR merges; an open-source harness; the repo stays harness-neutral | none; everything lives in git and issues |
 | Inner and stack loops | in the task's worktree: `mc dev` runs every role as a process with ghfake, the fake model and the task's own Postgres database and ports, using the pinned socket-only Postgres harness; no Docker needed | none |
 | Stack e2e (`make e2e`) | locally in the task's worktree in M1: brings stacks up through `mc dev` and drives the M1 scenario through `GET /v1/events` and ghfake; Actions runs deferred to M4 | none; failure artifacts under `.mc/e2e-artifacts/` |
-| `make check` on every PR and push to `main`; `make race` on pushes to `main` only | GitHub Actions, one job `check` on ubuntu-latest, 20-minute cap (10 per make step) | none; `check` is required by ruleset `main`, pinned to GitHub Actions (15368), with no bypass |
+| `make check` on every PR and push to `main`; `make race` on pushes to `main` only | GitHub Actions, one job `check` on ubuntu-latest, 20-minute cap (10 per make step); pinned `actions/setup-node` from `.nvmrc` runs before `make check` for `web-check` | none; `check` is required by ruleset `main`, pinned to GitHub Actions (15368), with no bypass |
 | Compose, network self-test, gVisor | GitHub Actions, on PRs touching `deploy/` and nightly | none |
 | Real-GitHub contract run and live evals | GitHub Actions nightly, with the test-org token and a capped model key as Actions secrets | recordings committed back |
 | Dogfood gate | a separate small VM (2 vCPU, 4 GB), never the build VM, by milestone 7 | the only stateful piece |
@@ -937,6 +968,12 @@ against it (M5), and in nightly CI. The workflow itself is in [`process.md`](pro
   build VM.
 - **Taste reviews:** each UI PR carries Playwright screenshots at 2x and a
   short recording; `mc demo` runs anywhere for an interactive look.
+- **UI build is separate:** `make web` (and `make build`, which depends on it)
+  needs Node from `.nvmrc` and runs `npm ci --ignore-scripts` then Vite; it
+  copies the build into `internal/webui/assets/` beside the committed
+  placeholder. Plain Go commands never invoke Node, and CI adds pinned
+  `actions/setup-node` as a step in the existing single `check` job, with npm
+  cache keyed on `web/package-lock.json` and no second job or workflow.
 
 ### `mc dev`
 
@@ -1165,9 +1202,11 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
 2. **Inner loop, seconds:** `make check`: lint, unit tests, engine property
    tests, recorded doctor and model responses, an OpenAPI diff. Today it runs
    gofmt, `go vet`, OpenAPI validation, a sqlc drift check, an oapi-codegen
-   drift check and tests (failing on any skipped test), including the engine
-   property tests and the database-backed tests; recorded responses and the
-   OpenAPI diff arrive with the tasks that build those pieces.
+   drift check, `web-check` (openapi-typescript drift, `tsc --noEmit` and
+   Vitest unit tests, after `npm ci --ignore-scripts`) and tests (failing on
+   any skipped test), including the engine property tests and the
+   database-backed tests; recorded responses and the OpenAPI diff arrive with
+   the tasks that build those pieces.
 3. **Stack loop, minutes:** `make e2e`: `go test -tags e2e -count=1 ./e2e/...`
    through noskip, bringing stacks up through `mc dev` and driving the M1
    scenario through `GET /v1/events` and ghfake, including the
@@ -1286,6 +1325,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-20 | UI scaffold: `web/` React + TypeScript Vite with exact-pinned deps, `.nvmrc`, committed `package-lock.json`, `npm ci --ignore-scripts`, committed `openapi-typescript` types `web/src/api/schema.d.ts` and a tiny typed fetch client; `make web-api-gen`, `make web-check` (drift + `tsc --noEmit` + Vitest, in `make check`), `make web` builds and copies into `internal/webui/assets/` beside the committed placeholder, `make build` depends on `web`; `internal/webui` serves the SPA or RFC 9457 `ui_not_built` (503) when `index.html` is absent, with CSP `default-src 'self'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` on every UI response; `httpapi.Options.UIFS` and root fallback compose the UI while `/v1` and `/webhooks/github` keep precedence; CI adds pinned `actions/setup-node` in the existing single `check` job | #51 plan accepted by the coordinator: stands up the UI stack the design already names, with no router/state/UI kit and no new screens, API contract, trust-boundary or keys changes; the placeholder keeps Go-only builds npm-free |
 | 2026-12-20 | Docs refreshed after M1: `mc dev` wording says all three roles are real and run by default (`--roles` picks a subset, `none` runs Postgres and ghfake only); `stack.json` docs say `app`/`signer` and `app_id` are omitted when those roles don't run; the SOPS open item records the measured M1 `bin/mc` (about 81 MiB unstripped, 56 MiB with `-s -w`) instead of the earlier size figure | #44: the M1 dogfood found the docs stale; the earlier figure predates the M1 roles. No behaviour change |
 | 2026-12-20 | ghfake checks App JWTs against GitHub's time rules: `exp` after now and at most 10 minutes ahead, `iat` at most 60 s ahead, and an older `iat` is fine while `exp` holds; the old `iat >= now-60` and `exp-iat <= 600` bounds are gone | #66: the old `iat` lower bound refused the signer's GitHub-shaped JWTs whenever a second boundary fell between signing and verifying, losing ingest triggers in CI |
 | 2026-12-20 | `mc demo` built: in-process `devstack.Run` with additive `Config.OnReady(ctx, *StackFile)` hook; `internal/demo` ghfake world setup via control API, person-side REST client, git pushes, SSE tail on the #36 read token, narration and failure log tails with token redaction; default removes `.mc/<name>/`, `--keep` leaves the stack up; no new event types, token paths or role flags | #45 plan accepted by the coordinator (`--keep`/`--name` are task, not `needs-abdul`); the plan required the small additive `OnReady` hook so the demo runs the real stack without a role dev-mode branch |

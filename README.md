@@ -14,16 +14,26 @@ in GitHub. Self-hosted, with your own models.
 
 ## Build
 
-Requires Go as listed in `go.mod` and GNU Make. On a machine without `make`
-and without root, run `scripts/install-make.sh` once to install it under
-`~/.local`.
+Requires Go as listed in `go.mod` and GNU Make. Building the UI or running
+`make check` also needs Node 26.15.1 and npm as pinned in `.nvmrc` and
+`web/package.json` (`engines`); UI packages are exact-pinned and installed with
+`npm ci --ignore-scripts`. On a machine without `make` and without root, run
+`scripts/install-make.sh` once to install it under `~/.local`.
 
 ```sh
 scripts/install-make.sh   # only if make is missing
-make build                # writes bin/mc
+make build                # builds the UI with make web, then writes bin/mc
 ./bin/mc help
 make check
 ```
+
+`make web` builds the Vite app and copies it into `internal/webui/assets/`.
+`make check` includes `web-check`, which checks the committed openapi-typescript
+types against `api/openapi.yaml` (`make web-api-gen` regenerates them), runs
+`tsc --noEmit` and runs Vitest unit tests. Plain `go build ./...`,
+`go vet ./...` and `go test ./...` never need Node or npm: a clean checkout
+embeds only the committed placeholder, and `mc serve` returns a 503
+`ui_not_built` problem+json for the UI until `make web` puts a real build there.
 
 Tests that need Postgres use the pinned, socket-only `pgtest` harness (no root
 or Docker). The first run downloads about 15 MB to `~/.cache/mc/postgres`; later

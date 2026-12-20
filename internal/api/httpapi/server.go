@@ -4,6 +4,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net/http"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/webui"
 )
 
 const (
@@ -29,6 +31,9 @@ type Options struct {
 	KeepAliveInterval time.Duration
 	WriteTimeout      time.Duration
 	MaxStreams        int
+	// UIFS is the embedded UI filesystem. Tests inject a deterministic
+	// filesystem; nil uses the embedded UI (placeholder in a clean checkout).
+	UIFS fs.FS
 }
 
 // DefaultOptions returns the production defaults: poll every 1s, keepalive
@@ -177,8 +182,6 @@ func (s *Server) Handler() http.Handler {
 
 	root := http.NewServeMux()
 	root.Handle("/v1/", s.Auth(apiMux))
-	root.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		writeProblem(w, http.StatusNotFound, apigen.NotFound, "not found")
-	})
+	root.Handle("/", webui.NewHandler(s.opts.UIFS))
 	return root
 }

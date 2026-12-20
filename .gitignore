@@ -10,6 +10,9 @@ coverage.*
 # UI
 node_modules/
 web/dist/
+# Generated embed output copied by make web (placeholder.txt stays tracked)
+/internal/webui/assets/index.html
+/internal/webui/assets/assets/
 # Playwright
 e2e/test-results/
 e2e/playwright-report/

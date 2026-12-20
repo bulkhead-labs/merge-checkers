@@ -27,6 +27,16 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/signer"
 )
 
+// serveRootHandler composes /v1 and the UI through apiHandler while keeping
+// the GitHub webhook receiver on its own path.
+func serveRootHandler(apiHandler, webhook http.Handler) http.Handler {
+	root := http.NewServeMux()
+	root.Handle("/v1/", apiHandler)
+	root.Handle("/webhooks/github", webhook)
+	root.Handle("/", apiHandler)
+	return root
+}
+
 func runServe(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 0 {
 		fmt.Fprintln(stderr, "usage: mc serve")
@@ -190,10 +200,7 @@ func runServeRole(ctx context.Context, s settings.Settings, stdout io.Writer) er
 	go manager.run(ctx)
 
 	apiHandler := httpapi.NewServer(pool, httpapi.DefaultOptions()).Handler()
-	root := http.NewServeMux()
-	root.Handle("/v1/", apiHandler)
-	root.Handle("/webhooks/github", manager)
-	root.Handle("/", apiHandler)
+	root := serveRootHandler(apiHandler, manager)
 
 	listener, err := net.Listen("tcp", s.ListenAddr)
 	if err != nil {
