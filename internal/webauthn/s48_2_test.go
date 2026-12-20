@@ -182,6 +182,27 @@ func TestS_48_2_FailsClosedWithReason(t *testing.T) {
 			want: webauthn.ReasonUnsupportedClientData,
 		},
 		{
+			name: "client_data_leading_form_feed",
+			mutate: webauthntest.Mutate{
+				ClientDataJSON: append([]byte("\f"), rawClientData(t, "webauthn.get", chalStr, testOrigin, "")...),
+			},
+			want: webauthn.ReasonMalformedClientData,
+		},
+		{
+			name: "client_data_leading_nbsp",
+			mutate: webauthntest.Mutate{
+				ClientDataJSON: append([]byte("\u00a0"), rawClientData(t, "webauthn.get", chalStr, testOrigin, "")...),
+			},
+			want: webauthn.ReasonMalformedClientData,
+		},
+		{
+			name: "client_data_json_whitespace",
+			mutate: webauthntest.Mutate{
+				ClientDataJSON: append(append([]byte(" \t\r\n"), rawClientData(t, "webauthn.get", chalStr, testOrigin, "")...), []byte("\r\n\t ")...),
+			},
+			want: "",
+		},
+		{
 			name: "client_data_token_binding_bad_status",
 			mutate: webauthntest.Mutate{
 				ClientDataJSON: rawClientData(t, "webauthn.get", chalStr, testOrigin, `"tokenBinding":{"status":"made-up"}`),

@@ -31,13 +31,20 @@ func runGoList(t *testing.T, args ...string) []string {
 }
 
 func isTestHelperPackage(path string) bool {
-	rel := strings.TrimPrefix(path, modulePath)
-	for _, seg := range strings.Split(rel, "/") {
-		if strings.HasSuffix(seg, "test") {
-			return true
-		}
+	switch strings.TrimPrefix(path, modulePath) {
+	case
+		"internal/api/apitest",
+		"internal/devstack/devstacktest",
+		"internal/ghfake/ghfaketest",
+		"internal/pgtest",
+		"internal/repotest",
+		"internal/secrets/sopsage/sopsagetest",
+		"internal/store/storetest",
+		"internal/webauthn/webauthntest":
+		return true
+	default:
+		return false
 	}
-	return false
 }
 
 func TestS_48_4_ImportGraph(t *testing.T) {
@@ -83,6 +90,30 @@ func TestS_48_4_ImportGraph(t *testing.T) {
 	for _, dep := range runGoList(t, "-deps", modulePath+"cmd/mc") {
 		if dep == modulePath+"internal/webauthn/webauthntest" {
 			t.Errorf("cmd/mc links %s", dep)
+		}
+	}
+
+	// The helper exemption is an explicit allowlist, not any path ending in
+	// "test": a real package such as internal/latest or internal/attest is
+	// not a test helper.
+	for _, pkg := range []string{
+		modulePath + "internal/latest",
+		modulePath + "internal/attest",
+		modulePath + "internal/latest/helper",
+	} {
+		if isTestHelperPackage(pkg) {
+			t.Errorf("isTestHelperPackage(%q) = true, want false", pkg)
+		}
+	}
+	for _, pkg := range []string{
+		modulePath + "internal/api/apitest",
+		modulePath + "internal/devstack/devstacktest",
+		modulePath + "internal/pgtest",
+		modulePath + "internal/store/storetest",
+		modulePath + "internal/webauthn/webauthntest",
+	} {
+		if !isTestHelperPackage(pkg) {
+			t.Errorf("isTestHelperPackage(%q) = false, want true", pkg)
 		}
 	}
 

@@ -28,7 +28,7 @@ func parseClientData(raw []byte) (clientData, Reason) {
 	if len(raw) == 0 || len(raw) > maxClientDataJSON || !utf8.Valid(raw) {
 		return cd, ReasonMalformedClientData
 	}
-	trimmed := bytes.TrimSpace(raw)
+	trimmed := trimJSONSpace(raw)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return cd, ReasonMalformedClientData
 	}
@@ -92,7 +92,7 @@ func parseClientData(raw []byte) (clientData, Reason) {
 	}
 	var crossOrigin bool
 	if raw, ok := fields["crossOrigin"]; ok {
-		t := bytes.TrimSpace(raw)
+		t := trimJSONSpace(raw)
 		switch string(t) {
 		case "true":
 			crossOrigin = true
@@ -111,7 +111,7 @@ func parseClientData(raw []byte) (clientData, Reason) {
 	}
 	var tokenBindingStatus string
 	if raw, ok := fields["tokenBinding"]; ok {
-		t := bytes.TrimSpace(raw)
+		t := trimJSONSpace(raw)
 		if len(t) == 0 || t[0] != '{' {
 			return cd, ReasonMalformedClientData
 		}
@@ -144,8 +144,14 @@ func parseClientData(raw []byte) (clientData, Reason) {
 	return cd, ""
 }
 
+// trimJSONSpace trims only RFC 8259 JSON whitespace (space, tab, CR, LF),
+// not the wider Unicode whitespace set accepted by bytes.TrimSpace.
+func trimJSONSpace(raw []byte) []byte {
+	return bytes.Trim(raw, " \t\r\n")
+}
+
 func rawString(raw json.RawMessage) (string, bool) {
-	t := bytes.TrimSpace(raw)
+	t := trimJSONSpace(raw)
 	if len(t) == 0 || t[0] != '"' {
 		return "", false
 	}

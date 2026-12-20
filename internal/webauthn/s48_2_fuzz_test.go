@@ -2,48 +2,70 @@ package webauthn_test
 
 import (
 	"bytes"
-	"crypto/sha256"
+	"errors"
 	"testing"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/webauthn"
-	"github.com/bulkhead-labs/merge-checkers/internal/webauthn/webauthntest"
 )
 
-func FuzzVerifyAssertion(f *testing.F) {
-	auth, err := webauthntest.New(webauthntest.Options{UP: true, UV: true})
-	if err != nil {
-		f.Fatalf("webauthntest.New: %v", err)
+func knownReason(r webauthn.Reason) bool {
+	for _, known := range webauthn.AllReasons() {
+		if r == known {
+			return true
+		}
 	}
-	chal := sha256.Sum256([]byte("fuzz seed challenge"))
-	reg, err := auth.MakeCredential(testRPID, testOrigin, chal[:], []byte("user-48"))
-	if err != nil {
-		f.Fatalf("MakeCredential: %v", err)
-	}
-	a, err := auth.GetAssertion(testRPID, testOrigin, chal[:], webauthntest.Mutate{})
-	if err != nil {
-		f.Fatalf("GetAssertion: %v", err)
-	}
-	validCredID := append([]byte(nil), reg.CredentialID...)
-	validSPKI := append([]byte(nil), reg.SPKI...)
-	validAuthData := append([]byte(nil), a.AuthenticatorData...)
-	validClientData := append([]byte(nil), a.ClientDataJSON...)
-	validSig := append([]byte(nil), a.Signature...)
-	validUserHandle := append([]byte(nil), a.UserHandle...)
-	validCredBE := false
-	validCredCount := uint32(0)
-	validAlg := int64(webauthn.ES256)
+	return false
+}
 
-	f.Add(validCredID, validSPKI, validCredBE, validCredCount, testRPID, testOrigin, chal[:],
-		validAuthData, validClientData, validSig, validUserHandle, validAlg)
+func FuzzVerifyAssertion(f *testing.F) {
+	var valid crossCase
+	found := false
+	for _, tc := range loadVectorCorpus(f) {
+		if tc.name == "vector_valid" {
+			valid = tc
+			found = true
+			break
+		}
+	}
+	if !found {
+		f.Fatal("fixed vectors have no valid entry")
+	}
+	if _, err := webauthn.VerifyAssertion(valid.cred, valid.exp, valid.assertion); err != nil {
+		f.Fatalf("fixed valid vector does not verify: %v", err)
+	}
+
+	validCredID := append([]byte(nil), valid.cred.ID...)
+	validAssertionCredID := append([]byte(nil), valid.assertion.CredentialID...)
+	validSPKI := append([]byte(nil), valid.cred.PublicKey...)
+	validCredBE := valid.cred.BackupEligible
+	validCredCount := valid.cred.SignCount
+	validRPID := valid.exp.RPID
+	validOrigin := valid.exp.Origin
+	validChallenge := valid.exp.Challenge
+	validAuthData := append([]byte(nil), valid.assertion.AuthenticatorData...)
+	validClientData := append([]byte(nil), valid.assertion.ClientDataJSON...)
+	validSig := append([]byte(nil), valid.assertion.Signature...)
+	validUserHandle := append([]byte(nil), valid.assertion.UserHandle...)
+	validAlg := int64(valid.cred.Alg)
+
+	f.Add(validAssertionCredID, validSPKI, validCredBE, validCredCount, validRPID, validOrigin,
+		validChallenge[:], validAuthData, validClientData, validSig, validUserHandle, validAlg)
+
+	mismatchCredID := append([]byte(nil), validAssertionCredID...)
+	mismatchCredID[len(mismatchCredID)-1] ^= 0xff
+	f.Add(mismatchCredID, validSPKI, validCredBE, validCredCount, validRPID, validOrigin,
+		validChallenge[:], validAuthData, validClientData, validSig, validUserHandle, validAlg)
 
 	f.Fuzz(func(t *testing.T,
-		credID, spki []byte, credBE bool, credCount uint32,
+		assertionCredID, spki []byte, credBE bool, credCount uint32,
 		rpID, origin string, challenge, authData, clientData, sig, userHandle []byte, alg int64,
 	) {
 		var ch [32]byte
 		copy(ch[:], challenge)
+		// The stored credential ID is fixed so fuzzing Assertion.CredentialID
+		// exercises the stored-credential-ID mismatch path.
 		cred := webauthn.Credential{
-			ID:             credID,
+			ID:             validCredID,
 			Alg:            webauthn.Alg(alg),
 			PublicKey:      spki,
 			BackupEligible: credBE,
@@ -51,7 +73,7 @@ func FuzzVerifyAssertion(f *testing.F) {
 		}
 		exp := webauthn.Expect{RPID: rpID, Origin: origin, Challenge: ch}
 		assertion := webauthn.Assertion{
-			CredentialID:      credID,
+			CredentialID:      assertionCredID,
 			AuthenticatorData: authData,
 			ClientDataJSON:    clientData,
 			Signature:         sig,
@@ -59,13 +81,20 @@ func FuzzVerifyAssertion(f *testing.F) {
 		}
 		_, err := webauthn.VerifyAssertion(cred, exp, assertion)
 		if err != nil {
+			var we *webauthn.Error
+			if !errors.As(err, &we) {
+				t.Fatalf("VerifyAssertion error type = %T (%v), want *webauthn.Error", err, err)
+			}
+			if !knownReason(we.Reason) {
+				t.Fatalf("VerifyAssertion reason %q is not in AllReasons()", we.Reason)
+			}
 			return
 		}
 		// An accepted input must not have changed any verified byte or
 		// expectation. UserHandle is not signed and may vary.
-		if !bytes.Equal(credID, validCredID) || !bytes.Equal(spki, validSPKI) ||
+		if !bytes.Equal(assertionCredID, validAssertionCredID) || !bytes.Equal(spki, validSPKI) ||
 			credBE != validCredBE || credCount != validCredCount ||
-			rpID != testRPID || origin != testOrigin || ch != chal ||
+			rpID != validRPID || origin != validOrigin || ch != validChallenge ||
 			!bytes.Equal(authData, validAuthData) || !bytes.Equal(clientData, validClientData) ||
 			!bytes.Equal(sig, validSig) || webauthn.Alg(alg) != webauthn.ES256 {
 			t.Fatalf("accepted a mutation of the valid assertion")

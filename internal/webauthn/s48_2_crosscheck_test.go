@@ -337,7 +337,7 @@ type vectorAssertion struct {
 	UserHandle        string `json:"user_handle"`
 }
 
-func loadVectorCorpus(t *testing.T) []crossCase {
+func loadVectorCorpus(t testing.TB) []crossCase {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", "assertions.json"))
 	if err != nil {
