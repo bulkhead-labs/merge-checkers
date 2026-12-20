@@ -20,6 +20,17 @@ var (
 	// ErrNotFound means the requested resource does not exist in the caller's
 	// org.
 	ErrNotFound = errors.New("api: not found")
+	// ErrForbidden means the authenticated caller or a valid assertion is
+	// refused (not an admin, wrong GitHub account, policy refusal or missing
+	// fresh assertion).
+	ErrForbidden = errors.New("api: forbidden")
+	// ErrInvalidState means the resource exists but its state refuses the
+	// act (expired or superseded invite/proposal/request, stale base).
+	ErrInvalidState = errors.New("api: invalid state")
+	// ErrConflict means a duplicate, race, replay or idempotency-key conflict.
+	ErrConflict = errors.New("api: conflict")
+	// ErrNotImplemented means the operation is declared but not yet backed.
+	ErrNotImplemented = errors.New("api: not implemented")
 	// ErrChainInvalid means a stored row failed hash-chain verification.
 	ErrChainInvalid = errors.New("api: event chain invalid")
 )

@@ -82,8 +82,8 @@ func TestS_51_2_HandlerComposesUIWithV1(t *testing.T) {
 			t.Fatalf("unauthenticated /v1/events status = %d, want 401", resp.StatusCode)
 		}
 		p := readProblemResponse(t, resp)
-		if p.Code != apigen.Unauthenticated {
-			t.Errorf("problem code = %q, want %q", p.Code, apigen.Unauthenticated)
+		if p.Code != apigen.ProblemCodeUnauthenticated {
+			t.Errorf("problem code = %q, want %q", p.Code, apigen.ProblemCodeUnauthenticated)
 		}
 		if csp := resp.Header.Get("Content-Security-Policy"); csp != "" {
 			t.Errorf("/v1 response unexpectedly carries UI CSP %q", csp)
@@ -95,8 +95,8 @@ func TestS_51_2_HandlerComposesUIWithV1(t *testing.T) {
 			t.Fatalf("/v1/nope status = %d, want 404", resp.StatusCode)
 		}
 		p = readProblemResponse(t, resp)
-		if p.Code != apigen.NotFound {
-			t.Errorf("problem code = %q, want %q", p.Code, apigen.NotFound)
+		if p.Code != apigen.ProblemCodeNotFound {
+			t.Errorf("problem code = %q, want %q", p.Code, apigen.ProblemCodeNotFound)
 		}
 	})
 }

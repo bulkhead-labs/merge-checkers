@@ -35,7 +35,7 @@ func writeProblem(w http.ResponseWriter, status int, code apigen.ProblemCode, de
 func writeJSON(w http.ResponseWriter, status int, body any) {
 	data, err := json.Marshal(body)
 	if err != nil {
-		writeProblem(w, http.StatusInternalServerError, apigen.Internal, "internal error")
+		writeProblem(w, http.StatusInternalServerError, apigen.ProblemCodeInternal, "internal error")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -47,5 +47,5 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 func generatedParamError(w http.ResponseWriter, r *http.Request, err error) {
 	// The generated binder passes parameter names and parse errors here, never
 	// credentials; keep the detail stable and free of input echoes.
-	writeProblem(w, http.StatusBadRequest, apigen.InvalidParameter, "invalid request parameter")
+	writeProblem(w, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter, "invalid request parameter")
 }

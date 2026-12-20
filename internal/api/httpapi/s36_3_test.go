@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
 )
 
-func TestS_36_3_EveryOperationRequiresScopedBearerAndGET(t *testing.T) {
+func TestS_36_3_EveryOperationRequiresDeclaredCredential(t *testing.T) {
 	db := pgtest.NewDB(t)
 	app := db.PoolAs(t, store.RoleApp)
 	signer := db.PoolAs(t, store.RoleSigner)
@@ -59,81 +60,152 @@ func TestS_36_3_EveryOperationRequiresScopedBearerAndGET(t *testing.T) {
 		return resp
 	}
 
-	// One request per generated ServerInterface operation. The JSON form of
-	// /events returns immediately so every operation has a plain 200 path.
-	ops := map[string]struct{ path, accept string }{
-		"StreamEvents": {"/v1/events", "application/json"},
-		"ListPRs":      {"/v1/prs", ""},
-		"GetPR":        {"/v1/prs/acme/app/1", ""},
-		"GetDecision":  {"/v1/decisions/" + decisionID, ""},
+	proposalID := "prp_" + strings.Repeat("a", 32)
+	requestID := "rrq_" + strings.Repeat("b", 32)
+	// One concrete request per generated ServerInterface operation.
+	requests := map[string]struct {
+		method, path, accept string
+	}{
+		"StreamEvents":           {http.MethodGet, "/v1/events", "application/json"},
+		"ListPRs":                {http.MethodGet, "/v1/prs", ""},
+		"GetPR":                  {http.MethodGet, "/v1/prs/acme/app/1", ""},
+		"GetDecision":            {http.MethodGet, "/v1/decisions/" + decisionID, ""},
+		"BeginSignIn":            {http.MethodPost, "/v1/auth/sign-in/begin", ""},
+		"FinishSignIn":           {http.MethodPost, "/v1/auth/sign-in/finish", ""},
+		"GetSession":             {http.MethodGet, "/v1/session", ""},
+		"EndSession":             {http.MethodDelete, "/v1/session", ""},
+		"BeginEnrollGitHubLink":  {http.MethodPost, "/v1/enroll/github/start", ""},
+		"FinishEnrollGitHubLink": {http.MethodPost, "/v1/enroll/github/finish", ""},
+		"CreateEnrollInvite":     {http.MethodPost, "/v1/enroll/invites", ""},
+		"RedeemEnrollInvite":     {http.MethodPost, "/v1/enroll/redeem", ""},
+		"FinishEnroll":           {http.MethodPost, "/v1/enroll/register", ""},
+		"ListKeys":               {http.MethodGet, "/v1/keys", ""},
+		"RevokeKey":              {http.MethodPost, "/v1/keys/AQID/revoke", ""},
+		"CreateReleaseRequest":   {http.MethodPost, "/v1/release-requests", ""},
+		"GetReleaseRequest":      {http.MethodGet, "/v1/release-requests/" + requestID, ""},
+		"ApproveReleaseRequest":  {http.MethodPost, "/v1/release-requests/" + requestID + "/approve", ""},
+		"CreateProposal":         {http.MethodPost, "/v1/proposals", ""},
+		"ListProposals":          {http.MethodGet, "/v1/proposals", ""},
+		"GetProposal":            {http.MethodGet, "/v1/proposals/" + proposalID, ""},
+		"ApproveProposal":        {http.MethodPost, "/v1/proposals/" + proposalID + "/approve", ""},
 	}
+
 	iface := reflect.TypeOf((*apigen.ServerInterface)(nil)).Elem()
-	if len(ops) != iface.NumMethod() {
-		t.Fatalf("operation request table has %d entries, ServerInterface has %d methods", len(ops), iface.NumMethod())
+	table := api.OperationScopes()
+	if len(requests) != iface.NumMethod() || len(table) != iface.NumMethod() {
+		t.Fatalf("request table=%d, credential table=%d, ServerInterface=%d", len(requests), len(table), iface.NumMethod())
 	}
+	expectedStatus := func(op api.Operation, tokenScope string) int {
+		switch tokenScope {
+		case "":
+			if op.Public() {
+				if op.Implemented {
+					return http.StatusOK
+				}
+				return http.StatusNotImplemented
+			}
+			return http.StatusUnauthorized
+		case "revoked":
+			return http.StatusUnauthorized
+		}
+		if !op.AllowsBearer() {
+			return http.StatusForbidden
+		}
+		scope := api.Scope(tokenScope)
+		if !scope.Allows(op.BearerScope) {
+			return http.StatusForbidden
+		}
+		if op.Implemented {
+			return http.StatusOK
+		}
+		return http.StatusNotImplemented
+	}
+
 	for i := 0; i < iface.NumMethod(); i++ {
 		name := iface.Method(i).Name
-		op, ok := ops[name]
+		op, ok := table[name]
+		if !ok {
+			t.Errorf("ServerInterface.%s has no credential entry", name)
+			continue
+		}
+		req, ok := requests[name]
 		if !ok {
 			t.Errorf("ServerInterface.%s has no request mapping", name)
 			continue
 		}
+		if found, ok := api.LookupOperation(req.method, req.path); !ok || found.ID != op.ID || op.Method != req.method {
+			t.Errorf("%s request %s %s does not match table operation %s %s", name, req.method, req.path, op.Method, op.Path)
+		}
 		t.Run(name, func(t *testing.T) {
-			resp := do(http.MethodGet, op.path, "", op.accept)
-			if resp.StatusCode != http.StatusUnauthorized {
-				t.Errorf("no token status = %d, want 401", resp.StatusCode)
+			cases := []struct {
+				label string
+				token string
+				scope string
+			}{
+				{"no credential", "", ""},
+				{"revoked", revokedToken, "revoked"},
+				{"read", readToken, string(api.ScopeRead)},
+				{"propose", proposeToken, string(api.ScopePropose)},
 			}
-			if resp.Header.Get("WWW-Authenticate") != "Bearer" {
-				t.Errorf("WWW-Authenticate = %q", resp.Header.Get("WWW-Authenticate"))
-			}
-			if p := readProblemResponse(t, resp); p.Code != apigen.Unauthenticated {
-				t.Errorf("no token code = %s", p.Code)
-			}
-
-			resp = do(http.MethodGet, op.path, revokedToken, op.accept)
-			if resp.StatusCode != http.StatusUnauthorized {
-				t.Errorf("revoked status = %d, want 401", resp.StatusCode)
-			}
-			if p := readProblemResponse(t, resp); p.Code != apigen.Unauthenticated {
-				t.Errorf("revoked code = %s", p.Code)
-			}
-
-			for label, token := range map[string]string{"read": readToken, "propose": proposeToken} {
-				resp = do(http.MethodGet, op.path, token, op.accept)
-				if resp.StatusCode != http.StatusOK {
-					t.Errorf("%s status = %d, want 200", label, resp.StatusCode)
-					resp.Body.Close()
+			for _, tc := range cases {
+				resp := do(req.method, req.path, tc.token, req.accept)
+				want := expectedStatus(op, tc.scope)
+				if resp.StatusCode != want {
+					p := readProblemResponse(t, resp)
+					t.Errorf("%s: status = %d, want %d (problem %+v)", tc.label, p.Status, want, p)
 					continue
 				}
-				if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
-					t.Errorf("%s Content-Type = %q, want application/json", label, ct)
+				switch resp.StatusCode {
+				case http.StatusOK:
+					if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
+						t.Errorf("%s: Content-Type = %q, want application/json", tc.label, ct)
+					}
+					if cc := resp.Header.Get("Cache-Control"); cc != "no-store" {
+						t.Errorf("%s: Cache-Control = %q, want no-store", tc.label, cc)
+					}
+					if req.method == http.MethodGet && !strings.HasPrefix(req.path, "/v1/events") {
+						var body map[string]any
+						if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+							t.Errorf("%s: decode body: %v", tc.label, err)
+						}
+					}
+					resp.Body.Close()
+				case http.StatusNotImplemented:
+					p := readProblemResponse(t, resp)
+					if p.Code != apigen.ProblemCodeNotImplemented || p.Status != http.StatusNotImplemented {
+						t.Errorf("%s: problem = %+v, want 501 not_implemented", tc.label, p)
+					}
+				case http.StatusForbidden:
+					p := readProblemResponse(t, resp)
+					if p.Code != apigen.ProblemCodeInsufficientScope {
+						t.Errorf("%s: problem = %+v, want insufficient_scope", tc.label, p)
+					}
+				case http.StatusUnauthorized:
+					if tc.label == "no credential" && !op.Public() && resp.Header.Get("WWW-Authenticate") != "Bearer" {
+						t.Errorf("%s: WWW-Authenticate = %q", tc.label, resp.Header.Get("WWW-Authenticate"))
+					}
+					p := readProblemResponse(t, resp)
+					if p.Code != apigen.ProblemCodeUnauthenticated {
+						t.Errorf("%s: problem = %+v, want unauthenticated", tc.label, p)
+					}
 				}
-				if cc := resp.Header.Get("Cache-Control"); cc != "no-store" {
-					t.Errorf("%s Cache-Control = %q, want no-store", label, cc)
-				}
-				var body map[string]any
-				if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-					t.Errorf("%s decode body: %v", label, err)
-				}
-				resp.Body.Close()
 			}
 		})
 	}
 
-	// No write method succeeds on any path with a propose token.
-	paths := []string{"/v1/events", "/v1/prs", "/v1/prs/acme/app/1", "/v1/decisions/" + decisionID}
-	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
-		for _, path := range paths {
+	// No write method succeeds on any of the four backed read paths.
+	for _, path := range []string{"/v1/events", "/v1/prs", "/v1/prs/acme/app/1", "/v1/decisions/" + decisionID} {
+		for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 			resp := do(method, path, proposeToken, "application/json")
 			if resp.StatusCode != http.StatusMethodNotAllowed {
-				t.Errorf("%s %s status = %d, want 405", method, path, resp.StatusCode)
 				resp.Body.Close()
+				t.Errorf("%s %s status = %d, want 405", method, path, resp.StatusCode)
 				continue
 			}
 			if allow := resp.Header.Get("Allow"); allow != http.MethodGet {
 				t.Errorf("%s %s Allow = %q, want GET", method, path, allow)
 			}
-			if p := readProblemResponse(t, resp); p.Code != apigen.MethodNotAllowed {
+			if p := readProblemResponse(t, resp); p.Code != apigen.ProblemCodeMethodNotAllowed {
 				t.Errorf("%s %s code = %s", method, path, p.Code)
 			}
 		}

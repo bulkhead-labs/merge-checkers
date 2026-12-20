@@ -1,17 +1,21 @@
 # REST API specification
 
 The REST API is served under `/v1`, defined first in `api/openapi.yaml`
-(OpenAPI 3.1) and generated with oapi-codegen v2.9.0. This document covers
-the built slice: `streamEvents` (the SSE stream and its JSON page form),
-`listPRs`, `getPR`, `getDecision` and scoped bearer authentication. Token
-issuance is host-only through `mc token`; there is no HTTP, MCP or UI token
-path.
+(OpenAPI 3.1) and generated with oapi-codegen v2.9.0. This document covers the
+full M2 `/v1` contract (22 operations): the four backed read operations
+`streamEvents` (the SSE stream and its JSON page form), `listPRs`, `getPR` and
+`getDecision`, plus 18 declared M2 operations for sign-in/session, enrollment,
+keys, release requests and proposals that return `501 not_implemented` until
+backed by later tasks. Token issuance is host-only through `mc token`; there
+is no HTTP, MCP or UI token path.
 
 ## Credentials
 
-- Every `/v1` request needs `Authorization: Bearer <token>`. Missing,
-  malformed, unknown, expired and revoked tokens all get the same `401`
-  problem+json response with `WWW-Authenticate: Bearer`.
+- Operations that declare `bearer` accept `Authorization: Bearer <token>`
+  (or the session cookie). Missing, malformed, unknown, expired and revoked
+  tokens all get the same `401` problem+json response with
+  `WWW-Authenticate: Bearer`; public operations use `security: []` and take
+  no API credential.
 - Token format: `mct_` followed by the canonical base64url (no padding)
   encoding of 32 random bytes. The parser checks prefix, length and canonical
   alphabet before any database lookup.
@@ -25,6 +29,41 @@ path.
 - Tokens are never accepted on argv and there is no token path or schema in
   `api/openapi.yaml`; the OpenAPI document has no token route and exposes no
   token hash.
+
+### Session cookie
+
+`components.securitySchemes.session` is an `apiKey` credential in a cookie,
+named `__Host-mc_session`. A browser obtains it from `finishSignIn` after a
+WebAuthn sign-in; it is stored only as a hash at rest and the cookie carries
+`Secure; HttpOnly; SameSite=Strict; Path=/` with no `Domain` attribute.
+
+- Browser cookie writes also require an exact `Origin` match and
+  `http.CrossOriginProtection` (#55); an origin/CSRF mismatch is
+  `403 forbidden`.
+- A request sends either the session cookie or a bearer token, never both;
+  sending both is `400 invalid_parameter`.
+- Session-only operations (session, enrollment invites, key revocation and
+  both approve operations) return `401 unauthenticated` without a session.
+  Until #55 verifies the cookie, the server answers session-only operations
+  `401 unauthenticated`; the stubs exist behind that gate.
+- Every operation's `security` lists exactly the credentials it accepts:
+  public operations use `security: []`; session-only operations list only
+  `session`; read/propose operations list `bearer` with the scope and also
+  `session`.
+
+### Public and invite-token operations
+
+Sign-in begin/finish and enrollment GitHub-link begin/finish, invite redeem
+and key registration declare `security: []`: no API credential is accepted.
+Enrollment instead authenticates with a one-time invite token passed in the
+request body (`invite_token`, schema `InviteToken`: 32 random bytes as
+unpadded base64url, pattern `^[A-Za-z0-9_-]{43}$`). The token is never in a
+path or query parameter, never logged, and invitation URLs carry it only in
+the `#token=` fragment.
+
+A bearer token presented to any operation that does not declare `bearer`
+(public or session-only) is refused `403 insufficient_scope`; an invalid,
+malformed, expired or revoked bearer is `401 unauthenticated`.
 
 ## Host-only token CLI (`mc token`)
 
@@ -69,25 +108,70 @@ request gets `401`. Expiry behaves the same way.
 
 There are exactly two token scopes:
 
-- `read`: all read operations, including the event stream/page and the PR and
-  decision endpoints.
-- `propose`: `read` plus proposing changes. No token scope can release,
-  approve, enroll a key or change a setting. No such write operation exists in
-  this slice.
+- `read`: read operations, including event stream/page, PR, decision, key
+  list, release request and proposal reads.
+- `propose`: `read` plus proposing changes (`createReleaseRequest` and
+  `createProposal`). Starting a proposal or release request changes no gate
+  state. No token scope can release, approve, revoke a key, enroll a key or
+  change a setting; those operations are session-only (and approvals also
+  require a fresh WebAuthn assertion).
 
-`api.RequiredScope` matches operation templates segment by segment (`{name}`
-matches one non-empty segment), so the `Auth` middleware enforces the table
-scope before routing. Every operation in `api/openapi.yaml` is `GET` and
-requires `read`. No operation or service method name matches release, approve,
-enroll, setting, key or token.
+`api.LookupOperation(method, path)` matches operation templates segment by
+segment (`{name}` matches one non-empty segment) and returns the declared
+credentials, `x-mc-fresh-assertion` flag and whether a handler backs the
+operation. `api.RequiredScope(method, path)` returns the bearer scope for
+operations that declare `bearer` and `false` for public/session-only routes.
+`Server.Auth` enforces the credential table before routing or parameter
+binding: missing/invalid bearer is `401`, a valid bearer without the required
+scope or on a non-bearer operation is `403 insufficient_scope`, public
+operations pass without a credential, and session-only operations wait on the
+session seam (`401` until #55).
 
-The per-operation scope table lives in `internal/api` and is checked against
-`api/openapi.yaml` and the generated `ServerInterface` by a test. The service
-layer (`internal/api.Service`) is the single door future MCP tools call:
-`CheckScope`, `ListEvents`, `ListPRs`, `GetPR` and `GetDecision` each take a
-`Principal`, authorize its scope and then revalidate the token inside one
-`REPEATABLE READ, READ ONLY` transaction, so a token revoked mid-request is
-refused. The handler and middleware enforce the same scopes before any work.
+The per-operation credential table lives in `internal/api/scopes.go` and is
+checked against `api/openapi.yaml` and the generated `ServerInterface` by
+tests. The service layer (`internal/api.Service`) is the single door future
+MCP tools call: `CheckScope`, `ListEvents`, `ListPRs`, `GetPR` and
+`GetDecision` each take a `Principal`, authorize its scope and then revalidate
+the token inside one `REPEATABLE READ, READ ONLY` transaction, so a token
+revoked mid-request is refused. No new service methods exist for the M2
+stubs.
+
+### Credential table
+
+`security` in `api/openapi.yaml` uses: `none` = `[]`; `session` =
+`[{session: []}]`; `read` = `[{bearer: [read]}, {session: []}]`; `propose` =
+`[{bearer: [propose]}, {session: []}]`.
+
+| Operation ID | Method path | Credentials | Status |
+| --- | --- | --- | --- |
+| `streamEvents` | GET `/events` | read | backed |
+| `listPRs` | GET `/prs` | read | backed |
+| `getPR` | GET `/prs/{owner}/{repo}/{number}` | read | backed |
+| `getDecision` | GET `/decisions/{decision_id}` | read | backed |
+| `beginSignIn` | POST `/auth/sign-in/begin` | none | `501` stub |
+| `finishSignIn` | POST `/auth/sign-in/finish` | none | `501` stub |
+| `getSession` | GET `/session` | session | `501` stub |
+| `endSession` | DELETE `/session` | session | `501` stub |
+| `beginEnrollGitHubLink` | POST `/enroll/github/start` | none (invite token in body) | `501` stub |
+| `finishEnrollGitHubLink` | POST `/enroll/github/finish` | none (invite token in body) | `501` stub |
+| `createEnrollInvite` | POST `/enroll/invites` | session | `501` stub |
+| `redeemEnrollInvite` | POST `/enroll/redeem` | none (invite token in body) | `501` stub |
+| `finishEnroll` | POST `/enroll/register` | none (invite token in body) | `501` stub |
+| `listKeys` | GET `/keys` | read | `501` stub |
+| `revokeKey` | POST `/keys/{credential_id}/revoke` | session | `501` stub |
+| `createReleaseRequest` | POST `/release-requests` | propose | `501` stub |
+| `getReleaseRequest` | GET `/release-requests/{request_id}` | read | `501` stub |
+| `approveReleaseRequest` | POST `/release-requests/{request_id}/approve` | session + fresh assertion | `501` stub |
+| `createProposal` | POST `/proposals` | propose | `501` stub |
+| `listProposals` | GET `/proposals` | read | `501` stub |
+| `getProposal` | GET `/proposals/{proposal_id}` | read | `501` stub |
+| `approveProposal` | POST `/proposals/{proposal_id}/approve` | session + fresh assertion | `501` stub |
+
+`approveReleaseRequest` and `approveProposal` carry
+`x-mc-fresh-assertion: true`; their body is only
+`AssertionApprovalRequest = {"assertion": WebAuthnAssertion}` over the
+server-computed `digest`, never a client-supplied action. All other
+privileged acts go through creating a release request or proposal first.
 
 ## Errors
 
@@ -102,16 +186,38 @@ string an agent can act on:
 
 | Code | HTTP status | Meaning |
 | --- | --- | --- |
-| `unauthenticated` | 401 | missing, malformed, unknown, expired or revoked bearer token |
-| `insufficient_scope` | 403 | valid token whose scope does not allow the operation |
-| `invalid_parameter` | 400 | malformed query, header or path parameter, including binder errors and bad limits/patterns |
+| `unauthenticated` | 401 | missing, malformed, unknown, expired or revoked bearer token (or missing session) |
+| `insufficient_scope` | 403 | valid token whose scope does not allow the operation, or a valid bearer on an operation that does not declare `bearer` |
+| `forbidden` | 403 | authenticated caller or valid assertion refused: not an admin, wrong GitHub account, backup-flag/AAGUID/initiator policy refusal, missing/failed fresh assertion, origin/CSRF mismatch |
+| `invalid_parameter` | 400 | malformed query, header, body or path parameter, including binder errors, both cookie and bearer, bad limits/patterns |
 | `invalid_cursor` | 400 | malformed or out-of-range cursor |
 | `not_found` | 404 | no such operation or resource (another org's resource is 404) |
-| `method_not_allowed` | 405 | path exists, method does not (`Allow: GET` set) |
+| `invalid_state` | 409 | resource exists but its state refuses the act: expired/superseded/redeemed invite, request or proposal closed, decision not held, stale base policy hash |
+| `conflict` | 409 | duplicate, race, replay or idempotency conflict: nonce reuse, credential already enrolled, same `Idempotency-Key` with a different body |
+| `method_not_allowed` | 405 | path exists, method does not (`Allow` lists every method declared for the path) |
 | `not_acceptable` | 406 | `Accept` allows neither `text/event-stream` nor `application/json` |
 | `too_many_streams` | 503 | concurrent stream cap reached (`Retry-After` set) |
+| `not_implemented` | 501 | declared operation not backed yet (stub) |
 | `internal` | 500 | internal failure |
 | `chain_invalid` | 500 or terminal SSE error event | a stored event row failed hash-chain verification |
+
+Every operation declares the applicable codes in `x-mc-error-codes`, a subset
+of the `Problem.code` enum; tests check consistency with credentials, path
+parameters and the fresh-assertion flag. New/unbacked operations declare
+`not_implemented`; existing backed operations do not. `make check` includes
+`make api-check` (generated Go drift) and `make web-check` (generated
+TypeScript drift, typecheck and tests), so the committed generated files match
+the spec.
+
+### `not_implemented` stubs
+
+The 18 unbacked M2 operations are real generated handlers returning `501`
+problem+json `{"type":"about:blank","title":"Not Implemented","status":501,
+"code":"not_implemented"}` with `Cache-Control: no-store`, after the
+credential gate and parameter checks. Request bodies are not decoded and no
+state, key or event operation exists behind them. Path-only `405`/`Allow`
+fallbacks are generated from the same credential table for every declared
+path; unknown `/v1` paths are `404 not_found`.
 
 Successful read responses are `200 application/json` with
 `Cache-Control: no-store` (the SSE stream uses `text/event-stream` with
@@ -123,52 +229,132 @@ a bad row ends the stream with a terminal `event: error` carrying
 still starts with `200 text/event-stream` and sends only the terminal error
 event.
 
-## `GET /v1/events` (`streamEvents`)
+## M2 operations (stubs until backed)
 
-The same operation serves an SSE stream by default and a JSON page form when
-negotiated.
+All new operations are unbacked in this slice. Every non-GET operation
+declares the optional `Idempotency-Key` header: replaying a key with the same
+body returns the same resource, and the same key with a different body is
+`409 conflict`. Identifiers use fixed patterns: `person_id` `^per_[0-9a-f]{32}$`,
+`proposal_id` `^prp_[0-9a-f]{32}$`, `release_request_id` `^rrq_[0-9a-f]{32}$`,
+`invite_id` `^inv_[0-9a-f]{32}$`, `challenge_id` `^chl_[0-9a-f]{32}$`,
+`credential_id` `^[A-Za-z0-9_-]{1,1365}$`, invite tokens
+`^[A-Za-z0-9_-]{43}$`, and digests the unpadded base64url of the 32-byte JCS
+hash (43 characters).
 
-- Cursors: `after` query (int64, `>= 0`, default `0`) and `Last-Event-ID`
-  header (decimal digits, int64). When `Last-Event-ID` is present it wins over
-  `after`, as SSE reconnects expect. A malformed or negative value is
-  `invalid_parameter`. A cursor greater than the org's head seq is
-  `invalid_cursor` (it may come from another log).
-- **Negotiation:** SSE stays the default for a missing `Accept`, `*/*` and
-  `text/event-stream`. JSON is chosen only when `application/json` is listed
-  explicitly with a q value at least as high as `text/event-stream` (or
-  `text/event-stream` is absent). Neither allowed is `406 not_acceptable`.
-- **JSON page form** (`Accept: application/json`): body is
-  `{"events":[EventRecord],"next_after":int64,"head":int64,"more":bool}`.
-  `limit` is 1–500 (default 100); `limit` sent with the SSE form is
-  `400 invalid_parameter`. An empty org returns
-  `{"events":[],"next_after":0,"head":0,"more":false}`. The JSON form takes no
-  stream slot: with the stream cap full, JSON still returns 200. Records are
-  the same verified `EventRecord`s the stream sends, built by the same
-  `ListEvents`.
-- **SSE form:** at most 64 concurrent streams per process; over the cap is
-  `503 too_many_streams` with `Retry-After: 1`. A successful response is `200
-  text/event-stream`, starting with `retry: 1000`. Each event is one message:
-  `id: <seq>` and `data: <EventRecord JSON>` on a single line, followed by a
-  blank line. JCS escapes newlines, so a payload never spans data lines. The
-  default SSE event name is `message`.
-- `EventRecord` carries the decoded envelope (`v`, `org`, `seq`, `at`,
-  `type`, `actor`, `subject`, `writer`, `payload`) plus `prev_hash` and `hash`
-  in lowercase hex, so a client can re-canonicalize and check the chain.
-- Every row is checked against the hash chain before it is sent/returned:
-  contiguous `seq`, `prev_hash` chaining (the first row chains from row
-  `after`'s hash, or the 32-zero-byte genesis when `after` is 0),
-  `hash = sha256(prev_hash || body)`, strict envelope decoding and copied
-  columns matching the body. Any failure returns `ErrChainInvalid` and no row
-  from that batch is returned.
-- Wake-up is polling, not `LISTEN/NOTIFY`: the server polls the log (default
-  every 1s in production; tests shorten the interval through a `Server`
-  option, never an environment variable). Every poll re-checks the token;
-  expiry or revocation ends the stream with a terminal `event: error` carrying
-  `code: unauthenticated`. `: keepalive` comments are sent every 15s while
-  idle. Each write sets a 30s deadline through `http.ResponseController`, so a
-  stalled client is dropped.
-- Appends serialize on the org's head-row lock, so sequence numbers are dense;
-  the stream also checks contiguity and fails closed on any gap or duplicate.
+### Two-phase approve flow
+
+Anything that needs keys is two phases. `createReleaseRequest` / `createProposal`
+accept a `propose` token (or session) only to start a pending request and
+return the exact signed action, `digest`, server-rendered defensive `display`
+text and `approve_url` (absolute or origin-relative UI route). A person opens
+`approve_url`, reads, and sends `{"assertion": WebAuthnAssertion}` to
+`approveReleaseRequest` / `approveProposal` with a session and a fresh
+WebAuthn assertion over the server-computed digest. The action is never
+client-supplied. Each approval of a release request records one
+`release.recorded` event; a proposal's approvals apply after its `applies_at`
+delay (governance/delay settings are optional/configurable per #46).
+
+### Auth and session
+
+- `POST /v1/auth/sign-in/begin` (`beginSignIn`, public) — returns
+  `SignInBeginResponse = {challenge_id, options: WebAuthnRequestOptions}` for
+  discoverable sign-in.
+- `POST /v1/auth/sign-in/finish` (`finishSignIn`, public) — body
+  `SignInFinishRequest = {assertion: WebAuthnAssertion}`; verifies the
+  assertion, sets `__Host-mc_session`, returns `Session =
+  {person, expires_at}`.
+- `GET /v1/session` (`getSession`, session) — returns `Session`.
+- `DELETE /v1/session` (`endSession`, session) — Origin/CSRF checked, clears
+  the cookie, `204`.
+
+`Person = {person_id, github_login, github_id|null, roles:[admin|member]}`;
+`PersonSummary = {person_id, github_login}`.
+
+### Enrollment
+
+- `POST /v1/enroll/github/start` (`beginEnrollGitHubLink`, public, invite token
+  in body) — body `EnrollGitHubStartRequest = {invite_token}`; returns
+  `EnrollGitHubStartResponse = {authorize_url}`; state + PKCE live in the
+  `__Host-mc_oauth` cookie.
+- `POST /v1/enroll/github/finish` (`finishEnrollGitHubLink`, public, invite
+  token in body) — body `EnrollGitHubFinishRequest = {invite_token, code,
+  state}`; GitHub id must match the approved person; returns
+  `EnrollGitHubFinishResponse = {person}`.
+- `POST /v1/enroll/invites` (`createEnrollInvite`, session) — body
+  `EnrollInviteCreateRequest = {proposal_id}` for an approved/applied
+  `key.enroll` proposal; `201` `EnrollmentInvite = {invite_id, url,
+  expires_at, person}` with the URL shown once and token in `#token=`.
+- `POST /v1/enroll/redeem` (`redeemEnrollInvite`, public, invite token in
+  body) — body `EnrollRedeemRequest = {invite_token}`; returns
+  `EnrollRedeemResponse = {person, expires_at, challenge_id, options:
+  WebAuthnCreationOptions}`.
+- `POST /v1/enroll/register` (`finishEnroll`, public, invite token in body) —
+  body `EnrollRegisterRequest = {invite_token, challenge_id, attestation:
+  WebAuthnAttestation}`; `201` `EnrollRegisterResponse = {person,
+  credential: CredentialSummary}`.
+
+`WebAuthnCreationOptions` is the flat field set the UI maps to
+`navigator.credentials`: `challenge`, `rp_id`, `rp_name`, `user_id`,
+`user_name`, `user_display_name`, `timeout_ms`, `attestation: none`,
+`resident_key: required`, `user_verification: required`,
+`exclude_credential_ids`.
+
+### Keys
+
+- `GET /v1/keys` (`listKeys`, read) — returns `KeyList = {items:
+  [CredentialSummary]}`. `CredentialSummary = {credential_id, person,
+  algorithm: ES256, aaguid, backup_eligible, sign_count, enrolled_at,
+  usable_after, status: active|revoked, revoked_at|null}`.
+- `POST /v1/keys/{credential_id}/revoke` (`revokeKey`, session) — creates (or
+  returns) a `key.revoke` proposal (`200` existing, `201` new); approval
+  revokes the key.
+
+### Release requests
+
+- `POST /v1/release-requests` (`createReleaseRequest`, propose) — body
+  `{decision_id}`; `200` existing / `201` new `ReleaseRequest`.
+- `GET /v1/release-requests/{request_id}` (`getReleaseRequest`, read) —
+  returns `ReleaseRequest`.
+- `POST /v1/release-requests/{request_id}/approve` (`approveReleaseRequest`,
+  session + fresh assertion) — body `AssertionApprovalRequest`; one
+  `release.recorded` per approval; returns the updated `ReleaseRequest`.
+
+`ReleaseAction` mirrors `engine.ReleaseAction` exactly: `action` (`release`),
+`org`, `repo`, `pr`, `head`, `base`, `decision`, `policy_hash`, `nonce`,
+`expires`. `ReleaseRequest = {release_request_id, action, digest, display,
+approve_url, created_at, expires_at, status: open|released|expired|superseded,
+approvals:[Approval], quorum: QuorumState}`.
+`Approval = {person_id, credential_id, signed_at, seq}`;
+`QuorumState = {required_people, approved_people, satisfied}`.
+
+### Proposals
+
+- `POST /v1/proposals` (`createProposal`, propose) — body
+  `CreateProposalRequest = {action: ProposalAction}`; `200` existing / `201`
+  new `Proposal`.
+- `GET /v1/proposals` (`listProposals`, read) — query `limit` 1–100 (default
+  50), `cursor`, `status`; returns `ProposalList = {items:[ProposalSummary],
+  next_cursor|null}`.
+- `GET /v1/proposals/{proposal_id}` (`getProposal`, read) — returns
+  `Proposal`.
+- `POST /v1/proposals/{proposal_id}/approve` (`approveProposal`, session +
+  fresh assertion) — body `AssertionApprovalRequest`; stale base policy hash is
+  `409 invalid_state`, replay is `409 conflict`; returns updated `Proposal`.
+
+`ProposalAction` is a discriminated union on `type`:
+`policy.change` (`{type, policy: PolicyDocument}`), `person.add` (`{type,
+github_login, roles}`), `key.enroll` (`{type, person_id}`) and `key.revoke`
+(`{type, credential_id}`). `PolicyDocument` mirrors `engine.Policy` JSON
+(`checks` with `id/mode/weight/class_weights`, `thresholds` with
+`ordinary/sensitive/privileged`, `release` with
+`required/approvers/allow_initiators/allow_synced_passkeys/aaguids`, optional
+`class_paths`/`repos`) plus an optional `governance` block (`admins`,
+`admin_quorum`, `enrollment_delay_seconds`, `change_delay_seconds`; omitted
+or zero disables the delay or lets #58 tune it). `Proposal = {proposal_id,
+action, digest, display, base_policy_hash, applies_at, expires_at, created_at,
+status: pending|approved|applied|expired|superseded, approvals, quorum,
+approve_url}`; `ProposalSummary` carries the same list fields without
+`approvals`.
 
 ## Read endpoints
 

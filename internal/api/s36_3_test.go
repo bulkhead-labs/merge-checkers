@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -124,70 +125,95 @@ func TestS_36_3_StaticReadOnlySurface(t *testing.T) {
 
 	forbidden := regexp.MustCompile(`(?i)(release|approve|enroll|setting|key|token)`)
 	rt := reflect.TypeOf(&api.Service{})
+	if rt.NumMethod() != 5 {
+		t.Errorf("Service has %d exported methods, want the 5 read methods", rt.NumMethod())
+	}
 	for i := 0; i < rt.NumMethod(); i++ {
 		if forbidden.MatchString(rt.Method(i).Name) {
 			t.Errorf("Service method %s matches a forbidden write/token name", rt.Method(i).Name)
 		}
 	}
-	doc := loadSpec(t)
-	opCount := 0
-	for path, item := range doc.Paths {
-		for method, op := range item {
-			if method != "get" && method != "post" && method != "put" && method != "patch" && method != "delete" {
-				continue
-			}
-			opCount++
-			if method != "get" {
-				t.Errorf("operation %s %s method = %s, want get only", op.OperationID, path, method)
-			}
-			if forbidden.MatchString(op.OperationID) || forbidden.MatchString(path) {
-				t.Errorf("forbidden operation %s %s", op.OperationID, path)
-			}
-		}
-	}
-	if opCount == 0 {
-		t.Fatal("no operations")
-	}
-	// The scope table matches the generated ServerInterface and every entry
-	// requires read.
+
+	// The credential table matches the generated ServerInterface. Bearer
+	// tokens reach only read operations and the two propose starts; no
+	// approve, revoke, enroll or session operation accepts bearer.
 	iface := reflect.TypeOf((*apigen.ServerInterface)(nil)).Elem()
 	table := api.OperationScopes()
 	if len(table) != iface.NumMethod() {
-		t.Errorf("scope table has %d entries, ServerInterface has %d methods", len(table), iface.NumMethod())
+		t.Errorf("credential table has %d entries, ServerInterface has %d methods", len(table), iface.NumMethod())
+	}
+	wantBearer := map[string]api.Scope{
+		"StreamEvents":         api.ScopeRead,
+		"ListPRs":              api.ScopeRead,
+		"GetPR":                api.ScopeRead,
+		"GetDecision":          api.ScopeRead,
+		"ListKeys":             api.ScopeRead,
+		"GetReleaseRequest":    api.ScopeRead,
+		"ListProposals":        api.ScopeRead,
+		"GetProposal":          api.ScopeRead,
+		"CreateReleaseRequest": api.ScopePropose,
+		"CreateProposal":       api.ScopePropose,
+	}
+	gotBearer := map[string]api.Scope{}
+	for name, op := range table {
+		if op.AllowsBearer() {
+			gotBearer[name] = op.BearerScope
+		}
+		if op.FreshAssertion && (!op.Session || op.AllowsBearer()) {
+			t.Errorf("%s with fresh assertion must be session-only, got %+v", name, op)
+		}
+	}
+	if len(gotBearer) != len(wantBearer) {
+		t.Errorf("bearer operations = %v, want %v", gotBearer, wantBearer)
+	}
+	for name, want := range wantBearer {
+		if got, ok := gotBearer[name]; !ok || got != want {
+			t.Errorf("bearer operation %s = %q (present %v), want %q", name, got, ok, want)
+		}
 	}
 	for i := 0; i < iface.NumMethod(); i++ {
 		name := iface.Method(i).Name
-		op, ok := table[name]
-		if !ok {
-			t.Errorf("ServerInterface.%s has no scope entry", name)
-			continue
-		}
-		if op.Scope != api.ScopeRead || op.Method != "GET" {
-			t.Errorf("%s scope/method = %s/%s, want read/GET", name, op.Scope, op.Method)
+		if _, ok := table[name]; !ok {
+			t.Errorf("ServerInterface.%s has no credential entry", name)
 		}
 	}
 }
 
 func TestS_36_3_RequiredScopeMatchesTemplates(t *testing.T) {
 	decisionID := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	proposalID := "prp_" + strings.Repeat("a", 32)
+	requestID := "rrq_" + strings.Repeat("b", 32)
 	cases := []struct {
 		method, path string
+		wantScope    api.Scope
 		wantOK       bool
 	}{
-		{"GET", "/v1/events", true},
-		{"GET", "/v1/prs", true},
-		{"GET", "/v1/prs/acme/app/12", true},
-		{"GET", "/v1/prs/acme/app", false},
-		{"GET", "/v1/prs//app/12", false},
-		{"GET", "/v1/prs/acme/app/12/extra", false},
-		{"GET", "/v1/decisions/" + decisionID, true},
-		{"GET", "/v1/decisions/", false},
-		{"GET", "/v1/decisions/a/b", false},
-		{"POST", "/v1/events", false},
-		{"POST", "/v1/prs", false},
-		{"DELETE", "/v1/prs/acme/app/12", false},
-		{"POST", "/v1/decisions/" + decisionID, false},
-		{"GET", "/v1/nope", false},
+		{"GET", "/v1/events", api.ScopeRead, true},
+		{"GET", "/v1/prs", api.ScopeRead, true},
+		{"GET", "/v1/prs/acme/app/12", api.ScopeRead, true},
+		{"GET", "/v1/prs/acme/app", "", false},
+		{"GET", "/v1/prs//app/12", "", false},
+		{"GET", "/v1/prs/acme/app/12/extra", "", false},
+		{"GET", "/v1/decisions/" + decisionID, api.ScopeRead, true},
+		{"GET", "/v1/decisions/", "", false},
+		{"GET", "/v1/decisions/a/b", "", false},
+		{"GET", "/v1/keys", api.ScopeRead, true},
+		{"GET", "/v1/release-requests/" + requestID, api.ScopeRead, true},
+		{"GET", "/v1/proposals", api.ScopeRead, true},
+		{"GET", "/v1/proposals/" + proposalID, api.ScopeRead, true},
+		{"POST", "/v1/release-requests", api.ScopePropose, true},
+		{"POST", "/v1/proposals", api.ScopePropose, true},
+		{"POST", "/v1/events", "", false},
+		{"POST", "/v1/prs", "", false},
+		{"DELETE", "/v1/prs/acme/app/12", "", false},
+		{"POST", "/v1/decisions/" + decisionID, "", false},
+		{"GET", "/v1/session", "", false},
+		{"DELETE", "/v1/session", "", false},
+		{"POST", "/v1/auth/sign-in/begin", "", false},
+		{"POST", "/v1/enroll/redeem", "", false},
+		{"POST", "/v1/keys/cred/revoke", "", false},
+		{"POST", "/v1/proposals/" + proposalID + "/approve", "", false},
+		{"GET", "/v1/nope", "", false},
 	}
 	for _, tc := range cases {
 		got, ok := api.RequiredScope(tc.method, tc.path)
@@ -195,8 +221,26 @@ func TestS_36_3_RequiredScopeMatchesTemplates(t *testing.T) {
 			t.Errorf("RequiredScope(%s %s) ok = %v, want %v", tc.method, tc.path, ok, tc.wantOK)
 			continue
 		}
-		if ok && got != api.ScopeRead {
-			t.Errorf("RequiredScope(%s %s) scope = %q, want read", tc.method, tc.path, got)
+		if ok && got != tc.wantScope {
+			t.Errorf("RequiredScope(%s %s) scope = %q, want %q", tc.method, tc.path, got, tc.wantScope)
+		}
+	}
+	// LookupOperation covers session-only and public routes too.
+	for _, tc := range []struct {
+		method, path string
+		wantID       string
+	}{
+		{"POST", "/v1/auth/sign-in/begin", "beginSignIn"},
+		{"GET", "/v1/session", "getSession"},
+		{"DELETE", "/v1/session", "endSession"},
+		{"POST", "/v1/enroll/redeem", "redeemEnrollInvite"},
+		{"POST", "/v1/keys/cred/revoke", "revokeKey"},
+		{"GET", "/v1/keys", "listKeys"},
+		{"POST", "/v1/proposals/" + proposalID + "/approve", "approveProposal"},
+	} {
+		op, ok := api.LookupOperation(tc.method, tc.path)
+		if !ok || op.ID != tc.wantID {
+			t.Errorf("LookupOperation(%s %s) = %q, %v; want %q", tc.method, tc.path, op.ID, ok, tc.wantID)
 		}
 	}
 }

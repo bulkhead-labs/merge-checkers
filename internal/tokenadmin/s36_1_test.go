@@ -206,7 +206,7 @@ func TestS_36_1_RevokedTokenEndsOpenSSEAndJSONIs401(t *testing.T) {
 		t.Fatalf("Revoke = already=%v err=%v", already, err)
 	}
 	problem := readTerminalSSEProblem(t, reader)
-	if problem.Code != apigen.Unauthenticated || problem.Status != http.StatusUnauthorized {
+	if problem.Code != apigen.ProblemCodeUnauthenticated || problem.Status != http.StatusUnauthorized {
 		t.Errorf("terminal problem = %+v, want 401 unauthenticated", problem)
 	}
 
@@ -229,7 +229,7 @@ func TestS_36_1_RevokedTokenEndsOpenSSEAndJSONIs401(t *testing.T) {
 	if err := json.NewDecoder(jresp.Body).Decode(&p); err != nil {
 		t.Fatalf("decode problem: %v", err)
 	}
-	if p.Code != apigen.Unauthenticated || p.Status != http.StatusUnauthorized {
+	if p.Code != apigen.ProblemCodeUnauthenticated || p.Status != http.StatusUnauthorized {
 		t.Errorf("JSON problem = %+v", p)
 	}
 }
@@ -271,7 +271,7 @@ func TestS_36_1_ExpiredTokenEndsOpenSSEAndJSONIs401(t *testing.T) {
 		t.Fatalf("stream status = %d", resp.StatusCode)
 	}
 	problem := readTerminalSSEProblem(t, bufio.NewReader(resp.Body))
-	if problem.Code != apigen.Unauthenticated {
+	if problem.Code != apigen.ProblemCodeUnauthenticated {
 		t.Errorf("terminal problem = %+v, want unauthenticated", problem)
 	}
 }

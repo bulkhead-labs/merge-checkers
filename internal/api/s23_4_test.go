@@ -15,8 +15,10 @@ import (
 )
 
 type specOperation struct {
-	OperationID string                `yaml:"operationId"`
-	Security    []map[string][]string `yaml:"security"`
+	OperationID    string                `yaml:"operationId"`
+	Security       []map[string][]string `yaml:"security"`
+	FreshAssertion bool                  `yaml:"x-mc-fresh-assertion"`
+	ErrorCodes     []string              `yaml:"x-mc-error-codes"`
 }
 
 type specDocument struct {
@@ -84,15 +86,37 @@ func TestS_23_4_OperationScopesMatchSpecAndGeneratedInterface(t *testing.T) {
 		if got.method != op.Method || got.path != op.Path {
 			t.Errorf("%s route = %s %s, spec has %s %s", name, op.Method, op.Path, got.method, got.path)
 		}
-		var bearerScopes []string
+		var (
+			bearerScopes []string
+			hasSession   bool
+		)
 		for _, sec := range got.op.Security {
 			if scopes, ok := sec["bearer"]; ok {
 				bearerScopes = append(bearerScopes, scopes...)
 			}
+			if _, ok := sec["session"]; ok {
+				hasSession = true
+			}
 		}
-		if len(bearerScopes) != 1 || bearerScopes[0] != string(op.Scope) {
-			t.Errorf("%s spec bearer scopes = %v, table scope = %q", name, bearerScopes, op.Scope)
+		wantBearer := len(bearerScopes) == 1
+		if op.AllowsBearer() != wantBearer {
+			t.Errorf("%s spec bearer = %v, table bearer scope = %q", name, wantBearer, op.BearerScope)
 		}
+		if wantBearer && bearerScopes[0] != string(op.BearerScope) {
+			t.Errorf("%s spec bearer scope = %q, table = %q", name, bearerScopes[0], op.BearerScope)
+		}
+		if hasSession != op.Session {
+			t.Errorf("%s spec session = %v, table session = %v", name, hasSession, op.Session)
+		}
+		if got.op.FreshAssertion != op.FreshAssertion {
+			t.Errorf("%s spec x-mc-fresh-assertion = %v, table = %v", name, got.op.FreshAssertion, op.FreshAssertion)
+		}
+		if len(got.op.ErrorCodes) == 0 {
+			t.Errorf("%s has no x-mc-error-codes", name)
+		}
+	}
+	if len(byID) != len(table) {
+		t.Errorf("spec has %d operations, table has %d", len(byID), len(table))
 	}
 }
 

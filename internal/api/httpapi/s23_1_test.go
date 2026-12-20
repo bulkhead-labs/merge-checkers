@@ -189,7 +189,7 @@ func TestS_23_1_StreamsAndResumes(t *testing.T) {
 			t.Errorf("Content-Type = %q", ct)
 		}
 		p := readProblemResponse(t, resp)
-		if p.Code != apigen.InvalidCursor || p.Status != 400 {
+		if p.Code != apigen.ProblemCodeInvalidCursor || p.Status != 400 {
 			t.Errorf("problem = %+v, want invalid_cursor 400", p)
 		}
 	})
@@ -366,7 +366,7 @@ func TestS_23_1_TamperedRowNotEmittedBeforeChainInvalid(t *testing.T) {
 			if err := json.Unmarshal([]byte(frame.Data), &p); err != nil {
 				t.Fatalf("decode problem: %v", err)
 			}
-			if p.Code != apigen.ChainInvalid {
+			if p.Code != apigen.ProblemCodeChainInvalid {
 				t.Errorf("terminal code = %q, want chain_invalid", p.Code)
 			}
 			sawError = true

@@ -84,8 +84,18 @@ func TestS_36_1_TokenAdminBoundaryAndNoTokenInSpec(t *testing.T) {
 	}
 	components, _ := doc["components"].(map[string]any)
 	schemas, _ := components["schemas"].(map[string]any)
+	// The only token-shaped schema allowed is the M2 one-time enrollment
+	// invite token (32 random bytes base64url, in body/fragment only). API
+	// tokens (`mct_`) still have no schema, path, operation or property.
+	allowInviteTokenSchemas := map[string]bool{"InviteToken": true}
+	allowInviteTokenProps := map[string]bool{
+		"EnrollGitHubStartRequest":  true,
+		"EnrollGitHubFinishRequest": true,
+		"EnrollRedeemRequest":       true,
+		"EnrollRegisterRequest":     true,
+	}
 	for name, rawSchema := range schemas {
-		if strings.Contains(strings.ToLower(name), "token") {
+		if strings.Contains(strings.ToLower(name), "token") && !allowInviteTokenSchemas[name] {
 			t.Errorf("openapi.yaml has token schema %q", name)
 		}
 		schema, _ := rawSchema.(map[string]any)
@@ -93,6 +103,9 @@ func TestS_36_1_TokenAdminBoundaryAndNoTokenInSpec(t *testing.T) {
 		for prop := range props {
 			// tokens_in/tokens_out are LLM usage counters, not API tokens.
 			if prop != "tokens_in" && prop != "tokens_out" && strings.Contains(strings.ToLower(prop), "token") {
+				if prop == "invite_token" && allowInviteTokenProps[name] {
+					continue
+				}
 				t.Errorf("schema %s exposes token property %q", name, prop)
 			}
 			// EventRecord carries the event log's chain hashes (hash/prev_hash);

@@ -66,7 +66,7 @@ func TestS_23_3_HTTPAuthCases(t *testing.T) {
 				t.Errorf("Content-Type = %q", ct)
 			}
 			p := readProblemResponse(t, resp)
-			if p.Code != apigen.Unauthenticated || p.Status != 401 || p.Type != "about:blank" {
+			if p.Code != apigen.ProblemCodeUnauthenticated || p.Status != 401 || p.Type != "about:blank" {
 				t.Errorf("problem = %+v", p)
 			}
 		})
@@ -148,7 +148,7 @@ func TestS_23_3_RevokedMidStreamEndsWithUnauthenticated(t *testing.T) {
 	}
 	r := bufio.NewReader(resp.Body)
 	p := readUntilError(t, r)
-	if p.Code != apigen.Unauthenticated {
+	if p.Code != apigen.ProblemCodeUnauthenticated {
 		t.Errorf("terminal code = %q, want unauthenticated", p.Code)
 	}
 }
@@ -183,7 +183,7 @@ func TestS_23_3_SyntheticProposeRouteMiddleware(t *testing.T) {
 		t.Fatalf("read token status = %d, want 403", resp.StatusCode)
 	}
 	p := readProblemResponse(t, resp)
-	if p.Code != apigen.InsufficientScope {
+	if p.Code != apigen.ProblemCodeInsufficientScope {
 		t.Errorf("read token problem = %+v, want insufficient_scope", p)
 	}
 	resp, err = call(proposeToken)
@@ -221,7 +221,7 @@ func TestS_23_3_NoPlaintextTokenInResponses(t *testing.T) {
 	if err := json.Unmarshal(body, &p); err != nil {
 		t.Fatalf("decode problem: %v", err)
 	}
-	if p.Code != apigen.InvalidCursor {
+	if p.Code != apigen.ProblemCodeInvalidCursor {
 		t.Errorf("code = %q", p.Code)
 	}
 }

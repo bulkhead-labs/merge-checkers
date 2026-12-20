@@ -117,7 +117,7 @@ func (s *Server) serveEventsJSON(w http.ResponseWriter, r *http.Request, p api.P
 	if params.Limit != nil {
 		limit = *params.Limit
 		if limit < 1 || limit > maxEventsJSONLimit {
-			writeProblem(w, http.StatusBadRequest, apigen.InvalidParameter, "limit must be between 1 and 500")
+			writeProblem(w, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter, "limit must be between 1 and 500")
 			return
 		}
 	}

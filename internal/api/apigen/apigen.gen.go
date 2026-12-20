@@ -6,16 +6,52 @@
 package apigen
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/oapi-codegen/runtime"
 )
+
+// Defines values for CredentialSummaryAlgorithm.
+const (
+	ES256 CredentialSummaryAlgorithm = "ES256"
+)
+
+// Valid indicates whether the value is a known member of the CredentialSummaryAlgorithm enum.
+func (e CredentialSummaryAlgorithm) Valid() bool {
+	switch e {
+	case ES256:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CredentialSummaryStatus.
+const (
+	Active  CredentialSummaryStatus = "active"
+	Revoked CredentialSummaryStatus = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the CredentialSummaryStatus enum.
+func (e CredentialSummaryStatus) Valid() bool {
+	switch e {
+	case Active:
+		return true
+	case Revoked:
+		return true
+	default:
+		return false
+	}
+}
 
 // Defines values for DecisionClass.
 const (
@@ -155,42 +191,243 @@ func (e DecisionVerdictKind) Valid() bool {
 	}
 }
 
+// Defines values for KeyEnrollActionType.
+const (
+	KeyEnroll KeyEnrollActionType = "key.enroll"
+)
+
+// Valid indicates whether the value is a known member of the KeyEnrollActionType enum.
+func (e KeyEnrollActionType) Valid() bool {
+	switch e {
+	case KeyEnroll:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KeyRevokeActionType.
+const (
+	KeyRevoke KeyRevokeActionType = "key.revoke"
+)
+
+// Valid indicates whether the value is a known member of the KeyRevokeActionType enum.
+func (e KeyRevokeActionType) Valid() bool {
+	switch e {
+	case KeyRevoke:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PersonAddActionType.
+const (
+	PersonAdd PersonAddActionType = "person.add"
+)
+
+// Valid indicates whether the value is a known member of the PersonAddActionType enum.
+func (e PersonAddActionType) Valid() bool {
+	switch e {
+	case PersonAdd:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PersonRole.
+const (
+	Admin  PersonRole = "admin"
+	Member PersonRole = "member"
+)
+
+// Valid indicates whether the value is a known member of the PersonRole enum.
+func (e PersonRole) Valid() bool {
+	switch e {
+	case Admin:
+		return true
+	case Member:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PolicyChangeActionType.
+const (
+	PolicyChange PolicyChangeActionType = "policy.change"
+)
+
+// Valid indicates whether the value is a known member of the PolicyChangeActionType enum.
+func (e PolicyChangeActionType) Valid() bool {
+	switch e {
+	case PolicyChange:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PolicyCheckMode.
+const (
+	PolicyCheckModeAdvisory PolicyCheckMode = "advisory"
+	PolicyCheckModeRequired PolicyCheckMode = "required"
+)
+
+// Valid indicates whether the value is a known member of the PolicyCheckMode enum.
+func (e PolicyCheckMode) Valid() bool {
+	switch e {
+	case PolicyCheckModeAdvisory:
+		return true
+	case PolicyCheckModeRequired:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProblemCode.
 const (
-	ChainInvalid      ProblemCode = "chain_invalid"
-	InsufficientScope ProblemCode = "insufficient_scope"
-	Internal          ProblemCode = "internal"
-	InvalidCursor     ProblemCode = "invalid_cursor"
-	InvalidParameter  ProblemCode = "invalid_parameter"
-	MethodNotAllowed  ProblemCode = "method_not_allowed"
-	NotAcceptable     ProblemCode = "not_acceptable"
-	NotFound          ProblemCode = "not_found"
-	TooManyStreams    ProblemCode = "too_many_streams"
-	Unauthenticated   ProblemCode = "unauthenticated"
+	ProblemCodeChainInvalid      ProblemCode = "chain_invalid"
+	ProblemCodeConflict          ProblemCode = "conflict"
+	ProblemCodeForbidden         ProblemCode = "forbidden"
+	ProblemCodeInsufficientScope ProblemCode = "insufficient_scope"
+	ProblemCodeInternal          ProblemCode = "internal"
+	ProblemCodeInvalidCursor     ProblemCode = "invalid_cursor"
+	ProblemCodeInvalidParameter  ProblemCode = "invalid_parameter"
+	ProblemCodeInvalidState      ProblemCode = "invalid_state"
+	ProblemCodeMethodNotAllowed  ProblemCode = "method_not_allowed"
+	ProblemCodeNotAcceptable     ProblemCode = "not_acceptable"
+	ProblemCodeNotFound          ProblemCode = "not_found"
+	ProblemCodeNotImplemented    ProblemCode = "not_implemented"
+	ProblemCodeTooManyStreams    ProblemCode = "too_many_streams"
+	ProblemCodeUnauthenticated   ProblemCode = "unauthenticated"
 )
 
 // Valid indicates whether the value is a known member of the ProblemCode enum.
 func (e ProblemCode) Valid() bool {
 	switch e {
-	case ChainInvalid:
+	case ProblemCodeChainInvalid:
 		return true
-	case InsufficientScope:
+	case ProblemCodeConflict:
 		return true
-	case Internal:
+	case ProblemCodeForbidden:
 		return true
-	case InvalidCursor:
+	case ProblemCodeInsufficientScope:
 		return true
-	case InvalidParameter:
+	case ProblemCodeInternal:
 		return true
-	case MethodNotAllowed:
+	case ProblemCodeInvalidCursor:
 		return true
-	case NotAcceptable:
+	case ProblemCodeInvalidParameter:
 		return true
-	case NotFound:
+	case ProblemCodeInvalidState:
 		return true
-	case TooManyStreams:
+	case ProblemCodeMethodNotAllowed:
 		return true
-	case Unauthenticated:
+	case ProblemCodeNotAcceptable:
+		return true
+	case ProblemCodeNotFound:
+		return true
+	case ProblemCodeNotImplemented:
+		return true
+	case ProblemCodeTooManyStreams:
+		return true
+	case ProblemCodeUnauthenticated:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProposalStatus.
+const (
+	ProposalStatusApplied    ProposalStatus = "applied"
+	ProposalStatusApproved   ProposalStatus = "approved"
+	ProposalStatusExpired    ProposalStatus = "expired"
+	ProposalStatusPending    ProposalStatus = "pending"
+	ProposalStatusSuperseded ProposalStatus = "superseded"
+)
+
+// Valid indicates whether the value is a known member of the ProposalStatus enum.
+func (e ProposalStatus) Valid() bool {
+	switch e {
+	case ProposalStatusApplied:
+		return true
+	case ProposalStatusApproved:
+		return true
+	case ProposalStatusExpired:
+		return true
+	case ProposalStatusPending:
+		return true
+	case ProposalStatusSuperseded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProposalSummaryStatus.
+const (
+	ProposalSummaryStatusApplied    ProposalSummaryStatus = "applied"
+	ProposalSummaryStatusApproved   ProposalSummaryStatus = "approved"
+	ProposalSummaryStatusExpired    ProposalSummaryStatus = "expired"
+	ProposalSummaryStatusPending    ProposalSummaryStatus = "pending"
+	ProposalSummaryStatusSuperseded ProposalSummaryStatus = "superseded"
+)
+
+// Valid indicates whether the value is a known member of the ProposalSummaryStatus enum.
+func (e ProposalSummaryStatus) Valid() bool {
+	switch e {
+	case ProposalSummaryStatusApplied:
+		return true
+	case ProposalSummaryStatusApproved:
+		return true
+	case ProposalSummaryStatusExpired:
+		return true
+	case ProposalSummaryStatusPending:
+		return true
+	case ProposalSummaryStatusSuperseded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReleaseActionAction.
+const (
+	Release ReleaseActionAction = "release"
+)
+
+// Valid indicates whether the value is a known member of the ReleaseActionAction enum.
+func (e ReleaseActionAction) Valid() bool {
+	switch e {
+	case Release:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReleaseRequestStatus.
+const (
+	ReleaseRequestStatusExpired    ReleaseRequestStatus = "expired"
+	ReleaseRequestStatusOpen       ReleaseRequestStatus = "open"
+	ReleaseRequestStatusReleased   ReleaseRequestStatus = "released"
+	ReleaseRequestStatusSuperseded ReleaseRequestStatus = "superseded"
+)
+
+// Valid indicates whether the value is a known member of the ReleaseRequestStatus enum.
+func (e ReleaseRequestStatus) Valid() bool {
+	switch e {
+	case ReleaseRequestStatusExpired:
+		return true
+	case ReleaseRequestStatusOpen:
+		return true
+	case ReleaseRequestStatusReleased:
+		return true
+	case ReleaseRequestStatusSuperseded:
 		return true
 	default:
 		return false
@@ -239,6 +476,117 @@ func (e VerdictSummaryKind) Valid() bool {
 	}
 }
 
+// Defines values for WebAuthnAttestationTransports.
+const (
+	WebAuthnAttestationTransportsBle      WebAuthnAttestationTransports = "ble"
+	WebAuthnAttestationTransportsInternal WebAuthnAttestationTransports = "internal"
+	WebAuthnAttestationTransportsNfc      WebAuthnAttestationTransports = "nfc"
+	WebAuthnAttestationTransportsUsb      WebAuthnAttestationTransports = "usb"
+)
+
+// Valid indicates whether the value is a known member of the WebAuthnAttestationTransports enum.
+func (e WebAuthnAttestationTransports) Valid() bool {
+	switch e {
+	case WebAuthnAttestationTransportsBle:
+		return true
+	case WebAuthnAttestationTransportsInternal:
+		return true
+	case WebAuthnAttestationTransportsNfc:
+		return true
+	case WebAuthnAttestationTransportsUsb:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WebAuthnCreationOptionsAttestation.
+const (
+	None WebAuthnCreationOptionsAttestation = "none"
+)
+
+// Valid indicates whether the value is a known member of the WebAuthnCreationOptionsAttestation enum.
+func (e WebAuthnCreationOptionsAttestation) Valid() bool {
+	switch e {
+	case None:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WebAuthnCreationOptionsResidentKey.
+const (
+	WebAuthnCreationOptionsResidentKeyRequired WebAuthnCreationOptionsResidentKey = "required"
+)
+
+// Valid indicates whether the value is a known member of the WebAuthnCreationOptionsResidentKey enum.
+func (e WebAuthnCreationOptionsResidentKey) Valid() bool {
+	switch e {
+	case WebAuthnCreationOptionsResidentKeyRequired:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WebAuthnCreationOptionsUserVerification.
+const (
+	WebAuthnCreationOptionsUserVerificationRequired WebAuthnCreationOptionsUserVerification = "required"
+)
+
+// Valid indicates whether the value is a known member of the WebAuthnCreationOptionsUserVerification enum.
+func (e WebAuthnCreationOptionsUserVerification) Valid() bool {
+	switch e {
+	case WebAuthnCreationOptionsUserVerificationRequired:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WebAuthnRequestOptionsUserVerification.
+const (
+	WebAuthnRequestOptionsUserVerificationRequired WebAuthnRequestOptionsUserVerification = "required"
+)
+
+// Valid indicates whether the value is a known member of the WebAuthnRequestOptionsUserVerification enum.
+func (e WebAuthnRequestOptionsUserVerification) Valid() bool {
+	switch e {
+	case WebAuthnRequestOptionsUserVerificationRequired:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListProposalsParamsStatus.
+const (
+	ListProposalsParamsStatusApplied    ListProposalsParamsStatus = "applied"
+	ListProposalsParamsStatusApproved   ListProposalsParamsStatus = "approved"
+	ListProposalsParamsStatusExpired    ListProposalsParamsStatus = "expired"
+	ListProposalsParamsStatusPending    ListProposalsParamsStatus = "pending"
+	ListProposalsParamsStatusSuperseded ListProposalsParamsStatus = "superseded"
+)
+
+// Valid indicates whether the value is a known member of the ListProposalsParamsStatus enum.
+func (e ListProposalsParamsStatus) Valid() bool {
+	switch e {
+	case ListProposalsParamsStatusApplied:
+		return true
+	case ListProposalsParamsStatusApproved:
+		return true
+	case ListProposalsParamsStatusExpired:
+		return true
+	case ListProposalsParamsStatusPending:
+		return true
+	case ListProposalsParamsStatusSuperseded:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListPRsParamsStatus.
 const (
 	ListPRsParamsStatusApproved ListPRsParamsStatus = "approved"
@@ -262,6 +610,48 @@ func (e ListPRsParamsStatus) Valid() bool {
 		return false
 	}
 }
+
+// Approval One recorded approval signature over a release request or proposal.
+type Approval struct {
+	CredentialId string    `json:"credential_id"`
+	PersonId     string    `json:"person_id"`
+	Seq          int64     `json:"seq"`
+	SignedAt     time.Time `json:"signed_at"`
+}
+
+// AssertionApprovalRequest A fresh WebAuthn assertion approving a stored release request or proposal.
+type AssertionApprovalRequest struct {
+	// Assertion A WebAuthn assertion; binary fields are unpadded base64url.
+	Assertion WebAuthnAssertion `json:"assertion"`
+}
+
+// CreateProposalRequest defines model for CreateProposalRequest.
+type CreateProposalRequest struct {
+	// Action Discriminated union of proposal actions by `type`.
+	Action ProposalAction `json:"action"`
+}
+
+// CredentialSummary An enrolled WebAuthn credential.
+type CredentialSummary struct {
+	Aaguid         string                     `json:"aaguid"`
+	Algorithm      CredentialSummaryAlgorithm `json:"algorithm"`
+	BackupEligible bool                       `json:"backup_eligible"`
+	CredentialId   string                     `json:"credential_id"`
+	EnrolledAt     time.Time                  `json:"enrolled_at"`
+
+	// Person Minimal person reference used on invite and list views.
+	Person      PersonSummary           `json:"person"`
+	RevokedAt   *string                 `json:"revoked_at"`
+	SignCount   int64                   `json:"sign_count"`
+	Status      CredentialSummaryStatus `json:"status"`
+	UsableAfter time.Time               `json:"usable_after"`
+}
+
+// CredentialSummaryAlgorithm defines model for CredentialSummary.Algorithm.
+type CredentialSummaryAlgorithm string
+
+// CredentialSummaryStatus defines model for CredentialSummary.Status.
+type CredentialSummaryStatus string
 
 // Decision defines model for Decision.
 type Decision struct {
@@ -342,6 +732,94 @@ type DecisionVerdict struct {
 // DecisionVerdictKind defines model for DecisionVerdict.Kind.
 type DecisionVerdictKind string
 
+// EnrollGitHubFinishRequest defines model for EnrollGitHubFinishRequest.
+type EnrollGitHubFinishRequest struct {
+	Code string `json:"code"`
+
+	// InviteToken One-time enrollment invite token: 32 random bytes as unpadded base64url
+	// (43 characters). Sent only in the invite URL fragment and request
+	// bodies, never in paths, query strings or logs.
+	InviteToken InviteToken `json:"invite_token"`
+	State       string      `json:"state"`
+}
+
+// EnrollGitHubFinishResponse defines model for EnrollGitHubFinishResponse.
+type EnrollGitHubFinishResponse struct {
+	// Person A person in the org with their linked GitHub identity and roles.
+	Person Person `json:"person"`
+}
+
+// EnrollGitHubStartRequest defines model for EnrollGitHubStartRequest.
+type EnrollGitHubStartRequest struct {
+	// InviteToken One-time enrollment invite token: 32 random bytes as unpadded base64url
+	// (43 characters). Sent only in the invite URL fragment and request
+	// bodies, never in paths, query strings or logs.
+	InviteToken InviteToken `json:"invite_token"`
+}
+
+// EnrollGitHubStartResponse defines model for EnrollGitHubStartResponse.
+type EnrollGitHubStartResponse struct {
+	AuthorizeUrl string `json:"authorize_url"`
+}
+
+// EnrollInviteCreateRequest Create an enrollment invite for an approved key.enroll proposal.
+type EnrollInviteCreateRequest struct {
+	ProposalId string `json:"proposal_id"`
+}
+
+// EnrollRedeemRequest defines model for EnrollRedeemRequest.
+type EnrollRedeemRequest struct {
+	// InviteToken One-time enrollment invite token: 32 random bytes as unpadded base64url
+	// (43 characters). Sent only in the invite URL fragment and request
+	// bodies, never in paths, query strings or logs.
+	InviteToken InviteToken `json:"invite_token"`
+}
+
+// EnrollRedeemResponse defines model for EnrollRedeemResponse.
+type EnrollRedeemResponse struct {
+	ChallengeId string    `json:"challenge_id"`
+	ExpiresAt   time.Time `json:"expires_at"`
+
+	// Options Creation options the UI maps to navigator.credentials.create.
+	Options WebAuthnCreationOptions `json:"options"`
+
+	// Person Minimal person reference used on invite and list views.
+	Person PersonSummary `json:"person"`
+}
+
+// EnrollRegisterRequest defines model for EnrollRegisterRequest.
+type EnrollRegisterRequest struct {
+	// Attestation A WebAuthn attestation from registration; binary fields are unpadded base64url.
+	Attestation WebAuthnAttestation `json:"attestation"`
+	ChallengeId string              `json:"challenge_id"`
+
+	// InviteToken One-time enrollment invite token: 32 random bytes as unpadded base64url
+	// (43 characters). Sent only in the invite URL fragment and request
+	// bodies, never in paths, query strings or logs.
+	InviteToken InviteToken `json:"invite_token"`
+}
+
+// EnrollRegisterResponse defines model for EnrollRegisterResponse.
+type EnrollRegisterResponse struct {
+	// Credential An enrolled WebAuthn credential.
+	Credential CredentialSummary `json:"credential"`
+
+	// Person A person in the org with their linked GitHub identity and roles.
+	Person Person `json:"person"`
+}
+
+// EnrollmentInvite defines model for EnrollmentInvite.
+type EnrollmentInvite struct {
+	ExpiresAt time.Time `json:"expires_at"`
+	InviteId  string    `json:"invite_id"`
+
+	// Person Minimal person reference used on invite and list views.
+	Person PersonSummary `json:"person"`
+
+	// Url Invite URL with the token in a `#token=` fragment; shown once.
+	Url string `json:"url"`
+}
+
 // EventRecord One verified event-log row with its decoded envelope and chain hashes.
 type EventRecord struct {
 	Actor    string         `json:"actor"`
@@ -364,6 +842,34 @@ type EventsPage struct {
 	More      bool          `json:"more"`
 	NextAfter int64         `json:"next_after"`
 }
+
+// InviteToken One-time enrollment invite token: 32 random bytes as unpadded base64url
+// (43 characters). Sent only in the invite URL fragment and request
+// bodies, never in paths, query strings or logs.
+type InviteToken = string
+
+// KeyEnrollAction defines model for KeyEnrollAction.
+type KeyEnrollAction struct {
+	PersonId string              `json:"person_id"`
+	Type     KeyEnrollActionType `json:"type"`
+}
+
+// KeyEnrollActionType defines model for KeyEnrollAction.Type.
+type KeyEnrollActionType string
+
+// KeyList defines model for KeyList.
+type KeyList struct {
+	Items []CredentialSummary `json:"items"`
+}
+
+// KeyRevokeAction defines model for KeyRevokeAction.
+type KeyRevokeAction struct {
+	CredentialId string              `json:"credential_id"`
+	Type         KeyRevokeActionType `json:"type"`
+}
+
+// KeyRevokeActionType defines model for KeyRevokeAction.Type.
+type KeyRevokeActionType string
 
 // PRDetail defines model for PRDetail.
 type PRDetail struct {
@@ -407,6 +913,99 @@ type PRSummary struct {
 	Repo     string          `json:"repo"`
 }
 
+// Person A person in the org with their linked GitHub identity and roles.
+type Person struct {
+	GithubId    *int64       `json:"github_id"`
+	GithubLogin string       `json:"github_login"`
+	PersonId    string       `json:"person_id"`
+	Roles       []PersonRole `json:"roles"`
+}
+
+// PersonAddAction defines model for PersonAddAction.
+type PersonAddAction struct {
+	GithubLogin string              `json:"github_login"`
+	Roles       []PersonRole        `json:"roles"`
+	Type        PersonAddActionType `json:"type"`
+}
+
+// PersonAddActionType defines model for PersonAddAction.Type.
+type PersonAddActionType string
+
+// PersonRole A person's role in the org.
+type PersonRole string
+
+// PersonSummary Minimal person reference used on invite and list views.
+type PersonSummary struct {
+	GithubLogin string `json:"github_login"`
+	PersonId    string `json:"person_id"`
+}
+
+// PolicyChangeAction defines model for PolicyChangeAction.
+type PolicyChangeAction struct {
+	// Policy Mirrors engine.Policy JSON plus the optional governance block.
+	Policy PolicyDocument         `json:"policy"`
+	Type   PolicyChangeActionType `json:"type"`
+}
+
+// PolicyChangeActionType defines model for PolicyChangeAction.Type.
+type PolicyChangeActionType string
+
+// PolicyCheck One check entry in engine.Policy.
+type PolicyCheck struct {
+	ClassWeights *map[string]int `json:"class_weights"`
+	Id           string          `json:"id"`
+	Mode         PolicyCheckMode `json:"mode"`
+	Weight       int             `json:"weight"`
+}
+
+// PolicyCheckMode defines model for PolicyCheck.Mode.
+type PolicyCheckMode string
+
+// PolicyDocument Mirrors engine.Policy JSON plus the optional governance block.
+type PolicyDocument struct {
+	Checks     []PolicyCheck        `json:"checks"`
+	ClassPaths *map[string][]string `json:"class_paths,omitempty"`
+
+	// Governance Optional governance block per the M2 decisions (#46): admins,
+	// admin quorum and the configurable enrollment change delays. Omitted
+	// fields or zero values disable the delay / let implementation defaults
+	// and #58 tune them.
+	Governance *PolicyGovernance `json:"governance,omitempty"`
+	Release    PolicyReleaseRule `json:"release"`
+	Repos      *[]string         `json:"repos,omitempty"`
+	Thresholds struct {
+		Ordinary   PolicyThresholds `json:"ordinary"`
+		Privileged PolicyThresholds `json:"privileged"`
+		Sensitive  PolicyThresholds `json:"sensitive"`
+	} `json:"thresholds"`
+}
+
+// PolicyGovernance Optional governance block per the M2 decisions (#46): admins,
+// admin quorum and the configurable enrollment change delays. Omitted
+// fields or zero values disable the delay / let implementation defaults
+// and #58 tune them.
+type PolicyGovernance struct {
+	AdminQuorum            *int      `json:"admin_quorum,omitempty"`
+	Admins                 *[]string `json:"admins,omitempty"`
+	ChangeDelaySeconds     *int      `json:"change_delay_seconds,omitempty"`
+	EnrollmentDelaySeconds *int      `json:"enrollment_delay_seconds,omitempty"`
+}
+
+// PolicyReleaseRule defines model for PolicyReleaseRule.
+type PolicyReleaseRule struct {
+	Aaguids             []string `json:"aaguids"`
+	AllowInitiators     bool     `json:"allow_initiators"`
+	AllowSyncedPasskeys bool     `json:"allow_synced_passkeys"`
+	Approvers           []string `json:"approvers"`
+	Required            int      `json:"required"`
+}
+
+// PolicyThresholds defines model for PolicyThresholds.
+type PolicyThresholds struct {
+	Hold int `json:"hold"`
+	Pass int `json:"pass"`
+}
+
 // Problem An RFC 9457 problem+json error body with a stable callers' code.
 type Problem struct {
 	Code   ProblemCode `json:"code"`
@@ -421,11 +1020,124 @@ type Problem struct {
 // ProblemCode defines model for Problem.Code.
 type ProblemCode string
 
+// Proposal A settings or key change proposal awaiting approvals and its delay.
+type Proposal struct {
+	// Action Discriminated union of proposal actions by `type`.
+	Action    ProposalAction `json:"action"`
+	AppliesAt time.Time      `json:"applies_at"`
+	Approvals []Approval     `json:"approvals"`
+
+	// ApproveUrl UI approval route; absolute or origin-relative.
+	ApproveUrl     string    `json:"approve_url"`
+	BasePolicyHash string    `json:"base_policy_hash"`
+	CreatedAt      time.Time `json:"created_at"`
+
+	// Digest Unpadded base64url of the 32-byte JCS proposal digest.
+	Digest string `json:"digest"`
+
+	// Display Server-rendered defensive display text of the exact change.
+	Display    string         `json:"display"`
+	ExpiresAt  time.Time      `json:"expires_at"`
+	ProposalId string         `json:"proposal_id"`
+	Quorum     QuorumState    `json:"quorum"`
+	Status     ProposalStatus `json:"status"`
+}
+
+// ProposalStatus defines model for Proposal.Status.
+type ProposalStatus string
+
+// ProposalAction Discriminated union of proposal actions by `type`.
+type ProposalAction struct {
+	union json.RawMessage
+}
+
+// ProposalList defines model for ProposalList.
+type ProposalList struct {
+	Items      []ProposalSummary `json:"items"`
+	NextCursor *string           `json:"next_cursor"`
+}
+
+// ProposalSummary defines model for ProposalSummary.
+type ProposalSummary struct {
+	// Action Discriminated union of proposal actions by `type`.
+	Action         ProposalAction        `json:"action"`
+	AppliesAt      time.Time             `json:"applies_at"`
+	ApproveUrl     string                `json:"approve_url"`
+	BasePolicyHash string                `json:"base_policy_hash"`
+	CreatedAt      time.Time             `json:"created_at"`
+	Digest         string                `json:"digest"`
+	Display        string                `json:"display"`
+	ExpiresAt      time.Time             `json:"expires_at"`
+	ProposalId     string                `json:"proposal_id"`
+	Quorum         QuorumState           `json:"quorum"`
+	Status         ProposalSummaryStatus `json:"status"`
+}
+
+// ProposalSummaryStatus defines model for ProposalSummary.Status.
+type ProposalSummaryStatus string
+
+// QuorumState defines model for QuorumState.
+type QuorumState struct {
+	ApprovedPeople int  `json:"approved_people"`
+	RequiredPeople int  `json:"required_people"`
+	Satisfied      bool `json:"satisfied"`
+}
+
 // Reason defines model for Reason.
 type Reason struct {
 	Code    string  `json:"code"`
 	Run     *string `json:"run,omitempty"`
 	Subject *string `json:"subject,omitempty"`
+}
+
+// ReleaseAction Mirrors engine.ReleaseAction; exactly what a release signs.
+type ReleaseAction struct {
+	Action     ReleaseActionAction `json:"action"`
+	Base       string              `json:"base"`
+	Decision   string              `json:"decision"`
+	Expires    int64               `json:"expires"`
+	Head       string              `json:"head"`
+	Nonce      string              `json:"nonce"`
+	Org        string              `json:"org"`
+	PolicyHash string              `json:"policy_hash"`
+	Pr         int64               `json:"pr"`
+	Repo       string              `json:"repo"`
+}
+
+// ReleaseActionAction defines model for ReleaseAction.Action.
+type ReleaseActionAction string
+
+// ReleaseRequest A two-phase release request; approving with a fresh assertion records a release.
+type ReleaseRequest struct {
+	// Action Mirrors engine.ReleaseAction; exactly what a release signs.
+	Action    ReleaseAction `json:"action"`
+	Approvals []Approval    `json:"approvals"`
+
+	// ApproveUrl UI approval route; absolute or origin-relative.
+	ApproveUrl string    `json:"approve_url"`
+	CreatedAt  time.Time `json:"created_at"`
+
+	// Digest Unpadded base64url of the 32-byte JCS action digest.
+	Digest string `json:"digest"`
+
+	// Display Server-rendered defensive display text of exactly what is signed.
+	Display          string               `json:"display"`
+	ExpiresAt        time.Time            `json:"expires_at"`
+	Quorum           QuorumState          `json:"quorum"`
+	ReleaseRequestId string               `json:"release_request_id"`
+	Status           ReleaseRequestStatus `json:"status"`
+}
+
+// ReleaseRequestStatus defines model for ReleaseRequest.Status.
+type ReleaseRequestStatus string
+
+// Session A signed-in browser session.
+type Session struct {
+	// ExpiresAt Absolute session expiry.
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Person A person in the org with their linked GitHub identity and roles.
+	Person Person `json:"person"`
 }
 
 // Settlement defines model for Settlement.
@@ -438,6 +1150,20 @@ type Settlement struct {
 // SettlementConclusion defines model for Settlement.Conclusion.
 type SettlementConclusion string
 
+// SignInBeginResponse A discovered-credential sign-in challenge.
+type SignInBeginResponse struct {
+	ChallengeId string `json:"challenge_id"`
+
+	// Options Request options the UI maps to navigator.credentials.get.
+	Options WebAuthnRequestOptions `json:"options"`
+}
+
+// SignInFinishRequest The assertion finishing a sign-in challenge.
+type SignInFinishRequest struct {
+	// Assertion A WebAuthn assertion; binary fields are unpadded base64url.
+	Assertion WebAuthnAssertion `json:"assertion"`
+}
+
 // VerdictSummary defines model for VerdictSummary.
 type VerdictSummary struct {
 	Check string             `json:"check"`
@@ -446,6 +1172,104 @@ type VerdictSummary struct {
 
 // VerdictSummaryKind defines model for VerdictSummary.Kind.
 type VerdictSummaryKind string
+
+// WebAuthnAssertion A WebAuthn assertion; binary fields are unpadded base64url.
+type WebAuthnAssertion struct {
+	AuthenticatorData string  `json:"authenticator_data"`
+	ClientDataJson    string  `json:"client_data_json"`
+	CredentialId      string  `json:"credential_id"`
+	Signature         string  `json:"signature"`
+	UserHandle        *string `json:"user_handle,omitempty"`
+}
+
+// WebAuthnAttestation A WebAuthn attestation from registration; binary fields are unpadded base64url.
+type WebAuthnAttestation struct {
+	AttestationObject string                           `json:"attestation_object"`
+	ClientDataJson    string                           `json:"client_data_json"`
+	CredentialId      string                           `json:"credential_id"`
+	Transports        *[]WebAuthnAttestationTransports `json:"transports,omitempty"`
+}
+
+// WebAuthnAttestationTransports defines model for WebAuthnAttestation.Transports.
+type WebAuthnAttestationTransports string
+
+// WebAuthnCreationOptions Creation options the UI maps to navigator.credentials.create.
+type WebAuthnCreationOptions struct {
+	Attestation          WebAuthnCreationOptionsAttestation      `json:"attestation"`
+	Challenge            string                                  `json:"challenge"`
+	ExcludeCredentialIds []string                                `json:"exclude_credential_ids"`
+	ResidentKey          WebAuthnCreationOptionsResidentKey      `json:"resident_key"`
+	RpId                 string                                  `json:"rp_id"`
+	RpName               string                                  `json:"rp_name"`
+	TimeoutMs            int                                     `json:"timeout_ms"`
+	UserDisplayName      string                                  `json:"user_display_name"`
+	UserId               string                                  `json:"user_id"`
+	UserName             string                                  `json:"user_name"`
+	UserVerification     WebAuthnCreationOptionsUserVerification `json:"user_verification"`
+}
+
+// WebAuthnCreationOptionsAttestation defines model for WebAuthnCreationOptions.Attestation.
+type WebAuthnCreationOptionsAttestation string
+
+// WebAuthnCreationOptionsResidentKey defines model for WebAuthnCreationOptions.ResidentKey.
+type WebAuthnCreationOptionsResidentKey string
+
+// WebAuthnCreationOptionsUserVerification defines model for WebAuthnCreationOptions.UserVerification.
+type WebAuthnCreationOptionsUserVerification string
+
+// WebAuthnRequestOptions Request options the UI maps to navigator.credentials.get.
+type WebAuthnRequestOptions struct {
+	AllowCredentialIds *[]string                              `json:"allow_credential_ids,omitempty"`
+	Challenge          string                                 `json:"challenge"`
+	RpId               string                                 `json:"rp_id"`
+	TimeoutMs          int                                    `json:"timeout_ms"`
+	UserVerification   WebAuthnRequestOptionsUserVerification `json:"user_verification"`
+}
+
+// WebAuthnRequestOptionsUserVerification defines model for WebAuthnRequestOptions.UserVerification.
+type WebAuthnRequestOptionsUserVerification string
+
+// BeginSignInParams defines parameters for BeginSignIn.
+type BeginSignInParams struct {
+	// IdempotencyKey Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
+// FinishSignInParams defines parameters for FinishSignIn.
+type FinishSignInParams struct {
+	// IdempotencyKey Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
+// FinishEnrollGitHubLinkParams defines parameters for FinishEnrollGitHubLink.
+type FinishEnrollGitHubLinkParams struct {
+	// IdempotencyKey Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
+// BeginEnrollGitHubLinkParams defines parameters for BeginEnrollGitHubLink.
+type BeginEnrollGitHubLinkParams struct {
+	// IdempotencyKey Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
+// CreateEnrollInviteParams defines parameters for CreateEnrollInvite.
+type CreateEnrollInviteParams struct {
+	// IdempotencyKey Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
+// RedeemEnrollInviteParams defines parameters for RedeemEnrollInvite.
+type RedeemEnrollInviteParams struct {
+	// IdempotencyKey Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
+// FinishEnrollParams defines parameters for FinishEnroll.
+type FinishEnrollParams struct {
+	// IdempotencyKey Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
 
 // StreamEventsParams defines parameters for StreamEvents.
 type StreamEventsParams struct {
@@ -457,6 +1281,39 @@ type StreamEventsParams struct {
 
 	// LastEventID SSE reconnect cursor; wins over `after` when present.
 	LastEventID *string `json:"Last-Event-ID,omitempty"`
+}
+
+// RevokeKeyParams defines parameters for RevokeKey.
+type RevokeKeyParams struct {
+	// IdempotencyKey Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
+// ListProposalsParams defines parameters for ListProposals.
+type ListProposalsParams struct {
+	// Limit Page size, 1-100 (default 50).
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Opaque next_cursor from the previous page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Status Filter by proposal status.
+	Status *ListProposalsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+}
+
+// ListProposalsParamsStatus defines parameters for ListProposals.
+type ListProposalsParamsStatus string
+
+// CreateProposalParams defines parameters for CreateProposal.
+type CreateProposalParams struct {
+	// IdempotencyKey Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
+// ApproveProposalParams defines parameters for ApproveProposal.
+type ApproveProposalParams struct {
+	// IdempotencyKey Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
 }
 
 // ListPRsParams defines parameters for ListPRs.
@@ -476,6 +1333,232 @@ type ListPRsParams struct {
 
 // ListPRsParamsStatus defines parameters for ListPRs.
 type ListPRsParamsStatus string
+
+// CreateReleaseRequestJSONBody defines body for CreateReleaseRequest for application/json ContentType.
+type CreateReleaseRequestJSONBody struct {
+	DecisionId string `json:"decision_id"`
+}
+
+// CreateReleaseRequestParams defines parameters for CreateReleaseRequest.
+type CreateReleaseRequestParams struct {
+	// IdempotencyKey Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
+// ApproveReleaseRequestParams defines parameters for ApproveReleaseRequest.
+type ApproveReleaseRequestParams struct {
+	// IdempotencyKey Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
+// EndSessionParams defines parameters for EndSession.
+type EndSessionParams struct {
+	// IdempotencyKey Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
+// FinishSignInJSONRequestBody defines body for FinishSignIn for application/json ContentType.
+type FinishSignInJSONRequestBody = SignInFinishRequest
+
+// FinishEnrollGitHubLinkJSONRequestBody defines body for FinishEnrollGitHubLink for application/json ContentType.
+type FinishEnrollGitHubLinkJSONRequestBody = EnrollGitHubFinishRequest
+
+// BeginEnrollGitHubLinkJSONRequestBody defines body for BeginEnrollGitHubLink for application/json ContentType.
+type BeginEnrollGitHubLinkJSONRequestBody = EnrollGitHubStartRequest
+
+// CreateEnrollInviteJSONRequestBody defines body for CreateEnrollInvite for application/json ContentType.
+type CreateEnrollInviteJSONRequestBody = EnrollInviteCreateRequest
+
+// RedeemEnrollInviteJSONRequestBody defines body for RedeemEnrollInvite for application/json ContentType.
+type RedeemEnrollInviteJSONRequestBody = EnrollRedeemRequest
+
+// FinishEnrollJSONRequestBody defines body for FinishEnroll for application/json ContentType.
+type FinishEnrollJSONRequestBody = EnrollRegisterRequest
+
+// CreateProposalJSONRequestBody defines body for CreateProposal for application/json ContentType.
+type CreateProposalJSONRequestBody = CreateProposalRequest
+
+// ApproveProposalJSONRequestBody defines body for ApproveProposal for application/json ContentType.
+type ApproveProposalJSONRequestBody = AssertionApprovalRequest
+
+// CreateReleaseRequestJSONRequestBody defines body for CreateReleaseRequest for application/json ContentType.
+type CreateReleaseRequestJSONRequestBody CreateReleaseRequestJSONBody
+
+// ApproveReleaseRequestJSONRequestBody defines body for ApproveReleaseRequest for application/json ContentType.
+type ApproveReleaseRequestJSONRequestBody = AssertionApprovalRequest
+
+// AsPolicyChangeAction returns the union data inside the ProposalAction as a PolicyChangeAction
+func (t ProposalAction) AsPolicyChangeAction() (PolicyChangeAction, error) {
+	var body PolicyChangeAction
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromPolicyChangeAction overwrites any union data inside the ProposalAction as the provided PolicyChangeAction
+func (t *ProposalAction) FromPolicyChangeAction(v PolicyChangeAction) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"policy.change"}`))
+	t.union = b
+	return err
+}
+
+// MergePolicyChangeAction performs a merge with any union data inside the ProposalAction, using the provided PolicyChangeAction
+func (t *ProposalAction) MergePolicyChangeAction(v PolicyChangeAction) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"policy.change"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsPersonAddAction returns the union data inside the ProposalAction as a PersonAddAction
+func (t ProposalAction) AsPersonAddAction() (PersonAddAction, error) {
+	var body PersonAddAction
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromPersonAddAction overwrites any union data inside the ProposalAction as the provided PersonAddAction
+func (t *ProposalAction) FromPersonAddAction(v PersonAddAction) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"person.add"}`))
+	t.union = b
+	return err
+}
+
+// MergePersonAddAction performs a merge with any union data inside the ProposalAction, using the provided PersonAddAction
+func (t *ProposalAction) MergePersonAddAction(v PersonAddAction) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"person.add"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsKeyEnrollAction returns the union data inside the ProposalAction as a KeyEnrollAction
+func (t ProposalAction) AsKeyEnrollAction() (KeyEnrollAction, error) {
+	var body KeyEnrollAction
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromKeyEnrollAction overwrites any union data inside the ProposalAction as the provided KeyEnrollAction
+func (t *ProposalAction) FromKeyEnrollAction(v KeyEnrollAction) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"key.enroll"}`))
+	t.union = b
+	return err
+}
+
+// MergeKeyEnrollAction performs a merge with any union data inside the ProposalAction, using the provided KeyEnrollAction
+func (t *ProposalAction) MergeKeyEnrollAction(v KeyEnrollAction) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"key.enroll"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsKeyRevokeAction returns the union data inside the ProposalAction as a KeyRevokeAction
+func (t ProposalAction) AsKeyRevokeAction() (KeyRevokeAction, error) {
+	var body KeyRevokeAction
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromKeyRevokeAction overwrites any union data inside the ProposalAction as the provided KeyRevokeAction
+func (t *ProposalAction) FromKeyRevokeAction(v KeyRevokeAction) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"key.revoke"}`))
+	t.union = b
+	return err
+}
+
+// MergeKeyRevokeAction performs a merge with any union data inside the ProposalAction, using the provided KeyRevokeAction
+func (t *ProposalAction) MergeKeyRevokeAction(v KeyRevokeAction) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"key.revoke"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t ProposalAction) Discriminator() (string, error) {
+	var discriminator struct {
+		Discriminator string `json:"type"`
+	}
+	err := runtime.JSONUnmarshal(t.union, &discriminator)
+	return discriminator.Discriminator, err
+}
+
+func (t ProposalAction) ValueByDiscriminator() (any, error) {
+	discriminator, err := t.Discriminator()
+	if err != nil {
+		return nil, err
+	}
+	switch discriminator {
+	case "key.enroll":
+		return t.AsKeyEnrollAction()
+	case "key.revoke":
+		return t.AsKeyRevokeAction()
+	case "person.add":
+		return t.AsPersonAddAction()
+	case "policy.change":
+		return t.AsPolicyChangeAction()
+	default:
+		return nil, errors.New("unknown discriminator value: " + discriminator)
+	}
+}
+
+func (t ProposalAction) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *ProposalAction) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
 
 // RequestEditorFn is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
@@ -551,6 +1634,39 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 // The interface specification for the client above.
 type ClientInterface interface {
 
+	// BeginSignIn Begin discoverable WebAuthn sign-in
+	//
+	// Starts a username-less WebAuthn sign-in and returns a single-use
+	// challenge_id with request options for navigator.credentials.get.
+	// No credential is required.
+	//
+	// Corresponds with POST /auth/sign-in/begin (the `BeginSignIn` operationId).
+	BeginSignIn(ctx context.Context, params *BeginSignInParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FinishSignInWithBody Finish WebAuthn sign-in
+	//
+	// Verifies the WebAuthn assertion for a sign-in challenge, creates a
+	// browser session and sets the `__Host-mc_session` cookie (`Secure;
+	// HttpOnly; SameSite=Strict; Path=/`, no `Domain`). Returns the signed-in
+	// person and the session's absolute expiry.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /auth/sign-in/finish (the `FinishSignIn` operationId).
+	FinishSignInWithBody(ctx context.Context, params *FinishSignInParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FinishSignIn Finish WebAuthn sign-in
+	//
+	// Verifies the WebAuthn assertion for a sign-in challenge, creates a
+	// browser session and sets the `__Host-mc_session` cookie (`Secure;
+	// HttpOnly; SameSite=Strict; Path=/`, no `Domain`). Returns the signed-in
+	// person and the session's absolute expiry.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /auth/sign-in/finish (the `FinishSignIn` operationId).
+	FinishSignIn(ctx context.Context, params *FinishSignInParams, body FinishSignInJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetDecision Get one decision with verdicts, runs and settlement
 	//
 	// Decisions in another org return 404. `passes` and `reasons` come from
@@ -559,6 +1675,116 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /decisions/{decision_id} (the `GetDecision` operationId).
 	GetDecision(ctx context.Context, decisionId string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FinishEnrollGitHubLinkWithBody Finish linking a GitHub account during enrollment
+	//
+	// Exchanges the GitHub OAuth code and links the GitHub account to the
+	// approved person. The GitHub user id must match the approved person.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /enroll/github/finish (the `FinishEnrollGitHubLink` operationId).
+	FinishEnrollGitHubLinkWithBody(ctx context.Context, params *FinishEnrollGitHubLinkParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FinishEnrollGitHubLink Finish linking a GitHub account during enrollment
+	//
+	// Exchanges the GitHub OAuth code and links the GitHub account to the
+	// approved person. The GitHub user id must match the approved person.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /enroll/github/finish (the `FinishEnrollGitHubLink` operationId).
+	FinishEnrollGitHubLink(ctx context.Context, params *FinishEnrollGitHubLinkParams, body FinishEnrollGitHubLinkJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BeginEnrollGitHubLinkWithBody Begin linking a GitHub account during enrollment
+	//
+	// Starts the GitHub OAuth link step for an approved person using a
+	// one-time enrollment invite token in the body (never a path or query
+	// parameter). Returns the GitHub authorize URL; state and PKCE verifier
+	// live in the `__Host-mc_oauth` cookie.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /enroll/github/start (the `BeginEnrollGitHubLink` operationId).
+	BeginEnrollGitHubLinkWithBody(ctx context.Context, params *BeginEnrollGitHubLinkParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BeginEnrollGitHubLink Begin linking a GitHub account during enrollment
+	//
+	// Starts the GitHub OAuth link step for an approved person using a
+	// one-time enrollment invite token in the body (never a path or query
+	// parameter). Returns the GitHub authorize URL; state and PKCE verifier
+	// live in the `__Host-mc_oauth` cookie.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /enroll/github/start (the `BeginEnrollGitHubLink` operationId).
+	BeginEnrollGitHubLink(ctx context.Context, params *BeginEnrollGitHubLinkParams, body BeginEnrollGitHubLinkJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateEnrollInviteWithBody Create a one-time enrollment invite
+	//
+	// Creates a short-lived, one-time enrollment invite for an approved
+	// `key.enroll` proposal. The invite URL is returned once and carries the
+	// token in the fragment, never in a path, query or log.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /enroll/invites (the `CreateEnrollInvite` operationId).
+	CreateEnrollInviteWithBody(ctx context.Context, params *CreateEnrollInviteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateEnrollInvite Create a one-time enrollment invite
+	//
+	// Creates a short-lived, one-time enrollment invite for an approved
+	// `key.enroll` proposal. The invite URL is returned once and carries the
+	// token in the fragment, never in a path, query or log.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /enroll/invites (the `CreateEnrollInvite` operationId).
+	CreateEnrollInvite(ctx context.Context, params *CreateEnrollInviteParams, body CreateEnrollInviteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RedeemEnrollInviteWithBody Redeem a one-time enrollment invite
+	//
+	// Redeems an enrollment invite token from the body and returns the
+	// person info, challenge_id and WebAuthn creation options for
+	// navigator.credentials.create.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /enroll/redeem (the `RedeemEnrollInvite` operationId).
+	RedeemEnrollInviteWithBody(ctx context.Context, params *RedeemEnrollInviteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RedeemEnrollInvite Redeem a one-time enrollment invite
+	//
+	// Redeems an enrollment invite token from the body and returns the
+	// person info, challenge_id and WebAuthn creation options for
+	// navigator.credentials.create.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /enroll/redeem (the `RedeemEnrollInvite` operationId).
+	RedeemEnrollInvite(ctx context.Context, params *RedeemEnrollInviteParams, body RedeemEnrollInviteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FinishEnrollWithBody Finish enrollment with a WebAuthn registration
+	//
+	// Verifies the WebAuthn attestation for the invite's creation challenge,
+	// creates the person's credential and returns the enrolled person and
+	// credential. The invite token is accepted only in the body.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /enroll/register (the `FinishEnroll` operationId).
+	FinishEnrollWithBody(ctx context.Context, params *FinishEnrollParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FinishEnroll Finish enrollment with a WebAuthn registration
+	//
+	// Verifies the WebAuthn attestation for the invite's creation challenge,
+	// creates the person's credential and returns the enrolled person and
+	// credential. The invite token is accepted only in the body.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /enroll/register (the `FinishEnroll` operationId).
+	FinishEnroll(ctx context.Context, params *FinishEnrollParams, body FinishEnrollJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// StreamEvents Stream or page the org's event log
 	//
@@ -572,6 +1798,86 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /events (the `StreamEvents` operationId).
 	StreamEvents(ctx context.Context, params *StreamEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListKeys List enrolled keys
+	//
+	// Lists the org's enrolled credentials with status and usable-after times.
+	//
+	// Corresponds with GET /keys (the `ListKeys` operationId).
+	ListKeys(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RevokeKey Request revocation of an enrolled key
+	//
+	// Creates (or returns the existing open) `key.revoke` proposal for the
+	// credential. Revocation takes effect only when the proposal is approved
+	// with fresh WebAuthn assertions; no bearer token can revoke a key.
+	//
+	// Corresponds with POST /keys/{credential_id}/revoke (the `RevokeKey` operationId).
+	RevokeKey(ctx context.Context, credentialId string, params *RevokeKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListProposals List proposals
+	//
+	// Lists proposals newest first with cursor paging.
+	//
+	// Corresponds with GET /proposals (the `ListProposals` operationId).
+	ListProposals(ctx context.Context, params *ListProposalsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateProposalWithBody Create a proposal for a settings or key change
+	//
+	// Creates a proposal (or returns the existing one) with the exact action,
+	// digest, display text, base policy hash, applies_at and approve_url.
+	// It stays pending until approvals are recorded with fresh WebAuthn
+	// assertions; a bearer token can start a proposal but never approve it.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /proposals (the `CreateProposal` operationId).
+	CreateProposalWithBody(ctx context.Context, params *CreateProposalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateProposal Create a proposal for a settings or key change
+	//
+	// Creates a proposal (or returns the existing one) with the exact action,
+	// digest, display text, base policy hash, applies_at and approve_url.
+	// It stays pending until approvals are recorded with fresh WebAuthn
+	// assertions; a bearer token can start a proposal but never approve it.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /proposals (the `CreateProposal` operationId).
+	CreateProposal(ctx context.Context, params *CreateProposalParams, body CreateProposalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetProposal Get a proposal
+	//
+	// Returns a proposal with its action, digest, display text, approvals and quorum state.
+	//
+	// Corresponds with GET /proposals/{proposal_id} (the `GetProposal` operationId).
+	GetProposal(ctx context.Context, proposalId string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ApproveProposalWithBody Approve a proposal with a fresh WebAuthn assertion
+	//
+	// Verifies a fresh WebAuthn assertion over the server-computed proposal
+	// digest. A stale base policy hash is 409 invalid_state; replaying a
+	// nonce is 409 conflict. The request body is only the assertion; the
+	// action is never client-supplied. Session and fresh assertion only; no
+	// bearer token is accepted.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /proposals/{proposal_id}/approve (the `ApproveProposal` operationId).
+	ApproveProposalWithBody(ctx context.Context, proposalId string, params *ApproveProposalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ApproveProposal Approve a proposal with a fresh WebAuthn assertion
+	//
+	// Verifies a fresh WebAuthn assertion over the server-computed proposal
+	// digest. A stale base policy hash is 409 invalid_state; replaying a
+	// nonce is 409 conflict. The request body is only the assertion; the
+	// action is never client-supplied. Session and fresh assertion only; no
+	// bearer token is accepted.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /proposals/{proposal_id}/approve (the `ApproveProposal` operationId).
+	ApproveProposal(ctx context.Context, proposalId string, params *ApproveProposalParams, body ApproveProposalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListPRs List PRs that have at least one decision
 	//
@@ -590,6 +1896,141 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /prs/{owner}/{repo}/{number} (the `GetPR` operationId).
 	GetPR(ctx context.Context, owner string, repo string, number int64, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateReleaseRequestWithBody Create or fetch a release request for a held decision
+	//
+	// Creates a pending release request for a decision (or returns the
+	// existing one) with the exact action, digest, display text and
+	// approve_url. Only approving the request with a fresh WebAuthn
+	// assertion releases. A bearer token can start a request but never
+	// approve it.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /release-requests (the `CreateReleaseRequest` operationId).
+	CreateReleaseRequestWithBody(ctx context.Context, params *CreateReleaseRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateReleaseRequest Create or fetch a release request for a held decision
+	//
+	// Creates a pending release request for a decision (or returns the
+	// existing one) with the exact action, digest, display text and
+	// approve_url. Only approving the request with a fresh WebAuthn
+	// assertion releases. A bearer token can start a request but never
+	// approve it.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /release-requests (the `CreateReleaseRequest` operationId).
+	CreateReleaseRequest(ctx context.Context, params *CreateReleaseRequestParams, body CreateReleaseRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetReleaseRequest Get a release request
+	//
+	// Returns the release request with its action, digest, display text, approvals and quorum state.
+	//
+	// Corresponds with GET /release-requests/{request_id} (the `GetReleaseRequest` operationId).
+	GetReleaseRequest(ctx context.Context, requestId string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ApproveReleaseRequestWithBody Approve a release request with a fresh WebAuthn assertion
+	//
+	// Verifies a fresh WebAuthn assertion over the server-computed action
+	// digest and records one release.recorded event for this approval. The
+	// request body is only the assertion; the action is never client-supplied.
+	// Session and fresh assertion only; no bearer token is accepted.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /release-requests/{request_id}/approve (the `ApproveReleaseRequest` operationId).
+	ApproveReleaseRequestWithBody(ctx context.Context, requestId string, params *ApproveReleaseRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ApproveReleaseRequest Approve a release request with a fresh WebAuthn assertion
+	//
+	// Verifies a fresh WebAuthn assertion over the server-computed action
+	// digest and records one release.recorded event for this approval. The
+	// request body is only the assertion; the action is never client-supplied.
+	// Session and fresh assertion only; no bearer token is accepted.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /release-requests/{request_id}/approve (the `ApproveReleaseRequest` operationId).
+	ApproveReleaseRequest(ctx context.Context, requestId string, params *ApproveReleaseRequestParams, body ApproveReleaseRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// EndSession End the browser session
+	//
+	// Signs out: requires an exact Origin match and cross-origin protection,
+	// clears the session cookie and ends the session.
+	//
+	// Corresponds with DELETE /session (the `EndSession` operationId).
+	EndSession(ctx context.Context, params *EndSessionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetSession Get the current browser session
+	//
+	// Returns the current person and the session's absolute expiry.
+	//
+	// Corresponds with GET /session (the `GetSession` operationId).
+	GetSession(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+}
+
+// BeginSignIn Begin discoverable WebAuthn sign-in
+//
+// Starts a username-less WebAuthn sign-in and returns a single-use
+// challenge_id with request options for navigator.credentials.get.
+// No credential is required.
+//
+// Corresponds with POST /auth/sign-in/begin (the `BeginSignIn` operationId).
+func (c *Client) BeginSignIn(ctx context.Context, params *BeginSignInParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBeginSignInRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FinishSignInWithBody Finish WebAuthn sign-in
+//
+// Verifies the WebAuthn assertion for a sign-in challenge, creates a
+// browser session and sets the `__Host-mc_session` cookie (`Secure;
+// HttpOnly; SameSite=Strict; Path=/`, no `Domain`). Returns the signed-in
+// person and the session's absolute expiry.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /auth/sign-in/finish (the `FinishSignIn` operationId).
+func (c *Client) FinishSignInWithBody(ctx context.Context, params *FinishSignInParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFinishSignInRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FinishSignIn Finish WebAuthn sign-in
+//
+// Verifies the WebAuthn assertion for a sign-in challenge, creates a
+// browser session and sets the `__Host-mc_session` cookie (`Secure;
+// HttpOnly; SameSite=Strict; Path=/`, no `Domain`). Returns the signed-in
+// person and the session's absolute expiry.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /auth/sign-in/finish (the `FinishSignIn` operationId).
+func (c *Client) FinishSignIn(ctx context.Context, params *FinishSignInParams, body FinishSignInJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFinishSignInRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
 }
 
 // GetDecision Get one decision with verdicts, runs and settlement
@@ -601,6 +2042,216 @@ type ClientInterface interface {
 // Corresponds with GET /decisions/{decision_id} (the `GetDecision` operationId).
 func (c *Client) GetDecision(ctx context.Context, decisionId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetDecisionRequest(c.Server, decisionId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FinishEnrollGitHubLinkWithBody Finish linking a GitHub account during enrollment
+//
+// Exchanges the GitHub OAuth code and links the GitHub account to the
+// approved person. The GitHub user id must match the approved person.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /enroll/github/finish (the `FinishEnrollGitHubLink` operationId).
+func (c *Client) FinishEnrollGitHubLinkWithBody(ctx context.Context, params *FinishEnrollGitHubLinkParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFinishEnrollGitHubLinkRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FinishEnrollGitHubLink Finish linking a GitHub account during enrollment
+//
+// Exchanges the GitHub OAuth code and links the GitHub account to the
+// approved person. The GitHub user id must match the approved person.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /enroll/github/finish (the `FinishEnrollGitHubLink` operationId).
+func (c *Client) FinishEnrollGitHubLink(ctx context.Context, params *FinishEnrollGitHubLinkParams, body FinishEnrollGitHubLinkJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFinishEnrollGitHubLinkRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BeginEnrollGitHubLinkWithBody Begin linking a GitHub account during enrollment
+//
+// Starts the GitHub OAuth link step for an approved person using a
+// one-time enrollment invite token in the body (never a path or query
+// parameter). Returns the GitHub authorize URL; state and PKCE verifier
+// live in the `__Host-mc_oauth` cookie.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /enroll/github/start (the `BeginEnrollGitHubLink` operationId).
+func (c *Client) BeginEnrollGitHubLinkWithBody(ctx context.Context, params *BeginEnrollGitHubLinkParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBeginEnrollGitHubLinkRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BeginEnrollGitHubLink Begin linking a GitHub account during enrollment
+//
+// Starts the GitHub OAuth link step for an approved person using a
+// one-time enrollment invite token in the body (never a path or query
+// parameter). Returns the GitHub authorize URL; state and PKCE verifier
+// live in the `__Host-mc_oauth` cookie.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /enroll/github/start (the `BeginEnrollGitHubLink` operationId).
+func (c *Client) BeginEnrollGitHubLink(ctx context.Context, params *BeginEnrollGitHubLinkParams, body BeginEnrollGitHubLinkJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBeginEnrollGitHubLinkRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateEnrollInviteWithBody Create a one-time enrollment invite
+//
+// Creates a short-lived, one-time enrollment invite for an approved
+// `key.enroll` proposal. The invite URL is returned once and carries the
+// token in the fragment, never in a path, query or log.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /enroll/invites (the `CreateEnrollInvite` operationId).
+func (c *Client) CreateEnrollInviteWithBody(ctx context.Context, params *CreateEnrollInviteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateEnrollInviteRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateEnrollInvite Create a one-time enrollment invite
+//
+// Creates a short-lived, one-time enrollment invite for an approved
+// `key.enroll` proposal. The invite URL is returned once and carries the
+// token in the fragment, never in a path, query or log.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /enroll/invites (the `CreateEnrollInvite` operationId).
+func (c *Client) CreateEnrollInvite(ctx context.Context, params *CreateEnrollInviteParams, body CreateEnrollInviteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateEnrollInviteRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RedeemEnrollInviteWithBody Redeem a one-time enrollment invite
+//
+// Redeems an enrollment invite token from the body and returns the
+// person info, challenge_id and WebAuthn creation options for
+// navigator.credentials.create.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /enroll/redeem (the `RedeemEnrollInvite` operationId).
+func (c *Client) RedeemEnrollInviteWithBody(ctx context.Context, params *RedeemEnrollInviteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRedeemEnrollInviteRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RedeemEnrollInvite Redeem a one-time enrollment invite
+//
+// Redeems an enrollment invite token from the body and returns the
+// person info, challenge_id and WebAuthn creation options for
+// navigator.credentials.create.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /enroll/redeem (the `RedeemEnrollInvite` operationId).
+func (c *Client) RedeemEnrollInvite(ctx context.Context, params *RedeemEnrollInviteParams, body RedeemEnrollInviteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRedeemEnrollInviteRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FinishEnrollWithBody Finish enrollment with a WebAuthn registration
+//
+// Verifies the WebAuthn attestation for the invite's creation challenge,
+// creates the person's credential and returns the enrolled person and
+// credential. The invite token is accepted only in the body.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /enroll/register (the `FinishEnroll` operationId).
+func (c *Client) FinishEnrollWithBody(ctx context.Context, params *FinishEnrollParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFinishEnrollRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FinishEnroll Finish enrollment with a WebAuthn registration
+//
+// Verifies the WebAuthn attestation for the invite's creation challenge,
+// creates the person's credential and returns the enrolled person and
+// credential. The invite token is accepted only in the body.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /enroll/register (the `FinishEnroll` operationId).
+func (c *Client) FinishEnroll(ctx context.Context, params *FinishEnrollParams, body FinishEnrollJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFinishEnrollRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -624,6 +2275,166 @@ func (c *Client) GetDecision(ctx context.Context, decisionId string, reqEditors 
 // Corresponds with GET /events (the `StreamEvents` operationId).
 func (c *Client) StreamEvents(ctx context.Context, params *StreamEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewStreamEventsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListKeys List enrolled keys
+//
+// Lists the org's enrolled credentials with status and usable-after times.
+//
+// Corresponds with GET /keys (the `ListKeys` operationId).
+func (c *Client) ListKeys(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListKeysRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RevokeKey Request revocation of an enrolled key
+//
+// Creates (or returns the existing open) `key.revoke` proposal for the
+// credential. Revocation takes effect only when the proposal is approved
+// with fresh WebAuthn assertions; no bearer token can revoke a key.
+//
+// Corresponds with POST /keys/{credential_id}/revoke (the `RevokeKey` operationId).
+func (c *Client) RevokeKey(ctx context.Context, credentialId string, params *RevokeKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeKeyRequest(c.Server, credentialId, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListProposals List proposals
+//
+// Lists proposals newest first with cursor paging.
+//
+// Corresponds with GET /proposals (the `ListProposals` operationId).
+func (c *Client) ListProposals(ctx context.Context, params *ListProposalsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListProposalsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateProposalWithBody Create a proposal for a settings or key change
+//
+// Creates a proposal (or returns the existing one) with the exact action,
+// digest, display text, base policy hash, applies_at and approve_url.
+// It stays pending until approvals are recorded with fresh WebAuthn
+// assertions; a bearer token can start a proposal but never approve it.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /proposals (the `CreateProposal` operationId).
+func (c *Client) CreateProposalWithBody(ctx context.Context, params *CreateProposalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateProposalRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateProposal Create a proposal for a settings or key change
+//
+// Creates a proposal (or returns the existing one) with the exact action,
+// digest, display text, base policy hash, applies_at and approve_url.
+// It stays pending until approvals are recorded with fresh WebAuthn
+// assertions; a bearer token can start a proposal but never approve it.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /proposals (the `CreateProposal` operationId).
+func (c *Client) CreateProposal(ctx context.Context, params *CreateProposalParams, body CreateProposalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateProposalRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetProposal Get a proposal
+//
+// Returns a proposal with its action, digest, display text, approvals and quorum state.
+//
+// Corresponds with GET /proposals/{proposal_id} (the `GetProposal` operationId).
+func (c *Client) GetProposal(ctx context.Context, proposalId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetProposalRequest(c.Server, proposalId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ApproveProposalWithBody Approve a proposal with a fresh WebAuthn assertion
+//
+// Verifies a fresh WebAuthn assertion over the server-computed proposal
+// digest. A stale base policy hash is 409 invalid_state; replaying a
+// nonce is 409 conflict. The request body is only the assertion; the
+// action is never client-supplied. Session and fresh assertion only; no
+// bearer token is accepted.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /proposals/{proposal_id}/approve (the `ApproveProposal` operationId).
+func (c *Client) ApproveProposalWithBody(ctx context.Context, proposalId string, params *ApproveProposalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveProposalRequestWithBody(c.Server, proposalId, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ApproveProposal Approve a proposal with a fresh WebAuthn assertion
+//
+// Verifies a fresh WebAuthn assertion over the server-computed proposal
+// digest. A stale base policy hash is 409 invalid_state; replaying a
+// nonce is 409 conflict. The request body is only the assertion; the
+// action is never client-supplied. Session and fresh assertion only; no
+// bearer token is accepted.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /proposals/{proposal_id}/approve (the `ApproveProposal` operationId).
+func (c *Client) ApproveProposal(ctx context.Context, proposalId string, params *ApproveProposalParams, body ApproveProposalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveProposalRequest(c.Server, proposalId, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -672,6 +2483,245 @@ func (c *Client) GetPR(ctx context.Context, owner string, repo string, number in
 	return c.Client.Do(req)
 }
 
+// CreateReleaseRequestWithBody Create or fetch a release request for a held decision
+//
+// Creates a pending release request for a decision (or returns the
+// existing one) with the exact action, digest, display text and
+// approve_url. Only approving the request with a fresh WebAuthn
+// assertion releases. A bearer token can start a request but never
+// approve it.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /release-requests (the `CreateReleaseRequest` operationId).
+func (c *Client) CreateReleaseRequestWithBody(ctx context.Context, params *CreateReleaseRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateReleaseRequestRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateReleaseRequest Create or fetch a release request for a held decision
+//
+// Creates a pending release request for a decision (or returns the
+// existing one) with the exact action, digest, display text and
+// approve_url. Only approving the request with a fresh WebAuthn
+// assertion releases. A bearer token can start a request but never
+// approve it.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /release-requests (the `CreateReleaseRequest` operationId).
+func (c *Client) CreateReleaseRequest(ctx context.Context, params *CreateReleaseRequestParams, body CreateReleaseRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateReleaseRequestRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetReleaseRequest Get a release request
+//
+// Returns the release request with its action, digest, display text, approvals and quorum state.
+//
+// Corresponds with GET /release-requests/{request_id} (the `GetReleaseRequest` operationId).
+func (c *Client) GetReleaseRequest(ctx context.Context, requestId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetReleaseRequestRequest(c.Server, requestId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ApproveReleaseRequestWithBody Approve a release request with a fresh WebAuthn assertion
+//
+// Verifies a fresh WebAuthn assertion over the server-computed action
+// digest and records one release.recorded event for this approval. The
+// request body is only the assertion; the action is never client-supplied.
+// Session and fresh assertion only; no bearer token is accepted.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /release-requests/{request_id}/approve (the `ApproveReleaseRequest` operationId).
+func (c *Client) ApproveReleaseRequestWithBody(ctx context.Context, requestId string, params *ApproveReleaseRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveReleaseRequestRequestWithBody(c.Server, requestId, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ApproveReleaseRequest Approve a release request with a fresh WebAuthn assertion
+//
+// Verifies a fresh WebAuthn assertion over the server-computed action
+// digest and records one release.recorded event for this approval. The
+// request body is only the assertion; the action is never client-supplied.
+// Session and fresh assertion only; no bearer token is accepted.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /release-requests/{request_id}/approve (the `ApproveReleaseRequest` operationId).
+func (c *Client) ApproveReleaseRequest(ctx context.Context, requestId string, params *ApproveReleaseRequestParams, body ApproveReleaseRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveReleaseRequestRequest(c.Server, requestId, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// EndSession End the browser session
+//
+// Signs out: requires an exact Origin match and cross-origin protection,
+// clears the session cookie and ends the session.
+//
+// Corresponds with DELETE /session (the `EndSession` operationId).
+func (c *Client) EndSession(ctx context.Context, params *EndSessionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEndSessionRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetSession Get the current browser session
+//
+// Returns the current person and the session's absolute expiry.
+//
+// Corresponds with GET /session (the `GetSession` operationId).
+func (c *Client) GetSession(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSessionRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// NewBeginSignInRequest constructs an http.Request for the BeginSignIn method
+func NewBeginSignInRequest(server string, params *BeginSignInParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/auth/sign-in/begin"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewFinishSignInRequest calls the generic FinishSignIn builder with application/json body
+func NewFinishSignInRequest(server string, params *FinishSignInParams, body FinishSignInJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewFinishSignInRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewFinishSignInRequestWithBody constructs an http.Request for the FinishSignIn method, with any body, and a specified content type
+func NewFinishSignInRequestWithBody(server string, params *FinishSignInParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/auth/sign-in/finish"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewGetDecisionRequest constructs an http.Request for the GetDecision method
 func NewGetDecisionRequest(server string, decisionId string) (*http.Request, error) {
 	var err error
@@ -701,6 +2751,281 @@ func NewGetDecisionRequest(server string, decisionId string) (*http.Request, err
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewFinishEnrollGitHubLinkRequest calls the generic FinishEnrollGitHubLink builder with application/json body
+func NewFinishEnrollGitHubLinkRequest(server string, params *FinishEnrollGitHubLinkParams, body FinishEnrollGitHubLinkJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewFinishEnrollGitHubLinkRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewFinishEnrollGitHubLinkRequestWithBody constructs an http.Request for the FinishEnrollGitHubLink method, with any body, and a specified content type
+func NewFinishEnrollGitHubLinkRequestWithBody(server string, params *FinishEnrollGitHubLinkParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/enroll/github/finish"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewBeginEnrollGitHubLinkRequest calls the generic BeginEnrollGitHubLink builder with application/json body
+func NewBeginEnrollGitHubLinkRequest(server string, params *BeginEnrollGitHubLinkParams, body BeginEnrollGitHubLinkJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewBeginEnrollGitHubLinkRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewBeginEnrollGitHubLinkRequestWithBody constructs an http.Request for the BeginEnrollGitHubLink method, with any body, and a specified content type
+func NewBeginEnrollGitHubLinkRequestWithBody(server string, params *BeginEnrollGitHubLinkParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/enroll/github/start"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewCreateEnrollInviteRequest calls the generic CreateEnrollInvite builder with application/json body
+func NewCreateEnrollInviteRequest(server string, params *CreateEnrollInviteParams, body CreateEnrollInviteJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateEnrollInviteRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateEnrollInviteRequestWithBody constructs an http.Request for the CreateEnrollInvite method, with any body, and a specified content type
+func NewCreateEnrollInviteRequestWithBody(server string, params *CreateEnrollInviteParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/enroll/invites"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewRedeemEnrollInviteRequest calls the generic RedeemEnrollInvite builder with application/json body
+func NewRedeemEnrollInviteRequest(server string, params *RedeemEnrollInviteParams, body RedeemEnrollInviteJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRedeemEnrollInviteRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewRedeemEnrollInviteRequestWithBody constructs an http.Request for the RedeemEnrollInvite method, with any body, and a specified content type
+func NewRedeemEnrollInviteRequestWithBody(server string, params *RedeemEnrollInviteParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/enroll/redeem"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewFinishEnrollRequest calls the generic FinishEnroll builder with application/json body
+func NewFinishEnrollRequest(server string, params *FinishEnrollParams, body FinishEnrollJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewFinishEnrollRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewFinishEnrollRequestWithBody constructs an http.Request for the FinishEnroll method, with any body, and a specified content type
+func NewFinishEnrollRequestWithBody(server string, params *FinishEnrollParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/enroll/register"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
 	}
 
 	return req, nil
@@ -780,6 +3105,311 @@ func NewStreamEventsRequest(server string, params *StreamEventsParams) (*http.Re
 			}
 
 			req.Header.Set("Last-Event-ID", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewListKeysRequest constructs an http.Request for the ListKeys method
+func NewListKeysRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/keys"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRevokeKeyRequest constructs an http.Request for the RevokeKey method
+func NewRevokeKeyRequest(server string, credentialId string, params *RevokeKeyParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "credential_id", credentialId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/keys/" + pathParam0 + "/revoke"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewListProposalsRequest constructs an http.Request for the ListProposals method
+func NewListProposalsRequest(server string, params *ListProposalsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/proposals"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Status != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateProposalRequest calls the generic CreateProposal builder with application/json body
+func NewCreateProposalRequest(server string, params *CreateProposalParams, body CreateProposalJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateProposalRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateProposalRequestWithBody constructs an http.Request for the CreateProposal method, with any body, and a specified content type
+func NewCreateProposalRequestWithBody(server string, params *CreateProposalParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/proposals"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewGetProposalRequest constructs an http.Request for the GetProposal method
+func NewGetProposalRequest(server string, proposalId string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "proposal_id", proposalId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/proposals/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewApproveProposalRequest calls the generic ApproveProposal builder with application/json body
+func NewApproveProposalRequest(server string, proposalId string, params *ApproveProposalParams, body ApproveProposalJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewApproveProposalRequestWithBody(server, proposalId, params, "application/json", bodyReader)
+}
+
+// NewApproveProposalRequestWithBody constructs an http.Request for the ApproveProposal method, with any body, and a specified content type
+func NewApproveProposalRequestWithBody(server string, proposalId string, params *ApproveProposalParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "proposal_id", proposalId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/proposals/" + pathParam0 + "/approve"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
 		}
 
 	}
@@ -925,6 +3555,226 @@ func NewGetPRRequest(server string, owner string, repo string, number int64) (*h
 	return req, nil
 }
 
+// NewCreateReleaseRequestRequest calls the generic CreateReleaseRequest builder with application/json body
+func NewCreateReleaseRequestRequest(server string, params *CreateReleaseRequestParams, body CreateReleaseRequestJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateReleaseRequestRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateReleaseRequestRequestWithBody constructs an http.Request for the CreateReleaseRequest method, with any body, and a specified content type
+func NewCreateReleaseRequestRequestWithBody(server string, params *CreateReleaseRequestParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/release-requests"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewGetReleaseRequestRequest constructs an http.Request for the GetReleaseRequest method
+func NewGetReleaseRequestRequest(server string, requestId string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "request_id", requestId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/release-requests/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewApproveReleaseRequestRequest calls the generic ApproveReleaseRequest builder with application/json body
+func NewApproveReleaseRequestRequest(server string, requestId string, params *ApproveReleaseRequestParams, body ApproveReleaseRequestJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewApproveReleaseRequestRequestWithBody(server, requestId, params, "application/json", bodyReader)
+}
+
+// NewApproveReleaseRequestRequestWithBody constructs an http.Request for the ApproveReleaseRequest method, with any body, and a specified content type
+func NewApproveReleaseRequestRequestWithBody(server string, requestId string, params *ApproveReleaseRequestParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "request_id", requestId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/release-requests/" + pathParam0 + "/approve"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewEndSessionRequest constructs an http.Request for the EndSession method
+func NewEndSessionRequest(server string, params *EndSessionParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/session"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewGetSessionRequest constructs an http.Request for the GetSession method
+func NewGetSessionRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/session"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 func (c *Client) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
 	for _, r := range c.RequestEditors {
 		if err := r(ctx, req); err != nil {
@@ -969,6 +3819,41 @@ func WithBaseURL(baseURL string) ClientOption {
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
 
+	// BeginSignInWithResponse Begin discoverable WebAuthn sign-in
+	//
+	// Starts a username-less WebAuthn sign-in and returns a single-use
+	// challenge_id with request options for navigator.credentials.get.
+	// No credential is required.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /auth/sign-in/begin (the `BeginSignIn` operationId).
+	BeginSignInWithResponse(ctx context.Context, params *BeginSignInParams, reqEditors ...RequestEditorFn) (*BeginSignInResponse, error)
+
+	// FinishSignInWithBodyWithResponse Finish WebAuthn sign-in
+	//
+	// Verifies the WebAuthn assertion for a sign-in challenge, creates a
+	// browser session and sets the `__Host-mc_session` cookie (`Secure;
+	// HttpOnly; SameSite=Strict; Path=/`, no `Domain`). Returns the signed-in
+	// person and the session's absolute expiry.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /auth/sign-in/finish (the `FinishSignIn` operationId).
+	FinishSignInWithBodyWithResponse(ctx context.Context, params *FinishSignInParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FinishSignInResponse, error)
+
+	// FinishSignInWithResponse Finish WebAuthn sign-in
+	//
+	// Verifies the WebAuthn assertion for a sign-in challenge, creates a
+	// browser session and sets the `__Host-mc_session` cookie (`Secure;
+	// HttpOnly; SameSite=Strict; Path=/`, no `Domain`). Returns the signed-in
+	// person and the session's absolute expiry.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /auth/sign-in/finish (the `FinishSignIn` operationId).
+	FinishSignInWithResponse(ctx context.Context, params *FinishSignInParams, body FinishSignInJSONRequestBody, reqEditors ...RequestEditorFn) (*FinishSignInResponse, error)
+
 	// GetDecisionWithResponse Get one decision with verdicts, runs and settlement
 	//
 	// Decisions in another org return 404. `passes` and `reasons` come from
@@ -979,6 +3864,116 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /decisions/{decision_id} (the `GetDecision` operationId).
 	GetDecisionWithResponse(ctx context.Context, decisionId string, reqEditors ...RequestEditorFn) (*GetDecisionResponse, error)
+
+	// FinishEnrollGitHubLinkWithBodyWithResponse Finish linking a GitHub account during enrollment
+	//
+	// Exchanges the GitHub OAuth code and links the GitHub account to the
+	// approved person. The GitHub user id must match the approved person.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /enroll/github/finish (the `FinishEnrollGitHubLink` operationId).
+	FinishEnrollGitHubLinkWithBodyWithResponse(ctx context.Context, params *FinishEnrollGitHubLinkParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FinishEnrollGitHubLinkResponse, error)
+
+	// FinishEnrollGitHubLinkWithResponse Finish linking a GitHub account during enrollment
+	//
+	// Exchanges the GitHub OAuth code and links the GitHub account to the
+	// approved person. The GitHub user id must match the approved person.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /enroll/github/finish (the `FinishEnrollGitHubLink` operationId).
+	FinishEnrollGitHubLinkWithResponse(ctx context.Context, params *FinishEnrollGitHubLinkParams, body FinishEnrollGitHubLinkJSONRequestBody, reqEditors ...RequestEditorFn) (*FinishEnrollGitHubLinkResponse, error)
+
+	// BeginEnrollGitHubLinkWithBodyWithResponse Begin linking a GitHub account during enrollment
+	//
+	// Starts the GitHub OAuth link step for an approved person using a
+	// one-time enrollment invite token in the body (never a path or query
+	// parameter). Returns the GitHub authorize URL; state and PKCE verifier
+	// live in the `__Host-mc_oauth` cookie.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /enroll/github/start (the `BeginEnrollGitHubLink` operationId).
+	BeginEnrollGitHubLinkWithBodyWithResponse(ctx context.Context, params *BeginEnrollGitHubLinkParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BeginEnrollGitHubLinkResponse, error)
+
+	// BeginEnrollGitHubLinkWithResponse Begin linking a GitHub account during enrollment
+	//
+	// Starts the GitHub OAuth link step for an approved person using a
+	// one-time enrollment invite token in the body (never a path or query
+	// parameter). Returns the GitHub authorize URL; state and PKCE verifier
+	// live in the `__Host-mc_oauth` cookie.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /enroll/github/start (the `BeginEnrollGitHubLink` operationId).
+	BeginEnrollGitHubLinkWithResponse(ctx context.Context, params *BeginEnrollGitHubLinkParams, body BeginEnrollGitHubLinkJSONRequestBody, reqEditors ...RequestEditorFn) (*BeginEnrollGitHubLinkResponse, error)
+
+	// CreateEnrollInviteWithBodyWithResponse Create a one-time enrollment invite
+	//
+	// Creates a short-lived, one-time enrollment invite for an approved
+	// `key.enroll` proposal. The invite URL is returned once and carries the
+	// token in the fragment, never in a path, query or log.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /enroll/invites (the `CreateEnrollInvite` operationId).
+	CreateEnrollInviteWithBodyWithResponse(ctx context.Context, params *CreateEnrollInviteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateEnrollInviteResponse, error)
+
+	// CreateEnrollInviteWithResponse Create a one-time enrollment invite
+	//
+	// Creates a short-lived, one-time enrollment invite for an approved
+	// `key.enroll` proposal. The invite URL is returned once and carries the
+	// token in the fragment, never in a path, query or log.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /enroll/invites (the `CreateEnrollInvite` operationId).
+	CreateEnrollInviteWithResponse(ctx context.Context, params *CreateEnrollInviteParams, body CreateEnrollInviteJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateEnrollInviteResponse, error)
+
+	// RedeemEnrollInviteWithBodyWithResponse Redeem a one-time enrollment invite
+	//
+	// Redeems an enrollment invite token from the body and returns the
+	// person info, challenge_id and WebAuthn creation options for
+	// navigator.credentials.create.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /enroll/redeem (the `RedeemEnrollInvite` operationId).
+	RedeemEnrollInviteWithBodyWithResponse(ctx context.Context, params *RedeemEnrollInviteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RedeemEnrollInviteResponse, error)
+
+	// RedeemEnrollInviteWithResponse Redeem a one-time enrollment invite
+	//
+	// Redeems an enrollment invite token from the body and returns the
+	// person info, challenge_id and WebAuthn creation options for
+	// navigator.credentials.create.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /enroll/redeem (the `RedeemEnrollInvite` operationId).
+	RedeemEnrollInviteWithResponse(ctx context.Context, params *RedeemEnrollInviteParams, body RedeemEnrollInviteJSONRequestBody, reqEditors ...RequestEditorFn) (*RedeemEnrollInviteResponse, error)
+
+	// FinishEnrollWithBodyWithResponse Finish enrollment with a WebAuthn registration
+	//
+	// Verifies the WebAuthn attestation for the invite's creation challenge,
+	// creates the person's credential and returns the enrolled person and
+	// credential. The invite token is accepted only in the body.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /enroll/register (the `FinishEnroll` operationId).
+	FinishEnrollWithBodyWithResponse(ctx context.Context, params *FinishEnrollParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FinishEnrollResponse, error)
+
+	// FinishEnrollWithResponse Finish enrollment with a WebAuthn registration
+	//
+	// Verifies the WebAuthn attestation for the invite's creation challenge,
+	// creates the person's credential and returns the enrolled person and
+	// credential. The invite token is accepted only in the body.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /enroll/register (the `FinishEnroll` operationId).
+	FinishEnrollWithResponse(ctx context.Context, params *FinishEnrollParams, body FinishEnrollJSONRequestBody, reqEditors ...RequestEditorFn) (*FinishEnrollResponse, error)
 
 	// StreamEventsWithResponse Stream or page the org's event log
 	//
@@ -994,6 +3989,94 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /events (the `StreamEvents` operationId).
 	StreamEventsWithResponse(ctx context.Context, params *StreamEventsParams, reqEditors ...RequestEditorFn) (*StreamEventsResponse, error)
+
+	// ListKeysWithResponse List enrolled keys
+	//
+	// Lists the org's enrolled credentials with status and usable-after times.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /keys (the `ListKeys` operationId).
+	ListKeysWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListKeysResponse, error)
+
+	// RevokeKeyWithResponse Request revocation of an enrolled key
+	//
+	// Creates (or returns the existing open) `key.revoke` proposal for the
+	// credential. Revocation takes effect only when the proposal is approved
+	// with fresh WebAuthn assertions; no bearer token can revoke a key.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /keys/{credential_id}/revoke (the `RevokeKey` operationId).
+	RevokeKeyWithResponse(ctx context.Context, credentialId string, params *RevokeKeyParams, reqEditors ...RequestEditorFn) (*RevokeKeyResponse, error)
+
+	// ListProposalsWithResponse List proposals
+	//
+	// Lists proposals newest first with cursor paging.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /proposals (the `ListProposals` operationId).
+	ListProposalsWithResponse(ctx context.Context, params *ListProposalsParams, reqEditors ...RequestEditorFn) (*ListProposalsResponse, error)
+
+	// CreateProposalWithBodyWithResponse Create a proposal for a settings or key change
+	//
+	// Creates a proposal (or returns the existing one) with the exact action,
+	// digest, display text, base policy hash, applies_at and approve_url.
+	// It stays pending until approvals are recorded with fresh WebAuthn
+	// assertions; a bearer token can start a proposal but never approve it.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /proposals (the `CreateProposal` operationId).
+	CreateProposalWithBodyWithResponse(ctx context.Context, params *CreateProposalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateProposalResponse, error)
+
+	// CreateProposalWithResponse Create a proposal for a settings or key change
+	//
+	// Creates a proposal (or returns the existing one) with the exact action,
+	// digest, display text, base policy hash, applies_at and approve_url.
+	// It stays pending until approvals are recorded with fresh WebAuthn
+	// assertions; a bearer token can start a proposal but never approve it.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /proposals (the `CreateProposal` operationId).
+	CreateProposalWithResponse(ctx context.Context, params *CreateProposalParams, body CreateProposalJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateProposalResponse, error)
+
+	// GetProposalWithResponse Get a proposal
+	//
+	// Returns a proposal with its action, digest, display text, approvals and quorum state.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /proposals/{proposal_id} (the `GetProposal` operationId).
+	GetProposalWithResponse(ctx context.Context, proposalId string, reqEditors ...RequestEditorFn) (*GetProposalResponse, error)
+
+	// ApproveProposalWithBodyWithResponse Approve a proposal with a fresh WebAuthn assertion
+	//
+	// Verifies a fresh WebAuthn assertion over the server-computed proposal
+	// digest. A stale base policy hash is 409 invalid_state; replaying a
+	// nonce is 409 conflict. The request body is only the assertion; the
+	// action is never client-supplied. Session and fresh assertion only; no
+	// bearer token is accepted.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /proposals/{proposal_id}/approve (the `ApproveProposal` operationId).
+	ApproveProposalWithBodyWithResponse(ctx context.Context, proposalId string, params *ApproveProposalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveProposalResponse, error)
+
+	// ApproveProposalWithResponse Approve a proposal with a fresh WebAuthn assertion
+	//
+	// Verifies a fresh WebAuthn assertion over the server-computed proposal
+	// digest. A stale base policy hash is 409 invalid_state; replaying a
+	// nonce is 409 conflict. The request body is only the assertion; the
+	// action is never client-supplied. Session and fresh assertion only; no
+	// bearer token is accepted.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /proposals/{proposal_id}/approve (the `ApproveProposal` operationId).
+	ApproveProposalWithResponse(ctx context.Context, proposalId string, params *ApproveProposalParams, body ApproveProposalJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveProposalResponse, error)
 
 	// ListPRsWithResponse List PRs that have at least one decision
 	//
@@ -1016,6 +4099,180 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /prs/{owner}/{repo}/{number} (the `GetPR` operationId).
 	GetPRWithResponse(ctx context.Context, owner string, repo string, number int64, reqEditors ...RequestEditorFn) (*GetPRResponse, error)
+
+	// CreateReleaseRequestWithBodyWithResponse Create or fetch a release request for a held decision
+	//
+	// Creates a pending release request for a decision (or returns the
+	// existing one) with the exact action, digest, display text and
+	// approve_url. Only approving the request with a fresh WebAuthn
+	// assertion releases. A bearer token can start a request but never
+	// approve it.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /release-requests (the `CreateReleaseRequest` operationId).
+	CreateReleaseRequestWithBodyWithResponse(ctx context.Context, params *CreateReleaseRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateReleaseRequestResponse, error)
+
+	// CreateReleaseRequestWithResponse Create or fetch a release request for a held decision
+	//
+	// Creates a pending release request for a decision (or returns the
+	// existing one) with the exact action, digest, display text and
+	// approve_url. Only approving the request with a fresh WebAuthn
+	// assertion releases. A bearer token can start a request but never
+	// approve it.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /release-requests (the `CreateReleaseRequest` operationId).
+	CreateReleaseRequestWithResponse(ctx context.Context, params *CreateReleaseRequestParams, body CreateReleaseRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateReleaseRequestResponse, error)
+
+	// GetReleaseRequestWithResponse Get a release request
+	//
+	// Returns the release request with its action, digest, display text, approvals and quorum state.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /release-requests/{request_id} (the `GetReleaseRequest` operationId).
+	GetReleaseRequestWithResponse(ctx context.Context, requestId string, reqEditors ...RequestEditorFn) (*GetReleaseRequestResponse, error)
+
+	// ApproveReleaseRequestWithBodyWithResponse Approve a release request with a fresh WebAuthn assertion
+	//
+	// Verifies a fresh WebAuthn assertion over the server-computed action
+	// digest and records one release.recorded event for this approval. The
+	// request body is only the assertion; the action is never client-supplied.
+	// Session and fresh assertion only; no bearer token is accepted.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /release-requests/{request_id}/approve (the `ApproveReleaseRequest` operationId).
+	ApproveReleaseRequestWithBodyWithResponse(ctx context.Context, requestId string, params *ApproveReleaseRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveReleaseRequestResponse, error)
+
+	// ApproveReleaseRequestWithResponse Approve a release request with a fresh WebAuthn assertion
+	//
+	// Verifies a fresh WebAuthn assertion over the server-computed action
+	// digest and records one release.recorded event for this approval. The
+	// request body is only the assertion; the action is never client-supplied.
+	// Session and fresh assertion only; no bearer token is accepted.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /release-requests/{request_id}/approve (the `ApproveReleaseRequest` operationId).
+	ApproveReleaseRequestWithResponse(ctx context.Context, requestId string, params *ApproveReleaseRequestParams, body ApproveReleaseRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveReleaseRequestResponse, error)
+
+	// EndSessionWithResponse End the browser session
+	//
+	// Signs out: requires an exact Origin match and cross-origin protection,
+	// clears the session cookie and ends the session.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /session (the `EndSession` operationId).
+	EndSessionWithResponse(ctx context.Context, params *EndSessionParams, reqEditors ...RequestEditorFn) (*EndSessionResponse, error)
+
+	// GetSessionWithResponse Get the current browser session
+	//
+	// Returns the current person and the session's absolute expiry.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /session (the `GetSession` operationId).
+	GetSessionWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetSessionResponse, error)
+}
+
+type BeginSignInResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SignInBeginResponse
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r BeginSignInResponse) GetJSON200() *SignInBeginResponse {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r BeginSignInResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r BeginSignInResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r BeginSignInResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r BeginSignInResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r BeginSignInResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type FinishSignInResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Session
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r FinishSignInResponse) GetJSON200() *Session {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r FinishSignInResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r FinishSignInResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r FinishSignInResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r FinishSignInResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r FinishSignInResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
 }
 
 type GetDecisionResponse struct {
@@ -1066,6 +4323,246 @@ func (r GetDecisionResponse) ContentType() string {
 	return ""
 }
 
+type FinishEnrollGitHubLinkResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EnrollGitHubFinishResponse
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r FinishEnrollGitHubLinkResponse) GetJSON200() *EnrollGitHubFinishResponse {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r FinishEnrollGitHubLinkResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r FinishEnrollGitHubLinkResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r FinishEnrollGitHubLinkResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r FinishEnrollGitHubLinkResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r FinishEnrollGitHubLinkResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type BeginEnrollGitHubLinkResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EnrollGitHubStartResponse
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r BeginEnrollGitHubLinkResponse) GetJSON200() *EnrollGitHubStartResponse {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r BeginEnrollGitHubLinkResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r BeginEnrollGitHubLinkResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r BeginEnrollGitHubLinkResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r BeginEnrollGitHubLinkResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r BeginEnrollGitHubLinkResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateEnrollInviteResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *EnrollmentInvite
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateEnrollInviteResponse) GetJSON201() *EnrollmentInvite {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CreateEnrollInviteResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateEnrollInviteResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateEnrollInviteResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateEnrollInviteResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateEnrollInviteResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RedeemEnrollInviteResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EnrollRedeemResponse
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RedeemEnrollInviteResponse) GetJSON200() *EnrollRedeemResponse {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RedeemEnrollInviteResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RedeemEnrollInviteResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RedeemEnrollInviteResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RedeemEnrollInviteResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RedeemEnrollInviteResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type FinishEnrollResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *EnrollRegisterResponse
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r FinishEnrollResponse) GetJSON201() *EnrollRegisterResponse {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r FinishEnrollResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r FinishEnrollResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r FinishEnrollResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r FinishEnrollResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r FinishEnrollResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type StreamEventsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -1108,6 +4605,308 @@ func (r StreamEventsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r StreamEventsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListKeysResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *KeyList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListKeysResponse) GetJSON200() *KeyList {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListKeysResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListKeysResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListKeysResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListKeysResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListKeysResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RevokeKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Proposal
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *Proposal
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RevokeKeyResponse) GetJSON200() *Proposal {
+	return r.JSON200
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r RevokeKeyResponse) GetJSON201() *Proposal {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RevokeKeyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RevokeKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RevokeKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RevokeKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RevokeKeyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListProposalsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ProposalList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListProposalsResponse) GetJSON200() *ProposalList {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListProposalsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListProposalsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListProposalsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListProposalsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListProposalsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateProposalResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Proposal
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *Proposal
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CreateProposalResponse) GetJSON200() *Proposal {
+	return r.JSON200
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateProposalResponse) GetJSON201() *Proposal {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CreateProposalResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateProposalResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateProposalResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateProposalResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateProposalResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetProposalResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Proposal
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetProposalResponse) GetJSON200() *Proposal {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetProposalResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetProposalResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetProposalResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetProposalResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetProposalResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ApproveProposalResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Proposal
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ApproveProposalResponse) GetJSON200() *Proposal {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ApproveProposalResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ApproveProposalResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ApproveProposalResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ApproveProposalResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ApproveProposalResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -1210,6 +5009,299 @@ func (r GetPRResponse) ContentType() string {
 	return ""
 }
 
+type CreateReleaseRequestResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ReleaseRequest
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *ReleaseRequest
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CreateReleaseRequestResponse) GetJSON200() *ReleaseRequest {
+	return r.JSON200
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateReleaseRequestResponse) GetJSON201() *ReleaseRequest {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CreateReleaseRequestResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateReleaseRequestResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateReleaseRequestResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateReleaseRequestResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateReleaseRequestResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetReleaseRequestResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ReleaseRequest
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetReleaseRequestResponse) GetJSON200() *ReleaseRequest {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetReleaseRequestResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetReleaseRequestResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetReleaseRequestResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetReleaseRequestResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetReleaseRequestResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ApproveReleaseRequestResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ReleaseRequest
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ApproveReleaseRequestResponse) GetJSON200() *ReleaseRequest {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ApproveReleaseRequestResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ApproveReleaseRequestResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ApproveReleaseRequestResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ApproveReleaseRequestResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ApproveReleaseRequestResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type EndSessionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r EndSessionResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r EndSessionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r EndSessionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r EndSessionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r EndSessionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetSessionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Session
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetSessionResponse) GetJSON200() *Session {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetSessionResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetSessionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetSessionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSessionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetSessionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// BeginSignInWithResponse Begin discoverable WebAuthn sign-in
+//
+// Starts a username-less WebAuthn sign-in and returns a single-use
+// challenge_id with request options for navigator.credentials.get.
+// No credential is required.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /auth/sign-in/begin (the `BeginSignIn` operationId).
+func (c *ClientWithResponses) BeginSignInWithResponse(ctx context.Context, params *BeginSignInParams, reqEditors ...RequestEditorFn) (*BeginSignInResponse, error) {
+	rsp, err := c.BeginSignIn(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBeginSignInResponse(rsp)
+}
+
+// FinishSignInWithBodyWithResponse Finish WebAuthn sign-in
+//
+// Verifies the WebAuthn assertion for a sign-in challenge, creates a
+// browser session and sets the `__Host-mc_session` cookie (`Secure;
+// HttpOnly; SameSite=Strict; Path=/`, no `Domain`). Returns the signed-in
+// person and the session's absolute expiry.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /auth/sign-in/finish (the `FinishSignIn` operationId).
+func (c *ClientWithResponses) FinishSignInWithBodyWithResponse(ctx context.Context, params *FinishSignInParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FinishSignInResponse, error) {
+	rsp, err := c.FinishSignInWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFinishSignInResponse(rsp)
+}
+
+// FinishSignInWithResponse Finish WebAuthn sign-in
+//
+// Verifies the WebAuthn assertion for a sign-in challenge, creates a
+// browser session and sets the `__Host-mc_session` cookie (`Secure;
+// HttpOnly; SameSite=Strict; Path=/`, no `Domain`). Returns the signed-in
+// person and the session's absolute expiry.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /auth/sign-in/finish (the `FinishSignIn` operationId).
+func (c *ClientWithResponses) FinishSignInWithResponse(ctx context.Context, params *FinishSignInParams, body FinishSignInJSONRequestBody, reqEditors ...RequestEditorFn) (*FinishSignInResponse, error) {
+	rsp, err := c.FinishSignIn(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFinishSignInResponse(rsp)
+}
+
 // GetDecisionWithResponse Get one decision with verdicts, runs and settlement
 //
 // Decisions in another org return 404. `passes` and `reasons` come from
@@ -1225,6 +5317,176 @@ func (c *ClientWithResponses) GetDecisionWithResponse(ctx context.Context, decis
 		return nil, err
 	}
 	return ParseGetDecisionResponse(rsp)
+}
+
+// FinishEnrollGitHubLinkWithBodyWithResponse Finish linking a GitHub account during enrollment
+//
+// Exchanges the GitHub OAuth code and links the GitHub account to the
+// approved person. The GitHub user id must match the approved person.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /enroll/github/finish (the `FinishEnrollGitHubLink` operationId).
+func (c *ClientWithResponses) FinishEnrollGitHubLinkWithBodyWithResponse(ctx context.Context, params *FinishEnrollGitHubLinkParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FinishEnrollGitHubLinkResponse, error) {
+	rsp, err := c.FinishEnrollGitHubLinkWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFinishEnrollGitHubLinkResponse(rsp)
+}
+
+// FinishEnrollGitHubLinkWithResponse Finish linking a GitHub account during enrollment
+//
+// Exchanges the GitHub OAuth code and links the GitHub account to the
+// approved person. The GitHub user id must match the approved person.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /enroll/github/finish (the `FinishEnrollGitHubLink` operationId).
+func (c *ClientWithResponses) FinishEnrollGitHubLinkWithResponse(ctx context.Context, params *FinishEnrollGitHubLinkParams, body FinishEnrollGitHubLinkJSONRequestBody, reqEditors ...RequestEditorFn) (*FinishEnrollGitHubLinkResponse, error) {
+	rsp, err := c.FinishEnrollGitHubLink(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFinishEnrollGitHubLinkResponse(rsp)
+}
+
+// BeginEnrollGitHubLinkWithBodyWithResponse Begin linking a GitHub account during enrollment
+//
+// Starts the GitHub OAuth link step for an approved person using a
+// one-time enrollment invite token in the body (never a path or query
+// parameter). Returns the GitHub authorize URL; state and PKCE verifier
+// live in the `__Host-mc_oauth` cookie.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /enroll/github/start (the `BeginEnrollGitHubLink` operationId).
+func (c *ClientWithResponses) BeginEnrollGitHubLinkWithBodyWithResponse(ctx context.Context, params *BeginEnrollGitHubLinkParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BeginEnrollGitHubLinkResponse, error) {
+	rsp, err := c.BeginEnrollGitHubLinkWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBeginEnrollGitHubLinkResponse(rsp)
+}
+
+// BeginEnrollGitHubLinkWithResponse Begin linking a GitHub account during enrollment
+//
+// Starts the GitHub OAuth link step for an approved person using a
+// one-time enrollment invite token in the body (never a path or query
+// parameter). Returns the GitHub authorize URL; state and PKCE verifier
+// live in the `__Host-mc_oauth` cookie.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /enroll/github/start (the `BeginEnrollGitHubLink` operationId).
+func (c *ClientWithResponses) BeginEnrollGitHubLinkWithResponse(ctx context.Context, params *BeginEnrollGitHubLinkParams, body BeginEnrollGitHubLinkJSONRequestBody, reqEditors ...RequestEditorFn) (*BeginEnrollGitHubLinkResponse, error) {
+	rsp, err := c.BeginEnrollGitHubLink(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBeginEnrollGitHubLinkResponse(rsp)
+}
+
+// CreateEnrollInviteWithBodyWithResponse Create a one-time enrollment invite
+//
+// Creates a short-lived, one-time enrollment invite for an approved
+// `key.enroll` proposal. The invite URL is returned once and carries the
+// token in the fragment, never in a path, query or log.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /enroll/invites (the `CreateEnrollInvite` operationId).
+func (c *ClientWithResponses) CreateEnrollInviteWithBodyWithResponse(ctx context.Context, params *CreateEnrollInviteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateEnrollInviteResponse, error) {
+	rsp, err := c.CreateEnrollInviteWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateEnrollInviteResponse(rsp)
+}
+
+// CreateEnrollInviteWithResponse Create a one-time enrollment invite
+//
+// Creates a short-lived, one-time enrollment invite for an approved
+// `key.enroll` proposal. The invite URL is returned once and carries the
+// token in the fragment, never in a path, query or log.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /enroll/invites (the `CreateEnrollInvite` operationId).
+func (c *ClientWithResponses) CreateEnrollInviteWithResponse(ctx context.Context, params *CreateEnrollInviteParams, body CreateEnrollInviteJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateEnrollInviteResponse, error) {
+	rsp, err := c.CreateEnrollInvite(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateEnrollInviteResponse(rsp)
+}
+
+// RedeemEnrollInviteWithBodyWithResponse Redeem a one-time enrollment invite
+//
+// Redeems an enrollment invite token from the body and returns the
+// person info, challenge_id and WebAuthn creation options for
+// navigator.credentials.create.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /enroll/redeem (the `RedeemEnrollInvite` operationId).
+func (c *ClientWithResponses) RedeemEnrollInviteWithBodyWithResponse(ctx context.Context, params *RedeemEnrollInviteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RedeemEnrollInviteResponse, error) {
+	rsp, err := c.RedeemEnrollInviteWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRedeemEnrollInviteResponse(rsp)
+}
+
+// RedeemEnrollInviteWithResponse Redeem a one-time enrollment invite
+//
+// Redeems an enrollment invite token from the body and returns the
+// person info, challenge_id and WebAuthn creation options for
+// navigator.credentials.create.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /enroll/redeem (the `RedeemEnrollInvite` operationId).
+func (c *ClientWithResponses) RedeemEnrollInviteWithResponse(ctx context.Context, params *RedeemEnrollInviteParams, body RedeemEnrollInviteJSONRequestBody, reqEditors ...RequestEditorFn) (*RedeemEnrollInviteResponse, error) {
+	rsp, err := c.RedeemEnrollInvite(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRedeemEnrollInviteResponse(rsp)
+}
+
+// FinishEnrollWithBodyWithResponse Finish enrollment with a WebAuthn registration
+//
+// Verifies the WebAuthn attestation for the invite's creation challenge,
+// creates the person's credential and returns the enrolled person and
+// credential. The invite token is accepted only in the body.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /enroll/register (the `FinishEnroll` operationId).
+func (c *ClientWithResponses) FinishEnrollWithBodyWithResponse(ctx context.Context, params *FinishEnrollParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FinishEnrollResponse, error) {
+	rsp, err := c.FinishEnrollWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFinishEnrollResponse(rsp)
+}
+
+// FinishEnrollWithResponse Finish enrollment with a WebAuthn registration
+//
+// Verifies the WebAuthn attestation for the invite's creation challenge,
+// creates the person's credential and returns the enrolled person and
+// credential. The invite token is accepted only in the body.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /enroll/register (the `FinishEnroll` operationId).
+func (c *ClientWithResponses) FinishEnrollWithResponse(ctx context.Context, params *FinishEnrollParams, body FinishEnrollJSONRequestBody, reqEditors ...RequestEditorFn) (*FinishEnrollResponse, error) {
+	rsp, err := c.FinishEnroll(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFinishEnrollResponse(rsp)
 }
 
 // StreamEventsWithResponse Stream or page the org's event log
@@ -1246,6 +5508,142 @@ func (c *ClientWithResponses) StreamEventsWithResponse(ctx context.Context, para
 		return nil, err
 	}
 	return ParseStreamEventsResponse(rsp)
+}
+
+// ListKeysWithResponse List enrolled keys
+//
+// Lists the org's enrolled credentials with status and usable-after times.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /keys (the `ListKeys` operationId).
+func (c *ClientWithResponses) ListKeysWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListKeysResponse, error) {
+	rsp, err := c.ListKeys(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListKeysResponse(rsp)
+}
+
+// RevokeKeyWithResponse Request revocation of an enrolled key
+//
+// Creates (or returns the existing open) `key.revoke` proposal for the
+// credential. Revocation takes effect only when the proposal is approved
+// with fresh WebAuthn assertions; no bearer token can revoke a key.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /keys/{credential_id}/revoke (the `RevokeKey` operationId).
+func (c *ClientWithResponses) RevokeKeyWithResponse(ctx context.Context, credentialId string, params *RevokeKeyParams, reqEditors ...RequestEditorFn) (*RevokeKeyResponse, error) {
+	rsp, err := c.RevokeKey(ctx, credentialId, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRevokeKeyResponse(rsp)
+}
+
+// ListProposalsWithResponse List proposals
+//
+// Lists proposals newest first with cursor paging.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /proposals (the `ListProposals` operationId).
+func (c *ClientWithResponses) ListProposalsWithResponse(ctx context.Context, params *ListProposalsParams, reqEditors ...RequestEditorFn) (*ListProposalsResponse, error) {
+	rsp, err := c.ListProposals(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListProposalsResponse(rsp)
+}
+
+// CreateProposalWithBodyWithResponse Create a proposal for a settings or key change
+//
+// Creates a proposal (or returns the existing one) with the exact action,
+// digest, display text, base policy hash, applies_at and approve_url.
+// It stays pending until approvals are recorded with fresh WebAuthn
+// assertions; a bearer token can start a proposal but never approve it.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /proposals (the `CreateProposal` operationId).
+func (c *ClientWithResponses) CreateProposalWithBodyWithResponse(ctx context.Context, params *CreateProposalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateProposalResponse, error) {
+	rsp, err := c.CreateProposalWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateProposalResponse(rsp)
+}
+
+// CreateProposalWithResponse Create a proposal for a settings or key change
+//
+// Creates a proposal (or returns the existing one) with the exact action,
+// digest, display text, base policy hash, applies_at and approve_url.
+// It stays pending until approvals are recorded with fresh WebAuthn
+// assertions; a bearer token can start a proposal but never approve it.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /proposals (the `CreateProposal` operationId).
+func (c *ClientWithResponses) CreateProposalWithResponse(ctx context.Context, params *CreateProposalParams, body CreateProposalJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateProposalResponse, error) {
+	rsp, err := c.CreateProposal(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateProposalResponse(rsp)
+}
+
+// GetProposalWithResponse Get a proposal
+//
+// Returns a proposal with its action, digest, display text, approvals and quorum state.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /proposals/{proposal_id} (the `GetProposal` operationId).
+func (c *ClientWithResponses) GetProposalWithResponse(ctx context.Context, proposalId string, reqEditors ...RequestEditorFn) (*GetProposalResponse, error) {
+	rsp, err := c.GetProposal(ctx, proposalId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetProposalResponse(rsp)
+}
+
+// ApproveProposalWithBodyWithResponse Approve a proposal with a fresh WebAuthn assertion
+//
+// Verifies a fresh WebAuthn assertion over the server-computed proposal
+// digest. A stale base policy hash is 409 invalid_state; replaying a
+// nonce is 409 conflict. The request body is only the assertion; the
+// action is never client-supplied. Session and fresh assertion only; no
+// bearer token is accepted.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /proposals/{proposal_id}/approve (the `ApproveProposal` operationId).
+func (c *ClientWithResponses) ApproveProposalWithBodyWithResponse(ctx context.Context, proposalId string, params *ApproveProposalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveProposalResponse, error) {
+	rsp, err := c.ApproveProposalWithBody(ctx, proposalId, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveProposalResponse(rsp)
+}
+
+// ApproveProposalWithResponse Approve a proposal with a fresh WebAuthn assertion
+//
+// Verifies a fresh WebAuthn assertion over the server-computed proposal
+// digest. A stale base policy hash is 409 invalid_state; replaying a
+// nonce is 409 conflict. The request body is only the assertion; the
+// action is never client-supplied. Session and fresh assertion only; no
+// bearer token is accepted.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /proposals/{proposal_id}/approve (the `ApproveProposal` operationId).
+func (c *ClientWithResponses) ApproveProposalWithResponse(ctx context.Context, proposalId string, params *ApproveProposalParams, body ApproveProposalJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveProposalResponse, error) {
+	rsp, err := c.ApproveProposal(ctx, proposalId, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveProposalResponse(rsp)
 }
 
 // ListPRsWithResponse List PRs that have at least one decision
@@ -1282,6 +5680,192 @@ func (c *ClientWithResponses) GetPRWithResponse(ctx context.Context, owner strin
 	return ParseGetPRResponse(rsp)
 }
 
+// CreateReleaseRequestWithBodyWithResponse Create or fetch a release request for a held decision
+//
+// Creates a pending release request for a decision (or returns the
+// existing one) with the exact action, digest, display text and
+// approve_url. Only approving the request with a fresh WebAuthn
+// assertion releases. A bearer token can start a request but never
+// approve it.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /release-requests (the `CreateReleaseRequest` operationId).
+func (c *ClientWithResponses) CreateReleaseRequestWithBodyWithResponse(ctx context.Context, params *CreateReleaseRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateReleaseRequestResponse, error) {
+	rsp, err := c.CreateReleaseRequestWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateReleaseRequestResponse(rsp)
+}
+
+// CreateReleaseRequestWithResponse Create or fetch a release request for a held decision
+//
+// Creates a pending release request for a decision (or returns the
+// existing one) with the exact action, digest, display text and
+// approve_url. Only approving the request with a fresh WebAuthn
+// assertion releases. A bearer token can start a request but never
+// approve it.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /release-requests (the `CreateReleaseRequest` operationId).
+func (c *ClientWithResponses) CreateReleaseRequestWithResponse(ctx context.Context, params *CreateReleaseRequestParams, body CreateReleaseRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateReleaseRequestResponse, error) {
+	rsp, err := c.CreateReleaseRequest(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateReleaseRequestResponse(rsp)
+}
+
+// GetReleaseRequestWithResponse Get a release request
+//
+// Returns the release request with its action, digest, display text, approvals and quorum state.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /release-requests/{request_id} (the `GetReleaseRequest` operationId).
+func (c *ClientWithResponses) GetReleaseRequestWithResponse(ctx context.Context, requestId string, reqEditors ...RequestEditorFn) (*GetReleaseRequestResponse, error) {
+	rsp, err := c.GetReleaseRequest(ctx, requestId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetReleaseRequestResponse(rsp)
+}
+
+// ApproveReleaseRequestWithBodyWithResponse Approve a release request with a fresh WebAuthn assertion
+//
+// Verifies a fresh WebAuthn assertion over the server-computed action
+// digest and records one release.recorded event for this approval. The
+// request body is only the assertion; the action is never client-supplied.
+// Session and fresh assertion only; no bearer token is accepted.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /release-requests/{request_id}/approve (the `ApproveReleaseRequest` operationId).
+func (c *ClientWithResponses) ApproveReleaseRequestWithBodyWithResponse(ctx context.Context, requestId string, params *ApproveReleaseRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveReleaseRequestResponse, error) {
+	rsp, err := c.ApproveReleaseRequestWithBody(ctx, requestId, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveReleaseRequestResponse(rsp)
+}
+
+// ApproveReleaseRequestWithResponse Approve a release request with a fresh WebAuthn assertion
+//
+// Verifies a fresh WebAuthn assertion over the server-computed action
+// digest and records one release.recorded event for this approval. The
+// request body is only the assertion; the action is never client-supplied.
+// Session and fresh assertion only; no bearer token is accepted.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /release-requests/{request_id}/approve (the `ApproveReleaseRequest` operationId).
+func (c *ClientWithResponses) ApproveReleaseRequestWithResponse(ctx context.Context, requestId string, params *ApproveReleaseRequestParams, body ApproveReleaseRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveReleaseRequestResponse, error) {
+	rsp, err := c.ApproveReleaseRequest(ctx, requestId, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveReleaseRequestResponse(rsp)
+}
+
+// EndSessionWithResponse End the browser session
+//
+// Signs out: requires an exact Origin match and cross-origin protection,
+// clears the session cookie and ends the session.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /session (the `EndSession` operationId).
+func (c *ClientWithResponses) EndSessionWithResponse(ctx context.Context, params *EndSessionParams, reqEditors ...RequestEditorFn) (*EndSessionResponse, error) {
+	rsp, err := c.EndSession(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEndSessionResponse(rsp)
+}
+
+// GetSessionWithResponse Get the current browser session
+//
+// Returns the current person and the session's absolute expiry.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /session (the `GetSession` operationId).
+func (c *ClientWithResponses) GetSessionWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetSessionResponse, error) {
+	rsp, err := c.GetSession(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSessionResponse(rsp)
+}
+
+// ParseBeginSignInResponse parses an HTTP response from a BeginSignInWithResponse call
+func ParseBeginSignInResponse(rsp *http.Response) (*BeginSignInResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &BeginSignInResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SignInBeginResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseFinishSignInResponse parses an HTTP response from a FinishSignInWithResponse call
+func ParseFinishSignInResponse(rsp *http.Response) (*FinishSignInResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &FinishSignInResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Session
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetDecisionResponse parses an HTTP response from a GetDecisionWithResponse call
 func ParseGetDecisionResponse(rsp *http.Response) (*GetDecisionResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -1302,6 +5886,171 @@ func ParseGetDecisionResponse(rsp *http.Response) (*GetDecisionResponse, error) 
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseFinishEnrollGitHubLinkResponse parses an HTTP response from a FinishEnrollGitHubLinkWithResponse call
+func ParseFinishEnrollGitHubLinkResponse(rsp *http.Response) (*FinishEnrollGitHubLinkResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &FinishEnrollGitHubLinkResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EnrollGitHubFinishResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseBeginEnrollGitHubLinkResponse parses an HTTP response from a BeginEnrollGitHubLinkWithResponse call
+func ParseBeginEnrollGitHubLinkResponse(rsp *http.Response) (*BeginEnrollGitHubLinkResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &BeginEnrollGitHubLinkResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EnrollGitHubStartResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateEnrollInviteResponse parses an HTTP response from a CreateEnrollInviteWithResponse call
+func ParseCreateEnrollInviteResponse(rsp *http.Response) (*CreateEnrollInviteResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateEnrollInviteResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest EnrollmentInvite
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRedeemEnrollInviteResponse parses an HTTP response from a RedeemEnrollInviteWithResponse call
+func ParseRedeemEnrollInviteResponse(rsp *http.Response) (*RedeemEnrollInviteResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RedeemEnrollInviteResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EnrollRedeemResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseFinishEnrollResponse parses an HTTP response from a FinishEnrollWithResponse call
+func ParseFinishEnrollResponse(rsp *http.Response) (*FinishEnrollResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &FinishEnrollResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest EnrollRegisterResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem
@@ -1345,6 +6094,218 @@ func ParseStreamEventsResponse(rsp *http.Response) (*StreamEventsResponse, error
 
 	case rsp.StatusCode == 200:
 		// Content-type (text/event-stream) unsupported
+
+	}
+
+	return response, nil
+}
+
+// ParseListKeysResponse parses an HTTP response from a ListKeysWithResponse call
+func ParseListKeysResponse(rsp *http.Response) (*ListKeysResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListKeysResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest KeyList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRevokeKeyResponse parses an HTTP response from a RevokeKeyWithResponse call
+func ParseRevokeKeyResponse(rsp *http.Response) (*RevokeKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RevokeKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Proposal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Proposal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListProposalsResponse parses an HTTP response from a ListProposalsWithResponse call
+func ParseListProposalsResponse(rsp *http.Response) (*ListProposalsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListProposalsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ProposalList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateProposalResponse parses an HTTP response from a CreateProposalWithResponse call
+func ParseCreateProposalResponse(rsp *http.Response) (*CreateProposalResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateProposalResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Proposal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Proposal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetProposalResponse parses an HTTP response from a GetProposalWithResponse call
+func ParseGetProposalResponse(rsp *http.Response) (*GetProposalResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetProposalResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Proposal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseApproveProposalResponse parses an HTTP response from a ApproveProposalWithResponse call
+func ParseApproveProposalResponse(rsp *http.Response) (*ApproveProposalResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ApproveProposalResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Proposal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
 
 	}
 
@@ -1417,20 +6378,242 @@ func ParseGetPRResponse(rsp *http.Response) (*GetPRResponse, error) {
 	return response, nil
 }
 
+// ParseCreateReleaseRequestResponse parses an HTTP response from a CreateReleaseRequestWithResponse call
+func ParseCreateReleaseRequestResponse(rsp *http.Response) (*CreateReleaseRequestResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateReleaseRequestResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ReleaseRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest ReleaseRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetReleaseRequestResponse parses an HTTP response from a GetReleaseRequestWithResponse call
+func ParseGetReleaseRequestResponse(rsp *http.Response) (*GetReleaseRequestResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetReleaseRequestResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ReleaseRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseApproveReleaseRequestResponse parses an HTTP response from a ApproveReleaseRequestWithResponse call
+func ParseApproveReleaseRequestResponse(rsp *http.Response) (*ApproveReleaseRequestResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ApproveReleaseRequestResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ReleaseRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseEndSessionResponse parses an HTTP response from a EndSessionWithResponse call
+func ParseEndSessionResponse(rsp *http.Response) (*EndSessionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &EndSessionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetSessionResponse parses an HTTP response from a GetSessionWithResponse call
+func ParseGetSessionResponse(rsp *http.Response) (*GetSessionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetSessionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Session
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// BeginSignIn Begin discoverable WebAuthn sign-in
+	// (POST /auth/sign-in/begin)
+	BeginSignIn(w http.ResponseWriter, r *http.Request, params BeginSignInParams)
+	// FinishSignIn Finish WebAuthn sign-in
+	// (POST /auth/sign-in/finish)
+	FinishSignIn(w http.ResponseWriter, r *http.Request, params FinishSignInParams)
 	// GetDecision Get one decision with verdicts, runs and settlement
 	// (GET /decisions/{decision_id})
 	GetDecision(w http.ResponseWriter, r *http.Request, decisionId string)
+	// FinishEnrollGitHubLink Finish linking a GitHub account during enrollment
+	// (POST /enroll/github/finish)
+	FinishEnrollGitHubLink(w http.ResponseWriter, r *http.Request, params FinishEnrollGitHubLinkParams)
+	// BeginEnrollGitHubLink Begin linking a GitHub account during enrollment
+	// (POST /enroll/github/start)
+	BeginEnrollGitHubLink(w http.ResponseWriter, r *http.Request, params BeginEnrollGitHubLinkParams)
+	// CreateEnrollInvite Create a one-time enrollment invite
+	// (POST /enroll/invites)
+	CreateEnrollInvite(w http.ResponseWriter, r *http.Request, params CreateEnrollInviteParams)
+	// RedeemEnrollInvite Redeem a one-time enrollment invite
+	// (POST /enroll/redeem)
+	RedeemEnrollInvite(w http.ResponseWriter, r *http.Request, params RedeemEnrollInviteParams)
+	// FinishEnroll Finish enrollment with a WebAuthn registration
+	// (POST /enroll/register)
+	FinishEnroll(w http.ResponseWriter, r *http.Request, params FinishEnrollParams)
 	// StreamEvents Stream or page the org's event log
 	// (GET /events)
 	StreamEvents(w http.ResponseWriter, r *http.Request, params StreamEventsParams)
+	// ListKeys List enrolled keys
+	// (GET /keys)
+	ListKeys(w http.ResponseWriter, r *http.Request)
+	// RevokeKey Request revocation of an enrolled key
+	// (POST /keys/{credential_id}/revoke)
+	RevokeKey(w http.ResponseWriter, r *http.Request, credentialId string, params RevokeKeyParams)
+	// ListProposals List proposals
+	// (GET /proposals)
+	ListProposals(w http.ResponseWriter, r *http.Request, params ListProposalsParams)
+	// CreateProposal Create a proposal for a settings or key change
+	// (POST /proposals)
+	CreateProposal(w http.ResponseWriter, r *http.Request, params CreateProposalParams)
+	// GetProposal Get a proposal
+	// (GET /proposals/{proposal_id})
+	GetProposal(w http.ResponseWriter, r *http.Request, proposalId string)
+	// ApproveProposal Approve a proposal with a fresh WebAuthn assertion
+	// (POST /proposals/{proposal_id}/approve)
+	ApproveProposal(w http.ResponseWriter, r *http.Request, proposalId string, params ApproveProposalParams)
 	// ListPRs List PRs that have at least one decision
 	// (GET /prs)
 	ListPRs(w http.ResponseWriter, r *http.Request, params ListPRsParams)
 	// GetPR Get one PR's snapshot, input and decisions
 	// (GET /prs/{owner}/{repo}/{number})
 	GetPR(w http.ResponseWriter, r *http.Request, owner string, repo string, number int64)
+	// CreateReleaseRequest Create or fetch a release request for a held decision
+	// (POST /release-requests)
+	CreateReleaseRequest(w http.ResponseWriter, r *http.Request, params CreateReleaseRequestParams)
+	// GetReleaseRequest Get a release request
+	// (GET /release-requests/{request_id})
+	GetReleaseRequest(w http.ResponseWriter, r *http.Request, requestId string)
+	// ApproveReleaseRequest Approve a release request with a fresh WebAuthn assertion
+	// (POST /release-requests/{request_id}/approve)
+	ApproveReleaseRequest(w http.ResponseWriter, r *http.Request, requestId string, params ApproveReleaseRequestParams)
+	// EndSession End the browser session
+	// (DELETE /session)
+	EndSession(w http.ResponseWriter, r *http.Request, params EndSessionParams)
+	// GetSession Get the current browser session
+	// (GET /session)
+	GetSession(w http.ResponseWriter, r *http.Request)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -1441,6 +6624,88 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// BeginSignIn operation middleware
+func (siw *ServerInterfaceWrapper) BeginSignIn(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params BeginSignInParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BeginSignIn(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FinishSignIn operation middleware
+func (siw *ServerInterfaceWrapper) FinishSignIn(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FinishSignInParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FinishSignIn(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // GetDecision operation middleware
 func (siw *ServerInterfaceWrapper) GetDecision(w http.ResponseWriter, r *http.Request) {
@@ -1459,6 +6724,211 @@ func (siw *ServerInterfaceWrapper) GetDecision(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetDecision(w, r, decisionId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FinishEnrollGitHubLink operation middleware
+func (siw *ServerInterfaceWrapper) FinishEnrollGitHubLink(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FinishEnrollGitHubLinkParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FinishEnrollGitHubLink(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BeginEnrollGitHubLink operation middleware
+func (siw *ServerInterfaceWrapper) BeginEnrollGitHubLink(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params BeginEnrollGitHubLinkParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BeginEnrollGitHubLink(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateEnrollInvite operation middleware
+func (siw *ServerInterfaceWrapper) CreateEnrollInvite(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateEnrollInviteParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateEnrollInvite(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RedeemEnrollInvite operation middleware
+func (siw *ServerInterfaceWrapper) RedeemEnrollInvite(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RedeemEnrollInviteParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RedeemEnrollInvite(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FinishEnroll operation middleware
+func (siw *ServerInterfaceWrapper) FinishEnroll(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FinishEnrollParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FinishEnroll(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1526,6 +6996,246 @@ func (siw *ServerInterfaceWrapper) StreamEvents(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.StreamEvents(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListKeys operation middleware
+func (siw *ServerInterfaceWrapper) ListKeys(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListKeys(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevokeKey operation middleware
+func (siw *ServerInterfaceWrapper) RevokeKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "credential_id" -------------
+	var credentialId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "credential_id", r.PathValue("credential_id"), &credentialId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "credential_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RevokeKeyParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokeKey(w, r, credentialId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListProposals operation middleware
+func (siw *ServerInterfaceWrapper) ListProposals(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListProposalsParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListProposals(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateProposal operation middleware
+func (siw *ServerInterfaceWrapper) CreateProposal(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateProposalParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateProposal(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetProposal operation middleware
+func (siw *ServerInterfaceWrapper) GetProposal(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "proposal_id" -------------
+	var proposalId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "proposal_id", r.PathValue("proposal_id"), &proposalId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "proposal_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProposal(w, r, proposalId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ApproveProposal operation middleware
+func (siw *ServerInterfaceWrapper) ApproveProposal(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "proposal_id" -------------
+	var proposalId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "proposal_id", r.PathValue("proposal_id"), &proposalId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "proposal_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ApproveProposalParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApproveProposal(w, r, proposalId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1642,6 +7352,178 @@ func (siw *ServerInterfaceWrapper) GetPR(w http.ResponseWriter, r *http.Request)
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetPR(w, r, owner, repo, number)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateReleaseRequest operation middleware
+func (siw *ServerInterfaceWrapper) CreateReleaseRequest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateReleaseRequestParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateReleaseRequest(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetReleaseRequest operation middleware
+func (siw *ServerInterfaceWrapper) GetReleaseRequest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "request_id" -------------
+	var requestId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "request_id", r.PathValue("request_id"), &requestId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "request_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetReleaseRequest(w, r, requestId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ApproveReleaseRequest operation middleware
+func (siw *ServerInterfaceWrapper) ApproveReleaseRequest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "request_id" -------------
+	var requestId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "request_id", r.PathValue("request_id"), &requestId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "request_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ApproveReleaseRequestParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApproveReleaseRequest(w, r, requestId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EndSession operation middleware
+func (siw *ServerInterfaceWrapper) EndSession(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params EndSessionParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EndSession(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetSession operation middleware
+func (siw *ServerInterfaceWrapper) GetSession(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSession(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1775,6 +7657,24 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/prs", wrapper.ListPRs)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/prs/{owner}/{repo}/{number}", wrapper.GetPR)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/decisions/{decision_id}", wrapper.GetDecision)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/sign-in/begin", wrapper.BeginSignIn)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/sign-in/finish", wrapper.FinishSignIn)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/session", wrapper.EndSession)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/session", wrapper.GetSession)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/enroll/github/start", wrapper.BeginEnrollGitHubLink)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/enroll/github/finish", wrapper.FinishEnrollGitHubLink)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/enroll/invites", wrapper.CreateEnrollInvite)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/enroll/redeem", wrapper.RedeemEnrollInvite)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/enroll/register", wrapper.FinishEnroll)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/keys", wrapper.ListKeys)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/keys/{credential_id}/revoke", wrapper.RevokeKey)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/release-requests", wrapper.CreateReleaseRequest)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/release-requests/{request_id}", wrapper.GetReleaseRequest)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/release-requests/{request_id}/approve", wrapper.ApproveReleaseRequest)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/proposals", wrapper.ListProposals)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/proposals", wrapper.CreateProposal)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/proposals/{proposal_id}", wrapper.GetProposal)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/proposals/{proposal_id}/approve", wrapper.ApproveProposal)
 
 	return m
 }
