@@ -5,4 +5,131 @@ info:
 jsonSchemaDialect: https://spec.openapis.org/oas/3.1/dialect/base
 servers:
   - url: /v1
-paths: {}
+paths:
+  /events:
+    get:
+      operationId: streamEvents
+      summary: Stream the org's event log over SSE
+      description: |
+        Streams events from the org's append-only hash-chained log as
+        Server-Sent Events (docs/spec/api.md). The stream resumes after the
+        cursor given by Last-Event-ID (when present) or the `after` query
+        parameter. Every row is verified against the chain before it is sent;
+        an invalid row ends the stream with a terminal `event: error` carrying
+        a problem+json body with code `chain_invalid` and is never sent.
+      parameters:
+        - name: after
+          in: query
+          required: false
+          description: Return events with seq greater than this cursor.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+            default: 0
+        - name: Last-Event-ID
+          in: header
+          required: false
+          description: SSE reconnect cursor; wins over `after` when present.
+          schema:
+            type: string
+            pattern: '^[0-9]+$'
+      security:
+        - bearer: [read]
+      responses:
+        '200':
+          description: A text/event-stream of EventRecord messages.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              x-mc-sse-data:
+                $ref: '#/components/schemas/EventRecord'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: Scoped Merge Checkers API token (`mct_` prefix).
+  schemas:
+    EventRecord:
+      type: object
+      description: One verified event-log row with its decoded envelope and chain hashes.
+      required:
+        - v
+        - org
+        - seq
+        - at
+        - type
+        - actor
+        - subject
+        - writer
+        - payload
+        - prev_hash
+        - hash
+      properties:
+        v:
+          type: integer
+          minimum: 1
+        org:
+          type: string
+        seq:
+          type: integer
+          format: int64
+          minimum: 1
+        at:
+          type: string
+        type:
+          type: string
+        actor:
+          type: string
+        subject:
+          type: string
+        writer:
+          type: string
+        payload:
+          type: object
+          additionalProperties: true
+        prev_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+    Problem:
+      type: object
+      description: An RFC 9457 problem+json error body with a stable callers' code.
+      required:
+        - type
+        - title
+        - status
+        - code
+      properties:
+        type:
+          type: string
+          description: Always `about:blank`.
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string
+          enum:
+            - unauthenticated
+            - insufficient_scope
+            - invalid_parameter
+            - invalid_cursor
+            - not_found
+            - method_not_allowed
+            - not_acceptable
+            - too_many_streams
+            - internal
+            - chain_invalid

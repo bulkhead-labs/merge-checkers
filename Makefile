@@ -3,9 +3,11 @@ SHELL := bash
 .NOTPARALLEL:
 export CGO_ENABLED := 0
 
-.PHONY: check fmt-check vet openapi sqlc sqlc-check test fmt build race help
+.PHONY: check fmt-check vet openapi sqlc sqlc-check api-gen api-check test fmt build race help
 
-check: fmt-check vet openapi sqlc-check test
+OAPI_CODEGEN := github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.9.0
+
+check: fmt-check vet openapi sqlc-check api-check test
 
 fmt-check:
 	@echo "==> fmt"
@@ -32,6 +34,21 @@ sqlc-check:
 	@echo "==> sqlc-check"
 	@go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 diff
 
+api-gen:
+	@echo "==> api-gen"
+	@go run $(OAPI_CODEGEN) -config api/oapi-codegen.yaml api/openapi.yaml
+
+api-check:
+	@echo "==> api-check"
+	@tmp="$$(mktemp)"; cfg="$$(mktemp)"; trap 'rm -f "$$tmp" "$$cfg"' EXIT; \
+	sed "s|^output: .*|output: $$tmp|" api/oapi-codegen.yaml > "$$cfg"; \
+	go run $(OAPI_CODEGEN) -config "$$cfg" api/openapi.yaml; \
+	if ! cmp -s "$$tmp" internal/api/apigen/apigen.gen.go; then \
+		echo "generated API code is out of date; run make api-gen"; \
+		diff -u internal/api/apigen/apigen.gen.go "$$tmp" || true; \
+		exit 1; \
+	fi
+
 test:
 	@echo "==> test"
 	@go test -json ./... | go run ./internal/tools/noskip
@@ -53,8 +70,9 @@ race:
 
 help:
 	@echo "Targets:"
-	@echo "  check  run formatting, vet, OpenAPI validation, sqlc drift and tests"
+	@echo "  check  run formatting, vet, OpenAPI validation, sqlc drift, oapi-codegen drift and tests"
 	@echo "  sqlc   regenerate sqlc queries (pinned v1.31.1)"
+	@echo "  api-gen  regenerate the API server/models/client (pinned oapi-codegen v2.9.0)"
 	@echo "  race   run tests with the race detector (CI-only; needs a C compiler)"
 	@echo "  fmt    rewrite Go files with gofmt"
 	@echo "  build  build bin/mc"

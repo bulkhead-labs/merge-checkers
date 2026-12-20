@@ -99,6 +99,35 @@ func (q *Queries) EventsPage(ctx context.Context, arg EventsPageParams) ([]Event
 	return items, nil
 }
 
+const getEvent = `-- name: GetEvent :one
+SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+FROM public.events
+WHERE org_id = $1 AND seq = $2
+`
+
+type GetEventParams struct {
+	OrgID string
+	Seq   int64
+}
+
+func (q *Queries) GetEvent(ctx context.Context, arg GetEventParams) (Event, error) {
+	row := q.db.QueryRow(ctx, getEvent, arg.OrgID, arg.Seq)
+	var i Event
+	err := row.Scan(
+		&i.OrgID,
+		&i.Seq,
+		&i.At,
+		&i.Type,
+		&i.Actor,
+		&i.Subject,
+		&i.Writer,
+		&i.Body,
+		&i.PrevHash,
+		&i.Hash,
+	)
+	return i, err
+}
+
 const getHead = `-- name: GetHead :one
 SELECT org_id, seq, hash, updated_at
 FROM public.event_heads

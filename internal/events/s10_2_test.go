@@ -195,6 +195,10 @@ func TestS_10_2_GrantMatrix(t *testing.T) {
 			roleApp:    {"SELECT": true},
 			roleSigner: {"SELECT": true},
 		},
+		"api_tokens": {
+			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true},
+			roleSigner: {},
+		},
 		"goose_db_version": {
 			roleApp:    {},
 			roleSigner: {},

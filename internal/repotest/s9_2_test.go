@@ -42,7 +42,10 @@ func writeFixtureFile(t *testing.T, dir, rel, content string) {
 func newFixture(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	makefile := readRepoFile(t, "Makefile")
+	makefile := strings.ReplaceAll(
+		readRepoFile(t, "Makefile"),
+		"internal/api/apigen/apigen.gen.go",
+		"_api_out/apigen.gen.go")
 	files := map[string]string{
 		"Makefile": makefile,
 		"go.mod":   "module fixture\n\ngo 1.27.5\n",
@@ -73,13 +76,20 @@ import "testing"
 func TestS_9_3_Fixture(t *testing.T) {
 }
 `,
-		// make check runs sqlc-check and pipes tests through noskip, so the
-		// fixture carries those inputs too. Generated code lives in a hidden
-		// directory so `go test ./...` in the fixture module does not try to
-		// compile it without pgx in go.mod.
-		"internal/tools/noskip/main.go":     readRepoFile(t, "internal/tools/noskip/main.go"),
-		"db/queries/events.sql":             readRepoFile(t, "db/queries/events.sql"),
-		"db/migrations/00001_event_log.sql": readRepoFile(t, "db/migrations/00001_event_log.sql"),
+		// make check runs sqlc-check, api-check and pipes tests through
+		// noskip, so the fixture carries those inputs too. Generated code
+		// lives in hidden directories so `go test ./...` in the fixture
+		// module does not try to compile it without pgx or the oapi runtime
+		// in go.mod.
+		"internal/tools/noskip/main.go":                readRepoFile(t, "internal/tools/noskip/main.go"),
+		"db/queries/events.sql":                        readRepoFile(t, "db/queries/events.sql"),
+		"db/queries/api_tokens.sql":                    readRepoFile(t, "db/queries/api_tokens.sql"),
+		"db/migrations/00001_event_log.sql":            readRepoFile(t, "db/migrations/00001_event_log.sql"),
+		"db/migrations/00002_events_subject_index.sql": readRepoFile(t, "db/migrations/00002_events_subject_index.sql"),
+		"db/migrations/00003_api_tokens.sql":           readRepoFile(t, "db/migrations/00003_api_tokens.sql"),
+		"api/openapi.yaml":                             readRepoFile(t, "api/openapi.yaml"),
+		"api/oapi-codegen.yaml":                        readRepoFile(t, "api/oapi-codegen.yaml"),
+		"_api_out/apigen.gen.go":                       readRepoFile(t, "internal/api/apigen/apigen.gen.go"),
 		"sqlc.yaml": strings.Replace(
 			readRepoFile(t, "sqlc.yaml"),
 			`out: "internal/store/queries"`,
@@ -117,7 +127,7 @@ func TestS_9_2_CheckOrderAndStopOnFirstError(t *testing.T) {
 		if result.err != nil {
 			t.Fatalf("make check failed on clean fixture: %v\n%s", result.err, result.output)
 		}
-		markers := []string{"==> fmt", "==> vet", "==> openapi", "==> sqlc-check", "==> test"}
+		markers := []string{"==> fmt", "==> vet", "==> openapi", "==> sqlc-check", "==> api-check", "==> test"}
 		last := -1
 		for _, marker := range markers {
 			idx := strings.Index(result.output, marker)

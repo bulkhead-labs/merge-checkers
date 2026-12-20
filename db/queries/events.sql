@@ -12,6 +12,11 @@ WHERE org_id = $1 AND seq > $2
 ORDER BY seq ASC
 LIMIT $3;
 
+-- name: GetEvent :one
+SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+FROM public.events
+WHERE org_id = $1 AND seq = $2;
+
 -- name: GetHead :one
 SELECT org_id, seq, hash, updated_at
 FROM public.event_heads

@@ -6,7 +6,20 @@ package queries
 
 import (
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+type ApiToken struct {
+	OrgID     string
+	TokenID   string
+	Hash      []byte
+	Scope     string
+	Owner     string
+	CreatedAt time.Time
+	ExpiresAt time.Time
+	RevokedAt pgtype.Timestamptz
+}
 
 type Event struct {
 	OrgID    string

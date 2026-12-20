@@ -1,0 +1,87 @@
+package api
+
+import (
+	"testing"
+)
+
+// specOperations returns every operation in openapi.yaml keyed by operationId,
+// with its path and method.
+type specOpInfo struct {
+	Path   string
+	Method string
+	Op     map[string]any
+}
+
+func specOperations(t *testing.T) map[string]specOpInfo {
+	t.Helper()
+	doc := loadYAMLValue(t, "openapi.yaml")
+	root, ok := normalizeYAML(doc).(map[string]any)
+	if !ok {
+		t.Fatal("openapi.yaml is not an object")
+	}
+	paths, ok := root["paths"].(map[string]any)
+	if !ok {
+		t.Fatal("openapi.yaml paths is not an object")
+	}
+	out := map[string]specOpInfo{}
+	for path, rawItem := range paths {
+		item, ok := rawItem.(map[string]any)
+		if !ok {
+			t.Fatalf("path %s is not an object", path)
+		}
+		for _, method := range []string{"get", "post", "put", "patch", "delete", "head", "options"} {
+			rawOp, ok := item[method]
+			if !ok {
+				continue
+			}
+			op, ok := rawOp.(map[string]any)
+			if !ok {
+				t.Fatalf("%s %s is not an object", method, path)
+			}
+			id, ok := op["operationId"].(string)
+			if !ok || id == "" {
+				t.Fatalf("%s %s has no operationId", method, path)
+			}
+			out[id] = specOpInfo{Path: path, Method: method, Op: op}
+		}
+	}
+	return out
+}
+
+func TestS_23_2_OnlyTheDesignNamedEventStreamExists(t *testing.T) {
+	ops := specOperations(t)
+	if len(ops) != 1 {
+		t.Fatalf("operations = %v, want exactly {streamEvents}", ops)
+	}
+	op, ok := ops["streamEvents"]
+	if !ok {
+		t.Fatalf("operations = %v, want streamEvents", ops)
+	}
+	if op.Path != "/events" || op.Method != "get" {
+		t.Errorf("streamEvents = %s %s, want GET /events", op.Method, op.Path)
+	}
+	responses, ok := op.Op["responses"].(map[string]any)
+	if !ok {
+		t.Fatal("streamEvents has no responses")
+	}
+	okResp, ok := responses["200"].(map[string]any)
+	if !ok {
+		t.Fatal("streamEvents has no 200 response")
+	}
+	content, ok := okResp["content"].(map[string]any)
+	if !ok {
+		t.Fatal("streamEvents 200 has no content")
+	}
+	sse, ok := content["text/event-stream"].(map[string]any)
+	if !ok {
+		t.Fatalf("streamEvents 200 content = %v, want text/event-stream", content)
+	}
+	dataSchema, ok := sse["x-mc-sse-data"].(map[string]any)
+	if !ok {
+		t.Fatalf("text/event-stream has no x-mc-sse-data schema")
+	}
+	ref, _ := dataSchema["$ref"].(string)
+	if ref != "#/components/schemas/EventRecord" {
+		t.Errorf("x-mc-sse-data $ref = %q, want EventRecord", ref)
+	}
+}
