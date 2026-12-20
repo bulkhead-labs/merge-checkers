@@ -59,6 +59,12 @@ type Config struct {
 	// AfterServe, when set and Roles includes serve, runs after serve is ready
 	// (mc dev points ghfake's App hook at serve here).
 	AfterServe func(ctx context.Context, req AfterServeRequest) error
+	// OnReady, when set, runs after stack.json is written and the ready line is
+	// printed. It may run for the life of the stack (mc demo runs its
+	// walkthrough here); its context is canceled when the stack is stopping.
+	// Returning an error shuts the stack down and returns that error unless it
+	// is context.Canceled/DeadlineExceeded after ctx was canceled.
+	OnReady func(ctx context.Context, sf *StackFile) error
 	// Executable is the mc binary used for ghfake and roles. It defaults to
 	// the current executable.
 	Executable string
@@ -475,13 +481,65 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 		return fmt.Errorf("write ready line: %w", err)
 	}
 
+	if cfg.OnReady == nil {
+		select {
+		case <-ctx.Done():
+			if serr := shutdown(); serr != nil {
+				return serr
+			}
+			return nil
+		case ex := <-events:
+			serr := shutdown()
+			msg := fmt.Errorf("%s exited after ready", ex.name)
+			if serr != nil {
+				return errors.Join(msg, serr)
+			}
+			return msg
+		}
+	}
+
+	onReadyCtx, cancelOnReady := context.WithCancel(ctx)
+	defer cancelOnReady()
+	onReadyCh := make(chan error, 1)
+	go func() {
+		onReadyCh <- cfg.OnReady(onReadyCtx, sf)
+	}()
+
 	select {
+	case err := <-onReadyCh:
+		cancelOnReady()
+		serr := shutdown()
+		if err != nil {
+			if serr != nil {
+				return errors.Join(err, serr)
+			}
+			return err
+		}
+		return serr
 	case <-ctx.Done():
-		if serr := shutdown(); serr != nil {
+		cancelOnReady()
+		var onErr error
+		select {
+		case onErr = <-onReadyCh:
+		case <-time.After(15 * time.Second):
+		}
+		serr := shutdown()
+		if onErr != nil && !errors.Is(onErr, context.Canceled) && !errors.Is(onErr, context.DeadlineExceeded) {
+			if serr != nil {
+				return errors.Join(onErr, serr)
+			}
+			return onErr
+		}
+		if serr != nil {
 			return serr
 		}
 		return nil
 	case ex := <-events:
+		cancelOnReady()
+		select {
+		case <-onReadyCh:
+		case <-time.After(5 * time.Second):
+		}
 		serr := shutdown()
 		msg := fmt.Errorf("%s exited after ready", ex.name)
 		if serr != nil {

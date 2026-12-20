@@ -1,0 +1,49 @@
+Merge Checkers demo: the M1 gate against ghfake (no GitHub App, no keys, no Docker)
+Stack directory: /work/.mc/demo
+stack.json: /work/.mc/demo/stack.json
+App API: http://127.0.0.1:20001
+ghfake API: http://127.0.0.1:20002/api/v3/ (git: http://127.0.0.1:20002/)
+First run downloads Postgres (~15 MB) to ~/.cache/mc/postgres; later runs are offline.
+
+1. Prepare the ghfake world (control API: org acme, user alice, repo acme/app, dev App install, checks observer)
+   Created org "acme", user "alice" (owner), private repo acme/app, installed dev App 1 and a checks:read observer.
+2. Seed the M1 policy through policystore.SeedFirst (what mc init does in M5)
+   policy.version ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff (actor demo): required rule ci-workflow-edits, privileged path .github/workflows, gated repo acme/app, approver alice.
+3. Issue a read-only API token through the mc token path and tail GET /v1/events?after=0
+   Read-only API token issued once through the host-only mc token path (shown only here):
+   curl -N -H 'Authorization: Bearer mct_golden_token_000000000000000000000000000000000' http://127.0.0.1:20001/v1/events?after=0
+   Tailing the event log with that token; a late curl with after=0 replays everything from seq 1.
+4. Push the base commit and create the required-check ruleset as alice (stands in for mc enforce in M5)
+   main starts at 0000000000000000000000000000000000000000
+   Created ruleset #1: merge-checkers required and pinned to App 1 on ~DEFAULT_BRANCH, empty bypass list.
+5. Workflow PR: alice adds .github/workflows/ci.yml on branch ci-edit
+   Pushed 1111111111111111111111111111111111111111 and opened PR #1 "workflow change".
+   Decision aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa is held; the signer posted failure.
+   Event trail for head 111111111111:
+     seq 3   pr.snapshot        pr=1 head=111111111111 base=000000000000 complete=true
+     seq 4   pr.input           pr=1 head=111111111111 readable=true input_hash=cccccccccccc
+     seq 5   decision.opened    decision=aaaaaaaaaaaa pr=1 class=privileged checks=ci-workflow-edits
+     seq 6   run.recorded       check=ci-workflow-edits outcome=deny
+     seq 7   verdict.recorded   check=ci-workflow-edits kind=deny
+     seq 8   decision.recorded  outcome=held passes=false
+     seq 9   signer.settled     conclusion=failure check_run=101
+   Check run merge-checkers for head 111111111111: completed/failure external_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+   Merge PR #1 refused: HTTP 405; main stays 0000000000000000000000000000000000000000
+6. Clean PR: alice edits README.md only on branch docs-edit
+   Pushed 2222222222222222222222222222222222222222 and opened PR #2 "docs change".
+   Decision bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb is approved; the signer posted success.
+   Event trail for head 222222222222:
+     seq 10  pr.snapshot        pr=2 head=222222222222 base=000000000000 complete=true
+     seq 11  pr.input           pr=2 head=222222222222 readable=true input_hash=dddddddddddd
+     seq 12  decision.opened    decision=bbbbbbbbbbbb pr=2 class=ordinary checks=ci-workflow-edits
+     seq 13  run.recorded       check=ci-workflow-edits outcome=pass
+     seq 14  verdict.recorded   check=ci-workflow-edits kind=pass
+     seq 15  decision.recorded  outcome=approved passes=true
+     seq 16  signer.settled     conclusion=success check_run=102
+   Check run merge-checkers for head 222222222222: completed/success external_id=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+   Merge PR #2 succeeded: HTTP 200; main is now 3333333333333333333333333333333333333333
+7. Verify the event log with mc audit verify and summarize
+   mc audit verify: ok org="acme" events=16 head=9999999999999999999999999999999999999999999999999999999999999999
+   Events by type: api_token.issued=1, decision.opened=2, decision.recorded=2, policy.version=1, pr.input=2, pr.snapshot=2, run.recorded=2, signer.settled=2, verdict.recorded=2
+
+Elapsed: 3.4s (target: under 2 minutes once Postgres is cached).

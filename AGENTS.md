@@ -99,6 +99,11 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   dev App id; tests read `stack.json` and never assume a port. Stop the stack
   with `mc dev stop [--name NAME] [--remove]`. `mc dev ghfake` stays the
   process form of ghfake.
+- `mc demo [--keep] [--name NAME]` runs the M1 walkthrough from a Linux
+  checkout (Go and system `git` 2.40+) against ghfake in `.mc/<name>/`
+  (default `demo`), narrating a held workflow PR and a clean merged PR and
+  removing the stack unless `--keep` leaves it running for inspection. Tests
+  never call `mc demo` except the S-45 e2e tests in `make e2e`.
 - `make e2e` runs the real-stack M1 loop locally with
   `go test -tags e2e -count=1 -timeout 20m -json ./e2e/...` piped through
   `internal/tools/noskip`; the Makefile sets `pipefail`, so a failure or skip
