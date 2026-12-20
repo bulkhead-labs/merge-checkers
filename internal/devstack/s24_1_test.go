@@ -292,12 +292,22 @@ func TestS_24_4_EnvAllowlistNoSecretsAndSignerSettings(t *testing.T) {
 		t.Errorf("decrypted signer key mismatch")
 	}
 	for name, pid := range allPids {
+		envData, _ := os.ReadFile(filepath.Join("/proc", itoa(pid), "environ"))
+		text := string(envData)
 		if name == "signer" {
 			continue
 		}
-		envData, _ := os.ReadFile(filepath.Join("/proc", itoa(pid), "environ"))
-		if contains(string(envData), "MC_AGE_IDENTITY_FILE=") {
-			t.Errorf("%s received MC_AGE_IDENTITY_FILE; only signer should", name)
+		if name == "serve" {
+			if !contains(text, "MC_AGE_IDENTITY_FILE="+filepath.Join(stackDir, "keys", "app.agekey")) {
+				t.Errorf("serve missing its app age identity setting")
+			}
+			if contains(text, "signer.agekey") {
+				t.Errorf("serve received signer identity")
+			}
+			continue
+		}
+		if contains(text, "MC_AGE_IDENTITY_FILE=") {
+			t.Errorf("%s received MC_AGE_IDENTITY_FILE; only serve and signer should", name)
 		}
 	}
 

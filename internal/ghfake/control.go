@@ -343,6 +343,42 @@ func (f *Fake) createRepoLocked(owner, name string, private bool, description st
 	return repo, nil
 }
 
+// SetAppHookConfig sets an App's webhook configuration and secret in memory.
+// It is the fake-only control path mc dev uses on every start; the secret is
+// never persisted to state.json.
+func (f *Fake) SetAppHookConfig(appID int64, hookURL, secret string) (*AppHookConfig, error) {
+	if !validLoopbackURL(hookURL) {
+		return nil, errors.New("ghfake: app hook url must be a loopback http(s) URL")
+	}
+	if secret == "" {
+		return nil, errors.New("ghfake: app hook secret is required")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.store.state.Apps[appID] == nil {
+		return nil, fmt.Errorf("ghfake: unknown app %d", appID)
+	}
+	now := f.nowFunc()
+	cfg := &AppHookConfig{AppID: appID, ContentType: "json", InsecureSSL: "0"}
+	if existing := f.store.state.AppHookConfig[appID]; existing != nil {
+		c := *existing
+		cfg = &c
+	}
+	cfg.URL = hookURL
+	cfg.ContentType = "json"
+	cfg.InsecureSSL = "0"
+	cfg.SecretConfigured = true
+	cfg.UpdatedAt = now
+	f.appSecrets[appID] = secret
+	f.store.state.AppHookConfig[appID] = cfg
+	if err := f.persistLocked(); err != nil {
+		delete(f.appSecrets, appID)
+		return nil, err
+	}
+	cp := *cfg
+	return &cp, nil
+}
+
 // ---- HTTP control surface ----
 
 func (f *Fake) handleControlHTTP(w http.ResponseWriter, r *http.Request) {
@@ -496,6 +532,31 @@ func (f *Fake) handleControlHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusCreated, repo)
+	case r.Method == http.MethodPatch && strings.HasPrefix(path, "/apps/") && strings.HasSuffix(path, "/hook-config"):
+		idStr := strings.TrimSuffix(strings.TrimPrefix(path, "/apps/"), "/hook-config")
+		idStr = strings.Trim(idStr, "/")
+		var id int64
+		if _, err := fmt.Sscanf(idStr, "%d", &id); err != nil || id <= 0 {
+			writeControlError(w, http.StatusBadRequest, "invalid app id")
+			return
+		}
+		var body struct {
+			URL    string `json:"url"`
+			Secret string `json:"secret"`
+		}
+		if !decodeControlBody(w, r, &body) {
+			return
+		}
+		cfg, err := f.SetAppHookConfig(id, body.URL, body.Secret)
+		if err != nil {
+			status := http.StatusUnprocessableEntity
+			if strings.Contains(err.Error(), "unknown app") {
+				status = http.StatusNotFound
+			}
+			writeControlError(w, status, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, f.appHookConfigJSON(cfg))
 	default:
 		writeControlError(w, http.StatusNotFound, "unknown control route")
 	}

@@ -13,11 +13,18 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/httpapi"
+	"github.com/bulkhead-labs/merge-checkers/internal/blob/pgblob"
+	"github.com/bulkhead-labs/merge-checkers/internal/events"
+	"github.com/bulkhead-labs/merge-checkers/internal/flow"
+	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
+	"github.com/bulkhead-labs/merge-checkers/internal/queue"
+	"github.com/bulkhead-labs/merge-checkers/internal/secrets"
+	"github.com/bulkhead-labs/merge-checkers/internal/secrets/sopsage"
 	"github.com/bulkhead-labs/merge-checkers/internal/settings"
-	"github.com/bulkhead-labs/merge-checkers/internal/store"
+	"github.com/bulkhead-labs/merge-checkers/internal/signer"
 )
 
 func runServe(args []string, stdout, stderr io.Writer) int {
@@ -32,6 +39,9 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	}{
 		{settings.EnvDatabaseURL, s.DatabaseURL},
 		{settings.EnvListenAddr, s.ListenAddr},
+		{settings.EnvGitHubAPIURL, s.GitHubAPIURL},
+		{settings.EnvSecretsDir, s.SecretsDir},
+		{settings.EnvAgeIdentityFile, s.AgeIdentityFile},
 	}
 	for _, r := range required {
 		if r.val == "" {
@@ -48,38 +58,143 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func runServeRole(ctx context.Context, s settings.Settings, stdout io.Writer) error {
-	pool, err := pgxpool.New(ctx, s.DatabaseURL)
+func loadAppWebhookSecret(s settings.Settings) (string, error) {
+	if s.SecretsDir == "" || s.AgeIdentityFile == "" {
+		return "", errors.New("app secrets directory and age identity are required")
+	}
+	ids, err := secrets.LoadIdentityFile(s.AgeIdentityFile)
 	if err != nil {
-		return fmt.Errorf("open database: %w", err)
+		return "", fmt.Errorf("load app age identity: %w", err)
+	}
+	bundle, err := sopsage.Load(s.SecretsDir, secrets.App, ids)
+	if err != nil {
+		return "", fmt.Errorf("load app secrets: %w", err)
+	}
+	defer bundle.Destroy()
+	raw, err := bundle.Bytes(secrets.GitHubWebhookSecret)
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", secrets.GitHubWebhookSecret, err)
+	}
+	defer clear(raw)
+	if len(raw) == 0 {
+		return "", errors.New("webhook secret is empty")
+	}
+	return string(raw), nil
+}
+
+type signerSettler struct {
+	client *signer.Client
+}
+
+func (s signerSettler) Settle(ctx context.Context, req flow.SettleArgs) error {
+	if s.client == nil {
+		return errors.New("serve: MC_SIGNER_URL is not configured")
+	}
+	_, err := s.client.Settle(ctx, signer.SettleRequest{
+		Org:        req.Org,
+		Repo:       req.Repo,
+		PR:         req.PR,
+		Head:       req.Head,
+		Base:       req.Base,
+		PolicyHash: req.PolicyHash,
+		DecisionID: req.DecisionID,
+	})
+	if err == nil {
+		return nil
+	}
+	var apiErr *signer.APIError
+	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusConflict) {
+		return nil
+	}
+	return err
+}
+
+func runServeRole(ctx context.Context, s settings.Settings, stdout io.Writer) error {
+	pool, err := openAppPool(ctx, s.DatabaseURL)
+	if err != nil {
+		return err
 	}
 	defer pool.Close()
-	pingCtx, cancelPing := context.WithTimeout(ctx, 10*time.Second)
-	err = pool.Ping(pingCtx)
-	cancelPing()
+	webhookSecret, err := loadAppWebhookSecret(s)
 	if err != nil {
-		return fmt.Errorf("connect database: %w", err)
-	}
-	var sessionUser string
-	var superuser bool
-	var ownerMember bool
-	if err := pool.QueryRow(ctx, `
-		SELECT session_user, r.rolsuper, pg_catalog.pg_has_role(current_user, $1::name, 'MEMBER')
-		FROM pg_catalog.pg_roles AS r
-		WHERE r.rolname = current_user`, store.RoleOwner).Scan(&sessionUser, &superuser, &ownerMember); err != nil {
-		return fmt.Errorf("inspect database role: %w", err)
-	}
-	if sessionUser != store.RoleApp {
-		return fmt.Errorf("database session_user is %q, want %s", sessionUser, store.RoleApp)
-	}
-	if superuser {
-		return fmt.Errorf("database role %s is a superuser; refusing", sessionUser)
-	}
-	if ownerMember {
-		return fmt.Errorf("database role %s is a member of %s; refusing", sessionUser, store.RoleOwner)
+		return fmt.Errorf("webhook secret: %w", err)
 	}
 
-	handler := httpapi.NewServer(pool, httpapi.DefaultOptions()).Handler()
+	ghClient, err := gh.New(s.GitHubAPIURL, nil)
+	if err != nil {
+		return fmt.Errorf("github client: %w", err)
+	}
+	var signerClient *signer.Client
+	if s.SignerURL != "" {
+		signerClient, err = signer.NewClient(s.SignerURL, nil)
+		if err != nil {
+			return fmt.Errorf("signer client: %w", err)
+		}
+	}
+	blobs, err := pgblob.New(pool)
+	if err != nil {
+		return fmt.Errorf("blob store: %w", err)
+	}
+	producer, err := queue.NewProducer(pool)
+	if err != nil {
+		return fmt.Errorf("queue producer: %w", err)
+	}
+	log := events.NewLog(flow.Projectors()...)
+	flowSvc, err := flow.NewService(flow.Options{
+		Pool:     pool,
+		Producer: producer,
+		Log:      log,
+		Blobs:    blobs,
+		Settler:  signerSettler{client: signerClient},
+	})
+	if err != nil {
+		return err
+	}
+	workers := river.NewWorkers()
+	river.AddWorker(workers, &flow.OpenWorker{Svc: flowSvc})
+	river.AddWorker(workers, &flow.CombineWorker{Svc: flowSvc})
+	river.AddWorker(workers, &flow.SettleWorker{Svc: flowSvc})
+	river.AddWorker(workers, &flow.SweepWorker{Svc: flowSvc})
+	periodic := []*river.PeriodicJob{
+		river.NewPeriodicJob(
+			river.PeriodicInterval(time.Minute),
+			func() (river.JobArgs, *river.InsertOpts) { return flow.SweepArgs{}, nil },
+			&river.PeriodicJobOpts{ID: "runs-sweep", RunOnStart: true},
+		),
+	}
+	serveQueue, err := queue.NewClient(pool, queue.Config{
+		Queues: map[string]river.QueueConfig{
+			queue.QueueDecide: {MaxWorkers: 4},
+			queue.QueueSettle: {MaxWorkers: 4},
+		},
+		Workers:      workers,
+		PeriodicJobs: periodic,
+	})
+	if err != nil {
+		return err
+	}
+	if err := serveQueue.Start(ctx); err != nil {
+		return fmt.Errorf("start queue: %w", err)
+	}
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = serveQueue.Stop(stopCtx)
+	}()
+
+	manager := newIngestManager(pool, producer, ghClient, blobs, signerClient, webhookSecret)
+	defer manager.Close()
+	if err := manager.ensure(ctx); err != nil {
+		return fmt.Errorf("ingest setup: %w", err)
+	}
+	go manager.run(ctx)
+
+	apiHandler := httpapi.NewServer(pool, httpapi.DefaultOptions()).Handler()
+	root := http.NewServeMux()
+	root.Handle("/v1/", apiHandler)
+	root.Handle("/webhooks/github", manager)
+	root.Handle("/", apiHandler)
+
 	listener, err := net.Listen("tcp", s.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
@@ -90,7 +205,7 @@ func runServeRole(ctx context.Context, s settings.Settings, stdout io.Writer) er
 		return fmt.Errorf("listen address %s is not loopback", s.ListenAddr)
 	}
 	server := &http.Server{
-		Handler:           handler,
+		Handler:           root,
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    1 << 20,

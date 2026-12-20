@@ -438,46 +438,49 @@ func TestS_24_3_StopRunningAndDeadStacks(t *testing.T) {
 	}
 }
 
-func TestS_24_5_DefaultDevStubsFailClearly(t *testing.T) {
+func TestS_24_5_DefaultDevStackStarts(t *testing.T) {
 	bin := buildMCS24(t)
 	root := tempRootForDev(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "dev", "--name", "stub")
-	cmd.Dir = root
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	if ctx.Err() != nil {
-		t.Fatalf("mc dev timed out; stderr=%s", stderr.String())
+	p := startDevProcess(t, bin, root, "dev", "--name", "default")
+	stackPath := parseReadyStackPath(t, p.stdout.Bytes())
+	sf, err := devstack.ReadStack(filepath.Dir(stackPath))
+	if err != nil {
+		t.Fatal(err)
 	}
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-		t.Fatalf("mc dev error = %v, want exit 1; stdout=%s stderr=%s", err, stdout.String(), stderr.String())
+	wantRoles := map[string]bool{"serve": false, "worker": false, "signer": false}
+	for _, r := range sf.Roles {
+		if _, ok := wantRoles[r]; ok {
+			wantRoles[r] = true
+		}
 	}
-	if strings.Contains(stdout.String(), `"ready"`) {
-		t.Errorf("mc dev printed a ready line despite stub failure: %q", stdout.String())
+	for role, seen := range wantRoles {
+		if !seen {
+			t.Errorf("default stack missing role %s (roles=%v)", role, sf.Roles)
+		}
 	}
-	msg := stderr.String()
-	if !strings.Contains(msg, "not implemented") {
-		t.Errorf("stderr = %q, want not implemented", msg)
+	if sf.App == nil || sf.App.URL == "" {
+		t.Error("default stack missing app url")
 	}
-	if !strings.Contains(msg, "signer") && !strings.Contains(msg, "serve") && !strings.Contains(msg, "worker") {
-		t.Errorf("stderr = %q, want the failing role named", msg)
+	if sf.Signer == nil || sf.Signer.URL == "" {
+		t.Error("default stack missing signer url")
 	}
-	stackDir := filepath.Join(root, ".mc", "stub")
-	if _, err := os.Stat(filepath.Join(stackDir, "stack.json")); !os.IsNotExist(err) {
-		t.Errorf("stack.json exists after stub failure")
+	if sf.AppID == "" {
+		t.Error("default stack missing dev App id")
 	}
-	if entries, err := os.ReadDir(filepath.Join(stackDir, "run")); err == nil && len(entries) > 0 {
-		t.Errorf("run dir has leftovers after stub failure: %v", entries)
+	if _, err := os.Stat(filepath.Join(sf.StackDir, "run", "worker.pid")); err != nil {
+		t.Errorf("worker pidfile missing: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(stackDir, "supervisor.pid")); !os.IsNotExist(err) {
-		t.Errorf("supervisor.pid remains after stub failure")
+	// A clean stop prints no error and removes stack.json.
+	stop := exec.Command(bin, "dev", "stop", "--name", "default")
+	stop.Dir = root
+	if out, err := stop.CombinedOutput(); err != nil {
+		t.Fatalf("mc dev stop: %v\n%s", err, out)
 	}
-	if _, err := os.Stat(filepath.Join(stackDir, "pg", "data", "postmaster.pid")); !os.IsNotExist(err) {
-		t.Errorf("postmaster.pid remains after stub failure")
+	if code := p.waitExit(t, 20*time.Second); code != 0 {
+		t.Errorf("supervisor exit code = %d, want 0; stderr=%s", code, p.stderr.String())
+	}
+	if _, err := os.Stat(stackPath); !os.IsNotExist(err) {
+		t.Errorf("stack.json exists after stop")
 	}
 }
 

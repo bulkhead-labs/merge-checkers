@@ -8,13 +8,13 @@ change-log row with the reason). Product decisions are in
 
 ## Status
 
-v0.1 is designed and not yet built.
+v0.1 is designed and its M1 walking skeleton is built.
 
 | Area | Status | In v0.1 |
 | --- | --- | --- |
 | [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first |
-| [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key; ingest receiver and reconciler built as packages, wired by #22 |
-| [Data model and event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store built |
+| [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key; ingest receiver, reconciler and the M1 flow are wired into `mc serve` and `mc worker` |
+| [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store and M1 flow projections built; River schema in goose |
 | [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE, MCP read and propose; keys never via token |
 | [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake with ingest reads, trees/blobs, reviews, file cap and rate refusal, doctor report |
 | [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | Planned | passkeys or hardware keys by policy, release bound to one commit |
@@ -53,6 +53,8 @@ internal/engine/     Decide(): pure function, shared by app and signer
 internal/{api,mcp,signer,github,doctor,webauthn,checks,models,events,store,alerts}
 internal/api/{apigen,httpapi,apitest}  generated contract, HTTP/SSE handlers, test-only token helper
 internal/{facts,changeclass}  decision fact loader and pure path-to-class mapper
+internal/{queue,flow,flow/checkrun,policystore}  River wrapper, transactional flow steps, worker-side check runner, first policy seed
+internal/checks/   check registry, path rules, M1 policy
 internal/secrets/    SOPS+age read path; sopsage/ is the only SOPS importer (linked only by cmd/mc); appkey/ the JWTSigner seam
 internal/audit/      mc audit verify: walks the chain and head
 internal/blob/       content-addressed blob Store interface; pgblob/ Postgres insert-only implementation
@@ -79,7 +81,11 @@ by sumdb, so the build VM needs no cgo; its generated output lives in
 is run the same way through `go run` (`make api-gen`), generating the
 `std-http-server`, models and client into `internal/api/apigen/apigen.gen.go`;
 `make api-check` fails on drift. Goose v3.30.2 is a library dependency
-(`db/migrations` is embedded).
+(`db/migrations` is embedded). River v0.51.3 runs on Postgres (`riverpgxv5`);
+its schema ships as goose migrations `00006_river_001.sql`–`00013_river_008.sql`
+(one per River schema version so each migration is atomic and the enum change
+commits before later use), generated from the pinned module's `rivermigrate`
+SQL with a drift test in `internal/queue`.
 
 ## Architecture and trust boundaries
 
@@ -180,6 +186,64 @@ posts a pass only for a decision it recomputes itself.
   the input hash (SHA-256 of the canonical JCS manifest blob) and `readable`
   plus sorted closed-set reasons; unreadable input means later checks wait,
   never pass.
+  - **Transactional outbox on River (Postgres).** Every step appends its
+    events, writes its projections and inserts the next job in one
+    transaction. The live `events.Log` carries a `pr.input` enqueuer (only on
+    the live log, never on `Replay`) that inserts `decision.open`. Serve's
+    `decide` queue runs `decision.open` and `decision.combine`; the `checks`
+    queue runs `check.run` in the worker; the `settle` queue runs `settle` in
+    serve; `runs.sweep` is periodic in serve. Job args carry identifiers and
+    the org only, never secrets, outcomes or snapshots.
+  - **`decision.open`** locks the org head, loads the latest policy, snapshot
+    and `pr.input` with the strict `facts` loaders, computes the key, decision
+    id and change class, and appends `decision.opened` once; its projector
+    inserts the `decisions` row and the unique index
+    `(org_id, repo, head_sha, base_sha, policy_hash)` refuses a second
+    decision for the key. It inserts one `check.run` per policy check, unique
+    by args in every River state and backed by the deterministic run id and
+    the unique `(org_id, decision_id, check_id)` verdict row. Missing policy or
+    snapshot records nothing (no decision, so the required check stays
+    missing).
+  - **`check.run`** loads the decision and the exact snapshot event by
+    `snapshot_seq` (re-verifying hash, writer and strict payload), runs the
+    registry's runner over the snapshot, stores the raw output blob and
+    appends `run.recorded` and `verdict.recorded` (kind `pass`, `deny`, `grey`
+    or `error`; `at` is the log clock in Unix seconds) plus
+    `decision.combine` in one transaction. A rule outcome not recognised
+    (including empty) is an `error` verdict (`invalid_outcome`); an
+    unregistered check is `no_implementation`; a panic is `check_panic`; a
+    rule's own `error` is a verdict and is never retried. An infrastructure
+    fault (runner error, database or blob failure) returns to River for one
+    retry (`MaxAttempts = 2`); on attempt 2 it records an `infra_fault` error
+    verdict and completes. Error never passes and a missing verdict never
+    passes.
+  - **`decision.combine`** loads the decision with the same `facts.LoadInput`
+    the signer uses, recomputes with `engine.Decide` and no releases (M1),
+    and records `decision.recorded` only when the decision is settleable:
+    complete, or held. Held is monotone, so a hold settles early and a later
+    verdict cannot change it. A stale decision (newer policy, head or base) is
+    a no-op. Recording `decision.recorded` and enqueueing `settle` (unique per
+    decision in every state) happen in the same transaction.
+  - **`settle`** sends the signer only the seven identifiers from the decision
+    row; 200, 404 and 409 are terminal, while network errors and 5xx retry up
+    to five attempts, after which the check stays missing and the merge stays
+    blocked. The signer is unchanged: it reloads facts, recomputes and maps
+    approved to `success` and everything else to `failure`, never `neutral`.
+  - **`runs.sweep`** runs every minute in serve. A decision open past
+    `RunDeadline` (10 minutes) with a check that has no verdict and no live
+    `check.run` job gets an `error` verdict (`run_lost`, with a matching
+    `run.recorded`) and a combine; until then the decision stays pending and
+    nothing is posted.
+  - **Grants and graphs:** `mc_signer` and `PUBLIC` get nothing on the River
+    tables; `mc_app` gets the DML River needs. The worker side
+    (`internal/flow/checkrun` and its flow base) links no GitHub, signer,
+    ingest or SOPS code; `mc worker` reads only `MC_DATABASE_URL`.
+  - **Gated repos and orgs:** the gated repo list is `policy.Repos` inside the
+    policy document, covered by the policy hash, so it changes with keys in a
+    new version and a new decision key. `mc serve` refreshes the receiver and
+    reconciler from the latest policy (no new env setting); serve gets its
+    webhook HMAC secret from `app.sops.yaml` (`github_webhook_secret`) and
+    refuses to start without it.
 - **Path rules** read only snapshot paths, both sides of every change, and
   normalize path tricks (git quoting, repeated percent-encoding, look-alike
   slashes and backslashes, NFKC, case folding, invisible characters, Windows
@@ -254,12 +318,16 @@ people query are projections written in the same transaction.
   or membership in `mc_owner`. Signer-written facts need no projection table,
   so the signer still writes nothing but events.
 - **Decision facts:** `policy.version`, `pr.snapshot`, `pr.input`,
-  `verdict.recorded` and `release.recorded` are written by `mc_app`;
-  `signer.settled` is written by `mc_signer`. The envelope, exact payload
-  fields and writers are in
+  `decision.opened`, `run.recorded`, `verdict.recorded`, `decision.recorded`
+  and `release.recorded` are written by `mc_app`; `signer.settled` is written
+  by `mc_signer`. The signer reads only the policy, snapshot, verdicts and
+  releases; the flow facts are app-only and documented under "App-written
+  facts the signer does not read". The envelope, exact payload fields and
+  writers are in
   [`docs/spec/decision-events.md`](spec/decision-events.md), and migration
   `00002` adds the additive `events(org_id, type, subject)` index the signer's
-  fact loader uses. For every loaded row the signer checks
+  fact loader uses. The gated repo list is in the policy document (`repos`),
+  covered by the policy hash. For every loaded row the signer checks
   `hash == sha256(prev_hash || body)`, strict body decode, copied columns and
   the expected writer; any failure is an error, never a skip. The signer never
   reads `pr.input`; ingest and reconcile validate it through the same strict
@@ -281,23 +349,35 @@ people query are projections written in the same transaction.
   events, and events refer to it by digest; manifest blobs pin the input hash.
 - **`org_id` on every row** from day one. v0.1 runs one org per install; the
   managed tier needs the column. Goose's own `goose_db_version` bookkeeping
-  table is the single named exception without `org_id`.
+  table and River's tables (`river_job`, `river_migration`, `river_queue`,
+  `river_leader`, `river_notification`) are the two named exceptions without
+  `org_id`; every job's args carry the org. River's schema is committed as
+  goose migrations (`00006`–`00013`) and checked by a drift test.
 - **"Never rerolls" is in the schema:** a unique index on
-  `decision(repo, head_sha, base_sha, policy_hash)`. The decision id is
-  `sha256(JCS({org, repo, head, base, policy_hash}))` and the policy hash is
-  `sha256(JCS(policy))`, both computed by `engine`; the index columns are the
-  decision id's inputs.
+  `decisions(org_id, repo, head_sha, base_sha, policy_hash)`. The decision id
+  is `sha256(JCS({org, repo, head, base, policy_hash}))` and the policy hash
+  is `sha256(JCS(policy))`, both computed by `engine`; the index columns are
+  the decision id's inputs. `runs`, `verdicts` and `decision.recorded` are
+  likewise unique per decision/check.
+- **Flow projections** (migration `00005_flow_projections.sql`, all rebuildable
+  from events): `policy_versions(org_id, policy_hash, seq, body)`,
+  `decisions` (key columns, class, snapshot_seq, input_hash, opened_seq,
+  outcome, complete, valid, recorded_seq), `runs` (input hash, check, attempts,
+  outcome, error, provider, model, output digest, cost, tokens, latency, seq)
+  and `verdicts(org_id, decision_id, check_id, kind, run_id, at, seq)` with
+  unique `(org_id, decision_id, check_id)`. `mc_app` has SELECT/INSERT (plus
+  UPDATE on `decisions` only); `mc_signer` has SELECT on all four.
 
 | Entity | What it holds |
 | --- | --- |
 | person | GitHub login and id, roles |
 | credential | WebAuthn public key, AAGUID, backup-eligible flag, sign counter, enrolled and usable-after times |
 | api_token | hashed token, scope (`read` or `propose`), owner, expiry |
-| policy_version | checks, weights, thresholds, change classes, clocks, paths; immutable, named by its content hash |
+| policy_version | checks, weights, thresholds, change classes, clocks, paths, gated repos; immutable, named by its content hash |
 | proposal | a settings change, its approvals (key signatures) and the time it applies |
-| run | one check on one input: input hash, provider, model, raw request and response as blobs, tokens, cost, latency |
+| run | one check on one input: input hash, check, attempts, outcome, error, provider/model (empty for rules), raw output blob digest, cost, tokens, latency |
 | verdict | pass, deny, grey or error, with findings tied to diff lines |
-| decision | the combined outcome for (head, base, policy) |
+| decision | the combined outcome for (org, repo, head, base, policy), unique per key; recorded once when complete or held |
 | release | key signatures releasing one decision for one commit |
 | alert_endpoint, delivery | where alerts go and each signed delivery |
 | secret | a runtime secret, encrypted to the one service that uses it |
@@ -416,8 +496,9 @@ disk.
   holding token hashes and App public keys only. It serves `/api/v3/`
   (GitHub Enterprise-style URLs) and git smart HTTP, uses the system `git`
   (2.40 or newer), and has a fake-only control surface that sets up orgs,
-  users, Apps and installations but can't mint installation tokens or post
-  checks.
+  users, Apps and installations and sets an App's hook config/secret in
+  memory (`PATCH /_ghfake/v1/apps/{id}/hook-config`) but can't mint installation
+  tokens or post checks.
 - **One ref-update point:** every path that moves a ref — git push
   receive-pack, the merge endpoint, and git ref create/update/delete API
   routes — goes through one guarded point under the repo lock. It re-reads
@@ -561,7 +642,9 @@ stored with the config.
 | Refusals | a refusal is an error, which holds; a security prompt over real malware can trip a provider's classifier. Anthropic's server-side fallback can be turned on per check, recording which model answered |
 
 - **Outcomes:** a schema-valid verdict counts; a timeout or provider fault gets
-  one retry, then it is an error. Error never passes.
+  one retry, then it is an error. Error never passes. In M1 the `check.run`
+  step owns that one retry for infrastructure faults and records
+  `run.recorded` fields; rules leave provider/model empty and cost/tokens zero.
 - **Determinism** comes from the decision key, not temperature: a commit's
   decision is computed once and never rerun.
 - **Where code goes:** the posture page shows provider, host and jurisdiction
@@ -586,7 +669,11 @@ recovery.
 
 - **One file per service:** `secrets/signer.sops.yaml`,
   `secrets/worker.sops.yaml`, `secrets/app.sops.yaml`, each mounted only into
-  its own service. `mc` embeds SOPS and age; `mc secrets edit | rotate |
+  its own service. In dev, `mc dev` generates a fresh `keys/app.agekey` and
+  `secrets/app.sops.yaml` (`github_webhook_secret`) on every start for serve,
+  never the signer's key, and points ghfake's App hook at serve through the
+  fake-only control route `PATCH /_ghfake/v1/apps/{id}/hook-config` after
+  serve is ready; the secret stays out of env, argv, `stack.json` and logs. `mc` embeds SOPS and age; `mc secrets edit | rotate |
   add-keyslot` manages them, and teams that use sops can use it directly.
 - **Keyslots, like LUKS.** Each file's data key is wrapped to one or more
   unlock methods; init requires two, one to boot and one to recover.
@@ -766,7 +853,9 @@ variables and print a ready line.
   `pg/` (pgcluster `StateDir=<stack>`, `Temporary=false`), `ghfake/` (state
   directory and `control.token`, mode 0600), `run/<child>.pid`,
   `logs/<child>.log`, and on stacks with the signer role `keys/signer.agekey`
-  (0600) and `secrets/signer.sops.yaml` (plus a non-secret `signer-app.json`).
+  (0600) and `secrets/signer.sops.yaml` (plus a non-secret `signer-app.json`),
+  plus on stacks with serve `keys/app.agekey` (0600) and
+  `secrets/app.sops.yaml`.
 - **Ports:** each listener (`app`, `signer`, `ghfake`) gets
   `20000 + uint32(sha256(absStackDir ‖ 0x00 ‖ service)[:4]) % 10000`. The port
   is probed by binding `127.0.0.1:port`; on a clash it bumps by one, wrapping
@@ -798,8 +887,9 @@ variables and print a ready line.
   the dev database is prepared and migrated (`store.EnsureRoles`,
   `PrepareDatabase`, goose as `mc_owner`), and each role gets its own DSN:
   `signer` connects as `mc_signer`; `serve` and `worker` as `mc_app`; only
-  `signer` gets `MC_SECRETS_DIR`, `MC_AGE_IDENTITY_FILE` and
-  `MC_GITHUB_APP_ID`.
+  `signer` gets the signer secret paths and `MC_GITHUB_APP_ID`, while `serve`
+  gets only the app secret paths (`keys/app.agekey`, `secrets/app.sops.yaml`)
+  and `worker` gets only `MC_DATABASE_URL`.
 - **Dev signer key:** on first start with the signer role, `cmd/mc` generates
   an age identity (`keys/signer.agekey`, 0600) and an RSA App key in memory,
   seals the key with the SOPS sealer into `secrets/signer.sops.yaml`, registers
@@ -832,8 +922,8 @@ variables and print a ready line.
   stops the whole stack with exit 1; there is no restart loop. `--roles
   serve,worker,signer` is the default, `--roles none` runs Postgres and ghfake
   only, and only known role names are accepted, never arbitrary commands.
-  The `signer` role is real now; default `mc dev` still fails clearly on the
-  first remaining stub (`worker`). `mc dev ghfake` is unchanged.
+  `serve`, `worker` and `signer` are all real, so the default stack starts and
+  runs the M1 flow. `mc dev ghfake` is unchanged.
 - **Egress and platform:** dev omits `egress`: the design egress refuses plain
   HTTP and loopback, but ghfake is plain HTTP on loopback, and adding a dev
   exception would be a dev-mode branch. Dev also has no network isolation to
@@ -934,7 +1024,7 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
 
 | # | Milestone | Done when | Status |
 | --- | --- | --- | --- |
-| M1 | **Walking skeleton:** repo, `mc dev`, event log, engine, signer, ghfake core (repos, PRs, check runs, rulesets, an enforcing merge), one path rule | a PR touching `.github/workflows` is held on ghfake and its merge is refused | In progress |
+| M1 | **Walking skeleton:** repo, `mc dev`, event log, engine, signer, ghfake core (repos, PRs, check runs, rulesets, an enforcing merge), one path rule | a PR touching `.github/workflows` is held on ghfake and its merge is refused | Done |
 | M2 | **Keys:** enrollment, sign-in, release, settings proposals approved with keys, virtual-authenticator tests | a held PR is released with a key for one commit, and a new push holds it again | Planned |
 | M3 | **Model checks:** both adapters, capability probe, fake model, the first check's prompt, weights and thresholds | the seeded set is held on two open-weight models | Planned |
 | M4 | **Secrets and deploy:** SOPS keyslots (TPM, YubiKey, passphrase, SSH), sealed boot, compose with network rules and self-test, gVisor overlay, Actions runs | a fresh VM reaches advisory mode in 10 minutes, the self-test passes, and no secret is in plaintext (age key-file read path landed early in M1, #20) | Planned |
@@ -988,6 +1078,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-20 | M1 flow wired: River queue schema shipped as goose migrations `00006`–`00013` (one per River v0.51.3 schema version, drift-tested; River tables are the second named `org_id` exception after `goose_db_version`), flow projections migration `00005`, new app-written facts `decision.opened`, `run.recorded`, `decision.recorded`, `engine.Policy.Repos` carrying the gated repo list inside the policy hash (no separate gated-repos event), `decisions` unique index `(org_id, repo, head_sha, base_sha, policy_hash)`, settle once per settleable decision with `runs.sweep` recording `run_lost` after 10 minutes, serve's `app.sops.yaml` webhook secret and ghfake control route `PATCH /_ghfake/v1/apps/{id}/hook-config` in `mc dev` | #22 plan accepted with coordinator decisions: new event types accepted as app-only facts the signer never reads; River tables accepted as named exception with goose migration + drift test + change-log; gated repo list kept in the policy per `product.md`/design so no `needs-abdul`; M1 now passes S-22-1 |
 | 2026-12-20 | Ingest snapshots PRs from API truth into content-addressed `blobs` (new migration `00004_blobs.sql`, insert-only with DB digest/size checks), adds app-written `pr.input` fact with input hash and readable/reasons, the `internal/blob` + `pgblob` store, `internal/ingest` Receiver with mandatory HMAC-SHA256 verification and ETag/rate-limit-aware Reconciler; extends `internal/github` with reads/conditional/rate/error types; ghfake adds git trees/blobs, list/create reviews, the 3,000-file cap, open-PR `base.sha` updates and primary rate-limit refusal. Receiver/reconciler/webhook secret wiring into `mc serve` stays with #22 | #15 (coordinator accepted all three additions: `pr.input` fact, insert-only `blobs` non-projection table, and `complete=false` when the symlink walk is cut short or loops). `decision-events.md` documents sorted snapshot entries/links and the closed reason set; design requires recording the input hash and unreadable input waiting, never passing |
 | 2026-12-19 | `GET /v1/events` is generated with oapi-codegen v2.9.0's `std-http-server` target (no strict server) and puts its SSE item schema in `x-mc-sse-data` referencing `EventRecord`, because OpenAPI 3.1 has no SSE item schema (that is 3.2); the stream wakes by 1s polling rather than `LISTEN/NOTIFY` so the event-log trigger is unchanged | #23: SSE needs the raw `http.ResponseWriter` to flush and set deadlines; `LISTEN/NOTIFY` would change the event-log trigger (critical design) |
 | 2026-12-19 | API tokens are `mct_` + base64url(32 random bytes), stored only as SHA-256; `api_token` is a projection of `api_token.issued`/`api_token.revoked` with the hash in the event body; `make check` adds the oapi-codegen drift check (`api-check`); tokens are issued only by the test helper `internal/api/apitest` until first-token issuance is decided | #23 (coordinator accepted): the event log is the source of truth and a SHA-256 of a 256-bit random token cannot be inverted; token issuance UX and PR/decision read endpoints are split to #36 (`needs-abdul` + `ux`) |

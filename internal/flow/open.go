@@ -1,0 +1,166 @@
+package flow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+
+	"github.com/bulkhead-labs/merge-checkers/internal/changeclass"
+	"github.com/bulkhead-labs/merge-checkers/internal/engine"
+	"github.com/bulkhead-labs/merge-checkers/internal/events"
+	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
+)
+
+// OpenWorker is the River worker for decision.open.
+type OpenWorker struct {
+	river.WorkerDefaults[DecisionOpenArgs]
+	Svc *Service
+}
+
+// Work runs decision.open and completes the job in the same transaction as
+// its events and next jobs.
+func (w *OpenWorker) Work(ctx context.Context, job *river.Job[DecisionOpenArgs]) error {
+	if w == nil || w.Svc == nil {
+		return errors.New("flow: open worker service is required")
+	}
+	return w.Svc.open(ctx, job.Args, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job)
+		return err
+	})
+}
+
+// Open runs decision.open outside a River worker (tests and direct calls).
+func (s *Service) Open(ctx context.Context, args DecisionOpenArgs) error {
+	return s.open(ctx, args, noComplete)
+}
+
+func (s *Service) open(ctx context.Context, args DecisionOpenArgs, complete completeFunc) error {
+	if args.Org == "" || args.Repo == "" || args.PR <= 0 {
+		return errors.New("flow: decision.open args are incomplete")
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("flow: open begin: %w", err)
+	}
+	defer tx.Rollback(context.Background())
+
+	if err := lockHead(ctx, tx, args.Org); err != nil {
+		return err
+	}
+
+	q := queries.New(tx)
+	policy, policyHash, err := facts.LatestPolicy(ctx, tx, args.Org)
+	if err != nil {
+		if errors.Is(err, facts.ErrNotFound) {
+			if err := callComplete(ctx, tx, complete); err != nil {
+				return err
+			}
+			return tx.Commit(ctx)
+		}
+		return err
+	}
+	snap, snapSeq, err := facts.LatestSnapshotWithSeq(ctx, tx, args.Org, args.Repo, args.PR)
+	if err != nil {
+		if errors.Is(err, facts.ErrNotFound) {
+			if err := callComplete(ctx, tx, complete); err != nil {
+				return err
+			}
+			return tx.Commit(ctx)
+		}
+		return err
+	}
+	in, err := facts.LatestInput(ctx, tx, args.Org, args.Repo, args.PR)
+	if err != nil {
+		if errors.Is(err, facts.ErrNotFound) {
+			if err := callComplete(ctx, tx, complete); err != nil {
+				return err
+			}
+			return tx.Commit(ctx)
+		}
+		return err
+	}
+	if snap.Repo != args.Repo || in.Repo != args.Repo || snap.PR != args.PR || in.PR != args.PR {
+		return errors.New("flow: snapshot or input repo/pr does not match decision.open args")
+	}
+	if snap.Head != in.Head || snap.Base != in.Base {
+		return errors.New("flow: snapshot and input head/base disagree")
+	}
+
+	key := engine.Key{
+		Org:        args.Org,
+		Repo:       args.Repo,
+		Head:       snap.Head,
+		Base:       snap.Base,
+		PolicyHash: policyHash,
+	}
+	decisionID := engine.DecisionID(key)
+	if decisionID == "" {
+		return errors.New("flow: decision key cannot be hashed")
+	}
+
+	existing, err := q.GetDecisionByID(ctx, queries.GetDecisionByIDParams{OrgID: args.Org, DecisionID: decisionID})
+	switch {
+	case err == nil:
+		// The decision is fixed for its key. Re-insert missing run jobs
+		// (unique by args); the decision id itself never changes.
+		if !existing.RecordedSeq.Valid {
+			for _, checkID := range policyCheckIDs(policy) {
+				if _, err := s.producer.InsertTx(ctx, tx, CheckRunArgs{
+					Org:        args.Org,
+					DecisionID: decisionID,
+					Check:      checkID,
+				}, nil); err != nil {
+					return fmt.Errorf("flow: enqueue check.run: %w", err)
+				}
+			}
+		}
+		if err := callComplete(ctx, tx, complete); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	case errors.Is(err, pgx.ErrNoRows):
+	default:
+		return fmt.Errorf("flow: lookup decision: %w", err)
+	}
+
+	class := changeclass.Classify(policy, snap)
+	checks := policyCheckIDs(policy)
+	payload := facts.DecisionOpened{
+		DecisionID:  decisionID,
+		Key:         key,
+		PR:          args.PR,
+		Class:       class,
+		SnapshotSeq: snapSeq,
+		InputHash:   in.InputHash,
+		Checks:      checks,
+	}
+	if _, err := s.log.Append(ctx, tx, args.Org, events.Draft{
+		Type:    facts.TypeDecisionOpened,
+		Actor:   ActorApp,
+		Subject: decisionID,
+		Payload: payload,
+	}); err != nil {
+		return fmt.Errorf("flow: append decision.opened: %w", err)
+	}
+	for _, checkID := range checks {
+		if _, err := s.producer.InsertTx(ctx, tx, CheckRunArgs{
+			Org:        args.Org,
+			DecisionID: decisionID,
+			Check:      checkID,
+		}, nil); err != nil {
+			return fmt.Errorf("flow: enqueue check.run: %w", err)
+		}
+	}
+	if err := callComplete(ctx, tx, complete); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("flow: commit decision.open: %w", err)
+	}
+	return nil
+}

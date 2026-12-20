@@ -203,6 +203,42 @@ func TestS_10_2_GrantMatrix(t *testing.T) {
 			roleApp:    {"SELECT": true, "INSERT": true},
 			roleSigner: {"SELECT": true},
 		},
+		"policy_versions": {
+			roleApp:    {"SELECT": true, "INSERT": true},
+			roleSigner: {"SELECT": true},
+		},
+		"decisions": {
+			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true},
+			roleSigner: {"SELECT": true},
+		},
+		"runs": {
+			roleApp:    {"SELECT": true, "INSERT": true},
+			roleSigner: {"SELECT": true},
+		},
+		"verdicts": {
+			roleApp:    {"SELECT": true, "INSERT": true},
+			roleSigner: {"SELECT": true},
+		},
+		"river_job": {
+			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true},
+			roleSigner: {},
+		},
+		"river_leader": {
+			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true},
+			roleSigner: {},
+		},
+		"river_queue": {
+			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true},
+			roleSigner: {},
+		},
+		"river_notification": {
+			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true},
+			roleSigner: {},
+		},
+		"river_migration": {
+			roleApp:    {"SELECT": true},
+			roleSigner: {},
+		},
 		"goose_db_version": {
 			roleApp:    {},
 			roleSigner: {},
@@ -333,6 +369,10 @@ func TestS_10_2_GrantMatrix(t *testing.T) {
 		},
 		"blobs_refuse_change()": {
 			roleApp:    false,
+			roleSigner: false,
+		},
+		"river_job_state_in_bitmask(bit, river_job_state)": {
+			roleApp:    true,
 			roleSigner: false,
 		},
 	}

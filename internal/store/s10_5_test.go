@@ -47,9 +47,23 @@ func TestS_10_5_EveryTableHasOrgID(t *testing.T) {
 
 	seenGoose := false
 	seenEvents := false
+	// The named org_id exceptions: goose's bookkeeping table and River's
+	// tables (change-log row; every job's args carry org).
+	orglessExceptions := map[string]bool{
+		"goose_db_version":   true,
+		"river_job":          true,
+		"river_leader":       true,
+		"river_migration":    true,
+		"river_notification": true,
+		"river_queue":        true,
+	}
+	seenExceptions := map[string]bool{}
 	for _, table := range tables {
-		if table == "goose_db_version" {
-			seenGoose = true
+		if orglessExceptions[table] {
+			if table == "goose_db_version" {
+				seenGoose = true
+			}
+			seenExceptions[table] = true
 			continue
 		}
 		if table == "events" {
@@ -85,6 +99,11 @@ func TestS_10_5_EveryTableHasOrgID(t *testing.T) {
 	}
 	if !seenGoose {
 		t.Error("goose_db_version table not found")
+	}
+	for table := range orglessExceptions {
+		if !seenExceptions[table] {
+			t.Errorf("expected org_id exception table %s not found", table)
+		}
 	}
 	if !seenEvents {
 		t.Error("events table not found")

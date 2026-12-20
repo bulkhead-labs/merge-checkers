@@ -59,6 +59,10 @@ type Policy struct {
 	Thresholds map[ChangeClass]Thresholds `json:"thresholds"`
 	Release    ReleaseRule                `json:"release"`
 	ClassPaths map[ChangeClass][]string   `json:"class_paths,omitempty"`
+	// Repos lists the gated repositories as "owner/name". It is part of the
+	// policy document and its hash, and omitted when empty so older policy
+	// documents and hashes stay byte-identical.
+	Repos []string `json:"repos,omitempty"`
 }
 
 // DefaultPolicy returns a policy with weight 1 on every check, Hold=1 and
@@ -206,6 +210,37 @@ func ValidatePolicy(p Policy) error {
 	}
 	if err := validateClassPaths(p.ClassPaths); err != nil {
 		return err
+	}
+	if err := validateRepos(p.Repos); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateRepos(repos []string) error {
+	seen := make(map[string]bool, len(repos))
+	for _, full := range repos {
+		if !utf8.ValidString(full) {
+			return errors.New("engine: policy repo is not valid UTF-8")
+		}
+		if full == "" || len(full) > 255 {
+			return errors.New("engine: policy repo is empty or too long")
+		}
+		owner, name, ok := strings.Cut(full, "/")
+		if !ok || owner == "" || name == "" || strings.Contains(name, "/") ||
+			owner == "." || owner == ".." || name == "." || name == ".." {
+			return fmt.Errorf("engine: policy repo %q must be owner/name", full)
+		}
+		for _, r := range full {
+			if r <= 0x20 || r == 0x7f {
+				return fmt.Errorf("engine: policy repo %q contains whitespace or a control character", full)
+			}
+		}
+		key := strings.ToLower(full)
+		if seen[key] {
+			return fmt.Errorf("engine: duplicate policy repo %q", full)
+		}
+		seen[key] = true
 	}
 	return nil
 }
