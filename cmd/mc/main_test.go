@@ -13,7 +13,6 @@ func TestS_9_5_UnbuiltCommandsSayNotImplemented(t *testing.T) {
 	cmds := [][]string{
 		{"serve"},
 		{"worker"},
-		{"signer"},
 		{"egress"},
 		{"init"},
 		{"enforce"},

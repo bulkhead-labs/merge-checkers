@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/jcs"
@@ -49,11 +50,15 @@ type ReleaseRule struct {
 	AAGUIDs             []string `json:"aaguids"`
 }
 
-// Policy is the complete policy document hashed by HashPolicy.
+// Policy is the complete policy document hashed by HashPolicy. ClassPaths
+// maps sensitive and privileged change classes to root-anchored path prefixes.
+// It is omitted when empty so existing policy documents and hashes stay
+// byte-identical.
 type Policy struct {
 	Checks     []Check                    `json:"checks"`
 	Thresholds map[ChangeClass]Thresholds `json:"thresholds"`
 	Release    ReleaseRule                `json:"release"`
+	ClassPaths map[ChangeClass][]string   `json:"class_paths,omitempty"`
 }
 
 // DefaultPolicy returns a policy with weight 1 on every check, Hold=1 and
@@ -197,6 +202,65 @@ func ValidatePolicy(p Policy) error {
 		}
 		if !utf8.ValidString(a) {
 			return errors.New("engine: release AAGUID allowlist contains invalid UTF-8")
+		}
+	}
+	if err := validateClassPaths(p.ClassPaths); err != nil {
+		return err
+	}
+	return nil
+}
+
+// validateClassPaths checks the class path map. Only sensitive and privileged
+// are classifiable; ordinary is the absence of a match. Prefixes are
+// root-anchored, normalized, non-empty paths with no dot or empty segments.
+func validateClassPaths(cp map[ChangeClass][]string) error {
+	if len(cp) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(cp))
+	for k := range cp {
+		keys = append(keys, string(k))
+	}
+	slices.Sort(keys)
+	for _, raw := range keys {
+		class := ChangeClass(raw)
+		if class != ClassSensitive && class != ClassPrivileged {
+			return fmt.Errorf("engine: class paths has unknown or invalid class %q", raw)
+		}
+		seen := make(map[string]bool, len(cp[class]))
+		for _, prefix := range cp[class] {
+			if !utf8.ValidString(prefix) {
+				return fmt.Errorf("engine: %s class path is not valid UTF-8", class)
+			}
+			if prefix == "" {
+				return fmt.Errorf("engine: %s class path is empty", class)
+			}
+			if len(prefix) > 64*1024 {
+				return fmt.Errorf("engine: %s class path exceeds maximum length", class)
+			}
+			if strings.ContainsRune(prefix, 0) {
+				return fmt.Errorf("engine: %s class path contains NUL", class)
+			}
+			for _, r := range prefix {
+				if r < 0x20 || r == 0x7f {
+					return fmt.Errorf("engine: %s class path contains a control character", class)
+				}
+			}
+			if strings.HasPrefix(prefix, "/") {
+				return fmt.Errorf("engine: %s class path is not root-anchored", class)
+			}
+			if strings.ContainsAny(prefix, "\\%") || strings.ToLower(prefix) != prefix {
+				return fmt.Errorf("engine: %s class path is not normalized", class)
+			}
+			for _, seg := range strings.Split(prefix, "/") {
+				if seg == "" || seg == "." || seg == ".." {
+					return fmt.Errorf("engine: %s class path has an empty or dot segment", class)
+				}
+			}
+			if seen[prefix] {
+				return fmt.Errorf("engine: %s class path %q is duplicated", class, prefix)
+			}
+			seen[prefix] = true
 		}
 	}
 	return nil

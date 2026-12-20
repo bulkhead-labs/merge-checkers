@@ -1,0 +1,104 @@
+package facts
+
+import (
+	"encoding/json"
+	"errors"
+
+	"github.com/bulkhead-labs/merge-checkers/internal/engine"
+)
+
+// Event types the signer reads (written by mc_app) and writes (by mc_signer).
+const (
+	TypePolicyVersion   = "policy.version"
+	TypePRSnapshot      = "pr.snapshot"
+	TypeVerdictRecorded = "verdict.recorded"
+	TypeReleaseRecorded = "release.recorded"
+	TypeSignerSettled   = "signer.settled"
+)
+
+// Fact writers, checked on every loaded row.
+const (
+	WriterApp    = "mc_app"
+	WriterSigner = "mc_signer"
+)
+
+var (
+	// ErrNotFound means the org has no current policy or the PR has no current
+	// snapshot.
+	ErrNotFound = errors.New("facts: not found")
+	// ErrStale means the requested policy hash, head or base is not current.
+	ErrStale = errors.New("facts: stale")
+)
+
+// PolicyVersion is the payload of a policy.version event.
+type PolicyVersion struct {
+	Policy engine.Policy `json:"policy"`
+}
+
+// SnapshotEntry is one changed path in a pr.snapshot, with paths byte-for-byte
+// as ingest saw them.
+type SnapshotEntry struct {
+	Status       string `json:"status"`
+	Path         string `json:"path"`
+	PreviousPath string `json:"previous_path"`
+}
+
+// SnapshotLink is one base or head tree symlink in a pr.snapshot.
+type SnapshotLink struct {
+	Side   string `json:"side"`
+	Path   string `json:"path"`
+	Target string `json:"target"`
+}
+
+// PRSnapshot is the payload of a pr.snapshot event. Subject is "<repo>#<pr>".
+type PRSnapshot struct {
+	Repo       string          `json:"repo"`
+	PR         int64           `json:"pr"`
+	Head       string          `json:"head"`
+	Base       string          `json:"base"`
+	Entries    []SnapshotEntry `json:"entries"`
+	Links      []SnapshotLink  `json:"links"`
+	Complete   bool            `json:"complete"`
+	Initiators []int64         `json:"initiators"`
+}
+
+// ReleaseRecord is the payload of a release.recorded event. Assertions stay
+// opaque until M2's verifier plugs into the signer; the signer never reads an
+// engine.Signature from an event.
+type ReleaseRecord struct {
+	Action     engine.ReleaseAction `json:"action"`
+	Assertions []json.RawMessage    `json:"assertions"`
+}
+
+// SettledFact is the payload of a signer.settled event, written by mc_signer
+// after it posts a check run.
+type SettledFact struct {
+	DecisionID string             `json:"decision_id"`
+	Key        engine.Key         `json:"key"`
+	Class      engine.ChangeClass `json:"class"`
+	Outcome    engine.Outcome     `json:"outcome"`
+	Passes     bool               `json:"passes"`
+	Conclusion string             `json:"conclusion"`
+	CheckRunID int64              `json:"check_run_id"`
+	Reasons    []engine.Reason    `json:"reasons"`
+}
+
+// Request identifies the decision to load. It carries identifiers only.
+type Request struct {
+	Org        string
+	Repo       string
+	PR         int64
+	Head       string
+	Base       string
+	PolicyHash string
+	DecisionID string
+}
+
+// Input is the recomputation input loaded from the log for one decision.
+type Input struct {
+	Policy     engine.Policy
+	PolicyHash string
+	Snapshot   PRSnapshot
+	Verdicts   []engine.Verdict
+	Releases   []ReleaseRecord
+}

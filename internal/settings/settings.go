@@ -18,6 +18,7 @@ const (
 	EnvSignerURL       = "MC_SIGNER_URL"
 	EnvSecretsDir      = "MC_SECRETS_DIR"
 	EnvAgeIdentityFile = "MC_AGE_IDENTITY_FILE"
+	EnvGitHubAppID     = "MC_GITHUB_APP_ID"
 )
 
 // Settings is the non-secret deployment configuration for one role. Every
@@ -29,6 +30,7 @@ type Settings struct {
 	SignerURL       string // MC_SIGNER_URL: internal signer service URL
 	SecretsDir      string // MC_SECRETS_DIR: directory holding the role's SOPS file
 	AgeIdentityFile string // MC_AGE_IDENTITY_FILE: path to the age identity used to decrypt it
+	GitHubAppID     string // MC_GITHUB_APP_ID: GitHub App id for the signer's JWTs
 }
 
 // Load reads settings through lookup. A nil lookup reads the process
@@ -45,6 +47,7 @@ func Load(lookup func(string) string) Settings {
 		SignerURL:       lookup(EnvSignerURL),
 		SecretsDir:      lookup(EnvSecretsDir),
 		AgeIdentityFile: lookup(EnvAgeIdentityFile),
+		GitHubAppID:     lookup(EnvGitHubAppID),
 	}
 }
 
@@ -58,6 +61,7 @@ func (s Settings) Environ() []string {
 		EnvSignerURL + "=" + s.SignerURL,
 		EnvSecretsDir + "=" + s.SecretsDir,
 		EnvAgeIdentityFile + "=" + s.AgeIdentityFile,
+		EnvGitHubAppID + "=" + s.GitHubAppID,
 	}
 	values := map[string]string{
 		EnvDatabaseURL:     s.DatabaseURL,
@@ -66,6 +70,7 @@ func (s Settings) Environ() []string {
 		EnvSignerURL:       s.SignerURL,
 		EnvSecretsDir:      s.SecretsDir,
 		EnvAgeIdentityFile: s.AgeIdentityFile,
+		EnvGitHubAppID:     s.GitHubAppID,
 	}
 	out := make([]string, 0, len(entries))
 	for _, entry := range entries {

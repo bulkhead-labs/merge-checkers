@@ -13,7 +13,7 @@ import (
 )
 
 // commands are the roles and commands listed in the technical design's
-// "Stack and repo layout" section. Only audit verify and dev ghfake are built
+// "Stack and repo layout" section. Only signer, audit verify and dev are built
 // so far.
 var commands = []string{
 	"serve",
@@ -54,6 +54,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return ghfake.Run(args[2:], os.Stdin, os.Stdout, os.Stderr)
 		}
 		return runDev(args[1:], os.Stdout, os.Stderr)
+	case "signer":
+		return runSigner(args[1:], os.Stdout, os.Stderr)
 	case "audit":
 		if len(args) >= 2 && args[1] == "verify" {
 			return audit.Run(context.Background(), args[2:], stdout, stderr)

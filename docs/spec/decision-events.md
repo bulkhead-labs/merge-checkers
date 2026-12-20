@@ -1,0 +1,146 @@
+# Decision fact events
+
+The signer does not trust a settle request's outcome, verdicts, classes or
+signatures. It reloads these facts from the event log, checks every row it
+reads and recomputes the decision with `internal/engine`. This spec is the
+contract #15 (ingest), #22 (decision) and M2 (release verification) write and
+read; the envelope and hash chain are in [`event-log.md`](event-log.md).
+
+All four app-written fact types below are written by `mc_app` and read through
+an additive index on `events(org_id, type, subject)`
+(`00002_events_subject_index.sql`). The signer reads only the rows it needs for
+one settle, in one `REPEATABLE READ, READ ONLY` transaction:
+
+- the latest `policy.version` event for the org (highest `seq`);
+- the latest `pr.snapshot` event for the subject `"<repo>#<pr>"`;
+- every `verdict.recorded` event for the decision id;
+- every `release.recorded` event for the decision id.
+
+## Row checks
+
+For every row it loads, the signer checks all of the following and fails closed
+on any mismatch (never skips a row):
+
+1. `prev_hash` and `hash` are 32 bytes and `hash == sha256(prev_hash || body)`;
+2. `body` decodes with `events.Decode` (strict canonical envelope, no unknown
+   fields or duplicate keys, integer bounds);
+3. the copied columns (`org_id`, `seq`, `at`, `type`, `actor`, `subject`,
+   `writer`) equal the decoded body;
+4. `writer` is `mc_app` (`policy.version`, `pr.snapshot`, `verdict.recorded`,
+   `release.recorded`) or `mc_signer` (`signer.settled`);
+5. the payload has exactly the fields below, decoded with
+   `DisallowUnknownFields` and no trailing data.
+
+A settle does not walk the whole chain; `mc audit verify` walks and checks the
+chain and head. In v0.1 the signer is a key and process boundary, not yet a
+boundary against a database writer.
+
+## App-written facts
+
+### `policy.version`
+
+- Subject: the policy hash, `engine.HashPolicy(policy)`.
+- Payload: `{"policy": <engine.Policy>}`.
+- `engine.HashPolicy(policy)` must equal the subject. The current policy for
+  the org is the latest `policy.version` event. The policy document includes
+  checks, thresholds, release rules and `class_paths` (sensitive and
+  privileged root-anchored path prefixes); all of it is covered by the policy
+  hash, so any change is a new decision key.
+
+### `pr.snapshot`
+
+- Subject: `"<repo>#<pr>"`.
+- Payload:
+
+```json
+{
+  "repo": "app",
+  "pr": 1,
+  "head": "<40-64 lowercase hex>",
+  "base": "<40-64 lowercase hex>",
+  "entries": [{"status": "modified", "path": "docs/readme.md", "previous_path": ""}],
+  "links": [{"side": "head", "path": ".github/workflows/x.yml", "target": "../../scripts/x.yml"}],
+  "complete": true,
+  "initiators": [101]
+}
+```
+
+- `repo` and `pr` must match the subject. Paths and link targets are stored
+  byte-for-byte as ingest saw them; when a path cannot be represented as UTF-8
+  or the changed-file list was cut short, ingest sets `complete=false` (the
+  change class is then privileged). `entries` and `links` list every changed
+  path (both old and new sides for renames/copies) and every base/head symlink
+  under a protected path. `initiators` are the GitHub ids of authors, pushers
+  and approvers; the signer never takes them from the request. The latest
+  snapshot for `(repo, pr)` is current.
+
+### `verdict.recorded`
+
+- Subject: the decision id, `engine.DecisionID(key)`.
+- Payload: an `engine.Verdict`:
+  `{"check": "...", "decision": "<decision id>", "kind": "pass|deny|grey|error", "at": 100, "run": "..."}`.
+- A verdict whose payload `decision` does not match the decision being settled
+  makes the engine return an invalid, held decision.
+
+### `release.recorded`
+
+- Subject: the decision id.
+- Payload: `{"action": <engine.ReleaseAction>, "assertions": [<opaque JSON>]}`.
+- Assertions are kept opaque until M2's WebAuthn verifier plugs into the
+  signer's `ReleaseVerifier` seam. The signer never reads an
+  `engine.Signature` from an event or a request. M1's verifier
+  (`NoSignatureVerifier`) accepts no signatures and passes every action with an
+  empty signature list, so a `release.recorded` event can never release a held
+  decision in M1.
+
+## Signer-written fact
+
+### `signer.settled`
+
+- Writer: `mc_signer`; subject: the decision id; actor: `signer`.
+- Appended after the signer posts the check run, in its own transaction. It is
+  visible through the `signer_facts` view; the signer writes no other table.
+- Payload:
+
+```json
+{
+  "decision_id": "<decision id>",
+  "key": {"org": "acme", "repo": "app", "head": "...", "base": "...", "policy_hash": "..."},
+  "class": "ordinary|sensitive|privileged",
+  "outcome": "held|pending|approved",
+  "passes": false,
+  "conclusion": "success|failure",
+  "check_run_id": 123,
+  "reasons": [{"code": "pass_threshold"}]
+}
+```
+
+On a load or recomputation failure the signer still posts a failure check run
+with title `Error` on a current key, and records `recompute_error` as the
+reason; with no recomputed decision, `class` is the empty string and `outcome`
+is `held`.
+
+## Staleness
+
+The signer refuses a settle with HTTP 409 `stale` and posts nothing when the
+request's `policy_hash` is not the latest `policy.version` subject, or its
+`head`/`base` differ from the latest `pr.snapshot` for `(repo, pr)`. This stops
+a replay for a moved base or an old policy from putting `success` back on the
+same head SHA. A missing current policy or snapshot is `404 not_found` and
+posts nothing.
+
+## Settle request and check run
+
+The settle request carries identifiers only:
+`{"org":"acme","repo":"app","pr":1,"head":"...","base":"...","policy_hash":"...","decision_id":"..."}`.
+Unknown fields are rejected. Before loading any fact, the signer requires a
+well-formed key whose `engine.DecisionID(key)` equals `decision_id`.
+
+The signer mints a fresh single-repository installation token with only
+`checks:write` (never returned) and posts the `merge-checkers` check run with
+`status: completed` and `external_id` equal to the decision id. Conclusion is
+`success` only when the recomputed decision satisfies `Decision.Passes()` and
+its id equals the request's `decision_id`; every other outcome or failure on a
+current key posts `failure`, never `neutral`. Fixed titles are `Approved`,
+`Released`, `Held`, `Pending`, `Needs a person` and `Error`; the summary carries
+the decision id and reason codes. #22 owns any richer wording.

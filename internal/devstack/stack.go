@@ -16,6 +16,7 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/pgcluster"
 	"github.com/bulkhead-labs/merge-checkers/internal/settings"
+	"github.com/bulkhead-labs/merge-checkers/internal/store"
 )
 
 // ProvisionRequest is passed to the injected Provision hook after ghfake is
@@ -250,6 +251,17 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 	}
 	databaseURL := cluster.DSN("mc")
 	postgresDSN := cluster.DSN("postgres")
+	if err := prepareDevDatabase(ctx, databaseURL); err != nil {
+		return err
+	}
+	appDatabaseURL, err := store.DSNAs(databaseURL, store.RoleApp)
+	if err != nil {
+		return err
+	}
+	signerDatabaseURL, err := store.DSNAs(databaseURL, store.RoleSigner)
+	if err != nil {
+		return err
+	}
 
 	alloc := newPortAllocator(stackDir)
 
@@ -311,15 +323,20 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 	}
 
 	common := settings.Settings{
-		DatabaseURL:     databaseURL,
 		GitHubAPIURL:    gh.ready.APIURL,
 		SecretsDir:      filepath.Join(stackDir, secretsDirName),
 		AgeIdentityFile: filepath.Join(stackDir, keysDirName, "signer.agekey"),
+		GitHubAppID:     appID,
 	}
 	var appInfo, signerInfo *ServiceInfo
 	signerURL := ""
 	for _, role := range roles {
 		s := common
+		if role == "signer" {
+			s.DatabaseURL = signerDatabaseURL
+		} else {
+			s.DatabaseURL = appDatabaseURL
+		}
 		s.SignerURL = signerURL
 		needsPort := role == "serve" || role == "signer"
 		service := role
@@ -428,6 +445,33 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 		}
 		return msg
 	}
+}
+
+func prepareDevDatabase(ctx context.Context, adminDSN string) error {
+	dbCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(dbCtx, adminDSN)
+	if err != nil {
+		return fmt.Errorf("connect dev database: %w", err)
+	}
+	if err := store.EnsureRoles(dbCtx, conn); err != nil {
+		_ = conn.Close(context.Background())
+		return err
+	}
+	if err := conn.Close(context.Background()); err != nil {
+		return fmt.Errorf("close dev admin connection: %w", err)
+	}
+	if err := store.PrepareDatabase(dbCtx, adminDSN); err != nil {
+		return err
+	}
+	ownerDSN, err := store.DSNAs(adminDSN, store.RoleOwner)
+	if err != nil {
+		return err
+	}
+	if err := store.Migrate(dbCtx, ownerDSN); err != nil {
+		return fmt.Errorf("migrate dev database as %s: %w", store.RoleOwner, err)
+	}
+	return nil
 }
 
 func prepareStackDir(root, stackDir string) error {

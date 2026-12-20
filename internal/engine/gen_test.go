@@ -522,6 +522,12 @@ func clonePolicy(p Policy) Policy {
 	}
 	out.Release.Approvers = cloneStrings(p.Release.Approvers)
 	out.Release.AAGUIDs = cloneStrings(p.Release.AAGUIDs)
+	if p.ClassPaths != nil {
+		out.ClassPaths = make(map[ChangeClass][]string, len(p.ClassPaths))
+		for k, paths := range p.ClassPaths {
+			out.ClassPaths[k] = cloneStrings(paths)
+		}
+	}
 	return out
 }
 

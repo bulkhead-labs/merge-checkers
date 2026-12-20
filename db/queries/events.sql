@@ -24,3 +24,23 @@ SELECT org_id FROM (
     SELECT org_id FROM public.event_heads
 ) AS orgs
 ORDER BY org_id;
+
+-- name: LatestEventByType :one
+SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+FROM public.events
+WHERE org_id = $1 AND type = $2
+ORDER BY seq DESC
+LIMIT 1;
+
+-- name: LatestEventByTypeSubject :one
+SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+FROM public.events
+WHERE org_id = $1 AND type = $2 AND subject = $3
+ORDER BY seq DESC
+LIMIT 1;
+
+-- name: EventsByTypeSubject :many
+SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+FROM public.events
+WHERE org_id = $1 AND type = $2 AND subject = $3
+ORDER BY seq ASC;
