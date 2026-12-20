@@ -681,3 +681,119 @@ func (e *Env) Merge(t *testing.T, login, owner, repo string, number int, args ..
 	}
 	return e.Client(t, e.Token(t, login)).PullRequests.Merge(context.Background(), owner, repo, number, msg, opts)
 }
+
+// CreateReview creates and submits a PR review as login.
+func (e *Env) CreateReview(t *testing.T, login, owner, repo string, number int, event, body string) *github.PullRequestReview {
+	t.Helper()
+	ctx := context.Background()
+	review, _, err := e.Client(t, e.Token(t, login)).PullRequests.CreateReview(ctx, owner, repo, number, &github.PullRequestReviewRequest{
+		Event: github.String(event),
+		Body:  github.String(body),
+	})
+	if err != nil {
+		t.Fatalf("CreateReview: %v", err)
+	}
+	return review
+}
+
+// PushManyFiles pushes n tiny files named <prefix><i>.txt on branch.
+func (e *Env) PushManyFiles(t *testing.T, login, owner, name, branch, prefix string, n int, message string) string {
+	t.Helper()
+	files := make(map[string]any, n)
+	for i := 0; i < n; i++ {
+		files[prefix+strconv.Itoa(i)+".txt"] = "x\n"
+	}
+	return e.Push(t, login, owner, name, branch, files, message)
+}
+
+// PushSymlinks pushes a commit creating symlinks (link path -> target) on
+// branch, creating parent directories as needed.
+func (e *Env) PushSymlinks(t *testing.T, login, owner, name, branch, message string, links map[string]string) string {
+	t.Helper()
+	return e.PushWith(t, login, owner, name, branch, message, func(dir string) {
+		for link, target := range links {
+			full := filepath.Join(dir, filepath.FromSlash(link))
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatalf("mkdir for symlink %s: %v", link, err)
+			}
+			_ = os.Remove(full)
+			if err := os.Symlink(target, full); err != nil {
+				t.Fatalf("symlink %s -> %s: %v", link, target, err)
+			}
+		}
+	})
+}
+
+// MustWriteFile writes a file under dir, creating parent directories.
+func MustWriteFile(t *testing.T, dir, rel, content string) {
+	t.Helper()
+	full := filepath.Join(dir, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatalf("mkdir for %s: %v", rel, err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatalf("write %s: %v", rel, err)
+	}
+}
+
+// MustSymlink creates a symlink under dir, creating parent directories.
+func MustSymlink(t *testing.T, dir, rel, target string) {
+	t.Helper()
+	full := filepath.Join(dir, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatalf("mkdir for %s: %v", rel, err)
+	}
+	_ = os.Remove(full)
+	if err := os.Symlink(target, full); err != nil {
+		t.Fatalf("symlink %s -> %s: %v", rel, target, err)
+	}
+}
+
+// CreatePR creates a PR and returns its number.
+func (e *Env) CreatePR(t *testing.T, login, owner, name, title, body, head, base string) int {
+	t.Helper()
+	ctx := context.Background()
+	in := github.CreatePullRequest{
+		Title: github.String(title),
+		Head:  head,
+		Base:  base,
+	}
+	if body != "" {
+		in.Body = github.String(body)
+	}
+	pr, _, err := e.Client(t, e.Token(t, login)).PullRequests.Create(ctx, owner, name, in)
+	if err != nil {
+		t.Fatalf("CreatePR: %v", err)
+	}
+	return pr.GetNumber()
+}
+
+// CreateRepoHook creates an active repository webhook.
+func (e *Env) CreateRepoHook(t *testing.T, login, owner, name string, events []string, url, secret string) {
+	t.Helper()
+	active := true
+	cfg := &github.HookConfig{URL: github.String(url), ContentType: github.String("json")}
+	if secret != "" {
+		cfg.Secret = github.String(secret)
+	}
+	if _, _, err := e.Client(t, e.Token(t, login)).Repositories.CreateHook(context.Background(), owner, name, &github.Hook{
+		Active: &active,
+		Events: events,
+		Config: cfg,
+	}); err != nil {
+		t.Fatalf("CreateHook: %v", err)
+	}
+}
+
+// UpdateAppHookConfig points the App's webhook at url with secret.
+func (e *Env) UpdateAppHookConfig(t *testing.T, app *App, url, secret string) {
+	t.Helper()
+	cfg := github.HookConfig{URL: github.String(url), ContentType: github.String("json")}
+	if secret != "" {
+		cfg.Secret = github.String(secret)
+	}
+	client := e.Client(t, AppJWT(app, time.Now()))
+	if _, _, err := client.Apps.UpdateHookConfig(context.Background(), cfg); err != nil {
+		t.Fatalf("UpdateHookConfig: %v", err)
+	}
+}

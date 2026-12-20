@@ -66,8 +66,11 @@ boundary against a database writer.
 ```
 
 - `repo` and `pr` must match the subject. Paths and link targets are stored
-  byte-for-byte as ingest saw them; when a path cannot be represented as UTF-8
-  or the changed-file list was cut short, ingest sets `complete=false` (the
+  byte-for-byte as ingest saw them; `entries` are sorted by raw path bytes and
+  `links` by `(side, path, target)`, and `initiators` are sorted and
+  deduplicated. When a path cannot be represented as UTF-8, the changed-file
+  list was cut short (including the 3,000-file cap), or the protected-path
+  symlink walk was cut short or looped, ingest sets `complete=false` (the
   change class is then privileged). `entries` and `links` list every changed
   path (both old and new sides for renames/copies) and every base/head symlink
   under a protected path. `initiators` are the GitHub ids of authors, pushers
@@ -92,6 +95,42 @@ boundary against a database writer.
   (`NoSignatureVerifier`) accepts no signatures and passes every action with an
   empty signature list, so a `release.recorded` event can never release a held
   decision in M1.
+
+### `pr.input` (ingest fact, not read by the signer)
+
+- Subject: `"<repo>#<pr>"`; actor: `ingest`; writer: `mc_app`.
+- Payload:
+
+```json
+{
+  "repo": "app",
+  "pr": 1,
+  "head": "<40-64 lowercase hex>",
+  "base": "<40-64 lowercase hex>",
+  "input_hash": "<64 lowercase hex>",
+  "complete": true,
+  "readable": false,
+  "reasons": ["binary"]
+}
+```
+
+- `input_hash` is the SHA-256 digest of a canonical JCS manifest blob stored
+  in `blobs`; the manifest carries the snapshot digest, diff/text/base-file
+  blob refs, the walked policy hash and prefixes, every cap in effect, and the
+  same `complete`, `readable` and `reasons` values. Same content gives the same
+  manifest bytes and hash.
+- `reasons` is sorted, unique and drawn from this closed set: `binary`,
+  `budget`, `diff_too_large`, `diff_unavailable`, `files_truncated`,
+  `initiators_truncated`, `invalid_path`, `link_loop`, `links_truncated`,
+  `merge_base_unavailable`, `too_large`.
+- `readable=false` whenever the diff was too large, unavailable or binary, the
+  merge base was unavailable, a base file is `too_large`, `budget` or
+  `binary`, or `complete=false`. Model checks wait on `readable=false` and
+  never pass unseen input. `initiators_truncated` (more than 250 commits)
+  records that the initiator list may be incomplete without making the changed
+  file list incomplete.
+- This fact is separate from the signer-read facts above: the signer never
+  reads `pr.input`.
 
 ### `api_token.issued` and `api_token.revoked`
 

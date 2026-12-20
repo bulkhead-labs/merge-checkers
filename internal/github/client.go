@@ -151,7 +151,9 @@ func (a *AppClient) gh(ctx context.Context) (*gogithub.Client, error) {
 // InstallationClient authenticates as one installation with an installation
 // token.
 type InstallationClient struct {
-	gh *gogithub.Client
+	gh     *gogithub.Client
+	client *Client
+	token  string
 }
 
 // InstallationClient returns a client using token. The token is never logged.
@@ -163,7 +165,7 @@ func (c *Client) InstallationClient(token string) (*InstallationClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &InstallationClient{gh: gh}, nil
+	return &InstallationClient{gh: gh, client: c, token: token}, nil
 }
 
 type limitTransport struct {

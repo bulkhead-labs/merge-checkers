@@ -182,7 +182,7 @@ func (f *Fake) RegisterAppWithEvents(publicKeyPEM []byte, permissions map[string
 			if events != nil {
 				return append([]string(nil), events...)
 			}
-			return []string{"push", "pull_request", "check_run", "repository_ruleset"}
+			return []string{"push", "pull_request", "pull_request_review", "check_run", "repository_ruleset"}
 		}(),
 		CreatedAt: now,
 		UpdatedAt: now,

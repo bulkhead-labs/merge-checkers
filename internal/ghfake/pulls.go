@@ -8,6 +8,8 @@ import (
 	"strings"
 )
 
+const maxPullFiles = 3000
+
 func (f *Fake) pullByNumber(repoKeyName string, number int) *PullRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -387,6 +389,9 @@ func (f *Fake) handleListPullFiles(rc *reqCtx) *apiError {
 		return newAPIError(http.StatusInternalServerError, "Internal error")
 	}
 	total := len(files)
+	if total > maxPullFiles {
+		total = maxPullFiles
+	}
 	start, end := pageBounds(total, pp)
 	out := make([]any, 0, end-start)
 	for _, df := range files[start:end] {

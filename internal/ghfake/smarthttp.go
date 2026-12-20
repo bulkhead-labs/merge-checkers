@@ -476,7 +476,14 @@ func (f *Fake) afterPush(repo *Repo, updates []RefUpdate, actor *pushActor) {
 		}
 		branch := strings.TrimPrefix(u.Ref, "refs/heads/")
 		for _, p := range f.store.state.PullRequests {
-			if p.Repo == rk && p.State == "open" && p.HeadRef == branch && p.HeadSHA != u.New {
+			if p.Repo != rk || p.State != "open" {
+				continue
+			}
+			if p.BaseRef == branch && p.BaseSHA != u.New {
+				p.BaseSHA = u.New
+				p.UpdatedAt = now
+			}
+			if p.HeadRef == branch && p.HeadSHA != u.New {
 				p.HeadSHA = u.New
 				p.UpdatedAt = now
 				cp := *p

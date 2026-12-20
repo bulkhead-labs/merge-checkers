@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -109,9 +111,24 @@ func fillRoute(pattern, repo string, instID, checkRunID int64) string {
 	return out
 }
 
+func fixtureRoutePath(t *testing.T, env *ghfaketest.Env, pattern, repo string, instID, checkRunID int64) string {
+	t.Helper()
+	path := fillRoute(pattern, repo, instID, checkRunID)
+	path = strings.ReplaceAll(path, "{tree_sha}", "main")
+	if strings.Contains(path, "{file_sha}") {
+		dir := filepath.Join(env.Dir, "repos", "acme", strings.ToLower(repo)+".git")
+		sha := strings.Repeat("0", 40)
+		if out, err := exec.Command("git", "-C", dir, "rev-parse", "main:README.md").Output(); err == nil {
+			sha = strings.TrimSpace(string(out))
+		}
+		path = strings.ReplaceAll(path, "{file_sha}", sha)
+	}
+	return path
+}
+
 func routeRequest(t *testing.T, env *ghfaketest.Env, route ghfake.RouteInfoForTest, repo, token string, instID, checkRunID int64) httpResult {
 	t.Helper()
-	path := fillRoute(route.Pattern, repo, instID, checkRunID)
+	path := fixtureRoutePath(t, env, route.Pattern, repo, instID, checkRunID)
 	var body any
 	if route.Method == "POST" || route.Method == "PATCH" || route.Method == "PUT" {
 		body = []byte("{}")

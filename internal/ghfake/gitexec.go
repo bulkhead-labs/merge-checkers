@@ -153,6 +153,21 @@ func (g *gitRunner) resolveCommit(repoDir, rev string) (string, error) {
 	return sha, nil
 }
 
+func (g *gitRunner) resolveTree(repoDir, rev string) (string, error) {
+	if rev == "" || strings.HasPrefix(rev, "-") || strings.ContainsAny(rev, "\x00\r\n ") {
+		return "", fmt.Errorf("invalid revision %q", rev)
+	}
+	out, errOut, err := g.run(repoDir, nil, nil, "rev-parse", "--verify", "--end-of-options", rev+"^{tree}")
+	if err != nil {
+		return "", fmt.Errorf("resolve tree %q: %v: %s", rev, err, strings.TrimSpace(string(errOut)))
+	}
+	sha := strings.TrimSpace(string(out))
+	if !isHexSHA(sha) {
+		return "", fmt.Errorf("resolve tree %q: bad sha", rev)
+	}
+	return sha, nil
+}
+
 func (g *gitRunner) resolveBranch(repoDir, branch string) (string, error) {
 	if err := validateBranchName(branch); err != nil {
 		return "", err
@@ -299,6 +314,9 @@ func (g *gitRunner) diffEntries(repoDir, baseSHA, headSHA string) ([]*DiffFile, 
 			stats[ne.OldPath] = ne
 		}
 	}
+	// Per-file patch commands are expensive; GitHub also omits patch for very
+	// large file lists, so tests with thousands of files stay fast.
+	includePatches := len(entries) <= 100
 	var files []*DiffFile
 	for _, e := range entries {
 		status := diffStatus(e.Status)
@@ -323,7 +341,7 @@ func (g *gitRunner) diffEntries(repoDir, baseSHA, headSHA string) ([]*DiffFile, 
 			df.Binary = st.Binary
 		}
 		df.Changes = df.Additions + df.Deletions
-		if !df.Binary {
+		if !df.Binary && includePatches {
 			patch, err := g.filePatch(repoDir, baseSHA, headSHA, e)
 			if err != nil {
 				return nil, err
@@ -582,6 +600,63 @@ func (g *gitRunner) lsTree(repoDir, commitSHA, path string) ([]treeEntry, error)
 		entries = append(entries, treeEntry{Mode: fields[0], Type: fields[1], SHA: fields[2], Path: p})
 	}
 	return entries, nil
+}
+
+func (g *gitRunner) lsTreeRecursive(repoDir, treeSHA string) ([]treeEntry, error) {
+	if !isHexSHA(treeSHA) {
+		return nil, errors.New("invalid sha")
+	}
+	out, errOut, err := g.run(repoDir, nil, nil, "ls-tree", "-r", "-t", "-z", treeSHA)
+	if err != nil {
+		return nil, fmt.Errorf("ls-tree -r: %v: %s", err, strings.TrimSpace(string(errOut)))
+	}
+	var entries []treeEntry
+	for _, tok := range bytes.Split(out, []byte{0}) {
+		if len(tok) == 0 {
+			continue
+		}
+		meta, p, ok := strings.Cut(string(tok), "\t")
+		if !ok {
+			continue
+		}
+		fields := strings.Fields(meta)
+		if len(fields) < 3 {
+			continue
+		}
+		entries = append(entries, treeEntry{Mode: fields[0], Type: fields[1], SHA: fields[2], Path: p})
+	}
+	return entries, nil
+}
+
+func (g *gitRunner) blobSizes(repoDir string, shas []string) map[string]int {
+	sizes := make(map[string]int, len(shas))
+	if len(shas) == 0 {
+		return sizes
+	}
+	var in strings.Builder
+	for _, sha := range shas {
+		if !isHexSHA(sha) {
+			continue
+		}
+		in.WriteString(sha)
+		in.WriteByte('\n')
+	}
+	out, _, err := g.run(repoDir, []byte(in.String()), nil, "cat-file", "--batch-check=%(objectname) %(objectsize)")
+	if err != nil {
+		return sizes
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			continue
+		}
+		n, err := strconv.Atoi(fields[1])
+		if err != nil {
+			continue
+		}
+		sizes[fields[0]] = n
+	}
+	return sizes
 }
 
 func (g *gitRunner) catBlob(repoDir, sha string) ([]byte, error) {

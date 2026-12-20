@@ -23,6 +23,7 @@ type State struct {
 	Installations map[int64]*Installation      `json:"installations"`
 	Repos         map[string]*Repo             `json:"repos"`
 	PullRequests  map[string]*PullRequest      `json:"pull_requests"`
+	Reviews       map[string][]*PullReview     `json:"reviews,omitempty"`
 	CheckRuns     map[string]*CheckRun         `json:"check_runs"`
 	Tokens        map[string]*TokenRecord      `json:"tokens"`
 	RateLimits    map[string]*RateLimit        `json:"rate_limits"`
@@ -196,6 +197,17 @@ type PullRequest struct {
 	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
+type PullReview struct {
+	ID          int64     `json:"id"`
+	Repo        string    `json:"repo"`
+	Number      int       `json:"number"`
+	User        string    `json:"user"`
+	Body        string    `json:"body"`
+	State       string    `json:"state"`
+	CommitID    string    `json:"commit_id,omitempty"`
+	SubmittedAt time.Time `json:"submitted_at"`
+}
+
 type CheckOutput struct {
 	Title   *string `json:"title,omitempty"`
 	Summary *string `json:"summary,omitempty"`
@@ -249,6 +261,7 @@ func newState() *State {
 		Installations: map[int64]*Installation{},
 		Repos:         map[string]*Repo{},
 		PullRequests:  map[string]*PullRequest{},
+		Reviews:       map[string][]*PullReview{},
 		CheckRuns:     map[string]*CheckRun{},
 		Tokens:        map[string]*TokenRecord{},
 		RateLimits:    map[string]*RateLimit{},
@@ -281,6 +294,9 @@ func (s *State) ensureMaps() {
 	}
 	if s.PullRequests == nil {
 		s.PullRequests = map[string]*PullRequest{}
+	}
+	if s.Reviews == nil {
+		s.Reviews = map[string][]*PullReview{}
 	}
 	if s.CheckRuns == nil {
 		s.CheckRuns = map[string]*CheckRun{}
