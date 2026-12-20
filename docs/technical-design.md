@@ -16,12 +16,12 @@ v0.1 is designed and its M1 walking skeleton is built.
 | [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key; ingest receiver, reconciler and the M1 flow are wired into `mc serve` and `mc worker` |
 | [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store and M1 flow projections built; River schema in goose |
 | [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE + JSON events, PR/decision read endpoints, host-only `mc token` CLI, MCP read and propose; keys never via token |
-| [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake with ingest reads, trees/blobs, reviews, file cap and rate refusal, GitHub App user sign-in (OAuth + PKCE, `GET /user`, revoke), doctor report |
+| [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake with ingest reads, trees/blobs, reviews, file cap and rate refusal, GitHub App user sign-in (OAuth + PKCE, `GET /user`, revoke), doctor report; `mc demo` built from a checkout |
 | [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, release bound to one commit |
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
 | [Secrets and boot](#secrets-and-boot) | In progress | SOPS files per service; TPM unattended, passphrase sealed |
 | [Deployment](#deployment) | Planned | compose, locked-down networks, optional gVisor |
-| [Build pipeline](#build-pipeline-and-the-iteration-loop) | In progress | a dedicated build VM, a worktree per task; offline loops; `make e2e` stack loop for M1 built (local); nightly real GitHub |
+| [Build pipeline](#build-pipeline-and-the-iteration-loop) | In progress | a dedicated build VM, a worktree per task; offline loops; `mc demo` and the `make e2e` stack loop for M1 built (local); nightly real GitHub |
 
 Status values: Planned, In progress, Done, Deviated (with a change-log row).
 
@@ -65,8 +65,9 @@ internal/store/queries/  sqlc output (committed); storetest/ shares pgtest Optio
 internal/ghfake/     the local GitHub fake
 internal/pgcluster/  pinned socket-only Postgres runner (tests, dev)
 internal/pgtest/     one test cluster per package, a cloned database per test
-internal/devstack/   `mc dev` supervisor: ports, children, stack.json, reclaim
+internal/devstack/   `mc dev` supervisor: ports, children, stack.json, reclaim, optional OnReady hook
 internal/devstack/devstacktest/  test Stack handle: start, kill -9, restart, stop, failure artifacts, stale e2e- sweep
+internal/demo/       `mc demo` walkthrough: ghfake world setup, person-side REST client, git pushes, SSE tail, narration and redaction
 internal/settings/   non-secret deployment settings roles read from MC_* env
 internal/tools/      small build/test helpers (noskip)
 .mc/                 gitignored per-task state (test clusters, dev stacks, Postgres data, logs, sockets, e2e artifacts)
@@ -604,7 +605,8 @@ disk.
 - **If it stalls short,** the nightly real-GitHub run covers the rest; we lose
   speed, not coverage.
 - **Ships to users:** `mc demo` runs the whole gate against ghfake, so anyone
-  can try it in two minutes with no GitHub App.
+  can try it in two minutes with no GitHub App (built in #45, see
+  [`mc demo`](#mc-demo)).
 
 ### doctor
 
@@ -1038,6 +1040,94 @@ variables and print a ready line.
   across 22–23 processes in side-by-side runs. This closes the parallel-stack
   open item; re-measured in #16 with the real roles.
 
+### `mc demo`
+
+`mc demo` is the interactive M1 walkthrough: it runs one stack through the
+same in-process `devstack.Run` supervisor as `mc dev` (roles
+`serve,worker,signer` and the same signer/app secret hooks), then plays the
+person's side of GitHub against ghfake and narrates what the gate does. It
+prints plain text with numbered steps, no colour and no JSON.
+
+- **Preflight and stack identity:** Linux only, run from a checkout (the
+  `findRepoRoot` lookup). System `git` 2.40 or newer must be on `PATH`
+  (ghfake needs it). Flags are only `--keep` and `--name NAME` (default
+  `demo`; same validation as `mc dev`, `^[a-z][a-z0-9-]{0,31}$`, no `test-`);
+  there is no `--roles` and no skip/fast/insecure flag. State lives under
+  `.mc/<name>/`. A held lock on `stack.lock` exits 1 with
+  `stack <name> is already running (pid N); stop it with mc dev stop --name
+  <name>`; a leftover directory whose lock is free is removed through
+  `devstack.Stop(... , true)` after printing `removing previous demo stack
+  .mc/<name>/`. Git work dirs live under `.mc/<name>/demo-work/` so cleanup
+  removes them with the stack.
+- **Supervisor hook:** `devstack.Config.OnReady(ctx, *StackFile)` runs after
+  `stack.json` is written and the ready line is printed; `mc demo` runs its
+  walkthrough there while the supervisor owns the children. Supervisor
+  stdout/stderr are kept in a bounded in-memory buffer for failure
+  diagnostics. Roles never branch on demo mode.
+- **Product paths only:**
+  - ghfake's control API (`ghfake/control.token`) is used only for setup no
+    real GitHub allows: org `acme`, user `alice` as owner, private repo
+    `acme/app`, the dev App's installation, and a `checks:read` observer App.
+    The observer installation token is minted through the real App JWT flow
+    with `internal/github`'s App client and `appkey`; ghfake refuses user
+    tokens on checks endpoints.
+  - `internal/demo` has a small net/http JSON person-side client for ruleset
+    create, PR create, merge, branch read and check-run list; it does not
+    extend `internal/github` with PR-create or merge writes, does not call
+    `github.NewClient`, and never imports `apitest`, `devstacktest`,
+    `testing`, `sopsage`, `ghfake`, `tokenadmin` or `devstack` in non-test
+    code; `cmd/mc` passes the stack details and the `devstack.Stop` cleanup
+    callback.
+  - Alice creates the ruleset through ghfake REST in the shape `mc enforce`
+    will apply (check `merge-checkers` required and pinned to the dev App id
+    on `~DEFAULT_BRANCH`, empty bypass list); the narration says it stands in
+    for `mc enforce` (M5). Pushes use system `git` over ghfake smart HTTP with
+    the same allowlisted child environment as the e2e fixture.
+  - The policy is seeded through `policystore.SeedFirst` as `mc_app` with
+    `checks.M1Policy([]string{"alice"}, []string{"acme/app"})` and actor
+    `demo` (what `mc init` will do in M5).
+  - One read token is issued through #36's host-only `tokenadmin` issuance
+    (same path as `mc token create`, owner `demo`, 24 h TTL, actor
+    `host-cli`) by `cmd/mc`'s callback; the printed line is a ready-to-paste
+    `curl -N -H 'Authorization: Bearer …' <app>/v1/events?after=0` and the
+    token appears exactly once. The demo tails the same SSE stream with that
+    token, so its narration comes from the log a person can replay from
+    `after=0`.
+- **Walkthrough (each result is asserted; a mismatch fails the demo):**
+  1. Prepare the ghfake world, seed the policy, print the token/curl line and
+     open the event tail.
+  2. Push the base commit to `main` and create the ruleset.
+  3. Workflow PR: push `.github/workflows/ci.yml` on `ci-edit` and open PR #1.
+     Wait for `pr.input` → `decision.opened` → `run.recorded`/verdict
+     `ci-workflow-edits: deny` → `decision.recorded: held` →
+     `signer.settled: failure`. The `merge-checkers` check run must be
+     completed/`failure` (never `neutral`) with `external_id` equal to the
+     decision id; merging must return 405 and `main` must stay unchanged.
+  4. Clean PR: push a README-only change on `docs-edit` and open PR #2. It must
+     be `approved` → `signer.settled: success`, post a completed/`success`
+     check run with the decision id, and merge with 200; `main` must equal the
+     merge commit sha.
+  5. Evidence: run `audit.Run` in-process (`mc audit verify --org acme --dsn
+     <database_url>`) and print its `ok org="acme" …` line plus event counts by
+     type.
+  The header lists the stack dir, `stack.json`, app and ghfake URLs and the
+  first-run Postgres (~15 MB) note; the footer prints the elapsed time
+  (target under 2 minutes once Postgres is cached).
+- **Ending and failure:** the default stops the stack in reverse order, removes
+  `.mc/<name>/` through `devstack.Stop(..., true)` and prints
+  `Stack removed. Run mc demo --keep to explore it.`; exit 0. On a failed step
+  it prints the step, its cause, and the last 20 lines of each child log and
+  the supervisor buffer, scrubbed of the printed API token, the ghfake
+  control/user/installation tokens and `mct_`/`ghs_`/`ghp_` patterns; then it
+  cleans up the same way and exits 1. `--keep` prints how to inspect the kept
+  stack (the curl tail from above, the audit command, ghfake URL,
+  `stack.json` and logs) and waits in the foreground: Ctrl-C/SIGTERM or
+  `mc dev stop --name <name>` stops the processes and keeps the state,
+  `mc dev stop --name <name> --remove` deletes it, and the exit code reflects
+  the walkthrough. Signals during the walkthrough stop and clean up, keeping
+  state with `--keep`; `kill -9` leaves a stale dir the next run reclaims.
+  `mc dev --name <name>` can restart a kept stack.
+
 ### Test Postgres
 
 Tests and `mc dev` run Postgres 18.7.0 from pinned zonky
@@ -1146,10 +1236,11 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
   design egress refuses plain HTTP and private or loopback addresses while
   ghfake is plain HTTP on loopback and dev has no network isolation. Decide
   with the egress task in M4 how dev exercises egress against ghfake.
-- **`mc demo` and `git` in the distroless image:** `mc demo` runs against
-  ghfake, which uses the system `git`, but the distroless image has no `git`.
-  Decide when `mc demo` is built: add `git` to the demo image, or use a
-  pure-Go backend.
+- **`mc demo` and `git` in the distroless image:** the M1 `mc demo` runs from
+  a Linux checkout using the system `git` (>= 2.40); running from an installed
+  binary outside a checkout is not supported yet, and the distroless image has
+  no `git`. Decide with the demo image in M4: add `git` to the demo image, or
+  use a pure-Go backend.
 - **Create the test org** (Abdul, 2026-12-19): the org, the agent account
   as owner, both tokens. The test App follows when M5 needs it.
 - **SOPS dependency weight:** `getsops/sops` adds about 64 MB unstripped
@@ -1190,6 +1281,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 | Date | Change | Why |
 | --- | --- | --- |
 | 2026-12-20 | ghfake checks App JWTs against GitHub's time rules: `exp` after now and at most 10 minutes ahead, `iat` at most 60 s ahead, and an older `iat` is fine while `exp` holds; the old `iat >= now-60` and `exp-iat <= 600` bounds are gone | #66: the old `iat` lower bound refused the signer's GitHub-shaped JWTs whenever a second boundary fell between signing and verifying, losing ingest triggers in CI |
+| 2026-12-20 | `mc demo` built: in-process `devstack.Run` with additive `Config.OnReady(ctx, *StackFile)` hook; `internal/demo` ghfake world setup via control API, person-side REST client, git pushes, SSE tail on the #36 read token, narration and failure log tails with token redaction; default removes `.mc/<name>/`, `--keep` leaves the stack up; no new event types, token paths or role flags | #45 plan accepted by the coordinator (`--keep`/`--name` are task, not `needs-abdul`); the plan required the small additive `OnReady` hook so the demo runs the real stack without a role dev-mode branch |
 | 2026-12-20 | ghfake OAuth is stricter than GitHub in places: `state`, PKCE S256 and `redirect_uri` are required at both steps; a bad `redirect_uri` shows an error page instead of redirecting to the registered callback; there are no refresh tokens; `ghu_` tokens work only on `GET /user`; the persona picker signs in as any persona; the client secret is returned once and only its SHA-256 hash is stored | #50: the gate must not depend on GitHub's lenient defaults, and exact matching keeps #54's refusal tests meaningful. Browser OAuth isn't part of the nightly parity run, because the test org has no persona accounts |
 | 2026-12-20 | `pr.snapshot` gains `initiators_complete` (JSON boolean, exact 9-field strict decode; `complete` also checked as a JSON boolean) and `engine.Subject` gains `InitiatorsComplete` (zero value false); ingest sets it false past 250 commits or `MaxCommits`, or when commit/review pagination (including the 100-page review bound) is cut short; `engine.Decide` refuses every release with `initiators_incomplete` when the initiator rule is on and the list is incomplete, while ordinary verdict outcomes stay unchanged; `allow_initiators: true` does not refuse; `facts.NewSubject` builds the subject for both app and signer, which still reads only snapshot facts; old snapshot rows without the field fail closed, so dev stacks are recreated with `mc dev stop --remove` | #49: resolves the initiator-list open item by moving the completeness flag into `pr.snapshot` for the signer rather than reading `pr.input`; nothing is deployed before v0.1, so old snapshots need no migration |
 | 2026-12-20 | Host-only `mc token create/revoke/list` issues/revokes/lists scoped tokens through the real event log as `mc_app` only and refuses password DSNs (`internal/tokenadmin` limited to `cmd/mc` + `apitest`, OpenAPI has no token route); `GET /v1/prs`, `GET /v1/prs/{owner}/{repo}/{number}`, `GET /v1/decisions/{decision_id}` and a JSON page form of `GET /v1/events` (`Accept: application/json`, explicit negotiation, no stream slot); PR list covers PRs with a decision using each PR's latest decision; `not_found` and `invalid_cursor` broaden as documented and `chain_invalid` is also HTTP 500 for JSON/read responses; additive migration `00014_decisions_pr_index.sql`; no new event types or write paths | #36: Abdul approved the host-only token CLI and endpoint names; coordinator accepted the five detail points (CLI flags, mc_app-only/no-password DSN, PR list from decisions, error/cursor semantics + 500 on integrity failure, index 00014) |

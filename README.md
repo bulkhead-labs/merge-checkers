@@ -40,6 +40,30 @@ lives in `.mc/<name>/` (gitignored); `mc dev` prints a ready line pointing at
 the dev App id. Tests read `stack.json` and never assume a port. Stop the stack
 with `mc dev stop [--name NAME]`; add `--remove` to delete its state directory.
 
+## Try it: `mc demo`
+
+From a Linux checkout with Go and system `git` 2.40 or newer:
+
+```sh
+make build
+./bin/mc demo
+```
+
+`mc demo` starts a real local stack (Postgres, ghfake, signer, worker, serve)
+under `.mc/demo/`, seeds the M1 policy, opens a workflow PR that is held (the
+`merge-checkers` check fails and the merge is refused) and a README-only PR
+that is approved and merged, then runs `mc audit verify`. It prints a
+read-only API token and a ready-to-paste curl command for
+`GET /v1/events?after=0` once as it goes, and removes the stack when it
+finishes. The first run downloads about 15 MB of Postgres into
+`~/.cache/mc/postgres`; later runs are offline. No GitHub App, keys or Docker
+are needed.
+
+Use `./bin/mc demo --keep` to keep the stack running and print how to inspect
+it. Press Ctrl-C (or run `./bin/mc dev stop --name demo`) to stop it while
+keeping its state, and add `--remove` to delete `.mc/demo/`. `--name NAME`
+names the stack (default `demo`).
+
 ## Secrets
 
 Each service gets one standard SOPS YAML file (`signer.sops.yaml`,

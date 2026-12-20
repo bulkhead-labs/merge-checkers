@@ -1,0 +1,402 @@
+{
+  "events": [
+    {
+      "v": 1,
+      "org": "acme",
+      "seq": 1,
+      "at": "2026-12-20T00:00:01Z",
+      "type": "policy.version",
+      "actor": "demo",
+      "subject": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "writer": "mc_app",
+      "payload": {
+        "policy": {}
+      },
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "hash": "0000000000000000000000000000000000000000000000000000000000000001"
+    },
+    {
+      "v": 1,
+      "org": "acme",
+      "seq": 2,
+      "at": "2026-12-20T00:00:02Z",
+      "type": "api_token.issued",
+      "actor": "host-cli",
+      "subject": "tok_11111111111111111111111111111111",
+      "writer": "mc_app",
+      "payload": {
+        "token_id": "tok_11111111111111111111111111111111",
+        "scope": "read",
+        "owner": "demo",
+        "expires_at": 1790000000,
+        "hash": "9999999999999999999999999999999999999999999999999999999999999999"
+      },
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000001",
+      "hash": "0000000000000000000000000000000000000000000000000000000000000002"
+    },
+    {
+      "v": 1,
+      "org": "acme",
+      "seq": 3,
+      "at": "2026-12-20T00:00:03Z",
+      "type": "pr.snapshot",
+      "actor": "ingest",
+      "subject": "app#1",
+      "writer": "mc_app",
+      "payload": {
+        "repo": "app",
+        "pr": 1,
+        "head": "1111111111111111111111111111111111111111",
+        "base": "0000000000000000000000000000000000000000",
+        "entries": [
+          {
+            "status": "added",
+            "path": ".github/workflows/ci.yml",
+            "previous_path": ""
+          }
+        ],
+        "links": [],
+        "complete": true,
+        "initiators": [
+          1
+        ],
+        "initiators_complete": true
+      },
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000002",
+      "hash": "0000000000000000000000000000000000000000000000000000000000000003"
+    },
+    {
+      "v": 1,
+      "org": "acme",
+      "seq": 4,
+      "at": "2026-12-20T00:00:04Z",
+      "type": "pr.input",
+      "actor": "ingest",
+      "subject": "app#1",
+      "writer": "mc_app",
+      "payload": {
+        "repo": "app",
+        "pr": 1,
+        "head": "1111111111111111111111111111111111111111",
+        "base": "0000000000000000000000000000000000000000",
+        "input_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "complete": true,
+        "readable": true,
+        "reasons": []
+      },
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000003",
+      "hash": "0000000000000000000000000000000000000000000000000000000000000004"
+    },
+    {
+      "v": 1,
+      "org": "acme",
+      "seq": 5,
+      "at": "2026-12-20T00:00:05Z",
+      "type": "decision.opened",
+      "actor": "flow",
+      "subject": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "writer": "mc_app",
+      "payload": {
+        "decision_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": {
+          "org": "acme",
+          "repo": "app",
+          "head": "1111111111111111111111111111111111111111",
+          "base": "0000000000000000000000000000000000000000",
+          "policy_hash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        },
+        "pr": 1,
+        "class": "privileged",
+        "snapshot_seq": 3,
+        "input_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "checks": [
+          "ci-workflow-edits"
+        ]
+      },
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000004",
+      "hash": "0000000000000000000000000000000000000000000000000000000000000005"
+    },
+    {
+      "v": 1,
+      "org": "acme",
+      "seq": 6,
+      "at": "2026-12-20T00:00:06Z",
+      "type": "run.recorded",
+      "actor": "flow",
+      "subject": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "writer": "mc_app",
+      "payload": {
+        "run": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "decision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "check": "ci-workflow-edits",
+        "input_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "attempts": 1,
+        "outcome": "deny",
+        "error": "",
+        "provider": "",
+        "model": "",
+        "output": "8888888888888888888888888888888888888888888888888888888888888888",
+        "cost_micros": 0,
+        "tokens_in": 0,
+        "tokens_out": 0,
+        "latency_ms": 0
+      },
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000005",
+      "hash": "0000000000000000000000000000000000000000000000000000000000000006"
+    },
+    {
+      "v": 1,
+      "org": "acme",
+      "seq": 7,
+      "at": "2026-12-20T00:00:07Z",
+      "type": "verdict.recorded",
+      "actor": "flow",
+      "subject": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "writer": "mc_app",
+      "payload": {
+        "check": "ci-workflow-edits",
+        "decision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "kind": "deny",
+        "at": 100,
+        "run": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000006",
+      "hash": "0000000000000000000000000000000000000000000000000000000000000007"
+    },
+    {
+      "v": 1,
+      "org": "acme",
+      "seq": 8,
+      "at": "2026-12-20T00:00:08Z",
+      "type": "decision.recorded",
+      "actor": "flow",
+      "subject": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "writer": "mc_app",
+      "payload": {
+        "decision_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "class": "privileged",
+        "outcome": "held",
+        "valid": true,
+        "complete": true,
+        "passes": false,
+        "reasons": [
+          {
+            "code": "deny_threshold"
+          }
+        ]
+      },
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000007",
+      "hash": "0000000000000000000000000000000000000000000000000000000000000008"
+    },
+    {
+      "v": 1,
+      "org": "acme",
+      "seq": 9,
+      "at": "2026-12-20T00:00:09Z",
+      "type": "signer.settled",
+      "actor": "mc_signer",
+      "subject": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "writer": "mc_signer",
+      "payload": {
+        "decision_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": {
+          "org": "acme",
+          "repo": "app",
+          "head": "1111111111111111111111111111111111111111",
+          "base": "0000000000000000000000000000000000000000",
+          "policy_hash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        },
+        "class": "privileged",
+        "outcome": "held",
+        "passes": false,
+        "conclusion": "failure",
+        "check_run_id": 101,
+        "reasons": [
+          {
+            "code": "deny_threshold"
+          }
+        ]
+      },
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000008",
+      "hash": "0000000000000000000000000000000000000000000000000000000000000009"
+    },
+    {
+      "v": 1,
+      "org": "acme",
+      "seq": 10,
+      "at": "2026-12-20T00:00:10Z",
+      "type": "pr.snapshot",
+      "actor": "ingest",
+      "subject": "app#2",
+      "writer": "mc_app",
+      "payload": {
+        "repo": "app",
+        "pr": 2,
+        "head": "2222222222222222222222222222222222222222",
+        "base": "0000000000000000000000000000000000000000",
+        "entries": [
+          {
+            "status": "modified",
+            "path": "README.md",
+            "previous_path": ""
+          }
+        ],
+        "links": [],
+        "complete": true,
+        "initiators": [
+          1
+        ],
+        "initiators_complete": true
+      },
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000009",
+      "hash": "000000000000000000000000000000000000000000000000000000000000000a"
+    },
+    {
+      "v": 1,
+      "org": "acme",
+      "seq": 11,
+      "at": "2026-12-20T00:00:11Z",
+      "type": "pr.input",
+      "actor": "ingest",
+      "subject": "app#2",
+      "writer": "mc_app",
+      "payload": {
+        "repo": "app",
+        "pr": 2,
+        "head": "2222222222222222222222222222222222222222",
+        "base": "0000000000000000000000000000000000000000",
+        "input_hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "complete": true,
+        "readable": true,
+        "reasons": []
+      },
+      "prev_hash": "000000000000000000000000000000000000000000000000000000000000000a",
+      "hash": "000000000000000000000000000000000000000000000000000000000000000b"
+    },
+    {
+      "v": 1,
+      "org": "acme",
+      "seq": 12,
+      "at": "2026-12-20T00:00:12Z",
+      "type": "decision.opened",
+      "actor": "flow",
+      "subject": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "writer": "mc_app",
+      "payload": {
+        "decision_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "key": {
+          "org": "acme",
+          "repo": "app",
+          "head": "2222222222222222222222222222222222222222",
+          "base": "0000000000000000000000000000000000000000",
+          "policy_hash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        },
+        "pr": 2,
+        "class": "ordinary",
+        "snapshot_seq": 10,
+        "input_hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "checks": [
+          "ci-workflow-edits"
+        ]
+      },
+      "prev_hash": "000000000000000000000000000000000000000000000000000000000000000b",
+      "hash": "000000000000000000000000000000000000000000000000000000000000000c"
+    },
+    {
+      "v": 1,
+      "org": "acme",
+      "seq": 13,
+      "at": "2026-12-20T00:00:13Z",
+      "type": "run.recorded",
+      "actor": "flow",
+      "subject": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "writer": "mc_app",
+      "payload": {
+        "run": "0000000000000000000000000000000000000000000000000000000000000000",
+        "decision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "check": "ci-workflow-edits",
+        "input_hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "attempts": 1,
+        "outcome": "pass",
+        "error": "",
+        "provider": "",
+        "model": "",
+        "output": "7777777777777777777777777777777777777777777777777777777777777777",
+        "cost_micros": 0,
+        "tokens_in": 0,
+        "tokens_out": 0,
+        "latency_ms": 0
+      },
+      "prev_hash": "000000000000000000000000000000000000000000000000000000000000000c",
+      "hash": "000000000000000000000000000000000000000000000000000000000000000d"
+    },
+    {
+      "v": 1,
+      "org": "acme",
+      "seq": 14,
+      "at": "2026-12-20T00:00:14Z",
+      "type": "verdict.recorded",
+      "actor": "flow",
+      "subject": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "writer": "mc_app",
+      "payload": {
+        "check": "ci-workflow-edits",
+        "decision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "kind": "pass",
+        "at": 101,
+        "run": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "prev_hash": "000000000000000000000000000000000000000000000000000000000000000d",
+      "hash": "000000000000000000000000000000000000000000000000000000000000000e"
+    },
+    {
+      "v": 1,
+      "org": "acme",
+      "seq": 15,
+      "at": "2026-12-20T00:00:15Z",
+      "type": "decision.recorded",
+      "actor": "flow",
+      "subject": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "writer": "mc_app",
+      "payload": {
+        "decision_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "class": "ordinary",
+        "outcome": "approved",
+        "valid": true,
+        "complete": true,
+        "passes": true,
+        "reasons": []
+      },
+      "prev_hash": "000000000000000000000000000000000000000000000000000000000000000e",
+      "hash": "000000000000000000000000000000000000000000000000000000000000000f"
+    },
+    {
+      "v": 1,
+      "org": "acme",
+      "seq": 16,
+      "at": "2026-12-20T00:00:16Z",
+      "type": "signer.settled",
+      "actor": "mc_signer",
+      "subject": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "writer": "mc_signer",
+      "payload": {
+        "decision_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "key": {
+          "org": "acme",
+          "repo": "app",
+          "head": "2222222222222222222222222222222222222222",
+          "base": "0000000000000000000000000000000000000000",
+          "policy_hash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        },
+        "class": "ordinary",
+        "outcome": "approved",
+        "passes": true,
+        "conclusion": "success",
+        "check_run_id": 102,
+        "reasons": []
+      },
+      "prev_hash": "000000000000000000000000000000000000000000000000000000000000000f",
+      "hash": "0000000000000000000000000000000000000000000000000000000000000010"
+    }
+  ]
+}

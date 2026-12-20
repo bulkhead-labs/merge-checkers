@@ -23,7 +23,6 @@ func TestS_9_5_UnbuiltCommandsSayNotImplemented(t *testing.T) {
 		{"secrets"},
 		{"migrate"},
 		{"backup"},
-		{"demo"},
 	}
 
 	for _, args := range cmds {
