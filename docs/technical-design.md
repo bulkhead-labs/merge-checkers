@@ -12,16 +12,16 @@ v0.1 is designed and its M1 walking skeleton is built.
 
 | Area | Status | In v0.1 |
 | --- | --- | --- |
-| [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first; UI scaffold in `web/` with pinned deps, committed openapi-typescript types, typed fetch client, embedded placeholder and CSP headers; Playwright 1.66.1 harness in `e2e/web/` (Chromium revision 1260) with Go `e2e/stack` bridge and virtual-authenticator spike |
+| [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first; UI scaffold in `web/` with pinned deps, committed openapi-typescript types, typed fetch client, embedded placeholder and CSP headers; Playwright 1.66.1 harness in `e2e/web/` (Chromium revision 1260) with Go `e2e/stack` bridge, virtual-authenticator spike and S-54 browser enrollment; shared `internal/enroll` bootstrap/enrollment service |
 | [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key; ingest receiver, reconciler and the M1 flow are wired into `mc serve` and `mc worker`; signer WebAuthn release verifier built (#57) |
-| [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store and M1 flow projections built; key event model and people/credential/session projections built (#53); River schema in goose |
-| [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE + JSON events, PR/decision read endpoints, full M2 `/v1` contract (22 operations, 8 backed incl. discoverable sign-in and sessions, bearer+session principals, CSRF/exact Origin, 14 `501 not_implemented` stubs), host-only `mc token` CLI, MCP read and propose; keys never via token |
-| [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake with ingest reads, trees/blobs, reviews, file cap and rate refusal, GitHub App user sign-in (OAuth + PKCE, `GET /user`, revoke), doctor report; `mc demo` built from a checkout |
-| [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, release bound to one commit; key event model, projections and `key-events` spec built (#53); signer `WebAuthnVerifier` and release assertion facts built (#57); discoverable WebAuthn sign-in, bounded single-use challenges, sessions, CSRF and kind-aware principals built (#55) |
+| [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store and M1 flow projections built; key event model and people/credential/session projections built (#53); transient enrollment invites/challenges migration `00016_enrollment.sql` (#54); River schema in goose |
+| [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE + JSON events, PR/decision read endpoints, full M2 `/v1` contract (22 operations, 12 backed incl. discoverable sign-in, sessions and four public enrollment operations, bearer+session principals, CSRF/exact Origin, 10 `501 not_implemented` stubs), host-only `mc token` CLI, MCP read and propose; keys never via token |
+| [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake with ingest reads, trees/blobs, reviews, file cap and rate refusal, GitHub App user sign-in (OAuth + PKCE, `GET /user`, revoke), enrollment GitHub link via `MC_GITHUB_WEB_URL` and app OAuth secrets (#54), doctor report; `mc demo` built from a checkout |
+| [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, release bound to one commit; key event model, projections and `key-events` spec built (#53); signer `WebAuthnVerifier` and release assertion facts built (#57); discoverable WebAuthn sign-in, bounded single-use challenges, sessions, CSRF and kind-aware principals built (#55); bootstrap/enrollment built (#54): `mc init keys` and `mc dev` localhost bootstrap, hashed one-time invites, GitHub App OAuth link, first key zero delay and first policy seed, later keys with existing key or admin quorum, configurable enrollment delay, ES256/P-256 only |
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
 | [Secrets and boot](#secrets-and-boot) | In progress | SOPS files per service; TPM unattended, passphrase sealed |
 | [Deployment](#deployment) | Planned | compose, locked-down networks, optional gVisor |
-| [Build pipeline](#build-pipeline-and-the-iteration-loop) | In progress | a dedicated build VM, a worktree per task; offline loops; `mc demo` and the `make e2e` stack loop for M1 built (local); `web-check` and `web-e2e-check` with pinned Node in the existing CI job; Playwright browser tests local in `make e2e` until M4; nightly real GitHub |
+| [Build pipeline](#build-pipeline-and-the-iteration-loop) | In progress | a dedicated build VM, a worktree per task; offline loops; `mc demo` and the `make e2e` stack loop for M1 built (local); `web-check` and `web-e2e-check` with pinned Node in the existing CI job; Playwright browser tests (S-52 harness and S-54 enrollment) local in `make e2e` until M4; nightly real GitHub |
 
 Status values: Planned, In progress, Done, Deviated (with a change-log row).
 
@@ -51,6 +51,7 @@ borrow its ideas for large diffs.
 cmd/mc/              one binary: all roles and the CLI
 internal/engine/     Decide(): pure function, shared by app and signer
 internal/{api,mcp,signer,github,doctor,checks,models,events,store,alerts}
+internal/enroll/       shared bootstrap, invite/GitHub OAuth link, WebAuthn registration and enrollment approvals
 internal/webauthn/   stdlib-only assertion verifier shared by app and signer; webauthntest/ software authenticator, tests only, never linked by cmd/mc
 internal/api/{apigen,httpapi,apitest}  generated contract, HTTP/SSE handlers, test-only token helper
 internal/{facts,changeclass}  decision fact loader and pure path-to-class mapper
@@ -213,6 +214,7 @@ posts a pass only for a decision it recomputes itself.
   PR from the API. Triggers go through a bounded coalescing queue keyed by PR;
   a full queue returns 503 and flags the repo for reconcile. It is wired into
   `mc serve` with the webhook secret by #22.
+- **Enrollment bootstrap and key enrollment:** `internal/enroll` is the one host bootstrap and enrollment core. `mc init keys --org ORG --github-login LOGIN --rp-id HOST --origin URL` connects as `mc_app` only (same no-password/role checks as `mc token`), records `gate.rp_configured` once (same RP with no people/credentials resumes; a different RP or any existing person/credential refuses), adds the first admin person (`person.added`) and prints one one-time invite URL on stdout as `<origin>/enroll#token=<token>`; the token is 32 random bytes (43 base64url chars), only its SHA-256 hash is stored, it expires after 15 minutes, lives only in the URL fragment and never appears in a path, query, error, log, `stack.json` or child log. `mc dev` calls the same `Bootstrap` with org `local`, `rp_id=localhost` and origin `http://localhost:<app port>`, and is a no-op on a fully initialized stack while partial state fails closed. Transient `enroll_invites` and `enroll_challenges` tables (migration `00016_enrollment.sql`) are a named non-projection exception; `mc_app` has SELECT/INSERT/UPDATE, no role gets DELETE and `mc_signer` gets nothing. GitHub link uses the App's OAuth client (web URL `MC_GITHUB_WEB_URL`, client id/secret in `app.sops.yaml`) with random state, PKCE S256, no scopes, exact `<origin>/enroll/github/callback`, a sealed `__Host-mc_oauth` cookie (AES-256-GCM key derived from the client secret; Secure, HttpOnly, SameSite=Lax, Path=/, no Domain; carries state, verifier, invite hash and expiry), `GET /user` through `internal/github`, and the OAuth token is never stored and is discarded after use. An unlinked person must match the invite's approved GitHub login case-insensitively; an already-linked person must match its stored GitHub id exactly. Registration uses go-webauthn in the app (ES256/P-256 only, attestation none, discoverable credential, UV required, exclusions = the person's active credential ids), consumes the invite and challenge atomically, writes `credential.enrolled`, and for the bootstrap invite seeds the first policy (`checks.M1Policy` with the linked login as approver, `governance.admins=[person]`, `admin_quorum=1`, default 24h delay) in the same transaction. The first credential in an org has `usable_after =` enrollment time; every later credential gets `usable_after =` enrollment time plus the current verified policy's `governance.enrollment_delay_seconds` (omitted = 24h default, explicit 0 disables). Later invites require one valid UV assertion from an active, usable credential of that person or distinct admin people meeting the admin quorum (`governance.admins` when set, otherwise people with the `admin` role; quorum 0/unset = all effective admins); the action is `{action:"key.enroll", org, person_id, nonce, expires}` hashed with JCS SHA-256, no counter/nonce logic is duplicated, and `internal/keys.VerifyAndRecordAssertion` is the shared verification/counter recorder (single-use nonce, accepted `credential.asserted`, recorded `credential.counter_regression` without auto-revoke). `createEnrollInvite` remains a `501` stub for #55/#58; host lost-keys recovery CLI is deferred to M5.
 - **The reconciler** (`internal/ingest.Reconciler`) polls open PRs per gated
   repo with `If-None-Match`/ETag caching (a 304 does not count against the
   rate limit). It re-ingests a PR whose latest snapshot head/base moved, whose
@@ -421,6 +423,7 @@ people query are projections written in the same transaction.
   `(org_id, type, subject)` index from `00002`, and nonce uniqueness is the
   `nonce_uses` primary key. Key projectors run on `mc serve` and `mc worker`;
   `mc signer` is unchanged.
+- **Transient enrollment state (migration `00016_enrollment.sql`):** `enroll_invites(org_id, invite_id, token_hash UNIQUE, kind bootstrap|enroll, person_id, approved_github_login, expires_at, created_at, redeemed_at, consumed_at, created_by)` and `enroll_challenges(org_id, challenge_id, invite_id, challenge 32 bytes, expires_at, created_at, consumed_at)` are a named non-projection exception, like `blobs`: they are rebuildable operational state, consumed with UPDATE and never deleted. `mc_app` has SELECT/INSERT/UPDATE only, no role gets DELETE and `mc_signer` gets nothing. Only the SHA-256 invite token hash is stored; the plaintext token exists only in the URL fragment and request body.
 - **Projections** are ordinary tables written by projectors inside the append
   transaction; a projector failure rolls the whole append back. A test replays
   the log through the same verifying reader into empty tables and compares,
@@ -582,6 +585,7 @@ and agents can do everything except the act that needs a key.
   (`web/src/api/schema.d.ts`) files were regenerated once so later M2 PRs
   implement handlers without contract collisions; no migrations, events,
   service methods or runtime behavior beyond the stubs were added.
+- **Built in #54 (spec in [`docs/spec/api.md`](spec/api.md)):** first-key bootstrap and enrollment. The four public #47 operations are implemented: `beginEnrollGitHubLink` (`POST /v1/enroll/github/start`), `finishEnrollGitHubLink` (`POST /v1/enroll/github/finish`), `redeemEnrollInvite` (`POST /v1/enroll/redeem`) and `finishEnroll` (`POST /v1/enroll/register`); `createEnrollInvite` stays `501` for #55/#58. Invite tokens are body-only (`^[A-Za-z0-9_-]{43}$`), unknown/expired/consumed tokens are `401 unauthenticated`, identity or coordinate mismatches are `403 forbidden`, duplicate/used challenge or credential is `409 conflict`, malformed bodies/fields are `400 invalid_parameter`, and every response is `Cache-Control: no-store`. Begin sets the sealed `__Host-mc_oauth` cookie; finish checks cookie, state, expiry, PKCE exchange, `GET /user` and approved-person match and clears the cookie. Redeem returns a fresh `chl_` + 32-byte challenge (10m expiry) and flat `WebAuthnCreationOptions` from `gate_rp`. Finish verifies with go-webauthn, consumes invite and challenge atomically, appends `credential.enrolled`, enforces first-key zero delay / policy delay on later keys, and seeds the first policy for bootstrap. `internal/engine.Policy` gains an optional `governance` block (`admins`, `admin_quorum`, `enrollment_delay_seconds`, `change_delay_seconds`) matching `PolicyDocument`, with pointers for numeric fields to distinguish omitted from explicit 0; omitted governance keeps existing policy bytes and hashes unchanged, validation requires sorted unique `per_…` admins, quorum 0 or 1..admins, delays 0..30 days, and `Policy.EnrollmentDelay()` returns 24h when omitted and explicit 0 when set. Enrollment approval assertions use the shared `internal/keys.VerifyAndRecordAssertion` helper also used by sign-in. No OpenAPI path/schema changes (only `not_implemented` removed from the four backed operations' error-code lists), no new event types or signer changes.
 - **Built in #55 (spec in [`docs/spec/api.md`](spec/api.md)):** discoverable
   WebAuthn sign-in and browser sessions. `beginSignIn` loads the install's
   single verified `gate.rp_configured` (no/multiple orgs fail closed `500
@@ -615,8 +619,9 @@ and agents can do everything except the act that needs a key.
   enforces `http.CrossOriginProtection` plus an exact Origin equal to the
   verified `gate.rp_configured` origin on session-authenticated writes
   (`403 forbidden`, no state change); bearer and public writes need no Origin.
-  The 4 operations are backed (8 of 22 total); the remaining 14 M2 operations
-  stay `501 not_implemented` after the real credential/CSRF gate. Credential
+  The 4 operations are backed (8 of 22 total at #55, 12 of 22 after #54); the
+  remaining 10 M2 operations stay `501 not_implemented` after the real
+  credential/CSRF gate. Credential
   table helpers and one-door tests cover every operation and every exported
   `Service`/`SignInService` method; no schema, event or OpenAPI path/schema
   changes.
@@ -653,6 +658,7 @@ runs against `ghfake`, a local fake of GitHub, and real GitHub every night.
   large to `ErrDiffTooLarge`, and response-cap hits stay typed
   `ErrResponseTooLarge`. It remains the only package that creates GitHub HTTP
   clients; ingest and blob do not import go-github.
+  `internal/github/oauth.go` is the only OAuth client: authorize URL from `MC_GITHUB_WEB_URL` + `/login/oauth/{authorize,access_token}` with no scopes, PKCE S256, explicit redirect URI, no redirects, response caps, client secret in the token form body only, `GET /user` with the `ghu_` token, and the token cleared/discarded after use; `NewOAuth` validates the web URL (http allowed only for localhost/loopback) and `DeriveKey` derives the OAuth-cookie key.
 - **Advisory mode, then enforce.** Advisory mode is read-only: `mc init` runs
   doctor's protection probes over the protected-branch set (proposed from the
   default branch plus every branch that already has a ruleset or branch
@@ -709,6 +715,7 @@ disk.
 - **How it runs:** in-process for tests, or as `mc dev ghfake` (part of the
   existing `mc dev` dev loop, not a separate product CLI command) on a
   loopback address with the port chosen at start and a ready line on stdout.
+  `mc dev` pre-allocates the app port, configures the dev App's OAuth callbacks to `http://localhost:<port>/enroll/github/callback` through `PUT /_ghfake/v1/apps/{id}/oauth`, and seals the returned client id/secret into `app.sops.yaml` for serve. The GitHub App's user OAuth endpoints are `/login/oauth/authorize` and `/login/oauth/access_token` (no refresh token, no scopes); enrollment's GitHub link uses them.
   State lives under the task's own directory: bare git repos plus `state.json`
   holding token hashes, App public keys, OAuth client-secret hashes and
   callback URLs only. It serves `/api/v3/` (GitHub Enterprise-style URLs),
@@ -873,11 +880,42 @@ exact action, checked by the app and again by the signer.
   once. Signatures from different releases never add up. A new push, moved
   base or new policy version is a fresh decision the old release does not
   cover.
-- **Enrollment:** a new key needs the person's existing key or the admin
-  quorum, waits out the enrollment delay, and every admin is told. The first
-  key is enrolled at init through a one-time local link.
+- **Enrollment (#54):** the first key is enrolled through a one-time local
+  link from `mc init keys` (`<origin>/enroll#token=<token>`) or `mc dev`'s
+  shared localhost bootstrap. Invite tokens are 32 random bytes, hashed with
+  SHA-256 at rest, expire after 15 minutes, are single-use and never appear
+  outside the URL fragment/request body; challenge rows expire after 10
+  minutes and are consumed in the same transaction as the invite and
+  `credential.enrolled`. A new key needs the person's existing active, usable
+  key (valid UV assertion over the JCS-SHA-256 `key.enroll` action) or the
+  admin quorum (distinct admins from `governance.admins` or people with the
+  `admin` role; two keys of one admin count once), waits out the enrollment
+  delay, and records `credential.asserted` for each accepted approval; a
+  counter regression is recorded as `credential.counter_regression` and
+  refused without auto-revoke or an invite. The first credential in an org has
+  zero delay (`usable_after` = enrollment time) and, for the bootstrap invite,
+  seeds the first policy (linked GitHub login as approver, first person as
+  governance admin, quorum 1, default 24h delay) in the same transaction; every
+  later credential gets `usable_after` = enrollment time plus the current
+  verified policy's `governance.enrollment_delay_seconds` (omitted = 24h,
+  explicit 0 disables). Delays come only from the verified policy and the
+  injected clock, never an env var or flag. ES256/P-256 is the only accepted
+  algorithm in v0.1; other algorithms are deferred post-v0.1. Host lost-keys
+  recovery CLI is deferred to M5; `createEnrollInvite` stays a stub for
+  #55/#58. `internal/keys.VerifyAndRecordAssertion` is the one shared
+  assertion verification/counter path for sign-in and enrollment.
+- **Governance block:** `engine.Policy` gains an optional `governance` object
+  (`admins`, `admin_quorum`, `enrollment_delay_seconds`, `change_delay_seconds`)
+  matching `PolicyDocument`. It is omitted unless set so existing policy bytes
+  and hashes are unchanged; numeric fields are pointers to distinguish omitted
+  from explicit 0. Validation requires sorted unique `per_…` admins, quorum 0
+  or 1..admins, and delays 0..30 days. `Policy.EnrollmentDelay()` returns 24h
+  when omitted and the explicit value otherwise.
 - **Identity in v0.1** is GitHub sign-in through the same App (to link a
-  person to their login, for the initiator rule) plus a key. GitHub's own MFA
+  person to their login, for the initiator rule) plus a key; enrollment links
+  the identity through App user OAuth with state, PKCE S256, no scopes, a
+  sealed `__Host-mc_oauth` cookie and `GET /user`, discarding the token, and
+  requires the GitHub identity to match the approved person. GitHub's own MFA
   is never trusted. OIDC SSO arrives in v0.3.
 - **Tests** use a Go software authenticator
   (`internal/webauthn/webauthntest`, stdlib only, test-only and never linked
@@ -964,8 +1002,8 @@ recovery.
 - **One file per service:** `secrets/signer.sops.yaml`,
   `secrets/worker.sops.yaml`, `secrets/app.sops.yaml`, each mounted only into
   its own service. In dev, `mc dev` generates a fresh `keys/app.agekey` and
-  `secrets/app.sops.yaml` (`github_webhook_secret`) on every start for serve,
-  never the signer's key, and points ghfake's App hook at serve through the
+  `secrets/app.sops.yaml` (`github_webhook_secret`, `github_oauth_client_id`,
+  `github_oauth_client_secret`) on every start for serve, never the signer's key, and points ghfake's App hook at serve through the
   fake-only control route `PATCH /_ghfake/v1/apps/{id}/hook-config` after
   serve is ready; the secret stays out of env, argv, `stack.json` and logs. `mc` embeds SOPS and age; `mc secrets edit | rotate |
   add-keyslot` manages them, and teams that use sops can use it directly.
@@ -995,7 +1033,9 @@ recovery.
   the metadata and every encrypted leaf before decrypting, and compares the
   MAC in constant time. `sopsage` is the only importer of `getsops/sops`;
   only `cmd/mc` links it, through an in-process age-only key service.
-  `appkey.JWTSigner` is the sign-this-JWT seam that the v0.5 KMS keyslot
+  Serve loads the webhook secret and the App's OAuth client id/secret from
+  `app.sops.yaml` at boot and validates `MC_GITHUB_WEB_URL`; missing OAuth
+  secrets fail closed when enrollment is attempted. `appkey.JWTSigner` is the sign-this-JWT seam that the v0.5 KMS keyslot
   fills, and the signer file holds only the App private key. The signer boot
   path is `secrets.LoadIdentityFile` → `sopsage.Load` →
   `appkey.FromPEM`, then clears the PEM copy and destroys the bundle so only
@@ -1165,6 +1205,20 @@ variables and print a ready line.
   (0600) and `secrets/signer.sops.yaml` (plus a non-secret `signer-app.json`),
   plus on stacks with serve `keys/app.agekey` (0600) and
   `secrets/app.sops.yaml`.
+- **Enrollment bootstrap:** `mc dev` pre-allocates the `app` port before
+  provisioning serve so the hooks know `origin = http://localhost:<port>`.
+  `ProvisionServe` configures ghfake OAuth for the dev App (`PUT
+  /_ghfake/v1/apps/{id}/oauth`, callback
+  `http://localhost:<port>/enroll/github/callback`), seals the webhook secret
+  and OAuth client id/secret into `secrets/app.sops.yaml`, and the new
+  `Bootstrap` hook calls the same `enroll.Bootstrap` as `mc init keys` with
+  org `local`, `rp_id=localhost`, `--github-login alice` and that origin. On a
+  fully initialized stack it is a no-op; partial state fails closed. The
+  first-start one-time invite URL is printed once on `mc dev`'s stdout as an
+  optional `invite_url` field on the existing ready line; it is never written
+  to `stack.json` (schema v1 unchanged), child logs, pidfiles or artifacts.
+  `devstacktest` keeps it in memory only, registers it as a redact secret and
+  exposes it on the `Stack` handle; `mc dev stop --remove` clears it.
 - **Ports:** each listener (`app`, `signer`, `ghfake`) gets
   `20000 + uint32(sha256(absStackDir ‖ 0x00 ‖ service)[:4]) % 10000`. The port
   is probed by binding `127.0.0.1:port`; on a clash it bumps by one, wrapping
@@ -1178,7 +1232,9 @@ variables and print a ready line.
   --state-dir <stack>/ghfake`, fresh random control token on stdin, 30 s), then
   roles in canonical order `signer`, `worker`, `serve` with `<role>` and no
   flags (30 s). Readiness is one JSON line `{"event":"ready",...}` on stdout;
-  ghfake prints `api_url` and `git_url`, and listening roles print `url`. After
+  ghfake prints `api_url` and `git_url`, listening roles print `url`, and the
+  supervisor's first-start ready line may carry `invite_url` once for dev
+  enrollment. After
   ready, stdout and stderr go to `logs/<child>.log`. When every child is ready
   the supervisor writes `stack.json` atomically (0600) and prints
   `{"event":"ready","stack":"<path to stack.json>"}`.
@@ -1191,8 +1247,10 @@ variables and print a ready line.
   `devstacktest` find ports only through this file.
 - **Role settings:** `internal/settings` defines the non-secret settings roles
   read from env: `MC_DATABASE_URL`, `MC_LISTEN_ADDR`, `MC_GITHUB_API_URL`,
-  `MC_SIGNER_URL`, `MC_SECRETS_DIR`, `MC_AGE_IDENTITY_FILE` and
-  `MC_GITHUB_APP_ID`. A child's environment is an allowlist only: `PATH`,
+  `MC_GITHUB_WEB_URL`, `MC_SIGNER_URL`, `MC_SECRETS_DIR`, `MC_AGE_IDENTITY_FILE`
+  and `MC_GITHUB_APP_ID`. `MC_GITHUB_WEB_URL` is given to serve as the
+  ghfake web root; it is validated like the API URL with plain http allowed
+  only for localhost/loopback. A child's environment is an allowlist only: `PATH`,
   `HOME`, `TMPDIR`, `LANG`, `XDG_RUNTIME_DIR`, `XDG_CACHE_HOME`, plus the
   `MC_*` settings for that role. The supervisor's own environment (tokens,
   model keys) is never inherited, and no secret goes in env or argv. On start
@@ -1490,9 +1548,9 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
   property and database tests. #16 adds only compiling and vetting `e2e/`,
   no runtime; the M4 split above brings it towards seconds.
 - **Where the dogfood VM lives:** decided at M7.
-- **Additional WebAuthn algorithms:** v0.1 accepts ES256/P-256 only. Support
-  for RS256 (Windows Hello) and EdDSA, and the `Alg` switch for them, is
-  decided with #54 enrollment.
+- **Additional WebAuthn algorithms (resolved in #54):** v0.1 accepts
+  ES256/P-256 only for registration and assertions; RS256 (Windows Hello),
+  EdDSA and the `Alg` switch are deferred post-v0.1.
 - **Extensions in assertions:** the verifier refuses the ED flag and any
   assertion carrying extension data. The #52 Chrome virtual-authenticator
   spike confirmed its assertions stay 37 bytes with UP/UV and no AT, ED or
@@ -1510,6 +1568,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-20 | Bootstrap and enrollment: shared `internal/enroll` `Bootstrap` used by `mc init keys` and `mc dev` (`rp_id=localhost`, `http://localhost:<port>`), one-time 32-byte invite token hashed with SHA-256 at rest with 15m expiry in URL fragment only and absent from `stack.json`/logs/artifacts; additive migration `00016_enrollment.sql` for transient `enroll_invites`/`enroll_challenges` (non-projection exception, `mc_app` SELECT/INSERT/UPDATE only, no DELETE, no signer grant); four public #47 endpoints implemented (`beginEnrollGitHubLink`, `finishEnrollGitHubLink`, `redeemEnrollInvite`, `finishEnroll`), `createEnrollInvite` stays `501`; GitHub App user OAuth in `internal/github/oauth.go` with state+PKCE S256, no scopes, `__Host-mc_oauth` AES-256-GCM sealed cookie (Secure, HttpOnly, SameSite=Lax, Path=/, no Domain), token discarded, approved-person match; `MC_GITHUB_WEB_URL` + `github_oauth_client_id`/`github_oauth_client_secret` in `app.sops.yaml`; optional hash-preserving `engine.Policy.Governance` block with pointer numeric fields, validation (sorted unique `per_…` admins, quorum 0 or 1..admins, 0..30d delays), default 24h enrollment delay and explicit 0 disable; go-webauthn registration ES256/P-256 only, first key zero delay and first policy seed in the bootstrap transaction, later keys require existing usable key or admin quorum via JCS-SHA-256 `key.enroll` action; shared `keys.VerifyAndRecordAssertion` also used by sign-in; `mc dev` ready line carries `invite_url` once in memory only | #54 plan accepted by the coordinator: reuses #46/#47/#53 facts and contract without new event types, signer changes or OpenAPI schemas; the migration number remains 00016 because #55 used no migration; S-54-1..4 tests and browser enrollment added; no React screens (#59), no release/proposal endpoints (#56/#58), no bypass or secrets; ES256-only v0.1 algorithms open item resolved |
 | 2026-12-20 | Signer `WebAuthnVerifier` replaces `NoSignatureVerifier` as the default `ReleaseVerifier` in settle's `REPEATABLE READ, READ ONLY` transaction: `facts.ReleaseRecord` carries row `Seq`/`At` metadata so `signed_at` is the `release.recorded` event `at`; `facts.DecodeReleaseAssertion` strictly decodes the API contract's `WebAuthnAssertion` shape for `release.recorded.assertions`; the verifier loads `LatestRP`, person/link and `LoadCredentialState`, refuses missing/tampered/revoked facts and `now > expires` on its own clock, requires the single `credential.asserted` timeline entry (purpose `release`, action = decision id, nonce) for the counter baseline, calls `internal/webauthn.VerifyAssertion`, merges records with identical actions into one `engine.Release`, and fails closed on verifier errors while engine refusals settle `Held`; AAGUID allowlist is membership-only (listed passes, non-empty refuses unlisted, empty allows subject to flag policy; MDS3 bundling not in #57); signer stays SELECT-only and writes no nonce rows; `signer.settled` unchanged; `NoSignatureVerifier` removed | #57 plan accepted by the coordinator: pins the release assertion wire shape, takes `signed_at` from the event and freshness from the signer's clock, uses the accepted assertion timeline for the counter baseline, and keeps policy checks in the pure engine with no bypass or new event types |
 | 2026-12-20 | Discoverable WebAuthn sign-in, browser sessions, CSRF and kind-aware principals: bounded in-process single-use sign-in challenges bound to the verified `gate.rp_configured` (no table or migration), shared `internal/webauthn` assertion verification with additive strict client-data-challenge and sign-count helpers, counter regression recorded and refused, `credential.asserted` + `session.started` appended atomically, `mcs_` session token (32 random bytes, base64url) stored only as SHA-256 with an absolute 12h expiry (test-injectable clock/TTL), `__Host-mc_session` cookie attributes (`Secure; HttpOnly; SameSite=Strict; Path=/`, no `Domain`), session revalidation from verified facts on every request/SSE poll, `session.ended` sign-out, `Principal` kinds bearer/session with sessions limited to reads/propose-starts and session-only `GetSession`/`EndSession` (public sign-in on separate `SignInService`), cookie-and-bearer mutual exclusion (`400 invalid_parameter`), public-op cookie ignore, `http.CrossOriginProtection` + exact verified-Origin match on session writes, and `beginSignIn`/`finishSignIn`/`getSession`/`endSession` backed with 14 M2 stubs remaining; OpenAPI error-code lists updated (`forbidden` on session-capable writes, `invalid_parameter` on session reads/end); no schema or event changes | #55 plan accepted by the coordinator: sign-in/session/CSRF/principal behavior the design and #46/#47 already describe; no new tables, events or `needs-abdul` decisions |
 | 2026-12-20 | Key event model and projections: `gate.rp_configured`, `person.added`, `person.github_linked`, `credential.enrolled` (ES256 P-256 SPKI, AAGUID, backup-eligible, `usable_after` fixed at enrollment, person link), `credential.revoked`, `credential.asserted` (counter-carrying), `credential.counter_regression`, `session.started` and `session.ended`; migration `00015_keys_projections.sql` adds `gate_rp`, `persons`, `credentials`, `nonce_uses` (unique `(credential, nonce)`), `sessions` (token hashes at rest), `mc_signer` SELECT only and no `DELETE` for `mc_app`; key projectors registered on `mc serve` and `mc worker`; verified loaders and strict decoders in `internal/facts` (pure validation helpers live there beside the decoders so projectors and loaders share one implementation) and spec `docs/spec/key-events.md`; no new `events` index | #53 plan accepted by the coordinator: adds the people/credential/session facts flows read with #46's RP config, single-use nonce, counter-regression and signer SELECT-only decisions; no endpoints, UI or verifier changes |

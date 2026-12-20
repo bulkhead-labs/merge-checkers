@@ -171,8 +171,8 @@ func TestS_47_4_NoScopedTokenCanReleaseApproveEnrollOrChangeSettings(t *testing.
 			t.Errorf("public %s without bearer problem = %+v, want not_implemented", name, p)
 		}
 	}
-	if publicStubs != 4 {
-		t.Errorf("public stub operations = %d, want 4", publicStubs)
+	if publicStubs != 0 {
+		t.Errorf("public stub operations = %d, want 0 (all public operations are backed)", publicStubs)
 	}
 
 	// The propose token cannot reach any operation outside bearer-allowed

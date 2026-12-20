@@ -37,6 +37,31 @@ func SeedFirst(ctx context.Context, pool *pgxpool.Pool, log *events.Log, seed Se
 	if log == nil {
 		return "", errors.New("policystore: event log is required")
 	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return "", fmt.Errorf("policystore: begin: %w", err)
+	}
+	defer tx.Rollback(context.Background())
+	hash, err := SeedFirstTx(ctx, tx, log, seed)
+	if err != nil {
+		return "", err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", fmt.Errorf("policystore: commit: %w", err)
+	}
+	return hash, nil
+}
+
+// SeedFirstTx validates and appends the first policy.version inside the
+// caller's transaction. The caller commits or rolls back. log must carry the
+// policy.version projector.
+func SeedFirstTx(ctx context.Context, tx pgx.Tx, log *events.Log, seed Seed) (string, error) {
+	if tx == nil {
+		return "", errors.New("policystore: transaction is required")
+	}
+	if log == nil {
+		return "", errors.New("policystore: event log is required")
+	}
 	if seed.Org == "" {
 		return "", errors.New("policystore: org is required")
 	}
@@ -51,12 +76,6 @@ func SeedFirst(ctx context.Context, pool *pgxpool.Pool, log *events.Log, seed Se
 		return "", errors.New("policystore: policy cannot be hashed")
 	}
 
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return "", fmt.Errorf("policystore: begin: %w", err)
-	}
-	defer tx.Rollback(context.Background())
-
 	var headSeq int64
 	var headHash []byte
 	var writer string
@@ -64,7 +83,7 @@ func SeedFirst(ctx context.Context, pool *pgxpool.Pool, log *events.Log, seed Se
 		Scan(&headSeq, &headHash, &writer); err != nil {
 		return "", fmt.Errorf("policystore: lock head: %w", err)
 	}
-	_, err = queries.New(tx).LatestEventByType(ctx, queries.LatestEventByTypeParams{
+	_, err := queries.New(tx).LatestEventByType(ctx, queries.LatestEventByTypeParams{
 		OrgID: seed.Org,
 		Type:  facts.TypePolicyVersion,
 	})
@@ -82,9 +101,6 @@ func SeedFirst(ctx context.Context, pool *pgxpool.Pool, log *events.Log, seed Se
 		Payload: facts.PolicyVersion{Policy: seed.Policy},
 	}); err != nil {
 		return "", fmt.Errorf("policystore: append policy.version: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return "", fmt.Errorf("policystore: commit: %w", err)
 	}
 	return hash, nil
 }

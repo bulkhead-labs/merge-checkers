@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +27,9 @@ type ProvisionRequest struct {
 	GhfakeAPIURL string
 	ControlToken string
 	AppID        string
+	// AppPort is the pre-allocated loopback port serve will listen on when the
+	// serve role runs, so the serve hook knows the localhost origin.
+	AppPort int
 }
 
 // AfterServeRequest is passed to the injected AfterServe hook once serve is
@@ -36,6 +40,19 @@ type AfterServeRequest struct {
 	ControlToken string
 	AppID        string
 	AppURL       string
+}
+
+// BootstrapRequest is passed to the injected Bootstrap hook once the database
+// and ghfake are ready. It calls the same internal/enroll bootstrap function
+// as mc init keys with the localhost origin.
+type BootstrapRequest struct {
+	StackDir     string
+	DatabaseURL  string // mc_app DSN
+	GhfakeAPIURL string
+	ControlToken string
+	AppID        string
+	AppPort      int
+	Origin       string
 }
 
 // ProvisionFunc ensures the stack's dev signer key exists (sealed through the
@@ -59,6 +76,11 @@ type Config struct {
 	// AfterServe, when set and Roles includes serve, runs after serve is ready
 	// (mc dev points ghfake's App hook at serve here).
 	AfterServe func(ctx context.Context, req AfterServeRequest) error
+	// Bootstrap, when set and Roles includes serve, provisions the keys stage
+	// through the shared bootstrap function and returns the one-time invite URL
+	// (empty on a fully initialized stack). The URL is printed once on the
+	// ready line and never written to stack.json or logs.
+	Bootstrap func(ctx context.Context, req BootstrapRequest) (inviteURL string, err error)
 	// OnReady, when set, runs after stack.json is written and the ready line is
 	// printed. It may run for the life of the stack (mc demo runs its
 	// walkthrough here); its context is canceled when the stack is stopping.
@@ -342,12 +364,21 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 			return fmt.Errorf("provision signer key: %w", err)
 		}
 	}
+	appPort := 0
+	if hasRole(roles, "serve") {
+		appPort, err = alloc.alloc("app")
+		if err != nil {
+			token = ""
+			return err
+		}
+	}
 	if hasRole(roles, "serve") && cfg.ProvisionServe != nil {
 		if err := cfg.ProvisionServe(ctx, ProvisionRequest{
 			StackDir:     stackDir,
 			GhfakeAPIURL: gh.ready.APIURL,
 			ControlToken: token,
 			AppID:        appID,
+			AppPort:      appPort,
 		}); err != nil {
 			token = ""
 			return fmt.Errorf("provision serve secrets: %w", err)
@@ -370,6 +401,8 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 		if role == "serve" {
 			s.SecretsDir = filepath.Join(stackDir, secretsDirName)
 			s.AgeIdentityFile = filepath.Join(stackDir, keysDirName, "app.agekey")
+			s.GitHubWebURL = strings.TrimSuffix(gh.ready.APIURL, "/api/v3/")
+			s.ListenAddr = fmt.Sprintf("127.0.0.1:%d", appPort)
 		}
 		s.SignerURL = signerURL
 		needsPort := role == "serve" || role == "signer"
@@ -379,10 +412,14 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 		}
 		port := 0
 		if needsPort {
-			port, err = alloc.alloc(service)
-			if err != nil {
-				token = ""
-				return err
+			if role == "serve" {
+				port = appPort
+			} else {
+				port, err = alloc.alloc(service)
+				if err != nil {
+					token = ""
+					return err
+				}
 			}
 			s.ListenAddr = fmt.Sprintf("127.0.0.1:%d", port)
 		}
@@ -437,6 +474,22 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 			return fmt.Errorf("after serve ready: %w", err)
 		}
 	}
+	inviteURL := ""
+	if hasRole(roles, "serve") && cfg.Bootstrap != nil {
+		inviteURL, err = cfg.Bootstrap(ctx, BootstrapRequest{
+			StackDir:     stackDir,
+			DatabaseURL:  appDatabaseURL,
+			GhfakeAPIURL: gh.ready.APIURL,
+			ControlToken: token,
+			AppID:        appID,
+			AppPort:      appPort,
+			Origin:       "http://localhost:" + strconv.Itoa(appPort),
+		})
+		if err != nil {
+			token = ""
+			return fmt.Errorf("bootstrap enrollment: %w", err)
+		}
+	}
 	token = ""
 
 	sf := &StackFile{
@@ -471,9 +524,10 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 	}()
 
 	readyMsg, err := json.Marshal(struct {
-		Event string `json:"event"`
-		Stack string `json:"stack"`
-	}{Event: "ready", Stack: StackFilePath(stackDir)})
+		Event     string `json:"event"`
+		Stack     string `json:"stack"`
+		InviteURL string `json:"invite_url,omitempty"`
+	}{Event: "ready", Stack: StackFilePath(stackDir), InviteURL: inviteURL})
 	if err != nil {
 		return err
 	}

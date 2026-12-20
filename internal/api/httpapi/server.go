@@ -15,6 +15,8 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/enroll"
+	"github.com/bulkhead-labs/merge-checkers/internal/github"
 	"github.com/bulkhead-labs/merge-checkers/internal/webui"
 )
 
@@ -41,6 +43,16 @@ type Options struct {
 	SessionTTL time.Duration
 	// SignInChallengeTTL is how long a sign-in challenge stays valid (5m default).
 	SignInChallengeTTL time.Duration
+	// OAuth is the GitHub App user OAuth client for enrollment GitHub linking.
+	// Nil keeps enrollment link operations fail-closed 500.
+	OAuth *github.OAuth
+	// InviteTTL is how long an enrollment invite stays valid (15m default).
+	InviteTTL time.Duration
+	// EnrollChallengeTTL is how long a registration challenge stays valid
+	// (10m default).
+	EnrollChallengeTTL time.Duration
+	// OAuthCookieTTL is how long the sealed __Host-mc_oauth cookie lives.
+	OAuthCookieTTL time.Duration
 }
 
 // DefaultOptions returns the production defaults: poll every 1s, keepalive
@@ -55,6 +67,9 @@ func DefaultOptions() Options {
 		Now:                time.Now,
 		SessionTTL:         api.DefaultSessionTTL,
 		SignInChallengeTTL: api.DefaultChallengeTTL,
+		InviteTTL:          enroll.DefaultInviteTTL,
+		EnrollChallengeTTL: enroll.DefaultChallengeTTL,
+		OAuthCookieTTL:     enroll.DefaultOAuthCookieTTL,
 	}
 }
 
@@ -80,6 +95,15 @@ func (o Options) withDefaults() Options {
 	if o.SignInChallengeTTL <= 0 {
 		o.SignInChallengeTTL = api.DefaultChallengeTTL
 	}
+	if o.InviteTTL <= 0 {
+		o.InviteTTL = enroll.DefaultInviteTTL
+	}
+	if o.EnrollChallengeTTL <= 0 {
+		o.EnrollChallengeTTL = enroll.DefaultChallengeTTL
+	}
+	if o.OAuthCookieTTL <= 0 {
+		o.OAuthCookieTTL = enroll.DefaultOAuthCookieTTL
+	}
 	return o
 }
 
@@ -87,6 +111,7 @@ func (o Options) withDefaults() Options {
 type Server struct {
 	service       *api.Service
 	signIn        *api.SignInService
+	enroll        *enroll.Service
 	authenticator *api.Authenticator
 	csrf          *http.CrossOriginProtection
 	opts          Options
@@ -101,6 +126,7 @@ func NewServer(pool *pgxpool.Pool, opts Options) *Server {
 	return &Server{
 		service:       api.NewServiceWithClock(pool, opts.Now),
 		signIn:        api.NewSignInService(pool, api.SignInOptions{Now: opts.Now, SessionTTL: opts.SessionTTL, ChallengeTTL: opts.SignInChallengeTTL}),
+		enroll:        enroll.NewService(pool, enroll.Options{Now: opts.Now, OAuth: opts.OAuth, InviteTTL: opts.InviteTTL, ChallengeTTL: opts.EnrollChallengeTTL, OAuthCookieTTL: opts.OAuthCookieTTL}),
 		authenticator: api.NewAuthenticatorWithClock(pool, opts.Now),
 		csrf:          http.NewCrossOriginProtection(),
 		opts:          opts,

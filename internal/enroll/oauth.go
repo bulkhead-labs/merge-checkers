@@ -1,0 +1,271 @@
+package enroll
+
+import (
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/keys"
+	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
+)
+
+// OAuthBeginResult is the authorize URL and sealed cookie material for the
+// GitHub link step. CookieValue contains the sealed state, verifier and invite
+// hash, never the plaintext invite token.
+type OAuthBeginResult struct {
+	AuthorizeURL string
+	CookieValue  string
+	CookieMaxAge int
+}
+
+type sealedOAuthState struct {
+	State       string `json:"state"`
+	Verifier    string `json:"verifier"`
+	InviteHash  string `json:"invite_hash"`
+	ExpiresUnix int64  `json:"expires"`
+}
+
+func (s *Service) sealOAuthState(st sealedOAuthState) (string, error) {
+	if len(s.cookieKey) != 32 {
+		return "", ErrInternal
+	}
+	plain, err := json.Marshal(st)
+	if err != nil {
+		return "", fmt.Errorf("enroll: seal oauth state: %w", err)
+	}
+	defer clear(plain)
+	block, err := aes.NewCipher(s.cookieKey)
+	if err != nil {
+		return "", fmt.Errorf("enroll: oauth cipher: %w", err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", fmt.Errorf("enroll: oauth gcm: %w", err)
+	}
+	nonce, err := randomBytes(gcm.NonceSize())
+	if err != nil {
+		return "", err
+	}
+	out := gcm.Seal(nonce, nonce, plain, []byte(OAuthCookieName))
+	return base64.RawURLEncoding.EncodeToString(out), nil
+}
+
+func (s *Service) openOAuthState(value string) (sealedOAuthState, error) {
+	if len(s.cookieKey) != 32 || value == "" {
+		return sealedOAuthState{}, ErrUnauthenticated
+	}
+	raw, err := facts.DecodeCanonicalBase64URL(value, 1, 4096)
+	if err != nil {
+		return sealedOAuthState{}, ErrUnauthenticated
+	}
+	block, err := aes.NewCipher(s.cookieKey)
+	if err != nil {
+		return sealedOAuthState{}, ErrInternal
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return sealedOAuthState{}, ErrInternal
+	}
+	if len(raw) < gcm.NonceSize() {
+		return sealedOAuthState{}, ErrUnauthenticated
+	}
+	nonce, ciphertext := raw[:gcm.NonceSize()], raw[gcm.NonceSize():]
+	plain, err := gcm.Open(nil, nonce, ciphertext, []byte(OAuthCookieName))
+	if err != nil {
+		return sealedOAuthState{}, ErrUnauthenticated
+	}
+	defer clear(plain)
+	var st sealedOAuthState
+	if err := json.Unmarshal(plain, &st); err != nil {
+		return sealedOAuthState{}, ErrUnauthenticated
+	}
+	if st.State == "" || st.Verifier == "" || st.InviteHash == "" || st.ExpiresUnix <= 0 {
+		return sealedOAuthState{}, ErrUnauthenticated
+	}
+	return st, nil
+}
+
+// BeginGitHubLink validates a one-time invite and starts GitHub App OAuth
+// with random state and PKCE S256 and no scopes. The sealed cookie carries
+// the state, verifier, invite hash and expiry.
+func (s *Service) BeginGitHubLink(ctx context.Context, inviteToken string) (OAuthBeginResult, error) {
+	if s == nil || s.pool == nil {
+		return OAuthBeginResult{}, ErrInternal
+	}
+	if !validInviteToken(inviteToken) {
+		return OAuthBeginResult{}, ErrInvalidParameter
+	}
+	if s.oauth == nil {
+		return OAuthBeginResult{}, fmt.Errorf("%w: GitHub OAuth is not configured", ErrInternal)
+	}
+	at := s.clock()
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return OAuthBeginResult{}, fmt.Errorf("enroll: begin oauth read: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	inv, err := lookupActiveInvite(ctx, tx, inviteToken, at)
+	if err != nil {
+		return OAuthBeginResult{}, err
+	}
+	if _, _, err := loadPersonFacts(ctx, tx, inv.OrgID, inv.PersonID); err != nil {
+		if errors.Is(err, ErrUnauthenticated) {
+			return OAuthBeginResult{}, ErrUnauthenticated
+		}
+		return OAuthBeginResult{}, err
+	}
+	rp, err := loadRP(ctx, tx, inv.OrgID)
+	if err != nil {
+		return OAuthBeginResult{}, err
+	}
+	stateRaw, err := randomBytes(32)
+	if err != nil {
+		return OAuthBeginResult{}, err
+	}
+	verifierRaw, err := randomBytes(32)
+	if err != nil {
+		return OAuthBeginResult{}, err
+	}
+	state := base64.RawURLEncoding.EncodeToString(stateRaw)
+	verifier := base64.RawURLEncoding.EncodeToString(verifierRaw)
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+	redirectURI := rp.Origin + "/enroll/github/callback"
+	authorize := s.oauth.AuthorizeURL(redirectURI, state, challenge)
+	expires := at.Add(s.oauthCookieTTL)
+	tokenHash := hashInviteToken(inviteToken)
+	cookieValue, err := s.sealOAuthState(sealedOAuthState{
+		State:       state,
+		Verifier:    verifier,
+		InviteHash:  hex.EncodeToString(tokenHash[:]),
+		ExpiresUnix: expires.Unix(),
+	})
+	if err != nil {
+		return OAuthBeginResult{}, err
+	}
+	// Anchor Max-Age to the injected clock rather than wall time.
+	maxAge := int(expires.Sub(at).Seconds())
+	if maxAge < 1 {
+		maxAge = 1
+	}
+	return OAuthBeginResult{AuthorizeURL: authorize, CookieValue: cookieValue, CookieMaxAge: maxAge}, nil
+}
+
+// FinishGitHubLink exchanges the OAuth code through the App, reads GET /user,
+// discards the token and links the GitHub identity to the approved person.
+// An unlinked person must match the invite's approved login; an already-linked
+// person must match its stored GitHub id exactly.
+func (s *Service) FinishGitHubLink(ctx context.Context, inviteToken, code, state, cookieValue string) (apigen.Person, error) {
+	if s == nil || s.pool == nil {
+		return apigen.Person{}, ErrInternal
+	}
+	if !validInviteToken(inviteToken) {
+		return apigen.Person{}, ErrInvalidParameter
+	}
+	if code == "" || state == "" {
+		return apigen.Person{}, ErrInvalidParameter
+	}
+	if s.oauth == nil {
+		return apigen.Person{}, fmt.Errorf("%w: GitHub OAuth is not configured", ErrInternal)
+	}
+	st, err := s.openOAuthState(cookieValue)
+	if err != nil {
+		return apigen.Person{}, err
+	}
+	at := s.clock()
+	if st.ExpiresUnix < at.Unix() {
+		return apigen.Person{}, ErrUnauthenticated
+	}
+	if subtle.ConstantTimeCompare([]byte(st.State), []byte(state)) != 1 {
+		return apigen.Person{}, ErrUnauthenticated
+	}
+	tokenHash := hashInviteToken(inviteToken)
+	if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(tokenHash[:])), []byte(st.InviteHash)) != 1 {
+		return apigen.Person{}, ErrUnauthenticated
+	}
+
+	readTx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return apigen.Person{}, fmt.Errorf("enroll: begin oauth finish read: %w", err)
+	}
+	inv, err := lookupActiveInvite(ctx, readTx, inviteToken, at)
+	if err != nil {
+		_ = readTx.Rollback(context.Background())
+		return apigen.Person{}, err
+	}
+	rp, err := loadRP(ctx, readTx, inv.OrgID)
+	if err != nil {
+		_ = readTx.Rollback(context.Background())
+		return apigen.Person{}, err
+	}
+	if _, _, err := loadPersonFacts(ctx, readTx, inv.OrgID, inv.PersonID); err != nil {
+		_ = readTx.Rollback(context.Background())
+		return apigen.Person{}, err
+	}
+	_ = readTx.Rollback(context.Background())
+
+	redirectURI := rp.Origin + "/enroll/github/callback"
+	identity, err := s.oauth.ExchangeUser(ctx, code, st.Verifier, redirectURI)
+	if err != nil {
+		return apigen.Person{}, fmt.Errorf("%w: GitHub OAuth exchange failed", ErrUnauthenticated)
+	}
+	if err := facts.ValidateGitHubLogin(identity.Login); err != nil {
+		return apigen.Person{}, fmt.Errorf("%w: GitHub identity login is invalid", ErrUnauthenticated)
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return apigen.Person{}, fmt.Errorf("enroll: begin oauth finish: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	var headSeq int64
+	var headHash []byte
+	var headWriter string
+	if err := tx.QueryRow(ctx, `SELECT seq, hash, writer FROM public.mc_lock_head($1::text)`, inv.OrgID).
+		Scan(&headSeq, &headHash, &headWriter); err != nil {
+		return apigen.Person{}, fmt.Errorf("enroll: lock head: %w", err)
+	}
+	// Revalidate inside the serialized write transaction.
+	invRow, err := queries.New(tx).GetEnrollInviteByTokenHash(ctx, tokenHash[:])
+	if err != nil || invRow.ConsumedAt.Valid || !invRow.ExpiresAt.After(at) ||
+		invRow.OrgID != inv.OrgID || invRow.InviteID != inv.InviteID {
+		return apigen.Person{}, ErrUnauthenticated
+	}
+	added, link, err := loadPersonFacts(ctx, tx, inv.OrgID, inv.PersonID)
+	if err != nil {
+		return apigen.Person{}, err
+	}
+	kw := keys.NewWriter(newFullLog(at))
+	if link != nil {
+		if link.GitHubID != identity.ID {
+			return apigen.Person{}, fmt.Errorf("%w: GitHub identity does not match the linked person", ErrForbidden)
+		}
+		return personView(inv.PersonID, added, link), nil
+	}
+	if !equalLoginFold(identity.Login, inv.ApprovedGithubLogin) {
+		return apigen.Person{}, fmt.Errorf("%w: GitHub login does not match the approved person", ErrForbidden)
+	}
+	if _, err := kw.LinkGitHub(ctx, tx, inv.OrgID, actorApp, inv.PersonID, identity.Login, identity.ID); err != nil {
+		return apigen.Person{}, fmt.Errorf("%w: GitHub identity could not be linked", ErrForbidden)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return apigen.Person{}, fmt.Errorf("enroll: commit GitHub link: %w", err)
+	}
+	freshLink := &facts.PersonGitHubLinked{
+		PersonID:    inv.PersonID,
+		GitHubLogin: identity.Login,
+		GitHubID:    identity.ID,
+	}
+	return personView(inv.PersonID, added, freshLink), nil
+}

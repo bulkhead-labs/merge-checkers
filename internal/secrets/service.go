@@ -19,6 +19,15 @@ const AppPrivateKey = "github_app_private_key"
 // in the app's secrets file.
 const GitHubWebhookSecret = "github_webhook_secret"
 
+// GitHubOAuthClientID and GitHubOAuthClientSecret are the key names holding
+// the App's OAuth client id and secret in the app's secrets file. The secret
+// seals the short-lived __Host-mc_oauth cookie and is never in env, argv,
+// stack.json or logs.
+const (
+	GitHubOAuthClientID     = "github_oauth_client_id"
+	GitHubOAuthClientSecret = "github_oauth_client_secret"
+)
+
 // Sentinel errors returned by the secrets packages.
 var (
 	ErrNotFound   = errors.New("secrets: file not found")

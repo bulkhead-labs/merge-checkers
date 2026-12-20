@@ -24,11 +24,11 @@ var s471Expected = map[string]s471Op{
 	"getSession":   {"get", "/session", "session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "internal"}},
 	"endSession":   {"delete", "/session", "session", false, []string{"unauthenticated", "insufficient_scope", "forbidden", "invalid_parameter", "internal"}},
 
-	"beginEnrollGitHubLink":  {"post", "/enroll/github/start", "none", false, []string{"unauthenticated", "invalid_parameter", "internal", "not_implemented"}},
-	"finishEnrollGitHubLink": {"post", "/enroll/github/finish", "none", false, []string{"unauthenticated", "invalid_parameter", "forbidden", "internal", "not_implemented"}},
+	"beginEnrollGitHubLink":  {"post", "/enroll/github/start", "none", false, []string{"unauthenticated", "invalid_parameter", "internal"}},
+	"finishEnrollGitHubLink": {"post", "/enroll/github/finish", "none", false, []string{"unauthenticated", "invalid_parameter", "forbidden", "internal"}},
 	"createEnrollInvite":     {"post", "/enroll/invites", "session", false, []string{"unauthenticated", "insufficient_scope", "forbidden", "invalid_parameter", "not_found", "invalid_state", "internal", "not_implemented"}},
-	"redeemEnrollInvite":     {"post", "/enroll/redeem", "none", false, []string{"unauthenticated", "invalid_parameter", "internal", "not_implemented"}},
-	"finishEnroll":           {"post", "/enroll/register", "none", false, []string{"unauthenticated", "invalid_parameter", "forbidden", "conflict", "internal", "not_implemented"}},
+	"redeemEnrollInvite":     {"post", "/enroll/redeem", "none", false, []string{"unauthenticated", "invalid_parameter", "internal"}},
+	"finishEnroll":           {"post", "/enroll/register", "none", false, []string{"unauthenticated", "invalid_parameter", "forbidden", "conflict", "internal"}},
 
 	"listKeys":  {"get", "/keys", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "internal", "not_implemented"}},
 	"revokeKey": {"post", "/keys/{credential_id}/revoke", "session", false, []string{"unauthenticated", "insufficient_scope", "forbidden", "invalid_parameter", "not_found", "invalid_state", "conflict", "internal", "not_implemented"}},

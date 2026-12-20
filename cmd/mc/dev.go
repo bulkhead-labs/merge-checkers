@@ -51,6 +51,7 @@ func runDev(args []string, stdout, stderr io.Writer) int {
 		Provision:      provisionDevSigner,
 		ProvisionServe: provisionDevAppSecret,
 		AfterServe:     afterServeReady,
+		Bootstrap:      provisionDevBootstrap,
 		Executable:     "",
 	}
 	if err := devstack.Run(ctx, cfg, stdout, stderr); err != nil {

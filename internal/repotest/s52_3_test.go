@@ -223,8 +223,10 @@ func TestS_52_3_PinnedPlaywrightProjectAndCDPHelper(t *testing.T) {
 		}
 	}
 
-	// No experimental Playwright WebAuthn API, and only MC_APP_URL is read
+	// No experimental Playwright WebAuthn API, and only non-secret loopback
+	// settings (MC_APP_URL and the in-memory invite endpoint URL) are read
 	// from the browser test environment.
+	allowedEnv := map[string]bool{"MC_APP_URL": true, "MC_E2E_INVITE_URL": true}
 	tsFiles := []string{config, helper}
 	entries, err := os.ReadDir(filepath.Join(root, "e2e", "web", "tests"))
 	if err != nil {
@@ -242,8 +244,8 @@ func TestS_52_3_PinnedPlaywrightProjectAndCDPHelper(t *testing.T) {
 			t.Errorf("e2e/web uses Playwright's experimental WebAuthn API")
 		}
 		for _, match := range envRead.FindAllStringSubmatch(content, -1) {
-			if match[1] != "MC_APP_URL" {
-				t.Errorf("e2e/web test reads process.env.%s; only non-secret MC_APP_URL is allowed", match[1])
+			if !allowedEnv[match[1]] {
+				t.Errorf("e2e/web test reads process.env.%s; only non-secret loopback settings are allowed", match[1])
 			}
 		}
 	}
@@ -252,7 +254,8 @@ func TestS_52_3_PinnedPlaywrightProjectAndCDPHelper(t *testing.T) {
 	// bounded reports, registered artifacts.
 	harness := readRepoFile(t, "e2e/stack/s52_test.go")
 	for _, want := range []string{
-		`exec.CommandContext(ctx, "npx", "--no-install", "playwright", "test", "--reporter=json")`,
+		`exec.CommandContext(ctx, "npx", "--no-install", "playwright", "test"`,
+		`"--reporter=json"`,
 		`"MC_APP_URL=" + appURL`,
 		"playwrightTimeout",
 		"boundedBuffer",
@@ -265,8 +268,18 @@ func TestS_52_3_PinnedPlaywrightProjectAndCDPHelper(t *testing.T) {
 	}
 	mcEnv := regexp.MustCompile(`"MC_[A-Z0-9_]+`)
 	for _, match := range mcEnv.FindAllString(harness, -1) {
-		if strings.Trim(match, `"`) != "MC_APP_URL" {
-			t.Errorf("e2e/stack/s52_test.go passes %s; only non-secret MC_APP_URL is allowed", match)
+		name := strings.Trim(match, `"`)
+		if !allowedEnv[name] {
+			t.Errorf("e2e/stack/s52_test.go passes %s; only non-secret loopback settings are allowed", match)
+		}
+	}
+	// The S-54 browser harness uses only the same allowlisted non-secret
+	// loopback environment for its Playwright subprocess.
+	s54Harness := readRepoFile(t, "e2e/stack/s54_test.go")
+	for _, match := range mcEnv.FindAllString(s54Harness, -1) {
+		name := strings.Trim(match, `"`)
+		if !allowedEnv[name] {
+			t.Errorf("e2e/stack/s54_test.go passes %s; only non-secret loopback settings are allowed", match)
 		}
 	}
 	for _, forbidden := range []string{"DatabaseURL", "readToken", "controlTok", "userToken", "checkToken", "DATABASE_URL", "SECRET"} {

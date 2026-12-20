@@ -1,0 +1,58 @@
+-- name: InsertEnrollInvite :exec
+INSERT INTO public.enroll_invites (
+    org_id, invite_id, token_hash, kind, person_id, approved_github_login,
+    expires_at, created_at, created_by
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
+
+-- name: GetEnrollInviteByTokenHash :one
+SELECT org_id, invite_id, token_hash, kind, person_id, approved_github_login,
+       expires_at, created_at, redeemed_at, consumed_at, created_by
+FROM public.enroll_invites
+WHERE token_hash = $1;
+
+-- name: MarkEnrollInviteRedeemed :execrows
+UPDATE public.enroll_invites
+SET redeemed_at = COALESCE(redeemed_at, $3)
+WHERE org_id = $1 AND invite_id = $2 AND consumed_at IS NULL;
+
+-- name: ConsumeEnrollInvite :execrows
+UPDATE public.enroll_invites
+SET consumed_at = $3
+WHERE org_id = $1 AND invite_id = $2 AND consumed_at IS NULL;
+
+-- name: InsertEnrollChallenge :exec
+INSERT INTO public.enroll_challenges (
+    org_id, challenge_id, invite_id, challenge, expires_at, created_at
+) VALUES ($1, $2, $3, $4, $5, $6);
+
+-- name: GetEnrollChallenge :one
+SELECT org_id, challenge_id, invite_id, challenge, expires_at, created_at, consumed_at
+FROM public.enroll_challenges
+WHERE org_id = $1 AND challenge_id = $2;
+
+-- name: ConsumeEnrollChallenge :execrows
+UPDATE public.enroll_challenges
+SET consumed_at = $3
+WHERE org_id = $1 AND challenge_id = $2 AND consumed_at IS NULL;
+
+-- name: CountEnrollInvitesForOrg :one
+SELECT count(*)::bigint AS count
+FROM public.enroll_invites
+WHERE org_id = $1;
+
+-- name: CountCredentialsForOrg :one
+SELECT count(*)::bigint AS count
+FROM public.credentials
+WHERE org_id = $1;
+
+-- name: ListActiveCredentialsForPerson :many
+SELECT credential_id
+FROM public.credentials
+WHERE org_id = $1 AND person_id = $2 AND revoked_at IS NULL
+ORDER BY credential_id;
+
+-- name: ListPersonsForOrg :many
+SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at
+FROM public.persons
+WHERE org_id = $1
+ORDER BY person_id;

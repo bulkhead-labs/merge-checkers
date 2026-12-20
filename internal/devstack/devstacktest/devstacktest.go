@@ -120,12 +120,13 @@ type Stack struct {
 	env      []string
 	auditOrg string
 
-	mu      sync.Mutex
-	sf      *devstack.StackFile
-	cmd     *exec.Cmd
-	done    chan error
-	stderr  *bytes.Buffer
-	cleaned bool
+	mu        sync.Mutex
+	sf        *devstack.StackFile
+	inviteURL string
+	cmd       *exec.Cmd
+	done      chan error
+	stderr    *bytes.Buffer
+	cleaned   bool
 
 	artMu     sync.Mutex
 	artifacts []registeredArtifact
@@ -167,22 +168,26 @@ func StartStack(t testing.TB, opts Options) *Stack {
 	}
 	sweepStale(root, bin)
 
-	cmd, done, stderr, sf, err := startDev(bin, root, name, opts.Roles, opts.Env)
+	cmd, done, stderr, sf, inviteURL, err := startDev(bin, root, name, opts.Roles, opts.Env)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := &Stack{
-		t:        t,
-		bin:      bin,
-		root:     root,
-		name:     name,
-		roles:    append([]string(nil), opts.Roles...),
-		env:      append([]string(nil), opts.Env...),
-		auditOrg: opts.AuditOrg,
-		sf:       sf,
-		cmd:      cmd,
-		done:     done,
-		stderr:   stderr,
+		t:         t,
+		bin:       bin,
+		root:      root,
+		name:      name,
+		roles:     append([]string(nil), opts.Roles...),
+		env:       append([]string(nil), opts.Env...),
+		auditOrg:  opts.AuditOrg,
+		sf:        sf,
+		inviteURL: inviteURL,
+		cmd:       cmd,
+		done:      done,
+		stderr:    stderr,
+	}
+	if inviteURL != "" {
+		s.AddRedactSecret(inviteURL)
 	}
 	// Registered first so the later artifact cleanup runs before it (LIFO).
 	t.Cleanup(func() { s.stopAndRemove() })
@@ -194,7 +199,7 @@ func StartStack(t testing.TB, opts Options) *Stack {
 	return s
 }
 
-func startDev(bin, root, name string, roles, env []string) (*exec.Cmd, chan error, *bytes.Buffer, *devstack.StackFile, error) {
+func startDev(bin, root, name string, roles, env []string) (*exec.Cmd, chan error, *bytes.Buffer, *devstack.StackFile, string, error) {
 	args := []string{"dev", "--name", name}
 	if roles != nil {
 		if len(roles) == 0 {
@@ -210,12 +215,12 @@ func startDev(bin, root, name string, roles, env []string) (*exec.Cmd, chan erro
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, "", err
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("start mc dev: %v", err)
+		return nil, nil, nil, nil, "", fmt.Errorf("start mc dev: %v", err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
@@ -236,28 +241,29 @@ func startDev(bin, root, name string, roles, env []string) (*exec.Cmd, chan erro
 	case err := <-errCh:
 		_ = cmd.Process.Kill()
 		<-done
-		return nil, nil, nil, nil, fmt.Errorf("mc dev exited before ready: %v\nstderr: %s", err, stderr.String())
+		return nil, nil, nil, nil, "", fmt.Errorf("mc dev exited before ready: %v\nstderr: %s", err, stderr.String())
 	case <-time.After(120 * time.Second):
 		_ = cmd.Process.Kill()
 		<-done
-		return nil, nil, nil, nil, fmt.Errorf("timed out waiting for mc dev ready line\nstderr: %s", stderr.String())
+		return nil, nil, nil, nil, "", fmt.Errorf("timed out waiting for mc dev ready line\nstderr: %s", stderr.String())
 	}
 	var ready struct {
-		Event string `json:"event"`
-		Stack string `json:"stack"`
+		Event     string `json:"event"`
+		Stack     string `json:"stack"`
+		InviteURL string `json:"invite_url"`
 	}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &ready); err != nil || ready.Event != "ready" || ready.Stack == "" {
 		_ = cmd.Process.Kill()
 		<-done
-		return nil, nil, nil, nil, fmt.Errorf("invalid mc dev ready line %q (err %v)\nstderr: %s", line, err, stderr.String())
+		return nil, nil, nil, nil, "", fmt.Errorf("invalid mc dev ready line %q (err %v)\nstderr: %s", line, err, stderr.String())
 	}
 	sf, err := devstack.ReadStack(filepath.Dir(ready.Stack))
 	if err != nil {
 		_ = cmd.Process.Kill()
 		<-done
-		return nil, nil, nil, nil, fmt.Errorf("read stack.json: %v", err)
+		return nil, nil, nil, nil, "", fmt.Errorf("read stack.json: %v", err)
 	}
-	return cmd, done, &stderr, sf, nil
+	return cmd, done, &stderr, sf, ready.InviteURL, nil
 }
 
 // File returns the current stack.json contents. The pointer is replaced by
@@ -266,6 +272,15 @@ func (s *Stack) File() *devstack.StackFile {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.sf
+}
+
+// InviteURL returns the first-start one-time enrollment invite URL from the
+// supervisor's ready line, held in memory only. Restart on an initialized
+// stack returns empty.
+func (s *Stack) InviteURL() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inviteURL
 }
 
 // Kill9 sends SIGKILL to the supervisor and waits for it to exit. Children
@@ -300,12 +315,15 @@ func (s *Stack) Restart(t testing.TB) {
 	s.mu.Lock()
 	bin, root, name, roles, env := s.bin, s.root, s.name, s.roles, s.env
 	s.mu.Unlock()
-	cmd, done, stderr, sf, err := startDev(bin, root, name, roles, env)
+	cmd, done, stderr, sf, inviteURL, err := startDev(bin, root, name, roles, env)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if inviteURL != "" {
+		s.AddRedactSecret(inviteURL)
+	}
 	s.mu.Lock()
-	s.cmd, s.done, s.stderr, s.sf = cmd, done, stderr, sf
+	s.cmd, s.done, s.stderr, s.sf, s.inviteURL = cmd, done, stderr, sf, inviteURL
 	s.mu.Unlock()
 }
 
@@ -325,6 +343,7 @@ func (s *Stack) stopAndRemove() {
 	}
 	s.cleaned = true
 	bin, root, name, cmd, done := s.bin, s.root, s.name, s.cmd, s.done
+	s.inviteURL = ""
 	s.mu.Unlock()
 
 	stop := exec.Command(bin, "dev", "stop", "--name", name, "--remove")

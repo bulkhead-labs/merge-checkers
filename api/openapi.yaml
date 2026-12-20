@@ -385,7 +385,6 @@ paths:
         - unauthenticated
         - invalid_parameter
         - internal
-        - not_implemented
       responses:
         '200':
           description: The GitHub authorize URL to open in the browser.
@@ -427,7 +426,6 @@ paths:
         - invalid_parameter
         - forbidden
         - internal
-        - not_implemented
       responses:
         '200':
           description: The person with the linked GitHub account.
@@ -516,7 +514,6 @@ paths:
         - unauthenticated
         - invalid_parameter
         - internal
-        - not_implemented
       responses:
         '200':
           description: Invite details and WebAuthn creation options.
@@ -560,7 +557,6 @@ paths:
         - forbidden
         - conflict
         - internal
-        - not_implemented
       responses:
         '201':
           description: The enrolled person and credential.

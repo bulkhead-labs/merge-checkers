@@ -42,28 +42,8 @@ func invalidParameter(w http.ResponseWriter) {
 	writeProblem(w, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter, "invalid request parameter")
 }
 
-// BeginEnrollGitHubLink serves POST /v1/enroll/github/start.
-func (s *Server) BeginEnrollGitHubLink(w http.ResponseWriter, r *http.Request, params apigen.BeginEnrollGitHubLinkParams) {
-	writeNotImplemented(w)
-}
-
-// FinishEnrollGitHubLink serves POST /v1/enroll/github/finish.
-func (s *Server) FinishEnrollGitHubLink(w http.ResponseWriter, r *http.Request, params apigen.FinishEnrollGitHubLinkParams) {
-	writeNotImplemented(w)
-}
-
 // CreateEnrollInvite serves POST /v1/enroll/invites.
 func (s *Server) CreateEnrollInvite(w http.ResponseWriter, r *http.Request, params apigen.CreateEnrollInviteParams) {
-	writeNotImplemented(w)
-}
-
-// RedeemEnrollInvite serves POST /v1/enroll/redeem.
-func (s *Server) RedeemEnrollInvite(w http.ResponseWriter, r *http.Request, params apigen.RedeemEnrollInviteParams) {
-	writeNotImplemented(w)
-}
-
-// FinishEnroll serves POST /v1/enroll/register.
-func (s *Server) FinishEnroll(w http.ResponseWriter, r *http.Request, params apigen.FinishEnrollParams) {
 	writeNotImplemented(w)
 }
 

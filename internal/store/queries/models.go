@@ -113,6 +113,30 @@ type Decision struct {
 	RecordedSeq pgtype.Int8
 }
 
+type EnrollChallenge struct {
+	OrgID       string
+	ChallengeID string
+	InviteID    string
+	Challenge   []byte
+	ExpiresAt   time.Time
+	CreatedAt   time.Time
+	ConsumedAt  pgtype.Timestamptz
+}
+
+type EnrollInvite struct {
+	OrgID               string
+	InviteID            string
+	TokenHash           []byte
+	Kind                string
+	PersonID            string
+	ApprovedGithubLogin string
+	ExpiresAt           time.Time
+	CreatedAt           time.Time
+	RedeemedAt          pgtype.Timestamptz
+	ConsumedAt          pgtype.Timestamptz
+	CreatedBy           string
+}
+
 type Event struct {
 	OrgID    string
 	Seq      int64

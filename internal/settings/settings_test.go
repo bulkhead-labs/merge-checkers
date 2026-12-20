@@ -11,6 +11,7 @@ func TestS_24_4_SettingsLoadAndEnviron(t *testing.T) {
 		EnvDatabaseURL:     "host=/tmp/sock user=postgres dbname=mc sslmode=disable",
 		EnvListenAddr:      "127.0.0.1:20001",
 		EnvGitHubAPIURL:    "http://127.0.0.1:20002/api/v3/",
+		EnvGitHubWebURL:    "http://localhost:20002",
 		EnvSignerURL:       "http://127.0.0.1:20003/",
 		EnvSecretsDir:      "/stack/secrets",
 		EnvAgeIdentityFile: "/stack/keys/signer.agekey",
@@ -20,6 +21,7 @@ func TestS_24_4_SettingsLoadAndEnviron(t *testing.T) {
 	if got.DatabaseURL != env[EnvDatabaseURL] ||
 		got.ListenAddr != env[EnvListenAddr] ||
 		got.GitHubAPIURL != env[EnvGitHubAPIURL] ||
+		got.GitHubWebURL != env[EnvGitHubWebURL] ||
 		got.SignerURL != env[EnvSignerURL] ||
 		got.SecretsDir != env[EnvSecretsDir] ||
 		got.AgeIdentityFile != env[EnvAgeIdentityFile] ||
@@ -58,6 +60,7 @@ func TestS_24_4_SettingsHaveNoSecretFields(t *testing.T) {
 		"DatabaseURL":     true,
 		"ListenAddr":      true,
 		"GitHubAPIURL":    true,
+		"GitHubWebURL":    true,
 		"SignerURL":       true,
 		"SecretsDir":      true,
 		"AgeIdentityFile": true,

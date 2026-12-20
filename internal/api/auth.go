@@ -480,47 +480,37 @@ func (s *SignInService) FinishSignIn(ctx context.Context, in SignInAssertion) (S
 	if err != nil {
 		return SignInResult{}, err
 	}
-	spki, err := facts.DecodeCanonicalBase64URL(cred.state.Enrolled.PublicKey, 1, 1024)
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return SignInResult{}, ErrChainInvalid
+		return SignInResult{}, fmt.Errorf("api: begin sign-in write: %w", err)
 	}
-	result, verifyErr := webauthn.VerifyAssertion(
-		webauthn.Credential{
-			ID:             in.CredentialID,
-			Alg:            webauthn.Alg(cred.state.Enrolled.Alg),
-			PublicKey:      spki,
-			BackupEligible: cred.state.Enrolled.BackupEligible,
-			SignCount:      cred.state.SignCount,
-		},
-		webauthn.Expect{RPID: rec.rpID, Origin: rec.origin, Challenge: challengeBytes},
-		webauthn.Assertion{
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	writer := keyWriterAt(now)
+	recAssert, verifyErr := keys.VerifyAndRecordAssertion(ctx, tx, writer, keys.AssertionRequest{
+		Org:          cred.org,
+		Actor:        actorApp,
+		CredentialID: credentialID,
+		Nonce:        challengeString,
+		Purpose:      facts.PurposeSignIn,
+		Action:       "",
+		Expect:       webauthn.Expect{RPID: rec.rpID, Origin: rec.origin, Challenge: challengeBytes},
+		Assertion: webauthn.Assertion{
 			CredentialID:      in.CredentialID,
 			AuthenticatorData: in.AuthenticatorData,
 			ClientDataJSON:    in.ClientDataJSON,
 			Signature:         in.Signature,
 			UserHandle:        in.UserHandle,
 		},
-	)
+	})
 	if verifyErr != nil {
-		if errors.Is(verifyErr, webauthn.ErrCounterRegression) {
-			presented, err := webauthn.SignCountFromAuthenticatorData(in.AuthenticatorData)
-			if err != nil {
-				return SignInResult{}, ErrUnauthenticated
-			}
-			if err := s.recordCounterRegression(ctx, cred.org, facts.CredentialCounterRegression{
-				CredentialID:       credentialID,
-				PersonID:           cred.state.Enrolled.PersonID,
-				Nonce:              challengeString,
-				PresentedSignCount: int64(presented),
-				StoredSignCount:    int64(cred.state.SignCount),
-				Purpose:            facts.PurposeSignIn,
-				Action:             "",
-			}); err != nil {
-				return SignInResult{}, err
+		if errors.Is(verifyErr, keys.ErrCounterRegression) {
+			if err := tx.Commit(ctx); err != nil {
+				return SignInResult{}, fmt.Errorf("api: commit credential.counter_regression: %w", err)
 			}
 		}
 		return SignInResult{}, ErrUnauthenticated
 	}
+	_ = recAssert
 
 	token, tokenHash, err := GenerateSessionToken()
 	if err != nil {
@@ -542,23 +532,6 @@ func (s *SignInService) FinishSignIn(ctx context.Context, in SignInAssertion) (S
 		TokenHash:    hex.EncodeToString(tokenHash[:]),
 		ExpiresAt:    expiresAt.Unix(),
 	}
-	asserted := facts.CredentialAsserted{
-		CredentialID: credentialID,
-		PersonID:     cred.state.Enrolled.PersonID,
-		Nonce:        challengeString,
-		SignCount:    int64(result.SignCount),
-		Purpose:      facts.PurposeSignIn,
-		Action:       "",
-	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return SignInResult{}, fmt.Errorf("api: begin sign-in write: %w", err)
-	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
-	writer := keyWriterAt(now)
-	if _, err := writer.RecordAssertion(ctx, tx, cred.org, actorApp, asserted); err != nil {
-		return SignInResult{}, ErrUnauthenticated
-	}
 	if _, err := writer.StartSession(ctx, tx, cred.org, actorApp, sessionStarted); err != nil {
 		return SignInResult{}, ErrUnauthenticated
 	}
@@ -577,21 +550,4 @@ func (s *SignInService) FinishSignIn(ctx context.Context, in SignInAssertion) (S
 		Token:  token,
 		MaxAge: maxAge,
 	}, nil
-}
-
-func (s *SignInService) recordCounterRegression(ctx context.Context, org string, p facts.CredentialCounterRegression) error {
-	now := s.now().UTC()
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("api: begin counter regression write: %w", err)
-	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
-	writer := keyWriterAt(now)
-	if _, err := writer.RecordCounterRegression(ctx, tx, org, actorApp, p); err != nil {
-		return fmt.Errorf("api: record credential.counter_regression: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("api: commit credential.counter_regression: %w", err)
-	}
-	return nil
 }

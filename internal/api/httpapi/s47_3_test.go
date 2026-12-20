@@ -188,6 +188,20 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 					return
 				}
 				sresp.Body.Close()
+			case op.Implemented && op.Public():
+				resp := do(req.method, req.path, "", req.accept)
+				if resp.StatusCode != http.StatusBadRequest {
+					p := readProblemResponse(t, resp)
+					t.Errorf("public implemented without body status = %d, want 400 (problem %+v)", p.Status, p)
+				}
+				resp.Body.Close()
+				check := do(req.method, req.path, readToken, req.accept)
+				if check.StatusCode != http.StatusForbidden {
+					check.Body.Close()
+					t.Errorf("public implemented with bearer status = %d, want 403", check.StatusCode)
+				} else if p := readProblemResponse(t, check); p.Code != apigen.ProblemCodeInsufficientScope {
+					t.Errorf("public implemented with bearer problem = %+v", p)
+				}
 			case op.Implemented:
 				resp := do(req.method, req.path, readToken, req.accept)
 				if resp.StatusCode != http.StatusOK {

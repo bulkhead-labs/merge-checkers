@@ -239,6 +239,14 @@ func TestS_10_2_GrantMatrix(t *testing.T) {
 			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true},
 			roleSigner: {"SELECT": true},
 		},
+		"enroll_invites": {
+			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true},
+			roleSigner: {},
+		},
+		"enroll_challenges": {
+			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true},
+			roleSigner: {},
+		},
 		"river_job": {
 			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true},
 			roleSigner: {},

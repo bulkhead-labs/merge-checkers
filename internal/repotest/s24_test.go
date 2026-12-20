@@ -105,6 +105,7 @@ func TestS_24_4_DevstackOnlyFromCmdMcAndSettingsHasNoSecrets(t *testing.T) {
 		"DatabaseURL":     true,
 		"ListenAddr":      true,
 		"GitHubAPIURL":    true,
+		"GitHubWebURL":    true,
 		"SignerURL":       true,
 		"SecretsDir":      true,
 		"AgeIdentityFile": true,
