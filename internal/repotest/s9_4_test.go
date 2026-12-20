@@ -4,16 +4,10 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-
-	"go.yaml.in/yaml/v3"
 )
 
 func TestS_9_4_CIWorkflowIsOneCheapCheckJob(t *testing.T) {
-	var workflow any
-	if err := yaml.Unmarshal([]byte(readRepoFile(t, ".github/workflows/ci.yml")), &workflow); err != nil {
-		t.Fatalf("parse .github/workflows/ci.yml: %v", err)
-	}
-	doc := stringMap(t, workflow, "workflow")
+	doc := ciWorkflow(t)
 
 	triggersRaw, ok := doc["on"]
 	if !ok {
@@ -84,19 +78,18 @@ func TestS_9_4_CIWorkflowIsOneCheapCheckJob(t *testing.T) {
 	if len(jobs) != 1 {
 		t.Fatalf("jobs = %v, want exactly one job", mapKeys(jobs))
 	}
-	jobRaw, ok := jobs["check"]
-	if !ok {
+	if _, ok := jobs["check"]; !ok {
 		t.Fatalf("jobs = %v, want job id check", mapKeys(jobs))
 	}
-	job := stringMap(t, jobRaw, "jobs.check")
+	job, steps := ciCheckJob(t)
 	if _, hasName := job["name"]; hasName {
 		t.Error("job check must not set name, so its check context is check")
 	}
 	if runsOn, ok := job["runs-on"].(string); !ok || runsOn != "ubuntu-latest" {
 		t.Errorf("jobs.check.runs-on = %v, want ubuntu-latest", job["runs-on"])
 	}
-	if timeout, ok := job["timeout-minutes"].(int); !ok || timeout != 10 {
-		t.Errorf("jobs.check.timeout-minutes = %v, want 10", job["timeout-minutes"])
+	if timeout, ok := job["timeout-minutes"].(int); !ok || timeout != 20 {
+		t.Errorf("jobs.check.timeout-minutes = %v, want 20", job["timeout-minutes"])
 	}
 	if _, hasStrategy := job["strategy"]; hasStrategy {
 		t.Error("jobs.check must not have a strategy or matrix")
@@ -105,23 +98,16 @@ func TestS_9_4_CIWorkflowIsOneCheapCheckJob(t *testing.T) {
 		t.Error("jobs.check must not have a matrix")
 	}
 
-	stepsRaw, ok := job["steps"]
-	if !ok {
-		t.Fatal("jobs.check missing steps")
-	}
-	steps, ok := stepsRaw.([]any)
-	if !ok || len(steps) == 0 {
-		t.Fatalf("jobs.check.steps = %T, want a non-empty list", stepsRaw)
-	}
-
 	pinned := regexp.MustCompile(`^[^@\s]+@[0-9a-f]{40}$`)
 	foundCheckout := false
 	foundSetupGo := false
-	for i, stepRaw := range steps {
-		step := stringMap(t, stepRaw, "jobs.check.steps")
+	for i, step := range steps {
 		uses, hasUses := step["uses"].(string)
 		if !hasUses {
 			continue
+		}
+		if _, hasIf := step["if"]; hasIf {
+			t.Errorf("uses step %d must not have an if, so it runs on both PRs and main pushes", i)
 		}
 		if !pinned.MatchString(uses) {
 			t.Errorf("step %d uses %q, want a 40-character commit SHA pin", i, uses)
@@ -155,22 +141,44 @@ func TestS_9_4_CIWorkflowIsOneCheapCheckJob(t *testing.T) {
 	}
 
 	var runSteps []string
-	for i, stepRaw := range steps {
-		step := stringMap(t, stepRaw, "jobs.check.steps")
-		if run, ok := step["run"].(string); ok {
-			runSteps = append(runSteps, strings.TrimSpace(run))
-			if step["uses"] != nil {
-				t.Errorf("step %d has both run and uses", i)
+	checkIndex, raceIndex := -1, -1
+	for i, step := range steps {
+		run, ok := step["run"].(string)
+		if !ok {
+			continue
+		}
+		if step["uses"] != nil {
+			t.Errorf("step %d has both run and uses", i)
+		}
+		run = strings.TrimSpace(run)
+		runSteps = append(runSteps, run)
+		switch run {
+		case "make check":
+			checkIndex = i
+			if _, hasIf := step["if"]; hasIf {
+				t.Error("make check step must not have an if")
 			}
+			if timeout, ok := step["timeout-minutes"].(int); !ok || timeout != 10 {
+				t.Errorf("make check timeout-minutes = %v, want 10", step["timeout-minutes"])
+			}
+		case "make race":
+			raceIndex = i
+			if guard, ok := step["if"].(string); !ok || guard != ciRaceGuard {
+				t.Errorf("make race if = %v, want %q", step["if"], ciRaceGuard)
+			}
+			if timeout, ok := step["timeout-minutes"].(int); !ok || timeout != 10 {
+				t.Errorf("make race timeout-minutes = %v, want 10", step["timeout-minutes"])
+			}
+		default:
+			t.Errorf("unexpected run step %q; only make check then make race", run)
 		}
 	}
-	// One cheap job: make check, then the race detector (CI-only on the build
-	// VM); no other shell steps.
-	if len(runSteps) == 0 || runSteps[0] != "make check" {
-		t.Errorf("run steps = %v, want make check first", runSteps)
+	// One cheap job: make check on every run, then make race on pushes to main.
+	if len(runSteps) != 2 || runSteps[0] != "make check" || runSteps[1] != "make race" {
+		t.Errorf("run steps = %v, want exactly make check then make race", runSteps)
 	}
-	if len(runSteps) > 2 || (len(runSteps) == 2 && runSteps[1] != "make race") {
-		t.Errorf("run steps = %v, want only make check and optionally make race after it", runSteps)
+	if checkIndex < 0 || raceIndex != checkIndex+1 {
+		t.Errorf("step indexes check=%d race=%d, want make race immediately after make check", checkIndex, raceIndex)
 	}
 }
 

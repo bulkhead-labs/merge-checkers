@@ -546,11 +546,12 @@ against it (M5), and in nightly CI. The workflow itself is in [`process.md`](pro
 | --- | --- | --- |
 | Coding agents | a dedicated build VM, which is the boundary; each task in its own git worktree, removed when the PR merges; an open-source harness; the repo stays harness-neutral | none; everything lives in git and issues |
 | Inner and stack loops | in the task's worktree: `mc dev` runs every role as a process with ghfake, the fake model and the task's own Postgres database and ports, using the pinned socket-only Postgres harness; no Docker needed | none |
-| `make check` on every PR and push to `main` | GitHub Actions, one job `check` on ubuntu-latest, 10-minute cap | none; `check` is required by ruleset `main`, pinned to GitHub Actions (15368), with no bypass |
+| `make check` on every PR and push to `main`; `make race` on pushes to `main` only | GitHub Actions, one job `check` on ubuntu-latest, 20-minute cap (10 per make step) | none; `check` is required by ruleset `main`, pinned to GitHub Actions (15368), with no bypass |
 | Compose, network self-test, gVisor | GitHub Actions, on PRs touching `deploy/` and nightly | none |
 | Real-GitHub contract run and live evals | GitHub Actions nightly, with the test-org token and a capped model key as Actions secrets | recordings committed back |
 | Dogfood gate | a separate small VM (2 vCPU, 4 GB), never the build VM, by milestone 7 | the only stateful piece |
 
+- **Why race runs only on `main`:** PR runs stay about half as long and cheap, and every merge is still raced. A red `check` on `main` gets a `task` issue and a fix forward.
 - **Why the VM is the boundary:** the seeded PRs carry prompt injection aimed
   at agents. The build VM, a Linux VM (8 vCPU, 12–24 GB), holds no credentials
   but this repo's token, the test org's token and a capped model key, with open egress and no route
@@ -680,8 +681,9 @@ A package opts into `pgtest` with
 `func TestMain(m *testing.M) { pgtest.Main(m, pgtest.Options{}) }`; each test
 gets its own database cloned from a once-migrated `mc_template` (roles are
 created once at cluster bootstrap). Tests never skip for a missing database.
-`make race` runs with cgo and is CI-only because the build VM has no C
-compiler; CI caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
+`make race` runs with cgo, is CI-only because the build VM has no C compiler,
+and runs on pushes to `main`, not on PRs; CI caches `~/.cache/mc/postgres`.
+The harness is Linux-only for now.
 
 ### The loop
 
@@ -780,6 +782,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-19 | CI runs `make race` only on pushes to `main`; the `check` job cap goes to 20 minutes with 10-minute caps per make step | #34: PR #31 finished check and race green but was cancelled at 10:00 during the post-job cache save; PR runs halve in length and cost, and `main` still runs the race detector |
 | 2026-12-19 | Ruleset `main` requires the `check` job, pinned to GitHub Actions (15368), bypass list empty | #6 S-1/S-2: CI exists now; pinned for the same reason `mc enforce` pins |
 | 2026-12-19 | Stack names may not start with `test-`; `pgtest` sweeps dead `.mc/test-*` directories | #24: a dev stack must never be deleted by another package's test sweep |
 | 2026-12-19 | `mc dev` does not start `egress`; how dev exercises egress against ghfake is decided with the egress task in M4 | #24: design egress refuses plain HTTP and loopback, ghfake is plain HTTP on loopback, and a dev exception would be a dev-mode branch; dev has no network isolation to enforce |

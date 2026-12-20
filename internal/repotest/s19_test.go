@@ -10,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"go.yaml.in/yaml/v3"
 )
 
 func readPath(path string) ([]byte, error) {
@@ -145,19 +143,9 @@ func TestS_19_5_RaceIsCIOnlyAndWired(t *testing.T) {
 		t.Error("Makefile race target does not explain that race is CI-only without a C compiler")
 	}
 
-	var workflow any
-	if err := yaml.Unmarshal([]byte(readRepoFile(t, ".github/workflows/ci.yml")), &workflow); err != nil {
-		t.Fatalf("parse ci.yml: %v", err)
-	}
-	doc := stringMap(t, workflow, "workflow")
-	job := stringMap(t, stringMap(t, doc["jobs"], "jobs")["check"], "jobs.check")
-	steps, ok := job["steps"].([]any)
-	if !ok {
-		t.Fatal("jobs.check.steps is not a list")
-	}
+	_, steps := ciCheckJob(t)
 	foundRace := false
-	for _, raw := range steps {
-		step := stringMap(t, raw, "jobs.check.steps")
+	for _, step := range steps {
 		if run, ok := step["run"].(string); ok && strings.TrimSpace(run) == "make race" {
 			foundRace = true
 		}
@@ -173,21 +161,11 @@ func TestS_19_5_RaceIsCIOnlyAndWired(t *testing.T) {
 }
 
 func TestS_19_6_DocsAndCICache(t *testing.T) {
-	var workflow any
-	if err := yaml.Unmarshal([]byte(readRepoFile(t, ".github/workflows/ci.yml")), &workflow); err != nil {
-		t.Fatalf("parse ci.yml: %v", err)
-	}
-	doc := stringMap(t, workflow, "workflow")
-	job := stringMap(t, stringMap(t, doc["jobs"], "jobs")["check"], "jobs.check")
-	steps, ok := job["steps"].([]any)
-	if !ok {
-		t.Fatal("jobs.check.steps is not a list")
-	}
+	_, steps := ciCheckJob(t)
 	pinnedCache := regexp.MustCompile(`^actions/cache@[0-9a-f]{40}$`)
 	foundCache := false
 	cacheIndex, checkIndex := -1, -1
-	for i, raw := range steps {
-		step := stringMap(t, raw, "jobs.check.steps")
+	for i, step := range steps {
 		if uses, ok := step["uses"].(string); ok && strings.HasPrefix(uses, "actions/cache") {
 			if !pinnedCache.MatchString(uses) {
 				t.Errorf("actions/cache uses %q, want a 40-hex SHA pin", uses)
