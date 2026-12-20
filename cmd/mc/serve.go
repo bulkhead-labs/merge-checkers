@@ -20,6 +20,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/flow"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
+	"github.com/bulkhead-labs/merge-checkers/internal/keys"
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
 	"github.com/bulkhead-labs/merge-checkers/internal/secrets"
 	"github.com/bulkhead-labs/merge-checkers/internal/secrets/sopsage"
@@ -149,7 +150,7 @@ func runServeRole(ctx context.Context, s settings.Settings, stdout io.Writer) er
 	if err != nil {
 		return fmt.Errorf("queue producer: %w", err)
 	}
-	log := events.NewLog(flow.Projectors()...)
+	log := events.NewLog(append(flow.Projectors(), keys.Projectors()...)...)
 	flowSvc, err := flow.NewService(flow.Options{
 		Pool:     pool,
 		Producer: producer,

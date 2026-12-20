@@ -109,6 +109,9 @@ boundary against a database writer.
   (`NoSignatureVerifier`) accepts no signatures and passes every action with an
   empty signature list, so a `release.recorded` event can never release a held
   decision in M1.
+- Credential and assertion facts are in [`key-events.md`](key-events.md); #56
+  defines the assertion wire shape and writes `credential.asserted` and
+  `release.recorded` in one transaction.
 
 ### `pr.input` (ingest fact, not read by the signer)
 
