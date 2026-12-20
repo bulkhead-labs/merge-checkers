@@ -29,12 +29,15 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 		Org: "acme", Repo: "app", PR: 1, Policy: policy, PolicyHash: policyHash,
 		Outcome: engine.OutcomeHeld, VerdictKind: engine.VerdictDeny, Recorded: true, Settle: true,
 	})
+	world := seedHTTPKeyWorld(t, ctx, app, "acme", httpWorldOpts{GitHubLogin: "alice", GitHubID: 42})
+	clock := newFakeClock(time.Now().UTC().Truncate(time.Second))
 	readToken := issueToken(t, ctx, app, "acme", api.ScopeRead, time.Hour)
 	proposeToken := issueToken(t, ctx, app, "acme", api.ScopePropose, time.Hour)
 	srv := apitest.NewServer(t, app, httpapi.Options{
 		PollInterval:      20 * time.Millisecond,
 		KeepAliveInterval: time.Second,
 		WriteTimeout:      2 * time.Second,
+		Now:               clock.Now,
 	})
 
 	do := func(method, path, token, accept string) *http.Response {
@@ -52,6 +55,27 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		return resp
+	}
+	doSession := func(method, path, accept string) *http.Response {
+		t.Helper()
+		token, _, _ := httpSignIn(t, ctx, srv.URL, world)
+		req, err := http.NewRequestWithContext(ctx, method, srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.AddCookie(&http.Cookie{Name: api.SessionCookieName, Value: token})
+		if accept != "" {
+			req.Header.Set("Accept", accept)
+		}
+		if method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions {
+			req.Host = httpRPID
+			req.Header.Set("Origin", world.origin)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("session %s %s: %v", method, path, err)
 		}
 		return resp
 	}
@@ -106,42 +130,125 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 			t.Errorf("%s route %s %s does not match table operation %s %s", name, req.method, req.path, op.Method, op.Path)
 		}
 		t.Run(name, func(t *testing.T) {
-			token := ""
-			want := http.StatusNotImplemented
 			switch {
-			case op.Implemented:
-				token = readToken
-				want = http.StatusOK
-			case op.Public():
-				want = http.StatusNotImplemented
-			case !op.AllowsBearer():
-				// Session-only route: over HTTP without a session this stops
-				// at the credential gate (401), never 404/405; the in-package
-				// seam test proves the route reaches its 501 stub.
-				want = http.StatusUnauthorized
-			case op.BearerScope == api.ScopePropose:
-				token = proposeToken
-				want = http.StatusNotImplemented
-			default:
-				token = readToken
-				want = http.StatusNotImplemented
-			}
-			resp := do(req.method, req.path, token, req.accept)
-			if resp.StatusCode != want {
-				p := readProblemResponse(t, resp)
-				t.Errorf("status = %d, want %d (problem %+v)", p.Status, want, p)
-				return
-			}
-			resp.Body.Close()
-			if resp.StatusCode == http.StatusUnauthorized {
-				// The declared credential for session-only operations is the
-				// browser session, not a bearer token.
-				check := do(req.method, req.path, readToken, req.accept)
+			case op.ID == "beginSignIn":
+				resp := do(req.method, req.path, "", "")
+				if resp.StatusCode != http.StatusOK {
+					p := readProblemResponse(t, resp)
+					t.Errorf("beginSignIn status = %d, want 200 (problem %+v)", p.Status, p)
+					return
+				}
+				resp.Body.Close()
+				check := do(req.method, req.path, readToken, "")
 				if check.StatusCode != http.StatusForbidden {
 					check.Body.Close()
-					t.Errorf("session-only route with bearer status = %d, want 403", check.StatusCode)
+					t.Errorf("beginSignIn with bearer status = %d, want 403", check.StatusCode)
 				} else if p := readProblemResponse(t, check); p.Code != apigen.ProblemCodeInsufficientScope {
-					t.Errorf("session-only route with bearer problem = %+v, want insufficient_scope", p)
+					t.Errorf("beginSignIn with bearer problem = %+v", p)
+				}
+			case op.ID == "finishSignIn":
+				resp := do(req.method, req.path, "", "")
+				if resp.StatusCode != http.StatusBadRequest {
+					p := readProblemResponse(t, resp)
+					t.Errorf("finishSignIn without body status = %d, want 400 (problem %+v)", p.Status, p)
+					return
+				}
+				if p := readProblemResponse(t, resp); p.Code != apigen.ProblemCodeInvalidParameter {
+					t.Errorf("finishSignIn without body problem = %+v", p)
+				}
+				check := do(req.method, req.path, readToken, "")
+				if check.StatusCode != http.StatusForbidden {
+					check.Body.Close()
+					t.Errorf("finishSignIn with bearer status = %d, want 403", check.StatusCode)
+				}
+			case op.Implemented && !op.AllowsBearer() && !op.Public():
+				// Session-only implemented operations: no credential is 401,
+				// a bearer is 403, a real session reaches the handler.
+				resp := do(req.method, req.path, "", "")
+				if resp.StatusCode != http.StatusUnauthorized {
+					resp.Body.Close()
+					t.Fatalf("no credential status = %d, want 401", resp.StatusCode)
+				}
+				resp.Body.Close()
+				check := do(req.method, req.path, readToken, "")
+				if check.StatusCode != http.StatusForbidden {
+					check.Body.Close()
+					t.Fatalf("bearer status = %d, want 403", check.StatusCode)
+				} else if p := readProblemResponse(t, check); p.Code != apigen.ProblemCodeInsufficientScope {
+					t.Errorf("bearer problem = %+v, want insufficient_scope", p)
+				}
+				sresp := doSession(req.method, req.path, req.accept)
+				want := http.StatusOK
+				if op.ID == "endSession" {
+					want = http.StatusNoContent
+				}
+				if sresp.StatusCode != want {
+					p := readProblemResponse(t, sresp)
+					t.Errorf("session status = %d, want %d (problem %+v)", p.Status, want, p)
+					return
+				}
+				sresp.Body.Close()
+			case op.Implemented:
+				resp := do(req.method, req.path, readToken, req.accept)
+				if resp.StatusCode != http.StatusOK {
+					p := readProblemResponse(t, resp)
+					t.Errorf("status = %d, want 200 (problem %+v)", p.Status, p)
+				}
+				resp.Body.Close()
+			case op.Public():
+				resp := do(req.method, req.path, "", req.accept)
+				if resp.StatusCode != http.StatusNotImplemented {
+					resp.Body.Close()
+					t.Errorf("public stub status = %d, want 501", resp.StatusCode)
+					return
+				}
+				if p := readProblemResponse(t, resp); p.Code != apigen.ProblemCodeNotImplemented {
+					t.Errorf("public stub problem = %+v, want not_implemented", p)
+				}
+			default:
+				// Unbacked M2 stubs: real credential/CSRF gate then 501.
+				if op.SessionOnly() {
+					resp := do(req.method, req.path, "", req.accept)
+					if resp.StatusCode != http.StatusUnauthorized {
+						p := readProblemResponse(t, resp)
+						t.Errorf("session-only stub without credential = %d, want 401 (problem %+v)", p.Status, p)
+					}
+					resp.Body.Close()
+					check := do(req.method, req.path, readToken, req.accept)
+					if check.StatusCode != http.StatusForbidden {
+						check.Body.Close()
+						t.Errorf("session-only stub with bearer = %d, want 403", check.StatusCode)
+					} else if p := readProblemResponse(t, check); p.Code != apigen.ProblemCodeInsufficientScope {
+						t.Errorf("session-only stub with bearer problem = %+v", p)
+					}
+					sresp := doSession(req.method, req.path, req.accept)
+					if sresp.StatusCode != http.StatusNotImplemented {
+						p := readProblemResponse(t, sresp)
+						t.Errorf("session-only stub with session status = %d, want 501 (problem %+v)", p.Status, p)
+						return
+					}
+					sresp.Body.Close()
+					return
+				}
+				token := readToken
+				if op.BearerScope == api.ScopePropose {
+					token = proposeToken
+				}
+				resp := do(req.method, req.path, token, req.accept)
+				if resp.StatusCode != http.StatusNotImplemented {
+					p := readProblemResponse(t, resp)
+					t.Errorf("bearer stub status = %d, want 501 (problem %+v)", p.Status, p)
+					return
+				}
+				resp.Body.Close()
+				if op.AllowsSession() {
+					sresp := doSession(req.method, req.path, req.accept)
+					if sresp.StatusCode != http.StatusNotImplemented {
+						p := readProblemResponse(t, sresp)
+						t.Errorf("session stub status = %d, want 501 (problem %+v)", p.Status, p)
+						return
+					}
+					sresp.Body.Close()
 				}
 			}
 		})

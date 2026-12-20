@@ -234,6 +234,31 @@ func (q *Queries) GetSessionByTokenHash(ctx context.Context, arg GetSessionByTok
 	return i, err
 }
 
+const getSessionByTokenHashAnyOrg = `-- name: GetSessionByTokenHashAnyOrg :one
+SELECT org_id, session_id, person_id, credential_id, token_hash, created_at,
+       expires_at, started_seq, ended_at, ended_seq
+FROM public.sessions
+WHERE token_hash = $1
+`
+
+func (q *Queries) GetSessionByTokenHashAnyOrg(ctx context.Context, tokenHash []byte) (Session, error) {
+	row := q.db.QueryRow(ctx, getSessionByTokenHashAnyOrg, tokenHash)
+	var i Session
+	err := row.Scan(
+		&i.OrgID,
+		&i.SessionID,
+		&i.PersonID,
+		&i.CredentialID,
+		&i.TokenHash,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.StartedSeq,
+		&i.EndedAt,
+		&i.EndedSeq,
+	)
+	return i, err
+}
+
 const insertCredential = `-- name: InsertCredential :exec
 INSERT INTO public.credentials (
     org_id, credential_id, person_id, alg, public_key, aaguid,
@@ -406,6 +431,59 @@ func (q *Queries) LinkPersonGitHub(ctx context.Context, arg LinkPersonGitHubPara
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const listCredentialOrgs = `-- name: ListCredentialOrgs :many
+SELECT org_id
+FROM public.credentials
+WHERE credential_id = $1
+ORDER BY org_id
+`
+
+func (q *Queries) ListCredentialOrgs(ctx context.Context, credentialID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listCredentialOrgs, credentialID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var org_id string
+		if err := rows.Scan(&org_id); err != nil {
+			return nil, err
+		}
+		items = append(items, org_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGateRPOrgs = `-- name: ListGateRPOrgs :many
+SELECT org_id
+FROM public.gate_rp
+ORDER BY org_id
+`
+
+func (q *Queries) ListGateRPOrgs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, listGateRPOrgs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var org_id string
+		if err := rows.Scan(&org_id); err != nil {
+			return nil, err
+		}
+		items = append(items, org_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const nonceUseExists = `-- name: NonceUseExists :one

@@ -14,6 +14,15 @@ assertion JSON carried by `release.recorded`. That wire shape is defined in
 bytes and does no JSON parsing or clock reads. Registration and attestation
 parsing are out of scope here (#54, #61).
 
+Two additive, strict helpers are exported for the sign-in flow (#55) and do
+not change `VerifyAssertion` semantics: `ChallengeFromClientData` reuses the
+same strict client-data parser to return the canonical challenge string and
+its 32 bytes (no second JSON parser; the verifier still checks type, origin,
+challenge and everything else itself), and `SignCountFromAuthenticatorData`
+reads the big-endian signature counter from 37-byte authenticator data so the
+caller can record a refused counter regression. Both fail closed with the
+same `*webauthn.Error` reason codes.
+
 ## Inputs
 
 ```go

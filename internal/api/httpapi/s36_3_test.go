@@ -29,6 +29,8 @@ func TestS_36_3_EveryOperationRequiresDeclaredCredential(t *testing.T) {
 		Org: "acme", Repo: "app", PR: 1, Policy: policy, PolicyHash: policyHash,
 		Outcome: engine.OutcomeHeld, VerdictKind: engine.VerdictDeny, Recorded: true, Settle: true,
 	})
+	seedHTTPKeyWorld(t, ctx, app, "acme", httpWorldOpts{GitHubLogin: "alice", GitHubID: 42})
+	clock := newFakeClock(time.Now().UTC().Truncate(time.Second))
 	readToken := issueToken(t, ctx, app, "acme", api.ScopeRead, time.Hour)
 	proposeToken := issueToken(t, ctx, app, "acme", api.ScopePropose, time.Hour)
 	revokedToken := issueToken(t, ctx, app, "acme", api.ScopeRead, time.Hour)
@@ -39,6 +41,7 @@ func TestS_36_3_EveryOperationRequiresDeclaredCredential(t *testing.T) {
 		PollInterval:      20 * time.Millisecond,
 		KeepAliveInterval: time.Second,
 		WriteTimeout:      2 * time.Second,
+		Now:               clock.Now,
 	})
 
 	do := func(method, path, token string, accept string) *http.Response {
@@ -99,10 +102,14 @@ func TestS_36_3_EveryOperationRequiresDeclaredCredential(t *testing.T) {
 		switch tokenScope {
 		case "":
 			if op.Public() {
-				if op.Implemented {
+				switch op.ID {
+				case "beginSignIn":
 					return http.StatusOK
+				case "finishSignIn":
+					return http.StatusBadRequest
+				default:
+					return http.StatusNotImplemented
 				}
-				return http.StatusNotImplemented
 			}
 			return http.StatusUnauthorized
 		case "revoked":
@@ -187,6 +194,11 @@ func TestS_36_3_EveryOperationRequiresDeclaredCredential(t *testing.T) {
 					p := readProblemResponse(t, resp)
 					if p.Code != apigen.ProblemCodeUnauthenticated {
 						t.Errorf("%s: problem = %+v, want unauthenticated", tc.label, p)
+					}
+				case http.StatusBadRequest:
+					p := readProblemResponse(t, resp)
+					if p.Code != apigen.ProblemCodeInvalidParameter {
+						t.Errorf("%s: problem = %+v, want invalid_parameter", tc.label, p)
 					}
 				}
 			}

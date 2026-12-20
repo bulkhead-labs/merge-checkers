@@ -153,12 +153,12 @@ func TestS_47_4_NoScopedTokenCanReleaseApproveEnrollOrChangeSettings(t *testing.
 
 	// Public operations reach their 501 stub with no bearer and are never
 	// approved, enrolled or mutated by a scoped bearer.
-	publicOps := 0
+	publicStubs := 0
 	for name, op := range table {
-		if !op.Public() {
+		if !op.Public() || op.Implemented {
 			continue
 		}
-		publicOps++
+		publicStubs++
 		req := requests[name]
 		resp := do(req.method, req.path, "")
 		if resp.StatusCode != http.StatusNotImplemented {
@@ -171,8 +171,8 @@ func TestS_47_4_NoScopedTokenCanReleaseApproveEnrollOrChangeSettings(t *testing.
 			t.Errorf("public %s without bearer problem = %+v, want not_implemented", name, p)
 		}
 	}
-	if publicOps != 6 {
-		t.Errorf("public operations = %d, want 6", publicOps)
+	if publicStubs != 4 {
+		t.Errorf("public stub operations = %d, want 4", publicStubs)
 	}
 
 	// The propose token cannot reach any operation outside bearer-allowed

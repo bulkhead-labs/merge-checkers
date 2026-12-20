@@ -4,9 +4,9 @@ The people, credential, session and relying-party facts the keys flows read
 are app-written events (`writer = mc_app`) in the event log. The envelope,
 canonical JSON and hash chain are unchanged and specified in
 [`event-log.md`](event-log.md); this spec is the contract for the event types,
-verified loaders, projectors and projections added by #53. #54 (enrollment and
-sign-in), #55 (keys API), #56 (release/proposal flows) and #57 (signer
-verifier) build on these facts.
+verified loaders, projectors and projections added by #53. #54 (enrollment),
+#55 (sign-in and browser sessions), #56 (release/proposal flows) and #57
+(signer verifier) build on these facts.
 
 All nine event types are written by `mc_app`. `actor` is informational (`init`
 for the keys stage, `app` for browser/API actions); every row check enforces
@@ -105,6 +105,10 @@ refused. The strict decoders are exported from `internal/facts`
 
 - Written once per accepted assertion (sign-in, enrollment approval, release
   approval, proposal approval, key revoke).
+- Sign-in uses the canonical unpadded base64url challenge string from
+  `beginSignIn` as `nonce`, with `purpose: "sign_in"` and `action: ""`; the
+  assertion's accepted `sign_count` is recorded and becomes the credential's
+  new counter.
 - Requires an existing, non-revoked credential whose `person_id` matches the
   payload.
 - `nonce` is 1..256 bytes of valid UTF-8 with no control characters, compared
@@ -141,11 +145,16 @@ refused. The strict decoders are exported from `internal/facts`
 - `session.started` requires the person and credential to exist, the
   credential to belong to the person and not be revoked, `session_id` as
   `ses_` + 32 lowercase hex, `token_hash` as 64 lowercase hex characters
-  (SHA-256 of the random token), and `expires_at` Unix seconds strictly after
-  the event time. The plaintext token never appears in the event, projection,
-  logs or error text.
+  (SHA-256 of the random `mcs_` token), and `expires_at` Unix seconds strictly
+  after the event time. The plaintext token never appears in the event,
+  projection, logs or error text.
 - `session.ended` requires an active (not yet ended) session and sets
   `ended_at`/`ended_seq` from the event; a second end fails.
+- Session authentication (#55) verifies the session facts on every request
+  and SSE poll: the session must be started and active (no `session.ended`),
+  unexpired (`expires_at > now`), its person must exist and its credential
+  must not be revoked. An ended, expired or revoked-credential session is
+  unauthenticated; any unverified key fact fails closed.
 
 ## Projections and grants
 

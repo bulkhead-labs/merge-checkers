@@ -68,11 +68,32 @@ func ParseToken(raw string) ([32]byte, error) {
 	return HashToken(raw), nil
 }
 
-// Principal is an authenticated API caller bound to one org and one token.
+// CredentialKind is the kind of API credential a Principal was built from.
+type CredentialKind string
+
+const (
+	// KindBearer is a scoped API token (mct_).
+	KindBearer CredentialKind = "bearer"
+	// KindSession is a browser session behind the __Host-mc_session cookie.
+	KindSession CredentialKind = "session"
+)
+
+// Principal is an authenticated API caller bound to one org and either a
+// scoped API token (KindBearer) or a browser session (KindSession). A zero,
+// incomplete or mixed principal is never accepted.
 type Principal struct {
-	Org     string
+	Kind CredentialKind
+	Org  string
+
+	// Bearer credentials.
 	TokenID string
 	Scope   Scope
+
+	// Session credentials.
+	SessionID    string
+	PersonID     string
+	CredentialID string
+	ExpiresAt    time.Time
 }
 
 // Authenticator authenticates bearer tokens against the api_tokens
@@ -85,7 +106,16 @@ type Authenticator struct {
 
 // NewAuthenticator returns an Authenticator reading pool.
 func NewAuthenticator(pool *pgxpool.Pool) *Authenticator {
-	return &Authenticator{pool: pool, now: time.Now}
+	return NewAuthenticatorWithClock(pool, time.Now)
+}
+
+// NewAuthenticatorWithClock returns an Authenticator using now for expiry
+// checks. Tests inject a clock; roles use NewAuthenticator.
+func NewAuthenticatorWithClock(pool *pgxpool.Pool, now func() time.Time) *Authenticator {
+	if now == nil {
+		now = time.Now
+	}
+	return &Authenticator{pool: pool, now: now}
 }
 
 // Authenticate validates raw and returns its Principal. Missing, malformed,
@@ -109,7 +139,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, raw string) (Principal
 	if err != nil {
 		return Principal{}, ErrUnauthenticated
 	}
-	return Principal{Org: row.OrgID, TokenID: row.TokenID, Scope: scope}, nil
+	return Principal{Kind: KindBearer, Org: row.OrgID, TokenID: row.TokenID, Scope: scope}, nil
 }
 
 func checkTokenRow(row queries.ApiToken, now time.Time) error {

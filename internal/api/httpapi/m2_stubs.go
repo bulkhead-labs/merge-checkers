@@ -8,8 +8,8 @@ import (
 )
 
 // M2 API stubs. Every operation declared in api/openapi.yaml has a handler;
-// the 18 operations not backed yet return 501 problem+json not_implemented
-// after the credential gate (Server.Auth) and the parameter checks below.
+// the 14 operations not backed yet return 501 problem+json not_implemented
+// after the credential/CSRF gate (Server.Auth) and the parameter checks below.
 // Request bodies are deliberately not decoded: no business logic, state or
 // key operation exists until #54-#59 back each operation.
 
@@ -40,26 +40,6 @@ func writeNotImplemented(w http.ResponseWriter) {
 
 func invalidParameter(w http.ResponseWriter) {
 	writeProblem(w, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter, "invalid request parameter")
-}
-
-// BeginSignIn serves POST /v1/auth/sign-in/begin.
-func (s *Server) BeginSignIn(w http.ResponseWriter, r *http.Request, params apigen.BeginSignInParams) {
-	writeNotImplemented(w)
-}
-
-// FinishSignIn serves POST /v1/auth/sign-in/finish.
-func (s *Server) FinishSignIn(w http.ResponseWriter, r *http.Request, params apigen.FinishSignInParams) {
-	writeNotImplemented(w)
-}
-
-// GetSession serves GET /v1/session.
-func (s *Server) GetSession(w http.ResponseWriter, r *http.Request) {
-	writeNotImplemented(w)
-}
-
-// EndSession serves DELETE /v1/session.
-func (s *Server) EndSession(w http.ResponseWriter, r *http.Request, params apigen.EndSessionParams) {
-	writeNotImplemented(w)
 }
 
 // BeginEnrollGitHubLink serves POST /v1/enroll/github/start.
