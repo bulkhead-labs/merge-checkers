@@ -55,7 +55,9 @@ internal/secrets/    SOPS+age read path; sopsage/ is the only SOPS importer (lin
 internal/ghfake/     the local GitHub fake
 internal/pgcluster/  pinned socket-only Postgres runner (tests, dev)
 internal/pgtest/     one test cluster per package, a cloned database per test
-.mc/                 gitignored per-task state (Postgres data, logs, sockets)
+internal/devstack/   `mc dev` supervisor: ports, children, stack.json, reclaim
+internal/settings/   non-secret deployment settings roles read from MC_* env
+.mc/                 gitignored per-task state (test clusters, dev stacks, Postgres data, logs, sockets)
 api/openapi.yaml     db/migrations/     web/ (SPA)     e2e/ (Playwright)
 evals/seeded/        deploy/compose/    docs/ (design, process, spec/)
 scripts/             no-root developer setup
@@ -428,7 +430,9 @@ recovery.
   environment.
 - **No plaintext mode.** Tests and `mc dev` use an age key-file keyslot, which
   is still the encrypted path; `mc init` still never writes an unlock key to
-  disk.
+  disk. `mc dev` provisions the dev signer key through the same age key-file
+  path (`keys/signer.agekey` mode 0600, the App key sealed in
+  `secrets/signer.sops.yaml`), and gives those paths only to the signer role.
 - **The age key-file read path is built** (`internal/secrets`,
   `internal/secrets/sopsage`, `internal/secrets/appkey`). Each service has one
   standard SOPS YAML file (`<service>.sops.yaml`) with flat string values,
@@ -565,6 +569,98 @@ against it (M5), and in nightly CI. The workflow itself is in [`process.md`](pro
 - **Taste reviews:** each UI PR carries Playwright screenshots at 2x and a
   short recording; `mc demo` runs anywhere for an interactive look.
 
+### `mc dev`
+
+`mc dev` is a foreground supervisor that only orchestrates processes. It
+starts Postgres, ghfake and the selected roles for one stack, writes
+`stack.json`, and on SIGINT/SIGTERM stops everything in reverse order. Roles
+never branch on a dev mode; they read deployment settings from `MC_*`
+variables and print a ready line.
+
+- **Stack identity:** `mc dev [--name NAME]` (default `dev`) uses
+  `<worktree>/.mc/<name>/` (mode 0700, gitignored) as the stack's identity.
+  Names match `^[a-z][a-z0-9-]{0,31}$` and may not start with `test-`, because
+  `pgtest` sweeps dead `.mc/test-*` directories. The supervisor holds an
+  exclusive `flock` on `<stack>/stack.lock` for its whole life; a busy lock
+  exits with `stack <name> is already running (pid N)`.
+- **Layout under `<stack>/`:** `stack.lock`, `supervisor.pid`, `stack.json`,
+  `pg/` (pgcluster `StateDir=<stack>`, `Temporary=false`), `ghfake/` (state
+  directory and `control.token`, mode 0600), `run/<child>.pid`,
+  `logs/<child>.log`, and on stacks with the signer role `keys/signer.agekey`
+  (0600) and `secrets/signer.sops.yaml` (plus a non-secret `signer-app.json`).
+- **Ports:** each listener (`app`, `signer`, `ghfake`) gets
+  `20000 + uint32(sha256(absStackDir ‖ 0x00 ‖ service)[:4]) % 10000`. The port
+  is probed by binding `127.0.0.1:port`; on a clash it bumps by one, wrapping
+  inside 20000–29999 and skipping ports this stack already holds (100 tries).
+  If a child exits before ready with a bind error, the supervisor probes the
+  next port and retries, up to three re-probes. Everything binds `127.0.0.1`
+  only. `stack.json` records each URL from the child's ready line, never the
+  probed number.
+- **Start order and readiness:** Postgres (in-process via `pgcluster.Start`,
+  database `mc`, 60 s), then ghfake (`mc dev ghfake --addr 127.0.0.1:<port>
+  --state-dir <stack>/ghfake`, fresh random control token on stdin, 30 s), then
+  roles in canonical order `signer`, `worker`, `serve` with `<role>` and no
+  flags (30 s). Readiness is one JSON line `{"event":"ready",...}` on stdout;
+  ghfake prints `api_url` and `git_url`, and listening roles print `url`. After
+  ready, stdout and stderr go to `logs/<child>.log`. When every child is ready
+  the supervisor writes `stack.json` atomically (0600) and prints
+  `{"event":"ready","stack":"<path to stack.json>"}`.
+- **`stack.json` v1:** `version`, `name`, `stack_dir`, `roles`,
+  `database_url` (DSN to `mc`), `postgres_dsn`, `ghfake` (`api_url`,
+  `git_url`), `app`/`signer` (`url`) when those roles run, and `app_id` for the
+  dev App. Tests and `devstacktest` find ports only through this file.
+- **Role settings:** `internal/settings` defines the non-secret settings roles
+  read from env: `MC_DATABASE_URL`, `MC_LISTEN_ADDR`, `MC_GITHUB_API_URL`,
+  `MC_SIGNER_URL`, `MC_SECRETS_DIR` and `MC_AGE_IDENTITY_FILE`. A child's
+  environment is an allowlist only: `PATH`, `HOME`, `TMPDIR`, `LANG`,
+  `XDG_RUNTIME_DIR`, `XDG_CACHE_HOME`, plus the `MC_*` settings for that role.
+  The supervisor's own environment (tokens, model keys) is never inherited,
+  and no secret goes in env or argv.
+- **Dev signer key:** on first start with the signer role, `cmd/mc` generates
+  an age identity (`keys/signer.agekey`, 0600) and an RSA App key in memory,
+  seals the key with the SOPS sealer into `secrets/signer.sops.yaml`, registers
+  the public key with ghfake through `/_ghfake/v1` using the control token in
+  memory, and stores the non-secret App id. A restart reuses the sealed key.
+  `devstack` takes this as an injected `Provision` hook and never links SOPS.
+- **Process groups and parent death:** each child starts with `Setpgid: true`
+  and `Pdeathsig: SIGTERM` from a goroutine locked to one OS thread until the
+  child exits; Postgres keeps pgcluster's `SIGQUIT` Pdeathsig. Stop sends
+  SIGTERM to `-pgid` (catching ghfake's git grandchildren), waits 10 s, then
+  sends SIGKILL to `-pgid`; Postgres stops through `Cluster.Stop`.
+- **Pidfiles and reclaim, never by name:** `run/<child>.pid` is JSON
+  `{pid, pgid, start_ticks, exe, argv}`. Once the stack lock is held, a stale
+  pidfile signals `-pgid` only if `/proc/<pid>` exists and its start time, exe
+  and cmdline match the record; otherwise the process is left alone and the
+  pidfile deleted. Postgres is reclaimed with `pgcluster.Reclaim(<stack>,
+  false)` through its own `postmaster.pid`. Process names are never used.
+- **Stopping:** SIGINT/SIGTERM to the supervisor or `mc dev stop [--name
+  NAME]` stops the stack. `stop` finds the live supervisor through
+  `supervisor.pid`, the busy lock and `/proc` checks, sends SIGTERM and waits
+  for the lock to be released; if the lock is free it runs the stale reclaim.
+  A clean stop removes temporary state (`stack.json`, `run/`, `supervisor.pid`,
+  `ghfake/control.token`, the socket directory) and keeps Postgres data,
+  ghfake repos, logs, keys and sealed secrets so a restart resumes.
+  `mc dev stop --remove` also deletes `<stack>/`. Stop never touches another
+  stack.
+- **Failure is clear and fail-fast:** a child that exits before ready prints
+  `<role> exited before ready (exit N): <last stderr line>`, tears down what
+  started, writes no `stack.json` and exits 1. A child that dies after ready
+  stops the whole stack with exit 1; there is no restart loop. `--roles
+  serve,worker,signer` is the default, `--roles none` runs Postgres and ghfake
+  only, and only known role names are accepted, never arbitrary commands.
+  Until the role commands land, default `mc dev` fails clearly on the first
+  stub. `mc dev ghfake` is unchanged.
+- **Egress and platform:** dev omits `egress`: the design egress refuses plain
+  HTTP and loopback, but ghfake is plain HTTP on loopback, and adding a dev
+  exception would be a dev-mode branch. Dev also has no network isolation to
+  enforce. How dev exercises egress against ghfake is decided with the egress
+  task in M4. `mc dev` is Linux-only for now, like pgcluster.
+- **Memory:** summed PSS over the supervisor, Postgres (postmaster and its
+  descendants, since aux processes get their own process groups), ghfake and
+  the roles measures about 65 MiB per stack for Postgres, ghfake and the
+  supervisor, and about 104 MiB with three fake Go role processes. This
+  closes the parallel-stack open item; re-measure in #16 with the real roles.
+
 ### Test Postgres
 
 Tests and `mc dev` run Postgres 18.7.0 from pinned zonky
@@ -659,10 +755,10 @@ compiler; CI caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
 
 ## Open items
 
-- **The parallel-stack check:** confirm `mc dev` runs several stacks side by
-  side on the build VM without port or database clashes; measure memory per
-  task. A test Postgres cluster is about 35 MB RSS (postmaster plus 8 aux
-  processes), measured by #19; the stack half stays with #24.
+- **How `mc dev` exercises egress:** dev does not start `egress`, because the
+  design egress refuses plain HTTP and private or loopback addresses while
+  ghfake is plain HTTP on loopback and dev has no network isolation. Decide
+  with the egress task in M4 how dev exercises egress against ghfake.
 - **`mc demo` and `git` in the distroless image:** `mc demo` runs against
   ghfake, which uses the system `git`, but the distroless image has no `git`.
   Decide when `mc demo` is built: add `git` to the demo image, or use a
@@ -685,6 +781,9 @@ Newest first. Every departure from this plan gets a row with the reason.
 | Date | Change | Why |
 | --- | --- | --- |
 | 2026-12-19 | Ruleset `main` requires the `check` job, pinned to GitHub Actions (15368), bypass list empty | #6 S-1/S-2: CI exists now; pinned for the same reason `mc enforce` pins |
+| 2026-12-19 | Stack names may not start with `test-`; `pgtest` sweeps dead `.mc/test-*` directories | #24: a dev stack must never be deleted by another package's test sweep |
+| 2026-12-19 | `mc dev` does not start `egress`; how dev exercises egress against ghfake is decided with the egress task in M4 | #24: design egress refuses plain HTTP and loopback, ghfake is plain HTTP on loopback, and a dev exception would be a dev-mode branch; dev has no network isolation to enforce |
+| 2026-12-19 | Roles read non-secret deployment settings from `MC_*` env (`internal/settings`) and `mc dev` children get an env allowlist only, never the supervisor's environment | #24: roles stay free of a dev mode, parent tokens and model keys do not leak, and no secret goes in env or argv |
 | 2026-12-19 | The age key-file read path of Secrets (one SOPS file per service, decrypted in memory with injected identities, the App key used only through a sign-this-JWT seam) is built in M1, ahead of M4; other keyslots, sealed boot and runtime secrets stay in M4 | The signer (#14) needs its App key in M1 without plaintext on disk, in env, argv or stdin; SOPS is linked only by cmd/mc |
 | 2026-12-19 | ghfake push is all-or-nothing: when any ref in a push is refused, every ref is reported `ng` (refused refs with their rule reason, the rest `push declined due to repository rule violations`) and nothing is written, fixing #12's `ok` for unwritten refs | #13: real GitHub applies refs one by one, but ghfake must never report `ok` for a ref it did not write |
 | 2026-12-19 | ghfake refuses fake-only 422s for rule types, rule fields, bypass actors and enforcement `evaluate` it cannot enforce | #13: accepting a rule ghfake can't enforce would silently skip enforcement in gate tests |

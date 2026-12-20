@@ -39,6 +39,9 @@ type Config struct {
 	// initialized (cluster-wide setup such as roles). It is skipped when an
 	// existing initialized data directory is restarted.
 	Bootstrap func(ctx context.Context, c *pgx.Conn) error
+	// Env, when non-nil, is the complete environment for initdb and postgres.
+	// Nil inherits the current process environment.
+	Env []string
 }
 
 // Cluster is one running PostgreSQL postmaster.
@@ -49,6 +52,7 @@ type Cluster struct {
 	logPath   string
 	binDir    string
 	temporary bool
+	env       []string
 	ownerLock *os.File
 	pid       int
 	waitDone  chan struct{}
@@ -132,6 +136,9 @@ func Start(ctx context.Context, cfg Config) (*Cluster, error) {
 		initCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 		cmd := exec.CommandContext(initCtx, filepath.Join(binDir, "initdb"),
 			"-D", dataDir, "-U", "postgres", "-A", "trust", "-E", "UTF8", "--locale=C", "--no-sync")
+		if cfg.Env != nil {
+			cmd.Env = cfg.Env
+		}
 		out, err := cmd.CombinedOutput()
 		cancel()
 		if err != nil {
@@ -165,10 +172,11 @@ func Start(ctx context.Context, cfg Config) (*Cluster, error) {
 		logPath:   logPath,
 		binDir:    binDir,
 		temporary: cfg.Temporary,
+		env:       cfg.Env,
 		ownerLock: lockFile,
 		waitDone:  make(chan struct{}),
 	}
-	pid, err := c.launchPostgres(postgresArgs(dataDir, sockDir), logFile)
+	pid, err := c.launchPostgres(postgresArgs(dataDir, sockDir), logFile, cfg.Env)
 	_ = logFile.Close()
 	if err != nil {
 		release()
@@ -225,7 +233,7 @@ func postgresArgs(dataDir, sockDir string) []string {
 	}
 }
 
-func (c *Cluster) launchPostgres(args []string, logFile *os.File) (int, error) {
+func (c *Cluster) launchPostgres(args []string, logFile *os.File, env []string) (int, error) {
 	type launchResult struct {
 		pid int
 		err error
@@ -238,6 +246,9 @@ func (c *Cluster) launchPostgres(args []string, logFile *os.File) (int, error) {
 		defer runtime.UnlockOSThread()
 
 		cmd := exec.Command(filepath.Join(c.binDir, "postgres"), args...)
+		if env != nil {
+			cmd.Env = env
+		}
 		cmd.Stdout = logFile
 		cmd.Stderr = logFile
 		configureSysProcAttr(cmd)
@@ -355,6 +366,9 @@ func (c *Cluster) StateDir() string { return c.stateDir }
 
 // PID returns the postmaster process id.
 func (c *Cluster) PID() int { return c.pid }
+
+// Done is closed when the postmaster process exits.
+func (c *Cluster) Done() <-chan struct{} { return c.waitDone }
 
 // CreateDatabase clones template into a new database named name.
 func (c *Cluster) CreateDatabase(ctx context.Context, name, template string) error {
