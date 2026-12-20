@@ -3,6 +3,7 @@ package ghfake_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -179,6 +180,8 @@ func exerciseImplementedRoutes(t *testing.T) {
 	app := env.NewApp(t, allPermissions())
 	inst := env.InstallApp(t, app, "acme", nil, nil)
 	minter := newTokenMinter(t, env, app, inst.ID)
+	oauthRedirect := env.URL + "/oauth/callback"
+	oauthClientID, oauthSecret := env.EnableOAuth(t, app, []string{oauthRedirect})
 	checksClient := env.Client(t, minter.token(map[string]string{"checks": "write"}, []string{"r1"}))
 	run, _, err := checksClient.Checks.CreateCheckRun(ctx, "acme", "r1", github.CreateCheckRunOptions{
 		Name: "merge-checkers", HeadSHA: mainSHA, Status: github.String("completed"), Conclusion: github.String("success"),
@@ -189,6 +192,16 @@ func exerciseImplementedRoutes(t *testing.T) {
 	runID := run.GetID()
 	for _, route := range ghfake.RoutesForTest() {
 		if route.Stub {
+			continue
+		}
+		if route.Auth == "app_basic" {
+			ghuToken := oauthSignInAndToken(t, env, oauthClientID, oauthSecret, oauthRedirect, "alice")
+			path := strings.ReplaceAll(route.Pattern, "{client_id}", oauthClientID)
+			basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(oauthClientID+":"+oauthSecret))
+			res := doAPI(t, env, route.Method, path, "", map[string]string{"Authorization": basic}, map[string]any{"access_token": ghuToken})
+			if res.Status < 200 || res.Status >= 300 {
+				t.Errorf("implemented route %s %s (%s) status = %d, want 2xx; body=%s", route.Method, route.Pattern, route.OperationID, res.Status, res.Body)
+			}
 			continue
 		}
 		var token string

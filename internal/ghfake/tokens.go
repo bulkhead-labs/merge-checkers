@@ -19,6 +19,8 @@ const (
 	rateLimitWindow         = time.Hour
 	tokenPrefixInstallation = "ghs_"
 	tokenPrefixUser         = "ghp_"
+	tokenPrefixUserApp      = "ghu_"
+	oauthUserTokenTTL       = 8 * time.Hour
 )
 
 func randomBase62(n int) (string, error) {
@@ -195,6 +197,36 @@ func (f *Fake) issueUserTokenLocked(login string) (string, error) {
 	}
 	f.store.state.Tokens[hash] = rec
 	if err := f.persistLocked(); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+// issueOAuthUserTokenLocked issues a GitHub App user-to-server token for login.
+// Only the token hash is stored; the token carries identity only ("ghu_").
+func (f *Fake) issueOAuthUserTokenLocked(appID int64, login string) (string, error) {
+	user := f.userLocked(login)
+	if user == nil {
+		return "", errors.New("ghfake: unknown user " + login)
+	}
+	token, err := randomBase62(36)
+	if err != nil {
+		return "", err
+	}
+	token = tokenPrefixUserApp + token
+	hash := hashToken(token)
+	now := f.nowFunc()
+	rec := &TokenRecord{
+		Hash:      hash,
+		Kind:      "user_oauth",
+		AppID:     appID,
+		UserLogin: user.Login,
+		ExpiresAt: now.Add(oauthUserTokenTTL),
+		RateKey:   hash,
+	}
+	f.store.state.Tokens[hash] = rec
+	if err := f.persistLocked(); err != nil {
+		delete(f.store.state.Tokens, hash)
 		return "", err
 	}
 	return token, nil

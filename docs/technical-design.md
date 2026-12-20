@@ -16,7 +16,7 @@ v0.1 is designed and its M1 walking skeleton is built.
 | [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key; ingest receiver, reconciler and the M1 flow are wired into `mc serve` and `mc worker` |
 | [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store and M1 flow projections built; River schema in goose |
 | [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE + JSON events, PR/decision read endpoints, host-only `mc token` CLI, MCP read and propose; keys never via token |
-| [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake with ingest reads, trees/blobs, reviews, file cap and rate refusal, doctor report |
+| [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake with ingest reads, trees/blobs, reviews, file cap and rate refusal, GitHub App user sign-in (OAuth + PKCE, `GET /user`, revoke), doctor report |
 | [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, release bound to one commit |
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
 | [Secrets and boot](#secrets-and-boot) | In progress | SOPS files per service; TPM unattended, passphrase sealed |
@@ -533,8 +533,10 @@ Apps, check runs or rulesets, and stateless mocks enforce nothing. `ghfake` is
 a stateful fake of the slice of GitHub we use, backed by real git repos on
 disk.
 
-- **Covers:** App JWTs and installation tokens with reduced permissions; the
-  manifest flow and user sign-in; orgs, teams, members, repos; pushes, PRs,
+- **Covers:** App JWTs and installation tokens with reduced permissions;
+  GitHub App user sign-in (authorize/token at `/login/oauth/*`, PKCE S256,
+  `ghu_` identity-only tokens, `apps/delete-token`); the manifest flow (M5);
+  orgs, teams, members, repos; pushes, PRs,
   reviews (list and create, submitted at once, emitting
   `pull_request_review`), compare and diff; git trees and blobs; check runs;
   rulesets with required checks, App pinning and bypass actors; branch
@@ -545,16 +547,25 @@ disk.
   primary rate limit refuses with 403 `API rate limit exceeded` plus rate
   headers (a 304 still costs nothing; tests stage buckets through the
   in-process `SetRateLimit`).
+- **OAuth strictness:** authorize requires `state` (echoed byte for byte),
+  PKCE `S256` and an exact registered `redirect_uri`; a mismatch is an error
+  page, never a redirect. The token step rechecks the client secret, redirect
+  URI and verifier, sends GitHub-shaped HTTP 200 errors, issues no refresh
+  tokens and no scopes, and `ghu_` tokens work only on `GET /user`. The persona
+  picker signs in as any fake user; codes and pending sign-ins are memory-only,
+  and only the client-secret hash and callback URLs are persisted.
 - **How it runs:** in-process for tests, or as `mc dev ghfake` (part of the
   existing `mc dev` dev loop, not a separate product CLI command) on a
   loopback address with the port chosen at start and a ready line on stdout.
   State lives under the task's own directory: bare git repos plus `state.json`
-  holding token hashes and App public keys only. It serves `/api/v3/`
-  (GitHub Enterprise-style URLs) and git smart HTTP, uses the system `git`
-  (2.40 or newer), and has a fake-only control surface that sets up orgs,
-  users, Apps and installations and sets an App's hook config/secret in
-  memory (`PATCH /_ghfake/v1/apps/{id}/hook-config`) but can't mint installation
-  tokens or post checks.
+  holding token hashes, App public keys, OAuth client-secret hashes and
+  callback URLs only. It serves `/api/v3/` (GitHub Enterprise-style URLs),
+  GitHub App OAuth at `/login/oauth/*` and git smart HTTP, uses the system
+  `git` (2.40 or newer), and has a fake-only control surface that sets up orgs,
+  users, Apps and installations, sets an App's hook config/secret in memory
+  (`PATCH /_ghfake/v1/apps/{id}/hook-config`) and sets an App's OAuth callback
+  URLs and rotates its client secret (`PUT /_ghfake/v1/apps/{id}/oauth`), but
+  can't mint installation tokens or post checks.
 - **One ref-update point:** every path that moves a ref — git push
   receive-pack, the merge endpoint, and git ref create/update/delete API
   routes — goes through one guarded point under the repo lock. It re-reads
@@ -1175,6 +1186,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-20 | ghfake OAuth is stricter than GitHub in places: `state`, PKCE S256 and `redirect_uri` are required at both steps; a bad `redirect_uri` shows an error page instead of redirecting to the registered callback; there are no refresh tokens; `ghu_` tokens work only on `GET /user`; the persona picker signs in as any persona; the client secret is returned once and only its SHA-256 hash is stored | #50: the gate must not depend on GitHub's lenient defaults, and exact matching keeps #54's refusal tests meaningful. Browser OAuth isn't part of the nightly parity run, because the test org has no persona accounts |
 | 2026-12-20 | `pr.snapshot` gains `initiators_complete` (JSON boolean, exact 9-field strict decode; `complete` also checked as a JSON boolean) and `engine.Subject` gains `InitiatorsComplete` (zero value false); ingest sets it false past 250 commits or `MaxCommits`, or when commit/review pagination (including the 100-page review bound) is cut short; `engine.Decide` refuses every release with `initiators_incomplete` when the initiator rule is on and the list is incomplete, while ordinary verdict outcomes stay unchanged; `allow_initiators: true` does not refuse; `facts.NewSubject` builds the subject for both app and signer, which still reads only snapshot facts; old snapshot rows without the field fail closed, so dev stacks are recreated with `mc dev stop --remove` | #49: resolves the initiator-list open item by moving the completeness flag into `pr.snapshot` for the signer rather than reading `pr.input`; nothing is deployed before v0.1, so old snapshots need no migration |
 | 2026-12-20 | Host-only `mc token create/revoke/list` issues/revokes/lists scoped tokens through the real event log as `mc_app` only and refuses password DSNs (`internal/tokenadmin` limited to `cmd/mc` + `apitest`, OpenAPI has no token route); `GET /v1/prs`, `GET /v1/prs/{owner}/{repo}/{number}`, `GET /v1/decisions/{decision_id}` and a JSON page form of `GET /v1/events` (`Accept: application/json`, explicit negotiation, no stream slot); PR list covers PRs with a decision using each PR's latest decision; `not_found` and `invalid_cursor` broaden as documented and `chain_invalid` is also HTTP 500 for JSON/read responses; additive migration `00014_decisions_pr_index.sql`; no new event types or write paths | #36: Abdul approved the host-only token CLI and endpoint names; coordinator accepted the five detail points (CLI flags, mc_app-only/no-password DSN, PR list from decisions, error/cursor semantics + 500 on integrity failure, index 00014) |
 | 2026-12-20 | WebAuthn assertions are verified by the shared, stdlib-only `internal/webauthn` package (ES256/P-256 only; exact origin; no crossOrigin/topOrigin; 37-byte authenticator data with no AT/ED; duplicate clientDataJSON keys refused; counter checked last as `counter_regression`), while go-webauthn is narrowed to registration in the app and the test cross-check; `internal/webauthn/webauthntest` is a test-only software authenticator, never linked by `cmd/mc` | #48 plan accepted by coordinator: the signer must link no go-webauthn or CBOR, app and signer share one verifier, and the strict readings avoid parser differentials |

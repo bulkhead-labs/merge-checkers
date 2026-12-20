@@ -2,6 +2,7 @@ package ghfake_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/ghfake"
 	"github.com/bulkhead-labs/merge-checkers/internal/ghfake/ghfaketest"
+	"golang.org/x/oauth2"
 )
 
 type recordedResponse struct {
@@ -167,6 +169,33 @@ func decodeJSON(t *testing.T, data []byte, v any) {
 	if err := json.Unmarshal(data, v); err != nil {
 		t.Fatalf("decode JSON: %v; body: %s", err, data)
 	}
+}
+
+// oauthSignInAndToken runs the full ghfake OAuth flow for login and returns
+// the resulting ghu_ token.
+func oauthSignInAndToken(t *testing.T, env *ghfaketest.Env, clientID, clientSecret, redirectURI, login string) string {
+	t.Helper()
+	verifier := oauth2.GenerateVerifier()
+	cfg := &oauth2.Config{
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+		RedirectURL:  redirectURI,
+		Endpoint:     env.OAuthEndpoint(),
+	}
+	authURL := cfg.AuthCodeURL("state", oauth2.S256ChallengeOption(verifier), oauth2.SetAuthURLParam("login", login))
+	callback := env.OAuthSignIn(t, authURL, login)
+	code := callback.Query().Get("code")
+	if code == "" {
+		t.Fatalf("OAuth callback has no code: %s", callback)
+	}
+	tok, err := cfg.Exchange(context.Background(), code, oauth2.VerifierOption(verifier))
+	if err != nil {
+		t.Fatalf("OAuth exchange: %v", err)
+	}
+	if tok.AccessToken == "" {
+		t.Fatal("OAuth exchange returned empty access token")
+	}
+	return tok.AccessToken
 }
 
 func setupRepoWithMainCommit(t *testing.T, env *ghfaketest.Env, org, repo, user string) string {

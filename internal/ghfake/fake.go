@@ -47,6 +47,10 @@ type Fake struct {
 	appSecrets  map[int64]string
 	wh          *webhookWorker
 
+	oauthMu      sync.Mutex
+	oauthPending map[string]*oauthPendingRequest
+	oauthCodes   map[string]*oauthAuthCode
+
 	closed bool
 }
 
@@ -93,6 +97,8 @@ func Open(cfg Config) (*Fake, error) {
 		repoLocks:    map[string]*sync.Mutex{},
 		hookSecrets:  map[int64]string{},
 		appSecrets:   map[int64]string{},
+		oauthPending: map[string]*oauthPendingRequest{},
+		oauthCodes:   map[string]*oauthAuthCode{},
 	}
 	f.wh = newWebhookWorker(f)
 	return f, nil

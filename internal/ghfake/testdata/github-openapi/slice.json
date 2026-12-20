@@ -5714,6 +5714,20 @@
      "type": "integer"
     }
    },
+   "client-id": {
+    "description": "The client ID of the GitHub app.",
+    "examples": {
+     "default": {
+      "value": "Iv1.8a61f9b3a7aba766"
+     }
+    },
+    "in": "path",
+    "name": "client_id",
+    "required": true,
+    "schema": {
+     "type": "string"
+    }
+   },
    "commit-ref": {
     "description": "The commit reference. Can be a commit SHA, branch name (`heads/BRANCH_NAME`), or tag name (`tags/TAG_NAME`). For more information, see \"[Git References](https://git-scm.com/book/en/v2/Git-Internals-Git-References)\" in the Git documentation.",
     "in": "path",
@@ -19284,6 +19298,65 @@
      "enabledForGitHubApps": true,
      "githubCloudOnly": false,
      "subcategory": "apps"
+    }
+   }
+  },
+  "/applications/{client_id}/token": {
+   "delete": {
+    "description": "OAuth  or GitHub application owners can revoke a single token for an OAuth application or a GitHub application with an OAuth authorization.",
+    "externalDocs": {
+     "description": "API method documentation",
+     "url": "https://docs.github.com/rest/apps/oauth-applications#delete-an-app-token"
+    },
+    "operationId": "apps/delete-token",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/client-id"
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "examples": {
+        "default": {
+         "value": {
+          "access_token": "e72e16c7e42f292c6912e7710c838347ae178b4a"
+         }
+        }
+       },
+       "schema": {
+        "properties": {
+         "access_token": {
+          "description": "The OAuth access token used to authenticate to the GitHub API.",
+          "type": "string"
+         }
+        },
+        "required": [
+         "access_token"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "204": {
+      "description": "Response"
+     },
+     "422": {
+      "$ref": "#/components/responses/validation_failed"
+     }
+    },
+    "summary": "Delete an app token",
+    "tags": [
+     "apps"
+    ],
+    "x-github": {
+     "category": "apps",
+     "enabledForGitHubApps": false,
+     "githubCloudOnly": false,
+     "subcategory": "oauth-applications"
     }
    }
   },

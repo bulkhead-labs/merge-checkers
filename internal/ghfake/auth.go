@@ -23,6 +23,7 @@ const (
 	authAppJWT authKind = iota + 1
 	authInstallation
 	authUser
+	authAppBasic
 )
 
 type authInfo struct {
@@ -36,6 +37,8 @@ type authInfo struct {
 	TokenHash      string
 	RateKey        string
 	AppPermissions map[string]string
+	ClientID       string
+	UserOAuth      bool
 }
 
 type jwtHeader struct {
@@ -206,6 +209,8 @@ func tokenPrefix(token string) string {
 	switch {
 	case strings.HasPrefix(token, tokenPrefixInstallation):
 		return tokenPrefixInstallation
+	case strings.HasPrefix(token, tokenPrefixUserApp):
+		return tokenPrefixUserApp
 	case strings.HasPrefix(token, tokenPrefixUser):
 		return tokenPrefixUser
 	default:
@@ -213,7 +218,50 @@ func tokenPrefix(token string) string {
 	}
 }
 
-func (f *Fake) authenticateRequest(r *http.Request) (*authInfo, *apiError) {
+// authenticateAppBasic validates OAuth App client credentials sent with HTTP
+// Basic auth. It is used only by routes with authSpecAppBasic. GitHub returns
+// 404 to callers that do not present valid app credentials there.
+func (f *Fake) authenticateAppBasic(r *http.Request) (*authInfo, *apiError) {
+	raw := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(raw) < 6 || !strings.EqualFold(raw[:6], "Basic ") {
+		return nil, refusalNotFound
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(raw[6:]))
+	if err != nil {
+		return nil, refusalNotFound
+	}
+	clientID, clientSecret, ok := strings.Cut(string(decoded), ":")
+	if !ok || clientID == "" || clientSecret == "" {
+		return nil, refusalNotFound
+	}
+	f.mu.Lock()
+	var appID int64
+	var storedHash string
+	var clientIDMatch string
+	for _, app := range f.store.state.Apps {
+		if app.ClientID == clientID {
+			appID = app.ID
+			storedHash = app.ClientSecretHash
+			clientIDMatch = app.ClientID
+			break
+		}
+	}
+	f.mu.Unlock()
+	if appID == 0 || storedHash == "" || !constantTimeEqual(hashToken(clientSecret), storedHash) {
+		return nil, refusalNotFound
+	}
+	return &authInfo{
+		Kind:     authAppBasic,
+		AppID:    appID,
+		ClientID: clientIDMatch,
+		RateKey:  fmt.Sprintf("app:%d", appID),
+	}, nil
+}
+
+func (f *Fake) authenticateRequest(r *http.Request, route *Route) (*authInfo, *apiError) {
+	if route != nil && route.Auth == authSpecAppBasic {
+		return f.authenticateAppBasic(r)
+	}
 	token, apiErr := bearerToken(r)
 	if apiErr != nil {
 		return nil, apiErr
@@ -307,6 +355,28 @@ func (f *Fake) authenticateRequest(r *http.Request) (*authInfo, *apiError) {
 			UserLogin: user.Login,
 			TokenHash: hash,
 			RateKey:   recCopy.RateKey,
+		}, nil
+	case tokenPrefixUserApp:
+		if recCopy.Kind != "user_oauth" {
+			return nil, refusalBadCredentials
+		}
+		f.mu.Lock()
+		user := f.userLocked(recCopy.UserLogin)
+		var appID int64
+		if f.store.state.Apps[recCopy.AppID] != nil {
+			appID = recCopy.AppID
+		}
+		f.mu.Unlock()
+		if user == nil || appID == 0 {
+			return nil, refusalBadCredentials
+		}
+		return &authInfo{
+			Kind:      authUser,
+			AppID:     appID,
+			UserLogin: user.Login,
+			TokenHash: hash,
+			RateKey:   recCopy.RateKey,
+			UserOAuth: true,
 		}, nil
 	}
 	return nil, refusalBadCredentials
