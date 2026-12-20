@@ -288,3 +288,57 @@ func TestS_14_3_FactsStrictAndTamperChecks(t *testing.T) {
 		}
 	})
 }
+
+func TestLatestInputLoadsAndValidates(t *testing.T) {
+	db := pgtest.NewDB(t)
+	appPool := db.PoolAs(t, store.RoleApp)
+	signerPool := db.PoolAs(t, store.RoleSigner)
+	good := facts.PRInput{
+		Repo:      repo,
+		PR:        1,
+		Head:      head,
+		Base:      base,
+		InputHash: strings.Repeat("a", 64),
+		Complete:  true,
+		Readable:  false,
+		Reasons:   []string{facts.ReasonBinary},
+	}
+	appendApp(t, appPool, events.Draft{
+		Type:    facts.TypePRInput,
+		Actor:   "ingest",
+		Subject: fmt.Sprintf("%s#%d", repo, 1),
+		Payload: good,
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	tx, err := signerPool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	got, err := facts.LatestInput(ctx, tx, org, repo, 1)
+	if err != nil {
+		t.Fatalf("LatestInput: %v", err)
+	}
+	if got.Repo != good.Repo || got.PR != good.PR || got.Head != good.Head ||
+		got.Base != good.Base || got.InputHash != good.InputHash || got.Complete != good.Complete ||
+		got.Readable != good.Readable || len(got.Reasons) != 1 || got.Reasons[0] != good.Reasons[0] {
+		t.Errorf("LatestInput = %+v, want %+v", got, good)
+	}
+	bad := good
+	bad.Reasons = []string{"not-a-code"}
+	appendApp(t, appPool, events.Draft{
+		Type:    facts.TypePRInput,
+		Actor:   "ingest",
+		Subject: fmt.Sprintf("%s#%d", repo, 2),
+		Payload: bad,
+	})
+	tx2, err := signerPool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx2.Rollback(context.Background())
+	if _, err := facts.LatestInput(ctx, tx2, org, repo, 2); err == nil {
+		t.Error("LatestInput accepted an unknown reason code")
+	}
+}

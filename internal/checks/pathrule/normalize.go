@@ -311,3 +311,11 @@ func rawPathIrregular(raw string) bool {
 	}
 	return false
 }
+
+// SegmentKey returns the single-component key used to match a tree entry name
+// against a protected prefix component using the rule's own normalization.
+// It is exported so ingest over-matches look-alike directories the same way
+// the rule does instead of copying the normalization pipeline.
+func SegmentKey(seg string) string {
+	return normalizePath(seg)
+}

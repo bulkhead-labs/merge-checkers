@@ -13,10 +13,10 @@ v0.1 is designed and not yet built.
 | Area | Status | In v0.1 |
 | --- | --- | --- |
 | [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first |
-| [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key |
-| [Data model and event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction |
+| [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key; ingest receiver and reconciler built as packages, wired by #22 |
+| [Data model and event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store built |
 | [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE, MCP read and propose; keys never via token |
-| [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake, doctor report |
+| [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake with ingest reads, trees/blobs, reviews, file cap and rate refusal, doctor report |
 | [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | Planned | passkeys or hardware keys by policy, release bound to one commit |
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
 | [Secrets and boot](#secrets-and-boot) | In progress | SOPS files per service; TPM unattended, passphrase sealed |
@@ -55,6 +55,8 @@ internal/api/{apigen,httpapi,apitest}  generated contract, HTTP/SSE handlers, te
 internal/{facts,changeclass}  decision fact loader and pure path-to-class mapper
 internal/secrets/    SOPS+age read path; sopsage/ is the only SOPS importer (linked only by cmd/mc); appkey/ the JWTSigner seam
 internal/audit/      mc audit verify: walks the chain and head
+internal/blob/       content-addressed blob Store interface; pgblob/ Postgres insert-only implementation
+internal/ingest/     PR snapshotter, webhook receiver and ETag reconciler
 internal/store/queries/  sqlc output (committed); storetest/ shares pgtest Options
 internal/ghfake/     the local GitHub fake
 internal/pgcluster/  pinned socket-only Postgres runner (tests, dev)
@@ -140,13 +142,44 @@ posts a pass only for a decision it recomputes itself.
   the decision id and reason codes. After posting it appends a
   `signer.settled` fact as `mc_signer`. Its database role reads everything and
   can only append events.
-- **The webhook receiver** treats a delivery as a trigger: it checks the
-  signature, then re-reads the PR from the API. A reconciler polls open PRs
-  with ETags (a 304 doesn't count against the rate limit), so a lost delivery
-  never strands a PR.
+- **The webhook receiver** (`internal/ingest.Receiver`) treats a delivery as
+  a trigger: POST and `application/json` only, body capped at 1 MiB, the raw
+  body is read before any parsing, and exactly one `X-Hub-Signature-256`
+  (HMAC-SHA256, compared with `hmac.Equal`) must verify first; an empty secret
+  is refused at construction, so there is no unauthenticated mode. Only then
+  are `X-GitHub-Event`/`X-GitHub-Delivery` and minimal routing hints read:
+  gated repo matched case-insensitively, and for `pull_request` and
+  `pull_request_review` only the PR number; `push` triggers an immediate repo
+  reconcile; `ping` is 200 and other events are ignored with 202. The payload
+  is never trusted for SHAs, files, title or sender: the trigger re-reads the
+  PR from the API. Triggers go through a bounded coalescing queue keyed by PR;
+  a full queue returns 503 and flags the repo for reconcile. It is wired into
+  `mc serve` with the webhook secret by #22.
+- **The reconciler** (`internal/ingest.Reconciler`) polls open PRs per gated
+  repo with `If-None-Match`/ETag caching (a 304 does not count against the
+  rate limit). It re-ingests a PR whose latest snapshot head/base moved, whose
+  manifest policy hash differs from the current policy, or whose last ingest
+  failed. A per-owner rate gate updates from every response's rate headers,
+  pauses below a remaining floor until Reset (clamped to 1 h), and honours a
+  403/429 or `Retry-After`; 5xx and network failures back off exponentially
+  with jitter (1 s to 5 min) per repo. #22 runs it in `mc serve`.
 - **The flow:** ingest the PR → snapshot the diff and base files as
   content-addressed blobs → one run per check on the queue → each verdict is an
-  event → combine into a decision → the signer settles it with GitHub.
+  event → combine into a decision → the signer settles it with GitHub. Ingest
+  takes a repo-scoped read token from the signer's `mint-read-token` (purpose
+  `ingest`, cached until 5 minutes before expiry, never logged). One pass
+  reads the PR and files, merge base and diff, base files at the merge base,
+  protected-path symlinks, initiators and PR text (one untrusted blob), then
+  re-reads the PR and restarts up to three times if head, base or
+  `changed_files` moved. Only API truth is used. Blobs are stored first, then
+  `pr.snapshot` and `pr.input` are appended in one transaction under
+  `mc_lock_head`; byte-identical payloads append nothing. `pr.snapshot` keeps
+  paths byte-for-byte, sorts entries/links, sets `complete=false` on a
+  truncated changed-file list (including the 3,000-file cap), invalid UTF-8
+  path, or a cut-short/looping symlink walk. Ingest records `pr.input` with
+  the input hash (SHA-256 of the canonical JCS manifest blob) and `readable`
+  plus sorted closed-set reasons; unreadable input means later checks wait,
+  never pass.
 - **Path rules** read only snapshot paths, both sides of every change, and
   normalize path tricks (git quoting, repeated percent-encoding, look-alike
   slashes and backslashes, NFKC, case folding, invisible characters, Windows
@@ -154,7 +187,10 @@ posts a pass only for a decision it recomputes itself.
   rather than under-matching. They return error, never pass, on a truncated
   file list or a malformed entry. Ingest supplies `Complete` and symlinks under
   `.github/` in the base and head trees, which the rule follows into protected
-  paths.
+  paths; it walks base/head trees component by component to each protected
+  prefix using pathrule's shared `SegmentKey` normalization, follows symlinks
+  inside the repo with a 40-hop and link-count cap, records symlinks under the
+  prefixes, and stores targets byte-for-byte.
 - **The engine** is a pure function, `Decide(policy, verdicts, releases,
   subject)`, with property tests and no clock. The subject is the fourth input
   because the change class, the PR's people and the decision key are inputs,
@@ -217,21 +253,32 @@ people query are projections written in the same transaction.
   the roles LOGIN without passwords and fails closed on privileged attributes
   or membership in `mc_owner`. Signer-written facts need no projection table,
   so the signer still writes nothing but events.
-- **Decision facts:** `policy.version`, `pr.snapshot`, `verdict.recorded` and
-  `release.recorded` are written by `mc_app`; `signer.settled` is written by
-  `mc_signer`. The envelope, exact payload fields and writers are in
+- **Decision facts:** `policy.version`, `pr.snapshot`, `pr.input`,
+  `verdict.recorded` and `release.recorded` are written by `mc_app`;
+  `signer.settled` is written by `mc_signer`. The envelope, exact payload
+  fields and writers are in
   [`docs/spec/decision-events.md`](spec/decision-events.md), and migration
   `00002` adds the additive `events(org_id, type, subject)` index the signer's
   fact loader uses. For every loaded row the signer checks
   `hash == sha256(prev_hash || body)`, strict body decode, copied columns and
-  the expected writer; any failure is an error, never a skip. A settle does
-  not walk the whole chain (`mc audit verify` does).
+  the expected writer; any failure is an error, never a skip. The signer never
+  reads `pr.input`; ingest and reconcile validate it through the same strict
+  loader. A settle does not walk the whole chain (`mc audit verify` does).
 - **Projections** are ordinary tables written by projectors inside the append
   transaction; a projector failure rolls the whole append back. A test replays
   the log through the same verifying reader into empty tables and compares,
   proving every table can be rebuilt from events. `api_token` is a projection
   of `api_token.issued` and `api_token.revoked`; the SHA-256 token hash is in
   the event body and the plaintext token never is.
+- **Blobs:** `blobs(org_id, digest, size, data, created_at)` is
+  insert-only content-addressed storage, keyed by `(org_id, digest)` where
+  `digest` is the 32-byte SHA-256 of `data`. A `BEFORE INSERT` trigger refuses
+  a mismatched digest/size or a row over 16 MiB, and `ENABLE ALWAYS` triggers
+  refuse UPDATE, DELETE and TRUNCATE even for the owner; `mc_app` has SELECT,
+  INSERT, `mc_signer` has SELECT, public nothing. `internal/blob.Store` is the
+  interface (Postgres in `pgblob` now, S3 later); `Get` re-hashes and fails
+  closed on a mismatch. `blobs` is not a projection: it cannot be rebuilt from
+  events, and events refer to it by digest; manifest blobs pin the input hash.
 - **`org_id` on every row** from day one. v0.1 runs one org per install; the
   managed tier needs the column. Goose's own `goose_db_version` bookkeeping
   table is the single named exception without `org_id`.
@@ -254,7 +301,7 @@ people query are projections written in the same transaction.
 | release | key signatures releasing one decision for one commit |
 | alert_endpoint, delivery | where alerts go and each signed delivery |
 | secret | a runtime secret, encrypted to the one service that uses it |
-| blob | content-addressed bytes; Postgres in v0.1, S3 later behind the same interface |
+| blob | content-addressed bytes in `blobs` (SHA-256 checked in the database, insert-only); Postgres in v0.1, S3 later behind `blob.Store` |
 
 ## API and MCP
 
@@ -323,7 +370,15 @@ runs against `ghfake`, a local fake of GitHub, and real GitHub every night.
   contents, pull requests and members read; `doctor` adds administration and
   organization administration read; both one repository, metadata read only
   besides) and its own settle token with only `checks:write`; a returned
-  permission outside the request fails closed. #15 extends this package.
+  permission outside the request fails closed. #15 extends this package with
+  `GetPull`, `ListPullFiles`/`ListPullCommits`/`ListReviews` (pages of 100),
+  `CompareMeta` (merge base) and `CompareDiff`, `GetCommit`, `GetTree`,
+  `GetBlob`, and conditional `ListOpenPulls` (`If-None-Match`, 304 is not an
+  error). Every response exposes parsed `Rate` headers (`X-RateLimit-*`,
+  `Retry-After`); 403/429 rate limits map to `RateLimitError`, 406/diff-too-
+  large to `ErrDiffTooLarge`, and response-cap hits stay typed
+  `ErrResponseTooLarge`. It remains the only package that creates GitHub HTTP
+  clients; ingest and blob do not import go-github.
 - **The check** has a stable name, `merge-checkers`; `mc enforce` makes it
   required in a ruleset pinned to the App's integration id, with an empty
   bypass list.
@@ -344,10 +399,16 @@ disk.
 
 - **Covers:** App JWTs and installation tokens with reduced permissions; the
   manifest flow and user sign-in; orgs, teams, members, repos; pushes, PRs,
-  reviews, compare and diff; check runs; rulesets with required checks, App
-  pinning and bypass actors; branch protection; the Actions settings doctor
-  reads; HMAC-signed webhooks; and a merge that enforces the rules, so "the
-  gate blocks it" is tested end to end.
+  reviews (list and create, submitted at once, emitting
+  `pull_request_review`), compare and diff; git trees and blobs; check runs;
+  rulesets with required checks, App pinning and bypass actors; branch
+  protection; the Actions settings doctor reads; HMAC-signed webhooks; and a
+  merge that enforces the rules, so "the gate blocks it" is tested end to end.
+  The PR files list stops at 3,000 entries while `changed_files` stays the true
+  count, a moved base branch updates open PRs' `base.sha` on push, and the
+  primary rate limit refuses with 403 `API rate limit exceeded` plus rate
+  headers (a 304 still costs nothing; tests stage buckets through the
+  in-process `SetRateLimit`).
 - **How it runs:** in-process for tests, or as `mc dev ghfake` (part of the
   existing `mc dev` dev loop, not a separate product CLI command) on a
   loopback address with the port chosen at start and a ready line on stdout.
@@ -496,7 +557,7 @@ stored with the config.
 | --- | --- |
 | Structured output | Tier 1: a JSON schema the server enforces (vLLM, SGLang guided decoding, some hosts). Tier 2: JSON mode, validated by us; DeepSeek and Z.ai document JSON mode on their own APIs (as of 2026-12-16; recheck when building the adapter). Tier 3: plain text, extracted and validated. Invalid output gets one repair retry, then it is an error |
 | Reasoning output | `<think>` blocks and `reasoning_content` stripped before parsing, kept in the stored record |
-| Context and output limits | diff cap per model; a diff over the cap, binaries or vendored code mean waiting, never a pass |
+| Context and output limits | diff cap per model; a diff over the cap, binaries or vendored code mean waiting, never a pass. Ingest records `pr.input.readable=false` with sorted closed-set reasons (oversized/unavailable/binary diffs, missing merge base, oversized/over-budget/binary base files, incomplete file list/symlink walk), and later model checks wait on it |
 | Refusals | a refusal is an error, which holds; a security prompt over real malware can trip a provider's classifier. Anthropic's server-side fallback can be turned on per check, recording which model answered |
 
 - **Outcomes:** a schema-valid verdict counts; a timeout or provider fault gets
@@ -909,6 +970,16 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
   and a JSON page form of `/v1/events` (`Accept: application/json`). New input
   surface, so they wait for Abdul with the token decision.
 - **The Enterprise Cloud trial** before launch. (Abdul)
+- **Blob retention and GC:** `blobs` is insert-only and events refer to it
+  by digest; nothing garbage-collects unreferenced or superseded blobs yet.
+  Decide a retention policy with backup/restore and the managed tier.
+- **Fork PRs:** ingest currently assumes base and head live in the PR's
+  repository (`base.repo`); cross-repo fork PRs (and private forks) need
+  token/contents decisions before M5's real-GitHub work.
+- **Initiators over 250 commits:** `pr.input` reason `initiators_truncated`
+  means the initiator list may be incomplete. M2 release verification must
+  refuse in that case, or the field moves into `pr.snapshot` with M2's signer
+  change.
 - **Where the dogfood VM lives:** decided at M7.
 
 ## Change log
@@ -917,6 +988,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-20 | Ingest snapshots PRs from API truth into content-addressed `blobs` (new migration `00004_blobs.sql`, insert-only with DB digest/size checks), adds app-written `pr.input` fact with input hash and readable/reasons, the `internal/blob` + `pgblob` store, `internal/ingest` Receiver with mandatory HMAC-SHA256 verification and ETag/rate-limit-aware Reconciler; extends `internal/github` with reads/conditional/rate/error types; ghfake adds git trees/blobs, list/create reviews, the 3,000-file cap, open-PR `base.sha` updates and primary rate-limit refusal. Receiver/reconciler/webhook secret wiring into `mc serve` stays with #22 | #15 (coordinator accepted all three additions: `pr.input` fact, insert-only `blobs` non-projection table, and `complete=false` when the symlink walk is cut short or loops). `decision-events.md` documents sorted snapshot entries/links and the closed reason set; design requires recording the input hash and unreadable input waiting, never passing |
 | 2026-12-19 | `GET /v1/events` is generated with oapi-codegen v2.9.0's `std-http-server` target (no strict server) and puts its SSE item schema in `x-mc-sse-data` referencing `EventRecord`, because OpenAPI 3.1 has no SSE item schema (that is 3.2); the stream wakes by 1s polling rather than `LISTEN/NOTIFY` so the event-log trigger is unchanged | #23: SSE needs the raw `http.ResponseWriter` to flush and set deadlines; `LISTEN/NOTIFY` would change the event-log trigger (critical design) |
 | 2026-12-19 | API tokens are `mct_` + base64url(32 random bytes), stored only as SHA-256; `api_token` is a projection of `api_token.issued`/`api_token.revoked` with the hash in the event body; `make check` adds the oapi-codegen drift check (`api-check`); tokens are issued only by the test helper `internal/api/apitest` until first-token issuance is decided | #23 (coordinator accepted): the event log is the source of truth and a SHA-256 of a 256-bit random token cannot be inverted; token issuance UX and PR/decision read endpoints are split to #36 (`needs-abdul` + `ux`) |
 | 2026-12-19 | `engine.Policy` gains `class_paths` (sensitive and privileged root-anchored path prefixes) inside `policy_hash`; the empty map is omitted so existing hashes and golden vectors stay byte-identical | #14 (coordinator accepted): the policy holds change classes and paths from the design, and changing a path must produce a new decision key |

@@ -17,64 +17,150 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
 
-// LoadInput reads only the rows the signer needs for req in one transaction:
-// the org's latest policy.version, the latest pr.snapshot for (repo, pr), and
-// the verdict.recorded and release.recorded rows for the decision id. Every
-// row's hash, copied columns, writer and strict payload are checked; any
-// failure is an error, never a skip.
-func LoadInput(ctx context.Context, tx pgx.Tx, org string, req Request) (Input, error) {
+// LatestPolicy loads and verifies the org's latest policy.version event.
+func LatestPolicy(ctx context.Context, tx pgx.Tx, org string) (engine.Policy, string, error) {
 	q := queries.New(tx)
-
 	policyRow, err := q.LatestEventByType(ctx, queries.LatestEventByTypeParams{
 		OrgID: org,
 		Type:  TypePolicyVersion,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return Input{}, fmt.Errorf("policy.version for org %q: %w", org, ErrNotFound)
+			return engine.Policy{}, "", fmt.Errorf("policy.version for org %q: %w", org, ErrNotFound)
 		}
-		return Input{}, fmt.Errorf("facts: load policy.version: %w", err)
+		return engine.Policy{}, "", fmt.Errorf("facts: load policy.version: %w", err)
 	}
 	if err := verifyRow(policyRow, org, TypePolicyVersion, "", WriterApp); err != nil {
-		return Input{}, fmt.Errorf("facts: policy.version seq %d: %w", policyRow.Seq, err)
+		return engine.Policy{}, "", fmt.Errorf("facts: policy.version seq %d: %w", policyRow.Seq, err)
 	}
 	var pv PolicyVersion
 	if err := decodePayload(policyRow.Body, []string{"policy"}, &pv); err != nil {
-		return Input{}, fmt.Errorf("facts: policy.version seq %d payload: %w", policyRow.Seq, err)
+		return engine.Policy{}, "", fmt.Errorf("facts: policy.version seq %d payload: %w", policyRow.Seq, err)
 	}
 	if got := engine.HashPolicy(pv.Policy); got == "" || got != policyRow.Subject {
-		return Input{}, fmt.Errorf("facts: policy.version seq %d payload hash does not match subject", policyRow.Seq)
+		return engine.Policy{}, "", fmt.Errorf("facts: policy.version seq %d payload hash does not match subject", policyRow.Seq)
 	}
-	if policyRow.Subject != req.PolicyHash {
-		return Input{}, ErrStale
-	}
+	return pv.Policy, policyRow.Subject, nil
+}
 
-	snapSubject := fmt.Sprintf("%s#%d", req.Repo, req.PR)
-	snapRow, err := q.LatestEventByTypeSubject(ctx, queries.LatestEventByTypeSubjectParams{
+// LatestSnapshot loads and verifies the latest pr.snapshot for (repo, pr).
+func LatestSnapshot(ctx context.Context, tx pgx.Tx, org, repo string, pr int64) (PRSnapshot, error) {
+	snapSubject := fmt.Sprintf("%s#%d", repo, pr)
+	row, err := queries.New(tx).LatestEventByTypeSubject(ctx, queries.LatestEventByTypeSubjectParams{
 		OrgID:   org,
 		Type:    TypePRSnapshot,
 		Subject: snapSubject,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return Input{}, fmt.Errorf("pr.snapshot %q: %w", snapSubject, ErrNotFound)
+			return PRSnapshot{}, fmt.Errorf("pr.snapshot %q: %w", snapSubject, ErrNotFound)
 		}
-		return Input{}, fmt.Errorf("facts: load pr.snapshot: %w", err)
+		return PRSnapshot{}, fmt.Errorf("facts: load pr.snapshot: %w", err)
 	}
-	if err := verifyRow(snapRow, org, TypePRSnapshot, snapSubject, WriterApp); err != nil {
-		return Input{}, fmt.Errorf("facts: pr.snapshot seq %d: %w", snapRow.Seq, err)
+	if err := verifyRow(row, org, TypePRSnapshot, snapSubject, WriterApp); err != nil {
+		return PRSnapshot{}, fmt.Errorf("facts: pr.snapshot seq %d: %w", row.Seq, err)
 	}
 	var snap PRSnapshot
-	if err := decodePayload(snapRow.Body, []string{"repo", "pr", "head", "base", "entries", "links", "complete", "initiators"}, &snap); err != nil {
-		return Input{}, fmt.Errorf("facts: pr.snapshot seq %d payload: %w", snapRow.Seq, err)
+	if err := decodePayload(row.Body, []string{"repo", "pr", "head", "base", "entries", "links", "complete", "initiators"}, &snap); err != nil {
+		return PRSnapshot{}, fmt.Errorf("facts: pr.snapshot seq %d payload: %w", row.Seq, err)
 	}
-	if snap.Repo != req.Repo || snap.PR != req.PR {
-		return Input{}, fmt.Errorf("facts: pr.snapshot seq %d repo/pr does not match subject", snapRow.Seq)
+	if snap.Repo != repo || snap.PR != pr {
+		return PRSnapshot{}, fmt.Errorf("facts: pr.snapshot seq %d repo/pr does not match subject", row.Seq)
+	}
+	return snap, nil
+}
+
+// LatestInput loads and verifies the latest pr.input for (repo, pr).
+func LatestInput(ctx context.Context, tx pgx.Tx, org, repo string, pr int64) (PRInput, error) {
+	subject := fmt.Sprintf("%s#%d", repo, pr)
+	row, err := queries.New(tx).LatestEventByTypeSubject(ctx, queries.LatestEventByTypeSubjectParams{
+		OrgID:   org,
+		Type:    TypePRInput,
+		Subject: subject,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return PRInput{}, fmt.Errorf("pr.input %q: %w", subject, ErrNotFound)
+		}
+		return PRInput{}, fmt.Errorf("facts: load pr.input: %w", err)
+	}
+	if err := verifyRow(row, org, TypePRInput, subject, WriterApp); err != nil {
+		return PRInput{}, fmt.Errorf("facts: pr.input seq %d: %w", row.Seq, err)
+	}
+	var in PRInput
+	if err := decodePayload(row.Body, []string{"repo", "pr", "head", "base", "input_hash", "complete", "readable", "reasons"}, &in); err != nil {
+		return PRInput{}, fmt.Errorf("facts: pr.input seq %d payload: %w", row.Seq, err)
+	}
+	if in.Repo != repo || in.PR != pr {
+		return PRInput{}, fmt.Errorf("facts: pr.input seq %d repo/pr does not match subject", row.Seq)
+	}
+	if err := ValidatePRInput(in); err != nil {
+		return PRInput{}, fmt.Errorf("facts: pr.input seq %d payload: %w", row.Seq, err)
+	}
+	return in, nil
+}
+
+var validReasons = map[string]bool{
+	ReasonBinary:               true,
+	ReasonBudget:               true,
+	ReasonDiffTooLarge:         true,
+	ReasonDiffUnavailable:      true,
+	ReasonFilesTruncated:       true,
+	ReasonInvalidPath:          true,
+	ReasonInitiatorsTruncated:  true,
+	ReasonLinkLoop:             true,
+	ReasonLinksTruncated:       true,
+	ReasonMergeBaseUnavailable: true,
+	ReasonTooLarge:             true,
+}
+
+// ValidatePRInput enforces the pr.input hash shape and sorted closed-enum
+// reason list.
+func ValidatePRInput(in PRInput) error {
+	if in.Reasons == nil {
+		return errors.New("reasons must be an array")
+	}
+	if len(in.InputHash) != 64 {
+		return errors.New("input_hash must be 64 lowercase hex characters")
+	}
+	for _, c := range in.InputHash {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return errors.New("input_hash must be 64 lowercase hex characters")
+		}
+	}
+	for i, r := range in.Reasons {
+		if !validReasons[r] {
+			return fmt.Errorf("unknown reason %q", r)
+		}
+		if i > 0 && !(in.Reasons[i-1] < r) {
+			return errors.New("reasons must be sorted and unique")
+		}
+	}
+	return nil
+}
+
+// LoadInput reads only the rows the signer needs for req in one transaction:
+// the org's latest policy.version, the latest pr.snapshot for (repo, pr), and
+// the verdict.recorded and release.recorded rows for the decision id. Every
+// row's hash, copied columns, writer and strict payload are checked; any
+// failure is an error, never a skip.
+func LoadInput(ctx context.Context, tx pgx.Tx, org string, req Request) (Input, error) {
+	pv, policyHash, err := LatestPolicy(ctx, tx, org)
+	if err != nil {
+		return Input{}, err
+	}
+	if policyHash != req.PolicyHash {
+		return Input{}, ErrStale
+	}
+	snap, err := LatestSnapshot(ctx, tx, org, req.Repo, req.PR)
+	if err != nil {
+		return Input{}, err
 	}
 	if snap.Head != req.Head || snap.Base != req.Base {
 		return Input{}, ErrStale
 	}
 
+	q := queries.New(tx)
 	verdictRows, err := q.EventsByTypeSubject(ctx, queries.EventsByTypeSubjectParams{
 		OrgID:   org,
 		Type:    TypeVerdictRecorded,
@@ -116,8 +202,8 @@ func LoadInput(ctx context.Context, tx pgx.Tx, org string, req Request) (Input, 
 	}
 
 	return Input{
-		Policy:     pv.Policy,
-		PolicyHash: policyRow.Subject,
+		Policy:     pv,
+		PolicyHash: policyHash,
 		Snapshot:   snap,
 		Verdicts:   verdicts,
 		Releases:   releases,

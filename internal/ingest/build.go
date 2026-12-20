@@ -1,0 +1,406 @@
+package ingest
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/bulkhead-labs/merge-checkers/internal/blob"
+	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
+	"github.com/bulkhead-labs/merge-checkers/internal/jcs"
+)
+
+func (s *Service) buildAttempt(ctx context.Context, initOwner, initName string, pr int64) (*attemptResult, error) {
+	ic, err := s.installation(ctx, initOwner, initName)
+	if err != nil {
+		return nil, err
+	}
+	pullRes, err := ic.GetPull(ctx, initOwner, initName, pr)
+	s.observe(initOwner, pullRes.Rate)
+	if err != nil {
+		return nil, fmt.Errorf("ingest: get pull: %w", err)
+	}
+	p := pullRes.Pull
+	if p.State != "open" {
+		return nil, nil
+	}
+	owner, name := p.BaseRepo.Owner, p.BaseRepo.Name
+	if owner == "" || name == "" {
+		owner, name = initOwner, initName
+	}
+	head, base := p.Head.SHA, p.Base.SHA
+	if head == "" || base == "" {
+		return nil, errors.New("ingest: pull response is missing head or base sha")
+	}
+
+	policyHash, classPaths, err := s.latestPolicy(ctx)
+	if err != nil {
+		return nil, err
+	}
+	prefixes := protectedPrefixes(classPaths)
+
+	entries, filesComplete, reasons, err := s.listFiles(ctx, ic, owner, name, pr, p.ChangedFiles)
+	if err != nil {
+		return nil, err
+	}
+
+	mergeBase, mergeTree := "", ""
+	mergeUnavailable := false
+	meta, metaErr := ic.CompareMeta(ctx, owner, name, base, head)
+	s.observe(owner, meta.Rate)
+	if metaErr != nil {
+		if isRetryableAPIError(metaErr) {
+			return nil, fmt.Errorf("ingest: compare meta: %w", metaErr)
+		}
+		mergeUnavailable = true
+		reasons = append(reasons, facts.ReasonMergeBaseUnavailable)
+	} else {
+		mergeBase = meta.MergeBaseSHA
+		mergeTree = meta.MergeBaseTreeSHA
+		if mergeBase == "" {
+			mergeUnavailable = true
+			reasons = append(reasons, facts.ReasonMergeBaseUnavailable)
+		} else if mergeTree == "" {
+			tree, ok, treeErr := s.commitTree(ctx, ic, owner, name, mergeBase)
+			if treeErr != nil {
+				return nil, treeErr
+			}
+			if !ok {
+				mergeUnavailable = true
+				reasons = append(reasons, facts.ReasonMergeBaseUnavailable)
+			} else {
+				mergeTree = tree
+			}
+		}
+	}
+
+	fetcher := newTreeFetcher(s, ic, owner, name)
+	pending := map[string][]byte{}
+	var diffRef DiffRef
+	var files []FileRef
+	reused := false
+	if !mergeUnavailable && mergeBase != "" {
+		oldDiff, oldFiles, ok, err := s.loadReuse(ctx, name, pr, head, base, mergeBase, entries)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			reused = true
+			diffRef = oldDiff
+			files = oldFiles
+		}
+	}
+	if mergeUnavailable {
+		specs := expectedBasePaths(entries)
+		files = make([]FileRef, 0, len(specs))
+		for _, sp := range specs {
+			files = append(files, FileRef{Path: sp.Path, State: FileStateMissing})
+		}
+		diffRef = DiffRef{State: DiffStateUnavailable}
+	} else if !reused {
+		state, data, reason, err := s.fetchDiff(ctx, ic, owner, name, base, head)
+		if err != nil {
+			return nil, fmt.Errorf("ingest: compare diff: %w", err)
+		}
+		diffRef = DiffRef{State: state}
+		if reason != "" {
+			reasons = append(reasons, reason)
+		}
+		if len(data) > 0 || state == DiffStateOK || state == DiffStateBinary {
+			d := blob.DigestOf(data)
+			hexDigest := d.Hex()
+			diffRef.Blob = &hexDigest
+			diffRef.Bytes = int64(len(data))
+			pending[hexDigest] = data
+		}
+		fetched, filePending, err := s.fetchBaseFiles(ctx, ic, fetcher, owner, name, mergeTree, entries)
+		if err != nil {
+			return nil, fmt.Errorf("ingest: base files: %w", err)
+		}
+		files = fetched
+		for k, v := range filePending {
+			pending[k] = v
+		}
+	} else {
+		switch diffRef.State {
+		case DiffStateOK:
+		case DiffStateBinary:
+			reasons = append(reasons, facts.ReasonBinary)
+		case DiffStateTooLarge:
+			reasons = append(reasons, facts.ReasonDiffTooLarge)
+		case DiffStateUnavailable:
+			reasons = append(reasons, facts.ReasonDiffUnavailable)
+		}
+	}
+	for _, f := range files {
+		switch f.State {
+		case FileStateTooLarge:
+			reasons = append(reasons, facts.ReasonTooLarge)
+		case FileStateBudget:
+			reasons = append(reasons, facts.ReasonBudget)
+		case FileStateBinary:
+			reasons = append(reasons, facts.ReasonBinary)
+		}
+	}
+
+	// Symlinks under protected prefixes in the base and head trees.
+	baseTree, baseOK, err := s.commitTree(ctx, ic, owner, name, base)
+	if err != nil {
+		return nil, err
+	}
+	if !baseOK && meta.BaseTreeSHA != "" {
+		baseTree = meta.BaseTreeSHA
+		baseOK = true
+	}
+	headTree, headOK, err := s.commitTree(ctx, ic, owner, name, head)
+	if err != nil {
+		return nil, err
+	}
+	linksTruncated := !baseOK || !headOK || baseTree == "" || headTree == ""
+	if linksTruncated {
+		// commitTree returns ok false for retryable? no; only missing tree.
+		if baseTree == "" {
+			baseTree = ""
+		}
+	}
+	var links []facts.SnapshotLink
+	linkLoop := false
+	if baseTree != "" && headTree != "" {
+		walked, trunc, loop, err := s.walkLinks(ctx, fetcher, ic, owner, name, baseTree, headTree, prefixes)
+		if err != nil {
+			return nil, fmt.Errorf("ingest: link walk: %w", err)
+		}
+		links = walked
+		linksTruncated = linksTruncated || trunc
+		linkLoop = loop
+	} else {
+		links = []facts.SnapshotLink{}
+	}
+	if linksTruncated {
+		reasons = append(reasons, facts.ReasonLinksTruncated)
+	}
+	if linkLoop {
+		reasons = append(reasons, facts.ReasonLinkLoop)
+	}
+
+	initiators, initiatorsTruncated, err := s.fetchInitiators(ctx, ic, owner, name, p)
+	if err != nil {
+		return nil, err
+	}
+	if initiatorsTruncated {
+		reasons = append(reasons, facts.ReasonInitiatorsTruncated)
+	}
+
+	// PR title and body are one labelled-untrusted blob for M3; no rule or
+	// snapshot field reads it.
+	textRaw, err := jcs.Marshal(struct {
+		Title string `json:"title"`
+		Body  string `json:"body"`
+	}{Title: p.Title, Body: p.Body})
+	if err != nil {
+		return nil, fmt.Errorf("ingest: marshal PR text: %w", err)
+	}
+	textDigest := blob.DigestOf(textRaw).Hex()
+	pending[textDigest] = textRaw
+
+	complete := filesComplete && !linksTruncated && !linkLoop
+	readable := complete && !mergeUnavailable && diffRef.State == DiffStateOK
+	for _, f := range files {
+		switch f.State {
+		case FileStateTooLarge, FileStateBudget, FileStateBinary:
+			readable = false
+		}
+	}
+	reasons = sortedUniqueReasons(reasons)
+
+	snap := facts.PRSnapshot{
+		Repo:       name,
+		PR:         pr,
+		Head:       head,
+		Base:       base,
+		Entries:    entries,
+		Links:      links,
+		Complete:   complete,
+		Initiators: initiators,
+	}
+	snapDigest, err := snapshotDigestHex(snap)
+	if err != nil {
+		return nil, fmt.Errorf("ingest: digest snapshot: %w", err)
+	}
+	files = sortFileRefs(files)
+	if files == nil {
+		files = []FileRef{}
+	}
+	manifest := Manifest{
+		V:             ManifestV,
+		Repo:          name,
+		PR:            pr,
+		Head:          head,
+		Base:          base,
+		MergeBase:     mergeBase,
+		PolicyHash:    policyHash,
+		Snapshot:      snapDigest,
+		Diff:          diffRef,
+		Text:          TextRef{Blob: textDigest, Untrusted: true},
+		Files:         files,
+		LinksPrefixes: prefixes,
+		Limits:        s.limits,
+		Complete:      complete,
+		Readable:      readable,
+		Reasons:       reasons,
+	}
+	if manifest.LinksPrefixes == nil {
+		manifest.LinksPrefixes = []string{}
+	}
+	manifestJS, err := jcs.Marshal(manifest)
+	if err != nil {
+		return nil, fmt.Errorf("ingest: marshal manifest: %w", err)
+	}
+	inputHash := blob.DigestOf(manifestJS).Hex()
+	input := facts.PRInput{
+		Repo:      name,
+		PR:        pr,
+		Head:      head,
+		Base:      base,
+		InputHash: inputHash,
+		Complete:  complete,
+		Readable:  readable,
+		Reasons:   reasons,
+	}
+	if err := facts.ValidatePRInput(input); err != nil {
+		return nil, fmt.Errorf("ingest: invalid pr.input: %w", err)
+	}
+	return &attemptResult{
+		owner:      owner,
+		name:       name,
+		pr:         pr,
+		head:       head,
+		base:       base,
+		changed:    p.ChangedFiles,
+		snapshot:   snap,
+		input:      input,
+		manifest:   manifest,
+		manifestJS: manifestJS,
+		pending:    pending,
+	}, nil
+}
+
+func sortFileRefs(files []FileRef) []FileRef {
+	out := append([]FileRef(nil), files...)
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && out[j].Path < out[j-1].Path; j-- {
+			out[j], out[j-1] = out[j-1], out[j]
+		}
+	}
+	return out
+}
+
+func (s *Service) commitTree(ctx context.Context, ic *gh.InstallationClient, owner, name, sha string) (string, bool, error) {
+	if sha == "" {
+		return "", false, nil
+	}
+	res, err := ic.GetCommit(ctx, owner, name, sha)
+	s.observe(owner, res.Rate)
+	if err != nil {
+		if isRetryableAPIError(err) {
+			return "", false, fmt.Errorf("ingest: get commit %s: %w", sha, err)
+		}
+		return "", false, nil
+	}
+	if res.TreeSHA == "" {
+		return "", false, nil
+	}
+	return res.TreeSHA, true, nil
+}
+
+func (s *Service) loadReuse(ctx context.Context, repo string, pr int64, head, base, mergeBase string, entries []facts.SnapshotEntry) (DiffRef, []FileRef, bool, error) {
+	in, found, err := s.latestInput(ctx, repo, pr)
+	if err != nil {
+		return DiffRef{}, nil, false, err
+	}
+	if !found || in.Head != head || in.Base != base {
+		return DiffRef{}, nil, false, nil
+	}
+	d, err := blob.ParseDigest(in.InputHash)
+	if err != nil {
+		return DiffRef{}, nil, false, nil
+	}
+	manifestJS, err := s.blobs.Get(ctx, s.org, d)
+	if err != nil {
+		if errors.Is(err, blob.ErrNotFound) {
+			return DiffRef{}, nil, false, nil
+		}
+		return DiffRef{}, nil, false, err
+	}
+	var m Manifest
+	if err := json.Unmarshal(manifestJS, &m); err != nil {
+		return DiffRef{}, nil, false, nil
+	}
+	if m.V != ManifestV || m.Repo != repo || m.PR != pr || m.Head != head || m.Base != base || m.MergeBase != mergeBase || m.Limits != s.limits {
+		return DiffRef{}, nil, false, nil
+	}
+	specs := expectedBasePaths(entries)
+	if len(m.Files) != len(specs) {
+		return DiffRef{}, nil, false, nil
+	}
+	for i, sp := range specs {
+		if m.Files[i].Path != sp.Path {
+			return DiffRef{}, nil, false, nil
+		}
+	}
+	switch m.Diff.State {
+	case DiffStateOK, DiffStateBinary:
+		if m.Diff.Blob == nil {
+			return DiffRef{}, nil, false, nil
+		}
+	case DiffStateTooLarge, DiffStateUnavailable:
+		if m.Diff.Blob != nil {
+			return DiffRef{}, nil, false, nil
+		}
+	default:
+		return DiffRef{}, nil, false, nil
+	}
+	if m.Diff.Blob != nil {
+		ok, err := s.blobExists(ctx, *m.Diff.Blob)
+		if err != nil {
+			return DiffRef{}, nil, false, err
+		}
+		if !ok {
+			return DiffRef{}, nil, false, nil
+		}
+	}
+	for _, f := range m.Files {
+		switch f.State {
+		case FileStateOK, FileStateBinary:
+			if f.Blob == nil {
+				return DiffRef{}, nil, false, nil
+			}
+		}
+		if f.Blob != nil {
+			ok, err := s.blobExists(ctx, *f.Blob)
+			if err != nil {
+				return DiffRef{}, nil, false, err
+			}
+			if !ok {
+				return DiffRef{}, nil, false, nil
+			}
+		}
+	}
+	return m.Diff, append([]FileRef(nil), m.Files...), true, nil
+}
+
+func (s *Service) blobExists(ctx context.Context, hexDigest string) (bool, error) {
+	d, err := blob.ParseDigest(hexDigest)
+	if err != nil {
+		return false, nil
+	}
+	if _, err := s.blobs.Get(ctx, s.org, d); err != nil {
+		if errors.Is(err, blob.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}

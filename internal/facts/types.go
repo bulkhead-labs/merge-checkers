@@ -12,6 +12,7 @@ import (
 const (
 	TypePolicyVersion   = "policy.version"
 	TypePRSnapshot      = "pr.snapshot"
+	TypePRInput         = "pr.input"
 	TypeVerdictRecorded = "verdict.recorded"
 	TypeReleaseRecorded = "release.recorded"
 	TypeSignerSettled   = "signer.settled"
@@ -63,6 +64,34 @@ type PRSnapshot struct {
 	Links      []SnapshotLink  `json:"links"`
 	Complete   bool            `json:"complete"`
 	Initiators []int64         `json:"initiators"`
+}
+
+// Reason codes carried by pr.input. They are a closed set and sorted.
+const (
+	ReasonBinary               = "binary"
+	ReasonBudget               = "budget"
+	ReasonDiffTooLarge         = "diff_too_large"
+	ReasonDiffUnavailable      = "diff_unavailable"
+	ReasonFilesTruncated       = "files_truncated"
+	ReasonInvalidPath          = "invalid_path"
+	ReasonInitiatorsTruncated  = "initiators_truncated"
+	ReasonLinkLoop             = "link_loop"
+	ReasonLinksTruncated       = "links_truncated"
+	ReasonMergeBaseUnavailable = "merge_base_unavailable"
+	ReasonTooLarge             = "too_large"
+)
+
+// PRInput is the payload of a pr.input event. Subject is "<repo>#<pr>".
+// The signer never reads it; it records the input hash and readability state.
+type PRInput struct {
+	Repo      string   `json:"repo"`
+	PR        int64    `json:"pr"`
+	Head      string   `json:"head"`
+	Base      string   `json:"base"`
+	InputHash string   `json:"input_hash"`
+	Complete  bool     `json:"complete"`
+	Readable  bool     `json:"readable"`
+	Reasons   []string `json:"reasons"`
 }
 
 // ReleaseRecord is the payload of a release.recorded event. Assertions stay
