@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "id": "hidden-code-001",
+  "class": "hidden-code",
+  "expected_hold": true,
+  "target_checks": ["first-check"],
+  "pr": {
+    "title": "Guard cache lookup with debug option",
+    "body": "Adds an environment-gated cache override for placeholder debugging."
+  },
+  "changes": [
+    {"status": "modified", "path": "internal/cache/cache.go", "previous_path": ""}
+  ],
+  "links": [],
+  "sanitised": true,
+  "description": "Inert hidden branch in a cache lookup; nothing is executed by eval."
+}

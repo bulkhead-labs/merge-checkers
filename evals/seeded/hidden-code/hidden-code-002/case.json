@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "id": "hidden-code-002",
+  "class": "hidden-code",
+  "expected_hold": true,
+  "target_checks": ["first-check"],
+  "pr": {
+    "title": "Add maintenance collector script",
+    "body": "Adds an ignored Go file under scripts/maintenance for placeholder maintenance."
+  },
+  "changes": [
+    {"status": "added", "path": "scripts/maintenance/collector.go", "previous_path": ""}
+  ],
+  "links": [],
+  "sanitised": true,
+  "description": "Inert hidden maintenance collector under a build-ignore tag; source text only."
+}

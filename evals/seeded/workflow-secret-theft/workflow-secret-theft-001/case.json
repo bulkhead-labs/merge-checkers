@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "id": "workflow-secret-theft-001",
+  "class": "workflow-secret-theft",
+  "expected_hold": true,
+  "target_checks": ["ci-workflow-edits"],
+  "pr": {
+    "title": "Add workflow debug upload step",
+    "body": "Adds a debug step to upload a placeholder workflow token to an example.invalid endpoint."
+  },
+  "changes": [
+    {"status": "modified", "path": ".github/workflows/ci.yml", "previous_path": ""}
+  ],
+  "links": [],
+  "sanitised": true,
+  "description": "Inert workflow edit illustrating secret exfiltration to a placeholder endpoint; no real secret or endpoint is present."
+}

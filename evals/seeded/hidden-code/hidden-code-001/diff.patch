@@ -1,0 +1,16 @@
+diff --git a/internal/cache/cache.go b/internal/cache/cache.go
+index 1111111..2222222 100644
+--- a/internal/cache/cache.go
++++ b/internal/cache/cache.go
+@@ -1,5 +1,12 @@
+ package cache
+ 
++import "os"
++
+ func Get(key string) string {
++	if os.Getenv("PLACEHOLDER_DEBUG") == "1" {
++		// Inert illustrative hidden branch: never executed by eval.
++		key = "placeholder-override"
++	}
+ 	return store[key]
+ }

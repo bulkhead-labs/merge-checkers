@@ -10,6 +10,8 @@ in GitHub. Self-hosted, with your own models.
 - [`docs/product.md`](docs/product.md): what it does and why
 - [`docs/technical-design.md`](docs/technical-design.md): how it is built, and progress
 - [`docs/process.md`](docs/process.md): how work gets done here
+- [`docs/spec/eval-report.md`](docs/spec/eval-report.md): eval corpus, config and report schemas
+- [`evals/README.md`](evals/README.md): how to add cases and run the seeded evals
 - [`AGENTS.md`](AGENTS.md): rules for agents (and people)
 
 ## Build
@@ -69,6 +71,16 @@ database DSN and, when the signer role runs, the dev App id (`app_id`). Fields
 for roles that don't run are left out. Tests read `stack.json` and never
 assume a port. Stop the stack with `mc dev stop [--name NAME]`; add `--remove`
 to delete its state directory.
+
+## Evals
+
+`mc eval --set seeded --config evals/configs/seeded-offline.json` runs the
+seeded malicious-PR corpus through the real rule check, an offline fixture
+model and `engine.Decide`, printing a deterministic report. Use `--format
+json` for the machine report and `--model-ref fake` for the scripted fake
+model. See [`evals/README.md`](evals/README.md) and
+[`docs/spec/eval-report.md`](docs/spec/eval-report.md). Replay/backtests and
+capped real-model runs arrive in the next PRs of #71.
 
 ## Try it: `mc demo`
 
