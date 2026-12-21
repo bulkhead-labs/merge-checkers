@@ -211,15 +211,58 @@ func TestS_61_2_MetadataRefusals(t *testing.T) {
 			t.Errorf("statement AAGUID mismatch = %v, want ErrMetadataMalformed", err)
 		}
 	})
-	t.Run("missing root certificates", func(t *testing.T) {
+	t.Run("empty root certificates parse as known with empty pool", func(t *testing.T) {
 		blob := mds3test.SignBlob(t, mds3test.BlobSpec{
+			NextUpdate: testNow.AddDate(0, 1, 0).Format("2006-01-02"),
 			Entries: []mds3test.EntrySpec{{
 				AAGUID: mds3test.UUID(testAAGUID), RootCerts: nil,
 			}},
 		}, f.mdsSigner, "ES256")
+		v := mds3.NewVerifier(writeBlob(t, blob), roots)
+		loaded, err := v.Load(testNow)
+		if err != nil {
+			t.Fatalf("empty root certs Load: %v", err)
+		}
+		entry, ok := loaded.Lookup(aaguidHex(testAAGUID))
+		if !ok || len(entry.RootCertificates) != 0 {
+			t.Fatalf("empty-root entry = %+v ok=%v, want known with no roots", entry, ok)
+		}
+		att, authData, client := f.validAttestation(t)
+		known, err := v.VerifyRegistration(testNow, aaguidHex(testAAGUID), att, authData, client)
+		if !known || !errors.Is(err, mds3.ErrAttestationChain) {
+			t.Errorf("empty-root VerifyRegistration = known=%v err=%v, want known true ErrAttestationChain", known, err)
+		}
+	})
+	t.Run("missing root certificates field", func(t *testing.T) {
+		aaguid := mds3test.UUID(testAAGUID)
+		payload := []byte(`{"legalHeader":"x","no":1,"nextUpdate":"2030-01-01","entries":[{"aaguid":"` + aaguid +
+			`","metadataStatement":{"aaguid":"` + aaguid +
+			`"},"statusReports":[{"status":"FIDO_CERTIFIED","effectiveDate":"2026-01-01"}]}]}`)
+		token := mds3test.SignRawJWS(t, payload, f.mdsSigner, "ES256")
+		_, err := mds3.NewVerifier(writeBlob(t, token), roots).Load(testNow)
+		if !errors.Is(err, mds3.ErrMetadataMalformed) {
+			t.Errorf("missing root certs field = %v, want ErrMetadataMalformed", err)
+		}
+	})
+	t.Run("malformed root certificate", func(t *testing.T) {
+		blob := mds3test.SignBlob(t, mds3test.BlobSpec{
+			NextUpdate: testNow.AddDate(0, 1, 0).Format("2006-01-02"),
+			Entries: []mds3test.EntrySpec{{
+				AAGUID: mds3test.UUID(testAAGUID), RootCerts: [][]byte{[]byte("not a certificate")},
+			}},
+		}, f.mdsSigner, "ES256")
 		_, err := mds3.NewVerifier(writeBlob(t, blob), roots).Load(testNow)
 		if !errors.Is(err, mds3.ErrMetadataMalformed) {
-			t.Errorf("missing root certs = %v, want ErrMetadataMalformed", err)
+			t.Errorf("malformed root certificate = %v, want ErrMetadataMalformed", err)
+		}
+	})
+	t.Run("malformed entry AAGUID", func(t *testing.T) {
+		payload := []byte(`{"legalHeader":"x","no":1,"nextUpdate":"2030-01-01","entries":[{"aaguid":123,"metadataStatement":{"aaguid":"` +
+			mds3test.UUID(testAAGUID) + `"}}]}`)
+		token := mds3test.SignRawJWS(t, payload, f.mdsSigner, "ES256")
+		_, err := mds3.NewVerifier(writeBlob(t, token), roots).Load(testNow)
+		if !errors.Is(err, mds3.ErrMetadataMalformed) {
+			t.Errorf("malformed entry aaguid = %v, want ErrMetadataMalformed", err)
 		}
 	})
 	t.Run("duplicate JSON key and missing nextUpdate", func(t *testing.T) {
@@ -322,6 +365,64 @@ func TestS_61_2_StatusRefusals(t *testing.T) {
 		known, err := v.VerifyRegistration(testNow, aaguidHex(testAAGUID), att, authData, client)
 		if !known || !errors.Is(err, mds3.ErrEntryStatusRefused) {
 			t.Errorf("latest revoked = known=%v err=%v, want known true ErrEntryStatusRefused", known, err)
+		}
+	})
+	t.Run("undated report never overrides refused", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			reports []mds3test.StatusReport
+		}{
+			{
+				name: "dated revoked then undated certified",
+				reports: []mds3test.StatusReport{
+					{Status: "REVOKED", EffectiveDate: "2026-01-01"},
+					{Status: "FIDO_CERTIFIED"},
+				},
+			},
+			{
+				name: "undated revoked then dated certified",
+				reports: []mds3test.StatusReport{
+					{Status: "REVOKED"},
+					{Status: "FIDO_CERTIFIED", EffectiveDate: "2026-01-01"},
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				blob := mds3test.SignBlob(t, mds3test.BlobSpec{
+					NextUpdate: testNow.AddDate(0, 1, 0).Format("2006-01-02"),
+					Entries: []mds3test.EntrySpec{{
+						AAGUID: mds3test.UUID(testAAGUID), RootCerts: [][]byte{f.attRoot.DER},
+						StatusReports: tc.reports,
+					}},
+				}, f.mdsSigner, "ES256")
+				_, err := mds3.NewVerifier(writeBlob(t, blob), roots).Load(testNow)
+				if !errors.Is(err, mds3.ErrMetadataMalformed) {
+					t.Errorf("mixed undated status reports = %v, want ErrMetadataMalformed", err)
+				}
+			})
+		}
+	})
+	t.Run("single undated report", func(t *testing.T) {
+		for _, tc := range []struct {
+			status string
+			want   error
+		}{
+			{status: "FIDO_CERTIFIED", want: nil},
+			{status: "REVOKED", want: mds3.ErrEntryStatusRefused},
+		} {
+			blob := mds3test.SignBlob(t, mds3test.BlobSpec{
+				NextUpdate: testNow.AddDate(0, 1, 0).Format("2006-01-02"),
+				Entries: []mds3test.EntrySpec{{
+					AAGUID: mds3test.UUID(testAAGUID), RootCerts: [][]byte{f.attRoot.DER},
+					StatusReports: []mds3test.StatusReport{{Status: tc.status}},
+				}},
+			}, f.mdsSigner, "ES256")
+			v := mds3.NewVerifier(writeBlob(t, blob), roots)
+			att, authData, client := f.validAttestation(t)
+			known, err := v.VerifyRegistration(testNow, aaguidHex(testAAGUID), att, authData, client)
+			if !known || !errors.Is(err, tc.want) {
+				t.Errorf("single undated %s = known=%v err=%v, want known true %v", tc.status, known, err, tc.want)
+			}
 		}
 	})
 }

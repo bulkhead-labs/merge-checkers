@@ -7,8 +7,11 @@ import (
 
 // pinnedRootPEM is the public GlobalSign Root R46 CA certificate, the trust
 // anchor for the FIDO MDS3 BLOB signing chain. It is a public root certificate,
-// not FIDO metadata. There is no environment variable or flag to override it;
-// tests inject synthetic roots through NewVerifier.
+// not FIDO metadata. It is a general-purpose root with no FIDO signer leaf
+// pin; that scope and the offline CRL/OCSP limitation are recorded as accepted
+// v0.1 residual risk in docs/spec/mds3-attestation.md. There is no environment
+// variable or flag to override it; tests inject synthetic roots through
+// NewVerifier.
 //
 // Subject: C=BE, O=GlobalSign nv-sa, CN=GlobalSign Root R46
 // Valid:   2019-03-20 to 2046-03-20

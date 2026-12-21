@@ -400,6 +400,12 @@ func parsePayload(payloadRaw []byte) (*Blob, error) {
 		if err != nil {
 			return nil, err
 		}
+		if entry == nil {
+			// Non-WebAuthn entries (U2F/UAF, identified by
+			// attestationCertificateKeyIdentifiers or aaid instead of an
+			// AAGUID) can never match a 16-byte WebAuthn AAGUID; ignore them.
+			continue
+		}
 		if _, dup := entries[entry.AAGUID]; dup {
 			return nil, fmt.Errorf("%w: duplicate AAGUID %s", ErrMetadataMalformed, entry.AAGUID)
 		}
@@ -418,11 +424,18 @@ func parseEntry(raw json.RawMessage) (*Entry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: entry: %v", ErrMetadataMalformed, err)
 	}
-	aaguidRaw, err := requiredString(obj, "aaguid")
+	aaguidRaw, ok := obj["aaguid"]
+	if !ok {
+		// Real MDS3 BLOBs include non-AAGUID entries (U2F/UAF) that use
+		// attestationCertificateKeyIdentifiers or aaid. They can never match a
+		// 16-byte WebAuthn AAGUID, so they are ignored when indexing AAGUIDs.
+		return nil, nil
+	}
+	aaguidRawStr, err := decodeString(aaguidRaw)
 	if err != nil {
 		return nil, fmt.Errorf("%w: entry aaguid: %v", ErrMetadataMalformed, err)
 	}
-	aaguid, err := normalizeAAGUID(aaguidRaw)
+	aaguid, err := normalizeAAGUID(aaguidRawStr)
 	if err != nil {
 		return nil, fmt.Errorf("%w: entry aaguid: %v", ErrMetadataMalformed, err)
 	}
@@ -450,9 +463,11 @@ func parseEntry(raw json.RawMessage) (*Entry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: entry %s attestationRootCertificates: %v", ErrMetadataMalformed, aaguid, err)
 	}
-	if len(rootStrings) == 0 {
-		return nil, fmt.Errorf("%w: entry %s has no attestation root certificates", ErrMetadataMalformed, aaguid)
-	}
+	// A real MDS3 BLOB includes AAGUID entries with an empty
+	// attestationRootCertificates array. Keep the entry indexed and known,
+	// with an empty root pool, so VerifyAttestation fails closed with
+	// ErrAttestationChain when it is selected instead of downgrading it to an
+	// unknown entry (decision 9).
 	rootPool := x509.NewCertPool()
 	rootCerts := make([]*x509.Certificate, 0, len(rootStrings))
 	for _, s := range rootStrings {
@@ -477,6 +492,7 @@ func parseEntry(raw json.RawMessage) (*Entry, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%w: entry %s statusReports: %v", ErrMetadataMalformed, aaguid, err)
 		}
+		multi := len(reports) > 1
 		for _, rawReport := range reports {
 			rm, err := decodeObject(rawReport)
 			if err != nil {
@@ -487,6 +503,7 @@ func parseEntry(raw json.RawMessage) (*Entry, error) {
 				return nil, fmt.Errorf("%w: entry %s status report status: %v", ErrMetadataMalformed, aaguid, err)
 			}
 			var effective time.Time
+			hasEffective := false
 			if edRaw, ok := rm["effectiveDate"]; ok {
 				s, err := decodeString(edRaw)
 				if err != nil {
@@ -496,12 +513,19 @@ func parseEntry(raw json.RawMessage) (*Entry, error) {
 				if err != nil {
 					return nil, fmt.Errorf("%w: entry %s effectiveDate: %v", ErrMetadataMalformed, aaguid, err)
 				}
+				hasEffective = true
 			}
-			// The last report wins by default; where both reports carry an
-			// effective date the later date wins, and a report without a
-			// date falls back to document order (fail closed on a later
-			// undated revocation or compromise).
-			if !entry.hasStatus || entry.latestStatusDate.IsZero() || effective.IsZero() || !effective.Before(entry.latestStatusDate) {
+			// An undated report cannot be ordered against the other reports.
+			// Allow it only as the entry's sole report; a mixed list fails
+			// closed as malformed so an undated report can never override a
+			// refused status and a refused undated report can never be
+			// overridden by a dated accepted one.
+			if multi && !hasEffective {
+				return nil, fmt.Errorf("%w: entry %s status report missing effectiveDate", ErrMetadataMalformed, aaguid)
+			}
+			// The latest dated report wins; on a tie the later array item
+			// wins. A sole undated report is used as-is.
+			if !entry.hasStatus || !effective.Before(entry.latestStatusDate) {
 				entry.latestStatus = status
 				entry.latestStatusDate = effective
 				entry.hasStatus = true

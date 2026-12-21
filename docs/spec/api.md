@@ -586,8 +586,12 @@ github_login, roles}`), `key.enroll` (`{type, person_id}`) and `key.revoke`
 (`checks` with `id/mode/weight/class_weights`, `thresholds` with
 `ordinary/sensitive/privileged`, `release` with
 `required/approvers/allow_initiators/allow_synced_passkeys/aaguids` and
-optional `request_ttl_seconds`, optional `class_paths`/`repos`) plus the
-optional `governance` block (`admins`, `admin_quorum`,
+optional `request_ttl_seconds`, optional `class_paths`/`repos`).
+`release.aaguids` entries are compared exactly and case-sensitively against
+the credential's 32-lowercase-hex AAGUID (`credential.enrolled.aaguid`);
+operators must write MDS3's hyphenated UUIDs in 32-lowercase-hex form, and
+UUID-form or uppercase entries never match and fail closed. `PolicyDocument`
+also carries the optional `governance` block (`admins`, `admin_quorum`,
 `enrollment_delay_seconds`, `change_delay_seconds`). `engine.Policy` carries
 that optional `governance` block itself; `omitempty` on the whole block keeps
 existing policy bytes and hashes unchanged. Numeric fields are pointers to

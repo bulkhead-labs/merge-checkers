@@ -8,6 +8,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -256,6 +257,93 @@ func TestS_61_1_AllowedStatusesAndLatestReport(t *testing.T) {
 	entry, _ := loaded.Lookup(aaguidHex(testAAGUID))
 	if err := entry.CheckStatus(); err != nil {
 		t.Errorf("latest certification after earlier revocation refused: %v", err)
+	}
+}
+
+func TestS_61_1_MixedBlobEntriesAndCrossSignedRootChain(t *testing.T) {
+	rootNotBefore := testNow.AddDate(-1, 0, 0)
+	rootNotAfter := testNow.AddDate(1, 0, 0)
+	mdsRoot := mds3test.NewRoot(t, "Synthetic Pinned MDS Root", rootNotBefore, rootNotAfter)
+	oldRoot := mds3test.NewRoot(t, "Synthetic Old MDS Root", rootNotBefore, rootNotAfter)
+	crossSignedRoot := oldRoot.CrossSignRoot(t, mdsRoot)
+	mdsInter := mdsRoot.Issue(t, mds3test.IssueOptions{
+		CN: "Synthetic MDS Signing Intermediate", IsCA: true,
+		NotBefore: testNow.AddDate(0, -1, 0), NotAfter: testNow.AddDate(0, 1, 0),
+	})
+	mdsSigner := mdsInter.Issue(t, mds3test.IssueOptions{
+		CN:        "Synthetic MDS Signer Leaf",
+		NotBefore: testNow.AddDate(0, -1, 0), NotAfter: testNow.AddDate(0, 1, 0),
+	})
+	attInter := mdsRoot.Issue(t, mds3test.IssueOptions{
+		CN: "Synthetic Attestation Intermediate", IsCA: true,
+		NotBefore: testNow.AddDate(0, -1, 0), NotAfter: testNow.AddDate(0, 1, 0),
+	})
+	leaf := attInter.Issue(t, mds3test.IssueOptions{
+		CN: "Synthetic Attestation Leaf", AAGUID: &testAAGUID,
+		NotBefore: testNow.AddDate(0, -1, 0), NotAfter: testNow.AddDate(0, 1, 0),
+	})
+	emptyRootAAGUID := [16]byte{0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xdb, 0xdc, 0xdd, 0xde, 0xdf, 0xe0}
+	emptyRootLeaf := attInter.Issue(t, mds3test.IssueOptions{
+		CN: "Synthetic Empty-Root Attestation Leaf", AAGUID: &emptyRootAAGUID,
+		NotBefore: testNow.AddDate(0, -1, 0), NotAfter: testNow.AddDate(0, 1, 0),
+	})
+
+	// Mirrors the real unmodified FIDO MDS3 BLOB shape: a non-AAGUID (U2F/UAF)
+	// entry, an AAGUID entry with an empty attestationRootCertificates array,
+	// and normal AAGUID entries in one signed bundle, with the JWS x5c chain
+	// containing a cross-signed root certificate (leaf -> intermediate ->
+	// cross-signed root).
+	blob := mds3test.SignBlob(t, mds3test.BlobSpec{
+		No:         312,
+		NextUpdate: testNow.AddDate(0, 1, 0).Format("2006-01-02"),
+		Entries: []mds3test.EntrySpec{
+			{OmitPayloadAAGUID: true, RootCerts: [][]byte{mdsRoot.DER}},
+			{AAGUID: mds3test.UUID(emptyRootAAGUID), RootCerts: nil},
+			{AAGUID: mds3test.UUID(testAAGUID), RootCerts: [][]byte{mdsRoot.DER}},
+		},
+	}, mdsSigner, "ES256", mdsInter.DER, crossSignedRoot.DER)
+	v := mds3.NewVerifier(writeBlob(t, blob), mds3test.Pool(mdsRoot))
+	loaded, err := v.Load(testNow)
+	if err != nil {
+		t.Fatalf("Load mixed bundle with cross-signed root chain: %v", err)
+	}
+	if _, ok := loaded.Lookup(aaguidHex(unknownAAGUID)); ok {
+		t.Error("unknown AAGUID unexpectedly present")
+	}
+	emptyRootEntry, ok := loaded.Lookup(aaguidHex(emptyRootAAGUID))
+	if !ok || emptyRootEntry.AAGUID != aaguidHex(emptyRootAAGUID) || len(emptyRootEntry.RootCertificates) != 0 {
+		t.Fatalf("empty-root entry = %+v ok=%v, want known with no roots", emptyRootEntry, ok)
+	}
+	if status, ok := emptyRootEntry.Status(); !ok || status != "FIDO_CERTIFIED" {
+		t.Errorf("empty-root entry status = %q ok=%v", status, ok)
+	}
+	if err := emptyRootEntry.CheckStatus(); err != nil {
+		t.Errorf("empty-root entry status refused: %v", err)
+	}
+
+	clientData := []byte(`{"type":"webauthn.create","challenge":"synthetic","origin":"https://gate.example.com"}`)
+	// A known AAGUID with an empty root pool must not downgrade to an unknown
+	// decision-9 pass: selecting it fails closed with ErrAttestationChain.
+	att, authData, client := makeAttestation(t, mds3.AlgES256,
+		[][]byte{emptyRootLeaf.DER, attInter.DER, crossSignedRoot.DER},
+		emptyRootLeaf.Key, emptyRootAAGUID, clientData)
+	known, err := v.VerifyRegistration(testNow, aaguidHex(emptyRootAAGUID), att, authData, client)
+	if !known || !errors.Is(err, mds3.ErrAttestationChain) {
+		t.Errorf("empty-root AAGUID = known=%v err=%v, want known true ErrAttestationChain", known, err)
+	}
+
+	// Normal entries in the mixed bundle still verify, including an attestation
+	// x5c chain carrying the cross-signed root (leaf -> intermediate ->
+	// cross-signed root).
+	testEntry, ok := loaded.Lookup(aaguidHex(testAAGUID))
+	if !ok || len(testEntry.RootCertificates) != 1 {
+		t.Fatalf("normal entry = %+v ok=%v", testEntry, ok)
+	}
+	att, authData, client = makeAttestation(t, mds3.AlgES256,
+		[][]byte{leaf.DER, attInter.DER, crossSignedRoot.DER}, leaf.Key, testAAGUID, clientData)
+	known, err = v.VerifyRegistration(testNow, aaguidHex(testAAGUID), att, authData, client)
+	if err != nil || !known {
+		t.Errorf("normal entry with cross-signed root chain = known=%v err=%v, want known true nil", known, err)
 	}
 }
 

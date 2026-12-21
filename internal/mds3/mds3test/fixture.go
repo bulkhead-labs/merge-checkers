@@ -68,6 +68,43 @@ func (p *Cert) Issue(t testing.TB, opts IssueOptions) *Cert {
 	return newCert(t, p, opts)
 }
 
+// CrossSignRoot creates a certificate carrying root's subject, public key,
+// validity, key usage and CA constraints signed by p (a different root),
+// modeling a cross-signed root certificate in an x5c chain.
+func (p *Cert) CrossSignRoot(t testing.TB, root *Cert) *Cert {
+	t.Helper()
+	if p == nil || root == nil {
+		t.Fatal("mds3test: CrossSignRoot needs signer and root")
+	}
+	serialBytes := make([]byte, 16)
+	if _, err := rand.Read(serialBytes); err != nil {
+		t.Fatalf("mds3test: serial: %v", err)
+	}
+	serial := new(big.Int).SetBytes(serialBytes)
+	if serial.Sign() == 0 {
+		serial = big.NewInt(1)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          serial,
+		Subject:               root.Cert.Subject,
+		NotBefore:             root.Cert.NotBefore,
+		NotAfter:              root.Cert.NotAfter,
+		KeyUsage:              root.Cert.KeyUsage,
+		BasicConstraintsValid: true,
+		IsCA:                  root.Cert.IsCA,
+		SubjectKeyId:          root.Cert.SubjectKeyId,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, p.Cert, root.Cert.PublicKey, p.Key)
+	if err != nil {
+		t.Fatalf("mds3test: cross-sign root: %v", err)
+	}
+	parsed, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatalf("mds3test: parse cross-signed root: %v", err)
+	}
+	return &Cert{Cert: parsed, DER: der, Key: root.Key}
+}
+
 func newCert(t testing.TB, parent *Cert, opts IssueOptions) *Cert {
 	t.Helper()
 	if opts.NotBefore.IsZero() || opts.NotAfter.IsZero() || !opts.NotAfter.After(opts.NotBefore) {
@@ -188,12 +225,16 @@ type StatusReport struct {
 
 // EntrySpec describes one synthetic metadata entry. Nil StatusReports means a
 // default FIDO_CERTIFIED report; nil RootCerts means an empty list.
+// OmitPayloadAAGUID builds a non-WebAuthn (U2F/UAF-shaped) entry identified by
+// attestationCertificateKeyIdentifiers instead of a payload aaguid, mirroring
+// the non-AAGUID entries in a real MDS3 BLOB.
 type EntrySpec struct {
 	AAGUID            string
 	MetadataAAGUID    string
 	RootCerts         [][]byte
 	StatusReports     []StatusReport
 	OmitStatusReports bool
+	OmitPayloadAAGUID bool
 }
 
 // BlobSpec describes a synthetic MDS3 BLOB payload.
@@ -220,10 +261,41 @@ func BuildPayload(t testing.TB, spec BlobSpec) []byte {
 		next = "2030-01-01"
 	}
 	entries := make([]map[string]any, 0, len(spec.Entries))
+	appendReports := func(entry map[string]any, e EntrySpec) {
+		if e.OmitStatusReports {
+			return
+		}
+		reports := e.StatusReports
+		if reports == nil {
+			reports = []StatusReport{{Status: "FIDO_CERTIFIED", EffectiveDate: "2026-01-01"}}
+		}
+		encoded := make([]map[string]any, 0, len(reports))
+		for _, r := range reports {
+			m := map[string]any{"status": r.Status}
+			if r.EffectiveDate != "" {
+				m["effectiveDate"] = r.EffectiveDate
+			}
+			encoded = append(encoded, m)
+		}
+		entry["statusReports"] = encoded
+	}
 	for _, e := range spec.Entries {
 		roots := make([]string, 0, len(e.RootCerts))
 		for _, der := range e.RootCerts {
 			roots = append(roots, base64.StdEncoding.EncodeToString(der))
+		}
+		if e.OmitPayloadAAGUID {
+			keyID := "synthetic-attestation-certificate-key-identifier"
+			entry := map[string]any{
+				"attestationCertificateKeyIdentifiers": []string{keyID},
+				"metadataStatement": map[string]any{
+					"attestationCertificateKeyIdentifiers": []string{keyID},
+					"attestationRootCertificates":          roots,
+				},
+			}
+			appendReports(entry, e)
+			entries = append(entries, entry)
+			continue
 		}
 		metaAAGUID := e.MetadataAAGUID
 		if metaAAGUID == "" {
@@ -236,21 +308,7 @@ func BuildPayload(t testing.TB, spec BlobSpec) []byte {
 				"attestationRootCertificates": roots,
 			},
 		}
-		if !e.OmitStatusReports {
-			reports := e.StatusReports
-			if reports == nil {
-				reports = []StatusReport{{Status: "FIDO_CERTIFIED", EffectiveDate: "2026-01-01"}}
-			}
-			encoded := make([]map[string]any, 0, len(reports))
-			for _, r := range reports {
-				m := map[string]any{"status": r.Status}
-				if r.EffectiveDate != "" {
-					m["effectiveDate"] = r.EffectiveDate
-				}
-				encoded = append(encoded, m)
-			}
-			entry["statusReports"] = encoded
-		}
+		appendReports(entry, e)
 		entries = append(entries, entry)
 	}
 	payload := map[string]any{

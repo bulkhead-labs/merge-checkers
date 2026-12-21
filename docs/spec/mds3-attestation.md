@@ -60,12 +60,20 @@ expiry against the verification clock on every call.
 - The payload must be strict UTF-8 JSON with no duplicate keys anywhere in the
   tree, and must have a non-empty `legalHeader`, integer `no >= 1`, a
   `nextUpdate` date in `YYYY-MM-DD` form, and an `entries` array. Each entry
-  needs a parseable UUID AAGUID (normalized to 32 lowercase hex), a
-  `metadataStatement` object whose `aaguid` equals the entry's AAGUID, and a
-  non-empty `attestationRootCertificates` array of base64 DER certificates
-  that all parse. Duplicate entry AAGUIDs, malformed JSON, wrong types or
-  invalid certificates are `ErrMetadataMalformed`. Any structural or signature
-  failure fails the whole bundle closed.
+  must be a JSON object. Entries without a payload `aaguid` (real MDS3
+  U2F/UAF entries use `attestationCertificateKeyIdentifiers` or `aaid`) are
+  ignored when indexing AAGUIDs because they can never match a 16-byte
+  WebAuthn AAGUID. Entries with a payload `aaguid` need a parseable UUID
+  AAGUID (normalized to 32 lowercase hex), a `metadataStatement` object whose
+  `aaguid` equals the entry's AAGUID, and an `attestationRootCertificates`
+  array of base64 DER certificates that all parse. An empty
+  `attestationRootCertificates` array is allowed: the entry stays indexed and
+  **known** with an empty root pool, so selecting it fails closed with
+  `ErrAttestationChain` in `VerifyAttestation` instead of downgrading it to an
+  unknown entry (decision 9). A missing `attestationRootCertificates` field,
+  duplicate entry AAGUIDs, metadataStatement AAGUID mismatch, malformed JSON,
+  wrong types or invalid certificates are `ErrMetadataMalformed`. Any
+  structural or signature failure fails the whole bundle closed.
 - `nextUpdate` is parsed as `YYYY-MM-DD 00:00:00 UTC`. It must be strictly after
   the verification clock; equal or earlier is `ErrMetadataExpired`.
 
@@ -73,11 +81,29 @@ Failure sentinels are distinct: `ErrMetadataMissing`, `ErrMetadataRead`,
 `ErrMetadataTooLarge`, `ErrMetadataMalformed`, `ErrMetadataAlgorithm`,
 `ErrMetadataTrust`, `ErrMetadataSignature` and `ErrMetadataExpired`.
 
+### Trust anchor scope and residual risk
+
+The pinned trust anchor is the public, general-purpose GlobalSign Root R46
+certificate as FIDO publishes it. No leaf issuer/subject or signer-key pin is
+applied beyond the JWS chain checks above (non-CA leaf with `digitalSignature`
+key usage, `ES256`/`RS256`, valid at the verification clock), so any
+certificate chaining to that root and satisfying the JWS shape could sign a
+BLOB file. Exposure is bounded because the BLOB is an operator-supplied,
+read-only local file bundled under the FIDO Metadata Usage Terms and is never
+downloaded at runtime. Offline CRL/OCSP is not checked for the BLOB signing
+chain or attestation chains; MDS3 status reports and `nextUpdate` expiry cover
+revocation at this layer. Pinning FIDO's signer certificate or leaf identity is
+deferred until FIDO publishes a stable long-lived one; this residual risk is
+accepted for v0.1.
+
 ## Entry status rules
 
 Each entry's `statusReports` array is scanned and the latest report wins
-(latest `effectiveDate`; later array item on a tie, and when either report has
-no `effectiveDate` the later array item wins). The latest status must be
+(latest `effectiveDate`; later array item on a tie). An entry with more than
+one status report must date every report: an undated report alongside other
+reports is `ErrMetadataMalformed`, so an undated report can never override a
+refused status and a refused undated report can never be overridden by a dated
+accepted one. A single undated report is used as-is. The latest status must be
 a known MDS3 status and must not be one of:
 
 - `REVOKED`
@@ -134,7 +160,12 @@ No partial acceptance is allowed.
 
 The gate applies only when a verified policy exists with a non-empty
 `release.aaguids` allowlist. An empty allowlist (including bootstrap and
-default installs) needs no metadata and behaves as before.
+default installs) needs no metadata and behaves as before. Allowlist entries
+are matched exactly and case-sensitively as strings against the credential's
+32-lowercase-hex AAGUID (`credential.enrolled.aaguid`); operators must write
+MDS3's hyphenated UUIDs in 32-lowercase-hex form. UUID-form or uppercase
+entries never match and fail closed (policy validation does not normalize
+entries).
 
 - **`redeemEnrollInvite`** returns `WebAuthnCreationOptions.attestation:
   "direct"` when the current verified policy has a non-empty

@@ -46,6 +46,9 @@ func (e *Entry) VerifyAttestation(now time.Time, att Attestation, authData, clie
 	if e == nil {
 		return fmt.Errorf("%w: no metadata entry", ErrAttestationChain)
 	}
+	if e.roots == nil || len(e.roots.Subjects()) == 0 {
+		return fmt.Errorf("%w: metadata entry has no attestation root certificates", ErrAttestationChain)
+	}
 	if att.Malformed {
 		return fmt.Errorf("%w: statement fields have unexpected types", ErrAttestationMalformed)
 	}
@@ -96,9 +99,6 @@ func (e *Entry) VerifyAttestation(now time.Time, att Attestation, authData, clie
 	}
 	if err := verifyAttestationSignature(leaf, att.Alg, authData, clientDataJSON, att.Signature); err != nil {
 		return err
-	}
-	if e.roots == nil || len(e.roots.Subjects()) == 0 {
-		return fmt.Errorf("%w: metadata entry has no attestation root certificates", ErrAttestationChain)
 	}
 	inter := x509.NewCertPool()
 	for _, cert := range certs[1:] {
