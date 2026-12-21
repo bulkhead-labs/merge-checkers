@@ -16,10 +16,12 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/flow"
+	"github.com/bulkhead-labs/merge-checkers/internal/release"
 )
 
 func httpProjectors() []events.Projector {
-	return append(flow.Projectors(), api.TokenProjector{})
+	ps := append(flow.Projectors(), api.TokenProjector{})
+	return append(ps, release.Projectors()...)
 }
 
 func appendHTTPApp(t *testing.T, ctx context.Context, pool *pgxpool.Pool, org string, drafts ...events.Draft) []events.Event {
@@ -54,24 +56,27 @@ func seedHTTPPolicy(t *testing.T, ctx context.Context, appPool *pgxpool.Pool, or
 }
 
 type httpDecisionOpts struct {
-	Org         string
-	Repo        string
-	PR          int64
-	Head        string
-	Base        string
-	Policy      engine.Policy
-	PolicyHash  string
-	Path        string
-	Outcome     engine.Outcome
-	VerdictKind engine.VerdictKind
-	Recorded    bool
-	Settle      bool
-	Conclusion  string
-	CheckRunID  int64
-	Reasons     []engine.Reason
-	Provider    string
-	Model       string
-	SkipVerdict bool
+	Org                string
+	Repo               string
+	PR                 int64
+	Head               string
+	Base               string
+	Policy             engine.Policy
+	PolicyHash         string
+	Path               string
+	Outcome            engine.Outcome
+	VerdictKind        engine.VerdictKind
+	VerdictAt          int64
+	Recorded           bool
+	Settle             bool
+	Conclusion         string
+	CheckRunID         int64
+	Reasons            []engine.Reason
+	Provider           string
+	Model              string
+	SkipVerdict        bool
+	Initiators         []int64
+	InitiatorsComplete bool
 }
 
 func seedHTTPDecision(t *testing.T, ctx context.Context, appPool, signerPool *pgxpool.Pool, opts httpDecisionOpts) (decisionID string) {
@@ -98,6 +103,12 @@ func seedHTTPDecision(t *testing.T, ctx context.Context, appPool, signerPool *pg
 	if opts.Path == "" {
 		opts.Path = "docs/readme.md"
 	}
+	if opts.VerdictAt == 0 {
+		opts.VerdictAt = 100
+	}
+	if opts.Initiators == nil {
+		opts.Initiators = []int64{101}
+	}
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d/%s", opts.Org, opts.Repo, opts.PR, opts.Head)))
 	inputHash := hex.EncodeToString(sum[:])
 	key := engine.Key{Org: opts.Org, Repo: opts.Repo, Head: opts.Head, Base: opts.Base, PolicyHash: opts.PolicyHash}
@@ -116,10 +127,11 @@ func seedHTTPDecision(t *testing.T, ctx context.Context, appPool, signerPool *pg
 			Subject: fmt.Sprintf("%s#%d", opts.Repo, opts.PR),
 			Payload: facts.PRSnapshot{
 				Repo: opts.Repo, PR: opts.PR, Head: opts.Head, Base: opts.Base,
-				Entries:    []facts.SnapshotEntry{{Status: "modified", Path: opts.Path}},
-				Links:      []facts.SnapshotLink{},
-				Complete:   true,
-				Initiators: []int64{101},
+				Entries:            []facts.SnapshotEntry{{Status: "modified", Path: opts.Path}},
+				Links:              []facts.SnapshotLink{},
+				Complete:           true,
+				Initiators:         opts.Initiators,
+				InitiatorsComplete: opts.InitiatorsComplete,
 			},
 		},
 		events.Draft{
@@ -175,7 +187,7 @@ func seedHTTPDecision(t *testing.T, ctx context.Context, appPool, signerPool *pg
 				Type:    facts.TypeVerdictRecorded,
 				Actor:   "worker",
 				Subject: decisionID,
-				Payload: engine.Verdict{Check: checkID, Decision: decisionID, Kind: opts.VerdictKind, At: 100, Run: runID},
+				Payload: engine.Verdict{Check: checkID, Decision: decisionID, Kind: opts.VerdictKind, At: opts.VerdictAt, Run: runID},
 			},
 		)
 	}

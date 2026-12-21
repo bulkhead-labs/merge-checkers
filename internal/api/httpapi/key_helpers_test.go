@@ -52,6 +52,7 @@ type httpWorldOpts struct {
 	BackupEligible bool
 	UsableAfter    int64
 	CounterStep    uint32
+	AAGUID         [16]byte
 }
 
 type httpKeyWorld struct {
@@ -77,7 +78,7 @@ func seedHTTPKeyWorld(t *testing.T, ctx context.Context, app *pgxpool.Pool, org 
 	if len(opts.Roles) == 0 {
 		opts.Roles = []string{"admin"}
 	}
-	auth, err := webauthntest.New(webauthntest.Options{UV: true, UP: true, CounterStep: opts.CounterStep, BackupEligible: opts.BackupEligible})
+	auth, err := webauthntest.New(webauthntest.Options{UV: true, UP: true, CounterStep: opts.CounterStep, BackupEligible: opts.BackupEligible, AAGUID: opts.AAGUID})
 	if err != nil {
 		t.Fatalf("webauthntest.New: %v", err)
 	}
@@ -130,6 +131,114 @@ func seedHTTPKeyWorld(t *testing.T, ctx context.Context, app *pgxpool.Pool, org 
 		auth:         auth,
 		githubLogin:  opts.GitHubLogin,
 		githubID:     opts.GitHubID,
+		backup:       opts.BackupEligible,
+	}
+}
+
+// seedExtraHTTPKeyPerson adds another person and credential to an org whose
+// relying party is already configured.
+func seedExtraHTTPKeyPerson(t *testing.T, ctx context.Context, app *pgxpool.Pool, org, rpID, origin string, opts httpWorldOpts) httpKeyWorld {
+	t.Helper()
+	if len(opts.Roles) == 0 {
+		opts.Roles = []string{"admin"}
+	}
+	auth, err := webauthntest.New(webauthntest.Options{UV: true, UP: true, CounterStep: opts.CounterStep, BackupEligible: opts.BackupEligible, AAGUID: opts.AAGUID})
+	if err != nil {
+		t.Fatalf("webauthntest.New: %v", err)
+	}
+	reg, err := auth.MakeCredential(rpID, origin, []byte("registration-challenge-00000000000"), []byte("user-handle"))
+	if err != nil {
+		t.Fatalf("MakeCredential: %v", err)
+	}
+	credentialID := base64.RawURLEncoding.EncodeToString(reg.CredentialID)
+	personID, err := keys.NewPersonID()
+	if err != nil {
+		t.Fatalf("NewPersonID: %v", err)
+	}
+	tx, err := app.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin seed: %v", err)
+	}
+	defer tx.Rollback(context.Background())
+	writer := keys.NewWriter(nil)
+	if _, err := writer.AddPerson(ctx, tx, org, "init", personID, opts.Roles); err != nil {
+		t.Fatalf("AddPerson: %v", err)
+	}
+	if opts.GitHubLogin != "" {
+		if _, err := writer.LinkGitHub(ctx, tx, org, "init", personID, opts.GitHubLogin, opts.GitHubID); err != nil {
+			t.Fatalf("LinkGitHub: %v", err)
+		}
+	}
+	if _, err := writer.EnrollCredential(ctx, tx, org, "init", facts.CredentialEnrolled{
+		CredentialID:   credentialID,
+		PersonID:       personID,
+		Alg:            facts.AlgES256,
+		PublicKey:      base64.RawURLEncoding.EncodeToString(reg.SPKI),
+		AAGUID:         hex.EncodeToString(reg.AAGUID[:]),
+		BackupEligible: opts.BackupEligible,
+		UsableAfter:    opts.UsableAfter,
+	}); err != nil {
+		t.Fatalf("EnrollCredential: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit seed: %v", err)
+	}
+	return httpKeyWorld{
+		org:          org,
+		rpID:         rpID,
+		origin:       origin,
+		personID:     personID,
+		credentialID: credentialID,
+		auth:         auth,
+		githubLogin:  opts.GitHubLogin,
+		githubID:     opts.GitHubID,
+		backup:       opts.BackupEligible,
+	}
+}
+
+// addHTTPCredentialForPerson enrolls one more credential (key) for an
+// existing person; the returned world signs with the new authenticator and
+// carries the person's GitHub identity.
+func addHTTPCredentialForPerson(t *testing.T, ctx context.Context, app *pgxpool.Pool, org, rpID, origin, personID, login string, ghID int64, opts httpWorldOpts) httpKeyWorld {
+	t.Helper()
+	auth, err := webauthntest.New(webauthntest.Options{UV: true, UP: true, CounterStep: opts.CounterStep, BackupEligible: opts.BackupEligible, AAGUID: opts.AAGUID})
+	if err != nil {
+		t.Fatalf("webauthntest.New: %v", err)
+	}
+	reg, err := auth.MakeCredential(rpID, origin, []byte("registration-challenge-00000000000"), []byte("user-handle"))
+	if err != nil {
+		t.Fatalf("MakeCredential: %v", err)
+	}
+	credentialID := base64.RawURLEncoding.EncodeToString(reg.CredentialID)
+	tx, err := app.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin seed: %v", err)
+	}
+	defer tx.Rollback(context.Background())
+	writer := keys.NewWriter(nil)
+	if _, err := writer.EnrollCredential(ctx, tx, org, "init", facts.CredentialEnrolled{
+		CredentialID:   credentialID,
+		PersonID:       personID,
+		Alg:            facts.AlgES256,
+		PublicKey:      base64.RawURLEncoding.EncodeToString(reg.SPKI),
+		AAGUID:         hex.EncodeToString(reg.AAGUID[:]),
+		BackupEligible: opts.BackupEligible,
+		UsableAfter:    opts.UsableAfter,
+	}); err != nil {
+		t.Fatalf("EnrollCredential: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit seed: %v", err)
+	}
+	return httpKeyWorld{
+		org:          org,
+		rpID:         rpID,
+		origin:       origin,
+		personID:     personID,
+		credentialID: credentialID,
+		auth:         auth,
+		githubLogin:  login,
+		githubID:     ghID,
 		backup:       opts.BackupEligible,
 	}
 }

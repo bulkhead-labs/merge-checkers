@@ -30,6 +30,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/pgtest"
 	"github.com/bulkhead-labs/merge-checkers/internal/policystore"
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
+	"github.com/bulkhead-labs/merge-checkers/internal/release"
 	"github.com/bulkhead-labs/merge-checkers/internal/secrets/appkey"
 	"github.com/bulkhead-labs/merge-checkers/internal/signer"
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
@@ -94,7 +95,7 @@ type flowEnv struct {
 
 type flowSettler struct{ client *signer.Client }
 
-func (s flowSettler) Settle(ctx context.Context, req flow.SettleArgs) error {
+func (s flowSettler) Settle(ctx context.Context, req flow.SettleTarget) error {
 	_, err := s.client.Settle(ctx, signer.SettleRequest{
 		Org: req.Org, Repo: req.Repo, PR: req.PR, Head: req.Head, Base: req.Base,
 		PolicyHash: req.PolicyHash, DecisionID: req.DecisionID,
@@ -169,7 +170,7 @@ func newEnv(t *testing.T, opts flowOptions) *flowEnv {
 	if err != nil {
 		t.Fatalf("queue.NewProducer: %v", err)
 	}
-	flowLog := events.NewLog(flow.Projectors()...)
+	flowLog := events.NewLog(append(flow.Projectors(), release.Projectors()...)...)
 	flowSvc, err := flow.NewService(flow.Options{
 		Pool:        appPool,
 		Producer:    producer,

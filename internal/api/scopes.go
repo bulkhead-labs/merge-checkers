@@ -206,6 +206,7 @@ var operationScopes = map[string]Operation{
 		Path:        "/v1/release-requests",
 		BearerScope: ScopePropose,
 		Session:     true,
+		Implemented: true,
 	},
 	"GetReleaseRequest": {
 		ID:          "getReleaseRequest",
@@ -213,6 +214,7 @@ var operationScopes = map[string]Operation{
 		Path:        "/v1/release-requests/{request_id}",
 		BearerScope: ScopeRead,
 		Session:     true,
+		Implemented: true,
 	},
 	"ApproveReleaseRequest": {
 		ID:             "approveReleaseRequest",
@@ -220,6 +222,7 @@ var operationScopes = map[string]Operation{
 		Path:           "/v1/release-requests/{request_id}/approve",
 		Session:        true,
 		FreshAssertion: true,
+		Implemented:    true,
 	},
 	"CreateProposal": {
 		ID:          "createProposal",

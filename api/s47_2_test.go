@@ -30,6 +30,9 @@ func TestS_47_2_UnbackedOperationsDeclareNotImplemented(t *testing.T) {
 		"finishEnrollGitHubLink": true,
 		"redeemEnrollInvite":     true,
 		"finishEnroll":           true,
+		"createReleaseRequest":   true,
+		"getReleaseRequest":      true,
+		"approveReleaseRequest":  true,
 	}
 	ops := specOperations(t)
 	if len(ops) != 22 {

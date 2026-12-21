@@ -17,6 +17,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/enroll"
 	"github.com/bulkhead-labs/merge-checkers/internal/github"
+	"github.com/bulkhead-labs/merge-checkers/internal/queue"
 	"github.com/bulkhead-labs/merge-checkers/internal/webui"
 )
 
@@ -53,6 +54,9 @@ type Options struct {
 	EnrollChallengeTTL time.Duration
 	// OAuthCookieTTL is how long the sealed __Host-mc_oauth cookie lives.
 	OAuthCookieTTL time.Duration
+	// Producer enqueues flow jobs (decision.combine on release approval).
+	// Tests pass a real queue producer; nil makes approvals fail closed 500.
+	Producer *queue.Client
 }
 
 // DefaultOptions returns the production defaults: poll every 1s, keepalive
@@ -124,7 +128,7 @@ type Server struct {
 func NewServer(pool *pgxpool.Pool, opts Options) *Server {
 	opts = opts.withDefaults()
 	return &Server{
-		service:       api.NewServiceWithClock(pool, opts.Now),
+		service:       api.NewServiceWithOptions(pool, api.Options{Now: opts.Now, Producer: opts.Producer}),
 		signIn:        api.NewSignInService(pool, api.SignInOptions{Now: opts.Now, SessionTTL: opts.SessionTTL, ChallengeTTL: opts.SignInChallengeTTL}),
 		enroll:        enroll.NewService(pool, enroll.Options{Now: opts.Now, OAuth: opts.OAuth, InviteTTL: opts.InviteTTL, ChallengeTTL: opts.EnrollChallengeTTL, OAuthCookieTTL: opts.OAuthCookieTTL}),
 		authenticator: api.NewAuthenticatorWithClock(pool, opts.Now),

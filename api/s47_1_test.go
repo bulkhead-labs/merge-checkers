@@ -33,9 +33,9 @@ var s471Expected = map[string]s471Op{
 	"listKeys":  {"get", "/keys", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "internal", "not_implemented"}},
 	"revokeKey": {"post", "/keys/{credential_id}/revoke", "session", false, []string{"unauthenticated", "insufficient_scope", "forbidden", "invalid_parameter", "not_found", "invalid_state", "conflict", "internal", "not_implemented"}},
 
-	"createReleaseRequest":  {"post", "/release-requests", "bearer:propose,session", false, []string{"unauthenticated", "insufficient_scope", "forbidden", "invalid_parameter", "not_found", "invalid_state", "conflict", "internal", "not_implemented"}},
-	"getReleaseRequest":     {"get", "/release-requests/{request_id}", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "not_found", "internal", "not_implemented"}},
-	"approveReleaseRequest": {"post", "/release-requests/{request_id}/approve", "session", true, []string{"unauthenticated", "insufficient_scope", "forbidden", "invalid_parameter", "not_found", "invalid_state", "conflict", "internal", "not_implemented"}},
+	"createReleaseRequest":  {"post", "/release-requests", "bearer:propose,session", false, []string{"unauthenticated", "insufficient_scope", "forbidden", "invalid_parameter", "not_found", "invalid_state", "conflict", "chain_invalid", "internal"}},
+	"getReleaseRequest":     {"get", "/release-requests/{request_id}", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "not_found", "chain_invalid", "internal"}},
+	"approveReleaseRequest": {"post", "/release-requests/{request_id}/approve", "session", true, []string{"unauthenticated", "insufficient_scope", "forbidden", "invalid_parameter", "not_found", "invalid_state", "conflict", "chain_invalid", "internal"}},
 
 	"createProposal":  {"post", "/proposals", "bearer:propose,session", false, []string{"unauthenticated", "insufficient_scope", "forbidden", "invalid_parameter", "invalid_state", "conflict", "internal", "not_implemented"}},
 	"listProposals":   {"get", "/proposals", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "invalid_cursor", "internal", "not_implemented"}},

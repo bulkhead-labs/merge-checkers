@@ -1,0 +1,965 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/changeclass"
+	"github.com/bulkhead-labs/merge-checkers/internal/engine"
+	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/flow"
+	"github.com/bulkhead-labs/merge-checkers/internal/jcs"
+	"github.com/bulkhead-labs/merge-checkers/internal/keys"
+	"github.com/bulkhead-labs/merge-checkers/internal/release"
+	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
+	"github.com/bulkhead-labs/merge-checkers/internal/webauthn"
+)
+
+const (
+	idempotencyCreateReleaseRequest  = "createReleaseRequest"
+	idempotencyApproveReleaseRequest = "approveReleaseRequest"
+)
+
+func validReleaseRequestID(id string) bool {
+	return facts.ValidateReleaseRequestID(id) == nil
+}
+
+func validDecisionID(id string) bool {
+	return facts.ValidLowerHex(id, 64)
+}
+
+func validIdempotencyKey(key string) bool {
+	if key == "" {
+		return true
+	}
+	if len(key) < 1 || len(key) > 128 || !utf8.ValidString(key) {
+		return false
+	}
+	for _, r := range key {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func lockOrgHead(ctx context.Context, tx pgx.Tx, org string) error {
+	var seq int64
+	var hash []byte
+	var writer string
+	if err := tx.QueryRow(ctx,
+		`SELECT seq, hash, writer FROM public.mc_lock_head($1::text)`, org,
+	).Scan(&seq, &hash, &writer); err != nil {
+		return fmt.Errorf("api: lock org head: %w", err)
+	}
+	return nil
+}
+
+func releaseRequestHash(decisionID string) ([32]byte, error) {
+	b, err := jcs.Marshal(struct {
+		DecisionID string `json:"decision_id"`
+	}{decisionID})
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return sha256.Sum256(b), nil
+}
+
+func releaseApprovalHash(requestID string, assertion facts.ReleaseAssertion) ([32]byte, error) {
+	b, err := jcs.Marshal(struct {
+		RequestID string                 `json:"request_id"`
+		Assertion facts.ReleaseAssertion `json:"assertion"`
+	}{requestID, assertion})
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return sha256.Sum256(b), nil
+}
+
+func checkIdempotency(ctx context.Context, tx pgx.Tx, org, operation, key string, hash [32]byte, now time.Time) (string, bool, error) {
+	if key == "" {
+		return "", false, nil
+	}
+	row, err := queries.New(tx).GetIdempotency(ctx, queries.GetIdempotencyParams{
+		OrgID:          org,
+		Operation:      operation,
+		IdempotencyKey: key,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("api: load idempotency row: %w", err)
+	}
+	if !bytes.Equal(row.RequestHash, hash[:]) {
+		return "", false, ErrConflict
+	}
+	return row.ResourceID, true, nil
+}
+
+func recordIdempotency(ctx context.Context, tx pgx.Tx, org, operation, key string, hash [32]byte, resourceID string, now time.Time) error {
+	if key == "" {
+		return nil
+	}
+	if err := queries.New(tx).InsertIdempotency(ctx, queries.InsertIdempotencyParams{
+		OrgID:          org,
+		Operation:      operation,
+		IdempotencyKey: key,
+		RequestHash:    hash[:],
+		ResourceID:     resourceID,
+		CreatedAt:      now.UTC().Truncate(time.Microsecond),
+	}); err != nil {
+		return fmt.Errorf("api: insert idempotency row: %w", err)
+	}
+	return nil
+}
+
+// CreateReleaseRequest creates a release request for a held decision or
+// returns the current open request for it. It accepts propose bearers and
+// sessions; created is true only when a new request event was appended.
+func (s *Service) CreateReleaseRequest(ctx context.Context, p Principal, decisionID, idempotencyKey string) (apigen.ReleaseRequest, bool, error) {
+	if err := authorize(p, ScopePropose); err != nil {
+		return apigen.ReleaseRequest{}, false, err
+	}
+	if !validDecisionID(decisionID) || !validIdempotencyKey(idempotencyKey) {
+		return apigen.ReleaseRequest{}, false, ErrInvalidParameter
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return apigen.ReleaseRequest{}, false, fmt.Errorf("api: begin release request: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if err := s.revalidate(ctx, tx, p, ScopePropose); err != nil {
+		return apigen.ReleaseRequest{}, false, err
+	}
+	if err := lockOrgHead(ctx, tx, p.Org); err != nil {
+		return apigen.ReleaseRequest{}, false, err
+	}
+	now := s.now().UTC().Truncate(time.Microsecond)
+	hash, err := releaseRequestHash(decisionID)
+	if err != nil {
+		return apigen.ReleaseRequest{}, false, fmt.Errorf("api: hash release request body: %w", err)
+	}
+	resourceID, found, err := checkIdempotency(ctx, tx, p.Org, idempotencyCreateReleaseRequest, idempotencyKey, hash, now)
+	if err != nil {
+		return apigen.ReleaseRequest{}, false, err
+	}
+	if found {
+		view, err := s.loadReleaseRequestViewTx(ctx, tx, p.Org, resourceID, now)
+		if err != nil {
+			return apigen.ReleaseRequest{}, false, err
+		}
+		if view.Action.Decision != decisionID {
+			return apigen.ReleaseRequest{}, false, ErrInternal
+		}
+		return view, false, nil
+	}
+
+	q := queries.New(tx)
+	row, err := q.GetDecisionByID(ctx, queries.GetDecisionByIDParams{OrgID: p.Org, DecisionID: decisionID})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apigen.ReleaseRequest{}, false, ErrNotFound
+		}
+		return apigen.ReleaseRequest{}, false, fmt.Errorf("api: load decision: %w", err)
+	}
+	key := engine.Key{Org: row.OrgID, Repo: row.Repo, Head: row.HeadSha, Base: row.BaseSha, PolicyHash: row.PolicyHash}
+	if row.OrgID != p.Org || engine.DecisionID(key) != row.DecisionID {
+		return apigen.ReleaseRequest{}, false, ErrChainInvalid
+	}
+	if !row.RecordedSeq.Valid {
+		return apigen.ReleaseRequest{}, false, ErrInvalidState
+	}
+	in, err := facts.LoadInput(ctx, tx, p.Org, facts.Request{
+		Org:        row.OrgID,
+		Repo:       row.Repo,
+		PR:         row.Pr,
+		Head:       row.HeadSha,
+		Base:       row.BaseSha,
+		PolicyHash: row.PolicyHash,
+		DecisionID: row.DecisionID,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, facts.ErrStale):
+			return apigen.ReleaseRequest{}, false, ErrInvalidState
+		case errors.Is(err, facts.ErrInvalid):
+			return apigen.ReleaseRequest{}, false, ErrChainInvalid
+		case errors.Is(err, facts.ErrNotFound):
+			return apigen.ReleaseRequest{}, false, ErrInvalidState
+		default:
+			return apigen.ReleaseRequest{}, false, fmt.Errorf("api: load release facts: %w", err)
+		}
+	}
+	recorded, err := facts.LoadDecisionRecorded(ctx, tx, p.Org, row.DecisionID, row.RecordedSeq.Int64)
+	if err != nil {
+		if errors.Is(err, facts.ErrInvalid) || errors.Is(err, facts.ErrNotFound) {
+			return apigen.ReleaseRequest{}, false, ErrChainInvalid
+		}
+		return apigen.ReleaseRequest{}, false, fmt.Errorf("api: load decision.recorded: %w", err)
+	}
+	if recorded.Passes {
+		return apigen.ReleaseRequest{}, false, ErrInvalidState
+	}
+	verified, err := release.Verify(ctx, tx, p.Org, row.DecisionID, in.Releases, now)
+	if err != nil {
+		return apigen.ReleaseRequest{}, false, ErrChainInvalid
+	}
+	class := changeclass.Classify(in.Policy, in.Snapshot)
+	subject := facts.NewSubject(key, row.Pr, class, in.Snapshot)
+	d := engine.Decide(in.Policy, in.Verdicts, verified.Releases, subject)
+	if !d.Valid || !d.Releasable || d.Passes() {
+		return apigen.ReleaseRequest{}, false, ErrInvalidState
+	}
+
+	// Return an existing current, unexpired, not-yet-satisfied request instead
+	// of issuing a second one, so signatures from different requests can never
+	// be collected for one decision while a request is open.
+	latest, err := q.LatestReleaseRequestForDecision(ctx, queries.LatestReleaseRequestForDecisionParams{
+		OrgID:      p.Org,
+		DecisionID: row.DecisionID,
+	})
+	switch {
+	case err == nil:
+		_, prevAction, prevCreatedAt, verr := loadVerifiedReleaseRequest(ctx, tx, p.Org, latest.ReleaseRequestID)
+		if verr != nil {
+			return apigen.ReleaseRequest{}, false, verr
+		}
+		current := prevAction.Action == "release" &&
+			prevAction.Org == row.OrgID &&
+			prevAction.Repo == row.Repo &&
+			prevAction.PR == row.Pr &&
+			prevAction.Head == row.HeadSha &&
+			prevAction.Base == row.BaseSha &&
+			prevAction.Decision == row.DecisionID &&
+			prevAction.PolicyHash == row.PolicyHash
+		if current && now.Unix() <= prevAction.Expires {
+			res, ok := releaseResultForAction(prevAction, d)
+			if ok && res.Counted {
+				return apigen.ReleaseRequest{}, false, ErrInvalidState
+			}
+			view, err := buildReleaseRequestView(releaseViewInput{
+				requestID:  latest.ReleaseRequestID,
+				action:     prevAction,
+				createdAt:  prevCreatedAt,
+				policy:     in.Policy,
+				snapshot:   in.Snapshot,
+				verdicts:   in.Verdicts,
+				verified:   verified,
+				now:        now,
+				superseded: false,
+			})
+			if err != nil {
+				return apigen.ReleaseRequest{}, false, err
+			}
+			if err := recordIdempotency(ctx, tx, p.Org, idempotencyCreateReleaseRequest, idempotencyKey, hash, latest.ReleaseRequestID, now); err != nil {
+				return apigen.ReleaseRequest{}, false, err
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return apigen.ReleaseRequest{}, false, fmt.Errorf("api: commit release request lookup: %w", err)
+			}
+			return view, false, nil
+		}
+	case errors.Is(err, pgx.ErrNoRows):
+	default:
+		return apigen.ReleaseRequest{}, false, fmt.Errorf("api: load latest release request: %w", err)
+	}
+
+	requestID, err := release.NewReleaseRequestID()
+	if err != nil {
+		return apigen.ReleaseRequest{}, false, err
+	}
+	nonce, err := release.NewNonce()
+	if err != nil {
+		return apigen.ReleaseRequest{}, false, err
+	}
+	expires := release.ExpiresAt(in.Policy, now)
+	if expires < 1 || expires > facts.MaxSafeInteger {
+		return apigen.ReleaseRequest{}, false, ErrInternal
+	}
+	action := engine.ReleaseAction{
+		Action:     "release",
+		Org:        row.OrgID,
+		Repo:       row.Repo,
+		PR:         row.Pr,
+		Head:       row.HeadSha,
+		Base:       row.BaseSha,
+		Decision:   row.DecisionID,
+		PolicyHash: row.PolicyHash,
+		Nonce:      nonce,
+		Expires:    expires,
+	}
+	payload := facts.ReleaseRequested{ReleaseRequestID: requestID, Action: action}
+	relWriter := release.NewWriter(release.NewLog())
+	if _, err := relWriter.AppendReleaseRequested(ctx, tx, p.Org, actorApp, payload, now); err != nil {
+		return apigen.ReleaseRequest{}, false, fmt.Errorf("api: append release.requested: %w", err)
+	}
+	if err := recordIdempotency(ctx, tx, p.Org, idempotencyCreateReleaseRequest, idempotencyKey, hash, requestID, now); err != nil {
+		return apigen.ReleaseRequest{}, false, err
+	}
+	view, err := buildReleaseRequestView(releaseViewInput{
+		requestID:  requestID,
+		action:     action,
+		createdAt:  now,
+		policy:     in.Policy,
+		snapshot:   in.Snapshot,
+		verdicts:   in.Verdicts,
+		verified:   verified,
+		now:        now,
+		superseded: false,
+	})
+	if err != nil {
+		return apigen.ReleaseRequest{}, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return apigen.ReleaseRequest{}, false, fmt.Errorf("api: commit release request: %w", err)
+	}
+	return view, true, nil
+}
+
+// GetReleaseRequest returns a release request with its derived status,
+// verified approvals and quorum state.
+func (s *Service) GetReleaseRequest(ctx context.Context, p Principal, requestID string) (apigen.ReleaseRequest, error) {
+	if err := authorize(p, ScopeRead); err != nil {
+		return apigen.ReleaseRequest{}, err
+	}
+	if !validReleaseRequestID(requestID) {
+		return apigen.ReleaseRequest{}, ErrInvalidParameter
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return apigen.ReleaseRequest{}, fmt.Errorf("api: begin release request read: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if err := s.revalidate(ctx, tx, p, ScopeRead); err != nil {
+		return apigen.ReleaseRequest{}, err
+	}
+	return s.loadReleaseRequestViewTx(ctx, tx, p.Org, requestID, s.now().UTC())
+}
+
+func (s *Service) loadReleaseRequestViewTx(ctx context.Context, tx pgx.Tx, org, requestID string, now time.Time) (apigen.ReleaseRequest, error) {
+	_, action, createdAt, err := loadVerifiedReleaseRequest(ctx, tx, org, requestID)
+	if err != nil {
+		return apigen.ReleaseRequest{}, err
+	}
+	q := queries.New(tx)
+	_, latestPolicyHash, err := facts.LatestPolicy(ctx, tx, org)
+	if err != nil {
+		if errors.Is(err, facts.ErrInvalid) || errors.Is(err, facts.ErrNotFound) {
+			return apigen.ReleaseRequest{}, ErrChainInvalid
+		}
+		return apigen.ReleaseRequest{}, fmt.Errorf("api: load latest policy: %w", err)
+	}
+	snap, _, err := facts.LatestSnapshotWithSeq(ctx, tx, org, action.Repo, action.PR)
+	if err != nil {
+		if errors.Is(err, facts.ErrInvalid) || errors.Is(err, facts.ErrNotFound) {
+			return apigen.ReleaseRequest{}, ErrChainInvalid
+		}
+		return apigen.ReleaseRequest{}, fmt.Errorf("api: load latest snapshot: %w", err)
+	}
+	latestDecision, err := q.GetLatestDecisionForPR(ctx, queries.GetLatestDecisionForPRParams{
+		OrgID:   org,
+		Column2: action.Repo,
+		Column3: action.PR,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apigen.ReleaseRequest{}, ErrChainInvalid
+		}
+		return apigen.ReleaseRequest{}, fmt.Errorf("api: load latest decision: %w", err)
+	}
+	superseded := latestPolicyHash != action.PolicyHash ||
+		snap.Head != action.Head || snap.Base != action.Base ||
+		latestDecision.DecisionID != action.Decision
+	verifyNow := now
+	if verifyNow.Unix() > action.Expires {
+		verifyNow = time.Unix(action.Expires, 0).UTC()
+	}
+
+	if superseded {
+		policy, err := facts.PolicyByHash(ctx, tx, org, action.PolicyHash)
+		if err != nil {
+			if errors.Is(err, facts.ErrInvalid) || errors.Is(err, facts.ErrNotFound) {
+				return apigen.ReleaseRequest{}, ErrChainInvalid
+			}
+			return apigen.ReleaseRequest{}, fmt.Errorf("api: load historical policy: %w", err)
+		}
+		decRow, err := q.GetDecisionByID(ctx, queries.GetDecisionByIDParams{OrgID: org, DecisionID: action.Decision})
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return apigen.ReleaseRequest{}, ErrChainInvalid
+			}
+			return apigen.ReleaseRequest{}, fmt.Errorf("api: load request decision: %w", err)
+		}
+		if decRow.DecisionID != action.Decision || decRow.Repo != action.Repo || decRow.Pr != action.PR ||
+			decRow.HeadSha != action.Head || decRow.BaseSha != action.Base || decRow.PolicyHash != action.PolicyHash {
+			return apigen.ReleaseRequest{}, ErrChainInvalid
+		}
+		opened, err := facts.DecisionOpenedAt(ctx, tx, org, decRow.OpenedSeq, action.Decision)
+		if err != nil {
+			return apigen.ReleaseRequest{}, ErrChainInvalid
+		}
+		if opened.DecisionID != action.Decision || opened.Key.Org != action.Org || opened.Key.Repo != action.Repo ||
+			opened.Key.Head != action.Head || opened.Key.Base != action.Base || opened.Key.PolicyHash != action.PolicyHash ||
+			opened.PR != action.PR || opened.SnapshotSeq != decRow.SnapshotSeq {
+			return apigen.ReleaseRequest{}, ErrChainInvalid
+		}
+		historicalSnap, err := facts.SnapshotAtSeq(ctx, tx, org, action.Repo, action.PR, decRow.SnapshotSeq)
+		if err != nil {
+			if errors.Is(err, facts.ErrInvalid) || errors.Is(err, pgx.ErrNoRows) {
+				return apigen.ReleaseRequest{}, ErrChainInvalid
+			}
+			return apigen.ReleaseRequest{}, ErrChainInvalid
+		}
+		if historicalSnap.Repo != action.Repo || historicalSnap.PR != action.PR ||
+			historicalSnap.Head != action.Head || historicalSnap.Base != action.Base {
+			return apigen.ReleaseRequest{}, ErrChainInvalid
+		}
+		verdicts, err := facts.VerdictsForDecision(ctx, tx, org, action.Decision)
+		if err != nil {
+			if errors.Is(err, facts.ErrInvalid) {
+				return apigen.ReleaseRequest{}, ErrChainInvalid
+			}
+			return apigen.ReleaseRequest{}, fmt.Errorf("api: load historical verdicts: %w", err)
+		}
+		records, err := facts.ReleaseRecordsForDecision(ctx, tx, org, action.Decision)
+		if err != nil {
+			if errors.Is(err, facts.ErrInvalid) {
+				return apigen.ReleaseRequest{}, ErrChainInvalid
+			}
+			return apigen.ReleaseRequest{}, fmt.Errorf("api: load historical releases: %w", err)
+		}
+		verified, err := release.Verify(ctx, tx, org, action.Decision, records, verifyNow)
+		if err != nil {
+			return apigen.ReleaseRequest{}, ErrChainInvalid
+		}
+		return buildReleaseRequestView(releaseViewInput{
+			requestID:  requestID,
+			action:     action,
+			createdAt:  createdAt,
+			policy:     policy,
+			snapshot:   historicalSnap,
+			verdicts:   verdicts,
+			verified:   verified,
+			now:        now,
+			superseded: true,
+		})
+	}
+
+	in, err := facts.LoadInput(ctx, tx, org, facts.Request{
+		Org:        action.Org,
+		Repo:       action.Repo,
+		PR:         action.PR,
+		Head:       action.Head,
+		Base:       action.Base,
+		PolicyHash: action.PolicyHash,
+		DecisionID: action.Decision,
+	})
+	if err != nil {
+		if errors.Is(err, facts.ErrInvalid) || errors.Is(err, facts.ErrNotFound) || errors.Is(err, facts.ErrStale) {
+			return apigen.ReleaseRequest{}, ErrChainInvalid
+		}
+		return apigen.ReleaseRequest{}, fmt.Errorf("api: load release request facts: %w", err)
+	}
+	verified, err := release.Verify(ctx, tx, org, action.Decision, in.Releases, verifyNow)
+	if err != nil {
+		return apigen.ReleaseRequest{}, ErrChainInvalid
+	}
+	return buildReleaseRequestView(releaseViewInput{
+		requestID:  requestID,
+		action:     action,
+		createdAt:  createdAt,
+		policy:     in.Policy,
+		snapshot:   in.Snapshot,
+		verdicts:   in.Verdicts,
+		verified:   verified,
+		now:        now,
+		superseded: false,
+	})
+}
+
+func loadVerifiedReleaseRequest(ctx context.Context, tx pgx.Tx, org, requestID string) (queries.ReleaseRequest, engine.ReleaseAction, time.Time, error) {
+	row, err := queries.New(tx).GetReleaseRequestByID(ctx, queries.GetReleaseRequestByIDParams{
+		OrgID:            org,
+		ReleaseRequestID: requestID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return queries.ReleaseRequest{}, engine.ReleaseAction{}, time.Time{}, ErrNotFound
+		}
+		return queries.ReleaseRequest{}, engine.ReleaseAction{}, time.Time{}, fmt.Errorf("api: load release request: %w", err)
+	}
+	p, eventAt, err := facts.LoadReleaseRequested(ctx, tx, org, requestID, row.CreatedSeq)
+	if err != nil {
+		if errors.Is(err, facts.ErrInvalid) || errors.Is(err, facts.ErrNotFound) {
+			return queries.ReleaseRequest{}, engine.ReleaseAction{}, time.Time{}, ErrChainInvalid
+		}
+		return queries.ReleaseRequest{}, engine.ReleaseAction{}, time.Time{}, fmt.Errorf("api: verify release.requested: %w", err)
+	}
+	if p.ReleaseRequestID != row.ReleaseRequestID || p.Action.Org != org ||
+		p.Action.Decision != row.DecisionID || p.Action.Repo != row.Repo || p.Action.PR != row.Pr ||
+		p.Action.Head != row.HeadSha || p.Action.Base != row.BaseSha || p.Action.PolicyHash != row.PolicyHash ||
+		p.Action.Nonce != row.Nonce || p.Action.Expires != row.Expires || !row.CreatedAt.Equal(eventAt) {
+		return queries.ReleaseRequest{}, engine.ReleaseAction{}, time.Time{}, ErrChainInvalid
+	}
+	return row, p.Action, eventAt, nil
+}
+
+type releaseViewInput struct {
+	requestID  string
+	action     engine.ReleaseAction
+	createdAt  time.Time
+	policy     engine.Policy
+	snapshot   facts.PRSnapshot
+	verdicts   []engine.Verdict
+	verified   release.Verified
+	now        time.Time
+	superseded bool
+}
+
+func buildReleaseRequestView(in releaseViewInput) (apigen.ReleaseRequest, error) {
+	digest, err := release.Digest(in.action)
+	if err != nil {
+		return apigen.ReleaseRequest{}, ErrChainInvalid
+	}
+	key := engine.Key{
+		Org:        in.action.Org,
+		Repo:       in.action.Repo,
+		Head:       in.action.Head,
+		Base:       in.action.Base,
+		PolicyHash: in.action.PolicyHash,
+	}
+	class := changeclass.Classify(in.policy, in.snapshot)
+	subject := facts.NewSubject(key, in.action.PR, class, in.snapshot)
+	d := engine.Decide(in.policy, in.verdicts, in.verified.Releases, subject)
+	approvedPeople := 0
+	satisfied := false
+	if res, ok := releaseResultForAction(in.action, d); ok {
+		approvedPeople = len(res.People)
+		satisfied = res.Counted
+	}
+	status := apigen.ReleaseRequestStatusOpen
+	switch {
+	case in.superseded:
+		status = apigen.ReleaseRequestStatusSuperseded
+	case satisfied:
+		status = apigen.ReleaseRequestStatusReleased
+	case in.now.Unix() > in.action.Expires:
+		status = apigen.ReleaseRequestStatusExpired
+	}
+	approvals := make([]apigen.Approval, 0)
+	for _, a := range in.verified.Approvals {
+		if a.Action != in.action {
+			continue
+		}
+		approvals = append(approvals, apigen.Approval{
+			PersonId:     a.PersonID,
+			CredentialId: a.CredentialID,
+			SignedAt:     a.SignedAt.UTC(),
+			Seq:          a.Seq,
+		})
+	}
+	slices.SortStableFunc(approvals, func(a, b apigen.Approval) int {
+		switch {
+		case a.Seq < b.Seq:
+			return -1
+		case a.Seq > b.Seq:
+			return 1
+		default:
+			return 0
+		}
+	})
+	return apigen.ReleaseRequest{
+		ReleaseRequestId: in.requestID,
+		Action: apigen.ReleaseAction{
+			Action:     apigen.ReleaseActionAction(in.action.Action),
+			Org:        in.action.Org,
+			Repo:       in.action.Repo,
+			Pr:         in.action.PR,
+			Head:       in.action.Head,
+			Base:       in.action.Base,
+			Decision:   in.action.Decision,
+			PolicyHash: in.action.PolicyHash,
+			Nonce:      in.action.Nonce,
+			Expires:    in.action.Expires,
+		},
+		Digest:     digest,
+		Display:    release.Display(in.action),
+		ApproveUrl: release.ApproveURL(in.requestID),
+		CreatedAt:  in.createdAt.UTC(),
+		ExpiresAt:  time.Unix(in.action.Expires, 0).UTC(),
+		Status:     status,
+		Approvals:  approvals,
+		Quorum: apigen.QuorumState{
+			RequiredPeople: in.policy.Release.Required,
+			ApprovedPeople: approvedPeople,
+			Satisfied:      satisfied,
+		},
+	}, nil
+}
+
+func releaseResultForAction(action engine.ReleaseAction, d engine.Decision) (engine.ReleaseResult, bool) {
+	var found engine.ReleaseResult
+	count := 0
+	for _, r := range d.Releases {
+		if r.Nonce == action.Nonce {
+			found = r
+			count++
+		}
+	}
+	if count != 1 {
+		return engine.ReleaseResult{}, false
+	}
+	return found, true
+}
+
+type decodedReleaseAssertion struct {
+	CredentialID      string
+	CredentialIDBytes []byte
+	AuthenticatorData []byte
+	ClientDataJSON    []byte
+	Signature         []byte
+	UserHandle        []byte
+}
+
+func decodeAssertionInput(a facts.ReleaseAssertion) (decodedReleaseAssertion, error) {
+	credID, err := facts.DecodeCanonicalBase64URL(a.CredentialID, 1, 1023)
+	if err != nil {
+		return decodedReleaseAssertion{}, err
+	}
+	authData, err := facts.DecodeCanonicalBase64URL(a.AuthenticatorData, 1, 4096)
+	if err != nil {
+		return decodedReleaseAssertion{}, err
+	}
+	clientData, err := facts.DecodeCanonicalBase64URL(a.ClientDataJSON, 1, 8192)
+	if err != nil {
+		return decodedReleaseAssertion{}, err
+	}
+	signature, err := facts.DecodeCanonicalBase64URL(a.Signature, 1, 1024)
+	if err != nil {
+		return decodedReleaseAssertion{}, err
+	}
+	var userHandle []byte
+	if a.UserHandle != "" {
+		userHandle, err = facts.DecodeCanonicalBase64URL(a.UserHandle, 1, 1024)
+		if err != nil {
+			return decodedReleaseAssertion{}, err
+		}
+	}
+	return decodedReleaseAssertion{
+		CredentialID:      a.CredentialID,
+		CredentialIDBytes: credID,
+		AuthenticatorData: authData,
+		ClientDataJSON:    clientData,
+		Signature:         signature,
+		UserHandle:        userHandle,
+	}, nil
+}
+
+func mergeCandidateRelease(existing []engine.Release, action engine.ReleaseAction, sig engine.Signature) []engine.Release {
+	merged := make([]engine.Release, 0, len(existing)+1)
+	found := false
+	for _, rel := range existing {
+		if rel.Action == action {
+			sigs := append(append([]engine.Signature(nil), rel.Signatures...), sig)
+			merged = append(merged, engine.Release{Action: rel.Action, Signatures: sigs})
+			found = true
+			continue
+		}
+		merged = append(merged, rel)
+	}
+	if !found {
+		merged = append(merged, engine.Release{Action: action, Signatures: []engine.Signature{sig}})
+	}
+	return merged
+}
+
+// ApproveReleaseRequest verifies a fresh WebAuthn assertion over the stored
+// action digest, appends one credential.asserted and one release.recorded in
+// one transaction, enqueues decision.combine and returns the updated request.
+func (s *Service) ApproveReleaseRequest(ctx context.Context, p Principal, requestID string, assertion facts.ReleaseAssertion, idempotencyKey string) (apigen.ReleaseRequest, error) {
+	if err := authorizeSession(p); err != nil {
+		return apigen.ReleaseRequest{}, err
+	}
+	if !validReleaseRequestID(requestID) || !validIdempotencyKey(idempotencyKey) {
+		return apigen.ReleaseRequest{}, ErrInvalidParameter
+	}
+	decoded, err := decodeAssertionInput(assertion)
+	if err != nil {
+		return apigen.ReleaseRequest{}, ErrInvalidParameter
+	}
+	hash, err := releaseApprovalHash(requestID, assertion)
+	if err != nil {
+		return apigen.ReleaseRequest{}, ErrInvalidParameter
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return apigen.ReleaseRequest{}, fmt.Errorf("api: begin release approval: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if err := s.revalidate(ctx, tx, p, ""); err != nil {
+		return apigen.ReleaseRequest{}, err
+	}
+	if err := lockOrgHead(ctx, tx, p.Org); err != nil {
+		return apigen.ReleaseRequest{}, err
+	}
+	now := s.now().UTC().Truncate(time.Microsecond)
+	if idempotencyKey != "" {
+		resourceID, found, err := checkIdempotency(ctx, tx, p.Org, idempotencyApproveReleaseRequest, idempotencyKey, hash, now)
+		if err != nil {
+			return apigen.ReleaseRequest{}, err
+		}
+		if found {
+			if resourceID != requestID {
+				return apigen.ReleaseRequest{}, ErrConflict
+			}
+			return s.loadReleaseRequestViewTx(ctx, tx, p.Org, requestID, now)
+		}
+	}
+
+	_, action, _, err := loadVerifiedReleaseRequest(ctx, tx, p.Org, requestID)
+	if err != nil {
+		return apigen.ReleaseRequest{}, err
+	}
+	q := queries.New(tx)
+	// Replay of an already accepted approval is a conflict before any state
+	// or verification steps so it never records a counter regression.
+	used, err := q.NonceUseExists(ctx, queries.NonceUseExistsParams{
+		OrgID:        p.Org,
+		CredentialID: decoded.CredentialID,
+		Nonce:        action.Nonce,
+	})
+	if err != nil {
+		return apigen.ReleaseRequest{}, fmt.Errorf("api: check nonce use: %w", err)
+	}
+	if used {
+		return apigen.ReleaseRequest{}, ErrConflict
+	}
+	decRow, err := q.GetDecisionByID(ctx, queries.GetDecisionByIDParams{OrgID: p.Org, DecisionID: action.Decision})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apigen.ReleaseRequest{}, ErrInvalidState
+		}
+		return apigen.ReleaseRequest{}, fmt.Errorf("api: load release decision: %w", err)
+	}
+	key := engine.Key{Org: action.Org, Repo: action.Repo, Head: action.Head, Base: action.Base, PolicyHash: action.PolicyHash}
+	if decRow.DecisionID != action.Decision || decRow.Repo != action.Repo || decRow.Pr != action.PR ||
+		decRow.HeadSha != action.Head || decRow.BaseSha != action.Base || decRow.PolicyHash != action.PolicyHash ||
+		engine.DecisionID(key) != action.Decision {
+		return apigen.ReleaseRequest{}, ErrChainInvalid
+	}
+	latest, err := q.GetLatestDecisionForPR(ctx, queries.GetLatestDecisionForPRParams{
+		OrgID:   p.Org,
+		Column2: action.Repo,
+		Column3: action.PR,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apigen.ReleaseRequest{}, ErrInvalidState
+		}
+		return apigen.ReleaseRequest{}, fmt.Errorf("api: load latest decision: %w", err)
+	}
+	if latest.DecisionID != action.Decision {
+		return apigen.ReleaseRequest{}, ErrInvalidState
+	}
+	in, err := facts.LoadInput(ctx, tx, p.Org, facts.Request{
+		Org:        action.Org,
+		Repo:       action.Repo,
+		PR:         action.PR,
+		Head:       action.Head,
+		Base:       action.Base,
+		PolicyHash: action.PolicyHash,
+		DecisionID: action.Decision,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, facts.ErrStale):
+			return apigen.ReleaseRequest{}, ErrInvalidState
+		case errors.Is(err, facts.ErrNotFound):
+			return apigen.ReleaseRequest{}, ErrChainInvalid
+		case errors.Is(err, facts.ErrInvalid):
+			return apigen.ReleaseRequest{}, ErrChainInvalid
+		default:
+			return apigen.ReleaseRequest{}, fmt.Errorf("api: load approval facts: %w", err)
+		}
+	}
+	if !decRow.RecordedSeq.Valid {
+		return apigen.ReleaseRequest{}, ErrInvalidState
+	}
+	recorded, err := facts.LoadDecisionRecorded(ctx, tx, p.Org, action.Decision, decRow.RecordedSeq.Int64)
+	if err != nil {
+		if errors.Is(err, facts.ErrInvalid) || errors.Is(err, facts.ErrNotFound) {
+			return apigen.ReleaseRequest{}, ErrChainInvalid
+		}
+		return apigen.ReleaseRequest{}, fmt.Errorf("api: load decision.recorded: %w", err)
+	}
+	if recorded.Passes {
+		return apigen.ReleaseRequest{}, ErrInvalidState
+	}
+	if now.Unix() > action.Expires {
+		return apigen.ReleaseRequest{}, ErrInvalidState
+	}
+	verified, err := release.Verify(ctx, tx, p.Org, action.Decision, in.Releases, now)
+	if err != nil {
+		return apigen.ReleaseRequest{}, ErrChainInvalid
+	}
+	class := changeclass.Classify(in.Policy, in.Snapshot)
+	subject := facts.NewSubject(key, action.PR, class, in.Snapshot)
+	d := engine.Decide(in.Policy, in.Verdicts, verified.Releases, subject)
+	if !d.Valid || !d.Releasable || d.Passes() {
+		return apigen.ReleaseRequest{}, ErrInvalidState
+	}
+	if res, ok := releaseResultForAction(action, d); ok && res.Counted {
+		return apigen.ReleaseRequest{}, ErrInvalidState
+	}
+
+	rp, err := facts.LatestRP(ctx, tx, p.Org)
+	if err != nil {
+		if errors.Is(err, facts.ErrInvalid) {
+			return apigen.ReleaseRequest{}, ErrChainInvalid
+		}
+		if errors.Is(err, facts.ErrNotFound) {
+			return apigen.ReleaseRequest{}, ErrInternal
+		}
+		return apigen.ReleaseRequest{}, fmt.Errorf("api: load gate.rp_configured: %w", err)
+	}
+	state, err := facts.LoadCredentialState(ctx, tx, p.Org, decoded.CredentialID)
+	if err != nil {
+		if errors.Is(err, facts.ErrNotFound) {
+			return apigen.ReleaseRequest{}, ErrForbidden
+		}
+		if errors.Is(err, facts.ErrInvalid) {
+			return apigen.ReleaseRequest{}, ErrChainInvalid
+		}
+		return apigen.ReleaseRequest{}, fmt.Errorf("api: load credential state: %w", err)
+	}
+	if state.Revoked || state.Enrolled.PersonID != p.PersonID {
+		return apigen.ReleaseRequest{}, ErrForbidden
+	}
+	if _, err := facts.LatestPersonAdded(ctx, tx, p.Org, state.Enrolled.PersonID); err != nil {
+		if errors.Is(err, facts.ErrInvalid) || errors.Is(err, facts.ErrNotFound) {
+			return apigen.ReleaseRequest{}, ErrChainInvalid
+		}
+		return apigen.ReleaseRequest{}, fmt.Errorf("api: load person: %w", err)
+	}
+	link, err := facts.LatestPersonLink(ctx, tx, p.Org, state.Enrolled.PersonID)
+	if err != nil {
+		if errors.Is(err, facts.ErrInvalid) {
+			return apigen.ReleaseRequest{}, ErrChainInvalid
+		}
+		if errors.Is(err, facts.ErrNotFound) {
+			return apigen.ReleaseRequest{}, ErrInternal
+		}
+		return apigen.ReleaseRequest{}, fmt.Errorf("api: load person link: %w", err)
+	}
+	digestBytes, err := action.Digest()
+	if err != nil {
+		return apigen.ReleaseRequest{}, ErrChainInvalid
+	}
+	writer := keyWriterAt(now)
+	recAssert, verifyErr := keys.VerifyAndRecordAssertion(ctx, tx, writer, keys.AssertionRequest{
+		Org:          p.Org,
+		Actor:        actorApp,
+		CredentialID: decoded.CredentialID,
+		Nonce:        action.Nonce,
+		Purpose:      facts.PurposeRelease,
+		Action:       action.Decision,
+		Expect: webauthn.Expect{
+			RPID:      rp.RPID,
+			Origin:    rp.Origin,
+			Challenge: digestBytes,
+		},
+		Assertion: webauthn.Assertion{
+			CredentialID:      decoded.CredentialIDBytes,
+			AuthenticatorData: decoded.AuthenticatorData,
+			ClientDataJSON:    decoded.ClientDataJSON,
+			Signature:         decoded.Signature,
+			UserHandle:        decoded.UserHandle,
+		},
+		RequireUsable: false,
+		SignedAt:      now.Unix(),
+	})
+	if verifyErr != nil {
+		if errors.Is(verifyErr, keys.ErrCounterRegression) {
+			if err := tx.Commit(ctx); err != nil {
+				return apigen.ReleaseRequest{}, fmt.Errorf("api: commit credential.counter_regression: %w", err)
+			}
+			return apigen.ReleaseRequest{}, ErrForbidden
+		}
+		switch {
+		case errors.Is(verifyErr, keys.ErrCredentialNotFound),
+			errors.Is(verifyErr, keys.ErrCredentialRevoked),
+			errors.Is(verifyErr, keys.ErrCredentialNotReady),
+			errors.Is(verifyErr, keys.ErrAssertionRejected):
+			return apigen.ReleaseRequest{}, ErrForbidden
+		case errors.Is(verifyErr, facts.ErrInvalid):
+			return apigen.ReleaseRequest{}, ErrChainInvalid
+		case errors.Is(verifyErr, facts.ErrNotFound):
+			return apigen.ReleaseRequest{}, ErrForbidden
+		default:
+			return apigen.ReleaseRequest{}, fmt.Errorf("api: verify release assertion: %w", verifyErr)
+		}
+	}
+	candidate := engine.Signature{
+		Person:         state.Enrolled.PersonID,
+		GitHubID:       link.GitHubID,
+		Credential:     decoded.CredentialID,
+		Digest:         digestBytes,
+		UserVerified:   recAssert.Result.UserVerified,
+		BackupEligible: recAssert.Result.BackupEligible,
+		AAGUID:         state.Enrolled.AAGUID,
+		UsableAfter:    state.Enrolled.UsableAfter,
+		SignedAt:       now.Unix(),
+	}
+	merged := mergeCandidateRelease(verified.Releases, action, candidate)
+	d2 := engine.Decide(in.Policy, in.Verdicts, merged, subject)
+	if !d2.Valid || !d2.Releasable {
+		return apigen.ReleaseRequest{}, ErrForbidden
+	}
+	result, ok := releaseResultForAction(action, d2)
+	if !ok {
+		return apigen.ReleaseRequest{}, ErrForbidden
+	}
+	for _, r := range result.Reasons {
+		if r.Code != "too_few_people" {
+			return apigen.ReleaseRequest{}, ErrForbidden
+		}
+	}
+	signedAt := time.Unix(now.Unix(), 0).UTC()
+	relWriter := release.NewWriter(release.NewLog())
+	relEv, err := relWriter.AppendReleaseRecorded(ctx, tx, p.Org, actorApp, action.Decision, action, assertion, signedAt)
+	if err != nil {
+		return apigen.ReleaseRequest{}, fmt.Errorf("api: append release.recorded: %w", err)
+	}
+	if s.producer == nil {
+		return apigen.ReleaseRequest{}, fmt.Errorf("%w: queue producer is required for release approval", ErrInternal)
+	}
+	if _, err := s.producer.InsertTx(ctx, tx, flow.DecisionCombineArgs{
+		Org:        p.Org,
+		DecisionID: action.Decision,
+		Trigger:    fmt.Sprintf("release:%d", relEv.Seq),
+	}, nil); err != nil {
+		return apigen.ReleaseRequest{}, fmt.Errorf("api: enqueue decision.combine: %w", err)
+	}
+	if err := recordIdempotency(ctx, tx, p.Org, idempotencyApproveReleaseRequest, idempotencyKey, hash, requestID, now); err != nil {
+		return apigen.ReleaseRequest{}, err
+	}
+	view, err := s.loadReleaseRequestViewTx(ctx, tx, p.Org, requestID, now)
+	if err != nil {
+		return apigen.ReleaseRequest{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return apigen.ReleaseRequest{}, fmt.Errorf("api: commit release approval: %w", err)
+	}
+	return view, nil
+}

@@ -206,47 +206,13 @@ func LoadInput(ctx context.Context, tx pgx.Tx, org string, req Request) (Input, 
 		return Input{}, ErrStale
 	}
 
-	q := queries.New(tx)
-	verdictRows, err := q.EventsByTypeSubject(ctx, queries.EventsByTypeSubjectParams{
-		OrgID:   org,
-		Type:    TypeVerdictRecorded,
-		Subject: req.DecisionID,
-	})
+	verdicts, err := VerdictsForDecision(ctx, tx, org, req.DecisionID)
 	if err != nil {
-		return Input{}, fmt.Errorf("facts: load verdict.recorded: %w", err)
+		return Input{}, err
 	}
-	verdicts := make([]engine.Verdict, 0, len(verdictRows))
-	for _, row := range verdictRows {
-		if err := verifyRow(row, org, TypeVerdictRecorded, req.DecisionID, WriterApp); err != nil {
-			return Input{}, fmt.Errorf("facts: verdict.recorded seq %d: %w", row.Seq, err)
-		}
-		var v engine.Verdict
-		if err := decodePayload(row.Body, []string{"check", "decision", "kind", "at", "run"}, &v); err != nil {
-			return Input{}, fmt.Errorf("%w: facts: verdict.recorded seq %d payload: %v", ErrInvalid, row.Seq, err)
-		}
-		verdicts = append(verdicts, v)
-	}
-
-	releaseRows, err := q.EventsByTypeSubject(ctx, queries.EventsByTypeSubjectParams{
-		OrgID:   org,
-		Type:    TypeReleaseRecorded,
-		Subject: req.DecisionID,
-	})
+	releases, err := ReleaseRecordsForDecision(ctx, tx, org, req.DecisionID)
 	if err != nil {
-		return Input{}, fmt.Errorf("facts: load release.recorded: %w", err)
-	}
-	releases := make([]ReleaseRecord, 0, len(releaseRows))
-	for _, row := range releaseRows {
-		if err := verifyRow(row, org, TypeReleaseRecorded, req.DecisionID, WriterApp); err != nil {
-			return Input{}, fmt.Errorf("facts: release.recorded seq %d: %w", row.Seq, err)
-		}
-		var rec ReleaseRecord
-		if err := decodePayload(row.Body, []string{"action", "assertions"}, &rec); err != nil {
-			return Input{}, fmt.Errorf("%w: facts: release.recorded seq %d payload: %v", ErrInvalid, row.Seq, err)
-		}
-		rec.Seq = row.Seq
-		rec.At = row.At.UTC()
-		releases = append(releases, rec)
+		return Input{}, err
 	}
 
 	return Input{
@@ -256,6 +222,58 @@ func LoadInput(ctx context.Context, tx pgx.Tx, org string, req Request) (Input, 
 		Verdicts:   verdicts,
 		Releases:   releases,
 	}, nil
+}
+
+// VerdictsForDecision loads and verifies every verdict.recorded event for
+// decisionID in log order.
+func VerdictsForDecision(ctx context.Context, tx pgx.Tx, org, decisionID string) ([]engine.Verdict, error) {
+	verdictRows, err := queries.New(tx).EventsByTypeSubject(ctx, queries.EventsByTypeSubjectParams{
+		OrgID:   org,
+		Type:    TypeVerdictRecorded,
+		Subject: decisionID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("facts: load verdict.recorded: %w", err)
+	}
+	verdicts := make([]engine.Verdict, 0, len(verdictRows))
+	for _, row := range verdictRows {
+		if err := verifyRow(row, org, TypeVerdictRecorded, decisionID, WriterApp); err != nil {
+			return nil, fmt.Errorf("facts: verdict.recorded seq %d: %w", row.Seq, err)
+		}
+		var v engine.Verdict
+		if err := decodePayload(row.Body, []string{"check", "decision", "kind", "at", "run"}, &v); err != nil {
+			return nil, fmt.Errorf("%w: facts: verdict.recorded seq %d payload: %v", ErrInvalid, row.Seq, err)
+		}
+		verdicts = append(verdicts, v)
+	}
+	return verdicts, nil
+}
+
+// ReleaseRecordsForDecision loads and verifies every release.recorded event
+// for decisionID in log order, attaching each row's seq and at metadata.
+func ReleaseRecordsForDecision(ctx context.Context, tx pgx.Tx, org, decisionID string) ([]ReleaseRecord, error) {
+	releaseRows, err := queries.New(tx).EventsByTypeSubject(ctx, queries.EventsByTypeSubjectParams{
+		OrgID:   org,
+		Type:    TypeReleaseRecorded,
+		Subject: decisionID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("facts: load release.recorded: %w", err)
+	}
+	releases := make([]ReleaseRecord, 0, len(releaseRows))
+	for _, row := range releaseRows {
+		if err := verifyRow(row, org, TypeReleaseRecorded, decisionID, WriterApp); err != nil {
+			return nil, fmt.Errorf("facts: release.recorded seq %d: %w", row.Seq, err)
+		}
+		var rec ReleaseRecord
+		if err := decodePayload(row.Body, []string{"action", "assertions"}, &rec); err != nil {
+			return nil, fmt.Errorf("%w: facts: release.recorded seq %d payload: %v", ErrInvalid, row.Seq, err)
+		}
+		rec.Seq = row.Seq
+		rec.At = row.At.UTC()
+		releases = append(releases, rec)
+	}
+	return releases, nil
 }
 
 func verifyRow(row queries.Event, wantOrg, wantType, wantSubject, wantWriter string) error {
@@ -623,8 +641,8 @@ func validateDecisionRecorded(d DecisionRecorded) error {
 			return errors.New("reason is malformed")
 		}
 	}
-	if d.Passes && (!d.Valid || !d.Complete || d.Outcome != engine.OutcomeApproved) {
-		return errors.New("passes requires a valid, complete, approved decision")
+	if d.Passes && (!d.Valid || !d.Complete) {
+		return errors.New("passes requires a valid, complete approved or released held/pending decision")
 	}
 	return nil
 }

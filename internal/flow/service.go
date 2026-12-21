@@ -17,10 +17,12 @@ import (
 // before the sweep records a run_lost error verdict.
 const DefaultRunDeadline = 10 * time.Minute
 
-// Settler is the app's seam to the signer's settle endpoint. Implementations
-// return nil for terminal responses (200, 404, 409) and an error to retry.
+// Settler is the app's seam to the signer's settle endpoint. It receives only
+// the seven signer identifiers; the app-only passes discriminator never
+// crosses this boundary. Implementations return nil for terminal responses
+// (200, 404, 409) and an error to retry.
 type Settler interface {
-	Settle(ctx context.Context, req SettleArgs) error
+	Settle(ctx context.Context, req SettleTarget) error
 }
 
 // Options configures a flow Service.

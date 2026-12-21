@@ -203,7 +203,7 @@ func (decisionRecordedProjector) Apply(ctx context.Context, tx pgx.Tx, ev events
 		return err
 	}
 	if rows != 1 {
-		return errors.New("decision is missing or was already recorded")
+		return errors.New("decision is missing or was already recorded at a later seq")
 	}
 	return nil
 }

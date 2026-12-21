@@ -114,7 +114,14 @@ func TestS_47_4_NoScopedTokenCanReleaseApproveEnrollOrChangeSettings(t *testing.
 					return http.StatusForbidden
 				}
 				if op.Implemented {
-					return http.StatusOK
+					switch op.ID {
+					case "createReleaseRequest":
+						return http.StatusBadRequest
+					case "getReleaseRequest":
+						return http.StatusNotFound
+					default:
+						return http.StatusOK
+					}
 				}
 				return http.StatusNotImplemented
 			}
@@ -143,6 +150,14 @@ func TestS_47_4_NoScopedTokenCanReleaseApproveEnrollOrChangeSettings(t *testing.
 					}
 					if p := readProblemResponse(t, resp); p.Code != apigen.ProblemCodeNotImplemented {
 						t.Errorf("%s token: problem = %+v, want not_implemented", tc.label, p)
+					}
+				case http.StatusBadRequest:
+					if p := readProblemResponse(t, resp); p.Code != apigen.ProblemCodeInvalidParameter {
+						t.Errorf("%s token: problem = %+v, want invalid_parameter", tc.label, p)
+					}
+				case http.StatusNotFound:
+					if p := readProblemResponse(t, resp); p.Code != apigen.ProblemCodeNotFound {
+						t.Errorf("%s token: problem = %+v, want not_found", tc.label, p)
 					}
 				default:
 					resp.Body.Close()

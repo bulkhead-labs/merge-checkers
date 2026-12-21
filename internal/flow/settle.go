@@ -8,7 +8,7 @@ import (
 )
 
 // SettleWorker is the River worker for settle. It sends only the seven
-// identifiers from SettleArgs to the signer.
+// identifiers from SettleArgs (never the passes discriminator) to the signer.
 type SettleWorker struct {
 	river.WorkerDefaults[SettleArgs]
 	Svc *Service
@@ -24,5 +24,5 @@ func (w *SettleWorker) Work(ctx context.Context, job *river.Job[SettleArgs]) err
 	if w.Svc.settler == nil {
 		return errors.New("flow: settle: signer settler is not configured")
 	}
-	return w.Svc.settler.Settle(ctx, job.Args)
+	return w.Svc.settler.Settle(ctx, job.Args.Target())
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/queue"
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
 
@@ -30,25 +31,39 @@ type Page struct {
 	More   bool
 }
 
+// Options configures a Service. Tests inject a clock and producer; roles use
+// NewService with options.
+type Options struct {
+	Now      func() time.Time
+	Producer *queue.Client
+}
+
 // Service is the single door for API handlers and future MCP tools. Every
 // exported method takes a Principal and authorizes it before doing any work.
 type Service struct {
-	pool *pgxpool.Pool
-	now  func() time.Time
+	pool     *pgxpool.Pool
+	now      func() time.Time
+	producer *queue.Client
 }
 
 // NewService returns a Service reading pool.
 func NewService(pool *pgxpool.Pool) *Service {
-	return NewServiceWithClock(pool, time.Now)
+	return NewServiceWithOptions(pool, Options{})
 }
 
 // NewServiceWithClock returns a Service using now for token and session
 // expiry checks. Tests inject a clock; roles use NewService.
 func NewServiceWithClock(pool *pgxpool.Pool, now func() time.Time) *Service {
+	return NewServiceWithOptions(pool, Options{Now: now})
+}
+
+// NewServiceWithOptions returns a Service configured by opts.
+func NewServiceWithOptions(pool *pgxpool.Pool, opts Options) *Service {
+	now := opts.Now
 	if now == nil {
 		now = time.Now
 	}
-	return &Service{pool: pool, now: now}
+	return &Service{pool: pool, now: now, producer: opts.Producer}
 }
 
 func validatePrincipal(p Principal) error {

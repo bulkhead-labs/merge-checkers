@@ -76,46 +76,57 @@ func TestS_55_2_SessionReadsStartsPrivilegedRefusalAndBothCredentials(t *testing
 		t.Fatalf("GET /v1/session status = %d body=%s", resp.StatusCode, data)
 	}
 
-	// Propose-start stubs get past auth with a session to 501 not_implemented
-	// and mutate nothing.
+	// Session writes reach handlers after CSRF: released request routes parse
+	// a missing body as 400, the remaining stubs reach 501, all mutate nothing.
 	beforeStubs := countEvents()
-	for _, path := range []string{"/v1/release-requests", "/v1/proposals"} {
-		resp, data := doReq(t, ctx, srv.URL, reqOpts{
-			method: http.MethodPost, path: path, cookies: cookie,
-			host:    httpRPID,
-			headers: map[string]string{"Origin": httpOrigin},
-		})
-		if resp.StatusCode != http.StatusNotImplemented {
-			t.Fatalf("session POST %s status = %d body=%s, want 501", path, resp.StatusCode, data)
-		}
-		if p := decodeProblemBody(t, resp, data); p.Code != apigen.ProblemCodeNotImplemented {
-			t.Errorf("session POST %s problem = %+v", path, p)
-		}
-	}
-	// Session-only privileged stubs also reach 501 after CSRF but mutate
-	// nothing.
-	requestID := "rrq_" + strings.Repeat("a", 32)
-	proposalID := "prp_" + strings.Repeat("b", 32)
-	for _, path := range []string{
-		"/v1/enroll/invites",
-		"/v1/keys/AQID/revoke",
-		"/v1/release-requests/" + requestID + "/approve",
-		"/v1/proposals/" + proposalID + "/approve",
+	for _, tc := range []struct {
+		path   string
+		status int
+		code   apigen.ProblemCode
+	}{
+		{"/v1/release-requests", http.StatusBadRequest, apigen.ProblemCodeInvalidParameter},
+		{"/v1/proposals", http.StatusNotImplemented, apigen.ProblemCodeNotImplemented},
 	} {
 		resp, data := doReq(t, ctx, srv.URL, reqOpts{
-			method: http.MethodPost, path: path, cookies: cookie,
+			method: http.MethodPost, path: tc.path, cookies: cookie,
 			host:    httpRPID,
 			headers: map[string]string{"Origin": httpOrigin},
 		})
-		if resp.StatusCode != http.StatusNotImplemented {
-			t.Fatalf("session POST %s status = %d body=%s, want 501", path, resp.StatusCode, data)
+		if resp.StatusCode != tc.status {
+			t.Fatalf("session POST %s status = %d body=%s, want %d", tc.path, resp.StatusCode, data, tc.status)
 		}
-		if p := decodeProblemBody(t, resp, data); p.Code != apigen.ProblemCodeNotImplemented {
-			t.Errorf("session POST %s problem = %+v", path, p)
+		if p := decodeProblemBody(t, resp, data); p.Code != tc.code {
+			t.Errorf("session POST %s problem = %+v, want %s", tc.path, p, tc.code)
+		}
+	}
+	// Session-only privileged writes also reach their handler after CSRF but
+	// mutate nothing.
+	requestID := "rrq_" + strings.Repeat("a", 32)
+	proposalID := "prp_" + strings.Repeat("b", 32)
+	for _, tc := range []struct {
+		path   string
+		status int
+		code   apigen.ProblemCode
+	}{
+		{"/v1/enroll/invites", http.StatusNotImplemented, apigen.ProblemCodeNotImplemented},
+		{"/v1/keys/AQID/revoke", http.StatusNotImplemented, apigen.ProblemCodeNotImplemented},
+		{"/v1/release-requests/" + requestID + "/approve", http.StatusBadRequest, apigen.ProblemCodeInvalidParameter},
+		{"/v1/proposals/" + proposalID + "/approve", http.StatusNotImplemented, apigen.ProblemCodeNotImplemented},
+	} {
+		resp, data := doReq(t, ctx, srv.URL, reqOpts{
+			method: http.MethodPost, path: tc.path, cookies: cookie,
+			host:    httpRPID,
+			headers: map[string]string{"Origin": httpOrigin},
+		})
+		if resp.StatusCode != tc.status {
+			t.Fatalf("session POST %s status = %d body=%s, want %d", tc.path, resp.StatusCode, data, tc.status)
+		}
+		if p := decodeProblemBody(t, resp, data); p.Code != tc.code {
+			t.Errorf("session POST %s problem = %+v, want %s", tc.path, p, tc.code)
 		}
 	}
 	if got := countEvents(); got != beforeStubs {
-		t.Errorf("session stub calls mutated events: %d -> %d", beforeStubs, got)
+		t.Errorf("session write handler calls mutated events: %d -> %d", beforeStubs, got)
 	}
 
 	// Fresh-assertion operations are session-only in the table.
@@ -345,7 +356,7 @@ func TestS_55_2_CSRFAndBearerWrites(t *testing.T) {
 		wantStatus        int
 		wantCode          apigen.ProblemCode
 	}{
-		{"propose createReleaseRequest", "/v1/release-requests", proposeToken, http.StatusNotImplemented, apigen.ProblemCodeNotImplemented},
+		{"propose createReleaseRequest", "/v1/release-requests", proposeToken, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter},
 		{"propose createProposal", "/v1/proposals", proposeToken, http.StatusNotImplemented, apigen.ProblemCodeNotImplemented},
 		{"read cannot start release", "/v1/release-requests", readToken, http.StatusForbidden, apigen.ProblemCodeInsufficientScope},
 	} {

@@ -834,6 +834,8 @@ export interface components {
             allow_initiators: boolean;
             allow_synced_passkeys: boolean;
             aaguids: string[];
+            /** @description Optional release request lifetime in seconds; omitted or zero uses the 3600 second default. */
+            request_ttl_seconds?: number;
         };
         /**
          * @description Optional governance block per the M2 decisions (#46): admins,

@@ -90,6 +90,7 @@ func TestS_14_4_ImportGraph(t *testing.T) {
 		module + "internal/events":          true,
 		module + "internal/store/queries":   true,
 		module + "internal/facts":           true,
+		module + "internal/release":         true,
 		module + "internal/changeclass":     true,
 		module + "internal/checks/pathrule": true,
 		module + "internal/webauthn":        true,

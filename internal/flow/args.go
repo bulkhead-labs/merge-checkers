@@ -58,9 +58,14 @@ func (CheckRunArgs) InsertOpts() river.InsertOpts {
 }
 
 // DecisionCombineArgs combines the verdicts recorded so far for a decision.
+// Trigger is empty for verdict/sweep combines (which coalesce while in
+// flight) and is set to a unique value for a release approval, so an approval
+// committing while another combine job is running still enqueues a fresh
+// combine and is never missed. It is app-only and never sent to the signer.
 type DecisionCombineArgs struct {
 	Org        string `json:"org"`
 	DecisionID string `json:"decision_id"`
+	Trigger    string `json:"trigger,omitempty"`
 }
 
 func (DecisionCombineArgs) Kind() string { return KindDecisionCombine }
@@ -76,7 +81,22 @@ func (DecisionCombineArgs) InsertOpts() river.InsertOpts {
 	}
 }
 
-// SettleArgs carries only the seven identifiers the signer needs.
+// SettleTarget carries only the seven identifiers the signer needs. It is the
+// type the Settler seam receives and never contains the passes discriminator.
+type SettleTarget struct {
+	Org        string `json:"org"`
+	Repo       string `json:"repo"`
+	PR         int64  `json:"pr"`
+	Head       string `json:"head"`
+	Base       string `json:"base"`
+	PolicyHash string `json:"policy_hash"`
+	DecisionID string `json:"decision_id"`
+}
+
+// SettleArgs carries the seven signer identifiers plus the app-only passes
+// discriminator that lets a held settle and a released settle for the same
+// decision coexist under River's unique-by-args constraint. Passes is never
+// sent to the signer.
 type SettleArgs struct {
 	Org        string `json:"org"`
 	Repo       string `json:"repo"`
@@ -85,6 +105,21 @@ type SettleArgs struct {
 	Base       string `json:"base"`
 	PolicyHash string `json:"policy_hash"`
 	DecisionID string `json:"decision_id"`
+	Passes     bool   `json:"passes"`
+}
+
+// Target drops the app-only passes discriminator and returns the seven
+// identifiers sent to the signer.
+func (a SettleArgs) Target() SettleTarget {
+	return SettleTarget{
+		Org:        a.Org,
+		Repo:       a.Repo,
+		PR:         a.PR,
+		Head:       a.Head,
+		Base:       a.Base,
+		PolicyHash: a.PolicyHash,
+		DecisionID: a.DecisionID,
+	}
 }
 
 func (SettleArgs) Kind() string { return KindSettle }

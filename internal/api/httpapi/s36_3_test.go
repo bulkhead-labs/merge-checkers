@@ -122,7 +122,14 @@ func TestS_36_3_EveryOperationRequiresDeclaredCredential(t *testing.T) {
 			return http.StatusForbidden
 		}
 		if op.Implemented {
-			return http.StatusOK
+			switch op.ID {
+			case "createReleaseRequest":
+				return http.StatusBadRequest
+			case "getReleaseRequest":
+				return http.StatusNotFound
+			default:
+				return http.StatusOK
+			}
 		}
 		return http.StatusNotImplemented
 	}
@@ -198,6 +205,11 @@ func TestS_36_3_EveryOperationRequiresDeclaredCredential(t *testing.T) {
 					p := readProblemResponse(t, resp)
 					if p.Code != apigen.ProblemCodeInvalidParameter {
 						t.Errorf("%s: problem = %+v, want invalid_parameter", tc.label, p)
+					}
+				case http.StatusNotFound:
+					p := readProblemResponse(t, resp)
+					if p.Code != apigen.ProblemCodeNotFound {
+						t.Errorf("%s: problem = %+v, want not_found", tc.label, p)
 					}
 				}
 			}

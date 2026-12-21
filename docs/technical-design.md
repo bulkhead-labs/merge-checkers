@@ -13,11 +13,11 @@ v0.1 is designed and its M1 walking skeleton is built.
 | Area | Status | In v0.1 |
 | --- | --- | --- |
 | [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first; UI scaffold in `web/` with pinned deps, committed openapi-typescript types, typed fetch client, embedded placeholder and CSP headers; Playwright 1.66.1 harness in `e2e/web/` (Chromium revision 1260) with Go `e2e/stack` bridge, virtual-authenticator spike and S-54 browser enrollment; shared `internal/enroll` bootstrap/enrollment service |
-| [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key; ingest receiver, reconciler and the M1 flow are wired into `mc serve` and `mc worker`; signer WebAuthn release verifier built (#57) |
-| [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store and M1 flow projections built; key event model and people/credential/session projections built (#53); transient enrollment invites/challenges migration `00016_enrollment.sql` (#54); River schema in goose |
-| [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE + JSON events, PR/decision read endpoints, full M2 `/v1` contract (22 operations, 12 backed incl. discoverable sign-in, sessions and four public enrollment operations, bearer+session principals, CSRF/exact Origin, 10 `501 not_implemented` stubs), host-only `mc token` CLI, MCP read and propose; keys never via token |
+| [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key; ingest receiver, reconciler and the M1 flow are wired into `mc serve` and `mc worker`; signer WebAuthn release verifier built (#57) and extracted into the shared `internal/release` verifier used by app and signer; release requests/approvals, `decision.combine` release verification and settle-on-flip built (#56) |
+| [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store and M1 flow projections built; key event model and people/credential/session projections built (#53); transient enrollment invites/challenges migration `00016_enrollment.sql` (#54); `release_requests` projection + transient `api_idempotency` migration `00017_release_requests.sql` (#56); River schema in goose |
+| [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE + JSON events, PR/decision read endpoints, full M2 `/v1` contract (22 operations, 15 backed incl. discoverable sign-in, sessions, four public enrollment operations and three release-request operations (#56), bearer+session principals, CSRF/exact Origin, 7 `501 not_implemented` stubs), host-only `mc token` CLI, MCP read and propose; keys never via token |
 | [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake with ingest reads, trees/blobs, reviews, file cap and rate refusal, GitHub App user sign-in (OAuth + PKCE, `GET /user`, revoke), enrollment GitHub link via `MC_GITHUB_WEB_URL` and app OAuth secrets (#54), doctor report; `mc demo` built from a checkout |
-| [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, release bound to one commit; key event model, projections and `key-events` spec built (#53); signer `WebAuthnVerifier` and release assertion facts built (#57); discoverable WebAuthn sign-in, bounded single-use challenges, sessions, CSRF and kind-aware principals built (#55); bootstrap/enrollment built (#54): `mc init keys` and `mc dev` localhost bootstrap, hashed one-time invites, GitHub App OAuth link, first key zero delay and first policy seed, later keys with existing key or admin quorum, configurable enrollment delay, ES256/P-256 only |
+| [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, release bound to one commit; key event model, projections and `key-events` spec built (#53); signer `WebAuthnVerifier` and release assertion facts built (#57), shared with the app in `internal/release` (#56); discoverable WebAuthn sign-in, bounded single-use challenges, sessions, CSRF and kind-aware principals built (#55); bootstrap/enrollment built (#54): `mc init keys` and `mc dev` localhost bootstrap, hashed one-time invites, GitHub App OAuth link, first key zero delay and first policy seed, later keys with existing key or admin quorum, configurable enrollment delay, ES256/P-256 only; release requests and approvals built (#56): policy clock `release.request_ttl_seconds` (default 3600), app-only `release.requested` + `release_requests`, one `credential.asserted` + one `release.recorded` per approval, counter regression refused, nonce replay conflict, shared verifier and engine policy precheck |
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
 | [Secrets and boot](#secrets-and-boot) | In progress | SOPS files per service; TPM unattended, passphrase sealed |
 | [Deployment](#deployment) | Planned | compose, locked-down networks, optional gVisor |
@@ -179,9 +179,10 @@ posts a pass only for a decision it recomputes itself.
   builds the engine input from those facts (never from the request), including
   the change class from policy paths and the snapshot, recomputes with the
   same `engine` package, and verifies releases through the `ReleaseVerifier`
-  seam with `WebAuthnVerifier` (#57): it loads verified key facts (RP
-  configuration, person and GitHub link, credential enrollment, revocation and
-  assertion timeline) in the same read-only transaction, refuses missing,
+  seam with `WebAuthnVerifier` (#57), which delegates to the shared
+  `internal/release.Verify` used by the app (#56): it loads verified key facts
+  (RP configuration, person and GitHub link, credential enrollment, revocation
+  and assertion timeline) in the same read-only transaction, refuses missing,
   tampered or revoked facts, checks `now <= expires` on the signer's own
   clock, takes `signed_at` from the `release.recorded` row `at`, matches the
   single `credential.asserted` timeline entry (purpose `release`, action =
@@ -275,17 +276,29 @@ posts a pass only for a decision it recomputes itself.
     verdict and completes. Error never passes and a missing verdict never
     passes.
   - **`decision.combine`** loads the decision with the same `facts.LoadInput`
-    the signer uses, recomputes with `engine.Decide` and no releases (M1),
-    and records `decision.recorded` only when the decision is settleable:
-    complete, or held. Held is monotone, so a hold settles early and a later
-    verdict cannot change it. A stale decision (newer policy, head or base) is
-    a no-op. Recording `decision.recorded` and enqueueing `settle` (unique per
-    decision in every state) happen in the same transaction.
-  - **`settle`** sends the signer only the seven identifiers from the decision
-    row; 200, 404 and 409 are terminal, while network errors and 5xx retry up
-    to five attempts, after which the check stays missing and the merge stays
-    blocked. The signer is unchanged: it reloads facts, recomputes and maps
-    approved to `success` and everything else to `failure`, never `neutral`.
+    the signer uses, verifies app-side `release.recorded` facts with the
+    shared `internal/release.Verify` (failing closed on any verifier or fact
+    error) and recomputes with `engine.Decide` including the verified releases.
+    It appends `decision.recorded` on the first record when the decision is
+    settleable (complete, or held), and later only when a release flips
+    `Passes()` from false to true (outcome is unchanged; a previous pass never
+    flips back to false and fails closed). Equal `Passes()` is a no-op; a stale
+    decision (newer policy, head or base) is a no-op. It enqueues `settle` only
+    on the first record or on that flip, with an app-only `passes` discriminator
+    in `SettleArgs` (unique by args across River states, so the held
+    `passes:false` and released `passes:true` jobs coexist and repeat combine
+    adds none). An approval enqueues `decision.combine` with a per-approval
+    release trigger argument so a combine job already running cannot swallow
+    the approval. Recording `decision.recorded` and enqueueing `settle` happen
+    in the same transaction; `decisions.recorded_seq` advances to the newest
+    record.
+  - **`settle`** sends the signer only the seven `SettleTarget` identifiers from
+    the decision row (the `passes` discriminator and combine trigger never
+    cross that boundary); 200, 404 and 409 are terminal, while network errors
+    and 5xx retry up to five attempts, after which the check stays missing and
+    the merge stays blocked. The signer is unchanged: it reloads facts,
+    recomputes with the shared release verifier and maps approved/released to
+    `success` and everything else to `failure`, never `neutral`.
   - **`runs.sweep`** runs every minute in serve. A decision open past
     `RunDeadline` (10 minutes) with a check that has no verdict and no live
     `check.run` job gets an `error` verdict (`run_lost`, with a matching
@@ -386,11 +399,14 @@ people query are projections written in the same transaction.
   or membership in `mc_owner`. Signer-written facts need no projection table,
   so the signer still writes nothing but events.
 - **Decision facts:** `policy.version`, `pr.snapshot`, `pr.input`,
-  `decision.opened`, `run.recorded`, `verdict.recorded`, `decision.recorded`
-  and `release.recorded` are written by `mc_app`; `signer.settled` is written
-  by `mc_signer`. The signer reads only the policy, snapshot, verdicts and
-  releases; the flow facts are app-only and documented under "App-written
-  facts the signer does not read". The envelope, exact payload fields and
+  `decision.opened`, `run.recorded`, `verdict.recorded`, `decision.recorded`,
+  `release.requested` and `release.recorded` are written by `mc_app`;
+  `signer.settled` is written by `mc_signer`. The signer reads only the
+  policy, snapshot, verdicts and releases; `release.requested` and the flow
+  facts are app-only and documented under "App-written facts the signer does
+  not read". `release.requested` projects into `release_requests` (migration
+  `00017_release_requests.sql`) in the same transaction and `events.Replay`
+  rebuilds it byte for byte; `mc_signer` has SELECT only. The envelope, exact payload fields and
   writers are in
   [`docs/spec/decision-events.md`](spec/decision-events.md), and migration
   `00002` adds the additive `events(org_id, type, subject)` index the signer's
@@ -880,6 +896,33 @@ exact action, checked by the app and again by the signer.
   once. Signatures from different releases never add up. A new push, moved
   base or new policy version is a fresh decision the old release does not
   cover.
+- **Release requests and approvals (#56):** `createReleaseRequest` returns
+  the exact action fields, digest, defensive display text and
+  `approve_url` for a held decision, or the existing current unexpired open
+  request so signatures from different requests never add up. A request's
+  lifetime is the policy clock `release.request_ttl_seconds` (1..604800,
+  default 3600 when omitted or zero, omitted when zero so policy hashes stay
+  unchanged). `release.requested` is an app-only fact projected into
+  `release_requests`; a request's derived status is `open`, `released`,
+  `expired` or `superseded`. Approval requires a browser session and a fresh
+  WebAuthn assertion over the stored action digest (never client-supplied),
+  verified with the shared `internal/webauthn` verifier against the
+  credential's verified state and then checked by the engine precheck
+  (policy, approver, initiator/incomplete initiators, synced passkey, AAGUID,
+  enrollment delay, user verification, expiry, signature binding); refusal
+  rolls back. A successful approval appends exactly one `credential.asserted`
+  (purpose `release`, action = decision id, nonce = action nonce) and one
+  `release.recorded` with exactly one assertion in one transaction and
+  enqueues `decision.combine`. A counter regression is recorded as
+  `credential.counter_regression` and refused without changing the counter,
+  inserting a nonce or recording a release; replaying an already used
+  `(credential, nonce)` is `409 conflict` before verification. The app owns
+  `nonce_uses` in the transaction; the signer writes no nonce rows. Quorum
+  counts distinct people from the engine result for the exact action (two
+  keys of one person count once); a new push, moved base or new policy gives a
+  fresh decision and old requests report `superseded`. `api_idempotency`
+  records optional `Idempotency-Key` replays/conflicts for create and approve
+  without adding events.
 - **Enrollment (#54):** the first key is enrolled through a one-time local
   link from `mc init keys` (`<origin>/enroll#token=<token>`) or `mc dev`'s
   shared localhost bootstrap. Invite tokens are 32 random bytes, hashed with
@@ -1568,6 +1611,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-20 | Release requests and approvals, release verification and combine/settle flip (#56): optional hash-preserving policy clock `release.request_ttl_seconds` (1..604800, default 3600 when omitted/zero) in `engine.ReleaseRule` and additive `PolicyReleaseRule`; app-only `release.requested` fact (strict payload/nonce/expiry/digest validation) projected into `release_requests` (migration `00017_release_requests.sql`, renumbered because #54 took `00016`) and transient `api_idempotency` (named non-projection exception, `mc_app` SELECT/INSERT only, no signer grant, no delete/GC); shared `internal/release` verifier extracted from #57 (`signer.WebAuthnVerifier` thin wrapper; `release.Verify` returns releases and per-record approvals; same behavior for signer tests); release-request API operations backed (create/get/approve, open-duplicate 200, derived `open|released|expired|superseded` status, defensive quoted display, digest/approve_url/approvals/quorum, policy-clock lifetime, Idempotency-Key replay/conflict, `chain_invalid` declared); approval requires session + exact Origin + fresh assertion over stored digest verified via shared `internal/webauthn` + engine precheck, writes one adjacent `credential.asserted` + one `release.recorded` in one transaction, enqueues `decision.combine` with a per-approval trigger, records counter regression refused, returns 409 conflict on nonce replay; `decision.combine` verifies app-side releases with `release.Verify`, appends `decision.recorded` on first record and again only when `Passes()` flips false→true (latest `recorded_seq` current; previous pass cannot flip back, fails closed), enqueues `settle` only then with app-only `SettleArgs.passes` discriminator (7-field `SettleTarget`/`signer.SettleRequest` unchanged and never sent passes), `MarkDecisionRecorded` advances sequentially; `facts.validateDecisionRecorded` allows released held/pending passes; projectors registered on serve/worker; 15 backed / 7 stubs; S-56-1..3 tests in `internal/release`, `internal/api`/`httpapi`, `internal/flow` and devstack `cmd/mc` | #56 plan accepted by the coordinator after #54 merged: implements the design's release flow and policy clock without new signer reads/writes, nonce rows or bypass; `internal/release` extraction replaces duplicate #57 verification with one shared implementation; app-only fact and transient idempotency table documented as named exceptions; migration renumbered to 00017; no needs-abdul decisions, UI screens (#59), proposals (#58) or secrets |
 | 2026-12-20 | Bootstrap and enrollment: shared `internal/enroll` `Bootstrap` used by `mc init keys` and `mc dev` (`rp_id=localhost`, `http://localhost:<port>`), one-time 32-byte invite token hashed with SHA-256 at rest with 15m expiry in URL fragment only and absent from `stack.json`/logs/artifacts; additive migration `00016_enrollment.sql` for transient `enroll_invites`/`enroll_challenges` (non-projection exception, `mc_app` SELECT/INSERT/UPDATE only, no DELETE, no signer grant); four public #47 endpoints implemented (`beginEnrollGitHubLink`, `finishEnrollGitHubLink`, `redeemEnrollInvite`, `finishEnroll`), `createEnrollInvite` stays `501`; GitHub App user OAuth in `internal/github/oauth.go` with state+PKCE S256, no scopes, `__Host-mc_oauth` AES-256-GCM sealed cookie (Secure, HttpOnly, SameSite=Lax, Path=/, no Domain), token discarded, approved-person match; `MC_GITHUB_WEB_URL` + `github_oauth_client_id`/`github_oauth_client_secret` in `app.sops.yaml`; optional hash-preserving `engine.Policy.Governance` block with pointer numeric fields, validation (sorted unique `per_…` admins, quorum 0 or 1..admins, 0..30d delays), default 24h enrollment delay and explicit 0 disable; go-webauthn registration ES256/P-256 only, first key zero delay and first policy seed in the bootstrap transaction, later keys require existing usable key or admin quorum via JCS-SHA-256 `key.enroll` action; shared `keys.VerifyAndRecordAssertion` also used by sign-in; `mc dev` ready line carries `invite_url` once in memory only | #54 plan accepted by the coordinator: reuses #46/#47/#53 facts and contract without new event types, signer changes or OpenAPI schemas; the migration number remains 00016 because #55 used no migration; S-54-1..4 tests and browser enrollment added; no React screens (#59), no release/proposal endpoints (#56/#58), no bypass or secrets; ES256-only v0.1 algorithms open item resolved |
 | 2026-12-20 | Signer `WebAuthnVerifier` replaces `NoSignatureVerifier` as the default `ReleaseVerifier` in settle's `REPEATABLE READ, READ ONLY` transaction: `facts.ReleaseRecord` carries row `Seq`/`At` metadata so `signed_at` is the `release.recorded` event `at`; `facts.DecodeReleaseAssertion` strictly decodes the API contract's `WebAuthnAssertion` shape for `release.recorded.assertions`; the verifier loads `LatestRP`, person/link and `LoadCredentialState`, refuses missing/tampered/revoked facts and `now > expires` on its own clock, requires the single `credential.asserted` timeline entry (purpose `release`, action = decision id, nonce) for the counter baseline, calls `internal/webauthn.VerifyAssertion`, merges records with identical actions into one `engine.Release`, and fails closed on verifier errors while engine refusals settle `Held`; AAGUID allowlist is membership-only (listed passes, non-empty refuses unlisted, empty allows subject to flag policy; MDS3 bundling not in #57); signer stays SELECT-only and writes no nonce rows; `signer.settled` unchanged; `NoSignatureVerifier` removed | #57 plan accepted by the coordinator: pins the release assertion wire shape, takes `signed_at` from the event and freshness from the signer's clock, uses the accepted assertion timeline for the counter baseline, and keeps policy checks in the pure engine with no bypass or new event types |
 | 2026-12-20 | Discoverable WebAuthn sign-in, browser sessions, CSRF and kind-aware principals: bounded in-process single-use sign-in challenges bound to the verified `gate.rp_configured` (no table or migration), shared `internal/webauthn` assertion verification with additive strict client-data-challenge and sign-count helpers, counter regression recorded and refused, `credential.asserted` + `session.started` appended atomically, `mcs_` session token (32 random bytes, base64url) stored only as SHA-256 with an absolute 12h expiry (test-injectable clock/TTL), `__Host-mc_session` cookie attributes (`Secure; HttpOnly; SameSite=Strict; Path=/`, no `Domain`), session revalidation from verified facts on every request/SSE poll, `session.ended` sign-out, `Principal` kinds bearer/session with sessions limited to reads/propose-starts and session-only `GetSession`/`EndSession` (public sign-in on separate `SignInService`), cookie-and-bearer mutual exclusion (`400 invalid_parameter`), public-op cookie ignore, `http.CrossOriginProtection` + exact verified-Origin match on session writes, and `beginSignIn`/`finishSignIn`/`getSession`/`endSession` backed with 14 M2 stubs remaining; OpenAPI error-code lists updated (`forbidden` on session-capable writes, `invalid_parameter` on session reads/end); no schema or event changes | #55 plan accepted by the coordinator: sign-in/session/CSRF/principal behavior the design and #46/#47 already describe; no new tables, events or `needs-abdul` decisions |

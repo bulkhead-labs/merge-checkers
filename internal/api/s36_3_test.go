@@ -13,6 +13,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apitest"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
+	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
 )
 
@@ -58,9 +59,16 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 	}
 
 	svc := api.NewService(app)
+	releaseReq, _, err := svc.CreateReleaseRequest(ctx, proposeP, decisionID, "")
+	if err != nil {
+		t.Fatalf("CreateReleaseRequest seed: %v", err)
+	}
+	requestID := releaseReq.ReleaseRequestId
 	entries := map[string]struct {
 		call        func(context.Context, api.Principal) error
 		sessionOnly bool
+		proposeOnly bool
+		sessionErr  error
 	}{
 		"CheckScope": {
 			call: func(ctx context.Context, p api.Principal) error {
@@ -104,6 +112,27 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 				return svc.EndSession(ctx, p)
 			},
 		},
+		"CreateReleaseRequest": {
+			proposeOnly: true,
+			call: func(ctx context.Context, p api.Principal) error {
+				_, _, err := svc.CreateReleaseRequest(ctx, p, decisionID, "")
+				return err
+			},
+		},
+		"GetReleaseRequest": {
+			call: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.GetReleaseRequest(ctx, p, requestID)
+				return err
+			},
+		},
+		"ApproveReleaseRequest": {
+			sessionOnly: true,
+			sessionErr:  api.ErrInvalidParameter,
+			call: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.ApproveReleaseRequest(ctx, p, requestID, facts.ReleaseAssertion{}, "")
+				return err
+			},
+		},
 	}
 
 	rt := reflect.TypeOf(svc)
@@ -132,15 +161,23 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 			if name == "EndSession" {
 				sp = freshSessionP()
 			}
-			if err := entry.call(ctx, sp); err != nil {
-				t.Errorf("%s session principal = %v, want nil", name, err)
+			if err := entry.call(ctx, sp); (entry.sessionErr == nil && err != nil) || (entry.sessionErr != nil && !errors.Is(err, entry.sessionErr)) {
+				t.Errorf("%s session principal = %v, want %v", name, err, entry.sessionErr)
 			}
 			continue
 		}
-		if err := entry.call(ctx, revokedP); !errors.Is(err, api.ErrUnauthenticated) {
-			t.Errorf("%s revoked principal = %v, want ErrUnauthenticated", name, err)
+		wantRevoked := api.ErrUnauthenticated
+		if entry.proposeOnly {
+			wantRevoked = api.ErrInsufficientScope
 		}
-		if err := entry.call(ctx, readP); err != nil {
+		if err := entry.call(ctx, revokedP); !errors.Is(err, wantRevoked) {
+			t.Errorf("%s revoked principal = %v, want %v", name, err, wantRevoked)
+		}
+		if entry.proposeOnly {
+			if err := entry.call(ctx, readP); !errors.Is(err, api.ErrInsufficientScope) {
+				t.Errorf("%s read principal = %v, want ErrInsufficientScope", name, err)
+			}
+		} else if err := entry.call(ctx, readP); err != nil {
 			t.Errorf("%s read principal = %v, want nil", name, err)
 		}
 		if err := entry.call(ctx, proposeP); err != nil {
@@ -175,10 +212,10 @@ func TestS_36_3_StaticReadOnlySurface(t *testing.T) {
 		t.Error("read allows propose")
 	}
 
-	forbidden := regexp.MustCompile(`(?i)(release|approve|enroll|setting|key|token)`)
+	forbidden := regexp.MustCompile(`(?i)(token|enroll|setting)`)
 	rt := reflect.TypeOf(&api.Service{})
-	if rt.NumMethod() != 7 {
-		t.Errorf("Service has %d exported methods, want 5 read methods plus GetSession/EndSession", rt.NumMethod())
+	if rt.NumMethod() != 10 {
+		t.Errorf("Service has %d exported methods, want reads/sessions plus release requests", rt.NumMethod())
 	}
 	for i := 0; i < rt.NumMethod(); i++ {
 		if forbidden.MatchString(rt.Method(i).Name) {
