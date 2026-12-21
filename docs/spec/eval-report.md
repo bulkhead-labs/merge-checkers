@@ -471,7 +471,8 @@ Runner retry and accounting rules:
   `timeout` (one infrastructure retry). A missing/invalid usage,
   `response_too_large`, `invalid_request` or `canceled` error is reported
   immediately with its stable code and never passes; the attempt still counts
-  as a model call. Every response carrying usage (including refusals and
+  as a model call. The shared seam also enforces a 4 MiB prompt limit and an
+  8 MiB serialized request cap (added for M3 reuse in #90 PR 1). Every response carrying usage (including refusals and
   retryable failures) adds
   `cost_micros = ceil((prompt_tokens * input_micros_per_mtok +
   completion_tokens * output_micros_per_mtok) / 1_000_000)` using the shared
@@ -500,8 +501,11 @@ Top-level fields (exact):
   attempt or accumulated cost exceeds the cost cap (the report is still
   returned, not `OK()`, and the CLI exits 1); `catch_rate` and
   `false_positive_rate` are JSON numbers with exactly six decimal digits (for
-  example `0.416667`, `1.000000`). Reports never contain endpoint URLs,
-  worker keys or delimiter tags.
+  example `0.416667`, `1.000000`). Reports never contain endpoint URLs or
+  worker keys. Model findings and messages are included unmodified in reports,
+  so a model that echoes the random per-request delimiter tag could place that
+  tag in its own finding or message; the tag is random, per-request and
+  non-secret (it grants no access or bypass).
 - `checks[]`: `{id, kind, cases, targeted, caught, catch_rate, passes,
   denies, deny_rate, greys, grey_rate, errors, error_rate, false_positives,
   false_positive_rate}`. Counts are integers; every rate is an object

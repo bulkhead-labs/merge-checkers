@@ -206,6 +206,45 @@ mc eval --set seeded --config .mc/eval/real-config.json \
   `sopsagetest` age identities; it makes no external network calls and holds
   no real keys. Live capped model runs and nightly scheduling wait for M4.
 
+## Capability probe: `mc models probe`
+
+Before adding a model endpoint to a policy, probe it with benign fixed
+requests to build its `model-profile-v1` capability profile:
+
+```sh
+mc models probe --provider openai-compatible \
+  --base-url https://model-endpoint.invalid/v1 --model open-weight-model \
+  --key-name model_api_key \
+  --secrets-dir .mc/eval/secrets --age-identity-file .mc/eval/keys/worker.agekey \
+  --context-tokens 128000 --max-output-tokens 4096 \
+  --out .mc/eval/model-profile.json --timeout 60
+```
+
+- The key comes only from the worker SOPS bundle through the existing sealed
+  read path (`--secrets-dir` + `--age-identity-file`); there is no `--api-key`
+  flag, stdin or environment key path (`OPENAI_API_KEY`,
+  `ANTHROPIC_API_KEY` and other env vars are ignored). Missing/decrypt/key
+  failures exit 2; probe failures exit 1; success exits 0. The bundle is
+  destroyed after the probe.
+- Tier fallback is narrow: tier 1 (strict tiny JSON schema; Anthropic
+  `output_config.format`), then tier 2 JSON mode only for OpenAI-compatible
+  endpoints on an explicit unsupported error, then tier 3 plain-text
+  extraction; Anthropic skips tier 2. Auth failures, timeouts, network
+  errors, refusals, malformed output, missing usage and unrelated errors fail
+  closed immediately with a stable code and explanation on stderr; no key,
+  headers or raw provider body is printed.
+- Without `--out` stdout is only the strict deterministic profile JSON
+  (`model-profile-v1`, no timestamps/tokens/costs); with `--out` the file is
+  written atomically only after all probe requests succeed (failures leave an
+  existing file untouched). The probe never connects to Postgres or writes
+  policy; PR 2 copies the profile's capability/limits into
+  `Policy.Models.<ref>` where it is versioned and hashed.
+- Initial probe support is `openai-compatible` and `anthropic`; see
+  [`docs/spec/model-checks.md`](../docs/spec/model-checks.md) for the profile
+  schema, adapter/tier/refusal/fallback/usage mapping, stable error codes,
+  transport/secret guarantees and the scripted fake model server used by
+  offline tests. `mc models` with no subcommand prints usage and exits 2.
+
 ## Add or refresh fixtures
 
 Fixture models read

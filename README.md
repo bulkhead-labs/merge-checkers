@@ -89,6 +89,20 @@ timeout caps (`--max-model-calls`, `--max-cost-micros`, `--rate-limit-rpm`,
 `--call-timeout`); see [`evals/README.md`](evals/README.md) and
 [`docs/spec/eval-report.md`](docs/spec/eval-report.md).
 
+## Model providers
+
+`mc models probe` builds a strict deterministic `model-profile-v1` capability
+profile for an OpenAI-compatible or Anthropic endpoint (tier support,
+reasoning output, fixed refusal handling, operator-supplied limits). The key
+is read only from the worker SOPS bundle via `--secrets-dir` and
+`--age-identity-file`; no API key flag or environment key exists, the probe
+never writes the database or policy, and `--out` writes atomically only after
+every probe request succeeds. Failure exits 1 or 2 with a stable code and
+never prints keys, headers or raw provider bodies. See
+[`docs/spec/model-checks.md`](docs/spec/model-checks.md) and
+[`evals/README.md`](evals/README.md) for the probe runbook, adapter/tier and
+fake-server contracts.
+
 ## Try it: `mc demo`
 
 From a Linux checkout with Go and system `git` 2.40 or newer:

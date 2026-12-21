@@ -3,152 +3,81 @@ package models
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/url"
 	"strings"
-	"time"
-	"unicode/utf8"
 )
 
-const (
-	// MaxResponseBytes is the hard response body cap (1 MiB) enforced before
-	// parsing any provider response.
-	MaxResponseBytes = 1 << 20
-
-	maxBaseURLBytes = 2048
-	maxAPIKeyBytes  = 8192
-)
-
-// ValidateBaseURL enforces the endpoint rules for model providers: HTTPS
-// only, with plain HTTP allowed only for localhost or a loopback IP literal.
-// Userinfo, query strings, fragments, NUL/control characters and empty hosts
-// are refused.
-func ValidateBaseURL(raw string) error {
-	if raw == "" || len(raw) > maxBaseURLBytes {
-		return fmt.Errorf("base_url is empty or too long")
-	}
-	if !utf8.ValidString(raw) {
-		return fmt.Errorf("base_url is not valid UTF-8")
-	}
-	for _, r := range raw {
-		if r < 0x20 || r == 0x7f || r == ' ' {
-			return fmt.Errorf("base_url contains a control character or space")
-		}
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return fmt.Errorf("base_url is not a valid absolute URL")
-	}
-	if u.User != nil {
-		return fmt.Errorf("base_url must not contain userinfo")
-	}
-	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return fmt.Errorf("base_url must not contain a query or fragment")
-	}
-	switch strings.ToLower(u.Scheme) {
-	case "https":
-	case "http":
-		host := u.Hostname()
-		if !isLoopbackHost(host) {
-			return fmt.Errorf("base_url must use https (plain http is allowed only for localhost or loopback)")
-		}
-	default:
-		return fmt.Errorf("base_url scheme must be https")
-	}
-	if u.Opaque != "" {
-		return fmt.Errorf("base_url is not a valid absolute URL")
-	}
-	if u.Path != "" && !strings.HasPrefix(u.Path, "/") {
-		return fmt.Errorf("base_url path is invalid")
-	}
-	if strings.Contains(u.EscapedPath(), "%2f") || strings.Contains(u.EscapedPath(), "%2F") {
-		return fmt.Errorf("base_url path is invalid")
-	}
-	return nil
-}
-
-func isLoopbackHost(host string) bool {
-	if host == "" {
-		return false
-	}
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
-// OpenAICompatible is the minimal OpenAI chat-completions client. It sends
-// one unadorned user message containing the caller's rendered prompt, reads a
-// bounded 1 MiB response, requires usage, classifies refusals and transport
-// faults, never follows redirects and never reads environment variables.
+// OpenAICompatible is the OpenAI-compatible chat-completions adapter. It sends
+// one user message (optionally preceded by a system message), never sends
+// tools or a temperature, reads a bounded 1 MiB response, requires usage,
+// strips reasoning before parsing, classifies refusals and transport faults,
+// never follows redirects and never reads environment variables.
+//
+// Generate is the legacy #71 single-attempt seam used by mc eval real mode.
+// Complete is the M3 adapter seam with structured-output tiers, reasoning
+// extraction and one bounded infrastructure retry.
 type OpenAICompatible struct {
 	baseURL string
-	apiKey  []byte
 	client  *http.Client
+
+	apiKey []byte // legacy fixed key copy; cleared on Close
+	opts   AdapterOptions
+
+	keySource KeySource
+	keyName   string
 }
 
-// NewOpenAICompatible constructs a client for baseURL with apiKey. The key is
-// copied; the caller should clear its own copy and call Close when done.
-// baseURL must already pass ValidateBaseURL and apiKey must be non-empty
-// visible printable ASCII (no whitespace or control characters). Errors never
-// include the key.
+// NewOpenAICompatible constructs the legacy #71 client for baseURL with
+// apiKey. The key is copied; the caller should clear its own copy and call
+// Close when done. baseURL must pass ValidateBaseURL and apiKey must be
+// non-empty visible printable ASCII. Errors never include the key.
 func NewOpenAICompatible(baseURL string, apiKey []byte) (*OpenAICompatible, error) {
 	if err := ValidateBaseURL(baseURL); err != nil {
 		return nil, &Error{Code: CodeInvalidBaseURL}
 	}
-	if err := validateAPIKey(apiKey); err != nil {
-		return nil, err
-	}
-	keyCopy := append([]byte(nil), apiKey...)
-	transport := &http.Transport{
-		Proxy:                 nil,
-		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          4,
-		IdleConnTimeout:       30 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ExpectContinueTimeout: 1 * time.Second,
-		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
+	if !validateKeyBytes(apiKey) {
+		return nil, &Error{Code: CodeInvalidAPIKey}
 	}
 	return &OpenAICompatible{
 		baseURL: strings.TrimRight(baseURL, "/"),
-		apiKey:  keyCopy,
-		client: &http.Client{
-			Transport: transport,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		client:  newSafeHTTPClient(nil),
+		apiKey:  append([]byte(nil), apiKey...),
+		opts:    AdapterOptions{}.normalized(),
 	}, nil
 }
 
-func validateAPIKey(key []byte) error {
-	if len(key) == 0 || len(key) > maxAPIKeyBytes {
-		return &Error{Code: CodeInvalidAPIKey}
+// NewOpenAIAdapter constructs the M3 adapter. Keys are resolved through
+// source using keyName; no key is stored in the adapter between calls.
+func NewOpenAIAdapter(baseURL, keyName string, source KeySource, opts AdapterOptions) (*OpenAICompatible, error) {
+	if err := ValidateBaseURL(baseURL); err != nil {
+		return nil, &Error{Code: CodeModelConfigInvalid}
 	}
-	for _, b := range key {
-		if b < 0x21 || b > 0x7e {
-			return &Error{Code: CodeInvalidAPIKey}
-		}
+	if err := ValidateKeyName(keyName); err != nil || source == nil {
+		return nil, &Error{Code: CodeModelConfigInvalid}
 	}
-	return nil
+	return &OpenAICompatible{
+		baseURL:   strings.TrimRight(baseURL, "/"),
+		client:    newSafeHTTPClient(nil),
+		opts:      opts.normalized(),
+		keySource: source,
+		keyName:   keyName,
+	}, nil
 }
 
-// Close clears the in-memory copy of the API key. It is safe to call more
-// than once.
+// Close clears any legacy in-memory key copy and closes idle connections. It
+// is safe to call more than once.
 func (c *OpenAICompatible) Close() error {
 	if c == nil {
 		return nil
 	}
 	clear(c.apiKey)
 	c.apiKey = nil
+	if c.client != nil {
+		c.client.CloseIdleConnections()
+	}
 	return nil
 }
 
@@ -157,17 +86,105 @@ type chatMessage struct {
 	Content string `json:"content"`
 }
 
-type chatRequest struct {
-	Model     string        `json:"model"`
-	Messages  []chatMessage `json:"messages"`
-	MaxTokens int64         `json:"max_tokens"`
+type chatResponseFormat struct {
+	Type       string                `json:"type"`
+	JSONSchema *chatJSONSchemaFormat `json:"json_schema,omitempty"`
 }
 
-type chatResponse struct {
+type chatJSONSchemaFormat struct {
+	Name   string          `json:"name"`
+	Strict bool            `json:"strict"`
+	Schema json.RawMessage `json:"schema"`
+}
+
+type chatRequest struct {
+	Model          string              `json:"model"`
+	Messages       []chatMessage       `json:"messages"`
+	MaxTokens      int64               `json:"max_tokens"`
+	ResponseFormat *chatResponseFormat `json:"response_format,omitempty"`
+}
+
+func buildChatRequest(req Request, legacy bool) ([]byte, int, error) {
+	if legacy {
+		if req.Model == "" || len(req.Model) > 64 || req.Prompt == "" || req.MaxOutputTokens <= 0 {
+			return nil, 0, &Error{Code: CodeInvalidRequest}
+		}
+	} else {
+		if err := ValidateModelID(req.Model); err != nil {
+			return nil, 0, &Error{Code: CodeModelConfigInvalid}
+		}
+		if req.Prompt == "" || req.MaxOutputTokens <= 0 || req.MaxOutputTokens > 1_000_000 {
+			return nil, 0, &Error{Code: CodeModelConfigInvalid}
+		}
+		if req.Fallback {
+			return nil, 0, &Error{Code: CodeModelConfigInvalid}
+		}
+	}
+	if err := checkPromptContent(req.System, req.Prompt); err != nil {
+		return nil, 0, err
+	}
+	messages := make([]chatMessage, 0, 2)
+	if req.System != "" {
+		messages = append(messages, chatMessage{Role: "system", Content: req.System})
+	}
+	messages = append(messages, chatMessage{Role: "user", Content: req.Prompt})
+
+	tier := req.StructuredOutputTier
+	if tier != 0 && (tier < StructuredTierJSONSchema || tier > StructuredTierText) {
+		return nil, 0, &Error{Code: CodeModelConfigInvalid}
+	}
+	if !legacy && (tier < StructuredTierJSONSchema || tier > StructuredTierText) {
+		return nil, 0, &Error{Code: CodeModelConfigInvalid}
+	}
+	var rf *chatResponseFormat
+	switch tier {
+	case StructuredTierJSONSchema:
+		if _, err := validateSchema(req); err != nil {
+			return nil, 0, err
+		}
+		name := req.SchemaName
+		if name == "" {
+			name = "response"
+		}
+		if err := validateSchemaName(name); err != nil {
+			return nil, 0, &Error{Code: CodeModelConfigInvalid}
+		}
+		rf = &chatResponseFormat{
+			Type: "json_schema",
+			JSONSchema: &chatJSONSchemaFormat{
+				Name:   name,
+				Strict: true,
+				Schema: append(json.RawMessage(nil), req.JSONSchema...),
+			},
+		}
+	case StructuredTierJSONObject:
+		rf = &chatResponseFormat{Type: "json_object"}
+	case StructuredTierText, 0:
+		// plain text; no response_format
+	}
+	body, err := json.Marshal(chatRequest{
+		Model:          req.Model,
+		Messages:       messages,
+		MaxTokens:      req.MaxOutputTokens,
+		ResponseFormat: rf,
+	})
+	if err != nil {
+		return nil, 0, &Error{Code: CodeInvalidRequest}
+	}
+	if err := checkRequestBodySize(len(body)); err != nil {
+		return nil, 0, err
+	}
+	return body, tier, nil
+}
+
+type chatRawResponse struct {
+	Model   string `json:"model"`
 	Choices []struct {
 		Message struct {
-			Content json.RawMessage `json:"content"`
-			Refusal *string         `json:"refusal"`
+			Content          json.RawMessage `json:"content"`
+			Refusal          json.RawMessage `json:"refusal"`
+			ReasoningContent json.RawMessage `json:"reasoning_content"`
+			Reasoning        json.RawMessage `json:"reasoning"`
 		} `json:"message"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
@@ -177,10 +194,249 @@ type chatResponse struct {
 	} `json:"usage"`
 }
 
-// Generate performs one chat-completions call. The caller's context controls
-// cancellation and timeout. Transport timeouts and provider faults are
-// returned as classified Response kinds; malformed requests, missing or
-// invalid usage, oversized responses and cancellation return *Error.
+func decodeRawJSONString(raw json.RawMessage) (string, bool, bool) {
+	// returns value, present, valid
+	if len(raw) == 0 {
+		return "", false, true
+	}
+	if string(raw) == "null" {
+		return "", true, true
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return "", true, false
+	}
+	return s, true, true
+}
+
+func decodeOpenAIUsage(u *struct {
+	PromptTokens     *int64 `json:"prompt_tokens"`
+	CompletionTokens *int64 `json:"completion_tokens"`
+}) (Usage, string) {
+	const maxSafe = int64(1) << 53
+	if u == nil || u.PromptTokens == nil || u.CompletionTokens == nil {
+		return Usage{}, "usage_missing"
+	}
+	p, c := *u.PromptTokens, *u.CompletionTokens
+	if p < 0 || c < 0 || p > maxSafe || c > maxSafe {
+		return Usage{}, "usage_invalid"
+	}
+	return Usage{PromptTokens: p, CompletionTokens: c}, ""
+}
+
+func parseChatResponse(data []byte) attemptResult {
+	var env chatRawResponse
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(&env); err != nil {
+		return attemptResult{resp: Response{Kind: KindProviderError}, failure: &attemptFailure{code: CodeProviderFault, legacyCode: CodeProviderFault}}
+	}
+	var extra any
+	trailing := dec.Decode(&extra) != io.EOF
+	if trailing {
+		// Attach usage if it is valid even though the envelope is malformed.
+		u, _ := decodeOpenAIUsage(env.Usage)
+		resp := Response{Kind: KindProviderError, Usage: u}
+		return attemptResult{resp: resp, failure: &attemptFailure{code: CodeProviderFault, legacyCode: CodeProviderFault}}
+	}
+	usage, usageIssue := decodeOpenAIUsage(env.Usage)
+	if usageIssue == "usage_missing" {
+		return attemptResult{
+			resp: Response{Kind: KindProviderError},
+			failure: &attemptFailure{
+				code: CodeUsageMissing, legacyCode: CodeMissingUsage, isError: true,
+			},
+		}
+	}
+	if usageIssue == "usage_invalid" {
+		return attemptResult{
+			resp: Response{Kind: KindProviderError},
+			failure: &attemptFailure{
+				code: CodeUsageMissing, legacyCode: CodeInvalidUsage, isError: true,
+			},
+		}
+	}
+	if len(env.Choices) != 1 {
+		return attemptResult{
+			resp:    Response{Kind: KindProviderError, Usage: usage},
+			failure: &attemptFailure{code: CodeProviderFault, legacyCode: CodeProviderFault},
+		}
+	}
+	choice := env.Choices[0]
+	refusalText, _, refusalValid := decodeRawJSONString(choice.Message.Refusal)
+	if !refusalValid {
+		return attemptResult{
+			resp:    Response{Kind: KindProviderError, Usage: usage},
+			failure: &attemptFailure{code: CodeProviderFault, legacyCode: CodeProviderFault},
+		}
+	}
+	finishLower := strings.ToLower(strings.TrimSpace(choice.FinishReason))
+	refused := finishLower == "refusal" || finishLower == "content_filter" ||
+		strings.Contains(finishLower, "refusal") || strings.TrimSpace(refusalText) != ""
+	if refused {
+		return attemptResult{
+			resp: Response{
+				Kind:         KindRefusal,
+				Usage:        usage,
+				Model:        env.Model,
+				FinishReason: choice.FinishReason,
+				Refused:      true,
+			},
+			failure: &attemptFailure{code: CodeRefusal},
+		}
+	}
+	content, present, valid := decodeRawJSONString(choice.Message.Content)
+	if !present || !valid {
+		return attemptResult{
+			resp:    Response{Kind: KindProviderError, Usage: usage},
+			failure: &attemptFailure{code: CodeProviderFault, legacyCode: CodeProviderFault},
+		}
+	}
+	reasoningContent, _, rcValid := decodeRawJSONString(choice.Message.ReasoningContent)
+	if !rcValid {
+		return attemptResult{
+			resp:    Response{Kind: KindProviderError, Usage: usage},
+			failure: &attemptFailure{code: CodeProviderFault, legacyCode: CodeProviderFault},
+		}
+	}
+	if reasoningContent == "" {
+		if alt, _, ok := decodeRawJSONString(choice.Message.Reasoning); !ok {
+			return attemptResult{
+				resp:    Response{Kind: KindProviderError, Usage: usage},
+				failure: &attemptFailure{code: CodeProviderFault, legacyCode: CodeProviderFault},
+			}
+		} else {
+			reasoningContent = alt
+		}
+	}
+	text, reasoning, sawThink, sawReasoning := StripReasoning(content, reasoningContent)
+	return attemptResult{
+		resp: Response{
+			Kind:                KindOK,
+			Text:                text,
+			RawText:             content,
+			ReasoningText:       reasoning,
+			Usage:               usage,
+			Model:               env.Model,
+			FinishReason:        choice.FinishReason,
+			SawThinkTags:        sawThink,
+			SawReasoningContent: sawReasoning,
+		},
+	}
+}
+
+func (c *OpenAICompatible) doChatAttempt(parent context.Context, req Request, secret Secret, body []byte, extract bool) attemptResult {
+	attemptCtx := parent
+	var cancel context.CancelFunc
+	if req.Timeout > 0 {
+		attemptCtx, cancel = context.WithTimeout(parent, req.Timeout)
+		defer cancel()
+	}
+	httpReq, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, c.baseURL+"/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return attemptResult{
+			resp:    Response{Kind: KindProviderError},
+			failure: &attemptFailure{code: CodeModelConfigInvalid, legacyCode: CodeInvalidBaseURL, isError: true},
+		}
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "application/json")
+	httpReq.Header.Set("Authorization", "Bearer "+string(secret.bytes()))
+	resp, err := c.client.Do(httpReq)
+	if err != nil {
+		code, retryable := classifyTransportFailure(parent, err)
+		if code == CodeInputTooLarge {
+			return attemptResult{
+				resp:    Response{Kind: KindProviderError},
+				failure: &attemptFailure{code: code, legacyCode: code, isError: true},
+			}
+		}
+		if code == CodeResponseTooLarge {
+			return attemptResult{
+				resp:    Response{Kind: KindProviderError},
+				failure: &attemptFailure{code: code, legacyCode: code, isError: true},
+			}
+		}
+		if code == CodeCanceled {
+			return attemptResult{
+				resp:    Response{Kind: KindProviderError},
+				failure: &attemptFailure{code: code, legacyCode: code, isError: true},
+			}
+		}
+		if code == CodeModelTimeout {
+			return attemptResult{
+				resp:    Response{Kind: KindTimeout},
+				failure: &attemptFailure{code: CodeModelTimeout, retryable: retryable},
+			}
+		}
+		return attemptResult{
+			resp:    Response{Kind: KindProviderError},
+			failure: &attemptFailure{code: CodeProviderFault, retryable: retryable},
+		}
+	}
+	defer resp.Body.Close()
+	requestID := resp.Header.Get("x-request-id")
+	if requestID == "" {
+		requestID = resp.Header.Get("request-id")
+	}
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		code, retryable := classifyTransportFailure(parent, err)
+		switch code {
+		case CodeResponseTooLarge:
+			return attemptResult{
+				resp:    Response{Kind: KindProviderError},
+				failure: &attemptFailure{code: code, legacyCode: code, isError: true, httpStatus: resp.StatusCode},
+			}
+		case CodeCanceled:
+			return attemptResult{
+				resp:    Response{Kind: KindProviderError},
+				failure: &attemptFailure{code: code, legacyCode: code, isError: true, httpStatus: resp.StatusCode},
+			}
+		case CodeModelTimeout:
+			return attemptResult{
+				resp:    Response{Kind: KindTimeout},
+				failure: &attemptFailure{code: CodeModelTimeout, retryable: retryable, httpStatus: resp.StatusCode},
+			}
+		default:
+			return attemptResult{
+				resp:    Response{Kind: KindProviderError},
+				failure: &attemptFailure{code: CodeProviderFault, retryable: retryable, httpStatus: resp.StatusCode},
+			}
+		}
+	}
+	defer clear(data)
+	if resp.StatusCode != http.StatusOK {
+		code, retryable := classifyHTTPStatus(resp.StatusCode)
+		failure := &attemptFailure{
+			code:                  code,
+			retryable:             retryable,
+			httpStatus:            resp.StatusCode,
+			structuredUnsupported: classifyStructuredUnsupported(resp.StatusCode, data),
+		}
+		return attemptResult{
+			resp:    Response{Kind: KindProviderError, RequestID: requestID, FinishReason: ""},
+			failure: failure,
+		}
+	}
+	result := parseChatResponse(data)
+	result.resp.RequestID = requestID
+	if result.resp.Model == "" {
+		result.resp.Model = req.Model
+	}
+	if result.failure != nil && resp.StatusCode != http.StatusOK {
+		result.failure.httpStatus = resp.StatusCode
+	}
+	if extract && result.failure == nil && result.resp.Kind == KindOK {
+		result.resp.Text = ExtractStructuredText(result.resp.Text)
+	}
+	return result
+}
+
+// Generate performs one legacy #71 chat-completions attempt. The caller's
+// context controls cancellation and timeout. Transport timeouts and provider
+// faults are returned as classified Response kinds; malformed requests,
+// missing or invalid usage, oversized responses and cancellation return
+// *Error. It never retries.
 func (c *OpenAICompatible) Generate(ctx context.Context, req Request) (Response, error) {
 	if ctx.Err() != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -191,99 +447,94 @@ func (c *OpenAICompatible) Generate(ctx context.Context, req Request) (Response,
 	if c == nil || len(c.apiKey) == 0 {
 		return Response{}, &Error{Code: CodeInvalidAPIKey}
 	}
-	if req.Model == "" || len(req.Model) > 64 || req.Prompt == "" || req.MaxOutputTokens <= 0 {
-		return Response{}, &Error{Code: CodeInvalidRequest}
-	}
-	body, err := json.Marshal(chatRequest{
-		Model:     req.Model,
-		Messages:  []chatMessage{{Role: "user", Content: req.Prompt}},
-		MaxTokens: req.MaxOutputTokens,
-	})
+	body, _, err := buildChatRequest(req, true)
 	if err != nil {
+		var me *Error
+		if errors.As(err, &me) && me.Code != "" {
+			return Response{}, me
+		}
 		return Response{}, &Error{Code: CodeInvalidRequest}
 	}
 	defer clear(body)
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return Response{}, &Error{Code: CodeInvalidBaseURL}
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+string(c.apiKey))
-	resp, err := c.client.Do(httpReq)
-	if err != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
-			return Response{Kind: KindTimeout}, nil
+	secret := NewSecret(c.apiKey)
+	defer secret.Clear()
+	result := c.doChatAttempt(ctx, req, secret, body, false)
+	if result.failure == nil {
+		if len(result.resp.Attempts) == 0 {
+			result.resp.Attempts = []Attempt{attemptFromResponse(result.resp, "", false, 0)}
 		}
-		if ctx.Err() != nil {
-			return Response{}, &Error{Code: CodeCanceled}
+		return result.resp, nil
+	}
+	f := result.failure
+	if f.isError {
+		return Response{}, &Error{Code: f.legacyCode, HTTPStatus: f.httpStatus}
+	}
+	if result.resp.Kind == KindRefusal {
+		result.resp.Attempts = []Attempt{attemptFromResponse(result.resp, CodeRefusal, false, f.httpStatus)}
+		return result.resp, nil
+	}
+	if result.resp.Kind == KindTimeout || result.resp.Kind == KindProviderError {
+		code := f.code
+		if code == "" {
+			code = CodeProviderFault
 		}
-		var ne net.Error
-		if errors.As(err, &ne) && ne.Timeout() {
-			return Response{Kind: KindTimeout}, nil
-		}
-		return Response{Kind: KindProviderError}, nil
+		result.resp.Attempts = []Attempt{attemptFromResponse(result.resp, code, f.retryable, f.httpStatus)}
+		return result.resp, nil
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return Response{Kind: KindProviderError}, nil
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes+1))
-	if err != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return Response{Kind: KindTimeout}, nil
-		}
-		if ctx.Err() != nil {
-			return Response{}, &Error{Code: CodeCanceled}
-		}
-		return Response{Kind: KindProviderError}, nil
-	}
-	defer clear(data)
-	if len(data) > MaxResponseBytes {
-		return Response{}, &Error{Code: CodeResponseTooLarge}
-	}
-	var env chatResponse
-	dec := json.NewDecoder(bytes.NewReader(data))
-	if err := dec.Decode(&env); err != nil {
-		return Response{Kind: KindProviderError}, nil
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		return Response{Kind: KindProviderError}, nil
-	}
-	usage, err := decodeUsage(env.Usage)
-	if err != nil {
-		return Response{}, err
-	}
-	if len(env.Choices) != 1 {
-		return Response{Kind: KindProviderError}, nil
-	}
-	choice := env.Choices[0]
-	if choice.FinishReason == "content_filter" || choice.FinishReason == "refusal" ||
-		(choice.Message.Refusal != nil && strings.TrimSpace(*choice.Message.Refusal) != "") {
-		return Response{Kind: KindRefusal, Usage: usage}, nil
-	}
-	if len(choice.Message.Content) == 0 || string(choice.Message.Content) == "null" {
-		return Response{Kind: KindProviderError}, nil
-	}
-	var content string
-	if err := json.Unmarshal(choice.Message.Content, &content); err != nil {
-		return Response{Kind: KindProviderError}, nil
-	}
-	return Response{Kind: KindOK, Text: content, Usage: usage}, nil
+	result.resp.Attempts = []Attempt{attemptFromResponse(result.resp, f.code, f.retryable, f.httpStatus)}
+	return result.resp, nil
 }
 
-func decodeUsage(u *struct {
-	PromptTokens     *int64 `json:"prompt_tokens"`
-	CompletionTokens *int64 `json:"completion_tokens"`
-}) (Usage, error) {
-	const maxSafe = int64(1) << 53
-	if u == nil || u.PromptTokens == nil || u.CompletionTokens == nil {
-		return Usage{}, &Error{Code: CodeMissingUsage}
+func attemptFromResponse(resp Response, code string, retryable bool, status int) Attempt {
+	return Attempt{
+		Kind:                resp.Kind,
+		Usage:               resp.Usage,
+		HTTPStatus:          status,
+		ErrorCode:           code,
+		Retryable:           retryable,
+		Model:               resp.Model,
+		FinishReason:        resp.FinishReason,
+		Refused:             resp.Refused,
+		SawThinkTags:        resp.SawThinkTags,
+		SawReasoningContent: resp.SawReasoningContent,
 	}
-	p, c := *u.PromptTokens, *u.CompletionTokens
-	if p < 0 || c < 0 || p > maxSafe || c > maxSafe {
-		return Usage{}, &Error{Code: CodeInvalidUsage}
-	}
-	return Usage{PromptTokens: p, CompletionTokens: c}, nil
 }
+
+// Complete performs one M3 request with at most one infrastructure retry for
+// timeout, network failures, HTTP 429 and HTTP 5xx. It never retries 400/401/
+// 403/404, refusals, oversized responses, invalid usage or configuration
+// errors.
+func (c *OpenAICompatible) Complete(ctx context.Context, req Request) (Response, error) {
+	body, tier, err := buildChatRequest(req, false)
+	if err != nil {
+		var me *Error
+		if errors.As(err, &me) {
+			return Response{}, me
+		}
+		return Response{}, &Error{Code: CodeModelConfigInvalid}
+	}
+	defer clear(body)
+	var secret Secret
+	if c.keySource != nil {
+		secret, err = resolveSecret(c.keySource, c.keyName, nil)
+	} else {
+		secret, err = resolveSecret(nil, "", c.apiKey)
+	}
+	if err != nil {
+		var me *Error
+		if errors.As(err, &me) && me.Code != "" {
+			return Response{}, me
+		}
+		return Response{}, &Error{Code: CodeModelKeyUnavailable}
+	}
+	defer secret.Clear()
+	if c.client == nil {
+		return Response{}, &Error{Code: CodeModelConfigInvalid}
+	}
+	return runAttempts(ctx, c.opts, req.Model, func() attemptResult {
+		return c.doChatAttempt(ctx, req, secret, body, tier == StructuredTierText)
+	})
+}
+
+var _ Client = (*OpenAICompatible)(nil)
+var _ Adapter = (*OpenAICompatible)(nil)
