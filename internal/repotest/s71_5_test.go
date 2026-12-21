@@ -19,7 +19,9 @@ func TestS_71_5_EvalDocsAndIsolation(t *testing.T) {
 	spec := readRepoFile(t, filepath.Join("docs", "spec", "eval-report.md"))
 	for _, want := range []string{
 		"case.json", "eval-config-v1", "verdict-v1", "eval-report-v1",
-		"fixture", "exit", "seeded",
+		"fixture", "exit", "seeded", "replay-repos-v1", "replay-set-v1",
+		"eval-baseline-v1", "baseline", "comparison", "budgets",
+		"scripts/eval-replay-fetch.sh",
 	} {
 		if !strings.Contains(spec, want) {
 			t.Errorf("docs/spec/eval-report.md missing %q", want)
@@ -29,6 +31,8 @@ func TestS_71_5_EvalDocsAndIsolation(t *testing.T) {
 	for _, want := range []string{
 		"Add a seeded case", "fixtures", "Data and privacy rules",
 		"no real secrets", "public open-source", "without its consent",
+		"Replay: public open-source repos", "eval-replay-fetch.sh",
+		"Baselines, budgets and tuning",
 	} {
 		if !strings.Contains(evalsReadme, want) {
 			t.Errorf("evals/README.md missing %q", want)
@@ -39,6 +43,8 @@ func TestS_71_5_EvalDocsAndIsolation(t *testing.T) {
 		"## Evals", "| [Evals](#evals) | In progress |", "#71",
 		"M3 foundation from #71", "Live eval scheduling and artifacts",
 		"Fixture refresh workflow", "internal/eval/",
+		"Replay, baselines and regressions (PR 2)",
+		"eval-replay-fetch.sh", "eval-baseline-v1",
 	} {
 		if !strings.Contains(tech, want) {
 			t.Errorf("docs/technical-design.md missing %q", want)
@@ -72,7 +78,7 @@ func TestS_71_5_EvalDocsAndIsolation(t *testing.T) {
 	}
 	forbiddenStdImports := map[string]bool{
 		"net": true, "net/http": true, "net/url": true, "net/rpc": true,
-		"os/exec": true, "database/sql": true, "plugin": true,
+		"database/sql": true, "plugin": true,
 	}
 	evalDir := filepath.Join(root, "internal", "eval")
 	evalFiles := 0
@@ -101,6 +107,11 @@ func TestS_71_5_EvalDocsAndIsolation(t *testing.T) {
 			}
 			if forbiddenStdImports[imp] {
 				t.Errorf("%s imports forbidden package %s", path, imp)
+			}
+			// The local git-mirror replay reader is the only subprocess seam
+			// in eval; all other eval files stay pure local file/code.
+			if imp == "os/exec" && filepath.Base(path) != "gitmirror.go" {
+				t.Errorf("%s imports os/exec; only gitmirror.go may run local git", path)
 			}
 		}
 		ast.Inspect(file, func(n ast.Node) bool {

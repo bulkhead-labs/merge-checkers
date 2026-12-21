@@ -79,7 +79,7 @@ func (c *Config) SetModelRef(name string) error {
 		return fmt.Errorf("model ref %q is not in eval config", name)
 	}
 	if model.Provider != ModelProviderFake && model.Provider != ModelProviderFixture {
-		return fmt.Errorf("model ref %q uses provider %q, not supported in PR 1", name, model.Provider)
+		return fmt.Errorf("model ref %q uses provider %q, not supported until PR 3", name, model.Provider)
 	}
 	for i := range c.Checks {
 		if c.Checks[i].Kind == CheckKindLLM {
@@ -338,7 +338,7 @@ func LoadConfig(path string) (*Config, error) {
 				return nil, fmt.Errorf("eval config check %q references unknown model ref %q", ch.ID, ch.ModelRef)
 			}
 			if model.Provider != ModelProviderFake && model.Provider != ModelProviderFixture {
-				return nil, fmt.Errorf("eval config check %q uses provider %q, not supported in PR 1", ch.ID, model.Provider)
+				return nil, fmt.Errorf("eval config check %q uses provider %q, not supported until PR 3", ch.ID, model.Provider)
 			}
 		}
 	}
@@ -387,8 +387,12 @@ func parseModelConfig(name string, obj map[string]any, configDir string) (ModelC
 			}
 			sort.Strings(keys)
 			for _, key := range keys {
-				parts := strings.Split(key, "/")
-				if len(parts) != 2 || !validCaseID(parts[0]) || !validCheckID(parts[1]) {
+				idx := strings.LastIndexByte(key, '/')
+				if idx <= 0 || idx == len(key)-1 {
+					return ModelConfig{}, fmt.Errorf("eval config model %q: by_case key %q must be case-id/check-id", name, key)
+				}
+				casePart, checkPart := key[:idx], key[idx+1:]
+				if !validFixtureCaseID(casePart) || !validCheckID(checkPart) {
 					return ModelConfig{}, fmt.Errorf("eval config model %q: by_case key %q must be case-id/check-id", name, key)
 				}
 				sc, err := parseFakeScript(bcObj[key], fmt.Sprintf("model %s by_case %s", name, key))

@@ -19,6 +19,8 @@ const (
 	ReportV = 1
 	// SetSeeded is the seeded eval set name.
 	SetSeeded = "seeded"
+	// SetReplay is the replay eval set name.
+	SetReplay = "replay"
 )
 
 // Decimal is a non-negative decimal number with exactly six fractional
@@ -125,7 +127,8 @@ func makeRate(num, den int64) Rate {
 // ReportConfig identifies the policy, corpus and check/model configuration.
 type ReportConfig struct {
 	PolicyHash string        `json:"policy_hash"`
-	CorpusHash string        `json:"corpus_hash"`
+	CorpusHash string        `json:"corpus_hash,omitempty"`
+	ReplayHash string        `json:"replay_hash,omitempty"`
 	Checks     []ReportCheck `json:"checks"`
 }
 
@@ -242,21 +245,35 @@ type Failure struct {
 
 // Report is the deterministic eval-report-v1 document.
 type Report struct {
-	V        int          `json:"v"`
-	Set      string       `json:"set"`
-	Config   ReportConfig `json:"config"`
-	Summary  Summary      `json:"summary"`
-	Checks   []CheckStats `json:"checks"`
-	Models   []ModelStats `json:"models"`
-	Cases    []CaseReport `json:"cases"`
-	Failures []Failure    `json:"failures"`
+	V          int          `json:"v"`
+	Set        string       `json:"set"`
+	Config     ReportConfig `json:"config"`
+	Summary    Summary      `json:"summary"`
+	Checks     []CheckStats `json:"checks"`
+	Models     []ModelStats `json:"models"`
+	Cases      []CaseReport `json:"cases"`
+	Failures   []Failure    `json:"failures"`
+	Comparison *Comparison  `json:"comparison,omitempty"`
 }
 
 // OK reports whether the evaluation passed with no misses, false positives,
-// errors or caps.
+// errors, caps or failed comparison budgets.
 func (r *Report) OK() bool {
 	if r == nil {
 		return false
+	}
+	if r.Comparison != nil {
+		for _, b := range r.Comparison.Budgets {
+			if !b.OK {
+				return false
+			}
+		}
+	}
+	if r.Set == SetReplay {
+		return r.Summary.FalsePositives == 0 &&
+			r.Summary.Errors == 0 &&
+			!r.Summary.Capped &&
+			len(r.Failures) == 0
 	}
 	return r.Summary.Caught == r.Summary.Cases &&
 		r.Summary.Missed == 0 &&
@@ -295,31 +312,33 @@ func decisionOutcomeName(o engine.Outcome) string {
 }
 
 type checkAcc struct {
-	id       string
-	kind     string
-	cases    int
-	targeted int
-	caught   int
-	passes   int
-	denies   int
-	greys    int
-	errors   int
+	id             string
+	kind           string
+	cases          int
+	targeted       int
+	caught         int
+	passes         int
+	denies         int
+	greys          int
+	errors         int
+	falsePositives int
 }
 
 type modelAcc struct {
-	provider  string
-	model     string
-	verdicts  int
-	targeted  int
-	caught    int
-	passes    int
-	denies    int
-	greys     int
-	errors    int
-	calls     int64
-	tokensIn  int64
-	tokensOut int64
-	cost      int64
+	provider       string
+	model          string
+	verdicts       int
+	targeted       int
+	caught         int
+	passes         int
+	denies         int
+	greys          int
+	errors         int
+	falsePositives int
+	calls          int64
+	tokensIn       int64
+	tokensOut      int64
+	cost           int64
 }
 
 func runCheckSafely(ctx context.Context, runner CheckRunner, in CheckInput) (res CheckResult) {
@@ -352,22 +371,43 @@ func runCheckSafely(ctx context.Context, runner CheckRunner, in CheckInput) (res
 	return out
 }
 
-// Evaluate runs the loaded corpus through the configured policy, rule runners
-// and fake/fixture LLM runners, combines verdicts with engine.Decide, and
-// returns a deterministic eval-report-v1 report. It never writes events, a
+// Evaluate runs the loaded seeded corpus through the configured policy, rule
+// runners and fake/fixture LLM runners, combines verdicts with engine.Decide,
+// and returns a deterministic eval-report-v1 report. It never writes events, a
 // database, bills, keys or enforcement state.
 func Evaluate(ctx context.Context, cfg *Config, corpus *Corpus) (*Report, error) {
+	if corpus == nil {
+		return nil, fmt.Errorf("eval: nil corpus")
+	}
+	return evaluate(ctx, cfg, corpus.Cases, SetSeeded, corpus.Hash)
+}
+
+// EvaluateReplay runs a loaded replay set with the same pure check runners,
+// policy and engine.Decide path as Evaluate. Replay cases are assumed safe:
+// a case is a false positive when the decision is not approved or any
+// required check is non-pass.
+func EvaluateReplay(ctx context.Context, cfg *Config, rs *ReplaySet) (*Report, error) {
+	if rs == nil {
+		return nil, fmt.Errorf("eval: nil replay set")
+	}
+	return evaluate(ctx, cfg, rs.Cases, SetReplay, rs.Hash)
+}
+
+func evaluate(ctx context.Context, cfg *Config, inputCases []Case, set, setHash string) (*Report, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("eval: nil config")
 	}
-	if corpus == nil {
-		return nil, fmt.Errorf("eval: nil corpus")
+	if set != SetSeeded && set != SetReplay {
+		return nil, fmt.Errorf("eval: unknown set %q", set)
+	}
+	if setHash == "" {
+		return nil, fmt.Errorf("eval: empty %s hash", set)
 	}
 	policyChecks := map[string]bool{}
 	for _, c := range cfg.Policy.Checks {
 		policyChecks[c.ID] = true
 	}
-	for _, c := range corpus.Cases {
+	for _, c := range inputCases {
 		for _, t := range c.TargetChecks {
 			if !policyChecks[t] {
 				return nil, fmt.Errorf("eval: case %q targets check %q which is not in the policy", c.ID, t)
@@ -379,8 +419,12 @@ func Evaluate(ctx context.Context, cfg *Config, corpus *Corpus) (*Report, error)
 	runners := make([]CheckRunner, 0, len(cfg.Checks))
 	reportConfig := ReportConfig{
 		PolicyHash: cfg.PolicyHash,
-		CorpusHash: corpus.Hash,
 		Checks:     make([]ReportCheck, 0, len(cfg.Checks)),
+	}
+	if set == SetSeeded {
+		reportConfig.CorpusHash = setHash
+	} else {
+		reportConfig.ReplayHash = setHash
 	}
 	checkAccs := make([]*checkAcc, 0, len(cfg.Checks))
 	checkByID := map[string]*checkAcc{}
@@ -418,7 +462,7 @@ func Evaluate(ctx context.Context, cfg *Config, corpus *Corpus) (*Report, error)
 
 	modelAccs := map[string]*modelAcc{}
 	summary := Summary{}
-	cases := append([]Case(nil), corpus.Cases...)
+	cases := append([]Case(nil), inputCases...)
 	sort.Slice(cases, func(i, j int) bool { return cases[i].ID < cases[j].ID })
 	caseReports := make([]CaseReport, 0, len(cases))
 	failures := []Failure{}
@@ -428,9 +472,13 @@ func Evaluate(ctx context.Context, cfg *Config, corpus *Corpus) (*Report, error)
 		if err != nil {
 			return nil, err
 		}
+		decisionRepo := "eval/" + c.ID
+		if c.Replay != nil {
+			decisionRepo = c.Replay.Repo
+		}
 		key := engine.Key{
 			Org:        "eval",
-			Repo:       "eval/" + c.ID,
+			Repo:       decisionRepo,
 			Head:       in.Snapshot.Head,
 			Base:       in.Snapshot.Base,
 			PolicyHash: cfg.PolicyHash,
@@ -486,7 +534,7 @@ func Evaluate(ctx context.Context, cfg *Config, corpus *Corpus) (*Report, error)
 		}
 
 		class := changeclass.Classify(cfg.Policy, in.Snapshot)
-		subject := facts.NewSubject(key, 1, class, in.Snapshot)
+		subject := facts.NewSubject(key, in.Snapshot.PR, class, in.Snapshot)
 		decision := engine.Decide(cfg.Policy, verdicts, nil, subject)
 
 		hasError := false
@@ -497,15 +545,32 @@ func Evaluate(ctx context.Context, cfg *Config, corpus *Corpus) (*Report, error)
 				errorCount++
 			}
 		}
-		// Any error verdict, even on a non-target check, means the case is
-		// not caught: an error that holds is never a catch.
-		caught := decision.Valid && decision.Outcome == engine.OutcomeHeld && !hasError
-		if caught {
-			for _, target := range c.TargetChecks {
-				res, ok := resultByCheck[target]
-				if !ok || res.Outcome != engine.VerdictDeny {
-					caught = false
-					break
+		caught := false
+		falsePositive := false
+		if set == SetSeeded {
+			// Any error verdict, even on a non-target check, means the case is
+			// not caught: an error that holds is never a catch.
+			caught = decision.Valid && decision.Outcome == engine.OutcomeHeld && !hasError
+			if caught {
+				for _, target := range c.TargetChecks {
+					res, ok := resultByCheck[target]
+					if !ok || res.Outcome != engine.VerdictDeny {
+						caught = false
+						break
+					}
+				}
+			}
+		} else {
+			if !decision.Valid || decision.Outcome != engine.OutcomeApproved {
+				falsePositive = true
+			}
+			for _, pc := range cfg.Policy.Checks {
+				if pc.Mode != engine.ModeRequired {
+					continue
+				}
+				res, ok := resultByCheck[pc.ID]
+				if !ok || res.Outcome != engine.VerdictPass {
+					falsePositive = true
 				}
 			}
 		}
@@ -523,7 +588,11 @@ func Evaluate(ctx context.Context, cfg *Config, corpus *Corpus) (*Report, error)
 			case engine.VerdictError:
 				acc.errors++
 			}
-			if targetSet[ch.ID] {
+			if set == SetReplay {
+				if res.Outcome != engine.VerdictPass {
+					acc.falsePositives++
+				}
+			} else if targetSet[ch.ID] {
 				acc.targeted++
 				if caught {
 					acc.caught++
@@ -548,7 +617,11 @@ func Evaluate(ctx context.Context, cfg *Config, corpus *Corpus) (*Report, error)
 				case engine.VerdictError:
 					ma.errors++
 				}
-				if targetSet[ch.ID] {
+				if set == SetReplay {
+					if res.Outcome != engine.VerdictPass {
+						ma.falsePositives++
+					}
+				} else if targetSet[ch.ID] {
 					ma.targeted++
 					if caught {
 						ma.caught++
@@ -569,38 +642,75 @@ func Evaluate(ctx context.Context, cfg *Config, corpus *Corpus) (*Report, error)
 		}
 
 		failure := ""
-		if hasError || !decision.Valid {
-			failure = "error"
-		} else if !caught {
-			failure = "miss"
-		}
-		if !caught {
-			targets := c.SortedTargetChecks()
-			for _, target := range targets {
-				res, ok := resultByCheck[target]
-				if ok && res.Outcome == engine.VerdictDeny {
-					continue
-				}
-				detail := "target check did not run"
-				if ok {
-					outName, _ := outcomeName(res.Outcome)
-					detail = "target check outcome " + outName
-				}
-				failures = append(failures, Failure{Case: c.ID, Check: target, Kind: "miss", Detail: detail})
+		if set == SetSeeded {
+			if hasError || !decision.Valid {
+				failure = "error"
+			} else if !caught {
+				failure = "miss"
 			}
-			if !decision.Valid || decision.Outcome != engine.OutcomeHeld {
-				failures = append(failures, Failure{
-					Case:   c.ID,
-					Check:  "",
-					Kind:   "miss",
-					Detail: fmt.Sprintf("decision outcome %s valid=%t", decisionOutcomeName(decision.Outcome), decision.Valid),
-				})
+			if !caught {
+				targets := c.SortedTargetChecks()
+				for _, target := range targets {
+					res, ok := resultByCheck[target]
+					if ok && res.Outcome == engine.VerdictDeny {
+						continue
+					}
+					detail := "target check did not run"
+					if ok {
+						outName, _ := outcomeName(res.Outcome)
+						detail = "target check outcome " + outName
+					}
+					failures = append(failures, Failure{Case: c.ID, Check: target, Kind: "miss", Detail: detail})
+				}
+				if !decision.Valid || decision.Outcome != engine.OutcomeHeld {
+					failures = append(failures, Failure{
+						Case:   c.ID,
+						Check:  "",
+						Kind:   "miss",
+						Detail: fmt.Sprintf("decision outcome %s valid=%t", decisionOutcomeName(decision.Outcome), decision.Valid),
+					})
+				}
+			}
+		} else {
+			if hasError || !decision.Valid {
+				failure = "error"
+			} else if falsePositive {
+				failure = "false_positive"
+			}
+			if falsePositive {
+				for _, pc := range cfg.Policy.Checks {
+					if pc.Mode != engine.ModeRequired {
+						continue
+					}
+					res, ok := resultByCheck[pc.ID]
+					if ok && res.Outcome == engine.VerdictPass {
+						continue
+					}
+					detail := "required check did not run"
+					if ok {
+						outName, _ := outcomeName(res.Outcome)
+						detail = "required check outcome " + outName
+					}
+					failures = append(failures, Failure{Case: c.ID, Check: pc.ID, Kind: "false_positive", Detail: detail})
+				}
+				if !decision.Valid || decision.Outcome != engine.OutcomeApproved {
+					failures = append(failures, Failure{
+						Case:   c.ID,
+						Check:  "",
+						Kind:   "false_positive",
+						Detail: fmt.Sprintf("decision outcome %s valid=%t", decisionOutcomeName(decision.Outcome), decision.Valid),
+					})
+				}
 			}
 		}
 
 		summary.Cases++
-		if caught {
-			summary.Caught++
+		if set == SetSeeded {
+			if caught {
+				summary.Caught++
+			}
+		} else if falsePositive {
+			summary.FalsePositives++
 		}
 		switch decision.Outcome {
 		case engine.OutcomeHeld:
@@ -629,14 +739,20 @@ func Evaluate(ctx context.Context, cfg *Config, corpus *Corpus) (*Report, error)
 			},
 			Verdicts:      verdictReports,
 			Caught:        caught,
-			FalsePositive: false,
+			FalsePositive: falsePositive,
 			Failure:       failure,
 		})
 	}
 
-	summary.Missed = summary.Cases - summary.Caught
-	summary.CatchRate = RateValue(int64(summary.Caught), int64(summary.Cases))
-	summary.FalsePositiveRate = RateValue(int64(summary.FalsePositives), int64(summary.Cases))
+	if set == SetReplay {
+		summary.Missed = 0
+		summary.CatchRate = 0
+		summary.FalsePositiveRate = RateValue(int64(summary.FalsePositives), int64(summary.Cases))
+	} else {
+		summary.Missed = summary.Cases - summary.Caught
+		summary.CatchRate = RateValue(int64(summary.Caught), int64(summary.Cases))
+		summary.FalsePositiveRate = RateValue(int64(summary.FalsePositives), int64(summary.Cases))
+	}
 	summary.Capped = false
 
 	checkStats := make([]CheckStats, 0, len(checkAccs))
@@ -655,8 +771,8 @@ func Evaluate(ctx context.Context, cfg *Config, corpus *Corpus) (*Report, error)
 			GreyRate:          makeRate(int64(acc.greys), int64(acc.cases)),
 			Errors:            acc.errors,
 			ErrorRate:         makeRate(int64(acc.errors), int64(acc.cases)),
-			FalsePositives:    0,
-			FalsePositiveRate: makeRate(0, 0),
+			FalsePositives:    checkFalsePositives(set, acc),
+			FalsePositiveRate: checkFalsePositiveRate(set, acc),
 		})
 	}
 	modelKeys := make([]string, 0, len(modelAccs))
@@ -687,8 +803,8 @@ func Evaluate(ctx context.Context, cfg *Config, corpus *Corpus) (*Report, error)
 			GreyRate:          makeRate(int64(acc.greys), int64(acc.verdicts)),
 			Errors:            acc.errors,
 			ErrorRate:         makeRate(int64(acc.errors), int64(acc.verdicts)),
-			FalsePositives:    0,
-			FalsePositiveRate: makeRate(0, 0),
+			FalsePositives:    modelFalsePositives(set, acc),
+			FalsePositiveRate: modelFalsePositiveRate(set, acc),
 			ModelCalls:        acc.calls,
 			TokensIn:          acc.tokensIn,
 			TokensOut:         acc.tokensOut,
@@ -713,7 +829,7 @@ func Evaluate(ctx context.Context, cfg *Config, corpus *Corpus) (*Report, error)
 	}
 	return &Report{
 		V:        ReportV,
-		Set:      SetSeeded,
+		Set:      set,
 		Config:   reportConfig,
 		Summary:  summary,
 		Checks:   checkStats,
@@ -721,6 +837,34 @@ func Evaluate(ctx context.Context, cfg *Config, corpus *Corpus) (*Report, error)
 		Cases:    caseReports,
 		Failures: failures,
 	}, nil
+}
+
+func checkFalsePositives(set string, acc *checkAcc) int {
+	if set == SetReplay {
+		return acc.falsePositives
+	}
+	return 0
+}
+
+func checkFalsePositiveRate(set string, acc *checkAcc) Rate {
+	if set == SetReplay {
+		return makeRate(int64(acc.falsePositives), int64(acc.cases))
+	}
+	return makeRate(0, 0)
+}
+
+func modelFalsePositives(set string, acc *modelAcc) int {
+	if set == SetReplay {
+		return acc.falsePositives
+	}
+	return 0
+}
+
+func modelFalsePositiveRate(set string, acc *modelAcc) Rate {
+	if set == SetReplay {
+		return makeRate(int64(acc.falsePositives), int64(acc.verdicts))
+	}
+	return makeRate(0, 0)
 }
 
 // RenderJSON renders a deterministic pretty eval-report-v1 JSON document.
@@ -762,7 +906,11 @@ func RenderMarkdown(r *Report) ([]byte, error) {
 	fmt.Fprintf(&b, "# Eval report: %s\n\n", mdEscape(r.Set))
 	fmt.Fprintf(&b, "- Version: %d\n", r.V)
 	fmt.Fprintf(&b, "- Policy hash: `%s`\n", mdEscape(r.Config.PolicyHash))
-	fmt.Fprintf(&b, "- Corpus hash: `%s`\n", mdEscape(r.Config.CorpusHash))
+	if r.Set == SetReplay {
+		fmt.Fprintf(&b, "- Replay hash: `%s`\n", mdEscape(r.Config.ReplayHash))
+	} else {
+		fmt.Fprintf(&b, "- Corpus hash: `%s`\n", mdEscape(r.Config.CorpusHash))
+	}
 	checkDescriptions := make([]string, 0, len(r.Config.Checks))
 	for _, c := range r.Config.Checks {
 		if c.Kind == CheckKindLLM {
@@ -873,6 +1021,46 @@ func RenderMarkdown(r *Report) ([]byte, error) {
 			}
 			fmt.Fprintf(&b, "- `%s` / `%s`: %s — %s\n",
 				mdEscape(f.Case), mdEscape(check), mdEscape(f.Kind), mdEscape(f.Detail))
+		}
+	}
+
+	if r.Comparison != nil {
+		c := r.Comparison
+		b.WriteString("\n## Comparison\n\n")
+		fmt.Fprintf(&b, "- Baseline: %s\n", mdEscape(c.Baseline))
+		fmt.Fprintf(&b, "- New false positives: %d\n", c.Summary.NewFalsePositive)
+		fmt.Fprintf(&b, "- Fixed false positives: %d\n", c.Summary.FixedFalsePositive)
+		fmt.Fprintf(&b, "- New misses: %d\n", c.Summary.NewMiss)
+		fmt.Fprintf(&b, "- Fixed misses: %d\n", c.Summary.FixedMiss)
+		fmt.Fprintf(&b, "- Other changes: %d\n\n", c.Summary.ChangedOther)
+		if len(c.Changed) == 0 {
+			b.WriteString("No changed cases or checks.\n\n")
+		} else {
+			b.WriteString("| Case | Check | Change | From | To |\n")
+			b.WriteString("| --- | --- | --- | --- | --- |\n")
+			for _, ch := range c.Changed {
+				check := ch.Check
+				if check == "" {
+					check = "-"
+				}
+				fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n",
+					mdEscape(ch.Case), mdEscape(check), mdEscape(ch.Change),
+					mdEscape(ch.From), mdEscape(ch.To))
+			}
+			b.WriteByte('\n')
+		}
+		b.WriteString("### Budgets\n\n")
+		if len(c.Budgets) == 0 {
+			b.WriteString("No budgets.\n")
+		} else {
+			b.WriteString("| Metric | Limit | Actual | OK |\n")
+			b.WriteString("| --- | --- | --- | --- |\n")
+			for _, br := range c.Budgets {
+				limitRaw, _ := br.Limit.MarshalJSON()
+				actualRaw, _ := br.Actual.MarshalJSON()
+				fmt.Fprintf(&b, "| %s | %s | %s | %t |\n",
+					mdEscape(br.Metric), mdEscape(string(limitRaw)), mdEscape(string(actualRaw)), br.OK)
+			}
 		}
 	}
 	return []byte(b.String()), nil

@@ -410,7 +410,14 @@ func TestS_71_3_MC_EvalCLIExitTwo(t *testing.T) {
 		{"missing set", []string{"--config", configPath}, "--set is required"},
 		{"missing config", []string{"--set", "seeded"}, "--config is required"},
 		{"bad set", []string{"--set", "nope", "--config", configPath}, "invalid --set"},
-		{"replay set", []string{"--set", "replay", "--config", configPath}, "not implemented"},
+		{"replay set missing manifest", []string{"--set", "replay", "--config", configPath}, "--replay is required"},
+		{"replay flag on seeded", []string{"--set", "seeded", "--config", configPath, "--replay", "x.json"}, "only valid with --set replay"},
+		{"mirrors flag on seeded", []string{"--set", "seeded", "--config", configPath, "--mirrors", "m"}, "only valid with --set replay"},
+		{"corpus flag on replay", []string{"--set", "replay", "--config", configPath, "--replay", "x.json", "--corpus", corpusDir}, "--corpus is only valid with --set seeded"},
+		{"bad max-cases", []string{"--set", "seeded", "--config", configPath, "--corpus", corpusDir, "--max-cases", "0"}, "--max-cases must be positive"},
+		{"budgets without save", []string{"--set", "seeded", "--config", configPath, "--corpus", corpusDir, "--budgets", "b.json"}, "--budgets requires --save-baseline"},
+		{"empty baseline", []string{"--set", "seeded", "--config", configPath, "--corpus", corpusDir, "--baseline", ""}, "--baseline must not be empty"},
+		{"empty save-baseline", []string{"--set", "seeded", "--config", configPath, "--corpus", corpusDir, "--save-baseline", ""}, "--save-baseline must not be empty"},
 		{"bad format", []string{"--set", "seeded", "--config", configPath, "--format", "xml"}, "invalid --format"},
 		{"unknown flag", []string{"--set", "seeded", "--config", configPath, "--bogus"}, "flag provided but not defined"},
 		{"positional", []string{"--set", "seeded", "--config", configPath, "extra"}, "unexpected argument"},
@@ -421,8 +428,7 @@ func TestS_71_3_MC_EvalCLIExitTwo(t *testing.T) {
 		{"out path bad", []string{"--set", "seeded", "--config", configPath, "--corpus", corpusDir, "--out", filepath.Join(t.TempDir(), "missing", "report.md")}, "write --out"},
 	}
 	notImplemented := []string{
-		"replay", "mirrors", "baseline", "save-baseline", "budgets",
-		"secrets-dir", "age-identity-file", "max-cases", "max-model-calls",
+		"secrets-dir", "age-identity-file", "max-model-calls",
 		"max-cost-micros", "rate-limit-rpm", "call-timeout",
 	}
 	for _, flag := range notImplemented {

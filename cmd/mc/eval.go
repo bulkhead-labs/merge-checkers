@@ -12,30 +12,30 @@ import (
 )
 
 func writeEvalUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: mc eval --set seeded --config FILE [--corpus DIR] [--model-ref NAME] [--fixtures DIR] [--format json|markdown] [--out FILE]")
+	fmt.Fprintln(w, "usage: mc eval --set seeded|replay --config FILE [--corpus DIR] [--replay FILE] [--mirrors DIR] [--model-ref NAME] [--fixtures DIR] [--baseline FILE] [--save-baseline FILE] [--budgets FILE] [--max-cases N] [--format json|markdown] [--out FILE]")
 }
 
 func runEval(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mc eval", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	set := fs.String("set", "", "eval set: seeded (replay lands in PR 2)")
+	set := fs.String("set", "", "eval set: seeded or replay")
 	configPath := fs.String("config", "", "eval-config-v1 JSON file")
 	corpusDir := fs.String("corpus", "evals/seeded", "seeded corpus directory")
+	replayPath := fs.String("replay", "", "replay-set-v1 JSON manifest (required for replay)")
+	mirrorsDir := fs.String("mirrors", ".mc/eval/repos", "local replay mirrors directory")
 	modelRef := fs.String("model-ref", "", "override the model ref for every LLM check")
 	fixturesDir := fs.String("fixtures", "", "override fixture directory for fixture models")
+	baselinePath := fs.String("baseline", "", "compare against an eval-baseline-v1 file and enforce its budgets")
+	saveBaselinePath := fs.String("save-baseline", "", "write the current eval-baseline-v1 file")
+	budgetsPath := fs.String("budgets", "", "budgets JSON to embed with --save-baseline")
+	maxCases := fs.Int64("max-cases", 0, "maximum cases to evaluate (default all offline)")
 	format := fs.String("format", "markdown", "report format: json or markdown")
 	outPath := fs.String("out", "", "write report to FILE instead of stdout")
 
-	// Full command flags from the accepted #71 plan. PR 1 rejects the ones
-	// whose features land in PR 2/3 rather than silently accepting them.
-	fs.String("replay", "", "replay case-set JSON (not yet implemented)")
-	fs.String("mirrors", "", "local replay mirrors (not yet implemented)")
-	fs.String("baseline", "", "baseline comparison file (not yet implemented)")
-	fs.String("save-baseline", "", "baseline output file (not yet implemented)")
-	fs.String("budgets", "", "budgets JSON (not yet implemented)")
+	// Real-model flags from the accepted #71 plan are still explicitly rejected
+	// until PR 3 rather than silently accepted.
 	fs.String("secrets-dir", "", "worker SOPS directory for real models (not yet implemented)")
 	fs.String("age-identity-file", "", "worker age identity for real models (not yet implemented)")
-	fs.Int64("max-cases", 0, "max cases (not yet implemented)")
 	fs.Int64("max-model-calls", 0, "max model calls (not yet implemented)")
 	fs.Int64("max-cost-micros", 0, "max cost micros (not yet implemented)")
 	fs.Int64("rate-limit-rpm", 0, "rate limit rpm (not yet implemented)")
@@ -57,42 +57,51 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 	}
 	visited := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
-	notImplemented := []struct {
-		name string
-		pr   string
-	}{
-		{"replay", "PR 2"},
-		{"mirrors", "PR 2"},
-		{"baseline", "PR 2"},
-		{"save-baseline", "PR 2"},
-		{"budgets", "PR 2"},
-		{"secrets-dir", "PR 3"},
-		{"age-identity-file", "PR 3"},
-		{"max-cases", "PR 3"},
-		{"max-model-calls", "PR 3"},
-		{"max-cost-micros", "PR 3"},
-		{"rate-limit-rpm", "PR 3"},
-		{"call-timeout", "PR 3"},
+	notImplemented := []string{
+		"secrets-dir", "age-identity-file", "max-model-calls",
+		"max-cost-micros", "rate-limit-rpm", "call-timeout",
 	}
-	for _, ni := range notImplemented {
-		if visited[ni.name] {
-			fmt.Fprintf(stderr, "mc eval: --%s is not implemented yet (lands in %s)\n", ni.name, ni.pr)
+	for _, name := range notImplemented {
+		if visited[name] {
+			fmt.Fprintf(stderr, "mc eval: --%s is not implemented yet (lands in PR 3)\n", name)
 			writeEvalUsage(stderr)
 			return 2
 		}
 	}
 	if *set == "" {
-		fmt.Fprintln(stderr, "mc eval: --set is required (seeded)")
+		fmt.Fprintln(stderr, "mc eval: --set is required (seeded or replay)")
 		writeEvalUsage(stderr)
 		return 2
 	}
 	switch *set {
 	case eval.SetSeeded:
-	case "replay":
-		fmt.Fprintln(stderr, "mc eval: --set replay is not implemented yet (lands in PR 2)")
-		return 2
+		if visited["replay"] {
+			fmt.Fprintln(stderr, "mc eval: --replay is only valid with --set replay")
+			writeEvalUsage(stderr)
+			return 2
+		}
+		if visited["mirrors"] {
+			fmt.Fprintln(stderr, "mc eval: --mirrors is only valid with --set replay")
+			writeEvalUsage(stderr)
+			return 2
+		}
+	case eval.SetReplay:
+		if visited["corpus"] {
+			fmt.Fprintln(stderr, "mc eval: --corpus is only valid with --set seeded")
+			writeEvalUsage(stderr)
+			return 2
+		}
+		if *replayPath == "" {
+			fmt.Fprintln(stderr, "mc eval: --replay is required for --set replay")
+			writeEvalUsage(stderr)
+			return 2
+		}
+		if *mirrorsDir == "" {
+			fmt.Fprintln(stderr, "mc eval: --mirrors must not be empty")
+			return 2
+		}
 	default:
-		fmt.Fprintf(stderr, "mc eval: invalid --set %q (use seeded)\n", *set)
+		fmt.Fprintf(stderr, "mc eval: invalid --set %q (use seeded or replay)\n", *set)
 		writeEvalUsage(stderr)
 		return 2
 	}
@@ -106,9 +115,31 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 		writeEvalUsage(stderr)
 		return 2
 	}
-	if *corpusDir == "" {
+	if *set == eval.SetSeeded && *corpusDir == "" {
 		fmt.Fprintln(stderr, "mc eval: --corpus must not be empty")
 		return 2
+	}
+	if visited["max-cases"] && *maxCases <= 0 {
+		fmt.Fprintln(stderr, "mc eval: --max-cases must be positive")
+		return 2
+	}
+	if visited["baseline"] && *baselinePath == "" {
+		fmt.Fprintln(stderr, "mc eval: --baseline must not be empty")
+		return 2
+	}
+	if visited["save-baseline"] && *saveBaselinePath == "" {
+		fmt.Fprintln(stderr, "mc eval: --save-baseline must not be empty")
+		return 2
+	}
+	if visited["budgets"] {
+		if *budgetsPath == "" {
+			fmt.Fprintln(stderr, "mc eval: --budgets must not be empty")
+			return 2
+		}
+		if *saveBaselinePath == "" {
+			fmt.Fprintln(stderr, "mc eval: --budgets requires --save-baseline")
+			return 2
+		}
 	}
 
 	cfg, err := eval.LoadConfig(*configPath)
@@ -128,15 +159,76 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
-	corpus, err := eval.LoadCorpus(*corpusDir)
-	if err != nil {
-		fmt.Fprintf(stderr, "mc eval: %v\n", err)
-		return 2
+	var budgets eval.Budgets
+	if visited["budgets"] {
+		budgets, err = eval.LoadBudgets(*budgetsPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "mc eval: %v\n", err)
+			return 2
+		}
 	}
-	report, err := eval.Evaluate(context.Background(), cfg, corpus)
-	if err != nil {
-		fmt.Fprintf(stderr, "mc eval: %v\n", err)
-		return 2
+
+	var report *eval.Report
+	baselineName := eval.SetSeeded
+	if *set == eval.SetSeeded {
+		corpus, err := eval.LoadCorpus(*corpusDir)
+		if err != nil {
+			fmt.Fprintf(stderr, "mc eval: %v\n", err)
+			return 2
+		}
+		if *maxCases > 0 {
+			corpus, err = corpus.WithMaxCases(int(*maxCases))
+			if err != nil {
+				fmt.Fprintf(stderr, "mc eval: %v\n", err)
+				return 2
+			}
+		}
+		report, err = eval.Evaluate(context.Background(), cfg, corpus)
+		if err != nil {
+			fmt.Fprintf(stderr, "mc eval: %v\n", err)
+			return 2
+		}
+	} else {
+		rs, err := eval.LoadReplay(context.Background(), *replayPath, *mirrorsDir, int(*maxCases), cfg.Policy)
+		if err != nil {
+			fmt.Fprintf(stderr, "mc eval: %v\n", err)
+			return 2
+		}
+		report, err = eval.EvaluateReplay(context.Background(), cfg, rs)
+		if err != nil {
+			fmt.Fprintf(stderr, "mc eval: %v\n", err)
+			return 2
+		}
+		baselineName = rs.Name
+	}
+	if visited["baseline"] {
+		b, err := eval.LoadBaseline(*baselinePath)
+		if err != nil {
+			fmt.Fprintf(stderr, "mc eval: %v\n", err)
+			return 2
+		}
+		comp, err := eval.CompareBaseline(report, b)
+		if err != nil {
+			fmt.Fprintf(stderr, "mc eval: %v\n", err)
+			return 2
+		}
+		report.Comparison = comp
+	}
+	if visited["save-baseline"] {
+		b, err := eval.BuildBaseline(report, baselineName, budgets)
+		if err != nil {
+			fmt.Fprintf(stderr, "mc eval: %v\n", err)
+			return 2
+		}
+		raw, err := eval.RenderBaselineJSON(b)
+		if err != nil {
+			fmt.Fprintf(stderr, "mc eval: %v\n", err)
+			return 2
+		}
+		if err := os.WriteFile(*saveBaselinePath, raw, 0o644); err != nil {
+			fmt.Fprintf(stderr, "mc eval: write --save-baseline: %v\n", err)
+			return 2
+		}
 	}
 	var rendered []byte
 	if *format == "json" {

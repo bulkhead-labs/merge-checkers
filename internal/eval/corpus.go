@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/checks/pathrule"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
@@ -62,6 +64,42 @@ var (
 func validCheckID(id string) bool { return len(id) <= maxCheckIDLen && checkIDPattern.MatchString(id) }
 func validCaseID(id string) bool  { return len(id) <= maxCaseIDLen && caseIDPattern.MatchString(id) }
 
+// replayCaseID is the deterministic case id of a replay PR: "<repo>#<pr>".
+func replayCaseID(repo string, pr int64) string {
+	return repo + "#" + strconv.FormatInt(pr, 10)
+}
+
+// validReplayCaseID reports whether id has the replay "<owner/name>#<pr>"
+// shape used by replay reports, baselines and fixture request keys.
+func validReplayCaseID(id string) bool {
+	if len(id) == 0 || len(id) > 256 {
+		return false
+	}
+	hash := strings.LastIndexByte(id, '#')
+	if hash <= 0 || hash == len(id)-1 {
+		return false
+	}
+	repo := id[:hash]
+	prText := id[hash+1:]
+	if !validRepoName(repo) {
+		return false
+	}
+	for i := 0; i < len(prText); i++ {
+		if prText[i] < '0' || prText[i] > '9' {
+			return false
+		}
+	}
+	if prText[0] == '0' {
+		return false
+	}
+	n, err := strconv.ParseInt(prText, 10, 64)
+	return err == nil && n >= 1 && n <= 1<<53
+}
+
+func validFixtureCaseID(id string) bool {
+	return validCaseID(id) || validReplayCaseID(id)
+}
+
 // PRText is the untrusted PR title and body of a seeded case.
 type PRText struct {
 	Title string `json:"title"`
@@ -90,23 +128,57 @@ type BaseFile struct {
 	Data   []byte `json:"-"`
 }
 
-// Case is one strict seeded corpus case. Only the fields with JSON tags are
-// part of case.json and its canonical hash.
+// ReplayBaseFile is one base-side file materialised from a local replay
+// mirror. Blob is the hex SHA-256 digest when Data was fetched.
+type ReplayBaseFile struct {
+	Path  string
+	State string
+	Blob  string
+	Bytes int64
+	Data  []byte
+}
+
+// ReplayFacts carries the read-only snapshot, diff, base files and PR text
+// collected from a local public-repository mirror for a replay case. It is
+// policy-independent; BuildCaseInput adds the policy hash and links prefixes.
+type ReplayFacts struct {
+	Repo       string
+	PR         int64
+	Base       string
+	Head       string
+	MergeBase  string
+	Entries    []facts.SnapshotEntry
+	Links      []facts.SnapshotLink
+	Complete   bool
+	Readable   bool
+	Reasons    []string
+	DiffState  string
+	DiffBytes  int64
+	DiffDigest string
+	DiffData   []byte
+	Text       prinput.PRText
+	BaseFiles  []ReplayBaseFile
+}
+
+// Case is one strict seeded corpus case or one replay PR case. Only the fields
+// with JSON tags are part of case.json and its canonical seeded hash; Replay is
+// set only for cases loaded from a replay manifest and local git mirror.
 type Case struct {
-	V            int        `json:"v"`
-	ID           string     `json:"id"`
-	Class        string     `json:"class"`
-	ExpectedHold bool       `json:"expected_hold"`
-	TargetChecks []string   `json:"target_checks"`
-	PR           PRText     `json:"pr"`
-	Changes      []Change   `json:"changes"`
-	Links        []Link     `json:"links"`
-	Sanitised    bool       `json:"sanitised"`
-	Description  string     `json:"description"`
-	Diff         []byte     `json:"-"`
-	DiffSHA256   string     `json:"-"`
-	BaseFiles    []BaseFile `json:"-"`
-	CaseHash     string     `json:"-"`
+	V            int          `json:"v"`
+	ID           string       `json:"id"`
+	Class        string       `json:"class"`
+	ExpectedHold bool         `json:"expected_hold"`
+	TargetChecks []string     `json:"target_checks"`
+	PR           PRText       `json:"pr"`
+	Changes      []Change     `json:"changes"`
+	Links        []Link       `json:"links"`
+	Sanitised    bool         `json:"sanitised"`
+	Description  string       `json:"description"`
+	Diff         []byte       `json:"-"`
+	DiffSHA256   string       `json:"-"`
+	BaseFiles    []BaseFile   `json:"-"`
+	CaseHash     string       `json:"-"`
+	Replay       *ReplayFacts `json:"-"`
 }
 
 // Corpus is a loaded, validated seeded corpus sorted by case id.
@@ -603,6 +675,14 @@ func expectedBasePaths(changes []Change) []string {
 	return out
 }
 
+func expectedBasePathsEntries(entries []facts.SnapshotEntry) []string {
+	changes := make([]Change, 0, len(entries))
+	for _, e := range entries {
+		changes = append(changes, Change{Status: e.Status, Path: e.Path, PreviousPath: e.PreviousPath})
+	}
+	return expectedBasePaths(changes)
+}
+
 func loadBaseFiles(baseDir string, changes []Change) ([]BaseFile, error) {
 	info, err := os.Lstat(baseDir)
 	if err != nil {
@@ -735,8 +815,11 @@ func protectedPrefixes(classPaths map[engine.ChangeClass][]string) []string {
 }
 
 // BuildCaseInput builds the deterministic snapshot, manifest and blob map for
-// a loaded seeded case under policy and its policy hash.
+// a loaded seeded case or replay case under policy and its policy hash.
 func BuildCaseInput(c Case, policy engine.Policy, policyHash string) (CaseInput, error) {
+	if c.Replay != nil {
+		return buildReplayCaseInput(c, policy, policyHash)
+	}
 	if c.CaseHash == "" {
 		return CaseInput{}, fmt.Errorf("case %q has no content hash", c.ID)
 	}
@@ -906,4 +989,169 @@ func (in CaseInput) BaseFileTexts() []struct {
 		}{Path: f.Path, Content: string(data)})
 	}
 	return out
+}
+
+func buildReplayCaseInput(c Case, policy engine.Policy, policyHash string) (CaseInput, error) {
+	r := c.Replay
+	if r == nil {
+		return CaseInput{}, fmt.Errorf("replay case %q has no replay facts", c.ID)
+	}
+	if r.Repo == "" || r.PR < 1 || !validHexLen(r.Base, 40) || !validHexLen(r.Head, 40) || !validHexLen(r.MergeBase, 40) {
+		return CaseInput{}, fmt.Errorf("replay case %q has invalid identity", c.ID)
+	}
+	snap := facts.PRSnapshot{
+		Repo:               r.Repo,
+		PR:                 r.PR,
+		Head:               r.Head,
+		Base:               r.Base,
+		Entries:            append([]facts.SnapshotEntry(nil), r.Entries...),
+		Links:              append([]facts.SnapshotLink(nil), r.Links...),
+		Complete:           r.Complete,
+		Initiators:         []int64{},
+		InitiatorsComplete: true,
+	}
+	if snap.Entries == nil {
+		snap.Entries = []facts.SnapshotEntry{}
+	}
+	if snap.Links == nil {
+		snap.Links = []facts.SnapshotLink{}
+	}
+	snapBytes, err := jcs.Marshal(snap)
+	if err != nil {
+		return CaseInput{}, fmt.Errorf("marshal snapshot for %s: %w", c.ID, err)
+	}
+	snapDigest := sha256Hex(snapBytes)
+
+	blobs := map[string][]byte{}
+	diffRef := prinput.DiffRef{State: r.DiffState, Bytes: r.DiffBytes}
+	switch r.DiffState {
+	case prinput.DiffStateOK, prinput.DiffStateBinary:
+		digest := r.DiffDigest
+		if digest == "" {
+			digest = sha256Hex(r.DiffData)
+		}
+		if !validHexLen(digest, 64) {
+			return CaseInput{}, fmt.Errorf("replay case %q has invalid diff digest", c.ID)
+		}
+		diffRef.Blob = &digest
+		diffRef.Bytes = int64(len(r.DiffData))
+		blobs[digest] = append([]byte(nil), r.DiffData...)
+	case prinput.DiffStateTooLarge, prinput.DiffStateUnavailable:
+		diffRef.Blob = nil
+		diffRef.Bytes = 0
+	default:
+		return CaseInput{}, fmt.Errorf("replay case %q has invalid diff state %q", c.ID, r.DiffState)
+	}
+	textRaw, err := jcs.Marshal(prinput.PRText{Title: r.Text.Title, Body: r.Text.Body})
+	if err != nil {
+		return CaseInput{}, fmt.Errorf("marshal PR text for %s: %w", c.ID, err)
+	}
+	textDigest := sha256Hex(textRaw)
+	blobs[textDigest] = textRaw
+
+	baseByPath := map[string]ReplayBaseFile{}
+	for _, f := range r.BaseFiles {
+		baseByPath[f.Path] = f
+	}
+	basePaths := expectedBasePathsEntries(r.Entries)
+	files := make([]prinput.FileRef, 0, len(basePaths))
+	for _, p := range basePaths {
+		f, ok := baseByPath[p]
+		if !ok {
+			files = append(files, prinput.FileRef{Path: p, State: prinput.FileStateMissing})
+			continue
+		}
+		ref := prinput.FileRef{Path: p, State: f.State, Bytes: f.Bytes}
+		if f.Blob != "" {
+			if !validHexLen(f.Blob, 64) {
+				return CaseInput{}, fmt.Errorf("replay case %q has invalid base file digest", c.ID)
+			}
+			digest := f.Blob
+			ref.Blob = &digest
+			if f.Data != nil {
+				blobs[digest] = append([]byte(nil), f.Data...)
+			}
+		}
+		files = append(files, ref)
+	}
+	for p := range baseByPath {
+		found := false
+		for _, bp := range basePaths {
+			if bp == p {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return CaseInput{}, fmt.Errorf("replay case %q base file %q is not a base-side change path", c.ID, p)
+		}
+	}
+	prefixes := protectedPrefixes(policy.ClassPaths)
+	if prefixes == nil {
+		prefixes = []string{}
+	}
+	reasons := append([]string{}, r.Reasons...)
+	if reasons == nil {
+		reasons = []string{}
+	}
+	manifest := prinput.Manifest{
+		V:             prinput.ManifestV,
+		Repo:          r.Repo,
+		PR:            r.PR,
+		Head:          r.Head,
+		Base:          r.Base,
+		MergeBase:     r.MergeBase,
+		PolicyHash:    policyHash,
+		Snapshot:      snapDigest,
+		Diff:          diffRef,
+		Text:          prinput.TextRef{Blob: textDigest, Untrusted: true},
+		Files:         files,
+		LinksPrefixes: prefixes,
+		Limits:        EvalLimits(),
+		Complete:      r.Complete,
+		Readable:      r.Readable,
+		Reasons:       reasons,
+	}
+	manifestBytes, err := jcs.Marshal(manifest)
+	if err != nil {
+		return CaseInput{}, fmt.Errorf("marshal manifest for %s: %w", c.ID, err)
+	}
+	if _, err := prinput.DecodeManifest(manifestBytes); err != nil {
+		return CaseInput{}, fmt.Errorf("decode manifest for %s: %w", c.ID, err)
+	}
+	return CaseInput{
+		CaseID:         c.ID,
+		CaseHash:       c.CaseHash,
+		Snapshot:       snap,
+		SnapshotDigest: snapDigest,
+		Manifest:       manifest,
+		ManifestBytes:  manifestBytes,
+		InputHash:      sha256Hex(manifestBytes),
+		Blobs:          blobs,
+	}, nil
+}
+
+// WithMaxCases returns a corpus limited to the first n cases (already sorted
+// by id) with corpus_hash recomputed over the selected cases. n <= 0 returns
+// a copy unchanged.
+func (c *Corpus) WithMaxCases(n int) (*Corpus, error) {
+	if c == nil {
+		return nil, fmt.Errorf("eval: nil corpus")
+	}
+	out := &Corpus{Root: c.Root, Cases: append([]Case(nil), c.Cases...), Hash: c.Hash}
+	if n <= 0 || n >= len(out.Cases) {
+		return out, nil
+	}
+	out.Cases = out.Cases[:n]
+	hashes := make([]string, 0, len(out.Cases))
+	for _, cs := range out.Cases {
+		hashes = append(hashes, cs.CaseHash)
+	}
+	sort.Strings(hashes)
+	raw, err := jcs.Marshal(hashes)
+	if err != nil {
+		return nil, fmt.Errorf("canonicalize corpus hashes: %w", err)
+	}
+	out.Hash = sha256Hex(raw)
+	return out, nil
 }

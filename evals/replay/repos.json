@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "repos": [
+    {
+      "repo": "github/gitignore",
+      "url": "https://github.com/github/gitignore",
+      "license": "CC0-1.0",
+      "mirror": "github__gitignore"
+    }
+  ]
+}
