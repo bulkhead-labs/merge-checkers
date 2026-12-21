@@ -247,6 +247,14 @@ func TestS_10_2_GrantMatrix(t *testing.T) {
 			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true},
 			roleSigner: {},
 		},
+		"release_requests": {
+			roleApp:    {"SELECT": true, "INSERT": true},
+			roleSigner: {"SELECT": true},
+		},
+		"api_idempotency": {
+			roleApp:    {"SELECT": true, "INSERT": true},
+			roleSigner: {},
+		},
 		"river_job": {
 			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true},
 			roleSigner: {},

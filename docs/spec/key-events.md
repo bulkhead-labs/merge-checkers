@@ -259,3 +259,27 @@ and leaves the tables empty after rollback.
   events): `mc_app` has SELECT/INSERT/UPDATE only, no DELETE, and `mc_signer`
   has no privileges. The plaintext invite token never appears in an event,
   projection or log.
+
+## Release approval notes (#56)
+
+#56 adds no key event types; release approval uses the existing facts above:
+
+- Approving a release request appends exactly one `credential.asserted` with
+  `purpose: "release"`, `action` equal to the held decision id and `nonce`
+  equal to the release action's nonce, plus one `release.recorded` carrying
+  exactly one assertion, in one transaction. The projector inserts the
+  `nonce_uses` row and updates the credential sign counter; the app owns
+  `(credential, nonce)` uniqueness and the signer still writes no nonce rows.
+- The fresh approval assertion is verified with `keys.VerifyAndRecordAssertion`
+  over the stored action digest and the credential's projected sign counter.
+  A valid assertion with a regressed counter records
+  `credential.counter_regression` (purpose `release`, action = decision id,
+  nonce = action nonce, presented/stored counts), commits the regression and
+  refuses the approval without changing the counter, inserting a nonce or
+  recording a release. A replay on a nonce already in `nonce_uses` is refused
+  `409 conflict` before verification, so it never records a regression.
+- Migration `00017_release_requests.sql` adds the rebuildable
+  `release_requests` projection of the app-only `release.requested` fact
+  (documented in [`decision-events.md`](decision-events.md)) and the transient
+  `api_idempotency` table, a named non-projection operational exception with
+  `mc_app` SELECT/INSERT only and no signer grant (no DELETE or GC yet).

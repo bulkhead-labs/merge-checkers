@@ -22,6 +22,7 @@ import (
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
 	"github.com/bulkhead-labs/merge-checkers/internal/keys"
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
+	"github.com/bulkhead-labs/merge-checkers/internal/release"
 	"github.com/bulkhead-labs/merge-checkers/internal/secrets"
 	"github.com/bulkhead-labs/merge-checkers/internal/secrets/sopsage"
 	"github.com/bulkhead-labs/merge-checkers/internal/settings"
@@ -132,7 +133,7 @@ type signerSettler struct {
 	client *signer.Client
 }
 
-func (s signerSettler) Settle(ctx context.Context, req flow.SettleArgs) error {
+func (s signerSettler) Settle(ctx context.Context, req flow.SettleTarget) error {
 	if s.client == nil {
 		return errors.New("serve: MC_SIGNER_URL is not configured")
 	}
@@ -196,7 +197,7 @@ func runServeRole(ctx context.Context, s settings.Settings, stdout io.Writer) er
 	if err != nil {
 		return fmt.Errorf("queue producer: %w", err)
 	}
-	log := events.NewLog(append(flow.Projectors(), keys.Projectors()...)...)
+	log := events.NewLog(append(append(flow.Projectors(), keys.Projectors()...), release.Projectors()...)...)
 	flowSvc, err := flow.NewService(flow.Options{
 		Pool:     pool,
 		Producer: producer,
@@ -248,6 +249,7 @@ func runServeRole(ctx context.Context, s settings.Settings, stdout io.Writer) er
 
 	httpOpts := httpapi.DefaultOptions()
 	httpOpts.OAuth = oauthClient
+	httpOpts.Producer = producer
 	apiHandler := httpapi.NewServer(pool, httpOpts).Handler()
 	root := serveRootHandler(apiHandler, manager)
 

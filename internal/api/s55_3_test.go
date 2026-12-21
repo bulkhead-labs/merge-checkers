@@ -11,6 +11,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
+	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
 )
 
@@ -31,6 +32,7 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 		"BeginSignIn": true, "FinishSignIn": true, "GetSession": true, "EndSession": true,
 		"BeginEnrollGitHubLink": true, "FinishEnrollGitHubLink": true,
 		"RedeemEnrollInvite": true, "FinishEnroll": true,
+		"CreateReleaseRequest": true, "GetReleaseRequest": true, "ApproveReleaseRequest": true,
 	}
 	implemented, stubs := 0, 0
 	wantBearer := map[string]api.Scope{
@@ -91,8 +93,8 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 			t.Errorf("%s must be public or accept session: %+v", name, op)
 		}
 	}
-	if implemented != 12 || stubs != 10 {
-		t.Errorf("implemented=%d stubs=%d, want 12 and 10", implemented, stubs)
+	if implemented != 15 || stubs != 7 {
+		t.Errorf("implemented=%d stubs=%d, want 15 and 7", implemented, stubs)
 	}
 	if len(wantBearer) != 10 || len(fresh) != 2 || publicOps != 6 || sessionOnly != 6 || readOrPropose != 10 {
 		t.Errorf("bearer=%d fresh=%d public=%d sessionOnly=%d readOrPropose=%d, want 10/2/6/6/10",
@@ -190,9 +192,16 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 		"session incomplete":   {Kind: api.KindSession, Org: "acme", SessionID: sessionP.SessionID, PersonID: sessionP.PersonID},
 		"session mixed":        {Kind: api.KindSession, Org: "acme", SessionID: sessionP.SessionID, PersonID: sessionP.PersonID, CredentialID: sessionP.CredentialID, ExpiresAt: sessionP.ExpiresAt, TokenID: readP.TokenID},
 	}
+	releaseReq, _, err := svc.CreateReleaseRequest(ctx, proposeP, decisionID, "")
+	if err != nil {
+		t.Fatalf("CreateReleaseRequest seed: %v", err)
+	}
+	requestID := releaseReq.ReleaseRequestId
 	entries := map[string]struct {
 		read        func(context.Context, api.Principal) error
 		sessionOnly bool
+		proposeOnly bool
+		sessionErr  error
 	}{
 		"CheckScope": {
 			read: func(ctx context.Context, p api.Principal) error {
@@ -236,6 +245,27 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 				return svc.EndSession(ctx, p)
 			},
 		},
+		"CreateReleaseRequest": {
+			proposeOnly: true,
+			read: func(ctx context.Context, p api.Principal) error {
+				_, _, err := svc.CreateReleaseRequest(ctx, p, decisionID, "")
+				return err
+			},
+		},
+		"GetReleaseRequest": {
+			read: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.GetReleaseRequest(ctx, p, requestID)
+				return err
+			},
+		},
+		"ApproveReleaseRequest": {
+			sessionOnly: true,
+			sessionErr:  api.ErrInvalidParameter,
+			read: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.ApproveReleaseRequest(ctx, p, requestID, facts.ReleaseAssertion{}, "")
+				return err
+			},
+		},
 	}
 	rt := reflect.TypeOf(svc)
 	if rt.NumMethod() != len(entries) {
@@ -265,12 +295,16 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 				if name == "EndSession" {
 					p = newSessionP()
 				}
-				if err := entry.read(ctx, p); err != nil {
-					t.Errorf("session principal = %v, want nil", err)
+				if err := entry.read(ctx, p); (entry.sessionErr == nil && err != nil) || (entry.sessionErr != nil && !errors.Is(err, entry.sessionErr)) {
+					t.Errorf("session principal = %v, want %v", err, entry.sessionErr)
 				}
 				return
 			}
-			if err := entry.read(ctx, readP); err != nil {
+			if entry.proposeOnly {
+				if err := entry.read(ctx, readP); !errors.Is(err, api.ErrInsufficientScope) {
+					t.Errorf("read bearer = %v, want ErrInsufficientScope", err)
+				}
+			} else if err := entry.read(ctx, readP); err != nil {
 				t.Errorf("read bearer = %v, want nil", err)
 			}
 			if err := entry.read(ctx, proposeP); err != nil {
@@ -317,6 +351,10 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 			return err
 		},
 		"GetSession": func(ctx context.Context, p api.Principal) error { _, err := svc.GetSession(ctx, p); return err },
+		"GetReleaseRequest": func(ctx context.Context, p api.Principal) error {
+			_, err := svc.GetReleaseRequest(ctx, p, requestID)
+			return err
+		},
 	} {
 		if err := call(ctx, ended); !errors.Is(err, api.ErrUnauthenticated) {
 			t.Errorf("%s with ended session = %v, want ErrUnauthenticated", label, err)

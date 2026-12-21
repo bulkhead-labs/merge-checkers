@@ -693,8 +693,8 @@ paths:
         - not_found
         - invalid_state
         - conflict
+        - chain_invalid
         - internal
-        - not_implemented
       responses:
         '200':
           description: The existing open release request.
@@ -734,8 +734,8 @@ paths:
         - insufficient_scope
         - invalid_parameter
         - not_found
+        - chain_invalid
         - internal
-        - not_implemented
       responses:
         '200':
           description: The release request.
@@ -790,8 +790,8 @@ paths:
         - not_found
         - invalid_state
         - conflict
+        - chain_invalid
         - internal
-        - not_implemented
       responses:
         '200':
           description: The release request after this approval.
@@ -1964,6 +1964,11 @@ components:
           type: array
           items:
             type: string
+        request_ttl_seconds:
+          type: integer
+          minimum: 1
+          maximum: 604800
+          description: Optional release request lifetime in seconds; omitted or zero uses the 3600 second default.
     PolicyGovernance:
       type: object
       description: |

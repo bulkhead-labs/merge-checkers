@@ -49,11 +49,15 @@ func decisionForTest(t *testing.T, e *flowEnv, decisionID string) (signer.Settle
 
 func TestS_22_5_SettleIdentifiersOnly(t *testing.T) {
 	wantTags := []string{"org", "repo", "pr", "head", "base", "policy_hash", "decision_id"}
-	if got := structFieldTags(reflect.TypeOf(flow.SettleArgs{})); !reflect.DeepEqual(got, wantTags) {
-		t.Errorf("SettleArgs fields = %v, want exactly %v", got, wantTags)
+	if got := structFieldTags(reflect.TypeOf(flow.SettleTarget{})); !reflect.DeepEqual(got, wantTags) {
+		t.Errorf("SettleTarget fields = %v, want exactly %v", got, wantTags)
 	}
 	if got := structFieldTags(reflect.TypeOf(signer.SettleRequest{})); !reflect.DeepEqual(got, wantTags) {
 		t.Errorf("SettleRequest fields = %v, want exactly %v", got, wantTags)
+	}
+	wantArgs := []string{"org", "repo", "pr", "head", "base", "policy_hash", "decision_id", "passes"}
+	if got := structFieldTags(reflect.TypeOf(flow.SettleArgs{})); !reflect.DeepEqual(got, wantArgs) {
+		t.Errorf("SettleArgs fields = %v, want exactly %v", got, wantArgs)
 	}
 
 	// Tampering with the app's decision row and forging decision.recorded

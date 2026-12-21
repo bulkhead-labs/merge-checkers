@@ -114,8 +114,11 @@ boundary against a database writer.
   `facts.DecodeReleaseAssertion`. Protocol checks (37-byte authenticator data,
   ES256, signature, flags and counter) stay in `internal/webauthn`.
 - The event row's `at` is the signing time (`signed_at`, in Unix seconds) for
-  every assertion in that record. The signer uses its own clock for
-  `now <= expires`, never the event time or the request. The signer never
+  every assertion in that record. The signer uses its own clock for expiry,
+  never the event time or the request: actions with `now > expires` are still
+  fully verified (tampered, malformed or revoked facts fail closed) but are
+  omitted from the counted releases, so an expired action can never count and
+  never poisons another action for the same decision. The signer never
   reads an `engine.Signature` from an event or a request.
 - The signer's `WebAuthnVerifier` loads verified key facts through
   `internal/facts` (`gate.rp_configured`, person and GitHub link, credential
@@ -133,12 +136,21 @@ boundary against a database writer.
   exactly equal `action` merge into one `engine.Release` with all verified
   signatures; a record with no assertions yields an empty-signature release,
   which the engine refuses. Any verifier error fails closed.
+- Approving a release request (#56) appends exactly one `credential.asserted`
+  (purpose `release`, action = decision id, nonce = action nonce) and one
+  `release.recorded` with exactly one assertion in the same transaction, then
+  enqueues `decision.combine`. The app verifies the fresh assertion against
+  the stored action digest and checks the engine policy precheck before
+  committing; an engine or policy refusal rolls the transaction back, while a
+  counter regression is recorded as `credential.counter_regression` and
+  refused without changing the counter, inserting a nonce or recording a
+  release. A replay on a used `(credential_id, nonce)` is `409 conflict`.
+  The signer still verifies every assertion itself and writes no nonce rows.
 - The engine still checks the action/key/decision binding, policy rules
   (synced passkeys, AAGUID allowlist, enrollment delay, user verification,
   approver membership, initiator rule, incomplete initiators and distinct
   people) and the quorum. Credential and assertion facts are in
-  [`key-events.md`](key-events.md); #56 writes `credential.asserted` and
-  `release.recorded` in one transaction.
+  [`key-events.md`](key-events.md).
 
 ### `pr.input` (ingest fact, not read by the signer)
 
@@ -255,12 +267,43 @@ rules as the facts above.
 }
 ```
 
-- This is the app's combined view at the moment the decision was recorded;
-  it is written once per decision. A decision is recorded when it is complete
-  or already held; held is monotone, so a hold settles early and a later
-  verdict cannot change it. `passes` is true only for a valid, complete,
-  approved decision (M1 has no releases). The signer recomputes from the
-  signer-read facts and never trusts these fields.
+- This is the app's combined view at the moment the decision was recorded.
+  It is appended on the first record and again only when a release flips
+  `passes` from false to true; `outcome` never changes on release and a
+  decision that previously passed never flips back to false (recomputation
+  fails closed). Readers use the latest `decision.recorded` at the decisions
+  row's `recorded_seq`; older records stay in the log. A decision is recorded
+  when it is complete or already held; held is monotone, so a hold settles
+  early and a later verdict cannot change it. `passes` is true only for a
+  valid, complete approved decision, or a valid, complete held/pending
+  decision released by keys. The signer recomputes from the signer-read facts
+  and never trusts these fields.
+
+### `release.requested`
+
+- Subject: the release request id (`rrq_` + 32 lowercase hex characters from
+  16 random bytes). Actor: `app` for API/session creates; writer: `mc_app`.
+  This fact is app-only: the signer never reads it.
+- Payload: `{"release_request_id": "rrq_…", "action": <engine.ReleaseAction>}`.
+- Strict validation: `release_request_id` must equal the subject and match the
+  id pattern; `action.action` is `release`; `action.org` equals the event org;
+  `action.repo`, `pr`, `head`, `base`, `decision`, `policy_hash`, `nonce` and
+  `expires` form a valid decision key with `action.decision ==
+  engine.DecisionID(key(action))`; the action digest can be canonicalized
+  (`invalid_action` fails closed); `nonce` is 32 random bytes in canonical
+  unpadded base64url (43 characters); `expires` is Unix seconds within
+  `1..2^53` and strictly after the event time. The action expires at
+  `event.at Unix seconds + policy.Release.RequestTTL()`, where
+  `release.request_ttl_seconds` defaults to 3600 and is omitted from the
+  policy JSON when zero.
+- The `release.requested` projector inserts the `release_requests` projection
+  row (`org_id`, `release_request_id`, `decision_id`, `repo`, `pr`, `head_sha`,
+  `base_sha`, `policy_hash`, `nonce`, `expires`, `created_seq`, `created_at`)
+  in the same transaction, re-validating the payload and event time, so
+  `events.Replay` rebuilds the table byte for byte. `mc_app` has SELECT/INSERT
+  and `mc_signer` has SELECT only; there is no UPDATE or DELETE. The API view
+  re-validates the projection row against the verified event at
+  `created_seq` and fails closed (`500 chain_invalid`) on any mismatch.
 
 ### `api_token.issued` and `api_token.revoked`
 

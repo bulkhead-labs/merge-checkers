@@ -21,6 +21,7 @@ const (
 	TypeRunRecorded      = "run.recorded"
 	TypeVerdictRecorded  = "verdict.recorded"
 	TypeDecisionRecorded = "decision.recorded"
+	TypeReleaseRequested = "release.requested"
 	TypeReleaseRecorded  = "release.recorded"
 	TypeSignerSettled    = "signer.settled"
 	TypeAPITokenIssued   = "api_token.issued"
@@ -182,6 +183,20 @@ func RunID(decisionID, checkID, inputHash string) string {
 	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+// ReleaseRequested is the payload of a release.requested event. Subject is
+// the release_request_id. The signer never reads it.
+type ReleaseRequested struct {
+	ReleaseRequestID string               `json:"release_request_id"`
+	Action           engine.ReleaseAction `json:"action"`
+}
+
+// ReleaseRecorded is the payload of a release.recorded event. Subject is the
+// decision id. The signer never reads an engine.Signature from an event.
+type ReleaseRecorded struct {
+	Action     engine.ReleaseAction `json:"action"`
+	Assertions []json.RawMessage    `json:"assertions"`
 }
 
 // ReleaseRecord is the payload of a release.recorded event. Seq and At are

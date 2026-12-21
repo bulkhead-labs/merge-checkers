@@ -22,6 +22,12 @@ const (
 	// MaxDelaySeconds is the largest configurable enrollment or change delay
 	// (30 days).
 	MaxDelaySeconds int64 = 30 * 24 * 60 * 60
+	// DefaultReleaseRequestTTLSeconds is the release request lifetime when
+	// release.request_ttl_seconds is omitted or zero (1 hour).
+	DefaultReleaseRequestTTLSeconds int64 = 60 * 60
+	// MaxReleaseRequestTTLSeconds is the largest configurable release request
+	// lifetime (7 days).
+	MaxReleaseRequestTTLSeconds int64 = 7 * 24 * 60 * 60
 )
 
 var checkIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -75,6 +81,11 @@ type ReleaseRule struct {
 	AllowInitiators     bool     `json:"allow_initiators"`
 	AllowSyncedPasskeys bool     `json:"allow_synced_passkeys"`
 	AAGUIDs             []string `json:"aaguids"`
+	// RequestTTLSeconds is the release request lifetime in seconds. Zero or
+	// omitted uses DefaultReleaseRequestTTLSeconds (3600); it is omitted from
+	// the policy JSON when zero so existing policy bytes and hashes stay
+	// identical.
+	RequestTTLSeconds int64 `json:"request_ttl_seconds,omitempty"`
 }
 
 // Policy is the complete policy document hashed by HashPolicy. ClassPaths
@@ -103,6 +114,16 @@ func (p Policy) EnrollmentDelay() int64 {
 		return DefaultEnrollmentDelaySeconds
 	}
 	return int64(*p.Governance.EnrollmentDelaySeconds)
+}
+
+// ReleaseRequestTTL returns the effective release request lifetime in
+// seconds: the 1-hour default when release.request_ttl_seconds is omitted or
+// zero, and the configured value otherwise.
+func (p Policy) ReleaseRequestTTL() int64 {
+	if p.Release.RequestTTLSeconds == 0 {
+		return DefaultReleaseRequestTTLSeconds
+	}
+	return p.Release.RequestTTLSeconds
 }
 
 // DefaultPolicy returns a policy with weight 1 on every check, Hold=1 and
@@ -247,6 +268,9 @@ func ValidatePolicy(p Policy) error {
 		if !utf8.ValidString(a) {
 			return errors.New("engine: release AAGUID allowlist contains invalid UTF-8")
 		}
+	}
+	if ttl := p.Release.RequestTTLSeconds; ttl != 0 && (ttl < 1 || ttl > MaxReleaseRequestTTLSeconds) {
+		return fmt.Errorf("engine: release request_ttl_seconds %d out of range 1..%d", ttl, MaxReleaseRequestTTLSeconds)
 	}
 	if err := validateClassPaths(p.ClassPaths); err != nil {
 		return err

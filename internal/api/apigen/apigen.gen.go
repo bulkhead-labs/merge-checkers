@@ -997,7 +997,10 @@ type PolicyReleaseRule struct {
 	AllowInitiators     bool     `json:"allow_initiators"`
 	AllowSyncedPasskeys bool     `json:"allow_synced_passkeys"`
 	Approvers           []string `json:"approvers"`
-	Required            int      `json:"required"`
+
+	// RequestTtlSeconds Optional release request lifetime in seconds; omitted or zero uses the 3600 second default.
+	RequestTtlSeconds *int `json:"request_ttl_seconds,omitempty"`
+	Required          int  `json:"required"`
 }
 
 // PolicyThresholds defines model for PolicyThresholds.

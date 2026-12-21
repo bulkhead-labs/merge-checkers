@@ -11,7 +11,8 @@ INSERT INTO public.decisions (
 -- name: MarkDecisionRecorded :execrows
 UPDATE public.decisions
 SET outcome = $3, complete = $4, valid = $5, recorded_seq = $6
-WHERE org_id = $1 AND decision_id = $2 AND recorded_seq IS NULL;
+WHERE org_id = $1 AND decision_id = $2
+  AND (recorded_seq IS NULL OR recorded_seq < $6);
 
 -- name: InsertRun :exec
 INSERT INTO public.runs (

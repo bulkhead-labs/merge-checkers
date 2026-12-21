@@ -182,6 +182,9 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 				if op.ID == "endSession" {
 					want = http.StatusNoContent
 				}
+				if op.ID == "approveReleaseRequest" {
+					want = http.StatusBadRequest
+				}
 				if sresp.StatusCode != want {
 					p := readProblemResponse(t, sresp)
 					t.Errorf("session status = %d, want %d (problem %+v)", p.Status, want, p)
@@ -202,6 +205,34 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 				} else if p := readProblemResponse(t, check); p.Code != apigen.ProblemCodeInsufficientScope {
 					t.Errorf("public implemented with bearer problem = %+v", p)
 				}
+			case op.ID == "createReleaseRequest":
+				checkProblem(t, do(req.method, req.path, readToken, ""), http.StatusForbidden, apigen.ProblemCodeInsufficientScope)
+				resp := do(req.method, req.path, proposeToken, req.accept)
+				if resp.StatusCode != http.StatusBadRequest {
+					p := readProblemResponse(t, resp)
+					t.Errorf("propose status = %d, want 400 (problem %+v)", p.Status, p)
+					return
+				}
+				if p := readProblemResponse(t, resp); p.Code != apigen.ProblemCodeInvalidParameter {
+					t.Errorf("propose problem = %+v, want invalid_parameter", p)
+				}
+				sresp := doSession(req.method, req.path, req.accept)
+				if sresp.StatusCode != http.StatusBadRequest {
+					p := readProblemResponse(t, sresp)
+					t.Errorf("session status = %d, want 400 (problem %+v)", p.Status, p)
+					return
+				}
+				sresp.Body.Close()
+			case op.ID == "getReleaseRequest":
+				checkProblem(t, do(req.method, req.path, readToken, ""), http.StatusNotFound, apigen.ProblemCodeNotFound)
+				checkProblem(t, do(req.method, req.path, proposeToken, ""), http.StatusNotFound, apigen.ProblemCodeNotFound)
+				sresp := doSession(req.method, req.path, req.accept)
+				if sresp.StatusCode != http.StatusNotFound {
+					p := readProblemResponse(t, sresp)
+					t.Errorf("session status = %d, want 404 (problem %+v)", p.Status, p)
+					return
+				}
+				sresp.Body.Close()
 			case op.Implemented:
 				resp := do(req.method, req.path, readToken, req.accept)
 				if resp.StatusCode != http.StatusOK {

@@ -2,16 +2,17 @@
 
 The REST API is served under `/v1`, defined first in `api/openapi.yaml`
 (OpenAPI 3.1) and generated with oapi-codegen v2.9.0. This document covers the
-full M2 `/v1` contract (22 operations). Twelve are backed (#55, #54): the four
-read operations `streamEvents` (the SSE stream and its JSON page form),
-`listPRs`, `getPR` and `getDecision`; discoverable WebAuthn sign-in
+full M2 `/v1` contract (22 operations). Fifteen are backed (#55, #54, #56):
+the four read operations `streamEvents` (the SSE stream and its JSON page
+form), `listPRs`, `getPR` and `getDecision`; discoverable WebAuthn sign-in
 (`beginSignIn`, `finishSignIn`) and browser sessions (`getSession`,
-`endSession`); and the four public enrollment operations
-(`beginEnrollGitHubLink`, `finishEnrollGitHubLink`, `redeemEnrollInvite`,
-`finishEnroll`). The remaining 10 operations (`createEnrollInvite`, keys,
-release requests and proposals) return `501 not_implemented` until backed by
-later tasks. Token issuance is host-only through `mc token`; there is no
-HTTP, MCP or UI token path.
+`endSession`); the four public enrollment operations (`beginEnrollGitHubLink`,
+`finishEnrollGitHubLink`, `redeemEnrollInvite`, `finishEnroll`); and the three
+release-request operations (`createReleaseRequest`, `getReleaseRequest`,
+`approveReleaseRequest`). The remaining 7 operations (`createEnrollInvite`,
+key list/revoke and the four proposal operations) return `501 not_implemented`
+until backed by later tasks. Token issuance is host-only through `mc token`;
+there is no HTTP, MCP or UI token path.
 
 ## Credentials
 
@@ -174,7 +175,7 @@ READ ONLY` transaction, so a token or session revoked mid-request is refused.
 Read and propose-start service methods accept a session; `GetSession` and
 `EndSession` are session-only and refuse bearers. Sign-in lives on a separate
 `api.SignInService` (`BeginSignIn`, `FinishSignIn`) so every `Service` method
-still takes a `Principal`; one-door tests cover both services. The 10
+still takes a `Principal`; one-door tests cover both services. The 7
 remaining M2 stubs have no service methods and mutate nothing.
 
 ### Credential table
@@ -200,9 +201,9 @@ remaining M2 stubs have no service methods and mutate nothing.
 | `finishEnroll` | POST `/enroll/register` | none (invite token in body) | backed (#54) |
 | `listKeys` | GET `/keys` | read | `501` stub |
 | `revokeKey` | POST `/keys/{credential_id}/revoke` | session | `501` stub |
-| `createReleaseRequest` | POST `/release-requests` | propose | `501` stub |
-| `getReleaseRequest` | GET `/release-requests/{request_id}` | read | `501` stub |
-| `approveReleaseRequest` | POST `/release-requests/{request_id}/approve` | session + fresh assertion | `501` stub |
+| `createReleaseRequest` | POST `/release-requests` | propose | backed (#56) |
+| `getReleaseRequest` | GET `/release-requests/{request_id}` | read | backed (#56) |
+| `approveReleaseRequest` | POST `/release-requests/{request_id}/approve` | session + fresh assertion | backed (#56) |
 | `createProposal` | POST `/proposals` | propose | `501` stub |
 | `listProposals` | GET `/proposals` | read | `501` stub |
 | `getProposal` | GET `/proposals/{proposal_id}` | read | `501` stub |
@@ -252,7 +253,7 @@ the spec.
 
 ### `not_implemented` stubs
 
-The 10 unbacked M2 operations are real generated handlers returning `501`
+The 7 unbacked M2 operations are real generated handlers returning `501`
 problem+json `{"type":"about:blank","title":"Not Implemented","status":501,
 "code":"not_implemented"}` with `Cache-Control: no-store`, after the
 credential/CSRF gate and parameter checks. Request bodies are not decoded and
@@ -317,11 +318,11 @@ negotiated.
 - Appends serialize on the org's head-row lock, so sequence numbers are dense;
   the stream also checks contiguity and fails closed on any gap or duplicate.
 
-## M2 operations (remaining stubs until backed)
+## M2 operations (backed operations and remaining stubs)
 
-Sign-in and session (#55) and the four public enrollment operations (#54) are
-backed; `createEnrollInvite`, keys, release-request and proposal operations
-are still unbacked stubs. Every non-GET operation
+Sign-in and session (#55), the four public enrollment operations (#54) and the
+three release-request operations (#56) are backed; `createEnrollInvite`, keys
+and proposal operations are still unbacked stubs. Every non-GET operation
 declares the optional `Idempotency-Key` header: replaying a key with the same
 body returns the same resource, and the same key with a different body is
 `409 conflict`. Identifiers use fixed patterns: `person_id` `^per_[0-9a-f]{32}$`,
@@ -335,13 +336,15 @@ hash (43 characters).
 
 Anything that needs keys is two phases. `createReleaseRequest` / `createProposal`
 accept a `propose` token (or session) only to start a pending request and
-return the exact signed action, `digest`, server-rendered defensive `display`
-text and `approve_url` (absolute or origin-relative UI route). A person opens
-`approve_url`, reads, and sends `{"assertion": WebAuthnAssertion}` to
-`approveReleaseRequest` / `approveProposal` with a session and a fresh
-WebAuthn assertion over the server-computed digest. The action is never
-client-supplied. Each approval of a release request records one
-`release.recorded` event; a proposal's approvals apply after its `applies_at`
+return the exact signed action, `digest` (unpadded base64url of the 32-byte
+JCS digest), server-rendered defensive `display` text and `approve_url`
+(origin-relative `/release-requests/{release_request_id}` for #56, served by
+UI #59). A person opens `approve_url`, reads, and sends
+`{"assertion": WebAuthnAssertion}` to `approveReleaseRequest` /
+`approveProposal` with a session and a fresh WebAuthn assertion over the
+server-computed digest. The action is never client-supplied. Each approval of
+a release request records one `release.recorded` event (and one adjacent
+`credential.asserted`); a proposal's approvals apply after its `applies_at`
 delay (governance/delay settings are optional/configurable per #46).
 
 ### Auth and session
@@ -389,8 +392,8 @@ delay (governance/delay settings are optional/configurable per #46).
 `Person = {person_id, github_login, github_id|null, roles:[admin|member]}`;
 `PersonSummary = {person_id, github_login}`. `x-mc-fresh-assertion` stays on
 `approveReleaseRequest` and `approveProposal` as session-only table entries;
-verification of the fresh assertion over the server-computed digest lands with
-the handlers that own the release/proposal digest (#56/#58).
+release approval verifies the fresh assertion over the server-computed digest
+in #56, and proposal approval verifies it in #58.
 
 ### Enrollment
 
@@ -476,21 +479,78 @@ base64url) are `400 invalid_parameter`.
 
 ### Release requests
 
-- `POST /v1/release-requests` (`createReleaseRequest`, propose) — body
-  `{decision_id}`; `200` existing / `201` new `ReleaseRequest`.
-- `GET /v1/release-requests/{request_id}` (`getReleaseRequest`, read) —
-  returns `ReleaseRequest`.
-- `POST /v1/release-requests/{request_id}/approve` (`approveReleaseRequest`,
-  session + fresh assertion) — body `AssertionApprovalRequest`; one
-  `release.recorded` per approval; returns the updated `ReleaseRequest`.
-
+All three operations are backed (#56) and return `Cache-Control: no-store`.
 `ReleaseAction` mirrors `engine.ReleaseAction` exactly: `action` (`release`),
 `org`, `repo`, `pr`, `head`, `base`, `decision`, `policy_hash`, `nonce`,
 `expires`. `ReleaseRequest = {release_request_id, action, digest, display,
 approve_url, created_at, expires_at, status: open|released|expired|superseded,
 approvals:[Approval], quorum: QuorumState}`.
-`Approval = {person_id, credential_id, signed_at, seq}`;
-`QuorumState = {required_people, approved_people, satisfied}`.
+`Approval = {person_id, credential_id, signed_at, seq}` where `signed_at` is
+the `release.recorded` event time and `seq` its event seq;
+`QuorumState = {required_people, approved_people, satisfied}` where
+`required_people` is `policy.release.required`, `approved_people` is the
+number of distinct people the engine counts for that exact action (two keys of
+one person count once) and `satisfied` is whether the engine counts a release
+for that exact action.
+
+- `POST /v1/release-requests` (`createReleaseRequest`, propose) — body
+  `{decision_id}` only (`^[0-9a-f]{64}$`), strict JSON and optional
+  `Idempotency-Key` (1..128 bytes); bad body/key is `400 invalid_parameter`.
+  An unknown or other-org decision is `404 not_found`. A stale decision
+  (newer policy, head or base), an unrecorded/deciding decision, a decision
+  that is not releasable or already passes, or an existing request whose
+  quorum is satisfied is `409 invalid_state`. While an existing request for
+  the decision is current and unexpired (`now <= expires`), a new call returns
+  it `200` (same id/action/nonce/expires, no new event), so approvals for
+  different requests can never add up; otherwise a fresh request is created
+  `201` with `expires = event.at Unix seconds + policy release request TTL`.
+  The policy clock is the optional `release.request_ttl_seconds` (1..604800,
+  default 3600 when omitted or zero; omitted when zero so policy hashes stay
+  unchanged). The server renders `display` from a fixed multiline template
+  over the exact action fields, quoting every string value with
+  `strconv.Quote` and rendering `expires` as RFC3339 UTC; it states that the
+  release is for one commit only and a new push holds again. `digest` is
+  unpadded base64url of the 32-byte action digest and `approve_url` is
+  `/release-requests/{release_request_id}`. Replaying an `Idempotency-Key`
+  with the same body returns the same resource `200` without new events; the
+  same key with a different body is `409 conflict`.
+- `GET /v1/release-requests/{request_id}` (`getReleaseRequest`, read) —
+  returns the derived `ReleaseRequest`; unknown or other-org ids are
+  `404 not_found`; a projection row that disagrees with the verified
+  `release.requested` event at created_seq, or any verified fact that fails
+  verification, is `500 chain_invalid`. `status` is `superseded` when the
+  latest verified policy hash, latest snapshot head/base, or latest decision
+  for `(repo, pr)` differs from the action; otherwise `released` when the
+  engine counts a release for the exact action; otherwise `expired` when
+  `now > expires`; otherwise `open`. `approvals` lists verified
+  `release.recorded` records whose action equals the request action, ordered
+  by `seq`. For superseded requests quorum is computed with the policy version
+  at `action.policy_hash` and the decision's snapshot_seq so historical state
+  renders; missing or tampered facts fail closed.
+- `POST /v1/release-requests/{request_id}/approve` (`approveReleaseRequest`,
+  session + fresh assertion) — body `AssertionApprovalRequest` only (strict
+  JSON, exact fields, canonical unpadded base64url; malformed is
+  `400 invalid_parameter`); session cookie and exact `Origin` required. The
+  fresh WebAuthn assertion is verified over the stored action digest with the
+  shared `internal/webauthn` verifier and engine policy precheck; the app then
+  appends one `credential.asserted` (purpose `release`, action decision id,
+  nonce action nonce) and one `release.recorded` (exactly one assertion) in
+  one transaction and enqueues `decision.combine`. A missing/invalid session
+  is `401`, a bearer token is `403 insufficient_scope`, missing/wrong Origin
+  or a refused assertion is `403 forbidden`, an unknown request is `404`, a
+  superseded/expired request or a non-releasable/already passing/satisfied
+  decision is `409 invalid_state`, and an approval whose `(credential_id,
+  nonce)` was already used is `409 conflict` before verification (replay never
+  records a counter regression). A valid assertion with a regressed counter
+  records `credential.counter_regression` and is refused `403` without
+  changing the counter, inserting a nonce or recording a release. Two keys of
+  one person are allowed to record and count once toward quorum; policy
+  refusals (expired signed_at, revoked, not-yet-usable, signed before complete,
+  UV, synced passkey, AAGUID, not an approver, initiator, incomplete
+  initiators) roll back without a release. Replaying an `Idempotency-Key`
+  with the same body returns the current request view `200` without events;
+  the same key with a different body is `409 conflict`. Returns the updated
+  `ReleaseRequest` (released if quorum is met).
 
 ### Proposals
 
@@ -512,8 +572,8 @@ github_login, roles}`), `key.enroll` (`{type, person_id}`) and `key.revoke`
 (`{type, credential_id}`). `PolicyDocument` mirrors `engine.Policy` JSON
 (`checks` with `id/mode/weight/class_weights`, `thresholds` with
 `ordinary/sensitive/privileged`, `release` with
-`required/approvers/allow_initiators/allow_synced_passkeys/aaguids`, optional
-`class_paths`/`repos`) plus the optional `governance` block (`admins`,
+`required/approvers/allow_initiators/allow_synced_passkeys/aaguids` and
+optional `request_ttl_seconds`, optional `class_paths`/`repos`) plus the optional `governance` block (`admins`,
 `admin_quorum`, `enrollment_delay_seconds`, `change_delay_seconds`).
 `engine.Policy` now carries that optional `governance` block itself;
 `omitempty` on the whole block keeps existing policy bytes and hashes
@@ -609,5 +669,7 @@ paths.
 
 Additive migration `00014_decisions_pr_index.sql` adds
 `decisions(org_id, repo, pr, opened_seq DESC)` for latest-decision-per-PR and
-PR history lookups. Queries are in `db/queries/flow.sql`,
-`db/queries/api_tokens.sql` and `db/queries/events.sql`.
+PR history lookups; migration `00017_release_requests.sql` adds the rebuildable
+`release_requests` projection and the transient `api_idempotency` table.
+Queries are in `db/queries/flow.sql`, `db/queries/api_tokens.sql`,
+`db/queries/events.sql` and `db/queries/releases.sql`.

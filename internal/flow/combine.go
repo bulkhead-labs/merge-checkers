@@ -13,6 +13,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/release"
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
 
@@ -62,12 +63,6 @@ func (s *Service) combine(ctx context.Context, args DecisionCombineArgs, complet
 		}
 		return fmt.Errorf("flow: lock decision: %w", err)
 	}
-	if row.RecordedSeq.Valid {
-		if err := callComplete(ctx, tx, complete); err != nil {
-			return err
-		}
-		return tx.Commit(ctx)
-	}
 
 	key := engine.Key{
 		Org:        row.OrgID,
@@ -99,18 +94,40 @@ func (s *Service) combine(ctx context.Context, args DecisionCombineArgs, complet
 		}
 		return fmt.Errorf("flow: load decision facts: %w", err)
 	}
+	verified, err := release.Verify(ctx, tx, row.OrgID, row.DecisionID, in.Releases, s.clock())
+	if err != nil {
+		return fmt.Errorf("flow: verify releases: %w", err)
+	}
 
 	class := changeclass.Classify(in.Policy, in.Snapshot)
 	subject := facts.NewSubject(key, row.Pr, class, in.Snapshot)
-	// M1 has no release verifier: combine ignores release.recorded facts and
-	// recomputes from verdicts alone.
-	d := engine.Decide(in.Policy, in.Verdicts, nil, subject)
-	settleable := d.Complete || d.Outcome == engine.OutcomeHeld
-	if !settleable {
-		if err := callComplete(ctx, tx, complete); err != nil {
-			return err
+	d := engine.Decide(in.Policy, in.Verdicts, verified.Releases, subject)
+	passes := d.Passes()
+
+	if row.RecordedSeq.Valid {
+		prev, err := facts.LoadDecisionRecorded(ctx, tx, row.OrgID, row.DecisionID, row.RecordedSeq.Int64)
+		if err != nil {
+			return fmt.Errorf("flow: load previous decision.recorded: %w", err)
 		}
-		return tx.Commit(ctx)
+		if passes == prev.Passes {
+			if err := callComplete(ctx, tx, complete); err != nil {
+				return err
+			}
+			return tx.Commit(ctx)
+		}
+		if prev.Passes && !passes {
+			return errors.New("flow: decision previously passed but recomputation no longer passes")
+		}
+		// A release flipped Passes false -> true: append a second
+		// decision.recorded and enqueue a settle for the released state.
+	} else {
+		settleable := d.Complete || d.Outcome == engine.OutcomeHeld
+		if !settleable {
+			if err := callComplete(ctx, tx, complete); err != nil {
+				return err
+			}
+			return tx.Commit(ctx)
+		}
 	}
 
 	if _, err := s.log.Append(ctx, tx, row.OrgID, events.Draft{
@@ -123,7 +140,7 @@ func (s *Service) combine(ctx context.Context, args DecisionCombineArgs, complet
 			Outcome:    d.Outcome,
 			Valid:      d.Valid,
 			Complete:   d.Complete,
-			Passes:     d.Passes(),
+			Passes:     passes,
 			Reasons:    append([]engine.Reason(nil), d.Reasons...),
 		},
 	}); err != nil {
@@ -137,6 +154,7 @@ func (s *Service) combine(ctx context.Context, args DecisionCombineArgs, complet
 		Base:       row.BaseSha,
 		PolicyHash: row.PolicyHash,
 		DecisionID: row.DecisionID,
+		Passes:     passes,
 	}, nil); err != nil {
 		return fmt.Errorf("flow: enqueue settle: %w", err)
 	}

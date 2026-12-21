@@ -60,6 +60,15 @@ func (ns NullRiverJobState) Value() (driver.Value, error) {
 	return string(ns.RiverJobState), nil
 }
 
+type ApiIdempotency struct {
+	OrgID          string
+	Operation      string
+	IdempotencyKey string
+	RequestHash    []byte
+	ResourceID     string
+	CreatedAt      time.Time
+}
+
 type ApiToken struct {
 	OrgID     string
 	TokenID   string
@@ -192,6 +201,21 @@ type PolicyVersion struct {
 	PolicyHash string
 	Seq        int64
 	Body       []byte
+}
+
+type ReleaseRequest struct {
+	OrgID            string
+	ReleaseRequestID string
+	DecisionID       string
+	Repo             string
+	Pr               int64
+	HeadSha          string
+	BaseSha          string
+	PolicyHash       string
+	Nonce            string
+	Expires          int64
+	CreatedSeq       int64
+	CreatedAt        time.Time
 }
 
 type RiverJob struct {

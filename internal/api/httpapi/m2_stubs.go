@@ -8,15 +8,12 @@ import (
 )
 
 // M2 API stubs. Every operation declared in api/openapi.yaml has a handler;
-// the 14 operations not backed yet return 501 problem+json not_implemented
-// after the credential/CSRF gate (Server.Auth) and the parameter checks below.
+// the operations not backed yet return 501 problem+json not_implemented after
+// the credential/CSRF gate (Server.Auth) and the parameter checks below.
 // Request bodies are deliberately not decoded: no business logic, state or
-// key operation exists until #54-#59 back each operation.
+// key operation exists until #58/#59 back each operation.
 
-var (
-	releaseRequestID  = regexp.MustCompile(`^rrq_[0-9a-f]{32}$`)
-	proposalIDPattern = regexp.MustCompile(`^prp_[0-9a-f]{32}$`)
-)
+var proposalIDPattern = regexp.MustCompile(`^prp_[0-9a-f]{32}$`)
 
 // validCredentialID checks the spec pattern ^[A-Za-z0-9_-]{1,1365}$ without
 // a compiled regexp (Go's regexp caps repeat counts at 1000).
@@ -55,29 +52,6 @@ func (s *Server) ListKeys(w http.ResponseWriter, r *http.Request) {
 // RevokeKey serves POST /v1/keys/{credential_id}/revoke.
 func (s *Server) RevokeKey(w http.ResponseWriter, r *http.Request, credentialID string, params apigen.RevokeKeyParams) {
 	if !validCredentialID(credentialID) {
-		invalidParameter(w)
-		return
-	}
-	writeNotImplemented(w)
-}
-
-// CreateReleaseRequest serves POST /v1/release-requests.
-func (s *Server) CreateReleaseRequest(w http.ResponseWriter, r *http.Request, params apigen.CreateReleaseRequestParams) {
-	writeNotImplemented(w)
-}
-
-// GetReleaseRequest serves GET /v1/release-requests/{request_id}.
-func (s *Server) GetReleaseRequest(w http.ResponseWriter, r *http.Request, requestID string) {
-	if !releaseRequestID.MatchString(requestID) {
-		invalidParameter(w)
-		return
-	}
-	writeNotImplemented(w)
-}
-
-// ApproveReleaseRequest serves POST /v1/release-requests/{request_id}/approve.
-func (s *Server) ApproveReleaseRequest(w http.ResponseWriter, r *http.Request, requestID string, params apigen.ApproveReleaseRequestParams) {
-	if !releaseRequestID.MatchString(requestID) {
 		invalidParameter(w)
 		return
 	}
