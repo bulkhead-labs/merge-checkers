@@ -23,6 +23,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/ghfake/ghfaketest"
 	"github.com/bulkhead-labs/merge-checkers/internal/github"
 	"github.com/bulkhead-labs/merge-checkers/internal/keys"
+	"github.com/bulkhead-labs/merge-checkers/internal/mds3"
 	"github.com/bulkhead-labs/merge-checkers/internal/pgtest"
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
 	"github.com/bulkhead-labs/merge-checkers/internal/webauthn"
@@ -76,6 +77,11 @@ type ghfakeUser struct {
 
 func newEnrollWorld(t *testing.T) *enrollWorld {
 	t.Helper()
+	return newEnrollWorldWithMDS3(t, nil)
+}
+
+func newEnrollWorldWithMDS3(t *testing.T, mds3Verifier *mds3.Verifier) *enrollWorld {
+	t.Helper()
 	db := pgtest.NewDB(t)
 	admin := db.Pool(t)
 	app := db.PoolAs(t, store.RoleApp)
@@ -101,6 +107,7 @@ func newEnrollWorld(t *testing.T) *enrollWorld {
 		InviteTTL:      15 * time.Minute,
 		ChallengeTTL:   10 * time.Minute,
 		OAuthCookieTTL: 10 * time.Minute,
+		MDS3:           mds3Verifier,
 	})
 	return &enrollWorld{
 		t: t, ctx: ctx, admin: admin, app: app, gh: gh, appGH: appGH,

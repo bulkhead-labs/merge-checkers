@@ -24,6 +24,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/keys"
+	"github.com/bulkhead-labs/merge-checkers/internal/mds3"
 	"github.com/bulkhead-labs/merge-checkers/internal/policystore"
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
@@ -67,6 +68,20 @@ func (s *Service) Redeem(ctx context.Context, inviteToken string) (apigen.Enroll
 	rp, err := loadRP(ctx, tx, inv.OrgID)
 	if err != nil {
 		return apigen.EnrollRedeemResponse{}, err
+	}
+	attestation := apigen.None
+	policy, _, err := facts.LatestPolicy(ctx, tx, inv.OrgID)
+	switch {
+	case err == nil:
+		if len(policy.Release.AAGUIDs) > 0 {
+			attestation = apigen.Direct
+		}
+	case errors.Is(err, facts.ErrNotFound):
+		// Bootstrap and default installs have no policy yet: attestation none.
+	case errors.Is(err, facts.ErrInvalid):
+		return apigen.EnrollRedeemResponse{}, ErrChainInvalid
+	default:
+		return apigen.EnrollRedeemResponse{}, fmt.Errorf("enroll: load policy: %w", err)
 	}
 	q := queries.New(tx)
 	challengeID, err := newChallengeID()
@@ -124,7 +139,7 @@ func (s *Service) Redeem(ctx context.Context, inviteToken string) (apigen.Enroll
 			UserName:             userName,
 			UserDisplayName:      userName,
 			TimeoutMs:            60000,
-			Attestation:          apigen.None,
+			Attestation:          attestation,
 			ResidentKey:          apigen.WebAuthnCreationOptionsResidentKeyRequired,
 			UserVerification:     apigen.WebAuthnCreationOptionsUserVerificationRequired,
 			ExcludeCredentialIds: exclude,
@@ -285,25 +300,31 @@ func (s *Service) FinishEnroll(ctx context.Context, in RegisterInput) (apigen.En
 		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: count credentials: %w", err)
 	}
 	first := count == 0
+	policy, _, policyErr := facts.LatestPolicy(ctx, tx, inv.OrgID)
+	hasPolicy := policyErr == nil
+	if policyErr != nil && !errors.Is(policyErr, facts.ErrNotFound) {
+		if errors.Is(policyErr, facts.ErrInvalid) {
+			return apigen.EnrollRegisterResponse{}, ErrChainInvalid
+		}
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: load policy: %w", policyErr)
+	}
 	var usableAfter int64
 	if first {
 		usableAfter = at.Unix()
 	} else {
-		policy, _, err := facts.LatestPolicy(ctx, tx, inv.OrgID)
-		if err != nil {
-			if errors.Is(err, facts.ErrNotFound) {
-				return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: policy is required for later keys", ErrInternal)
-			}
-			if errors.Is(err, facts.ErrInvalid) {
-				return apigen.EnrollRegisterResponse{}, ErrChainInvalid
-			}
-			return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: load policy: %w", err)
+		if !hasPolicy {
+			return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: policy is required for later keys", ErrInternal)
 		}
 		delay := policy.EnrollmentDelay()
 		if delay < 0 || delay > engine.MaxDelaySeconds || at.Unix() > facts.MaxSafeInteger-delay {
 			return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: enrollment delay out of range", ErrInternal)
 		}
 		usableAfter = at.Unix() + delay
+	}
+	if hasPolicy && len(policy.Release.AAGUIDs) > 0 {
+		if err := s.checkEnrollAttestation(at, policy.Release.AAGUIDs, verified); err != nil {
+			return apigen.EnrollRegisterResponse{}, err
+		}
 	}
 	log := newFullLog(at)
 	kw := keys.NewWriter(log)
@@ -367,10 +388,33 @@ func (s *Service) FinishEnroll(ctx context.Context, in RegisterInput) (apigen.En
 	}, nil
 }
 
+func (s *Service) checkEnrollAttestation(at time.Time, allowlist []string, verified verifiedRegistration) error {
+	allowed := false
+	for _, a := range allowlist {
+		if a == verified.AAGUID {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return fmt.Errorf("%w: AAGUID %s is not in the policy allowlist", ErrForbidden, verified.AAGUID)
+	}
+	if s.mds3 == nil {
+		return fmt.Errorf("%w: metadata verification is required for an allowlisted AAGUID", ErrForbidden)
+	}
+	if _, err := s.mds3.VerifyRegistration(at, verified.AAGUID, verified.Attestation, verified.AuthData, verified.ClientDataJSON); err != nil {
+		return fmt.Errorf("%w: attestation or metadata refused: %v", ErrForbidden, err)
+	}
+	return nil
+}
+
 type verifiedRegistration struct {
 	PublicKeySPKI  string
 	AAGUID         string
 	BackupEligible bool
+	Attestation    mds3.Attestation
+	AuthData       []byte
+	ClientDataJSON []byte
 }
 
 func verifyRegistration(rp facts.GateRPConfigured, personID, login string, challenge, credID []byte, in RegisterInput) (verifiedRegistration, error) {
@@ -459,10 +503,46 @@ func verifyRegistration(rp facts.GateRPConfigured, personID, login string, chall
 	if err := facts.ValidateAAGUID(aaguid); err != nil {
 		return verifiedRegistration{}, fmt.Errorf("%w: malformed AAGUID", ErrForbidden)
 	}
+	attObj := parsed.Response.AttestationObject
+	att := mds3.Attestation{Format: attObj.Format}
+	if stmt := attObj.AttStatement; stmt != nil {
+		if v, ok := stmt["alg"]; ok {
+			if i, ok := v.(int64); ok {
+				att.Alg = i
+			} else {
+				att.Malformed = true
+			}
+		}
+		if v, ok := stmt["sig"]; ok {
+			if b, ok := v.([]byte); ok {
+				att.Signature = append([]byte(nil), b...)
+			} else {
+				att.Malformed = true
+			}
+		}
+		if v, ok := stmt["x5c"]; ok {
+			att.HasX5C = true
+			if arr, ok := v.([]any); ok {
+				for _, el := range arr {
+					b, ok := el.([]byte)
+					if !ok {
+						att.Malformed = true
+						continue
+					}
+					att.X5C = append(att.X5C, append([]byte(nil), b...))
+				}
+			} else {
+				att.Malformed = true
+			}
+		}
+	}
 	return verifiedRegistration{
 		PublicKeySPKI:  base64.RawURLEncoding.EncodeToString(spki),
 		AAGUID:         aaguid,
 		BackupEligible: cred.Flags.BackupEligible,
+		Attestation:    att,
+		AuthData:       append([]byte(nil), attObj.RawAuthData...),
+		ClientDataJSON: append([]byte(nil), parsed.Raw.AttestationResponse.ClientDataJSON...),
 	}, nil
 }
 

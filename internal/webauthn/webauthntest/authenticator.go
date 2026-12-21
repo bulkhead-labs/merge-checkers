@@ -31,6 +31,16 @@ const (
 	FormatPacked = "packed"
 )
 
+// X5C configures packed full (x5c) attestation with a synthetic certificate
+// chain and attestation signing key. Chain holds DER certificates, leaf first.
+// Alg is the COSE algorithm identifier for the attestation signature; zero
+// infers ES256 for an ECDSA key or RS256 for an RSA key.
+type X5C struct {
+	Chain  [][]byte
+	Signer crypto.Signer
+	Alg    int64
+}
+
 // Options configure a software authenticator.
 type Options struct {
 	AAGUID         [16]byte
@@ -41,7 +51,8 @@ type Options struct {
 	Counter        uint32
 	CounterStep    uint32
 	Curve          Curve
-	Format         string // FormatNone (default) or FormatPacked
+	Format         string // FormatNone (default), FormatPacked (self) or packed with X5C
+	X5C            *X5C   // when Format is FormatPacked, emit full x5c attestation
 }
 
 // Authenticator is a software WebAuthn authenticator with one credential.
@@ -280,14 +291,49 @@ func (a *Authenticator) MakeCredential(rpID, origin string, challenge, userHandl
 	case FormatNone:
 		attStmt = (&cborEncoder{}).mapHeader(0).buf
 	case FormatPacked:
-		sig, err := a.sign(append(append([]byte(nil), authData...), clientDataHash[:]...))
-		if err != nil {
-			return Registration{}, err
+		signData := append(append([]byte(nil), authData...), clientDataHash[:]...)
+		if a.opts.X5C == nil {
+			sig, err := a.sign(signData)
+			if err != nil {
+				return Registration{}, err
+			}
+			attStmt = (&cborEncoder{}).
+				mapHeader(2).
+				text("alg").int(a.alg).
+				text("sig").bytes(sig).buf
+		} else {
+			if len(a.opts.X5C.Chain) == 0 || a.opts.X5C.Signer == nil {
+				return Registration{}, errors.New("webauthntest: x5c requires a certificate chain and signer")
+			}
+			attAlg := a.opts.X5C.Alg
+			if attAlg == 0 {
+				switch a.opts.X5C.Signer.Public().(type) {
+				case *ecdsa.PublicKey:
+					attAlg = algES256
+				case *rsa.PublicKey:
+					attAlg = algRS256
+				default:
+					return Registration{}, errors.New("webauthntest: unsupported x5c signing key")
+				}
+			}
+			if attAlg != algES256 && attAlg != algES384 && attAlg != algRS256 {
+				return Registration{}, errors.New("webauthntest: unsupported x5c attestation algorithm")
+			}
+			sig, err := signWith(a.opts.X5C.Signer, attAlg, signData)
+			if err != nil {
+				return Registration{}, err
+			}
+			chain := &cborEncoder{}
+			chain.array(len(a.opts.X5C.Chain))
+			for _, certDER := range a.opts.X5C.Chain {
+				chain.bytes(certDER)
+			}
+			attStmt = (&cborEncoder{}).
+				mapHeader(3).
+				text("alg").int(attAlg).
+				text("sig").bytes(sig).
+				text("x5c").raw(chain.buf).buf
 		}
-		attStmt = (&cborEncoder{}).
-			mapHeader(2).
-			text("alg").int(a.alg).
-			text("sig").bytes(sig).buf
 	default:
 		return Registration{}, errors.New("webauthntest: unknown attestation format")
 	}

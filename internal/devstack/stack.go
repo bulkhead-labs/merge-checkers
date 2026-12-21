@@ -402,6 +402,7 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 			s.SecretsDir = filepath.Join(stackDir, secretsDirName)
 			s.AgeIdentityFile = filepath.Join(stackDir, keysDirName, "app.agekey")
 			s.GitHubWebURL = strings.TrimSuffix(gh.ready.APIURL, "/api/v3/")
+			s.MDS3Metadata = os.Getenv(settings.EnvMDS3Metadata)
 			s.ListenAddr = fmt.Sprintf("127.0.0.1:%d", appPort)
 		}
 		s.SignerURL = signerURL

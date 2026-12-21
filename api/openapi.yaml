@@ -1575,7 +1575,7 @@ components:
           minimum: 1
         attestation:
           type: string
-          enum: [none]
+          enum: [none, direct]
         resident_key:
           type: string
           enum: [required]

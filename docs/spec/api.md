@@ -451,28 +451,43 @@ base64url) are `400 invalid_parameter`.
   `EnrollRedeemResponse = {person, expires_at, challenge_id, options:
   WebAuthnCreationOptions}`. Each redeem issues a fresh stored challenge (10m
   expiry) bound to the invite and the verified `gate_rp`; options exclude the
-  person's active credential ids.
+  person's active credential ids. `options.attestation` is `direct` when the
+  current verified policy has a non-empty `release.aaguids` allowlist and
+  `none` otherwise (bootstrap, no policy or an empty allowlist; invalid policy
+  facts fail closed as before).
 - `POST /v1/enroll/register` (`finishEnroll`, public, invite token in body) —
   body `EnrollRegisterRequest = {invite_token, challenge_id, attestation:
   WebAuthnAttestation}`; `201` `EnrollRegisterResponse = {person,
   credential: CredentialSummary}`. The app verifies the registration with
-  go-webauthn against the verified `gate_rp` (ES256/P-256 only, attestation
-  none, discoverable credential, UV required, active credential exclusions),
-  requires the person to be GitHub-linked (`403 forbidden` if not), consumes
-  the invite and challenge atomically, rejects duplicate credentials (`409
-  conflict`), appends `credential.enrolled`, and fixes `usable_after` at
-  enrollment: the first credential in an org uses enrollment time (zero
-  delay); every later credential uses enrollment time plus the current
-  verified policy's `governance.enrollment_delay_seconds` (omitted = 24h
-  default, explicit 0 disables). The bootstrap invite transaction also seeds
-  the first policy (`checks.M1Policy` with the linked login as approver,
+  go-webauthn against the verified `gate_rp` (ES256/P-256 only, discoverable
+  credential, UV required, active credential exclusions), requires the person
+  to be GitHub-linked (`403 forbidden` if not), consumes the invite and
+  challenge atomically, rejects duplicate credentials (`409 conflict`),
+  appends `credential.enrolled`, and fixes `usable_after` at enrollment: the
+  first credential in an org uses enrollment time (zero delay); every later
+  credential uses enrollment time plus the current verified policy's
+  `governance.enrollment_delay_seconds` (omitted = 24h default, explicit 0
+  disables). The bootstrap invite transaction also seeds the first policy
+  (`checks.M1Policy` with the linked login as approver,
   `governance.admins=[person]`, `admin_quorum=1`, default 24h delay).
   Delays come only from policy plus the injected clock, never an env var or
   flag. Registration does not record an assertion beyond the enrollment fact.
+  When the latest verified policy has a non-empty `release.aaguids` allowlist,
+  enrollment also applies the offline MDS3 gate
+  ([`mds3-attestation.md`](mds3-attestation.md)) in the write transaction: an
+  unlisted AAGUID is `403 forbidden`; an allowlisted AAGUID known in the
+  verified metadata bundle requires acceptable entry status and a valid direct
+  packed x5c attestation against that entry's `attestationRootCertificates`; an
+  allowlisted AAGUID absent from a valid bundle passes per decision 9. Missing,
+  tampered, untrusted or expired metadata with a non-empty allowlist fails
+  closed `403 forbidden` even before entry lookup; an empty allowlist needs no
+  metadata. Every refusal writes no events and leaves the invite and challenge
+  unconsumed. No new error codes are added.
 
 `WebAuthnCreationOptions` is the flat field set the UI maps to
 `navigator.credentials`: `challenge`, `rp_id`, `rp_name`, `user_id`,
-`user_name`, `user_display_name`, `timeout_ms`, `attestation: none`,
+`user_name`, `user_display_name`, `timeout_ms`, `attestation: none|direct`
+(`direct` only when the verified policy has a non-empty AAGUID allowlist),
 `resident_key: required`, `user_verification: required`,
 `exclude_credential_ids`.
 

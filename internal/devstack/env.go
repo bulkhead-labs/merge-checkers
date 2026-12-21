@@ -55,6 +55,7 @@ func roleEnv(parent []string, role string, s settings.Settings) []string {
 		roleSettings.SignerURL = s.SignerURL
 		roleSettings.SecretsDir = s.SecretsDir
 		roleSettings.AgeIdentityFile = s.AgeIdentityFile
+		roleSettings.MDS3Metadata = s.MDS3Metadata
 	case "worker":
 		roleSettings.DatabaseURL = s.DatabaseURL
 	case "signer":
