@@ -427,19 +427,19 @@ func TestS_71_3_MC_EvalCLIExitTwo(t *testing.T) {
 		{"missing fixtures override", []string{"--set", "seeded", "--config", configPath, "--corpus", corpusDir, "--fixtures", filepath.Join(t.TempDir(), "missing")}, "mc eval:"},
 		{"out path bad", []string{"--set", "seeded", "--config", configPath, "--corpus", corpusDir, "--out", filepath.Join(t.TempDir(), "missing", "report.md")}, "write --out"},
 	}
-	notImplemented := []string{
+	realOnlyFlags := []string{
 		"secrets-dir", "age-identity-file", "max-model-calls",
 		"max-cost-micros", "rate-limit-rpm", "call-timeout",
 	}
-	for _, flag := range notImplemented {
+	for _, flag := range realOnlyFlags {
 		usageCases = append(usageCases, struct {
 			name string
 			args []string
 			want string
 		}{
-			name: "not implemented --" + flag,
+			name: "offline real-only --" + flag,
 			args: []string{"--set", "seeded", "--config", configPath, "--corpus", corpusDir, "--" + flag, "1"},
-			want: "not implemented yet",
+			want: "only valid with an openai-compatible model",
 		})
 	}
 	for _, tc := range usageCases {

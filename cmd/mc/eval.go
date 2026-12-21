@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/eval"
+	"github.com/bulkhead-labs/merge-checkers/internal/secrets"
+	"github.com/bulkhead-labs/merge-checkers/internal/secrets/sopsage"
 )
 
 func writeEvalUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: mc eval --set seeded|replay --config FILE [--corpus DIR] [--replay FILE] [--mirrors DIR] [--model-ref NAME] [--fixtures DIR] [--baseline FILE] [--save-baseline FILE] [--budgets FILE] [--max-cases N] [--format json|markdown] [--out FILE]")
+	fmt.Fprintln(w, "usage: mc eval --set seeded|replay --config FILE [--corpus DIR] [--replay FILE] [--mirrors DIR] [--model-ref NAME] [--fixtures DIR] [--baseline FILE] [--save-baseline FILE] [--budgets FILE] [--max-cases N] [--format json|markdown] [--out FILE] [--secrets-dir DIR] [--age-identity-file FILE] [--max-model-calls N] [--max-cost-micros N] [--rate-limit-rpm N] [--call-timeout SECONDS]")
 }
 
 func runEval(args []string, stdout, stderr io.Writer) int {
@@ -28,18 +31,16 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 	baselinePath := fs.String("baseline", "", "compare against an eval-baseline-v1 file and enforce its budgets")
 	saveBaselinePath := fs.String("save-baseline", "", "write the current eval-baseline-v1 file")
 	budgetsPath := fs.String("budgets", "", "budgets JSON to embed with --save-baseline")
-	maxCases := fs.Int64("max-cases", 0, "maximum cases to evaluate (default all offline)")
+	maxCases := fs.Int64("max-cases", 0, "maximum cases to evaluate (default all offline, 20 real)")
 	format := fs.String("format", "markdown", "report format: json or markdown")
 	outPath := fs.String("out", "", "write report to FILE instead of stdout")
 
-	// Real-model flags from the accepted #71 plan are still explicitly rejected
-	// until PR 3 rather than silently accepted.
-	fs.String("secrets-dir", "", "worker SOPS directory for real models (not yet implemented)")
-	fs.String("age-identity-file", "", "worker age identity for real models (not yet implemented)")
-	fs.Int64("max-model-calls", 0, "max model calls (not yet implemented)")
-	fs.Int64("max-cost-micros", 0, "max cost micros (not yet implemented)")
-	fs.Int64("rate-limit-rpm", 0, "rate limit rpm (not yet implemented)")
-	fs.Int64("call-timeout", 0, "call timeout seconds (not yet implemented)")
+	secretsDir := fs.String("secrets-dir", "", "worker SOPS directory for real models")
+	ageIdentityFile := fs.String("age-identity-file", "", "worker age identity file for real models")
+	maxModelCalls := fs.Int64("max-model-calls", 0, "real model call cap including retries (default 25)")
+	maxCostMicros := fs.Int64("max-cost-micros", 0, "real model cost cap in micros (default 500000)")
+	rateLimitRPM := fs.Int64("rate-limit-rpm", 0, "real model request rate limit per minute (default 10)")
+	callTimeout := fs.Int64("call-timeout", 0, "real model per-call timeout in seconds (default 60)")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -57,17 +58,6 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 	}
 	visited := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
-	notImplemented := []string{
-		"secrets-dir", "age-identity-file", "max-model-calls",
-		"max-cost-micros", "rate-limit-rpm", "call-timeout",
-	}
-	for _, name := range notImplemented {
-		if visited[name] {
-			fmt.Fprintf(stderr, "mc eval: --%s is not implemented yet (lands in PR 3)\n", name)
-			writeEvalUsage(stderr)
-			return 2
-		}
-	}
 	if *set == "" {
 		fmt.Fprintln(stderr, "mc eval: --set is required (seeded or replay)")
 		writeEvalUsage(stderr)
@@ -159,12 +149,90 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
+
+	realMode := cfg.UsesRealModel()
+	realOnlyFlags := []string{
+		"secrets-dir", "age-identity-file", "max-model-calls",
+		"max-cost-micros", "rate-limit-rpm", "call-timeout",
+	}
+	if !realMode {
+		for _, name := range realOnlyFlags {
+			if visited[name] {
+				fmt.Fprintf(stderr, "mc eval: --%s is only valid with an openai-compatible model\n", name)
+				writeEvalUsage(stderr)
+				return 2
+			}
+		}
+	} else {
+		if *secretsDir == "" || *ageIdentityFile == "" {
+			fmt.Fprintln(stderr, "mc eval: real-model mode requires --secrets-dir and --age-identity-file")
+			return 2
+		}
+		if !visited["max-cases"] {
+			*maxCases = eval.DefaultRealMaxCases
+		}
+		if !visited["max-model-calls"] {
+			*maxModelCalls = eval.DefaultRealMaxModelCalls
+		}
+		if !visited["max-cost-micros"] {
+			*maxCostMicros = eval.DefaultRealMaxCostMicros
+		}
+		if !visited["rate-limit-rpm"] {
+			*rateLimitRPM = eval.DefaultRealRateLimitRPM
+		}
+		if !visited["call-timeout"] {
+			*callTimeout = eval.DefaultRealCallTimeoutSec
+		}
+		if *maxCases <= 0 {
+			fmt.Fprintln(stderr, "mc eval: --max-cases must be positive")
+			return 2
+		}
+		if *maxModelCalls <= 0 {
+			fmt.Fprintln(stderr, "mc eval: --max-model-calls must be positive")
+			return 2
+		}
+		if *maxCostMicros <= 0 {
+			fmt.Fprintln(stderr, "mc eval: --max-cost-micros must be positive")
+			return 2
+		}
+		if *rateLimitRPM <= 0 {
+			fmt.Fprintln(stderr, "mc eval: --rate-limit-rpm must be positive")
+			return 2
+		}
+		if *callTimeout <= 0 {
+			fmt.Fprintln(stderr, "mc eval: --call-timeout must be positive")
+			return 2
+		}
+		const maxCallTimeoutSeconds = int64(1<<62) / int64(time.Second)
+		if *callTimeout > maxCallTimeoutSeconds {
+			fmt.Fprintln(stderr, "mc eval: --call-timeout is too large")
+			return 2
+		}
+	}
+
 	var budgets eval.Budgets
 	if visited["budgets"] {
 		budgets, err = eval.LoadBudgets(*budgetsPath)
 		if err != nil {
 			fmt.Fprintf(stderr, "mc eval: %v\n", err)
 			return 2
+		}
+	}
+
+	var opts eval.Options
+	if realMode {
+		keys, cleanup, err := loadEvalModelKeys(cfg, *secretsDir, *ageIdentityFile)
+		if err != nil {
+			fmt.Fprintf(stderr, "mc eval: %v\n", err)
+			return 2
+		}
+		defer cleanup()
+		opts = eval.Options{
+			MaxModelCalls: *maxModelCalls,
+			MaxCostMicros: *maxCostMicros,
+			RateLimitRPM:  *rateLimitRPM,
+			CallTimeout:   time.Duration(*callTimeout) * time.Second,
+			APIKeys:       keys,
 		}
 	}
 
@@ -183,7 +251,7 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 				return 2
 			}
 		}
-		report, err = eval.Evaluate(context.Background(), cfg, corpus)
+		report, err = eval.EvaluateWithOptions(context.Background(), cfg, corpus, opts)
 		if err != nil {
 			fmt.Fprintf(stderr, "mc eval: %v\n", err)
 			return 2
@@ -194,7 +262,7 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "mc eval: %v\n", err)
 			return 2
 		}
-		report, err = eval.EvaluateReplay(context.Background(), cfg, rs)
+		report, err = eval.EvaluateReplayWithOptions(context.Background(), cfg, rs, opts)
 		if err != nil {
 			fmt.Fprintf(stderr, "mc eval: %v\n", err)
 			return 2
@@ -255,4 +323,51 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	return 1
+}
+
+// loadEvalModelKeys reads the worker SOPS bundle through the sealed read path
+// and returns copies of the named model keys. The caller must call cleanup to
+// clear those copies; the bundle itself is destroyed before returning. No key
+// is written to env, argv, stdin, logs, errors or reports.
+func loadEvalModelKeys(cfg *eval.Config, secretsDir, identityFile string) (map[string][]byte, func(), error) {
+	ids, err := secrets.LoadIdentityFile(identityFile)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load worker age identity: %w", err)
+	}
+	bundle, err := sopsage.Load(secretsDir, secrets.Worker, ids)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load worker secrets: %w", err)
+	}
+	defer bundle.Destroy()
+	keys := map[string][]byte{}
+	cleanup := func() {
+		for _, v := range keys {
+			clear(v)
+		}
+		for k := range keys {
+			delete(keys, k)
+		}
+	}
+	names := cfg.SelectedRealAPIKeyNames()
+	if len(names) == 0 {
+		cleanup()
+		return nil, nil, errors.New("real-model mode selected no worker secrets")
+	}
+	for _, name := range names {
+		if _, ok := keys[name]; ok {
+			continue
+		}
+		raw, err := bundle.Bytes(name)
+		if err != nil {
+			cleanup()
+			return nil, nil, fmt.Errorf("read worker secret %q: %w", name, err)
+		}
+		if len(raw) == 0 {
+			clear(raw)
+			cleanup()
+			return nil, nil, fmt.Errorf("worker secret %q is empty", name)
+		}
+		keys[name] = raw
+	}
+	return keys, cleanup, nil
 }

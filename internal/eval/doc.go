@@ -3,14 +3,20 @@
 // rule and LLM check runners through engine.Decide, scripted fake and
 // recorded fixture models, untrusted prompt delimiting and verdict-v1
 // decoding, deterministic eval-report-v1 JSON and Markdown reports, read-only
-// replay over local public open-source git mirrors, and deterministic
-// eval-baseline-v1 baselines, comparisons and budgets.
+// replay over local public open-source git mirrors, deterministic
+// eval-baseline-v1 baselines, comparisons and budgets, and capped real-model
+// evaluation over a narrow internal/models OpenAI-compatible client.
 //
 // Eval is deliberately outside the gate's runtime roles and trust boundary:
 // it never opens the gate database, never appends events or policies, never
-// calls GitHub, the signer, the API or the network, never reads or writes
-// secrets, and is never imported by serve, worker, signer or egress paths.
-// Replay runs read-only local git plumbing on mirrors under --mirrors and
-// never writes to them. PR 1 and PR 2 are offline only (fake and fixture
-// models); capped real-model mode lands in PR 3 of #71.
+// calls GitHub, the signer, the API or the release/key path, and is never
+// imported by serve, worker, signer or egress paths. Offline fake/fixture
+// modes touch local files only and never read secrets or the network. Replay
+// runs read-only local git plumbing on mirrors under --mirrors and never
+// writes to them. Real mode is driven only by mc eval (cmd/mc loads the
+// worker SOPS key through the sealed read path, never env, argv or stdin) and
+// sends requests only to the configured HTTPS or loopback OpenAI-compatible
+// endpoint, under positive call/cost caps, a rate limiter, a per-call timeout,
+// fresh random delimiter tags per request and a 1 MiB response cap. Errors and
+// reports never include keys.
 package eval

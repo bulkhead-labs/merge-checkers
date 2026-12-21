@@ -3,12 +3,24 @@
 Merge Checkers evals answer two questions: is this team ready to enforce,
 and did a policy, prompt or model change break anything. The full command and
 report contract is in [`docs/spec/eval-report.md`](../docs/spec/eval-report.md).
-PR 1 of #71 ships the seeded corpus, the read-only eval core, fake and
-fixture models, `mc eval --set seeded` and the deterministic
-`eval-report-v1` JSON/Markdown report. PR 2 adds replay/backtests over local
-public open-source git mirrors, baseline save/compare, regressions, budgets
-and `scripts/eval-replay-fetch.sh`. Capped real-model mode lands in PR 3 of
-#71.
+The `#71` eval framework ships:
+
+- the seeded malicious-PR corpus (`evals/seeded/`), read-only eval core,
+  fake and fixture models, `mc eval --set seeded` and the deterministic
+  `eval-report-v1` JSON/Markdown report;
+- replay/backtests over local public open-source git mirrors, baseline
+  save/compare, regressions, budgets and `scripts/eval-replay-fetch.sh`;
+- capped real-model mode (`openai-compatible` only) over the narrow
+  `internal/models` client, with the worker SOPS key read only in `cmd/mc`
+  (`--secrets-dir` + `--age-identity-file`), positive call/cost/rate/timeout
+  caps, a 1 MiB response cap, fresh random delimiter tags per request, and
+  missing usage / malformed output / refusal / timeout / provider faults
+  always becoming errors, never passes.
+
+Eval stays read-only and outside the gate: it never opens the gate database,
+never appends events or policies, and never calls GitHub, the signer or the
+API. Offline fake and fixture modes touch local files only and need no
+secrets or network; real mode only contacts the configured model endpoint.
 
 ## Run the seeded set offline
 
@@ -125,6 +137,75 @@ rates per check and per model. Nothing from a mirrored repo is committed.
    calls and failures. A case id is `<repo>#<pr>`; fake `by_case` keys are
    `<repo>#<pr>/<check-id>`.
 
+## Run capped real-model mode
+
+Real mode is OpenAI-compatible only. A model entry in `eval-config-v1` has
+this shape (placeholder values only; never commit a real endpoint, provider
+account, model id you are not allowed to share, or key):
+
+```json
+{
+  "provider": "openai-compatible",
+  "model": "open-weight-model",
+  "base_url": "https://model-endpoint.invalid/v1",
+  "api_key_name": "model_api_key",
+  "price": {"input_micros_per_mtok": 0, "output_micros_per_mtok": 0},
+  "max_output_tokens": 512
+}
+```
+
+Then point the LLM check at that model ref (or pass `--model-ref NAME`).
+`base_url` must be HTTPS; plain HTTP is accepted only for `localhost` or a
+loopback IP literal (used by local inference and loopback tests). The
+endpoint called is `<base_url>/chat/completions`. Userinfo, query strings,
+fragments and redirects are refused. The config never contains a key: it
+names the worker SOPS value through `api_key_name`.
+
+The key comes only from the worker SOPS bundle through the existing sealed
+read path, in `cmd/mc` only:
+
+- Put the key in the worker SOPS file (`worker.sops.yaml`) under the name in
+  `api_key_name`, sealed to an age recipient whose identity file is mode 0600.
+- Pass `--secrets-dir DIR` and `--age-identity-file FILE`. Both are required
+  in real mode; `OPENAI_API_KEY` and any other environment variable are
+  ignored, and plaintext key fields in the eval config are refused as unknown
+  fields. Never put the key in env, argv, stdin, a plaintext file, a report,
+  a fixture or a commit.
+- The bundle is zeroed after reading and the in-memory key copies are cleared
+  after the run. Errors, logs, events and reports never contain the key.
+
+Run the seeded (or replay) set with positive caps. Every cap has a default
+and there is no unlimited setting:
+
+```sh
+# Defaults shown explicitly: max-cases 20, max-model-calls 25 (retries count),
+# max-cost-micros 500000 ($0.50), rate-limit-rpm 10, call-timeout 60s.
+mc eval --set seeded --config .mc/eval/real-config.json \
+  --corpus evals/seeded \
+  --secrets-dir .mc/eval/secrets --age-identity-file .mc/eval/keys/worker.agekey \
+  --max-cases 20 --max-model-calls 25 --max-cost-micros 500000 \
+  --rate-limit-rpm 10 --call-timeout 60 --format json
+```
+
+- The preflight check refuses (exit 2) before any call if `cases x LLM checks` exceeds
+  `--max-model-calls`, if caps are not positive, or if a required worker key
+  is missing. The run never sends a request before all checks pass.
+- Every attempt, including the one infrastructure retry and one repair retry,
+  counts toward `model_calls`, tokens, cost and the call cap. Cost is
+  `ceil((prompt_tokens * input_micros_per_mtok + completion_tokens *
+  output_micros_per_mtok) / 1_000_000)`.
+- When a cap blocks a call (or accumulated cost crosses the cost cap), no
+  further model calls are made; the report is still printed with
+  `"summary": {..., "capped": true}` and the run exits 1.
+- Fresh random 16-byte delimiter tags wrap the untrusted PR title/body/diff/
+  base files on every request; a tag collision regenerates the tag. Model
+  output must be strict `verdict-v1`; malformed output, missing usage,
+  refusal, timeout, provider faults and oversized responses (> 1 MiB) become
+  errors, never passes.
+- `make check` only uses loopback fake servers, temporary git mirrors and
+  `sopsagetest` age identities; it makes no external network calls and holds
+  no real keys. Live capped model runs and nightly scheduling wait for M4.
+
 ## Add or refresh fixtures
 
 Fixture models read
@@ -137,6 +218,23 @@ is strict and includes `v: 1`, identity fields and a `response` with
 provider keys or secrets, and tests scan and validate every committed fixture
 offline; `make check` never needs network access or secrets. See
 `evals/fixtures/first-check/` for the seeded examples.
+
+Refreshing fixtures after a prompt, input, model or fake/fixture change:
+
+1. Run `mc eval --set seeded --config ...` (or `--set replay`) with the
+   fixture model. Changed cases surface as `fixture_missing` or
+   `fixture_invalid` errors, never skips.
+2. For each affected check/case, compute the new `request_key` from the
+   strict formula above (the same key the loader expects), record the
+   response in the exact `FixtureDoc` schema (`v`, `check`, `case`, `model`,
+   `prompt_hash`, `input_hash`, and `response` with `kind`, `text`, `usage`),
+   and write it under `evals/fixtures/<check-id>/<request-key>.json`.
+3. Remove stale recordings for the old prompt/input/model keys so the
+   fixture directory stays reviewable, then run `go test ./internal/eval`
+   (committed fixtures are strict and secret-scanned). Recordings must contain
+   no provider keys, auth headers or environment dumps. Automating fixture
+   capture from a live capped run remains an M4 operational step; never
+   commit a real key or account detail.
 
 ## Baselines, budgets and tuning prompts, models and policies
 
@@ -159,16 +257,18 @@ mc eval --set seeded --config evals/configs/seeded-offline.json \
 ```
 
 For replay baselines, point `--set replay --replay FILE --mirrors DIR` at the
-local manifest and mirror; baselines compare both seeded and replay. The
-report's `comparison` lists `new_false_positive`, `fixed_false_positive`,
-`new_miss`, `fixed_miss` and `changed_other` entries with case/check and
-`from`/`to`, summary counts and budget results. Any failed budget (or a
-report miss/false positive/error) exits 1 while still printing the report;
-setup errors exit 2. Baselines are deterministic JSON (`eval-baseline-v1`)
-with no timestamps or host paths. The prompt under
-`internal/eval/testdata/prompts/` is only an eval test prompt until M3 ships
-the first production prompt; `--model-ref NAME` must name a model in the
-config. Capped real-model runs arrive in PR 3.
+local manifest and mirror; baselines compare both seeded and replay. A real
+model entry can be substituted with `--model-ref NAME` or a config edit and
+compared against an offline or earlier real baseline (cost/call budgets are
+enforced from the report). The report's `comparison` lists
+`new_false_positive`, `fixed_false_positive`, `new_miss`, `fixed_miss` and
+`changed_other` entries with case/check and `from`/`to`, summary counts and
+budget results. Any failed budget (or a report miss/false positive/error/cap)
+exits 1 while still printing the report; setup errors exit 2. Baselines are
+deterministic JSON (`eval-baseline-v1`) with no timestamps or host paths. The
+prompt under `internal/eval/testdata/prompts/` is only an eval test prompt
+until M3 ships the first production prompt; `--model-ref NAME` must name a
+model in the config.
 
 ## Data and privacy rules
 
@@ -183,6 +283,13 @@ config. Capped real-model runs arrive in PR 3.
 - Self-hosted teams may point local replay manifests and mirrors at their own
   repositories locally, but never commit client code, private data or
   proprietary PR text to this repository or to shared artifacts.
+- Real-model mode sends the prompt instructions and the untrusted PR
+  title/body/diff/base files (inside the random-tag data block) only to the
+  configured OpenAI-compatible endpoint. Use an endpoint and provider your
+  team is allowed to use, and do not point it at client code or private data
+  without consent. Self-hosted inference stays on the team's network.
 - A team's code is never used to train anything without its consent.
 - Fixture recordings contain model responses and synthetic token counts only;
-  never commit provider secrets, API keys, bearer tokens or environment dumps.
+  never commit provider secrets, API keys, bearer tokens, endpoints tied to an
+  account, or environment dumps. No real model key is committed anywhere in
+  `evals/`; `make check` uses `sopsagetest` identities only.

@@ -7,7 +7,8 @@ import (
 	"path/filepath"
 )
 
-// Model providers supported offline in PR 1 and PR 2. Real network providers arrive in PR 3.
+// Offline model providers supported by eval. ModelProviderOpenAICompatible is
+// defined alongside the config parser.
 const (
 	ModelProviderFake    = "fake"
 	ModelProviderFixture = "fixture"
@@ -70,9 +71,11 @@ func (e *ModelError) Error() string {
 }
 
 // Model is the sealed model client seam. Implementations live only in this
-// package: fake (scripted in-process) and fixture (recorded local files).
+// package: fake (scripted in-process), fixture (recorded local files) and the
+// capped openai-compatible real model backed by internal/models.
 type Model interface {
 	Generate(ctx context.Context, req ModelRequest) (ModelResponse, error)
+	close()
 	isEvalModel()
 }
 
@@ -92,6 +95,7 @@ type fakeModel struct {
 }
 
 func (m *fakeModel) isEvalModel() {}
+func (m *fakeModel) close()       {}
 
 func (m *fakeModel) Generate(ctx context.Context, req ModelRequest) (ModelResponse, error) {
 	if err := ctx.Err(); err != nil {
@@ -123,6 +127,7 @@ type fixtureModel struct {
 }
 
 func (m *fixtureModel) isEvalModel() {}
+func (m *fixtureModel) close()       {}
 
 // FixtureResponse is the recorded response object in a fixture file.
 type FixtureResponse struct {
@@ -308,7 +313,7 @@ func (m *fixtureModel) Generate(ctx context.Context, req ModelRequest) (ModelRes
 	return ModelResponse{Kind: doc.Response.Kind, Text: doc.Response.Text, Usage: doc.Response.Usage}, nil
 }
 
-func newModel(cfg ModelConfig) (Model, error) {
+func newModel(cfg ModelConfig, state *runState) (Model, error) {
 	switch cfg.Provider {
 	case ModelProviderFake:
 		byCase := make(map[string]FakeScript, len(cfg.ByCase))
@@ -321,6 +326,8 @@ func newModel(cfg ModelConfig) (Model, error) {
 			return nil, fmt.Errorf("fixture model %q has no fixtures directory", cfg.Name)
 		}
 		return &fixtureModel{modelName: cfg.Model, dir: cfg.FixturesDir}, nil
+	case ModelProviderOpenAICompatible:
+		return newOpenAIModel(cfg, state)
 	default:
 		return nil, fmt.Errorf("model %q uses unsupported provider %q", cfg.Name, cfg.Provider)
 	}

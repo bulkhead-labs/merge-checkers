@@ -82,9 +82,12 @@ evals/replay/example.json --mirrors .mc/eval/repos` backtests allowlisted
 public open-source PRs from read-only local mirrors, and `--save-baseline`/
 `--baseline`/`--budgets` record and enforce regressions and false-positive
 budgets. Use `--format json` for the machine report and `--model-ref fake`
-for the scripted fake model. See [`evals/README.md`](evals/README.md) and
-[`docs/spec/eval-report.md`](docs/spec/eval-report.md). Capped real-model runs
-arrive in PR 3 of #71.
+for the scripted fake model. Capped real-model runs use an
+`openai-compatible` model with a worker SOPS key passed through
+`--secrets-dir`/`--age-identity-file` and positive call, cost, rate and
+timeout caps (`--max-model-calls`, `--max-cost-micros`, `--rate-limit-rpm`,
+`--call-timeout`); see [`evals/README.md`](evals/README.md) and
+[`docs/spec/eval-report.md`](docs/spec/eval-report.md).
 
 ## Try it: `mc demo`
 

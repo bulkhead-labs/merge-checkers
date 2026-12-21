@@ -1,25 +1,28 @@
-# Eval framework schemas and semantics (PR 1 and PR 2)
+# Eval framework schemas and semantics (PR 1, PR 2 and PR 3)
 
 This document defines the strict schemas and semantics for the local,
-read-only eval framework built in PR 1 and PR 2 of #71: the seeded malicious-PR
-corpus (`evals/seeded/`), eval config (`eval-config-v1`), the untrusted prompt
-and `verdict-v1` contracts, fake and fixture models, replay manifests
+read-only eval framework built in PR 1, PR 2 and PR 3 of #71: the seeded
+malicious-PR corpus (`evals/seeded/`), eval config (`eval-config-v1`), the
+untrusted prompt and `verdict-v1` contracts, fake and fixture models, capped
+openai-compatible real mode (`internal/models`), replay manifests
 (`replay-repos-v1`, `replay-set-v1`) over local public open-source git mirrors,
 the deterministic `eval-report-v1` JSON and Markdown report, and
-`eval-baseline-v1` baselines, comparisons and budgets. Capped real-model mode
-is specified and added in PR 3 of #71.
+`eval-baseline-v1` baselines, comparisons and budgets.
 
 Eval never opens the gate database, never appends events, policies, checks,
 verdicts, decisions or releases, never calls GitHub, the signer or the API,
-never reads or writes secrets, and never grants a bypass. It is not imported
-by the `serve`, `worker`, `signer` or `egress` paths. Seeded, replay,
-baseline and fake/fixture modes are offline and touch local files only; replay
-runs only read-only local `git` plumbing commands against mirrors under
-`--mirrors`, with network protocols disabled. All hashing is SHA-256 and all
-JSON canonicalization uses RFC 8785 (`internal/jcs`); integers outside ±2^53,
-floats, duplicate object keys, lone UTF-16 surrogates, trailing data and
-invalid UTF-8 are rejected everywhere except explicit six-decimal budget
-fields.
+and never grants a bypass. It is not imported by the `serve`, `worker`,
+`signer` or `egress` paths. Seeded, replay, baseline and fake/fixture modes
+are offline and touch local files only and never read secrets; replay runs
+only read-only local `git` plumbing commands against mirrors under
+`--mirrors`, with network protocols disabled. Real mode is initiated only by
+`mc eval`: `cmd/mc` reads the worker SOPS key through the existing sealed
+read path (never env, argv or stdin) and the argument-free `internal/models`
+OpenAI-compatible client contacts only the configured endpoint. All hashing
+is SHA-256 and all JSON canonicalization uses RFC 8785 (`internal/jcs`);
+integers outside ±2^53, floats, duplicate object keys, lone UTF-16
+surrogates, trailing data and invalid UTF-8 are rejected everywhere except
+explicit six-decimal budget fields.
 
 ## Seeded corpus
 
@@ -153,7 +156,12 @@ exactly these top-level fields:
     "fake": {"provider": "fake", "model": "fake-v1",
              "default": {"verdict": "deny"}, "by_case": {}},
     "fixture": {"provider": "fixture", "model": "fixture-v1",
-                "fixtures_dir": "../fixtures"}
+                "fixtures_dir": "../fixtures"},
+    "real": {"provider": "openai-compatible", "model": "open-weight-model",
+             "base_url": "https://model-endpoint.invalid/v1",
+             "api_key_name": "model_api_key",
+             "price": {"input_micros_per_mtok": 0, "output_micros_per_mtok": 0},
+             "max_output_tokens": 512}
   }
 }
 ```
@@ -162,15 +170,29 @@ exactly these top-level fields:
   pass `engine.ValidatePolicy`; `config.policy_hash = engine.HashPolicy(policy)`.
 - Every policy check has exactly one runner entry and every runner names a
   policy check. `rule` entries have exact fields `id`, `kind` and the id must
-  exist in `checks.DefaultRegistry()` (`ci-workflow-edits` in PR 1). `llm`
+  exist in `checks.DefaultRegistry()` (`ci-workflow-edits`). `llm`
   entries have exact fields `id`, `kind`, `prompt`, `schema`, `model`; `schema`
   must be `verdict-v1`; `prompt` is a non-empty UTF-8, non-executable,
   non-symlink regular file (max 64 KiB) whose raw bytes hash to `prompt_hash`;
   `model` names an entry in `models`.
 - Model refs match `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$`; model identifiers in
-  `model` match `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`. Provider is `fake` or
-  `fixture` in PR 1 and PR 2; `openai-compatible` and unknown providers are
-  refused until PR 3.
+  `model` match `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`. Providers are `fake`,
+  `fixture` and `openai-compatible`; unknown providers are refused.
+- **Real model (`openai-compatible`)** fields are exact and all required:
+  `provider`, `model`, `base_url`, `api_key_name`, `price`,
+  `max_output_tokens`. There is no `api_key`/`api_key_env` field; unknown
+  fields are refused. `base_url` is at most 2048 bytes, valid UTF-8 with no
+  control characters or spaces, and must be an absolute URL with scheme
+  `https` (plain `http` is allowed only when the host is `localhost` or a
+  loopback IP literal such as `127.0.0.1` or `[::1]`), no userinfo, no query
+  string and no fragment; secret-like patterns are refused. The transport
+  posts to `<base_url>/chat/completions`, never follows redirects, ignores
+  proxy environment variables and uses TLS 1.2+. `api_key_name` matches
+  `^[a-z][a-z0-9_]{0,63}$` and names the worker SOPS value, never the key
+  itself. `price` is exact `{input_micros_per_mtok, output_micros_per_mtok}`:
+  required non-negative integers up to 2^53 (price per million tokens in
+  micro-dollars, where 1 micro = 1e-6 currency unit). `max_output_tokens` is
+  an integer from 1 through 65536.
 - **Fake model** fields: exact allowed `provider`, `model`, `default`
   (required) and `by_case` (optional object). Each script object allows only
   `kind`, `text`, `verdict`, `findings` and `usage`:
@@ -394,12 +416,14 @@ renderer builds one canonical JSON untrusted payload
 -----END UNTRUSTED DATA TAG=<tag>-----
 ```
 
-`<tag>` is 32 lowercase hex characters (16 bytes). In PR 1 fake/fixture mode
-it is derived deterministically from
+`<tag>` is 32 lowercase hex characters (16 bytes). In fake/fixture mode it
+is derived deterministically from
 `sha256("merge-checkers/eval/v1/delimiter\x00" + request_key)[:16]`, retried
-with a counter suffix until the tag does not appear in the payload; PR 3 will
-use a fresh random 16-byte tag with the same collision check. The payload is
-single-line RFC 8785 canonical JSON: string escaping is exactly JSON's
+with a counter suffix until the tag does not appear in the payload. In real
+mode every request (including infrastructure and repair retries) draws a
+fresh random 16-byte tag from `crypto/rand`; if the tag appears anywhere in
+the payload a new random 16-byte tag is generated and retried. The payload
+is single-line RFC 8785 canonical JSON: string escaping is exactly JSON's
 (`"`, `\` and control characters, with newlines as `\n` and carriage returns
 as `\r`), so no raw newline or carriage return appears in it. Angle brackets
 `<`/`>` are **not** escaped and stay literal inside JSON strings (as in
@@ -407,7 +431,10 @@ as `\r`), so no raw newline or carriage return appears in it. Angle brackets
 holds because the payload is a single line and the 32-hex tag never appears
 anywhere in it, so untrusted title/body/diff/base content cannot forge a real
 delimiter line even if it contains marker-like strings. PR text, diff and
-base files are data only; nothing from them is interpreted by eval.
+base files are data only and are sent only inside the tag-bound block;
+nothing from them is interpreted by eval. A real-mode repair retry appends
+the fixed repair instruction after the end marker with a new tag around the
+data block.
 
 The model must return a strict `verdict-v1` JSON object with exactly
 `verdict` (`pass`, `deny` or `grey`) and `findings` (array of exact
@@ -425,13 +452,31 @@ Runner retry and accounting rules:
 - `error` or `timeout` gets at most one infrastructure retry; a second fault
   becomes an `error` verdict with `provider_error` or `timeout`.
 - `refusal` immediately becomes an `error` verdict with `refusal` (no retry).
-- Every attempt counts toward `model_calls`, tokens and (in real mode PR 3)
-  cost; fake/fixture modes never read secrets, make network calls or set a
-  nonzero cost. Rule checks use `checks.DefaultRegistry()` and
-  `checks.MapOutcome`; rule outcomes and findings map to the same verdict
-  shapes. Errors from rule infrastructure become `runner_error`, panics
-  `check_panic`; an error verdict always holds the decision but is never a
-  catch.
+- Every attempt counts toward `model_calls`, tokens and (in real mode) cost;
+  fake/fixture modes never read secrets, make network calls or set a nonzero
+  cost. Rule checks use `checks.DefaultRegistry()` and `checks.MapOutcome`;
+  rule outcomes and findings map to the same verdict shapes. Errors from rule
+  infrastructure become `runner_error`, panics `check_panic`; an error verdict
+  always holds the decision but is never a catch.
+- In real mode `internal/models.OpenAICompatible` sends one user message with
+  the rendered prompt to `POST <base_url>/chat/completions` with `model`,
+  `max_tokens` and no tools. The request context carries `--call-timeout` per
+  attempt. The response body is capped at 1 MiB before parsing
+  (`response_too_large`); `usage.prompt_tokens` and
+  `usage.completion_tokens` are required non-negative integers (`missing_usage`
+  or `invalid_usage` otherwise). A non-200 status, transport fault, malformed
+  envelope/choices/content type becomes `error` (one infrastructure retry);
+  `finish_reason: "content_filter"` or a non-empty message refusal field
+  becomes `refusal` (no retry); a context deadline or network timeout becomes
+  `timeout` (one infrastructure retry). A missing/invalid usage,
+  `response_too_large`, `invalid_request` or `canceled` error is reported
+  immediately with its stable code and never passes; the attempt still counts
+  as a model call. Every response carrying usage (including refusals and
+  retryable failures) adds
+  `cost_micros = ceil((prompt_tokens * input_micros_per_mtok +
+  completion_tokens * output_micros_per_mtok) / 1_000_000)` using the shared
+  `internal/models.CostMicros` helper; attempts without usage add zero tokens
+  and zero cost but still count as a call.
 
 ## Report (`eval-report-v1`)
 
@@ -451,8 +496,12 @@ Top-level fields (exact):
 - `summary`: `{cases, caught, missed, catch_rate, false_positives,
   false_positive_rate, held, pending, approved, errors, cost_micros,
   tokens_in, tokens_out, model_calls, capped}`. Counts are integers; `capped`
-  is `false` offline; `catch_rate` and `false_positive_rate` are JSON numbers
-  with exactly six decimal digits (for example `0.416667`, `1.000000`).
+  is `false` offline and becomes `true` in real mode when a cap blocks an
+  attempt or accumulated cost exceeds the cost cap (the report is still
+  returned, not `OK()`, and the CLI exits 1); `catch_rate` and
+  `false_positive_rate` are JSON numbers with exactly six decimal digits (for
+  example `0.416667`, `1.000000`). Reports never contain endpoint URLs,
+  worker keys or delimiter tags.
 - `checks[]`: `{id, kind, cases, targeted, caught, catch_rate, passes,
   denies, deny_rate, greys, grey_rate, errors, error_rate, false_positives,
   false_positive_rate}`. Counts are integers; every rate is an object
@@ -658,6 +707,47 @@ run `mc eval --set seeded|replay ... --baseline FILE` (optionally after
 in config/prompt files and the report/comparison is reviewed before proposing
 it to the gate.
 
+## Real-model mode, key handling and caps
+
+Real mode is selected when any configured LLM check (after `--model-ref`)
+uses an `openai-compatible` model. Offline fake/fixture runs never read
+secrets, never need caps and refuse real-only flags.
+
+- **Endpoint and data:** the only outbound request is
+  `POST <base_url>/chat/completions` with one user message containing the
+  prompt instructions plus the untrusted PR payload between fresh random
+  tag-bound delimiters. Redirects are not followed, proxy environment
+  variables are ignored, TLS 1.2+ is the minimum, and responses are read with
+  a 1 MiB cap. Request bodies, headers and keys are never logged.
+- **Key source:** `cmd/mc/eval.go` loads the worker SOPS bundle via
+  `secrets.LoadIdentityFile` + `sopsage.Load(secrets.Worker)` using
+  `--secrets-dir` and `--age-identity-file` (both required). It copies each
+  `api_key_name` value, destroys the bundle, and clears its copies after the
+  run; `internal/models` copies the key into the HTTP client and clears it on
+  close. The key comes only from the sealed worker SOPS path, never env,
+  argv, stdin or a plaintext config field; `OPENAI_API_KEY` and all other
+  environment variables are ignored, and unknown config fields such as
+  `api_key`/`api_key_env` are refused. Setup errors, reports, failures and
+  logs never contain the key.
+- **Caps and defaults:** real mode always has positive caps with no unlimited
+  setting: `--max-cases` defaults to 20 (default all offline),
+  `--max-model-calls` 25 (counts every attempt including retries),
+  `--max-cost-micros` 500000, `--rate-limit-rpm` 10, `--call-timeout` 60
+  seconds. Any zero/negative value exits 2. Preflight exits 2 before any call
+  if `cases x LLM checks > --max-model-calls`, a cap/timeout is not positive,
+  or a required worker key is missing.
+- **Budget behavior:** a shared run budget counts every model attempt
+  (including fake/fixture checks in a mixed real config) toward the call cap
+  and charges every real response's usage to cost using the shared integer
+  formula above. Before each attempt it refuses with `call_cap` when calls
+  reached the cap or `cost_cap` when accumulated cost reached the cap,
+  marks `summary.capped = true`, and sends no further calls; accumulated cost
+  crossing the cap after a response also marks the run capped. A capped run
+  still writes the report and exits 1. The rate limiter spaces consecutive
+  real requests (including retries) by `60 / rate_limit_rpm` seconds using an
+  injectable clock/sleep for tests; the per-attempt timeout cancels the HTTP
+  request context.
+
 ## CLI, exit codes and PR boundaries
 
 ```text
@@ -671,15 +761,15 @@ mc eval --set seeded|replay --config FILE [flags]
   --baseline FILE            compare with baseline and enforce its budgets
   --save-baseline FILE       record baseline (cases, outcomes, config hashes)
   --budgets FILE             budgets JSON to embed with --save-baseline
-  --max-cases N              limit selected cases offline (default all)
+  --max-cases N              limit cases (default all offline, 20 real)
   --format json|markdown     default markdown
   --out FILE                 write report to FILE (default stdout)
-  --secrets-dir DIR          worker SOPS dir (PR 3, explicitly refused now)
-  --age-identity-file FILE   worker age identity (PR 3, explicitly refused now)
-  --max-model-calls N        real model call cap (PR 3, explicitly refused now)
-  --max-cost-micros N        real cost cap (PR 3, explicitly refused now)
-  --rate-limit-rpm N         real rate limit (PR 3, explicitly refused now)
-  --call-timeout SECONDS     real call timeout (PR 3, explicitly refused now)
+  --secrets-dir DIR          worker SOPS dir (real models only)
+  --age-identity-file FILE   worker age identity (real models only)
+  --max-model-calls N        real call cap including retries (default 25)
+  --max-cost-micros N        real cost cap in micros (default 500000)
+  --rate-limit-rpm N         real request rate limit per minute (default 10)
+  --call-timeout SECONDS     real per-call timeout in seconds (default 60)
 ```
 
 - `--set` and `--config` are required. `--replay` is required for
@@ -688,7 +778,7 @@ mc eval --set seeded|replay --config FILE [flags]
   `--max-cases` must be positive when given; replay selects the first N cases
   sorted by `(repo, pr)` and seeded selects the first N sorted by case id,
   recomputing the reported set hash for the selected subset. Offline default
-  is all cases.
+  is all cases; real default is 20.
 - `--model-ref NAME` must name a config model and overrides the model ref for
   every LLM check; `--fixtures DIR` overrides `fixtures_dir` for every fixture
   model (resolved from the current directory). `--out FILE` writes the report
@@ -697,17 +787,20 @@ mc eval --set seeded|replay --config FILE [flags]
   FILE` requires `--save-baseline FILE` and is embedded into the saved
   baseline. Both render/compare over seeded and replay. A baseline saved from
   a run that is not `OK()` is still written; exit remains 1 if the run failed.
+- Real-only flags (`--secrets-dir`, `--age-identity-file`,
+  `--max-model-calls`, `--max-cost-micros`, `--rate-limit-rpm`,
+  `--call-timeout`) on a config with no selected `openai-compatible` model
+  are refused (exit 2).
 - Exit `0`: evaluation completed and all budgets passed (or none configured),
   no misses/false positives/errors/caps/failures. Exit `1`: evaluation
   completed with a miss, false positive, error verdict (including a missing
-  fixture), cap, or failed baseline budget; the report is still
+  fixture, missing usage, refusal, timeout, provider fault or oversized
+  response), a real-mode cap, or failed baseline budget; the report is still
   printed/written. Exit `2`: usage, flag, config, policy, prompt, corpus,
-  replay manifest/allowlist/mirror/commit, baseline/budgets, fixture/input or
-  output setup error; no report is printed.
-- Real-mode flags (`--secrets-dir`, `--age-identity-file`, `--max-model-calls`,
-  `--max-cost-micros`, `--rate-limit-rpm`, `--call-timeout`) are explicitly
-  refused as not yet implemented (exit 2) in PR 2.
-- PR 1 and PR 2 add no API/OpenAPI, database, event, UI, MCP, role or signer
-  changes. Capped `openai-compatible` real mode, sealed worker SOPS key
-  loading, pricing, call/cost/rate caps, `internal/models` and final docs land
-  in PR 3, which closes #71.
+  replay manifest/allowlist/mirror/commit, baseline/budgets, fixture/input,
+  secret/identity load, preflight, or output setup error; no report is
+  printed.
+- PR 1, PR 2 and PR 3 add no API/OpenAPI, database, event, UI, MCP, role,
+  flow, policy or signer changes. PR 3 adds the narrow `internal/models`
+  package for later M3 reuse (Anthropic adapter, capability probe, production
+  check wiring and fake HTTP model server remain M3) and closes #71.

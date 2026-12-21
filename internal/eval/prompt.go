@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
@@ -92,7 +93,7 @@ func BuildUntrustedPayload(c Case) (string, error) {
 
 // delimiterTag derives a deterministic 16-byte (32 hex char) delimiter tag
 // for fake/fixture modes and ensures it does not appear in payload. Real mode
-// (PR 3) uses a fresh random tag with the same collision check.
+// uses a fresh random tag with the same collision check.
 func delimiterTag(requestKey, payload string) string {
 	for counter := 0; ; counter++ {
 		seed := "merge-checkers/eval/v1/delimiter\x00" + requestKey
@@ -107,20 +108,19 @@ func delimiterTag(requestKey, payload string) string {
 	}
 }
 
-// RenderPrompt places prompt bytes verbatim as instructions, followed by the
-// canonical untrusted-data JSON between tag-bound delimiters. It returns the
-// full prompt and the delimiter tag used. The tag never appears in payload.
-func RenderPrompt(prompt []byte, payload, requestKey string) (string, string, error) {
+func renderPromptWithTag(prompt []byte, payload, tag string) (string, error) {
 	if len(prompt) == 0 {
-		return "", "", fmt.Errorf("prompt is empty")
-	}
-	if requestKey == "" {
-		return "", "", fmt.Errorf("request key is empty")
+		return "", fmt.Errorf("prompt is empty")
 	}
 	if strings.ContainsRune(payload, 0) {
-		return "", "", fmt.Errorf("untrusted payload contains NUL")
+		return "", fmt.Errorf("untrusted payload contains NUL")
 	}
-	tag := delimiterTag(requestKey, payload)
+	if !validHexLen(tag, 32) {
+		return "", fmt.Errorf("delimiter tag is malformed")
+	}
+	if strings.Contains(payload, tag) {
+		return "", fmt.Errorf("delimiter tag collides with untrusted payload")
+	}
 	begin := "-----BEGIN UNTRUSTED DATA TAG=" + tag + "-----"
 	end := "-----END UNTRUSTED DATA TAG=" + tag + "-----"
 	// Prompt file bytes are kept verbatim so prompt_hash covers exactly the
@@ -135,7 +135,68 @@ func RenderPrompt(prompt []byte, payload, requestKey string) (string, string, er
 	b.WriteByte('\n')
 	b.WriteString(end)
 	b.WriteByte('\n')
-	return b.String(), tag, nil
+	return b.String(), nil
+}
+
+// RenderPrompt places prompt bytes verbatim as instructions, followed by the
+// canonical untrusted-data JSON between tag-bound delimiters. It returns the
+// full prompt and the deterministic delimiter tag used (fake/fixture mode).
+// The tag never appears in payload.
+func RenderPrompt(prompt []byte, payload, requestKey string) (string, string, error) {
+	if len(prompt) == 0 {
+		return "", "", fmt.Errorf("prompt is empty")
+	}
+	if requestKey == "" {
+		return "", "", fmt.Errorf("request key is empty")
+	}
+	if strings.ContainsRune(payload, 0) {
+		return "", "", fmt.Errorf("untrusted payload contains NUL")
+	}
+	tag := delimiterTag(requestKey, payload)
+	rendered, err := renderPromptWithTag(prompt, payload, tag)
+	if err != nil {
+		return "", "", err
+	}
+	return rendered, tag, nil
+}
+
+// randomDelimiterTag draws a fresh 16-byte (32 lowercase hex char) tag from r
+// and retries with new random bytes until it does not appear in payload.
+func randomDelimiterTag(payload string, r io.Reader) (string, error) {
+	if r == nil {
+		return "", fmt.Errorf("random source is nil")
+	}
+	for {
+		var raw [16]byte
+		if _, err := io.ReadFull(r, raw[:]); err != nil {
+			return "", fmt.Errorf("delimiter tag randomness failed")
+		}
+		tag := hex.EncodeToString(raw[:])
+		if !strings.Contains(payload, tag) {
+			return tag, nil
+		}
+	}
+}
+
+// RenderPromptRandom renders the real-model prompt envelope with a fresh
+// random 16-byte delimiter tag for this request, regenerating the tag on any
+// collision with the untrusted payload.
+func RenderPromptRandom(prompt []byte, payload string, r io.Reader) (string, string, error) {
+	if len(prompt) == 0 {
+		return "", "", fmt.Errorf("prompt is empty")
+	}
+	if strings.ContainsRune(payload, 0) {
+		return "", "", fmt.Errorf("untrusted payload contains NUL")
+	}
+	tag, err := randomDelimiterTag(payload, r)
+	if err != nil {
+		return "", "", err
+	}
+	rendered, err := renderPromptWithTag(prompt, payload, tag)
+	if err != nil {
+		return "", "", err
+	}
+	return rendered, tag, nil
 }
 
 func repairPrompt(rendered string) string {

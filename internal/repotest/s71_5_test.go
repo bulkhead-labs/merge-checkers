@@ -21,7 +21,11 @@ func TestS_71_5_EvalDocsAndIsolation(t *testing.T) {
 		"case.json", "eval-config-v1", "verdict-v1", "eval-report-v1",
 		"fixture", "exit", "seeded", "replay-repos-v1", "replay-set-v1",
 		"eval-baseline-v1", "baseline", "comparison", "budgets",
-		"scripts/eval-replay-fetch.sh",
+		"scripts/eval-replay-fetch.sh", "openai-compatible", "internal/models",
+		"input_micros_per_mtok", "--secrets-dir", "--age-identity-file",
+		"--max-model-calls", "--max-cost-micros", "--rate-limit-rpm",
+		"--call-timeout", "OPENAI_API_KEY", "missing_usage",
+		"response_too_large", "Real-model mode, key handling and caps",
 	} {
 		if !strings.Contains(spec, want) {
 			t.Errorf("docs/spec/eval-report.md missing %q", want)
@@ -32,7 +36,9 @@ func TestS_71_5_EvalDocsAndIsolation(t *testing.T) {
 		"Add a seeded case", "fixtures", "Data and privacy rules",
 		"no real secrets", "public open-source", "without its consent",
 		"Replay: public open-source repos", "eval-replay-fetch.sh",
-		"Baselines, budgets and tuning",
+		"Baselines, budgets and tuning", "Run capped real-model mode",
+		"--secrets-dir", "--age-identity-file", "OPENAI_API_KEY",
+		"Refreshing fixtures", "worker SOPS", "preflight",
 	} {
 		if !strings.Contains(evalsReadme, want) {
 			t.Errorf("evals/README.md missing %q", want)
@@ -42,9 +48,13 @@ func TestS_71_5_EvalDocsAndIsolation(t *testing.T) {
 	for _, want := range []string{
 		"## Evals", "| [Evals](#evals) | In progress |", "#71",
 		"M3 foundation from #71", "Live eval scheduling and artifacts",
-		"Fixture refresh workflow", "internal/eval/",
+		"Fixture refresh workflow", "internal/eval/", "internal/models/",
 		"Replay, baselines and regressions (PR 2)",
 		"eval-replay-fetch.sh", "eval-baseline-v1",
+		"Capped real mode (PR 3, closes #71)", "Eval framework PR 3 of 3",
+		"M4 egress allowlist for model endpoints",
+		"Real-mode key source when M3 model keys live in the DB",
+		"sopsagetest", "OPENAI_API_KEY",
 	} {
 		if !strings.Contains(tech, want) {
 			t.Errorf("docs/technical-design.md missing %q", want)
@@ -138,6 +148,71 @@ func TestS_71_5_EvalDocsAndIsolation(t *testing.T) {
 		t.Fatal("no non-test Go files in internal/eval")
 	}
 
+	// internal/models is the narrow transport seam: no eval/secrets/runtime
+	// imports and no environment lookups in its non-test files.
+	modelsDir := filepath.Join(root, "internal", "models")
+	modelsFiles := 0
+	modelsForbiddenImports := []string{
+		module + "internal/eval",
+		module + "internal/secrets",
+		module + "internal/api",
+		module + "internal/store",
+		module + "internal/events",
+		module + "internal/flow",
+		module + "internal/queue",
+		module + "internal/ingest",
+		module + "internal/signer",
+		module + "internal/github",
+		module + "internal/ghfake",
+		module + "cmd/mc",
+	}
+	err = filepath.WalkDir(modelsDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+			return nil
+		}
+		modelsFiles++
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return err
+		}
+		for _, spec := range file.Imports {
+			imp, err := strconv.Unquote(spec.Path.Value)
+			if err != nil {
+				return err
+			}
+			for _, bad := range modelsForbiddenImports {
+				if imp == bad || strings.HasPrefix(imp, bad+"/") {
+					t.Errorf("%s imports forbidden package %s", path, imp)
+				}
+			}
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			ident, ok := sel.X.(*ast.Ident)
+			if !ok || ident.Name != "os" {
+				return true
+			}
+			switch sel.Sel.Name {
+			case "Getenv", "LookupEnv", "Environ", "ExpandEnv":
+				t.Errorf("%s calls os.%s; internal/models must not read environment", path, sel.Sel.Name)
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk internal/models: %v", err)
+	}
+	if modelsFiles == 0 {
+		t.Fatal("no non-test Go files in internal/models")
+	}
+
 	// No production package or role file imports internal/eval except the
 	// mc eval CLI file itself.
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -174,6 +249,11 @@ func TestS_71_5_EvalDocsAndIsolation(t *testing.T) {
 			if imp == module+"internal/eval" {
 				if rel != "cmd/mc/eval.go" {
 					t.Errorf("%s imports internal/eval; only cmd/mc/eval.go may link the eval core", rel)
+				}
+			}
+			if imp == module+"internal/models" {
+				if rel != "internal/eval/real.go" && rel != "internal/eval/model.go" && rel != "internal/eval/config.go" && rel != "internal/eval/runner.go" {
+					t.Errorf("%s imports internal/models; only internal/eval may use the seam before M3", rel)
 				}
 			}
 		}
