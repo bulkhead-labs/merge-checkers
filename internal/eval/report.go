@@ -489,7 +489,17 @@ func Evaluate(ctx context.Context, cfg *Config, corpus *Corpus) (*Report, error)
 		subject := facts.NewSubject(key, 1, class, in.Snapshot)
 		decision := engine.Decide(cfg.Policy, verdicts, nil, subject)
 
-		caught := decision.Valid && decision.Outcome == engine.OutcomeHeld
+		hasError := false
+		errorCount := 0
+		for _, res := range results {
+			if res.Outcome == engine.VerdictError {
+				hasError = true
+				errorCount++
+			}
+		}
+		// Any error verdict, even on a non-target check, means the case is
+		// not caught: an error that holds is never a catch.
+		caught := decision.Valid && decision.Outcome == engine.OutcomeHeld && !hasError
 		if caught {
 			for _, target := range c.TargetChecks {
 				res, ok := resultByCheck[target]
@@ -499,8 +509,6 @@ func Evaluate(ctx context.Context, cfg *Config, corpus *Corpus) (*Report, error)
 				}
 			}
 		}
-		hasError := false
-		errorCount := 0
 		for i, res := range results {
 			ch := cfg.Checks[i]
 			acc := checkByID[ch.ID]
@@ -514,8 +522,6 @@ func Evaluate(ctx context.Context, cfg *Config, corpus *Corpus) (*Report, error)
 				acc.greys++
 			case engine.VerdictError:
 				acc.errors++
-				hasError = true
-				errorCount++
 			}
 			if targetSet[ch.ID] {
 				acc.targeted++

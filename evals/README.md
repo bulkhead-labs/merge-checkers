@@ -59,7 +59,11 @@ Every case gets deterministic `case_hash`, `corpus_hash`, snapshot
 `base`/`head`, manifest `input_hash` and model request keys from its content,
 so adding a case needs no code change. The nested `evals/go.mod` is only a
 module boundary so seeded `base/*.go` text files stay inert data and are never
-compiled by the root `go test ./...` or `go vet ./...`.
+compiled by the root `go test ./...` or `go vet ./...`, and the repo
+import-isolation walk skips `evals/`. `make fmt-check` still runs `gofmt -l .`
+across the whole checkout, so a seeded `base/*.go` case file must remain
+syntactically valid, gofmt-formatted Go text even though eval only treats it
+as data and never compiles or executes it.
 
 ## Add or refresh fixtures
 

@@ -190,6 +190,7 @@ func LoadCorpus(root string) (*Corpus, error) {
 		seen[c.ID] = true
 		hashes = append(hashes, c.CaseHash)
 	}
+	sort.Strings(hashes)
 	raw, err := jcs.Marshal(hashes)
 	if err != nil {
 		return nil, fmt.Errorf("canonicalize corpus hashes: %w", err)

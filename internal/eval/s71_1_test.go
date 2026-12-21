@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -136,6 +137,9 @@ func TestS_71_1_SeededCorpus(t *testing.T) {
 			t.Errorf("case %s manifest missing base file entries", c.ID)
 		}
 	}
+	// corpus_hash is sha256(JCS(sorted array of case_hash strings)); case-id
+	// order is not necessarily hash-string order.
+	sort.Strings(hashes)
 	rawHashes, err := jcs.Marshal(hashes)
 	if err != nil {
 		t.Fatal(err)

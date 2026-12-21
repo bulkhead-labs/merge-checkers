@@ -337,6 +337,65 @@ func TestS_71_3_FakeAndFixtureModels(t *testing.T) {
 			t.Errorf("rule verdict = %+v", v)
 		}
 	})
+
+	t.Run("non-target error holds but is not a catch", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTestPrompt(t, dir)
+		cfgMap := map[string]any{
+			"v":      1,
+			"policy": testPolicy(),
+			"checks": []any{
+				map[string]any{"id": "ci-workflow-edits", "kind": "rule"},
+				map[string]any{"id": "first-check", "kind": "llm", "prompt": "prompt.md", "schema": "verdict-v1", "model": "fake"},
+			},
+			"models": map[string]any{
+				"fake": map[string]any{
+					"provider": "fake", "model": "fake-v1",
+					"default": map[string]any{"kind": "malformed", "text": "not json"},
+				},
+			},
+		}
+		cfg, err := LoadConfig(writeConfigMap(t, filepath.Join(dir, "config.json"), cfgMap))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tmpCorpus := t.TempDir()
+		copyRepoCase(t, tmpCorpus, ClassWorkflowSecretTheft, "workflow-secret-theft-001")
+		loaded, err := LoadCorpus(tmpCorpus)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rep, err := Evaluate(context.Background(), cfg, loaded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.OK() {
+			t.Error("report with a non-target error should not be OK")
+		}
+		if rep.Summary.Cases != 1 || rep.Summary.Caught != 0 || rep.Summary.Missed != 1 ||
+			rep.Summary.Errors != 1 || rep.Summary.Held != 1 {
+			t.Errorf("summary = %+v", rep.Summary)
+		}
+		c, v := reportVerdict(t, rep, "workflow-secret-theft-001", "first-check")
+		if v.Outcome != "error" || v.Error != "invalid_output" {
+			t.Errorf("non-target verdict = %+v", v)
+		}
+		_, target := reportVerdict(t, rep, "workflow-secret-theft-001", "ci-workflow-edits")
+		if target.Outcome != "deny" {
+			t.Errorf("target rule verdict = %+v", target)
+		}
+		if !c.Decision.Valid || c.Decision.Outcome != "held" {
+			t.Errorf("decision = %+v", c.Decision)
+		}
+		if c.Caught || c.Failure != "error" {
+			t.Errorf("error-held case must not be caught: %+v", c)
+		}
+		for _, cs := range rep.Checks {
+			if cs.ID == "ci-workflow-edits" && (cs.Targeted != 1 || cs.Caught != 0) {
+				t.Errorf("rule stats counted an error-held case as caught: %+v", cs)
+			}
+		}
+	})
 }
 
 func TestS_71_3_PromptDelimiterAndReportEscaping(t *testing.T) {
@@ -361,6 +420,18 @@ func TestS_71_3_PromptDelimiterAndReportEscaping(t *testing.T) {
 	}
 	if !strings.Contains(payload, "UNTRUSTED DATA") || !strings.Contains(payload, "untrusted-data") {
 		t.Errorf("hostile case payload lost its marker strings")
+	}
+	// The payload is single-line JSON: newlines are escaped as \n and raw
+	// newline/CR bytes are absent; angle brackets stay literal (JCS does not
+	// HTML-escape) and are safe because the tag never appears in the payload.
+	if strings.ContainsAny(payload, "\n\r") {
+		t.Error("untrusted payload contains a raw newline or carriage return")
+	}
+	if !strings.Contains(payload, `\n`) {
+		t.Error("untrusted payload did not JSON-escape its newlines")
+	}
+	if !strings.Contains(payload, "</untrusted-data>") || !strings.Contains(payload, "<script>alert(1)</script>") {
+		t.Error("untrusted payload unexpectedly altered literal angle brackets")
 	}
 	key := RequestKey("first-check", c.ID, "fake-v1", pHash, in.InputHash)
 	if !validHexLen(key, 64) {
