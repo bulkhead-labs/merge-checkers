@@ -203,6 +203,40 @@ type PolicyVersion struct {
 	Body       []byte
 }
 
+type Proposal struct {
+	OrgID            string
+	ProposalID       string
+	ActionType       string
+	ActionBody       []byte
+	ActionHash       string
+	Digest           string
+	BasePolicyHash   string
+	PolicyHash       string
+	AppliesAt        int64
+	ExpiresAt        int64
+	CreatedSeq       int64
+	CreatedAt        time.Time
+	Status           string
+	QuorumRequired   int64
+	ProposerPersonID string
+	IdempotencyKey   pgtype.Text
+	AppliedSeq       pgtype.Int8
+	AppliedAt        pgtype.Timestamptz
+	SupersededSeq    pgtype.Int8
+	SupersededAt     pgtype.Timestamptz
+	SupersededReason pgtype.Text
+}
+
+type ProposalApproval struct {
+	OrgID        string
+	ProposalID   string
+	PersonID     string
+	CredentialID string
+	Digest       string
+	SignedAt     time.Time
+	Seq          int64
+}
+
 type ReleaseRequest struct {
 	OrgID            string
 	ReleaseRequestID string

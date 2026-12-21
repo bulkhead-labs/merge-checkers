@@ -14,6 +14,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apitest"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/proposals"
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
 )
 
@@ -64,6 +65,11 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 		t.Fatalf("CreateReleaseRequest seed: %v", err)
 	}
 	requestID := releaseReq.ReleaseRequestId
+	prop, _, err := svc.CreateProposal(ctx, proposeP, proposals.ActionRequest{Type: "key.enroll", PersonID: world.personID}, "")
+	if err != nil {
+		t.Fatalf("CreateProposal seed: %v", err)
+	}
+	proposalID := prop.ProposalId
 	entries := map[string]struct {
 		call        func(context.Context, api.Principal) error
 		sessionOnly bool
@@ -130,6 +136,33 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 			sessionErr:  api.ErrInvalidParameter,
 			call: func(ctx context.Context, p api.Principal) error {
 				_, err := svc.ApproveReleaseRequest(ctx, p, requestID, facts.ReleaseAssertion{}, "")
+				return err
+			},
+		},
+		"CreateProposal": {
+			proposeOnly: true,
+			call: func(ctx context.Context, p api.Principal) error {
+				_, _, err := svc.CreateProposal(ctx, p, proposals.ActionRequest{Type: "key.enroll", PersonID: world.personID}, "")
+				return err
+			},
+		},
+		"ListProposals": {
+			call: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.ListProposals(ctx, p, api.ListProposalsParams{Limit: 50})
+				return err
+			},
+		},
+		"GetProposal": {
+			call: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.GetProposal(ctx, p, proposalID)
+				return err
+			},
+		},
+		"ApproveProposal": {
+			sessionOnly: true,
+			sessionErr:  api.ErrInvalidParameter,
+			call: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.ApproveProposal(ctx, p, proposalID, facts.ReleaseAssertion{}, "")
 				return err
 			},
 		},
@@ -214,8 +247,8 @@ func TestS_36_3_StaticReadOnlySurface(t *testing.T) {
 
 	forbidden := regexp.MustCompile(`(?i)(token|enroll|setting)`)
 	rt := reflect.TypeOf(&api.Service{})
-	if rt.NumMethod() != 10 {
-		t.Errorf("Service has %d exported methods, want reads/sessions plus release requests", rt.NumMethod())
+	if rt.NumMethod() != 14 {
+		t.Errorf("Service has %d exported methods, want reads/sessions plus release requests and proposals", rt.NumMethod())
 	}
 	for i := 0; i < rt.NumMethod(); i++ {
 		if forbidden.MatchString(rt.Method(i).Name) {

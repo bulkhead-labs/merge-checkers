@@ -115,9 +115,9 @@ func TestS_47_4_NoScopedTokenCanReleaseApproveEnrollOrChangeSettings(t *testing.
 				}
 				if op.Implemented {
 					switch op.ID {
-					case "createReleaseRequest":
+					case "createReleaseRequest", "createProposal":
 						return http.StatusBadRequest
-					case "getReleaseRequest":
+					case "getReleaseRequest", "getProposal":
 						return http.StatusNotFound
 					default:
 						return http.StatusOK

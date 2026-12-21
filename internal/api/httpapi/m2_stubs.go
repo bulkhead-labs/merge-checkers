@@ -57,39 +57,3 @@ func (s *Server) RevokeKey(w http.ResponseWriter, r *http.Request, credentialID 
 	}
 	writeNotImplemented(w)
 }
-
-// CreateProposal serves POST /v1/proposals.
-func (s *Server) CreateProposal(w http.ResponseWriter, r *http.Request, params apigen.CreateProposalParams) {
-	writeNotImplemented(w)
-}
-
-// ListProposals serves GET /v1/proposals.
-func (s *Server) ListProposals(w http.ResponseWriter, r *http.Request, params apigen.ListProposalsParams) {
-	if params.Limit != nil && (*params.Limit < 1 || *params.Limit > 100) {
-		invalidParameter(w)
-		return
-	}
-	if params.Status != nil && !params.Status.Valid() {
-		invalidParameter(w)
-		return
-	}
-	writeNotImplemented(w)
-}
-
-// GetProposal serves GET /v1/proposals/{proposal_id}.
-func (s *Server) GetProposal(w http.ResponseWriter, r *http.Request, proposalID string) {
-	if !proposalIDPattern.MatchString(proposalID) {
-		invalidParameter(w)
-		return
-	}
-	writeNotImplemented(w)
-}
-
-// ApproveProposal serves POST /v1/proposals/{proposal_id}/approve.
-func (s *Server) ApproveProposal(w http.ResponseWriter, r *http.Request, proposalID string, params apigen.ApproveProposalParams) {
-	if !proposalIDPattern.MatchString(proposalID) {
-		invalidParameter(w)
-		return
-	}
-	writeNotImplemented(w)
-}

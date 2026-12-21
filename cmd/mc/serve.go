@@ -21,6 +21,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/flow"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
 	"github.com/bulkhead-labs/merge-checkers/internal/keys"
+	"github.com/bulkhead-labs/merge-checkers/internal/proposals"
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
 	"github.com/bulkhead-labs/merge-checkers/internal/release"
 	"github.com/bulkhead-labs/merge-checkers/internal/secrets"
@@ -156,6 +157,17 @@ func (s signerSettler) Settle(ctx context.Context, req flow.SettleTarget) error 
 	return err
 }
 
+// proposalsSweepPeriodic builds the serve-side periodic proposals.sweep job
+// that applies approved proposals once applies_at passes and supersedes
+// stale-base ones.
+func proposalsSweepPeriodic() *river.PeriodicJob {
+	return river.NewPeriodicJob(
+		river.PeriodicInterval(time.Minute),
+		func() (river.JobArgs, *river.InsertOpts) { return proposals.SweepArgs{}, nil },
+		&river.PeriodicJobOpts{ID: "proposals-sweep", RunOnStart: true},
+	)
+}
+
 func runServeRole(ctx context.Context, s settings.Settings, stdout io.Writer) error {
 	pool, err := openAppPool(ctx, s.DatabaseURL)
 	if err != nil {
@@ -197,7 +209,7 @@ func runServeRole(ctx context.Context, s settings.Settings, stdout io.Writer) er
 	if err != nil {
 		return fmt.Errorf("queue producer: %w", err)
 	}
-	log := events.NewLog(append(append(flow.Projectors(), keys.Projectors()...), release.Projectors()...)...)
+	log := events.NewLog(append(append(append(flow.Projectors(), keys.Projectors()...), release.Projectors()...), proposals.Projectors()...)...)
 	flowSvc, err := flow.NewService(flow.Options{
 		Pool:     pool,
 		Producer: producer,
@@ -213,12 +225,14 @@ func runServeRole(ctx context.Context, s settings.Settings, stdout io.Writer) er
 	river.AddWorker(workers, &flow.CombineWorker{Svc: flowSvc})
 	river.AddWorker(workers, &flow.SettleWorker{Svc: flowSvc})
 	river.AddWorker(workers, &flow.SweepWorker{Svc: flowSvc})
+	river.AddWorker(workers, &proposals.SweepWorker{Svc: proposals.NewSweeper(pool)})
 	periodic := []*river.PeriodicJob{
 		river.NewPeriodicJob(
 			river.PeriodicInterval(time.Minute),
 			func() (river.JobArgs, *river.InsertOpts) { return flow.SweepArgs{}, nil },
 			&river.PeriodicJobOpts{ID: "runs-sweep", RunOnStart: true},
 		),
+		proposalsSweepPeriodic(),
 	}
 	serveQueue, err := queue.NewClient(pool, queue.Config{
 		Queues: map[string]river.QueueConfig{

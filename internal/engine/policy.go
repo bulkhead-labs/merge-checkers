@@ -116,6 +116,16 @@ func (p Policy) EnrollmentDelay() int64 {
 	return int64(*p.Governance.EnrollmentDelaySeconds)
 }
 
+// ChangeDelay returns the effective governance change delay in seconds: 0
+// (no delay) when the block or field is omitted, and the explicit value
+// otherwise.
+func (p Policy) ChangeDelay() int64 {
+	if p.Governance == nil || p.Governance.ChangeDelaySeconds == nil {
+		return 0
+	}
+	return int64(*p.Governance.ChangeDelaySeconds)
+}
+
 // ReleaseRequestTTL returns the effective release request lifetime in
 // seconds: the 1-hour default when release.request_ttl_seconds is omitted or
 // zero, and the configured value otherwise.

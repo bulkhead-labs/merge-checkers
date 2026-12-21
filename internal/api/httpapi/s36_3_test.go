@@ -123,9 +123,9 @@ func TestS_36_3_EveryOperationRequiresDeclaredCredential(t *testing.T) {
 		}
 		if op.Implemented {
 			switch op.ID {
-			case "createReleaseRequest":
+			case "createReleaseRequest", "createProposal":
 				return http.StatusBadRequest
-			case "getReleaseRequest":
+			case "getReleaseRequest", "getProposal":
 				return http.StatusNotFound
 			default:
 				return http.StatusOK
