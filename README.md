@@ -45,13 +45,17 @@ or Docker). The first run downloads about 15 MB to `~/.cache/mc/postgres`; later
 runs are offline, and per-task state lives in `.mc/` (gitignored). `make race`
 is CI-only because the build VM has no C compiler.
 
-`make e2e` runs locally with Node and the cached Chromium revision 1260
+`make e2e` builds the real Vite UI (`web`, copied into the embedded assets)
+before running locally with Node and the cached Chromium revision 1260
 (`~/.cache/ms-playwright/chromium_headless_shell-1260` on the build VM): the Go
-`e2e/stack` test starts a stack through `mc dev`, seeds ghfake, runs
+`e2e/stack` tests start stacks through `mc dev`, seed ghfake, run
 `npx --no-install playwright test --reporter=json` in `e2e/web` as a bounded
-subprocess with only the non-secret loopback `MC_APP_URL`, and asserts both
-`/v1/events` and ghfake. Browser tests in CI wait for M4; `make check` only
-typechecks `e2e/web`.
+subprocess with only the non-secret loopback URLs (`MC_APP_URL` and the M2
+`MC_E2E_CONTROL_URL`), and assert `/v1/events`, ghfake and the database. It covers
+the M1 loop and the M2 browser flows (S-60: release with a key, new push
+holds again, backup-flag/AAGUID policies, two-person quorum, proposal
+approval). Browser tests in CI wait for M4; `make check` stays browser-free
+and only typechecks `e2e/web`.
 
 ### Dev stack
 

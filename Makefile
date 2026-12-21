@@ -90,7 +90,7 @@ test:
 	@echo "==> test"
 	@go test -json ./... | go run ./internal/tools/noskip
 
-e2e: web-e2e-deps
+e2e: web web-e2e-deps
 	@echo "==> e2e"
 	@go test -tags e2e -count=1 -timeout 20m -json ./e2e/... | go run ./internal/tools/noskip
 
@@ -120,7 +120,7 @@ help:
 	@echo "  web-check  check TypeScript API type drift, tsc --noEmit and Vitest unit tests"
 	@echo "  web-e2e-deps  install Playwright e2e dependencies with npm ci --ignore-scripts"
 	@echo "  web-e2e-check  typecheck the Playwright e2e tests with tsc --noEmit (no browser)"
-	@echo "  e2e    run the real-stack e2e tests locally through mc dev (includes Playwright)"
+	@echo "  e2e    build the UI and run the real-stack e2e tests locally through mc dev (includes M1 and M2 browser Playwright)"
 	@echo "  race   run tests with the race detector (CI-only; needs a C compiler)"
 	@echo "  fmt    rewrite Go files with gofmt"
 	@echo "  build  build bin/mc (depends on web)"

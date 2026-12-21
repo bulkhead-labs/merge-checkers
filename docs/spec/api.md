@@ -473,7 +473,7 @@ base64url) are `400 invalid_parameter`.
   credential uses enrollment time plus the current verified policy's
   `governance.enrollment_delay_seconds` (omitted = 24h default, explicit 0
   disables). The bootstrap invite transaction also seeds the first policy
-  (`checks.M1Policy` with the linked login as approver,
+  (`checks.M1Policy` with the first person id as approver,
   `governance.admins=[person]`, `admin_quorum=1`, default 24h delay).
   Delays come only from policy plus the injected clock, never an env var or
   flag. Registration does not record an assertion beyond the enrollment fact.

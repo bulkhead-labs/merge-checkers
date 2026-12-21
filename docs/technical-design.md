@@ -8,20 +8,20 @@ change-log row with the reason). Product decisions are in
 
 ## Status
 
-v0.1 is designed and its M1 walking skeleton is built.
+v0.1 is designed and its M1 walking skeleton and M2 keys are built.
 
 | Area | Status | In v0.1 |
 | --- | --- | --- |
-| [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first; UI scaffold in `web/` with pinned deps, committed openapi-typescript types, typed fetch client, embedded placeholder and CSP headers; UI foundation with routes, sign-in, enroll, My keys, Holds, PR detail, release confirmation and proposal approval screens plus the read-only `getPRContent` endpoint (#59); Playwright 1.66.1 harness in `e2e/web/` (Chromium revision 1260) with Go `e2e/stack` bridge, virtual-authenticator spike and S-54 browser enrollment; shared `internal/enroll` bootstrap/enrollment service |
+| [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first; UI scaffold in `web/` with pinned deps, committed openapi-typescript types, typed fetch client, embedded placeholder and CSP headers; UI foundation with routes, sign-in, enroll, My keys, Holds, PR detail, release confirmation and proposal approval screens plus the read-only `getPRContent` endpoint (#59); Playwright 1.66.1 harness in `e2e/web/` (Chromium revision 1260) with Go `e2e/stack` bridge, virtual-authenticator spike, S-54 browser enrollment and S-60 M2 browser scenarios; shared `internal/enroll` bootstrap/enrollment service |
 | [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key; ingest receiver, reconciler and the M1 flow are wired into `mc serve` and `mc worker`; signer WebAuthn release verifier built (#57) and extracted into the shared `internal/release` verifier used by app and signer; release requests/approvals, `decision.combine` release verification and settle-on-flip built (#56) |
 | [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store and M1 flow projections built; key event model and people/credential/session projections built (#53); transient enrollment invites/challenges migration `00016_enrollment.sql` (#54); `release_requests` projection + transient `api_idempotency` migration `00017_release_requests.sql` (#56); `proposals`/`proposal_approvals` projections migration `00018_proposals.sql` and app-only proposal facts (#58); River schema in goose |
 | [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE + JSON events, PR/decision/content read endpoints, full M2 `/v1` contract (23 operations, 21 backed incl. discoverable sign-in, sessions, four public enrollment operations, three release-request operations (#56), four proposal operations (#58), `listKeys` and read-only `getPRContent` (#59), bearer+session principals, CSRF/exact Origin, 2 `501 not_implemented` stubs), host-only `mc token` CLI, MCP read and propose; keys never via token |
 | [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake with ingest reads, trees/blobs, reviews, file cap and rate refusal, GitHub App user sign-in (OAuth + PKCE, `GET /user`, revoke), enrollment GitHub link via `MC_GITHUB_WEB_URL` and app OAuth secrets (#54), doctor report; `mc demo` built from a checkout |
-| [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, release bound to one commit; key event model, projections and `key-events` spec built (#53); signer `WebAuthnVerifier` and release assertion facts built (#57), shared with the app in `internal/release` (#56); discoverable WebAuthn sign-in, bounded single-use challenges, sessions, CSRF and kind-aware principals built (#55); bootstrap/enrollment built (#54): `mc init keys` and `mc dev` localhost bootstrap, hashed one-time invites, GitHub App OAuth link, first key zero delay and first policy seed, later keys with existing key or admin quorum, configurable enrollment delay, ES256/P-256 only; release requests and approvals built (#56): policy clock `release.request_ttl_seconds` (default 3600), app-only `release.requested` + `release_requests`, one `credential.asserted` + one `release.recorded` per approval, counter regression refused, nonce replay conflict, shared verifier and engine policy precheck; settings/key proposals built (#58): typed signed `engine.ProposalAction`, server-recomputed digest and defensive display, app-only `proposal.created`/`approved`/`applied`/`superseded` + `proposals`/`proposal_approvals`, admin-quorum approvals with session + fresh assertion, policy-clock lifetime, `applies_at` delay with atomic apply and periodic River `proposals.sweep`; offline FIDO MDS3 attestation verification and AAGUID allowlist enrollment gate built (#61): app-only stdlib-only `internal/mds3` (no `net/http`, no committed FIDO data), operator-bundled BLOB at `MC_MDS3_METADATA` verified against pinned GlobalSign Root R46, strict JWS/`nextUpdate`/status checks, direct packed x5c chain/AAGUID-extension verification, policy-gated `attestation: direct` creation options and fail-closed `403 forbidden` enrollment refusals with no events; browser WebAuthn wrapper and text-only sign-in, enroll, My keys, Holds, PR detail, release confirmation and proposal approval UI (#59) |
+| [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, release bound to one commit; key event model, projections and `key-events` spec built (#53); signer `WebAuthnVerifier` and release assertion facts built (#57), shared with the app in `internal/release` (#56); discoverable WebAuthn sign-in, bounded single-use challenges, sessions, CSRF and kind-aware principals built (#55); bootstrap/enrollment built (#54): `mc init keys` and `mc dev` localhost bootstrap, hashed one-time invites, GitHub App OAuth link, first key zero delay and first policy seed, later keys with existing key or admin quorum, configurable enrollment delay, ES256/P-256 only; release requests and approvals built (#56): policy clock `release.request_ttl_seconds` (default 3600), app-only `release.requested` + `release_requests`, one `credential.asserted` + one `release.recorded` per approval, counter regression refused, nonce replay conflict, shared verifier and engine policy precheck; settings/key proposals built (#58): typed signed `engine.ProposalAction`, server-recomputed digest and defensive display, app-only `proposal.created`/`approved`/`applied`/`superseded` + `proposals`/`proposal_approvals`, admin-quorum approvals with session + fresh assertion, policy-clock lifetime, `applies_at` delay with atomic apply and periodic River `proposals.sweep`; offline FIDO MDS3 attestation verification and AAGUID allowlist enrollment gate built (#61): app-only stdlib-only `internal/mds3` (no `net/http`, no committed FIDO data), operator-bundled BLOB at `MC_MDS3_METADATA` verified against pinned GlobalSign Root R46, strict JWS/`nextUpdate`/status checks, direct packed x5c chain/AAGUID-extension verification, policy-gated `attestation: direct` creation options and fail-closed `403 forbidden` enrollment refusals with no events; browser WebAuthn wrapper and text-only sign-in, enroll, My keys, Holds, PR detail, release confirmation and proposal approval UI (#59); bootstrap first-policy approver seeded with the first person id (#60) and M2 browser e2e S-60-1..4 with real UI and virtual authenticator |
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
 | [Secrets and boot](#secrets-and-boot) | In progress | SOPS files per service; TPM unattended, passphrase sealed |
 | [Deployment](#deployment) | Planned | compose, locked-down networks, optional gVisor |
-| [Build pipeline](#build-pipeline-and-the-iteration-loop) | In progress | a dedicated build VM, a worktree per task; offline loops; `mc demo` and the `make e2e` stack loop for M1 built (local); `web-check` and `web-e2e-check` with pinned Node in the existing CI job; Playwright browser tests (S-52 harness and S-54 enrollment) local in `make e2e` until M4; nightly real GitHub |
+| [Build pipeline](#build-pipeline-and-the-iteration-loop) | In progress | a dedicated build VM, a worktree per task; offline loops; `mc demo` and the `make e2e` stack loop for M1 and M2 built (local); `web-check` and `web-e2e-check` with pinned Node in the existing CI job; `make e2e` builds the Vite UI (`web`) and runs Playwright browser tests (S-52 harness, S-54 enrollment and S-60 M2 release/new push/backup flags/quorum/proposal approval) local until M4; nightly real GitHub |
 
 Status values: Planned, In progress, Done, Deviated (with a change-log row).
 
@@ -165,14 +165,16 @@ revision **1260**, matching the build VM's cached
 (no browser download) and runs one headless-shell worker with `retries: 0`,
 no `webServer` and bounded timeouts. `make web-e2e-deps` installs it;
 `make web-e2e-check` runs only `tsc --noEmit` and is part of `make check` (no
-Playwright test and no browser). `make e2e` depends on `web-e2e-deps`; the Go
-`e2e/stack` test starts a stack, seeds ghfake, runs `npx --no-install
-playwright test --reporter=json` in `e2e/web` as a bounded subprocess with
-only the non-secret loopback `MC_APP_URL` (allowlisted env), and asserts exit
-0, expected passing test ids and a parsed JSON report. Only bounded
-Playwright JSON/stdout/stderr are registered through `devstacktest`'s
-artifact allowlist and secret scan; raw `test-results/`, reports, browser
-profiles and traces are never copied. Tests drive Chrome's virtual
+Playwright test and no browser). `make e2e` depends on `web` (the real Vite UI
+built into the embedded assets) and `web-e2e-deps`; the Go `e2e/stack` tests
+preflight `GET /sign-in` (503 `ui_not_built` fails with `run make web`), start
+stacks, seed ghfake, run `npx --no-install playwright test --reporter=json` in
+`e2e/web` as a bounded subprocess with only the non-secret loopback
+`MC_APP_URL` (and, for M2, the in-test loopback controller
+`MC_E2E_CONTROL_URL`) in an allowlisted env, and assert exit 0, expected passing test ids and a parsed
+JSON report. Only bounded Playwright JSON/stdout/stderr are registered through
+`devstacktest`'s artifact allowlist and secret scan; raw `test-results/`,
+reports, browser profiles and traces are never copied. Tests drive Chrome's virtual
 authenticator directly through the CDP WebAuthn domain (`WebAuthn.enable`,
 `WebAuthn.addVirtualAuthenticator`, `WebAuthn.getCredentials`,
 `WebAuthn.removeVirtualAuthenticator`, `WebAuthn.disable`), not Playwright's
@@ -265,7 +267,7 @@ posts a pass only for a decision it recomputes itself.
   PR from the API. Triggers go through a bounded coalescing queue keyed by PR;
   a full queue returns 503 and flags the repo for reconcile. It is wired into
   `mc serve` with the webhook secret by #22.
-- **Enrollment bootstrap and key enrollment:** `internal/enroll` is the one host bootstrap and enrollment core. `mc init keys --org ORG --github-login LOGIN --rp-id HOST --origin URL` connects as `mc_app` only (same no-password/role checks as `mc token`), records `gate.rp_configured` once (same RP with no people/credentials resumes; a different RP or any existing person/credential refuses), adds the first admin person (`person.added`) and prints one one-time invite URL on stdout as `<origin>/enroll#token=<token>`; the token is 32 random bytes (43 base64url chars), only its SHA-256 hash is stored, it expires after 15 minutes, lives only in the URL fragment and never appears in a path, query, error, log, `stack.json` or child log. `mc dev` calls the same `Bootstrap` with org `local`, `rp_id=localhost` and origin `http://localhost:<app port>`, and is a no-op on a fully initialized stack while partial state fails closed. Transient `enroll_invites` and `enroll_challenges` tables (migration `00016_enrollment.sql`) are a named non-projection exception; `mc_app` has SELECT/INSERT/UPDATE, no role gets DELETE and `mc_signer` gets nothing. GitHub link uses the App's OAuth client (web URL `MC_GITHUB_WEB_URL`, client id/secret in `app.sops.yaml`) with random state, PKCE S256, no scopes, exact `<origin>/enroll/github/callback`, a sealed `__Host-mc_oauth` cookie (AES-256-GCM key derived from the client secret; Secure, HttpOnly, SameSite=Lax, Path=/, no Domain; carries state, verifier, invite hash and expiry), `GET /user` through `internal/github`, and the OAuth token is never stored and is discarded after use. An unlinked person must match the invite's approved GitHub login case-insensitively; an already-linked person must match its stored GitHub id exactly. Registration uses go-webauthn in the app (ES256/P-256 only, discoverable credential, UV required, exclusions = the person's active credential ids; creation options request `attestation: direct` only when the verified policy has a non-empty AAGUID allowlist and `none` otherwise), consumes the invite and challenge atomically, writes `credential.enrolled`, and for the bootstrap invite seeds the first policy (`checks.M1Policy` with the linked login as approver, `governance.admins=[person]`, `admin_quorum=1`, default 24h delay) in the same transaction. When the verified policy has a non-empty `release.aaguids` allowlist, enrollment also runs the offline MDS3 gate before writing: unlisted AAGUIDs are refused; allowlisted AAGUIDs known in the MDS3 bundle require an acceptable status and a verified direct packed x5c attestation against the entry's `attestationRootCertificates`; explicitly allowlisted AAGUIDs absent from a valid bundle pass per #46 decision 9; missing/tampered/expired metadata fails closed; all refusals are `403 forbidden`, write no events and leave the invite and challenge unconsumed ([`docs/spec/mds3-attestation.md`](spec/mds3-attestation.md)). The first credential in an org has `usable_after =` enrollment time; every later credential gets `usable_after =` enrollment time plus the current verified policy's `governance.enrollment_delay_seconds` (omitted = 24h default, explicit 0 disables). Later invites require one valid UV assertion from an active, usable credential of that person or distinct admin people meeting the admin quorum (`governance.admins` when set, otherwise people with the `admin` role; quorum 0/unset = all effective admins); the action is `{action:"key.enroll", org, person_id, nonce, expires}` hashed with JCS SHA-256, no counter/nonce logic is duplicated, and `internal/keys.VerifyAndRecordAssertion` is the shared verification/counter recorder (single-use nonce, accepted `credential.asserted`, recorded `credential.counter_regression` without auto-revoke). `createEnrollInvite` remains a `501` stub for a later task; host lost-keys recovery CLI is deferred to M5.
+- **Enrollment bootstrap and key enrollment:** `internal/enroll` is the one host bootstrap and enrollment core. `mc init keys --org ORG --github-login LOGIN --rp-id HOST --origin URL` connects as `mc_app` only (same no-password/role checks as `mc token`), records `gate.rp_configured` once (same RP with no people/credentials resumes; a different RP or any existing person/credential refuses), adds the first admin person (`person.added`) and prints one one-time invite URL on stdout as `<origin>/enroll#token=<token>`; the token is 32 random bytes (43 base64url chars), only its SHA-256 hash is stored, it expires after 15 minutes, lives only in the URL fragment and never appears in a path, query, error, log, `stack.json` or child log. `mc dev` calls the same `Bootstrap` with org `local`, `rp_id=localhost` and origin `http://localhost:<app port>`, and is a no-op on a fully initialized stack while partial state fails closed. Transient `enroll_invites` and `enroll_challenges` tables (migration `00016_enrollment.sql`) are a named non-projection exception; `mc_app` has SELECT/INSERT/UPDATE, no role gets DELETE and `mc_signer` gets nothing. GitHub link uses the App's OAuth client (web URL `MC_GITHUB_WEB_URL`, client id/secret in `app.sops.yaml`) with random state, PKCE S256, no scopes, exact `<origin>/enroll/github/callback`, a sealed `__Host-mc_oauth` cookie (AES-256-GCM key derived from the client secret; Secure, HttpOnly, SameSite=Lax, Path=/, no Domain; carries state, verifier, invite hash and expiry), `GET /user` through `internal/github`, and the OAuth token is never stored and is discarded after use. An unlinked person must match the invite's approved GitHub login case-insensitively; an already-linked person must match its stored GitHub id exactly. Registration uses go-webauthn in the app (ES256/P-256 only, discoverable credential, UV required, exclusions = the person's active credential ids; creation options request `attestation: direct` only when the verified policy has a non-empty AAGUID allowlist and `none` otherwise), consumes the invite and challenge atomically, writes `credential.enrolled`, and for the bootstrap invite seeds the first policy (`checks.M1Policy` with the first person id as approver, `governance.admins=[person]`, `admin_quorum=1`, default 24h delay) in the same transaction. When the verified policy has a non-empty `release.aaguids` allowlist, enrollment also runs the offline MDS3 gate before writing: unlisted AAGUIDs are refused; allowlisted AAGUIDs known in the MDS3 bundle require an acceptable status and a verified direct packed x5c attestation against the entry's `attestationRootCertificates`; explicitly allowlisted AAGUIDs absent from a valid bundle pass per #46 decision 9; missing/tampered/expired metadata fails closed; all refusals are `403 forbidden`, write no events and leave the invite and challenge unconsumed ([`docs/spec/mds3-attestation.md`](spec/mds3-attestation.md)). The first credential in an org has `usable_after =` enrollment time; every later credential gets `usable_after =` enrollment time plus the current verified policy's `governance.enrollment_delay_seconds` (omitted = 24h default, explicit 0 disables). Later invites require one valid UV assertion from an active, usable credential of that person or distinct admin people meeting the admin quorum (`governance.admins` when set, otherwise people with the `admin` role; quorum 0/unset = all effective admins); the action is `{action:"key.enroll", org, person_id, nonce, expires}` hashed with JCS SHA-256, no counter/nonce logic is duplicated, and `internal/keys.VerifyAndRecordAssertion` is the shared verification/counter recorder (single-use nonce, accepted `credential.asserted`, recorded `credential.counter_regression` without auto-revoke). `createEnrollInvite` remains a `501` stub for a later task; host lost-keys recovery CLI is deferred to M5.
 - **The reconciler** (`internal/ingest.Reconciler`) polls open PRs per gated
   repo with `If-None-Match`/ETag caching (a 304 does not count against the
   rate limit). It re-ingests a PR whose latest snapshot head/base moved, whose
@@ -978,7 +980,9 @@ disk.
   URI and verifier, sends GitHub-shaped HTTP 200 errors, issues no refresh
   tokens and no scopes, and `ghu_` tokens work only on `GET /user`. The persona
   picker signs in as any fake user; codes and pending sign-ins are memory-only,
-  and only the client-secret hash and callback URLs are persisted.
+  and only the client-secret hash and callback URLs are persisted. The picker
+  page's CSP allows `form-action 'self'` plus the validated callback origin so
+  a browser form POST can follow its redirect to the app.
 - **How it runs:** in-process for tests, or as `mc dev ghfake` (part of the
   existing `mc dev` dev loop, not a separate product CLI command) on a
   loopback address with the port chosen at start and a ready line on stdout.
@@ -1219,7 +1223,7 @@ exact action, checked by the app and again by the signer.
   counter regression is recorded as `credential.counter_regression` and
   refused without auto-revoke or an invite. The first credential in an org has
   zero delay (`usable_after` = enrollment time) and, for the bootstrap invite,
-  seeds the first policy (linked GitHub login as approver, first person as
+  seeds the first policy (first person id as approver, first person as
   governance admin, quorum 1, default 24h delay) in the same transaction; every
   later credential gets `usable_after` = enrollment time plus the current
   verified policy's `governance.enrollment_delay_seconds` (omitted = 24h,
@@ -1347,7 +1351,22 @@ exact action, checked by the app and again by the signer.
   authenticator data with UP+UV and no AT/ED/extension data, matching the
   verifier contract; the signature counter starts at 1 after registration and
   increments on every assertion. Nothing bypasses keys; a real YubiKey is
-  tested by hand before each release.
+  tested by hand before each release. The S-60 M2 browser tests drive the real
+  React UI and Chrome virtual authenticator end to end: bootstrap invite
+  enrollment, discoverable sign-in, Holds/PR detail diff+findings, release
+  confirmation and proposal approval; hardware (`defaultBackupEligibility`/
+  `defaultBackupState` false) vs synced-passkey (true/true) keys; the fixed
+  virtual-authenticator AAGUID positive/wrong allowlists; two-person quorum
+  with two keys of one person counting once; and the initiator rule. An
+  in-test loopback controller performs backend setup only through product
+  paths: real `enroll.Service.IssueEnrollInvite` with a real browser
+  virtual-authenticator assertion over the `key.enroll` digest (the
+  `createEnrollInvite` HTTP operation stays 501), propose-bearer proposals,
+  ghfake pushes/PRs/merges and check-run observation. No seeded software
+  credential or test-only signature/key bypass exists; tokens, invite URLs
+  and webhook secrets stay in Go memory/register for redaction, and bounded
+  Playwright JSON/stdout/stderr, SSE transcript and Go HTTP trace are the
+  allowlisted failure artifacts after secret scan.
 
 ## Model providers
 
@@ -1551,14 +1570,14 @@ against it (M5), and in nightly CI. The workflow itself is in [`process.md`](pro
 | --- | --- | --- |
 | Coding agents | a dedicated build VM, which is the boundary; each task in its own git worktree, removed when the PR merges; an open-source harness; the repo stays harness-neutral | none; everything lives in git and issues |
 | Inner and stack loops | in the task's worktree: `mc dev` runs every role as a process with ghfake, the fake model and the task's own Postgres database and ports, using the pinned socket-only Postgres harness; no Docker needed | none |
-| Stack e2e (`make e2e`) | locally in the task's worktree in M1: brings stacks up through `mc dev` and drives the M1 scenario through `GET /v1/events` and ghfake; `e2e/stack` also runs `e2e/web` Playwright (`npx --no-install playwright test --reporter=json`) as a bounded subprocess with only non-secret `MC_APP_URL`; Actions runs deferred to M4 | none; failure artifacts under `.mc/e2e-artifacts/` (bounded Playwright JSON/stdout/stderr allowlisted and secret-scanned; raw results/traces never copied) |
+| Stack e2e (`make e2e`) | locally in the task's worktree: builds the UI (`web`), brings stacks up through `mc dev` and drives the M1 scenario through `GET /v1/events` and ghfake, plus the M2 browser scenarios (S-60) through the real UI and virtual authenticator; `e2e/stack` runs `e2e/web` Playwright (`npx --no-install playwright test --reporter=json`) as a bounded subprocess with only non-secret loopback `MC_APP_URL` (and the M2 control URL); Actions runs deferred to M4 | none; failure artifacts under `.mc/e2e-artifacts/` (bounded Playwright JSON/stdout/stderr allowlisted and secret-scanned; raw results/traces never copied) |
 | `make check` on every PR and push to `main`; `make race` on pushes to `main` only | GitHub Actions, one job `check` on ubuntu-latest, 20-minute cap (10 per make step); pinned `actions/setup-node` from `.nvmrc` runs before `make check` for `web-check` and `web-e2e-check`, with npm cache keyed on both `web/package-lock.json` and `e2e/web/package-lock.json`; no browser install | none; `check` is required by ruleset `main`, pinned to GitHub Actions (15368), with no bypass |
 | Compose, network self-test, gVisor | GitHub Actions, on PRs touching `deploy/` and nightly | none |
 | Real-GitHub contract run and live evals | GitHub Actions nightly, with the test-org token and a capped model key as Actions secrets | recordings committed back |
 | Dogfood gate | a separate small VM (2 vCPU, 4 GB), never the build VM, by milestone 7 | the only stateful piece |
 
 - **Why race runs only on `main`:** PR runs stay about half as long and cheap, and every merge is still raced. A red `check` on `main` gets a `task` issue and a fix forward.
-- **Why `make e2e` is local in M1:** the stack loop runs in the task's worktree, as the loop in "Where the work runs" describes; Actions e2e runs wait for M4, when `ci.yml` changes.
+- **Why `make e2e` is local in M1/M2:** the stack loop runs in the task's worktree, as the loop in "Where the work runs" describes; Actions e2e runs wait for M4, when `ci.yml` changes.
 - **Why the VM is the boundary:** the seeded PRs carry prompt injection aimed
   at agents. The build VM, a Linux VM (8 vCPU, 12–24 GB), holds no credentials
   but this repo's token, the test org's token and a capped model key, with open egress and no route
@@ -1584,9 +1603,10 @@ against it (M5), and in nightly CI. The workflow itself is in [`process.md`](pro
   cache keyed on both `web/package-lock.json` and `e2e/web/package-lock.json`
   and no second job or workflow. `make check` runs `web-check` and
   `web-e2e-check` (`npm ci --ignore-scripts` plus `tsc --noEmit` in `e2e/web`);
-  neither installs nor launches a browser. `make e2e` runs Playwright locally
-  with the cached Chromium revision 1260; Actions e2e runs and browser
-  availability or caching in CI wait for M4.
+  neither installs nor launches a browser. `make e2e` depends on `web` and
+  `web-e2e-deps`, builds the Vite UI and runs Playwright locally with the
+  cached Chromium revision 1260 (M1 and M2 S-60 browser flows); Actions e2e
+  runs and browser availability or caching in CI wait for M4.
 
 ### `mc dev`
 
@@ -1843,21 +1863,24 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
    including the engine property tests and the database-backed tests;
    recorded responses and the OpenAPI diff arrive with the tasks that build
    those pieces.
-3. **Stack loop, minutes:** `make e2e`: `go test -tags e2e -count=1 -timeout
-   20m -json ./e2e/...` through noskip (after `npm ci --ignore-scripts` in
-   `e2e/web`), bringing stacks up through `mc dev` and driving the M1
-   scenario through `GET /v1/events` and ghfake, including the
-   restart-after-SIGKILL scenario; the Go stack test runs `npx --no-install
-   playwright test --reporter=json` in `e2e/web` as a bounded subprocess with
-   only non-secret `MC_APP_URL` (local only until M4), asserts its report and
-   `/v1/events`/ghfake agreement, and failure artifacts (allowlisted logs,
-   `stack.json`, ghfake state, Postgres log, SSE transcript, HTTP trace,
-   bounded Playwright JSON/stdout/stderr and `mc audit verify` output) go
-   under `.mc/e2e-artifacts/` after a secret scan; raw Playwright
-   `test-results/`, reports, browser profiles and traces are never copied.
-   `make check` only vets Go `e2e/` and typechecks `e2e/web`, never runs a
-   browser. MCP arrives with M2 and M6; the Playwright harness and
-   virtual-authenticator helper are in place for M2 browser tests.
+3. **Stack loop, minutes:** `make e2e` depends on `web` (builds the real Vite
+   UI into the embedded assets) and `web-e2e-deps` (`npm ci --ignore-scripts`
+   in `e2e/web`), then runs `go test -tags e2e -count=1 -timeout 20m -json
+   ./e2e/...` through noskip, bringing stacks up through `mc dev` and driving
+   the M1 scenario through `GET /v1/events` and ghfake, including the
+   restart-after-SIGKILL scenario, plus the S-60 M2 browser scenarios through
+   the real UI and virtual authenticator; the Go stack tests run
+   `npx --no-install playwright test --reporter=json` in `e2e/web` as a
+   bounded subprocess with only non-secret loopback `MC_APP_URL` (and the M2
+   `MC_E2E_CONTROL_URL`), assert its report and `/v1/events`/ghfake agreement, and
+   failure artifacts (allowlisted logs, `stack.json`, ghfake state, Postgres
+   log, SSE transcript, HTTP trace, bounded Playwright JSON/stdout/stderr and
+   `mc audit verify` output) go under `.mc/e2e-artifacts/` after a secret
+   scan; raw Playwright `test-results/`, reports, browser profiles and traces
+   are never copied. `make check` only vets Go `e2e/` and typechecks
+   `e2e/web`, never builds the UI or runs a browser. MCP arrives with M2 and
+   M6; the Playwright harness and virtual-authenticator helper cover M2
+   browser tests.
 4. **Review:** a fresh reviewer agent per PR; security code also gets a
    security pass.
 5. **Merge:** agents squash-merge on green unless the PR needs Abdul
@@ -1909,7 +1932,7 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
 | # | Milestone | Done when | Status |
 | --- | --- | --- | --- |
 | M1 | **Walking skeleton:** repo, `mc dev`, event log, engine, signer, ghfake core (repos, PRs, check runs, rulesets, an enforcing merge), one path rule | a PR touching `.github/workflows` is held on ghfake and its merge is refused | Done |
-| M2 | **Keys:** enrollment, sign-in, release, settings proposals approved with keys, virtual-authenticator tests | a held PR is released with a key for one commit, and a new push holds it again | Planned |
+| M2 | **Keys:** enrollment, sign-in, release, settings proposals approved with keys, virtual-authenticator tests | a held PR is released with a key for one commit, and a new push holds it again | Done |
 | M3 | **Model checks:** both adapters, capability probe, fake model, the first check's prompt, weights and thresholds | the seeded set is held on two open-weight models | Planned |
 | M4 | **Secrets and deploy:** SOPS keyslots (TPM, YubiKey, passphrase, SSH), sealed boot, compose with network rules and self-test, gVisor overlay, Actions runs | a fresh VM reaches advisory mode in 10 minutes, the self-test passes, and no secret is in plaintext (age key-file read path landed early in M1, #20) | Planned |
 | M5 | **Real GitHub:** `init` manifest flow, `enforce`, doctor probes, nightly contract run, parity score | the nightly run passes on the test org and reports parity | Planned |
@@ -1945,7 +1968,7 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
   repository (`base.repo`); cross-repo fork PRs (and private forks) need
   token/contents decisions before M5's real-GitHub work.
 - **`make e2e` in CI (M4 Actions):** `make e2e` runs locally in the task's
-  worktree in M1. Add Actions runs (pushes to `main` or nightly) that upload
+  worktree in M1 and M2 (including the S-60 browser scenarios). Add Actions runs (pushes to `main` or nightly) that upload
   `.mc/e2e-artifacts/`; then decide whether to move the existing real-stack
   tests (S-22-7, S-23-6, S-24-*) from `make check` to `make e2e` so the
   required CI check returns to seconds. Moving stack coverage out of the
@@ -1988,6 +2011,8 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-21 | M2 browser e2e (#60, closes #60): new `e2e/stack/m2_harness_test.go` per-scenario real stack (`mc dev` serve/worker/signer, org `local`) with ghfake org/users alice,bob,carol, repo `local/app`, dev App install, checks:read observer, required-check ruleset and real `mc_app` pool; in-test loopback controller (`/bootstrap-invite`, `/invite/prepare`, `/invite/finish`, `/proposals`, `/prs`, `/merge`, `/wait-check`, `/state`) passed to Playwright only via non-secret `MC_E2E_CONTROL_URL`, using real `enroll.Service.IssueEnrollInvite` with real browser virtual-authenticator assertions over the `key.enroll` digest (HTTP `createEnrollInvite` stays 501), real propose-bearer proposals, ghfake pushes/PRs/merges and check-run observation, SSE waits and bounded subprocess/artifact/secret redaction (all tokens, invite URLs/tokens and webhook secret registered; allowlisted Playwright JSON/stderr, SSE transcript, HTTP trace; `make e2e` preflights `/sign-in` and fails with `run make web` on 503 `ui_not_built`); `e2e/web/tests/support/control.ts` + `ui.ts` + S-60-1..4 specs drive the real UI and virtual authenticator for bootstrap enroll, sign-in, Holds/PR detail diff+findings, release confirmation exact fields/digest/display/quorum with fresh assertions, new push fresh held decision and old release superseded, hardware-only/synced passkey backup-flag policies and positive/wrong AAGUID allowlists, two-person quorum (two keys of one person count once), initiator rule and policy proposal approval incl. signed-out sign-in return path and reload; Go `TestS_60_1..4` assert event ordering (`release.requested` → `credential.asserted` → `release.recorded` → decision flip/signer settle), `/v1/events`/ghfake check-run agreement, merge attempts and `mc audit verify`; `make e2e: web web-e2e-deps` builds the real Vite UI while `make check` stays browser-free; S-52 harness spec loads `/sign-in`; ghfake OAuth picker CSP allows the validated callback origin so the real browser persona form can follow its redirect (`form-action` applies to redirects); status tables, build order M2 → Done, README and AGENTS updated; no API/OpenAPI/schema/event/UI screen changes and no test bypass | #60 plan and coordinator acceptance: proves the design's M2 criterion end to end with the real UI and virtual authenticator, and records the needed ghfake test-env picker CSP correction and UI build dependency without changing product trust boundaries |
+| 2026-12-21 | Bootstrap first-policy approver fixed to `inv.PersonID` (#60): `internal/enroll/register.go` seeds `checks.M1Policy` with the first person id instead of the linked GitHub login, matching the engine/signer contract (`Signature.Person = enrolled.PersonID`) and `governance.admins = [person_id]`; `internal/enroll/s54_1_test.go`, `e2e/stack/s54_test.go`, `docs/spec/api.md`, `docs/spec/key-events.md` and `docs/technical-design.md` updated to expect the first person id as approver; PR labelled `security` for the security review pass | #60 planning defect: a fresh M2 stack's first key would otherwise be refused `not_an_approver`, so S-60-1 could not pass without a policy workaround; coordinator decision 1 included it in #60 |
 | 2026-12-21 | Proposal approval UI (#59 PR 3 of 3, closes #59): new `web/src/screens/Proposal.tsx` at `/proposals/{proposal_id}` (the #58 `approve_url`) rendering action type, status, the exact signed action fields for all four action types as a labelled table and plain JSON `<pre>`, digest, server plain-text display in `<pre>` (no policy HTML re-rendering), UTC applies/expires/created times, quorum (`required_people`, `approved_people`, `satisfied`), approvals with "You", the authored delay note ("applies at … after quorum; awaiting delay") when approved, fresh-assertion approval over the digest bytes with UV required and session-credential hint/discoverable fallback posting only `{assertion}` to `approveProposal`, updated pending/approved/applied state and quorum on return, 409 invalid_state refresh with message, 409 conflict replay refusal, 403 forbidden refusal with sign-in-with-a-different-key hint, 401 session gate, and same-route sign-out to sign in with another key; new `loadProposal`/`approveProposalFlow` flows, `FieldList` optional `testId`, link-button CSS, stable `proposal*` test ids used; no Go, OpenAPI, crypto, signer, event or migration changes (23 operations, 21 backed, 2 stubs unchanged), no new npm deps, router, state library or UI kit, CSP unchanged; Vitest Proposal render and flows tests prove S-59-1/S-59-2/S-59-3 | #59 plan (DeepSeek fallback) accepted by the coordinator: #59 is three sequential UI PRs on the #51 scaffold; proposals UI is the #46-approved proposal approval screen using the existing #58 proposal operations, with evidence screenshots/recording at 2x on synthetic ghfake data; closes #59 |
 | 2026-12-21 | Release UI and read-only `getPRContent` (#59 PR 2 of 3): additive read operation `GET /v1/prs/{owner}/{repo}/{number}/content` (read bearer or session) backed from verified facts/blobs with manifest strict decode shared with ingest in `internal/prinput`, verified `run.recorded` loader in `internal/facts`, digest/size checks, 64 KiB title/body and run output, 1 MiB diff and 200-finding caps with `*_truncated` flags, U+FFFD replacement for invalid UTF-8, path-rule findings with raw-output fallback, `400`/`401`/`404`/`500 chain_invalid`, `Cache-Control: no-store`, and blob wiring through `api.Options`/`httpapi` (pgblob default)/`mc serve`; 23 operations, 21 backed, 2 stubs (`createEnrollInvite`, `revokeKey`); new `web/` Holds list (`/holds`, `/` now redirects there), PR detail with parallel `getPR`+`getPRContent`, untrusted text-only title/body/diff, verdict/finding/reason/policy/history views and release start rules, and release confirmation showing exact signed action fields/digest/display/quorum/approvals with fresh-assertion approval and 409/403/401 handling; no new npm deps, router, state library, UI kit, tables, events, migrations or bypass | #59 plan (DeepSeek fallback) accepted by the coordinator: `getPRContent` is an additive read-only operation supplying the diff/PR text/findings product.md and the #46-approved PR detail/release screen already require, with no new product decision or flow; three sequential PRs on the #51 scaffold, PR 2 refs #59 |
 | 2026-12-21 | Keys UI fix round 1 (#59 PR 1 of 3): rebased onto `main` after #61/#82 with both `main` and #59 status/change-log entries kept; sign-out and the remembered credential hint are cleared only after `DELETE /v1/session` resolves (401 counts as signed out), so a non-401 sign-out failure keeps the signed-in state and Sign out button for retry; session boot distinguishes 401 (signed out) from other errors and shows a retryable session error instead of the sign-in screen; enrollment success uses neutral immediate-use wording instead of inferring first key from equal timestamps; added session state-machine and non-401 sign-out tests | #84 review round 1: B1 conflict with `main`, B3 fail-open sign-out cleared local state while the server cookie stayed valid, m2 misleading first-key wording on zero-delay later keys, m3 non-401 boot errors treated as signed out |

@@ -267,7 +267,7 @@ func TestS_50_1_OAuthSignInFlow(t *testing.T) {
 	if got := res.Header.Get("X-Frame-Options"); got != "DENY" {
 		t.Errorf("X-Frame-Options = %q, want DENY", got)
 	}
-	if got := res.Header.Get("Content-Security-Policy"); got != "default-src 'none'; form-action 'self'" {
+	if got := res.Header.Get("Content-Security-Policy"); got != "default-src 'none'; form-action 'self' http://127.0.0.1:1" {
 		t.Errorf("Content-Security-Policy = %q", got)
 	}
 	if !strings.Contains(res.Header.Get("Content-Type"), "text/html") {

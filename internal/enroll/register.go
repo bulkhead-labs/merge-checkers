@@ -340,7 +340,7 @@ func (s *Service) FinishEnroll(ctx context.Context, in RegisterInput) (apigen.En
 		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: append credential.enrolled: %w", err)
 	}
 	if inv.Kind == "bootstrap" && first {
-		policy := checks.M1Policy([]string{link.GitHubLogin}, nil)
+		policy := checks.M1Policy([]string{inv.PersonID}, nil)
 		quorum := 1
 		policy.Governance = &engine.Governance{
 			Admins:      []string{inv.PersonID},
