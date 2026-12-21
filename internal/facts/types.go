@@ -26,6 +26,11 @@ const (
 	TypeSignerSettled    = "signer.settled"
 	TypeAPITokenIssued   = "api_token.issued"
 	TypeAPITokenRevoked  = "api_token.revoked"
+
+	TypeProposalCreated    = "proposal.created"
+	TypeProposalApproved   = "proposal.approved"
+	TypeProposalApplied    = "proposal.applied"
+	TypeProposalSuperseded = "proposal.superseded"
 )
 
 // Fact writers, checked on every loaded row.

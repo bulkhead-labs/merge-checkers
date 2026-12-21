@@ -37,10 +37,10 @@ var s471Expected = map[string]s471Op{
 	"getReleaseRequest":     {"get", "/release-requests/{request_id}", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "not_found", "chain_invalid", "internal"}},
 	"approveReleaseRequest": {"post", "/release-requests/{request_id}/approve", "session", true, []string{"unauthenticated", "insufficient_scope", "forbidden", "invalid_parameter", "not_found", "invalid_state", "conflict", "chain_invalid", "internal"}},
 
-	"createProposal":  {"post", "/proposals", "bearer:propose,session", false, []string{"unauthenticated", "insufficient_scope", "forbidden", "invalid_parameter", "invalid_state", "conflict", "internal", "not_implemented"}},
-	"listProposals":   {"get", "/proposals", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "invalid_cursor", "internal", "not_implemented"}},
-	"getProposal":     {"get", "/proposals/{proposal_id}", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "not_found", "internal", "not_implemented"}},
-	"approveProposal": {"post", "/proposals/{proposal_id}/approve", "session", true, []string{"unauthenticated", "insufficient_scope", "forbidden", "invalid_parameter", "not_found", "invalid_state", "conflict", "internal", "not_implemented"}},
+	"createProposal":  {"post", "/proposals", "bearer:propose,session", false, []string{"unauthenticated", "insufficient_scope", "forbidden", "invalid_parameter", "invalid_state", "conflict", "internal"}},
+	"listProposals":   {"get", "/proposals", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "invalid_cursor", "internal"}},
+	"getProposal":     {"get", "/proposals/{proposal_id}", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "not_found", "internal"}},
+	"approveProposal": {"post", "/proposals/{proposal_id}/approve", "session", true, []string{"unauthenticated", "insufficient_scope", "forbidden", "invalid_parameter", "not_found", "invalid_state", "conflict", "internal"}},
 }
 
 func s471Strings(t *testing.T, raw any) []string {

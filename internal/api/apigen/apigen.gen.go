@@ -1315,7 +1315,7 @@ type CreateProposalParams struct {
 
 // ApproveProposalParams defines parameters for ApproveProposal.
 type ApproveProposalParams struct {
-	// IdempotencyKey Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+	// IdempotencyKey Optional idempotency key (validated 1..128 bytes). Approvals are not replayed by key; replaying the same assertion or credential/nonce is 409 conflict, and a different valid assertion may record another approval only while the proposal is open.
 	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
 }
 
@@ -1827,10 +1827,13 @@ type ClientInterface interface {
 
 	// CreateProposalWithBody Create a proposal for a settings or key change
 	//
-	// Creates a proposal (or returns the existing one) with the exact action,
-	// digest, display text, base policy hash, applies_at and approve_url.
-	// It stays pending until approvals are recorded with fresh WebAuthn
-	// assertions; a bearer token can start a proposal but never approve it.
+	// Creates a proposal (or returns the existing open one for the same
+	// action) with the exact signed action, server-computed digest, defensive
+	// display text, base policy hash, applies_at, expires_at and approve_url.
+	// It stays pending until approvals from distinct admin people record
+	// fresh WebAuthn assertions; a bearer token can start a proposal but
+	// never approve it. The base policy hash gates application: a stale base
+	// refuses approval with 409 invalid_state.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -1839,10 +1842,13 @@ type ClientInterface interface {
 
 	// CreateProposal Create a proposal for a settings or key change
 	//
-	// Creates a proposal (or returns the existing one) with the exact action,
-	// digest, display text, base policy hash, applies_at and approve_url.
-	// It stays pending until approvals are recorded with fresh WebAuthn
-	// assertions; a bearer token can start a proposal but never approve it.
+	// Creates a proposal (or returns the existing open one for the same
+	// action) with the exact signed action, server-computed digest, defensive
+	// display text, base policy hash, applies_at, expires_at and approve_url.
+	// It stays pending until approvals from distinct admin people record
+	// fresh WebAuthn assertions; a bearer token can start a proposal but
+	// never approve it. The base policy hash gates application: a stale base
+	// refuses approval with 409 invalid_state.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1858,11 +1864,18 @@ type ClientInterface interface {
 
 	// ApproveProposalWithBody Approve a proposal with a fresh WebAuthn assertion
 	//
-	// Verifies a fresh WebAuthn assertion over the server-computed proposal
-	// digest. A stale base policy hash is 409 invalid_state; replaying a
-	// nonce is 409 conflict. The request body is only the assertion; the
-	// action is never client-supplied. Session and fresh assertion only; no
-	// bearer token is accepted.
+	// Verifies a fresh WebAuthn assertion from the session credential over
+	// the server-computed proposal digest. Records one credential.asserted
+	// (purpose proposal) and one proposal.approved atomically, and applies
+	// the change in the same transaction when admin quorum is met and
+	// applies_at has passed; otherwise applies_at is applied by the periodic
+	// sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
+	// is 409 conflict. The Idempotency-Key header is validated but approvals
+	// are not replayed: replaying the same assertion or nonce is 409
+	// conflict, and a different valid assertion records another approval
+	// only while the proposal is still open. The request body is only the
+	// assertion; the action is never client-supplied. Session and fresh
+	// assertion only; no bearer token is accepted.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -1871,11 +1884,18 @@ type ClientInterface interface {
 
 	// ApproveProposal Approve a proposal with a fresh WebAuthn assertion
 	//
-	// Verifies a fresh WebAuthn assertion over the server-computed proposal
-	// digest. A stale base policy hash is 409 invalid_state; replaying a
-	// nonce is 409 conflict. The request body is only the assertion; the
-	// action is never client-supplied. Session and fresh assertion only; no
-	// bearer token is accepted.
+	// Verifies a fresh WebAuthn assertion from the session credential over
+	// the server-computed proposal digest. Records one credential.asserted
+	// (purpose proposal) and one proposal.approved atomically, and applies
+	// the change in the same transaction when admin quorum is met and
+	// applies_at has passed; otherwise applies_at is applied by the periodic
+	// sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
+	// is 409 conflict. The Idempotency-Key header is validated but approvals
+	// are not replayed: replaying the same assertion or nonce is 409
+	// conflict, and a different valid assertion records another approval
+	// only while the proposal is still open. The request body is only the
+	// assertion; the action is never client-supplied. Session and fresh
+	// assertion only; no bearer token is accepted.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -2343,10 +2363,13 @@ func (c *Client) ListProposals(ctx context.Context, params *ListProposalsParams,
 
 // CreateProposalWithBody Create a proposal for a settings or key change
 //
-// Creates a proposal (or returns the existing one) with the exact action,
-// digest, display text, base policy hash, applies_at and approve_url.
-// It stays pending until approvals are recorded with fresh WebAuthn
-// assertions; a bearer token can start a proposal but never approve it.
+// Creates a proposal (or returns the existing open one for the same
+// action) with the exact signed action, server-computed digest, defensive
+// display text, base policy hash, applies_at, expires_at and approve_url.
+// It stays pending until approvals from distinct admin people record
+// fresh WebAuthn assertions; a bearer token can start a proposal but
+// never approve it. The base policy hash gates application: a stale base
+// refuses approval with 409 invalid_state.
 //
 // Takes any type of body and a specified content type.
 //
@@ -2365,10 +2388,13 @@ func (c *Client) CreateProposalWithBody(ctx context.Context, params *CreatePropo
 
 // CreateProposal Create a proposal for a settings or key change
 //
-// Creates a proposal (or returns the existing one) with the exact action,
-// digest, display text, base policy hash, applies_at and approve_url.
-// It stays pending until approvals are recorded with fresh WebAuthn
-// assertions; a bearer token can start a proposal but never approve it.
+// Creates a proposal (or returns the existing open one for the same
+// action) with the exact signed action, server-computed digest, defensive
+// display text, base policy hash, applies_at, expires_at and approve_url.
+// It stays pending until approvals from distinct admin people record
+// fresh WebAuthn assertions; a bearer token can start a proposal but
+// never approve it. The base policy hash gates application: a stale base
+// refuses approval with 409 invalid_state.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2404,11 +2430,18 @@ func (c *Client) GetProposal(ctx context.Context, proposalId string, reqEditors 
 
 // ApproveProposalWithBody Approve a proposal with a fresh WebAuthn assertion
 //
-// Verifies a fresh WebAuthn assertion over the server-computed proposal
-// digest. A stale base policy hash is 409 invalid_state; replaying a
-// nonce is 409 conflict. The request body is only the assertion; the
-// action is never client-supplied. Session and fresh assertion only; no
-// bearer token is accepted.
+// Verifies a fresh WebAuthn assertion from the session credential over
+// the server-computed proposal digest. Records one credential.asserted
+// (purpose proposal) and one proposal.approved atomically, and applies
+// the change in the same transaction when admin quorum is met and
+// applies_at has passed; otherwise applies_at is applied by the periodic
+// sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
+// is 409 conflict. The Idempotency-Key header is validated but approvals
+// are not replayed: replaying the same assertion or nonce is 409
+// conflict, and a different valid assertion records another approval
+// only while the proposal is still open. The request body is only the
+// assertion; the action is never client-supplied. Session and fresh
+// assertion only; no bearer token is accepted.
 //
 // Takes any type of body and a specified content type.
 //
@@ -2427,11 +2460,18 @@ func (c *Client) ApproveProposalWithBody(ctx context.Context, proposalId string,
 
 // ApproveProposal Approve a proposal with a fresh WebAuthn assertion
 //
-// Verifies a fresh WebAuthn assertion over the server-computed proposal
-// digest. A stale base policy hash is 409 invalid_state; replaying a
-// nonce is 409 conflict. The request body is only the assertion; the
-// action is never client-supplied. Session and fresh assertion only; no
-// bearer token is accepted.
+// Verifies a fresh WebAuthn assertion from the session credential over
+// the server-computed proposal digest. Records one credential.asserted
+// (purpose proposal) and one proposal.approved atomically, and applies
+// the change in the same transaction when admin quorum is met and
+// applies_at has passed; otherwise applies_at is applied by the periodic
+// sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
+// is 409 conflict. The Idempotency-Key header is validated but approvals
+// are not replayed: replaying the same assertion or nonce is 409
+// conflict, and a different valid assertion records another approval
+// only while the proposal is still open. The request body is only the
+// assertion; the action is never client-supplied. Session and fresh
+// assertion only; no bearer token is accepted.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -4024,10 +4064,13 @@ type ClientWithResponsesInterface interface {
 
 	// CreateProposalWithBodyWithResponse Create a proposal for a settings or key change
 	//
-	// Creates a proposal (or returns the existing one) with the exact action,
-	// digest, display text, base policy hash, applies_at and approve_url.
-	// It stays pending until approvals are recorded with fresh WebAuthn
-	// assertions; a bearer token can start a proposal but never approve it.
+	// Creates a proposal (or returns the existing open one for the same
+	// action) with the exact signed action, server-computed digest, defensive
+	// display text, base policy hash, applies_at, expires_at and approve_url.
+	// It stays pending until approvals from distinct admin people record
+	// fresh WebAuthn assertions; a bearer token can start a proposal but
+	// never approve it. The base policy hash gates application: a stale base
+	// refuses approval with 409 invalid_state.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -4036,10 +4079,13 @@ type ClientWithResponsesInterface interface {
 
 	// CreateProposalWithResponse Create a proposal for a settings or key change
 	//
-	// Creates a proposal (or returns the existing one) with the exact action,
-	// digest, display text, base policy hash, applies_at and approve_url.
-	// It stays pending until approvals are recorded with fresh WebAuthn
-	// assertions; a bearer token can start a proposal but never approve it.
+	// Creates a proposal (or returns the existing open one for the same
+	// action) with the exact signed action, server-computed digest, defensive
+	// display text, base policy hash, applies_at, expires_at and approve_url.
+	// It stays pending until approvals from distinct admin people record
+	// fresh WebAuthn assertions; a bearer token can start a proposal but
+	// never approve it. The base policy hash gates application: a stale base
+	// refuses approval with 409 invalid_state.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -4057,11 +4103,18 @@ type ClientWithResponsesInterface interface {
 
 	// ApproveProposalWithBodyWithResponse Approve a proposal with a fresh WebAuthn assertion
 	//
-	// Verifies a fresh WebAuthn assertion over the server-computed proposal
-	// digest. A stale base policy hash is 409 invalid_state; replaying a
-	// nonce is 409 conflict. The request body is only the assertion; the
-	// action is never client-supplied. Session and fresh assertion only; no
-	// bearer token is accepted.
+	// Verifies a fresh WebAuthn assertion from the session credential over
+	// the server-computed proposal digest. Records one credential.asserted
+	// (purpose proposal) and one proposal.approved atomically, and applies
+	// the change in the same transaction when admin quorum is met and
+	// applies_at has passed; otherwise applies_at is applied by the periodic
+	// sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
+	// is 409 conflict. The Idempotency-Key header is validated but approvals
+	// are not replayed: replaying the same assertion or nonce is 409
+	// conflict, and a different valid assertion records another approval
+	// only while the proposal is still open. The request body is only the
+	// assertion; the action is never client-supplied. Session and fresh
+	// assertion only; no bearer token is accepted.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -4070,11 +4123,18 @@ type ClientWithResponsesInterface interface {
 
 	// ApproveProposalWithResponse Approve a proposal with a fresh WebAuthn assertion
 	//
-	// Verifies a fresh WebAuthn assertion over the server-computed proposal
-	// digest. A stale base policy hash is 409 invalid_state; replaying a
-	// nonce is 409 conflict. The request body is only the assertion; the
-	// action is never client-supplied. Session and fresh assertion only; no
-	// bearer token is accepted.
+	// Verifies a fresh WebAuthn assertion from the session credential over
+	// the server-computed proposal digest. Records one credential.asserted
+	// (purpose proposal) and one proposal.approved atomically, and applies
+	// the change in the same transaction when admin quorum is met and
+	// applies_at has passed; otherwise applies_at is applied by the periodic
+	// sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
+	// is 409 conflict. The Idempotency-Key header is validated but approvals
+	// are not replayed: replaying the same assertion or nonce is 409
+	// conflict, and a different valid assertion records another approval
+	// only while the proposal is still open. The request body is only the
+	// assertion; the action is never client-supplied. Session and fresh
+	// assertion only; no bearer token is accepted.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -5562,10 +5622,13 @@ func (c *ClientWithResponses) ListProposalsWithResponse(ctx context.Context, par
 
 // CreateProposalWithBodyWithResponse Create a proposal for a settings or key change
 //
-// Creates a proposal (or returns the existing one) with the exact action,
-// digest, display text, base policy hash, applies_at and approve_url.
-// It stays pending until approvals are recorded with fresh WebAuthn
-// assertions; a bearer token can start a proposal but never approve it.
+// Creates a proposal (or returns the existing open one for the same
+// action) with the exact signed action, server-computed digest, defensive
+// display text, base policy hash, applies_at, expires_at and approve_url.
+// It stays pending until approvals from distinct admin people record
+// fresh WebAuthn assertions; a bearer token can start a proposal but
+// never approve it. The base policy hash gates application: a stale base
+// refuses approval with 409 invalid_state.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -5580,10 +5643,13 @@ func (c *ClientWithResponses) CreateProposalWithBodyWithResponse(ctx context.Con
 
 // CreateProposalWithResponse Create a proposal for a settings or key change
 //
-// Creates a proposal (or returns the existing one) with the exact action,
-// digest, display text, base policy hash, applies_at and approve_url.
-// It stays pending until approvals are recorded with fresh WebAuthn
-// assertions; a bearer token can start a proposal but never approve it.
+// Creates a proposal (or returns the existing open one for the same
+// action) with the exact signed action, server-computed digest, defensive
+// display text, base policy hash, applies_at, expires_at and approve_url.
+// It stays pending until approvals from distinct admin people record
+// fresh WebAuthn assertions; a bearer token can start a proposal but
+// never approve it. The base policy hash gates application: a stale base
+// refuses approval with 409 invalid_state.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -5613,11 +5679,18 @@ func (c *ClientWithResponses) GetProposalWithResponse(ctx context.Context, propo
 
 // ApproveProposalWithBodyWithResponse Approve a proposal with a fresh WebAuthn assertion
 //
-// Verifies a fresh WebAuthn assertion over the server-computed proposal
-// digest. A stale base policy hash is 409 invalid_state; replaying a
-// nonce is 409 conflict. The request body is only the assertion; the
-// action is never client-supplied. Session and fresh assertion only; no
-// bearer token is accepted.
+// Verifies a fresh WebAuthn assertion from the session credential over
+// the server-computed proposal digest. Records one credential.asserted
+// (purpose proposal) and one proposal.approved atomically, and applies
+// the change in the same transaction when admin quorum is met and
+// applies_at has passed; otherwise applies_at is applied by the periodic
+// sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
+// is 409 conflict. The Idempotency-Key header is validated but approvals
+// are not replayed: replaying the same assertion or nonce is 409
+// conflict, and a different valid assertion records another approval
+// only while the proposal is still open. The request body is only the
+// assertion; the action is never client-supplied. Session and fresh
+// assertion only; no bearer token is accepted.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -5632,11 +5705,18 @@ func (c *ClientWithResponses) ApproveProposalWithBodyWithResponse(ctx context.Co
 
 // ApproveProposalWithResponse Approve a proposal with a fresh WebAuthn assertion
 //
-// Verifies a fresh WebAuthn assertion over the server-computed proposal
-// digest. A stale base policy hash is 409 invalid_state; replaying a
-// nonce is 409 conflict. The request body is only the assertion; the
-// action is never client-supplied. Session and fresh assertion only; no
-// bearer token is accepted.
+// Verifies a fresh WebAuthn assertion from the session credential over
+// the server-computed proposal digest. Records one credential.asserted
+// (purpose proposal) and one proposal.approved atomically, and applies
+// the change in the same transaction when admin quorum is met and
+// applies_at has passed; otherwise applies_at is applied by the periodic
+// sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
+// is 409 conflict. The Idempotency-Key header is validated but approvals
+// are not replayed: replaying the same assertion or nonce is 409
+// conflict, and a different valid assertion records another approval
+// only while the proposal is still open. The request body is only the
+// assertion; the action is never client-supplied. Session and fresh
+// assertion only; no bearer token is accepted.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

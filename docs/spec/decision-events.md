@@ -43,10 +43,11 @@ boundary against a database writer.
 - Payload: `{"policy": <engine.Policy>}`.
 - `engine.HashPolicy(policy)` must equal the subject. The current policy for
   the org is the latest `policy.version` event. The policy document includes
-  checks, thresholds, release rules, `class_paths` (sensitive and privileged
-  root-anchored path prefixes) and `repos` (the gated repositories as
-  `owner/name`); all of it is covered by the policy hash, so any change is a
-  new decision key.
+  checks, thresholds, release rules, optional `class_paths` (sensitive and
+  privileged root-anchored path prefixes), optional `repos` (the gated
+  repositories as `owner/name`) and the optional `governance` block (#54/#58);
+  all of it is covered by the policy hash, so any change is a new decision
+  key. Omitted governance keeps existing policy bytes and hashes unchanged.
 
 ### `pr.snapshot`
 
@@ -190,6 +191,11 @@ boundary against a database writer.
   reads `pr.input`.
 
 ## App-written facts the signer does not read
+
+Proposal facts (`proposal.created`, `proposal.approved`, `proposal.applied`
+and `proposal.superseded`, #58) are app-written facts the signer does not
+read in v0.1; their payloads, verification and projections are specified in
+[`proposal-events.md`](proposal-events.md).
 
 The flow appends these facts through `mc_app`; the signer never loads them.
 They carry the projections (runs, decisions and verdicts) and the transactional

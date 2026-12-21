@@ -230,6 +230,7 @@ var operationScopes = map[string]Operation{
 		Path:        "/v1/proposals",
 		BearerScope: ScopePropose,
 		Session:     true,
+		Implemented: true,
 	},
 	"ListProposals": {
 		ID:          "listProposals",
@@ -237,6 +238,7 @@ var operationScopes = map[string]Operation{
 		Path:        "/v1/proposals",
 		BearerScope: ScopeRead,
 		Session:     true,
+		Implemented: true,
 	},
 	"GetProposal": {
 		ID:          "getProposal",
@@ -244,6 +246,7 @@ var operationScopes = map[string]Operation{
 		Path:        "/v1/proposals/{proposal_id}",
 		BearerScope: ScopeRead,
 		Session:     true,
+		Implemented: true,
 	},
 	"ApproveProposal": {
 		ID:             "approveProposal",
@@ -251,6 +254,7 @@ var operationScopes = map[string]Operation{
 		Path:           "/v1/proposals/{proposal_id}/approve",
 		Session:        true,
 		FreshAssertion: true,
+		Implemented:    true,
 	},
 }
 

@@ -57,10 +57,6 @@ func TestS_47_2_UnbackedOperationsReturnNotImplemented(t *testing.T) {
 		"CreateEnrollInvite": {http.MethodPost, "/v1/enroll/invites", kindSession},
 		"ListKeys":           {http.MethodGet, "/v1/keys", kindRead},
 		"RevokeKey":          {http.MethodPost, "/v1/keys/AQID/revoke", kindSession},
-		"CreateProposal":     {http.MethodPost, "/v1/proposals", kindPropose},
-		"ListProposals":      {http.MethodGet, "/v1/proposals", kindRead},
-		"GetProposal":        {http.MethodGet, "/v1/proposals/" + proposalID, kindRead},
-		"ApproveProposal":    {http.MethodPost, "/v1/proposals/" + proposalID + "/approve", kindSession},
 	}
 
 	table := api.OperationScopes()
@@ -101,8 +97,8 @@ func TestS_47_2_UnbackedOperationsReturnNotImplemented(t *testing.T) {
 			}
 		}
 	}
-	if unimplemented != 7 || len(requests) != 7 {
-		t.Fatalf("unimplemented operations = %d, request table = %d, want 7", unimplemented, len(requests))
+	if unimplemented != 3 || len(requests) != 3 {
+		t.Fatalf("unimplemented operations = %d, request table = %d, want 3", unimplemented, len(requests))
 	}
 
 	expectNotImplemented := func(t *testing.T, resp *http.Response, label string) {

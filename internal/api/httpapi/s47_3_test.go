@@ -182,7 +182,7 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 				if op.ID == "endSession" {
 					want = http.StatusNoContent
 				}
-				if op.ID == "approveReleaseRequest" {
+				if op.ID == "approveReleaseRequest" || op.ID == "approveProposal" {
 					want = http.StatusBadRequest
 				}
 				if sresp.StatusCode != want {
@@ -205,7 +205,7 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 				} else if p := readProblemResponse(t, check); p.Code != apigen.ProblemCodeInsufficientScope {
 					t.Errorf("public implemented with bearer problem = %+v", p)
 				}
-			case op.ID == "createReleaseRequest":
+			case op.ID == "createReleaseRequest" || op.ID == "createProposal":
 				checkProblem(t, do(req.method, req.path, readToken, ""), http.StatusForbidden, apigen.ProblemCodeInsufficientScope)
 				resp := do(req.method, req.path, proposeToken, req.accept)
 				if resp.StatusCode != http.StatusBadRequest {
@@ -223,7 +223,7 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 					return
 				}
 				sresp.Body.Close()
-			case op.ID == "getReleaseRequest":
+			case op.ID == "getReleaseRequest" || op.ID == "getProposal":
 				checkProblem(t, do(req.method, req.path, readToken, ""), http.StatusNotFound, apigen.ProblemCodeNotFound)
 				checkProblem(t, do(req.method, req.path, proposeToken, ""), http.StatusNotFound, apigen.ProblemCodeNotFound)
 				sresp := doSession(req.method, req.path, req.accept)

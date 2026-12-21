@@ -120,6 +120,11 @@ refused. The strict decoders are exported from `internal/facts`
   held decision being released, and `nonce` is the release action's nonce; the
   signer's `WebAuthnVerifier` matches the single timeline entry with that
   purpose, action and nonce to take the counter baseline before that assertion.
+  For purpose `proposal` (#58), `action` is the proposal id and `nonce` is
+  the proposal action's nonce; proposal approval verification matches the
+  single timeline entry with purpose `proposal`, that action and nonce for
+  its counter baseline. For purpose `enroll` (#54), `action` is the target
+  person id; for `revoke` the target credential id.
 - `sign_count` is an integer `0..2^32-1` that satisfies the verifier's counter
   rule against the stored counter: stored `0` accepts `0` as "no counter";
   otherwise the new value must be strictly greater.

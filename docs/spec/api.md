@@ -2,17 +2,18 @@
 
 The REST API is served under `/v1`, defined first in `api/openapi.yaml`
 (OpenAPI 3.1) and generated with oapi-codegen v2.9.0. This document covers the
-full M2 `/v1` contract (22 operations). Fifteen are backed (#55, #54, #56):
-the four read operations `streamEvents` (the SSE stream and its JSON page
-form), `listPRs`, `getPR` and `getDecision`; discoverable WebAuthn sign-in
-(`beginSignIn`, `finishSignIn`) and browser sessions (`getSession`,
+full M2 `/v1` contract (22 operations). Nineteen are backed (#55, #54, #56,
+#58): the four read operations `streamEvents` (the SSE stream and its JSON
+page form), `listPRs`, `getPR` and `getDecision`; discoverable WebAuthn
+sign-in (`beginSignIn`, `finishSignIn`) and browser sessions (`getSession`,
 `endSession`); the four public enrollment operations (`beginEnrollGitHubLink`,
-`finishEnrollGitHubLink`, `redeemEnrollInvite`, `finishEnroll`); and the three
+`finishEnrollGitHubLink`, `redeemEnrollInvite`, `finishEnroll`); the three
 release-request operations (`createReleaseRequest`, `getReleaseRequest`,
-`approveReleaseRequest`). The remaining 7 operations (`createEnrollInvite`,
-key list/revoke and the four proposal operations) return `501 not_implemented`
-until backed by later tasks. Token issuance is host-only through `mc token`;
-there is no HTTP, MCP or UI token path.
+`approveReleaseRequest`); and the four proposal operations (`createProposal`,
+`listProposals`, `getProposal`, `approveProposal`). The remaining 3
+operations (`createEnrollInvite`, `listKeys`, `revokeKey`) return
+`501 not_implemented` until backed by later tasks. Token issuance is host-only
+through `mc token`; there is no HTTP, MCP or UI token path.
 
 ## Credentials
 
@@ -168,15 +169,15 @@ on a session-only service method is `ErrInsufficientScope`. The per-operation
 credential table lives in `internal/api/scopes.go` and is checked against
 `api/openapi.yaml` and the generated `ServerInterface` by tests. The service
 layer (`internal/api.Service`) is the single door future MCP tools call:
-`CheckScope`, `ListEvents`, `ListPRs`, `GetPR`, `GetDecision`, `GetSession`
-and `EndSession` each take a `Principal`, authorize it by kind and then
-revalidate its token or session (verified facts) inside one `REPEATABLE READ,
-READ ONLY` transaction, so a token or session revoked mid-request is refused.
-Read and propose-start service methods accept a session; `GetSession` and
-`EndSession` are session-only and refuse bearers. Sign-in lives on a separate
-`api.SignInService` (`BeginSignIn`, `FinishSignIn`) so every `Service` method
-still takes a `Principal`; one-door tests cover both services. The 7
-remaining M2 stubs have no service methods and mutate nothing.
+`CheckScope`, the read methods, session methods, release-request methods and
+proposal methods each take a `Principal`, authorize it by kind and then
+revalidate its token or session (verified facts), so a token or session
+revoked mid-request is refused. Read and propose-start service methods accept
+a session; `GetSession`, `EndSession` and both approve methods are session-only
+and refuse bearers. Sign-in lives on a separate `api.SignInService`
+(`BeginSignIn`, `FinishSignIn`) so every `Service` method still takes a
+`Principal`; one-door tests cover both services. The 3 remaining M2 stubs have
+no service methods and mutate nothing.
 
 ### Credential table
 
@@ -204,10 +205,10 @@ remaining M2 stubs have no service methods and mutate nothing.
 | `createReleaseRequest` | POST `/release-requests` | propose | backed (#56) |
 | `getReleaseRequest` | GET `/release-requests/{request_id}` | read | backed (#56) |
 | `approveReleaseRequest` | POST `/release-requests/{request_id}/approve` | session + fresh assertion | backed (#56) |
-| `createProposal` | POST `/proposals` | propose | `501` stub |
-| `listProposals` | GET `/proposals` | read | `501` stub |
-| `getProposal` | GET `/proposals/{proposal_id}` | read | `501` stub |
-| `approveProposal` | POST `/proposals/{proposal_id}/approve` | session + fresh assertion | `501` stub |
+| `createProposal` | POST `/proposals` | propose | backed (#58) |
+| `listProposals` | GET `/proposals` | read | backed (#58) |
+| `getProposal` | GET `/proposals/{proposal_id}` | read | backed (#58) |
+| `approveProposal` | POST `/proposals/{proposal_id}/approve` | session + fresh assertion | backed (#58) |
 
 `approveReleaseRequest` and `approveProposal` carry
 `x-mc-fresh-assertion: true`; their body is only
@@ -234,7 +235,7 @@ string an agent can act on:
 | `invalid_parameter` | 400 | malformed query, header, body or path parameter, including binder errors, both cookie and bearer, malformed/duplicate session cookie, malformed sign-in body/assertion fields, bad limits/patterns |
 | `invalid_cursor` | 400 | malformed or out-of-range cursor |
 | `not_found` | 404 | no such operation or resource (another org's resource is 404) |
-| `invalid_state` | 409 | resource exists but its state refuses the act: expired/superseded/redeemed invite, request or proposal closed, decision not held, stale base policy hash, expired `key.enroll` action |
+| `invalid_state` | 409 | resource exists but its state refuses the act: expired/superseded/redeemed invite, request or proposal closed, decision not held, stale base policy hash, expired `key.enroll` action, already-used (including current) policy hash on `policy.change`, new policy governance admin that is not an existing admin person |
 | `conflict` | 409 | duplicate, race, replay or idempotency conflict: nonce reuse, credential already enrolled, consumed/used registration challenge, same `Idempotency-Key` with a different body |
 | `method_not_allowed` | 405 | path exists, method does not (`Allow` lists every method declared for the path) |
 | `not_acceptable` | 406 | `Accept` allows neither `text/event-stream` nor `application/json` |
@@ -253,7 +254,7 @@ the spec.
 
 ### `not_implemented` stubs
 
-The 7 unbacked M2 operations are real generated handlers returning `501`
+The 3 unbacked M2 operations are real generated handlers returning `501`
 problem+json `{"type":"about:blank","title":"Not Implemented","status":501,
 "code":"not_implemented"}` with `Cache-Control: no-store`, after the
 credential/CSRF gate and parameter checks. Request bodies are not decoded and
@@ -320,12 +321,18 @@ negotiated.
 
 ## M2 operations (backed operations and remaining stubs)
 
-Sign-in and session (#55), the four public enrollment operations (#54) and the
-three release-request operations (#56) are backed; `createEnrollInvite`, keys
-and proposal operations are still unbacked stubs. Every non-GET operation
-declares the optional `Idempotency-Key` header: replaying a key with the same
-body returns the same resource, and the same key with a different body is
-`409 conflict`. Identifiers use fixed patterns: `person_id` `^per_[0-9a-f]{32}$`,
+Sign-in and session (#55), the four public enrollment operations (#54), the
+three release-request operations (#56) and the four proposal operations (#58)
+are backed; `createEnrollInvite` and the two key operations are still unbacked
+stubs. Every non-GET operation
+declares the optional `Idempotency-Key` header and validates it. On the create
+and request operations, replaying a key with the same body returns the same
+resource, and the same key with a different body is `409 conflict`.
+`approveProposal` validates the header but does not replay approvals: each
+approval consumes the proposal nonce, so replaying the same assertion or
+`(credential_id, nonce)` is `409 conflict`, while a different valid assertion
+from the session credential is only accepted if the proposal is still open
+and records another approval. Identifiers use fixed patterns: `person_id` `^per_[0-9a-f]{32}$`,
 `proposal_id` `^prp_[0-9a-f]{32}$`, `release_request_id` `^rrq_[0-9a-f]{32}$`,
 `invite_id` `^inv_[0-9a-f]{32}$`, `challenge_id` `^chl_[0-9a-f]{32}$`,
 `credential_id` `^[A-Za-z0-9_-]{1,1365}$`, invite tokens
@@ -338,14 +345,17 @@ Anything that needs keys is two phases. `createReleaseRequest` / `createProposal
 accept a `propose` token (or session) only to start a pending request and
 return the exact signed action, `digest` (unpadded base64url of the 32-byte
 JCS digest), server-rendered defensive `display` text and `approve_url`
-(origin-relative `/release-requests/{release_request_id}` for #56, served by
-UI #59). A person opens `approve_url`, reads, and sends
-`{"assertion": WebAuthnAssertion}` to `approveReleaseRequest` /
-`approveProposal` with a session and a fresh WebAuthn assertion over the
-server-computed digest. The action is never client-supplied. Each approval of
-a release request records one `release.recorded` event (and one adjacent
-`credential.asserted`); a proposal's approvals apply after its `applies_at`
-delay (governance/delay settings are optional/configurable per #46).
+(origin-relative `/release-requests/{release_request_id}` for #56 and
+`/proposals/{proposal_id}` for #58, served by UI #59). A person opens
+`approve_url`, reads, and sends `{"assertion": WebAuthnAssertion}` to
+`approveReleaseRequest` / `approveProposal` with a session and a fresh WebAuthn
+assertion over the server-computed digest. The action is never
+client-supplied. Each approval of a release request records one
+`release.recorded` event (and one adjacent `credential.asserted`); each
+proposal approval records one `proposal.approved` event (and one adjacent
+`credential.asserted`) and applies its change when admin quorum is met and
+`applies_at` has passed, otherwise the periodic sweep applies it at
+`applies_at` (governance/delay settings are optional/configurable per #46).
 
 ### Auth and session
 
@@ -392,8 +402,7 @@ delay (governance/delay settings are optional/configurable per #46).
 `Person = {person_id, github_login, github_id|null, roles:[admin|member]}`;
 `PersonSummary = {person_id, github_login}`. `x-mc-fresh-assertion` stays on
 `approveReleaseRequest` and `approveProposal` as session-only table entries;
-release approval verifies the fresh assertion over the server-computed digest
-in #56, and proposal approval verifies it in #58.
+both verify the fresh assertion over the server-computed digest (#56, #58).
 
 ### Enrollment
 
@@ -429,7 +438,7 @@ base64url) are `400 invalid_parameter`.
   {person}`.
 - `POST /v1/enroll/invites` (`createEnrollInvite`, session) — body
   `EnrollInviteCreateRequest = {proposal_id}` for an approved/applied
-  `key.enroll` proposal; **still `501 not_implemented` for #55/#58**. Its
+  `key.enroll` proposal; **still `501 not_implemented` for a later task**. Its
   eventual service path calls `enroll.Service.IssueEnrollInvite` (existing
   usable key assertion or admin quorum, JCS-SHA-256 `key.enroll` action
   `{action, org, person_id, nonce, expires}`, accepted assertions recorded as
@@ -554,48 +563,112 @@ for that exact action.
 
 ### Proposals
 
-- `POST /v1/proposals` (`createProposal`, propose) — body
-  `CreateProposalRequest = {action: ProposalAction}`; `200` existing / `201`
-  new `Proposal`.
-- `GET /v1/proposals` (`listProposals`, read) — query `limit` 1–100 (default
-  50), `cursor`, `status`; returns `ProposalList = {items:[ProposalSummary],
-  next_cursor|null}`.
-- `GET /v1/proposals/{proposal_id}` (`getProposal`, read) — returns
-  `Proposal`.
-- `POST /v1/proposals/{proposal_id}/approve` (`approveProposal`, session +
-  fresh assertion) — body `AssertionApprovalRequest`; stale base policy hash is
-  `409 invalid_state`, replay is `409 conflict`; returns updated `Proposal`.
-
-`ProposalAction` is a discriminated union on `type`:
+All four operations are backed (#58) and return `Cache-Control: no-store`.
+`ProposalAction` request bodies are a discriminated union on `type`:
 `policy.change` (`{type, policy: PolicyDocument}`), `person.add` (`{type,
 github_login, roles}`), `key.enroll` (`{type, person_id}`) and `key.revoke`
 (`{type, credential_id}`). `PolicyDocument` mirrors `engine.Policy` JSON
 (`checks` with `id/mode/weight/class_weights`, `thresholds` with
 `ordinary/sensitive/privileged`, `release` with
 `required/approvers/allow_initiators/allow_synced_passkeys/aaguids` and
-optional `request_ttl_seconds`, optional `class_paths`/`repos`) plus the optional `governance` block (`admins`,
-`admin_quorum`, `enrollment_delay_seconds`, `change_delay_seconds`).
-`engine.Policy` now carries that optional `governance` block itself;
-`omitempty` on the whole block keeps existing policy bytes and hashes
-unchanged. Numeric fields are pointers to distinguish omitted from explicit
-0; validation requires sorted unique `per_…` admin person ids, quorum 0
-(default) or 1..admins, and delays 0..30 days. For enrollment, omitted
-`enrollment_delay_seconds` means 24h and explicit 0 disables the delay;
-`admin_quorum` 0/unset means all effective admins (`governance.admins` when
-set, otherwise people with the `admin` role, each of whom must hold that role).
-Governance and auth settings: `MC_GITHUB_WEB_URL` is a non-secret setting
-validated like the GitHub API URL (http only for localhost/loopback);
-`github_oauth_client_id` and `github_oauth_client_secret` live in the app's
-`app.sops.yaml`, never in env, argv, `stack.json` or logs. `mc dev`
-pre-allocates the app port, configures ghfake OAuth with the localhost
-callback, seals those secrets with the webhook secret, runs the shared
-localhost bootstrap (org `local`, `rp_id=localhost`) and prints the one-time
-invite URL only on its stdout ready line (`invite_url`), never in
-`stack.json`, logs or artifacts. `Proposal = {proposal_id,
-action, digest, display, base_policy_hash, applies_at, expires_at, created_at,
-status: pending|approved|applied|expired|superseded, approvals, quorum,
-approve_url}`; `ProposalSummary` carries the same list fields without
-`approvals`.
+optional `request_ttl_seconds`, optional `class_paths`/`repos`) plus the
+optional `governance` block (`admins`, `admin_quorum`,
+`enrollment_delay_seconds`, `change_delay_seconds`). `engine.Policy` carries
+that optional `governance` block itself; `omitempty` on the whole block keeps
+existing policy bytes and hashes unchanged. Numeric fields are pointers to
+distinguish omitted from explicit 0; validation requires sorted unique
+`per_…` admin person ids, quorum 0 or 1..admins, and delays 0..30 days. For
+enrollment, omitted `enrollment_delay_seconds` means 24h and explicit 0
+disables the delay; for proposal application, omitted or explicit 0
+`change_delay_seconds` means no delay and a positive value delays every
+proposal action type by that many seconds (`applies_at = created_at +
+change_delay_seconds`). `admin_quorum` 0/unset means all effective admins
+(`governance.admins` when set, otherwise verified people with the `admin`
+role, each of whom must hold that role).
+
+`Proposal = {proposal_id, action, digest, display, base_policy_hash,
+applies_at, expires_at, created_at, status: pending|approved|applied|expired|superseded,
+approvals:[Approval], quorum: QuorumState, approve_url}`; `ProposalSummary`
+carries the same list fields without `approvals`. The response `action` is the
+exact signed action object: `{action, org, base_policy_hash, applies_at,
+nonce, expires}` plus the action type fields (`policy_hash` for
+`policy.change`, `github_login` + `roles` for `person.add`, `person_id` for
+`key.enroll`, `credential_id` for `key.revoke`). It never carries the full new
+policy; the full policy is stored in the `proposal.created` fact for
+`policy.change`. `Approval = {person_id, credential_id, signed_at, seq}` where
+`signed_at` is the `proposal.approved` event time and `seq` its event seq;
+`QuorumState = {required_people, approved_people, satisfied}` counts distinct
+approved people (two keys of one person count once). Facts and projections are
+specified in [`proposal-events.md`](proposal-events.md).
+
+- `POST /v1/proposals` (`createProposal`, propose) — body
+  `CreateProposalRequest = {action: ProposalAction}` only (strict JSON, max
+  1 MiB; unknown, duplicate, trailing or server fields such as `org`,
+  `base_policy_hash`, `applies_at`, `nonce`, `expires`, `policy_hash` or
+  `digest` are `400 invalid_parameter`). Server validates the action:
+  `policy.change` requires a valid policy whose hash differs from the current
+  policy (`409 invalid_state` if unchanged); `person.add` requires a valid
+  GitHub login and sorted unique `admin|member` roles (`409 conflict` if the
+  login is already linked); `key.enroll` requires an existing person (`404`);
+  `key.revoke` requires an existing, non-revoked credential (`404`/`409
+  invalid_state`). The server computes org, base policy hash, `applies_at`,
+  `expires_at` (24h policy lifetime), nonce (32 random bytes canonical
+  base64url), digest, defensive plain-text `display` and `approve_url`.
+  An open proposal (pending/approved) for the same action and base policy is
+  returned `200` without a new event; stale or expired same-action open rows
+  are superseded (`stale_base`/`precondition`) and a new proposal is created
+  `201`. An optional `Idempotency-Key` (1..128 bytes) is stored on
+  `proposal.created`: the same key with the same action returns the existing
+  proposal `200`; the same key with a different action is `409 conflict`.
+  `propose` bearer or session accepted; bearer cannot approve. A stored fact
+  or projection that fails verification is `500 chain_invalid` / `internal`.
+- `GET /v1/proposals` (`listProposals`, read) — query `limit` 1–100 (default
+  50), opaque canonical base64url `proposals.v1.<created_seq>` `cursor`
+  (malformed is `400 invalid_cursor`), and `status` filter including derived
+  `expired`; returns `ProposalList = {items:[ProposalSummary],
+  next_cursor|null}`, newest first. Every listed row is verified and any bad
+  row is `500 chain_invalid`.
+- `GET /v1/proposals/{proposal_id}` (`getProposal`, read) — returns `Proposal`;
+  unknown or other-org ids are `404 not_found`, malformed ids
+  `400 invalid_parameter`. `status` is `applied`, `superseded` (closed event
+  or stale base), `approved` (quorum met, awaiting or applied at `applies_at`),
+  `expired` (`now > expires_at` on the policy clock) or `pending` in that
+  order. `display` is recomputed from the stored action as defensive plain
+  text (quoted, control characters escaped, `<`/`>`/`&` escaped, capped,
+  UTF-8); digest is recomputed from the stored action.
+- `POST /v1/proposals/{proposal_id}/approve` (`approveProposal`, session +
+  fresh assertion) — body `AssertionApprovalRequest` only (strict JSON,
+  canonical base64url; malformed is `400 invalid_parameter`); session cookie
+  and exact `Origin` required. The session credential must equal the
+  assertion credential. The fresh WebAuthn assertion is verified over the
+  server-computed digest against the credential's verified facts and recorded
+  through `keys.VerifyAndRecordAssertion` with purpose `proposal`, action =
+  proposal id and nonce = proposal nonce. The approver must be an effective
+  admin of the base policy; the proposer is refused their own proposal unless
+  `release.allow_initiators`; synced passkeys, AAGUID allowlist,
+  `usable_after`, revoked credentials and failed assertions are refused
+  `403 forbidden` with rollback (a revoked session credential is
+  `401 unauthenticated`). A counter regression is recorded as
+  `credential.counter_regression` and refused `403` without changing the
+  counter, inserting a nonce or recording an approval. A stale base policy
+  hash is `409 invalid_state` before recording anything. Replaying a used
+  `(credential_id, nonce)` is `409 conflict` before verification. A closed,
+  expired or already-approved proposal is `409 invalid_state`; unknown or
+  other-org is `404 not_found`. Quorum is the base policy's admin quorum
+  (distinct people; two keys of one person count once). One valid approval
+  appends `credential.asserted` + `proposal.approved` atomically; when quorum
+  is met and `now >= applies_at`, the effect events (`policy.version`,
+  `person.added`, `credential.revoked`, or none for `key.enroll`), plus
+  `proposal.applied` and supersedes for a new policy, commit in the same
+  transaction. If an apply precondition fails (for example a stored proposal
+  naming an already-installed policy hash or an unresolvable governance admin)
+  it is superseded with `precondition` instead of failing. Otherwise the
+  proposal stays `approved` until the periodic `proposals.sweep` job (serve,
+  every minute, unique by args) applies it at `applies_at`; each swept
+  proposal is isolated in a savepoint so one failing row never starves later
+  rows or orgs. The optional `Idempotency-Key` header is validated (1..128
+  bytes) but approvals are not replayed: nonce replay is `409 conflict`.
+  Returns the updated `Proposal`.
 
 ## Read endpoints
 

@@ -400,10 +400,13 @@ export interface paths {
         put?: never;
         /**
          * Create a proposal for a settings or key change
-         * @description Creates a proposal (or returns the existing one) with the exact action,
-         *     digest, display text, base policy hash, applies_at and approve_url.
-         *     It stays pending until approvals are recorded with fresh WebAuthn
-         *     assertions; a bearer token can start a proposal but never approve it.
+         * @description Creates a proposal (or returns the existing open one for the same
+         *     action) with the exact signed action, server-computed digest, defensive
+         *     display text, base policy hash, applies_at, expires_at and approve_url.
+         *     It stays pending until approvals from distinct admin people record
+         *     fresh WebAuthn assertions; a bearer token can start a proposal but
+         *     never approve it. The base policy hash gates application: a stale base
+         *     refuses approval with 409 invalid_state.
          */
         post: operations["createProposal"];
         delete?: never;
@@ -443,11 +446,18 @@ export interface paths {
         put?: never;
         /**
          * Approve a proposal with a fresh WebAuthn assertion
-         * @description Verifies a fresh WebAuthn assertion over the server-computed proposal
-         *     digest. A stale base policy hash is 409 invalid_state; replaying a
-         *     nonce is 409 conflict. The request body is only the assertion; the
-         *     action is never client-supplied. Session and fresh assertion only; no
-         *     bearer token is accepted.
+         * @description Verifies a fresh WebAuthn assertion from the session credential over
+         *     the server-computed proposal digest. Records one credential.asserted
+         *     (purpose proposal) and one proposal.approved atomically, and applies
+         *     the change in the same transaction when admin quorum is met and
+         *     applies_at has passed; otherwise applies_at is applied by the periodic
+         *     sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
+         *     is 409 conflict. The Idempotency-Key header is validated but approvals
+         *     are not replayed: replaying the same assertion or nonce is 409
+         *     conflict, and a different valid assertion records another approval
+         *     only while the proposal is still open. The request body is only the
+         *     assertion; the action is never client-supplied. Session and fresh
+         *     assertion only; no bearer token is accepted.
          */
         post: operations["approveProposal"];
         delete?: never;
@@ -1716,7 +1726,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict. */
+                /** @description Optional idempotency key (validated 1..128 bytes). Approvals are not replayed by key; replaying the same assertion or credential/nonce is 409 conflict, and a different valid assertion may record another approval only while the proposal is open. */
                 "Idempotency-Key"?: string;
             };
             path: {

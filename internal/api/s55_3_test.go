@@ -12,6 +12,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/proposals"
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
 )
 
@@ -33,6 +34,7 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 		"BeginEnrollGitHubLink": true, "FinishEnrollGitHubLink": true,
 		"RedeemEnrollInvite": true, "FinishEnroll": true,
 		"CreateReleaseRequest": true, "GetReleaseRequest": true, "ApproveReleaseRequest": true,
+		"CreateProposal": true, "ListProposals": true, "GetProposal": true, "ApproveProposal": true,
 	}
 	implemented, stubs := 0, 0
 	wantBearer := map[string]api.Scope{
@@ -93,8 +95,8 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 			t.Errorf("%s must be public or accept session: %+v", name, op)
 		}
 	}
-	if implemented != 15 || stubs != 7 {
-		t.Errorf("implemented=%d stubs=%d, want 15 and 7", implemented, stubs)
+	if implemented != 19 || stubs != 3 {
+		t.Errorf("implemented=%d stubs=%d, want 19 and 3", implemented, stubs)
 	}
 	if len(wantBearer) != 10 || len(fresh) != 2 || publicOps != 6 || sessionOnly != 6 || readOrPropose != 10 {
 		t.Errorf("bearer=%d fresh=%d public=%d sessionOnly=%d readOrPropose=%d, want 10/2/6/6/10",
@@ -197,6 +199,11 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 		t.Fatalf("CreateReleaseRequest seed: %v", err)
 	}
 	requestID := releaseReq.ReleaseRequestId
+	prop, _, err := svc.CreateProposal(ctx, proposeP, proposals.ActionRequest{Type: "key.enroll", PersonID: world.personID}, "")
+	if err != nil {
+		t.Fatalf("CreateProposal seed: %v", err)
+	}
+	proposalID := prop.ProposalId
 	entries := map[string]struct {
 		read        func(context.Context, api.Principal) error
 		sessionOnly bool
@@ -263,6 +270,33 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 			sessionErr:  api.ErrInvalidParameter,
 			read: func(ctx context.Context, p api.Principal) error {
 				_, err := svc.ApproveReleaseRequest(ctx, p, requestID, facts.ReleaseAssertion{}, "")
+				return err
+			},
+		},
+		"CreateProposal": {
+			proposeOnly: true,
+			read: func(ctx context.Context, p api.Principal) error {
+				_, _, err := svc.CreateProposal(ctx, p, proposals.ActionRequest{Type: "key.enroll", PersonID: world.personID}, "")
+				return err
+			},
+		},
+		"ListProposals": {
+			read: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.ListProposals(ctx, p, api.ListProposalsParams{Limit: 10})
+				return err
+			},
+		},
+		"GetProposal": {
+			read: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.GetProposal(ctx, p, proposalID)
+				return err
+			},
+		},
+		"ApproveProposal": {
+			sessionOnly: true,
+			sessionErr:  api.ErrInvalidParameter,
+			read: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.ApproveProposal(ctx, p, proposalID, facts.ReleaseAssertion{}, "")
 				return err
 			},
 		},
@@ -353,6 +387,14 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 		"GetSession": func(ctx context.Context, p api.Principal) error { _, err := svc.GetSession(ctx, p); return err },
 		"GetReleaseRequest": func(ctx context.Context, p api.Principal) error {
 			_, err := svc.GetReleaseRequest(ctx, p, requestID)
+			return err
+		},
+		"ListProposals": func(ctx context.Context, p api.Principal) error {
+			_, err := svc.ListProposals(ctx, p, api.ListProposalsParams{Limit: 10})
+			return err
+		},
+		"GetProposal": func(ctx context.Context, p api.Principal) error {
+			_, err := svc.GetProposal(ctx, p, proposalID)
 			return err
 		},
 	} {

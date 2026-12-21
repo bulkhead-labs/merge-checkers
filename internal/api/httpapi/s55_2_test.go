@@ -85,7 +85,7 @@ func TestS_55_2_SessionReadsStartsPrivilegedRefusalAndBothCredentials(t *testing
 		code   apigen.ProblemCode
 	}{
 		{"/v1/release-requests", http.StatusBadRequest, apigen.ProblemCodeInvalidParameter},
-		{"/v1/proposals", http.StatusNotImplemented, apigen.ProblemCodeNotImplemented},
+		{"/v1/proposals", http.StatusBadRequest, apigen.ProblemCodeInvalidParameter},
 	} {
 		resp, data := doReq(t, ctx, srv.URL, reqOpts{
 			method: http.MethodPost, path: tc.path, cookies: cookie,
@@ -111,7 +111,7 @@ func TestS_55_2_SessionReadsStartsPrivilegedRefusalAndBothCredentials(t *testing
 		{"/v1/enroll/invites", http.StatusNotImplemented, apigen.ProblemCodeNotImplemented},
 		{"/v1/keys/AQID/revoke", http.StatusNotImplemented, apigen.ProblemCodeNotImplemented},
 		{"/v1/release-requests/" + requestID + "/approve", http.StatusBadRequest, apigen.ProblemCodeInvalidParameter},
-		{"/v1/proposals/" + proposalID + "/approve", http.StatusNotImplemented, apigen.ProblemCodeNotImplemented},
+		{"/v1/proposals/" + proposalID + "/approve", http.StatusBadRequest, apigen.ProblemCodeInvalidParameter},
 	} {
 		resp, data := doReq(t, ctx, srv.URL, reqOpts{
 			method: http.MethodPost, path: tc.path, cookies: cookie,
@@ -357,7 +357,7 @@ func TestS_55_2_CSRFAndBearerWrites(t *testing.T) {
 		wantCode          apigen.ProblemCode
 	}{
 		{"propose createReleaseRequest", "/v1/release-requests", proposeToken, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter},
-		{"propose createProposal", "/v1/proposals", proposeToken, http.StatusNotImplemented, apigen.ProblemCodeNotImplemented},
+		{"propose createProposal", "/v1/proposals", proposeToken, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter},
 		{"read cannot start release", "/v1/release-requests", readToken, http.StatusForbidden, apigen.ProblemCodeInsufficientScope},
 	} {
 		t.Run("bearer write "+tc.name, func(t *testing.T) {
