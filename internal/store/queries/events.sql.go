@@ -278,6 +278,38 @@ func (q *Queries) LatestEventByTypeSubjectFold(ctx context.Context, arg LatestEv
 	return i, err
 }
 
+const listEventSubjectsByType = `-- name: ListEventSubjectsByType :many
+SELECT DISTINCT subject
+FROM public.events
+WHERE org_id = $1 AND type = $2
+ORDER BY subject
+`
+
+type ListEventSubjectsByTypeParams struct {
+	OrgID string
+	Type  string
+}
+
+func (q *Queries) ListEventSubjectsByType(ctx context.Context, arg ListEventSubjectsByTypeParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listEventSubjectsByType, arg.OrgID, arg.Type)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var subject string
+		if err := rows.Scan(&subject); err != nil {
+			return nil, err
+		}
+		items = append(items, subject)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOrgs = `-- name: ListOrgs :many
 SELECT org_id FROM (
     SELECT org_id FROM public.events

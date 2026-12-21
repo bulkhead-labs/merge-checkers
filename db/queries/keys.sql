@@ -60,6 +60,13 @@ FROM public.credentials
 WHERE credential_id = $1
 ORDER BY org_id;
 
+-- name: ListCredentialsByOrg :many
+SELECT org_id, credential_id, person_id, alg, public_key, aaguid, backup_eligible,
+       usable_after, sign_count, enrolled_seq, enrolled_at, revoked_seq, revoked_at
+FROM public.credentials
+WHERE org_id = $1
+ORDER BY credential_id;
+
 -- name: RevokeCredential :execrows
 UPDATE public.credentials
 SET revoked_at = $3, revoked_seq = $4

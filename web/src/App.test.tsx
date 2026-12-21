@@ -19,3 +19,80 @@ describe("S-51-4 scaffold shell", () => {
     expect(indexHtml).not.toMatch(/\sstyle=/i);
   });
 });
+
+describe("S-59-1 app shell and public/protected routing", () => {
+  const session = {
+    person: {
+      person_id: "per_" + "a".repeat(32),
+      github_login: "alice",
+      github_id: 42,
+      roles: ["admin" as const],
+    },
+    expires_at: "2026-12-21T00:00:00Z",
+  };
+
+  it("shows the product shell with nav, login and sign out when signed in", () => {
+    const html = renderToStaticMarkup(<App initialPath="/keys" initialSession={session} />);
+    expect(html).toContain("<h1>Merge Checkers</h1>");
+    expect(html).toContain("My keys");
+    expect(html).toContain('data-testid="signed-in-user"');
+    expect(html).toContain("alice");
+    expect(html).toContain('data-testid="sign-out-button"');
+    expect(html).toContain("Loading keys");
+    expect(html).not.toMatch(/\sstyle=/i);
+  });
+
+  it("renders sign-in for a protected route when signed out", () => {
+    const html = renderToStaticMarkup(<App initialPath="/keys" initialSession={null} />);
+    expect(html).toContain('data-testid="sign-in-button"');
+    expect(html).not.toContain('data-testid="keys-table"');
+  });
+
+  it("serves public sign-in and enroll routes without a session", () => {
+    const signIn = renderToStaticMarkup(<App initialPath="/sign-in" initialSession={null} />);
+    expect(signIn).toContain('data-testid="sign-in-button"');
+
+    const enroll = renderToStaticMarkup(
+      <App initialPath="/enroll" initialSession={null} hash="" storage={null} />,
+    );
+    expect(enroll).toContain('data-testid="enroll-invalid"');
+
+    const enrollWithToken = renderToStaticMarkup(
+      <App
+        initialPath="/enroll"
+        initialSession={null}
+        hash={`#token=${"A".repeat(43)}`}
+        storage={null}
+      />,
+    );
+    expect(enrollWithToken).toContain('data-testid="enroll-github-button"');
+    expect(enrollWithToken).not.toContain("A".repeat(43));
+  });
+
+  it("shows a plain not-found and placeholders for later screens, never PR2/PR3 screens", () => {
+    const notFound = renderToStaticMarkup(<App initialPath="/nope" initialSession={null} />);
+    expect(notFound).toContain('data-testid="not-found"');
+    expect(notFound).not.toContain('data-testid="sign-in-button"');
+
+    for (const path of ["/holds", "/prs/acme/app/1", `/release-requests/rrq_${"a".repeat(32)}`, `/proposals/prp_${"a".repeat(32)}`]) {
+      const html = renderToStaticMarkup(<App initialPath={path} initialSession={session} />);
+      expect(html).toContain('data-testid="not-built"');
+      expect(html).not.toContain('data-testid="holds-table"');
+      expect(html).not.toContain('data-testid="pr-detail"');
+      expect(html).not.toContain('data-testid="proposal"');
+    }
+  });
+
+  it("never renders the invite token from the fragment or attributes", () => {
+    const token = "B".repeat(43);
+    const html = renderToStaticMarkup(
+      <App
+        initialPath="/enroll"
+        initialSession={null}
+        hash={`#token=${token}`}
+        storage={null}
+      />,
+    );
+    expect(html).not.toContain(token);
+  });
+});

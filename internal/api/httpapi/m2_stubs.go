@@ -44,11 +44,6 @@ func (s *Server) CreateEnrollInvite(w http.ResponseWriter, r *http.Request, para
 	writeNotImplemented(w)
 }
 
-// ListKeys serves GET /v1/keys.
-func (s *Server) ListKeys(w http.ResponseWriter, r *http.Request) {
-	writeNotImplemented(w)
-}
-
 // RevokeKey serves POST /v1/keys/{credential_id}/revoke.
 func (s *Server) RevokeKey(w http.ResponseWriter, r *http.Request, credentialID string, params apigen.RevokeKeyParams) {
 	if !validCredentialID(credentialID) {

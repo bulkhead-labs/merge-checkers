@@ -1,0 +1,166 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import type { EnrollRedeemResponse, EnrollRegisterResponse } from "../api/client";
+import { TEST_IDS } from "../testids";
+import { EnrollScreen, type EnrollView } from "./Enroll";
+
+const PERSON = { person_id: "per_" + "a".repeat(32), github_login: "alice" };
+
+const REDEEM: EnrollRedeemResponse = {
+  person: PERSON,
+  expires_at: "2026-12-21T12:10:00Z",
+  challenge_id: "chl_" + "a".repeat(32),
+  options: {
+    challenge: "A".repeat(43),
+    rp_id: "gate.example.com",
+    rp_name: "Merge Checkers",
+    user_id: "AQID",
+    user_name: "alice",
+    user_display_name: "alice",
+    timeout_ms: 60000,
+    attestation: "none",
+    resident_key: "required",
+    user_verification: "required",
+    exclude_credential_ids: [],
+  },
+};
+
+function registered(overrides: { usable_after?: string; enrolled_at?: string; login?: string } = {}): EnrollRegisterResponse {
+  return {
+    person: {
+      person_id: PERSON.person_id,
+      github_login: overrides.login ?? "alice",
+      github_id: 42,
+      roles: ["admin"],
+    },
+    credential: {
+      credential_id: "ZVoJ9f0_ykKAzlHb2WA5piQs3OXP-NgTbTT6Z8U7WLg",
+      person: PERSON,
+      algorithm: "ES256",
+      aaguid: "01020304050607080102030405060708",
+      backup_eligible: false,
+      sign_count: 0,
+      enrolled_at: overrides.enrolled_at ?? "2026-12-20T12:00:00Z",
+      usable_after: overrides.usable_after ?? "2026-12-20T12:00:00Z",
+      status: "active",
+      revoked_at: null,
+    },
+  };
+}
+
+function render(view: EnrollView): string {
+  return renderToStaticMarkup(<EnrollScreen view={view} />);
+}
+
+describe("S-59-1 enrollment screens", () => {
+  it("shows an invalid invite without any token", () => {
+    const html = render({ kind: "invalid" });
+    expect(html).toContain(TEST_IDS.enrollInvalid);
+    expect(html).toContain("Ask an admin for a fresh invite");
+    expect(html).not.toMatch(/\sstyle=/i);
+  });
+
+  it("renders GitHub linking step, busy state and escaped errors", () => {
+    const html = render({
+      kind: "github",
+      error: '<script>alert("gh")</script>',
+      busy: false,
+    });
+    expect(html).toContain(TEST_IDS.enrollGitHubButton);
+    expect(html).toContain("Continue with GitHub");
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;script&gt;");
+
+    const busy = render({ kind: "github", busy: true });
+    expect(busy).toContain("disabled");
+    expect(busy).toContain("Opening GitHub");
+
+    const callback = render({ kind: "callback-loading" });
+    expect(callback).toContain("Linking your GitHub account");
+  });
+
+  it("renders create-key step and retry states", () => {
+    const ready = render({
+      kind: "key",
+      person: PERSON,
+      redeem: REDEEM,
+      redeemLoading: false,
+      redeemError: null,
+      error: null,
+      busy: false,
+    });
+    expect(ready).toContain(TEST_IDS.enrollCreateKeyButton);
+    expect(ready).toContain("Create key");
+    expect(ready).toContain("alice");
+
+    const busy = render({
+      kind: "key",
+      person: PERSON,
+      redeem: REDEEM,
+      redeemLoading: false,
+      redeemError: null,
+      error: null,
+      busy: true,
+    });
+    expect(busy).toContain("disabled");
+    expect(busy).toContain("Waiting for your authenticator");
+
+    const pending = render({
+      kind: "key",
+      person: PERSON,
+      redeem: null,
+      redeemLoading: true,
+      redeemError: null,
+      error: null,
+      busy: false,
+    });
+    expect(pending).toContain("Preparing key registration");
+    expect(pending).not.toContain(TEST_IDS.enrollCreateKeyButton);
+
+    const failed = renderToStaticMarkup(
+      <EnrollScreen
+        view={{
+          kind: "key",
+          person: { person_id: PERSON.person_id, github_login: '<img src=x onerror=alert(1)>' },
+          redeem: null,
+          redeemLoading: false,
+          redeemError: "invite expired",
+          error: null,
+          busy: false,
+        }}
+        onRetryRedeem={() => undefined}
+      />,
+    );
+    expect(failed).toContain("invite expired");
+    expect(failed).toContain("Try again");
+    expect(failed).not.toContain("<img src=x");
+  });
+
+  it("shows enrollment success details, delay note and sign-in link", () => {
+    const immediate = render({ kind: "success", result: registered() });
+    expect(immediate).toContain(TEST_IDS.enrollSuccess);
+    expect(immediate).toContain("ZVoJ9f0_ykKAzlHb2WA5piQs3OXP-NgTbTT6Z8U7WLg");
+    expect(immediate).toContain("01020304050607080102030405060708");
+    expect(immediate).toContain("usable immediately");
+    expect(immediate).not.toContain("first key");
+    expect(immediate).toContain(TEST_IDS.enrollSignInLink);
+    expect(immediate).toContain('href="/sign-in"');
+
+    const delayed = render({
+      kind: "success",
+      result: registered({
+        enrolled_at: "2026-12-20T12:00:00Z",
+        usable_after: "2026-12-21T12:00:00Z",
+      }),
+    });
+    expect(delayed).toContain("enrollment delay");
+    expect(delayed).toContain("2026-12-21T12:00:00Z");
+
+    const hostile = render({
+      kind: "success",
+      result: registered({ login: '<script>alert("user")</script>' }),
+    });
+    expect(hostile).not.toContain("<script>");
+    expect(hostile).toContain("&lt;script&gt;");
+  });
+});

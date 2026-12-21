@@ -30,6 +30,7 @@ func TestS_47_2_UnbackedOperationsDeclareNotImplemented(t *testing.T) {
 		"finishEnrollGitHubLink": true,
 		"redeemEnrollInvite":     true,
 		"finishEnroll":           true,
+		"listKeys":               true,
 		"createReleaseRequest":   true,
 		"getReleaseRequest":      true,
 		"approveReleaseRequest":  true,

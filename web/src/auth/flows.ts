@@ -1,0 +1,312 @@
+import {
+  ApiClient,
+  ApiError,
+  ProblemError,
+  type EnrollGitHubFinishResponse,
+  type EnrollRedeemResponse,
+  type EnrollRegisterResponse,
+  type Session,
+  type WebAuthnAssertion,
+} from "../api/client";
+import { isValidInviteToken } from "../lib/base64url";
+import { WebAuthnError, type WebAuthnClient } from "./webauthn";
+
+export const SESSION_CREDENTIAL_KEY = "mc.sessionCredentialId";
+export const ENROLL_TOKEN_KEY = "mc.enrollInviteToken";
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export function defaultStorage(): StorageLike | null {
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      return sessionStorage;
+    }
+  } catch {
+    // Storage can be unavailable in private/embedded contexts.
+  }
+  return null;
+}
+
+function readStorage(storage: StorageLike | null): string | null {
+  try {
+    return storage?.getItem(ENROLL_TOKEN_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function storeInviteToken(token: string, storage: StorageLike | null = defaultStorage()): void {
+  try {
+    storage?.setItem(ENROLL_TOKEN_KEY, token);
+  } catch {
+    // Keeping the token in memory is still enough for the current tab.
+  }
+}
+
+export function loadStoredInviteToken(storage: StorageLike | null = defaultStorage()): string | null {
+  const value = readStorage(storage);
+  return value && isValidInviteToken(value) ? value : null;
+}
+
+export function clearInviteToken(storage: StorageLike | null = defaultStorage()): void {
+  try {
+    storage?.removeItem(ENROLL_TOKEN_KEY);
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+export function rememberCredentialId(
+  credentialId: string,
+  storage: StorageLike | null = defaultStorage(),
+): void {
+  try {
+    storage?.setItem(SESSION_CREDENTIAL_KEY, credentialId);
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+export function rememberedCredentialId(
+  storage: StorageLike | null = defaultStorage(),
+): string | undefined {
+  try {
+    const value = storage?.getItem(SESSION_CREDENTIAL_KEY);
+    if (!value || !/^[A-Za-z0-9_-]{1,1365}$/.test(value)) {
+      return undefined;
+    }
+    return value;
+  } catch {
+    return undefined;
+  }
+}
+
+export function forgetCredentialId(storage: StorageLike | null = defaultStorage()): void {
+  try {
+    storage?.removeItem(SESSION_CREDENTIAL_KEY);
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+export class FlowError extends Error {
+  readonly status?: number;
+  readonly code?: string;
+
+  constructor(message: string, status?: number, code?: string) {
+    super(message);
+    this.name = "FlowError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function redact(text: string, secret?: string | null): string {
+  if (!secret) {
+    return text;
+  }
+  return text.split(secret).join("[redacted]");
+}
+
+function baseMessage(error: unknown): { message: string; status?: number; code?: string } {
+  if (error instanceof ProblemError) {
+    return {
+      message: error.problem.detail ?? error.problem.title,
+      status: error.status,
+      code: error.code,
+    };
+  }
+  if (error instanceof WebAuthnError || error instanceof ApiError || error instanceof FlowError) {
+    return { message: error.message, status: "status" in error ? error.status : undefined };
+  }
+  if (error instanceof Error) {
+    return { message: error.message };
+  }
+  return { message: String(error) };
+}
+
+export function toFlowError(
+  error: unknown,
+  fallback: string,
+  secret?: string | null,
+): FlowError {
+  if (error instanceof FlowError) {
+    return new FlowError(redact(error.message, secret), error.status, error.code);
+  }
+  const { message, status, code } = baseMessage(error);
+  return new FlowError(redact(message || fallback, secret), status, code);
+}
+
+export function errorMessage(error: unknown, secret?: string | null): string {
+  return redact(baseMessage(error).message, secret);
+}
+
+export interface FlowDeps {
+  client: ApiClient;
+  webauthn: WebAuthnClient;
+  storage?: StorageLike | null;
+}
+
+export async function loadSession(client: ApiClient): Promise<Session | null> {
+  try {
+    return await client.get("/session");
+  } catch (error) {
+    if (error instanceof ProblemError && error.status === 401) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+export async function signInWithPasskey(deps: FlowDeps): Promise<Session> {
+  try {
+    const begin = await deps.client.post("/auth/sign-in/begin");
+    const assertion = await deps.webauthn.signIn(begin.options);
+    const session = await deps.client.post("/auth/sign-in/finish", { body: { assertion } });
+    rememberCredentialId(assertion.credential_id, deps.storage ?? defaultStorage());
+    return session;
+  } catch (error) {
+    throw toFlowError(error, "Sign-in failed. Try again.");
+  }
+}
+
+export async function signOut(deps: FlowDeps): Promise<void> {
+  const storage = deps.storage ?? defaultStorage();
+  try {
+    await deps.client.delete("/session");
+  } catch (error) {
+    if (error instanceof ProblemError && error.status === 401) {
+      // The server already has no session; clear the local hint too.
+      forgetCredentialId(storage);
+      return;
+    }
+    // Keep the remembered credential hint so the user can retry sign-out.
+    throw toFlowError(error, "Sign-out failed. Try again.");
+  }
+  forgetCredentialId(storage);
+}
+
+export async function freshAssertionForDigest(
+  digest: string,
+  deps: FlowDeps,
+  rpId?: string,
+): Promise<WebAuthnAssertion> {
+  const resolvedRpId =
+    rpId ?? (typeof window !== "undefined" ? window.location.hostname : "");
+  if (!resolvedRpId) {
+    throw new FlowError("Passkeys need a gate hostname.");
+  }
+  try {
+    return await deps.webauthn.freshAssertion({
+      digest,
+      rpId: resolvedRpId,
+      credentialId: rememberedCredentialId(deps.storage ?? defaultStorage()),
+    });
+  } catch (error) {
+    throw toFlowError(error, "Passkey approval was cancelled or refused.");
+  }
+}
+
+/** Reads only `#token=<43 base64url chars>` from an enrollment URL fragment. */
+export function parseInviteTokenFromHash(hash: string): string | null {
+  const prefix = "#token=";
+  if (!hash.startsWith(prefix)) {
+    return null;
+  }
+  const token = hash.slice(prefix.length);
+  return isValidInviteToken(token) ? token : null;
+}
+
+export function parseGitHubCallback(search: string): { code: string; state: string } | null {
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  const code = params.get("code");
+  const state = params.get("state");
+  if (!code || !state) {
+    return null;
+  }
+  return { code, state };
+}
+
+export function httpAuthorizeUrl(raw: string): string | null {
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      return null;
+    }
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+export async function startGitHubLink(
+  inviteToken: string,
+  deps: FlowDeps & { navigate: (url: string) => void },
+): Promise<void> {
+  try {
+    const resp = await deps.client.post("/enroll/github/start", {
+      body: { invite_token: inviteToken },
+    });
+    const url = httpAuthorizeUrl(resp.authorize_url);
+    if (!url) {
+      throw new FlowError("The GitHub authorization URL was not valid.");
+    }
+    storeInviteToken(inviteToken, deps.storage ?? defaultStorage());
+    deps.navigate(url);
+  } catch (error) {
+    throw toFlowError(error, "Could not start GitHub linking.", inviteToken);
+  }
+}
+
+export async function finishGitHubLink(
+  inviteToken: string,
+  code: string,
+  state: string,
+  deps: FlowDeps,
+): Promise<EnrollGitHubFinishResponse> {
+  try {
+    return await deps.client.post("/enroll/github/finish", {
+      body: { invite_token: inviteToken, code, state },
+    });
+  } catch (error) {
+    throw toFlowError(error, "GitHub linking did not complete.", inviteToken);
+  }
+}
+
+export async function redeemEnrollInvite(
+  inviteToken: string,
+  deps: FlowDeps,
+): Promise<EnrollRedeemResponse> {
+  try {
+    return await deps.client.post("/enroll/redeem", {
+      body: { invite_token: inviteToken },
+    });
+  } catch (error) {
+    throw toFlowError(error, "Could not open the enrollment invite.", inviteToken);
+  }
+}
+
+export async function registerWithPasskey(
+  inviteToken: string,
+  redeem: EnrollRedeemResponse,
+  deps: FlowDeps,
+): Promise<EnrollRegisterResponse> {
+  try {
+    // Called directly from the click handler so user activation is preserved
+    // for navigator.credentials.create.
+    const attestation = await deps.webauthn.createEnrollment(redeem.options);
+    return await deps.client.post("/enroll/register", {
+      body: {
+        invite_token: inviteToken,
+        challenge_id: redeem.challenge_id,
+        attestation,
+      },
+    });
+  } catch (error) {
+    throw toFlowError(error, "Could not create the key.", inviteToken);
+  }
+}

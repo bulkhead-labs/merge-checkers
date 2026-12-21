@@ -473,6 +473,48 @@ func (q *Queries) ListCredentialOrgs(ctx context.Context, credentialID string) (
 	return items, nil
 }
 
+const listCredentialsByOrg = `-- name: ListCredentialsByOrg :many
+SELECT org_id, credential_id, person_id, alg, public_key, aaguid, backup_eligible,
+       usable_after, sign_count, enrolled_seq, enrolled_at, revoked_seq, revoked_at
+FROM public.credentials
+WHERE org_id = $1
+ORDER BY credential_id
+`
+
+func (q *Queries) ListCredentialsByOrg(ctx context.Context, orgID string) ([]Credential, error) {
+	rows, err := q.db.Query(ctx, listCredentialsByOrg, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Credential
+	for rows.Next() {
+		var i Credential
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.CredentialID,
+			&i.PersonID,
+			&i.Alg,
+			&i.PublicKey,
+			&i.Aaguid,
+			&i.BackupEligible,
+			&i.UsableAfter,
+			&i.SignCount,
+			&i.EnrolledSeq,
+			&i.EnrolledAt,
+			&i.RevokedSeq,
+			&i.RevokedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listGateRPOrgs = `-- name: ListGateRPOrgs :many
 SELECT org_id
 FROM public.gate_rp

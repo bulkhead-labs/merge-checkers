@@ -50,6 +50,12 @@ FROM public.events
 WHERE org_id = $1 AND type = $2 AND subject = $3
 ORDER BY seq ASC;
 
+-- name: ListEventSubjectsByType :many
+SELECT DISTINCT subject
+FROM public.events
+WHERE org_id = $1 AND type = $2
+ORDER BY subject;
+
 -- name: LatestEventByTypeSubjectFold :one
 SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
 FROM public.events

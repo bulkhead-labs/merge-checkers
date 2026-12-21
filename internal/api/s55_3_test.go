@@ -32,7 +32,7 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 		"StreamEvents": true, "ListPRs": true, "GetPR": true, "GetDecision": true,
 		"BeginSignIn": true, "FinishSignIn": true, "GetSession": true, "EndSession": true,
 		"BeginEnrollGitHubLink": true, "FinishEnrollGitHubLink": true,
-		"RedeemEnrollInvite": true, "FinishEnroll": true,
+		"RedeemEnrollInvite": true, "FinishEnroll": true, "ListKeys": true,
 		"CreateReleaseRequest": true, "GetReleaseRequest": true, "ApproveReleaseRequest": true,
 		"CreateProposal": true, "ListProposals": true, "GetProposal": true, "ApproveProposal": true,
 	}
@@ -95,8 +95,8 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 			t.Errorf("%s must be public or accept session: %+v", name, op)
 		}
 	}
-	if implemented != 19 || stubs != 3 {
-		t.Errorf("implemented=%d stubs=%d, want 19 and 3", implemented, stubs)
+	if implemented != 20 || stubs != 2 {
+		t.Errorf("implemented=%d stubs=%d, want 20 and 2", implemented, stubs)
 	}
 	if len(wantBearer) != 10 || len(fresh) != 2 || publicOps != 6 || sessionOnly != 6 || readOrPropose != 10 {
 		t.Errorf("bearer=%d fresh=%d public=%d sessionOnly=%d readOrPropose=%d, want 10/2/6/6/10",
@@ -250,6 +250,12 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 			sessionOnly: true,
 			read: func(ctx context.Context, p api.Principal) error {
 				return svc.EndSession(ctx, p)
+			},
+		},
+		"ListKeys": {
+			read: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.ListKeys(ctx, p)
+				return err
 			},
 		},
 		"CreateReleaseRequest": {

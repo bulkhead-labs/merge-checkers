@@ -1,6 +1,20 @@
 import type { components, paths } from "./schema";
 
 export type Problem = components["schemas"]["Problem"];
+export type Session = components["schemas"]["Session"];
+export type Person = components["schemas"]["Person"];
+export type PersonSummary = components["schemas"]["PersonSummary"];
+export type CredentialSummary = components["schemas"]["CredentialSummary"];
+export type KeyList = components["schemas"]["KeyList"];
+export type WebAuthnAssertion = components["schemas"]["WebAuthnAssertion"];
+export type WebAuthnAttestation = components["schemas"]["WebAuthnAttestation"];
+export type WebAuthnRequestOptions = components["schemas"]["WebAuthnRequestOptions"];
+export type WebAuthnCreationOptions = components["schemas"]["WebAuthnCreationOptions"];
+export type SignInBeginResponse = components["schemas"]["SignInBeginResponse"];
+export type EnrollGitHubStartResponse = components["schemas"]["EnrollGitHubStartResponse"];
+export type EnrollGitHubFinishResponse = components["schemas"]["EnrollGitHubFinishResponse"];
+export type EnrollRedeemResponse = components["schemas"]["EnrollRedeemResponse"];
+export type EnrollRegisterResponse = components["schemas"]["EnrollRegisterResponse"];
 
 export class ProblemError extends Error {
   readonly status: number;
@@ -29,35 +43,90 @@ export class ApiError extends Error {
 export interface ClientOptions {
   /** API base, defaulting to `/v1` on the same origin. */
   baseUrl?: string;
-  /** Optional bearer token; browser sessions use cookies later. */
+  /** Optional bearer token; browser sessions use the HttpOnly cookie. */
   token?: string;
   /** Test seam; defaults to the global fetch. */
   fetch?: typeof fetch;
 }
 
-type GetPath = {
-  [P in keyof paths]: paths[P] extends { get: unknown } ? P : never;
+type Methods = "get" | "post" | "delete";
+
+type PathsWith<M extends Methods> = {
+  [P in keyof paths]: paths[P] extends { [K in M]: unknown } ? P : never;
 }[keyof paths];
 
-type OperationOf<P extends GetPath> = paths[P] extends { get: infer Op } ? Op : never;
+type OperationOf<M extends Methods, P extends PathsWith<M>> =
+  M extends "get"
+    ? paths[P] extends { get: infer Op }
+      ? Op
+      : never
+    : M extends "post"
+      ? paths[P] extends { post: infer Op }
+        ? Op
+        : never
+      : M extends "delete"
+        ? paths[P] extends { delete: infer Op }
+          ? Op
+          : never
+        : never;
 
-type ParametersOf<P extends GetPath> = OperationOf<P> extends { parameters: infer Params } ? Params : never;
+type ParametersOf<M extends Methods, P extends PathsWith<M>> =
+  OperationOf<M, P> extends { parameters: infer Params } ? Params : never;
 
-type PathParams<P extends GetPath> = ParametersOf<P> extends { path: infer Params } ? Params : never;
+type PathParams<M extends Methods, P extends PathsWith<M>> =
+  ParametersOf<M, P> extends { path: infer Params } ? Params : never;
 
-type QueryParams<P extends GetPath> = ParametersOf<P> extends { query?: infer Params } ? NonNullable<Params> : never;
+type QueryParams<M extends Methods, P extends PathsWith<M>> =
+  ParametersOf<M, P> extends { query?: infer Params } ? NonNullable<Params> : never;
 
-export type JsonResponse<P extends GetPath> = OperationOf<P> extends {
+type HasRequestBody<M extends Methods, P extends PathsWith<M>> =
+  OperationOf<M, P> extends { requestBody: { content: { "application/json": unknown } } }
+    ? true
+    : false;
+
+type RequestBodyOf<M extends Methods, P extends PathsWith<M>> =
+  OperationOf<M, P> extends { requestBody: { content: { "application/json": infer Body } } }
+    ? Body
+    : never;
+
+type HasIdempotencyKey<M extends Methods, P extends PathsWith<M>> =
+  ParametersOf<M, P> extends { header?: { "Idempotency-Key"?: string } } ? true : false;
+
+/** The JSON body of an operation's 200/201 response, or void for 204. */
+export type JsonResponse<M extends Methods, P extends PathsWith<M>> = OperationOf<M, P> extends {
   responses: { 200: { content: { "application/json": infer Body } } };
 }
   ? Body
-  : unknown;
+  : OperationOf<M, P> extends {
+        responses: { 201: { content: { "application/json": infer Body } } };
+      }
+    ? Body
+    : OperationOf<M, P> extends { responses: { 204: unknown } }
+      ? void
+      : unknown;
 
-export interface GetOptions<P extends GetPath> {
-  params?: PathParams<P>;
-  query?: { [K in keyof QueryParams<P>]?: QueryParams<P>[K] };
-  signal?: AbortSignal;
-}
+type PathOption<M extends Methods, P extends PathsWith<M>> =
+  [NonNullable<PathParams<M, P>>] extends [never]
+    ? {}
+    : { params: NonNullable<PathParams<M, P>> };
+
+type QueryOption<M extends Methods, P extends PathsWith<M>> =
+  [NonNullable<QueryParams<M, P>>] extends [never]
+    ? {}
+    : { query?: { [K in keyof QueryParams<M, P>]?: QueryParams<M, P>[K] } };
+
+type BodyOption<M extends Methods, P extends PathsWith<M>> =
+  HasRequestBody<M, P> extends true
+    ? { body: RequestBodyOf<M, P> }
+    : { body?: undefined };
+
+type IdempotencyOption<M extends Methods, P extends PathsWith<M>> =
+  HasIdempotencyKey<M, P> extends true ? { idempotencyKey?: string } : {};
+
+export type RequestOptions<M extends Methods, P extends PathsWith<M>> = PathOption<M, P> &
+  QueryOption<M, P> &
+  BodyOption<M, P> &
+  IdempotencyOption<M, P> & { signal?: AbortSignal };
 
 function isProblem(value: unknown): value is Problem {
   if (typeof value !== "object" || value === null) {
@@ -99,6 +168,14 @@ function encodeQuery(query: unknown): string {
   return encoded === "" ? "" : `?${encoded}`;
 }
 
+interface InternalRequestOptions {
+  params?: unknown;
+  query?: unknown;
+  body?: unknown;
+  idempotencyKey?: string;
+  signal?: AbortSignal;
+}
+
 /** A tiny typed fetch client over the generated OpenAPI paths. */
 export class ApiClient {
   private readonly baseUrl: string;
@@ -111,22 +188,59 @@ export class ApiClient {
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
   }
 
-  async get<P extends GetPath>(path: P, options: GetOptions<P> = {}): Promise<JsonResponse<P>> {
-    const url = `${this.baseUrl}${fillPath(path, options.params)}${encodeQuery(options.query)}`;
+  get<P extends PathsWith<"get">>(
+    path: P,
+    options?: RequestOptions<"get", P>,
+  ): Promise<JsonResponse<"get", P>> {
+    return this.request("get", path, options);
+  }
+
+  post<P extends PathsWith<"post">>(
+    path: P,
+    ...args: HasRequestBody<"post", P> extends true
+      ? [options: RequestOptions<"post", P>]
+      : [options?: RequestOptions<"post", P>]
+  ): Promise<JsonResponse<"post", P>> {
+    return this.request("post", path, args[0]);
+  }
+
+  delete<P extends PathsWith<"delete">>(
+    path: P,
+    options?: RequestOptions<"delete", P>,
+  ): Promise<JsonResponse<"delete", P>> {
+    return this.request("delete", path, options);
+  }
+
+  private async request<M extends Methods, P extends PathsWith<M>>(
+    method: M,
+    path: P,
+    options?: RequestOptions<M, P>,
+  ): Promise<JsonResponse<M, P>> {
+    const opts = (options ?? {}) as InternalRequestOptions;
+    const url = `${this.baseUrl}${fillPath(path, opts.params)}${encodeQuery(opts.query)}`;
     const headers: Record<string, string> = { Accept: "application/json" };
     if (this.token) {
       headers.Authorization = `Bearer ${this.token}`;
     }
+    const init: RequestInit = {
+      method: method.toUpperCase(),
+      headers,
+      credentials: "same-origin",
+      signal: opts.signal,
+    };
+    if (opts.idempotencyKey !== undefined) {
+      headers["Idempotency-Key"] = opts.idempotencyKey;
+    }
+    if (opts.body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(opts.body);
+    }
 
     let response: Response;
     try {
-      response = await this.fetchImpl(url, {
-        method: "GET",
-        headers,
-        signal: options.signal,
-      });
+      response = await this.fetchImpl(url, init);
     } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") {
+      if (error instanceof Error && error.name === "AbortError") {
         throw error;
       }
       const detail = error instanceof Error ? error.message : String(error);
@@ -154,12 +268,15 @@ export class ApiClient {
     if (!response.ok) {
       throw new ApiError(response.status, `unexpected HTTP status ${response.status}`);
     }
+    if (response.status === 204) {
+      return undefined as JsonResponse<M, P>;
+    }
     if (contentType !== "application/json") {
       throw new ApiError(response.status, `unexpected content type ${contentType || "(none)"}`);
     }
 
     try {
-      return (await response.json()) as JsonResponse<P>;
+      return (await response.json()) as JsonResponse<M, P>;
     } catch {
       throw new ApiError(response.status, "invalid JSON response");
     }

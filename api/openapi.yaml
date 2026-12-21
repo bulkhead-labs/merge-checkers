@@ -581,8 +581,8 @@ paths:
       x-mc-error-codes:
         - unauthenticated
         - insufficient_scope
+        - chain_invalid
         - internal
-        - not_implemented
       responses:
         '200':
           description: The org's credentials.
