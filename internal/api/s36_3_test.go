@@ -12,6 +12,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apitest"
+	"github.com/bulkhead-labs/merge-checkers/internal/blob/pgblob"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/proposals"
@@ -59,7 +60,14 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 		return p
 	}
 
-	svc := api.NewService(app)
+	blobStore, err := pgblob.New(app)
+	if err != nil {
+		t.Fatalf("pgblob.New: %v", err)
+	}
+	svc := api.NewServiceWithOptions(app, api.Options{Blobs: blobStore})
+	seedPRContentFixture(t, ctx, app, signer, policy, policyHash, contentSeedOpts{
+		Org: "acme", Repo: "app", PR: 2,
+	})
 	releaseReq, _, err := svc.CreateReleaseRequest(ctx, proposeP, decisionID, "")
 	if err != nil {
 		t.Fatalf("CreateReleaseRequest seed: %v", err)
@@ -96,6 +104,12 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 		"GetPR": {
 			call: func(ctx context.Context, p api.Principal) error {
 				_, err := svc.GetPR(ctx, p, api.GetPRParams{Owner: "acme", Repo: "app", Number: 1})
+				return err
+			},
+		},
+		"GetPRContent": {
+			call: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.GetPRContent(ctx, p, api.GetPRParams{Owner: "acme", Repo: "app", Number: 2})
 				return err
 			},
 		},
@@ -253,7 +267,7 @@ func TestS_36_3_StaticReadOnlySurface(t *testing.T) {
 
 	forbidden := regexp.MustCompile(`(?i)(token|enroll|setting)`)
 	rt := reflect.TypeOf(&api.Service{})
-	if rt.NumMethod() != 15 {
+	if rt.NumMethod() != 16 {
 		t.Errorf("Service has %d exported methods, want reads/sessions/keys plus release requests and proposals", rt.NumMethod())
 	}
 	for i := 0; i < rt.NumMethod(); i++ {
@@ -274,6 +288,7 @@ func TestS_36_3_StaticReadOnlySurface(t *testing.T) {
 		"StreamEvents":         api.ScopeRead,
 		"ListPRs":              api.ScopeRead,
 		"GetPR":                api.ScopeRead,
+		"GetPRContent":         api.ScopeRead,
 		"GetDecision":          api.ScopeRead,
 		"ListKeys":             api.ScopeRead,
 		"GetReleaseRequest":    api.ScopeRead,
@@ -319,6 +334,8 @@ func TestS_36_3_RequiredScopeMatchesTemplates(t *testing.T) {
 		{"GET", "/v1/events", api.ScopeRead, true},
 		{"GET", "/v1/prs", api.ScopeRead, true},
 		{"GET", "/v1/prs/acme/app/12", api.ScopeRead, true},
+		{"GET", "/v1/prs/acme/app/12/content", api.ScopeRead, true},
+		{"GET", "/v1/prs/acme/app/12/content/extra", "", false},
 		{"GET", "/v1/prs/acme/app", "", false},
 		{"GET", "/v1/prs//app/12", "", false},
 		{"GET", "/v1/prs/acme/app/12/extra", "", false},
@@ -362,6 +379,7 @@ func TestS_36_3_RequiredScopeMatchesTemplates(t *testing.T) {
 		{"GET", "/v1/session", "getSession"},
 		{"DELETE", "/v1/session", "endSession"},
 		{"POST", "/v1/enroll/redeem", "redeemEnrollInvite"},
+		{"GET", "/v1/prs/acme/app/12/content", "getPRContent"},
 		{"POST", "/v1/keys/cred/revoke", "revokeKey"},
 		{"GET", "/v1/keys", "listKeys"},
 		{"POST", "/v1/proposals/" + proposalID + "/approve", "approveProposal"},

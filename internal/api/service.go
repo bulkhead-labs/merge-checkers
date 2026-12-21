@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/blob"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
@@ -36,6 +37,9 @@ type Page struct {
 type Options struct {
 	Now      func() time.Time
 	Producer *queue.Client
+	// Blobs is the content-addressed blob store for read endpoints that
+	// render verified input content (getPRContent). Nil fails closed.
+	Blobs blob.Store
 }
 
 // Service is the single door for API handlers and future MCP tools. Every
@@ -44,6 +48,7 @@ type Service struct {
 	pool     *pgxpool.Pool
 	now      func() time.Time
 	producer *queue.Client
+	blobs    blob.Store
 }
 
 // NewService returns a Service reading pool.
@@ -63,7 +68,7 @@ func NewServiceWithOptions(pool *pgxpool.Pool, opts Options) *Service {
 	if now == nil {
 		now = time.Now
 	}
-	return &Service{pool: pool, now: now, producer: opts.Producer}
+	return &Service{pool: pool, now: now, producer: opts.Producer, blobs: opts.Blobs}
 }
 
 func validatePrincipal(p Principal) error {

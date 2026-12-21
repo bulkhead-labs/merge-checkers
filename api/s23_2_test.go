@@ -54,6 +54,7 @@ func TestS_23_2_OnlyTheDesignNamedEventStreamExists(t *testing.T) {
 		"streamEvents":           {"get", "/events"},
 		"listPRs":                {"get", "/prs"},
 		"getPR":                  {"get", "/prs/{owner}/{repo}/{number}"},
+		"getPRContent":           {"get", "/prs/{owner}/{repo}/{number}/content"},
 		"getDecision":            {"get", "/decisions/{decision_id}"},
 		"beginSignIn":            {"post", "/auth/sign-in/begin"},
 		"finishSignIn":           {"post", "/auth/sign-in/finish"},

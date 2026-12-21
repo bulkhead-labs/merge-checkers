@@ -171,6 +171,7 @@ func TestS_55_2_SessionReadsStartsPrivilegedRefusalAndBothCredentials(t *testing
 			"StreamEvents":           {http.MethodGet, "/v1/events"},
 			"ListPRs":                {http.MethodGet, "/v1/prs"},
 			"GetPR":                  {http.MethodGet, "/v1/prs/acme/app/1"},
+			"GetPRContent":           {http.MethodGet, "/v1/prs/acme/app/1/content"},
 			"GetDecision":            {http.MethodGet, "/v1/decisions/" + decisionID},
 			"BeginSignIn":            {http.MethodPost, "/v1/auth/sign-in/begin"},
 			"FinishSignIn":           {http.MethodPost, "/v1/auth/sign-in/finish"},

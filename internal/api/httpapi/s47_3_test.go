@@ -25,9 +25,9 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	policy, policyHash := seedHTTPPolicy(t, ctx, app, "acme")
-	decisionID := seedHTTPDecision(t, ctx, app, signer, httpDecisionOpts{
+	decisionID, _ := seedHTTPPRContent(t, ctx, app, signer, httpContentOpts{
 		Org: "acme", Repo: "app", PR: 1, Policy: policy, PolicyHash: policyHash,
-		Outcome: engine.OutcomeHeld, VerdictKind: engine.VerdictDeny, Recorded: true, Settle: true,
+		Outcome: engine.OutcomeHeld, VerdictKind: engine.VerdictDeny,
 	})
 	world := seedHTTPKeyWorld(t, ctx, app, "acme", httpWorldOpts{GitHubLogin: "alice", GitHubID: 42})
 	clock := newFakeClock(time.Now().UTC().Truncate(time.Second))
@@ -88,6 +88,7 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 		"StreamEvents":           {http.MethodGet, "/v1/events", "application/json"},
 		"ListPRs":                {http.MethodGet, "/v1/prs", ""},
 		"GetPR":                  {http.MethodGet, "/v1/prs/acme/app/1", ""},
+		"GetPRContent":           {http.MethodGet, "/v1/prs/acme/app/1/content", ""},
 		"GetDecision":            {http.MethodGet, "/v1/decisions/" + decisionID, ""},
 		"BeginSignIn":            {http.MethodPost, "/v1/auth/sign-in/begin", ""},
 		"FinishSignIn":           {http.MethodPost, "/v1/auth/sign-in/finish", ""},
@@ -111,8 +112,8 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 
 	iface := reflect.TypeOf((*apigen.ServerInterface)(nil)).Elem()
 	table := api.OperationScopes()
-	if iface.NumMethod() != 22 || len(table) != 22 || len(requests) != 22 {
-		t.Fatalf("ServerInterface=%d, credential table=%d, request table=%d; want 22 each", iface.NumMethod(), len(table), len(requests))
+	if iface.NumMethod() != 23 || len(table) != 23 || len(requests) != 23 {
+		t.Fatalf("ServerInterface=%d, credential table=%d, request table=%d; want 23 each", iface.NumMethod(), len(table), len(requests))
 	}
 	for i := 0; i < iface.NumMethod(); i++ {
 		name := iface.Method(i).Name

@@ -125,6 +125,8 @@ type decisionSeed struct {
 	CheckRunID   int64
 	Provider     string
 	Model        string
+	OutputDigest string
+	NotReadable  bool
 }
 
 func seedDecision(t *testing.T, ctx context.Context, appPool, signerPool *pgxpool.Pool, opts decisionSeed) (decisionID, runID, inputHash string, snapshotSeq int64) {
@@ -204,7 +206,7 @@ func seedDecision(t *testing.T, ctx context.Context, appPool, signerPool *pgxpoo
 				Base:      opts.SnapshotBase,
 				InputHash: inputHash,
 				Complete:  complete,
-				Readable:  true,
+				Readable:  !opts.NotReadable,
 				Reasons:   reasons,
 			},
 		},
@@ -238,6 +240,10 @@ func seedDecision(t *testing.T, ctx context.Context, appPool, signerPool *pgxpoo
 		if model == "" {
 			model = "test-model"
 		}
+		outputDigest := opts.OutputDigest
+		if outputDigest == "" {
+			outputDigest = strings.Repeat("d", 64)
+		}
 		drafts = append(drafts,
 			events.Draft{
 				Type:    facts.TypeRunRecorded,
@@ -253,7 +259,7 @@ func seedDecision(t *testing.T, ctx context.Context, appPool, signerPool *pgxpoo
 					Error:      "",
 					Provider:   provider,
 					Model:      model,
-					Output:     strings.Repeat("d", 64),
+					Output:     outputDigest,
 					CostMicros: 12,
 					TokensIn:   3,
 					TokensOut:  4,

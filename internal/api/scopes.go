@@ -123,6 +123,14 @@ var operationScopes = map[string]Operation{
 		Session:     true,
 		Implemented: true,
 	},
+	"GetPRContent": {
+		ID:          "getPRContent",
+		Method:      http.MethodGet,
+		Path:        "/v1/prs/{owner}/{repo}/{number}/content",
+		BearerScope: ScopeRead,
+		Session:     true,
+		Implemented: true,
+	},
 	"GetDecision": {
 		ID:          "getDecision",
 		Method:      http.MethodGet,

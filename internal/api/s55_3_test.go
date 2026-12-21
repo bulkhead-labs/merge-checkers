@@ -10,6 +10,7 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/blob/pgblob"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/proposals"
@@ -19,8 +20,8 @@ import (
 func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 	iface := reflect.TypeOf((*apigen.ServerInterface)(nil)).Elem()
 	table := api.OperationScopes()
-	if iface.NumMethod() != 22 || len(table) != 22 {
-		t.Fatalf("ServerInterface=%d table=%d, want 22", iface.NumMethod(), len(table))
+	if iface.NumMethod() != 23 || len(table) != 23 {
+		t.Fatalf("ServerInterface=%d table=%d, want 23", iface.NumMethod(), len(table))
 	}
 	for i := 0; i < iface.NumMethod(); i++ {
 		name := iface.Method(i).Name
@@ -29,7 +30,7 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 		}
 	}
 	wantImplemented := map[string]bool{
-		"StreamEvents": true, "ListPRs": true, "GetPR": true, "GetDecision": true,
+		"StreamEvents": true, "ListPRs": true, "GetPR": true, "GetPRContent": true, "GetDecision": true,
 		"BeginSignIn": true, "FinishSignIn": true, "GetSession": true, "EndSession": true,
 		"BeginEnrollGitHubLink": true, "FinishEnrollGitHubLink": true,
 		"RedeemEnrollInvite": true, "FinishEnroll": true, "ListKeys": true,
@@ -38,7 +39,7 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 	}
 	implemented, stubs := 0, 0
 	wantBearer := map[string]api.Scope{
-		"StreamEvents": api.ScopeRead, "ListPRs": api.ScopeRead, "GetPR": api.ScopeRead,
+		"StreamEvents": api.ScopeRead, "ListPRs": api.ScopeRead, "GetPR": api.ScopeRead, "GetPRContent": api.ScopeRead,
 		"GetDecision": api.ScopeRead, "ListKeys": api.ScopeRead, "GetReleaseRequest": api.ScopeRead,
 		"ListProposals": api.ScopeRead, "GetProposal": api.ScopeRead,
 		"CreateReleaseRequest": api.ScopePropose, "CreateProposal": api.ScopePropose,
@@ -95,11 +96,11 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 			t.Errorf("%s must be public or accept session: %+v", name, op)
 		}
 	}
-	if implemented != 20 || stubs != 2 {
-		t.Errorf("implemented=%d stubs=%d, want 20 and 2", implemented, stubs)
+	if implemented != 21 || stubs != 2 {
+		t.Errorf("implemented=%d stubs=%d, want 21 and 2", implemented, stubs)
 	}
-	if len(wantBearer) != 10 || len(fresh) != 2 || publicOps != 6 || sessionOnly != 6 || readOrPropose != 10 {
-		t.Errorf("bearer=%d fresh=%d public=%d sessionOnly=%d readOrPropose=%d, want 10/2/6/6/10",
+	if len(wantBearer) != 11 || len(fresh) != 2 || publicOps != 6 || sessionOnly != 6 || readOrPropose != 11 {
+		t.Errorf("bearer=%d fresh=%d public=%d sessionOnly=%d readOrPropose=%d, want 11/2/6/6/11",
 			len(wantBearer), len(fresh), publicOps, sessionOnly, readOrPropose)
 	}
 
@@ -115,8 +116,8 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 			specByID[op.OperationID] = op
 		}
 	}
-	if len(specByID) != 22 {
-		t.Fatalf("spec operations = %d, want 22", len(specByID))
+	if len(specByID) != 23 {
+		t.Fatalf("spec operations = %d, want 23", len(specByID))
 	}
 	for _, op := range table {
 		spec, ok := specByID[op.ID]
@@ -170,7 +171,14 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 	clock := newTestClock(time.Now().UTC().Truncate(time.Second))
 	signIn := api.NewSignInService(app, api.SignInOptions{Now: clock.Now})
 	auth := api.NewAuthenticatorWithClock(app, clock.Now)
-	svc := api.NewServiceWithClock(app, clock.Now)
+	blobStore, err := pgblob.New(app)
+	if err != nil {
+		t.Fatalf("pgblob.New: %v", err)
+	}
+	svc := api.NewServiceWithOptions(app, api.Options{Now: clock.Now, Blobs: blobStore})
+	seedPRContentFixture(t, ctx, app, signer, policy, policyHash, contentSeedOpts{
+		Org: "acme", Repo: "app", PR: 2,
+	})
 	_, readP := issueAndAuth(t, ctx, app, "acme", api.ScopeRead)
 	_, proposeP := issueAndAuth(t, ctx, app, "acme", api.ScopePropose)
 	newSessionP := func() api.Principal {
@@ -230,6 +238,12 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 		"GetPR": {
 			read: func(ctx context.Context, p api.Principal) error {
 				_, err := svc.GetPR(ctx, p, api.GetPRParams{Owner: "acme", Repo: "app", Number: 1})
+				return err
+			},
+		},
+		"GetPRContent": {
+			read: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.GetPRContent(ctx, p, api.GetPRParams{Owner: "acme", Repo: "app", Number: 2})
 				return err
 			},
 		},
@@ -384,6 +398,10 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 		},
 		"GetPR": func(ctx context.Context, p api.Principal) error {
 			_, err := svc.GetPR(ctx, p, api.GetPRParams{Owner: "acme", Repo: "app", Number: 1})
+			return err
+		},
+		"GetPRContent": func(ctx context.Context, p api.Principal) error {
+			_, err := svc.GetPRContent(ctx, p, api.GetPRParams{Owner: "acme", Repo: "app", Number: 2})
 			return err
 		},
 		"GetDecision": func(ctx context.Context, p api.Principal) error {

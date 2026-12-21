@@ -24,9 +24,9 @@ func TestS_47_4_NoScopedTokenCanReleaseApproveEnrollOrChangeSettings(t *testing.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	policy, policyHash := seedHTTPPolicy(t, ctx, app, "acme")
-	decisionID := seedHTTPDecision(t, ctx, app, signer, httpDecisionOpts{
+	decisionID, _ := seedHTTPPRContent(t, ctx, app, signer, httpContentOpts{
 		Org: "acme", Repo: "app", PR: 1, Policy: policy, PolicyHash: policyHash,
-		Outcome: engine.OutcomeHeld, VerdictKind: engine.VerdictDeny, Recorded: true, Settle: true,
+		Outcome: engine.OutcomeHeld, VerdictKind: engine.VerdictDeny,
 	})
 	readToken := issueToken(t, ctx, app, "acme", api.ScopeRead, time.Hour)
 	proposeToken := issueToken(t, ctx, app, "acme", api.ScopePropose, time.Hour)
@@ -71,6 +71,7 @@ func TestS_47_4_NoScopedTokenCanReleaseApproveEnrollOrChangeSettings(t *testing.
 		"StreamEvents":           {http.MethodGet, "/v1/events"},
 		"ListPRs":                {http.MethodGet, "/v1/prs"},
 		"GetPR":                  {http.MethodGet, "/v1/prs/acme/app/1"},
+		"GetPRContent":           {http.MethodGet, "/v1/prs/acme/app/1/content"},
 		"GetDecision":            {http.MethodGet, "/v1/decisions/" + decisionID},
 		"BeginSignIn":            {http.MethodPost, "/v1/auth/sign-in/begin"},
 		"FinishSignIn":           {http.MethodPost, "/v1/auth/sign-in/finish"},
@@ -93,8 +94,8 @@ func TestS_47_4_NoScopedTokenCanReleaseApproveEnrollOrChangeSettings(t *testing.
 	}
 
 	table := api.OperationScopes()
-	if len(table) != 22 || len(requests) != 22 {
-		t.Fatalf("credential table=%d, request table=%d, want 22", len(table), len(requests))
+	if len(table) != 23 || len(requests) != 23 {
+		t.Fatalf("credential table=%d, request table=%d, want 23", len(table), len(requests))
 	}
 	for name, op := range table {
 		req, ok := requests[name]

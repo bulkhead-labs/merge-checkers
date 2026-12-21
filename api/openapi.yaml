@@ -185,6 +185,61 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /prs/{owner}/{repo}/{number}/content:
+    get:
+      operationId: getPRContent
+      summary: Get one PR's verified input content for review
+      description: |
+        Returns the latest verified PR input's untrusted title/body text,
+        diff text (or its state when binary/too large/unavailable), and the
+        latest decision's check run output and decoded path-rule findings.
+        Every fact and blob is verified and digest-checked; any missing or
+        tampered fact or blob is 500 chain_invalid. Invalid UTF-8 is replaced
+        for display and output is bounded (title/body 64 KiB each, run output
+        64 KiB, diff 1 MiB, findings capped). Missing PR input is 404.
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9-]{1,39}$'
+        - name: repo
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9._-]{1,100}$'
+        - name: number
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      security:
+        - bearer: [read]
+        - session: []
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - invalid_parameter
+        - not_found
+        - chain_invalid
+        - internal
+      responses:
+        '200':
+          description: The PR's verified title/body, diff and check run content.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PRContent'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /decisions/{decision_id}:
     get:
       operationId: getDecision
@@ -1420,6 +1475,125 @@ components:
             $ref: '#/components/schemas/DecisionSummary'
         history_truncated:
           type: boolean
+    PRContentDiff:
+      type: object
+      description: The recorded diff for the latest verified PR input.
+      required:
+        - state
+        - text
+        - truncated
+      properties:
+        state:
+          type: string
+          enum: [ok, binary, too_large, unavailable]
+        text:
+          type: string
+        truncated:
+          type: boolean
+    PRContentFinding:
+      type: object
+      description: One path-rule finding decoded from a run's raw output.
+      required:
+        - check
+        - kind
+        - side
+        - status
+        - path
+        - normalized
+        - protected
+        - line
+        - message
+      properties:
+        check:
+          type: string
+        kind:
+          type: string
+        side:
+          type: string
+        status:
+          type: string
+        path:
+          type: string
+        normalized:
+          type: string
+        protected:
+          type: string
+        line:
+          type: integer
+          format: int64
+          minimum: 0
+        message:
+          type: string
+    PRContentRun:
+      type: object
+      description: One verified check run's output and decoded findings.
+      required:
+        - check
+        - run_id
+        - output
+        - truncated
+        - findings
+        - findings_truncated
+      properties:
+        check:
+          type: string
+        run_id:
+          type: string
+        output:
+          type: string
+        truncated:
+          type: boolean
+        findings:
+          type: array
+          items:
+            $ref: '#/components/schemas/PRContentFinding'
+        findings_truncated:
+          type: boolean
+    PRContent:
+      type: object
+      description: Verified PR detail content for the release screen; all text is untrusted.
+      required:
+        - owner
+        - repo
+        - number
+        - input_hash
+        - head
+        - base
+        - title
+        - body
+        - title_truncated
+        - body_truncated
+        - diff
+        - runs
+      properties:
+        owner:
+          type: string
+        repo:
+          type: string
+        number:
+          type: integer
+          format: int64
+          minimum: 1
+        input_hash:
+          type: string
+        head:
+          type: string
+        base:
+          type: string
+        title:
+          type: string
+        body:
+          type: string
+        title_truncated:
+          type: boolean
+        body_truncated:
+          type: boolean
+        diff:
+          $ref: '#/components/schemas/PRContentDiff'
+        runs:
+          type: array
+          items:
+            $ref: '#/components/schemas/PRContentRun'
     PersonRole:
       type: string
       description: A person's role in the org.

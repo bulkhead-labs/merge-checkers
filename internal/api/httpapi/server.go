@@ -15,6 +15,8 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/blob"
+	"github.com/bulkhead-labs/merge-checkers/internal/blob/pgblob"
 	"github.com/bulkhead-labs/merge-checkers/internal/enroll"
 	"github.com/bulkhead-labs/merge-checkers/internal/github"
 	"github.com/bulkhead-labs/merge-checkers/internal/mds3"
@@ -62,6 +64,9 @@ type Options struct {
 	// Producer enqueues flow jobs (decision.combine on release approval).
 	// Tests pass a real queue producer; nil makes approvals fail closed 500.
 	Producer *queue.Client
+	// Blobs is the content-addressed blob store used by getPRContent. Nil
+	// defaults to a pgblob store over the server's pool.
+	Blobs blob.Store
 }
 
 // DefaultOptions returns the production defaults: poll every 1s, keepalive
@@ -132,8 +137,14 @@ type Server struct {
 // NewServer returns a Server backed by pool.
 func NewServer(pool *pgxpool.Pool, opts Options) *Server {
 	opts = opts.withDefaults()
+	blobs := opts.Blobs
+	if blobs == nil {
+		if store, err := pgblob.New(pool); err == nil {
+			blobs = store
+		}
+	}
 	return &Server{
-		service:       api.NewServiceWithOptions(pool, api.Options{Now: opts.Now, Producer: opts.Producer}),
+		service:       api.NewServiceWithOptions(pool, api.Options{Now: opts.Now, Producer: opts.Producer, Blobs: blobs}),
 		signIn:        api.NewSignInService(pool, api.SignInOptions{Now: opts.Now, SessionTTL: opts.SessionTTL, ChallengeTTL: opts.SignInChallengeTTL}),
 		enroll:        enroll.NewService(pool, enroll.Options{Now: opts.Now, OAuth: opts.OAuth, InviteTTL: opts.InviteTTL, ChallengeTTL: opts.EnrollChallengeTTL, OAuthCookieTTL: opts.OAuthCookieTTL, MDS3: opts.MDS3}),
 		authenticator: api.NewAuthenticatorWithClock(pool, opts.Now),

@@ -15,6 +15,22 @@ export type EnrollGitHubStartResponse = components["schemas"]["EnrollGitHubStart
 export type EnrollGitHubFinishResponse = components["schemas"]["EnrollGitHubFinishResponse"];
 export type EnrollRedeemResponse = components["schemas"]["EnrollRedeemResponse"];
 export type EnrollRegisterResponse = components["schemas"]["EnrollRegisterResponse"];
+export type PRList = components["schemas"]["PRList"];
+export type PRSummary = components["schemas"]["PRSummary"];
+export type PRDetail = components["schemas"]["PRDetail"];
+export type PRContent = components["schemas"]["PRContent"];
+export type PRContentDiff = components["schemas"]["PRContentDiff"];
+export type PRContentRun = components["schemas"]["PRContentRun"];
+export type PRContentFinding = components["schemas"]["PRContentFinding"];
+export type Decision = components["schemas"]["Decision"];
+export type DecisionSummary = components["schemas"]["DecisionSummary"];
+export type DecisionVerdict = components["schemas"]["DecisionVerdict"];
+export type DecisionRun = components["schemas"]["DecisionRun"];
+export type Reason = components["schemas"]["Reason"];
+export type ReleaseRequest = components["schemas"]["ReleaseRequest"];
+export type ReleaseAction = components["schemas"]["ReleaseAction"];
+export type Approval = components["schemas"]["Approval"];
+export type QuorumState = components["schemas"]["QuorumState"];
 
 export class ProblemError extends Error {
   readonly status: number;

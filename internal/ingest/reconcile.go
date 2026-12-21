@@ -2,7 +2,6 @@ package ingest
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/blob"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
+	"github.com/bulkhead-labs/merge-checkers/internal/prinput"
 )
 
 // ReconcilerOptions configures the PR reconciler.
@@ -234,8 +234,8 @@ func (r *Reconciler) manifestPolicyHash(ctx context.Context, inputHash string) (
 		}
 		return "", false, err
 	}
-	var m Manifest
-	if err := json.Unmarshal(raw, &m); err != nil {
+	m, err := prinput.DecodeManifest(raw)
+	if err != nil {
 		return "", false, nil
 	}
 	return m.PolicyHash, true, nil

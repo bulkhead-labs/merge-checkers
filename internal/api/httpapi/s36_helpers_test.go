@@ -77,6 +77,8 @@ type httpDecisionOpts struct {
 	SkipVerdict        bool
 	Initiators         []int64
 	InitiatorsComplete bool
+	InputHash          string
+	OutputDigest       string
 }
 
 func seedHTTPDecision(t *testing.T, ctx context.Context, appPool, signerPool *pgxpool.Pool, opts httpDecisionOpts) (decisionID string) {
@@ -109,8 +111,11 @@ func seedHTTPDecision(t *testing.T, ctx context.Context, appPool, signerPool *pg
 	if opts.Initiators == nil {
 		opts.Initiators = []int64{101}
 	}
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d/%s", opts.Org, opts.Repo, opts.PR, opts.Head)))
-	inputHash := hex.EncodeToString(sum[:])
+	inputHash := opts.InputHash
+	if inputHash == "" {
+		sum := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d/%s", opts.Org, opts.Repo, opts.PR, opts.Head)))
+		inputHash = hex.EncodeToString(sum[:])
+	}
 	key := engine.Key{Org: opts.Org, Repo: opts.Repo, Head: opts.Head, Base: opts.Base, PolicyHash: opts.PolicyHash}
 	decisionID = engine.DecisionID(key)
 
@@ -163,6 +168,10 @@ func seedHTTPDecision(t *testing.T, ctx context.Context, appPool, signerPool *pg
 	}}
 	runID := ""
 	if !opts.SkipVerdict {
+		outputDigest := opts.OutputDigest
+		if outputDigest == "" {
+			outputDigest = strings.Repeat("d", 64)
+		}
 		runID = facts.RunID(decisionID, checkID, inputHash)
 		provider := opts.Provider
 		if provider == "" {
@@ -180,7 +189,7 @@ func seedHTTPDecision(t *testing.T, ctx context.Context, appPool, signerPool *pg
 				Payload: facts.RunRecorded{
 					Run: runID, Decision: decisionID, Check: checkID, InputHash: inputHash,
 					Attempts: 1, Outcome: opts.VerdictKind, Error: "", Provider: provider, Model: model,
-					Output: strings.Repeat("d", 64), CostMicros: 12, TokensIn: 3, TokensOut: 4, LatencyMS: 56,
+					Output: outputDigest, CostMicros: 12, TokensIn: 3, TokensOut: 4, LatencyMS: 56,
 				},
 			},
 			events.Draft{

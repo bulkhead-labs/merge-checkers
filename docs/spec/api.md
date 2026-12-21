@@ -2,9 +2,9 @@
 
 The REST API is served under `/v1`, defined first in `api/openapi.yaml`
 (OpenAPI 3.1) and generated with oapi-codegen v2.9.0. This document covers the
-full M2 `/v1` contract (22 operations). Twenty are backed (#55, #54, #56,
-#58, #59): the four read operations `streamEvents` (the SSE stream and its JSON
-page form), `listPRs`, `getPR` and `getDecision`; discoverable WebAuthn
+full M2 `/v1` contract (23 operations). Twenty-one are backed (#55, #54, #56,
+#58, #59): the five read operations `streamEvents` (the SSE stream and its JSON
+page form), `listPRs`, `getPR`, `getPRContent` and `getDecision`; discoverable WebAuthn
 sign-in (`beginSignIn`, `finishSignIn`) and browser sessions (`getSession`,
 `endSession`); the four public enrollment operations (`beginEnrollGitHubLink`,
 `finishEnrollGitHubLink`, `redeemEnrollInvite`, `finishEnroll`); `listKeys`;
@@ -139,8 +139,8 @@ request gets `401`. Expiry behaves the same way.
 
 There are exactly two token scopes:
 
-- `read`: read operations, including event stream/page, PR, decision, key
-  list, release request and proposal reads.
+- `read`: read operations, including event stream/page, PR content, decision,
+  key list, release request and proposal reads.
 - `propose`: `read` plus proposing changes (`createReleaseRequest` and
   `createProposal`). Starting a proposal or release request changes no gate
   state. No token scope can release, approve, revoke a key, enroll a key or
@@ -176,7 +176,7 @@ revoked mid-request is refused. Read and propose-start service methods accept
 a session; `GetSession`, `EndSession` and both approve methods are session-only
 and refuse bearers. Sign-in lives on a separate `api.SignInService`
 (`BeginSignIn`, `FinishSignIn`) so every `Service` method still takes a
-`Principal`; one-door tests cover both services. The 3 remaining M2 stubs have
+`Principal`; one-door tests cover both services. The 2 remaining M2 stubs have
 no service methods and mutate nothing.
 
 ### Credential table
@@ -190,6 +190,7 @@ no service methods and mutate nothing.
 | `streamEvents` | GET `/events` | read | backed |
 | `listPRs` | GET `/prs` | read | backed |
 | `getPR` | GET `/prs/{owner}/{repo}/{number}` | read | backed |
+| `getPRContent` | GET `/prs/{owner}/{repo}/{number}/content` | read | backed (#59) |
 | `getDecision` | GET `/decisions/{decision_id}` | read | backed |
 | `beginSignIn` | POST `/auth/sign-in/begin` | none | backed (#55) |
 | `finishSignIn` | POST `/auth/sign-in/finish` | none | backed (#55) |
@@ -242,7 +243,7 @@ string an agent can act on:
 | `too_many_streams` | 503 | concurrent stream cap reached (`Retry-After` set) |
 | `not_implemented` | 501 | declared operation not backed yet (stub) |
 | `internal` | 500 | internal failure |
-| `chain_invalid` | 500 or terminal SSE error event | a stored event row failed hash-chain verification |
+| `chain_invalid` | 500 or terminal SSE error event | a stored event row failed hash-chain verification, or a verified PR content fact/manifest/blob is missing, mismatched or tampered |
 
 Every operation declares the applicable codes in `x-mc-error-codes`, a subset
 of the `Problem.code` enum; tests check consistency with credentials, path
@@ -322,9 +323,9 @@ negotiated.
 ## M2 operations (backed operations and remaining stubs)
 
 Sign-in and session (#55), the four public enrollment operations (#54), the
-three release-request operations (#56) and the four proposal operations (#58)
-are backed; `createEnrollInvite` and the two key operations are still unbacked
-stubs. Every non-GET operation
+three release-request operations (#56), the four proposal operations (#58) and
+`listKeys`/`getPRContent` (#59) are backed; `createEnrollInvite` and `revokeKey`
+are still unbacked stubs. Every non-GET operation
 declares the optional `Idempotency-Key` header and validates it. On the create
 and request operations, replaying a key with the same body returns the same
 resource, and the same key with a different body is `409 conflict`.
@@ -346,7 +347,10 @@ accept a `propose` token (or session) only to start a pending request and
 return the exact signed action, `digest` (unpadded base64url of the 32-byte
 JCS digest), server-rendered defensive `display` text and `approve_url`
 (origin-relative `/release-requests/{release_request_id}` for #56 and
-`/proposals/{proposal_id}` for #58, served by UI #59). A person opens
+`/proposals/{proposal_id}` for #58, served by UI #59 at `/holds`,
+`/prs/{owner}/{repo}/{number}` and `/release-requests/{request_id}` for the
+release screens; the UI accepts only same-origin known `approve_url` paths and
+falls back to `/release-requests/{id}`/`/proposals/{id}`). A person opens
 `approve_url`, reads, and sends `{"assertion": WebAuthnAssertion}` to
 `approveReleaseRequest` / `approveProposal` with a session and a fresh WebAuthn
 assertion over the server-computed digest. The action is never
@@ -747,6 +751,49 @@ paths.
   `policy.version`.
 - Returns `404 not_found` when the PR has neither a snapshot nor a decision.
   A verified row that fails verification is `500 chain_invalid`.
+
+### `GET /v1/prs/{owner}/{repo}/{number}/content` (`getPRContent`)
+
+- Read operation accepting `read` bearer or session, returning the latest
+  verified PR input's review content for the release screen. `{owner}` must
+  equal the token's org case-insensitively and `{repo}` is matched
+  case-insensitively; malformed parameters are `400 invalid_parameter`, another
+  org or an unknown PR is `404 not_found`, and a PR with a snapshot but no
+  `pr.input` is also `404 not_found`. Every verification failure is
+  `500 chain_invalid` with no partial body; responses are
+  `Cache-Control: no-store`.
+- Verification: the latest verified `pr.input` names the content-addressed
+  manifest blob; the blob is fetched through the content-addressed store with
+  digest/size verification and strictly decoded (canonical JCS, exact fields
+  and types) by the shared `internal/prinput` decoder, then checked against
+  `pr.input` repo/pr/head/base, complete, readable and reasons. The manifest's
+  PR-text blob (always marked untrusted) is fetched and strictly decoded into
+  `title`/`body`; the diff blob is fetched with digest verification and its
+  byte count checked against the manifest (`ok`/`binary`); `too_large` and
+  `unavailable` states carry no blob. For the latest decision (whose projection
+  row is cross-checked against its verified `decision.opened` fact), every
+  verified `run.recorded` fact for that decision is loaded, its check id must
+  be one of the decision's checks, and its output blob is fetched with digest
+  verification. Missing, mismatched or tampered facts, manifests, blobs or
+  projection rows fail closed `500 chain_invalid`.
+- Body: `PRContent = {owner, repo, number, input_hash, head, base, title, body,
+  title_truncated, body_truncated, diff: {state: ok|binary|too_large|unavailable,
+  text, truncated}, runs: [PRContentRun]}` where
+  `PRContentRun = {check, run_id, output, truncated, findings:
+  [PRContentFinding], findings_truncated}` and
+  `PRContentFinding = {check, kind, side, status, path, normalized, protected,
+  line, message}`. All text is untrusted and rendered as text only by the UI.
+  Bounds: title and body are each capped at 64 KiB, diff text at 1 MiB (ingest's
+  cap), each run output at 64 KiB, and findings at 200 entries, with the
+  corresponding `*_truncated` flag; invalid UTF-8 in diff/output is replaced
+  with U+FFFD for display. Run output that strictly decodes as a path-rule
+  result populates typed `findings`; any other output (or a decode mismatch)
+  keeps the raw `output` text with an empty findings list as the generic
+  fallback. `runs` is empty when the PR has no decision yet. No new tables,
+  events or migrations are added; `httpapi.Options.Blobs` defaults to `pgblob`
+  over the server pool and `mc serve` passes its existing blob store.
+- `x-mc-error-codes`: `unauthenticated`, `insufficient_scope`,
+  `invalid_parameter`, `not_found`, `chain_invalid`, `internal`.
 
 ### `GET /v1/decisions/{decision_id}` (`getDecision`)
 
