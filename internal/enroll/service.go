@@ -27,6 +27,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/github"
 	"github.com/bulkhead-labs/merge-checkers/internal/jcs"
 	"github.com/bulkhead-labs/merge-checkers/internal/keys"
+	"github.com/bulkhead-labs/merge-checkers/internal/mds3"
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 	"github.com/bulkhead-labs/merge-checkers/internal/webauthn"
 )
@@ -70,6 +71,10 @@ type Options struct {
 	InviteTTL      time.Duration
 	ChallengeTTL   time.Duration
 	OAuthCookieTTL time.Duration
+	// MDS3 verifies the offline FIDO metadata bundle and packed x5c direct
+	// attestation when the verified policy has a non-empty AAGUID allowlist.
+	// Nil fails closed for such policies; an empty allowlist needs no metadata.
+	MDS3 *mds3.Verifier
 }
 
 // Service holds the public enrollment operations. It is separate from
@@ -82,6 +87,7 @@ type Service struct {
 	challengeTTL   time.Duration
 	oauthCookieTTL time.Duration
 	cookieKey      []byte
+	mds3           *mds3.Verifier
 }
 
 // NewService returns an enrollment Service backed by pool.
@@ -109,6 +115,7 @@ func NewService(pool *pgxpool.Pool, opts Options) *Service {
 		inviteTTL:      inviteTTL,
 		challengeTTL:   challengeTTL,
 		oauthCookieTTL: cookieTTL,
+		mds3:           opts.MDS3,
 	}
 	if opts.OAuth != nil {
 		s.cookieKey = opts.OAuth.DeriveKey("mc-enroll-oauth-cookie-v1")

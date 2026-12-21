@@ -17,6 +17,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/enroll"
 	"github.com/bulkhead-labs/merge-checkers/internal/github"
+	"github.com/bulkhead-labs/merge-checkers/internal/mds3"
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
 	"github.com/bulkhead-labs/merge-checkers/internal/webui"
 )
@@ -54,6 +55,10 @@ type Options struct {
 	EnrollChallengeTTL time.Duration
 	// OAuthCookieTTL is how long the sealed __Host-mc_oauth cookie lives.
 	OAuthCookieTTL time.Duration
+	// MDS3 verifies offline FIDO metadata and direct attestation for
+	// allowlisted AAGUIDs during enrollment. Nil fails closed when a policy
+	// allowlist applies; tests inject synthetic fixtures and roots.
+	MDS3 *mds3.Verifier
 	// Producer enqueues flow jobs (decision.combine on release approval).
 	// Tests pass a real queue producer; nil makes approvals fail closed 500.
 	Producer *queue.Client
@@ -130,7 +135,7 @@ func NewServer(pool *pgxpool.Pool, opts Options) *Server {
 	return &Server{
 		service:       api.NewServiceWithOptions(pool, api.Options{Now: opts.Now, Producer: opts.Producer}),
 		signIn:        api.NewSignInService(pool, api.SignInOptions{Now: opts.Now, SessionTTL: opts.SessionTTL, ChallengeTTL: opts.SignInChallengeTTL}),
-		enroll:        enroll.NewService(pool, enroll.Options{Now: opts.Now, OAuth: opts.OAuth, InviteTTL: opts.InviteTTL, ChallengeTTL: opts.EnrollChallengeTTL, OAuthCookieTTL: opts.OAuthCookieTTL}),
+		enroll:        enroll.NewService(pool, enroll.Options{Now: opts.Now, OAuth: opts.OAuth, InviteTTL: opts.InviteTTL, ChallengeTTL: opts.EnrollChallengeTTL, OAuthCookieTTL: opts.OAuthCookieTTL, MDS3: opts.MDS3}),
 		authenticator: api.NewAuthenticatorWithClock(pool, opts.Now),
 		csrf:          http.NewCrossOriginProtection(),
 		opts:          opts,

@@ -12,7 +12,8 @@ assertion JSON carried by `release.recorded`. That wire shape is defined in
 [`decision-events.md`](decision-events.md) and decoded by
 `internal/facts.DecodeReleaseAssertion`; this package still takes the decoded
 bytes and does no JSON parsing or clock reads. Registration and attestation
-parsing are out of scope here (#54, #61).
+parsing are out of scope here (#54); registration attestation verification is
+covered by [`mds3-attestation.md`](mds3-attestation.md) (#61).
 
 Two additive, strict helpers are exported for the sign-in flow (#55) and do
 not change `VerifyAssertion` semantics: `ChallengeFromClientData` reuses the
@@ -170,10 +171,10 @@ success: a refusal never returns a counter for the caller to record.
 
 `internal/webauthn/webauthntest` is a stdlib-only software authenticator,
 test-only and never linked by `cmd/mc` or a non-test package (checked by
-`TestS_48_4_ImportGraph`). It makes real `none` and `packed` self-attestation
-registrations and signed assertions with controllable UV, UP, BE, BS, AT, ED,
-counter, AAGUID, origin, challenge and signature fields. It bypasses nothing:
-every assertion still goes through the full verifier.
+`TestS_48_4_ImportGraph`). It makes real `none`, `packed` self-attestation and
+packed x5c direct-attestation registrations with controllable UV, UP, BE, BS,
+AT, ED, counter, AAGUID, origin, challenge and signature fields. It bypasses
+nothing: every assertion still goes through the full verifier.
 
 The tests cross-check a mutation corpus and the committed fixed vectors in
 `internal/webauthn/testdata/assertions.json` against go-webauthn (a test-only

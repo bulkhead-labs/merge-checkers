@@ -17,7 +17,7 @@ v0.1 is designed and its M1 walking skeleton is built.
 | [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store and M1 flow projections built; key event model and people/credential/session projections built (#53); transient enrollment invites/challenges migration `00016_enrollment.sql` (#54); `release_requests` projection + transient `api_idempotency` migration `00017_release_requests.sql` (#56); `proposals`/`proposal_approvals` projections migration `00018_proposals.sql` and app-only proposal facts (#58); River schema in goose |
 | [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE + JSON events, PR/decision read endpoints, full M2 `/v1` contract (22 operations, 19 backed incl. discoverable sign-in, sessions, four public enrollment operations, three release-request operations (#56) and four proposal operations (#58), bearer+session principals, CSRF/exact Origin, 3 `501 not_implemented` stubs), host-only `mc token` CLI, MCP read and propose; keys never via token |
 | [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake with ingest reads, trees/blobs, reviews, file cap and rate refusal, GitHub App user sign-in (OAuth + PKCE, `GET /user`, revoke), enrollment GitHub link via `MC_GITHUB_WEB_URL` and app OAuth secrets (#54), doctor report; `mc demo` built from a checkout |
-| [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, release bound to one commit; key event model, projections and `key-events` spec built (#53); signer `WebAuthnVerifier` and release assertion facts built (#57), shared with the app in `internal/release` (#56); discoverable WebAuthn sign-in, bounded single-use challenges, sessions, CSRF and kind-aware principals built (#55); bootstrap/enrollment built (#54): `mc init keys` and `mc dev` localhost bootstrap, hashed one-time invites, GitHub App OAuth link, first key zero delay and first policy seed, later keys with existing key or admin quorum, configurable enrollment delay, ES256/P-256 only; release requests and approvals built (#56): policy clock `release.request_ttl_seconds` (default 3600), app-only `release.requested` + `release_requests`, one `credential.asserted` + one `release.recorded` per approval, counter regression refused, nonce replay conflict, shared verifier and engine policy precheck; settings/key proposals built (#58): typed signed `engine.ProposalAction`, server-recomputed digest and defensive display, app-only `proposal.created`/`approved`/`applied`/`superseded` + `proposals`/`proposal_approvals`, admin-quorum approvals with session + fresh assertion, policy-clock lifetime, `applies_at` delay with atomic apply and periodic River `proposals.sweep` |
+| [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, release bound to one commit; key event model, projections and `key-events` spec built (#53); signer `WebAuthnVerifier` and release assertion facts built (#57), shared with the app in `internal/release` (#56); discoverable WebAuthn sign-in, bounded single-use challenges, sessions, CSRF and kind-aware principals built (#55); bootstrap/enrollment built (#54): `mc init keys` and `mc dev` localhost bootstrap, hashed one-time invites, GitHub App OAuth link, first key zero delay and first policy seed, later keys with existing key or admin quorum, configurable enrollment delay, ES256/P-256 only; release requests and approvals built (#56): policy clock `release.request_ttl_seconds` (default 3600), app-only `release.requested` + `release_requests`, one `credential.asserted` + one `release.recorded` per approval, counter regression refused, nonce replay conflict, shared verifier and engine policy precheck; settings/key proposals built (#58): typed signed `engine.ProposalAction`, server-recomputed digest and defensive display, app-only `proposal.created`/`approved`/`applied`/`superseded` + `proposals`/`proposal_approvals`, admin-quorum approvals with session + fresh assertion, policy-clock lifetime, `applies_at` delay with atomic apply and periodic River `proposals.sweep`; offline FIDO MDS3 attestation verification and AAGUID allowlist enrollment gate built (#61): app-only stdlib-only `internal/mds3` (no `net/http`, no committed FIDO data), operator-bundled BLOB at `MC_MDS3_METADATA` verified against pinned GlobalSign Root R46, strict JWS/`nextUpdate`/status checks, direct packed x5c chain/AAGUID-extension verification, policy-gated `attestation: direct` creation options and fail-closed `403 forbidden` enrollment refusals with no events |
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
 | [Secrets and boot](#secrets-and-boot) | In progress | SOPS files per service; TPM unattended, passphrase sealed |
 | [Deployment](#deployment) | Planned | compose, locked-down networks, optional gVisor |
@@ -217,7 +217,7 @@ posts a pass only for a decision it recomputes itself.
   PR from the API. Triggers go through a bounded coalescing queue keyed by PR;
   a full queue returns 503 and flags the repo for reconcile. It is wired into
   `mc serve` with the webhook secret by #22.
-- **Enrollment bootstrap and key enrollment:** `internal/enroll` is the one host bootstrap and enrollment core. `mc init keys --org ORG --github-login LOGIN --rp-id HOST --origin URL` connects as `mc_app` only (same no-password/role checks as `mc token`), records `gate.rp_configured` once (same RP with no people/credentials resumes; a different RP or any existing person/credential refuses), adds the first admin person (`person.added`) and prints one one-time invite URL on stdout as `<origin>/enroll#token=<token>`; the token is 32 random bytes (43 base64url chars), only its SHA-256 hash is stored, it expires after 15 minutes, lives only in the URL fragment and never appears in a path, query, error, log, `stack.json` or child log. `mc dev` calls the same `Bootstrap` with org `local`, `rp_id=localhost` and origin `http://localhost:<app port>`, and is a no-op on a fully initialized stack while partial state fails closed. Transient `enroll_invites` and `enroll_challenges` tables (migration `00016_enrollment.sql`) are a named non-projection exception; `mc_app` has SELECT/INSERT/UPDATE, no role gets DELETE and `mc_signer` gets nothing. GitHub link uses the App's OAuth client (web URL `MC_GITHUB_WEB_URL`, client id/secret in `app.sops.yaml`) with random state, PKCE S256, no scopes, exact `<origin>/enroll/github/callback`, a sealed `__Host-mc_oauth` cookie (AES-256-GCM key derived from the client secret; Secure, HttpOnly, SameSite=Lax, Path=/, no Domain; carries state, verifier, invite hash and expiry), `GET /user` through `internal/github`, and the OAuth token is never stored and is discarded after use. An unlinked person must match the invite's approved GitHub login case-insensitively; an already-linked person must match its stored GitHub id exactly. Registration uses go-webauthn in the app (ES256/P-256 only, attestation none, discoverable credential, UV required, exclusions = the person's active credential ids), consumes the invite and challenge atomically, writes `credential.enrolled`, and for the bootstrap invite seeds the first policy (`checks.M1Policy` with the linked login as approver, `governance.admins=[person]`, `admin_quorum=1`, default 24h delay) in the same transaction. The first credential in an org has `usable_after =` enrollment time; every later credential gets `usable_after =` enrollment time plus the current verified policy's `governance.enrollment_delay_seconds` (omitted = 24h default, explicit 0 disables). Later invites require one valid UV assertion from an active, usable credential of that person or distinct admin people meeting the admin quorum (`governance.admins` when set, otherwise people with the `admin` role; quorum 0/unset = all effective admins); the action is `{action:"key.enroll", org, person_id, nonce, expires}` hashed with JCS SHA-256, no counter/nonce logic is duplicated, and `internal/keys.VerifyAndRecordAssertion` is the shared verification/counter recorder (single-use nonce, accepted `credential.asserted`, recorded `credential.counter_regression` without auto-revoke). `createEnrollInvite` remains a `501` stub for a later task; host lost-keys recovery CLI is deferred to M5.
+- **Enrollment bootstrap and key enrollment:** `internal/enroll` is the one host bootstrap and enrollment core. `mc init keys --org ORG --github-login LOGIN --rp-id HOST --origin URL` connects as `mc_app` only (same no-password/role checks as `mc token`), records `gate.rp_configured` once (same RP with no people/credentials resumes; a different RP or any existing person/credential refuses), adds the first admin person (`person.added`) and prints one one-time invite URL on stdout as `<origin>/enroll#token=<token>`; the token is 32 random bytes (43 base64url chars), only its SHA-256 hash is stored, it expires after 15 minutes, lives only in the URL fragment and never appears in a path, query, error, log, `stack.json` or child log. `mc dev` calls the same `Bootstrap` with org `local`, `rp_id=localhost` and origin `http://localhost:<app port>`, and is a no-op on a fully initialized stack while partial state fails closed. Transient `enroll_invites` and `enroll_challenges` tables (migration `00016_enrollment.sql`) are a named non-projection exception; `mc_app` has SELECT/INSERT/UPDATE, no role gets DELETE and `mc_signer` gets nothing. GitHub link uses the App's OAuth client (web URL `MC_GITHUB_WEB_URL`, client id/secret in `app.sops.yaml`) with random state, PKCE S256, no scopes, exact `<origin>/enroll/github/callback`, a sealed `__Host-mc_oauth` cookie (AES-256-GCM key derived from the client secret; Secure, HttpOnly, SameSite=Lax, Path=/, no Domain; carries state, verifier, invite hash and expiry), `GET /user` through `internal/github`, and the OAuth token is never stored and is discarded after use. An unlinked person must match the invite's approved GitHub login case-insensitively; an already-linked person must match its stored GitHub id exactly. Registration uses go-webauthn in the app (ES256/P-256 only, discoverable credential, UV required, exclusions = the person's active credential ids; creation options request `attestation: direct` only when the verified policy has a non-empty AAGUID allowlist and `none` otherwise), consumes the invite and challenge atomically, writes `credential.enrolled`, and for the bootstrap invite seeds the first policy (`checks.M1Policy` with the linked login as approver, `governance.admins=[person]`, `admin_quorum=1`, default 24h delay) in the same transaction. When the verified policy has a non-empty `release.aaguids` allowlist, enrollment also runs the offline MDS3 gate before writing: unlisted AAGUIDs are refused; allowlisted AAGUIDs known in the MDS3 bundle require an acceptable status and a verified direct packed x5c attestation against the entry's `attestationRootCertificates`; explicitly allowlisted AAGUIDs absent from a valid bundle pass per #46 decision 9; missing/tampered/expired metadata fails closed; all refusals are `403 forbidden`, write no events and leave the invite and challenge unconsumed ([`docs/spec/mds3-attestation.md`](spec/mds3-attestation.md)). The first credential in an org has `usable_after =` enrollment time; every later credential gets `usable_after =` enrollment time plus the current verified policy's `governance.enrollment_delay_seconds` (omitted = 24h default, explicit 0 disables). Later invites require one valid UV assertion from an active, usable credential of that person or distinct admin people meeting the admin quorum (`governance.admins` when set, otherwise people with the `admin` role; quorum 0/unset = all effective admins); the action is `{action:"key.enroll", org, person_id, nonce, expires}` hashed with JCS SHA-256, no counter/nonce logic is duplicated, and `internal/keys.VerifyAndRecordAssertion` is the shared verification/counter recorder (single-use nonce, accepted `credential.asserted`, recorded `credential.counter_regression` without auto-revoke). `createEnrollInvite` remains a `501` stub for a later task; host lost-keys recovery CLI is deferred to M5.
 - **The reconciler** (`internal/ingest.Reconciler`) polls open PRs per gated
   repo with `If-None-Match`/ETag caching (a 304 does not count against the
   rate limit). It re-ingests a PR whose latest snapshot head/base moved, whose
@@ -720,6 +720,40 @@ and agents can do everything except the act that needs a key.
   every change waits for `change_delay_seconds` (0/omitted = no delay);
   classifier, cancel and alerts are deferred to M6 per #46. No UI screens
   (#59), no signer changes, no release changes (#56).
+- **Built in #61 (spec in [`docs/spec/mds3-attestation.md`](spec/mds3-attestation.md)):**
+  offline FIDO MDS3 verification and the AAGUID allowlist enrollment gate.
+  The app-only, stdlib-only `internal/mds3` package verifies the unmodified
+  operator-bundled BLOB at the new non-secret setting
+  `MC_MDS3_METADATA` against pinned GlobalSign Root R46 (strict compact JWS
+  with ES256/RS256 only, x5c chain, duplicate-free JSON, `legalHeader`/`no`/
+  `nextUpdate` strictly after the verification clock, lowercase 32-hex
+  AAGUID entries with matching metadataStatement AAGUIDs; non-AAGUID U2F/UAF
+  entries are ignored when indexing and an empty parsed
+  `attestationRootCertificates` array stays a known entry whose direct
+  attestation fails closed with `ErrAttestationChain`; no `net/http`, no
+  download/refresh and no committed FIDO metadata), checks latest entry
+  status refusals (`REVOKED`/`RETIRED`/compromise/`USER_VERIFICATION_BYPASS`/
+  unknown/missing fail closed; mixed dated/undated status reports are
+  malformed), and verifies packed x5c direct attestation (signature over
+  `authData ‖ sha256(clientDataJSON)`, non-CA valid leaf with
+  digitalSignature usage, optional non-critical AAGUID extension matching
+  authData, chain through x5c intermediates to the entry's
+  `attestationRootCertificates` at the clock, never system roots) with
+  distinct refusal sentinels. `WebAuthnCreationOptions.attestation` gains the
+  additive policy-gated `direct` enum value (`redeemEnrollInvite` returns
+  `direct` iff the latest verified policy has a non-empty `release.aaguids`,
+  otherwise `none`); `finishEnroll` refuses unlisted AAGUIDs, requires valid
+  metadata/status/direct attestation for allowlisted AAGUIDs known in MDS3,
+  lets explicitly allowlisted unknown AAGUIDs pass per decision 9, fails
+  closed on missing/tampered/expired metadata with a non-empty allowlist and
+  needs no metadata for an empty allowlist; every refusal is `403 forbidden`,
+  writes no events and leaves invite/challenge unconsumed. Settings and
+  `mc dev` pass `MC_MDS3_METADATA` to serve; `cmd/mc` wires
+  `mds3.NewVerifier(MC_MDS3_METADATA, PinnedRoots())`; no event payload,
+  signer or engine changes; `api-gen`/`web-api-gen` and `docs/spec/api.md`
+  regenerated/updated; S-61-1/S-61-2 tests in `internal/mds3`,
+  `internal/enroll`, `internal/api/httpapi` and `internal/webauthn/webauthntest`
+  use synthetic fixtures and injected roots only.
 
 ## GitHub, ghfake and doctor
 
@@ -895,9 +929,11 @@ exact action, checked by the app and again by the signer.
 - **Libraries:** go-webauthn handles registration in the app and is the
   test-only cross-check oracle; assertions are verified by the stdlib-only
   `internal/webauthn` package shared by the app and the signer (the signer
-  links no go-webauthn or CBOR). A thin TypeScript wrapper runs in the
-  browser. User verification is required (PIN or touch); credentials are
-  discoverable, so sign-in needs no username.
+  links no go-webauthn or CBOR). Offline FIDO MDS3 verification lives in the
+  app-only, stdlib-only `internal/mds3` package (no `net/http`, no new
+  dependency); the signer links neither it nor go-webauthn/CBOR. A thin
+  TypeScript wrapper runs in the browser. User verification is required (PIN
+  or touch); credentials are discoverable, so sign-in needs no username.
 - **The RP ID is the gate's hostname, fixed at init.** Changing it means
   re-enrolling every key, so init asks once and warns. WebAuthn needs HTTPS:
   `tailscale serve`, or Caddy with a DNS-01 certificate. The immutable
@@ -917,7 +953,9 @@ exact action, checked by the app and again by the signer.
 - **Hardware key or passkey is read from the authenticator, not trusted.**
   Synced passkeys set the backup-eligible flag; hardware keys don't. "Hardware
   keys only" requires the flag off, plus an optional allowlist of key models
-  (AAGUIDs) checked against FIDO MDS3, bundled offline in the image.
+  (AAGUIDs) checked against FIDO MDS3, bundled offline in the image at the
+  operator-configured `MC_MDS3_METADATA` path; no FIDO metadata is committed
+  to the repo (#61).
 - **What a release signs:** `sha256(JCS({action, org, repo, pr, head, base,
   decision, policy_hash, nonce, expires}))`. The screen shows the same fields;
   the sign counter is checked (0 means the authenticator keeps none).
@@ -970,8 +1008,9 @@ exact action, checked by the app and again by the signer.
   the complete decision), user verification, backup-eligible refused unless
   policy allows synced passkeys, the AAGUID allowlist (membership only: a
   listed AAGUID passes, a non-empty allowlist refuses unlisted AAGUIDs, and an
-  empty allowlist allows any AAGUID subject to the backup-flag policy; MDS3
-  bundling is not in this task), approver membership,
+  empty allowlist allows any AAGUID subject to the backup-flag policy; offline
+  MDS3 attestation is an enrollment-time gate in #61, while the engine and
+  signer stay membership-only), approver membership,
   the initiator rule unless the team turns it off (which refuses every release
   with `initiators_incomplete` when the snapshot's initiator list is
   incomplete); and enough distinct people, where two keys of one person count
@@ -1052,6 +1091,53 @@ exact action, checked by the app and again by the signer.
   recovery CLI is deferred to M5; `createEnrollInvite` stays a stub for
   #55/#58. `internal/keys.VerifyAndRecordAssertion` is the one shared
   assertion verification/counter path for sign-in and enrollment.
+- **Offline MDS3 attestation (#61, spec in
+  [`docs/spec/mds3-attestation.md`](spec/mds3-attestation.md)):** the
+  app-only, stdlib-only `internal/mds3` package verifies the operator-bundled
+  FIDO MDS3 BLOB at `MC_MDS3_METADATA` offline (reads once, no network or
+  HTTP import, no runtime download or refresh; no FIDO metadata or vendor
+  data committed, because of the FIDO Metadata Usage Terms). The JWS trust
+  anchor is pinned in source to GlobalSign Root R46 with no override env or
+  flag; tests inject synthetic roots. Verification is strict compact JWS
+  (`ES256`/`RS256` only, rejecting `none`/HMAC/unknown, duplicate JSON keys,
+  unexpected headers), verified x5c chain to the pinned root, non-empty
+  `legalHeader`, `no >= 1`, `nextUpdate` strictly after the verification
+  clock, indexed lowercase 32-hex AAGUID entries with matching
+  metadataStatement AAGUIDs (real MDS3 entries without a payload `aaguid`
+  are ignored when indexing; an entry with an empty
+  `attestationRootCertificates` array stays known with an empty root pool so
+  `VerifyAttestation` fails closed with `ErrAttestationChain` instead of
+  falling back to decision 9). The latest status report (selected by
+  `effectiveDate`; later array item on a tie; an entry with more than one
+  report must date every report and a mixed dated/undated list is
+  `ErrMetadataMalformed`, while a sole undated report is used as-is) must be
+  a known MDS3 status and
+  not `REVOKED`, `RETIRED`, `ATTESTATION_KEY_COMPROMISE`,
+  `USER_KEY_REMOTE_COMPROMISE`, `USER_KEY_PHYSICAL_COMPROMISE` or
+  `USER_VERIFICATION_BYPASS` (missing, unknown and refused statuses fail
+  closed; no certification-level policy in v0.1). The pinned GlobalSign Root
+  R46 anchor is general-purpose with no leaf identity pin, and no offline
+  CRL/OCSP is checked: accepted v0.1 residual risk, recorded in the spec.
+  Direct attestation requires `fmt: packed` with non-empty `x5c` and
+  `alg` ES256/RS256, signature over `authData ‖ sha256(clientDataJSON)` by a
+  non-CA valid leaf certificate, optional non-critical AAGUID extension
+  matching the authData AAGUID, and a chain through `x5c` intermediates to one
+  of the entry's `attestationRootCertificates` at the verification clock using
+  `x509` (never system roots). `redeemEnrollInvite` returns
+  `WebAuthnCreationOptions.attestation: direct` only when the verified policy
+  has a non-empty `release.aaguids` allowlist, otherwise `none`. In the
+  enrollment write transaction, `finishEnroll` refuses unlisted AAGUIDs,
+  requires valid metadata and entry status plus verified direct packed x5c
+  attestation for allowlisted AAGUIDs known in MDS3, lets explicitly
+  allowlisted unknown AAGUIDs pass per decision 9, fails closed on
+  missing/unreadable/tampered/expired metadata with a non-empty allowlist
+  before entry lookup, and needs no metadata when the allowlist is empty. All
+  refusals are `403 forbidden`, write no events and leave invite and challenge
+  unconsumed. No event types/payloads, signer or engine release semantics
+  change; the bootstrap first key and pre-existing credentials are not
+  retroactively attested; no bypass flag or env exists. Settings read
+  `MC_MDS3_METADATA` (non-secret path, passed to `mc dev` serve) and `mc serve`
+  wires the verifier into `httpapi.Options`/`enroll.Options`.
 - **Governance block:** `engine.Policy` gains an optional `governance` object
   (`admins`, `admin_quorum`, `enrollment_delay_seconds`, `change_delay_seconds`)
   matching `PolicyDocument`. It is omitted unless set so existing policy bytes
@@ -1069,8 +1155,11 @@ exact action, checked by the app and again by the signer.
   is never trusted. OIDC SSO arrives in v0.3.
 - **Tests** use a Go software authenticator
   (`internal/webauthn/webauthntest`, stdlib only, test-only and never linked
-  by `cmd/mc`) that makes real `none`/`packed` registrations and signed
-  assertions with controllable flags, counter, origin and challenge; a
+  by `cmd/mc`) that makes real `none`/`packed` and packed x5c
+  direct-attestation registrations with a configurable synthetic certificate
+  chain and signing key, plus signed assertions with controllable flags,
+  counter, origin and challenge; `internal/mds3/mds3test` builds synthetic
+  metadata BLOBs and chains with injected trust roots only (#61); a
   test-only cross-check runs a mutation corpus and committed fixed vectors
   (`internal/webauthn/testdata/assertions.json`) through both the verifier
   and go-webauthn, documenting where go-webauthn is more lenient. Chrome's
@@ -1397,10 +1486,13 @@ variables and print a ready line.
   `devstacktest` find ports only through this file.
 - **Role settings:** `internal/settings` defines the non-secret settings roles
   read from env: `MC_DATABASE_URL`, `MC_LISTEN_ADDR`, `MC_GITHUB_API_URL`,
-  `MC_GITHUB_WEB_URL`, `MC_SIGNER_URL`, `MC_SECRETS_DIR`, `MC_AGE_IDENTITY_FILE`
-  and `MC_GITHUB_APP_ID`. `MC_GITHUB_WEB_URL` is given to serve as the
-  ghfake web root; it is validated like the API URL with plain http allowed
-  only for localhost/loopback. A child's environment is an allowlist only: `PATH`,
+  `MC_GITHUB_WEB_URL`, `MC_SIGNER_URL`, `MC_SECRETS_DIR`, `MC_AGE_IDENTITY_FILE`,
+  `MC_GITHUB_APP_ID` and `MC_MDS3_METADATA`. `MC_GITHUB_WEB_URL` is given to
+  serve as the ghfake web root; it is validated like the API URL with plain
+  http allowed only for localhost/loopback. `MC_MDS3_METADATA` is the optional
+  non-secret path to the operator-bundled offline FIDO MDS3 BLOB passed only
+  to serve (empty = none configured; no runtime download or refresh; see
+  [`docs/spec/mds3-attestation.md`](spec/mds3-attestation.md)). A child's environment is an allowlist only: `PATH`,
   `HOME`, `TMPDIR`, `LANG`, `XDG_RUNTIME_DIR`, `XDG_CACHE_HOME`, plus the
   `MC_*` settings for that role. The supervisor's own environment (tokens,
   model keys) is never inherited, and no secret goes in env or argv. On start
@@ -1711,6 +1803,19 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
   typecheck `e2e/web` and install no browser. When Actions e2e runs arrive in
   M4, cache or install the pinned revision 1260 or adjust the pin with the
   Playwright upgrade.
+- **Offline MDS3 bundling resolved (#61); refresh and license terms are
+  operational:** the public repo commits no FIDO metadata and has no download
+  script; the operator/build pipeline accepts the FIDO Metadata Usage Terms,
+  places an unmodified MDS3 BLOB at `MC_MDS3_METADATA`, and must refresh it
+  before `nextUpdate` (expired metadata fails closed when an allowlist
+  applies). Decide later whether external image-build tooling should remind
+  or verify the bundled file's freshness.
+- **MDS3 certification-level policy and non-packed attestation formats:**
+  v0.1 refuses revoked/compromised/bypass/unknown statuses and requires a
+  direct packed x5c attestation for allowlisted AAGUIDs known in MDS3, without
+  a certification-level policy (for example requiring `FIDO_CERTIFIED_L1` or
+  above) and without other formats (fido-u2f, tpm, apple, android-key, ECDAA).
+  Revisit post-v0.1 with real hardware-key coverage.
 
 ## Change log
 
@@ -1718,6 +1823,8 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-21 | Offline MDS3 fix round 1 (#61): `internal/mds3` ignores MDS3 entries without a payload `aaguid` (U2F/UAF `attestationCertificateKeyIdentifiers`/`aaid`) when indexing AAGUIDs, and parses an AAGUID entry with an empty `attestationRootCertificates` array as a known entry with an empty root pool so `VerifyAttestation` fails closed with `ErrAttestationChain` (never unknown/decision 9); duplicate AAGUIDs, metadataStatement AAGUID mismatch, missing root certificates field and malformed certificates stay strict. Status reports: when an entry has more than one report every report must carry `effectiveDate` (a mixed dated/undated list is `ErrMetadataMalformed`; a sole undated report is used as-is) so an undated report can never override a refused status. Documented the exact 32-lowercase-hex `release.aaguids` format (no UUID/uppercase normalization) and the accepted v0.1 trust-anchor/CRL/OCSP residual risk in `docs/spec/mds3-attestation.md`, `docs/spec/api.md` and the design; synthetic tests cover the real mixed-entry BLOB shape and cross-signed root chain (leaf → intermediate → cross-signed root) in JWS and attestation `x5c`, plus the undated-report cases | #82 review round 1 blocking finding B1: the parser rejected every real unmodified FIDO MDS3 BLOB as malformed (173 non-AAGUID entries, 47 empty-root entries), breaking operator-bundled metadata for non-empty allowlists; minor m1 undated status ordering, m2 implicit allowlist format and m3 trust-anchor scope documented |
+| 2026-12-20 | Offline FIDO MDS3 verification and AAGUID allowlist enrollment gate (#61): new app-only stdlib-only `internal/mds3` (strict compact JWS `ES256`/`RS256` against pinned GlobalSign Root R46, x5c chain at the verification clock, duplicate-free JSON, `legalHeader`/`no`/`nextUpdate` strictly after the clock, 32-hex AAGUID index with matching metadataStatement AAGUIDs and non-empty parsed `attestationRootCertificates`; latest status report refuses `REVOKED`/`RETIRED`/compromise/`USER_VERIFICATION_BYPASS`/unknown/missing; packed x5c direct attestation checks signature over `authData ‖ sha256(clientDataJSON)`, non-CA valid leaf with digitalSignature usage, optional non-critical AAGUID extension matching authData, chain through x5c intermediates to entry roots with `x509`, never system roots; no `net/http`, no download/refresh, no committed FIDO data), new `MC_MDS3_METADATA` non-secret path setting read by serve and forwarded to `mc dev` children, `httpapi.Options.MDS3`/`enroll.Options.MDS3` wiring, `redeemEnrollInvite` returns additive `WebAuthnCreationOptions.attestation: direct` only when the verified policy has a non-empty `release.aaguids` allowlist (otherwise `none`), `finishEnroll` gate (unlisted `403 forbidden`; known allowlisted requires valid metadata/status and direct packed x5c; explicitly allowlisted unknown passes per decision 9; missing/tampered/expired metadata fails closed with a non-empty allowlist; empty allowlist needs no metadata; all refusals `403 forbidden`, no events, invite/challenge unconsumed), `webauthntest` packed x5c emission with synthetic chain/key, `mds3test` synthetic fixture helper, regenerated `apigen`/`schema.d.ts`, new `docs/spec/mds3-attestation.md`, updated `docs/spec/api.md`/`key-events.md`/`webauthn-assertion.md` and technical design; S-61-1/S-61-2 tests in `internal/mds3`, `internal/enroll`, `internal/api/httpapi`, `internal/webauthn/webauthntest`; no event/signer/engine changes | #61 plan accepted by coordinator: license-compatible offline bundling (no FIDO metadata committed; operator bundles unmodified BLOB at `MC_MDS3_METADATA`; synthetic tests + injected roots), additive policy-gated `direct` enum approved through #46, strict app-only verifier and fail-closed enrollment semantics; no `needs-abdul`, bypass, secrets or network path |
 | 2026-12-20 | Proposals (#58): typed signed `engine.ProposalAction` (`action`, `org`, `base_policy_hash`, `applies_at`, `nonce`, `expires`, type fields `policy_hash`/`github_login`+`roles`/`person_id`/`credential_id`), `Digest()` and `Policy.ChangeDelay()`; new `internal/proposals` package (ids, request/digest/display, drafts, writer, projectors, verified loader with WebAuthn + base-policy checks, atomic apply, periodic sweeper, River `proposals.sweep` args/worker) and strict proposal decoders/loaders in `internal/facts` (`ProposalCreated`, `ProposalApproved`, `ProposalApplied`, `ProposalSuperseded`, `PersonsWithRole`); migration `00018_proposals.sql` adds rebuildable `proposals` and `proposal_approvals` projections (`mc_app` SELECT/INSERT/UPDATE and SELECT/INSERT, no DELETE; `mc_signer` and `PUBLIC` no grants) and `docs/spec/proposal-events.md`; app-only `proposal.created`/`approved`/`applied`/`superseded` facts (digest/display recomputed from stored facts; created carries full new policy for `policy.change`); four proposal API operations backed (create with strict `{action}` body, server-computed org/base/applies_at/expires/nonce/digest/display/approve_url, open duplicate 200, stale/expired same-action supersede, idempotency key on `proposal.created`, list cursor/status including derived expired, get, approve session + fresh assertion via shared `keys.VerifyAndRecordAssertion` purpose `proposal`, admin quorum distinct people, initiator/synced/AAGUID/usable_after/revoked/expired/stale refusals, replay conflict, counter regression recorded/refused); apply commits effect (`policy.version`/`person.added`/`credential.revoked` or marker only for `key.enroll`) + `proposal.applied` + stale-base supersedes atomically, immediate at `applies_at` or via periodic `proposals.sweep` on serve/worker log projectors; 19 backed / 3 stubs; S-58-1..3 tests in `internal/engine`, `internal/facts`, `internal/proposals`, `internal/api`, `internal/api/httpapi` and `cmd/mc` | #58 plan accepted by the coordinator after #54/#56 merged: reuses #54's governance block and migration numbering beyond 00017, #56's assertion/session shared plumbing, `keys.VerifyAndRecordAssertion` and `internal/webauthn`; strict reading of #46 delays every change in M2 (`applies_at` in model/digest) with classifier/cancel/alerts deferred M6, zero/omitted delay off, admin quorum 0/unset = all effective admins per #54 docs, app-only approval verification with approvals recorded for later signer verification; no UI (#59), release (#56), bypass, secrets or `needs-abdul` decisions |
 | 2026-12-20 | Proposals (#58) fix round 1: install-once policy hashes (create refuses current or historical policy hash with 409 invalid_state; apply treats a stored duplicate hash as a precondition supersede) and verified new-policy governance admins at create/apply; sweep isolates each proposal in a savepoint and joins row/org errors so one failing row never starves later proposals or orgs; verified proposal loader uses verified `person.added` facts cross-checked with `persons` projections bounded to `created_seq` (replay-safe) for admin/quorum instead of raw unverified SQL; applied `person.add` roles must equal the signed action roles; exact server clock (`applies_at`/`expires`) enforced in writer, projector and verified loader; approve `Idempotency-Key` wording clarified as validated but not replayed; S-58 tests add tamper, policy reuse, precondition and sweep-isolation regressions | #58 fresh review round 1: 2 blocking (policy revert collision and poisoned sweep; unverified person facts and applied roles in the verified loader) and 4 minor findings; no design/UX change or bypass |
 | 2026-12-20 | Action-scoped release expiry fix round 1 (#56): `internal/release.Verify` still verifies every record's crypto and facts (tampered, malformed or revoked facts fail closed) but omits actions with `now > expires` from its releases instead of failing the whole set, so an expired action can never count and cannot poison fresh create/approve/combine/view or signer settle for the same decision; `docs/technical-design.md` Data model names `release_requests` and the transient `api_idempotency` exception; regression tests cover pre-expiry approval then expiry (old GET `expired`, fresh create 201 with new id/nonce/expires, old+fresh signatures never add, fresh quorum flips combine, signer never succeeds on expired action) and tampered expired facts still fail closed | #79 review blocking finding: an expired request with an approval made every later create/approve/combine for the decision return `500 chain_invalid`; expiry must be action-scoped per S-56-1 while still failing closed on bad facts and never counting expired actions |

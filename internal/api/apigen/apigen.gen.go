@@ -502,12 +502,15 @@ func (e WebAuthnAttestationTransports) Valid() bool {
 
 // Defines values for WebAuthnCreationOptionsAttestation.
 const (
-	None WebAuthnCreationOptionsAttestation = "none"
+	Direct WebAuthnCreationOptionsAttestation = "direct"
+	None   WebAuthnCreationOptionsAttestation = "none"
 )
 
 // Valid indicates whether the value is a known member of the WebAuthnCreationOptionsAttestation enum.
 func (e WebAuthnCreationOptionsAttestation) Valid() bool {
 	switch e {
+	case Direct:
+		return true
 	case None:
 		return true
 	default:

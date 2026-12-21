@@ -22,6 +22,7 @@ const (
 	EnvSecretsDir      = "MC_SECRETS_DIR"
 	EnvAgeIdentityFile = "MC_AGE_IDENTITY_FILE"
 	EnvGitHubAppID     = "MC_GITHUB_APP_ID"
+	EnvMDS3Metadata    = "MC_MDS3_METADATA"
 )
 
 // Settings is the non-secret deployment configuration for one role. Every
@@ -35,6 +36,7 @@ type Settings struct {
 	SecretsDir      string // MC_SECRETS_DIR: directory holding the role's SOPS file
 	AgeIdentityFile string // MC_AGE_IDENTITY_FILE: path to the age identity used to decrypt it
 	GitHubAppID     string // MC_GITHUB_APP_ID: GitHub App id for the signer's JWTs
+	MDS3Metadata    string // MC_MDS3_METADATA: operator-bundled offline FIDO MDS3 BLOB path
 }
 
 // ValidateGitHubWebURL validates a GitHub web base URL for OAuth. It must be
@@ -88,6 +90,7 @@ func Load(lookup func(string) string) Settings {
 		SecretsDir:      lookup(EnvSecretsDir),
 		AgeIdentityFile: lookup(EnvAgeIdentityFile),
 		GitHubAppID:     lookup(EnvGitHubAppID),
+		MDS3Metadata:    lookup(EnvMDS3Metadata),
 	}
 }
 
@@ -103,6 +106,7 @@ func (s Settings) Environ() []string {
 		EnvSecretsDir + "=" + s.SecretsDir,
 		EnvAgeIdentityFile + "=" + s.AgeIdentityFile,
 		EnvGitHubAppID + "=" + s.GitHubAppID,
+		EnvMDS3Metadata + "=" + s.MDS3Metadata,
 	}
 	values := map[string]string{
 		EnvDatabaseURL:     s.DatabaseURL,
@@ -113,6 +117,7 @@ func (s Settings) Environ() []string {
 		EnvSecretsDir:      s.SecretsDir,
 		EnvAgeIdentityFile: s.AgeIdentityFile,
 		EnvGitHubAppID:     s.GitHubAppID,
+		EnvMDS3Metadata:    s.MDS3Metadata,
 	}
 	out := make([]string, 0, len(entries))
 	for _, entry := range entries {

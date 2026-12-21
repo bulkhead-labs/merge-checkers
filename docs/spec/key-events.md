@@ -264,6 +264,15 @@ and leaves the tables empty after rollback.
   events): `mc_app` has SELECT/INSERT/UPDATE only, no DELETE, and `mc_signer`
   has no privileges. The plaintext invite token never appears in an event,
   projection or log.
+- Offline FIDO MDS3 attestation verification (#61,
+  [`mds3-attestation.md`](mds3-attestation.md)) is an enrollment-time gate
+  before `credential.enrolled`: when the verified policy has a non-empty
+  `release.aaguids` allowlist, an unlisted AAGUID or a failed/missing metadata
+  or direct packed x5c attestation check returns `403 forbidden`, writes no
+  events and leaves the invite and challenge unconsumed. No event types or
+  payload fields change; `credential.enrolled` still carries the AAGUID and
+  backup-eligible flag, and the signer still checks the allowlist by log
+  membership only.
 
 ## Release approval notes (#56)
 

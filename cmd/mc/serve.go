@@ -21,6 +21,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/flow"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
 	"github.com/bulkhead-labs/merge-checkers/internal/keys"
+	"github.com/bulkhead-labs/merge-checkers/internal/mds3"
 	"github.com/bulkhead-labs/merge-checkers/internal/proposals"
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
 	"github.com/bulkhead-labs/merge-checkers/internal/release"
@@ -264,6 +265,7 @@ func runServeRole(ctx context.Context, s settings.Settings, stdout io.Writer) er
 	httpOpts := httpapi.DefaultOptions()
 	httpOpts.OAuth = oauthClient
 	httpOpts.Producer = producer
+	httpOpts.MDS3 = mds3.NewVerifier(s.MDS3Metadata, mds3.PinnedRoots())
 	apiHandler := httpapi.NewServer(pool, httpOpts).Handler()
 	root := serveRootHandler(apiHandler, manager)
 

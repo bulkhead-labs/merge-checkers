@@ -110,6 +110,7 @@ func TestS_24_4_DevstackOnlyFromCmdMcAndSettingsHasNoSecrets(t *testing.T) {
 		"SecretsDir":      true,
 		"AgeIdentityFile": true,
 		"GitHubAppID":     true,
+		"MDS3Metadata":    true,
 	}
 	foundStruct := false
 	for _, decl := range file.Decls {

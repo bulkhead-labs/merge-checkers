@@ -682,7 +682,7 @@ export interface components {
             user_display_name: string;
             timeout_ms: number;
             /** @enum {string} */
-            attestation: "none";
+            attestation: "none" | "direct";
             /** @enum {string} */
             resident_key: "required";
             /** @enum {string} */
