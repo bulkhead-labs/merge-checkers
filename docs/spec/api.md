@@ -349,8 +349,9 @@ JCS digest), server-rendered defensive `display` text and `approve_url`
 (origin-relative `/release-requests/{release_request_id}` for #56 and
 `/proposals/{proposal_id}` for #58, served by UI #59 at `/holds`,
 `/prs/{owner}/{repo}/{number}` and `/release-requests/{request_id}` for the
-release screens; the UI accepts only same-origin known `approve_url` paths and
-falls back to `/release-requests/{id}`/`/proposals/{id}`). A person opens
+release screens and `/proposals/{proposal_id}` for the proposal approval
+screen; the UI accepts only same-origin known `approve_url` paths and falls
+back to `/release-requests/{id}`/`/proposals/{id}`). A person opens
 `approve_url`, reads, and sends `{"assertion": WebAuthnAssertion}` to
 `approveReleaseRequest` / `approveProposal` with a session and a fresh WebAuthn
 assertion over the server-computed digest. The action is never

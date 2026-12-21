@@ -8,6 +8,7 @@ import {
   type PRContent,
   type PRDetail,
   type PRSummary,
+  type Proposal,
   type ReleaseRequest,
   type Session,
   type WebAuthnAssertion,
@@ -412,5 +413,40 @@ export async function approveReleaseRequestFlow(
     });
   } catch (error) {
     throw toFlowError(error, "Release approval failed. Try again.");
+  }
+}
+
+/** Loads one proposal. */
+export async function loadProposal(
+  proposalId: string,
+  deps: { client: ApiClient },
+): Promise<Proposal> {
+  try {
+    return await deps.client.get("/proposals/{proposal_id}", {
+      params: { proposal_id: proposalId },
+    });
+  } catch (error) {
+    throw toFlowError(error, "Could not load this proposal.");
+  }
+}
+
+/**
+ * Requests a fresh WebAuthn assertion over the proposal digest (UV required,
+ * session credential hint when remembered, otherwise discoverable) and posts
+ * only {assertion} to approve it.
+ */
+export async function approveProposalFlow(
+  proposal: Proposal,
+  deps: FlowDeps,
+  rpId?: string,
+): Promise<Proposal> {
+  try {
+    const assertion = await freshAssertionForDigest(proposal.digest, deps, rpId);
+    return await deps.client.post("/proposals/{proposal_id}/approve", {
+      params: { proposal_id: proposal.proposal_id },
+      body: { assertion },
+    });
+  } catch (error) {
+    throw toFlowError(error, "Proposal approval failed. Try again.");
   }
 }

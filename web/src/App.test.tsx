@@ -69,7 +69,7 @@ describe("S-59-1 app shell and public/protected routing", () => {
     expect(enrollWithToken).not.toContain("A".repeat(43));
   });
 
-  it("shows a plain not-found and PR 2 screens while the proposal placeholder remains", () => {
+  it("shows a plain not-found and the PR 2 and PR 3 screens", () => {
     const notFound = renderToStaticMarkup(<App initialPath="/nope" initialSession={null} />);
     expect(notFound).toContain('data-testid="not-found"');
     expect(notFound).not.toContain('data-testid="sign-in-button"');
@@ -94,8 +94,9 @@ describe("S-59-1 app shell and public/protected routing", () => {
     const proposal = renderToStaticMarkup(
       <App initialPath={`/proposals/prp_${"a".repeat(32)}`} initialSession={session} />,
     );
-    expect(proposal).toContain('data-testid="not-built"');
-    expect(proposal).not.toContain('data-testid="proposal"');
+    expect(proposal).toContain('data-testid="proposal"');
+    expect(proposal).toContain("Loading proposal");
+    expect(proposal).not.toContain("not-built");
   });
 
   it("shows the Holds navigation link and redirects home to /holds", () => {

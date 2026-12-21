@@ -29,6 +29,9 @@ export type DecisionRun = components["schemas"]["DecisionRun"];
 export type Reason = components["schemas"]["Reason"];
 export type ReleaseRequest = components["schemas"]["ReleaseRequest"];
 export type ReleaseAction = components["schemas"]["ReleaseAction"];
+export type Proposal = components["schemas"]["Proposal"];
+export type ProposalSummary = components["schemas"]["ProposalSummary"];
+export type ProposalAction = components["schemas"]["ProposalAction"];
 export type Approval = components["schemas"]["Approval"];
 export type QuorumState = components["schemas"]["QuorumState"];
 

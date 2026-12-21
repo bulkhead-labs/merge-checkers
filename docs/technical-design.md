@@ -12,12 +12,12 @@ v0.1 is designed and its M1 walking skeleton is built.
 
 | Area | Status | In v0.1 |
 | --- | --- | --- |
-| [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first; UI scaffold in `web/` with pinned deps, committed openapi-typescript types, typed fetch client, embedded placeholder and CSP headers; UI foundation with routes, sign-in, enroll, My keys, Holds, PR detail and release confirmation screens plus the read-only `getPRContent` endpoint (#59); Playwright 1.66.1 harness in `e2e/web/` (Chromium revision 1260) with Go `e2e/stack` bridge, virtual-authenticator spike and S-54 browser enrollment; shared `internal/enroll` bootstrap/enrollment service |
+| [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first; UI scaffold in `web/` with pinned deps, committed openapi-typescript types, typed fetch client, embedded placeholder and CSP headers; UI foundation with routes, sign-in, enroll, My keys, Holds, PR detail, release confirmation and proposal approval screens plus the read-only `getPRContent` endpoint (#59); Playwright 1.66.1 harness in `e2e/web/` (Chromium revision 1260) with Go `e2e/stack` bridge, virtual-authenticator spike and S-54 browser enrollment; shared `internal/enroll` bootstrap/enrollment service |
 | [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key; ingest receiver, reconciler and the M1 flow are wired into `mc serve` and `mc worker`; signer WebAuthn release verifier built (#57) and extracted into the shared `internal/release` verifier used by app and signer; release requests/approvals, `decision.combine` release verification and settle-on-flip built (#56) |
 | [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store and M1 flow projections built; key event model and people/credential/session projections built (#53); transient enrollment invites/challenges migration `00016_enrollment.sql` (#54); `release_requests` projection + transient `api_idempotency` migration `00017_release_requests.sql` (#56); `proposals`/`proposal_approvals` projections migration `00018_proposals.sql` and app-only proposal facts (#58); River schema in goose |
 | [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE + JSON events, PR/decision/content read endpoints, full M2 `/v1` contract (23 operations, 21 backed incl. discoverable sign-in, sessions, four public enrollment operations, three release-request operations (#56), four proposal operations (#58), `listKeys` and read-only `getPRContent` (#59), bearer+session principals, CSRF/exact Origin, 2 `501 not_implemented` stubs), host-only `mc token` CLI, MCP read and propose; keys never via token |
 | [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake with ingest reads, trees/blobs, reviews, file cap and rate refusal, GitHub App user sign-in (OAuth + PKCE, `GET /user`, revoke), enrollment GitHub link via `MC_GITHUB_WEB_URL` and app OAuth secrets (#54), doctor report; `mc demo` built from a checkout |
-| [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, release bound to one commit; key event model, projections and `key-events` spec built (#53); signer `WebAuthnVerifier` and release assertion facts built (#57), shared with the app in `internal/release` (#56); discoverable WebAuthn sign-in, bounded single-use challenges, sessions, CSRF and kind-aware principals built (#55); bootstrap/enrollment built (#54): `mc init keys` and `mc dev` localhost bootstrap, hashed one-time invites, GitHub App OAuth link, first key zero delay and first policy seed, later keys with existing key or admin quorum, configurable enrollment delay, ES256/P-256 only; release requests and approvals built (#56): policy clock `release.request_ttl_seconds` (default 3600), app-only `release.requested` + `release_requests`, one `credential.asserted` + one `release.recorded` per approval, counter regression refused, nonce replay conflict, shared verifier and engine policy precheck; settings/key proposals built (#58): typed signed `engine.ProposalAction`, server-recomputed digest and defensive display, app-only `proposal.created`/`approved`/`applied`/`superseded` + `proposals`/`proposal_approvals`, admin-quorum approvals with session + fresh assertion, policy-clock lifetime, `applies_at` delay with atomic apply and periodic River `proposals.sweep`; offline FIDO MDS3 attestation verification and AAGUID allowlist enrollment gate built (#61): app-only stdlib-only `internal/mds3` (no `net/http`, no committed FIDO data), operator-bundled BLOB at `MC_MDS3_METADATA` verified against pinned GlobalSign Root R46, strict JWS/`nextUpdate`/status checks, direct packed x5c chain/AAGUID-extension verification, policy-gated `attestation: direct` creation options and fail-closed `403 forbidden` enrollment refusals with no events; browser WebAuthn wrapper and text-only sign-in, enroll, My keys, Holds, PR detail and release confirmation UI (#59) |
+| [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, release bound to one commit; key event model, projections and `key-events` spec built (#53); signer `WebAuthnVerifier` and release assertion facts built (#57), shared with the app in `internal/release` (#56); discoverable WebAuthn sign-in, bounded single-use challenges, sessions, CSRF and kind-aware principals built (#55); bootstrap/enrollment built (#54): `mc init keys` and `mc dev` localhost bootstrap, hashed one-time invites, GitHub App OAuth link, first key zero delay and first policy seed, later keys with existing key or admin quorum, configurable enrollment delay, ES256/P-256 only; release requests and approvals built (#56): policy clock `release.request_ttl_seconds` (default 3600), app-only `release.requested` + `release_requests`, one `credential.asserted` + one `release.recorded` per approval, counter regression refused, nonce replay conflict, shared verifier and engine policy precheck; settings/key proposals built (#58): typed signed `engine.ProposalAction`, server-recomputed digest and defensive display, app-only `proposal.created`/`approved`/`applied`/`superseded` + `proposals`/`proposal_approvals`, admin-quorum approvals with session + fresh assertion, policy-clock lifetime, `applies_at` delay with atomic apply and periodic River `proposals.sweep`; offline FIDO MDS3 attestation verification and AAGUID allowlist enrollment gate built (#61): app-only stdlib-only `internal/mds3` (no `net/http`, no committed FIDO data), operator-bundled BLOB at `MC_MDS3_METADATA` verified against pinned GlobalSign Root R46, strict JWS/`nextUpdate`/status checks, direct packed x5c chain/AAGUID-extension verification, policy-gated `attestation: direct` creation options and fail-closed `403 forbidden` enrollment refusals with no events; browser WebAuthn wrapper and text-only sign-in, enroll, My keys, Holds, PR detail, release confirmation and proposal approval UI (#59) |
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
 | [Secrets and boot](#secrets-and-boot) | In progress | SOPS files per service; TPM unattended, passphrase sealed |
 | [Deployment](#deployment) | Planned | compose, locked-down networks, optional gVisor |
@@ -117,8 +117,8 @@ dependency. `web/src/routes.ts` parses `window.location.pathname` and uses
 `/enroll/github/callback`, `/keys`, the protected `/holds`, PR detail
 (`/prs/{owner}/{repo}/{number}`) and release confirmation
 (`/release-requests/{request_id}`) routes built in PR 2, and proposal approval
-(`/proposals/{proposal_id}`) built in PR 3; `/` redirects to `/holds` and
-unknown routes show a plain not-found. `web/src/api/client.ts` is a typed
+(`/proposals/{proposal_id}`, the `approve_url` emitted by #58) built in PR 3;
+`/` redirects to `/holds` and unknown routes show a plain not-found. `web/src/api/client.ts` is a typed
 `get`/`post`/`delete` client over the generated OpenAPI paths (same-origin
 cookie credentials, JSON 200/201 and 204 void responses, optional
 `Idempotency-Key`, `application/problem+json` to `ProblemError`); UI code
@@ -134,11 +134,19 @@ Load more and empty/loading/problem states), PR detail
 (`/prs/{owner}/{repo}/{number}`: parallel `getPR` + `getPRContent`, content 404
 shown as "No recorded input", verdict metadata/findings/reasons/policy/
 history, current/stale warning, release start only when current, recorded,
-complete and valid, held or pending and not passing) and release confirmation
+complete and valid, held or pending and not passing), release confirmation
 (`/release-requests/{request_id}`: exact signed action fields, digest, plain
 display text, quorum, approvals, fresh-assertion approval with 409 refresh,
-403 refusal and 401 session gate) render all untrusted strings (PR title/body,
-diff, findings/output, display text, action fields, problem details) only as
+403 refusal and 401 session gate) and proposal approval
+(`/proposals/{proposal_id}`: action type, status, exact signed action fields
+for all four action types as a labelled table and plain JSON, digest, plain
+display text, UTC applies/expires/created times, quorum and approvals with
+"You", the "applies at … after quorum; awaiting delay" note when approved,
+fresh-assertion approval only while pending with 409 invalid-state refresh,
+409 conflict replay, 403 refusal with a sign-in-with-a-different-key hint and
+401 session gate) render all untrusted strings (PR title/body,
+diff, findings/output, display text, action fields, policy change display,
+problem details) only as
 React text nodes (no HTML sinks, `eval`, inline styles or scripts, all CSS in
 `web/src/styles.css`); the CSP stays exact `default-src 'self';
 frame-ancestors 'none'`. Invite tokens are read only from the URL fragment,
@@ -146,7 +154,8 @@ validated as 43 base64url characters, kept in memory and `sessionStorage`
 across the OAuth redirect, removed from the address bar and never rendered;
 redirected GitHub authorize URLs must be http(s), and API `approve_url`s
 resolve only to same-origin known UI paths with the
-`/release-requests/{id}` fallback. Stable `data-testid` hooks live in
+`/release-requests/{id}`/`/proposals/{id}` fallback. Stable `data-testid`
+hooks live in
 `web/src/testids.ts` for #60; `make check` stays browser-free.
 
 `e2e/web/` is a separate npm project with its own exact-pinned
@@ -859,6 +868,31 @@ and agents can do everything except the act that needs a key.
   and session-credential hint/discoverable fallback, released/waiting state
   updates, 409 refresh, 403 refusal, 401 session gate and two-person quorum).
 
+- **Built in #59, PR 3 (closes #59):** the proposal approval UI at
+  `/proposals/{proposal_id}`, the route already emitted as `approve_url` by
+  #58. `getProposal` renders the action type, status (pending/approved/
+  applied/expired/superseded), the exact signed action fields (`action`, `org`,
+  `base_policy_hash`, `applies_at`, `nonce`, `expires` plus the type fields
+  `policy_hash` for `policy.change`, `github_login`+`roles` for `person.add`,
+  `person_id` for `key.enroll` and `credential_id` for `key.revoke`) as a
+  labelled table and plain JSON `<pre>`, digest in monospace, the server's
+  defensive `display` text as plain text in `<pre>` (no policy HTML
+  re-rendering), UTC applies/expires/created times, quorum
+  (`required_people`, `approved_people`, `satisfied`), approvals with "You"
+  for the session person, and the delay note when approved. While pending it
+  requests a fresh WebAuthn assertion over the digest bytes with UV required
+  (session credential from sign-in as `allowCredentials`, else discoverable),
+  posts only `{assertion}` to `approveProposal`, shows the returned updated
+  proposal (pending/approved/applied, quorum and approvals) and handles `409
+  invalid_state` with refresh, `409 conflict` replay, `403 forbidden` with a
+  refusal and hint to sign in with a different key, and the `401` session gate;
+  a link signs out on the same route so a different key can sign in. No Go,
+  API, OpenAPI, crypto, signer, event or migration changes: 23 operations, 21
+  backed, 2 stubs (`createEnrollInvite`, `revokeKey`) are unchanged, and the
+  proposal operations were already backed by #58. No new npm dependencies,
+  router, state library or UI kit; hostile action/display/approval/problem
+  strings are rendered as React text nodes only and the CSP stays unchanged.
+
 ## GitHub, ghfake and doctor
 
 Each team gets its own GitHub App and one required check; daily development
@@ -1259,7 +1293,13 @@ exact action, checked by the app and again by the signer.
   exact signed action fields, digest, display text, quorum and approvals, posts
   only the fresh assertion over the digest, updates quorum/released state and
   refreshes on 409 with 403/401 handling, supporting two-person quorum across
-  sessions; sign-out failures other than 401 keep the local session so the
+  sessions; proposal approval shows the exact signed action fields for all four
+  action types (table and plain JSON), digest, plain display text, UTC times,
+  quorum and approvals, applies any delay note for approved proposals, posts
+  only the fresh assertion over the digest from the session credential (the
+  server requires the assertion credential to equal the session credential),
+  and handles stale/replay/refusal/session errors plus sign-out to switch keys;
+  sign-out failures other than 401 keep the local session so the
   user can retry, and session-boot failures other than 401 show a retryable
   error instead of the sign-in screen; no router, state library, UI kit or npm dependency is added
   and the CSP stays unchanged.
@@ -1948,6 +1988,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-21 | Proposal approval UI (#59 PR 3 of 3, closes #59): new `web/src/screens/Proposal.tsx` at `/proposals/{proposal_id}` (the #58 `approve_url`) rendering action type, status, the exact signed action fields for all four action types as a labelled table and plain JSON `<pre>`, digest, server plain-text display in `<pre>` (no policy HTML re-rendering), UTC applies/expires/created times, quorum (`required_people`, `approved_people`, `satisfied`), approvals with "You", the authored delay note ("applies at … after quorum; awaiting delay") when approved, fresh-assertion approval over the digest bytes with UV required and session-credential hint/discoverable fallback posting only `{assertion}` to `approveProposal`, updated pending/approved/applied state and quorum on return, 409 invalid_state refresh with message, 409 conflict replay refusal, 403 forbidden refusal with sign-in-with-a-different-key hint, 401 session gate, and same-route sign-out to sign in with another key; new `loadProposal`/`approveProposalFlow` flows, `FieldList` optional `testId`, link-button CSS, stable `proposal*` test ids used; no Go, OpenAPI, crypto, signer, event or migration changes (23 operations, 21 backed, 2 stubs unchanged), no new npm deps, router, state library or UI kit, CSP unchanged; Vitest Proposal render and flows tests prove S-59-1/S-59-2/S-59-3 | #59 plan (DeepSeek fallback) accepted by the coordinator: #59 is three sequential UI PRs on the #51 scaffold; proposals UI is the #46-approved proposal approval screen using the existing #58 proposal operations, with evidence screenshots/recording at 2x on synthetic ghfake data; closes #59 |
 | 2026-12-21 | Release UI and read-only `getPRContent` (#59 PR 2 of 3): additive read operation `GET /v1/prs/{owner}/{repo}/{number}/content` (read bearer or session) backed from verified facts/blobs with manifest strict decode shared with ingest in `internal/prinput`, verified `run.recorded` loader in `internal/facts`, digest/size checks, 64 KiB title/body and run output, 1 MiB diff and 200-finding caps with `*_truncated` flags, U+FFFD replacement for invalid UTF-8, path-rule findings with raw-output fallback, `400`/`401`/`404`/`500 chain_invalid`, `Cache-Control: no-store`, and blob wiring through `api.Options`/`httpapi` (pgblob default)/`mc serve`; 23 operations, 21 backed, 2 stubs (`createEnrollInvite`, `revokeKey`); new `web/` Holds list (`/holds`, `/` now redirects there), PR detail with parallel `getPR`+`getPRContent`, untrusted text-only title/body/diff, verdict/finding/reason/policy/history views and release start rules, and release confirmation showing exact signed action fields/digest/display/quorum/approvals with fresh-assertion approval and 409/403/401 handling; no new npm deps, router, state library, UI kit, tables, events, migrations or bypass | #59 plan (DeepSeek fallback) accepted by the coordinator: `getPRContent` is an additive read-only operation supplying the diff/PR text/findings product.md and the #46-approved PR detail/release screen already require, with no new product decision or flow; three sequential PRs on the #51 scaffold, PR 2 refs #59 |
 | 2026-12-21 | Keys UI fix round 1 (#59 PR 1 of 3): rebased onto `main` after #61/#82 with both `main` and #59 status/change-log entries kept; sign-out and the remembered credential hint are cleared only after `DELETE /v1/session` resolves (401 counts as signed out), so a non-401 sign-out failure keeps the signed-in state and Sign out button for retry; session boot distinguishes 401 (signed out) from other errors and shows a retryable session error instead of the sign-in screen; enrollment success uses neutral immediate-use wording instead of inferring first key from equal timestamps; added session state-machine and non-401 sign-out tests | #84 review round 1: B1 conflict with `main`, B3 fail-open sign-out cleared local state while the server cookie stayed valid, m2 misleading first-key wording on zero-delay later keys, m3 non-401 boot errors treated as signed out |
 | 2026-12-21 | Keys UI foundation and `listKeys` (#59 PR 1 of 3): `GET /v1/keys` backed from verified facts (projection rows cross-checked field-by-field and against `credential.enrolled`/`credential.revoked` and person facts, set cross-check with event subjects, fail closed `500 chain_invalid`; `not_implemented` dropped and `chain_invalid` added to its error list), `listKeys` implemented in the credential table, 20 backed / 2 stubs (`createEnrollInvite`, `revokeKey`); new `web/src/` routes, session manager, typed client `get`/`post`/`delete`, strict base64url helpers, WebAuthn browser wrapper, text-only components and Sign-in, Enroll, My keys screens, stable `data-testid` hooks, source-scan/CSP/dependency guards and S-59 tests; no new npm deps, router, state library or UI kit; no release or proposal screens yet | #59 plan (DeepSeek fallback) accepted by the coordinator: three sequential UI PRs on the #51 scaffold, no product/design change; `listKeys` was already in the #47 contract and `createEnrollInvite`/`revokeKey` stay stubs; additive read-only facts cross-check only, no new events/tables/migrations |

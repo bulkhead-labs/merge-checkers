@@ -3,14 +3,17 @@ import {
   ApiClient,
   type PRDetail,
   type PRSummary,
+  type Proposal,
   type ReleaseRequest,
   type WebAuthnAssertion,
   type WebAuthnAttestation,
 } from "../api/client";
+import { decodeBase64Url } from "../lib/base64url";
 import {
   ENROLL_TOKEN_KEY,
   FlowError,
   SESSION_CREDENTIAL_KEY,
+  approveProposalFlow,
   approveReleaseRequestFlow,
   clearInviteToken,
   errorMessage,
@@ -19,6 +22,7 @@ import {
   httpAuthorizeUrl,
   loadHoldsPage,
   loadPRDetailContent,
+  loadProposal,
   loadReleaseRequest,
   loadSession,
   loadStoredInviteToken,
@@ -36,7 +40,11 @@ import {
   storeInviteToken,
   type StorageLike,
 } from "./flows";
-import { WebAuthnError, type WebAuthnClient } from "./webauthn";
+import {
+  buildFreshAssertionOptions,
+  WebAuthnError,
+  type WebAuthnClient,
+} from "./webauthn";
 
 const TOKEN = "A".repeat(43);
 const PERSON_ID = "per_0123456789abcdef0123456789abcdef";
@@ -727,5 +735,184 @@ describe("S-59-1 release screens data flows", () => {
       ),
     ).rejects.toMatchObject({ name: "FlowError", message: expect.stringContaining("cancelled") });
     expect(neverFetch).not.toHaveBeenCalled();
+  });
+});
+
+function proposalFixture(overrides: Partial<Proposal> = {}): Proposal {
+  const id = "prp_" + "a".repeat(32);
+  return {
+    proposal_id: id,
+    action: {
+      action: "key.enroll",
+      org: "acme",
+      base_policy_hash: "b".repeat(64),
+      applies_at: 1800000000,
+      nonce: "n".repeat(43),
+      expires: 1800086400,
+      person_id: PERSON_ID,
+    } as unknown as Proposal["action"],
+    digest: "A".repeat(43),
+    display: "Settings or key change proposal.",
+    base_policy_hash: "b".repeat(64),
+    applies_at: "2027-01-15T08:00:00Z",
+    expires_at: "2027-01-16T08:00:00Z",
+    created_at: "2026-12-21T12:00:00Z",
+    status: "pending",
+    approvals: [],
+    quorum: { required_people: 1, approved_people: 0, satisfied: false },
+    approve_url: `/proposals/${id}`,
+    ...overrides,
+  };
+}
+
+describe("S-59-1 proposal screens data flows", () => {
+  it("loads a proposal and approves it with a fresh digest assertion", async () => {
+    const proposal = proposalFixture();
+    const approved = proposalFixture({
+      status: "approved",
+      approvals: [
+        {
+          person_id: PERSON_ID,
+          credential_id: CREDENTIAL_ID,
+          signed_at: "2026-12-21T12:05:00Z",
+          seq: 99,
+        },
+      ],
+      quorum: { required_people: 2, approved_people: 1, satisfied: false },
+    });
+    const applied = proposalFixture({
+      status: "applied",
+      quorum: { required_people: 1, approved_people: 1, satisfied: true },
+    });
+    const storage = new MemoryStorage();
+    rememberCredentialId(CREDENTIAL_ID, storage);
+    let approveResponse = approved;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === `/v1/proposals/${proposal.proposal_id}` && (!init?.method || init.method === "GET")) {
+        return jsonResponse(proposal);
+      }
+      if (url === `/v1/proposals/${proposal.proposal_id}/approve` && init?.method === "POST") {
+        expect(init.credentials).toBe("same-origin");
+        expect(JSON.parse(String(init.body))).toEqual({ assertion: ASSERTION });
+        expect(JSON.stringify(init.body)).not.toContain("digest");
+        expect(JSON.stringify(init.body)).not.toContain("action");
+        expect(JSON.stringify(init.body)).not.toContain("proposal");
+        expect(JSON.stringify(init.headers)).not.toContain("Authorization");
+        return jsonResponse(approveResponse);
+      }
+      throw new Error(`unexpected ${init?.method} ${url}`);
+    });
+    const client = new ApiClient({ fetch: fetchMock as unknown as typeof fetch });
+    const webauthn = fakeWebAuthn();
+    expect(await loadProposal(proposal.proposal_id, { client })).toEqual(proposal);
+    const updated = await approveProposalFlow(
+      proposal,
+      { client, webauthn, storage },
+      "gate.example.com",
+    );
+    expect(updated).toEqual(approved);
+    expect(updated.status).toBe("approved");
+    expect(webauthn.freshAssertion).toHaveBeenCalledWith({
+      digest: proposal.digest,
+      rpId: "gate.example.com",
+      credentialId: CREDENTIAL_ID,
+    });
+
+    // A zero-delay approval applies in the same response.
+    approveResponse = applied;
+    const appliedResult = await approveProposalFlow(
+      proposal,
+      { client, webauthn, storage },
+      "gate.example.com",
+    );
+    expect(appliedResult.status).toBe("applied");
+    expect(appliedResult.quorum.satisfied).toBe(true);
+
+    // Without a remembered session credential the wrapper falls back to discoverable.
+    const discoverableWebAuthn = fakeWebAuthn();
+    const noHintClient = new ApiClient({
+      fetch: (async () => jsonResponse(applied)) as unknown as typeof fetch,
+    });
+    await approveProposalFlow(
+      proposal,
+      { client: noHintClient, webauthn: discoverableWebAuthn, storage: new MemoryStorage() },
+      "gate.example.com",
+    );
+    expect(discoverableWebAuthn.freshAssertion).toHaveBeenCalledWith({
+      digest: proposal.digest,
+      rpId: "gate.example.com",
+      credentialId: undefined,
+    });
+
+    // The assertion challenge is the exact digest bytes and UV is required.
+    const browserOptions = buildFreshAssertionOptions({
+      digest: proposal.digest,
+      rpId: "gate.example.com",
+      credentialId: CREDENTIAL_ID,
+    });
+    expect(browserOptions.userVerification).toBe("required");
+    expect(new Uint8Array(browserOptions.challenge as ArrayBuffer)).toEqual(
+      decodeBase64Url(proposal.digest),
+    );
+    expect(browserOptions.allowCredentials).toHaveLength(1);
+    expect(new Uint8Array(browserOptions.allowCredentials![0]!.id as ArrayBuffer)).toEqual(
+      decodeBase64Url(CREDENTIAL_ID),
+    );
+
+    // Failures map to FlowError with status/code and never log assertions.
+    for (const [status, code] of [
+      [409, "invalid_state"],
+      [409, "conflict"],
+      [403, "forbidden"],
+      [401, "unauthenticated"],
+    ] as const) {
+      const failing = new ApiClient({
+        fetch: (async () => problemResponse(status, code, "refused")) as unknown as typeof fetch,
+      });
+      const err = await approveProposalFlow(
+        proposal,
+        { client: failing, webauthn: fakeWebAuthn(), storage: new MemoryStorage() },
+        "gate.example.com",
+      ).catch((error: unknown) => error);
+      expect(err).toBeInstanceOf(FlowError);
+      expect((err as FlowError).status).toBe(status);
+      expect((err as FlowError).code).toBe(code);
+      expect((err as Error).message).not.toContain(ASSERTION.signature);
+    }
+
+    const cancelled = fakeWebAuthn({
+      freshAssertion: vi.fn(async () => {
+        throw new WebAuthnError("cancelled", "The passkey request was cancelled or refused.");
+      }),
+    });
+    const neverFetch = vi.fn(async () => {
+      throw new Error("should not fetch");
+    });
+    await expect(
+      approveProposalFlow(
+        proposal,
+        {
+          client: new ApiClient({ fetch: neverFetch as unknown as typeof fetch }),
+          webauthn: cancelled,
+          storage: new MemoryStorage(),
+        },
+        "gate.example.com",
+      ),
+    ).rejects.toMatchObject({ name: "FlowError", message: expect.stringContaining("cancelled") });
+    expect(neverFetch).not.toHaveBeenCalled();
+  });
+
+  it("maps proposal load and approval problems to FlowError with status and code", async () => {
+    for (const [status, code] of [
+      [401, "unauthenticated"],
+      [404, "not_found"],
+    ] as const) {
+      const failing = new ApiClient({
+        fetch: (async () => problemResponse(status, code, "nope")) as unknown as typeof fetch,
+      });
+      await expect(
+        loadProposal("prp_" + "a".repeat(32), { client: failing }),
+      ).rejects.toMatchObject({ name: "FlowError", status, code });
+    }
   });
 });
