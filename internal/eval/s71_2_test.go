@@ -580,6 +580,16 @@ func TestS_71_2_ReplayLocalMirror(t *testing.T) {
 			{"missing license", func(m map[string]any) { delete(m["repos"].([]any)[0].(map[string]any), "license") }},
 			{"empty license", func(m map[string]any) { m["repos"].([]any)[0].(map[string]any)["license"] = "" }},
 			{"proprietary license", func(m map[string]any) { m["repos"].([]any)[0].(map[string]any)["license"] = "NOASSERTION" }},
+			{"copyleft license", func(m map[string]any) {
+				m["repos"].([]any)[0].(map[string]any)["license"] = "GPL-3.0"
+			}},
+			{"unknown license text", func(m map[string]any) {
+				m["repos"].([]any)[0].(map[string]any)["license"] = "all rights reserved"
+			}},
+			{"wrong-case license", func(m map[string]any) {
+				m["repos"].([]any)[0].(map[string]any)["license"] = "mit"
+			}},
+			{"missing mirror", func(m map[string]any) { delete(m["repos"].([]any)[0].(map[string]any), "mirror") }},
 			{"missing url", func(m map[string]any) { delete(m["repos"].([]any)[0].(map[string]any), "url") }},
 			{"non-public url", func(m map[string]any) {
 				m["repos"].([]any)[0].(map[string]any)["url"] = "https://github.com/testorg/other"
@@ -592,6 +602,12 @@ func TestS_71_2_ReplayLocalMirror(t *testing.T) {
 			{"dot segment mirror", func(m map[string]any) { m["repos"].([]any)[0].(map[string]any)["mirror"] = "a/../b" }},
 			{"duplicate repo", func(m map[string]any) {
 				m["repos"] = append(m["repos"].([]any), defaultReplayAllowEntry("testorg/demo", "other"))
+			}},
+			{"duplicate mirror", func(m map[string]any) {
+				m["repos"] = append(m["repos"].([]any), defaultReplayAllowEntry("testorg/other", "testorg__demo"))
+			}},
+			{"control char mirror", func(m map[string]any) {
+				m["repos"].([]any)[0].(map[string]any)["mirror"] = "a\nb"
 			}},
 			{"bad repo", func(m map[string]any) { m["repos"].([]any)[0].(map[string]any)["repo"] = "not-a-repo" }},
 			{"unknown field", func(m map[string]any) { m["extra"] = true }},
@@ -608,6 +624,32 @@ func TestS_71_2_ReplayLocalMirror(t *testing.T) {
 					t.Errorf("%s: LoadReplayRepos succeeded", tc.name)
 				}
 			})
+		}
+	})
+
+	t.Run("permissive license allowlist", func(t *testing.T) {
+		for lic := range replayAllowedLicenses {
+			m := map[string]any{"v": 1, "repos": []any{defaultReplayAllowEntry("testorg/demo", "testorg__demo")}}
+			m["repos"].([]any)[0].(map[string]any)["license"] = lic
+			path := filepath.Join(t.TempDir(), "repos.json")
+			writeReplayJSON(t, path, m)
+			got, err := LoadReplayRepos(path)
+			if err != nil {
+				t.Errorf("license %q was refused: %v", lic, err)
+				continue
+			}
+			if got.Repos[0].License != lic {
+				t.Errorf("license %q loaded as %q", lic, got.Repos[0].License)
+			}
+		}
+		for _, lic := range []string{"GPL-3.0", "AGPL-3.0-only", "LGPL-2.1", "MPL-2.0", "all rights reserved", "none", "unknown", "proprietary", "mit", "MIT "} {
+			m := map[string]any{"v": 1, "repos": []any{defaultReplayAllowEntry("testorg/demo", "testorg__demo")}}
+			m["repos"].([]any)[0].(map[string]any)["license"] = lic
+			path := filepath.Join(t.TempDir(), "repos.json")
+			writeReplayJSON(t, path, m)
+			if _, err := LoadReplayRepos(path); err == nil {
+				t.Errorf("license %q was accepted", lic)
+			}
 		}
 	})
 
@@ -711,6 +753,83 @@ func TestS_71_2_ReplayLocalMirror(t *testing.T) {
 			t.Errorf("new replay cases = %+v", loaded.Cases)
 		}
 	})
+}
+
+func TestS_71_2_MirrorRootBoundary(t *testing.T) {
+	ctx := context.Background()
+	policy := testPolicy()
+	repo := "testorg/demo"
+
+	outer := t.TempDir()
+	replayGit(t, outer, "init", "-q", "-b", "main")
+	writeReplayFile(t, filepath.Join(outer, "file.txt"), []byte("one\n"))
+	replayGit(t, outer, "add", "-A")
+	replayGit(t, outer, "commit", "-qm", "one")
+	base := replayGit(t, outer, "rev-parse", "HEAD")
+	writeReplayFile(t, filepath.Join(outer, "file.txt"), []byte("two\n"))
+	replayGit(t, outer, "add", "-A")
+	replayGit(t, outer, "commit", "-qm", "two")
+	head := replayGit(t, outer, "rev-parse", "HEAD")
+
+	mirrors := filepath.Join(outer, ".mc", "eval", "repos")
+	if err := os.MkdirAll(filepath.Join(mirrors, "notarepo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSet := func(name, mirrorRel string) string {
+		t.Helper()
+		dir := t.TempDir()
+		writeReplayJSON(t, filepath.Join(dir, "repos.json"), defaultReplayAllowlist(repo, mirrorRel))
+		setPath := filepath.Join(dir, name+".json")
+		writeReplayJSON(t, setPath, replayManifestMap(name, []string{repo},
+			replayCaseMap(repo, 1, base, head)))
+		return setPath
+	}
+
+	// An empty directory inside the outer checkout must not discover the
+	// outer repository through ancestor traversal.
+	outerSet := writeSet("outer", "notarepo")
+	if _, err := LoadReplay(ctx, outerSet, mirrors, 0, policy); err == nil {
+		t.Fatal("empty mirror directory under outer repo was accepted")
+	} else if !strings.Contains(err.Error(), "mirror is not a readable git repository") {
+		t.Errorf("empty mirror error = %v", err)
+	}
+
+	// A .git file pointing at an external repository is refused too.
+	pointed := filepath.Join(mirrors, "pointed")
+	if err := os.MkdirAll(pointed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeReplayFile(t, filepath.Join(pointed, ".git"), []byte("gitdir: "+filepath.Join(outer, ".git")+"\n"))
+	pointedSet := writeSet("pointed", "pointed")
+	if _, err := LoadReplay(ctx, pointedSet, mirrors, 0, policy); err == nil {
+		t.Fatal(".git pointer to external repository was accepted")
+	} else if !strings.Contains(err.Error(), "mirror is not a readable git repository") {
+		t.Errorf(".git pointer error = %v", err)
+	}
+
+	// A non-bare checkout whose own .git directory is the mirror root works.
+	nonbare := filepath.Join(mirrors, "nonbare")
+	replayGit(t, "", "clone", "-q", "--no-tags", outer, nonbare)
+	nonbareSet := writeSet("nonbare", "nonbare")
+	loaded, err := LoadReplay(ctx, nonbareSet, mirrors, 0, policy)
+	if err != nil {
+		t.Fatalf("non-bare mirror was refused: %v", err)
+	}
+	if len(loaded.Cases) != 1 {
+		t.Errorf("non-bare loaded cases = %d", len(loaded.Cases))
+	}
+
+	// A bare mirror whose git dir is the mirror root itself works.
+	bare := filepath.Join(mirrors, "bare")
+	replayGit(t, "", "clone", "-q", "--bare", "--no-tags", outer, bare)
+	bareSet := writeSet("bare", "bare")
+	loaded, err = LoadReplay(ctx, bareSet, mirrors, 0, policy)
+	if err != nil {
+		t.Fatalf("bare mirror was refused: %v", err)
+	}
+	if len(loaded.Cases) != 1 {
+		t.Errorf("bare loaded cases = %d", len(loaded.Cases))
+	}
 }
 
 func strconvContains(data []byte, sub string) bool {

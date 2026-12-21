@@ -557,7 +557,107 @@ func LoadBaseline(path string) (*Baseline, error) {
 		out.Cases = append(out.Cases, bc)
 	}
 	sort.Slice(out.Cases, func(i, j int) bool { return out.Cases[i].ID < out.Cases[j].ID })
+	if err := validateBaselineSemantics(out); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// validateBaselineSemantics rejects schema-valid baselines whose recorded
+// outcomes could not have come from a real report for the baseline's set.
+func validateBaselineSemantics(b *Baseline) error {
+	if b == nil {
+		return fmt.Errorf("eval: nil baseline")
+	}
+	set := ""
+	switch {
+	case b.Config.CorpusHash != "" && b.Config.ReplayHash == "":
+		set = SetSeeded
+	case b.Config.ReplayHash != "" && b.Config.CorpusHash == "":
+		set = SetReplay
+	default:
+		return fmt.Errorf("baseline config must have exactly one of corpus_hash or replay_hash")
+	}
+	if len(b.Cases) == 0 || len(b.Cases) > maxBaselineCases {
+		return fmt.Errorf("baseline cases must have 1..%d entries", maxBaselineCases)
+	}
+	checkIDs := make(map[string]bool, len(b.Config.Checks))
+	for _, ch := range b.Config.Checks {
+		if !validCheckID(ch.ID) || checkIDs[ch.ID] {
+			return fmt.Errorf("baseline config has an invalid or duplicate check id")
+		}
+		checkIDs[ch.ID] = true
+	}
+	seen := make(map[string]bool, len(b.Cases))
+	for i, c := range b.Cases {
+		if !validFixtureCaseID(c.ID) || seen[c.ID] {
+			return fmt.Errorf("baseline cases[%d]: invalid or duplicate case id", i)
+		}
+		seen[c.ID] = true
+		switch c.DecisionOutcome {
+		case "held", "pending", "approved":
+		default:
+			return fmt.Errorf("baseline cases[%d]: invalid decision_outcome %q", i, c.DecisionOutcome)
+		}
+		if len(c.Verdicts) != len(checkIDs) {
+			return fmt.Errorf("baseline cases[%d]: verdicts must cover every configured check", i)
+		}
+		hasError := false
+		hasDeny := false
+		allPass := true
+		for checkID, outcome := range c.Verdicts {
+			if !checkIDs[checkID] {
+				return fmt.Errorf("baseline cases[%d]: unknown check id %q", i, checkID)
+			}
+			switch outcome {
+			case "pass":
+			case "deny":
+				hasDeny = true
+				allPass = false
+			case "grey":
+				allPass = false
+			case "error":
+				hasError = true
+				allPass = false
+			default:
+				return fmt.Errorf("baseline cases[%d]: invalid verdict %q", i, outcome)
+			}
+		}
+		if c.Caught && c.FalsePositive {
+			return fmt.Errorf("baseline cases[%d]: case cannot be both caught and a false positive", i)
+		}
+		// Any error verdict holds the decision in engine.Decide.
+		if hasError && c.DecisionOutcome != "held" {
+			return fmt.Errorf("baseline cases[%d]: error verdict requires decision_outcome held", i)
+		}
+		if set == SetSeeded {
+			if c.FalsePositive {
+				return fmt.Errorf("baseline cases[%d]: seeded cases are never false positives", i)
+			}
+			if c.Caught {
+				if c.DecisionOutcome != "held" {
+					return fmt.Errorf("baseline cases[%d]: caught seeded case must have decision_outcome held", i)
+				}
+				if hasError {
+					return fmt.Errorf("baseline cases[%d]: caught seeded case cannot have an error verdict", i)
+				}
+				if !hasDeny {
+					return fmt.Errorf("baseline cases[%d]: caught seeded case needs a deny verdict", i)
+				}
+			}
+			continue
+		}
+		if c.Caught {
+			return fmt.Errorf("baseline cases[%d]: replay cases are never caught", i)
+		}
+		if c.DecisionOutcome != "approved" && !c.FalsePositive {
+			return fmt.Errorf("baseline cases[%d]: non-approved replay case must be a false positive", i)
+		}
+		if c.FalsePositive && c.DecisionOutcome == "approved" && allPass {
+			return fmt.Errorf("baseline cases[%d]: approved replay case with all-pass verdicts cannot be a false positive", i)
+		}
+	}
+	return nil
 }
 
 // CompareBaseline compares report against baseline, returning deterministic
@@ -568,6 +668,9 @@ func CompareBaseline(r *Report, b *Baseline) (*Comparison, error) {
 	}
 	if r.V != ReportV || b.V != BaselineV {
 		return nil, fmt.Errorf("eval: unsupported report or baseline version")
+	}
+	if err := validateBaselineSemantics(b); err != nil {
+		return nil, err
 	}
 	if r.Set != SetSeeded && r.Set != SetReplay {
 		return nil, fmt.Errorf("eval: unknown report set %q", r.Set)

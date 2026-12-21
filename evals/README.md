@@ -79,10 +79,14 @@ rates per check and per model. Nothing from a mirrored repo is committed.
 
 1. Add an entry to `evals/replay/repos.json` (`replay-repos-v1`): public
    `repo` `owner/name`, exact public URL `https://github.com/owner/name`, a
-   documented permissive `license`, and a relative `mirror` name inside the
+   permissive SPDX `license` from the exact allowlist (`0BSD`, `Apache-2.0`,
+   `BSD-2-Clause`, `BSD-3-Clause`, `BSL-1.0`, `CC0-1.0`, `ISC`, `MIT`,
+   `MIT-0`, `Unlicense`, `Zlib`), and a relative `mirror` name inside the
    local mirrors directory (default `.mc/eval/repos`, gitignored under
-   `.mc/`). Absolute paths, `..`, backslashes, symlinks and non-GitHub/HTTP
-   URLs are refused. The committed `repos.json` is a small public example
+   `.mc/`). Absolute paths, `..`, backslashes, control characters, symlinks,
+   non-permissive licenses and non-GitHub/HTTP URLs are refused. Each mirror
+   must itself be a git repository root (bare or non-bare) under `--mirrors`.
+   The committed `repos.json` is a small public example
    (`github/gitignore`, CC0-1.0); there is no cloned repo data in the repo.
 2. Put the bare local mirror under `--mirrors` (for example
    `.mc/eval/repos/github__gitignore`). Operator-run helper:

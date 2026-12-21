@@ -273,6 +273,19 @@ func TestS_71_2_MC_EvalReplayCLI(t *testing.T) {
 		if out2 != out {
 			t.Error("baseline comparison report is not deterministic")
 		}
+		// Semantically inconsistent baseline (caught on a replay case) is a
+		// setup error (exit 2) with no report output.
+		badSem := strings.Replace(string(b1), `"caught": false`, `"caught": true`, 1)
+		if badSem == string(b1) {
+			t.Fatal("test baseline has no caught field to mutate")
+		}
+		badSemPath := filepath.Join(baseDir, "bad-semantic-baseline.json")
+		writeEvalCLIFile(t, badSemPath, []byte(badSem))
+		code, out, errOut = runEvalCLI("--set", "replay", "--config", passCfg, "--replay", fx.set,
+			"--mirrors", fx.mirrors, "--baseline", badSemPath, "--format", "json")
+		if code != 2 || out != "" || !strings.Contains(errOut, "replay cases are never caught") {
+			t.Errorf("semantically bad baseline exit=%d stdout=%q stderr=%q", code, out, errOut)
+		}
 		// Compare regressed run: exit 1, report printed with new false positives
 		// and failing budgets.
 		code, out, errOut = runEvalCLI("--set", "replay", "--config", denyCfg, "--replay", fx.set,

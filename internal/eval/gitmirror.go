@@ -83,6 +83,19 @@ func newGitMirror(dir string) (*gitMirror, error) {
 		return nil, fmt.Errorf("git is not available: %w", err)
 	}
 	pathEnv := filepath.Dir(gitPath) + ":/usr/bin:/bin"
+	absDir := dir
+	if a, err := filepath.Abs(dir); err == nil {
+		absDir = a
+	}
+	if resolved, err := filepath.EvalSymlinks(absDir); err == nil {
+		absDir = resolved
+	}
+	// Never let git repository discovery climb into an ancestor checkout
+	// (for example the invoking worktree above .mc/eval/repos).
+	ceiling := filepath.Dir(absDir)
+	if resolved, err := filepath.EvalSymlinks(ceiling); err == nil {
+		ceiling = resolved
+	}
 	return &gitMirror{
 		dir:     dir,
 		gitPath: gitPath,
@@ -96,6 +109,7 @@ func newGitMirror(dir string) (*gitMirror, error) {
 			"GIT_ASKPASS=/bin/false",
 			"GIT_ALLOW_PROTOCOL=",
 			"GIT_PROTOCOL_FROM_USER=0",
+			"GIT_CEILING_DIRECTORIES=" + ceiling,
 			"LC_ALL=C",
 			"LANG=C",
 			"HOME=/nonexistent",
@@ -149,12 +163,36 @@ func firstGitCommand(args []string) string {
 	return args[0]
 }
 
+func canonicalExistingPath(p string) string {
+	p = filepath.Clean(p)
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return p
+}
+
 func (g *gitMirror) checkRepo(ctx context.Context) error {
-	out, _, err := g.run(ctx, nil, maxGitStderr, "rev-parse", "--git-dir")
-	if err != nil || len(bytes.TrimSpace(out)) == 0 {
+	// The mirror directory itself must be the root of a git repository (bare)
+	// or contain its .git directory (non-bare). A .git file/pointer or
+	// ancestor repository must never be accepted as this mirror.
+	out, _, err := g.run(ctx, nil, 4096, "rev-parse", "--absolute-git-dir")
+	if err != nil {
 		return fmt.Errorf("mirror is not a readable git repository")
 	}
-	return nil
+	got := strings.TrimSpace(string(out))
+	if got == "" || !filepath.IsAbs(got) {
+		return fmt.Errorf("mirror is not a readable git repository")
+	}
+	mirror, err := filepath.Abs(g.dir)
+	if err != nil {
+		return fmt.Errorf("mirror is not a readable git repository")
+	}
+	mirror = canonicalExistingPath(mirror)
+	got = canonicalExistingPath(got)
+	if got == mirror || got == filepath.Join(mirror, ".git") {
+		return nil
+	}
+	return fmt.Errorf("mirror is not a readable git repository")
 }
 
 func (g *gitMirror) verifyCommit(ctx context.Context, sha string) (string, error) {

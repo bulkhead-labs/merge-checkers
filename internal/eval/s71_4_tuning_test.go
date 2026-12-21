@@ -561,6 +561,117 @@ func TestS_71_4_TuningAndRegressions(t *testing.T) {
 			t.Error("missing baseline succeeded")
 		}
 	})
+
+	// Schema-valid but semantically inconsistent baselines are refused on
+	// load and compare.
+	t.Run("baseline semantic validation", func(t *testing.T) {
+		clone := func(b *Baseline) *Baseline {
+			out := *b
+			out.Cases = make([]BaselineCase, len(b.Cases))
+			for i, c := range b.Cases {
+				vc := make(map[string]string, len(c.Verdicts))
+				for k, v := range c.Verdicts {
+					vc[k] = v
+				}
+				c.Verdicts = vc
+				out.Cases[i] = c
+			}
+			return &out
+		}
+		reject := func(name string, b *Baseline, rep *Report) {
+			t.Helper()
+			raw, err := RenderBaselineJSON(b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := filepath.Join(t.TempDir(), "bad.json")
+			writeRawFile(t, p, raw)
+			if _, err := LoadBaseline(p); err == nil {
+				t.Errorf("%s: LoadBaseline succeeded", name)
+			}
+			if _, err := CompareBaseline(rep, b); err == nil {
+				t.Errorf("%s: CompareBaseline succeeded", name)
+			}
+		}
+		setAllVerdicts := func(c *BaselineCase, outcome string) {
+			for k := range c.Verdicts {
+				c.Verdicts[k] = outcome
+			}
+		}
+		setOneVerdict := func(c *BaselineCase, outcome string) {
+			for k := range c.Verdicts {
+				c.Verdicts[k] = outcome
+				return
+			}
+		}
+		seededCaught := func(b *Baseline) int {
+			for i, c := range b.Cases {
+				if c.Caught {
+					return i
+				}
+			}
+			t.Fatal("seeded baseline has no caught case")
+			return -1
+		}
+
+		// Seeded inconsistencies.
+		b := clone(baseDeny)
+		i := seededCaught(b)
+		b.Cases[i].Caught = false
+		b.Cases[i].FalsePositive = true
+		reject("seeded false positive", b, repDeny)
+
+		b = clone(baseDeny)
+		i = seededCaught(b)
+		b.Cases[i].DecisionOutcome = "approved"
+		reject("seeded caught with approved decision", b, repDeny)
+
+		b = clone(baseDeny)
+		i = seededCaught(b)
+		setOneVerdict(&b.Cases[i], "error")
+		reject("seeded caught with error verdict", b, repDeny)
+
+		b = clone(baseDeny)
+		i = seededCaught(b)
+		setAllVerdicts(&b.Cases[i], "pass")
+		reject("seeded caught with no deny verdict", b, repDeny)
+
+		b = clone(baseDeny)
+		b.Cases[0].Caught = false
+		b.Cases[0].DecisionOutcome = "pending"
+		setOneVerdict(&b.Cases[0], "error")
+		reject("error verdict with non-held decision", b, repDeny)
+
+		// Replay inconsistencies.
+		b = clone(replayBase)
+		b.Cases[0].Caught = true
+		reject("replay caught case", b, replayRep1)
+
+		b = clone(replayBase)
+		b.Cases[0].FalsePositive = false
+		b.Cases[0].DecisionOutcome = "held"
+		reject("replay non-approved without false positive", b, replayRep1)
+
+		b = clone(replayBase)
+		b.Cases[0].DecisionOutcome = "approved"
+		setAllVerdicts(&b.Cases[0], "pass")
+		b.Cases[0].FalsePositive = true
+		reject("replay approved all-pass false positive", b, replayRep1)
+
+		b = clone(replayBase)
+		b.Cases[0].DecisionOutcome = "approved"
+		b.Cases[0].FalsePositive = false
+		setOneVerdict(&b.Cases[0], "error")
+		reject("replay error verdict with approved decision", b, replayRep1)
+
+		// The unmodified baselines remain accepted.
+		if _, err := CompareBaseline(repDeny, baseDeny); err != nil {
+			t.Errorf("valid seeded baseline rejected: %v", err)
+		}
+		if _, err := CompareBaseline(replayRep1, replayBase); err != nil {
+			t.Errorf("valid replay baseline rejected: %v", err)
+		}
+	})
 }
 
 func basePassBudgetsForDeny(t *testing.T, rep *Report) *Baseline {

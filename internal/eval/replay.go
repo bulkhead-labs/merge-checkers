@@ -75,20 +75,25 @@ func (a *ReplayAllowlist) Lookup(repo string) (ReplayRepo, bool) {
 	return ReplayRepo{}, false
 }
 
+// replayAllowedLicenses is the exact set of permissive SPDX license
+// identifiers accepted in replay-repos-v1 allowlists. Keep this list in sync
+// with scripts/eval-replay-fetch.sh and docs/spec/eval-report.md.
+var replayAllowedLicenses = map[string]bool{
+	"0BSD":         true,
+	"Apache-2.0":   true,
+	"BSD-2-Clause": true,
+	"BSD-3-Clause": true,
+	"BSL-1.0":      true,
+	"CC0-1.0":      true,
+	"ISC":          true,
+	"MIT":          true,
+	"MIT-0":        true,
+	"Unlicense":    true,
+	"Zlib":         true,
+}
+
 func validReplayLicense(s string) bool {
-	if s == "" || len(s) > 128 || strings.TrimSpace(s) != s {
-		return false
-	}
-	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
-			return false
-		}
-	}
-	switch strings.ToLower(s) {
-	case "none", "noassertion", "unknown", "proprietary":
-		return false
-	}
-	return true
+	return replayAllowedLicenses[s]
 }
 
 // LoadReplayRepos strictly loads and validates a replay-repos-v1 allowlist.

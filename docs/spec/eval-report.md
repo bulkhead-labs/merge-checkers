@@ -248,10 +248,12 @@ entries). Each entry has exactly:
 - `url` must be exactly `https://github.com/<repo>` (public HTTPS GitHub
   only; credentials, other hosts, HTTP, query strings and fragments are
   refused).
-- `license` is required, non-empty, at most 128 bytes, no control characters;
-  placeholder/proprietary values `none`, `noassertion`, `unknown` and
-  `proprietary` are refused. Repository-shipped sets use public permissive
-  licenses.
+- `license` must be one of the exact permissive SPDX identifiers `0BSD`,
+  `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `BSL-1.0`, `CC0-1.0`, `ISC`,
+  `MIT`, `MIT-0`, `Unlicense` or `Zlib` (case-sensitive). Missing, empty,
+  placeholder (`none`, `NOASSERTION`, `unknown`), proprietary, copyleft
+  (`GPL-3.0`, `LGPL-*`, `AGPL-*`, `MPL-2.0`) or any other license label is
+  refused.
 - `mirror` is a relative path (no absolute prefix, backslash, NUL, control
   character or empty/`.`/`..` segment) resolved under `--mirrors` (default
   `.mc/eval/repos`). Duplicate `repo` or `mirror` entries are refused.
@@ -303,16 +305,22 @@ manifest). Exactly `v`, `name`, `repos`, `cases` are allowed:
 `--mirrors` (default `.mc/eval/repos`) must be an existing non-symlink
 directory. Each allowlisted `mirror` path is resolved under it one component
 at a time; absolute paths, `..`, symlinks in any component and symlink
-escapes are refused. Each mirror must be a readable local git repository
-(bare mirrors are what `scripts/eval-replay-fetch.sh` creates).
+escapes are refused. Each mirror must itself be the root of a readable local
+git repository: either a bare repository (`git rev-parse --absolute-git-dir`
+equals the resolved mirror directory) or a non-bare repository whose `.git`
+directory is `<mirror>/.git`. Repository discovery is constrained with
+`GIT_CEILING_DIRECTORIES` so an empty directory under `--mirrors` cannot
+discover an ancestor checkout, and `.git` file/pointer indirection to an
+external repository is refused (bare mirrors are what
+`scripts/eval-replay-fetch.sh` creates).
 
 Eval runs only read-only local `git` plumbing (`rev-parse`, `merge-base`,
 `ls-tree`, `diff --name-status`, `diff`, `cat-file --batch-check`,
 `cat-file -p`) with an allowlisted environment: `GIT_CONFIG_NOSYSTEM=1`,
 `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_TERMINAL_PROMPT=0`,
 `GIT_OPTIONAL_LOCKS=0`, `GIT_ASKPASS=/bin/false`, empty
-`GIT_ALLOW_PROTOCOL`, `GIT_PAGER=cat`, `LC_ALL=C`, fixed `PATH` and a
-non-existent `HOME`. It never uses checkout, hooks, user/system config,
+`GIT_ALLOW_PROTOCOL`, `GIT_CEILING_DIRECTORIES=<parent of mirror>`,
+`GIT_PAGER=cat`, `LC_ALL=C`, fixed `PATH` and a non-existent `HOME`. It never uses checkout, hooks, user/system config,
 network transports or `os.Environ`. Both pinned commits must exist locally
 and resolve exactly to the 40-hex SHA; a missing commit, bad mirror or absent
 merge base is a setup error (exit 2).
@@ -361,9 +369,13 @@ full load/evaluation.
 
 `scripts/eval-replay-fetch.sh [--repos FILE] [--set FILE] [--mirrors DIR]`
 is an operator-run helper (never run by `make check` or tests). It validates
-the allowlist and optional manifest, accepts only exact public
-`https://github.com/<repo>` URLs, disables prompts/credentials/other git
-protocols, clones or updates bare mirrors under `--mirrors`, fetches
+the allowlist and optional manifest with the same strict keys, safe relative
+mirror rules (no control characters/newlines, absolute paths, backslashes,
+dot segments), permissive license allowlist, duplicate repo/mirror checks and
+per-component symlink checks as the Go loader, accepts only exact public
+`https://github.com/<repo>` URLs, clears ambient `GIT_*` configuration
+variables, disables prompts/credentials/other git protocols, passes `--`
+before refspecs and URLs, clones or updates bare mirrors under `--mirrors`, fetches
 `refs/pull/<pr>/head` for each listed case and verifies the pinned base/head
 commits exist locally. It sends no tokens.
 
@@ -570,6 +582,12 @@ before enforcement. The document is strict JSON:
   every configured check id to `pass`, `deny`, `grey` or `error`; a case
   cannot be both caught and a false positive. Duplicate ids, missing/extra
   fields or verdicts that do not cover the config checks are refused.
+  Semantic consistency with the baseline's set is also enforced on load and
+  compare: an `error` verdict requires `decision_outcome: "held"`; seeded
+  cases are never false positives and a caught seeded case requires `held`,
+  no error verdict and at least one `deny`; replay cases are never caught, a
+  non-`approved` replay case must be a false positive, and an `approved`
+  replay case with all-pass verdicts cannot be a false positive.
 - `budgets` is always present (an object; `{}` when none) with optional keys:
   - `min_catch_rate` and `max_false_positive_rate`: decimal fractions in
     `[0, 1]` with at most six fractional digits.
