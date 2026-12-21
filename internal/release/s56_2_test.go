@@ -132,11 +132,67 @@ func TestS_56_2_SharedVerifierFailsClosed(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if _, err := release.Verify(ctx, tx, e.org, decisionID, records, time.Unix(action.Expires, 0)); err != nil {
+				atExpiry, err := release.Verify(ctx, tx, e.org, decisionID, records, time.Unix(action.Expires, 0))
+				if err != nil {
 					t.Errorf("equal expiry failed: %v", err)
+				} else if len(atExpiry.Releases) != 1 || len(atExpiry.Releases[0].Signatures) != 1 {
+					t.Errorf("release at expiry = %+v", atExpiry.Releases)
 				}
-				if _, err := release.Verify(ctx, tx, e.org, decisionID, records, time.Unix(action.Expires+1, 0)); err == nil {
-					t.Error("Verify accepted an expired action")
+				expired, err := release.Verify(ctx, tx, e.org, decisionID, records, time.Unix(action.Expires+1, 0))
+				if err != nil {
+					t.Errorf("expired action poisoned Verify: %v", err)
+				} else if len(expired.Releases) != 0 {
+					t.Errorf("Verify counted an expired action: %+v", expired.Releases)
+				}
+				return nil
+			})
+		})
+	})
+
+	t.Run("expired action does not poison a fresh action", func(t *testing.T) {
+		run(t, func(t *testing.T, e *testEnv, creds []testCred) {
+			decisionID := testDecisionID()
+			oldAction := testAction(decisionID, testNonce(10), releaseBaseTime.Add(100*time.Second).Unix())
+			oldSig := signForAction(t, creds[0], oldAction, webauthntest.Mutate{})
+			e.recordApproval(creds[0], oldAction, oldSig, releaseBaseTime.Add(50*time.Second))
+			freshAction := testAction(decisionID, testNonce(11), releaseBaseTime.Add(time.Hour).Unix())
+			freshSig := signForAction(t, creds[0], freshAction, webauthntest.Mutate{})
+			e.recordApproval(creds[0], freshAction, freshSig, releaseBaseTime.Add(30*time.Minute))
+			e.readTx(func(ctx context.Context, tx pgx.Tx) error {
+				records, err := facts.ReleaseRecordsForDecision(ctx, tx, e.org, decisionID)
+				if err != nil {
+					return err
+				}
+				verified, err := release.Verify(ctx, tx, e.org, decisionID, records, releaseBaseTime.Add(2*time.Minute))
+				if err != nil {
+					t.Fatalf("Verify with expired and fresh actions: %v", err)
+				}
+				if len(verified.Releases) != 1 || verified.Releases[0].Action != freshAction ||
+					len(verified.Releases[0].Signatures) != 1 {
+					t.Errorf("verified releases = %+v, want only fresh action", verified.Releases)
+				}
+				return nil
+			})
+		})
+	})
+
+	t.Run("tampered expired action still fails closed", func(t *testing.T) {
+		run(t, func(t *testing.T, e *testEnv, creds []testCred) {
+			decisionID := testDecisionID()
+			action := testAction(decisionID, testNonce(12), releaseBaseTime.Add(100*time.Second).Unix())
+			s := signForAction(t, creds[0], action, webauthntest.Mutate{})
+			e.recordApproval(creds[0], action, s, releaseBaseTime.Add(50*time.Second))
+			e.tx(func(ctx context.Context, tx pgx.Tx) error {
+				_, err := e.keysWriter.RevokeCredential(ctx, tx, e.org, "app", creds[0].CredentialID)
+				return err
+			})
+			e.readTx(func(ctx context.Context, tx pgx.Tx) error {
+				records, err := facts.ReleaseRecordsForDecision(ctx, tx, e.org, decisionID)
+				if err != nil {
+					return err
+				}
+				if _, err := release.Verify(ctx, tx, e.org, decisionID, records, releaseBaseTime.Add(2*time.Minute)); err == nil {
+					t.Error("Verify accepted an expired action with a revoked credential")
 				}
 				return nil
 			})

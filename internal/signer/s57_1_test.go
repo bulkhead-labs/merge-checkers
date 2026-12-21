@@ -194,11 +194,24 @@ func TestS_57_1_OwnClockExpiry(t *testing.T) {
 			t.Fatalf("settle = %+v, %v; want success", resp, apiErr)
 		}
 	})
-	t.Run("now after expiry fails closed", func(t *testing.T) {
+	t.Run("now after expiry never counts", func(t *testing.T) {
 		b := newS57Base(t, s57Policy(p1), nil, s57Time(1000), s57Time(5001), 5000)
 		s57SeedSingle(t, b, s57AuthOpts(), p1, 0, webauthntest.Mutate{})
 		resp, apiErr := b.settle()
-		s57AssertFailClosed(t, b.env, resp, apiErr)
+		if apiErr != nil {
+			t.Fatalf("settle = %v, want expired action omitted without error", apiErr)
+		}
+		if resp.Conclusion != "failure" || b.env.latestRun(b.env.head).GetOutput().GetTitle() != "Held" {
+			t.Fatalf("settle conclusion=%q title=%q, want failure/Held", resp.Conclusion, b.env.latestRun(b.env.head).GetOutput().GetTitle())
+		}
+		b.env.assertNoSuccessEver(b.env.head)
+		d, releases, err := b.verifyAndDecide()
+		if err != nil {
+			t.Fatalf("verifyAndDecide: %v", err)
+		}
+		if len(releases) != 0 || d.Passes() {
+			t.Errorf("expired release counted: releases=%+v passes=%v", releases, d.Passes())
+		}
 	})
 	t.Run("signed after expiry refused by engine", func(t *testing.T) {
 		b := newS57Base(t, s57Policy(p1), nil, s57Time(6000), s57Time(2000), 5000)

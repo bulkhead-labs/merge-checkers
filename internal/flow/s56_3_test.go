@@ -761,3 +761,108 @@ func TestS_56_3_SettleArgsUniquenessDiscriminator(t *testing.T) {
 		t.Errorf("signer accepted a settle request with passes: status %d, want 400", resp.StatusCode)
 	}
 }
+
+func TestS_56_3_ExpiredReleaseNeverCountsOrSettles(t *testing.T) {
+	e := newEnv(t, flowOptions{startQueues: true})
+	people := seedFlowKeyPeople(t, e, 2)
+	flowSeedPersonPolicy(t, e, people, func(p *engine.Policy) { p.Release.Required = 2 })
+	createWorkflowPR(t, e, "expired release")
+	seen := map[string]bool{}
+	decisionID, _ := waitHeldSettle(t, e, 1, seen)
+	d := loadFlowDecision(t, e, decisionID)
+	ctx := context.Background()
+	settleReq := signer.SettleRequest{
+		Org: d.Org, Repo: d.Repo, PR: d.PR, Head: d.Head, Base: d.Base, PolicyHash: d.PolicyHash, DecisionID: d.ID,
+	}
+
+	// An expired action with one pre-expiry approval never counts: the signer
+	// fails closed (never success) and combine leaves the decision held.
+	now := time.Now().UTC()
+	expiredAt := now.Add(-time.Minute)
+	oldNonce, err := release.NewNonce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldRequest, oldAction := seedFlowReleaseRequest(t, e, d, oldNonce, expiredAt.Unix(), expiredAt.Add(-time.Minute))
+	seedFlowReleaseApproval(t, e, people[0], oldAction, expiredAt.Add(-10*time.Second))
+	if view := flowReleaseRequestView(t, e, oldRequest); view.Status != apigen.ReleaseRequestStatusExpired || len(view.Approvals) != 1 {
+		t.Errorf("old request view = %+v, want expired with one approval", view)
+	}
+	resp, apiErr := e.signerClient.Settle(ctx, settleReq)
+	if apiErr != nil {
+		t.Fatalf("signer settle on expired action = %v", apiErr)
+	}
+	if resp.Conclusion == "success" {
+		t.Fatalf("signer succeeded on expired action: %+v", resp)
+	}
+	if resp.Conclusion != "failure" {
+		t.Errorf("signer conclusion on expired action = %q, want failure", resp.Conclusion)
+	}
+	if err := e.flowSvc.Combine(ctx, flow.DecisionCombineArgs{Org: e.org, DecisionID: decisionID}); err != nil {
+		t.Fatalf("combine after expired approval: %v", err)
+	}
+	if n := e.count(`SELECT count(*) FROM public.events WHERE org_id=$1 AND type=$2 AND subject=$3`, e.org, facts.TypeDecisionRecorded, decisionID); n != 1 {
+		t.Fatalf("decision.recorded after expired approval = %d, want 1", n)
+	}
+	if n := e.count(`SELECT count(*) FROM public.river_job WHERE kind='settle' AND args->>'decision_id'=$1`, decisionID); n != 1 {
+		t.Fatalf("settle jobs after expired approval = %d, want 1", n)
+	}
+
+	// A fresh action with one person's signature does not add the expired
+	// request's approval; combine still leaves the decision held.
+	freshNonce, err := release.NewNonce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshAt := time.Now().UTC()
+	freshRequest, freshAction := seedFlowReleaseRequest(t, e, d, freshNonce, freshAt.Add(time.Hour).Unix(), freshAt)
+	seedFlowReleaseApproval(t, e, people[1], freshAction, freshAt)
+	if err := e.flowSvc.Combine(ctx, flow.DecisionCombineArgs{Org: e.org, DecisionID: decisionID}); err != nil {
+		t.Fatalf("combine after one fresh approval: %v", err)
+	}
+	if n := e.count(`SELECT count(*) FROM public.events WHERE org_id=$1 AND type=$2 AND subject=$3`, e.org, facts.TypeDecisionRecorded, decisionID); n != 1 {
+		t.Fatalf("decision.recorded after one fresh approval = %d, want 1", n)
+	}
+	if n := e.count(`SELECT count(*) FROM public.river_job WHERE kind='settle' AND args->>'decision_id'=$1 AND args->>'passes'='true'`, decisionID); n != 0 {
+		t.Fatalf("released settle jobs after one fresh approval = %d, want 0", n)
+	}
+	if view := flowReleaseRequestView(t, e, freshRequest); view.Status != apigen.ReleaseRequestStatusOpen ||
+		view.Quorum != (apigen.QuorumState{RequiredPeople: 2, ApprovedPeople: 1, Satisfied: false}) {
+		t.Errorf("fresh request after one approval = %+v", view)
+	}
+
+	// Fresh quorum on the new action flips the decision and the signer
+	// settles success.
+	seedFlowReleaseApproval(t, e, people[0], freshAction, time.Now().UTC())
+	if err := e.flowSvc.Combine(ctx, flow.DecisionCombineArgs{Org: e.org, DecisionID: decisionID}); err != nil {
+		t.Fatalf("combine after fresh quorum: %v", err)
+	}
+	evs := e.waitEvents("expired release fresh quorum settle", func(evs []eventRow) bool {
+		var recorded, settled int
+		for _, ev := range evs {
+			if ev.Subject != decisionID {
+				continue
+			}
+			if ev.Type == facts.TypeDecisionRecorded {
+				recorded++
+			}
+			if ev.Type == facts.TypeSignerSettled && ev.Payload["conclusion"] == "success" {
+				settled++
+			}
+		}
+		return recorded == 2 && settled == 1
+	})
+	var passed int
+	for _, ev := range evs {
+		if ev.Subject == decisionID && ev.Type == facts.TypeDecisionRecorded && ev.Payload["passes"] == true {
+			passed++
+		}
+	}
+	if passed != 1 {
+		t.Errorf("decision.recorded passes=true events = %d, want 1", passed)
+	}
+	if got := flowReleaseRequestView(t, e, freshRequest); got.Status != apigen.ReleaseRequestStatusReleased ||
+		got.Quorum != (apigen.QuorumState{RequiredPeople: 2, ApprovedPeople: 2, Satisfied: true}) {
+		t.Errorf("fresh request after fresh quorum = %+v", got)
+	}
+}

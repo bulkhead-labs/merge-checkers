@@ -669,3 +669,73 @@ func TestS_56_2_PolicyRefusals(t *testing.T) {
 	})
 
 }
+
+func TestS_56_2_ExpiredApprovalDoesNotPoisonDecision(t *testing.T) {
+	env := newS56Env(t, s56Options{
+		ttl:         60,
+		extraPeople: []httpWorldOpts{{GitHubLogin: "bob", GitHubID: 43, CounterStep: 1}},
+		mutatePolicy: func(p *engine.Policy) {
+			p.Release.Required = 2
+		},
+	})
+	p1, p2 := env.world, env.extraWorlds[0]
+	c1, c2 := env.signIn(p1), env.signIn(p2)
+
+	// Request 1 gets one pre-expiry approval (quorum 1/2), then expires.
+	old := env.createOpenRelease(t)
+	resp, data := env.approveReq(t, c1, old.ReleaseRequestId, s56DigestBody(t, p1, old.Digest, webauthntest.Mutate{}), nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("pre-expiry approval status = %d body=%s", resp.StatusCode, data)
+	}
+	if got := decodeS56Release(t, data); got.Status != apigen.ReleaseRequestStatusOpen ||
+		got.Quorum != (apigen.QuorumState{RequiredPeople: 2, ApprovedPeople: 1, Satisfied: false}) {
+		t.Fatalf("pre-expiry approval view = %+v", got)
+	}
+	env.clock.Advance(61 * time.Second)
+	resp, data = env.getRelease(t, old.ReleaseRequestId, env.readToken)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET expired request status = %d body=%s", resp.StatusCode, data)
+	}
+	expired := decodeS56Release(t, data)
+	if expired.Status != apigen.ReleaseRequestStatusExpired || len(expired.Approvals) != 1 ||
+		expired.Quorum != (apigen.QuorumState{RequiredPeople: 2, ApprovedPeople: 1, Satisfied: false}) {
+		t.Errorf("expired request view = %+v", expired)
+	}
+
+	// The expired approval does not poison a fresh create: new id, nonce and
+	// expiry.
+	resp, data = env.createRelease(t, map[string]string{"Authorization": "Bearer " + env.proposeToken})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("fresh create status = %d body=%s, want 201", resp.StatusCode, data)
+	}
+	fresh := decodeS56Release(t, data)
+	if fresh.ReleaseRequestId == old.ReleaseRequestId || fresh.Action.Nonce == old.Action.Nonce ||
+		!fresh.ExpiresAt.Equal(env.clock.Now().Add(60*time.Second)) ||
+		fresh.Status != apigen.ReleaseRequestStatusOpen ||
+		fresh.Quorum != (apigen.QuorumState{RequiredPeople: 2, ApprovedPeople: 0, Satisfied: false}) {
+		t.Errorf("fresh request = %+v, old = %+v", fresh, old)
+	}
+
+	// A different person signs the fresh request: one signature, not the
+	// expired request's person added in.
+	resp, data = env.approveReq(t, c2, fresh.ReleaseRequestId, s56DigestBody(t, p2, fresh.Digest, webauthntest.Mutate{}), nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("fresh p2 approval status = %d body=%s", resp.StatusCode, data)
+	}
+	if got := decodeS56Release(t, data); got.Status != apigen.ReleaseRequestStatusOpen || len(got.Approvals) != 1 ||
+		got.Approvals[0].PersonId != p2.personID ||
+		got.Quorum != (apigen.QuorumState{RequiredPeople: 2, ApprovedPeople: 1, Satisfied: false}) {
+		t.Errorf("fresh request after p2 = %+v, want quorum 1/2 without old approval", got)
+	}
+
+	// Fresh quorum on the new request releases normally.
+	resp, data = env.approveReq(t, c1, fresh.ReleaseRequestId, s56DigestBody(t, p1, fresh.Digest, webauthntest.Mutate{}), nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("fresh p1 approval status = %d body=%s", resp.StatusCode, data)
+	}
+	released := decodeS56Release(t, data)
+	if released.Status != apigen.ReleaseRequestStatusReleased || len(released.Approvals) != 2 ||
+		released.Quorum != (apigen.QuorumState{RequiredPeople: 2, ApprovedPeople: 2, Satisfied: true}) {
+		t.Errorf("fresh request after quorum = %+v", released)
+	}
+}

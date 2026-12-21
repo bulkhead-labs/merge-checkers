@@ -114,8 +114,11 @@ boundary against a database writer.
   `facts.DecodeReleaseAssertion`. Protocol checks (37-byte authenticator data,
   ES256, signature, flags and counter) stay in `internal/webauthn`.
 - The event row's `at` is the signing time (`signed_at`, in Unix seconds) for
-  every assertion in that record. The signer uses its own clock for
-  `now <= expires`, never the event time or the request. The signer never
+  every assertion in that record. The signer uses its own clock for expiry,
+  never the event time or the request: actions with `now > expires` are still
+  fully verified (tampered, malformed or revoked facts fail closed) but are
+  omitted from the counted releases, so an expired action can never count and
+  never poisons another action for the same decision. The signer never
   reads an `engine.Signature` from an event or a request.
 - The signer's `WebAuthnVerifier` loads verified key facts through
   `internal/facts` (`gate.rp_configured`, person and GitHub link, credential

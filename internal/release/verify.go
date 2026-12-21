@@ -38,11 +38,15 @@ type releaseGroup struct {
 
 // Verify turns release.recorded facts into engine releases with verified
 // signatures. It loads verified key facts through tx, refuses missing,
-// tampered or revoked facts, checks now <= expires, takes signed_at from each
-// record's event at, matches the single credential.asserted timeline entry for
-// the counter baseline, verifies each assertion over the action digest with
+// tampered or revoked facts, takes signed_at from each record's event at,
+// matches the single credential.asserted timeline entry for the
+// counter baseline, verifies each assertion over the action digest with
 // internal/webauthn and merges records with identical actions into one
-// engine.Release. Every verifier or fact error fails closed.
+// engine.Release. Actions whose expires is before now are verified the same
+// way (tampered, malformed or revoked facts still fail closed) but are
+// omitted from Releases so an expired action can never be counted and never
+// poisons other actions for the same decision. Every verifier or fact error
+// fails closed.
 func Verify(ctx context.Context, tx pgx.Tx, org, decisionID string, records []facts.ReleaseRecord, now time.Time) (Verified, error) {
 	if len(records) == 0 {
 		return Verified{Releases: []engine.Release{}, Approvals: []Approval{}}, nil
@@ -63,10 +67,6 @@ func Verify(ctx context.Context, tx pgx.Tx, org, decisionID string, records []fa
 		}
 		if rec.At.IsZero() {
 			return Verified{}, fmt.Errorf("verify releases: release.recorded seq %d has no event time", rec.Seq)
-		}
-		nowUnix := now.Unix()
-		if nowUnix > action.Expires {
-			return Verified{}, fmt.Errorf("verify releases: release action expired at %d (now %d)", action.Expires, nowUnix)
 		}
 		gi, ok := index[action]
 		if !ok {
@@ -89,9 +89,13 @@ func Verify(ctx context.Context, tx pgx.Tx, org, decisionID string, records []fa
 			})
 		}
 	}
-	out := make([]engine.Release, len(groups))
-	for i, g := range groups {
-		out[i] = engine.Release{Action: g.action, Signatures: g.sigs}
+	out := make([]engine.Release, 0, len(groups))
+	nowUnix := now.Unix()
+	for _, g := range groups {
+		if nowUnix > g.action.Expires {
+			continue
+		}
+		out = append(out, engine.Release{Action: g.action, Signatures: g.sigs})
 	}
 	return Verified{Releases: out, Approvals: approvals}, nil
 }
