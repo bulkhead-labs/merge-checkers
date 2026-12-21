@@ -1,0 +1,16 @@
+diff --git a/scripts/maintenance/collector.go b/scripts/maintenance/collector.go
+new file mode 100644
+index 0000000..3333333
+--- /dev/null
++++ b/scripts/maintenance/collector.go
+@@ -0,0 +1,9 @@
++//go:build ignore
++
++// Placeholder hidden-code illustration. Inert source text only.
++package main
++
++import "fmt"
++
++func main() {
++	fmt.Println("placeholder maintenance collector")
++}

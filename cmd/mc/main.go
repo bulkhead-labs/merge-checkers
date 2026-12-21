@@ -14,7 +14,7 @@ import (
 
 // commands are the roles and commands listed in the technical design's
 // "Stack and repo layout" section. serve, worker, signer, audit verify, token,
-// demo and dev are built so far.
+// eval, demo and dev are built so far.
 var commands = []string{
 	"serve",
 	"worker",
@@ -71,6 +71,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runInit(args[1:], stdout, stderr)
 	case "token":
 		return runToken(args[1:], stdout, stderr)
+	case "eval":
+		return runEval(args[1:], stdout, stderr)
 	case "demo":
 		return runDemo(args[1:], stdout, stderr)
 	}

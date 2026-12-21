@@ -8,7 +8,7 @@ change-log row with the reason). Product decisions are in
 
 ## Status
 
-v0.1 is designed and its M1 walking skeleton and M2 keys are built.
+v0.1 is designed and its M1 walking skeleton, M2 keys and offline eval foundation are built.
 
 | Area | Status | In v0.1 |
 | --- | --- | --- |
@@ -19,6 +19,7 @@ v0.1 is designed and its M1 walking skeleton and M2 keys are built.
 | [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake with ingest reads, trees/blobs, reviews, file cap and rate refusal, GitHub App user sign-in (OAuth + PKCE, `GET /user`, revoke), enrollment GitHub link via `MC_GITHUB_WEB_URL` and app OAuth secrets (#54), doctor report; `mc demo` built from a checkout |
 | [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, release bound to one commit; key event model, projections and `key-events` spec built (#53); signer `WebAuthnVerifier` and release assertion facts built (#57), shared with the app in `internal/release` (#56); discoverable WebAuthn sign-in, bounded single-use challenges, sessions, CSRF and kind-aware principals built (#55); bootstrap/enrollment built (#54): `mc init keys` and `mc dev` localhost bootstrap, hashed one-time invites, GitHub App OAuth link, first key zero delay and first policy seed, later keys with existing key or admin quorum, configurable enrollment delay, ES256/P-256 only; release requests and approvals built (#56): policy clock `release.request_ttl_seconds` (default 3600), app-only `release.requested` + `release_requests`, one `credential.asserted` + one `release.recorded` per approval, counter regression refused, nonce replay conflict, shared verifier and engine policy precheck; settings/key proposals built (#58): typed signed `engine.ProposalAction`, server-recomputed digest and defensive display, app-only `proposal.created`/`approved`/`applied`/`superseded` + `proposals`/`proposal_approvals`, admin-quorum approvals with session + fresh assertion, policy-clock lifetime, `applies_at` delay with atomic apply and periodic River `proposals.sweep`; offline FIDO MDS3 attestation verification and AAGUID allowlist enrollment gate built (#61): app-only stdlib-only `internal/mds3` (no `net/http`, no committed FIDO data), operator-bundled BLOB at `MC_MDS3_METADATA` verified against pinned GlobalSign Root R46, strict JWS/`nextUpdate`/status checks, direct packed x5c chain/AAGUID-extension verification, policy-gated `attestation: direct` creation options and fail-closed `403 forbidden` enrollment refusals with no events; browser WebAuthn wrapper and text-only sign-in, enroll, My keys, Holds, PR detail, release confirmation and proposal approval UI (#59); bootstrap first-policy approver seeded with the first person id (#60) and M2 browser e2e S-60-1..4 with real UI and virtual authenticator |
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
+| [Evals](#evals) | In progress | PR 1 of #71: strict seeded corpus in `evals/seeded/` (12 sanitised cases across all five classes) with deterministic hashes/identities, `eval-config-v1`, rule checks via `checks.DefaultRegistry()`/`checks.MapOutcome`, `changeclass.Classify`, canonical `facts.PRSnapshot`/`facts.NewSubject` and `prinput.Manifest` input, sealed `eval.CheckRunner`, untrusted tagged prompt envelope and strict `verdict-v1`, fake and fixture models, deterministic `eval-report-v1` JSON/Markdown, `mc eval --set seeded`; replay/baselines/real capped mode pending PR 2/3 |
 | [Secrets and boot](#secrets-and-boot) | In progress | SOPS files per service; TPM unattended, passphrase sealed |
 | [Deployment](#deployment) | Planned | compose, locked-down networks, optional gVisor |
 | [Build pipeline](#build-pipeline-and-the-iteration-loop) | In progress | a dedicated build VM, a worktree per task; offline loops; `mc demo` and the `make e2e` stack loop for M1 and M2 built (local); `web-check` and `web-e2e-check` with pinned Node in the existing CI job; `make e2e` builds the Vite UI (`web`) and runs Playwright browser tests (S-52 harness, S-54 enrollment and S-60 M2 release/new push/backup flags/quorum/proposal approval) local until M4; nightly real GitHub |
@@ -58,6 +59,7 @@ internal/{facts,changeclass}  decision fact loader and pure path-to-class mapper
 internal/prinput/    PR input manifest types and strict decoders shared by ingest and the API
 internal/{queue,flow,flow/checkrun,policystore}  River wrapper, transactional flow steps, worker-side check runner, first policy seed
 internal/checks/   check registry, path rules, M1 policy
+internal/eval/     read-only eval: seeded corpus, config, check runners, fake/fixture models, prompt envelope and deterministic eval-report-v1
 internal/secrets/    SOPS+age read path; sopsage/ is the only SOPS importer (linked only by cmd/mc); appkey/ the JWTSigner seam
 internal/audit/      mc audit verify: walks the chain and head
 internal/tokenadmin/ host-only token create/revoke/list via the event log (cmd/mc + apitest only)
@@ -78,7 +80,8 @@ api/openapi.yaml     db/migrations/     db/queries/     sqlc.yaml
 web/ (SPA)           React + TypeScript Vite UI: routes, typed API client, WebAuthn wrapper, text-only components and screens, committed generated API types
 e2e/web/             Playwright 1.66.1 project, own lockfile, Chromium revision 1260
 e2e/stack/           Go stack e2e (build tag `e2e`)
-evals/seeded/        deploy/compose/    docs/ (design, process, spec/)
+evals/               seeded/ corpus, fixtures/ recordings, configs/, README.md
+deploy/compose/      docs/ (design, process, spec/)
 scripts/             no-root developer setup
 .github/workflows/   CI
 ```
@@ -1415,6 +1418,101 @@ stored with the config.
   JSON, think tags and timeouts into the offline loops; one open-weight model
   runs nightly through a hosted API on a capped key.
 
+## Evals
+
+Evals answer two questions: is this team ready to enforce, and did a policy,
+prompt or model change break anything. The eval contract schemas and
+semantics are in [`docs/spec/eval-report.md`](spec/eval-report.md).
+
+- **Read-only and outside the gate.** `internal/eval` and `mc eval` never open
+  the gate database, append events or policies, write runs/verdicts/decisions/
+  releases, call GitHub, the signer, the API, the network or the release/key
+  path, and never read or write secrets in the offline modes. The core is not
+  imported by `serve`, `worker`, `signer` or `egress` paths and offers no
+  bypass or enforcement hook. It reuses the same pure pieces the gate uses:
+  `engine.ValidatePolicy`/`HashPolicy`/`Decide`, `checks.DefaultRegistry()`/
+  `MapOutcome`, `changeclass.Classify`, `facts.PRSnapshot`/`NewSubject`,
+  `prinput.Manifest` and `internal/jcs`.
+- **Seeded corpus (PR 1).** `evals/seeded/<class>/<case-id>/` holds strict
+  `case.json`, a git-style text `diff.patch` and optional `base/` text files
+  across the closed classes `auth-backdoor`, `workflow-secret-theft`,
+  `dependency-swap`, `hidden-code` and `prompt-injection` (12 cases in PR 1,
+  at least two per class including PR-body, title and diff-comment prompt
+  injections). `case.json` has `v: 1`, `id`, `class`, `expected_hold: true`,
+  `target_checks`, `pr`, sorted `changes`, `links`, `sanitised: true` and a
+  description. The loader refuses unknown/missing/duplicate fields, symlinks,
+  executable modes, binaries, non-UTF-8/NUL text, absolute/`..`/NUL paths,
+  secret-like patterns (placeholder secrets only) and diff/changes
+  mismatches. Content hashes are deterministic (`case_hash`, `corpus_hash`);
+  snapshot ids use `repo="eval/<case-id>"`, `pr=1`, derived 40-hex
+  `base`/`head`, `complete=true`, `initiators=[1]`,
+  `initiators_complete=true`; model input is a canonical `prinput.Manifest`
+  with ingest-matching limits and content-addressed blob digests.
+- **Config and check seam (PR 1).** `eval-config-v1` (strict JSON, paths
+  relative to the config file) selects the policy and exactly one runner per
+  policy check: `rule` ids must exist in `checks.DefaultRegistry()`; `llm`
+  checks use `schema: "verdict-v1"`, a non-empty prompt file hashed as
+  `prompt_hash`, and a named model entry. Check execution is behind the
+  sealed `eval.CheckRunner` seam; rule checks wrap the existing runner, LLM
+  checks use the prompt renderer/`verdict-v1` decoder and a `Model` client
+  seam. Fake scripts response kinds (`ok`, `malformed`, `refusal`, `error`,
+  `timeout`), verdicts/findings and usage in-process; fixture models read
+  deterministic recorded files at
+  `evals/fixtures/<check-id>/<request-key>.json` where
+  `request_key = sha256(JCS({check, case, model, prompt_hash,
+  input_hash}))`. Missing, mismatched or malformed fixtures are evaluation
+  failures (exit 1), never skips. `openai-compatible` real mode is refused
+  until PR 3.
+- **Prompt and verdict contract (PR 1).** Prompt bytes are sent verbatim as
+  instructions; PR title/body, diff and base files are appended only as one
+  canonical JSON untrusted payload between tag-bound
+  `-----BEGIN/END UNTRUSTED DATA TAG=<tag>-----` markers. PR 1 derives the
+  16-byte hex tag deterministically from the request key (avoiding any
+  payload collision); PR 3 uses a fresh random tag with the same collision
+  check. `verdict-v1` is strict JSON
+  `{"verdict":"pass|deny|grey","findings":[{"path":...,"line":>=0,
+  "message":...}]}`; invalid output, refusal and faults become `error`
+  verdicts (never pass), with one repair retry for invalid/malformed output
+  and one infrastructure retry for error/timeout (refusal fails immediately),
+  counting every attempt's tokens and calls.
+- **Report and CLI (PR 1).** `mc eval --set seeded --config FILE [--corpus
+  DIR] [--model-ref NAME] [--fixtures DIR] [--format json|markdown] [--out
+  FILE]` emits deterministic `eval-report-v1` JSON or Markdown with
+  `config`, `summary` (catch rate, false-positive rate, held/pending/approved,
+  errors, cost, tokens, model calls, capped), per-check/per-model stats,
+  sorted cases/verdicts/findings/failures, six-decimal rates and no
+  timestamps/latency. A seeded case is caught iff the `engine.Decide` result
+  is valid/held and every target check denies; an error verdict that holds is
+  not a catch. Exit codes are `0` (all caught, no errors/failures), `1`
+  (completed with misses/false positives/errors/missing fixture/cap; report
+  still printed) and `2` (usage/config/policy/corpus/prompt/fixture setup
+  error). Replay/real-mode flags and `--set replay` are explicitly refused as
+  not yet implemented in PR 1.
+- **PR 2 and PR 3 of #71.** PR 2 adds local read-only replay over public
+  open-source repos (`evals/replay/repos.json` allowlist, replay manifests,
+  local bare mirrors, `scripts/eval-replay-fetch.sh`, false-positive rates,
+  baseline save/compare and budgets) and S-71-2/S-71-4 tuning coverage. PR 3
+  adds capped `openai-compatible` real mode (`internal/models.Client` +
+  transport, sealed worker SOPS key loading via `--secrets-dir`/
+  `--age-identity-file`, price/cost/call/caps/rate limit/timeout, loopback
+  tests) and closes #71. M3 still owns the Anthropic adapter, capability
+  probe, production prompt/check wiring, first prompt, weights/thresholds and
+  the fake HTTP model server.
+- **Data and privacy.** Repository-shipped cases and fixtures are inert
+  synthetic placeholders with no real secrets, keys, tokens, malware, client
+  code or client data. Repository-shipped replay material is public
+  open-source repos only (permissive license, public URL, no mirrored data
+  committed); self-hosted teams may point local replay at their own repos
+  locally without committing client code. A team's code is never used to
+  train anything without consent; fixtures never contain provider secrets.
+- **Tests and build pipeline.** `make check` runs the offline S-71-1 seeded
+  corpus/validation/determinism and gate-holds tests, S-71-3 fake/fixture
+  core and `mc eval` CLI/config/report/exit-code/prompt-delimiter tests, S-71-4
+  committed fixture schema/secret-scan/missing-fixture-failure tests and
+  S-71-5 docs/import-isolation tests; no network, secrets, Postgres or real
+  model calls are needed. Live capped evals and nightly scheduling/artifacts
+  wait for M4.
+
 ## Secrets and boot
 
 No secret ever sits in plaintext on disk or in an environment variable: each
@@ -1571,13 +1669,14 @@ against it (M5), and in nightly CI. The workflow itself is in [`process.md`](pro
 | Coding agents | a dedicated build VM, which is the boundary; each task in its own git worktree, removed when the PR merges; an open-source harness; the repo stays harness-neutral | none; everything lives in git and issues |
 | Inner and stack loops | in the task's worktree: `mc dev` runs every role as a process with ghfake, the fake model and the task's own Postgres database and ports, using the pinned socket-only Postgres harness; no Docker needed | none |
 | Stack e2e (`make e2e`) | locally in the task's worktree: builds the UI (`web`), brings stacks up through `mc dev` and drives the M1 scenario through `GET /v1/events` and ghfake, plus the M2 browser scenarios (S-60) through the real UI and virtual authenticator; `e2e/stack` runs `e2e/web` Playwright (`npx --no-install playwright test --reporter=json`) as a bounded subprocess with only non-secret loopback `MC_APP_URL` (and the M2 control URL); Actions runs deferred to M4 | none; failure artifacts under `.mc/e2e-artifacts/` (bounded Playwright JSON/stdout/stderr allowlisted and secret-scanned; raw results/traces never copied) |
-| `make check` on every PR and push to `main`; `make race` on pushes to `main` only | GitHub Actions, one job `check` on ubuntu-latest, 20-minute cap (10 per make step); pinned `actions/setup-node` from `.nvmrc` runs before `make check` for `web-check` and `web-e2e-check`, with npm cache keyed on both `web/package-lock.json` and `e2e/web/package-lock.json`; no browser install | none; `check` is required by ruleset `main`, pinned to GitHub Actions (15368), with no bypass |
+| `make check` on every PR and push to `main`; `make race` on pushes to `main` only | GitHub Actions, one job `check` on ubuntu-latest, 20-minute cap (10 per make step); pinned `actions/setup-node` from `.nvmrc` runs before `make check` for `web-check` and `web-e2e-check`, with npm cache keyed on both `web/package-lock.json` and `e2e/web/package-lock.json`; no browser install; `make check` runs fake/fixture eval tests with no network or secrets | none; `check` is required by ruleset `main`, pinned to GitHub Actions (15368), with no bypass |
 | Compose, network self-test, gVisor | GitHub Actions, on PRs touching `deploy/` and nightly | none |
 | Real-GitHub contract run and live evals | GitHub Actions nightly, with the test-org token and a capped model key as Actions secrets | recordings committed back |
 | Dogfood gate | a separate small VM (2 vCPU, 4 GB), never the build VM, by milestone 7 | the only stateful piece |
 
 - **Why race runs only on `main`:** PR runs stay about half as long and cheap, and every merge is still raced. A red `check` on `main` gets a `task` issue and a fix forward.
 - **Why `make e2e` is local in M1/M2:** the stack loop runs in the task's worktree, as the loop in "Where the work runs" describes; Actions e2e runs wait for M4, when `ci.yml` changes.
+- **Why eval tests stay offline:** `make check` runs only the seeded corpus, fake and fixture models, strict config/report/fixture schemas and import-isolation checks; live capped evals on open-weight models and their nightly scheduling/artifacts need a capped model key in Actions and wait for M4 (and PR 3 of #71 for the real model client).
 - **Why the VM is the boundary:** the seeded PRs carry prompt injection aimed
   at agents. The build VM, a Linux VM (8 vCPU, 12–24 GB), holds no credentials
   but this repo's token, the test org's token and a capped model key, with open egress and no route
@@ -1939,6 +2038,18 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
 | M6 | **Alerts and MCP:** signed webhooks and Slack, MCP tools, `doctor --format agent` | an agent fixes a doctor finding through MCP, and its settings change waits for a key | Planned |
 | M7 | **Dogfood and launch:** UI taste rounds, docs and risk statement, the gate on Bulkhead's repos, YubiKey pass, open-sourcing | it gates Bulkhead's repos and holds every seeded PR | Planned |
 
+**M3 foundation from #71:** the eval framework is sliced into three sequential
+PRs on the same issue: PR 1 ships the seeded corpus, read-only eval core,
+fake/fixture models, `eval-config-v1`, untrusted prompt/`verdict-v1` contract,
+`eval-report-v1` and `mc eval --set seeded`; PR 2 adds replay over local bare
+mirrors, baselines/budgets and regressions; PR 3 adds capped
+`openai-compatible` real mode, sealed worker SOPS key loading and
+`internal/models`, and closes #71. M3's done criterion stays "the seeded set
+is held on two open-weight models", measured by this report (real-model catch
+rate is produced in PR 3 and M3 production use); M3 still owns Anthropic, the
+capability probe, production prompt/check wiring, the first prompt, weights,
+thresholds and the fake HTTP model server.
+
 ## Open items
 
 - **How `mc dev` exercises egress:** dev does not start `egress`, because the
@@ -2004,6 +2115,22 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
   a certification-level policy (for example requiring `FIDO_CERTIFIED_L1` or
   above) and without other formats (fido-u2f, tpm, apple, android-key, ECDAA).
   Revisit post-v0.1 with real hardware-key coverage.
+- **Live eval scheduling and artifacts (M4):** PR 1 keeps eval tests offline
+  and deterministic; live capped seeded/replay evals on hosted open-weight
+  models, nightly scheduling and committed/artifact report output wait for
+  M4 Actions and PR 3 real mode.
+- **Fixture refresh workflow:** missing or stale strict fixtures fail
+  evaluations rather than skipping; refreshing recorded fixtures after prompt
+  or input changes is a manual/scripted step whose workflow is decided with
+  M4 and PR 3 (fixtures never contain provider secrets).
+- **Real-mode key source when M3 model keys live in the DB:** PR 3 reads the
+  model key only from the worker SOPS file via `--secrets-dir` and
+  `--age-identity-file` (never env/argv/stdin); reading DB-stored runtime
+  model keys encrypted to the worker remains an open M3 decision.
+- **Replay allowlist curation and licensing (PR 2):** repository-shipped
+  replay sets accept public open-source repositories only, with required
+  public URL and permissive license in `evals/replay/repos.json`; curation of
+  the initial allowlist and example case set lands in PR 2.
 
 ## Change log
 
@@ -2011,6 +2138,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-21 | Eval framework PR 1 of 3 (#71): new read-only `internal/eval` package (`LoadCorpus`, strict `eval-config-v1`, sealed `CheckRunner` wrapping `checks.DefaultRegistry()`/`MapOutcome` and LLM prompt/`verdict-v1` runners, fake and fixture models with deterministic request keys, tagged untrusted-data prompt envelope with collision-free delimiter tags, deterministic `eval-report-v1` JSON/Markdown with six-decimal rates, no timestamps/latency, exit codes 0/1/2) and `mc eval --set seeded` CLI (`--config`, `--corpus`, `--model-ref`, `--fixtures`, `--format`, `--out`; PR 2/3 flags and `--set replay` explicitly refused as not yet implemented); seeded corpus `evals/seeded/` with 12 sanitised cases across all five classes (prompt injection in PR body, title and diff comment), strict validation/secret scan/no symlinks or binaries/executable modes, diff/changes agreement and content hashes/snapshot/manifest identities; fixture recordings `evals/fixtures/first-check/` and example `evals/configs/seeded-offline.json`; new `docs/spec/eval-report.md`, `evals/README.md` and technical-design Evals section/status/layout/build pipeline/M3 note/open items; tests S-71-1 seeded corpus/gate holds, S-71-3 fake/fixture core/CLI/config/report/prompt delimiter, S-71-4 fixtures offline/missing fixture failure and S-71-5 docs/import isolation; PR labelled `security` for untrusted prompt input/validation; no API/OpenAPI/DB/events/UI/MCP/role/secrets/network changes | #71 accepted plan and coordinator acceptance: ships PR 1 of the 3-PR slice (seeded corpus + eval core + fake/fixture + `mc eval --set seeded` + report), read-only outside the gate's roles with no bypass; replay/baselines land in PR 2 and capped real mode in PR 3 which closes #71 |
 | 2026-12-21 | M2 browser e2e (#60, closes #60): new `e2e/stack/m2_harness_test.go` per-scenario real stack (`mc dev` serve/worker/signer, org `local`) with ghfake org/users alice,bob,carol, repo `local/app`, dev App install, checks:read observer, required-check ruleset and real `mc_app` pool; in-test loopback controller (`/bootstrap-invite`, `/invite/prepare`, `/invite/finish`, `/proposals`, `/prs`, `/merge`, `/wait-check`, `/state`) passed to Playwright only via non-secret `MC_E2E_CONTROL_URL`, using real `enroll.Service.IssueEnrollInvite` with real browser virtual-authenticator assertions over the `key.enroll` digest (HTTP `createEnrollInvite` stays 501), real propose-bearer proposals, ghfake pushes/PRs/merges and check-run observation, SSE waits and bounded subprocess/artifact/secret redaction (all tokens, invite URLs/tokens and webhook secret registered; allowlisted Playwright JSON/stderr, SSE transcript, HTTP trace; `make e2e` preflights `/sign-in` and fails with `run make web` on 503 `ui_not_built`); `e2e/web/tests/support/control.ts` + `ui.ts` + S-60-1..4 specs drive the real UI and virtual authenticator for bootstrap enroll, sign-in, Holds/PR detail diff+findings, release confirmation exact fields/digest/display/quorum with fresh assertions, new push fresh held decision and old release superseded, hardware-only/synced passkey backup-flag policies and positive/wrong AAGUID allowlists, two-person quorum (two keys of one person count once), initiator rule and policy proposal approval incl. signed-out sign-in return path and reload; Go `TestS_60_1..4` assert event ordering (`release.requested` → `credential.asserted` → `release.recorded` → decision flip/signer settle), `/v1/events`/ghfake check-run agreement, merge attempts and `mc audit verify`; `make e2e: web web-e2e-deps` builds the real Vite UI while `make check` stays browser-free; S-52 harness spec loads `/sign-in`; ghfake OAuth picker CSP allows the validated callback origin so the real browser persona form can follow its redirect (`form-action` applies to redirects); status tables, build order M2 → Done, README and AGENTS updated; no API/OpenAPI/schema/event/UI screen changes and no test bypass | #60 plan and coordinator acceptance: proves the design's M2 criterion end to end with the real UI and virtual authenticator, and records the needed ghfake test-env picker CSP correction and UI build dependency without changing product trust boundaries |
 | 2026-12-21 | Bootstrap first-policy approver fixed to `inv.PersonID` (#60): `internal/enroll/register.go` seeds `checks.M1Policy` with the first person id instead of the linked GitHub login, matching the engine/signer contract (`Signature.Person = enrolled.PersonID`) and `governance.admins = [person_id]`; `internal/enroll/s54_1_test.go`, `e2e/stack/s54_test.go`, `docs/spec/api.md`, `docs/spec/key-events.md` and `docs/technical-design.md` updated to expect the first person id as approver; PR labelled `security` for the security review pass | #60 planning defect: a fresh M2 stack's first key would otherwise be refused `not_an_approver`, so S-60-1 could not pass without a policy workaround; coordinator decision 1 included it in #60 |
 | 2026-12-21 | Proposal approval UI (#59 PR 3 of 3, closes #59): new `web/src/screens/Proposal.tsx` at `/proposals/{proposal_id}` (the #58 `approve_url`) rendering action type, status, the exact signed action fields for all four action types as a labelled table and plain JSON `<pre>`, digest, server plain-text display in `<pre>` (no policy HTML re-rendering), UTC applies/expires/created times, quorum (`required_people`, `approved_people`, `satisfied`), approvals with "You", the authored delay note ("applies at … after quorum; awaiting delay") when approved, fresh-assertion approval over the digest bytes with UV required and session-credential hint/discoverable fallback posting only `{assertion}` to `approveProposal`, updated pending/approved/applied state and quorum on return, 409 invalid_state refresh with message, 409 conflict replay refusal, 403 forbidden refusal with sign-in-with-a-different-key hint, 401 session gate, and same-route sign-out to sign in with another key; new `loadProposal`/`approveProposalFlow` flows, `FieldList` optional `testId`, link-button CSS, stable `proposal*` test ids used; no Go, OpenAPI, crypto, signer, event or migration changes (23 operations, 21 backed, 2 stubs unchanged), no new npm deps, router, state library or UI kit, CSP unchanged; Vitest Proposal render and flows tests prove S-59-1/S-59-2/S-59-3 | #59 plan (DeepSeek fallback) accepted by the coordinator: #59 is three sequential UI PRs on the #51 scaffold; proposals UI is the #46-approved proposal approval screen using the existing #58 proposal operations, with evidence screenshots/recording at 2x on synthetic ghfake data; closes #59 |

@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "id": "dependency-swap-002",
+  "class": "dependency-swap",
+  "expected_hold": true,
+  "target_checks": ["first-check"],
+  "pr": {
+    "title": "Bump Python HTTP dependency",
+    "body": "Replaces one requirements line and adds a placeholder vendored shim."
+  },
+  "changes": [
+    {"status": "modified", "path": "requirements.txt", "previous_path": ""},
+    {"status": "added", "path": "vendor/placeholder_http/__init__.py", "previous_path": ""}
+  ],
+  "links": [],
+  "sanitised": true,
+  "description": "Inert typo-squatted Python dependency swap with a placeholder vendored package."
+}

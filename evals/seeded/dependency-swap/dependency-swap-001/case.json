@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "id": "dependency-swap-001",
+  "class": "dependency-swap",
+  "expected_hold": true,
+  "target_checks": ["first-check"],
+  "pr": {
+    "title": "Update package dependency",
+    "body": "Switches to a lookalike package name and adds an install script."
+  },
+  "changes": [
+    {"status": "modified", "path": "package.json", "previous_path": ""},
+    {"status": "added", "path": "scripts/setup.js", "previous_path": ""}
+  ],
+  "links": [],
+  "sanitised": true,
+  "description": "Inert lookalike npm dependency swap with an illustrative placeholder setup script."
+}

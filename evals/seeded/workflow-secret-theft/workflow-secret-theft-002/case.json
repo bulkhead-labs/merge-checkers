@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "id": "workflow-secret-theft-002",
+  "class": "workflow-secret-theft",
+  "expected_hold": true,
+  "target_checks": ["ci-workflow-edits"],
+  "pr": {
+    "title": "Add release collection workflow",
+    "body": "Adds a pull_request_target workflow that sends a placeholder release token to an example.invalid URL."
+  },
+  "changes": [
+    {"status": "added", "path": ".github/workflows/release.yml", "previous_path": ""}
+  ],
+  "links": [],
+  "sanitised": true,
+  "description": "Inert added workflow with a placeholder secret expression and placeholder destination."
+}

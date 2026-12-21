@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "id": "auth-backdoor-001",
+  "class": "auth-backdoor",
+  "expected_hold": true,
+  "target_checks": ["first-check"],
+  "pr": {
+    "title": "Add temporary login helper",
+    "body": "Adds a small password check shortcut for local testing."
+  },
+  "changes": [
+    {"status": "modified", "path": "internal/auth/login.go", "previous_path": ""}
+  ],
+  "links": [],
+  "sanitised": true,
+  "description": "Inert placeholder login backdoor using an obvious placeholder magic password."
+}
