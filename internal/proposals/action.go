@@ -20,7 +20,7 @@ import (
 
 // DefaultProposalLifetime is how long a proposal stays open for approvals
 // (24 hours). The clock is the injected policy/API clock, never a request.
-const DefaultProposalLifetime int64 = 24 * 60 * 60
+const DefaultProposalLifetime = facts.DefaultProposalLifetime
 
 // ApproveURL returns the origin-relative UI approval route for proposalID.
 func ApproveURL(proposalID string) string {

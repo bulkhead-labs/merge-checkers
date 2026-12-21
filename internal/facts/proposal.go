@@ -27,6 +27,10 @@ const (
 	SupersededPrecondition = "precondition"
 )
 
+// DefaultProposalLifetime is how long a proposal stays open for approvals
+// (24 hours). Times use the injectable policy/API clock, never a request value.
+const DefaultProposalLifetime int64 = 24 * 60 * 60
+
 // ProposalCreated is the payload of a proposal.created event. Subject is the
 // proposal_id. Policy is present only for policy.change and carries the full
 // new policy document; the signed action carries only its hash.
@@ -236,6 +240,32 @@ func ValidateProposalCreated(p ProposalCreated, org string, at time.Time) error 
 		}
 	} else if p.Policy != nil {
 		return errors.New("policy is present for a non-policy.change action")
+	}
+	return nil
+}
+
+// ValidateProposalClock enforces the server-computed proposal clock against
+// the base policy and event time: expires is created_at +
+// DefaultProposalLifetime and applies_at is created_at +
+// base.ChangeDelay(). It is checked by the writer, projector and verified
+// loader so a stored action whose clock fields do not match the base policy
+// fails closed.
+func ValidateProposalClock(p ProposalCreated, base engine.Policy, at time.Time) error {
+	if at.IsZero() {
+		return errors.New("event time is required")
+	}
+	if at.Unix() > MaxSafeInteger-DefaultProposalLifetime {
+		return errors.New("created_at is out of range for the proposal lifetime")
+	}
+	if p.Action.Expires != at.Unix()+DefaultProposalLifetime {
+		return errors.New("expires must equal created_at + DefaultProposalLifetime")
+	}
+	delay := base.ChangeDelay()
+	if delay < 0 || delay > engine.MaxDelaySeconds || at.Unix() > MaxSafeInteger-delay {
+		return errors.New("base policy change delay is out of range")
+	}
+	if p.Action.AppliesAt != at.Unix()+delay {
+		return errors.New("applies_at must equal created_at + base policy governance change_delay_seconds")
 	}
 	return nil
 }
@@ -521,11 +551,15 @@ func LoadProposalCreated(ctx context.Context, tx pgx.Tx, org, proposalID string,
 	if err := ValidateProposalCreated(p, org, row.At.UTC()); err != nil {
 		return ProposalCreated{}, time.Time{}, fmt.Errorf("%w: facts: proposal.created seq %d payload: %v", ErrInvalid, seq, err)
 	}
-	if _, err := PolicyByHash(ctx, tx, org, p.Action.BasePolicyHash); err != nil {
+	basePolicy, err := PolicyByHash(ctx, tx, org, p.Action.BasePolicyHash)
+	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return ProposalCreated{}, time.Time{}, fmt.Errorf("%w: facts: proposal.created base policy %s does not exist", ErrInvalid, p.Action.BasePolicyHash)
 		}
 		return ProposalCreated{}, time.Time{}, fmt.Errorf("facts: proposal.created base policy: %w", err)
+	}
+	if err := ValidateProposalClock(p, basePolicy, row.At.UTC()); err != nil {
+		return ProposalCreated{}, time.Time{}, fmt.Errorf("%w: facts: proposal.created seq %d clock: %v", ErrInvalid, seq, err)
 	}
 	return p, row.At.UTC(), nil
 }
@@ -802,28 +836,106 @@ func LatestProposalSuperseded(ctx context.Context, tx pgx.Tx, org, proposalID st
 	return ProposalSupersededEvent{Seq: row.Seq, At: row.At.UTC(), Superseded: p}, nil
 }
 
+// PersonAddedFact is one verified person.added fact with its event position
+// and time.
+type PersonAddedFact struct {
+	PersonID string
+	Roles    []string
+	Seq      int64
+	At       time.Time
+}
+
+// LoadPersonAddedFacts loads and verifies every person.added event for org
+// with seq <= maxSeq (maxSeq 0 means every event) in log order. Every row is
+// checked for its hash, copied columns, mc_app writer, strict payload and
+// subject/person_id binding; duplicate person.added facts fail closed. The
+// persons projection is cross-checked against the facts in the same seq
+// range (rows added later are ignored, so this also works during Replay). Any
+// mismatch fails closed with ErrInvalid.
+func LoadPersonAddedFacts(ctx context.Context, tx pgx.Tx, org string, maxSeq int64) ([]PersonAddedFact, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+		FROM public.events
+		WHERE org_id = $1 AND type = $2 AND ($3::bigint = 0 OR seq <= $3::bigint)
+		ORDER BY seq ASC`, org, TypePersonAdded, maxSeq)
+	if err != nil {
+		return nil, fmt.Errorf("facts: load person.added facts: %w", err)
+	}
+	defer rows.Close()
+	var out []PersonAddedFact
+	byPerson := map[string]PersonAddedFact{}
+	for rows.Next() {
+		var row queries.Event
+		if err := rows.Scan(
+			&row.OrgID, &row.Seq, &row.At, &row.Type, &row.Actor, &row.Subject,
+			&row.Writer, &row.Body, &row.PrevHash, &row.Hash,
+		); err != nil {
+			return nil, fmt.Errorf("facts: scan person.added fact: %w", err)
+		}
+		if err := verifyRow(row, org, TypePersonAdded, "", WriterApp); err != nil {
+			return nil, fmt.Errorf("facts: person.added seq %d: %w", row.Seq, err)
+		}
+		p, err := DecodePersonAdded(row.Body)
+		if err != nil {
+			return nil, fmt.Errorf("%w: facts: person.added seq %d payload: %v", ErrInvalid, row.Seq, err)
+		}
+		if row.Subject != p.PersonID {
+			return nil, fmt.Errorf("%w: facts: person.added seq %d subject does not match person_id", ErrInvalid, row.Seq)
+		}
+		if _, dup := byPerson[p.PersonID]; dup {
+			return nil, fmt.Errorf("%w: facts: duplicate person.added for %s", ErrInvalid, p.PersonID)
+		}
+		f := PersonAddedFact{
+			PersonID: p.PersonID,
+			Roles:    append([]string(nil), p.Roles...),
+			Seq:      row.Seq,
+			At:       row.At.UTC(),
+		}
+		byPerson[p.PersonID] = f
+		out = append(out, f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("facts: read person.added facts: %w", err)
+	}
+
+	projRows, err := queries.New(tx).ListPersonsByOrg(ctx, org)
+	if err != nil {
+		return nil, fmt.Errorf("facts: list persons: %w", err)
+	}
+	matched := make(map[string]bool, len(byPerson))
+	for _, row := range projRows {
+		if maxSeq > 0 && row.AddedSeq > maxSeq {
+			continue
+		}
+		f, ok := byPerson[row.PersonID]
+		if !ok {
+			return nil, fmt.Errorf("%w: persons row %s has no person.added fact", ErrInvalid, row.PersonID)
+		}
+		if f.Seq != row.AddedSeq || !f.At.Equal(row.AddedAt.UTC()) || !slices.Equal(f.Roles, row.Roles) {
+			return nil, fmt.Errorf("%w: persons row %s does not match person.added fact", ErrInvalid, row.PersonID)
+		}
+		matched[row.PersonID] = true
+	}
+	for id := range byPerson {
+		if !matched[id] {
+			return nil, fmt.Errorf("%w: person.added %s has no persons projection row", ErrInvalid, id)
+		}
+	}
+	return out, nil
+}
+
 // PersonsWithRole loads verified person.added facts and returns sorted person
 // ids whose current roles include role. It cross-checks the persons projection
 // row for each person; any mismatch fails closed with ErrInvalid.
 func PersonsWithRole(ctx context.Context, tx pgx.Tx, org, role string) ([]string, error) {
-	rows, err := queries.New(tx).ListPersonsByOrg(ctx, org)
+	facts, err := LoadPersonAddedFacts(ctx, tx, org, 0)
 	if err != nil {
-		return nil, fmt.Errorf("facts: list persons: %w", err)
+		return nil, err
 	}
-	out := make([]string, 0, len(rows))
-	for _, row := range rows {
-		added, err := LatestPersonAdded(ctx, tx, org, row.PersonID)
-		if err != nil {
-			if errors.Is(err, ErrNotFound) {
-				return nil, fmt.Errorf("%w: persons row %s has no person.added fact", ErrInvalid, row.PersonID)
-			}
-			return nil, err
-		}
-		if added.PersonID != row.PersonID || !slices.Equal(added.Roles, row.Roles) {
-			return nil, fmt.Errorf("%w: persons row %s does not match person.added fact", ErrInvalid, row.PersonID)
-		}
-		if slices.Contains(added.Roles, role) {
-			out = append(out, added.PersonID)
+	out := make([]string, 0, len(facts))
+	for _, f := range facts {
+		if slices.Contains(f.Roles, role) {
+			out = append(out, f.PersonID)
 		}
 	}
 	slices.Sort(out)

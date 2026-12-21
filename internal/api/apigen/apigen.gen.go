@@ -1315,7 +1315,7 @@ type CreateProposalParams struct {
 
 // ApproveProposalParams defines parameters for ApproveProposal.
 type ApproveProposalParams struct {
-	// IdempotencyKey Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+	// IdempotencyKey Optional idempotency key (validated 1..128 bytes). Approvals are not replayed by key; replaying the same assertion or credential/nonce is 409 conflict, and a different valid assertion may record another approval only while the proposal is open.
 	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
 }
 
@@ -1870,9 +1870,12 @@ type ClientInterface interface {
 	// the change in the same transaction when admin quorum is met and
 	// applies_at has passed; otherwise applies_at is applied by the periodic
 	// sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
-	// is 409 conflict. The request body is only the assertion; the action is
-	// never client-supplied. Session and fresh assertion only; no bearer
-	// token is accepted.
+	// is 409 conflict. The Idempotency-Key header is validated but approvals
+	// are not replayed: replaying the same assertion or nonce is 409
+	// conflict, and a different valid assertion records another approval
+	// only while the proposal is still open. The request body is only the
+	// assertion; the action is never client-supplied. Session and fresh
+	// assertion only; no bearer token is accepted.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -1887,9 +1890,12 @@ type ClientInterface interface {
 	// the change in the same transaction when admin quorum is met and
 	// applies_at has passed; otherwise applies_at is applied by the periodic
 	// sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
-	// is 409 conflict. The request body is only the assertion; the action is
-	// never client-supplied. Session and fresh assertion only; no bearer
-	// token is accepted.
+	// is 409 conflict. The Idempotency-Key header is validated but approvals
+	// are not replayed: replaying the same assertion or nonce is 409
+	// conflict, and a different valid assertion records another approval
+	// only while the proposal is still open. The request body is only the
+	// assertion; the action is never client-supplied. Session and fresh
+	// assertion only; no bearer token is accepted.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -2430,9 +2436,12 @@ func (c *Client) GetProposal(ctx context.Context, proposalId string, reqEditors 
 // the change in the same transaction when admin quorum is met and
 // applies_at has passed; otherwise applies_at is applied by the periodic
 // sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
-// is 409 conflict. The request body is only the assertion; the action is
-// never client-supplied. Session and fresh assertion only; no bearer
-// token is accepted.
+// is 409 conflict. The Idempotency-Key header is validated but approvals
+// are not replayed: replaying the same assertion or nonce is 409
+// conflict, and a different valid assertion records another approval
+// only while the proposal is still open. The request body is only the
+// assertion; the action is never client-supplied. Session and fresh
+// assertion only; no bearer token is accepted.
 //
 // Takes any type of body and a specified content type.
 //
@@ -2457,9 +2466,12 @@ func (c *Client) ApproveProposalWithBody(ctx context.Context, proposalId string,
 // the change in the same transaction when admin quorum is met and
 // applies_at has passed; otherwise applies_at is applied by the periodic
 // sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
-// is 409 conflict. The request body is only the assertion; the action is
-// never client-supplied. Session and fresh assertion only; no bearer
-// token is accepted.
+// is 409 conflict. The Idempotency-Key header is validated but approvals
+// are not replayed: replaying the same assertion or nonce is 409
+// conflict, and a different valid assertion records another approval
+// only while the proposal is still open. The request body is only the
+// assertion; the action is never client-supplied. Session and fresh
+// assertion only; no bearer token is accepted.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -4097,9 +4109,12 @@ type ClientWithResponsesInterface interface {
 	// the change in the same transaction when admin quorum is met and
 	// applies_at has passed; otherwise applies_at is applied by the periodic
 	// sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
-	// is 409 conflict. The request body is only the assertion; the action is
-	// never client-supplied. Session and fresh assertion only; no bearer
-	// token is accepted.
+	// is 409 conflict. The Idempotency-Key header is validated but approvals
+	// are not replayed: replaying the same assertion or nonce is 409
+	// conflict, and a different valid assertion records another approval
+	// only while the proposal is still open. The request body is only the
+	// assertion; the action is never client-supplied. Session and fresh
+	// assertion only; no bearer token is accepted.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -4114,9 +4129,12 @@ type ClientWithResponsesInterface interface {
 	// the change in the same transaction when admin quorum is met and
 	// applies_at has passed; otherwise applies_at is applied by the periodic
 	// sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
-	// is 409 conflict. The request body is only the assertion; the action is
-	// never client-supplied. Session and fresh assertion only; no bearer
-	// token is accepted.
+	// is 409 conflict. The Idempotency-Key header is validated but approvals
+	// are not replayed: replaying the same assertion or nonce is 409
+	// conflict, and a different valid assertion records another approval
+	// only while the proposal is still open. The request body is only the
+	// assertion; the action is never client-supplied. Session and fresh
+	// assertion only; no bearer token is accepted.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -5667,9 +5685,12 @@ func (c *ClientWithResponses) GetProposalWithResponse(ctx context.Context, propo
 // the change in the same transaction when admin quorum is met and
 // applies_at has passed; otherwise applies_at is applied by the periodic
 // sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
-// is 409 conflict. The request body is only the assertion; the action is
-// never client-supplied. Session and fresh assertion only; no bearer
-// token is accepted.
+// is 409 conflict. The Idempotency-Key header is validated but approvals
+// are not replayed: replaying the same assertion or nonce is 409
+// conflict, and a different valid assertion records another approval
+// only while the proposal is still open. The request body is only the
+// assertion; the action is never client-supplied. Session and fresh
+// assertion only; no bearer token is accepted.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -5690,9 +5711,12 @@ func (c *ClientWithResponses) ApproveProposalWithBodyWithResponse(ctx context.Co
 // the change in the same transaction when admin quorum is met and
 // applies_at has passed; otherwise applies_at is applied by the periodic
 // sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
-// is 409 conflict. The request body is only the assertion; the action is
-// never client-supplied. Session and fresh assertion only; no bearer
-// token is accepted.
+// is 409 conflict. The Idempotency-Key header is validated but approvals
+// are not replayed: replaying the same assertion or nonce is 409
+// conflict, and a different valid assertion records another approval
+// only while the proposal is still open. The request body is only the
+// assertion; the action is never client-supplied. Session and fresh
+// assertion only; no bearer token is accepted.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

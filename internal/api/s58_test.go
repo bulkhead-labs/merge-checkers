@@ -467,6 +467,38 @@ func TestS_58_1_ServiceCreateListGetAndPolicyClock(t *testing.T) {
 	}
 }
 
+func TestS_58_1_ServiceRejectsPolicyReuseAndNonAdminGovernance(t *testing.T) {
+	env := newS58Env(t, s58Options{
+		policy: func(e *s58Env) engine.Policy {
+			return s58Policy([]string{e.admin.personID}, func(p *engine.Policy) {
+				p.Governance = &engine.Governance{Admins: []string{e.admin.personID}, AdminQuorum: intPtrAPI(1)}
+			})
+		},
+	})
+	// New policy governance admins must resolve to existing verified admin
+	// people at create so a policy cannot lock out the proposal API.
+	invalidGov := env.policy
+	invalidGov.Governance = &engine.Governance{
+		Admins:      []string{"per_" + strings.Repeat("0", 32)},
+		AdminQuorum: intPtrAPI(1),
+	}
+	if _, _, err := env.svc.CreateProposal(env.ctx, env.proposeP, proposals.ActionRequest{Type: "policy.change", Policy: &invalidGov}, ""); !errors.Is(err, api.ErrInvalidState) {
+		t.Errorf("non-admin governance create = %v, want ErrInvalidState", err)
+	}
+	// A previously used policy hash (A -> B -> A) is refused at create rather
+	// than accepted and left to collide at apply.
+	policyB := env.policy
+	policyB.Release.Approvers = []string{"alice", "bob"}
+	s58SeedPolicy(t, env.ctx, env.appPool, "acme", policyB)
+	before := env.countEvents()
+	if _, _, err := env.svc.CreateProposal(env.ctx, env.proposeP, proposals.ActionRequest{Type: "policy.change", Policy: &env.policy}, ""); !errors.Is(err, api.ErrInvalidState) {
+		t.Errorf("historical policy reuse create = %v, want ErrInvalidState", err)
+	}
+	if got := env.countEvents(); got != before {
+		t.Errorf("rejected policy reuse appended %d events", got-before)
+	}
+}
+
 func TestS_58_2_ServiceApproveFreshAssertionAndStaleBase(t *testing.T) {
 	env := newS58Env(t, s58Options{
 		policy: func(e *s58Env) engine.Policy {

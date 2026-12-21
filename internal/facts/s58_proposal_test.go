@@ -191,8 +191,8 @@ func TestS_58_1_ProposalLoadsFailClosed(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	action := engine.ProposalAction{
 		Action: "policy.change", Org: org, BasePolicyHash: ph,
-		AppliesAt: at.Unix(), Nonce: testProposalNonce(), Expires: at.Unix() + 3600,
-		PolicyHash: ph,
+		AppliesAt: at.Unix(), Nonce: testProposalNonce(),
+		Expires: at.Unix() + facts.DefaultProposalLifetime, PolicyHash: ph,
 	}
 	// A missing base policy fails closed when loading proposal.created.
 	badID := "prp_" + strings.Repeat("a", 32)
@@ -251,5 +251,36 @@ func TestS_58_1_ProposalLoadsFailClosed(t *testing.T) {
 	defer tx3.Rollback(context.Background())
 	if _, _, err := facts.LoadProposalCreated(ctx, tx3, org, goodID, 3); !errors.Is(err, facts.ErrInvalid) {
 		t.Errorf("tampered proposal.created error = %v, want ErrInvalid", err)
+	}
+}
+
+func TestS_58_1_ProposalClockMustMatchBasePolicy(t *testing.T) {
+	db := pgtest.NewDB(t)
+	appPool := db.PoolAs(t, store.RoleApp)
+	basePolicy := testPolicy()
+	baseHash := engine.HashPolicy(basePolicy)
+	newPolicy := basePolicy
+	newPolicy.Release.Approvers = []string{"bob"}
+	newHash := engine.HashPolicy(newPolicy)
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	badID := "prp_" + strings.Repeat("c", 32)
+	action := engine.ProposalAction{
+		Action: "policy.change", Org: org, BasePolicyHash: baseHash,
+		AppliesAt: at.Unix(), Nonce: testProposalNonce(),
+		Expires: at.Unix() + 3600, PolicyHash: newHash,
+	}
+	appendApp(t, appPool, policyDraft(basePolicy), events.Draft{
+		Type: facts.TypeProposalCreated, Actor: "app", Subject: badID, At: at,
+		Payload: facts.ProposalCreated{ProposalID: badID, Action: action, Policy: &newPolicy},
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	tx, err := appPool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, _, err := facts.LoadProposalCreated(ctx, tx, org, badID, 2); !errors.Is(err, facts.ErrInvalid) {
+		t.Errorf("clock mismatch proposal.created error = %v, want ErrInvalid", err)
 	}
 }

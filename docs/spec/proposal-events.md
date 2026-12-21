@@ -47,9 +47,17 @@ Every loader verifies the row hash, copied columns, writer `mc_app`, strict
 payload fields (exact fields, no unknown/duplicate fields, no wrong types or
 trailing data), subject/payload binding, org, and policy hash bindings. A
 `proposal.created` load also requires the base `policy.version` to exist (and
-the full new policy to validate and match `policy_hash` for `policy.change`).
-Any mismatch is `facts.ErrInvalid` and the caller fails closed as
-`500 chain_invalid`.
+the full new policy to validate and match `policy_hash` for `policy.change`),
+and requires the signed clock to equal the server rule: `expires = created_at +
+DefaultProposalLifetime` (24 hours) and `applies_at = created_at +
+base governance.change_delay_seconds`. Every `person.added` fact considered by
+the loader (at or before the proposal's `created_seq`, and all facts for an
+applied `person.add` effect) is verified for its hash, copied columns,
+`mc_app` writer, strict payload, subject/person_id binding and duplicate
+person ids, and cross-checked against the `persons` projection rows in the
+same seq range (so this also works during `events.Replay`). A projected policy's
+`governance.admins` must resolve to verified admin people. Any mismatch is
+`facts.ErrInvalid` and the caller fails closed as `500 chain_invalid`.
 
 ## `proposal.created`
 
@@ -59,10 +67,16 @@ Any mismatch is `facts.ErrInvalid` and the caller fails closed as
   is the creating session's person id, or `""` when a `propose` bearer started
   the proposal. `idempotency_key` is optional 1..128 bytes with no control
   characters.
-- `expires` must be strictly after the event time and `applies_at` must not
-  precede it. A configured change delay may exceed the 24-hour approval
-  lifetime: approvals must be recorded before `expires`, and an approved
-  proposal still waits until `applies_at`.
+- `expires` must equal `created_at + DefaultProposalLifetime` (24 hours) and
+  `applies_at` must equal `created_at + governance.change_delay_seconds` from
+  the base policy; the writer, projector and verified loader all enforce this
+  exact server clock rule. A configured change delay may exceed the 24-hour
+  approval lifetime: approvals must be recorded before `expires`, and an
+  approved proposal still waits until `applies_at`. The server refuses a
+  `policy.change` whose `policy_hash` already exists anywhere in the org's
+  `policy.version` history (`409 invalid_state`), and an apply of a stored
+  proposal with an already-installed policy hash is a `precondition`
+  supersede, never a projection collision.
 - Projected into `proposals` with `action_body` (canonical JCS action bytes),
   `action_hash` (hex SHA-256), `digest` (base64url), `action_type`,
   `base_policy_hash`, `policy_hash` (new policy hash or empty),
@@ -107,7 +121,17 @@ Any mismatch is `facts.ErrInvalid` and the caller fails closed as
   authorizes #54's invite). Appending a new `policy.version` also appends
   `proposal.superseded` (`reason: "stale_base"`) for every other open proposal
   whose base policy hash differs, in one transaction under the org head lock.
-  A failure rolls back all events and projections.
+  An apply failure rolls back all events and projections. A `policy.change`
+  whose new policy hash already exists in history, or whose new policy
+  `governance.admins` do not resolve to verified admin people, is superseded
+  with `reason: "precondition"` instead of failing the transaction.
+- `person.add`'s signed `github_login` is a create-time uniqueness pre-check,
+  display field and signed approval binding only: `Apply` creates an unlinked
+  `person.added` (`person_id`, `roles`) because `person.github_linked` requires
+  a GitHub OAuth `github_id`. The applied `person.added` roles must equal the
+  signed action roles; the verified loader rejects any mismatch. Linking the
+  approved login to an OAuth identity remains a separate `person.github_linked`
+  step (for example enrollment sign-in).
 - The projector marks the proposal `applied`, records `applied_seq` and
   `applied_at`, and requires the payload's effect fields to match the action
   type.
@@ -131,9 +155,15 @@ Any mismatch is `facts.ErrInvalid` and the caller fails closed as
   regression recorded and refused).
 - A person must be an effective admin of the base policy: `governance.admins`
   when non-empty (each must hold the `admin` role), otherwise every person
-  whose verified `person.added` roles include `admin`. `governance.admin_quorum`
-  greater than 0 sets the required distinct people; nil/0 means all effective
-  admins.
+  whose verified `person.added` roles include `admin`. Effective admins are
+  computed from verified `person.added` facts (and their cross-checked
+  `persons` projection rows) up to the proposal's `created_seq`, so tampered
+  facts fail closed instead of granting admin authority and replay is
+  deterministic. `governance.admin_quorum` greater than 0 sets the required
+  distinct people; nil/0 means all effective admins. A new `policy.change`
+  must have `governance.admins` that resolve to existing verified admin people
+  at create and apply; otherwise create is `409 invalid_state` and an already
+  stored proposal is superseded with `reason: "precondition"`.
 - Refusals roll back without events: non-admin, failed assertion/wrong
   challenge, synced passkey (`backup_eligible` unless
   `release.allow_synced_passkeys`), AAGUID not in a non-empty
@@ -150,9 +180,11 @@ Any mismatch is `facts.ErrInvalid` and the caller fails closed as
   in that same transaction; otherwise `status` stays `approved` until the
   periodic River job `proposals.sweep` (serve, every minute, unique by args
   among pending jobs) applies due approved proposals and supersedes stale-base
-  open proposals. A second sweep appends nothing. In M2 every action type
-  waits out `change_delay_seconds`; the loosening classifier, cancel and
-  admin alerts are deferred to M6 per #46.
+  open proposals. Each swept proposal runs in its own savepoint, so one row
+  failure rolls back only that row and later rows and orgs still apply; the
+  sweep returns the joined row/org errors. A second sweep appends nothing. In
+  M2 every action type waits out `change_delay_seconds`; the loosening
+  classifier, cancel and admin alerts are deferred to M6 per #46.
 
 ## Projections and grants
 

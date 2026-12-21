@@ -74,6 +74,21 @@ func Apply(ctx context.Context, tx pgx.Tx, log *events.Log, org, actor string, n
 		if v.Action.PolicyHash == latestHash {
 			return ApplyOutcome{}, ErrStaleBase
 		}
+		// A policy hash may only be installed once: replaying a previously
+		// used policy would collide with the policy_versions projection. Treat
+		// it as an apply precondition so the proposal is superseded instead
+		// of poisoning immediate apply or the sweep.
+		if _, err := facts.PolicyByHash(ctx, tx, org, v.Action.PolicyHash); err == nil {
+			return ApplyOutcome{}, ErrPrecondition
+		} else if !errors.Is(err, facts.ErrNotFound) {
+			return ApplyOutcome{}, fmt.Errorf("proposals: check existing policy.version: %w", err)
+		}
+		if _, _, err := EffectiveAdmins(ctx, tx, org, *v.Policy, 0); err != nil {
+			if errors.Is(err, ErrInvalidAdmins) {
+				return ApplyOutcome{}, ErrPrecondition
+			}
+			return ApplyOutcome{}, fmt.Errorf("proposals: validate new policy admins: %w", err)
+		}
 		if _, err := lg.Append(ctx, tx, org, events.Draft{
 			Type:    facts.TypePolicyVersion,
 			Actor:   actor,

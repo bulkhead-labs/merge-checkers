@@ -459,47 +459,34 @@ func TestS_58_2_HTTPStaleBaseDelaySweepEffectsAndRollback(t *testing.T) {
 		t.Error("key.revoke did not revoke the credential")
 	}
 
-	// Forced failure: reverting to the original policy hash collides with the
-	// existing policy_versions row; the approval and all apply events roll back.
-	envRollback := newS58H(t, s58HOptions{
+	// A policy hash may only be installed once: after A -> B, reverting to the
+	// previously used policy A is refused 409 invalid_state with no events.
+	envRevert := newS58H(t, s58HOptions{
 		policy: func(e *s58HEnv) engine.Policy {
 			return s58PolicyWith([]string{e.admin.personID}, 1, nil)
 		},
 	})
-	cookieR := envRollback.signIn(envRollback.admin)
-	policyB := envRollback.policy
+	cookieR := envRevert.signIn(envRevert.admin)
+	policyB := envRevert.policy
 	policyB.Release.Approvers = append(append([]string(nil), policyB.Release.Approvers...), "bob")
-	resp, data = envRollback.postProposal(t, s58PolicyActionBody(t, policyB), nil)
+	resp, data = envRevert.postProposal(t, s58PolicyActionBody(t, policyB), nil)
 	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("rollback setup policy B status=%d body=%s", resp.StatusCode, data)
+		t.Fatalf("revert setup policy B status=%d body=%s", resp.StatusCode, data)
 	}
 	propB := decodeS58Proposal(t, data)
-	resp, data = envRollback.approve(t, cookieR, propB.ProposalId, s58AssertionBody(t, envRollback.admin, propB.Digest, webauthntest.Mutate{}), nil)
+	resp, data = envRevert.approve(t, cookieR, propB.ProposalId, s58AssertionBody(t, envRevert.admin, propB.Digest, webauthntest.Mutate{}), nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("apply B status=%d body=%s", resp.StatusCode, data)
 	}
-	resp, data = envRollback.postProposal(t, s58PolicyActionBody(t, envRollback.policy), nil)
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("revert policy A create status=%d body=%s", resp.StatusCode, data)
+	beforeRevert := envRevert.countEvents()
+	resp, data = envRevert.postProposal(t, s58PolicyActionBody(t, envRevert.policy), nil)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("revert policy A create status=%d body=%s, want 409", resp.StatusCode, data)
 	}
-	propA := decodeS58Proposal(t, data)
-	beforeFail := envRollback.countEvents()
-	resp, data = envRollback.approve(t, cookieR, propA.ProposalId, s58AssertionBody(t, envRollback.admin, propA.Digest, webauthntest.Mutate{}), nil)
-	if resp.StatusCode != http.StatusInternalServerError {
-		t.Fatalf("forced failure approve status=%d body=%s, want 500", resp.StatusCode, data)
+	if p := decodeProblemBody(t, resp, data); p.Code != apigen.ProblemCodeInvalidState {
+		t.Errorf("revert policy A problem = %+v", p)
 	}
-	if p := decodeProblemBody(t, resp, data); p.Code != apigen.ProblemCodeInternal {
-		t.Errorf("forced failure problem = %+v", p)
-	}
-	if envRollback.countEvents() != beforeFail {
-		t.Errorf("failed apply appended %d events, want rollback", envRollback.countEvents()-beforeFail)
-	}
-	resp, data = envRollback.getProposal(t, propA.ProposalId, envRollback.readToken)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET after rollback status=%d body=%s", resp.StatusCode, data)
-	}
-	afterRollback := decodeS58Proposal(t, data)
-	if afterRollback.Status != apigen.ProposalStatusPending || len(afterRollback.Approvals) != 0 {
-		t.Errorf("after rollback = %+v, want pending with no approval", afterRollback)
+	if envRevert.countEvents() != beforeRevert {
+		t.Errorf("rejected policy revert appended %d events, want 0", envRevert.countEvents()-beforeRevert)
 	}
 }

@@ -308,6 +308,28 @@ func (s *Service) CreateProposal(ctx context.Context, p Principal, in proposals.
 		if newPolicyHash == baseHash {
 			return apigen.Proposal{}, false, ErrInvalidState
 		}
+		// A policy hash can only be installed once; re-proposing a historical
+		// policy (A -> B -> A) would collide with policy_versions at apply.
+		if _, err := facts.PolicyByHash(ctx, tx, p.Org, newPolicyHash); err == nil {
+			return apigen.Proposal{}, false, ErrInvalidState
+		} else if !errors.Is(err, facts.ErrNotFound) {
+			if errors.Is(err, facts.ErrInvalid) {
+				return apigen.Proposal{}, false, ErrChainInvalid
+			}
+			return apigen.Proposal{}, false, fmt.Errorf("api: check existing policy.version: %w", err)
+		}
+		// The new policy's governance admins must resolve to verified admin
+		// people now so an approved policy cannot lock out the proposal API.
+		if _, _, err := proposals.EffectiveAdmins(ctx, tx, p.Org, *in.Policy, 0); err != nil {
+			switch {
+			case errors.Is(err, proposals.ErrInvalidAdmins):
+				return apigen.Proposal{}, false, ErrInvalidState
+			case errors.Is(err, facts.ErrInvalid):
+				return apigen.Proposal{}, false, ErrChainInvalid
+			default:
+				return apigen.Proposal{}, false, fmt.Errorf("api: validate new policy admins: %w", err)
+			}
+		}
 	case "person.add":
 		if _, err := q.GetPersonByGitHubLogin(ctx, queries.GetPersonByGitHubLoginParams{
 			OrgID: p.Org, Column2: in.GitHubLogin,

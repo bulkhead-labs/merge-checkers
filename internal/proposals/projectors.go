@@ -75,9 +75,17 @@ func (proposalCreatedProjector) Apply(ctx context.Context, tx pgx.Tx, ev events.
 	if err != nil {
 		return fmt.Errorf("proposal.created base policy: %w", err)
 	}
-	_, quorum, err := EffectiveAdmins(ctx, tx, ev.Org, basePolicy)
+	if err := facts.ValidateProposalClock(p, basePolicy, at); err != nil {
+		return fmt.Errorf("proposal.created clock: %w", err)
+	}
+	_, quorum, err := EffectiveAdmins(ctx, tx, ev.Org, basePolicy, ev.Seq)
 	if err != nil {
 		return fmt.Errorf("proposal.created admins: %w", err)
+	}
+	if p.Action.Action == "policy.change" {
+		if _, _, err := EffectiveAdmins(ctx, tx, ev.Org, *p.Policy, ev.Seq); err != nil {
+			return fmt.Errorf("proposal.created new policy admins: %w", err)
+		}
 	}
 	actionBody, err := jcs.Marshal(p.Action)
 	if err != nil {

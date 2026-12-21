@@ -217,6 +217,7 @@ func TestS_58_2_SweepAppliesDelayedPolicyChangeAndSupersedesStale(t *testing.T) 
 	// An unrelated open proposal against the same base must be superseded when
 	// the new policy.version is applied.
 	enrollAction := testProposalAction("key.enroll", e.org, baseHash, "", now)
+	enrollAction.AppliesAt = now.Unix() + 3600
 	enrollAction.PersonID = alice.PersonID
 	otherID, _ := e.appendCreated(enrollAction, nil, "", "", now)
 
@@ -378,7 +379,7 @@ func TestS_58_2_ApplyEffectsAndAtomicRollback(t *testing.T) {
 		}
 	})
 
-	t.Run("forced projector failure rolls back all events", func(t *testing.T) {
+	t.Run("pre-existing policy hash is a precondition and later rows and orgs apply", func(t *testing.T) {
 		e := newTestEnv(t)
 		people := e.seedWorld(personSpec{Roles: []string{facts.RoleAdmin}})
 		alice := people[0]
@@ -400,31 +401,236 @@ func TestS_58_2_ApplyEffectsAndAtomicRollback(t *testing.T) {
 		if err := sweeper.RunSweep(e.ctx); err != nil {
 			t.Fatalf("apply B: %v", err)
 		}
-		// Reverting to policy A re-appends policy.version A, whose projection
-		// row already exists (policy_versions primary key); the sweep fails
-		// and rolls everything back.
+		// A stored/raced revert to the previously used policy A bypasses the
+		// API create rejection; apply treats it as a precondition.
 		actionA := testProposalAction("policy.change", e.org, hashB, "", now)
-		actionA.AppliesAt = now.Unix()
-		actionA.Expires = now.Unix() + proposals.DefaultProposalLifetime
 		actionA.PolicyHash = hashA
 		idA, createdA := e.appendCreated(actionA, &policyA, "", "", now)
 		actionA = createdA.Action
-		// The approval counter for alice continues from 2 (after two approvals).
 		wireA, countA := signProposalAction(t, alice.Creds[0], actionA, webauthntest.Mutate{})
-		e.appendApproval(alice.Creds[0], idA, actionA, wireA, countA, now)
-		before := e.countEvents()
-		if err := sweeper.RunSweep(e.ctx); err == nil {
-			t.Fatal("sweep reverting policy unexpectedly succeeded")
+		e.appendApproval(alice.Creds[0], idA, actionA, wireA, countA, now.Add(time.Second))
+
+		later := testProposalAction("key.enroll", e.org, hashB, "", now.Add(2*time.Second))
+		later.PersonID = alice.PersonID
+		laterID, laterCreated := e.appendCreated(later, nil, "", "", now.Add(2*time.Second))
+		later = laterCreated.Action
+		wL, cL := signProposalAction(t, alice.Creds[0], later, webauthntest.Mutate{})
+		e.appendApproval(alice.Creds[0], laterID, later, wL, cL, now.Add(2*time.Second))
+
+		other := &testEnv{t: e.t, ctx: e.ctx, db: e.db, appPool: e.appPool, ownerPool: e.ownerPool, org: "globex", clock: e.clock}
+		otherPeople := other.seedWorld(personSpec{Roles: []string{facts.RoleAdmin}})
+		otherAdmin := otherPeople[0]
+		otherPolicy := makePolicy(func(p *engine.Policy) {
+			p.Governance = &engine.Governance{Admins: []string{otherAdmin.PersonID}, AdminQuorum: intPtr(1)}
+		})
+		otherHash := other.seedPolicy(otherPolicy)
+		otherAction := testProposalAction("key.enroll", other.org, otherHash, "", now)
+		otherAction.PersonID = otherAdmin.PersonID
+		otherID, otherCreated := other.appendCreated(otherAction, nil, "", "", now)
+		otherAction = otherCreated.Action
+		wO, cO := signProposalAction(t, otherAdmin.Creds[0], otherAction, webauthntest.Mutate{})
+		other.appendApproval(otherAdmin.Creds[0], otherID, otherAction, wO, cO, now)
+
+		e.clock.Advance(5 * time.Second)
+		if err := sweeper.RunSweep(e.ctx); err != nil {
+			t.Fatalf("sweep with pre-existing policy hash: %v", err)
 		}
-		if after := e.countEvents(); after != before {
-			t.Errorf("failed apply appended %d events, want rollback", after-before)
-		}
-		v, err := e.load(idA)
+		vA, err := e.load(idA)
 		if err != nil {
-			t.Fatalf("LoadVerified after rollback: %v", err)
+			t.Fatalf("LoadVerified revert: %v", err)
 		}
-		if v.Applied != nil || v.Row.Status != "approved" {
-			t.Errorf("proposal after rollback = applied=%v status=%s", v.Applied, v.Row.Status)
+		if vA.Applied != nil || vA.Superseded == nil || vA.Row.Status != "superseded" ||
+			vA.Superseded.Superseded.Reason != facts.SupersededPrecondition {
+			t.Errorf("revert after sweep = applied=%+v superseded=%+v status=%s",
+				vA.Applied, vA.Superseded, vA.Row.Status)
+		}
+		vLater, err := e.load(laterID)
+		if err != nil {
+			t.Fatalf("LoadVerified later: %v", err)
+		}
+		if vLater.Applied == nil || vLater.Row.Status != "applied" {
+			t.Errorf("later same-org proposal = applied=%+v status=%s", vLater.Applied, vLater.Row.Status)
+		}
+		vOther, err := other.load(otherID)
+		if err != nil {
+			t.Fatalf("LoadVerified other org: %v", err)
+		}
+		if vOther.Applied == nil || vOther.Row.Status != "applied" {
+			t.Errorf("other-org proposal = applied=%+v status=%s", vOther.Applied, vOther.Row.Status)
+		}
+		_, latestHash, err := facts.LatestPolicy(e.ctx, mustTx(t, e), e.org)
+		if err != nil || latestHash != hashB {
+			t.Errorf("latest policy = %s err=%v, want %s", latestHash, err, hashB)
+		}
+		if got := e.countEventType(facts.TypePolicyVersion); got != 2 {
+			t.Errorf("policy.version events = %d, want 2", got)
+		}
+	})
+
+	t.Run("sweep isolates a failing row and still applies later rows and orgs", func(t *testing.T) {
+		e := newTestEnv(t)
+		people := e.seedWorld(personSpec{Roles: []string{facts.RoleAdmin}})
+		alice := people[0]
+		basePolicy := makePolicy(func(p *engine.Policy) {
+			p.Governance = &engine.Governance{Admins: []string{alice.PersonID}, AdminQuorum: intPtr(1)}
+		})
+		baseHash := e.seedPolicy(basePolicy)
+		now := e.clock.Now().UTC().Truncate(time.Microsecond)
+		makeEnroll := func(env *testEnv, admin testPerson, policyHash string, at time.Time) string {
+			action := testProposalAction("key.enroll", env.org, policyHash, "", at)
+			action.PersonID = admin.PersonID
+			id, created := env.appendCreated(action, nil, "", "", at)
+			action = created.Action
+			wire, count := signProposalAction(t, admin.Creds[0], action, webauthntest.Mutate{})
+			env.appendApproval(admin.Creds[0], id, action, wire, count, at)
+			return id
+		}
+		badID := makeEnroll(e, alice, baseHash, now)
+		goodID := makeEnroll(e, alice, baseHash, now.Add(time.Second))
+		if _, err := e.ownerPool.Exec(e.ctx,
+			`UPDATE public.proposals SET digest=$1 WHERE org_id=$2 AND proposal_id=$3`,
+			strings.Repeat("A", 43), e.org, badID); err != nil {
+			t.Fatal(err)
+		}
+		other := &testEnv{t: e.t, ctx: e.ctx, db: e.db, appPool: e.appPool, ownerPool: e.ownerPool, org: "globex", clock: e.clock}
+		otherPeople := other.seedWorld(personSpec{Roles: []string{facts.RoleAdmin}})
+		otherAdmin := otherPeople[0]
+		otherPolicy := makePolicy(func(p *engine.Policy) {
+			p.Governance = &engine.Governance{Admins: []string{otherAdmin.PersonID}, AdminQuorum: intPtr(1)}
+		})
+		otherHash := other.seedPolicy(otherPolicy)
+		otherID := makeEnroll(other, otherAdmin, otherHash, now)
+
+		e.clock.Advance(5 * time.Second)
+		sweeper := proposals.NewSweeperWithClock(e.appPool, e.clock.Now)
+		if err := sweeper.RunSweep(e.ctx); err == nil {
+			t.Fatal("sweep with failing proposal row unexpectedly succeeded")
+		}
+		var badStatus string
+		if err := e.ownerPool.QueryRow(e.ctx,
+			`SELECT status FROM public.proposals WHERE org_id=$1 AND proposal_id=$2`, e.org, badID).
+			Scan(&badStatus); err != nil {
+			t.Fatal(err)
+		}
+		if badStatus != "approved" {
+			t.Errorf("failing proposal status = %s, want approved", badStatus)
+		}
+		vGood, err := e.load(goodID)
+		if err != nil {
+			t.Fatalf("LoadVerified later row: %v", err)
+		}
+		if vGood.Applied == nil || vGood.Row.Status != "applied" {
+			t.Errorf("later same-org row = applied=%+v status=%s", vGood.Applied, vGood.Row.Status)
+		}
+		vOther, err := other.load(otherID)
+		if err != nil {
+			t.Fatalf("LoadVerified other org: %v", err)
+		}
+		if vOther.Applied == nil || vOther.Row.Status != "applied" {
+			t.Errorf("other-org row = applied=%+v status=%s", vOther.Applied, vOther.Row.Status)
+		}
+		// The failing row's transaction was rolled back: no applied marker.
+		var appliedEvents int
+		if err := e.ownerPool.QueryRow(e.ctx,
+			`SELECT count(*) FROM public.events WHERE org_id=$1 AND type=$2 AND subject=$3`,
+			e.org, facts.TypeProposalApplied, badID).Scan(&appliedEvents); err != nil {
+			t.Fatal(err)
+		}
+		if appliedEvents != 0 {
+			t.Errorf("failing row proposal.applied events = %d, want 0", appliedEvents)
+		}
+	})
+}
+
+func TestS_58_2_VerifiedLoaderRejectsTamperedPersonFacts(t *testing.T) {
+	t.Run("person.added roles subject and projection", func(t *testing.T) {
+		e := newTestEnv(t)
+		people := e.seedWorld(personSpec{Roles: []string{facts.RoleAdmin}})
+		alice := people[0]
+		basePolicy := makePolicy(nil)
+		baseHash := e.seedPolicy(basePolicy)
+		now := e.clock.Now().UTC().Truncate(time.Microsecond)
+		action := testProposalAction("key.enroll", e.org, baseHash, "", now)
+		action.PersonID = alice.PersonID
+		id, created := e.appendCreated(action, nil, "", "", now)
+		action = created.Action
+		if _, err := e.load(id); err != nil {
+			t.Fatalf("baseline LoadVerified: %v", err)
+		}
+		var seq int64
+		if err := e.ownerPool.QueryRow(e.ctx,
+			`SELECT seq FROM public.events WHERE org_id=$1 AND type=$2 AND subject=$3`,
+			e.org, facts.TypePersonAdded, alice.PersonID).Scan(&seq); err != nil {
+			t.Fatal(err)
+		}
+		// Tampered persons projection roles fail the fact cross-check.
+		e.setPersonRoles(alice.PersonID, []string{facts.RoleMember})
+		if _, err := e.load(id); !errors.Is(err, facts.ErrInvalid) {
+			t.Errorf("tampered persons roles error = %v, want ErrInvalid", err)
+		}
+		e.setPersonRoles(alice.PersonID, []string{facts.RoleAdmin})
+		if _, err := e.load(id); err != nil {
+			t.Fatalf("LoadVerified after restoring roles: %v", err)
+		}
+		// A tampered subject copied column fails the row binding check.
+		e.setEventSubject(seq, "per_"+strings.Repeat("0", 32))
+		if _, err := e.load(id); !errors.Is(err, facts.ErrInvalid) {
+			t.Errorf("tampered person.added subject error = %v, want ErrInvalid", err)
+		}
+		e.setEventSubject(seq, alice.PersonID)
+		if _, err := e.load(id); err != nil {
+			t.Fatalf("LoadVerified after restoring subject: %v", err)
+		}
+		// A tampered person.added role payload fails the row hash check.
+		e.tamperEvent(facts.TypePersonAdded, seq, func(body []byte) []byte {
+			return []byte(strings.Replace(string(body), `"roles":["admin"]`, `"roles":["member"]`, 1))
+		})
+		if _, err := e.load(id); !errors.Is(err, facts.ErrInvalid) {
+			t.Errorf("tampered person.added roles error = %v, want ErrInvalid", err)
+		}
+	})
+
+	t.Run("applied person.add roles must equal signed action roles", func(t *testing.T) {
+		e := newTestEnv(t)
+		people := e.seedWorld(personSpec{Roles: []string{facts.RoleAdmin}})
+		alice := people[0]
+		basePolicy := makePolicy(func(p *engine.Policy) {
+			p.Governance = &engine.Governance{Admins: []string{alice.PersonID}, AdminQuorum: intPtr(1)}
+		})
+		baseHash := e.seedPolicy(basePolicy)
+		now := e.clock.Now().UTC().Truncate(time.Microsecond)
+		action := testProposalAction("person.add", e.org, baseHash, "", now)
+		action.GitHubLogin = "bob"
+		action.Roles = []string{facts.RoleMember}
+		id, created := e.appendCreated(action, nil, "", "", now)
+		action = created.Action
+		wire, count := signProposalAction(t, alice.Creds[0], action, webauthntest.Mutate{})
+		e.appendApproval(alice.Creds[0], id, action, wire, count, now)
+		e.clock.Advance(5 * time.Second)
+		if err := proposals.NewSweeperWithClock(e.appPool, e.clock.Now).RunSweep(e.ctx); err != nil {
+			t.Fatalf("sweep person.add: %v", err)
+		}
+		v, err := e.load(id)
+		if err != nil || v.Applied == nil {
+			t.Fatalf("LoadVerified applied person.add = %+v err=%v", v.Applied, err)
+		}
+		personID := v.Applied.Applied.PersonID
+		var seq int64
+		if err := e.ownerPool.QueryRow(e.ctx,
+			`SELECT seq FROM public.events WHERE org_id=$1 AND type=$2 AND subject=$3`,
+			e.org, facts.TypePersonAdded, personID).Scan(&seq); err != nil {
+			t.Fatal(err)
+		}
+		// Rewrite the person.added roles and keep the persons projection
+		// consistent and the event chain self-consistent; the verified
+		// loader must still reject the applied role mismatch with the signed
+		// proposal action.
+		e.rewriteEventPayload(seq, func(p map[string]any) {
+			p["roles"] = []any{facts.RoleAdmin}
+		})
+		e.setPersonRoles(personID, []string{facts.RoleAdmin})
+		if _, err := e.load(id); !errors.Is(err, facts.ErrInvalid) {
+			t.Errorf("applied person.add role mismatch error = %v, want ErrInvalid", err)
 		}
 	})
 }

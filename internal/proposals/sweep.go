@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
@@ -49,7 +51,10 @@ func (w *SweepWorker) Work(ctx context.Context, _ *river.Job[SweepArgs]) error {
 
 // RunSweep scans every org that has proposals and, per org under the org head
 // lock, supersedes stale-base open proposals and applies approved proposals
-// whose applies_at is due. A second run appends nothing.
+// whose applies_at is due. Each proposal is isolated in a savepoint so one
+// failing proposal never aborts or starves later rows or orgs; errors from
+// all failed rows and orgs are joined and returned. A second run appends
+// nothing.
 func (s *Sweeper) RunSweep(ctx context.Context) error {
 	if s == nil || s.pool == nil {
 		return errors.New("proposals: sweep database pool is required")
@@ -58,12 +63,13 @@ func (s *Sweeper) RunSweep(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("proposals: list proposal orgs: %w", err)
 	}
+	var errs []error
 	for _, org := range orgs {
 		if err := s.sweepOrg(ctx, org); err != nil {
-			return err
+			errs = append(errs, fmt.Errorf("proposals: sweep org %q: %w", org, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (s *Sweeper) sweepOrg(ctx context.Context, org string) error {
@@ -89,48 +95,61 @@ func (s *Sweeper) sweepOrg(ctx context.Context, org string) error {
 	}
 	log := NewFullLog(now)
 	writer := NewWriter(log)
+	var errs []error
 	for _, open := range openRows {
-		v, err := LoadVerified(ctx, tx, org, open.ProposalID)
-		if err != nil {
-			return err
-		}
-		if v.Applied != nil || v.Superseded != nil {
-			continue
-		}
-		if v.BaseStale {
-			if _, err := writer.AppendProposalSuperseded(ctx, tx, org, "worker", facts.ProposalSuperseded{
-				ProposalID: v.Row.ProposalID,
-				Reason:     facts.SupersededStaleBase,
-			}, now); err != nil {
-				return err
-			}
-			continue
-		}
-		if v.Row.Status == "approved" && now.Unix() >= v.Action.AppliesAt {
-			_, err := Apply(ctx, tx, log, org, "worker", now, v)
-			switch {
-			case err == nil:
-			case errors.Is(err, ErrStaleBase):
-				if _, serr := writer.AppendProposalSuperseded(ctx, tx, org, "worker", facts.ProposalSuperseded{
-					ProposalID: v.Row.ProposalID,
-					Reason:     facts.SupersededStaleBase,
-				}, now); serr != nil {
-					return serr
-				}
-			case errors.Is(err, ErrPrecondition):
-				if _, serr := writer.AppendProposalSuperseded(ctx, tx, org, "worker", facts.ProposalSuperseded{
-					ProposalID: v.Row.ProposalID,
-					Reason:     facts.SupersededPrecondition,
-				}, now); serr != nil {
-					return serr
-				}
-			default:
-				return err
-			}
+		if err := s.sweepProposal(ctx, tx, log, writer, org, open.ProposalID, now); err != nil {
+			errs = append(errs, fmt.Errorf("proposals: sweep proposal %s: %w", open.ProposalID, err))
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("proposals: sweep commit: %w", err)
+		errs = append(errs, fmt.Errorf("proposals: sweep commit: %w", err))
 	}
-	return nil
+	return errors.Join(errs...)
+}
+
+func (s *Sweeper) sweepProposal(ctx context.Context, tx pgx.Tx, log *events.Log, writer *Writer, org, proposalID string, now time.Time) error {
+	sub, err := tx.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("proposals: sweep savepoint: %w", err)
+	}
+	defer func() { _ = sub.Rollback(context.Background()) }()
+	v, err := LoadVerified(ctx, sub, org, proposalID)
+	if err != nil {
+		return err
+	}
+	if v.Applied != nil || v.Superseded != nil {
+		return sub.Commit(ctx)
+	}
+	if v.BaseStale {
+		if _, err := writer.AppendProposalSuperseded(ctx, sub, org, "worker", facts.ProposalSuperseded{
+			ProposalID: v.Row.ProposalID,
+			Reason:     facts.SupersededStaleBase,
+		}, now); err != nil {
+			return err
+		}
+		return sub.Commit(ctx)
+	}
+	if v.Row.Status == "approved" && now.Unix() >= v.Action.AppliesAt {
+		_, err := Apply(ctx, sub, log, org, "worker", now, v)
+		switch {
+		case err == nil:
+		case errors.Is(err, ErrStaleBase):
+			if _, serr := writer.AppendProposalSuperseded(ctx, sub, org, "worker", facts.ProposalSuperseded{
+				ProposalID: v.Row.ProposalID,
+				Reason:     facts.SupersededStaleBase,
+			}, now); serr != nil {
+				return serr
+			}
+		case errors.Is(err, ErrPrecondition):
+			if _, serr := writer.AppendProposalSuperseded(ctx, sub, org, "worker", facts.ProposalSuperseded{
+				ProposalID: v.Row.ProposalID,
+				Reason:     facts.SupersededPrecondition,
+			}, now); serr != nil {
+				return serr
+			}
+		default:
+			return err
+		}
+	}
+	return sub.Commit(ctx)
 }

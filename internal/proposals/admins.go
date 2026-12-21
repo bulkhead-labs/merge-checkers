@@ -2,6 +2,7 @@ package proposals
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -11,58 +12,43 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 )
 
-// loadPersonRoles loads every person.added fact for org from the event log,
-// independent of the persons projection so projectors and replay work on
-// facts alone.
-func loadPersonRoles(ctx context.Context, tx pgx.Tx, org string) (map[string][]string, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT body FROM public.events
-		WHERE org_id = $1 AND type = $2
-		ORDER BY seq ASC`, org, facts.TypePersonAdded)
-	if err != nil {
-		return nil, fmt.Errorf("proposals: load person.added facts: %w", err)
-	}
-	defer rows.Close()
-	out := map[string][]string{}
-	for rows.Next() {
-		var body []byte
-		if err := rows.Scan(&body); err != nil {
-			return nil, fmt.Errorf("proposals: scan person.added fact: %w", err)
-		}
-		p, err := facts.DecodePersonAdded(body)
-		if err != nil {
-			return nil, fmt.Errorf("%w: person.added payload: %v", facts.ErrInvalid, err)
-		}
-		if _, dup := out[p.PersonID]; dup {
-			return nil, fmt.Errorf("%w: duplicate person.added for %s", facts.ErrInvalid, p.PersonID)
-		}
-		out[p.PersonID] = append([]string(nil), p.Roles...)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("proposals: read person.added facts: %w", err)
-	}
-	return out, nil
-}
+// ErrInvalidAdmins means a policy's governance admin configuration does not
+// resolve to existing verified admin people or cannot meet its quorum. It is
+// wrapped together with facts.ErrInvalid so callers can distinguish an
+// invalid policy (API invalid_state, apply precondition) from tampered facts
+// (API chain_invalid).
+var ErrInvalidAdmins = errors.New("proposals: governance admins do not resolve to admin people")
 
 func hasRole(roles []string, role string) bool {
 	return slices.Contains(roles, role)
 }
 
+func invalidAdminsf(format string, args ...any) error {
+	return fmt.Errorf("%w: %w: proposals: %s", facts.ErrInvalid, ErrInvalidAdmins, fmt.Sprintf(format, args...))
+}
+
 // EffectiveAdmins returns the sorted effective admin person ids and the
 // required admin quorum from policy: governance.admins when set (each must
 // hold the admin role), otherwise every person with the admin role. A
-// governance.admin_quorum of nil/0 means all effective admins.
-func EffectiveAdmins(ctx context.Context, tx pgx.Tx, org string, policy engine.Policy) ([]string, int, error) {
-	persons, err := loadPersonRoles(ctx, tx, org)
+// governance.admin_quorum of nil/0 means all effective admins. Every
+// person.added fact at or before maxSeq (0 means all facts) and the matching
+// persons projection rows are verified; any tampering fails closed with
+// facts.ErrInvalid.
+func EffectiveAdmins(ctx context.Context, tx pgx.Tx, org string, policy engine.Policy, maxSeq int64) ([]string, int, error) {
+	factsList, err := facts.LoadPersonAddedFacts(ctx, tx, org, maxSeq)
 	if err != nil {
 		return nil, 0, err
+	}
+	persons := make(map[string][]string, len(factsList))
+	for _, f := range factsList {
+		persons[f.PersonID] = f.Roles
 	}
 	var admins []string
 	if policy.Governance != nil && len(policy.Governance.Admins) > 0 {
 		for _, id := range policy.Governance.Admins {
 			roles, ok := persons[id]
 			if !ok || !hasRole(roles, facts.RoleAdmin) {
-				return nil, 0, fmt.Errorf("%w: governance admin %s is not an admin person", facts.ErrInvalid, id)
+				return nil, 0, invalidAdminsf("governance admin %s is not an admin person", id)
 			}
 			admins = append(admins, id)
 		}
@@ -80,7 +66,7 @@ func EffectiveAdmins(ctx context.Context, tx pgx.Tx, org string, policy engine.P
 		quorum = *policy.Governance.AdminQuorum
 	}
 	if len(admins) == 0 || quorum < 1 || quorum > len(admins) {
-		return nil, 0, fmt.Errorf("%w: admin quorum cannot be met", facts.ErrInvalid)
+		return nil, 0, invalidAdminsf("admin quorum cannot be met")
 	}
 	return admins, quorum, nil
 }

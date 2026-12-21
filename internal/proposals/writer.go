@@ -53,6 +53,13 @@ func (w *Writer) AppendProposalCreated(ctx context.Context, tx pgx.Tx, org, acto
 	if err := facts.ValidateProposalCreated(p, org, at); err != nil {
 		return events.Event{}, fmt.Errorf("proposals: proposal.created: %w", err)
 	}
+	basePolicy, err := facts.PolicyByHash(ctx, tx, org, p.Action.BasePolicyHash)
+	if err != nil {
+		return events.Event{}, fmt.Errorf("proposals: proposal.created base policy: %w", err)
+	}
+	if err := facts.ValidateProposalClock(p, basePolicy, at); err != nil {
+		return events.Event{}, fmt.Errorf("proposals: proposal.created clock: %w", err)
+	}
 	draft, err := DraftProposalCreated(actor, p)
 	if err != nil {
 		return events.Event{}, err

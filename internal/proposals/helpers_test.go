@@ -278,6 +278,108 @@ func (e *testEnv) tamperEvent(typ string, seq int64, mutate func([]byte) []byte)
 	}
 }
 
+// setEventSubject rewrites only the events.subject copied column for seq.
+func (e *testEnv) setEventSubject(seq int64, subject string) {
+	e.t.Helper()
+	if _, err := e.ownerPool.Exec(e.ctx, `ALTER TABLE public.events DISABLE TRIGGER ALL`); err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.ownerPool.Exec(e.ctx, `UPDATE public.events SET subject=$1 WHERE org_id=$2 AND seq=$3`, subject, e.org, seq); err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.ownerPool.Exec(e.ctx, `ALTER TABLE public.events ENABLE TRIGGER ALL`); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// rewriteEventPayload changes the payload of event seq and rehashes that row
+// and every later row (and the org head) so the stored chain remains
+// self-consistent. Tests use it to simulate a consistently rewritten log.
+func (e *testEnv) rewriteEventPayload(seq int64, mutate func(map[string]any)) {
+	e.t.Helper()
+	if _, err := e.ownerPool.Exec(e.ctx, `ALTER TABLE public.events DISABLE TRIGGER ALL`); err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.ownerPool.Exec(e.ctx, `ALTER TABLE public.event_heads DISABLE TRIGGER ALL`); err != nil {
+		e.t.Fatal(err)
+	}
+	defer func() {
+		if _, err := e.ownerPool.Exec(e.ctx, `ALTER TABLE public.events ENABLE TRIGGER ALL`); err != nil {
+			e.t.Fatal(err)
+		}
+		if _, err := e.ownerPool.Exec(e.ctx, `ALTER TABLE public.event_heads ENABLE TRIGGER ALL`); err != nil {
+			e.t.Fatal(err)
+		}
+	}()
+	type row struct {
+		seq  int64
+		body []byte
+		prev []byte
+	}
+	rows, err := e.ownerPool.Query(e.ctx, `
+		SELECT seq, body, prev_hash FROM public.events
+		WHERE org_id=$1 AND seq >= $2 ORDER BY seq ASC`, e.org, seq)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	var list []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.seq, &r.body, &r.prev); err != nil {
+			rows.Close()
+			e.t.Fatal(err)
+		}
+		list = append(list, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		e.t.Fatal(err)
+	}
+	rows.Close()
+	if len(list) == 0 || list[0].seq != seq {
+		e.t.Fatalf("rewriteEventPayload: seq %d not found", seq)
+	}
+	env, err := events.Decode(list[0].body)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	payload, ok := env.Payload.(map[string]any)
+	if !ok {
+		e.t.Fatal("event payload is not an object")
+	}
+	mutate(payload)
+	env.Payload = payload
+	list[0].body, err = events.CanonicalBody(env)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	var prev [32]byte
+	copy(prev[:], list[0].prev)
+	var last []byte
+	for _, r := range list {
+		h := events.Hash(prev, r.body)
+		if _, err := e.ownerPool.Exec(e.ctx,
+			`UPDATE public.events SET body=$1, prev_hash=$2, hash=$3 WHERE org_id=$4 AND seq=$5`,
+			r.body, prev[:], h[:], e.org, r.seq); err != nil {
+			e.t.Fatal(err)
+		}
+		prev = h
+		last = h[:]
+	}
+	if _, err := e.ownerPool.Exec(e.ctx,
+		`UPDATE public.event_heads SET hash=$1 WHERE org_id=$2`, last, e.org); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *testEnv) setPersonRoles(personID string, roles []string) {
+	e.t.Helper()
+	if _, err := e.ownerPool.Exec(e.ctx, `UPDATE public.persons SET roles=$1::text[] WHERE org_id=$2 AND person_id=$3`,
+		roles, e.org, personID); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
 func testProposalAction(action, org, baseHash, nonce string, at time.Time) engine.ProposalAction {
 	return engine.ProposalAction{
 		Action:         action,

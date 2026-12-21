@@ -235,7 +235,7 @@ string an agent can act on:
 | `invalid_parameter` | 400 | malformed query, header, body or path parameter, including binder errors, both cookie and bearer, malformed/duplicate session cookie, malformed sign-in body/assertion fields, bad limits/patterns |
 | `invalid_cursor` | 400 | malformed or out-of-range cursor |
 | `not_found` | 404 | no such operation or resource (another org's resource is 404) |
-| `invalid_state` | 409 | resource exists but its state refuses the act: expired/superseded/redeemed invite, request or proposal closed, decision not held, stale base policy hash, expired `key.enroll` action |
+| `invalid_state` | 409 | resource exists but its state refuses the act: expired/superseded/redeemed invite, request or proposal closed, decision not held, stale base policy hash, expired `key.enroll` action, already-used (including current) policy hash on `policy.change`, new policy governance admin that is not an existing admin person |
 | `conflict` | 409 | duplicate, race, replay or idempotency conflict: nonce reuse, credential already enrolled, consumed/used registration challenge, same `Idempotency-Key` with a different body |
 | `method_not_allowed` | 405 | path exists, method does not (`Allow` lists every method declared for the path) |
 | `not_acceptable` | 406 | `Accept` allows neither `text/event-stream` nor `application/json` |
@@ -325,9 +325,14 @@ Sign-in and session (#55), the four public enrollment operations (#54), the
 three release-request operations (#56) and the four proposal operations (#58)
 are backed; `createEnrollInvite` and the two key operations are still unbacked
 stubs. Every non-GET operation
-declares the optional `Idempotency-Key` header: replaying a key with the same
-body returns the same resource, and the same key with a different body is
-`409 conflict`. Identifiers use fixed patterns: `person_id` `^per_[0-9a-f]{32}$`,
+declares the optional `Idempotency-Key` header and validates it. On the create
+and request operations, replaying a key with the same body returns the same
+resource, and the same key with a different body is `409 conflict`.
+`approveProposal` validates the header but does not replay approvals: each
+approval consumes the proposal nonce, so replaying the same assertion or
+`(credential_id, nonce)` is `409 conflict`, while a different valid assertion
+from the session credential is only accepted if the proposal is still open
+and records another approval. Identifiers use fixed patterns: `person_id` `^per_[0-9a-f]{32}$`,
 `proposal_id` `^prp_[0-9a-f]{32}$`, `release_request_id` `^rrq_[0-9a-f]{32}$`,
 `invite_id` `^inv_[0-9a-f]{32}$`, `challenge_id` `^chl_[0-9a-f]{32}$`,
 `credential_id` `^[A-Za-z0-9_-]{1,1365}$`, invite tokens
@@ -655,9 +660,15 @@ specified in [`proposal-events.md`](proposal-events.md).
   is met and `now >= applies_at`, the effect events (`policy.version`,
   `person.added`, `credential.revoked`, or none for `key.enroll`), plus
   `proposal.applied` and supersedes for a new policy, commit in the same
-  transaction. Otherwise the proposal stays `approved` until the periodic
-  `proposals.sweep` job (serve, every minute, unique by args) applies it at
-  `applies_at`. Returns the updated `Proposal`.
+  transaction. If an apply precondition fails (for example a stored proposal
+  naming an already-installed policy hash or an unresolvable governance admin)
+  it is superseded with `precondition` instead of failing. Otherwise the
+  proposal stays `approved` until the periodic `proposals.sweep` job (serve,
+  every minute, unique by args) applies it at `applies_at`; each swept
+  proposal is isolated in a savepoint so one failing row never starves later
+  rows or orgs. The optional `Idempotency-Key` header is validated (1..128
+  bytes) but approvals are not replayed: nonce replay is `409 conflict`.
+  Returns the updated `Proposal`.
 
 ## Read endpoints
 
