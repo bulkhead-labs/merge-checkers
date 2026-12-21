@@ -35,6 +35,21 @@ func (s *Server) ListPRs(w http.ResponseWriter, r *http.Request, params apigen.L
 	writeJSON(w, http.StatusOK, list)
 }
 
+// GetPRContent serves GET /v1/prs/{owner}/{repo}/{number}/content.
+func (s *Server) GetPRContent(w http.ResponseWriter, r *http.Request, owner, repo string, number int64) {
+	p, ok := PrincipalFromContext(r.Context())
+	if !ok {
+		unauthorized(w)
+		return
+	}
+	content, err := s.service.GetPRContent(r.Context(), p, api.GetPRParams{Owner: owner, Repo: repo, Number: number})
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, content)
+}
+
 // GetPR serves GET /v1/prs/{owner}/{repo}/{number}.
 func (s *Server) GetPR(w http.ResponseWriter, r *http.Request, owner, repo string, number int64) {
 	p, ok := PrincipalFromContext(r.Context())

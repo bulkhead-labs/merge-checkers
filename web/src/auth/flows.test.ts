@@ -1,29 +1,42 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiClient, type WebAuthnAssertion, type WebAuthnAttestation } from "../api/client";
+import {
+  ApiClient,
+  type PRDetail,
+  type PRSummary,
+  type ReleaseRequest,
+  type WebAuthnAssertion,
+  type WebAuthnAttestation,
+} from "../api/client";
 import {
   ENROLL_TOKEN_KEY,
   FlowError,
   SESSION_CREDENTIAL_KEY,
+  approveReleaseRequestFlow,
   clearInviteToken,
   errorMessage,
   finishGitHubLink,
   freshAssertionForDigest,
   httpAuthorizeUrl,
+  loadHoldsPage,
+  loadPRDetailContent,
+  loadReleaseRequest,
   loadSession,
   loadStoredInviteToken,
   parseGitHubCallback,
   parseInviteTokenFromHash,
   redeemEnrollInvite,
   registerWithPasskey,
+  releaseStartPath,
   rememberCredentialId,
   rememberedCredentialId,
   signInWithPasskey,
   signOut,
   startGitHubLink,
+  startReleaseRequest,
   storeInviteToken,
   type StorageLike,
 } from "./flows";
-import type { WebAuthnClient } from "./webauthn";
+import { WebAuthnError, type WebAuthnClient } from "./webauthn";
 
 const TOKEN = "A".repeat(43);
 const PERSON_ID = "per_0123456789abcdef0123456789abcdef";
@@ -419,5 +432,300 @@ describe("S-59-1 enrollment flows and invite token handling", () => {
       rpId: "gate.example.com",
       credentialId: CREDENTIAL_ID,
     });
+  });
+});
+
+
+function releaseRequestFixture(overrides: Partial<ReleaseRequest> = {}): ReleaseRequest {
+  const id = "rrq_" + "c".repeat(32);
+  return {
+    release_request_id: id,
+    action: {
+      action: "release",
+      org: "acme",
+      repo: "app",
+      pr: 7,
+      head: "1".repeat(40),
+      base: "2".repeat(40),
+      decision: "d".repeat(64),
+      policy_hash: "p".repeat(64),
+      nonce: "n".repeat(43),
+      expires: 1800000000,
+    },
+    digest: "A".repeat(43),
+    display: "release action",
+    approve_url: `/release-requests/${id}`,
+    created_at: "2026-12-21T12:00:00Z",
+    expires_at: "2027-01-15T08:00:00Z",
+    status: "open",
+    approvals: [],
+    quorum: { required_people: 1, approved_people: 0, satisfied: false },
+    ...overrides,
+  };
+}
+
+describe("S-59-1 release screens data flows", () => {
+  it("loads held PRs with status=held and cursor pagination", async () => {
+    const calls: string[] = [];
+    const fetchMock = vi.fn(async (url: string) => {
+      calls.push(url);
+      if (url === "/v1/prs?status=held") {
+        return jsonResponse({
+          items: [
+            {
+              owner: "acme",
+              repo: "app",
+              number: 7,
+              decision: {
+                decision_id: "d".repeat(64),
+                head_sha: "1".repeat(40),
+                base_sha: "2".repeat(40),
+                policy_hash: "p".repeat(64),
+                class: "ordinary",
+                status: "held",
+                complete: true,
+                valid: true,
+                opened_seq: 12,
+                recorded_seq: 15,
+                verdicts: [{ check: "ci-workflow-edits", kind: "deny" }],
+              },
+            },
+          ],
+          next_cursor: "cur1",
+        });
+      }
+      if (url === "/v1/prs?status=held&cursor=cur1") {
+        return jsonResponse({ items: [], next_cursor: null });
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const client = new ApiClient({ fetch: fetchMock as unknown as typeof fetch });
+    const first = await loadHoldsPage(client);
+    expect(first.items).toHaveLength(1);
+    expect(first.items[0]!.number).toBe(7);
+    expect(first.nextCursor).toBe("cur1");
+    const second = await loadHoldsPage(client, "cur1");
+    expect(second.items).toEqual([]);
+    expect(second.nextCursor).toBeNull();
+    expect(calls).toEqual(["/v1/prs?status=held", "/v1/prs?status=held&cursor=cur1"]);
+
+    const unauth = new ApiClient({
+      fetch: (async () => problemResponse(401, "unauthenticated")) as unknown as typeof fetch,
+    });
+    await expect(loadHoldsPage(unauth)).rejects.toMatchObject({ status: 401 });
+  });
+
+  it("loads getPR and getPRContent in parallel and treats 404 content as no recorded input", async () => {
+    const detail = {
+      owner: "acme",
+      repo: "app",
+      number: 7,
+      snapshot: null,
+      input: null,
+      current: true,
+      decision: null,
+      history: [],
+      history_truncated: false,
+    } satisfies PRDetail;
+    const content = {
+      owner: "acme",
+      repo: "app",
+      number: 7,
+      input_hash: "f".repeat(64),
+      head: "1".repeat(40),
+      base: "2".repeat(40),
+      title: "title",
+      body: "body",
+      title_truncated: false,
+      body_truncated: false,
+      diff: { state: "ok" as const, text: "diff", truncated: false },
+      runs: [],
+    };
+    const urls: string[] = [];
+    const client = new ApiClient({
+      fetch: (async (url: string) => {
+        urls.push(url);
+        if (url === "/v1/prs/acme/app/7") {
+          return jsonResponse(detail);
+        }
+        if (url === "/v1/prs/acme/app/7/content") {
+          return jsonResponse(content);
+        }
+        throw new Error(`unexpected ${url}`);
+      }) as unknown as typeof fetch,
+    });
+    const result = await loadPRDetailContent(client, { owner: "acme", repo: "app", number: 7 });
+    expect(result.detail).toEqual(detail);
+    expect(result.content).toEqual(content);
+    expect(urls.sort()).toEqual(["/v1/prs/acme/app/7", "/v1/prs/acme/app/7/content"]);
+
+    const noInput = new ApiClient({
+      fetch: (async (url: string) => {
+        if (url === "/v1/prs/acme/app/7") {
+          return jsonResponse(detail);
+        }
+        return problemResponse(404, "not_found", "no recorded input");
+      }) as unknown as typeof fetch,
+    });
+    const missing = await loadPRDetailContent(noInput, { owner: "acme", repo: "app", number: 7 });
+    expect(missing.detail).toEqual(detail);
+    expect(missing.content).toBeNull();
+
+    for (const status of [500, 401]) {
+      const failing = new ApiClient({
+        fetch: (async (url: string) => {
+          if (url === "/v1/prs/acme/app/7") {
+            return jsonResponse(detail);
+          }
+          return problemResponse(status, status === 401 ? "unauthenticated" : "internal", "nope");
+        }) as unknown as typeof fetch,
+      });
+      await expect(
+        loadPRDetailContent(failing, { owner: "acme", repo: "app", number: 7 }),
+      ).rejects.toMatchObject({ status });
+    }
+  });
+
+  it("starts a release request and navigates only to same-origin approve URLs", async () => {
+    const request = releaseRequestFixture();
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(url).toBe("/v1/release-requests");
+      expect(init?.method).toBe("POST");
+      expect(init?.credentials).toBe("same-origin");
+      expect(JSON.parse(String(init?.body))).toEqual({ decision_id: "d".repeat(64) });
+      return jsonResponse(request, 201);
+    });
+    const client = new ApiClient({ fetch: fetchMock as unknown as typeof fetch });
+    const created = await startReleaseRequest("d".repeat(64), { client });
+    expect(created).toEqual(request);
+    expect(releaseStartPath(created)).toBe(`/release-requests/${request.release_request_id}`);
+    expect(
+      releaseStartPath(
+        releaseRequestFixture({
+          approve_url: `https://gate.invalid/release-requests/${request.release_request_id}`,
+        }),
+      ),
+    ).toBe(`/release-requests/${request.release_request_id}`);
+    for (const evil of [
+      `https://evil.example/release-requests/${request.release_request_id}`,
+      `//evil.example/release-requests/${request.release_request_id}`,
+      "javascript:alert(1)",
+      `data:text/html,<script>alert(1)</script>`,
+      "https://gate.invalid/elsewhere",
+    ]) {
+      expect(releaseStartPath(releaseRequestFixture({ approve_url: evil }))).toBe(
+        `/release-requests/${request.release_request_id}`,
+      );
+    }
+    const conflict = new ApiClient({
+      fetch: (async () =>
+        problemResponse(409, "invalid_state", "stale decision")) as unknown as typeof fetch,
+    });
+    await expect(startReleaseRequest("d".repeat(64), { client: conflict })).rejects.toMatchObject({
+      name: "FlowError",
+      status: 409,
+      code: "invalid_state",
+    });
+  });
+
+  it("loads a release request and approves it with a fresh digest assertion", async () => {
+    const request = releaseRequestFixture();
+    const released = releaseRequestFixture({
+      status: "released",
+      quorum: { required_people: 1, approved_people: 1, satisfied: true },
+      approvals: [
+        {
+          person_id: PERSON_ID,
+          credential_id: CREDENTIAL_ID,
+          signed_at: "2026-12-21T12:05:00Z",
+          seq: 99,
+        },
+      ],
+    });
+    const storage = new MemoryStorage();
+    rememberCredentialId(CREDENTIAL_ID, storage);
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === `/v1/release-requests/${request.release_request_id}` && (!init?.method || init.method === "GET")) {
+        return jsonResponse(request);
+      }
+      if (url === `/v1/release-requests/${request.release_request_id}/approve` && init?.method === "POST") {
+        expect(JSON.parse(String(init.body))).toEqual({ assertion: ASSERTION });
+        expect(JSON.stringify(init.body)).not.toContain("release");
+        expect(JSON.stringify(init.body)).not.toContain("decision");
+        expect(JSON.stringify(init.headers)).not.toContain("Authorization");
+        return jsonResponse(released);
+      }
+      throw new Error(`unexpected ${init?.method} ${url}`);
+    });
+    const client = new ApiClient({ fetch: fetchMock as unknown as typeof fetch });
+    const webauthn = fakeWebAuthn();
+    expect(await loadReleaseRequest(request.release_request_id, { client })).toEqual(request);
+    const updated = await approveReleaseRequestFlow(
+      request,
+      { client, webauthn, storage },
+      "gate.example.com",
+    );
+    expect(updated).toEqual(released);
+    expect(webauthn.freshAssertion).toHaveBeenCalledWith({
+      digest: request.digest,
+      rpId: "gate.example.com",
+      credentialId: CREDENTIAL_ID,
+    });
+
+    // Without a remembered session credential the wrapper falls back to discoverable.
+    const discoverableWebAuthn = fakeWebAuthn();
+    const noHintClient = new ApiClient({
+      fetch: (async () => jsonResponse(released)) as unknown as typeof fetch,
+    });
+    await approveReleaseRequestFlow(
+      request,
+      { client: noHintClient, webauthn: discoverableWebAuthn, storage: new MemoryStorage() },
+      "gate.example.com",
+    );
+    expect(discoverableWebAuthn.freshAssertion).toHaveBeenCalledWith({
+      digest: request.digest,
+      rpId: "gate.example.com",
+      credentialId: undefined,
+    });
+
+    // Failures map to FlowError with status/code and never log assertions.
+    for (const [status, code] of [
+      [409, "invalid_state"],
+      [403, "forbidden"],
+      [401, "unauthenticated"],
+    ] as const) {
+      const failing = new ApiClient({
+        fetch: (async () => problemResponse(status, code, "refused")) as unknown as typeof fetch,
+      });
+      const err = await approveReleaseRequestFlow(
+        request,
+        { client: failing, webauthn: fakeWebAuthn(), storage: new MemoryStorage() },
+        "gate.example.com",
+      ).catch((error: unknown) => error);
+      expect(err).toBeInstanceOf(FlowError);
+      expect((err as FlowError).status).toBe(status);
+      expect((err as FlowError).code).toBe(code);
+    }
+
+    const cancelled = fakeWebAuthn({
+      freshAssertion: vi.fn(async () => {
+        throw new WebAuthnError("cancelled", "The passkey request was cancelled or refused.");
+      }),
+    });
+    const neverFetch = vi.fn(async () => {
+      throw new Error("should not fetch");
+    });
+    await expect(
+      approveReleaseRequestFlow(
+        request,
+        {
+          client: new ApiClient({ fetch: neverFetch as unknown as typeof fetch }),
+          webauthn: cancelled,
+          storage: new MemoryStorage(),
+        },
+        "gate.example.com",
+      ),
+    ).rejects.toMatchObject({ name: "FlowError", message: expect.stringContaining("cancelled") });
+    expect(neverFetch).not.toHaveBeenCalled();
   });
 });

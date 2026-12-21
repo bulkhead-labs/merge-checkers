@@ -18,6 +18,7 @@ var s471Expected = map[string]s471Op{
 	"streamEvents": {"get", "/events", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "invalid_cursor", "not_acceptable", "too_many_streams", "chain_invalid", "internal"}},
 	"listPRs":      {"get", "/prs", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "invalid_cursor", "internal"}},
 	"getPR":        {"get", "/prs/{owner}/{repo}/{number}", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "not_found", "chain_invalid", "internal"}},
+	"getPRContent": {"get", "/prs/{owner}/{repo}/{number}/content", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "not_found", "chain_invalid", "internal"}},
 	"getDecision":  {"get", "/decisions/{decision_id}", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "not_found", "chain_invalid", "internal"}},
 	"beginSignIn":  {"post", "/auth/sign-in/begin", "none", false, []string{"invalid_parameter", "internal"}},
 	"finishSignIn": {"post", "/auth/sign-in/finish", "none", false, []string{"unauthenticated", "invalid_parameter", "internal"}},

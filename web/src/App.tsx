@@ -13,7 +13,10 @@ import {
   type AppRoute,
 } from "./routes";
 import { EnrollPage } from "./screens/Enroll";
+import { HoldsPage } from "./screens/Holds";
 import { KeysPage } from "./screens/Keys";
+import { PRDetailPage } from "./screens/PRDetail";
+import { ReleaseRequestPage } from "./screens/ReleaseRequest";
 import { SignInScreen } from "./screens/SignIn";
 import { useSessionManager } from "./session";
 import { TEST_IDS } from "./testids";
@@ -52,6 +55,7 @@ function routeContent(
   onSignIn: () => void,
   onUnauthorized: () => void,
   onRetrySession: () => void,
+  navigate: (to: string) => void,
 ) {
   if (route.kind === "not-found") {
     return (
@@ -130,6 +134,33 @@ function routeContent(
         />
       );
     }
+    if (route.kind === "holds") {
+      return <HoldsPage client={client} onUnauthorized={onUnauthorized} />;
+    }
+    if (route.kind === "pr") {
+      return (
+        <PRDetailPage
+          client={client}
+          owner={route.owner}
+          repo={route.repo}
+          number={route.number}
+          onUnauthorized={onUnauthorized}
+          navigate={navigate}
+        />
+      );
+    }
+    if (route.kind === "release-request") {
+      return (
+        <ReleaseRequestPage
+          client={client}
+          webauthn={webauthn}
+          storage={props.storage}
+          session={session}
+          requestId={route.id}
+          onUnauthorized={onUnauthorized}
+        />
+      );
+    }
     return (
       <Notice
         testId={TEST_IDS.notBuilt}
@@ -199,15 +230,15 @@ export default function App(props: AppProps) {
   useEffect(() => {
     if (pathname === "/") {
       if (props.initialPath === undefined && typeof window !== "undefined") {
-        replacePath("/keys");
+        replacePath("/holds");
       }
-      setPathname("/keys");
+      setPathname("/holds");
     }
   }, [pathname, props.initialPath]);
 
   useEffect(() => {
     if (routeKind === "sign-in" && session) {
-      const target = safeInternalPath(returnTo) ?? "/keys";
+      const target = safeInternalPath(returnTo) ?? "/holds";
       clearReturnTo();
       go(target);
     }
@@ -218,7 +249,7 @@ export default function App(props: AppProps) {
     setSignInError(null);
     try {
       await signIn();
-      const target = safeInternalPath(returnTo) ?? (protectedRoute ? pathname : "/keys");
+      const target = safeInternalPath(returnTo) ?? (protectedRoute ? pathname : "/holds");
       clearReturnTo();
       go(target);
     } catch (error) {
@@ -260,6 +291,7 @@ export default function App(props: AppProps) {
     () => void onSignIn(),
     handleUnauthorized,
     retrySession,
+    go,
   );
 
   return (

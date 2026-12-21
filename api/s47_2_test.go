@@ -21,6 +21,7 @@ func TestS_47_2_UnbackedOperationsDeclareNotImplemented(t *testing.T) {
 		"streamEvents":           true,
 		"listPRs":                true,
 		"getPR":                  true,
+		"getPRContent":           true,
 		"getDecision":            true,
 		"beginSignIn":            true,
 		"finishSignIn":           true,
@@ -40,8 +41,8 @@ func TestS_47_2_UnbackedOperationsDeclareNotImplemented(t *testing.T) {
 		"approveProposal":        true,
 	}
 	ops := specOperations(t)
-	if len(ops) != 22 {
-		t.Fatalf("spec has %d operations, want 22", len(ops))
+	if len(ops) != 23 {
+		t.Fatalf("spec has %d operations, want 23", len(ops))
 	}
 	for id, info := range ops {
 		raw, ok := info.Op["x-mc-error-codes"]

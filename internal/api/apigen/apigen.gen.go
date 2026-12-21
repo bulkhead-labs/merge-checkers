@@ -221,6 +221,30 @@ func (e KeyRevokeActionType) Valid() bool {
 	}
 }
 
+// Defines values for PRContentDiffState.
+const (
+	Binary      PRContentDiffState = "binary"
+	Ok          PRContentDiffState = "ok"
+	TooLarge    PRContentDiffState = "too_large"
+	Unavailable PRContentDiffState = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the PRContentDiffState enum.
+func (e PRContentDiffState) Valid() bool {
+	switch e {
+	case Binary:
+		return true
+	case Ok:
+		return true
+	case TooLarge:
+		return true
+	case Unavailable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PersonAddActionType.
 const (
 	PersonAdd PersonAddActionType = "person.add"
@@ -873,6 +897,57 @@ type KeyRevokeAction struct {
 
 // KeyRevokeActionType defines model for KeyRevokeAction.Type.
 type KeyRevokeActionType string
+
+// PRContent Verified PR detail content for the release screen; all text is untrusted.
+type PRContent struct {
+	Base          string `json:"base"`
+	Body          string `json:"body"`
+	BodyTruncated bool   `json:"body_truncated"`
+
+	// Diff The recorded diff for the latest verified PR input.
+	Diff           PRContentDiff  `json:"diff"`
+	Head           string         `json:"head"`
+	InputHash      string         `json:"input_hash"`
+	Number         int64          `json:"number"`
+	Owner          string         `json:"owner"`
+	Repo           string         `json:"repo"`
+	Runs           []PRContentRun `json:"runs"`
+	Title          string         `json:"title"`
+	TitleTruncated bool           `json:"title_truncated"`
+}
+
+// PRContentDiff The recorded diff for the latest verified PR input.
+type PRContentDiff struct {
+	State     PRContentDiffState `json:"state"`
+	Text      string             `json:"text"`
+	Truncated bool               `json:"truncated"`
+}
+
+// PRContentDiffState defines model for PRContentDiff.State.
+type PRContentDiffState string
+
+// PRContentFinding One path-rule finding decoded from a run's raw output.
+type PRContentFinding struct {
+	Check      string `json:"check"`
+	Kind       string `json:"kind"`
+	Line       int64  `json:"line"`
+	Message    string `json:"message"`
+	Normalized string `json:"normalized"`
+	Path       string `json:"path"`
+	Protected  string `json:"protected"`
+	Side       string `json:"side"`
+	Status     string `json:"status"`
+}
+
+// PRContentRun One verified check run's output and decoded findings.
+type PRContentRun struct {
+	Check             string             `json:"check"`
+	Findings          []PRContentFinding `json:"findings"`
+	FindingsTruncated bool               `json:"findings_truncated"`
+	Output            string             `json:"output"`
+	RunId             string             `json:"run_id"`
+	Truncated         bool               `json:"truncated"`
+}
 
 // PRDetail defines model for PRDetail.
 type PRDetail struct {
@@ -1923,6 +1998,19 @@ type ClientInterface interface {
 	// Corresponds with GET /prs/{owner}/{repo}/{number} (the `GetPR` operationId).
 	GetPR(ctx context.Context, owner string, repo string, number int64, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetPRContent Get one PR's verified input content for review
+	//
+	// Returns the latest verified PR input's untrusted title/body text,
+	// diff text (or its state when binary/too large/unavailable), and the
+	// latest decision's check run output and decoded path-rule findings.
+	// Every fact and blob is verified and digest-checked; any missing or
+	// tampered fact or blob is 500 chain_invalid. Invalid UTF-8 is replaced
+	// for display and output is bounded (title/body 64 KiB each, run output
+	// 64 KiB, diff 1 MiB, findings capped). Missing PR input is 404.
+	//
+	// Corresponds with GET /prs/{owner}/{repo}/{number}/content (the `GetPRContent` operationId).
+	GetPRContent(ctx context.Context, owner string, repo string, number int64, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// CreateReleaseRequestWithBody Create or fetch a release request for a held decision
 	//
 	// Creates a pending release request for a decision (or returns the
@@ -2519,6 +2607,29 @@ func (c *Client) ListPRs(ctx context.Context, params *ListPRsParams, reqEditors 
 // Corresponds with GET /prs/{owner}/{repo}/{number} (the `GetPR` operationId).
 func (c *Client) GetPR(ctx context.Context, owner string, repo string, number int64, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetPRRequest(c.Server, owner, repo, number)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetPRContent Get one PR's verified input content for review
+//
+// Returns the latest verified PR input's untrusted title/body text,
+// diff text (or its state when binary/too large/unavailable), and the
+// latest decision's check run output and decoded path-rule findings.
+// Every fact and blob is verified and digest-checked; any missing or
+// tampered fact or blob is 500 chain_invalid. Invalid UTF-8 is replaced
+// for display and output is bounded (title/body 64 KiB each, run output
+// 64 KiB, diff 1 MiB, findings capped). Missing PR input is 404.
+//
+// Corresponds with GET /prs/{owner}/{repo}/{number}/content (the `GetPRContent` operationId).
+func (c *Client) GetPRContent(ctx context.Context, owner string, repo string, number int64, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetPRContentRequest(c.Server, owner, repo, number)
 	if err != nil {
 		return nil, err
 	}
@@ -3601,6 +3712,54 @@ func NewGetPRRequest(server string, owner string, repo string, number int64) (*h
 	return req, nil
 }
 
+// NewGetPRContentRequest constructs an http.Request for the GetPRContent method
+func NewGetPRContentRequest(server string, owner string, repo string, number int64) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "owner", owner, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "repo", repo, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "number", number, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: "int64"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/prs/" + pathParam0 + "/" + pathParam1 + "/" + pathParam2 + "/content"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewCreateReleaseRequestRequest calls the generic CreateReleaseRequest builder with application/json body
 func NewCreateReleaseRequestRequest(server string, params *CreateReleaseRequestParams, body CreateReleaseRequestJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -4165,6 +4324,21 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /prs/{owner}/{repo}/{number} (the `GetPR` operationId).
 	GetPRWithResponse(ctx context.Context, owner string, repo string, number int64, reqEditors ...RequestEditorFn) (*GetPRResponse, error)
+
+	// GetPRContentWithResponse Get one PR's verified input content for review
+	//
+	// Returns the latest verified PR input's untrusted title/body text,
+	// diff text (or its state when binary/too large/unavailable), and the
+	// latest decision's check run output and decoded path-rule findings.
+	// Every fact and blob is verified and digest-checked; any missing or
+	// tampered fact or blob is 500 chain_invalid. Invalid UTF-8 is replaced
+	// for display and output is bounded (title/body 64 KiB each, run output
+	// 64 KiB, diff 1 MiB, findings capped). Missing PR input is 404.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /prs/{owner}/{repo}/{number}/content (the `GetPRContent` operationId).
+	GetPRContentWithResponse(ctx context.Context, owner string, repo string, number int64, reqEditors ...RequestEditorFn) (*GetPRContentResponse, error)
 
 	// CreateReleaseRequestWithBodyWithResponse Create or fetch a release request for a held decision
 	//
@@ -5075,6 +5249,54 @@ func (r GetPRResponse) ContentType() string {
 	return ""
 }
 
+type GetPRContentResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PRContent
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetPRContentResponse) GetJSON200() *PRContent {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetPRContentResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetPRContentResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetPRContentResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetPRContentResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetPRContentResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type CreateReleaseRequestResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -5764,6 +5986,27 @@ func (c *ClientWithResponses) GetPRWithResponse(ctx context.Context, owner strin
 		return nil, err
 	}
 	return ParseGetPRResponse(rsp)
+}
+
+// GetPRContentWithResponse Get one PR's verified input content for review
+//
+// Returns the latest verified PR input's untrusted title/body text,
+// diff text (or its state when binary/too large/unavailable), and the
+// latest decision's check run output and decoded path-rule findings.
+// Every fact and blob is verified and digest-checked; any missing or
+// tampered fact or blob is 500 chain_invalid. Invalid UTF-8 is replaced
+// for display and output is bounded (title/body 64 KiB each, run output
+// 64 KiB, diff 1 MiB, findings capped). Missing PR input is 404.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /prs/{owner}/{repo}/{number}/content (the `GetPRContent` operationId).
+func (c *ClientWithResponses) GetPRContentWithResponse(ctx context.Context, owner string, repo string, number int64, reqEditors ...RequestEditorFn) (*GetPRContentResponse, error) {
+	rsp, err := c.GetPRContent(ctx, owner, repo, number, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetPRContentResponse(rsp)
 }
 
 // CreateReleaseRequestWithBodyWithResponse Create or fetch a release request for a held decision
@@ -6464,6 +6707,39 @@ func ParseGetPRResponse(rsp *http.Response) (*GetPRResponse, error) {
 	return response, nil
 }
 
+// ParseGetPRContentResponse parses an HTTP response from a GetPRContentWithResponse call
+func ParseGetPRContentResponse(rsp *http.Response) (*GetPRContentResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetPRContentResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PRContent
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseCreateReleaseRequestResponse parses an HTTP response from a CreateReleaseRequestWithResponse call
 func ParseCreateReleaseRequestResponse(rsp *http.Response) (*CreateReleaseRequestResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -6685,6 +6961,9 @@ type ServerInterface interface {
 	// GetPR Get one PR's snapshot, input and decisions
 	// (GET /prs/{owner}/{repo}/{number})
 	GetPR(w http.ResponseWriter, r *http.Request, owner string, repo string, number int64)
+	// GetPRContent Get one PR's verified input content for review
+	// (GET /prs/{owner}/{repo}/{number}/content)
+	GetPRContent(w http.ResponseWriter, r *http.Request, owner string, repo string, number int64)
 	// CreateReleaseRequest Create or fetch a release request for a held decision
 	// (POST /release-requests)
 	CreateReleaseRequest(w http.ResponseWriter, r *http.Request, params CreateReleaseRequestParams)
@@ -7447,6 +7726,50 @@ func (siw *ServerInterfaceWrapper) GetPR(w http.ResponseWriter, r *http.Request)
 	handler.ServeHTTP(w, r)
 }
 
+// GetPRContent operation middleware
+func (siw *ServerInterfaceWrapper) GetPRContent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "owner" -------------
+	var owner string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "owner", r.PathValue("owner"), &owner, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "owner", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "repo" -------------
+	var repo string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "repo", r.PathValue("repo"), &repo, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "repo", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "number" -------------
+	var number int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "number", r.PathValue("number"), &number, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "number", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPRContent(w, r, owner, repo, number)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CreateReleaseRequest operation middleware
 func (siw *ServerInterfaceWrapper) CreateReleaseRequest(w http.ResponseWriter, r *http.Request) {
 
@@ -7742,6 +8065,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/events", wrapper.StreamEvents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/prs", wrapper.ListPRs)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/prs/{owner}/{repo}/{number}", wrapper.GetPR)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/prs/{owner}/{repo}/{number}/content", wrapper.GetPRContent)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/decisions/{decision_id}", wrapper.GetDecision)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/sign-in/begin", wrapper.BeginSignIn)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/sign-in/finish", wrapper.FinishSignIn)

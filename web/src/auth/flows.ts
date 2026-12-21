@@ -5,10 +5,15 @@ import {
   type EnrollGitHubFinishResponse,
   type EnrollRedeemResponse,
   type EnrollRegisterResponse,
+  type PRContent,
+  type PRDetail,
+  type PRSummary,
+  type ReleaseRequest,
   type Session,
   type WebAuthnAssertion,
 } from "../api/client";
 import { isValidInviteToken } from "../lib/base64url";
+import { releaseRequestPath, resolveApproveUrl } from "../routes";
 import { WebAuthnError, type WebAuthnClient } from "./webauthn";
 
 export const SESSION_CREDENTIAL_KEY = "mc.sessionCredentialId";
@@ -308,5 +313,104 @@ export async function registerWithPasskey(
     });
   } catch (error) {
     throw toFlowError(error, "Could not create the key.", inviteToken);
+  }
+}
+
+export interface HoldsPageResult {
+  items: PRSummary[];
+  nextCursor: string | null;
+}
+
+/** Loads one page of held PRs, newest first. */
+export async function loadHoldsPage(client: ApiClient, cursor?: string): Promise<HoldsPageResult> {
+  try {
+    const page = await client.get("/prs", {
+      query: cursor ? { status: "held", cursor } : { status: "held" },
+    });
+    return { items: page.items, nextCursor: page.next_cursor ?? null };
+  } catch (error) {
+    throw toFlowError(error, "Could not load held pull requests.");
+  }
+}
+
+export interface PRDetailContentResult {
+  detail: PRDetail;
+  content: PRContent | null;
+}
+
+/** Loads getPR and getPRContent in parallel; a 404 content is "no recorded input". */
+export async function loadPRDetailContent(
+  client: ApiClient,
+  params: { owner: string; repo: string; number: number },
+): Promise<PRDetailContentResult> {
+  const pathParams = { owner: params.owner, repo: params.repo, number: params.number };
+  try {
+    const [detail, content] = await Promise.all([
+      client.get("/prs/{owner}/{repo}/{number}", { params: pathParams }),
+      client.get("/prs/{owner}/{repo}/{number}/content", { params: pathParams }).catch((error: unknown) => {
+        if (error instanceof ProblemError && error.status === 404) {
+          return null;
+        }
+        throw error;
+      }),
+    ]);
+    return { detail, content };
+  } catch (error) {
+    throw toFlowError(error, "Could not load this pull request.");
+  }
+}
+
+/** Starts a release request for a held decision. */
+export async function startReleaseRequest(
+  decisionId: string,
+  deps: { client: ApiClient },
+): Promise<ReleaseRequest> {
+  try {
+    return await deps.client.post("/release-requests", { body: { decision_id: decisionId } });
+  } catch (error) {
+    throw toFlowError(error, "Could not start the release request.");
+  }
+}
+
+/** Resolves a release request's approve_url to a same-origin known path. */
+export function releaseStartPath(request: ReleaseRequest): string {
+  return resolveApproveUrl(
+    request.approve_url,
+    releaseRequestPath(request.release_request_id),
+  );
+}
+
+/** Loads one release request. */
+export async function loadReleaseRequest(
+  requestId: string,
+  deps: { client: ApiClient },
+): Promise<ReleaseRequest> {
+  try {
+    return await deps.client.get("/release-requests/{request_id}", {
+      params: { request_id: requestId },
+    });
+  } catch (error) {
+    throw toFlowError(error, "Could not load this release request.");
+  }
+}
+
+/**
+ * Requests a fresh WebAuthn assertion over the request digest (UV required,
+ * session credential hint when remembered, otherwise discoverable) and posts
+ * only {assertion} to approve it.
+ */
+export async function approveReleaseRequestFlow(
+  request: ReleaseRequest,
+  deps: FlowDeps,
+  rpId?: string,
+): Promise<ReleaseRequest> {
+  try {
+    const assertion = await freshAssertionForDigest(request.digest, deps, rpId);
+    return await deps.client.post("/release-requests/{request_id}/approve", {
+      params: { request_id: request.release_request_id },
+      body: { assertion },
+    });
+  } catch (error) {
+    throw toFlowError(error, "Release approval failed. Try again.");
   }
 }

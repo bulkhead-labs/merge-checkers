@@ -265,6 +265,7 @@ func runServeRole(ctx context.Context, s settings.Settings, stdout io.Writer) er
 	httpOpts := httpapi.DefaultOptions()
 	httpOpts.OAuth = oauthClient
 	httpOpts.Producer = producer
+	httpOpts.Blobs = blobs
 	httpOpts.MDS3 = mds3.NewVerifier(s.MDS3Metadata, mds3.PinnedRoots())
 	apiHandler := httpapi.NewServer(pool, httpOpts).Handler()
 	root := serveRootHandler(apiHandler, manager)

@@ -25,9 +25,9 @@ func TestS_36_3_EveryOperationRequiresDeclaredCredential(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	policy, policyHash := seedHTTPPolicy(t, ctx, app, "acme")
-	decisionID := seedHTTPDecision(t, ctx, app, signer, httpDecisionOpts{
+	decisionID, _ := seedHTTPPRContent(t, ctx, app, signer, httpContentOpts{
 		Org: "acme", Repo: "app", PR: 1, Policy: policy, PolicyHash: policyHash,
-		Outcome: engine.OutcomeHeld, VerdictKind: engine.VerdictDeny, Recorded: true, Settle: true,
+		Outcome: engine.OutcomeHeld, VerdictKind: engine.VerdictDeny,
 	})
 	seedHTTPKeyWorld(t, ctx, app, "acme", httpWorldOpts{GitHubLogin: "alice", GitHubID: 42})
 	clock := newFakeClock(time.Now().UTC().Truncate(time.Second))
@@ -72,6 +72,7 @@ func TestS_36_3_EveryOperationRequiresDeclaredCredential(t *testing.T) {
 		"StreamEvents":           {http.MethodGet, "/v1/events", "application/json"},
 		"ListPRs":                {http.MethodGet, "/v1/prs", ""},
 		"GetPR":                  {http.MethodGet, "/v1/prs/acme/app/1", ""},
+		"GetPRContent":           {http.MethodGet, "/v1/prs/acme/app/1/content", ""},
 		"GetDecision":            {http.MethodGet, "/v1/decisions/" + decisionID, ""},
 		"BeginSignIn":            {http.MethodPost, "/v1/auth/sign-in/begin", ""},
 		"FinishSignIn":           {http.MethodPost, "/v1/auth/sign-in/finish", ""},

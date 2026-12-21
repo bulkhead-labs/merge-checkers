@@ -74,6 +74,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/prs/{owner}/{repo}/{number}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one PR's verified input content for review
+         * @description Returns the latest verified PR input's untrusted title/body text,
+         *     diff text (or its state when binary/too large/unavailable), and the
+         *     latest decision's check run output and decoded path-rule findings.
+         *     Every fact and blob is verified and digest-checked; any missing or
+         *     tampered fact or blob is 500 chain_invalid. Invalid UTF-8 is replaced
+         *     for display and output is bounded (title/body 64 KiB each, run output
+         *     64 KiB, diff 1 MiB, findings capped). Missing PR input is 404.
+         */
+        get: operations["getPRContent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/decisions/{decision_id}": {
         parameters: {
             query?: never;
@@ -621,6 +647,51 @@ export interface components {
             history: components["schemas"]["DecisionSummary"][];
             history_truncated: boolean;
         };
+        /** @description The recorded diff for the latest verified PR input. */
+        PRContentDiff: {
+            /** @enum {string} */
+            state: "ok" | "binary" | "too_large" | "unavailable";
+            text: string;
+            truncated: boolean;
+        };
+        /** @description One path-rule finding decoded from a run's raw output. */
+        PRContentFinding: {
+            check: string;
+            kind: string;
+            side: string;
+            status: string;
+            path: string;
+            normalized: string;
+            protected: string;
+            /** Format: int64 */
+            line: number;
+            message: string;
+        };
+        /** @description One verified check run's output and decoded findings. */
+        PRContentRun: {
+            check: string;
+            run_id: string;
+            output: string;
+            truncated: boolean;
+            findings: components["schemas"]["PRContentFinding"][];
+            findings_truncated: boolean;
+        };
+        /** @description Verified PR detail content for the release screen; all text is untrusted. */
+        PRContent: {
+            owner: string;
+            repo: string;
+            /** Format: int64 */
+            number: number;
+            input_hash: string;
+            head: string;
+            base: string;
+            title: string;
+            body: string;
+            title_truncated: boolean;
+            body_truncated: boolean;
+            diff: components["schemas"]["PRContentDiff"];
+            runs: components["schemas"]["PRContentRun"][];
+        };
         /**
          * @description A person's role in the org.
          * @enum {string}
@@ -1070,6 +1141,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PRDetail"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getPRContent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The PR's verified title/body, diff and check run content. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PRContent"];
                 };
             };
             /** @description A problem+json error response. */

@@ -2,7 +2,6 @@ package ingest
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -10,6 +9,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
 	"github.com/bulkhead-labs/merge-checkers/internal/jcs"
+	"github.com/bulkhead-labs/merge-checkers/internal/prinput"
 )
 
 func (s *Service) buildAttempt(ctx context.Context, initOwner, initName string, pr int64) (*attemptResult, error) {
@@ -347,8 +347,8 @@ func (s *Service) loadReuse(ctx context.Context, repo string, pr int64, head, ba
 		}
 		return DiffRef{}, nil, false, err
 	}
-	var m Manifest
-	if err := json.Unmarshal(manifestJS, &m); err != nil {
+	m, err := prinput.DecodeManifest(manifestJS)
+	if err != nil {
 		return DiffRef{}, nil, false, nil
 	}
 	if m.V != ManifestV || m.Repo != repo || m.PR != pr || m.Head != head || m.Base != base || m.MergeBase != mergeBase || m.Limits != s.limits {

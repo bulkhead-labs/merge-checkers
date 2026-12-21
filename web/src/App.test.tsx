@@ -69,18 +69,41 @@ describe("S-59-1 app shell and public/protected routing", () => {
     expect(enrollWithToken).not.toContain("A".repeat(43));
   });
 
-  it("shows a plain not-found and placeholders for later screens, never PR2/PR3 screens", () => {
+  it("shows a plain not-found and PR 2 screens while the proposal placeholder remains", () => {
     const notFound = renderToStaticMarkup(<App initialPath="/nope" initialSession={null} />);
     expect(notFound).toContain('data-testid="not-found"');
     expect(notFound).not.toContain('data-testid="sign-in-button"');
 
-    for (const path of ["/holds", "/prs/acme/app/1", `/release-requests/rrq_${"a".repeat(32)}`, `/proposals/prp_${"a".repeat(32)}`]) {
-      const html = renderToStaticMarkup(<App initialPath={path} initialSession={session} />);
-      expect(html).toContain('data-testid="not-built"');
-      expect(html).not.toContain('data-testid="holds-table"');
-      expect(html).not.toContain('data-testid="pr-detail"');
-      expect(html).not.toContain('data-testid="proposal"');
-    }
+    const holds = renderToStaticMarkup(<App initialPath="/holds" initialSession={session} />);
+    expect(holds).toContain("Holds");
+    expect(holds).toContain("Loading held pull requests");
+    expect(holds).not.toContain("not-built");
+
+    const pr = renderToStaticMarkup(<App initialPath="/prs/acme/app/1" initialSession={session} />);
+    expect(pr).toContain('data-testid="pr-detail"');
+    expect(pr).toContain("Loading pull request");
+    expect(pr).not.toContain("not-built");
+
+    const release = renderToStaticMarkup(
+      <App initialPath={`/release-requests/rrq_${"a".repeat(32)}`} initialSession={session} />,
+    );
+    expect(release).toContain('data-testid="release-request"');
+    expect(release).toContain("Loading release request");
+    expect(release).not.toContain("not-built");
+
+    const proposal = renderToStaticMarkup(
+      <App initialPath={`/proposals/prp_${"a".repeat(32)}`} initialSession={session} />,
+    );
+    expect(proposal).toContain('data-testid="not-built"');
+    expect(proposal).not.toContain('data-testid="proposal"');
+  });
+
+  it("shows the Holds navigation link and redirects home to /holds", () => {
+    const html = renderToStaticMarkup(<App initialPath="/keys" initialSession={session} />);
+    expect(html).toContain('href="/holds"');
+    expect(html).toContain("Holds");
+    const home = renderToStaticMarkup(<App initialPath="/" initialSession={session} />);
+    expect(home).toContain("Redirecting…");
   });
 
   it("never renders the invite token from the fragment or attributes", () => {
