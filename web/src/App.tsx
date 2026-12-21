@@ -16,6 +16,7 @@ import { EnrollPage } from "./screens/Enroll";
 import { HoldsPage } from "./screens/Holds";
 import { KeysPage } from "./screens/Keys";
 import { PRDetailPage } from "./screens/PRDetail";
+import { ProposalPage } from "./screens/Proposal";
 import { ReleaseRequestPage } from "./screens/ReleaseRequest";
 import { SignInScreen } from "./screens/SignIn";
 import { useSessionManager } from "./session";
@@ -55,6 +56,7 @@ function routeContent(
   onSignIn: () => void,
   onUnauthorized: () => void,
   onRetrySession: () => void,
+  onSwitchKey: () => void,
   navigate: (to: string) => void,
 ) {
   if (route.kind === "not-found") {
@@ -158,6 +160,19 @@ function routeContent(
           session={session}
           requestId={route.id}
           onUnauthorized={onUnauthorized}
+        />
+      );
+    }
+    if (route.kind === "proposal") {
+      return (
+        <ProposalPage
+          client={client}
+          webauthn={webauthn}
+          storage={props.storage}
+          session={session}
+          proposalId={route.id}
+          onUnauthorized={onUnauthorized}
+          onSignOut={onSwitchKey}
         />
       );
     }
@@ -277,6 +292,20 @@ export default function App(props: AppProps) {
     setSignInError(null);
   }, [markUnauthorized, pathname]);
 
+  const onSwitchKey = useCallback(async () => {
+    setSignOutBusy(true);
+    setSignOutError(null);
+    try {
+      await signOut();
+      // Stay on the current protected route: it now renders sign-in, and a
+      // successful sign-in returns to this same path.
+    } catch (error) {
+      setSignOutError(errorMessage(error));
+    } finally {
+      setSignOutBusy(false);
+    }
+  }, [signOut]);
+
   const content = routeContent(
     route,
     pathname,
@@ -291,6 +320,7 @@ export default function App(props: AppProps) {
     () => void onSignIn(),
     handleUnauthorized,
     retrySession,
+    () => void onSwitchKey(),
     go,
   );
 
