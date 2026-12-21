@@ -15,6 +15,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/checks"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/jcs"
+	"github.com/bulkhead-labs/merge-checkers/internal/models"
 )
 
 const (
@@ -25,11 +26,18 @@ const (
 	CheckKindRule = "rule"
 	CheckKindLLM  = "llm"
 
-	maxConfigBytes = 1 << 20
-	maxPromptBytes = 64 << 10
+	// ModelProviderOpenAICompatible is the capped real-model provider.
+	ModelProviderOpenAICompatible = "openai-compatible"
+
+	maxConfigBytes  = 1 << 20
+	maxPromptBytes  = 64 << 10
+	maxOutputTokens = 1 << 16
 )
 
-var modelRefPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$`)
+var (
+	modelRefPattern   = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$`)
+	secretNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+)
 
 // CheckConfig is one check runner entry in eval-config-v1.
 type CheckConfig struct {
@@ -45,12 +53,16 @@ type CheckConfig struct {
 
 // ModelConfig is one model entry in eval-config-v1.
 type ModelConfig struct {
-	Name        string
-	Provider    string
-	Model       string
-	Default     FakeScript
-	ByCase      map[string]FakeScript
-	FixturesDir string
+	Name            string
+	Provider        string
+	Model           string
+	Default         FakeScript
+	ByCase          map[string]FakeScript
+	FixturesDir     string
+	BaseURL         string
+	APIKeyName      string
+	Price           models.Price
+	MaxOutputTokens int64
 }
 
 // Config is a loaded and validated eval-config-v1 document.
@@ -73,13 +85,21 @@ func (c *Config) Check(id string) (CheckConfig, bool) {
 }
 
 // SetModelRef overrides the model ref for every LLM check.
+func supportedModelProvider(provider string) bool {
+	switch provider {
+	case ModelProviderFake, ModelProviderFixture, ModelProviderOpenAICompatible:
+		return true
+	}
+	return false
+}
+
 func (c *Config) SetModelRef(name string) error {
 	model, ok := c.Models[name]
 	if !ok {
 		return fmt.Errorf("model ref %q is not in eval config", name)
 	}
-	if model.Provider != ModelProviderFake && model.Provider != ModelProviderFixture {
-		return fmt.Errorf("model ref %q uses provider %q, not supported until PR 3", name, model.Provider)
+	if !supportedModelProvider(model.Provider) {
+		return fmt.Errorf("model ref %q uses unsupported provider %q", name, model.Provider)
 	}
 	for i := range c.Checks {
 		if c.Checks[i].Kind == CheckKindLLM {
@@ -87,6 +107,80 @@ func (c *Config) SetModelRef(name string) error {
 		}
 	}
 	return nil
+}
+
+// UsesRealModel reports whether any configured LLM check selects an
+// openai-compatible real model, after any --model-ref override.
+func (c *Config) UsesRealModel() bool {
+	if c == nil {
+		return false
+	}
+	for _, ch := range c.Checks {
+		if ch.Kind != CheckKindLLM {
+			continue
+		}
+		if mc, ok := c.Models[ch.ModelRef]; ok && mc.Provider == ModelProviderOpenAICompatible {
+			return true
+		}
+	}
+	return false
+}
+
+// SelectedRealAPIKeyNames returns the sorted unique api_key_name values
+// required by selected openai-compatible checks.
+func (c *Config) SelectedRealAPIKeyNames() []string {
+	if c == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var names []string
+	for _, ch := range c.Checks {
+		if ch.Kind != CheckKindLLM {
+			continue
+		}
+		mc, ok := c.Models[ch.ModelRef]
+		if !ok || mc.Provider != ModelProviderOpenAICompatible || mc.APIKeyName == "" {
+			continue
+		}
+		if !seen[mc.APIKeyName] {
+			seen[mc.APIKeyName] = true
+			names = append(names, mc.APIKeyName)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// SelectedRealCheckCount returns how many selected LLM checks use an
+// openai-compatible model.
+func (c *Config) SelectedRealCheckCount() int {
+	if c == nil {
+		return 0
+	}
+	n := 0
+	for _, ch := range c.Checks {
+		if ch.Kind != CheckKindLLM {
+			continue
+		}
+		if mc, ok := c.Models[ch.ModelRef]; ok && mc.Provider == ModelProviderOpenAICompatible {
+			n++
+		}
+	}
+	return n
+}
+
+// SelectedLLMCheckCount returns how many selected checks are LLM checks.
+func (c *Config) SelectedLLMCheckCount() int {
+	if c == nil {
+		return 0
+	}
+	n := 0
+	for _, ch := range c.Checks {
+		if ch.Kind == CheckKindLLM {
+			n++
+		}
+	}
+	return n
 }
 
 // SetFixturesDir overrides the fixtures directory for every fixture model.
@@ -337,8 +431,8 @@ func LoadConfig(path string) (*Config, error) {
 			if !ok {
 				return nil, fmt.Errorf("eval config check %q references unknown model ref %q", ch.ID, ch.ModelRef)
 			}
-			if model.Provider != ModelProviderFake && model.Provider != ModelProviderFixture {
-				return nil, fmt.Errorf("eval config check %q uses provider %q, not supported until PR 3", ch.ID, model.Provider)
+			if !supportedModelProvider(model.Provider) {
+				return nil, fmt.Errorf("eval config check %q uses unsupported provider %q", ch.ID, model.Provider)
 			}
 		}
 	}
@@ -429,8 +523,69 @@ func parseModelConfig(name string, obj map[string]any, configDir string) (ModelC
 			return ModelConfig{}, fmt.Errorf("fixtures directory for model %s is unreadable: %w", name, err)
 		}
 		return ModelConfig{Name: name, Provider: provider, Model: modelID, FixturesDir: dir}, nil
-	case "openai-compatible":
-		return ModelConfig{}, fmt.Errorf("eval config model %q: provider openai-compatible is not implemented yet (lands in PR 3)", name)
+	case ModelProviderOpenAICompatible:
+		if err := exactKeys(obj, "provider", "model", "base_url", "api_key_name", "price", "max_output_tokens"); err != nil {
+			return ModelConfig{}, fmt.Errorf("eval config model %q: %w", name, err)
+		}
+		modelID, err := stringField(obj, "model", 128)
+		if err != nil {
+			return ModelConfig{}, fmt.Errorf("eval config model %q: %w", name, err)
+		}
+		if !validModelIdentifier(modelID) {
+			return ModelConfig{}, fmt.Errorf("eval config model %q: malformed model identifier", name)
+		}
+		baseURL, err := stringField(obj, "base_url", 2048)
+		if err != nil {
+			return ModelConfig{}, fmt.Errorf("eval config model %q: %w", name, err)
+		}
+		if err := models.ValidateBaseURL(baseURL); err != nil {
+			return ModelConfig{}, fmt.Errorf("eval config model %q: %w", name, err)
+		}
+		apiKeyName, err := stringField(obj, "api_key_name", 64)
+		if err != nil {
+			return ModelConfig{}, fmt.Errorf("eval config model %q: %w", name, err)
+		}
+		if !secretNamePattern.MatchString(apiKeyName) {
+			return ModelConfig{}, fmt.Errorf("eval config model %q: malformed api_key_name", name)
+		}
+		if err := scanSecretLike("eval config model "+name+" base_url", baseURL); err != nil {
+			return ModelConfig{}, err
+		}
+		priceObj, err := objectField(obj, "price")
+		if err != nil {
+			return ModelConfig{}, fmt.Errorf("eval config model %q: %w", name, err)
+		}
+		if err := exactKeys(priceObj, "input_micros_per_mtok", "output_micros_per_mtok"); err != nil {
+			return ModelConfig{}, fmt.Errorf("eval config model %q price %w", name, err)
+		}
+		inPrice, err := intField(priceObj, "input_micros_per_mtok")
+		if err != nil {
+			return ModelConfig{}, fmt.Errorf("eval config model %q price: %w", name, err)
+		}
+		outPrice, err := intField(priceObj, "output_micros_per_mtok")
+		if err != nil {
+			return ModelConfig{}, fmt.Errorf("eval config model %q price: %w", name, err)
+		}
+		price := models.Price{InputMicrosPerMTok: inPrice, OutputMicrosPerMTok: outPrice}
+		if err := price.Validate(); err != nil {
+			return ModelConfig{}, fmt.Errorf("eval config model %q price: %w", name, err)
+		}
+		maxTokens, err := intField(obj, "max_output_tokens")
+		if err != nil {
+			return ModelConfig{}, fmt.Errorf("eval config model %q: %w", name, err)
+		}
+		if maxTokens < 1 || maxTokens > maxOutputTokens {
+			return ModelConfig{}, fmt.Errorf("eval config model %q: max_output_tokens must be between 1 and %d", name, maxOutputTokens)
+		}
+		return ModelConfig{
+			Name:            name,
+			Provider:        provider,
+			Model:           modelID,
+			BaseURL:         baseURL,
+			APIKeyName:      apiKeyName,
+			Price:           price,
+			MaxOutputTokens: maxTokens,
+		}, nil
 	default:
 		return ModelConfig{}, fmt.Errorf("eval config model %q: unsupported provider %q", name, provider)
 	}

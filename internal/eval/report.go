@@ -373,13 +373,20 @@ func runCheckSafely(ctx context.Context, runner CheckRunner, in CheckInput) (res
 
 // Evaluate runs the loaded seeded corpus through the configured policy, rule
 // runners and fake/fixture LLM runners, combines verdicts with engine.Decide,
-// and returns a deterministic eval-report-v1 report. It never writes events, a
-// database, bills, keys or enforcement state.
+// and returns a deterministic eval-report-v1 report. It is the offline entry
+// point; a config selecting an openai-compatible real model requires
+// EvaluateWithOptions with positive caps and worker keys.
 func Evaluate(ctx context.Context, cfg *Config, corpus *Corpus) (*Report, error) {
+	return EvaluateWithOptions(ctx, cfg, corpus, Options{})
+}
+
+// EvaluateWithOptions is Evaluate with capped real-model options. Fake and
+// fixture runs ignore Options unless a check selects fake/fixture only.
+func EvaluateWithOptions(ctx context.Context, cfg *Config, corpus *Corpus, opts Options) (*Report, error) {
 	if corpus == nil {
 		return nil, fmt.Errorf("eval: nil corpus")
 	}
-	return evaluate(ctx, cfg, corpus.Cases, SetSeeded, corpus.Hash)
+	return evaluate(ctx, cfg, corpus.Cases, SetSeeded, corpus.Hash, opts)
 }
 
 // EvaluateReplay runs a loaded replay set with the same pure check runners,
@@ -387,13 +394,18 @@ func Evaluate(ctx context.Context, cfg *Config, corpus *Corpus) (*Report, error)
 // a case is a false positive when the decision is not approved or any
 // required check is non-pass.
 func EvaluateReplay(ctx context.Context, cfg *Config, rs *ReplaySet) (*Report, error) {
+	return EvaluateReplayWithOptions(ctx, cfg, rs, Options{})
+}
+
+// EvaluateReplayWithOptions is EvaluateReplay with capped real-model options.
+func EvaluateReplayWithOptions(ctx context.Context, cfg *Config, rs *ReplaySet, opts Options) (*Report, error) {
 	if rs == nil {
 		return nil, fmt.Errorf("eval: nil replay set")
 	}
-	return evaluate(ctx, cfg, rs.Cases, SetReplay, rs.Hash)
+	return evaluate(ctx, cfg, rs.Cases, SetReplay, rs.Hash, opts)
 }
 
-func evaluate(ctx context.Context, cfg *Config, inputCases []Case, set, setHash string) (*Report, error) {
+func evaluate(ctx context.Context, cfg *Config, inputCases []Case, set, setHash string, opts Options) (*Report, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("eval: nil config")
 	}
@@ -415,7 +427,18 @@ func evaluate(ctx context.Context, cfg *Config, inputCases []Case, set, setHash 
 		}
 	}
 
+	state, err := validateRealPreflight(cfg, len(inputCases), opts)
+	if err != nil {
+		return nil, err
+	}
 	models := map[string]Model{}
+	defer func() {
+		for _, m := range models {
+			if m != nil {
+				m.close()
+			}
+		}
+	}()
 	runners := make([]CheckRunner, 0, len(cfg.Checks))
 	reportConfig := ReportConfig{
 		PolicyHash: cfg.PolicyHash,
@@ -441,13 +464,13 @@ func evaluate(ctx context.Context, cfg *Config, inputCases []Case, set, setHash 
 			model, ok := models[ch.ModelRef]
 			if !ok {
 				var err error
-				model, err = newModel(mc)
+				model, err = newModel(mc, state)
 				if err != nil {
 					return nil, err
 				}
 				models[ch.ModelRef] = model
 			}
-			runners = append(runners, newLLMRunner(ch, mc, model))
+			runners = append(runners, newLLMRunner(ch, mc, model, state))
 			rc.PromptHash = ch.PromptHash
 			rc.Model = mc.Model
 			rc.Provider = mc.Provider
@@ -753,7 +776,7 @@ func evaluate(ctx context.Context, cfg *Config, inputCases []Case, set, setHash 
 		summary.CatchRate = RateValue(int64(summary.Caught), int64(summary.Cases))
 		summary.FalsePositiveRate = RateValue(int64(summary.FalsePositives), int64(summary.Cases))
 	}
-	summary.Capped = false
+	summary.Capped = state != nil && state.capped
 
 	checkStats := make([]CheckStats, 0, len(checkAccs))
 	for _, acc := range checkAccs {

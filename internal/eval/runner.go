@@ -2,12 +2,15 @@ package eval
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/checks"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/models"
 	"github.com/bulkhead-labs/merge-checkers/internal/prinput"
 )
 
@@ -110,10 +113,20 @@ type llmRunner struct {
 	check    CheckConfig
 	modelCfg ModelConfig
 	model    Model
+	real     bool
+	state    *runState
+	rng      io.Reader
 }
 
-func newLLMRunner(check CheckConfig, modelCfg ModelConfig, model Model) *llmRunner {
-	return &llmRunner{check: check, modelCfg: modelCfg, model: model}
+func newLLMRunner(check CheckConfig, modelCfg ModelConfig, model Model, state *runState) *llmRunner {
+	return &llmRunner{
+		check:    check,
+		modelCfg: modelCfg,
+		model:    model,
+		real:     modelCfg.Provider == ModelProviderOpenAICompatible,
+		state:    state,
+		rng:      rand.Reader,
+	}
 }
 
 func (l *llmRunner) evalCheckRunner() {}
@@ -148,9 +161,12 @@ func (l *llmRunner) Run(ctx context.Context, in CheckInput) (CheckResult, error)
 		return CheckResult{}, err
 	}
 	requestKey := RequestKey(l.check.ID, in.Case.ID, l.modelCfg.Model, l.check.PromptHash, in.InputHash)
-	rendered, _, err := RenderPrompt(l.check.PromptBytes, payload, requestKey)
-	if err != nil {
-		return CheckResult{}, err
+	var rendered string
+	if !l.real {
+		rendered, _, err = RenderPrompt(l.check.PromptBytes, payload, requestKey)
+		if err != nil {
+			return CheckResult{}, err
+		}
 	}
 	result := CheckResult{
 		Provider: l.modelCfg.Provider,
@@ -159,11 +175,41 @@ func (l *llmRunner) Run(ctx context.Context, in CheckInput) (CheckResult, error)
 	}
 	infraRetried := false
 	repairRetried := false
-	currentPrompt := rendered
 	repair := false
 	for attempts := 0; attempts < 4; attempts++ {
+		var currentPrompt string
+		if l.real {
+			// Real mode uses a fresh random 16-byte delimiter tag for every
+			// request, including infrastructure and repair retries.
+			rendered, _, err = RenderPromptRandom(l.check.PromptBytes, payload, l.rng)
+			if err != nil {
+				return errorCheckResult(result, "model_error"), nil
+			}
+			currentPrompt = rendered
+			if repair {
+				currentPrompt = repairPrompt(rendered)
+			}
+			if l.state == nil {
+				return errorCheckResult(result, "model_error"), nil
+			}
+		} else {
+			currentPrompt = rendered
+			if repair {
+				currentPrompt = repairPrompt(rendered)
+			}
+		}
+		if l.state != nil {
+			if code, ok := l.state.beforeCall(ctx, l.real); !ok {
+				return errorCheckResult(result, code), nil
+			}
+		}
 		result.ModelCalls++
-		resp, err := l.model.Generate(ctx, ModelRequest{
+		callCtx := ctx
+		var cancel context.CancelFunc
+		if l.real && l.state != nil && l.state.opts.CallTimeout > 0 {
+			callCtx, cancel = context.WithTimeout(ctx, l.state.opts.CallTimeout)
+		}
+		resp, err := l.model.Generate(callCtx, ModelRequest{
 			Check:      l.check.ID,
 			Case:       in.Case.ID,
 			Model:      l.modelCfg.Model,
@@ -172,6 +218,9 @@ func (l *llmRunner) Run(ctx context.Context, in CheckInput) (CheckResult, error)
 			Prompt:     currentPrompt,
 			Repair:     repair,
 		})
+		if cancel != nil {
+			cancel()
+		}
 		if err != nil {
 			var me *ModelError
 			if errors.As(err, &me) && me.Code != "" {
@@ -185,6 +234,19 @@ func (l *llmRunner) Run(ctx context.Context, in CheckInput) (CheckResult, error)
 		}
 		result.TokensIn += resp.Usage.PromptTokens
 		result.TokensOut += resp.Usage.CompletionTokens
+		if l.real {
+			cost, costErr := models.CostMicros(models.Usage{
+				PromptTokens:     resp.Usage.PromptTokens,
+				CompletionTokens: resp.Usage.CompletionTokens,
+			}, l.modelCfg.Price)
+			if costErr != nil {
+				return errorCheckResult(result, "invalid_usage"), nil
+			}
+			if l.state == nil || !l.state.addCost(cost) {
+				return errorCheckResult(result, "invalid_usage"), nil
+			}
+			result.CostMicros += cost
+		}
 
 		switch resp.Kind {
 		case ResponseOK:
@@ -199,7 +261,6 @@ func (l *llmRunner) Run(ctx context.Context, in CheckInput) (CheckResult, error)
 			if !repairRetried {
 				repairRetried = true
 				repair = true
-				currentPrompt = repairPrompt(rendered)
 				continue
 			}
 			return errorCheckResult(result, "invalid_output"), nil
@@ -207,7 +268,6 @@ func (l *llmRunner) Run(ctx context.Context, in CheckInput) (CheckResult, error)
 			if !repairRetried {
 				repairRetried = true
 				repair = true
-				currentPrompt = repairPrompt(rendered)
 				continue
 			}
 			return errorCheckResult(result, "invalid_output"), nil
@@ -229,7 +289,6 @@ func (l *llmRunner) Run(ctx context.Context, in CheckInput) (CheckResult, error)
 			if !repairRetried {
 				repairRetried = true
 				repair = true
-				currentPrompt = repairPrompt(rendered)
 				continue
 			}
 			return errorCheckResult(result, "invalid_output"), nil
