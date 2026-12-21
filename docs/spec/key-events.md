@@ -241,7 +241,7 @@ and leaves the tables empty after rollback.
   time plus the current verified policy's `governance.enrollment_delay_seconds`
   (omitted = 24h default, explicit 0 = no delay). The bootstrap invite's first
   credential transaction also seeds the first `policy.version` (M1 policy with
-  the linked GitHub login as approver, `governance.admins=[person_id]`,
+  the first person id as approver, `governance.admins=[person_id]`,
   `admin_quorum=1`, default 24h delay).
 - Enrollment approvals for later keys sign the JCS-SHA-256 action
   `{action:"key.enroll", org, person_id, nonce, expires}` as the WebAuthn

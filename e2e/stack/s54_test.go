@@ -233,9 +233,14 @@ func TestS_54_4_BrowserEnrollmentAndDevStack(t *testing.T) {
 	if err := json.Unmarshal(policyBody, &env); err != nil {
 		t.Fatal(err)
 	}
-	if len(env.Payload.Policy.Release.Approvers) != 1 || env.Payload.Policy.Release.Approvers[0] != "alice" ||
-		env.Payload.Policy.Governance == nil || env.Payload.Policy.EnrollmentDelay() != 24*60*60 {
-		t.Errorf("first policy = %+v", env.Payload.Policy)
+	var personID string
+	if err := pool.QueryRow(ctx, `SELECT person_id FROM public.persons WHERE org_id='local'`).Scan(&personID); err != nil {
+		t.Fatal(err)
+	}
+	if len(env.Payload.Policy.Release.Approvers) != 1 || env.Payload.Policy.Release.Approvers[0] != personID ||
+		env.Payload.Policy.Governance == nil || len(env.Payload.Policy.Governance.Admins) != 1 ||
+		env.Payload.Policy.Governance.Admins[0] != personID || env.Payload.Policy.EnrollmentDelay() != 24*60*60 {
+		t.Errorf("first policy = %+v, want approver and admin %s", env.Payload.Policy, personID)
 	}
 
 	// The invite token is absent from stack.json and logs.

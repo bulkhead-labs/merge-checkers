@@ -1,0 +1,215 @@
+// Typed loopback client for the M2 scenario controller started by the Go e2e
+// test. Only the non-secret loopback URL enters the browser process; tokens
+// and invite URLs never do. Error messages never echo response bodies.
+
+export interface PrepareInviteBody {
+  target_login?: string;
+  target_person_id?: string;
+  approved_login?: string;
+}
+
+export interface PrepareInviteResponse {
+  challenge_id: string;
+  challenge: string;
+  rp_id: string;
+}
+
+export interface InviteAssertion {
+  credential_id: string;
+  authenticator_data: string;
+  client_data_json: string;
+  signature: string;
+  user_handle?: string;
+}
+
+export interface FinishInviteResponse {
+  invite_url: string;
+  invite_id: string;
+  expires_at: string;
+}
+
+export interface PolicyChangeProposalBody {
+  type: "policy.change";
+  repos?: string[];
+  approvers_logins?: string[];
+  approvers_person_ids?: string[];
+  required?: number;
+  allow_synced_passkeys?: boolean;
+  aaguids?: string[];
+  enrollment_delay_seconds?: number;
+  change_delay_seconds?: number;
+  governance_admins?: string[];
+  governance_admin_quorum?: number;
+}
+
+export interface PersonAddProposalBody {
+  type: "person.add";
+  github_login: string;
+  roles: string[];
+}
+
+export type ProposalBody = PolicyChangeProposalBody | PersonAddProposalBody;
+
+export interface ProposalAction {
+  action: string;
+  org: string;
+  base_policy_hash: string;
+  applies_at: number;
+  nonce: string;
+  expires: number;
+  policy_hash?: string;
+  github_login?: string;
+  roles?: string[];
+  person_id?: string;
+  credential_id?: string;
+  [key: string]: unknown;
+}
+
+export interface Approval {
+  person_id: string;
+  credential_id: string;
+  signed_at: string;
+  seq: number;
+}
+
+export interface QuorumState {
+  required_people: number;
+  approved_people: number;
+  satisfied: boolean;
+}
+
+export interface ProposalResponse {
+  proposal_id: string;
+  action: ProposalAction;
+  digest: string;
+  display: string;
+  base_policy_hash: string;
+  applies_at: string;
+  expires_at: string;
+  created_at: string;
+  status: string;
+  approvals: Approval[];
+  quorum: QuorumState;
+  approve_url: string;
+}
+
+export interface PRInfo {
+  pr: number;
+  head: string;
+  base: string;
+  decision_id: string;
+  policy_hash: string;
+}
+
+export interface PushPRBody {
+  branch: string;
+  files: Record<string, string>;
+  title: string;
+  author?: string;
+  existing_pr?: number;
+}
+
+export interface MergeResult {
+  pr: number;
+  author: string;
+  status: number;
+  merged: boolean;
+  sha: string;
+  main_before: string;
+  main_after: string;
+}
+
+export interface WaitCheckBody {
+  head: string;
+  decision_id: string;
+  conclusion: "success" | "failure";
+  timeout_ms?: number;
+}
+
+export interface WaitCheckResponse {
+  ok: boolean;
+  conclusion: string;
+}
+
+export interface StateResponse {
+  org: string;
+  repo: string;
+  base_sha: string;
+}
+
+function controlBase(): string {
+  const url = process.env.MC_E2E_CONTROL_URL;
+  if (!url) {
+    throw new Error("MC_E2E_CONTROL_URL is not set");
+  }
+  return url;
+}
+
+export async function control<T>(
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  const method = body === undefined ? "GET" : "POST";
+  let resp: Response;
+  try {
+    resp = await fetch(controlBase() + path, {
+      method,
+      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new Error(`control ${path} request failed`);
+  }
+  let data: unknown = null;
+  try {
+    data = await resp.json();
+  } catch {
+    data = null;
+  }
+  if (!resp.ok) {
+    let reason = "error";
+    if (data && typeof data === "object" && "error" in data) {
+      const raw = (data as { error?: unknown }).error;
+      if (typeof raw === "string" && raw.length <= 300) {
+        reason = raw;
+      }
+    }
+    throw new Error(`control ${path} failed (${resp.status}): ${reason}`);
+  }
+  return data as T;
+}
+
+export function getBootstrapInvite(): Promise<{ invite_url: string }> {
+  return control<{ invite_url: string }>("/bootstrap-invite");
+}
+
+export function prepareInvite(body: PrepareInviteBody): Promise<PrepareInviteResponse> {
+  return control<PrepareInviteResponse>("/invite/prepare", body);
+}
+
+export function finishInvite(body: {
+  challenge_id: string;
+  assertion: InviteAssertion;
+}): Promise<FinishInviteResponse> {
+  return control<FinishInviteResponse>("/invite/finish", body);
+}
+
+export function createProposal(body: ProposalBody): Promise<ProposalResponse> {
+  return control<ProposalResponse>("/proposals", body);
+}
+
+export function pushPR(body: PushPRBody): Promise<PRInfo> {
+  return control<PRInfo>("/prs", body);
+}
+
+export function mergePR(body: { pr: number; author?: string }): Promise<MergeResult> {
+  return control<MergeResult>("/merge", body);
+}
+
+export function waitCheck(body: WaitCheckBody): Promise<WaitCheckResponse> {
+  return control<WaitCheckResponse>("/wait-check", body);
+}
+
+export function getState(): Promise<StateResponse> {
+  return control<StateResponse>("/state");
+}

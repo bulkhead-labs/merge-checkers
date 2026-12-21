@@ -114,23 +114,28 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   (default `demo`), narrating a held workflow PR and a clean merged PR and
   removing the stack unless `--keep` leaves it running for inspection. Tests
   never call `mc demo` except the S-45 e2e tests in `make e2e`.
-- `make e2e` runs the real-stack M1 loop locally with
-  `go test -tags e2e -count=1 -timeout 20m -json ./e2e/...` piped through
-  `internal/tools/noskip` after `npm ci --ignore-scripts` in `e2e/web`; the
-  Makefile sets `pipefail`, so a failure or skip exits non-zero. It starts
-  stacks through `mc dev`, reads everything from `stack.json`, observes the
-  gate only through `GET /v1/events`, drives ghfake through its REST and
-  control APIs, proves the SIGKILL restart scenario, and runs
-  `npx --no-install playwright test --reporter=json` in `e2e/web` as a bounded
-  subprocess with only the non-secret loopback `MC_APP_URL`. It needs Node and
-  the cached Chromium revision 1260 locally; browser e2e in CI waits for M4.
-  `e2e/` is behind `//go:build e2e`: `make check` only vets it and typechecks
-  `e2e/web` (no browser) and stays fast. On failure, allowlisted logs, state,
-  SSE transcript, HTTP trace, bounded Playwright JSON/stdout/stderr and
-  `mc audit verify` output are kept under `.mc/e2e-artifacts/` after a secret
-  scan; raw Playwright `test-results/`, reports, browser profiles and traces
-  are never copied, and keys, sealed secrets, control tokens and Postgres data
-  are never copied.
+- `make e2e` depends on `web` and `web-e2e-deps`: it builds the real Vite UI
+  into `internal/webui/assets`, then runs the real-stack M1 loop and M2 browser
+  scenarios locally with `go test -tags e2e -count=1 -timeout 20m -json
+  ./e2e/...` piped through `internal/tools/noskip`; the Makefile sets
+  `pipefail`, so a failure or skip exits non-zero. It starts stacks through
+  `mc dev`, reads everything from `stack.json`, observes the gate only through
+  `GET /v1/events`, drives ghfake through its REST and control APIs, proves the
+  SIGKILL restart scenario, and runs `npx --no-install playwright test
+  --reporter=json` in `e2e/web` as a bounded subprocess with only the
+  non-secret loopback `MC_APP_URL` (and, for M2, the in-test loopback
+  `MC_E2E_CONTROL_URL`) in an allowlisted env; tokens and invite URLs are
+  never in env, argv, logs or artifacts. The M2 specs (S-60) drive the real
+  browser UI and virtual authenticator for enrollment,
+  sign-in, Holds/PR detail, release confirmation and proposal approval. It
+  needs Node and the cached Chromium revision 1260 locally; browser e2e in CI
+  waits for M4. `e2e/` is behind `//go:build e2e`: `make check` only vets it
+  and typechecks `e2e/web` (no browser, no UI build) and stays fast. On
+  failure, allowlisted logs, state, SSE transcript, HTTP trace, bounded
+  Playwright JSON/stdout/stderr and `mc audit verify` output are kept under
+  `.mc/e2e-artifacts/` after a secret scan; raw Playwright `test-results/`,
+  reports, browser profiles and traces are never copied, and keys, sealed
+  secrets, control tokens and Postgres data are never copied.
 - Milestones M1 to M7 on GitHub follow the build order in the technical
   design.
 - This file is the single source of rules. Harness-specific files (such as

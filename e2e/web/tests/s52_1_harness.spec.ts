@@ -10,7 +10,10 @@ test("S-52-1 Playwright harness loads the real stack UI with security headers", 
   expect(parsed.protocol).toBe("http:");
   expect(["127.0.0.1", "localhost"]).toContain(parsed.hostname);
 
-  const uiURL = new URL("/", parsed).toString();
+  // /sign-in is a public route with no client-side root redirect, so the URL
+  // stays stable once the real SPA is embedded (unlike / which redirects to
+  // /holds).
+  const uiURL = new URL("/sign-in", parsed).toString();
   const response = await page.goto(uiURL, { waitUntil: "domcontentloaded" });
   expect(response, "UI response").not.toBeNull();
   if (!response) throw new Error("no response");

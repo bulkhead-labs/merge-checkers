@@ -226,8 +226,9 @@ func TestS_54_1_OAuthGitHubLinkAndFirstKey(t *testing.T) {
 		t.Errorf("credential.enrolled usable_after = %v, want %d", enrolledPayload["usable_after"], w.clock.Now().Unix())
 	}
 
-	// The bootstrap transaction seeded the first policy with alice approver,
-	// the first person as admin, quorum 1 and default 24h delay.
+	// The bootstrap transaction seeded the first policy with the first person
+	// id as approver, the first person as admin, quorum 1 and default 24h
+	// delay.
 	tx, err := w.app.BeginTx(w.ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		t.Fatal(err)
@@ -236,8 +237,8 @@ func TestS_54_1_OAuthGitHubLinkAndFirstKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LatestPolicy: %v", err)
 	}
-	if policyHash == "" || len(policy.Release.Approvers) != 1 || policy.Release.Approvers[0] != "alice" {
-		t.Errorf("first policy approvers = %v hash=%s", policy.Release.Approvers, policyHash)
+	if policyHash == "" || len(policy.Release.Approvers) != 1 || policy.Release.Approvers[0] != personID {
+		t.Errorf("first policy approvers = %v hash=%s, want [%s]", policy.Release.Approvers, policyHash, personID)
 	}
 	if policy.Governance == nil || len(policy.Governance.Admins) != 1 || policy.Governance.Admins[0] != personID ||
 		policy.Governance.AdminQuorum == nil || *policy.Governance.AdminQuorum != 1 {

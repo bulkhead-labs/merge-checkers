@@ -166,10 +166,29 @@ var oauthErrorTemplate = template.Must(template.New("oauth-error").Parse(`<!DOCT
 `))
 
 func setOAuthPageHeaders(w http.ResponseWriter) {
+	setOAuthPageHeadersForOrigin(w, "")
+}
+
+// setOAuthPageHeadersForOrigin allows the picker form to submit and follow
+// its redirect to the validated callback origin. Browsers apply
+// form-action to redirect targets as well as the initial POST.
+func setOAuthPageHeadersForOrigin(w http.ResponseWriter, redirectOrigin string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; form-action 'self'")
+	formAction := "form-action 'self'"
+	if redirectOrigin != "" {
+		formAction += " " + redirectOrigin
+	}
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; "+formAction)
+}
+
+func callbackOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 func writeOAuthErrorPage(w http.ResponseWriter, status int, message string) {
@@ -275,7 +294,7 @@ func (f *Fake) handleOAuthAuthorizeGet(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	setOAuthPageHeaders(w)
+	setOAuthPageHeadersForOrigin(w, callbackOrigin(redirectURI))
 	w.WriteHeader(http.StatusOK)
 	_ = oauthPickerTemplate.Execute(w, struct {
 		PendingID string
