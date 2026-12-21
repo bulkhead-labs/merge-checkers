@@ -118,6 +118,12 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 				return svc.EndSession(ctx, p)
 			},
 		},
+		"ListKeys": {
+			call: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.ListKeys(ctx, p)
+				return err
+			},
+		},
 		"CreateReleaseRequest": {
 			proposeOnly: true,
 			call: func(ctx context.Context, p api.Principal) error {
@@ -247,8 +253,8 @@ func TestS_36_3_StaticReadOnlySurface(t *testing.T) {
 
 	forbidden := regexp.MustCompile(`(?i)(token|enroll|setting)`)
 	rt := reflect.TypeOf(&api.Service{})
-	if rt.NumMethod() != 14 {
-		t.Errorf("Service has %d exported methods, want reads/sessions plus release requests and proposals", rt.NumMethod())
+	if rt.NumMethod() != 15 {
+		t.Errorf("Service has %d exported methods, want reads/sessions/keys plus release requests and proposals", rt.NumMethod())
 	}
 	for i := 0; i < rt.NumMethod(); i++ {
 		if forbidden.MatchString(rt.Method(i).Name) {

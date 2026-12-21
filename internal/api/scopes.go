@@ -193,6 +193,7 @@ var operationScopes = map[string]Operation{
 		Path:        "/v1/keys",
 		BearerScope: ScopeRead,
 		Session:     true,
+		Implemented: true,
 	},
 	"RevokeKey": {
 		ID:      "revokeKey",

@@ -2,17 +2,17 @@
 
 The REST API is served under `/v1`, defined first in `api/openapi.yaml`
 (OpenAPI 3.1) and generated with oapi-codegen v2.9.0. This document covers the
-full M2 `/v1` contract (22 operations). Nineteen are backed (#55, #54, #56,
-#58): the four read operations `streamEvents` (the SSE stream and its JSON
+full M2 `/v1` contract (22 operations). Twenty are backed (#55, #54, #56,
+#58, #59): the four read operations `streamEvents` (the SSE stream and its JSON
 page form), `listPRs`, `getPR` and `getDecision`; discoverable WebAuthn
 sign-in (`beginSignIn`, `finishSignIn`) and browser sessions (`getSession`,
 `endSession`); the four public enrollment operations (`beginEnrollGitHubLink`,
-`finishEnrollGitHubLink`, `redeemEnrollInvite`, `finishEnroll`); the three
-release-request operations (`createReleaseRequest`, `getReleaseRequest`,
-`approveReleaseRequest`); and the four proposal operations (`createProposal`,
-`listProposals`, `getProposal`, `approveProposal`). The remaining 3
-operations (`createEnrollInvite`, `listKeys`, `revokeKey`) return
-`501 not_implemented` until backed by later tasks. Token issuance is host-only
+`finishEnrollGitHubLink`, `redeemEnrollInvite`, `finishEnroll`); `listKeys`;
+the three release-request operations (`createReleaseRequest`,
+`getReleaseRequest`, `approveReleaseRequest`); and the four proposal
+operations (`createProposal`, `listProposals`, `getProposal`,
+`approveProposal`). The remaining 2 operations (`createEnrollInvite`,
+`revokeKey`) return `501 not_implemented` until backed by later tasks. Token issuance is host-only
 through `mc token`; there is no HTTP, MCP or UI token path.
 
 ## Credentials
@@ -200,7 +200,7 @@ no service methods and mutate nothing.
 | `createEnrollInvite` | POST `/enroll/invites` | session | `501` stub |
 | `redeemEnrollInvite` | POST `/enroll/redeem` | none (invite token in body) | backed (#54) |
 | `finishEnroll` | POST `/enroll/register` | none (invite token in body) | backed (#54) |
-| `listKeys` | GET `/keys` | read | `501` stub |
+| `listKeys` | GET `/keys` | read | backed (#59) |
 | `revokeKey` | POST `/keys/{credential_id}/revoke` | session | `501` stub |
 | `createReleaseRequest` | POST `/release-requests` | propose | backed (#56) |
 | `getReleaseRequest` | GET `/release-requests/{request_id}` | read | backed (#56) |
@@ -254,7 +254,7 @@ the spec.
 
 ### `not_implemented` stubs
 
-The 3 unbacked M2 operations are real generated handlers returning `501`
+The 2 unbacked M2 operations are real generated handlers returning `501`
 problem+json `{"type":"about:blank","title":"Not Implemented","status":501,
 "code":"not_implemented"}` with `Cache-Control: no-store`, after the
 credential/CSRF gate and parameter checks. Request bodies are not decoded and
@@ -493,13 +493,18 @@ base64url) are `400 invalid_parameter`.
 
 ### Keys
 
-- `GET /v1/keys` (`listKeys`, read) — returns `KeyList = {items:
+- `GET /v1/keys` (`listKeys`, read, backed #59) — returns `KeyList = {items:
   [CredentialSummary]}`. `CredentialSummary = {credential_id, person,
   algorithm: ES256, aaguid, backup_eligible, sign_count, enrolled_at,
-  usable_after, status: active|revoked, revoked_at|null}`.
-- `POST /v1/keys/{credential_id}/revoke` (`revokeKey`, session) — creates (or
-  returns) a `key.revoke` proposal (`200` existing, `201` new); approval
-  revokes the key.
+  usable_after, status: active|revoked, revoked_at|null}`. Every projection
+  row is cross-checked against verified `credential.enrolled`,
+  `credential.revoked` and person facts (and the org's `credential.enrolled`
+  subjects) in one `REPEATABLE READ, READ ONLY` transaction; any missing,
+  mismatched or tampered row or fact is `500 chain_invalid` with no partial
+  list. `x-mc-error-codes` includes `chain_invalid` and no `not_implemented`.
+- `POST /v1/keys/{credential_id}/revoke` (`revokeKey`, session, still `501`
+  stub) — will create (or return) a `key.revoke` proposal (`200` existing,
+  `201` new); approval revokes the key.
 
 ### Release requests
 

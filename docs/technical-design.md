@@ -12,12 +12,12 @@ v0.1 is designed and its M1 walking skeleton is built.
 
 | Area | Status | In v0.1 |
 | --- | --- | --- |
-| [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first; UI scaffold in `web/` with pinned deps, committed openapi-typescript types, typed fetch client, embedded placeholder and CSP headers; Playwright 1.66.1 harness in `e2e/web/` (Chromium revision 1260) with Go `e2e/stack` bridge, virtual-authenticator spike and S-54 browser enrollment; shared `internal/enroll` bootstrap/enrollment service |
+| [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first; UI scaffold in `web/` with pinned deps, committed openapi-typescript types, typed fetch client, embedded placeholder and CSP headers; UI foundation with routes, sign-in, enroll and My keys screens (#59); Playwright 1.66.1 harness in `e2e/web/` (Chromium revision 1260) with Go `e2e/stack` bridge, virtual-authenticator spike and S-54 browser enrollment; shared `internal/enroll` bootstrap/enrollment service |
 | [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key; ingest receiver, reconciler and the M1 flow are wired into `mc serve` and `mc worker`; signer WebAuthn release verifier built (#57) and extracted into the shared `internal/release` verifier used by app and signer; release requests/approvals, `decision.combine` release verification and settle-on-flip built (#56) |
 | [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store and M1 flow projections built; key event model and people/credential/session projections built (#53); transient enrollment invites/challenges migration `00016_enrollment.sql` (#54); `release_requests` projection + transient `api_idempotency` migration `00017_release_requests.sql` (#56); `proposals`/`proposal_approvals` projections migration `00018_proposals.sql` and app-only proposal facts (#58); River schema in goose |
-| [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE + JSON events, PR/decision read endpoints, full M2 `/v1` contract (22 operations, 19 backed incl. discoverable sign-in, sessions, four public enrollment operations, three release-request operations (#56) and four proposal operations (#58), bearer+session principals, CSRF/exact Origin, 3 `501 not_implemented` stubs), host-only `mc token` CLI, MCP read and propose; keys never via token |
+| [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE + JSON events, PR/decision read endpoints, full M2 `/v1` contract (22 operations, 20 backed incl. discoverable sign-in, sessions, four public enrollment operations, three release-request operations (#56), four proposal operations (#58) and `listKeys` (#59), bearer+session principals, CSRF/exact Origin, 2 `501 not_implemented` stubs), host-only `mc token` CLI, MCP read and propose; keys never via token |
 | [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake with ingest reads, trees/blobs, reviews, file cap and rate refusal, GitHub App user sign-in (OAuth + PKCE, `GET /user`, revoke), enrollment GitHub link via `MC_GITHUB_WEB_URL` and app OAuth secrets (#54), doctor report; `mc demo` built from a checkout |
-| [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, release bound to one commit; key event model, projections and `key-events` spec built (#53); signer `WebAuthnVerifier` and release assertion facts built (#57), shared with the app in `internal/release` (#56); discoverable WebAuthn sign-in, bounded single-use challenges, sessions, CSRF and kind-aware principals built (#55); bootstrap/enrollment built (#54): `mc init keys` and `mc dev` localhost bootstrap, hashed one-time invites, GitHub App OAuth link, first key zero delay and first policy seed, later keys with existing key or admin quorum, configurable enrollment delay, ES256/P-256 only; release requests and approvals built (#56): policy clock `release.request_ttl_seconds` (default 3600), app-only `release.requested` + `release_requests`, one `credential.asserted` + one `release.recorded` per approval, counter regression refused, nonce replay conflict, shared verifier and engine policy precheck; settings/key proposals built (#58): typed signed `engine.ProposalAction`, server-recomputed digest and defensive display, app-only `proposal.created`/`approved`/`applied`/`superseded` + `proposals`/`proposal_approvals`, admin-quorum approvals with session + fresh assertion, policy-clock lifetime, `applies_at` delay with atomic apply and periodic River `proposals.sweep`; offline FIDO MDS3 attestation verification and AAGUID allowlist enrollment gate built (#61): app-only stdlib-only `internal/mds3` (no `net/http`, no committed FIDO data), operator-bundled BLOB at `MC_MDS3_METADATA` verified against pinned GlobalSign Root R46, strict JWS/`nextUpdate`/status checks, direct packed x5c chain/AAGUID-extension verification, policy-gated `attestation: direct` creation options and fail-closed `403 forbidden` enrollment refusals with no events |
+| [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, release bound to one commit; key event model, projections and `key-events` spec built (#53); signer `WebAuthnVerifier` and release assertion facts built (#57), shared with the app in `internal/release` (#56); discoverable WebAuthn sign-in, bounded single-use challenges, sessions, CSRF and kind-aware principals built (#55); bootstrap/enrollment built (#54): `mc init keys` and `mc dev` localhost bootstrap, hashed one-time invites, GitHub App OAuth link, first key zero delay and first policy seed, later keys with existing key or admin quorum, configurable enrollment delay, ES256/P-256 only; release requests and approvals built (#56): policy clock `release.request_ttl_seconds` (default 3600), app-only `release.requested` + `release_requests`, one `credential.asserted` + one `release.recorded` per approval, counter regression refused, nonce replay conflict, shared verifier and engine policy precheck; settings/key proposals built (#58): typed signed `engine.ProposalAction`, server-recomputed digest and defensive display, app-only `proposal.created`/`approved`/`applied`/`superseded` + `proposals`/`proposal_approvals`, admin-quorum approvals with session + fresh assertion, policy-clock lifetime, `applies_at` delay with atomic apply and periodic River `proposals.sweep`; offline FIDO MDS3 attestation verification and AAGUID allowlist enrollment gate built (#61): app-only stdlib-only `internal/mds3` (no `net/http`, no committed FIDO data), operator-bundled BLOB at `MC_MDS3_METADATA` verified against pinned GlobalSign Root R46, strict JWS/`nextUpdate`/status checks, direct packed x5c chain/AAGUID-extension verification, policy-gated `attestation: direct` creation options and fail-closed `403 forbidden` enrollment refusals with no events; browser WebAuthn wrapper and text-only sign-in, enroll and My keys UI (#59) |
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
 | [Secrets and boot](#secrets-and-boot) | In progress | SOPS files per service; TPM unattended, passphrase sealed |
 | [Deployment](#deployment) | Planned | compose, locked-down networks, optional gVisor |
@@ -74,7 +74,7 @@ internal/webui/      embedded UI handler: assets/ placeholder, SPA serving, ui_n
 internal/tools/      small build/test helpers (noskip)
 .mc/                 gitignored per-task state (test clusters, dev stacks, Postgres data, logs, sockets, e2e artifacts)
 api/openapi.yaml     db/migrations/     db/queries/     sqlc.yaml
-web/ (SPA)           React + TypeScript Vite scaffold, committed generated API types and typed fetch client
+web/ (SPA)           React + TypeScript Vite UI: routes, typed API client, WebAuthn wrapper, text-only components and screens, committed generated API types
 e2e/web/             Playwright 1.66.1 project, own lockfile, Chromium revision 1260
 e2e/stack/           Go stack e2e (build tag `e2e`)
 evals/seeded/        deploy/compose/    docs/ (design, process, spec/)
@@ -109,6 +109,32 @@ need no npm or Node: `internal/webui` embeds the placeholder, reports
 `ui_not_built` until the real build is present, and serves CSP
 `default-src 'self'; frame-ancestors 'none'` plus `X-Content-Type-Options:
 nosniff` and `Referrer-Policy: no-referrer` on every UI response.
+
+The UI foundation (#59) adds no router, state library, UI kit or npm
+dependency. `web/src/routes.ts` parses `window.location.pathname` and uses
+`history.pushState`/`popstate` for `/sign-in`, `/enroll`,
+`/enroll/github/callback`, `/keys` and the protected `/holds`, PR detail,
+release confirmation and proposal approval routes (the latter screens land in
+#59 PRs 2 and 3); `/` redirects to `/keys` until `/holds` exists and unknown
+routes show a plain not-found. `web/src/api/client.ts` is a typed
+`get`/`post`/`delete` client over the generated OpenAPI paths (same-origin
+cookie credentials, JSON 200/201 and 204 void responses, optional
+`Idempotency-Key`, `application/problem+json` to `ProblemError`); UI code
+never passes or stores an API token. `web/src/auth/webauthn.ts` maps server
+options to discoverable sign-in (`allowCredentials` omitted, UV required),
+resident ES256 `none`-attestation enrollment (UV required) and fresh
+assertions over a server digest (UV required, session credential hint from
+`sessionStorage` when known, otherwise discoverable). Sign-in (`/sign-in`),
+invite enrollment (`/enroll`, `/enroll/github/callback`) and My keys (`/keys`)
+render untrusted text only as React text nodes (no HTML sinks, `eval`, inline
+styles or scripts, all CSS in `web/src/styles.css`); the CSP stays exact
+`default-src 'self'; frame-ancestors 'none'`. Invite tokens are read only from
+the URL fragment, validated as 43 base64url characters, kept in memory and
+`sessionStorage` across the OAuth redirect, removed from the address bar and
+never rendered; redirected GitHub authorize URLs must be http(s), and API
+`approve_url`s resolve only to same-origin known UI paths. Stable
+`data-testid` hooks live in `web/src/testids.ts` for #60; `make check` stays
+browser-free.
 
 `e2e/web/` is a separate npm project with its own exact-pinned
 `package-lock.json` (`playwright@1.66.1`, whose `browsers.json` pins Chromium
@@ -685,8 +711,9 @@ and agents can do everything except the act that needs a key.
 - **Built in #58 (spec in [`docs/spec/api.md`](spec/api.md) and
   [`docs/spec/proposal-events.md`](spec/proposal-events.md)):** the four
   proposal operations are backed (#58): `createProposal`, `listProposals`,
-  `getProposal`, `approveProposal`; 19 of 22 M2 operations are backed and the
-  remaining 3 (`createEnrollInvite`, `listKeys`, `revokeKey`) stay `501`.
+  `getProposal`, `approveProposal`; at #58, 19 of 22 M2 operations were
+  backed and the remaining 3 (`createEnrollInvite`, `listKeys`, `revokeKey`)
+  stayed `501` (#59 later backs `listKeys`).
   Request actions are `{type: policy.change|person.add|key.enroll|key.revoke,
   ...}` only; the server computes `org`, base policy hash, `applies_at`
   (created_at + base policy `governance.change_delay_seconds`), `expires_at`
@@ -754,6 +781,27 @@ and agents can do everything except the act that needs a key.
   regenerated/updated; S-61-1/S-61-2 tests in `internal/mds3`,
   `internal/enroll`, `internal/api/httpapi` and `internal/webauthn/webauthntest`
   use synthetic fixtures and injected roots only.
+
+- **Built in #59, PR 1 (spec in [`docs/spec/api.md`](spec/api.md)):** the
+  keys UI foundation and `listKeys`. `GET /v1/keys` (`listKeys`) is backed for
+  read bearer and session principals: inside one `REPEATABLE READ, READ ONLY`
+  transaction after credential revalidation it loads the org's `credentials`
+  projection rows, verifies each credential's `credential.enrolled` /
+  `credential.revoked` facts and its person facts (including the GitHub link)
+  through `internal/facts`, cross-checks every projection field and the
+  enrolled/revoked sequence numbers and timestamps, and checks that the
+  projection set matches the org's `credential.enrolled` event subjects. It
+  returns `CredentialSummary` items (`algorithm: ES256`, `aaguid`,
+  `backup_eligible`, `sign_count`, `enrolled_at`, `usable_after`, `status:
+  active|revoked`, `revoked_at`, person summary); any missing, mismatched or
+  tampered row or fact fails closed `500 chain_invalid` with no partial list.
+  `x-mc-error-codes` drops `not_implemented` and adds `chain_invalid`;
+  `revokeKey` and `createEnrollInvite` remain `501` stubs, so 20 of 22 M2
+  operations are backed. No new paths, schemas, events, tables or migrations.
+  The UI foundation, sign-in, enroll and My keys screens, typed client,
+  WebAuthn wrapper, text-only rendering and test hooks land in `web/` with no
+  new npm dependencies, router, state library or UI kit and the CSP unchanged;
+  no release or proposal screens yet (#59 PRs 2 and 3).
 
 ## GitHub, ghfake and doctor
 
@@ -1065,8 +1113,8 @@ exact action, checked by the app and again by the signer.
   model and digest; every change type waits in M2 (classifier/cancel/alerts
   deferred M6). Applying is atomic with its effect and supersedes other open
   proposals when a new `policy.version` lands; `proposals.sweep` is the
-  periodic delay applier. `createEnrollInvite`, key list and key revoke
-  endpoints remain stubs for later tasks.
+  periodic delay applier. `createEnrollInvite` and `revokeKey` remain stubs
+  for later tasks (`listKeys` is backed in #59).
 - **Enrollment (#54):** the first key is enrolled through a one-time local
   link from `mc init keys` (`<origin>/enroll#token=<token>`) or `mc dev`'s
   shared localhost bootstrap. Invite tokens are 32 random bytes, hashed with
@@ -1138,6 +1186,21 @@ exact action, checked by the app and again by the signer.
   retroactively attested; no bypass flag or env exists. Settings read
   `MC_MDS3_METADATA` (non-secret path, passed to `mc dev` serve) and `mc serve`
   wires the verifier into `httpapi.Options`/`enroll.Options`.
+- **Browser UI (#59):** `web/src/auth/webauthn.ts` maps the API's WebAuthn
+  options to `navigator.credentials` with no library: discoverable sign-in
+  omits `allowCredentials` and requires user verification; enrollment creates
+  a resident ES256 credential with attestation `none`, user verification
+  required and active exclusions; fresh release/proposal assertions sign the
+  server digest with user verification required, binding the session
+  credential id remembered in non-secret `sessionStorage` when available and
+  falling back to discoverable. Sign-in, invite enrollment (fragment token
+  read and stripped, GitHub OAuth redirect restricted to http(s), key
+  creation in the click handler, retry with a fresh redeem) and My keys
+  (filtered to the signed-in person, read-only) render all untrusted strings
+  as text only; sign-out failures other than 401 keep the local session so the
+  user can retry, and session-boot failures other than 401 show a retryable
+  error instead of the sign-in screen; no router, state library, UI kit or npm dependency is added
+  and the CSP stays unchanged.
 - **Governance block:** `engine.Policy` gains an optional `governance` object
   (`admins`, `admin_quorum`, `enrollment_delay_seconds`, `change_delay_seconds`)
   matching `PolicyDocument`. It is omitted unless set so existing policy bytes
@@ -1823,6 +1886,8 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-21 | Keys UI fix round 1 (#59 PR 1 of 3): rebased onto `main` after #61/#82 with both `main` and #59 status/change-log entries kept; sign-out and the remembered credential hint are cleared only after `DELETE /v1/session` resolves (401 counts as signed out), so a non-401 sign-out failure keeps the signed-in state and Sign out button for retry; session boot distinguishes 401 (signed out) from other errors and shows a retryable session error instead of the sign-in screen; enrollment success uses neutral immediate-use wording instead of inferring first key from equal timestamps; added session state-machine and non-401 sign-out tests | #84 review round 1: B1 conflict with `main`, B3 fail-open sign-out cleared local state while the server cookie stayed valid, m2 misleading first-key wording on zero-delay later keys, m3 non-401 boot errors treated as signed out |
+| 2026-12-21 | Keys UI foundation and `listKeys` (#59 PR 1 of 3): `GET /v1/keys` backed from verified facts (projection rows cross-checked field-by-field and against `credential.enrolled`/`credential.revoked` and person facts, set cross-check with event subjects, fail closed `500 chain_invalid`; `not_implemented` dropped and `chain_invalid` added to its error list), `listKeys` implemented in the credential table, 20 backed / 2 stubs (`createEnrollInvite`, `revokeKey`); new `web/src/` routes, session manager, typed client `get`/`post`/`delete`, strict base64url helpers, WebAuthn browser wrapper, text-only components and Sign-in, Enroll, My keys screens, stable `data-testid` hooks, source-scan/CSP/dependency guards and S-59 tests; no new npm deps, router, state library or UI kit; no release or proposal screens yet | #59 plan (DeepSeek fallback) accepted by the coordinator: three sequential UI PRs on the #51 scaffold, no product/design change; `listKeys` was already in the #47 contract and `createEnrollInvite`/`revokeKey` stay stubs; additive read-only facts cross-check only, no new events/tables/migrations |
 | 2026-12-21 | Offline MDS3 fix round 1 (#61): `internal/mds3` ignores MDS3 entries without a payload `aaguid` (U2F/UAF `attestationCertificateKeyIdentifiers`/`aaid`) when indexing AAGUIDs, and parses an AAGUID entry with an empty `attestationRootCertificates` array as a known entry with an empty root pool so `VerifyAttestation` fails closed with `ErrAttestationChain` (never unknown/decision 9); duplicate AAGUIDs, metadataStatement AAGUID mismatch, missing root certificates field and malformed certificates stay strict. Status reports: when an entry has more than one report every report must carry `effectiveDate` (a mixed dated/undated list is `ErrMetadataMalformed`; a sole undated report is used as-is) so an undated report can never override a refused status. Documented the exact 32-lowercase-hex `release.aaguids` format (no UUID/uppercase normalization) and the accepted v0.1 trust-anchor/CRL/OCSP residual risk in `docs/spec/mds3-attestation.md`, `docs/spec/api.md` and the design; synthetic tests cover the real mixed-entry BLOB shape and cross-signed root chain (leaf → intermediate → cross-signed root) in JWS and attestation `x5c`, plus the undated-report cases | #82 review round 1 blocking finding B1: the parser rejected every real unmodified FIDO MDS3 BLOB as malformed (173 non-AAGUID entries, 47 empty-root entries), breaking operator-bundled metadata for non-empty allowlists; minor m1 undated status ordering, m2 implicit allowlist format and m3 trust-anchor scope documented |
 | 2026-12-20 | Offline FIDO MDS3 verification and AAGUID allowlist enrollment gate (#61): new app-only stdlib-only `internal/mds3` (strict compact JWS `ES256`/`RS256` against pinned GlobalSign Root R46, x5c chain at the verification clock, duplicate-free JSON, `legalHeader`/`no`/`nextUpdate` strictly after the clock, 32-hex AAGUID index with matching metadataStatement AAGUIDs and non-empty parsed `attestationRootCertificates`; latest status report refuses `REVOKED`/`RETIRED`/compromise/`USER_VERIFICATION_BYPASS`/unknown/missing; packed x5c direct attestation checks signature over `authData ‖ sha256(clientDataJSON)`, non-CA valid leaf with digitalSignature usage, optional non-critical AAGUID extension matching authData, chain through x5c intermediates to entry roots with `x509`, never system roots; no `net/http`, no download/refresh, no committed FIDO data), new `MC_MDS3_METADATA` non-secret path setting read by serve and forwarded to `mc dev` children, `httpapi.Options.MDS3`/`enroll.Options.MDS3` wiring, `redeemEnrollInvite` returns additive `WebAuthnCreationOptions.attestation: direct` only when the verified policy has a non-empty `release.aaguids` allowlist (otherwise `none`), `finishEnroll` gate (unlisted `403 forbidden`; known allowlisted requires valid metadata/status and direct packed x5c; explicitly allowlisted unknown passes per decision 9; missing/tampered/expired metadata fails closed with a non-empty allowlist; empty allowlist needs no metadata; all refusals `403 forbidden`, no events, invite/challenge unconsumed), `webauthntest` packed x5c emission with synthetic chain/key, `mds3test` synthetic fixture helper, regenerated `apigen`/`schema.d.ts`, new `docs/spec/mds3-attestation.md`, updated `docs/spec/api.md`/`key-events.md`/`webauthn-assertion.md` and technical design; S-61-1/S-61-2 tests in `internal/mds3`, `internal/enroll`, `internal/api/httpapi`, `internal/webauthn/webauthntest`; no event/signer/engine changes | #61 plan accepted by coordinator: license-compatible offline bundling (no FIDO metadata committed; operator bundles unmodified BLOB at `MC_MDS3_METADATA`; synthetic tests + injected roots), additive policy-gated `direct` enum approved through #46, strict app-only verifier and fail-closed enrollment semantics; no `needs-abdul`, bypass, secrets or network path |
 | 2026-12-20 | Proposals (#58): typed signed `engine.ProposalAction` (`action`, `org`, `base_policy_hash`, `applies_at`, `nonce`, `expires`, type fields `policy_hash`/`github_login`+`roles`/`person_id`/`credential_id`), `Digest()` and `Policy.ChangeDelay()`; new `internal/proposals` package (ids, request/digest/display, drafts, writer, projectors, verified loader with WebAuthn + base-policy checks, atomic apply, periodic sweeper, River `proposals.sweep` args/worker) and strict proposal decoders/loaders in `internal/facts` (`ProposalCreated`, `ProposalApproved`, `ProposalApplied`, `ProposalSuperseded`, `PersonsWithRole`); migration `00018_proposals.sql` adds rebuildable `proposals` and `proposal_approvals` projections (`mc_app` SELECT/INSERT/UPDATE and SELECT/INSERT, no DELETE; `mc_signer` and `PUBLIC` no grants) and `docs/spec/proposal-events.md`; app-only `proposal.created`/`approved`/`applied`/`superseded` facts (digest/display recomputed from stored facts; created carries full new policy for `policy.change`); four proposal API operations backed (create with strict `{action}` body, server-computed org/base/applies_at/expires/nonce/digest/display/approve_url, open duplicate 200, stale/expired same-action supersede, idempotency key on `proposal.created`, list cursor/status including derived expired, get, approve session + fresh assertion via shared `keys.VerifyAndRecordAssertion` purpose `proposal`, admin quorum distinct people, initiator/synced/AAGUID/usable_after/revoked/expired/stale refusals, replay conflict, counter regression recorded/refused); apply commits effect (`policy.version`/`person.added`/`credential.revoked` or marker only for `key.enroll`) + `proposal.applied` + stale-base supersedes atomically, immediate at `applies_at` or via periodic `proposals.sweep` on serve/worker log projectors; 19 backed / 3 stubs; S-58-1..3 tests in `internal/engine`, `internal/facts`, `internal/proposals`, `internal/api`, `internal/api/httpapi` and `cmd/mc` | #58 plan accepted by the coordinator after #54/#56 merged: reuses #54's governance block and migration numbering beyond 00017, #56's assertion/session shared plumbing, `keys.VerifyAndRecordAssertion` and `internal/webauthn`; strict reading of #46 delays every change in M2 (`applies_at` in model/digest) with classifier/cancel/alerts deferred M6, zero/omitted delay off, admin quorum 0/unset = all effective admins per #54 docs, app-only approval verification with approvals recorded for later signer verification; no UI (#59), release (#56), bypass, secrets or `needs-abdul` decisions |

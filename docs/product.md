@@ -259,9 +259,14 @@ repo public instead is the person's own choice, and it can't be undone.
 
 | Screen | What it shows |
 | --- | --- |
+| Sign-in | Discoverable passkey or hardware-key sign-in; no password or API token in the browser |
+| Enroll | One-time invite: link GitHub, create a key, enrollment-delay note |
+| My keys | Your enrolled keys with status, key type, algorithm, AAGUID, sign count, enrolled, usable-after and revoked times |
 | PRs | Every open PR with its decision and each check's verdict |
 | PR detail | Each check's reasoning, evidence tied to diff lines, the model, the cost, the policy version |
 | Holds | Held PRs, release history with who and why, merge freeze (v0.2) |
+| Release confirmation | Exact signed action fields, digest, display text, quorum, approvals; sign with a fresh assertion |
+| Proposal approval | Exact signed action fields, digest, display text, quorum, approvals and delay; sign with a fresh assertion |
 | Policy | Checks, prompts, models, weights, change classes, clocks; edits become key-approved proposals |
 | Posture | What is gated and what isn't, which vendors each check runs on, drift |
 | Audit | The event log, with its hash chain checked |

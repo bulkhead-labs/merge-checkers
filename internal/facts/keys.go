@@ -322,11 +322,11 @@ func LatestPersonLink(ctx context.Context, tx pgx.Tx, org, personID string) (Per
 // LatestCredentialEnrolled loads and verifies the credential.enrolled event for
 // credentialID.
 func LatestCredentialEnrolled(ctx context.Context, tx pgx.Tx, org, credentialID string) (CredentialEnrolled, error) {
-	p, _, err := latestCredentialEnrolledWithSeq(ctx, tx, org, credentialID)
+	p, _, _, err := latestCredentialEnrolledWithSeq(ctx, tx, org, credentialID)
 	return p, err
 }
 
-func latestCredentialEnrolledWithSeq(ctx context.Context, tx pgx.Tx, org, credentialID string) (CredentialEnrolled, int64, error) {
+func latestCredentialEnrolledWithSeq(ctx context.Context, tx pgx.Tx, org, credentialID string) (CredentialEnrolled, int64, time.Time, error) {
 	row, err := queries.New(tx).LatestEventByTypeSubject(ctx, queries.LatestEventByTypeSubjectParams{
 		OrgID:   org,
 		Type:    TypeCredentialEnrolled,
@@ -334,21 +334,78 @@ func latestCredentialEnrolledWithSeq(ctx context.Context, tx pgx.Tx, org, creden
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return CredentialEnrolled{}, 0, fmt.Errorf("credential.enrolled %q: %w", credentialID, ErrNotFound)
+			return CredentialEnrolled{}, 0, time.Time{}, fmt.Errorf("credential.enrolled %q: %w", credentialID, ErrNotFound)
 		}
-		return CredentialEnrolled{}, 0, fmt.Errorf("facts: load credential.enrolled: %w", err)
+		return CredentialEnrolled{}, 0, time.Time{}, fmt.Errorf("facts: load credential.enrolled: %w", err)
 	}
 	if err := verifyRow(row, org, TypeCredentialEnrolled, credentialID, WriterApp); err != nil {
-		return CredentialEnrolled{}, 0, fmt.Errorf("facts: credential.enrolled seq %d: %w", row.Seq, err)
+		return CredentialEnrolled{}, 0, time.Time{}, fmt.Errorf("credential.enrolled seq %d: %w", row.Seq, err)
 	}
 	p, err := DecodeCredentialEnrolled(row.Body)
 	if err != nil {
-		return CredentialEnrolled{}, 0, fmt.Errorf("%w: facts: credential.enrolled seq %d payload: %v", ErrInvalid, row.Seq, err)
+		return CredentialEnrolled{}, 0, time.Time{}, fmt.Errorf("%w: facts: credential.enrolled seq %d payload: %v", ErrInvalid, row.Seq, err)
 	}
 	if p.CredentialID != credentialID {
-		return CredentialEnrolled{}, 0, fmt.Errorf("%w: facts: credential.enrolled seq %d credential_id does not match subject", ErrInvalid, row.Seq)
+		return CredentialEnrolled{}, 0, time.Time{}, fmt.Errorf("%w: facts: credential.enrolled seq %d credential_id does not match subject", ErrInvalid, row.Seq)
 	}
-	return p, row.Seq, nil
+	return p, row.Seq, row.At.UTC(), nil
+}
+
+// LoadPersonRecord loads and verifies a person's person.added and optional
+// person.github_linked facts with their event positions and times.
+func LoadPersonRecord(ctx context.Context, tx pgx.Tx, org, personID string) (PersonRecord, error) {
+	q := queries.New(tx)
+	addedRow, err := q.LatestEventByTypeSubject(ctx, queries.LatestEventByTypeSubjectParams{
+		OrgID:   org,
+		Type:    TypePersonAdded,
+		Subject: personID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return PersonRecord{}, fmt.Errorf("person.added %q: %w", personID, ErrNotFound)
+		}
+		return PersonRecord{}, fmt.Errorf("facts: load person.added: %w", err)
+	}
+	if err := verifyRow(addedRow, org, TypePersonAdded, personID, WriterApp); err != nil {
+		return PersonRecord{}, fmt.Errorf("facts: person.added seq %d: %w", addedRow.Seq, err)
+	}
+	added, err := DecodePersonAdded(addedRow.Body)
+	if err != nil {
+		return PersonRecord{}, fmt.Errorf("%w: facts: person.added seq %d payload: %v", ErrInvalid, addedRow.Seq, err)
+	}
+	if added.PersonID != personID {
+		return PersonRecord{}, fmt.Errorf("%w: facts: person.added seq %d person_id does not match subject", ErrInvalid, addedRow.Seq)
+	}
+	rec := PersonRecord{
+		Added:    added,
+		AddedSeq: addedRow.Seq,
+		AddedAt:  addedRow.At.UTC(),
+	}
+	linkRow, err := q.LatestEventByTypeSubject(ctx, queries.LatestEventByTypeSubjectParams{
+		OrgID:   org,
+		Type:    TypePersonGitHubLinked,
+		Subject: personID,
+	})
+	switch {
+	case err == nil:
+		if err := verifyRow(linkRow, org, TypePersonGitHubLinked, personID, WriterApp); err != nil {
+			return PersonRecord{}, fmt.Errorf("facts: person.github_linked seq %d: %w", linkRow.Seq, err)
+		}
+		link, err := DecodePersonGitHubLinked(linkRow.Body)
+		if err != nil {
+			return PersonRecord{}, fmt.Errorf("%w: facts: person.github_linked seq %d payload: %v", ErrInvalid, linkRow.Seq, err)
+		}
+		if link.PersonID != personID {
+			return PersonRecord{}, fmt.Errorf("%w: facts: person.github_linked seq %d person_id does not match subject", ErrInvalid, linkRow.Seq)
+		}
+		rec.Link = &link
+		rec.LinkSeq = linkRow.Seq
+		rec.LinkAt = linkRow.At.UTC()
+	case errors.Is(err, pgx.ErrNoRows):
+	default:
+		return PersonRecord{}, fmt.Errorf("facts: load person.github_linked: %w", err)
+	}
+	return rec, nil
 }
 
 // LatestCredentialRevoked loads and verifies the credential.revoked event for
@@ -479,7 +536,7 @@ func CredentialTimeline(ctx context.Context, tx pgx.Tx, org, credentialID string
 // resulting sign counter. Any timeline inconsistency fails closed with
 // ErrInvalid.
 func LoadCredentialState(ctx context.Context, tx pgx.Tx, org, credentialID string) (CredentialState, error) {
-	enrolled, enrolledSeq, err := latestCredentialEnrolledWithSeq(ctx, tx, org, credentialID)
+	enrolled, enrolledSeq, enrolledAt, err := latestCredentialEnrolledWithSeq(ctx, tx, org, credentialID)
 	if err != nil {
 		return CredentialState{}, err
 	}
@@ -494,7 +551,7 @@ func LoadCredentialState(ctx context.Context, tx pgx.Tx, org, credentialID strin
 	if len(revokedRows) > 1 {
 		return CredentialState{}, fmt.Errorf("%w: facts: credential %q has more than one revocation", ErrInvalid, credentialID)
 	}
-	state := CredentialState{Enrolled: enrolled, EnrolledSeq: enrolledSeq}
+	state := CredentialState{Enrolled: enrolled, EnrolledSeq: enrolledSeq, EnrolledAt: enrolledAt}
 	if len(revokedRows) == 1 {
 		row := revokedRows[0]
 		if err := verifyRow(row, org, TypeCredentialRevoked, credentialID, WriterApp); err != nil {

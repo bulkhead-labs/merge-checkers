@@ -146,10 +146,22 @@ type CredentialTimelineEntry struct {
 type CredentialState struct {
 	Enrolled    CredentialEnrolled
 	EnrolledSeq int64
+	EnrolledAt  time.Time
 	Revoked     bool
 	RevokedSeq  int64
 	RevokedAt   time.Time
 	Assertions  []CredentialAssertedEvent
 	Regressions []CredentialCounterRegressionEvent
 	SignCount   uint32
+}
+
+// PersonRecord is a person's verified identity facts with their event
+// positions and times, used to cross-check projections on read paths.
+type PersonRecord struct {
+	Added    PersonAdded
+	AddedSeq int64
+	AddedAt  time.Time
+	Link     *PersonGitHubLinked
+	LinkSeq  int64
+	LinkAt   time.Time
 }

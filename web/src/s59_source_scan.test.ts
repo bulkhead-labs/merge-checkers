@@ -1,0 +1,86 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { join, relative } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const SRC_ROOT = fileURLToPath(new URL(".", import.meta.url));
+const WEB_ROOT = fileURLToPath(new URL("..", import.meta.url));
+const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
+
+function sourceFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir)) {
+    const full = join(dir, entry);
+    const info = statSync(full);
+    if (info.isDirectory()) {
+      out.push(...sourceFiles(full));
+      continue;
+    }
+    if (!/\.(ts|tsx|css)$/.test(entry)) {
+      continue;
+    }
+    if (/\.test\.(ts|tsx)$/.test(entry) || entry === "schema.d.ts") {
+      continue;
+    }
+    out.push(full);
+  }
+  return out;
+}
+
+describe("S-59-2 text-only safety and dependency rules", () => {
+  it("keeps source free of HTML sinks, inline styles, eval and browser storage secrets", () => {
+    const files = sourceFiles(SRC_ROOT);
+    expect(files.length).toBeGreaterThan(0);
+    const forbidden: Array<[string, RegExp]> = [
+      ["dangerouslySetInnerHTML", /dangerouslySetInnerHTML/],
+      ["innerHTML", /\binnerHTML\b/],
+      ["outerHTML", /\bouterHTML\b/],
+      ["document.write", /\bdocument\s*\.\s*write\s*\(/],
+      ["eval", /\beval\s*\(/],
+      ["new Function", /\bnew\s+Function\b/],
+      ["inline style attribute", /\bstyle\s*=/],
+      ["import.meta.env", /import\.meta\.env/],
+      ["localStorage", /\blocalStorage\b/],
+      ["document.cookie", /\bdocument\s*\.\s*cookie\b/],
+      ["javascript URL", /javascript\s*:/i],
+      ["data URL", /data\s*:\s*text\/html/i],
+    ];
+    for (const file of files) {
+      const text = readFileSync(file, "utf8");
+      for (const [name, pattern] of forbidden) {
+        expect(pattern.test(text), `${relative(SRC_ROOT, file)} contains ${name}`).toBe(false);
+      }
+    }
+    // The typed client is the only place that calls fetch.
+    for (const file of files) {
+      if (relative(SRC_ROOT, file) === "api/client.ts") {
+        continue;
+      }
+      expect(/\bfetch\s*\(/.test(readFileSync(file, "utf8")), relative(SRC_ROOT, file)).toBe(false);
+    }
+    // localStorage appears nowhere in the web source either.
+    for (const file of sourceFiles(SRC_ROOT)) {
+      expect(readFileSync(file, "utf8")).not.toContain("localStorage");
+    }
+  });
+
+  it("keeps exactly react and react-dom as runtime dependencies", () => {
+    const pkg = JSON.parse(readFileSync(join(WEB_ROOT, "package.json"), "utf8")) as {
+      dependencies?: Record<string, string>;
+    };
+    expect(Object.keys(pkg.dependencies ?? {}).sort()).toEqual(["react", "react-dom"]);
+  });
+
+  it("keeps index.html and the CSP free of inline scripts and styles", () => {
+    const indexHtml = readFileSync(join(WEB_ROOT, "index.html"), "utf8");
+    expect(indexHtml).toContain('<script type="module" src="/src/main.tsx"></script>');
+    expect(indexHtml).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/i);
+    expect(indexHtml).not.toMatch(/<style\b/i);
+    expect(indexHtml).not.toMatch(/\sstyle=/i);
+    expect(indexHtml).not.toMatch(/\son[a-z]+\s*=/i);
+
+    const handler = readFileSync(join(REPO_ROOT, "internal/webui/handler.go"), "utf8");
+    expect(handler).toContain('const ContentSecurityPolicy = "default-src \'self\'; frame-ancestors \'none\'"');
+    expect(handler).not.toContain("unsafe-inline");
+  });
+});

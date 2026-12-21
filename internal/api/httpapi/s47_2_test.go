@@ -55,7 +55,6 @@ func TestS_47_2_UnbackedOperationsReturnNotImplemented(t *testing.T) {
 		method, path, kind string
 	}{
 		"CreateEnrollInvite": {http.MethodPost, "/v1/enroll/invites", kindSession},
-		"ListKeys":           {http.MethodGet, "/v1/keys", kindRead},
 		"RevokeKey":          {http.MethodPost, "/v1/keys/AQID/revoke", kindSession},
 	}
 
@@ -97,8 +96,8 @@ func TestS_47_2_UnbackedOperationsReturnNotImplemented(t *testing.T) {
 			}
 		}
 	}
-	if unimplemented != 3 || len(requests) != 3 {
-		t.Fatalf("unimplemented operations = %d, request table = %d, want 3", unimplemented, len(requests))
+	if unimplemented != 2 || len(requests) != 2 {
+		t.Fatalf("unimplemented operations = %d, request table = %d, want 2", unimplemented, len(requests))
 	}
 
 	expectNotImplemented := func(t *testing.T, resp *http.Response, label string) {

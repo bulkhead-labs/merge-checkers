@@ -1,8 +1,275 @@
-export default function App() {
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ApiClient, type Session } from "./api/client";
+import { errorMessage, type StorageLike } from "./auth/flows";
+import { browserWebAuthn, type WebAuthnClient } from "./auth/webauthn";
+import { AppShell } from "./components/AppShell";
+import { ProblemBanner } from "./components/ProblemBanner";
+import {
+  currentPathname,
+  isProtectedRoute,
+  parseRoute,
+  replacePath,
+  safeInternalPath,
+  type AppRoute,
+} from "./routes";
+import { EnrollPage } from "./screens/Enroll";
+import { KeysPage } from "./screens/Keys";
+import { SignInScreen } from "./screens/SignIn";
+import { useSessionManager } from "./session";
+import { TEST_IDS } from "./testids";
+
+export interface AppProps {
+  client?: ApiClient;
+  webauthn?: WebAuthnClient;
+  storage?: StorageLike | null;
+  initialPath?: string;
+  initialSession?: Session | null;
+  hash?: string;
+  search?: string;
+  now?: () => number;
+}
+
+function Notice({ testId, title, message }: { testId: string; title: string; message: string }) {
   return (
-    <main>
-      <h1>Merge Checkers</h1>
-      <p>The gate is running. UI screens arrive in later milestones.</p>
-    </main>
+    <section className="screen" data-testid={testId}>
+      <h2>{title}</h2>
+      <p>{message}</p>
+    </section>
+  );
+}
+
+function routeContent(
+  route: AppRoute,
+  pathname: string,
+  props: AppProps,
+  client: ApiClient,
+  webauthn: WebAuthnClient,
+  session: Session | null,
+  sessionStatus: "loading" | "ready" | "error",
+  bootError: string | null,
+  signInBusy: boolean,
+  signInError: string | null,
+  onSignIn: () => void,
+  onUnauthorized: () => void,
+  onRetrySession: () => void,
+) {
+  if (route.kind === "not-found") {
+    return (
+      <Notice
+        testId={TEST_IDS.notFound}
+        title="Not found"
+        message="This page does not exist."
+      />
+    );
+  }
+  if (route.kind === "home") {
+    return (
+      <p className="status-text" role="status">
+        Redirecting…
+      </p>
+    );
+  }
+  if (route.kind === "enroll" || route.kind === "enroll-callback") {
+    return (
+      <EnrollPage
+        client={client}
+        webauthn={webauthn}
+        route={route.kind}
+        storage={props.storage}
+        hash={props.hash}
+        search={props.search}
+      />
+    );
+  }
+  const sessionNotice =
+    sessionStatus === "error" ? (
+      <section className="screen" data-testid={TEST_IDS.sessionError}>
+        <h2>Could not check your session</h2>
+        <ProblemBanner message={bootError} />
+        <button
+          type="button"
+          className="button-secondary"
+          data-testid={TEST_IDS.sessionRetryButton}
+          onClick={onRetrySession}
+        >
+          Try again
+        </button>
+      </section>
+    ) : sessionStatus === "loading" ? (
+      <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+        Checking your session…
+      </p>
+    ) : null;
+  if (route.kind === "sign-in") {
+    if (sessionNotice) {
+      return sessionNotice;
+    }
+    if (session) {
+      return (
+        <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+          Already signed in. Redirecting…
+        </p>
+      );
+    }
+    return <SignInScreen busy={signInBusy} error={signInError} onSignIn={onSignIn} />;
+  }
+  if (isProtectedRoute(route)) {
+    if (sessionNotice) {
+      return sessionNotice;
+    }
+    if (!session) {
+      return <SignInScreen busy={signInBusy} error={signInError} onSignIn={onSignIn} />;
+    }
+    if (route.kind === "keys") {
+      return (
+        <KeysPage
+          client={client}
+          session={session}
+          onUnauthorized={onUnauthorized}
+          now={props.now}
+        />
+      );
+    }
+    return (
+      <Notice
+        testId={TEST_IDS.notBuilt}
+        title="Not available yet"
+        message={`This screen is not built in this milestone (${pathname.split("/")[1] ?? ""}).`}
+      />
+    );
+  }
+  return (
+    <Notice testId={TEST_IDS.notFound} title="Not found" message="This page does not exist." />
+  );
+}
+
+export default function App(props: AppProps) {
+  const client = useMemo(() => props.client ?? new ApiClient(), [props.client]);
+  const webauthn = props.webauthn ?? browserWebAuthn;
+  const [pathname, setPathname] = useState(() => props.initialPath ?? currentPathname());
+  const [signInBusy, setSignInBusy] = useState(false);
+  const [signInError, setSignInError] = useState<string | null>(null);
+  const [signOutBusy, setSignOutBusy] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+
+  const {
+    status: sessionStatus,
+    session,
+    returnTo,
+    bootError,
+    retrySession,
+    signIn,
+    signOut,
+    handleUnauthorized: markUnauthorized,
+    clearReturnTo,
+  } = useSessionManager({
+    client,
+    webauthn,
+    storage: props.storage,
+    initialSession: props.initialSession,
+  });
+  const route = parseRoute(pathname);
+  const routeKind = route.kind;
+  const protectedRoute = isProtectedRoute(route);
+
+  const go = useCallback(
+    (to: string) => {
+      const target = safeInternalPath(to);
+      if (!target) {
+        return;
+      }
+      if (props.initialPath === undefined && typeof window !== "undefined") {
+        // history push + popstate so the app stays in sync with back/forward.
+        window.history.pushState({}, "", target);
+      }
+      setPathname(target);
+    },
+    [props.initialPath],
+  );
+
+  useEffect(() => {
+    if (props.initialPath !== undefined || typeof window === "undefined") {
+      return;
+    }
+    const onPop = () => setPathname(currentPathname());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [props.initialPath]);
+
+  useEffect(() => {
+    if (pathname === "/") {
+      if (props.initialPath === undefined && typeof window !== "undefined") {
+        replacePath("/keys");
+      }
+      setPathname("/keys");
+    }
+  }, [pathname, props.initialPath]);
+
+  useEffect(() => {
+    if (routeKind === "sign-in" && session) {
+      const target = safeInternalPath(returnTo) ?? "/keys";
+      clearReturnTo();
+      go(target);
+    }
+  }, [routeKind, session, returnTo, clearReturnTo, go]);
+
+  const onSignIn = useCallback(async () => {
+    setSignInBusy(true);
+    setSignInError(null);
+    try {
+      await signIn();
+      const target = safeInternalPath(returnTo) ?? (protectedRoute ? pathname : "/keys");
+      clearReturnTo();
+      go(target);
+    } catch (error) {
+      setSignInError(errorMessage(error));
+    } finally {
+      setSignInBusy(false);
+    }
+  }, [signIn, returnTo, protectedRoute, pathname, clearReturnTo, go]);
+
+  const onSignOut = useCallback(async () => {
+    setSignOutBusy(true);
+    setSignOutError(null);
+    try {
+      await signOut();
+      go("/sign-in");
+    } catch (error) {
+      setSignOutError(errorMessage(error));
+    } finally {
+      setSignOutBusy(false);
+    }
+  }, [signOut, go]);
+
+  const handleUnauthorized = useCallback(() => {
+    markUnauthorized(pathname);
+    setSignInError(null);
+  }, [markUnauthorized, pathname]);
+
+  const content = routeContent(
+    route,
+    pathname,
+    props,
+    client,
+    webauthn,
+    session,
+    sessionStatus,
+    bootError,
+    signInBusy,
+    signInError,
+    () => void onSignIn(),
+    handleUnauthorized,
+    retrySession,
+  );
+
+  return (
+    <AppShell
+      session={session}
+      onSignOut={session ? () => void onSignOut() : undefined}
+      signOutBusy={signOutBusy}
+    >
+      <ProblemBanner message={signOutError} />
+      {content}
+    </AppShell>
   );
 }
