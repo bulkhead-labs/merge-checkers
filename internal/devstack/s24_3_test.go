@@ -193,24 +193,47 @@ func TestS_24_3_SIGKILLSupervisorNoOrphansAndRestart(t *testing.T) {
 	pgPID := readPostgresPID(t, stackDir)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	conn, err := pgx.Connect(ctx, p1.stack.DatabaseURL)
+	cfg, err := pgx.ParseConfig(p1.stack.DatabaseURL)
+	if err != nil {
+		cancel()
+		t.Fatalf("parse db dsn before kill: %v", err)
+	}
+	// The dev cluster runs with synchronous_commit=off; this setup connection
+	// must make its marker commit durable before the immediate-shutdown path.
+	cfg.RuntimeParams["synchronous_commit"] = "on"
+	conn, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
 		cancel()
 		t.Fatalf("connect db before kill: %v", err)
 	}
-	if _, err := conn.Exec(ctx, "CREATE TABLE persist_marker (v int)"); err != nil {
+	var syncCommit string
+	if err := conn.QueryRow(ctx, "SHOW synchronous_commit").Scan(&syncCommit); err != nil {
+		cancel()
+		t.Fatalf("show synchronous_commit: %v", err)
+	}
+	if syncCommit != "on" {
+		cancel()
+		t.Fatalf("synchronous_commit = %q, want on", syncCommit)
+	}
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		cancel()
+		t.Fatalf("begin marker tx: %v", err)
+	}
+	if _, err := tx.Exec(ctx, "CREATE TABLE persist_marker (v int)"); err != nil {
 		cancel()
 		t.Fatalf("create marker table: %v", err)
 	}
-	if _, err := conn.Exec(ctx, "INSERT INTO persist_marker VALUES (42)"); err != nil {
+	if _, err := tx.Exec(ctx, "INSERT INTO persist_marker VALUES (42)"); err != nil {
 		cancel()
 		t.Fatalf("insert marker: %v", err)
 	}
+	if err := tx.Commit(ctx); err != nil {
+		cancel()
+		t.Fatalf("commit marker tx: %v", err)
+	}
 	_ = conn.Close(context.Background())
 	cancel()
-	// synchronous_commit=off in the dev cluster: give the WAL writer time to
-	// write the commit to the OS before the immediate-shutdown path loses it.
-	time.Sleep(500 * time.Millisecond)
 
 	p1.kill()
 	if !waitPIDGone(ghRec.PID, 15*time.Second) {
