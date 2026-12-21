@@ -18,6 +18,17 @@ const maxJSONDepth = 64
 // no trailing data, no floats and only integers inside +/-2^53. It also
 // rejects invalid UTF-8 and unpaired UTF-16 surrogate escapes.
 func parseStrictJSON(data []byte, limit int) (any, error) {
+	return parseStrictJSONMode(data, limit, false)
+}
+
+// parseStrictJSONAllowDecimals is the same strict reader, but keeps JSON
+// decimal number tokens as json.Number for schema fields that explicitly
+// accept decimals (baseline budgets). Integer fields still reject them.
+func parseStrictJSONAllowDecimals(data []byte, limit int) (any, error) {
+	return parseStrictJSONMode(data, limit, true)
+}
+
+func parseStrictJSONMode(data []byte, limit int, allowDecimals bool) (any, error) {
 	if len(data) == 0 {
 		return nil, errors.New("empty JSON")
 	}
@@ -32,7 +43,7 @@ func parseStrictJSON(data []byte, limit int) (any, error) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
-	v, err := parseStrictValue(dec, 0)
+	v, err := parseStrictValue(dec, 0, allowDecimals)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +56,7 @@ func parseStrictJSON(data []byte, limit int) (any, error) {
 	return v, nil
 }
 
-func parseStrictValue(dec *json.Decoder, depth int) (any, error) {
+func parseStrictValue(dec *json.Decoder, depth int, allowDecimals bool) (any, error) {
 	if depth > maxJSONDepth {
 		return nil, errors.New("JSON nesting is too deep")
 	}
@@ -63,6 +74,12 @@ func parseStrictValue(dec *json.Decoder, depth int) (any, error) {
 		if len(s) == 0 {
 			return nil, errors.New("empty JSON number")
 		}
+		if allowDecimals {
+			if !validDecimalNumberToken(s) {
+				return nil, fmt.Errorf("JSON number %q is not an integer or plain decimal", s)
+			}
+			return v, nil
+		}
 		for i := 0; i < len(s); i++ {
 			c := s[i]
 			if !(c == '-' || (c >= '0' && c <= '9')) {
@@ -79,7 +96,7 @@ func parseStrictValue(dec *json.Decoder, depth int) (any, error) {
 		case '[':
 			arr := []any{}
 			for dec.More() {
-				item, err := parseStrictValue(dec, depth+1)
+				item, err := parseStrictValue(dec, depth+1, allowDecimals)
 				if err != nil {
 					return nil, err
 				}
@@ -107,7 +124,7 @@ func parseStrictValue(dec *json.Decoder, depth int) (any, error) {
 				if _, dup := obj[key]; dup {
 					return nil, fmt.Errorf("duplicate JSON field %q", key)
 				}
-				val, err := parseStrictValue(dec, depth+1)
+				val, err := parseStrictValue(dec, depth+1, allowDecimals)
 				if err != nil {
 					return nil, err
 				}
@@ -129,8 +146,51 @@ func parseStrictValue(dec *json.Decoder, depth int) (any, error) {
 	}
 }
 
+// validDecimalNumberToken accepts an optionally negative integer or decimal
+// with 1..6 fractional digits and no exponent, matching Decimal.
+func validDecimalNumberToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	i := 0
+	if s[0] == '-' {
+		i++
+	}
+	start := i
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	if i == start {
+		return false
+	}
+	if i == len(s) {
+		return true
+	}
+	if s[i] != '.' {
+		return false
+	}
+	i++
+	fracStart := i
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	return i == len(s) && i-fracStart >= 1 && i-fracStart <= 6
+}
+
 func parseStrictObject(data []byte, limit int, what string) (map[string]any, error) {
 	v, err := parseStrictJSON(data, limit)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	obj, ok := v.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("%s: must be a JSON object", what)
+	}
+	return obj, nil
+}
+
+func parseStrictObjectAllowDecimals(data []byte, limit int, what string) (map[string]any, error) {
+	v, err := parseStrictJSONAllowDecimals(data, limit)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}

@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 )
 
-// Model providers supported in PR 1. Real network providers arrive in PR 3.
+// Model providers supported offline in PR 1 and PR 2. Real network providers arrive in PR 3.
 const (
 	ModelProviderFake    = "fake"
 	ModelProviderFixture = "fixture"
@@ -187,10 +187,10 @@ func DecodeFixture(data []byte) (FixtureDoc, error) {
 	if !validCheckID(doc.Check) {
 		return FixtureDoc{}, fmt.Errorf("fixture: malformed check id")
 	}
-	if doc.Case, err = stringField(obj, "case", 128); err != nil {
+	if doc.Case, err = stringField(obj, "case", 256); err != nil {
 		return FixtureDoc{}, fmt.Errorf("fixture: %w", err)
 	}
-	if !validCaseID(doc.Case) {
+	if !validFixtureCaseID(doc.Case) {
 		return FixtureDoc{}, fmt.Errorf("fixture: malformed case id")
 	}
 	if doc.Model, err = stringField(obj, "model", 128); err != nil {

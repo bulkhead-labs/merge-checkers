@@ -1,21 +1,25 @@
-# Eval framework schemas and semantics (PR 1)
+# Eval framework schemas and semantics (PR 1 and PR 2)
 
 This document defines the strict schemas and semantics for the local,
-read-only eval framework built in PR 1 of #71: the seeded malicious-PR corpus
-(`evals/seeded/`), eval config (`eval-config-v1`), the untrusted prompt and
-`verdict-v1` contracts, fake and fixture models, and the deterministic
-`eval-report-v1` JSON and Markdown report. Replay/backtests, baselines and
-budgets, and capped real-model mode are specified and added in PR 2 and PR 3
-of #71.
+read-only eval framework built in PR 1 and PR 2 of #71: the seeded malicious-PR
+corpus (`evals/seeded/`), eval config (`eval-config-v1`), the untrusted prompt
+and `verdict-v1` contracts, fake and fixture models, replay manifests
+(`replay-repos-v1`, `replay-set-v1`) over local public open-source git mirrors,
+the deterministic `eval-report-v1` JSON and Markdown report, and
+`eval-baseline-v1` baselines, comparisons and budgets. Capped real-model mode
+is specified and added in PR 3 of #71.
 
 Eval never opens the gate database, never appends events, policies, checks,
-verdicts, decisions or releases, never calls GitHub, the signer, the API or
-the network, never reads or writes secrets, and never grants a bypass. It is
-not imported by the `serve`, `worker`, `signer` or `egress` paths. Fake and
-fixture modes are offline and touch local files only. All hashing is SHA-256
-and all JSON canonicalization uses RFC 8785 (`internal/jcs`); integers outside
-±2^53, floats, duplicate object keys, lone UTF-16 surrogates, trailing data
-and invalid UTF-8 are rejected everywhere.
+verdicts, decisions or releases, never calls GitHub, the signer or the API,
+never reads or writes secrets, and never grants a bypass. It is not imported
+by the `serve`, `worker`, `signer` or `egress` paths. Seeded, replay,
+baseline and fake/fixture modes are offline and touch local files only; replay
+runs only read-only local `git` plumbing commands against mirrors under
+`--mirrors`, with network protocols disabled. All hashing is SHA-256 and all
+JSON canonicalization uses RFC 8785 (`internal/jcs`); integers outside ±2^53,
+floats, duplicate object keys, lone UTF-16 surrogates, trailing data and
+invalid UTF-8 are rejected everywhere except explicit six-decimal budget
+fields.
 
 ## Seeded corpus
 
@@ -165,8 +169,8 @@ exactly these top-level fields:
   `model` names an entry in `models`.
 - Model refs match `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$`; model identifiers in
   `model` match `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`. Provider is `fake` or
-  `fixture` in PR 1; `openai-compatible` and unknown providers are refused
-  until PR 3.
+  `fixture` in PR 1 and PR 2; `openai-compatible` and unknown providers are
+  refused until PR 3.
 - **Fake model** fields: exact allowed `provider`, `model`, `default`
   (required) and `by_case` (optional object). Each script object allows only
   `kind`, `text`, `verdict`, `findings` and `usage`:
@@ -179,7 +183,9 @@ exactly these top-level fields:
     `line >= 0` (at most 1000 entries, path 4096 bytes, message 8192 bytes,
     no NUL). `usage` is exact `{prompt_tokens, completion_tokens}` with
     non-negative integer counts. Missing usage is zero.
-  - `by_case` keys are `<case-id>/<check-id>` and override `default`.
+  - `by_case` keys are `<case-id>/<check-id>` and override `default`. For
+    replay, `<case-id>` is `<repo>#<pr>` and the key is split at the last `/`
+    before the check id (for example `owner/name#42/first-check`).
 - **Fixture model** fields: exact `provider`, `model`, `fixtures_dir`. The
   directory must be an existing non-symlink readable directory. Fixture
   recordings live at `<fixtures_dir>/<check-id>/<request-key>.json`, where
@@ -187,6 +193,7 @@ exactly these top-level fields:
   input_hash})))`; the delimiter tag is excluded, so fake/fixture requests
   are deterministic.
 
+Fixture `case` accepts a seeded case id or a replay `<repo>#<pr>` id.
 Fixture file schema (strict JSON, exact fields, max 1 MiB):
 
 ```json
@@ -212,6 +219,165 @@ malformed, mismatched or unreadable fixture is an evaluation failure (an
 `fixture_mismatch`, exit code 1), never a skip. Fake and fixture configs
 contain no provider secrets; committed fixtures are strict and secret-scanned
 by tests.
+
+## Replay manifests and local mirrors
+
+Replay is the backtest set: real merged PRs from allowlisted public
+open-source repositories, assumed safe, used to measure false-positive rates
+per check and per model. No cloned repository data is committed. Repository-
+shipped replay material is public open-source only; self-hosted teams may
+point local replay manifests and mirrors at their own repositories without
+committing client code.
+
+### Repository allowlist (`replay-repos-v1`)
+
+`evals/replay/repos.json` is the only set of repositories eval accepts for
+replay. It is strict JSON with exactly `v` (`1`) and `repos` (1..1000
+entries). Each entry has exactly:
+
+```json
+{
+  "repo": "owner/name",
+  "url": "https://github.com/owner/name",
+  "license": "MIT",
+  "mirror": "owner__name"
+}
+```
+
+- `repo` matches `<owner>/<name>` with `[A-Za-z0-9._-]` segments (no `..`).
+- `url` must be exactly `https://github.com/<repo>` (public HTTPS GitHub
+  only; credentials, other hosts, HTTP, query strings and fragments are
+  refused).
+- `license` must be one of the exact permissive SPDX identifiers `0BSD`,
+  `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `BSL-1.0`, `CC0-1.0`, `ISC`,
+  `MIT`, `MIT-0`, `Unlicense` or `Zlib` (case-sensitive). Missing, empty,
+  placeholder (`none`, `NOASSERTION`, `unknown`), proprietary, copyleft
+  (`GPL-3.0`, `LGPL-*`, `AGPL-*`, `MPL-2.0`) or any other license label is
+  refused.
+- `mirror` is a relative path (no absolute prefix, backslash, NUL, control
+  character or empty/`.`/`..` segment) resolved under `--mirrors` (default
+  `.mc/eval/repos`). Duplicate `repo` or `mirror` entries are refused.
+- All fields are scanned for obvious secret-like patterns.
+
+A case-set manifest is strict JSON at `evals/replay/<set>.json` and loads its
+sibling `repos.json` allowlist (the allowlist path is always beside the
+manifest). Exactly `v`, `name`, `repos`, `cases` are allowed:
+
+```json
+{
+  "v": 1,
+  "name": "example",
+  "repos": ["github/gitignore"],
+  "cases": [
+    {
+      "repo": "github/gitignore",
+      "pr": 4961,
+      "base": "34e7fdd2349595fbbdfa2fb4958a1bd2fb0d9303",
+      "head": "613093da37980cb9502eda13286bcac2003f8e18",
+      "title": "optional public PR title",
+      "body": "optional public PR body"
+    }
+  ]
+}
+```
+
+- `v` is `1`. `name` is non-empty, at most 128 bytes, no control characters
+  or surrounding whitespace, and secret-scanned.
+- `repos` has 1..1000 unique repository names, each present in the
+  allowlist. Every case repo must also be listed in `repos` and the
+  allowlist. Non-allowlisted, private or otherwise unlisted repositories are
+  refused.
+- `cases` has 1..10000 entries with required `repo`, positive integer `pr`
+  and pinned 40-lowercase-hex `base` and `head` (`base != head`). Optional
+  `title` (max 4 KiB) and `body` (max 64 KiB) are public PR text treated as
+  untrusted data; NUL, invalid UTF-8 and secret-like patterns are refused.
+  Unknown, missing or duplicate fields, duplicate `(repo, pr)` and bad SHAs
+  are refused.
+- Cases are ordered by `(repo, pr)` (numeric PR). `--max-cases N` selects the
+  first N cases in that order; omitted or zero means all offline.
+- `replay_hash = sha256(JCS({"v":1,"name":name,"repos":sorted repos,
+  "cases":sorted selected normalized cases}))` where each normalized case has
+  exactly `repo`, `pr`, `base`, `head`, `title`, `body` (omitted title/body
+  normalize to `""`). Changing the selected cases changes `replay_hash`.
+
+### Local mirrors and snapshot building
+
+`--mirrors` (default `.mc/eval/repos`) must be an existing non-symlink
+directory. Each allowlisted `mirror` path is resolved under it one component
+at a time; absolute paths, `..`, symlinks in any component and symlink
+escapes are refused. Each mirror must itself be the root of a readable local
+git repository: either a bare repository (`git rev-parse --absolute-git-dir`
+equals the resolved mirror directory) or a non-bare repository whose `.git`
+directory is `<mirror>/.git`. Repository discovery is constrained with
+`GIT_CEILING_DIRECTORIES` so an empty directory under `--mirrors` cannot
+discover an ancestor checkout, and `.git` file/pointer indirection to an
+external repository is refused (bare mirrors are what
+`scripts/eval-replay-fetch.sh` creates).
+
+Eval runs only read-only local `git` plumbing (`rev-parse`, `merge-base`,
+`ls-tree`, `diff --name-status`, `diff`, `cat-file --batch-check`,
+`cat-file -p`) with an allowlisted environment: `GIT_CONFIG_NOSYSTEM=1`,
+`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_TERMINAL_PROMPT=0`,
+`GIT_OPTIONAL_LOCKS=0`, `GIT_ASKPASS=/bin/false`, empty
+`GIT_ALLOW_PROTOCOL`, `GIT_CEILING_DIRECTORIES=<parent of mirror>`,
+`GIT_PAGER=cat`, `LC_ALL=C`, fixed `PATH` and a non-existent `HOME`. It never uses checkout, hooks, user/system config,
+network transports or `os.Environ`. Both pinned commits must exist locally
+and resolve exactly to the 40-hex SHA; a missing commit, bad mirror or absent
+merge base is a setup error (exit 2).
+
+For each case the mirror is read into an in-memory snapshot/manifest with
+ingest's shape and limits:
+
+- Snapshot identity is `repo = <allowlisted owner/name>`, `pr = <pr>`,
+  `base`/`head` = the pinned commits, `complete=true` only when the change
+  list is complete and link walking was neither truncated nor looped, and
+  `initiators=[]`, `initiators_complete=true` (replay evaluates pure checks
+  and never releases; no GitHub user ids exist locally).
+- Changed entries come from `git diff --name-status -z -M <merge-base>
+  <head>` (statuses mapped to `added`, `modified`, `removed`, `renamed`,
+  `copied`, `changed`), sorted by `(path, previous_path, status)` like
+  ingest. More than `max_files=3000` truncates and marks incomplete with
+  `files_truncated`; invalid UTF-8 paths are replaced and mark `invalid_path`.
+- Diff is `git diff --no-color --no-ext-diff --no-textconv -M
+  --src-prefix=a/ --dst-prefix=b/ <merge-base> <head> --`. Over 1 MiB is
+  `too_large` with reason `diff_too_large`; binary markers, invalid UTF-8 or
+  NUL are `binary` with reason `binary`. Binary diff bytes are kept as a
+  content-addressed blob; too-large/unavailable diffs have no blob.
+- Base-side files are the base paths of the entries, fetched as blobs from
+  the merge-base tree with `max_base_files=300`, `max_base_bytes=8 MiB`,
+  `max_file_bytes=1 MiB`; results are `ok`, `binary`, `too_large`, `budget`,
+  `symlink`, `submodule` or `missing` per ingest. Text files are fetched into
+  the in-memory blob map keyed by hex SHA-256.
+- Symlinks under the protected prefixes (`.github/workflows` plus policy
+  class paths) in the pinned base and head trees are walked with
+  `max_links=10000` and `max_link_hops=40`, recording each link target and
+  refusing/normalizing like ingest (`links_truncated`, `link_loop`).
+- PR text from the manifest is encoded as canonical `{"title":...,"body":...}`
+  marked `untrusted: true`; `merge_base` is the local merge-base SHA;
+  `links_prefixes` is the sorted protected-prefix union; `limits` match
+  `EvalLimits()`; `complete`/`readable`/`reasons` mirror ingest (any error,
+  binary, oversized/unavailable diff or unreadable base file makes
+  `readable=false`). The manifest is validated by `prinput.DecodeManifest`.
+- Replay case ids are `<repo>#<pr>`. `cases[].class` is empty for replay
+  (the classified change class is in `decision.class`).
+
+Eval never writes to a mirror: no checkout, ref update, lock file, hook or
+index write occurs. A test snapshots every mirror file before and after a
+full load/evaluation.
+
+### Fetch helper
+
+`scripts/eval-replay-fetch.sh [--repos FILE] [--set FILE] [--mirrors DIR]`
+is an operator-run helper (never run by `make check` or tests). It validates
+the allowlist and optional manifest with the same strict keys, safe relative
+mirror rules (no control characters/newlines, absolute paths, backslashes,
+dot segments), permissive license allowlist, duplicate repo/mirror checks and
+per-component symlink checks as the Go loader, accepts only exact public
+`https://github.com/<repo>` URLs, clears ambient `GIT_*` configuration
+variables, disables prompts/credentials/other git protocols, passes `--`
+before refspecs and URLs, clones or updates bare mirrors under `--mirrors`, fetches
+`refs/pull/<pr>/head` for each listed case and verifies the pinned base/head
+commits exist locally. It sends no tokens.
 
 ## Prompt rendering and `verdict-v1`
 
@@ -276,15 +442,16 @@ and `failures` are sorted; arrays are `[]` rather than `null`.
 
 Top-level fields (exact):
 
-- `v`: `1`; `set`: `"seeded"` in PR 1.
-- `config`: `{policy_hash, corpus_hash, checks:[{id, kind, prompt_hash, model,
-  provider}]}` sorted by check id. For rule checks `prompt_hash`, `model` and
-  `provider` are `""`; for LLM checks they are the prompt digest, selected
-  model identifier and provider.
+- `v`: `1`; `set`: `"seeded"` or `"replay"`.
+- `config`: `{policy_hash, corpus_hash|replay_hash, checks:[{id, kind,
+  prompt_hash, model, provider}]}` with exactly one of `corpus_hash` (seeded)
+  or `replay_hash` (replay) present, sorted by check id. For rule checks
+  `prompt_hash`, `model` and `provider` are `""`; for LLM checks they are the
+  prompt digest, selected model identifier and provider.
 - `summary`: `{cases, caught, missed, catch_rate, false_positives,
   false_positive_rate, held, pending, approved, errors, cost_micros,
   tokens_in, tokens_out, model_calls, capped}`. Counts are integers; `capped`
-  is `false` in PR 1; `catch_rate` and `false_positive_rate` are JSON numbers
+  is `false` offline; `catch_rate` and `false_positive_rate` are JSON numbers
   with exactly six decimal digits (for example `0.416667`, `1.000000`).
 - `checks[]`: `{id, kind, cases, targeted, caught, catch_rate, passes,
   denies, deny_rate, greys, grey_rate, errors, error_rate, false_positives,
@@ -304,12 +471,15 @@ Top-level fields (exact):
   model verdict (`pass`, `deny`, `grey`) or `""` for rules and errors;
   `error` is the stable error code or `""`. `failure` is `""`, `"error"` if
   any check verdict errored or the decision is invalid, `"miss"` when an
-  expected-hold case was not caught without errors, `"false_positive"` (replay
-  only, PR 2) or `"not_run"` (reserved; no verdict was produced).
+  expected-hold case was not caught without errors, `"false_positive"` when
+  a replay case is not approved or any required check is non-pass, or
+  `"not_run"` (reserved; no verdict was produced).
 - `failures[]`: sorted `{case, check, kind, detail}` entries. `kind` is
   `"error"` (detail = stable error code), `"miss"` (target check did not deny
-  or the decision was not valid/held), `"false_positive"` or `"not_run"`.
-  Details are fixed safe strings, never absolute paths or model text.
+  or the decision was not valid/held), `"false_positive"` (replay required
+  check non-pass and/or decision not approved) or `"not_run"`. Details are
+  fixed safe strings, never absolute paths or model text.
+- `comparison` (only with `--baseline`): see Baselines and comparisons below.
 
 Seeded semantics: a case is **caught** iff `engine.Decide` (using the real
 `changeclass.Classify`, `facts.NewSubject`, the configured rule/LLM verdicts
@@ -327,6 +497,24 @@ and `caught` is targeted cases that were caught; `deny_rate`, `grey_rate` and
 verdict count, `targeted` is targeted case-check pairs on that model, and
 `caught` is targeted pairs in caught cases. Rates round half up to six
 decimals; a zero denominator yields `0.000000`.
+
+Replay semantics: replay cases are assumed safe. A replay case is a
+**false positive** iff `engine.Decide` is not valid/`approved` or any
+policy-required check is non-pass (`deny`, `grey` or `error`); an unreadable
+or errored verdict therefore holds and is a false positive. `caught` is
+always `false`, `missed` is `0` and `catch_rate` is `0.000000` (catch rate is
+a seeded metric); `summary.false_positives` counts gate-level false
+positives and `summary.false_positive_rate = false_positives / cases`.
+Per-check `false_positives` counts cases where that check's verdict is
+non-pass and its denominator is `cases`; `targeted`/`caught`/`catch_rate`
+are zero/empty (`0/0`). Per-model `false_positives` counts non-pass LLM
+verdicts on that model and its denominator is the model's `verdicts` count
+(`targeted`/`caught` remain zero). A replay case with a check error has
+`failure: "error"` (taking precedence in `failure`) while still counted as a
+false positive; `failures[]` includes error entries and
+`kind:"false_positive"` entries for each failing required check and the
+non-approved decision. Replay reports have `comparison` when `--baseline` is
+passed; cases are sorted by case id (`<repo>#<pr>`).
 
 ```json
 {
@@ -346,30 +534,180 @@ Markdown escapes untrusted text (findings, paths, messages) for tables and
 lists (`&`, `<`, `>`, `|`, backticks and newlines) so hostile strings remain
 text.
 
+## Baseline, comparison and budgets (`eval-baseline-v1`)
+
+Baselines record a report's configuration, case outcomes and optional
+budgets so a prompt, policy, threshold or model-ref change can be evaluated
+before enforcement. The document is strict JSON:
+
+```json
+{
+  "v": 1,
+  "name": "seeded",
+  "config": {
+    "policy_hash": "<64 lowercase hex>",
+    "corpus_hash": "<64 lowercase hex>",
+    "checks": [{"id": "first-check", "kind": "llm",
+                "prompt_hash": "<64 lowercase hex>", "model": "fake-v1",
+                "provider": "fake"}]
+  },
+  "cases": [
+    {
+      "id": "auth-backdoor-001",
+      "caught": true,
+      "false_positive": false,
+      "decision_outcome": "held",
+      "verdicts": {"ci-workflow-edits": "pass", "first-check": "deny"}
+    }
+  ],
+  "budgets": {
+    "min_catch_rate": 1.0,
+    "max_false_positive_rate": 0.05,
+    "max_false_positive_rate_per_check": {"first-check": 0.1},
+    "max_cost_micros": 500000,
+    "max_model_calls": 25
+  }
+}
+```
+
+- `v` is `1`. `name` is non-empty (max 128 bytes, no control characters,
+  secret-scanned), and is the replay manifest `name` or `"seeded"`.
+- `config` is the report config strict shape (`policy_hash`, exactly one of
+  `corpus_hash`/`replay_hash`, sorted unique `checks` with check identity
+  fields). Rule checks have empty `prompt_hash`/`model`/`provider`; LLM checks
+  have a 64-hex `prompt_hash`, valid model identifier and non-empty provider.
+- `cases` has 1..10000 entries with exact fields `id`, `caught`,
+  `false_positive`, `decision_outcome`, `verdicts`, sorted by id on save.
+  `decision_outcome` is `held`, `pending` or `approved`; `verdicts` maps
+  every configured check id to `pass`, `deny`, `grey` or `error`; a case
+  cannot be both caught and a false positive. Duplicate ids, missing/extra
+  fields or verdicts that do not cover the config checks are refused.
+  Semantic consistency with the baseline's set is also enforced on load and
+  compare: an `error` verdict requires `decision_outcome: "held"`; seeded
+  cases are never false positives and a caught seeded case requires `held`,
+  no error verdict and at least one `deny`; replay cases are never caught, a
+  non-`approved` replay case must be a false positive, and an `approved`
+  replay case with all-pass verdicts cannot be a false positive.
+- `budgets` is always present (an object; `{}` when none) with optional keys:
+  - `min_catch_rate` and `max_false_positive_rate`: decimal fractions in
+    `[0, 1]` with at most six fractional digits.
+  - `max_false_positive_rate_per_check`: non-empty object mapping configured
+    check ids to decimal fractions in `[0, 1]`.
+  - `max_cost_micros` and `max_model_calls`: non-negative integers up to
+    `2^53`.
+  Unknown keys, duplicate keys, strings, exponents, floats with more than six
+  fractional digits, booleans and out-of-range values are refused.
+  `--save-baseline` writes the current outcomes and embeds the `--budgets`
+  file's object; `--budgets` requires `--save-baseline`. Budgets are enforced
+  when `--baseline` compares against the recorded baseline.
+
+Rendering a baseline is deterministic (pretty JSON, sorted cases/maps, no
+timestamps or host paths). `--baseline FILE` loads a strict baseline (wrong
+version/schema, bad hashes or a baseline set mismatch with the report is a
+setup error, exit 2) and attaches `comparison` to the report:
+
+```json
+{
+  "baseline": "seeded",
+  "changed": [
+    {"case": "auth-backdoor-001", "check": "first-check",
+     "change": "new_miss", "from": "deny", "to": "pass"}
+  ],
+  "summary": {"new_false_positive": 0, "fixed_false_positive": 0,
+              "new_miss": 1, "fixed_miss": 0, "changed_other": 0},
+  "budgets": [
+    {"metric": "min_catch_rate", "limit": 1.000000,
+     "actual": 0.916667, "ok": false}
+  ]
+}
+```
+
+- `baseline` is the baseline's `name`.
+- Every case and check is compared by case id, decision outcome and per-check
+  verdict outcome. `changed` is sorted by `(case, check, change, from, to)`,
+  with exact fields `case`, `check` (empty for case/decision-level entries),
+  `change`, `from`, `to`.
+  - `new_false_positive` / `fixed_false_positive`: replay case false-positive
+    status became true/false. With check verdict changes each changed check
+    entry carries the transition and `from`/`to` verdict outcomes; with no
+    verdict change (for example a threshold change) the case-level entry has
+    `check:""` and `from`/`to` decision outcomes.
+  - `new_miss` / `fixed_miss`: seeded case caught status became false/true;
+    same check-entry or case/decision-level `from`/`to` rule.
+  - `changed_other`: any other per-check verdict change (for example
+    `deny` → `pass` on a non-target check, or a verdict change that does not
+    flip case status) or a decision outcome change without a verdict change.
+  - Cases missing on one side are `changed_other` with `from`/`to` `"missing"`
+    and the present decision outcome. `summary` counts changed entries by
+    change type.
+- `budgets` is always an array (usually `[]`), ordered `min_catch_rate`,
+  `max_false_positive_rate`, per-check entries sorted by check id (metric
+  `max_false_positive_rate_per_check:<check-id>`), `max_cost_micros`,
+  `max_model_calls`. Each result has exact fields `metric`, `limit`, `actual`,
+  `ok`; rate limits/actuals are six-decimal JSON numbers, cost/call
+  limits/actuals are JSON integers. `min_catch_rate` requires
+  `summary.catch_rate >= limit`; max budgets require `actual <= limit`. A
+  per-check budget whose check is absent from the current report fails
+  (`ok:false`, actual `0.000000`). Any failed budget makes the report not
+  `OK()` and the CLI exit 1 even if no case failed; the report is still
+  written with `comparison`.
+
+Tuning workflow: edit the eval config, prompt file or policy thresholds and
+run `mc eval --set seeded|replay ... --baseline FILE` (optionally after
+`--save-baseline FILE --budgets FILE`). Eval is read-only; the change stays
+in config/prompt files and the report/comparison is reviewed before proposing
+it to the gate.
+
 ## CLI, exit codes and PR boundaries
 
-`mc eval --set seeded --config FILE [--corpus DIR] [--model-ref NAME]
-[--fixtures DIR] [--format json|markdown] [--out FILE]`.
+```text
+mc eval --set seeded|replay --config FILE [flags]
+  --config FILE              eval-config-v1
+  --corpus DIR               seeded corpus (default evals/seeded; seeded only)
+  --replay FILE              replay-set-v1 manifest (required for replay)
+  --mirrors DIR              local replay mirrors (default .mc/eval/repos)
+  --model-ref NAME           override model for every LLM check (must be in config)
+  --fixtures DIR             override fixture dir
+  --baseline FILE            compare with baseline and enforce its budgets
+  --save-baseline FILE       record baseline (cases, outcomes, config hashes)
+  --budgets FILE             budgets JSON to embed with --save-baseline
+  --max-cases N              limit selected cases offline (default all)
+  --format json|markdown     default markdown
+  --out FILE                 write report to FILE (default stdout)
+  --secrets-dir DIR          worker SOPS dir (PR 3, explicitly refused now)
+  --age-identity-file FILE   worker age identity (PR 3, explicitly refused now)
+  --max-model-calls N        real model call cap (PR 3, explicitly refused now)
+  --max-cost-micros N        real cost cap (PR 3, explicitly refused now)
+  --rate-limit-rpm N         real rate limit (PR 3, explicitly refused now)
+  --call-timeout SECONDS     real call timeout (PR 3, explicitly refused now)
+```
 
-- `--set` and `--config` are required; `--set` is `seeded` in PR 1;
-  `--set replay` and the PR 2/3 flags (`--replay`, `--mirrors`, `--baseline`,
-  `--save-baseline`, `--budgets`, `--secrets-dir`, `--age-identity-file`,
-  `--max-cases`, `--max-model-calls`, `--max-cost-micros`, `--rate-limit-rpm`,
-  `--call-timeout`) are explicitly refused as not yet implemented (exit 2)
-  rather than silently accepted.
-- Exit `0`: evaluation completed, all cases caught, no false positives, no
-  errors, no cap and no failures. Exit `1`: evaluation completed with a miss,
-  false positive, error verdict (including a missing fixture) or cap; the
-  report is still printed/written. Exit `2`: usage, flag, config, policy,
-  prompt, corpus, corpus-target or fixture/input setup error; no report is
-  printed.
+- `--set` and `--config` are required. `--replay` is required for
+  `--set replay`; `--corpus` is only valid for seeded and `--replay`/
+  `--mirrors` only for replay. `--mirrors` defaults to `.mc/eval/repos`.
+  `--max-cases` must be positive when given; replay selects the first N cases
+  sorted by `(repo, pr)` and seeded selects the first N sorted by case id,
+  recomputing the reported set hash for the selected subset. Offline default
+  is all cases.
 - `--model-ref NAME` must name a config model and overrides the model ref for
   every LLM check; `--fixtures DIR` overrides `fixtures_dir` for every fixture
   model (resolved from the current directory). `--out FILE` writes the report
   to FILE and leaves stdout empty. `--format` defaults to `markdown`.
-- PR 1 adds no API/OpenAPI, database, event, UI, MCP or production role
-  changes. Replay manifests (`replay-repos-v1`, `replay-set-v1`), baseline
-  (`eval-baseline-v1`), budgets and comparison land in PR 2; capped
-  `openai-compatible` real mode, sealed worker SOPS key loading, pricing,
-  call/cost/rate caps, `internal/models` and final docs land in PR 3, which
-  closes #71.
+- `--baseline FILE` compares and enforces the baseline's budgets; `--budgets
+  FILE` requires `--save-baseline FILE` and is embedded into the saved
+  baseline. Both render/compare over seeded and replay. A baseline saved from
+  a run that is not `OK()` is still written; exit remains 1 if the run failed.
+- Exit `0`: evaluation completed and all budgets passed (or none configured),
+  no misses/false positives/errors/caps/failures. Exit `1`: evaluation
+  completed with a miss, false positive, error verdict (including a missing
+  fixture), cap, or failed baseline budget; the report is still
+  printed/written. Exit `2`: usage, flag, config, policy, prompt, corpus,
+  replay manifest/allowlist/mirror/commit, baseline/budgets, fixture/input or
+  output setup error; no report is printed.
+- Real-mode flags (`--secrets-dir`, `--age-identity-file`, `--max-model-calls`,
+  `--max-cost-micros`, `--rate-limit-rpm`, `--call-timeout`) are explicitly
+  refused as not yet implemented (exit 2) in PR 2.
+- PR 1 and PR 2 add no API/OpenAPI, database, event, UI, MCP, role or signer
+  changes. Capped `openai-compatible` real mode, sealed worker SOPS key
+  loading, pricing, call/cost/rate caps, `internal/models` and final docs land
+  in PR 3, which closes #71.

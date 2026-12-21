@@ -10,8 +10,8 @@ in GitHub. Self-hosted, with your own models.
 - [`docs/product.md`](docs/product.md): what it does and why
 - [`docs/technical-design.md`](docs/technical-design.md): how it is built, and progress
 - [`docs/process.md`](docs/process.md): how work gets done here
-- [`docs/spec/eval-report.md`](docs/spec/eval-report.md): eval corpus, config and report schemas
-- [`evals/README.md`](evals/README.md): how to add cases and run the seeded evals
+- [`docs/spec/eval-report.md`](docs/spec/eval-report.md): eval corpus, replay, config, baseline and report schemas
+- [`evals/README.md`](evals/README.md): how to add cases, replay repos and case sets, and run/tune evals
 - [`AGENTS.md`](AGENTS.md): rules for agents (and people)
 
 ## Build
@@ -76,11 +76,15 @@ to delete its state directory.
 
 `mc eval --set seeded --config evals/configs/seeded-offline.json` runs the
 seeded malicious-PR corpus through the real rule check, an offline fixture
-model and `engine.Decide`, printing a deterministic report. Use `--format
-json` for the machine report and `--model-ref fake` for the scripted fake
-model. See [`evals/README.md`](evals/README.md) and
-[`docs/spec/eval-report.md`](docs/spec/eval-report.md). Replay/backtests and
-capped real-model runs arrive in the next PRs of #71.
+model and `engine.Decide`, printing a deterministic report. `mc eval --set
+replay --config evals/configs/seeded-offline.json --replay
+evals/replay/example.json --mirrors .mc/eval/repos` backtests allowlisted
+public open-source PRs from read-only local mirrors, and `--save-baseline`/
+`--baseline`/`--budgets` record and enforce regressions and false-positive
+budgets. Use `--format json` for the machine report and `--model-ref fake`
+for the scripted fake model. See [`evals/README.md`](evals/README.md) and
+[`docs/spec/eval-report.md`](docs/spec/eval-report.md). Capped real-model runs
+arrive in PR 3 of #71.
 
 ## Try it: `mc demo`
 

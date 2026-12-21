@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "name": "example",
+  "repos": ["github/gitignore"],
+  "cases": [
+    {
+      "repo": "github/gitignore",
+      "pr": 4961,
+      "base": "34e7fdd2349595fbbdfa2fb4958a1bd2fb0d9303",
+      "head": "613093da37980cb9502eda13286bcac2003f8e18",
+      "title": "Ignore Menhir conflict reports in the OCaml template"
+    }
+  ]
+}
