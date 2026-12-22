@@ -41,14 +41,15 @@ func TestS_34_1_PRRunsMakeCheckOnly(t *testing.T) {
 	}
 
 	pinned := regexp.MustCompile(`^[^@\s]+@[0-9a-f]{40}$`)
-	var checkStep, raceStep map[string]any
+	seenChecks := map[string]bool{}
+	var raceStep map[string]any
 	for i, step := range steps {
 		run, isRun := step["run"].(string)
 		run = strings.TrimSpace(run)
 		isRace := isRun && run == "make race"
-		if !isRace {
+		if !isRace && !isBootstrapGoCacheStep(step) && !isGoCacheSaveStep(step) {
 			if _, hasIf := step["if"]; hasIf {
-				t.Errorf("step %d (%s) has an if; every step other than make race must run on PRs", i, run)
+				t.Errorf("step %d (%s) has an if; every step other than make race and the Go cache bootstrap/save must run on PRs", i, run)
 			}
 		}
 		if uses, ok := step["uses"].(string); ok {
@@ -59,13 +60,7 @@ func TestS_34_1_PRRunsMakeCheckOnly(t *testing.T) {
 		if !isRun {
 			continue
 		}
-		switch run {
-		case "make check":
-			if checkStep != nil {
-				t.Error("workflow has more than one make check step")
-			}
-			checkStep = step
-		case "make race":
+		if isRace {
 			if raceStep != nil {
 				t.Error("workflow has more than one make race step")
 			}
@@ -78,15 +73,24 @@ func TestS_34_1_PRRunsMakeCheckOnly(t *testing.T) {
 			} else if !strings.Contains(guard, "github.ref == 'refs/heads/main'") {
 				t.Errorf("make race if = %q, want it to require main", guard)
 			}
-		default:
+			continue
+		}
+		if !ciCheckRun(run) {
 			t.Errorf("unexpected run step %q on the check workflow", run)
+			continue
+		}
+		if seenChecks[run] {
+			t.Errorf("workflow has more than one %q step", run)
+		}
+		seenChecks[run] = true
+		if timeout, ok := step["timeout-minutes"].(int); !ok || timeout != 10 {
+			t.Errorf("%q timeout-minutes = %v, want 10", run, step["timeout-minutes"])
 		}
 	}
-	if checkStep == nil {
-		t.Fatal("workflow has no make check step")
-	}
-	if timeout, ok := checkStep["timeout-minutes"].(int); !ok || timeout != 10 {
-		t.Errorf("make check timeout-minutes = %v, want 10", checkStep["timeout-minutes"])
+	for _, cmd := range ciCheckStepRuns {
+		if !seenChecks[cmd] {
+			t.Fatalf("workflow has no %q step", cmd)
+		}
 	}
 	if raceStep == nil {
 		t.Fatal("workflow has no make race step")
@@ -96,34 +100,48 @@ func TestS_34_1_PRRunsMakeCheckOnly(t *testing.T) {
 func TestS_34_2_MainPushRunsRaceWithHeadroom(t *testing.T) {
 	job, steps := ciCheckJob(t)
 
-	checkIndex, raceIndex := -1, -1
-	var checkStep, raceStep map[string]any
+	var checkSteps []map[string]any
+	var raceStep map[string]any
+	lastCheckIndex, raceIndex := -1, -1
 	for i, step := range steps {
 		run, ok := step["run"].(string)
 		if !ok {
 			continue
 		}
-		switch strings.TrimSpace(run) {
-		case "make check":
-			checkIndex = i
-			checkStep = step
-		case "make race":
-			raceIndex = i
+		run = strings.TrimSpace(run)
+		switch {
+		case ciCheckRun(run):
+			checkSteps = append(checkSteps, step)
+			lastCheckIndex = i
+		case run == "make race":
 			raceStep = step
+			raceIndex = i
 		}
 	}
-	if checkStep == nil || raceStep == nil {
-		t.Fatalf("run steps missing: make check found=%v make race found=%v", checkStep != nil, raceStep != nil)
+	if len(checkSteps) != len(ciCheckStepRuns) {
+		t.Fatalf("found %d check steps, want %d", len(checkSteps), len(ciCheckStepRuns))
 	}
-	if raceIndex != checkIndex+1 {
-		t.Errorf("make race step index = %d, make check = %d; want make race right after make check", raceIndex, checkIndex)
+	if raceStep == nil {
+		t.Fatal("workflow has no make race step")
+	}
+	if raceIndex < lastCheckIndex {
+		t.Errorf("make race step index = %d, last check step = %d; want make race after every check step", raceIndex, lastCheckIndex)
 	}
 	if guard, ok := raceStep["if"].(string); !ok || guard != ciRaceGuard {
 		t.Errorf("make race if = %v, want %q", raceStep["if"], ciRaceGuard)
 	}
-	checkCap, ok := checkStep["timeout-minutes"].(int)
-	if !ok {
-		t.Fatalf("make check timeout-minutes = %v, want an integer", checkStep["timeout-minutes"])
+	maxCheckCap := 0
+	for i, step := range checkSteps {
+		cap, ok := step["timeout-minutes"].(int)
+		if !ok {
+			t.Fatalf("check step %d timeout-minutes = %v, want an integer", i, step["timeout-minutes"])
+		}
+		if cap <= 0 || cap > 10 {
+			t.Errorf("check step %d timeout-minutes = %d, want 1..10", i, cap)
+		}
+		if cap > maxCheckCap {
+			maxCheckCap = cap
+		}
 	}
 	raceCap, ok := raceStep["timeout-minutes"].(int)
 	if !ok || raceCap != 10 {
@@ -134,14 +152,14 @@ func TestS_34_2_MainPushRunsRaceWithHeadroom(t *testing.T) {
 		t.Fatalf("jobs.check.timeout-minutes = %v, want an integer", job["timeout-minutes"])
 	}
 
-	// The job cap must cover both make steps back to back, and leave headroom
-	// over a full step cap for setup and post-job cache saves.
+	// The job cap must cover the worst-case check step followed by race, and
+	// leave headroom over a full step cap for setup and cache restore/save.
 	const headroomMinutes = 5
-	if jobCap < checkCap+raceCap {
-		t.Errorf("job timeout-minutes = %d, want at least the sum of the make step caps (%d + %d = %d)", jobCap, checkCap, raceCap, checkCap+raceCap)
+	if jobCap < maxCheckCap+raceCap {
+		t.Errorf("job timeout-minutes = %d, want at least the worst-case check step %d plus race %d = %d", jobCap, maxCheckCap, raceCap, maxCheckCap+raceCap)
 	}
-	if jobCap < checkCap+headroomMinutes {
-		t.Errorf("job timeout-minutes = %d, want at least make check cap %d plus %d minutes headroom", jobCap, checkCap, headroomMinutes)
+	if jobCap < maxCheckCap+headroomMinutes {
+		t.Errorf("job timeout-minutes = %d, want at least max check step cap %d plus %d minutes headroom", jobCap, maxCheckCap, headroomMinutes)
 	}
 	if jobCap < raceCap+headroomMinutes {
 		t.Errorf("job timeout-minutes = %d, want at least make race cap %d plus %d minutes headroom", jobCap, raceCap, headroomMinutes)

@@ -74,7 +74,14 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   `scripts/install-make.sh` if `make` is missing.
 - `make check`: formatting, `go vet`, OpenAPI validation, sqlc drift, oapi-codegen drift,
   `web-check`, `web-e2e-check` (`tsc --noEmit` only, no browser) and tests
-  (failing on any skipped test); must pass before every PR (rule 4).
+  (failing on any skipped test); must pass before every PR (rule 4). CI runs
+  the same `make check` prerequisites in Makefile order as three bounded
+  steps in the single `check` job (`make fmt-check vet`; `make openapi
+  sqlc-check api-check web-check web-e2e-check`; `make test`) with explicit
+  `actions/cache/restore`/`save` for `~/go/pkg/mod` then `~/.cache/go-build`
+  keyed on OS, arch, Go version and `go.mod`/`go.sum` with a prefix
+  restore-key and a main-only bootstrap restore of the old setup-go cache;
+  local `make check` is unchanged.
 - Tests that need Postgres use `pgtest`, the pinned socket-only harness in
   `internal/pgtest` and `internal/pgcluster` (no root, no Docker). Opt in per
   package:

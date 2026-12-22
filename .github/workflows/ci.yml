@@ -28,15 +28,59 @@ jobs:
           cache-dependency-path: |
             web/package-lock.json
             e2e/web/package-lock.json
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - id: setup-go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
+          cache: false
+      - id: go-cache
+        name: Restore Go modules and build cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.setup-go.outputs.go-version }}-
+      # Bootstrap only: setup-go v5 caches GOMODCACHE then GOCACHE with an
+      # exact go.sum key and no restore-keys. actions/cache hashes the raw
+      # path inputs into the cache version and setup-go passes go env's
+      # absolute paths, so use those same absolute runner paths in the same
+      # order to match the old cache version.
+      - name: Bootstrap Go cache from main setup-go cache
+        if: steps.go-cache.outputs.cache-matched-key == '' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            /home/runner/go/pkg/mod
+            /home/runner/.cache/go-build
+          key: setup-go-bootstrap-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            setup-go-${{ runner.os }}-x64-
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ~/.cache/mc/postgres
           key: mc-pg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/pgcluster/pins.go') }}
-      - run: make check
+      - name: Format and vet
+        run: make fmt-check vet
+        timeout-minutes: 10
+      - name: Generated code, API and web checks
+        run: make openapi sqlc-check api-check web-check web-e2e-check
+        timeout-minutes: 10
+      - name: Tests
+        run: make test
         timeout-minutes: 10
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        name: Race
         run: make race
         timeout-minutes: 10
+      - name: Save Go modules and build cache
+        if: success() && steps.go-cache.outputs.cache-hit != 'true'
+        continue-on-error: true # cache outage must not fail the required check
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}

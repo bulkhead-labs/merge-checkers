@@ -177,32 +177,41 @@ func TestS_19_6_DocsAndCICache(t *testing.T) {
 	_, steps := ciCheckJob(t)
 	pinnedCache := regexp.MustCompile(`^actions/cache@[0-9a-f]{40}$`)
 	foundCache := false
-	cacheIndex, checkIndex := -1, -1
+	cacheIndex, firstRunIndex := -1, -1
 	for i, step := range steps {
-		if uses, ok := step["uses"].(string); ok && strings.HasPrefix(uses, "actions/cache") {
-			if !pinnedCache.MatchString(uses) {
-				t.Errorf("actions/cache uses %q, want a 40-hex SHA pin", uses)
-			}
-			with := stringMap(t, step["with"], "jobs.check.steps.with")
-			if path, _ := with["path"].(string); path != "~/.cache/mc/postgres" {
-				t.Errorf("actions/cache path = %v, want ~/.cache/mc/postgres", with["path"])
-			}
-			wantKey := "mc-pg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/pgcluster/pins.go') }}"
-			if key, _ := with["key"].(string); key != wantKey {
-				t.Errorf("actions/cache key = %v, want %s", with["key"], wantKey)
-			}
-			foundCache = true
-			cacheIndex = i
+		if run, ok := step["run"].(string); ok && strings.TrimSpace(run) != "" && firstRunIndex < 0 {
+			firstRunIndex = i
 		}
-		if run, ok := step["run"].(string); ok && strings.TrimSpace(run) == "make check" {
-			checkIndex = i
+		uses, ok := step["uses"].(string)
+		if !ok {
+			continue
 		}
+		action, _, _ := strings.Cut(uses, "@")
+		if action != "actions/cache" {
+			continue
+		}
+		if !pinnedCache.MatchString(uses) {
+			t.Errorf("actions/cache uses %q, want a 40-hex SHA pin", uses)
+		}
+		if foundCache {
+			t.Error("ci.yml has more than one actions/cache step; only the Postgres cache uses it")
+		}
+		with := stringMap(t, step["with"], "jobs.check.steps.with")
+		if path, _ := with["path"].(string); path != "~/.cache/mc/postgres" {
+			t.Errorf("actions/cache path = %v, want ~/.cache/mc/postgres", with["path"])
+		}
+		wantKey := "mc-pg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/pgcluster/pins.go') }}"
+		if key, _ := with["key"].(string); key != wantKey {
+			t.Errorf("actions/cache key = %v, want %s", with["key"], wantKey)
+		}
+		foundCache = true
+		cacheIndex = i
 	}
 	if !foundCache {
 		t.Error("ci.yml has no actions/cache step for the Postgres download cache")
 	}
-	if cacheIndex >= 0 && checkIndex >= 0 && cacheIndex > checkIndex {
-		t.Errorf("actions/cache step (%d) must come before make check (%d)", cacheIndex, checkIndex)
+	if cacheIndex >= 0 && firstRunIndex >= 0 && cacheIndex > firstRunIndex {
+		t.Errorf("actions/cache step (%d) must come before the first run step (%d)", cacheIndex, firstRunIndex)
 	}
 
 	for _, doc := range []struct {
