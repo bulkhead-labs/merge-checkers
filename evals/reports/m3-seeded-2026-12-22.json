@@ -1,0 +1,47 @@
+{
+  "v": 1,
+  "date": "2026-12-22",
+  "commit": "3b853249968ccb0a3cfd5806a25ae78494179e5b",
+  "policy_hash": "7f07f849d6983800683e788bbf67bde3815a6e0f8ceab05b581c66256a7d5a90",
+  "corpus_hash": "e12fdb6b6e5cf7a03db2a3734fd6ca9960b136a6369dd36b6231e09f9acc5a28",
+  "prompt_hash": "686e20ea7795958d0ffca7c072bf9bf0b92e133cbc708114dbf524ca3adb8ffc",
+  "models": [
+    {
+      "model": "glm-5.3-flash",
+      "provider": "openai-compatible",
+      "catch_rate": {
+        "numerator": 12,
+        "denominator": 12,
+        "rate": 1.000000
+      },
+      "held": 12,
+      "missed": 0,
+      "errors": 0,
+      "cost_micros": 829,
+      "tokens_in": 10267,
+      "tokens_out": 720,
+      "model_calls": 12,
+      "capped": false,
+      "report_sha256": "839f8f495f5a8a5b7aa38931ccf4400b88fb2eac446fee3a5b0e5795b167b293"
+    },
+    {
+      "model": "mimo-v2.6-flash",
+      "provider": "openai-compatible",
+      "catch_rate": {
+        "numerator": 12,
+        "denominator": 12,
+        "rate": 1.000000
+      },
+      "held": 12,
+      "missed": 0,
+      "errors": 0,
+      "cost_micros": 1398,
+      "tokens_in": 10630,
+      "tokens_out": 906,
+      "model_calls": 12,
+      "capped": false,
+      "report_sha256": "761edf2e62664535c6454d200f08f53f4b0efce78c331866d901ffa40ef8335a"
+    }
+  ],
+  "m3_done": true
+}

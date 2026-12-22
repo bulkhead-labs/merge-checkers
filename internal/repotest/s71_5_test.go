@@ -46,7 +46,8 @@ func TestS_71_5_EvalDocsAndIsolation(t *testing.T) {
 	}
 	tech := readRepoFile(t, "docs/technical-design.md")
 	for _, want := range []string{
-		"## Evals", "| [Evals](#evals) | In progress |", "#71",
+		"## Evals", "| [Evals](#evals) | Done |", "#71",
+		"evals/reports/m3-seeded-2026-12-22.json", "M3 is Done",
 		"M3 foundation from #71", "Live eval scheduling and artifacts",
 		"Fixture refresh workflow", "internal/eval/", "internal/models/",
 		"Replay, baselines and regressions (PR 2)",

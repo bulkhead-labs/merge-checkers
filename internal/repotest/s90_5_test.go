@@ -1,10 +1,16 @@
 package repotest
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/bulkhead-labs/merge-checkers/internal/checks/firstcheck"
+	"github.com/bulkhead-labs/merge-checkers/internal/eval"
 )
 
 func TestS_90_5_EvalEvidenceDocsAndConfig(t *testing.T) {
@@ -38,17 +44,87 @@ func TestS_90_5_EvalEvidenceDocsAndConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(matches) != 1 || filepath.Base(matches[0]) != "m3-seeded-2026-12-22.json" {
+		t.Fatalf("committed evidence files = %v, want exactly evals/reports/m3-seeded-2026-12-22.json", matches)
+	}
 	for _, path := range matches {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		text := string(raw)
-		for _, forbidden := range []string{"base_url", "http://", "https://", "raw_text", "raw_response", "api_key", "findings"} {
+		for _, forbidden := range []string{"base_url", "http://", "https://", "raw_text", "raw_response", "api_key", "findings", "sk-"} {
 			if strings.Contains(text, forbidden) {
 				t.Errorf("%s contains forbidden evidence field/value %q", path, forbidden)
 			}
 		}
+	}
+
+	// The committed live evidence must non-vacuously validate against the
+	// trusted committed corpus and production prompt reference, with the exact
+	// two open-weight models, 12/12 catch rate, no caps/misses/errors and the
+	// exact report SHA-256s from the operator's local full reports.
+	ref, err := eval.SeededEvidenceReference(filepath.Join(root, "evals", "seeded"))
+	if err != nil {
+		t.Fatalf("SeededEvidenceReference: %v", err)
+	}
+	promptRaw, err := os.ReadFile(filepath.Join(root, "internal", "checks", "firstcheck", "prompt.md"))
+	if err != nil {
+		t.Fatalf("read production prompt: %v", err)
+	}
+	promptSum := sha256.Sum256(promptRaw)
+	promptHash := hex.EncodeToString(promptSum[:])
+	if !bytes.Equal(promptRaw, firstcheck.Prompt()) {
+		t.Error("embedded production prompt differs from internal/checks/firstcheck/prompt.md")
+	}
+	if promptHash != firstcheck.PromptHash() || promptHash != ref.PromptHash || promptHash != "686e20ea7795958d0ffca7c072bf9bf0b92e133cbc708114dbf524ca3adb8ffc" {
+		t.Errorf("production prompt hash = %s, want committed 686e20...", promptHash)
+	}
+	evidencePath := filepath.Join(reportsDir, "m3-seeded-2026-12-22.json")
+	evidence, err := eval.LoadEvidence(evidencePath, ref)
+	if err != nil {
+		t.Fatalf("LoadEvidence(%s): %v", evidencePath, err)
+	}
+	if evidence.V != eval.EvidenceV || evidence.Date != "2026-12-22" ||
+		evidence.Commit != "3b853249968ccb0a3cfd5806a25ae78494179e5b" ||
+		evidence.PolicyHash != "7f07f849d6983800683e788bbf67bde3815a6e0f8ceab05b581c66256a7d5a90" ||
+		evidence.CorpusHash != ref.CorpusHash || evidence.PromptHash != ref.PromptHash ||
+		!evidence.M3Done {
+		t.Errorf("committed evidence header = %+v", evidence)
+	}
+	wantModels := []struct {
+		model, provider, reportSHA256          string
+		costMicros, tokensIn, tokensOut, calls int64
+	}{
+		{"glm-5.3-flash", eval.ModelProviderOpenAICompatible, "839f8f495f5a8a5b7aa38931ccf4400b88fb2eac446fee3a5b0e5795b167b293", 829, 10267, 720, 12},
+		{"mimo-v2.6-flash", eval.ModelProviderOpenAICompatible, "761edf2e62664535c6454d200f08f53f4b0efce78c331866d901ffa40ef8335a", 1398, 10630, 906, 12},
+	}
+	if len(evidence.Models) != len(wantModels) {
+		t.Fatalf("committed evidence models = %d, want %d", len(evidence.Models), len(wantModels))
+	}
+	for i, want := range wantModels {
+		m := evidence.Models[i]
+		if m.Model != want.model || m.Provider != want.provider ||
+			m.CatchRate.Numerator != 12 || m.CatchRate.Denominator != 12 ||
+			m.CatchRate.Rate != eval.Decimal(1_000_000) || m.Held != 12 ||
+			m.Missed != 0 || m.Errors != 0 || m.Capped ||
+			m.CostMicros != want.costMicros || m.TokensIn != want.tokensIn ||
+			m.TokensOut != want.tokensOut || m.ModelCalls != want.calls ||
+			m.ReportSHA256 != want.reportSHA256 {
+			t.Errorf("committed evidence models[%d] = %+v, want model=%s provider=%s cost=%d tokens=%d/%d calls=%d sha=%s",
+				i, m, want.model, want.provider, want.costMicros, want.tokensIn, want.tokensOut, want.calls, want.reportSHA256)
+		}
+	}
+	evidenceRaw, err := os.ReadFile(evidencePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := eval.EncodeEvidenceJSON(evidence, ref)
+	if err != nil {
+		t.Fatalf("EncodeEvidenceJSON: %v", err)
+	}
+	if !bytes.Equal(evidenceRaw, canonical) {
+		t.Error("committed evidence is not canonical strict m3-seeded-evidence-v1 JSON")
 	}
 
 	evalsReadme := readRepoFile(t, filepath.Join("evals", "README.md"))
@@ -60,8 +136,10 @@ func TestS_90_5_EvalEvidenceDocsAndConfig(t *testing.T) {
 		"M3 seeded evidence (S-90-5)",
 		"m3-seeded-evidence-v1",
 		"evals/reports/m3-seeded-<YYYY-MM-DD>.json",
-		"Current blocker",
-		"pending Abdul",
+		"Live evidence committed",
+		"evals/reports/m3-seeded-2026-12-22.json",
+		"glm-5.3-flash",
+		"mimo-v2.6-flash",
 		"do not fabricate",
 		"report_sha256",
 	} {
@@ -69,38 +147,80 @@ func TestS_90_5_EvalEvidenceDocsAndConfig(t *testing.T) {
 			t.Errorf("evals/README.md missing %q", want)
 		}
 	}
+	for _, stale := range []string{"Current blocker:", "pending Abdul's capped key"} {
+		if strings.Contains(evalsReadme, stale) {
+			t.Errorf("evals/README.md still contains stale blocker text %q", stale)
+		}
+	}
+	reportsReadme := readRepoFile(t, filepath.Join("evals", "reports", "README.md"))
+	for _, want := range []string{"m3-seeded-2026-12-22.json", "glm-5.3-flash", "mimo-v2.6-flash", "12/12", "uncapped", "M3 is Done"} {
+		if !strings.Contains(reportsReadme, want) {
+			t.Errorf("evals/reports/README.md missing %q", want)
+		}
+	}
 	evalSpec := readRepoFile(t, filepath.Join("docs", "spec", "eval-report.md"))
 	for _, want := range []string{
 		"structured_output_tier", "anthropic", "m3-seeded-evidence-v1",
-		"models", "report_sha256", "M3 stays In progress",
+		"models", "report_sha256", "M3 is Done",
+		"evals/reports/m3-seeded-2026-12-22.json",
 	} {
 		if !strings.Contains(evalSpec, want) {
 			t.Errorf("docs/spec/eval-report.md missing %q", want)
+		}
+	}
+	for _, stale := range []string{"M3 stays In progress", "currently blocked pending a"} {
+		if strings.Contains(evalSpec, stale) {
+			t.Errorf("docs/spec/eval-report.md still contains stale blocker text %q", stale)
 		}
 	}
 	modelSpec := readRepoFile(t, filepath.Join("docs", "spec", "model-checks.md"))
 	for _, want := range []string{
 		"PR 3 offline eval integration and M3 evidence",
 		"m3-seeded-evidence-v1", "structured_output_tier",
-		"Live-run blocker", "pending Abdul",
+		"Live S-90-5 evidence", "evals/reports/m3-seeded-2026-12-22.json",
+		"glm-5.3-flash", "mimo-v2.6-flash", "M3 is Done",
 		"S-90-5 production policy",
 	} {
 		if !strings.Contains(modelSpec, want) {
 			t.Errorf("docs/spec/model-checks.md missing %q", want)
 		}
 	}
+	for _, stale := range []string{"Live-run blocker:", "pending Abdul"} {
+		if strings.Contains(modelSpec, stale) {
+			t.Errorf("docs/spec/model-checks.md still contains stale blocker text %q", stale)
+		}
+	}
 	tech := readRepoFile(t, "docs/technical-design.md")
 	for _, want := range []string{
-		"| [Models](#model-providers) | In progress |",
-		"| [Evals](#evals) | In progress |",
-		"| M3 | **Model checks:**", "| In progress |",
-		"M3 model checks PR 3 offline part (#90; live evidence pending)",
+		"| [Models](#model-providers) | Done |",
+		"| [Evals](#evals) | Done |",
+		"| M3 | **Model checks:**",
+		"M3 model checks Done: first-check prompt iteration and live S-90-5 seeded evidence (#90)",
 		"m3-seeded-evidence-v1",
-		"Live S-90-5 seeded evidence (blocker, Abdul)",
+		"evals/reports/m3-seeded-2026-12-22.json",
+		"839f8f495f5a8a5b7aa38931ccf4400b88fb2eac446fee3a5b0e5795b167b293",
+		"761edf2e62664535c6454d200f08f53f4b0efce78c331866d901ffa40ef8335a",
 		"first-check-fake.json",
 	} {
 		if !strings.Contains(tech, want) {
 			t.Errorf("docs/technical-design.md missing %q", want)
 		}
+	}
+	foundM3RowDone := false
+	for _, line := range strings.Split(tech, "\n") {
+		if strings.HasPrefix(line, "| M3 | **Model checks:**") {
+			if strings.HasSuffix(strings.TrimSpace(line), "| Done |") &&
+				strings.Contains(line, "evals/reports/m3-seeded-2026-12-22.json") &&
+				strings.Contains(line, "glm-5.3-flash") &&
+				strings.Contains(line, "mimo-v2.6-flash") {
+				foundM3RowDone = true
+			}
+		}
+	}
+	if !foundM3RowDone {
+		t.Error("docs/technical-design.md build order M3 row is not Done with the committed evidence note")
+	}
+	if strings.Contains(tech, "- **Live S-90-5 seeded evidence (blocker, Abdul):**") {
+		t.Error("docs/technical-design.md still has the open live-evidence blocker item")
 	}
 }

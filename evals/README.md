@@ -19,8 +19,9 @@ The `#71` eval framework ships:
   always becoming errors, never passes;
 - the production-prompt offline seeded config
   (`evals/configs/first-check-fake.json`, using the embedded
-  `internal/checks/firstcheck/prompt.md`) and the strict sanitized
-  `m3-seeded-evidence-v1` evidence schema/validator for the M3 live-run record.
+  `internal/checks/firstcheck/prompt.md`), the strict sanitized
+  `m3-seeded-evidence-v1` evidence schema/validator and the committed live
+  evidence `evals/reports/m3-seeded-2026-12-22.json` for the M3 record.
 
 Eval stays read-only and outside the gate: it never opens the gate database,
 never appends events or policies, and never calls GitHub, the signer or the
@@ -254,14 +255,18 @@ which fixes the committed 12-case corpus hash and the production
 `internal/checks/firstcheck/prompt.md` hash); full reports stay local under
 `.mc/eval/` and are never committed.
 
-**Current blocker:** no live evidence file is committed yet. The S-90-5 live
-run needs a capped model key plus two open-weight model endpoints reachable
-from the build VM, and both are pending Abdul. Until that run is recorded, M3
-stays In progress and #90 stays open; do not fabricate evidence from
+**Live evidence committed:** `evals/reports/m3-seeded-2026-12-22.json` records
+the S-90-5 capped seeded runs on two open-weight models, `glm-5.3-flash` and
+`mimo-v2.6-flash` (both 12/12 caught/held, 0 missed/errors, uncapped), after
+the first-check prompt iteration; M3 is Done and #90 closes. The committed
+summary has only the sanitized schema fields (hashes, model ids/providers,
+aggregate counts/costs/rates and full-report SHA-256s); full reports stay
+local under `.mc/eval/` and the worker key stays only in the local sealed SOPS
+bundle, never in git, env or chat; do not fabricate evidence from
 fake/fixture/models or commit keys, base URLs, provider account data, raw
 provider responses or PR text.
 
-Operator procedure once the key and two endpoints are available:
+Operator rerun procedure (also used to produce the committed evidence):
 
 1. Probe each endpoint and record its tier/limits (`mc models probe` as in the
    capability-probe section above). Keep the key in a local worker SOPS file

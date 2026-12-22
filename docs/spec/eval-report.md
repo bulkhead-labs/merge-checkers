@@ -841,9 +841,11 @@ mc eval --set seeded|replay --config FILE [flags]
   procedure in `evals/README.md`; #101 hardens that validator (fixed 12-case
   seeded count, mandatory trusted corpus/prompt reference, distinct
   `invalid_usage` fail-closed error end-to-end) with no product/runner/flow/
-  engine changes. M3 stays In progress and #90 stays open until two
-  open-weight models hold all seeded cases and the live evidence file is
-  committed (pending Abdul's capped key and two open-weight endpoints).
+  engine changes. #90 PR 3 live tunes the production first-check prompt and
+  commits `evals/reports/m3-seeded-2026-12-22.json` from capped seeded runs
+  on two open-weight models (`glm-5.3-flash` and `mimo-v2.6-flash`, both
+  12/12 caught/held, 0 missed/errors, uncapped), so M3 is Done and #90
+  closes.
 
 ## M3 seeded evidence (`m3-seeded-evidence-v1`)
 
@@ -913,7 +915,8 @@ always require the trusted reference, so 1-case/13-case evidence, wrong
 format-valid `corpus_hash`/`prompt_hash` values, evidence built from a
 truncated copy of `evals/seeded` or from an altered temporary `prompt.md`, and
 any hash mismatch against the committed corpus/production prompt are refused.
-`make check` validates any committed evidence file via `LoadEvidence(path,
-ref)`, the independent committed-prompt/corpus hash check and the schema
-rejection table; the live run is operator-run and currently blocked pending a
-capped key and two open-weight endpoints (`evals/README.md`).
+`make check` validates the committed evidence file
+`evals/reports/m3-seeded-2026-12-22.json` via `LoadEvidence(path, ref)`, the
+independent committed-prompt/corpus hash check and the schema rejection
+table; the live seeded evidence is committed (two open-weight models, 12/12
+each, uncapped) and the operator rerun procedure stays in `evals/README.md`.
