@@ -47,6 +47,9 @@ type Options struct {
 	// AuditOrg, when set, makes failure artifact capture run
 	// `mc audit verify --org AuditOrg --dsn <owner DSN>` and save its output.
 	AuditOrg string
+	// ModelScript, when set, is passed to `mc dev --model-script` for the dev
+	// fake model.
+	ModelScript string
 }
 
 var (
@@ -112,13 +115,14 @@ func mcBinary(t testing.TB) string {
 // Stack is a running `mc dev` stack handle. Its File changes across Restart
 // because ports can change.
 type Stack struct {
-	t        testing.TB
-	bin      string
-	root     string
-	name     string
-	roles    []string
-	env      []string
-	auditOrg string
+	t           testing.TB
+	bin         string
+	root        string
+	name        string
+	roles       []string
+	env         []string
+	auditOrg    string
+	modelScript string
 
 	mu        sync.Mutex
 	sf        *devstack.StackFile
@@ -168,23 +172,24 @@ func StartStack(t testing.TB, opts Options) *Stack {
 	}
 	sweepStale(root, bin)
 
-	cmd, done, stderr, sf, inviteURL, err := startDev(bin, root, name, opts.Roles, opts.Env)
+	cmd, done, stderr, sf, inviteURL, err := startDev(bin, root, name, opts.Roles, opts.Env, opts.ModelScript)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := &Stack{
-		t:         t,
-		bin:       bin,
-		root:      root,
-		name:      name,
-		roles:     append([]string(nil), opts.Roles...),
-		env:       append([]string(nil), opts.Env...),
-		auditOrg:  opts.AuditOrg,
-		sf:        sf,
-		inviteURL: inviteURL,
-		cmd:       cmd,
-		done:      done,
-		stderr:    stderr,
+		t:           t,
+		bin:         bin,
+		root:        root,
+		name:        name,
+		roles:       append([]string(nil), opts.Roles...),
+		env:         append([]string(nil), opts.Env...),
+		auditOrg:    opts.AuditOrg,
+		modelScript: opts.ModelScript,
+		sf:          sf,
+		inviteURL:   inviteURL,
+		cmd:         cmd,
+		done:        done,
+		stderr:      stderr,
 	}
 	if inviteURL != "" {
 		s.AddRedactSecret(inviteURL)
@@ -199,8 +204,11 @@ func StartStack(t testing.TB, opts Options) *Stack {
 	return s
 }
 
-func startDev(bin, root, name string, roles, env []string) (*exec.Cmd, chan error, *bytes.Buffer, *devstack.StackFile, string, error) {
+func startDev(bin, root, name string, roles, env []string, modelScript string) (*exec.Cmd, chan error, *bytes.Buffer, *devstack.StackFile, string, error) {
 	args := []string{"dev", "--name", name}
+	if modelScript != "" {
+		args = append(args, "--model-script", modelScript)
+	}
 	if roles != nil {
 		if len(roles) == 0 {
 			args = append(args, "--roles", "none")
@@ -313,9 +321,9 @@ func (s *Stack) Kill9() {
 func (s *Stack) Restart(t testing.TB) {
 	t.Helper()
 	s.mu.Lock()
-	bin, root, name, roles, env := s.bin, s.root, s.name, s.roles, s.env
+	bin, root, name, roles, env, modelScript := s.bin, s.root, s.name, s.roles, s.env, s.modelScript
 	s.mu.Unlock()
-	cmd, done, stderr, sf, inviteURL, err := startDev(bin, root, name, roles, env)
+	cmd, done, stderr, sf, inviteURL, err := startDev(bin, root, name, roles, env, modelScript)
 	if err != nil {
 		t.Fatal(err)
 	}

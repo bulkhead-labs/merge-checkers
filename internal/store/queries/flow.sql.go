@@ -12,6 +12,39 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countRecentRunsForPR = `-- name: CountRecentRunsForPR :one
+SELECT count(*)::bigint
+FROM public.runs r
+JOIN public.decisions d ON d.org_id = r.org_id AND d.decision_id = r.decision_id
+JOIN public.events e ON e.org_id = r.org_id AND e.seq = r.seq
+WHERE r.org_id = $1
+  AND lower(d.repo) = lower($2::text)
+  AND d.pr = $3::bigint
+  AND r.check_id = $4::text
+  AND e.at >= $5::timestamptz
+`
+
+type CountRecentRunsForPRParams struct {
+	OrgID   string
+	Column2 string
+	Column3 int64
+	Column4 string
+	Column5 time.Time
+}
+
+func (q *Queries) CountRecentRunsForPR(ctx context.Context, arg CountRecentRunsForPRParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countRecentRunsForPR,
+		arg.OrgID,
+		arg.Column2,
+		arg.Column3,
+		arg.Column4,
+		arg.Column5,
+	)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const getDecisionByID = `-- name: GetDecisionByID :one
 SELECT org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
        class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq
@@ -696,4 +729,26 @@ func (q *Queries) PolicyVersionOrgs(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const sumRecentRunCostForCheck = `-- name: SumRecentRunCostForCheck :one
+SELECT COALESCE(SUM(r.cost_micros), 0)::bigint
+FROM public.runs r
+JOIN public.events e ON e.org_id = r.org_id AND e.seq = r.seq
+WHERE r.org_id = $1
+  AND r.check_id = $2::text
+  AND e.at >= $3::timestamptz
+`
+
+type SumRecentRunCostForCheckParams struct {
+	OrgID   string
+	Column2 string
+	Column3 time.Time
+}
+
+func (q *Queries) SumRecentRunCostForCheck(ctx context.Context, arg SumRecentRunCostForCheckParams) (int64, error) {
+	row := q.db.QueryRow(ctx, sumRecentRunCostForCheck, arg.OrgID, arg.Column2, arg.Column3)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }

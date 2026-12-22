@@ -73,6 +73,11 @@ type Config struct {
 	// ProvisionServe, when set and Roles includes serve, seals a fresh app
 	// webhook secret before serve starts.
 	ProvisionServe func(ctx context.Context, req ProvisionRequest) error
+	// ProvisionWorker, when set and Roles includes worker, seals a fresh
+	// worker model key and age identity before the worker starts.
+	ProvisionWorker func(ctx context.Context, req ProvisionRequest) error
+	// ModelScript, when set, is passed to the fake model child as --script.
+	ModelScript string
 	// AfterServe, when set and Roles includes serve, runs after serve is ready
 	// (mc dev points ghfake's App hook at serve here).
 	AfterServe func(ctx context.Context, req AfterServeRequest) error
@@ -348,6 +353,40 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 		return fmt.Errorf("write ghfake control token file: %w", err)
 	}
 
+	var modelInfo *ServiceInfo
+	if hasRole(roles, "worker") {
+		modelPort, perr := alloc.alloc("model")
+		if perr != nil {
+			token = ""
+			return perr
+		}
+		modelSpec := childSpec{
+			name:      "model",
+			service:   "model",
+			exe:       exe,
+			needsPort: true,
+			port:      modelPort,
+			argsForPort: func(port int) []string {
+				args := []string{"dev", "model", "--addr", fmt.Sprintf("127.0.0.1:%d", port)}
+				if cfg.ModelScript != "" {
+					args = append(args, "--script", cfg.ModelScript)
+				}
+				return args
+			},
+			envForPort: func(int) []string { return base },
+			env:        base,
+			timeout:    defaultStartTimeout,
+			listen:     true,
+		}
+		mc, merr := startChild(ctx, stackDir, modelSpec, alloc, grace)
+		if merr != nil {
+			token = ""
+			return merr
+		}
+		started = append(started, mc)
+		modelInfo = &ServiceInfo{URL: mc.ready.URL}
+	}
+
 	var appID string
 	if hasRole(roles, "signer") {
 		if cfg.Provision == nil {
@@ -372,6 +411,18 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 			return err
 		}
 	}
+	if hasRole(roles, "worker") && cfg.ProvisionWorker != nil {
+		if err := cfg.ProvisionWorker(ctx, ProvisionRequest{
+			StackDir:     stackDir,
+			GhfakeAPIURL: gh.ready.APIURL,
+			ControlToken: token,
+			AppID:        appID,
+		}); err != nil {
+			token = ""
+			return fmt.Errorf("provision worker secrets: %w", err)
+		}
+	}
+
 	if hasRole(roles, "serve") && cfg.ProvisionServe != nil {
 		if err := cfg.ProvisionServe(ctx, ProvisionRequest{
 			StackDir:     stackDir,
@@ -397,6 +448,10 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 			s.GitHubAppID = appID
 		} else {
 			s.DatabaseURL = appDatabaseURL
+		}
+		if role == "worker" {
+			s.SecretsDir = filepath.Join(stackDir, secretsDirName)
+			s.AgeIdentityFile = filepath.Join(stackDir, keysDirName, "worker.agekey")
 		}
 		if role == "serve" {
 			s.SecretsDir = filepath.Join(stackDir, secretsDirName)
@@ -506,6 +561,7 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 		},
 		App:    appInfo,
 		Signer: signerInfo,
+		Model:  modelInfo,
 		AppID:  appID,
 	}
 	if err := writeStack(stackDir, sf); err != nil {

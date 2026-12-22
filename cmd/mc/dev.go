@@ -25,6 +25,7 @@ func runDev(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	name := fs.String("name", "dev", "stack name under .mc/")
 	rolesFlag := fs.String("roles", defaultDevRoles, "comma-separated roles: serve,worker,signer or none")
+	modelScript := fs.String("model-script", "", "fakemodel-script-v1 JSON file for the dev fake model")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -45,14 +46,16 @@ func runDev(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	cfg := devstack.Config{
-		Root:           root,
-		Name:           *name,
-		Roles:          roles,
-		Provision:      provisionDevSigner,
-		ProvisionServe: provisionDevAppSecret,
-		AfterServe:     afterServeReady,
-		Bootstrap:      provisionDevBootstrap,
-		Executable:     "",
+		Root:            root,
+		Name:            *name,
+		Roles:           roles,
+		Provision:       provisionDevSigner,
+		ProvisionServe:  provisionDevAppSecret,
+		ProvisionWorker: provisionDevWorkerSecret,
+		AfterServe:      afterServeReady,
+		Bootstrap:       provisionDevBootstrap,
+		ModelScript:     *modelScript,
+		Executable:      "",
 	}
 	if err := devstack.Run(ctx, cfg, stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "mc dev: %v\n", err)

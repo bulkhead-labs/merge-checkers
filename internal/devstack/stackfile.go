@@ -34,6 +34,7 @@ type StackFile struct {
 	Ghfake      GhfakeInfo   `json:"ghfake"`
 	App         *ServiceInfo `json:"app,omitempty"`
 	Signer      *ServiceInfo `json:"signer,omitempty"`
+	Model       *ServiceInfo `json:"model,omitempty"`
 	AppID       string       `json:"app_id,omitempty"`
 }
 

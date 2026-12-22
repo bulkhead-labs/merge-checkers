@@ -278,6 +278,21 @@ func (e PersonRole) Valid() bool {
 	}
 }
 
+// Defines values for PolicyCapabilityProfileRefusals.
+const (
+	PolicyCapabilityProfileRefusalsError PolicyCapabilityProfileRefusals = "error"
+)
+
+// Valid indicates whether the value is a known member of the PolicyCapabilityProfileRefusals enum.
+func (e PolicyCapabilityProfileRefusals) Valid() bool {
+	switch e {
+	case PolicyCapabilityProfileRefusalsError:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PolicyChangeActionType.
 const (
 	PolicyChange PolicyChangeActionType = "policy.change"
@@ -287,6 +302,24 @@ const (
 func (e PolicyChangeActionType) Valid() bool {
 	switch e {
 	case PolicyChange:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PolicyCheckKind.
+const (
+	Llm  PolicyCheckKind = "llm"
+	Rule PolicyCheckKind = "rule"
+)
+
+// Valid indicates whether the value is a known member of the PolicyCheckKind enum.
+func (e PolicyCheckKind) Valid() bool {
+	switch e {
+	case Llm:
+		return true
+	case Rule:
 		return true
 	default:
 		return false
@@ -305,6 +338,24 @@ func (e PolicyCheckMode) Valid() bool {
 	case PolicyCheckModeAdvisory:
 		return true
 	case PolicyCheckModeRequired:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PolicyModelEndpointProvider.
+const (
+	Anthropic        PolicyModelEndpointProvider = "anthropic"
+	OpenaiCompatible PolicyModelEndpointProvider = "openai-compatible"
+)
+
+// Valid indicates whether the value is a known member of the PolicyModelEndpointProvider enum.
+func (e PolicyModelEndpointProvider) Valid() bool {
+	switch e {
+	case Anthropic:
+		return true
+	case OpenaiCompatible:
 		return true
 	default:
 		return false
@@ -1018,6 +1069,18 @@ type PersonSummary struct {
 	PersonId    string `json:"person_id"`
 }
 
+// PolicyCapabilityProfile Capability profile copied into the policy from model-profile-v1.
+type PolicyCapabilityProfile struct {
+	// ReasoningOutput Reasoning output observations from the capability probe.
+	ReasoningOutput      PolicyReasoningOutput           `json:"reasoning_output"`
+	Refusals             PolicyCapabilityProfileRefusals `json:"refusals"`
+	StructuredOutputTier int                             `json:"structured_output_tier"`
+	V                    int                             `json:"v"`
+}
+
+// PolicyCapabilityProfileRefusals defines model for PolicyCapabilityProfile.Refusals.
+type PolicyCapabilityProfileRefusals string
+
 // PolicyChangeAction defines model for PolicyChangeAction.
 type PolicyChangeAction struct {
 	// Policy Mirrors engine.Policy JSON plus the optional governance block.
@@ -1032,9 +1095,18 @@ type PolicyChangeActionType string
 type PolicyCheck struct {
 	ClassWeights *map[string]int `json:"class_weights"`
 	Id           string          `json:"id"`
-	Mode         PolicyCheckMode `json:"mode"`
-	Weight       int             `json:"weight"`
+
+	// Kind Check kind; omitted or rule is a rule check, llm is a model check.
+	Kind *PolicyCheckKind `json:"kind,omitempty"`
+
+	// Llm Model-check configuration attached to a PolicyCheck with kind llm.
+	Llm    *PolicyLLMCheck `json:"llm,omitempty"`
+	Mode   PolicyCheckMode `json:"mode"`
+	Weight int             `json:"weight"`
 }
+
+// PolicyCheckKind Check kind; omitted or rule is a rule check, llm is a model check.
+type PolicyCheckKind string
 
 // PolicyCheckMode defines model for PolicyCheck.Mode.
 type PolicyCheckMode string
@@ -1049,8 +1121,11 @@ type PolicyDocument struct {
 	// fields or zero values disable the delay / let implementation defaults
 	// and #58 tune them.
 	Governance *PolicyGovernance `json:"governance,omitempty"`
-	Release    PolicyReleaseRule `json:"release"`
-	Repos      *[]string         `json:"repos,omitempty"`
+
+	// Models Optional model endpoints referenced by LLM checks; omitted when empty so existing policy hashes stay unchanged.
+	Models     *map[string]PolicyModelEndpoint `json:"models,omitempty"`
+	Release    PolicyReleaseRule               `json:"release"`
+	Repos      *[]string                       `json:"repos,omitempty"`
 	Thresholds struct {
 		Ordinary   PolicyThresholds `json:"ordinary"`
 		Privileged PolicyThresholds `json:"privileged"`
@@ -1069,6 +1144,77 @@ type PolicyGovernance struct {
 	EnrollmentDelaySeconds *int      `json:"enrollment_delay_seconds,omitempty"`
 }
 
+// PolicyLLMCheck Model-check configuration attached to a PolicyCheck with kind llm.
+type PolicyLLMCheck struct {
+	// Fallback Anthropic server-side fallback; refused for openai-compatible.
+	Fallback        *bool `json:"fallback,omitempty"`
+	MaxCostMicros   int   `json:"max_cost_micros"`
+	MaxInputBytes   int   `json:"max_input_bytes"`
+	MaxOutputTokens int   `json:"max_output_tokens"`
+
+	// Model Key in PolicyDocument.models.
+	Model string `json:"model"`
+
+	// Prompt Exact instruction text; valid UTF-8, no NUL, at most 16 KiB.
+	Prompt string `json:"prompt"`
+
+	// RateLimit Rolling per-(repo, PR, check) run limit for a model check.
+	RateLimit PolicyRateLimit `json:"rate_limit"`
+
+	// SpendCap Rolling per-(org, check) spend cap in micros for a model check.
+	SpendCap       PolicySpendCap `json:"spend_cap"`
+	TimeoutSeconds int            `json:"timeout_seconds"`
+}
+
+// PolicyModelEndpoint One entry in PolicyDocument.models; key_name names a worker SOPS secret, never the value.
+type PolicyModelEndpoint struct {
+	// BaseUrl Explicit endpoint base URL; HTTPS, or loopback HTTP only, with no userinfo, query, fragment or metadata/link-local host.
+	BaseUrl string `json:"base_url"`
+
+	// Capability Capability profile copied into the policy from model-profile-v1.
+	Capability PolicyCapabilityProfile `json:"capability"`
+
+	// KeyName Worker SOPS key name, never the key value.
+	KeyName string `json:"key_name"`
+
+	// Limits Operator-declared model token limits.
+	Limits PolicyModelLimits `json:"limits"`
+
+	// Model Provider model identifier.
+	Model string `json:"model"`
+
+	// Price Integer price in micros per million input and output tokens.
+	Price    PolicyPrice                 `json:"price"`
+	Provider PolicyModelEndpointProvider `json:"provider"`
+}
+
+// PolicyModelEndpointProvider defines model for PolicyModelEndpoint.Provider.
+type PolicyModelEndpointProvider string
+
+// PolicyModelLimits Operator-declared model token limits.
+type PolicyModelLimits struct {
+	ContextTokens   int `json:"context_tokens"`
+	MaxOutputTokens int `json:"max_output_tokens"`
+}
+
+// PolicyPrice Integer price in micros per million input and output tokens.
+type PolicyPrice struct {
+	InputMicrosPerMtok  int `json:"input_micros_per_mtok"`
+	OutputMicrosPerMtok int `json:"output_micros_per_mtok"`
+}
+
+// PolicyRateLimit Rolling per-(repo, PR, check) run limit for a model check.
+type PolicyRateLimit struct {
+	Runs          int `json:"runs"`
+	WindowSeconds int `json:"window_seconds"`
+}
+
+// PolicyReasoningOutput Reasoning output observations from the capability probe.
+type PolicyReasoningOutput struct {
+	ReasoningContent bool `json:"reasoning_content"`
+	ThinkTags        bool `json:"think_tags"`
+}
+
 // PolicyReleaseRule defines model for PolicyReleaseRule.
 type PolicyReleaseRule struct {
 	Aaguids             []string `json:"aaguids"`
@@ -1079,6 +1225,12 @@ type PolicyReleaseRule struct {
 	// RequestTtlSeconds Optional release request lifetime in seconds; omitted or zero uses the 3600 second default.
 	RequestTtlSeconds *int `json:"request_ttl_seconds,omitempty"`
 	Required          int  `json:"required"`
+}
+
+// PolicySpendCap Rolling per-(org, check) spend cap in micros for a model check.
+type PolicySpendCap struct {
+	Micros        int `json:"micros"`
+	WindowSeconds int `json:"window_seconds"`
 }
 
 // PolicyThresholds defines model for PolicyThresholds.

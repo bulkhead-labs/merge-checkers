@@ -255,6 +255,33 @@ rules as the facts above.
   stable code such as `rule_error`, `invalid_outcome`, `no_implementation`,
   `check_panic`, `infra_fault` or `run_lost`. Rules leave `provider` and
   `model` empty and cost/tokens zero.
+- **LLM checks (M3 PR 2):** for a check with `kind: "llm"`, `provider` is the
+  configured `openai-compatible` or `anthropic` provider, `model` is the
+  configured model id or the model that actually answered (Anthropic
+  server-side fallback), `cost_micros`/`tokens_in`/`tokens_out` sum every
+  adapter attempt that carried usage (failed, refused and repaired attempts
+  included) with the shared integer `CostMicros` formula, and `output` is the
+  digest of the canonical JCS `llm-run-output-v1` record (streamed raw and
+  reasoning text, verdict or null, error code, provider/model/capability tier
+  and attempts; see [`docs/spec/model-checks.md`](model-checks.md)). LLM
+  `error` codes are the closed set `model_key_unavailable`,
+  `model_config_invalid`, `input_unreadable`, `input_invalid`,
+  `input_too_large`, `rate_limited`, `spend_cap_exceeded`, `model_timeout`,
+  `provider_fault`, `auth_failed`, `refusal`, `invalid_output`,
+  `usage_missing`, `response_too_large`, `model_runner_unavailable`,
+  `canceled` (and `check_panic`/`infra_fault` for the existing panic/River
+  fault path). Every LLM error outcome is an `error` verdict and never passes.
+- **`attempts` for LLM checks:** `attempts` is the total number of model
+  request attempts made by the check run (initial + infrastructure retry +
+  repair retry; adapter-internal retries are disabled so the maximum is 3).
+  Because the `runs` projection constrains `attempts >= 1` and PR 2 adds no
+  migration, a model check that fails before sending any request (missing key,
+  pre-call rate/spend cap, unreadable/oversized/invalid input, missing model
+  runner) records `attempts: 1` in both `run.recorded` and the
+  `llm-run-output-v1` record; rule checks keep the existing River attempt
+  meaning. DB/blob infrastructure faults still return to River for its one
+  retry and record `infra_fault` on attempt 2, while provider/input/cap faults
+  are error verdicts recorded directly.
 
 ### `decision.recorded`
 

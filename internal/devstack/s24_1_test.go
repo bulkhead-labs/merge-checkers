@@ -198,8 +198,8 @@ func TestS_24_4_EnvAllowlistNoSecretsAndSignerSettings(t *testing.T) {
 	}
 
 	records := readRunPidRecords(t, stackDir)
-	if len(records) != 4 {
-		t.Errorf("pidfile children = %d, want 4 (ghfake, serve, worker, signer)", len(records))
+	if len(records) != 5 {
+		t.Errorf("pidfile children = %d, want 5 (ghfake, model, serve, worker, signer)", len(records))
 	}
 	allPids := map[string]int{}
 	for name, rec := range records {
@@ -306,21 +306,30 @@ func TestS_24_4_EnvAllowlistNoSecretsAndSignerSettings(t *testing.T) {
 			}
 			continue
 		}
+		if name == "worker" {
+			if !contains(text, "MC_AGE_IDENTITY_FILE="+filepath.Join(stackDir, "keys", "worker.agekey")) {
+				t.Errorf("worker missing its worker age identity setting")
+			}
+			if contains(text, "signer.agekey") || contains(text, "app.agekey") {
+				t.Errorf("worker received another role's identity")
+			}
+			continue
+		}
 		if contains(text, "MC_AGE_IDENTITY_FILE=") {
-			t.Errorf("%s received MC_AGE_IDENTITY_FILE; only serve and signer should", name)
+			t.Errorf("%s received MC_AGE_IDENTITY_FILE; only serve, worker and signer should", name)
 		}
 	}
 
 	// The state directory holds no secret markers except the allow-listed
 	// age identity file, which is mode 0600.
 	findings, err := secrets.ScanDir(stackDir, func(rel, pattern string) bool {
-		return rel == "keys/signer.agekey" && pattern == secrets.PatternAgeSecretKey
+		return (rel == "keys/signer.agekey" || rel == "keys/worker.agekey") && pattern == secrets.PatternAgeSecretKey
 	})
 	if err != nil {
 		t.Fatalf("ScanDir: %v", err)
 	}
 	for _, f := range findings {
-		if f.Path == "keys/signer.agekey" && f.Pattern == secrets.PatternAgeSecretKey {
+		if (f.Path == "keys/signer.agekey" || f.Path == "keys/worker.agekey") && f.Pattern == secrets.PatternAgeSecretKey {
 			continue
 		}
 		t.Errorf("secret marker in state dir: %s (%s)", f.Path, f.Pattern)

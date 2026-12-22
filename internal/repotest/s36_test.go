@@ -101,8 +101,11 @@ func TestS_36_1_TokenAdminBoundaryAndNoTokenInSpec(t *testing.T) {
 		schema, _ := rawSchema.(map[string]any)
 		props, _ := schema["properties"].(map[string]any)
 		for prop := range props {
-			// tokens_in/tokens_out are LLM usage counters, not API tokens.
-			if prop != "tokens_in" && prop != "tokens_out" && strings.Contains(strings.ToLower(prop), "token") {
+			// tokens_in/tokens_out are LLM usage counters, not API tokens;
+			// context_tokens/max_output_tokens are model token limits.
+			llmLimitProp := (name == "PolicyModelLimits" || name == "PolicyLLMCheck") &&
+				(prop == "context_tokens" || prop == "max_output_tokens")
+			if prop != "tokens_in" && prop != "tokens_out" && !llmLimitProp && strings.Contains(strings.ToLower(prop), "token") {
 				if prop == "invite_token" && allowInviteTokenProps[name] {
 					continue
 				}

@@ -255,9 +255,10 @@ func TestS_71_5_EvalDocsAndIsolation(t *testing.T) {
 			if imp == module+"internal/models" {
 				allowed := rel == "internal/eval/real.go" || rel == "internal/eval/model.go" ||
 					rel == "internal/eval/config.go" || rel == "internal/eval/runner.go" ||
-					rel == "cmd/mc/models.go"
+					rel == "cmd/mc/models.go" || rel == "cmd/mc/worker.go" ||
+					rel == "internal/checks/modelcheck/run.go"
 				if !allowed {
-					t.Errorf("%s imports internal/models; only internal/eval and cmd/mc/models.go may use the seam", rel)
+					t.Errorf("%s imports internal/models; only internal/eval, modelcheck and the model CLI/worker seam may use it", rel)
 				}
 			}
 		}

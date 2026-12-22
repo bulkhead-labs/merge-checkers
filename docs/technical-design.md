@@ -18,8 +18,8 @@ v0.1 is designed and its M1 walking skeleton, M2 keys and the #71 eval framework
 | [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE + JSON events, PR/decision/content read endpoints, full M2 `/v1` contract (23 operations, 21 backed incl. discoverable sign-in, sessions, four public enrollment operations, three release-request operations (#56), four proposal operations (#58), `listKeys` and read-only `getPRContent` (#59), bearer+session principals, CSRF/exact Origin, 2 `501 not_implemented` stubs), host-only `mc token` CLI, MCP read and propose; keys never via token |
 | [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake with ingest reads, trees/blobs, reviews, file cap and rate refusal, GitHub App user sign-in (OAuth + PKCE, `GET /user`, revoke), enrollment GitHub link via `MC_GITHUB_WEB_URL` and app OAuth secrets (#54), doctor report; `mc demo` built from a checkout |
 | [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, release bound to one commit; key event model, projections and `key-events` spec built (#53); signer `WebAuthnVerifier` and release assertion facts built (#57), shared with the app in `internal/release` (#56); discoverable WebAuthn sign-in, bounded single-use challenges, sessions, CSRF and kind-aware principals built (#55); bootstrap/enrollment built (#54): `mc init keys` and `mc dev` localhost bootstrap, hashed one-time invites, GitHub App OAuth link, first key zero delay and first policy seed, later keys with existing key or admin quorum, configurable enrollment delay, ES256/P-256 only; release requests and approvals built (#56): policy clock `release.request_ttl_seconds` (default 3600), app-only `release.requested` + `release_requests`, one `credential.asserted` + one `release.recorded` per approval, counter regression refused, nonce replay conflict, shared verifier and engine policy precheck; settings/key proposals built (#58): typed signed `engine.ProposalAction`, server-recomputed digest and defensive display, app-only `proposal.created`/`approved`/`applied`/`superseded` + `proposals`/`proposal_approvals`, admin-quorum approvals with session + fresh assertion, policy-clock lifetime, `applies_at` delay with atomic apply and periodic River `proposals.sweep`; offline FIDO MDS3 attestation verification and AAGUID allowlist enrollment gate built (#61): app-only stdlib-only `internal/mds3` (no `net/http`, no committed FIDO data), operator-bundled BLOB at `MC_MDS3_METADATA` verified against pinned GlobalSign Root R46, strict JWS/`nextUpdate`/status checks, direct packed x5c chain/AAGUID-extension verification, policy-gated `attestation: direct` creation options and fail-closed `403 forbidden` enrollment refusals with no events; browser WebAuthn wrapper and text-only sign-in, enroll, My keys, Holds, PR detail, release confirmation and proposal approval UI (#59); bootstrap first-policy approver seeded with the first person id (#60) and M2 browser e2e S-60-1..4 with real UI and virtual authenticator |
-| [Models](#model-providers) | In progress | OpenAI-compatible (open weights first) and Anthropic; PR 1 of #90 landed the shared adapters (`Complete` with structured tiers 1/2/3, reasoning stripping, refusals, one bounded infrastructure retry, 1 MiB response and 4/8 MiB request caps, shared `CostMicros`), shared transport/secret safety (`KeySource`/`Secret`, URL guards, no redirects/env proxy, TLS 1.2+), the official Anthropic SDK adapter with optional server-side fallback, `mc models probe` + strict deterministic `model-profile-v1`, and `internal/models/fakemodel` (`fakemodel-script-v1`, OpenAI-compatible and minimal Anthropic handlers, request-capture redaction); policy/engine/flow/API/DB/UI/MCP/signer are unchanged until PR 2 |
-| [Evals](#evals) | In progress | #71 complete (PR 1, PR 2, PR 3): strict seeded corpus in `evals/seeded/` (12 sanitised cases across all five classes) with deterministic hashes/identities, `eval-config-v1`, rule checks via `checks.DefaultRegistry()`/`checks.MapOutcome`, `changeclass.Classify`, canonical `facts.PRSnapshot`/`facts.NewSubject` and `prinput.Manifest` input, sealed `eval.CheckRunner`, untrusted tagged prompt envelope and strict `verdict-v1` (fresh random per-request tag in real mode), fake and fixture models, deterministic `eval-report-v1` JSON/Markdown, `mc eval --set seeded`; read-only local replay over public open-source git mirrors (`evals/replay/repos.json` `replay-repos-v1` allowlist, `replay-set-v1` manifests, safe mirror resolution, ingest-shaped snapshot/diff/base files/symlinks, `--mirrors`, `--max-cases`, `--set replay`), `scripts/eval-replay-fetch.sh`, per-check/per-model false positives, deterministic `eval-baseline-v1` save/compare (`--baseline`, `--save-baseline`, `--budgets`), comparison/regressions and budget enforcement; capped `openai-compatible` real mode through the narrow `internal/models` client, worker SOPS key loading in `cmd/mc` (`--secrets-dir`, `--age-identity-file`; env/plaintext refused; zeroed), required `price` + integer cost helper, positive call/cost/rate/timeout caps with retries counted, 1 MiB response cap, loopback `httptest` + `sopsagetest` tests; live nightly runs/artifacts still wait for M4 (M3 owns Anthropic, capability probe, production prompt/checks, weights/thresholds and fake HTTP model server) |
+| [Models](#model-providers) | In progress | OpenAI-compatible (open weights first) and Anthropic; PR 1 of #90 landed the shared adapters (`Complete` with structured tiers 1/2/3, reasoning stripping, refusals, one bounded infrastructure retry, 1 MiB response and 4/8 MiB request caps, shared `CostMicros`), shared transport/secret safety (`KeySource`/`Secret`, URL guards, no redirects/env proxy, TLS 1.2+), the official Anthropic SDK adapter with optional server-side fallback, `mc models probe` + strict deterministic `model-profile-v1`, and `internal/models/fakemodel` (`fakemodel-script-v1`, OpenAI-compatible and minimal Anthropic handlers, request-capture redaction); PR 2 adds additive hash-preserving policy `Models`/`Check.Kind`/`Check.LLM` + pure validation, OpenAPI/TS schema regen, the production `first-check` prompt, shared pure `internal/llmcheck` (envelope, strict `verdict-v1`, canonical `llm-run-output-v1`, imported by eval), `internal/checks/modelcheck` (fresh tags, one infra + one repair retry, max 3 requests, per-attempt cost/tokens, panic/error fail closed), checkrun/flow dispatch with verified manifest/blob loading, per-run worst-case/post cost cap and rolling spend cap/per-PR rate limits (new read queries, no migration), `mc worker` SOPS worker-key loading (`MC_SECRETS_DIR`/`MC_AGE_IDENTITY_FILE` both-or-neither, missing source fail-closed `model_key_unavailable`, 6-min job timeout/7-min rescue), and `mc dev` fake model process + sealed worker secret + additive `model` in stack.json; PR 3 still owns the seeded real-model evidence |
+| [Evals](#evals) | In progress | #71 complete (PR 1, PR 2, PR 3): strict seeded corpus in `evals/seeded/` (12 sanitised cases across all five classes) with deterministic hashes/identities, `eval-config-v1`, rule checks via `checks.DefaultRegistry()`/`checks.MapOutcome`, `changeclass.Classify`, canonical `facts.PRSnapshot`/`facts.NewSubject` and `prinput.Manifest` input, sealed `eval.CheckRunner`, untrusted tagged prompt envelope and strict `verdict-v1` (fresh random per-request tag in real mode), fake and fixture models, deterministic `eval-report-v1` JSON/Markdown, `mc eval --set seeded`; read-only local replay over public open-source git mirrors (`evals/replay/repos.json` `replay-repos-v1` allowlist, `replay-set-v1` manifests, safe mirror resolution, ingest-shaped snapshot/diff/base files/symlinks, `--mirrors`, `--max-cases`, `--set replay`), `scripts/eval-replay-fetch.sh`, per-check/per-model false positives, deterministic `eval-baseline-v1` save/compare (`--baseline`, `--save-baseline`, `--budgets`), comparison/regressions and budget enforcement; capped `openai-compatible` real mode through the narrow `internal/models` client, worker SOPS key loading in `cmd/mc` (`--secrets-dir`, `--age-identity-file`; env/plaintext refused; zeroed), required `price` + integer cost helper, positive call/cost/rate/timeout caps with retries counted, 1 MiB response cap, loopback `httptest` + `sopsagetest` tests; live nightly runs/artifacts still wait for M4; PR 2 of #90 moved the shared untrusted envelope and strict `verdict-v1` decoder to pure `internal/llmcheck` (eval imports it with unchanged behavior/report) while M3 still owns the seeded real-model evidence (PR 3) |
 | [Secrets and boot](#secrets-and-boot) | In progress | SOPS files per service; TPM unattended, passphrase sealed |
 | [Deployment](#deployment) | Planned | compose, locked-down networks, optional gVisor |
 | [Build pipeline](#build-pipeline-and-the-iteration-loop) | In progress | a dedicated build VM, a worktree per task; offline loops; `mc demo` and the `make e2e` stack loop for M1 and M2 built (local); `web-check` and `web-e2e-check` with pinned Node in the existing CI job; `make e2e` builds the Vite UI (`web`) and runs Playwright browser tests (S-52 harness, S-54 enrollment and S-60 M2 release/new push/backup flags/quorum/proposal approval) local until M4; nightly real GitHub |
@@ -319,18 +319,24 @@ posts a pass only for a decision it recomputes itself.
     snapshot records nothing (no decision, so the required check stays
     missing).
   - **`check.run`** loads the decision and the exact snapshot event by
-    `snapshot_seq` (re-verifying hash, writer and strict payload), runs the
-    registry's runner over the snapshot, stores the raw output blob and
-    appends `run.recorded` and `verdict.recorded` (kind `pass`, `deny`, `grey`
-    or `error`; `at` is the log clock in Unix seconds) plus
-    `decision.combine` in one transaction. A rule outcome not recognised
-    (including empty) is an `error` verdict (`invalid_outcome`); an
-    unregistered check is `no_implementation`; a panic is `check_panic`; a
-    rule's own `error` is a verdict and is never retried. An infrastructure
-    fault (runner error, database or blob failure) returns to River for one
-    retry (`MaxAttempts = 2`); on attempt 2 it records an `infra_fault` error
-    verdict and completes. Error never passes and a missing verdict never
-    passes.
+    `snapshot_seq` (re-verifying hash, writer and strict payload), loads the
+    decision's policy by hash, dispatches rule checks to the registry's runner
+    over the snapshot and `kind: "llm"` checks to the injected
+    `checks.ModelRunner` (`internal/checks/modelcheck` wired in `mc worker`)
+    after verifying the input manifest/blobs and enforcing rate/spend caps,
+    stores the raw output blob and appends `run.recorded` and
+    `verdict.recorded` (kind `pass`, `deny`, `grey` or `error`; `at` is the
+    log clock in Unix seconds) plus `decision.combine` in one transaction. A
+    rule outcome not recognised (including empty) is an `error` verdict
+    (`invalid_outcome`); an unregistered rule is `no_implementation`; a
+    missing LLM runner is `model_runner_unavailable`; a panic is
+    `check_panic`; a rule's or model's own `error` is a verdict and is never
+    retried. An infrastructure fault (runner error, database or blob failure)
+    returns to River for one retry (`MaxAttempts = 2`); on attempt 2 it
+    records an `infra_fault` error verdict and completes. Error never passes
+    and a missing verdict never passes. LLM runs record provider/model,
+    summed cost/tokens/attempts and the `llm-run-output-v1` output digest; the
+    input contract and error codes are in [`docs/spec/model-checks.md`](spec/model-checks.md).
   - **`decision.combine`** loads the decision with the same `facts.LoadInput`
     the signer uses, verifies app-side `release.recorded` facts with the
     shared `internal/release.Verify` (failing closed on any verifier or fact
@@ -367,13 +373,18 @@ posts a pass only for a decision it recomputes itself.
     is rescued and retried after about 2.5 minutes (rescue horizon plus River's
     30-second rescuer interval) instead of River's one-hour default. Both are
     test-tunable in `queue.Config` (`RescueAfter` beside `RetryDelay`,
-    `FetchPollInterval` and `JobTimeout`); roles never read them from env. M3
-    model checks will need per-worker timeouts; the client default stays the
-    fast flow steps' bound.
+    `FetchPollInterval` and `JobTimeout`); roles never read them from env. The
+    queue defaults stay the fast flow steps' bound; `checkrun.Worker.Timeout`
+    bounds a model-check job to `checkrun.MaxModelJobTimeout` (6 minutes) and
+    `mc worker` sets its checks-queue client `JobTimeout` to 6 minutes with
+    `RescueAfter` 7 minutes, above the per-worker timeout and below the
+    10-minute run deadline; tests prove a slow model call is cancelled by its
+    model timeout and not rescued while legitimately running.
   - **Grants and graphs:** `mc_signer` and `PUBLIC` get nothing on the River
     tables; `mc_app` gets the DML River needs. The worker side
     (`internal/flow/checkrun` and its flow base) links no GitHub, signer,
-    ingest or SOPS code; `mc worker` reads only `MC_DATABASE_URL`.
+    ingest or SOPS code; `mc worker` reads `MC_DATABASE_URL` plus the optional
+    paired `MC_SECRETS_DIR`/`MC_AGE_IDENTITY_FILE` paths for worker SOPS keys.
   - **Gated repos and orgs:** the gated repo list is `policy.Repos` inside the
     policy document, covered by the policy hash, so it changes with keys in a
     new version and a new decision key. `mc serve` refreshes the receiver and
@@ -1463,6 +1474,47 @@ stored with the config.
   model/worker secret; PR 3 owns the M3 seeded real-model evidence. No
   runtime role imports `internal/models` yet except the probe CLI; it reads no
   environment variables.
+- **M3 model checks: policy, first check, runner and caps (PR 2 of 3, #90):**
+  additive `omitempty` policy fields `Policy.Models` (`ModelEndpoint` with
+  provider, model id, HTTPS/loopback base URL, key name, price, limits and
+  capability profile), `Check.Kind` (`rule`/`llm`) and `Check.LLM` (prompt,
+  model ref, input/output/cost/timeout caps, per-(repo, PR, check) rate limit,
+  per-(org, check) spend cap, Anthropic-only fallback), validated purely in
+  `engine.ValidatePolicy` (URL guards without network imports, prompt caps
+  16 KiB/256 KiB, price/limit/cap ranges, unknown refs, kind/llm consistency)
+  with existing rule-only policy bytes/hashes unchanged; additive OpenAPI/TS
+  schemas and regenerated Go/TS types; production prompt
+  `internal/checks/firstcheck/prompt.md` embedded with `FirstCheck` defaults;
+  shared pure `internal/llmcheck` untrusted tagged envelope (fresh random
+  16-byte tag per request regenerated on collision), strict `verdict-v1`
+  decoder (findings <= 50, path <= 1024 B, message <= 4 KiB, no floats/
+  unknown/trailing/NUL) and canonical JCS `llm-run-output-v1` record (raw and
+  reasoning text capped 64 KiB each, total <= 1 MiB, verdict null on error),
+  imported by `internal/eval` with unchanged behavior; `internal/checks/modelcheck`
+  runs adapters with retries disabled, owns one infrastructure retry
+  (timeout/network/429/5xx) plus one repair retry in a max-3-request order
+  with fresh tags and injectable sleep, accumulates per-attempt usage/cost and
+  enforces the per-run cost cap; `checkrun` dispatches rule vs LLM, loads the
+  policy by hash and verifies the manifest/text/diff/base blobs (missing or
+  tampered `input_invalid`, unreadable/oversized error verdicts with no model
+  call), enforces per-PR rate limit and rolling spend cap plus worst-case
+  precheck from prompt+payload bytes, queries new read-only `CountRecentRunsForPR`/
+  `SumRecentRunCostForCheck` queries (no migration), records provider/model/
+  cost/tokens/attempts/output, and leaves DB/blob faults on River's one-retry
+  `infra_fault` path while provider/input/cap errors are error verdicts;
+  `mc worker` loads `secrets/worker.sops.yaml` via `LoadIdentityFile` +
+  `sopsage.Load(secrets.Worker, ids)` only when both `MC_SECRETS_DIR` and
+  `MC_AGE_IDENTITY_FILE` are set (both or neither; fail-closed key source
+  otherwise), supplies redacted `models.KeySource`/`Secret` values cleared per
+  call and destroys the bundle on shutdown, wires `modelcheck`, and sets the
+  checks queue `JobTimeout` to 6 minutes / `RescueAfter` to 7 minutes; `mc dev
+  model --addr 127.0.0.1:PORT [--script FILE]` serves the fake model (default
+  valid deny verdict), starts it for the worker role and records optional
+  `model.url` in `stack.json` (`--roles none` unchanged), and provisions a
+  fresh `keys/worker.agekey` (0600) + sealed `secrets/worker.sops.yaml`
+  `model_api_key` passed only to the worker role. No migration, event type,
+  API path, signer, UI screen or engine Decide change; PR 3 still owns the
+  seeded real-model evidence and closing #90.
 
 ## Evals
 
@@ -1637,7 +1689,11 @@ recovery.
   `secrets/app.sops.yaml` (`github_webhook_secret`, `github_oauth_client_id`,
   `github_oauth_client_secret`) on every start for serve, never the signer's key, and points ghfake's App hook at serve through the
   fake-only control route `PATCH /_ghfake/v1/apps/{id}/hook-config` after
-  serve is ready; the secret stays out of env, argv, `stack.json` and logs. `mc` embeds SOPS and age; `mc secrets edit | rotate |
+  serve is ready; the secret stays out of env, argv, `stack.json` and logs.
+  `mc dev` also provisions a fresh worker identity `keys/worker.agekey` (0600)
+  and `secrets/worker.sops.yaml` with a fresh random `model_api_key` sealed
+  through the same age key-file path, passing only `MC_SECRETS_DIR` and
+  `MC_AGE_IDENTITY_FILE` to the worker role (paths only, never values). `mc` embeds SOPS and age; `mc secrets edit | rotate |
   add-keyslot` manages them, and teams that use sops can use it directly.
 - **Keyslots, like LUKS.** Each file's data key is wrapped to one or more
   unlock methods; init requires two, one to boot and one to recover.
@@ -1673,7 +1729,15 @@ recovery.
   `appkey.FromPEM`, then clears the PEM copy and destroys the bundle so only
   the signer seam stays in memory; missing `MC_SECRETS_DIR`,
   `MC_AGE_IDENTITY_FILE`, `MC_GITHUB_APP_ID` or any other required setting
-  fails start (there is no default key path or GitHub URL). In dev and tests
+  fails start (there is no default key path or GitHub URL). `mc worker` sets
+  `MC_SECRETS_DIR` and `MC_AGE_IDENTITY_FILE` together (one alone fails start;
+  neither keeps rule-only policies running with a fail-closed key source that
+  returns `model_key_unavailable` for every LLM check), loads
+  `secrets/worker.sops.yaml` through `LoadIdentityFile` + `sopsage.Load` into
+  an in-memory bundle destroyed on shutdown, and copies only the named key
+  into a redacted `models.Secret` cleared after each call; model keys never
+  appear in policy, events, blobs, `run.recorded`, errors, logs or API
+  responses, and are never read from env/argv/stdin/plaintext. In dev and tests
   every role runs as one OS user, so mode 0600 keeps key files from other
   users, not from other roles; #14 and #24 run the leak scanner over the real
   role processes and state directory. ghfake's `state.json` holds only public
@@ -1826,19 +1890,30 @@ starts Postgres, ghfake and the selected roles for one stack, writes
 never branch on a dev mode; they read deployment settings from `MC_*`
 variables and print a ready line.
 
-- **Stack identity:** `mc dev [--name NAME]` (default `dev`) uses
+- **Stack identity:** `mc dev [--name NAME] [--roles LIST] [--model-script FILE]` (default `dev`) uses
   `<worktree>/.mc/<name>/` (mode 0700, gitignored) as the stack's identity.
   Names match `^[a-z][a-z0-9-]{0,31}$` and may not start with `test-`, because
   `pgtest` sweeps dead `.mc/test-*` directories. The supervisor holds an
   exclusive `flock` on `<stack>/stack.lock` for its whole life; a busy lock
   exits with `stack <name> is already running (pid N)`.
+- **Fake model and worker secret:** when the `worker` role runs, `mc dev`
+  starts `mc dev model --addr 127.0.0.1:<port> [--script FILE]` (a
+  `fakemodel` HTTP process; default script returns a valid `deny` verdict,
+  accepts/ignores any non-empty key header), provisions fresh
+  `keys/worker.agekey` (0600) and sealed `secrets/worker.sops.yaml`
+  (`model_api_key`) through `sopsage.Sealer`, passes only the two secret paths
+  to the worker role, and writes additive `model: {"url": ...}` to
+  `stack.json`. `--roles none` still runs only Postgres and ghfake;
+  `mc dev stop --remove` removes the worker key and secret with the stack; no
+  key value is printed, logged or placed in env, argv or `stack.json`.
 - **Layout under `<stack>/`:** `stack.lock`, `supervisor.pid`, `stack.json`,
   `pg/` (pgcluster `StateDir=<stack>`, `Temporary=false`), `ghfake/` (state
   directory and `control.token`, mode 0600), `run/<child>.pid`,
   `logs/<child>.log`, and on stacks with the signer role `keys/signer.agekey`
   (0600) and `secrets/signer.sops.yaml` (plus a non-secret `signer-app.json`),
   plus on stacks with serve `keys/app.agekey` (0600) and
-  `secrets/app.sops.yaml`.
+  `secrets/app.sops.yaml`, plus on stacks with the worker role
+  `keys/worker.agekey` (0600) and `secrets/worker.sops.yaml` (`model_api_key`).
 - **Enrollment bootstrap:** `mc dev` pre-allocates the `app` port before
   provisioning serve so the hooks know `origin = http://localhost:<port>`.
   `ProvisionServe` configures ghfake OAuth for the dev App (`PUT
@@ -1853,7 +1928,7 @@ variables and print a ready line.
   to `stack.json` (schema v1 unchanged), child logs, pidfiles or artifacts.
   `devstacktest` keeps it in memory only, registers it as a redact secret and
   exposes it on the `Stack` handle; `mc dev stop --remove` clears it.
-- **Ports:** each listener (`app`, `signer`, `ghfake`) gets
+- **Ports:** each listener (`app`, `signer`, `ghfake`, `model`) gets
   `20000 + uint32(sha256(absStackDir ‖ 0x00 ‖ service)[:4]) % 10000`. The port
   is probed by binding `127.0.0.1:port`; on a clash it bumps by one, wrapping
   inside 20000–29999 and skipping ports this stack already holds (100 tries).
@@ -1863,9 +1938,11 @@ variables and print a ready line.
   probed number.
 - **Start order and readiness:** Postgres (in-process via `pgcluster.Start`,
   database `mc`, 60 s), then ghfake (`mc dev ghfake --addr 127.0.0.1:<port>
-  --state-dir <stack>/ghfake`, fresh random control token on stdin, 30 s), then
-  roles in canonical order `signer`, `worker`, `serve` with `<role>` and no
-  flags (30 s). Readiness is one JSON line `{"event":"ready",...}` on stdout;
+  --state-dir <stack>/ghfake`, fresh random control token on stdin, 30 s),
+  then when the worker role runs the fake model (`mc dev model --addr
+  127.0.0.1:<port> [--script FILE]`, loopback only, 30 s), then roles in
+  canonical order `signer`, `worker`, `serve` with `<role>` and no flags
+  (30 s). Readiness is one JSON line `{"event":"ready",...}` on stdout;
   ghfake prints `api_url` and `git_url`, listening roles print `url`, and the
   supervisor's first-start ready line may carry `invite_url` once for dev
   enrollment. After
@@ -1875,7 +1952,7 @@ variables and print a ready line.
 - **`stack.json` v1:** `version`, `name`, `stack_dir`, `roles` (`[]` with
   `--roles none`), `database_url` (DSN to `mc`), `postgres_dsn` and `ghfake`
   (`api_url`, `git_url`) are always present. `app` and `signer` (`url`) are
-  present only when those roles run, and `app_id` (the dev App) only when the
+  present only when those roles run, optional `model: {"url": ...}` when the worker role runs, and `app_id` (the dev App) only when the
   signer role runs, because the signer's provisioning creates the App. Absent
   fields are omitted from the JSON, never written as `null` or `""`. Tests and
   `devstacktest` find ports only through this file.
@@ -2272,6 +2349,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 | Date | Change | Why |
 | --- | --- | --- |
 | 2026-12-22 | CI check timeout fix (#97): `.github/workflows/ci.yml` keeps the single `check` job, 20-minute job cap, 10-minute step caps, triggers, `contents: read` permissions and concurrency, and splits the `make check` prerequisites into three bounded steps in Makefile order (`make fmt-check vet`; `make openapi sqlc-check api-check web-check web-e2e-check`; `make test`) with the same coverage; local `make check` and the `Makefile` are unchanged. `actions/setup-go` sets `id: setup-go` and `cache: false`; explicit SHA-pinned `actions/cache/restore` (`id: go-cache`) restores `~/go/pkg/mod` then `~/.cache/go-build` under key `go-<os>-<arch>-go-<go-version>-<hashFiles go.mod,go.sum>` with prefix restore-key, plus a `main`-only bootstrap `actions/cache/restore` of the old `setup-go-<os>-x64-` main cache only when `steps.go-cache.outputs.cache-matched-key == ''` (using `/home/runner/go/pkg/mod` then `/home/runner/.cache/go-build` to match setup-go's raw-path cache version); `actions/cache/save` runs after `make race` only on `success()` and non-exact hits, with the same key/path order and `continue-on-error: true`; the Postgres cache step stays unchanged and before the run steps; repotest CI-structure tests enforce the split, Makefile target order, caps, SHA pins, cache layout/bootstrap/save conditions and Postgres ordering; technical-design Build pipeline and `AGENTS.md` updated. No product code, Makefile, API/OpenAPI, DB, event, UI, CLI, signer or secret changes | Issue #97 accepted plan and coordinator acceptance: cold Go caches made the single `make check` step exceed its 10-minute timeout (11–13m) and failed runs skipped setup-go's exact-key post save; bounded equivalent steps plus restore-keyed, success-only Go cache restore/save keep PRs and main pushes green inside the existing 20m job budget without changing local `make check` semantics, with a main-only bootstrap restoring the prior setup-go cache on the first main push |
+| 2026-12-21 | M3 model checks PR 2 of 3 (#90): additive hash-preserving `engine.Policy.Models`/`Check.Kind`/`Check.LLM` (+ pure `ValidatePolicy`: provider/URL/key-name/price/limits/capability, prompt 16 KiB/256 KiB, input/output/cost/timeout/rate/spend ranges, fallback openai refusal, kind/llm consistency, existing rule-only policy bytes/hashes unchanged); additive OpenAPI `PolicyCheck.kind`/`llm` and `PolicyDocument.models` schemas + generated Go/TS; embedded production `internal/checks/firstcheck/prompt.md` and `FirstCheck`/`FirstCheckPolicy`; new pure `internal/llmcheck` (random 16-byte delimiter envelope, strict `verdict-v1` decoder, canonical JCS `llm-run-output-v1` record and caps), eval imports shared decoder/envelope unchanged; new `internal/checks/modelcheck` runner (fresh tag per attempt, adapter retries disabled, one infra retry + one repair retry max 3 requests, per-attempt usage/cost, postcheck cost cap, error-never-pass) and `checks.ModelRunner`/`MapModelOutcome`; `checkrun` LLM dispatch with verified manifest/text/diff/base blobs and error-verdict input failures, per-PR rate limit (`CountRecentRunsForPR`) and rolling spend cap (`SumRecentRunCostForCheck`) with worst-case precheck/postcheck and injectable clock (new read queries, no migration), run.recorded provider/model/cost/tokens/attempts/output, DB/blob faults still River retried; `cmd/mc/worker.go` paired `MC_SECRETS_DIR`/`MC_AGE_IDENTITY_FILE` worker SOPS loading (bundle in memory, redacted `Secret` copies, fail-closed missing source, env keys ignored), `modelcheck` wiring, 6-min job timeout/7-min rescue; `mc dev model` fake model process started for worker role + additive `stack.json` `model.url`, fresh sealed `keys/worker.agekey`/`secrets/worker.sops.yaml` passed to worker only and removed by `stop --remove`; `docs/spec/model-checks.md`, `decision-events.md`, `api.md`, technical-design status/data model/mc dev/SOPS/change log; tests S-90-3 flow loops + dev stack and S-90-4 policy/weights/advisory/error-never-pass/prompts/output/caps/rate/spend/secrets/graph isolation (including permissive pass thresholds); no UI screen, migration, API path, signer, event type or engine Decide change. Deviation: blocked-before-request LLM runs record `attempts: 1` because the existing `runs.attempts >= 1` check constraint stays and no migration is added | #90 accepted plan and coordinator acceptance: ships PR 2 of 3 (policy/model/LLM config, first LLM check, runner/flow/caps/rate limits, worker SOPS keys, `mc dev` fake model/worker secret) on the merged #71/#90 PR 1 seam; trust-boundary code (prompt injection, secrets/keys, cap/error fail-closed) labelled `security` for a fresh security review pass; PR 3 still owns the seeded real-model evidence and closes #90 |
 | 2026-12-21 | M3 model adapters PR 1 fix round 1 (#90, #94): OpenAI-compatible `content: null` is a `provider_fault` with usage attached and a type-malformed envelope still attaches independently decoded valid usage; `ValidateBaseURL` normalizes trailing-dot hosts before metadata/link-local checks and rejects invalid UTF-8/control/whitespace in the percent-decoded path; `strictjson` validates exact-case struct fields and rejects case-variant duplicate keys; Anthropic uses a 10-minute default per-attempt timeout when `Request.Timeout` is zero; tests added for each path including the Anthropic 8 MiB serialized-request cap | PR #95 review round 1 (1 blocking + 4 minor): #94 promised provider-error usage attachment and `provider_fault` for null/malformed content and choices; a trailing-dot FQDN bypassed literal metadata host checks and encoded control characters bypassed the path guard; `encoding/json` case-insensitive matching accepted wrong-case probe/profile/script fields and case-variant duplicate keys; the Anthropic SDK rejected large non-streaming output budgets before any request |
 | 2026-12-21 | M3 model adapters, probe and fake server (PR 1 of 3, #90; closes #94): extended `internal/models` from #71 PR 3 with `Adapter.Complete` (OpenAI-compatible tiers 1/2/3 `response_format` strict schema/JSON object/plain-text extraction, `<think>`/`reasoning_content` stripping preserving raw/reasoning, refusal as no-retry error, per-attempt timeout, one bounded infrastructure retry for timeout/network/429/5xx and no retry for 400/401/403/404/refusal/oversized/usage/config, 1 MiB response cap, shared `CostMicros` per-attempt accounting and provider-error usage attachment, 4 MiB prompt/8 MiB serialized request caps) and pinned official Anthropic adapter `github.com/anthropics/anthropic-sdk-go` v1.61.0 (MIT; `option.WithoutEnvironmentDefaults()`, `output_config.format`, refusal handling, optional server-side fallback beta `fallbacks:"default"` recording answered model, cached/cache-creation usage mapping, no tools, same caps/retries); shared `transport.go`/`keys.go`/`errors.go`/`reasoning.go`/`strictjson` with URL guards (HTTPS except loopback HTTP, no userinfo/query/fragment/whitespace/control, link-local/metadata/unspecified literal host refusal, runtime URL re-check), no redirects, `Proxy: nil` (env proxies ignored), TLS 1.2+ verification on, per-request timeout, sanitized stable error codes, `KeySource`/`Secret` redaction and zeroing supplied from `cmd/mc` sealed worker SOPS read path; `mc models probe` CLI (flags per plan, no `--api-key`/env key, exit 0/1/2, tier fallback only on explicit unsupported structured output, fixed benign probe schema/prompts, deterministic strict `model-profile-v1`, atomic `--out`, never writes DB/policy, stable code explanations without key/header/provider body) plus `cmd/mc/main.go` dispatch and main_test update; `internal/models/fakemodel` (`fakemodel-script-v1` strict JSON, default+ordered queue+custom exhaustion, kinds ok/think/broken_json/refusal/http_error/invalid_json/truncated/timeout/delay/oversized, usage/omit_usage/model/finish_reason/unsupported_tiers, OpenAI-compatible `/v1/chat/completions` + `/v1/models` and minimal Anthropic `/v1/messages`, redacted request capture, loopback/tests only); folded #94 hardening (provider-error usage attached when choices/content malformed, seam prompt/request size caps, qualified eval-report delimiter-tag wording, renamed stale `s71_3_test.go` label); new `docs/spec/model-checks.md`, `evals/README.md` probe section, technical-design status/layout/Model providers/M3 note/open item/change log; tests S-90-1 (OpenAI/Anthropic adapters, transport safety, shared CostMicros parity, secret redaction), S-90-2 (probe tier fallback/fail-closed/CLI/SOPS key/atomic out/strict profile), S-90-3 fake-server part (strict scripts/wire/capture/timeouts/no leak), repotest docs/import isolation; no policy/engine/OpenAPI/DB/event/UI/MCP/flow/signer changes | #90 accepted plan and coordinator acceptance: ships PR 1 of the 3-PR slice (adapters, capability probe, fake model server and `mc models probe`) on the merged #71 seam and folds follow-up #94; model providers, keys/egress/transport and untrusted responses are trust-boundary code, so PR labelled `security` for a fresh security review pass; PR 2 still owns policy/model config, first check prompt, runner/flow wiring, caps/rate limits, worker keys and `mc dev` fake model; PR 3 owns the seeded real-model evidence and closes #90 |
 | 2026-12-21 | Eval framework PR 3 of 3 (#71, closes #71): new narrow `internal/models` package (`Client` interface, request/response/usage types, minimal OpenAI-compatible chat-completions transport, `ValidateBaseURL`, integer `CostMicros` helper; HTTPS or localhost/loopback HTTP only, no redirects/proxy env, TLS 1.2+, 1 MiB response cap, required usage, refusal/timeout/provider-fault classification, no secrets/env reads) for eval and M3 reuse; `eval-config-v1` accepts exact `openai-compatible` model entries (`model`, `base_url`, `api_key_name`, required `price` fields, `max_output_tokens` 1..65536; no plaintext/env key field) and refuses unknown fields; `internal/eval` real-mode wrapper uses `Options` (`MaxModelCalls`, `MaxCostMicros`, `RateLimitRPM`, `CallTimeout`, worker `APIKeys`, injectable clock/sleep), preflight (`cases x LLM checks <= max-model-calls`, positive caps and keys), shared call/cost budget counting every attempt including one infra + one repair retry (`call_cap`/`cost_cap`, `summary.capped`, report still emitted exit 1), integer cost formula, fresh random 16-byte delimiter tag per real request regenerated on collision (offline deterministic tag unchanged), per-attempt timeout, rate limiter; `mc eval` enables real-mode flags for `--set seeded|replay` with defaults `--max-cases 20`, `--max-model-calls 25`, `--max-cost-micros 500000`, `--rate-limit-rpm 10`, `--call-timeout 60`, requires `--secrets-dir` + `--age-identity-file`, loads only `secrets.Worker` through `sopsage`/`LoadIdentityFile` in `cmd/mc`, destroys bundle and clears key copies after use, ignores `OPENAI_API_KEY`, refuses real-only flags on offline configs, preflight/setup/secret errors exit 2 with no report and no key in errors/logs/report; `evals/README.md` final runbook (capped real config shape, SOPS key setup, caps/cost, fixture refresh, privacy/no-training), `docs/spec/eval-report.md` real config/key/caps/retry/error/CLI/exit semantics, `internal/models` doc, technical-design status/layout/Model providers/Evals/Build pipeline/M3 note/open items (DB runtime keys M3, M4 egress allowlist for model endpoints, M4 nightly live evals, fixture refresh automation); tests S-71-3 real mode loopback `httptest` fake server + `sopsagetest` worker SOPS/age identity (cost/call/rate caps incl. retries, timeout/refusal/malformed/missing usage/provider fault never pass, fresh tags/collision, key non-leak/env ignored, default max-cases 20, preflight) and S-71-5 docs/import isolation (internal/eval still no network/secrets/env imports; internal/models no secrets/eval/env imports); no API/OpenAPI/DB/events/UI/MCP/flow/policy/signer/role changes | #71 accepted plan and coordinator acceptance: ships PR 3 of the 3-PR slice (capped `openai-compatible` real mode, narrow `internal/models` seam, sealed worker SOPS key loading, final docs) and closes #71; M3 still owns Anthropic, capability probe, production prompt/check wiring, first prompt, weights/thresholds and the fake HTTP model server; labelled `security` for secret loading, egress/network and untrusted prompt input |

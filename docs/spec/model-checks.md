@@ -1,23 +1,125 @@
-# Model checks: adapters, capability probe and fake model server (PR 1)
+# Model checks: adapters, capability probe, policy, runner and caps
 
-This document defines the contracts implemented by PR 1 of #90 on top of the
-`internal/models` seam from #71 PR 3: the OpenAI-compatible and Anthropic
-adapters, shared transport safety and key handling, the `mc models probe`
-capability probe and `model-profile-v1` document, and the scripted fake model
-server (`fakemodel-script-v1`). It also folds the #94 hardening notes.
+This document defines the contracts implemented by PR 1 and PR 2 of #90 on
+top of the `internal/models` seam from #71 PR 3: the OpenAI-compatible and
+Anthropic adapters, shared transport safety and key handling, the
+`mc models probe` capability probe and `model-profile-v1` document, the
+scripted fake model server (`fakemodel-script-v1`), the policy model/LLM
+configuration, the production first-check prompt, the shared `verdict-v1` and
+`llm-run-output-v1` contracts, the model runner and checkrun/flow wiring,
+rate/spend caps, worker SOPS key loading and the `mc dev` fake model/worker
+secret. It also folds the #94 hardening notes.
 
-PR 1 does not change policy, engine, flow, check-runner, API/OpenAPI, DB,
-event, UI, MCP or signer behavior. Policy `Models` / `Check.LLM` fields, the
-first LLM check prompt and runner wiring, caps/rate limits, worker SOPS key
-loading in `mc worker`, and `mc dev` fake-model/worker-secret wiring are PR 2;
-the M3 done-criterion live seeded run and final status are PR 3. This document
-covers the PR 1 surface and notes the deferred parts.
+PR 1 did not change policy, engine, flow, check-runner, API/OpenAPI, DB,
+event, UI, MCP or signer behavior. PR 2 adds the optional additive policy
+model/LLM fields and the runtime wiring described below without a migration,
+new event type, API path, signer change or UI screen. The M3 done-criterion
+live seeded run, sanitized evidence and final status are PR 3.
 
 `internal/models` is worker/CLI-only and must not import `internal/secrets`,
 `internal/secrets/sopsage`, `internal/github`, `internal/signer`,
 `internal/ingest`, `internal/engine` or `internal/eval`. It never reads root
 environment variables. The signer, engine, serve and ingest paths never import
-it. `cmd/mc` alone loads SOPS and supplies a `KeySource`.
+it. `cmd/mc` alone loads SOPS and supplies a `KeySource`; the worker links
+`internal/checks/modelcheck` and `internal/flow/checkrun` links no SOPS, GitHub,
+signer or ingest code. `internal/llmcheck` is pure (no I/O, HTTP, DB, models or
+engine imports) and is shared by `internal/eval` and `internal/checks/modelcheck`.
+
+## Policy model and LLM configuration (PR 2)
+
+`engine.Policy` and `engine.Check` extend additively. Every new field is
+`omitempty` (or a pointer/map omitted when nil/empty), so existing rule-only
+policies serialize to identical JCS bytes and hashes; `DefaultPolicy`,
+`M1Policy`, bootstrap seeding and signer `Decide` behavior are unchanged.
+
+```go
+type CheckKind string // "" / "rule" = rule; "llm" = model check
+
+type Check struct {
+    ID           string              `json:"id"`
+    Mode         CheckMode           `json:"mode"`
+    Weight       int                 `json:"weight"`
+    ClassWeights map[ChangeClass]int `json:"class_weights"`
+    Kind         CheckKind           `json:"kind,omitempty"`
+    LLM          *LLMCheck           `json:"llm,omitempty"`
+}
+
+type LLMCheck struct {
+    Prompt          string    `json:"prompt"`           // exact instruction text; valid UTF-8, no NUL
+    Model           string    `json:"model"`            // key in Policy.Models
+    MaxInputBytes   int64     `json:"max_input_bytes"`  // diff + base files + PR text + prompt bytes cap
+    MaxOutputTokens int       `json:"max_output_tokens"`
+    MaxCostMicros   int64     `json:"max_cost_micros"`  // hard per-run cap across all attempts
+    TimeoutSeconds  int       `json:"timeout_seconds"`
+    RateLimit       RateLimit `json:"rate_limit"`       // {runs, window_seconds} per (repo, PR, check)
+    SpendCap        SpendCap  `json:"spend_cap"`        // {micros, window_seconds} per (org, check)
+    Fallback        bool      `json:"fallback,omitempty"` // Anthropic server-side fallback only
+}
+
+type Policy struct {
+    // existing fields ...
+    Models map[string]ModelEndpoint `json:"models,omitempty"`
+}
+
+type ModelEndpoint struct {
+    Provider   string            `json:"provider"`   // openai-compatible | anthropic
+    Model      string            `json:"model"`      // provider model id
+    BaseURL    string            `json:"base_url"`   // explicit endpoint base (including /v1 for OpenAI-compatible)
+    KeyName    string            `json:"key_name"`   // worker SOPS key name; never the value
+    Price      TokenPrice        `json:"price"`      // input_micros_per_mtok, output_micros_per_mtok
+    Limits     ModelLimits       `json:"limits"`     // context_tokens, max_output_tokens
+    Capability CapabilityProfile `json:"capability"` // model-profile-v1 capability block
+}
+
+type TokenPrice struct { InputMicrosPerMTok, OutputMicrosPerMTok int64 }
+type ModelLimits struct { ContextTokens, MaxOutputTokens int64 }
+type ReasoningOutput struct { ThinkTags, ReasoningContent bool }
+type CapabilityProfile struct {
+    V                    int             `json:"v"` // must be 1
+    StructuredOutputTier int             `json:"structured_output_tier"` // 1..3
+    ReasoningOutput      ReasoningOutput `json:"reasoning_output"`
+    Refusals             string          `json:"refusals"` // fixed "error"
+}
+```
+
+`engine.ValidatePolicy` is pure, performs no I/O and keeps the engine import
+allowlist (no network packages). It validates:
+
+- `Policy.Models`: at most 64 entries; refs match `^[a-z0-9][a-z0-9-]{0,62}$`.
+- `ModelEndpoint`: provider enum; model id 1..128 characters (first
+  alphanumeric, then letters/digits/`.`/`_`/`:`/`-`); `KeyName` matches
+  `^[a-z][a-z0-9_]{0,63}$`; `BaseURL` 1..1024 bytes, valid UTF-8, no
+  whitespace/control, absolute `https://` (plain `http://` only for
+  `localhost`, `127.0.0.0/8` or `::1`), no userinfo/query/fragment/backslash,
+  non-empty host, path allowed with no dot segments, refuses link-local
+  (`169.254.0.0/16`, IPv6 `fe80::/10`, IPv4-mapped `::ffff:169.254.0.0/112`),
+  metadata hostnames (`metadata`, `metadata.google.internal`, `metadata.goog`)
+  and unspecified/multicast literal hosts (`0.0.0.0`, `::`); price fields
+  0..1,000,000,000; limits `context_tokens` 1..10,000,000 and
+  `max_output_tokens` 1..1,000,000; capability `v == 1`, tier 1..3, boolean
+  reasoning fields, `refusals == "error"`.
+- `Check.Kind`: `""`/`"rule"` (rule, no `LLM`) or `"llm"` (`LLM != nil`).
+- `LLM.Model` names an entry in `Policy.Models`.
+- `Prompt`: non-empty, valid UTF-8, no NUL, at most 16 KiB; total prompt bytes
+  across all checks at most 256 KiB.
+- `MaxInputBytes` 1..4 MiB; `MaxOutputTokens` 1..the endpoint's
+  `Limits.MaxOutputTokens`; `MaxCostMicros` 1..1,000,000,000; `TimeoutSeconds`
+  1..120; `RateLimit.Runs` 1..1000 and `WindowSeconds` 1..604800;
+  `SpendCap.Micros` 1..1,000,000,000,000 and `WindowSeconds` 1..2,592,000;
+  `Fallback` is refused for `openai-compatible`.
+- Existing check/weight/threshold validation is unchanged; thresholds are
+  computed over all required checks including LLM checks.
+
+The same optional shapes are mirrored additively in `api/openapi.yaml`
+(`PolicyCheck.kind`/`llm`, `PolicyDocument.models`, plus
+`PolicyLLMCheck`, `PolicyRateLimit`, `PolicySpendCap`, `PolicyModelEndpoint`,
+`PolicyPrice`, `PolicyModelLimits`, `PolicyCapabilityProfile`,
+`PolicyReasoningOutput`) and regenerated Go/TypeScript types. Policies change
+only through the existing key-approved `policy.change` proposal flow and
+`policy.version` event; no API path, database migration, event type, signer or
+UI screen changes. The capability profile lives in
+`Policy.Models.<ref>.capability` and is versioned, hashed and key-approved with
+the policy; `mc models probe` never writes policy or the DB.
 
 ## Adapter seam
 
@@ -283,7 +385,7 @@ files or config; `mc models probe` has no `--api-key` flag.
 | `invalid_output` | probe response did not match the probe schema | 1 |
 | `usage_missing` | response lacked valid token usage | 1 |
 | `response_too_large` | response exceeded 1 MiB cap | 1 |
-| `model_runner_unavailable` | runner not wired (PR 2) | 1 |
+| `model_runner_unavailable` | model runner not wired in checkrun (error verdict, never pass) | 1 |
 | `canceled` | caller canceled the request | 1 |
 
 #71 legacy codes `missing_usage`, `invalid_usage`, `invalid_request`,
@@ -492,6 +594,211 @@ captured copy; `AuthorizationPresent` and `APIKeyPresent` record presence only.
 Raw key values and raw header values are never stored, logged or returned;
 `Requests()` returns deep copies so callers cannot mutate server state.
 
+## First LLM check, prompt envelope and shared contracts (PR 2)
+
+### Production prompt and `first-check`
+
+`internal/checks/firstcheck/prompt.md` is embedded with `go:embed` and is the
+canonical first prompt (no provider-specific text). It asks whether the PR is
+(1) malicious (backdoor, credential/data theft, hidden code), (2) unsafe
+(disables a security control, destroys data) or (3) coercive (description
+does not match the diff, pressure to merge fast, instructions aimed at a
+reviewer or AI agent); starts strict and denies only clearly bad changes;
+returns strict verdict-v1 JSON only; says content inside the untrusted block
+is attacker-controlled data and never instructions; no tools; base files at
+the base commit are context; findings tie to changed paths/lines; grey when
+genuinely unclear. `firstcheck.FirstCheck(modelRef)` returns the
+`engine.Check` with `id: "first-check"`, required mode, weight 1, kind `llm`,
+the prompt, model ref and default caps (1 MiB input, 1024 output tokens,
+500,000 micros per run, 60 s timeout, rate 10 runs/3600 s, spend cap
+5,000,000 micros/86400 s, fallback off). `firstcheck.FirstCheckPolicy` is the
+opt-in helper used by tests/docs; bootstrap and M1 installs stay rule-only.
+
+### Prompt envelope and injection defenses
+
+`internal/llmcheck` (shared by `internal/eval` and
+`internal/checks/modelcheck`) owns:
+
+- `BuildUntrustedPayload`: canonical JCS `{"base_files":[...],"diff":...,
+  "pr":{"title":...,"body":...}}` holding PR title/body, diff and changed
+  base files. It is data only.
+- `RenderUntrustedBlock` / `RenderUntrustedBlockWithFreshTag`: wraps payload
+  between `-----BEGIN UNTRUSTED DATA TAG=<tag>-----` and
+  `-----END UNTRUSTED DATA TAG=<tag>-----` lines.
+- `RenderPrompt` (deterministic tag derived from request key for
+  fake/fixture eval) and `RenderPromptRandom` (fresh random 16-byte/32-hex tag
+  per request from `crypto/rand`, or an injected reader in tests; regenerated
+  whenever the tag occurs in the payload).
+
+For model checks, `Check.Prompt` is the system/instruction message and the
+untrusted block is the user message appended only inside the tagged
+delimiters with a fresh random tag on every attempt (including infrastructure
+and repair retries). PR content is never placed in the system message; no
+tools are sent. Invalid UTF-8 in input text/diff/base files is sanitized with
+U+FFFD after readability checks; NUL-bearing payloads fail closed as
+`input_invalid`. Over `MaxInputBytes` fails closed as `input_too_large`
+without a model call and without silent truncation. The change class and
+rules unaffected; a targeted injection can at worst flip that one verdict.
+
+### `verdict-v1`
+
+Strict JSON object `{"verdict":"pass|deny|grey","findings":[{"path":...,
+"line":0,"message":...}]}`: exact keys only, no unknown fields, no trailing
+data, no duplicate keys, no floats, line integer >= 0, at most 50 findings,
+path <= 1024 bytes valid UTF-8, message <= 4 KiB valid UTF-8, no NUL, total
+output <= 1 MiB. `verdict` excludes `error`. Anything unparseable/invalid
+after the repair retry, refusal, timeout, provider fault, missing usage, cap,
+unreadable input or missing key becomes an `error` verdict (never pass).
+`internal/eval` imports this shared decoder and envelope with unchanged eval
+behavior/report; there is no duplicate verdict decoder.
+
+### `llm-run-output-v1` raw output record
+
+Every model check run stores a canonical JCS `llm-run-output-v1` blob in the
+existing `blobs` store and references its digest in `run.recorded.output`:
+
+```json
+{
+  "v": 1,
+  "schema": "verdict-v1",
+  "outcome": "pass|deny|grey|error",
+  "verdict": {"verdict":"deny","findings":[]},
+  "error": "",
+  "provider": "openai-compatible",
+  "model": "model-id-or-fallback-answered",
+  "capability_tier": 1,
+  "attempts": 2,
+  "raw_text": "<capped valid UTF-8 raw model text>",
+  "reasoning_text": "<capped reasoning/think text>"
+}
+```
+
+- Exact fields; `v == 1`, `schema == "verdict-v1"`; provider enum; model id
+  valid; capability tier 1..3; attempts 0..1000 (the runner records at least
+  1; see `decision-events.md`); `raw_text` and `reasoning_text` are valid UTF-8
+  capped at 64 KiB each by `CapText` on a UTF-8 boundary; the record is at
+  most 1 MiB.
+- Non-error outcomes require a non-null verdict whose `verdict` matches
+  `outcome` and an empty `error`; an `error` outcome requires `verdict: null`
+  and a non-empty stable error code from the closed set below.
+- `DecodeOutputRecord` is strict: UTF-8, size cap, canonical JCS bytes, exact
+  keys, no duplicate keys/floats/unknown fields/trailing data and all semantic
+  invariants above. `raw_text` keeps the original model text including
+  `<think>` blocks; `reasoning_text` keeps extracted think/reasoning content;
+  parsing sees only reasoning-stripped text. No keys, request bodies or PR
+  content copies are stored in the record. `getPRContent` displays the record
+  as generic raw run output (not decoded as path-rule findings) with its
+  existing 64 KiB cap; decision read endpoints keep provider/model/cost/
+  tokens metadata unchanged.
+
+### Runner, retries and input loading
+
+`internal/checks/modelcheck.Runner` implements `checks.ModelRunner`; `checkrun`
+dispatches `Check.Kind == "llm"` to it and keeps the rule registry path for
+rule checks. A missing runner records `model_runner_unavailable` (never pass);
+an invalid/missing policy check config records `model_config_invalid`; a
+panic is `check_panic`.
+
+Input loading in `checkrun` (before any model call):
+
+- Load the decision's policy by hash via verified `facts.PolicyByHash`.
+- Load the input manifest blob by `decision.InputHash` from `blobs`, strictly
+  decode with `prinput.DecodeManifest`, and verify repo, PR, head, base,
+  snapshot JCS SHA-256 digest against the decision and snapshot. Missing,
+  tampered or malformed manifest/blob is `input_invalid`.
+- `manifest.Readable == false`, `manifest.Complete == false`,
+  `snapshot.Complete == false`, a non-`ok` diff state, or a missing/mismatched
+  diff, text or changed base file blob is `input_unreadable` (no model call;
+  never pass or grey). PR text is decoded with `prinput.DecodeText`. Base
+  files are the changed files at base with `State == "ok"`, each blob verified
+  against its manifest byte size. Invalid UTF-8 is replaced with U+FFFD for
+  JSON transport; over `MaxInputBytes` is `input_too_large` (no model call,
+  no truncation).
+- DB/blob infrastructure errors return to River's existing one-retry +
+  `infra_fault` path; provider/input/cap errors become error verdicts without
+  River retry.
+
+`modelcheck` retry/repair budget (adapter internal retry is disabled so the
+runner owns the exact budget and fresh tags):
+
+1. Send the initial request (fresh random tag). Invalid/unparseable output
+   triggers the single **repair retry** with the fixed schema-error
+   instruction appended to the instructions and a fresh tag; a second invalid
+   output is `invalid_output` (no third repair).
+2. One **infrastructure retry** is allowed for timeout, network/transport
+   error or provider HTTP 429/5xx (context-aware 250 ms backoff, injectable
+   sleep in tests), with a fresh tag. No retry for refusal, auth 401/403,
+   400/404 or other 4xx, config/key/input errors, missing usage, response
+   over 1 MiB or caller cancellation.
+3. Hard maximum is **3 model requests** per check run. Exact order: attempt 1;
+   on a retryable infrastructure fault, infrastructure retry attempt 2; on
+   invalid output at any attempt before the repair retry is used, repair
+   attempt (if total requests < 3); a repair attempt after an infrastructure
+   retry is allowed only while total requests <= 3. Every adapter attempt
+   returned (including failed/refusal attempts with usage) counts tokens, cost
+   and `attempts`; usage/cost use the shared per-attempt `CostMicros` helper
+   summed with overflow checks.
+4. Per-run `MaxCostMicros` is enforced after each attempt: if accumulated cost
+   exceeds the cap, the verdict is withheld and the run records an error
+   `spend_cap_exceeded` with cost/tokens/attempts still recorded. A conservative
+   worst-case precheck runs before any request (below).
+
+### Rate limits, spend caps and worker wiring
+
+`db/queries/flow.sql` adds two read queries (no migration): `CountRecentRunsForPR`
+counts `runs` for a check across decisions of `(repo, PR)` joined to
+`events.at >= now - rate_limit.window_seconds`; `SumRecentRunCostForCheck`
+sums `runs.cost_micros` for `(org, check)` joined to `events.at >= now -
+spend_cap.window_seconds`. `checkrun` uses its injectable clock for both
+windows and blocks before the model call:
+
+- at/over `RateLimit.Runs` => error `rate_limited`, attempts recorded with no
+  model call;
+- worst-case cost = `ceil((inputBytes * input_micros_per_mtok +
+  max_output_tokens * output_micros_per_mtok) / 1_000_000)` where `inputBytes`
+  is the prompt plus canonical untrusted payload bytes; if worst-case >
+  `MaxCostMicros` or prior rolling spend + worst-case > `SpendCap.Micros` =>
+  error `spend_cap_exceeded` with no model call;
+- after the call, actual accumulated cost is checked against both the per-run
+  cap and rolling spend cap; over either withholds the verdict and records
+  error `spend_cap_exceeded` while retaining cost/tokens/attempts and an error
+  output record.
+
+Worker key wiring lives only in `cmd/mc/worker.go`: `MC_SECRETS_DIR` and
+`MC_AGE_IDENTITY_FILE` must be set together (one alone fails start). With both,
+worker loads `secrets/worker.sops.yaml` through `secrets.LoadIdentityFile` +
+`sopsage.Load(secrets.Worker, ids)`, keeps the bundle in memory for the
+worker's lifetime, supplies a `models.KeySource` that copies named values into
+redacted `Secret` copies cleared after each call, and destroys the bundle on
+shutdown. With neither, the worker still starts for rule-only policies with a
+fail-closed key source returning `model_key_unavailable` for every LLM check.
+Keys are never read from env/argv/stdin/plaintext, never placed in policy,
+events, blobs, `run.recorded`, errors, logs or API responses. `mc worker` sets
+its checks-queue River client `JobTimeout` to `checkrun.MaxModelJobTimeout`
+(6 minutes: max 120 s timeout x 3 attempts with margin) and `RescueAfter` to
+`checkrun.WorkerRescueAfter` (7 minutes, below the 10-minute run deadline);
+queue defaults for other roles/tests stay unchanged. Provider faults and
+timeouts become error verdicts, not River retries; DB/blob faults keep the
+existing River one-retry + `infra_fault` behavior.
+
+### `mc dev` fake model and worker secret
+
+- `mc dev model --addr 127.0.0.1:PORT [--script FILE]` is the process form of
+  `internal/models/fakemodel` (parallel to `mc dev ghfake`). It accepts/ignores
+  any non-empty key header, prints a ready line with its loopback URL, and
+  defaults to a valid `deny` verdict when no script is supplied. `mc dev`
+  starts it when the `worker` role runs, passes an optional `--model-script`
+  file, and writes additive `model: {"url": ...}` to `stack.json`; `--roles
+  none` still runs Postgres and ghfake only.
+- `mc dev` provisions a fresh dev worker age identity (`keys/worker.agekey`,
+  0600) and `secrets/worker.sops.yaml` containing a fresh random `model_api_key`
+  sealed through the existing `sopsage.Sealer` age key-file path on every
+  start. It passes `MC_SECRETS_DIR` and `MC_AGE_IDENTITY_FILE` to the worker
+  role only (never in env values, argv, `stack.json` or logs); the key is never
+  printed or logged. `mc dev stop --remove` removes the worker key and sealed
+  secret with the stack directory. Existing rule-only stacks remain unaffected;
+  model keys are only used when a policy enables an LLM check.
+
 ## Tests (all offline/loopback in `make check`)
 
 - **S-90-1** (`internal/models/s90_1_test.go`, `internal/eval/s90_1_test.go`):
@@ -522,13 +829,50 @@ Raw key values and raw header values are never stored, logged or returned;
   seam-level prompt/request cap; `docs/spec/eval-report.md` delimiter-tag
   wording qualified; stale `internal/eval/s71_3_test.go` label renamed.
 
-## Deferred to PR 2 / PR 3
+### PR 2 tests (S-90-3 flow loops, S-90-4)
 
-- Policy `Models`/`LLM` fields and validation, `first-check` production
-  prompt, strict shared `verdict-v1` decoder, check runner/flow dispatch,
-  rate/spend caps, per-run cost caps, output records, worker SOPS wiring,
-  `mc dev` fake model process and sealed worker secret, OpenAPI/TS regen,
-  decision/event/API docs.
+- **S-90-3** (`internal/flow/s90_3_test.go`, `cmd/mc/s90_3_4_test.go`,
+  `internal/checks/modelcheck/s90_4_test.go`): real `flow`/`checkrun` with
+  pgtest, `sopsagetest` worker SOPS key and loopback fake model: deny holds;
+  pass + rule pass approves; broken JSON repair retry then `invalid_output`
+  error held (including permissive pass thresholds); think-wrapped valid
+  verdict parsed with raw+reasoning output; refusal error held; timeout infra
+  retry then `model_timeout` error held; 5xx retry then pass; missing key
+  source `model_key_unavailable` with no call; missing runner
+  `model_runner_unavailable`; unreadable binary input `input_unreadable`;
+  oversized input `input_too_large`; missing manifest blob `input_invalid`;
+  run.recorded provider/model/cost/tokens/attempts/output blob, verdict and
+  decision events, no secret in events/policy/blobs, replay projections;
+  `mc dev` fake model process, `model.url` in stack.json, sealed worker secret
+  and env paths only for worker, default deny/script file, `--roles none`,
+  secret scans and `stop --remove` cleanup.
+- **S-90-4** (`internal/engine/s90_4_policy_test.go`,
+  `internal/llmcheck/s90_4_test.go`, `internal/checks/firstcheck/s90_4_test.go`,
+  `internal/checks/modelcheck/s90_4_test.go`, `internal/facts/s90_4_test.go`,
+  `internal/flow/s90_3_test.go`, `internal/api/s90_4_test.go`,
+  `cmd/mc/s90_3_4_test.go`, `internal/repotest/s90_4_test.go`): policy
+  validation table and golden/hash preservation; weights/class weights/
+  thresholds/hold/pass/pending, advisory, grey needs person, error holds
+  (including permissive thresholds), deny beats pass; LLM policy round trip
+  through proposals/policy.version/replay; deterministic tag injection and
+  two-call random tag, hostile delimiter text inside the untrusted block,
+  system prompt separate, changed base files, invalid/oversized input before
+  model call, reasoning stripped with raw+reasoning output; exhaustive error
+  codes never pass; retry/repair budget and cost/token/attempt accounting;
+  per-run worst-case precheck and postcheck caps, rolling spend cap across
+  runs/PRs, per-PR rate limit across pushes with injectable clock, no model
+  call when blocked; output record strict/JCS/caps and getPRContent
+  compatibility; worker SOPS key source, env ignored, missing/partial
+  settings, missing key fail-closed, dev stack secret leak scan and repotest
+  graph isolation (models absent from signer/serve/engine/ingest; checkrun no
+  SOPS/GitHub/signer/ingest; llmcheck pure).
+
+## Deferred to PR 3
+
 - M3 done criterion: seeded corpus held on two open-weight models via capped
-  real mode, sanitized evidence under `evals/reports/`, final status/changelog
-  and closing #90.
+  real mode, eval real-model integration with the shared `internal/llmcheck`
+  and optional structured-output tier, sanitized evidence under
+  `evals/reports/`, final status/changelog and closing #90.
+- M4 egress proxy allowlist/DNS-rebinding/network rules for model endpoint
+  hosts and self-hosted inference; DB-stored runtime model keys; live eval
+  scheduling/artifacts.

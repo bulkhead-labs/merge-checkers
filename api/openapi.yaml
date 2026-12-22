@@ -2108,6 +2108,184 @@ components:
             type: integer
             minimum: 1
             maximum: 1000
+        kind:
+          type: string
+          enum: [rule, llm]
+          description: Check kind; omitted or rule is a rule check, llm is a model check.
+        llm:
+          $ref: '#/components/schemas/PolicyLLMCheck'
+    PolicyRateLimit:
+      type: object
+      description: Rolling per-(repo, PR, check) run limit for a model check.
+      required:
+        - runs
+        - window_seconds
+      properties:
+        runs:
+          type: integer
+          minimum: 1
+          maximum: 1000
+        window_seconds:
+          type: integer
+          minimum: 1
+          maximum: 604800
+    PolicySpendCap:
+      type: object
+      description: Rolling per-(org, check) spend cap in micros for a model check.
+      required:
+        - micros
+        - window_seconds
+      properties:
+        micros:
+          type: integer
+          minimum: 1
+          maximum: 1000000000000
+        window_seconds:
+          type: integer
+          minimum: 1
+          maximum: 2592000
+    PolicyLLMCheck:
+      type: object
+      description: Model-check configuration attached to a PolicyCheck with kind llm.
+      required:
+        - prompt
+        - model
+        - max_input_bytes
+        - max_output_tokens
+        - max_cost_micros
+        - timeout_seconds
+        - rate_limit
+        - spend_cap
+      properties:
+        prompt:
+          type: string
+          minLength: 1
+          description: Exact instruction text; valid UTF-8, no NUL, at most 16 KiB.
+        model:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9-]{0,62}$'
+          description: Key in PolicyDocument.models.
+        max_input_bytes:
+          type: integer
+          minimum: 1
+          maximum: 4194304
+        max_output_tokens:
+          type: integer
+          minimum: 1
+          maximum: 1000000
+        max_cost_micros:
+          type: integer
+          minimum: 1
+          maximum: 1000000000
+        timeout_seconds:
+          type: integer
+          minimum: 1
+          maximum: 120
+        rate_limit:
+          $ref: '#/components/schemas/PolicyRateLimit'
+        spend_cap:
+          $ref: '#/components/schemas/PolicySpendCap'
+        fallback:
+          type: boolean
+          description: Anthropic server-side fallback; refused for openai-compatible.
+    PolicyPrice:
+      type: object
+      description: Integer price in micros per million input and output tokens.
+      required:
+        - input_micros_per_mtok
+        - output_micros_per_mtok
+      properties:
+        input_micros_per_mtok:
+          type: integer
+          minimum: 0
+          maximum: 1000000000
+        output_micros_per_mtok:
+          type: integer
+          minimum: 0
+          maximum: 1000000000
+    PolicyModelLimits:
+      type: object
+      description: Operator-declared model token limits.
+      required:
+        - context_tokens
+        - max_output_tokens
+      properties:
+        context_tokens:
+          type: integer
+          minimum: 1
+          maximum: 10000000
+        max_output_tokens:
+          type: integer
+          minimum: 1
+          maximum: 1000000
+    PolicyReasoningOutput:
+      type: object
+      description: Reasoning output observations from the capability probe.
+      required:
+        - think_tags
+        - reasoning_content
+      properties:
+        think_tags:
+          type: boolean
+        reasoning_content:
+          type: boolean
+    PolicyCapabilityProfile:
+      type: object
+      description: Capability profile copied into the policy from model-profile-v1.
+      required:
+        - v
+        - structured_output_tier
+        - reasoning_output
+        - refusals
+      properties:
+        v:
+          type: integer
+          minimum: 1
+          maximum: 1
+        structured_output_tier:
+          type: integer
+          minimum: 1
+          maximum: 3
+        reasoning_output:
+          $ref: '#/components/schemas/PolicyReasoningOutput'
+        refusals:
+          type: string
+          enum: [error]
+    PolicyModelEndpoint:
+      type: object
+      description: One entry in PolicyDocument.models; key_name names a worker SOPS secret, never the value.
+      required:
+        - provider
+        - model
+        - base_url
+        - key_name
+        - price
+        - limits
+        - capability
+      properties:
+        provider:
+          type: string
+          enum: [openai-compatible, anthropic]
+        model:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Provider model identifier.
+        base_url:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: Explicit endpoint base URL; HTTPS, or loopback HTTP only, with no userinfo, query, fragment or metadata/link-local host.
+        key_name:
+          type: string
+          pattern: '^[a-z][a-z0-9_]{0,63}$'
+          description: Worker SOPS key name, never the key value.
+        price:
+          $ref: '#/components/schemas/PolicyPrice'
+        limits:
+          $ref: '#/components/schemas/PolicyModelLimits'
+        capability:
+          $ref: '#/components/schemas/PolicyCapabilityProfile'
     PolicyThresholds:
       type: object
       required:
@@ -2209,6 +2387,11 @@ components:
             type: string
         governance:
           $ref: '#/components/schemas/PolicyGovernance'
+        models:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/PolicyModelEndpoint'
+          description: Optional model endpoints referenced by LLM checks; omitted when empty so existing policy hashes stay unchanged.
     PolicyChangeAction:
       type: object
       required:

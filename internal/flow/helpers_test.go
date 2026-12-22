@@ -54,6 +54,7 @@ func (w testLogWriter) Write(p []byte) (int, error) {
 
 type flowOptions struct {
 	registry    *checks.Registry
+	modelRunner checks.ModelRunner
 	runDeadline time.Duration
 	clock       func() time.Time
 	startQueues bool
@@ -185,12 +186,13 @@ func newEnv(t *testing.T, opts flowOptions) *flowEnv {
 	}
 	checkLog := events.NewLog(flow.Projectors()...)
 	checkSvc, err := checkrun.NewService(checkrun.Options{
-		Pool:     appPool,
-		Producer: producer,
-		Log:      checkLog,
-		Blobs:    blobs,
-		Registry: opts.registry,
-		Clock:    opts.clock,
+		Pool:        appPool,
+		Producer:    producer,
+		Log:         checkLog,
+		Blobs:       blobs,
+		Registry:    opts.registry,
+		ModelRunner: opts.modelRunner,
+		Clock:       opts.clock,
 	})
 	if err != nil {
 		t.Fatalf("checkrun.NewService: %v", err)

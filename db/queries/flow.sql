@@ -118,3 +118,22 @@ LEFT JOIN public.runs r
   ON r.org_id = v.org_id AND r.run_id = v.run_id
 WHERE v.org_id = $1 AND v.decision_id = $2
 ORDER BY v.check_id ASC;
+
+-- name: CountRecentRunsForPR :one
+SELECT count(*)::bigint
+FROM public.runs r
+JOIN public.decisions d ON d.org_id = r.org_id AND d.decision_id = r.decision_id
+JOIN public.events e ON e.org_id = r.org_id AND e.seq = r.seq
+WHERE r.org_id = $1
+  AND lower(d.repo) = lower($2::text)
+  AND d.pr = $3::bigint
+  AND r.check_id = $4::text
+  AND e.at >= $5::timestamptz;
+
+-- name: SumRecentRunCostForCheck :one
+SELECT COALESCE(SUM(r.cost_micros), 0)::bigint
+FROM public.runs r
+JOIN public.events e ON e.org_id = r.org_id AND e.seq = r.seq
+WHERE r.org_id = $1
+  AND r.check_id = $2::text
+  AND e.at >= $3::timestamptz;

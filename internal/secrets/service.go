@@ -19,6 +19,10 @@ const AppPrivateKey = "github_app_private_key"
 // in the app's secrets file.
 const GitHubWebhookSecret = "github_webhook_secret"
 
+// WorkerModelAPIKey is the key name holding a model endpoint API key in the
+// worker's secrets file. Policies reference key names, never values.
+const WorkerModelAPIKey = "model_api_key"
+
 // GitHubOAuthClientID and GitHubOAuthClientSecret are the key names holding
 // the App's OAuth client id and secret in the app's secrets file. The secret
 // seals the short-lived __Host-mc_oauth cookie and is never in env, argv,

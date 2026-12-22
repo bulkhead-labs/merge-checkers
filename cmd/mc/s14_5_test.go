@@ -253,7 +253,7 @@ func TestS_14_5_RealSignerProcessLeakScan(t *testing.T) {
 		// The age key-file keyslot is the one allowed secret file. ghfake's
 		// state.json holds the dev App's PUBLIC key PEM by design (#24), never
 		// a private key; only its public PEM header is allowed.
-		return (rel == "keys/signer.agekey" && pattern == secrets.PatternAgeSecretKey) ||
+		return ((rel == "keys/signer.agekey" || rel == "keys/worker.agekey" || rel == "keys/app.agekey") && pattern == secrets.PatternAgeSecretKey) ||
 			(rel == "ghfake/state.json" && pattern == secrets.PatternPEMHeader)
 	})
 	if err != nil {
@@ -401,9 +401,12 @@ func TestS_14_5_RealSignerProcessLeakScan(t *testing.T) {
 			t.Errorf("%s environment carries the signer identity path", role)
 		}
 		if role == "worker" {
-			for _, forbidden := range []string{"MC_SECRETS_DIR=", "MC_AGE_IDENTITY_FILE="} {
-				if strings.Contains(text, forbidden) {
-					t.Errorf("%s environment carries %s", role, forbidden)
+			for _, want := range []string{
+				"MC_SECRETS_DIR=" + filepath.Join(envStackDir, "secrets"),
+				"MC_AGE_IDENTITY_FILE=" + filepath.Join(envStackDir, "keys", "worker.agekey"),
+			} {
+				if !strings.Contains(text, want) {
+					t.Errorf("%s environment missing %s", role, want)
 				}
 			}
 		}
