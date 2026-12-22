@@ -246,7 +246,7 @@ func (s *Server) handleListParts(w http.ResponseWriter, r *http.Request, b *buck
 	writeXML(w, http.StatusOK, result)
 }
 
-func (s *Server) handleListMultipartUploads(w http.ResponseWriter, r *http.Request, b *bucketState, target requestTarget, q map[string][]string) {
+func (s *Server) handleListMultipartUploads(w http.ResponseWriter, r *http.Request, b *bucketState, target requestTarget, q map[string][]string, id *identityState) {
 	values := r.URL.Query()
 	prefix := values.Get("prefix")
 	if !validateListPrefixValue(prefix) {
@@ -263,7 +263,7 @@ func (s *Server) handleListMultipartUploads(w http.ResponseWriter, r *http.Reque
 	s.mu.Lock()
 	uploads := make([]*multipartUpload, 0, len(b.uploads))
 	for _, u := range b.uploads {
-		if !strings.HasPrefix(u.Key, prefix) {
+		if !keyInPrefix(u.Key, id.Prefix) || !strings.HasPrefix(u.Key, prefix) {
 			continue
 		}
 		if keyMarker != "" {

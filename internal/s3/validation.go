@@ -120,7 +120,11 @@ func prefixInScope(prefix, configured string) bool {
 	if configured == "" {
 		return true
 	}
-	return prefix == configured || strings.HasPrefix(prefix, configured+"/")
+	// List prefixes and common prefixes must stay within the configured
+	// prefix on a path-segment boundary. The exact configured prefix without
+	// a trailing slash is rejected because S3's raw string prefix matching
+	// would also match sibling prefixes such as "acme2".
+	return strings.HasPrefix(prefix, configured+"/")
 }
 
 func validatePrefixArgument(op, prefix string, configured string) error {

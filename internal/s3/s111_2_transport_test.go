@@ -209,8 +209,11 @@ func TestS_111_2_EndpointAndTransportSafety(t *testing.T) {
 		if err := validatePrefixArgument("ListObjectsV2", "v1/orgs/acme/", testPrefix); err != nil {
 			t.Errorf("in-scope list prefix rejected: %v", err)
 		}
-		if err := validatePrefixArgument("ListObjectsV2", "v1/orgs/acme", testPrefix); err != nil {
-			t.Errorf("exact configured prefix rejected: %v", err)
+		if err := validatePrefixArgument("ListObjectsV2", "v1/orgs/acme", testPrefix); err == nil {
+			t.Error("exact configured prefix without trailing slash accepted")
+		}
+		if err := validatePrefixArgument("ListObjectsV2", "v1/orgs/acme/child", testPrefix); err != nil {
+			t.Errorf("in-scope child prefix rejected: %v", err)
 		}
 		if err := validatePrefixArgument("ListObjectsV2", "v1/orgs/acme2", testPrefix); err == nil {
 			t.Error("sibling prefix boundary accepted")
@@ -463,8 +466,16 @@ func TestS_111_2_EndpointAndTransportSafety(t *testing.T) {
 			t.Fatal("oversized control XML accepted")
 		} else {
 			var se *Error
-			if !errors.As(err, &se) || se.Kind != KindTooLarge || se.Retryable {
+			if !errors.As(err, &se) || se.Kind != KindTooLarge || se.Op != "GetBucketVersioning" || se.Retryable {
 				t.Fatalf("oversized response error = %#v", err)
+			}
+		}
+		if _, err := readLimitedBytes("ListObjectsV2", strings.NewReader(strings.Repeat("x", MaxErrorBytes+1)), MaxErrorBytes); err == nil {
+			t.Fatal("oversized limited read accepted")
+		} else {
+			var se *Error
+			if !errors.As(err, &se) || se.Kind != KindTooLarge || se.Op != "ListObjectsV2" || se.Retryable {
+				t.Fatalf("oversized limited read error = %#v", err)
 			}
 		}
 
@@ -494,37 +505,138 @@ func TestS_111_2_EndpointAndTransportSafety(t *testing.T) {
 			t.Fatalf("invalid payloads sent %d requests", env.fake.RequestCount())
 		}
 		// Streaming verification catches shorter, longer and hash-mismatched
-		// bodies as input errors before any object is stored.
+		// bodies as input errors and never stores an object or part.
 		good := []byte("exact payload")
-		short := Payload{Body: strings.NewReader("exact"), Size: int64(len(good)), SHA256: sha256.Sum256(good)}
-		if _, err := env.mirror.PutObject(context.Background(), testPrefix+"/short", short, PutOptions{}); err == nil {
-			t.Fatal("short payload accepted")
-		} else {
-			var se *Error
-			if !errors.As(err, &se) || se.Kind != KindInput || se.Retryable || se.Op != "PutObject" {
-				t.Fatalf("short payload error = %#v", err)
+		payloadCases := []struct {
+			name string
+			make func() Payload
+		}{
+			{"short", func() Payload {
+				return Payload{Body: strings.NewReader("exact"), Size: int64(len(good)), SHA256: sha256.Sum256(good)}
+			}},
+			{"long", func() Payload {
+				return Payload{Body: strings.NewReader("exact payload plus extra"), Size: int64(len(good)), SHA256: sha256.Sum256(good)}
+			}},
+			{"hash", func() Payload {
+				return Payload{Body: strings.NewReader(string(good)), Size: int64(len(good)), SHA256: sha256.Sum256([]byte("different"))}
+			}},
+			{"single-byte-wrong-hash", func() Payload {
+				return Payload{Body: strings.NewReader("x"), Size: 1, SHA256: sha256.Sum256([]byte("y"))}
+			}},
+		}
+		type uploadRef struct{ key, id string }
+		var uploads []uploadRef
+		for _, tc := range payloadCases {
+			key := testPrefix + "/payload/" + tc.name
+			for attempt := 0; attempt < 2; attempt++ {
+				if _, err := env.mirror.PutObject(context.Background(), key, tc.make(), PutOptions{}); err == nil {
+					t.Fatalf("%s payload attempt %d accepted", tc.name, attempt)
+				} else {
+					var se *Error
+					if !errors.As(err, &se) || se.Kind != KindInput || se.Retryable || se.Op != "PutObject" {
+						t.Fatalf("%s payload attempt %d error = %#v", tc.name, attempt, err)
+					}
+				}
+				if _, ok := env.fake.Latest(key); ok || len(env.fake.Versions(key)) != 0 {
+					t.Fatalf("%s payload attempt %d was stored", tc.name, attempt)
+				}
+			}
+
+			uploadKey := testPrefix + "/payload/upload-" + tc.name
+			uploadID, err := env.mirror.CreateMultipartUpload(context.Background(), uploadKey, PutOptions{})
+			if err != nil {
+				t.Fatalf("%s CreateMultipartUpload: %v", tc.name, err)
+			}
+			uploads = append(uploads, uploadRef{uploadKey, uploadID})
+			if _, err := env.mirror.UploadPart(context.Background(), uploadKey, uploadID, 1, tc.make()); err == nil {
+				t.Fatalf("%s UploadPart payload accepted", tc.name)
+			} else {
+				var se *Error
+				if !errors.As(err, &se) || se.Kind != KindInput || se.Retryable || se.Op != "UploadPart" {
+					t.Fatalf("%s UploadPart payload error = %#v", tc.name, err)
+				}
+			}
+			for _, up := range env.fake.Uploads() {
+				if up.UploadID == uploadID && len(up.Parts) != 0 {
+					t.Fatalf("%s UploadPart stored a part: %+v", tc.name, up)
+				}
+			}
+			if _, ok := env.fake.Latest(uploadKey); ok {
+				t.Fatalf("%s UploadPart stored an object", tc.name)
 			}
 		}
-		long := Payload{Body: strings.NewReader("exact payload plus extra"), Size: int64(len(good)), SHA256: sha256.Sum256(good)}
-		if _, err := env.mirror.PutObject(context.Background(), testPrefix+"/long", long, PutOptions{}); err == nil {
-			t.Fatal("long payload accepted")
-		} else {
-			var se *Error
-			if !errors.As(err, &se) || se.Kind != KindInput || se.Retryable {
-				t.Fatalf("long payload error = %#v", err)
+		for _, u := range uploads {
+			if err := env.mirror.AbortMultipartUpload(context.Background(), u.key, u.id); err != nil {
+				t.Fatalf("abort %s: %v", u.key, err)
 			}
 		}
-		wrongHash := Payload{Body: strings.NewReader(string(good)), Size: int64(len(good)), SHA256: sha256.Sum256([]byte("different"))}
-		if _, err := env.mirror.PutObject(context.Background(), testPrefix+"/hash", wrongHash, PutOptions{}); err == nil {
-			t.Fatal("hash-mismatched payload accepted")
-		} else {
-			var se *Error
-			if !errors.As(err, &se) || se.Kind != KindInput || se.Retryable {
-				t.Fatalf("hash mismatch error = %#v", err)
-			}
+	})
+
+	t.Run("payload closers close on success and error", func(t *testing.T) {
+		env := newTestEnv(t)
+		ctx := context.Background()
+		good := []byte("close me")
+		hash := sha256.Sum256(good)
+		makePayload := func() (*trackCloserReader, Payload) {
+			tr := &trackCloserReader{Reader: bytes.NewReader(good)}
+			return tr, Payload{Body: tr, Size: int64(len(good)), SHA256: hash}
 		}
-		if _, ok := env.fake.Latest(testPrefix + "/hash"); ok {
-			t.Fatal("hash-mismatched object was stored")
+		tr, p := makePayload()
+		if _, err := env.mirror.PutObject(ctx, testPrefix+"/close/ok.txt", p, PutOptions{}); err != nil {
+			t.Fatalf("PutObject with closer: %v", err)
+		}
+		if tr.closes != 1 {
+			t.Fatalf("successful PutObject closed payload %d times, want 1", tr.closes)
+		}
+		// Streaming verification error closes the payload once.
+		tr, _ = makePayload()
+		if _, err := env.mirror.PutObject(ctx, testPrefix+"/close/hash.txt",
+			Payload{Body: tr, Size: int64(len(good)), SHA256: sha256.Sum256([]byte("wrong"))}, PutOptions{}); err == nil {
+			t.Fatal("wrong-hash payload accepted")
+		}
+		if tr.closes != 1 {
+			t.Fatalf("failed PutObject closed payload %d times, want 1", tr.closes)
+		}
+		// Validation error closes the payload once.
+		tr, p = makePayload()
+		p.Size = -1
+		if _, err := env.mirror.PutObject(ctx, testPrefix+"/close/invalid.txt", p, PutOptions{}); err == nil {
+			t.Fatal("invalid payload accepted")
+		}
+		if tr.closes != 1 {
+			t.Fatalf("rejected PutObject closed payload %d times, want 1", tr.closes)
+		}
+		// Server error closes the payload once.
+		env.fake.Inject("PutObject", s3fake.Failure{Status: http.StatusServiceUnavailable, Code: "SlowDown"})
+		tr, p = makePayload()
+		if _, err := env.mirror.PutObject(ctx, testPrefix+"/close/http.txt", p, PutOptions{}); err == nil {
+			t.Fatal("injected 503 succeeded")
+		}
+		if tr.closes != 1 {
+			t.Fatalf("HTTP-error PutObject closed payload %d times, want 1", tr.closes)
+		}
+		// UploadPart closes its payload on success and verification failure.
+		uploadID, err := env.mirror.CreateMultipartUpload(ctx, testPrefix+"/close/part.bin", PutOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr, p = makePayload()
+		if _, err := env.mirror.UploadPart(ctx, testPrefix+"/close/part.bin", uploadID, 1, p); err != nil {
+			t.Fatalf("UploadPart with closer: %v", err)
+		}
+		if tr.closes != 1 {
+			t.Fatalf("successful UploadPart closed payload %d times, want 1", tr.closes)
+		}
+		tr, _ = makePayload()
+		if _, err := env.mirror.UploadPart(ctx, testPrefix+"/close/part.bin", uploadID, 2,
+			Payload{Body: tr, Size: int64(len(good)), SHA256: sha256.Sum256([]byte("wrong"))}); err == nil {
+			t.Fatal("wrong-hash UploadPart accepted")
+		}
+		if tr.closes != 1 {
+			t.Fatalf("failed UploadPart closed payload %d times, want 1", tr.closes)
+		}
+		if err := env.mirror.AbortMultipartUpload(ctx, testPrefix+"/close/part.bin", uploadID); err != nil {
+			t.Fatal(err)
 		}
 	})
 
@@ -552,7 +664,25 @@ func TestS_111_2_EndpointAndTransportSafety(t *testing.T) {
 		if got := h.Get("Accept-Encoding"); got != "identity" {
 			t.Fatalf("Accept-Encoding = %q", got)
 		}
+		req, err := env.mirror.newRequest(context.Background(), "PutObject", http.MethodPut, testPrefix+"/headers.txt", false, nil,
+			requestHeaders("", "", map[string]string{"k": "v"}), nil, 0, sha256.Sum256(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if auth := req.Header.Get("Authorization"); !strings.Contains(auth, "SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-meta-k") {
+			t.Fatalf("Authorization did not sign metadata header: %q", auth)
+		}
 	})
+}
+
+type trackCloserReader struct {
+	io.Reader
+	closes int
+}
+
+func (r *trackCloserReader) Close() error {
+	r.closes++
+	return nil
 }
 
 func sha256Sum(data []byte) []byte {

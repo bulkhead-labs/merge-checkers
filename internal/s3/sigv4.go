@@ -245,10 +245,20 @@ func hmacSHA256(key, data []byte) []byte {
 }
 
 func deriveSigningKey(secretKey []byte, date, region string) []byte {
-	kDate := hmacSHA256([]byte("AWS4"+string(secretKey)), []byte(date))
+	// Build the AWS4 prefix in a zeroable byte slice rather than an immutable
+	// string copy, and clear each intermediate key after deriving the next.
+	prefixed := make([]byte, 0, len("AWS4")+len(secretKey))
+	prefixed = append(prefixed, "AWS4"...)
+	prefixed = append(prefixed, secretKey...)
+	kDate := hmacSHA256(prefixed, []byte(date))
+	clear(prefixed)
 	kRegion := hmacSHA256(kDate, []byte(region))
+	clear(kDate)
 	kService := hmacSHA256(kRegion, []byte(sigV4Service))
-	return hmacSHA256(kService, []byte(sigV4Term))
+	clear(kRegion)
+	signingKey := hmacSHA256(kService, []byte(sigV4Term))
+	clear(kService)
+	return signingKey
 }
 
 func computeSignature(signingKey []byte, stringToSign string) string {
@@ -279,6 +289,21 @@ func selectSignedHeaders(req *http.Request) ([]headerPair, error) {
 		"If-None-Match",
 		"Content-Type",
 	} {
+		if err := add(name); err != nil {
+			return nil, err
+		}
+	}
+	// AWS S3 and MinIO require every x-amz-* request header, including
+	// x-amz-meta-* metadata, to be covered by SignedHeaders. Include all sent
+	// metadata headers deterministically (canonicalHeadersFromPairs sorts).
+	metaNames := make([]string, 0)
+	for name := range req.Header {
+		if strings.HasPrefix(strings.ToLower(name), "x-amz-meta-") {
+			metaNames = append(metaNames, name)
+		}
+	}
+	sort.Strings(metaNames)
+	for _, name := range metaNames {
 		if err := add(name); err != nil {
 			return nil, err
 		}
@@ -335,6 +360,7 @@ func signRequest(req *http.Request, payloadHashHex string, creds signCredentials
 	sts := stringToSignFor(amzDate, scope, canonical)
 	key := deriveSigningKey(creds.secretKey, date, region)
 	signature := computeSignature(key, sts)
+	clear(key)
 	auth := sigV4Algorithm +
 		" Credential=" + string(creds.accessKeyID) + "/" + scope +
 		", SignedHeaders=" + signedHeaders +

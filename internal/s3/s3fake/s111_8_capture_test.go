@@ -113,6 +113,32 @@ func TestS_111_8_LoopbackAndRedactedBoundedCapture(t *testing.T) {
 		}
 	})
 
+	t.Run("short credential values are redacted", func(t *testing.T) {
+		const shortSecret = "Zq"
+		srv := startFake(t, s3fake.Config{
+			Identities: []s3fake.Identity{{
+				AccessKeyID: fakeAccess, SecretAccessKey: shortSecret,
+				Role: s3fake.RoleMirror, Prefix: fakePrefix,
+			}},
+		})
+		resp, body := rawRequest(t, srv, http.MethodGet, "/"+fakeBucket+"/"+fakePrefix+"/missing.txt", nil,
+			map[string]string{"X-Debug": "leaked " + shortSecret + " here"},
+			rawSign{AccessKey: fakeAccess, SecretKey: shortSecret, Region: fakeRegion, Now: fakeNow})
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("raw GET = %d %s", resp.StatusCode, body)
+		}
+		resp, body = rawRequest(t, srv, http.MethodGet,
+			"/"+fakeBucket+"?versioning=&X-Debug="+shortSecret, nil, nil,
+			rawSign{AccessKey: fakeAccess, SecretKey: shortSecret, Region: fakeRegion, Now: fakeNow})
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("raw versioning = %d %s", resp.StatusCode, body)
+		}
+		raw, _ := json.Marshal(srv.Requests())
+		if strings.Contains(string(raw), shortSecret) {
+			t.Fatalf("capture leaked short secret: %s", raw)
+		}
+	})
+
 	t.Run("bounded capture and request body", func(t *testing.T) {
 		srv := startFake(t, s3fake.Config{CaptureLimit: 2, MaxRequestBody: 8})
 		count := 0

@@ -99,6 +99,8 @@ func (c *Client) CreateMultipartUpload(ctx context.Context, key string, opts Put
 func (c *Client) UploadPart(ctx context.Context, key, uploadID string, partNumber int, p Payload) (CompletedPart, error) {
 	const op = "UploadPart"
 	var result CompletedPart
+	vb := newVerifyingBody(op, p)
+	defer func() { _ = vb.Close() }()
 	if err := validateKeyArgument(op, key, c.prefix); err != nil {
 		return result, err
 	}
@@ -113,7 +115,7 @@ func (c *Client) UploadPart(ctx context.Context, key, uploadID string, partNumbe
 	}
 	var body io.Reader
 	if p.Size > 0 {
-		body = newVerifyingBody(op, p)
+		body = vb
 	}
 	query := []queryPair{
 		{key: "partNumber", value: strconv.Itoa(partNumber)},

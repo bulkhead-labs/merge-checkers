@@ -48,8 +48,8 @@ func TestS_111_1_SigV4VectorsAndCanonicalization(t *testing.T) {
 	if err := json.Unmarshal(data, &file); err != nil {
 		t.Fatal(err)
 	}
-	if len(file.Vectors) != 3 {
-		t.Fatalf("vectors = %d, want 3", len(file.Vectors))
+	if len(file.Vectors) != 4 {
+		t.Fatalf("vectors = %d, want 4", len(file.Vectors))
 	}
 	for _, v := range file.Vectors {
 		t.Run(v.Name, func(t *testing.T) {

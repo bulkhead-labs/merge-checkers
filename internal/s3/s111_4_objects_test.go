@@ -191,6 +191,40 @@ func TestS_111_4_ObjectsListAndBucketReads(t *testing.T) {
 		t.Fatalf("start-after = %+v", startAfter)
 	}
 
+	// Sibling prefix isolation: exact configured prefix needs a trailing
+	// slash, and scoped listings never include sibling keys.
+	siblingKey := testPrefix + "2/sibling.txt"
+	if _, err := env.admin.PutObject(ctx, siblingKey, BytesPayload([]byte("sibling")), PutOptions{}); err != nil {
+		t.Fatalf("seed sibling: %v", err)
+	}
+	if _, err := env.mirror.ListObjectsV2(ctx, ListObjectsV2Input{Prefix: testPrefix}); err == nil {
+		t.Fatal("exact configured prefix listing accepted")
+	} else {
+		var se *Error
+		if !errors.As(err, &se) || se.Kind != KindInput || se.Op != "ListObjectsV2" || se.Retryable {
+			t.Fatalf("exact configured prefix list error = %#v", err)
+		}
+	}
+	for _, client := range []*Client{env.mirror, env.read} {
+		scoped, err := client.ListObjectsV2(ctx, ListObjectsV2Input{Prefix: testPrefix + "/"})
+		if err != nil {
+			t.Fatalf("scoped ListObjectsV2: %v", err)
+		}
+		if len(scoped.Contents) == 0 {
+			t.Fatal("scoped ListObjectsV2 returned nothing")
+		}
+		for _, cp := range scoped.CommonPrefixes {
+			if !strings.HasPrefix(cp, testPrefix+"/") {
+				t.Fatalf("scoped ListObjectsV2 returned sibling common prefix %q", cp)
+			}
+		}
+		for _, obj := range scoped.Contents {
+			if !strings.HasPrefix(obj.Key, testPrefix+"/") {
+				t.Fatalf("scoped ListObjectsV2 returned out-of-scope key %q", obj.Key)
+			}
+		}
+	}
+
 	// Percent/space/plus/unicode keys are encoded exactly once on request and
 	// round-trip through the fake.
 	specialKey := testPrefix + "/a%2Fb+c d~é.txt"

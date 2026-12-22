@@ -258,18 +258,50 @@ func TestS_111_3_CredentialsRedactionAndSanitizedErrors(t *testing.T) {
 	})
 
 	t.Run("timeout and redirect errors do not leak credentials", func(t *testing.T) {
-		env := newTestEnv(t)
-		c := newTestClient(t, env.fake.URL(), testRegion, testBucket, testPrefix, true, accessSentinel, secretSentinel, tokenSentinel,
-			func(cfg *Config) { cfg.Timeout = 20 * time.Millisecond })
-		// No matching identity: access key is sentinel; fake returns InvalidAccessKeyId.
-		_, err := c.PutObject(context.Background(), testPrefix+"/x", BytesPayload([]byte("x")), PutOptions{})
-		if err == nil {
-			t.Fatal("expected auth failure")
+		fake := newFakeServer(t, s3fake.Config{
+			Identities: []s3fake.Identity{{
+				AccessKeyID: accessSentinel, SecretAccessKey: secretSentinel,
+				SessionToken: tokenSentinel, Role: s3fake.RoleMirror, Prefix: testPrefix,
+			}},
+		})
+		assertRedacted := func(err error) {
+			t.Helper()
+			text := err.Error()
+			for _, sentinel := range []string{accessSentinel, secretSentinel, tokenSentinel} {
+				if strings.Contains(text, sentinel) {
+					t.Fatalf("error leaked %q: %s", sentinel, text)
+				}
+			}
 		}
-		text := err.Error()
+		timeoutClient := newTestClient(t, fake.URL(), testRegion, testBucket, testPrefix, true, accessSentinel, secretSentinel, tokenSentinel,
+			func(cfg *Config) { cfg.Timeout = 20 * time.Millisecond })
+		timeoutClient.now = fake.Now
+		fake.Inject("PutObject", s3fake.Failure{Delay: 200 * time.Millisecond})
+		_, err := timeoutClient.PutObject(context.Background(), testPrefix+"/timeout", BytesPayload([]byte("x")), PutOptions{})
+		if err == nil {
+			t.Fatal("expected timeout")
+		}
+		var se *Error
+		if !errors.As(err, &se) || se.Kind != KindTransport || !se.Timeout || !se.Retryable {
+			t.Fatalf("timeout error = %#v", err)
+		}
+		assertRedacted(err)
+
+		redirectClient := newTestClient(t, fake.URL(), testRegion, testBucket, testPrefix, true, accessSentinel, secretSentinel, tokenSentinel)
+		redirectClient.now = fake.Now
+		fake.Inject("PutObject", FailureRedirect())
+		_, err = redirectClient.PutObject(context.Background(), testPrefix+"/redirect", BytesPayload([]byte("x")), PutOptions{})
+		if err == nil {
+			t.Fatal("expected redirect error")
+		}
+		if !errors.As(err, &se) || se.Kind != KindRedirect || se.Retryable {
+			t.Fatalf("redirect error = %#v", err)
+		}
+		assertRedacted(err)
+		raw, _ := json.Marshal(fake.Requests())
 		for _, sentinel := range []string{accessSentinel, secretSentinel, tokenSentinel} {
-			if strings.Contains(text, sentinel) {
-				t.Fatalf("error leaked %q: %s", sentinel, text)
+			if strings.Contains(string(raw), sentinel) {
+				t.Fatalf("capture leaked %q: %s", sentinel, raw)
 			}
 		}
 	})

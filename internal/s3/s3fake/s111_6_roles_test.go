@@ -163,6 +163,25 @@ func TestS_111_6_FakeWORMPermissionsAndPrerequisites(t *testing.T) {
 		}
 		mirrorSpec := rawSign{AccessKey: fakeAccess, SecretKey: fakeSecret, Region: fakeRegion, Now: fakeNow}
 		adminSpec := specAdmin()
+
+		// Raw signed list requests enforce the configured prefix boundary:
+		// exact configured prefix (no trailing slash) is denied, and a scoped
+		// trailing-slash list never returns the sibling prefix object.
+		for _, spec := range []rawSign{
+			mirrorSpec,
+			{AccessKey: fakeReadAccess, SecretKey: fakeReadSecret, Region: fakeRegion, Now: fakeNow},
+		} {
+			resp, body := rawRequest(t, srv, http.MethodGet,
+				"/"+fakeBucket+"?list-type=2&prefix="+manualEncode(fakePrefix, false), nil, nil, spec)
+			if resp.StatusCode != 403 || !strings.Contains(string(body), "AccessDenied") {
+				t.Fatalf("raw exact configured prefix list = %d %s", resp.StatusCode, body)
+			}
+			resp, body = rawRequest(t, srv, http.MethodGet,
+				"/"+fakeBucket+"?list-type=2&prefix="+manualEncode(fakePrefix+"/", false), nil, nil, spec)
+			if resp.StatusCode != 200 || strings.Contains(string(body), "sibling") || strings.Contains(string(body), "acme2") {
+				t.Fatalf("raw scoped list = %d %s", resp.StatusCode, body)
+			}
+		}
 		resp, body := rawRequest(t, srv, http.MethodDelete, "/"+fakeBucket+"/"+key, nil, nil, mirrorSpec)
 		if resp.StatusCode != 403 || !strings.Contains(string(body), "AccessDenied") {
 			t.Fatalf("mirror DeleteObject = %d %s", resp.StatusCode, body)

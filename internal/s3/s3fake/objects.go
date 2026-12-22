@@ -234,7 +234,7 @@ func decodeContinuationToken(token string) (string, bool) {
 	return marker, true
 }
 
-func (s *Server) handleListObjectsV2(w http.ResponseWriter, r *http.Request, b *bucketState, target requestTarget, q map[string][]string) {
+func (s *Server) handleListObjectsV2(w http.ResponseWriter, r *http.Request, b *bucketState, target requestTarget, q map[string][]string, id *identityState) {
 	values := r.URL.Query()
 	prefix := values.Get("prefix")
 	if !validateListPrefixValue(prefix) {
@@ -278,7 +278,7 @@ func (s *Server) handleListObjectsV2(w http.ResponseWriter, r *http.Request, b *
 	s.mu.Lock()
 	entries := make(map[string]listEntry)
 	for key, versions := range b.objects {
-		if len(versions) == 0 || !strings.HasPrefix(key, prefix) {
+		if len(versions) == 0 || !keyInPrefix(key, id.Prefix) || !strings.HasPrefix(key, prefix) {
 			continue
 		}
 		latest := versions[len(versions)-1]
@@ -286,6 +286,9 @@ func (s *Server) handleListObjectsV2(w http.ResponseWriter, r *http.Request, b *
 			rest := strings.TrimPrefix(key, prefix)
 			if idx := strings.Index(rest, delimiter); idx >= 0 {
 				common := prefix + rest[:idx+len(delimiter)]
+				if !keyInPrefix(common, id.Prefix) {
+					continue
+				}
 				if _, ok := entries[common]; !ok {
 					entries[common] = listEntry{name: common, common: true}
 				}

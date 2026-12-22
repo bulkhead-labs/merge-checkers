@@ -6,7 +6,7 @@
       "scheme": "http",
       "host": "127.0.0.1:9000",
       "bucket": "mirror-bucket",
-      "key": "v1/orgs/acme/a b+c~é.json",
+      "key": "v1/orgs/acme/a b+c~\u00e9.json",
       "pathStyle": true,
       "pathRaw": "/mirror-bucket/v1/orgs/acme/a%20b%2Bc~%C3%A9.json",
       "query": [],
@@ -99,6 +99,36 @@
       "canonicalQuery": "",
       "canonicalHeaders": "host:examplebucket.s3.amazonaws.com\nrange:bytes=0-9\nx-amz-content-sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\nx-amz-date:20130524T000000Z\n",
       "signedHeaders": "host;range;x-amz-content-sha256;x-amz-date"
+    },
+    {
+      "name": "put-object-metadata-signed",
+      "method": "PUT",
+      "scheme": "https",
+      "host": "mirror-bucket.s3.example.com",
+      "bucket": "mirror-bucket",
+      "key": "v1/orgs/acme/meta.json",
+      "pathStyle": false,
+      "pathRaw": "/v1/orgs/acme/meta.json",
+      "query": [],
+      "headers": {
+        "content-type": "application/json",
+        "x-amz-meta-k": "v",
+        "x-amz-meta-mc-segment-id": "abc123"
+      },
+      "payload": "{\"m\":1}",
+      "payloadHash": "3227ed0614bb57255f2bde87551b9c1518eb4c8a4374cb40557d5bac62e7129f",
+      "accessKey": "TESTONLYACCESSKEY",
+      "secretKey": "testonlysecretkeyvalue",
+      "sessionToken": "",
+      "region": "us-east-1",
+      "amzDate": "20261222T123456Z",
+      "canonicalRequest": "PUT\n/v1/orgs/acme/meta.json\n\ncontent-type:application/json\nhost:mirror-bucket.s3.example.com\nx-amz-content-sha256:3227ed0614bb57255f2bde87551b9c1518eb4c8a4374cb40557d5bac62e7129f\nx-amz-date:20261222T123456Z\nx-amz-meta-k:v\nx-amz-meta-mc-segment-id:abc123\n\ncontent-type;host;x-amz-content-sha256;x-amz-date;x-amz-meta-k;x-amz-meta-mc-segment-id\n3227ed0614bb57255f2bde87551b9c1518eb4c8a4374cb40557d5bac62e7129f",
+      "stringToSign": "AWS4-HMAC-SHA256\n20261222T123456Z\n20261222/us-east-1/s3/aws4_request\n243b3c23af521ad4df56904b86a290d493b9d6f9aec466bd4826fe3bc2715faf",
+      "signature": "329a53070630891b5f1209816e807a692495277add4d2174ac82058e0c9d6418",
+      "authorization": "AWS4-HMAC-SHA256 Credential=TESTONLYACCESSKEY/20261222/us-east-1/s3/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-meta-k;x-amz-meta-mc-segment-id, Signature=329a53070630891b5f1209816e807a692495277add4d2174ac82058e0c9d6418",
+      "canonicalQuery": "",
+      "canonicalHeaders": "content-type:application/json\nhost:mirror-bucket.s3.example.com\nx-amz-content-sha256:3227ed0614bb57255f2bde87551b9c1518eb4c8a4374cb40557d5bac62e7129f\nx-amz-date:20261222T123456Z\nx-amz-meta-k:v\nx-amz-meta-mc-segment-id:abc123\n",
+      "signedHeaders": "content-type;host;x-amz-content-sha256;x-amz-date;x-amz-meta-k;x-amz-meta-mc-segment-id"
     }
   ]
 }

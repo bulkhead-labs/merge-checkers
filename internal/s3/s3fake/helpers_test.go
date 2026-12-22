@@ -144,10 +144,11 @@ func manualSign(req *http.Request, body []byte, spec rawSign) {
 	if spec.Token != "" {
 		req.Header.Set("X-Amz-Security-Token", spec.Token)
 	}
-	signedNames := []string{"host", "x-amz-content-sha256", "x-amz-date"}
-	for _, name := range []string{"content-type", "x-amz-bypass-governance-retention", "x-amz-security-token"} {
-		if len(req.Header.Values(name)) > 0 {
-			signedNames = append(signedNames, name)
+	signedNames := []string{"host"}
+	for name := range req.Header {
+		lower := strings.ToLower(name)
+		if lower == "content-type" || strings.HasPrefix(lower, "x-amz-") {
+			signedNames = append(signedNames, lower)
 		}
 	}
 	sort.Strings(signedNames)

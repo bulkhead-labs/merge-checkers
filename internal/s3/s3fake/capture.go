@@ -42,7 +42,7 @@ func (s *Server) sensitiveValues() []string {
 	var values []string
 	for _, id := range s.identities {
 		for _, v := range []string{id.AccessKeyID, id.SecretAccessKey, id.SessionToken} {
-			if len(v) >= 4 {
+			if v != "" {
 				values = append(values, v)
 			}
 		}

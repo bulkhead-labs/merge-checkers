@@ -139,6 +139,8 @@ func extractMetadata(op string, header http.Header) (map[string]string, error) {
 func (c *Client) PutObject(ctx context.Context, key string, p Payload, opts PutOptions) (ObjectResult, error) {
 	const op = "PutObject"
 	var res ObjectResult
+	vb := newVerifyingBody(op, p)
+	defer func() { _ = vb.Close() }()
 	if err := validateKeyArgument(op, key, c.prefix); err != nil {
 		return res, err
 	}
@@ -156,7 +158,7 @@ func (c *Client) PutObject(ctx context.Context, key string, p Payload, opts PutO
 	}
 	var body io.Reader
 	if p.Size > 0 {
-		body = newVerifyingBody(op, p)
+		body = vb
 	}
 	req, err := c.newRequest(ctx, op, http.MethodPut, key, false, nil,
 		requestHeaders(opts.ContentType, opts.IfNoneMatch, opts.Metadata),

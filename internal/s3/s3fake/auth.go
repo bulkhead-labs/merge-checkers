@@ -145,6 +145,12 @@ func (s *Server) verifyRequest(r *http.Request, body []byte, bucketRegion string
 	if id.SessionToken != "" && !seen["x-amz-security-token"] {
 		return nil, authError(http.StatusForbidden, "AuthorizationHeaderMalformed", "session token is not signed")
 	}
+	for name := range r.Header {
+		lower := strings.ToLower(name)
+		if strings.HasPrefix(lower, "x-amz-") && !seen[lower] {
+			return nil, authError(http.StatusForbidden, "AuthorizationHeaderMalformed", "x-amz header is not signed")
+		}
+	}
 	var headerLines strings.Builder
 	for _, name := range signedHeaders {
 		value, ok := signedHeaderValue(r, name)
@@ -182,6 +188,7 @@ func (s *Server) verifyRequest(r *http.Request, body []byte, bucketRegion string
 	mac := hmac.New(sha256.New, signingKey)
 	_, _ = mac.Write([]byte(stringToSign))
 	expected := hex.EncodeToString(mac.Sum(nil))
+	clear(signingKey)
 	expectedBytes, _ := hex.DecodeString(expected)
 	if len(signatureValue) != 64 || !isLowerHex(signatureValue) {
 		return nil, authError(http.StatusForbidden, "SignatureDoesNotMatch", "signature mismatch")
@@ -394,10 +401,18 @@ func fakeCanonicalQuery(raw string) (string, bool) {
 }
 
 func fakeSigningKey(secret []byte, date, region string) []byte {
-	kDate := fakeHMAC([]byte("AWS4"+string(secret)), []byte(date))
+	prefixed := make([]byte, 0, len("AWS4")+len(secret))
+	prefixed = append(prefixed, "AWS4"...)
+	prefixed = append(prefixed, secret...)
+	kDate := fakeHMAC(prefixed, []byte(date))
+	clear(prefixed)
 	kRegion := fakeHMAC(kDate, []byte(region))
+	clear(kDate)
 	kService := fakeHMAC(kRegion, []byte("s3"))
-	return fakeHMAC(kService, []byte("aws4_request"))
+	clear(kRegion)
+	signingKey := fakeHMAC(kService, []byte("aws4_request"))
+	clear(kService)
+	return signingKey
 }
 
 func fakeHMAC(key, data []byte) []byte {

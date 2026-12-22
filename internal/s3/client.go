@@ -179,15 +179,20 @@ func validatePayload(op string, p Payload) error {
 }
 
 type verifyingBody struct {
-	op       string
-	r        io.Reader
-	closer   io.Closer
-	size     int64
-	read     int64
-	hash     hash.Hash
-	expected [32]byte
-	done     bool
-	failed   error
+	op        string
+	r         io.Reader
+	closer    io.Closer
+	size      int64
+	read      int64 // bytes consumed from r and hashed
+	hash      hash.Hash
+	expected  [32]byte
+	pending   byte // withheld final payload byte, released only after verification
+	haveLast  bool
+	checked   bool
+	done      bool
+	failed    error
+	closeOnce sync.Once
+	closeErr  error
 }
 
 func newVerifyingBody(op string, p Payload) *verifyingBody {
@@ -221,68 +226,95 @@ func (v *verifyingBody) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	remaining := v.size - v.read
-	if remaining > 0 {
-		limit := int64(len(p))
-		if limit > remaining {
-			limit = remaining
+	if v.size == 0 {
+		if !bytes.Equal(v.hash.Sum(nil), v.expected[:]) {
+			return 0, v.fail(inputError(v.op, "payload SHA-256 does not match"))
 		}
-		n, err := v.r.Read(p[:limit])
-		if n > 0 {
-			v.read += int64(n)
-			_, _ = v.hash.Write(p[:n])
-		}
-		if v.read > v.size {
-			return n, v.fail(inputError(v.op, "payload is larger than declared size"))
-		}
-		if err != nil && err != io.EOF {
-			return n, v.fail(inputError(v.op, "payload read failed"))
-		}
-		if err == io.EOF && v.read < v.size {
-			return n, v.fail(inputError(v.op, "payload is shorter than declared size"))
-		}
-		if v.read < v.size {
-			if n == 0 {
-				return 0, v.fail(inputError(v.op, "payload read made no progress"))
+		v.done = true
+		return 0, io.EOF
+	}
+	// Stream payload bytes but always withhold the final declared byte until
+	// the trailing-data check and SHA-256 comparison succeed. An invalid
+	// payload therefore never satisfies the declared Content-Length on the
+	// wire, so the server cannot store bytes while the client reports an input
+	// error.
+	if !v.haveLast {
+		limit := v.size - 1 - v.read
+		if limit > 0 {
+			if int64(len(p)) > limit {
+				p = p[:limit]
 			}
-			return n, nil
+			n, err := v.r.Read(p)
+			if n > 0 {
+				v.read += int64(n)
+				_, _ = v.hash.Write(p[:n])
+			}
+			if err != nil && err != io.EOF {
+				return n, v.fail(inputError(v.op, "payload read failed"))
+			}
+			if n > 0 {
+				if err == io.EOF {
+					return n, v.fail(inputError(v.op, "payload is shorter than declared size"))
+				}
+				return n, nil
+			}
+			if err == io.EOF {
+				return 0, v.fail(inputError(v.op, "payload is shorter than declared size"))
+			}
+			return 0, v.fail(inputError(v.op, "payload read made no progress"))
 		}
-		// Reached the declared size. Peek one byte to ensure there is no
-		// trailing data, then verify the exact SHA-256 before completing.
+		if v.read != v.size-1 {
+			return 0, v.fail(inputError(v.op, "payload is shorter than declared size"))
+		}
+		var one [1]byte
+		n, err := v.r.Read(one[:])
+		if n > 0 {
+			if err != nil && err != io.EOF {
+				return 0, v.fail(inputError(v.op, "payload read failed"))
+			}
+			v.pending = one[0]
+			v.haveLast = true
+			v.read++
+			_, _ = v.hash.Write(one[:1])
+		} else if err == io.EOF {
+			return 0, v.fail(inputError(v.op, "payload is shorter than declared size"))
+		} else if err != nil {
+			return 0, v.fail(inputError(v.op, "payload read failed"))
+		} else {
+			return 0, v.fail(inputError(v.op, "payload read made no progress"))
+		}
+	}
+	if !v.checked {
+		// Ensure no byte follows the declared payload size.
 		var extra [1]byte
 		en, eerr := v.r.Read(extra[:])
 		if en > 0 {
-			return n, v.fail(inputError(v.op, "payload is larger than declared size"))
+			return 0, v.fail(inputError(v.op, "payload is larger than declared size"))
 		}
 		if eerr != nil && eerr != io.EOF {
-			return n, v.fail(inputError(v.op, "payload read failed"))
+			return 0, v.fail(inputError(v.op, "payload read failed"))
 		}
-		if eerr == nil && en == 0 {
-			// A reader is allowed to return (0, nil); treat the exact-size
-			// boundary as complete for HTTP framing but verify the hash.
+		if eerr == nil {
+			return 0, v.fail(inputError(v.op, "payload read made no progress"))
 		}
 		if !bytes.Equal(v.hash.Sum(nil), v.expected[:]) {
-			return n, v.fail(inputError(v.op, "payload SHA-256 does not match"))
+			return 0, v.fail(inputError(v.op, "payload SHA-256 does not match"))
 		}
-		v.done = true
-		if n > 0 {
-			return n, nil
-		}
-		return 0, io.EOF
+		v.checked = true
 	}
-	// Zero-size payload: confirm immediately.
-	if !bytes.Equal(v.hash.Sum(nil), v.expected[:]) {
-		return 0, v.fail(inputError(v.op, "payload SHA-256 does not match"))
-	}
+	// Verification succeeded; release the withheld final byte.
+	p[0] = v.pending
 	v.done = true
-	return 0, io.EOF
+	return 1, nil
 }
 
 func (v *verifyingBody) Close() error {
-	if v.closer != nil {
-		return v.closer.Close()
-	}
-	return nil
+	v.closeOnce.Do(func() {
+		if v.closer != nil {
+			v.closeErr = v.closer.Close()
+		}
+	})
+	return v.closeErr
 }
 
 func (c *Client) signRequest(req *http.Request, payloadHash [32]byte) error {
@@ -342,7 +374,11 @@ func (c *Client) newRequest(ctx context.Context, op, method, key string, bucketO
 	req.URL = u
 	req.Host = hostHeader
 	if body != nil {
-		req.Body = io.NopCloser(body)
+		if closer, ok := body.(io.Closer); ok {
+			req.Body = &requestBody{Reader: body, Closer: closer}
+		} else {
+			req.Body = io.NopCloser(body)
+		}
 		req.ContentLength = size
 	} else if size == 0 && (method == http.MethodPut || method == http.MethodPost) {
 		req.Body = http.NoBody
@@ -453,13 +489,18 @@ func identityContentEncoding(header http.Header) bool {
 	return true
 }
 
-func readLimitedBytes(r io.Reader, limit int64) ([]byte, error) {
+type requestBody struct {
+	io.Reader
+	io.Closer
+}
+
+func readLimitedBytes(op string, r io.Reader, limit int64) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil {
 		return data, err
 	}
 	if int64(len(data)) > limit {
-		return data[:limit], tooLargeError("", "response body too large")
+		return data[:limit], tooLargeError(op, "response body too large")
 	}
 	return data, nil
 }
@@ -497,7 +538,7 @@ func (c *Client) readControlBody(op string, resp *http.Response, cancel context.
 func (c *Client) readErrorBody(op string, resp *http.Response, cancel context.CancelFunc) error {
 	defer cancel()
 	defer resp.Body.Close()
-	body, _ := readLimitedBytes(resp.Body, MaxErrorBytes)
+	body, _ := readLimitedBytes(op, resp.Body, MaxErrorBytes)
 	now := time.Now()
 	if c.now != nil {
 		now = c.now()

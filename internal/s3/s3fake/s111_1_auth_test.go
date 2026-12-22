@@ -62,6 +62,14 @@ func TestS_111_1_FakeSigV4VerifierRejectsBadRequests(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("valid raw signed PUT = %d %s", resp.StatusCode, body)
 	}
+	resp, body = rawRequest(t, srv, http.MethodPut, "/"+fakeBucket+"/"+fakePrefix+"/auth/meta-ok.txt",
+		[]byte("meta"), map[string]string{"Content-Type": "application/octet-stream", "X-Amz-Meta-K": "v"}, goodSpec)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("signed metadata PUT = %d %s", resp.StatusCode, body)
+	}
+	if v, ok := srv.Latest(fakePrefix + "/auth/meta-ok.txt"); !ok || v.Metadata["k"] != "v" {
+		t.Fatalf("signed metadata not stored: %+v", v)
+	}
 
 	reject := func(name string, wantStatus int, wantCode string, resp *http.Response, body []byte) {
 		t.Helper()
@@ -152,8 +160,18 @@ func TestS_111_1_FakeSigV4VerifierRejectsBadRequests(t *testing.T) {
 		func(req *http.Request) { req.Header.Del("Authorization") })
 	reject("missing authorization", 403, "AccessDenied", resp, body)
 
+	resp, body = rawMutatedRequest(t, srv, http.MethodPut, "/"+fakeBucket+"/"+fakePrefix+"/auth/unsigned-meta.txt",
+		[]byte("no"), map[string]string{"Content-Type": "application/octet-stream"}, goodSpec,
+		func(req *http.Request) { req.Header.Set("X-Amz-Meta-K", "v") })
+	reject("unsigned metadata header", 403, "AuthorizationHeaderMalformed", resp, body)
+
+	resp, body = rawMutatedRequest(t, srv, http.MethodPut, "/"+fakeBucket+"/"+fakePrefix+"/auth/unsigned-xamz.txt",
+		[]byte("no"), nil, goodSpec,
+		func(req *http.Request) { req.Header.Set("X-Amz-Custom-Header", "v") })
+	reject("unsigned x-amz header", 403, "AuthorizationHeaderMalformed", resp, body)
+
 	// None of the rejected writes changed state.
-	for _, badKey := range []string{"wrong-secret.txt", "wrong-key.txt", "wrong-region.txt", "wrong-service.txt", "wrong-term.txt", "old.txt", "future.txt", "tamper-header.txt", "tamper-path.txt", "tamper-body.txt", "missing-sha.txt", "unsigned.txt", "streaming.txt", "chunked.txt", "no-auth.txt"} {
+	for _, badKey := range []string{"wrong-secret.txt", "wrong-key.txt", "wrong-region.txt", "wrong-service.txt", "wrong-term.txt", "old.txt", "future.txt", "tamper-header.txt", "tamper-path.txt", "tamper-body.txt", "missing-sha.txt", "unsigned.txt", "streaming.txt", "chunked.txt", "no-auth.txt", "unsigned-meta.txt", "unsigned-xamz.txt"} {
 		if _, ok := srv.Latest(fakePrefix + "/auth/" + badKey); ok {
 			t.Errorf("rejected request stored %s", badKey)
 		}

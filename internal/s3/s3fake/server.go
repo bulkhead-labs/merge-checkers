@@ -104,12 +104,7 @@ func NewServer(cfg Config) (*Server, error) {
 			Prefix:          id.Prefix,
 		}
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, fmt.Errorf("s3fake: listen: %w", err)
-	}
 	ts := httptest.NewUnstartedServer(s)
-	ts.Listener = ln
 	ts.Start()
 	s.ts = ts
 	s.url = ts.URL
@@ -314,7 +309,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "HeadObject":
 		s.handleGetObject(sw, r, bucket, target, true)
 	case "ListObjectsV2":
-		s.handleListObjectsV2(sw, r, bucket, target, q)
+		s.handleListObjectsV2(sw, r, bucket, target, q, id)
 	case "CreateMultipartUpload":
 		s.handleCreateMultipartUpload(sw, r, bucket, target, q)
 	case "UploadPart":
@@ -326,7 +321,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "ListParts":
 		s.handleListParts(sw, r, bucket, target, q)
 	case "ListMultipartUploads":
-		s.handleListMultipartUploads(sw, r, bucket, target, q)
+		s.handleListMultipartUploads(sw, r, bucket, target, q, id)
 	case "GetBucketVersioning":
 		s.handleGetBucketVersioning(sw, bucket)
 	case "GetBucketObjectLockConfiguration":
