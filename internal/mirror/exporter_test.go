@@ -37,7 +37,7 @@ func TestS_72_1_BackfillMultiOrgMultiSegment(t *testing.T) {
 		m.RowGroupMaxRows = 2
 		m.RowGroupMaxBytes = 4 * 1024 * 1024
 	})
-	var logBuf strings.Builder
+	var logBuf syncLogBuffer
 	exp := env.exporter(t, m, func(o *Options) {
 		o.Logger = slog.New(slog.NewJSONHandler(&logBuf, nil))
 	})
@@ -138,6 +138,9 @@ func TestS_72_1_BackfillMultiOrgMultiSegment(t *testing.T) {
 	}
 	_ = root
 	logs := logBuf.String()
+	if logs == "" || !strings.Contains(logs, "mirror segment committed") {
+		t.Errorf("exporter log missing committed segment events: %q", logs)
+	}
 	for _, forbidden := range []string{"event-body-CANARY", testMirrorSecret, testMirrorKey, "Authorization"} {
 		if strings.Contains(logs, forbidden) {
 			t.Errorf("exporter log leaked %q: %s", forbidden, logs)
@@ -283,7 +286,7 @@ func TestS_72_1_MultipartStreamingSinglePutAndAbort(t *testing.T) {
 			m.PartBytes = 128
 		})
 		env.fake.Inject("UploadPart", s3fake.Failure{Status: http.StatusServiceUnavailable, Code: "SlowDown"})
-		var logBuf strings.Builder
+		var logBuf syncLogBuffer
 		sleepCh := make(chan time.Duration, 4)
 		exp := env.exporter(t, m, func(o *Options) {
 			o.Logger = slog.New(slog.NewJSONHandler(&logBuf, nil))
@@ -320,8 +323,12 @@ func TestS_72_1_MultipartStreamingSinglePutAndAbort(t *testing.T) {
 		if objs := listAllObjects(t, ctx, env.adminClient, "v1/orgs/"); len(objs) != 0 {
 			t.Errorf("objects exist after failed segment: %v", objs)
 		}
+		logs := logBuf.String()
+		if logs == "" || !strings.Contains(logs, "mirror failure") {
+			t.Errorf("part failure log missing sanitized event: %q", logs)
+		}
 		for _, forbidden := range []string{"event-body-CANARY", testMirrorSecret, testMirrorKey} {
-			if strings.Contains(st.lastError, forbidden) || strings.Contains(logBuf.String(), forbidden) {
+			if strings.Contains(st.lastError, forbidden) || strings.Contains(logs, forbidden) {
 				t.Errorf("leaked %q in state/log", forbidden)
 			}
 		}
@@ -336,7 +343,7 @@ func TestS_72_1_TamperFailClosedSanitizedState(t *testing.T) {
 	m := testMirrorSettings(t, "mirror", func(m *settings.Mirror) {
 		m.SegmentMaxEvents = 2
 	})
-	var logBuf strings.Builder
+	var logBuf syncLogBuffer
 	exp := env.exporter(t, m, func(o *Options) {
 		o.Logger = slog.New(slog.NewJSONHandler(&logBuf, nil))
 		o.Sleep = func(ctx context.Context, _ time.Duration) error {
@@ -377,8 +384,12 @@ func TestS_72_1_TamperFailClosedSanitizedState(t *testing.T) {
 	if manifests != 1 {
 		t.Errorf("manifest count = %d, want 1 (only seq 1..2)", manifests)
 	}
+	logs := logBuf.String()
+	if logs == "" || !strings.Contains(logs, "mirror failure") {
+		t.Errorf("tamper failure log missing sanitized event: %q", logs)
+	}
 	for _, forbidden := range []string{"event-body-CANARY", testMirrorSecret, testMirrorKey} {
-		if strings.Contains(st.lastError, forbidden) || strings.Contains(logBuf.String(), forbidden) {
+		if strings.Contains(st.lastError, forbidden) || strings.Contains(logs, forbidden) {
 			t.Errorf("leaked %q in failure state/log", forbidden)
 		}
 	}
@@ -483,16 +494,13 @@ func TestS_72_1_CrashWindowsReconciliation(t *testing.T) {
 				return ctx.Err()
 			}
 		})
-		ctxCancel, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() { done <- exp.Run(ctxCancel) }()
+		run := startExporter(t, exp)
 		select {
 		case <-slept:
 		case <-time.After(10 * time.Second):
 			t.Fatal("timed out waiting for reconcile pass")
 		}
-		cancel()
-		if err := <-done; err != nil {
+		if err := run.stop(10 * time.Second); err != nil {
 			t.Fatalf("Run: %v", err)
 		}
 		st := readState(t, ctx, env.admin, "acme")
@@ -627,7 +635,7 @@ func TestS_72_1_WriteOnceConditionalCompareNoOverwrite(t *testing.T) {
 			t.Fatal(err)
 		}
 		putAdminObject(t, ctx, diffEnv, diffAnchorKey, diffBytes)
-		var logBuf strings.Builder
+		var logBuf syncLogBuffer
 		diffExp := diffEnv.exporter(t, m, func(o *Options) {
 			o.Logger = slog.New(slog.NewJSONHandler(&logBuf, nil))
 			o.SegmentID = func() (string, error) { return "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", nil }
@@ -649,8 +657,15 @@ func TestS_72_1_WriteOnceConditionalCompareNoOverwrite(t *testing.T) {
 		if versions := diffEnv.fake.Versions(diffAnchorKey); len(versions) != 1 {
 			t.Errorf("different anchor version count = %d, want 1", len(versions))
 		}
-		if strings.Contains(logBuf.String(), "different") && strings.Contains(logBuf.String(), "event-body-CANARY") {
+		logs := logBuf.String()
+		if logs == "" || !strings.Contains(logs, "mirror failure") {
+			t.Errorf("anchor conflict log missing sanitized event: %q", logs)
+		}
+		if strings.Contains(logs, "different") && strings.Contains(logs, "event-body-CANARY") {
 			t.Errorf("log leaked body")
+		}
+		if strings.Contains(logs, "event-body-CANARY") {
+			t.Errorf("log leaked body marker: %q", logs)
 		}
 		_ = diffManifestKey
 	})
@@ -777,16 +792,13 @@ func TestS_72_1_CASNoRegressionAndDuplicateSegments(t *testing.T) {
 				return ctx.Err()
 			}
 		})
-		runCtx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() { done <- exp.Run(runCtx) }()
+		run := startExporter(t, exp)
 		select {
 		case <-slept:
 		case <-time.After(10 * time.Second):
 			t.Fatal("timed out waiting for exporter pass")
 		}
-		cancel()
-		if err := <-done; err != nil {
+		if err := run.stop(10 * time.Second); err != nil {
 			t.Fatal(err)
 		}
 		st := readState(t, ctx, env.admin, "acme")
@@ -834,31 +846,8 @@ func TestS_72_1_AdvisoryLockTwoExporters(t *testing.T) {
 		m.PollInterval = time.Second
 		m.SegmentMaxEvents = 2
 		exp := env.exporter(t, m, func(o *Options) { o.Sleep = nil })
-		runCtx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() { done <- exp.Run(runCtx) }()
-		stopped := false
-		stop := func() error {
-			if stopped {
-				return nil
-			}
-			stopped = true
-			cancel()
-			select {
-			case err := <-done:
-				return err
-			case <-time.After(10 * time.Second):
-				return errors.New("exporter did not stop")
-			}
-		}
-		defer func() {
-			if stopped {
-				return
-			}
-			if err := stop(); err != nil {
-				t.Errorf("exporter stop: %v", err)
-			}
-		}()
+		run := startExporter(t, exp)
+		stop := func() error { return run.stop(10 * time.Second) }
 		time.Sleep(1200 * time.Millisecond)
 		if st := readState(t, ctx, env.admin, "acme"); st.lastSeq != 0 {
 			t.Fatalf("exporter advanced state while lock held: seq=%d", st.lastSeq)

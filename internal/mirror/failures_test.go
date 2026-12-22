@@ -30,7 +30,7 @@ func TestS_72_2_BackoffRecoveryAndSanitizedFailureState(t *testing.T) {
 		m := testMirrorSettings(t, "", func(m *settings.Mirror) { m.SegmentMaxEvents = 2 })
 		var mu sync.Mutex
 		var delays []time.Duration
-		var logBuf strings.Builder
+		var logBuf syncLogBuffer
 		exp := env.exporter(t, m, func(o *Options) {
 			o.Logger = slog.New(slog.NewJSONHandler(&logBuf, nil))
 			o.Jitter = func() float64 { return 0 }
@@ -65,8 +65,13 @@ func TestS_72_2_BackoffRecoveryAndSanitizedFailureState(t *testing.T) {
 		if st.lastSeq != 2 || st.lastErrorValid || st.consecutiveFailures != 0 || !st.lastSuccessAt.Valid || !st.lastAttemptAt.Valid {
 			t.Errorf("recovered state = %+v", st)
 		}
+		logs := logBuf.String()
+		if logs == "" || !strings.Contains(logs, "mirror failure") || !strings.Contains(logs, "mirror retry") ||
+			!strings.Contains(logs, "mirror segment committed") {
+			t.Errorf("recovery log missing expected events: %q", logs)
+		}
 		for _, forbidden := range []string{"event-body-CANARY", testMirrorSecret, testMirrorKey} {
-			if strings.Contains(st.lastError, forbidden) || strings.Contains(logBuf.String(), forbidden) {
+			if strings.Contains(st.lastError, forbidden) || strings.Contains(logs, forbidden) {
 				t.Errorf("leaked %q in state/log", forbidden)
 			}
 		}
@@ -87,7 +92,7 @@ func TestS_72_2_BackoffRecoveryAndSanitizedFailureState(t *testing.T) {
 		appendEvents(t, ctx, env.app, "acme", 2, testBaseTime)
 		env.fake.Inject("PutObject", s3fake.Failure{Status: http.StatusForbidden, Code: "AccessDenied"})
 		m := testMirrorSettings(t, "", func(m *settings.Mirror) { m.SegmentMaxEvents = 2 })
-		var logBuf strings.Builder
+		var logBuf syncLogBuffer
 		exp := env.exporter(t, m, func(o *Options) {
 			o.Logger = slog.New(slog.NewJSONHandler(&logBuf, nil))
 			o.Sleep = func(ctx context.Context, _ time.Duration) error {
@@ -95,13 +100,7 @@ func TestS_72_2_BackoffRecoveryAndSanitizedFailureState(t *testing.T) {
 				return ctx.Err()
 			}
 		})
-		runCtx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() { done <- exp.Run(runCtx) }()
-		defer func() {
-			cancel()
-			<-done
-		}()
+		run := startExporter(t, exp)
 		waitFor(t, "403 failure recorded", func() bool {
 			return readState(t, ctx, env.admin, "acme").consecutiveFailures >= 1
 		})
@@ -109,10 +108,6 @@ func TestS_72_2_BackoffRecoveryAndSanitizedFailureState(t *testing.T) {
 		if st.lastSeq != 0 || !st.lastErrorValid || !strings.Contains(st.lastError, "AccessDenied") ||
 			!strings.Contains(st.lastError, "status=403") || st.lastSuccessAt.Valid {
 			t.Errorf("403 failure state = %+v", st)
-		}
-		if strings.Contains(st.lastError, testMirrorSecret) || strings.Contains(st.lastError, testMirrorKey) ||
-			strings.Contains(logBuf.String(), testMirrorSecret) || strings.Contains(logBuf.String(), testMirrorKey) {
-			t.Error("secret leaked in failure state/log")
 		}
 		// The gate is unaffected: new events append and verify while the
 		// exporter is failing/backing off.
@@ -127,6 +122,17 @@ func TestS_72_2_BackoffRecoveryAndSanitizedFailureState(t *testing.T) {
 		if st2 := readState(t, ctx, env.admin, "acme"); st2.lastSeq != 0 {
 			t.Errorf("mirror checkpoint advanced on failed upload: %d", st2.lastSeq)
 		}
+		if err := run.stop(10 * time.Second); err != nil {
+			t.Fatalf("exporter Run returned %v", err)
+		}
+		logs := logBuf.String()
+		if logs == "" || !strings.Contains(logs, "mirror failure") || !strings.Contains(logs, `"org":"acme"`) {
+			t.Errorf("403 failure log missing sanitized event: %q", logs)
+		}
+		if strings.Contains(st.lastError, testMirrorSecret) || strings.Contains(st.lastError, testMirrorKey) ||
+			strings.Contains(logs, testMirrorSecret) || strings.Contains(logs, testMirrorKey) {
+			t.Error("secret leaked in failure state/log")
+		}
 	})
 
 	t.Run("unreachable loopback S3 sanitized and gate unaffected", func(t *testing.T) {
@@ -138,7 +144,7 @@ func TestS_72_2_BackoffRecoveryAndSanitizedFailureState(t *testing.T) {
 			t.Fatal(err)
 		}
 		m := testMirrorSettings(t, "", nil)
-		var logBuf strings.Builder
+		var logBuf syncLogBuffer
 		exp := env.exporter(t, m, func(o *Options) {
 			o.Logger = slog.New(slog.NewJSONHandler(&logBuf, nil))
 			o.Sleep = func(ctx context.Context, _ time.Duration) error {
@@ -146,13 +152,7 @@ func TestS_72_2_BackoffRecoveryAndSanitizedFailureState(t *testing.T) {
 				return ctx.Err()
 			}
 		})
-		runCtx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() { done <- exp.Run(runCtx) }()
-		defer func() {
-			cancel()
-			<-done
-		}()
+		run := startExporter(t, exp)
 		waitFor(t, "transport failure recorded", func() bool {
 			return readState(t, ctx, env.admin, "acme").consecutiveFailures >= 1
 		})
@@ -160,15 +160,22 @@ func TestS_72_2_BackoffRecoveryAndSanitizedFailureState(t *testing.T) {
 		if st.lastSeq != 0 || !st.lastErrorValid || !strings.Contains(st.lastError, "kind=transport") {
 			t.Errorf("transport failure state = %+v", st)
 		}
-		if strings.Contains(st.lastError, testMirrorSecret) || strings.Contains(logBuf.String(), testMirrorSecret) {
-			t.Error("secret leaked in transport failure")
-		}
 		if got := appendEvents(t, ctx, env.app, "acme", 1, testBaseTime.Add(time.Minute)); len(got) != 1 || got[0].Seq != 2 {
 			t.Errorf("append during unreachable S3 = %+v", got)
 		}
 		reports, err := events.Verify(ctx, env.app, "acme")
 		if err != nil || len(reports) != 1 || !reports[0].OK() || reports[0].Events != 2 {
 			t.Errorf("verify after unreachable S3 = %+v, %v", reports, err)
+		}
+		if err := run.stop(10 * time.Second); err != nil {
+			t.Fatalf("exporter Run returned %v", err)
+		}
+		logs := logBuf.String()
+		if logs == "" || !strings.Contains(logs, "mirror failure") || !strings.Contains(logs, `"org":"acme"`) {
+			t.Errorf("transport failure log missing sanitized event: %q", logs)
+		}
+		if strings.Contains(st.lastError, testMirrorSecret) || strings.Contains(logs, testMirrorSecret) {
+			t.Error("secret leaked in transport failure")
 		}
 	})
 
@@ -264,13 +271,10 @@ func TestS_72_2_BackoffRecoveryAndSanitizedFailureState(t *testing.T) {
 				}
 			}
 		})
-		runCtx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() { done <- second.Run(runCtx) }()
+		run := startExporter(t, second)
 		select {
 		case <-failureSeen:
 		case <-time.After(10 * time.Second):
-			cancel()
 			t.Fatal("timed out waiting for failure before recovery")
 		}
 		failed := readState(t, ctx, env.admin, "acme")
@@ -282,14 +286,8 @@ func TestS_72_2_BackoffRecoveryAndSanitizedFailureState(t *testing.T) {
 			st := readState(t, ctx, env.admin, "acme")
 			return !st.lastErrorValid && st.consecutiveFailures == 0 && st.lastSuccessAt.Time.After(before.lastSuccessAt.Time)
 		})
-		cancel()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Fatalf("exporter Run: %v", err)
-			}
-		case <-time.After(10 * time.Second):
-			t.Fatal("exporter did not stop after recovery")
+		if err := run.stop(10 * time.Second); err != nil {
+			t.Fatalf("exporter Run: %v", err)
 		}
 		mu.Lock()
 		gotDelays := append([]time.Duration(nil), delays...)
