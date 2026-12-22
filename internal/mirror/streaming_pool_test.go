@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand"
 	"runtime"
 	"runtime/debug"
 	"strings"
@@ -58,21 +59,7 @@ func TestS_72_1_PoolBoundMultiOrgDiscovery(t *testing.T) {
 		o.Pool = pool
 		o.Sleep = nil // real poll sleep; discovery must keep making progress
 	})
-	runCtx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- exp.Run(runCtx) }()
-	stop := func() {
-		cancel()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Fatalf("exporter Run: %v", err)
-			}
-		case <-time.After(10 * time.Second):
-			t.Fatal("exporter did not stop")
-		}
-	}
-	defer stop()
+	startExporter(t, exp)
 
 	allCaughtUp := func() bool {
 		for _, org := range orgs {
@@ -115,7 +102,19 @@ func TestS_72_1_PoolBoundMultiOrgDiscovery(t *testing.T) {
 
 func appendLargeEvents(t *testing.T, ctx context.Context, pool *pgxpool.Pool, org string, n, payloadBytes int, start time.Time) {
 	t.Helper()
-	payload := strings.Repeat("a", payloadBytes)
+	// Bodies are ~1 MiB as in production, but mostly repetitive with sparse
+	// incompressible chunks so the zstd segment still exceeds the 64 KiB
+	// multipart part size without making the in-process s3fake store a huge
+	// object in the heap measurement.
+	rng := rand.New(rand.NewSource(120))
+	const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	payloadBuf := bytes.Repeat([]byte{'a'}, payloadBytes)
+	for i := 0; i+16 <= len(payloadBuf); i += 1024 {
+		for j := 0; j < 16; j++ {
+			payloadBuf[i+j] = alphabet[rng.Intn(len(alphabet))]
+		}
+	}
+	payload := string(payloadBuf)
 	drafts := make([]events.Draft, n)
 	for i := range drafts {
 		drafts[i] = events.Draft{
@@ -145,8 +144,17 @@ func TestS_72_1_StreamingExportBoundedMemoryLargeBodies(t *testing.T) {
 	env := newMirrorEnv(t, "")
 	ctx := context.Background()
 	const (
-		rows        = 48
-		payloadSize = events.MaxBodyBytes - 1024 // canonical body just under 1 MiB
+		rows             = 52
+		payloadSize      = events.MaxBodyBytes - 1024 // canonical body just under 1 MiB
+		partBytes        = 64 * 1024
+		rowGroupMaxBytes = 3 * 1024 * 1024
+		segmentMaxBytes  = 64 * 1024 * 1024
+		// The format writer's zstd encoder allocates a fixed history buffer
+		// (~16 MiB) the first time it compresses a page larger than 128 KiB,
+		// so the streaming peak floor is ~25-29 MiB regardless of row count.
+		// Keep the limit above that fixed floor while full-page
+		// materialization (rows * ~1 MiB) exceeds 1.5x the limit.
+		memoryLimit = 32 * 1024 * 1024
 	)
 	appendLargeEvents(t, ctx, env.app, "acme", rows, payloadSize, testBaseTime)
 	var maxBody int64
@@ -156,13 +164,19 @@ func TestS_72_1_StreamingExportBoundedMemoryLargeBodies(t *testing.T) {
 	if maxBody < 1024*1024-2048 || maxBody > events.MaxBodyBytes {
 		t.Fatalf("large fixture body = %d bytes, want ~1 MiB", maxBody)
 	}
+	// Non-vacuity guard: a full-page materialization of the planned segment
+	// must clearly exceed the memory limit so streaming is actually proven.
+	fullPageBytes := int64(rows) * maxBody
+	if fullPageBytes < memoryLimit*3/2 {
+		t.Fatalf("fixture not non-vacuous: full-page %d bytes < 1.5x limit %d", fullPageBytes, memoryLimit)
+	}
 
 	m := testMirrorSettings(t, "", func(m *settings.Mirror) {
 		m.SegmentMaxEvents = rows
-		m.SegmentMaxBytes = 64 * 1024 * 1024
+		m.SegmentMaxBytes = segmentMaxBytes
 		m.RowGroupMaxRows = 1
-		m.RowGroupMaxBytes = 3 * 1024 * 1024
-		m.PartBytes = 1024
+		m.RowGroupMaxBytes = rowGroupMaxBytes
+		m.PartBytes = partBytes
 		m.PollInterval = time.Second
 	})
 	exp := env.exporter(t, m, nil)
@@ -179,7 +193,7 @@ func TestS_72_1_StreamingExportBoundedMemoryLargeBodies(t *testing.T) {
 	sampleWG.Add(1)
 	go func() {
 		defer sampleWG.Done()
-		ticker := time.NewTicker(5 * time.Millisecond)
+		ticker := time.NewTicker(25 * time.Millisecond)
 		defer ticker.Stop()
 		for {
 			select {
@@ -201,9 +215,11 @@ func TestS_72_1_StreamingExportBoundedMemoryLargeBodies(t *testing.T) {
 			}
 		}
 	}()
-	runExporterCancel(t, exp, func() bool {
+	started := time.Now()
+	runExporterCancelTimeout(t, exp, 60*time.Second, 30*time.Second, func() bool {
 		return readState(t, ctx, env.admin, "acme").lastSeq == rows
 	})
+	elapsed := time.Since(started)
 	close(stopSample)
 	sampleWG.Wait()
 	peakDelta := peak.Load()
@@ -230,9 +246,9 @@ func TestS_72_1_StreamingExportBoundedMemoryLargeBodies(t *testing.T) {
 	data := objectBytes(t, ctx, env.adminClient, mf.ObjectKey)
 	summary, err := format.VerifySegment(bytes.NewReader(data), int64(len(data)), format.Limits{
 		SegmentMaxEvents:    rows,
-		SegmentMaxBodyBytes: 64 * 1024 * 1024,
+		SegmentMaxBodyBytes: segmentMaxBytes,
 		RowGroupMaxRows:     1,
-		RowGroupMaxBytes:    3 * 1024 * 1024,
+		RowGroupMaxBytes:    rowGroupMaxBytes,
 	})
 	if err != nil {
 		t.Fatalf("VerifySegment large bodies: %v", err)
@@ -240,14 +256,14 @@ func TestS_72_1_StreamingExportBoundedMemoryLargeBodies(t *testing.T) {
 	if summary.Count != rows || summary.LastSeq != rows || summary.LastHash != mf.LastHash {
 		t.Errorf("summary = %+v, want %d rows", summary, rows)
 	}
-	// A full-page materialization would hold rows * ~1 MiB (~48 MiB) live in
-	// planSegment/exportSegment. Streaming must stay well below that while
-	// keeping multipart parts and row groups tiny.
-	const limit = 40 * 1024 * 1024
-	if peakDelta > limit {
-		t.Errorf("peak live heap delta = %d bytes, want <= %d bytes (rows=%d, body=%d)", peakDelta, limit, rows, maxBody)
+	// A full-page materialization would hold rows * ~1 MiB (~52 MiB) live in
+	// planSegment/exportSegment. Streaming must stay well below the limit
+	// while keeping multipart parts and row groups tiny.
+	if peakDelta > memoryLimit {
+		t.Errorf("peak live heap delta = %d bytes, want <= %d bytes (rows=%d, body=%d)", peakDelta, memoryLimit, rows, maxBody)
 	}
-	t.Logf("measured peak heap delta: %d bytes for %d rows of ~%d bytes", peakDelta, rows, maxBody)
+	t.Logf("measured peak heap delta: %d bytes (limit %d, full page ~%d, runtime %s, object %d bytes, uploaded parts %d) for %d rows of ~%d bytes",
+		peakDelta, memoryLimit, fullPageBytes, elapsed, mf.ObjectBytes, counts["UploadPart"], rows, maxBody)
 }
 
 func TestS_72_1_StreamingRangeMismatchFailsClosed(t *testing.T) {

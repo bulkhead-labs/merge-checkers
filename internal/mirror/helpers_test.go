@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -312,33 +313,105 @@ func sha256Hex(data []byte) string {
 	return hex.EncodeToString(s[:])
 }
 
-func waitFor(t *testing.T, desc string, fn func() bool) {
+// syncLogBuffer is a concurrency-safe io.Writer for capturing test logs. slog
+// serializes writes through its handler, but test goroutines may read String()
+// while an exporter goroutine is still logging.
+type syncLogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// exporterRun owns a running Exporter and guarantees it is canceled and
+// drained before the test finishes.
+type exporterRun struct {
+	cancel context.CancelFunc
+	done   chan error
+	once   sync.Once
+	err    error
+}
+
+// startExporter starts exp.Run in a goroutine and registers a bounded cleanup
+// so the exporter goroutine cannot outlive the test.
+func startExporter(t *testing.T, exp *Exporter) *exporterRun {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &exporterRun{cancel: cancel, done: make(chan error, 1)}
+	go func() { r.done <- exp.Run(ctx) }()
+	t.Cleanup(func() {
+		if err := r.stop(10 * time.Second); err != nil {
+			t.Errorf("exporter cleanup: %v", err)
+		}
+	})
+	return r
+}
+
+// stop cancels the exporter and waits up to timeout for Run to return. It is
+// safe to call more than once; the first result is cached.
+func (r *exporterRun) stop(timeout time.Duration) error {
+	r.once.Do(func() {
+		r.cancel()
+		select {
+		case r.err = <-r.done:
+		case <-time.After(timeout):
+			r.err = fmt.Errorf("exporter did not stop after cancel within %s", timeout)
+		}
+	})
+	return r.err
+}
+
+func pollFor(timeout time.Duration, fn func() bool) bool {
+	deadline := time.Now().Add(timeout)
 	for {
 		if fn() {
-			return
+			return true
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", desc)
+			return false
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 }
 
+func waitForTimeout(t *testing.T, timeout time.Duration, desc string, fn func() bool) {
+	t.Helper()
+	if !pollFor(timeout, fn) {
+		t.Fatalf("timed out waiting for %s after %s", desc, timeout)
+	}
+}
+
+func waitFor(t *testing.T, desc string, fn func() bool) {
+	t.Helper()
+	waitForTimeout(t, 15*time.Second, desc, fn)
+}
+
+func runExporterCancelTimeout(t *testing.T, exp *Exporter, conditionTimeout, stopTimeout time.Duration, until func() bool) {
+	t.Helper()
+	r := startExporter(t, exp)
+	if !pollFor(conditionTimeout, until) {
+		err := r.stop(stopTimeout)
+		if err != nil {
+			t.Fatalf("timed out waiting for exporter condition after %s; %v", conditionTimeout, err)
+		}
+		t.Fatalf("timed out waiting for exporter condition after %s", conditionTimeout)
+	}
+	if err := r.stop(stopTimeout); err != nil {
+		t.Fatalf("exporter Run returned %v", err)
+	}
+}
+
 func runExporterCancel(t *testing.T, exp *Exporter, until func() bool) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- exp.Run(ctx) }()
-	waitFor(t, "exporter condition", until)
-	cancel()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("exporter Run returned %v", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatalf("exporter did not stop after cancel")
-	}
+	runExporterCancelTimeout(t, exp, 15*time.Second, 10*time.Second, until)
 }
