@@ -516,6 +516,7 @@ func writeRawParquet(t *testing.T, schema *parquet.Schema, rows []parquet.Row, o
 	}
 	cfg.WriteBufferSize = -1
 	cfg.Compression = opts.codec
+	cfg.Encodings = plainEncodings()
 	cfg.KeyValueMetadata = opts.kv
 	if opts.skipOK {
 		for _, name := range []string{"org", "type", "actor", "subject", "writer", "prev_hash", "hash", "body"} {

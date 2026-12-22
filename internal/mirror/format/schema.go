@@ -117,35 +117,40 @@ const (
 	// DefaultMaxPagesPerChunk bounds the number of pages scanned in one column
 	// chunk before failing closed.
 	DefaultMaxPagesPerChunk int64 = 4096
+	// DefaultMaxRowGroupsPerSegment bounds the number of row groups in one
+	// segment before failing closed, both when writing and before footer parse.
+	DefaultMaxRowGroupsPerSegment int64 = 1024
 )
 
 // Limits bounds segment, row group and reader resources. Zero fields take the
 // DefaultLimits value; negative values are rejected. WriterOptions and
 // OpenSegment normalize zero fields with withDefaults.
 type Limits struct {
-	SegmentMaxEvents    int64
-	SegmentMaxBodyBytes int64
-	RowGroupMaxRows     int64
-	RowGroupMaxBytes    int64
-	MaxObjectBytes      int64
-	MaxFooterBytes      int64
-	MaxPageBytes        int64
-	MaxPageHeaderBytes  int64
-	MaxPagesPerChunk    int64
+	SegmentMaxEvents       int64
+	SegmentMaxBodyBytes    int64
+	RowGroupMaxRows        int64
+	RowGroupMaxBytes       int64
+	MaxObjectBytes         int64
+	MaxFooterBytes         int64
+	MaxPageBytes           int64
+	MaxPageHeaderBytes     int64
+	MaxPagesPerChunk       int64
+	MaxRowGroupsPerSegment int64
 }
 
 // DefaultLimits returns the spec defaults plus reader safety bounds.
 func DefaultLimits() Limits {
 	return Limits{
-		SegmentMaxEvents:    DefaultSegmentMaxEvents,
-		SegmentMaxBodyBytes: DefaultSegmentMaxBodyBytes,
-		RowGroupMaxRows:     DefaultRowGroupMaxRows,
-		RowGroupMaxBytes:    DefaultRowGroupMaxBytes,
-		MaxObjectBytes:      DefaultMaxObjectBytes,
-		MaxFooterBytes:      DefaultMaxFooterBytes,
-		MaxPageBytes:        DefaultMaxPageBytes,
-		MaxPageHeaderBytes:  DefaultMaxPageHeaderBytes,
-		MaxPagesPerChunk:    DefaultMaxPagesPerChunk,
+		SegmentMaxEvents:       DefaultSegmentMaxEvents,
+		SegmentMaxBodyBytes:    DefaultSegmentMaxBodyBytes,
+		RowGroupMaxRows:        DefaultRowGroupMaxRows,
+		RowGroupMaxBytes:       DefaultRowGroupMaxBytes,
+		MaxObjectBytes:         DefaultMaxObjectBytes,
+		MaxFooterBytes:         DefaultMaxFooterBytes,
+		MaxPageBytes:           DefaultMaxPageBytes,
+		MaxPageHeaderBytes:     DefaultMaxPageHeaderBytes,
+		MaxPagesPerChunk:       DefaultMaxPagesPerChunk,
+		MaxRowGroupsPerSegment: DefaultMaxRowGroupsPerSegment,
 	}
 }
 
@@ -153,7 +158,8 @@ func (l Limits) withDefaults() (Limits, error) {
 	def := DefaultLimits()
 	if l.SegmentMaxEvents < 0 || l.SegmentMaxBodyBytes < 0 || l.RowGroupMaxRows < 0 ||
 		l.RowGroupMaxBytes < 0 || l.MaxObjectBytes < 0 || l.MaxFooterBytes < 0 ||
-		l.MaxPageBytes < 0 || l.MaxPageHeaderBytes < 0 || l.MaxPagesPerChunk < 0 {
+		l.MaxPageBytes < 0 || l.MaxPageHeaderBytes < 0 || l.MaxPagesPerChunk < 0 ||
+		l.MaxRowGroupsPerSegment < 0 {
 		return Limits{}, newErr(ErrLimits, "limits", "", "negative limit")
 	}
 	if l.SegmentMaxEvents == 0 {
@@ -183,9 +189,13 @@ func (l Limits) withDefaults() (Limits, error) {
 	if l.MaxPagesPerChunk == 0 {
 		l.MaxPagesPerChunk = def.MaxPagesPerChunk
 	}
+	if l.MaxRowGroupsPerSegment == 0 {
+		l.MaxRowGroupsPerSegment = def.MaxRowGroupsPerSegment
+	}
 	if l.RowGroupMaxRows < 1 || l.RowGroupMaxBytes < 1 || l.SegmentMaxEvents < 1 ||
 		l.SegmentMaxBodyBytes < 1 || l.MaxObjectBytes < 12 || l.MaxFooterBytes < 1 ||
-		l.MaxPageBytes < 1 || l.MaxPageHeaderBytes < 1 || l.MaxPagesPerChunk < 1 {
+		l.MaxPageBytes < 1 || l.MaxPageHeaderBytes < 1 || l.MaxPagesPerChunk < 1 ||
+		l.MaxRowGroupsPerSegment < 1 {
 		return Limits{}, newErr(ErrLimits, "limits", "", "limit below minimum")
 	}
 	return l, nil

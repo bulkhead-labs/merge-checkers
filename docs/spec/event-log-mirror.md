@@ -16,7 +16,7 @@ Format summary:
 
 | Object | Format id | Encoding |
 | --- | --- | --- |
-| Data segment | `mc-event-mirror-v1` | Apache Parquet, flat 10-column schema, zstd level 3, bounded row groups/segments |
+| Data segment | `mc-event-mirror-v1` | Apache Parquet, flat 10-column schema, DATA_PAGE_V2 + PLAIN, zstd level 3, bounded row groups/segments |
 | Segment manifest | `mc-event-mirror-manifest-v1` | RFC 8785 JCS JSON, exact fields, UTF-8, write-once |
 | Segment anchor | `mc-event-mirror-anchor-v1` | RFC 8785 JCS JSON, exact fields, UTF-8, write-once |
 
@@ -49,30 +49,54 @@ map or optional columns in v1), with Parquet root schema name
 Encoding and bounds:
 
 - All columns, including `body`, use Parquet zstd compression with default
-  level 3. Compression is per column chunk as written by the Parquet encoder.
+  level 3. Writer output uses only `DATA_PAGE_V2` data pages with `PLAIN`
+  encoding on every column (no dictionary pages and no expanding encodings
+  such as `DELTA_*` or `RLE_DICTIONARY`/`PLAIN_DICTIONARY`). The reader
+  accepts only this deterministic canonical subset; any other page type,
+  dictionary page, `DataPageV1`, index page, or encoding is rejected before
+  page decoding.
+- Reader/verifier footer safety bounds: before `parquet-go` decodes the
+  footer into metadata structs, an allocation-safe bounded Thrift compact
+  protocol pre-scan validates the footer from the `ReaderAt` without
+  allocating from untrusted lengths or counts. The schema list must have
+  exactly 11 elements (root plus 10 flat columns); a segment has at most
+  `MaxRowGroupsPerSegment` row groups (default 1,024); each row group has
+  exactly 10 columns; footer key-value metadata must have exactly the eight
+  keys; column key-value metadata must be empty; and strings, binary values,
+  nested lists/maps and encoding/histogram/geospatial lists are bounded by the
+  footer/object size and fixed caps. Unknown, duplicate, oversized,
+  malformed or truncated footer fields are rejected with sanitized
+  `ErrSchema`, `ErrFooterMetadata`, `ErrLimits`, `ErrInvalidParquet` or
+  `ErrTruncated` before footer metadata allocation.
 - Reader/verifier page safety bounds: before any page or row is read or
   allocated, every column chunk's page headers are scanned with a bounded,
   allocation-safe Thrift compact protocol parser (no allocation from untrusted
   header lengths). A page header is at most 64 KiB; each page's compressed and
   uncompressed body size is at most 4 MiB (uncompressed also at most
-  `RowGroupMaxBytes`); a column chunk has at most 4,096 pages; dictionary pages
-  may appear only first and when `DictionaryPageOffset` is set; data page
-  value counts are positive and at most `RowGroupMaxRows`, sum exactly to
-  `ColumnMetaData.NumValues`, and for data page v2 `NumNulls` is zero (REQUIRED
-  columns), `NumRows == NumValues`, and definition/repetition level byte
-  lengths fit inside both compressed and uncompressed page sizes. Page types
-  must be data page v2, legacy data page or dictionary page with a supported
-  encoding; index/unknown/negative/malformed/overflowing headers are rejected.
-  Page offsets and the sum of header+body compressed/uncompressed sizes must
-  exactly match `DataPageOffset`, `DictionaryPageOffset`,
-  `TotalCompressedSize`, `TotalUncompressedSize` and the object bounds.
+  `RowGroupMaxBytes`); a column chunk has at most 4,096 pages;
+  `DictionaryPageOffset` must be zero; a page must be a `DATA_PAGE_V2` data
+  page with `PLAIN` encoding and zstd compression (`IsCompressed=true`), with
+  positive `NumValues` at most `RowGroupMaxRows` summing exactly to
+  `ColumnMetaData.NumValues`, `NumNulls == 0` (REQUIRED columns),
+  `NumRows == NumValues`, and zero definition/repetition level byte lengths.
+  Before `parquet-go` opens a row group's pages, every page body is
+  decompressed with bounded zstd (declared uncompressed size, window and
+  memory caps) and checked for exact size and canonical `PLAIN` value shape:
+  fixed-width `INT64` bodies must be exactly `8 * NumValues` bytes and
+  byte-array bodies must be exactly `NumValues` 4-byte little-endian
+  length-prefixed values bounded by the page bytes. Page offsets and the sum
+  of header+body compressed/uncompressed sizes must exactly match
+  `DataPageOffset`, `TotalCompressedSize`, `TotalUncompressedSize` and the
+  object bounds.
   These safety bounds are configurable in `Limits`/`DefaultLimits`
-  (`MaxPageBytes`, `MaxPageHeaderBytes`, `MaxPagesPerChunk`) and fail closed
-  with sanitized `ErrLimits`, `ErrInvalidParquet` or `ErrTruncated` before the
-  Parquet library allocates any page buffer.
+  (`MaxPageBytes`, `MaxPageHeaderBytes`, `MaxPagesPerChunk`,
+  `MaxRowGroupsPerSegment`) and fail closed with sanitized `ErrLimits`,
+  `ErrInvalidParquet` or `ErrTruncated` before the Parquet library allocates
+  any page buffer or decodes page bodies.
 - A Parquet row group holds at most 2,000 rows or 4 MiB of uncompressed
   column data, whichever comes first (a single row is never split across row
-  groups; a row is at most 1 MiB of body plus small columns). Rows are written
+  groups; a row is at most 1 MiB of body plus small columns), and a segment
+  has at most 1,024 row groups. Rows are written
   in strictly increasing `seq` order and never reordered.
 - A segment holds at most 10,000 events, 64 MiB of raw `body` bytes, or stays
   open for at most 5 minutes, whichever comes first (tunable settings below),
@@ -926,7 +950,10 @@ The event chain rows below reuse the exact canonical bodies and hashes from
 This small two-event segment is the authoritative schema/chain/footer and
 canonical-manifest/anchor vector. The binary Parquet fixture for these two rows
 and the exact eight-key footer is committed at
-`internal/mirror/format/testdata/small-v1.parquet`; the writer reproduces it
+`internal/mirror/format/testdata/small-v1.parquet` (canonical writer output:
+`DATA_PAGE_V2` + `PLAIN`, 2,442 bytes, SHA-256
+`5a8fb6654347ee0e9bb000e3e895d6e21ca86c577c489eba23487dbef3004737`); the
+writer reproduces it
 byte-for-byte, and the spec vector hashes below (including the synthetic
 21-byte placeholder object hash `ddcfa651...`) are unchanged.
 

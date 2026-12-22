@@ -14,6 +14,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/parquet-go/parquet-go"
 	"github.com/parquet-go/parquet-go/compress/zstd"
+	"github.com/parquet-go/parquet-go/encoding"
 )
 
 // WriterOptions configures a SegmentWriter.
@@ -36,6 +37,7 @@ type SegmentWriter struct {
 
 	rg        rowGroupEstimate
 	bodyBytes int64
+	rowGroups int64
 
 	failed error
 	closed bool
@@ -72,6 +74,9 @@ func NewSegmentWriter(w io.Writer, opts WriterOptions) (*SegmentWriter, error) {
 	cfg.WriteBufferSize = -1
 	cfg.MaxRowsPerRowGroup = math.MaxInt64
 	cfg.Compression = &zstd.Codec{Level: zstd.SpeedDefault}
+	// Use the canonical safe subset: DATA_PAGE_V2 data pages encoded PLAIN on
+	// every column, with no dictionary pages or expanding encodings.
+	cfg.Encodings = plainEncodings()
 	// Parquet page/footer statistics can duplicate arbitrary byte-array values
 	// (including body) into headers and the footer. Keep statistics deterministic
 	// on fixed-width seq/at rows only; skip page stats/bounds for byte arrays.
@@ -91,6 +96,22 @@ func NewSegmentWriter(w io.Writer, opts WriterOptions) (*SegmentWriter, error) {
 			SegmentID: opts.SegmentID,
 		},
 	}, nil
+}
+
+// plainEncodings forces PLAIN data encoding for every physical kind so the
+// writer never emits dictionary or expanding encodings.
+func plainEncodings() map[parquet.Kind]encoding.Encoding {
+	plain := &parquet.Plain
+	return map[parquet.Kind]encoding.Encoding{
+		parquet.Boolean:           plain,
+		parquet.Int32:             plain,
+		parquet.Int64:             plain,
+		parquet.Int96:             plain,
+		parquet.Float:             plain,
+		parquet.Double:            plain,
+		parquet.ByteArray:         plain,
+		parquet.FixedLenByteArray: plain,
+	}
 }
 
 type hashWriter struct {
@@ -261,6 +282,11 @@ func (w *SegmentWriter) WriteEvent(ev events.Event) error {
 	next := w.rg
 	next.add(sizes)
 	if w.rg.rows > 0 && (next.rows > w.limits.RowGroupMaxRows || next.estimate() > w.limits.RowGroupMaxBytes) {
+		// Flushing opens room for this row in a new row group, so the segment
+		// would hold at least rowGroups+2 groups.
+		if w.rowGroups+2 > w.limits.MaxRowGroupsPerSegment {
+			return w.fail(seqErr(ErrLimits, op, env.Seq, "row group", "segment row group limit exceeded"))
+		}
 		if err := w.flushRowGroup(); err != nil {
 			return w.fail(err)
 		}
@@ -308,10 +334,14 @@ func (w *SegmentWriter) flushRowGroup() error {
 	if w.rg.rows == 0 {
 		return nil
 	}
+	if w.rowGroups >= w.limits.MaxRowGroupsPerSegment {
+		return newErr(ErrLimits, "flush row group", "row_groups", "segment row group limit exceeded")
+	}
 	if err := w.pw.Flush(); err != nil {
 		return wrapWriteErr("flush row group", err)
 	}
 	w.rg = rowGroupEstimate{}
+	w.rowGroups++
 	return nil
 }
 
