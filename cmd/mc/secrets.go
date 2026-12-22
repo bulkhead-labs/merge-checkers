@@ -99,3 +99,29 @@ func loadMirrorS3Source(m settings.Mirror) (s3.CredentialsSource, func(), error)
 	probe.Clear()
 	return source, bundle.Destroy, nil
 }
+
+// loadMirrorReadS3Source loads the separate host-side read-only age identity
+// and sealed secrets/mirror-read.sops.yaml (never mirror.sops.yaml) for
+// `mc audit verify --mirror` and `mc doctor --host`. Errors are sanitized and
+// preserve the secrets sentinel classes without echoing secret values.
+func loadMirrorReadS3Source(secretsDir, identityFile string) (s3.CredentialsSource, func(), error) {
+	if secretsDir == "" || identityFile == "" {
+		return nil, nil, errors.New("mirror-read secrets directory and age identity are required")
+	}
+	ids, err := secrets.LoadIdentityFile(identityFile)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load mirror-read age identity: %w", err)
+	}
+	bundle, err := sopsage.Load(secretsDir, secrets.MirrorRead, ids)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load mirror-read secrets: %w", err)
+	}
+	source := &mirrorBundleSource{bundle: bundle}
+	probe, err := source.Credentials()
+	if err != nil {
+		bundle.Destroy()
+		return nil, nil, fmt.Errorf("load mirror-read credentials: %w", err)
+	}
+	probe.Clear()
+	return source, bundle.Destroy, nil
+}

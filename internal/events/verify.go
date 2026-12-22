@@ -75,6 +75,60 @@ func Verify(ctx context.Context, pool *pgxpool.Pool, org string) ([]Report, erro
 	return reports, nil
 }
 
+// VerifyOrg verifies one org's chain and head inside the caller's transaction
+// snapshot. The caller owns tx and must begin it READ ONLY / REPEATABLE READ
+// for snapshot consistency. Behavior matches Verify's per-org report.
+func VerifyOrg(ctx context.Context, tx pgx.Tx, org string) (Report, error) {
+	return scanOrg(ctx, tx, org, nil)
+}
+
+// HashRow is one verified-log entry's chain fields read from Postgres for
+// lockstep comparison with a mirror. Hash and PrevHash are 32-byte hashes.
+type HashRow struct {
+	Seq      int64
+	PrevHash [32]byte
+	Hash     [32]byte
+}
+
+// ReadHashPage reads one bounded page of (seq, prev_hash, hash) rows for org
+// with seq > afterSeq in ascending seq order from the caller's transaction
+// snapshot. It returns at most limit rows and never event bodies.
+func ReadHashPage(ctx context.Context, tx pgx.Tx, org string, afterSeq int64, limit int) ([]HashRow, error) {
+	if limit < 1 || limit > pageSize {
+		return nil, fmt.Errorf("events: hash page limit %d outside 1..%d", limit, pageSize)
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT seq, prev_hash, hash
+		FROM public.events
+		WHERE org_id = $1 AND seq > $2
+		ORDER BY seq ASC
+		LIMIT $3`, org, afterSeq, limit)
+	if err != nil {
+		return nil, fmt.Errorf("events: read hash page for org: %w", err)
+	}
+	defer rows.Close()
+	var out []HashRow
+	for rows.Next() {
+		var seq int64
+		var prev, hash []byte
+		if err := rows.Scan(&seq, &prev, &hash); err != nil {
+			return nil, fmt.Errorf("events: scan hash page for org: %w", err)
+		}
+		if len(prev) != 32 || len(hash) != 32 {
+			return nil, fmt.Errorf("events: hash row has invalid hash length")
+		}
+		var row HashRow
+		row.Seq = seq
+		copy(row.PrevHash[:], prev)
+		copy(row.Hash[:], hash)
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("events: read hash page for org: %w", err)
+	}
+	return out, nil
+}
+
 // Replay streams the log for org through the verifying reader and applies
 // projectors to each verified event. It appends nothing; the caller owns tx.
 func Replay(ctx context.Context, tx pgx.Tx, org string, projectors ...Projector) error {

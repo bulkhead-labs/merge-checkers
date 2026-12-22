@@ -16,12 +16,24 @@ import (
 
 // Run executes `mc audit verify [--org ORG] [--dsn CONNINFO]` and returns the
 // process exit code: 0 all orgs OK, 1 any org fails verification, 2 usage or
-// connection errors. It never prints event bodies.
+// connection errors. It never prints event bodies. Without --mirror behavior
+// is unchanged; --mirror requires a sealed credential loader supplied by the
+// command boundary (see RunWithMirrorLoader).
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	return RunWithMirrorLoader(ctx, args, stdout, stderr, nil)
+}
+
+// RunWithMirrorLoader is Run with the host-side mirror-read credential loader
+// injected by cmd/mc (the only package allowed to link SOPS). Without
+// --mirror, loader is never called.
+func RunWithMirrorLoader(ctx context.Context, args []string, stdout, stderr io.Writer, loader MirrorReadLoader) int {
 	fs := flag.NewFlagSet("mc audit verify", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	org := fs.String("org", "", "verify only this org")
 	dsn := fs.String("dsn", "", "libpq connection string (no password; default reads PG* env)")
+	mirror := fs.Bool("mirror", false, "verify the off-host event-log mirror against Postgres")
+	secretsDir := fs.String("secrets-dir", "", "directory holding mirror-read.sops.yaml (required with --mirror)")
+	ageIdentityFile := fs.String("age-identity-file", "", "path to the age identity file (required with --mirror)")
 	if err := fs.Parse(args); err != nil {
 		fmt.Fprintf(stderr, "mc audit verify: %v\n", err)
 		writeUsage(stderr)
@@ -29,6 +41,21 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if fs.NArg() != 0 {
 		fmt.Fprintf(stderr, "mc audit verify: unexpected argument %q\n", fs.Arg(0))
+		writeUsage(stderr)
+		return 2
+	}
+	if !*mirror && (*secretsDir != "" || *ageIdentityFile != "") {
+		fmt.Fprintln(stderr, "mc audit verify: --secrets-dir and --age-identity-file are only valid with --mirror")
+		writeUsage(stderr)
+		return 2
+	}
+	if *mirror && ((*secretsDir == "") != (*ageIdentityFile == "")) {
+		fmt.Fprintln(stderr, "mc audit verify: --secrets-dir and --age-identity-file must be set together")
+		writeUsage(stderr)
+		return 2
+	}
+	if *mirror && (*secretsDir == "" || *ageIdentityFile == "") {
+		fmt.Fprintln(stderr, "mc audit verify: --secrets-dir and --age-identity-file are required with --mirror")
 		writeUsage(stderr)
 		return 2
 	}
@@ -49,6 +76,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "mc audit verify: --dsn must not contain %s\n", key)
 			return 2
 		}
+	}
+
+	if *mirror {
+		return runMirrorVerify(ctx, *org, *dsn, *secretsDir, *ageIdentityFile, loader, stdout, stderr)
 	}
 
 	poolCfg, err := pgxpool.ParseConfig(*dsn)
@@ -92,5 +123,5 @@ func quote(s string) string {
 }
 
 func writeUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: mc audit verify [--org ORG] [--dsn CONNINFO]")
+	fmt.Fprintln(w, "usage: mc audit verify [--org ORG] [--dsn CONNINFO] [--mirror --secrets-dir DIR --age-identity-file FILE]")
 }

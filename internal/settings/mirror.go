@@ -90,10 +90,10 @@ func LoadMirror(lookup func(string) string) (Mirror, error) {
 		AgeIdentityFile:  lookup(EnvAgeIdentityFile),
 	}
 
-	if v := strings.TrimSpace(lookup(EnvMirrorS3PathStyle)); v != "" {
-		b, err := strconv.ParseBool(v)
+	if v := lookup(EnvMirrorS3PathStyle); v != "" {
+		b, err := parseMirrorBool(EnvMirrorS3PathStyle, v)
 		if err != nil {
-			return Mirror{}, fmt.Errorf("%s must be true or false", EnvMirrorS3PathStyle)
+			return Mirror{}, err
 		}
 		m.S3PathStyle = b
 	}
@@ -218,11 +218,8 @@ func (m Mirror) validateMirror() error {
 	if m.PartBytes < 1 || m.PartBytes > maxMirrorPartBytes {
 		return fmt.Errorf("%s must be between 1 and %d", EnvMirrorPartBytes, maxMirrorPartBytes)
 	}
-	if m.AlertFailures < 1 {
-		return fmt.Errorf("%s must be positive", EnvMirrorAlertFailures)
-	}
-	if m.AlertLag <= 0 {
-		return fmt.Errorf("%s must be positive", EnvMirrorAlertLag)
+	if err := validateMirrorAlert(m.AlertFailures, m.AlertLag); err != nil {
+		return err
 	}
 	return nil
 }
@@ -279,4 +276,127 @@ func parseMirrorDuration(name, raw string) (time.Duration, error) {
 		return 0, fmt.Errorf("%s must be a duration", name)
 	}
 	return d, nil
+}
+
+// MirrorS3 holds the non-secret S3 settings shared by the mirror role, the
+// host-side verifier and mc doctor --host. No field carries a secret value.
+type MirrorS3 struct {
+	Endpoint  string
+	Region    string
+	Bucket    string
+	Prefix    string
+	PathStyle bool
+}
+
+// LoadMirrorS3 reads and validates only the MC_MIRROR_S3_* settings through
+// lookup. It requires endpoint, region and bucket (after trim checks), applies
+// strict prefix and bool rules, and never reads secrets or other mirror
+// tunables. Errors never echo a raw setting value.
+func LoadMirrorS3(lookup func(string) string) (MirrorS3, error) {
+	if lookup == nil {
+		lookup = os.Getenv
+	}
+	m := MirrorS3{
+		Endpoint: lookup(EnvMirrorS3Endpoint),
+		Region:   lookup(EnvMirrorS3Region),
+		Bucket:   lookup(EnvMirrorS3Bucket),
+		Prefix:   lookup(EnvMirrorS3Prefix),
+	}
+	if v := lookup(EnvMirrorS3PathStyle); v != "" {
+		b, err := parseMirrorBool(EnvMirrorS3PathStyle, v)
+		if err != nil {
+			return MirrorS3{}, err
+		}
+		m.PathStyle = b
+	}
+	if err := m.Validate(); err != nil {
+		return MirrorS3{}, err
+	}
+	return m, nil
+}
+
+// Validate checks the mirror S3 settings without reading the environment.
+func (m MirrorS3) Validate() error {
+	if strings.TrimSpace(m.Endpoint) == "" {
+		return fmt.Errorf("%s is required", EnvMirrorS3Endpoint)
+	}
+	if strings.TrimSpace(m.Endpoint) != m.Endpoint {
+		return fmt.Errorf("%s must not have surrounding whitespace", EnvMirrorS3Endpoint)
+	}
+	if strings.TrimSpace(m.Region) == "" {
+		return fmt.Errorf("%s is required", EnvMirrorS3Region)
+	}
+	if strings.TrimSpace(m.Bucket) == "" {
+		return fmt.Errorf("%s is required", EnvMirrorS3Bucket)
+	}
+	if err := validateMirrorPrefix(m.Prefix); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MirrorAlert holds the mirror watcher alert thresholds. No field carries a
+// secret value.
+type MirrorAlert struct {
+	Failures int
+	Lag      time.Duration
+}
+
+// LoadMirrorAlert reads and validates MC_MIRROR_ALERT_FAILURES (default 3,
+// bounds 1..1000) and MC_MIRROR_ALERT_LAG (default 5m, bounds 1s..24h)
+// strictly through lookup. It never reads other settings or secrets.
+func LoadMirrorAlert(lookup func(string) string) (MirrorAlert, error) {
+	if lookup == nil {
+		lookup = os.Getenv
+	}
+	a := MirrorAlert{Failures: defaultMirrorAlertFailures, Lag: defaultMirrorAlertLag}
+	if v := lookup(EnvMirrorAlertFailures); v != "" {
+		n, err := parseMirrorInt(EnvMirrorAlertFailures, v)
+		if err != nil {
+			return MirrorAlert{}, err
+		}
+		if n > int64(^uint(0)>>1) {
+			return MirrorAlert{}, fmt.Errorf("%s is out of range", EnvMirrorAlertFailures)
+		}
+		a.Failures = int(n)
+	}
+	if v := lookup(EnvMirrorAlertLag); v != "" {
+		d, err := parseMirrorDuration(EnvMirrorAlertLag, v)
+		if err != nil {
+			return MirrorAlert{}, err
+		}
+		a.Lag = d
+	}
+	if err := validateMirrorAlert(a.Failures, a.Lag); err != nil {
+		return MirrorAlert{}, err
+	}
+	return a, nil
+}
+
+const (
+	minMirrorAlertFailures = 1
+	maxMirrorAlertFailures = 1000
+	minMirrorAlertLag      = time.Second
+	maxMirrorAlertLag      = 24 * time.Hour
+)
+
+func validateMirrorAlert(failures int, lag time.Duration) error {
+	if failures < minMirrorAlertFailures || failures > maxMirrorAlertFailures {
+		return fmt.Errorf("%s must be between %d and %d", EnvMirrorAlertFailures, minMirrorAlertFailures, maxMirrorAlertFailures)
+	}
+	if lag < minMirrorAlertLag || lag > maxMirrorAlertLag {
+		return fmt.Errorf("%s must be between %s and %s", EnvMirrorAlertLag, minMirrorAlertLag, maxMirrorAlertLag)
+	}
+	return nil
+}
+
+func parseMirrorBool(name, raw string) (bool, error) {
+	switch raw {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	default:
+		return false, fmt.Errorf("%s must be true or false", name)
+	}
 }

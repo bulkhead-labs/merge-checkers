@@ -6,10 +6,11 @@ import "errors"
 type Service string
 
 const (
-	Signer Service = "signer"
-	Worker Service = "worker"
-	App    Service = "app"
-	Mirror Service = "mirror"
+	Signer     Service = "signer"
+	Worker     Service = "worker"
+	App        Service = "app"
+	Mirror     Service = "mirror"
+	MirrorRead Service = "mirror-read"
 )
 
 // AppPrivateKey is the key name holding the GitHub App private key in the
@@ -26,12 +27,27 @@ const WorkerModelAPIKey = "model_api_key"
 
 // S3 static SigV4 credential key names in the mirror service's secrets file.
 // mirror.sops.yaml holds the prefix-scoped read+write identity; the separate
-// mirror-read.sops.yaml read-only identity is host-side only and is not read by
-// the mirror command.
+// mirror-read.sops.yaml read-only identity is host-side only (mc audit verify
+// --mirror and mc doctor --host) and is never read by the mirror command.
 const (
 	MirrorS3AccessKeyID     = "s3_access_key_id"
 	MirrorS3SecretAccessKey = "s3_secret_access_key"
 	MirrorS3SessionToken    = "s3_session_token"
+
+	// MirrorReadS3AccessKeyID aliases the same flat key names in the separate
+	// mirror-read.sops.yaml file.
+	MirrorReadS3AccessKeyID     = MirrorS3AccessKeyID
+	MirrorReadS3SecretAccessKey = MirrorS3SecretAccessKey
+	MirrorReadS3SessionToken    = MirrorS3SessionToken
+)
+
+// Optional alert webhook keys in the app's secrets file. Both present enables
+// mirror watcher webhook delivery; both absent keeps log-only mode; partial or
+// invalid values are logged and disable delivery without failing serve. M6
+// will replace this interim file configuration with DB/UI endpoints.
+const (
+	AlertWebhookURL    = "alert_webhook_url"
+	AlertWebhookSecret = "alert_webhook_secret"
 )
 
 // GitHubOAuthClientID and GitHubOAuthClientSecret are the key names holding
@@ -55,7 +71,7 @@ var (
 // Valid reports whether s is one of the known services.
 func (s Service) Valid() bool {
 	switch s {
-	case Signer, Worker, App, Mirror:
+	case Signer, Worker, App, Mirror, MirrorRead:
 		return true
 	default:
 		return false
