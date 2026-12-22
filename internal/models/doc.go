@@ -1,23 +1,29 @@
-// Package models is the narrow model-client seam shared by eval real mode
-// (#71 PR 3) and the M3 production model-check work.
+// Package models is the worker/CLI-only model-client seam shared by eval real
+// mode (#71 PR 3) and the M3 production model-check work.
 //
-// It defines only what both callers need:
+// It provides:
 //
-//   - Client, the one-method model call interface;
-//   - Request, Response and Usage, the transport-neutral call shapes;
-//   - an OpenAI-compatible chat-completions client with strict response
-//     validation, a 1 MiB response cap, no redirects and an injectable API key;
-//   - ValidateBaseURL, which allows HTTPS endpoints and plain HTTP only for
-//     localhost or loopback addresses; and
-//   - Price and CostMicros, the shared integer micro-dollar cost helper.
+//   - Client, the legacy #71 one-method single-attempt seam used by mc eval
+//     real mode, and Adapter, the M3 seam (Complete/Close);
+//   - Request, Response, Usage, Attempt, Price and CostMicros, the shared
+//     transport-neutral shapes and integer micro-dollar cost helper;
+//   - OpenAICompatible, implementing Tier 1/2/3 structured output, reasoning
+//     stripping, refusal detection, one bounded infrastructure retry, a 1 MiB
+//     response cap and a 4/8 MiB request cap;
+//   - Anthropic, built on the pinned official anthropic-sdk-go with
+//     output_config.format, refusal handling, optional server-side fallback
+//     and cached-token usage mapping;
+//   - ValidateBaseURL and shared safe transport (HTTPS or loopback HTTP only,
+//     link-local/metadata refusal, no redirects, Proxy nil, TLS 1.2+);
+//   - KeySource/Secret, redacted and cleared key handling supplied by cmd/mc
+//     from the sealed worker SOPS read path;
+//   - Probe and the strict deterministic model-profile-v1 profile used by
+//     `mc models probe`; and
+//   - strictjson/, a strict JSON helper used by the profile and fake server.
 //
-// It deliberately does not know about secrets, SOPS, eval policy, prompts,
-// verdict-v1, retries, rate or cost caps. Callers own key loading (cmd/mc
-// reads the key from the worker SOPS file through internal/secrets/sopsage),
-// budgets and retries (eval for mc eval; M3's production check runner later).
-//
-// M3 will add the Anthropic adapter, the capability probe, production
-// prompt/check wiring and the fake HTTP model server on top of this seam. No
-// runtime role imports this package yet, and nothing here reads environment
-// variables or falls back to a key from the environment, argv or stdin.
+// It deliberately does not import secrets, SOPS, GitHub, signer, ingest,
+// engine or eval packages. It reads no environment variables and never puts
+// keys, headers or provider bodies into errors. Callers own key loading
+// (cmd/mc only), budgets and rate limits. The scripted fake model server lives
+// in internal/models/fakemodel and is loopback/test-only.
 package models

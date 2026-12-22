@@ -2,13 +2,14 @@ package models
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 	"fmt"
+	"time"
 )
 
-// Response kinds returned by Client.Generate. Only KindOK carries model text
-// that a caller may parse; a caller must never treat any other kind (or an
-// error) as a pass.
+// Response kinds returned by model calls. Only KindOK carries model text that
+// a caller may parse; a caller must never treat any other kind (or an error)
+// as a pass.
 const (
 	KindOK            = "ok"
 	KindRefusal       = "refusal"
@@ -16,59 +17,94 @@ const (
 	KindProviderError = "provider_error"
 )
 
-// Stable model error codes returned in *Error. They never contain response
-// bodies, request headers or API keys.
+// Structured output tiers from docs/technical-design.md.
 const (
-	CodeMissingUsage     = "missing_usage"
-	CodeInvalidUsage     = "invalid_usage"
-	CodeResponseTooLarge = "response_too_large"
-	CodeInvalidRequest   = "invalid_request"
-	CodeInvalidBaseURL   = "invalid_base_url"
-	CodeInvalidAPIKey    = "invalid_api_key"
-	CodeCanceled         = "canceled"
+	StructuredTierJSONSchema = 1 // server-enforced JSON schema
+	StructuredTierJSONObject = 2 // JSON mode validated by the caller
+	StructuredTierText       = 3 // plain text, extracted and validated
 )
 
-// Usage is the token usage reported by one model call. Both counts are
+// Usage is the token usage reported by one model attempt. Both counts are
 // non-negative integers; a response without usage is an error.
 type Usage struct {
 	PromptTokens     int64
 	CompletionTokens int64
 }
 
-// Request is one model call. Prompt is the complete rendered prompt
-// (instructions plus the caller's bounded untrusted-data block for eval).
+// Request is one model call. Model is the provider model identifier. Prompt is
+// the user content (for #71 eval it is the complete rendered prompt); System
+// is optional system/instruction text. StructuredOutputTier is 0 for the
+// legacy #71 request shape (no response_format, raw content) or 1..3 to select
+// the structured output tier. JSONSchema is the strict schema for tier 1 and
+// must be a JSON object; SchemaName names it in OpenAI-compatible requests.
+// Timeout bounds a single attempt when positive. Fallback requests Anthropic
+// server-side fallback and is rejected by the OpenAI-compatible adapter.
 type Request struct {
 	Model           string
 	Prompt          string
 	MaxOutputTokens int64
+
+	System               string
+	StructuredOutputTier int
+	JSONSchema           json.RawMessage
+	SchemaName           string
+	Timeout              time.Duration
+	Fallback             bool
 }
 
-// Response is one classified model call result. Kind is KindOK, KindRefusal,
-// KindTimeout or KindProviderError. Text is only populated for KindOK.
+// Attempt records one model request attempt inside an adapter call, including
+// attempts that failed and still carried usage. It never contains keys,
+// headers or provider response bodies.
+type Attempt struct {
+	Kind                string
+	Usage               Usage
+	HTTPStatus          int
+	ErrorCode           string
+	Retryable           bool
+	Model               string
+	FinishReason        string
+	Refused             bool
+	SawThinkTags        bool
+	SawReasoningContent bool
+}
+
+// Response is one classified model call result. For the legacy #71 Generate
+// method it describes the single attempt. For the M3 Complete adapter method
+// it describes the final attempt and Attempts lists every attempt made, while
+// Usage is the sum across attempts (per-attempt usages are in Attempts for
+// exact cost accounting).
 type Response struct {
 	Kind  string
 	Text  string
 	Usage Usage
+
+	RawText             string
+	ReasoningText       string
+	Model               string
+	FinishReason        string
+	RequestID           string
+	Refused             bool
+	SawThinkTags        bool
+	SawReasoningContent bool
+	Attempts            []Attempt
 }
 
-// Error is a classified client error that is not a model verdict. Code is one
-// of the Code* constants above. Error() never includes secrets or response
-// bodies.
-type Error struct {
-	Code string
-}
-
-func (e *Error) Error() string {
-	if e == nil || e.Code == "" {
-		return "models: model error"
-	}
-	return "models: " + e.Code
-}
-
-// Client is the narrow model seam. Implementations must be safe to call
-// sequentially and must not include credentials in returned errors.
+// Client is the narrow model seam retained from #71 PR 3. OpenAICompatible
+// implements it for mc eval real mode. Generate performs one attempt and does
+// not retry, so callers keep their own retry budget.
 type Client interface {
 	Generate(ctx context.Context, req Request) (Response, error)
+}
+
+// Adapter is the full M3 provider adapter seam. Complete performs one model
+// request with the adapter's bounded retry rule (one infrastructure retry for
+// timeout/network/HTTP 5xx/429 unless disabled), structured-output tiers,
+// reasoning extraction and refusal handling, and returns every attempt for
+// usage/cost accounting. Implementations never put keys, headers or provider
+// bodies into errors.
+type Adapter interface {
+	Complete(ctx context.Context, req Request) (Response, error)
+	Close() error
 }
 
 // Price is the integer pricing used to compute call cost in micro-dollars
@@ -90,7 +126,7 @@ func (p Price) Validate() error {
 	return nil
 }
 
-// CostMicros computes the integer micro-dollar cost of one call from its
+// CostMicros computes the integer micro-dollar cost of one attempt from its
 // token usage and price. The formula is shared by every real model path:
 //
 //	ceil((prompt_tokens * input_micros_per_mtok
@@ -150,13 +186,4 @@ func addCheck(a, b int64) (int64, error) {
 		return 0, fmt.Errorf("models: cost overflow")
 	}
 	return a + b, nil
-}
-
-// AsError returns the *Error in err, if any.
-func AsError(err error) (*Error, bool) {
-	var me *Error
-	if errors.As(err, &me) {
-		return me, true
-	}
-	return nil, false
 }

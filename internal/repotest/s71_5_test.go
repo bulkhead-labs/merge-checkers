@@ -162,6 +162,7 @@ func TestS_71_5_EvalDocsAndIsolation(t *testing.T) {
 		module + "internal/queue",
 		module + "internal/ingest",
 		module + "internal/signer",
+		module + "internal/engine",
 		module + "internal/github",
 		module + "internal/ghfake",
 		module + "cmd/mc",
@@ -252,8 +253,11 @@ func TestS_71_5_EvalDocsAndIsolation(t *testing.T) {
 				}
 			}
 			if imp == module+"internal/models" {
-				if rel != "internal/eval/real.go" && rel != "internal/eval/model.go" && rel != "internal/eval/config.go" && rel != "internal/eval/runner.go" {
-					t.Errorf("%s imports internal/models; only internal/eval may use the seam before M3", rel)
+				allowed := rel == "internal/eval/real.go" || rel == "internal/eval/model.go" ||
+					rel == "internal/eval/config.go" || rel == "internal/eval/runner.go" ||
+					rel == "cmd/mc/models.go"
+				if !allowed {
+					t.Errorf("%s imports internal/models; only internal/eval and cmd/mc/models.go may use the seam", rel)
 				}
 			}
 		}

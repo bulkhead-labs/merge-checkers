@@ -626,7 +626,7 @@ func TestS_71_3_ConfigStrictness(t *testing.T) {
 		checks := cfg["checks"].([]any)
 		checks[1].(map[string]any)["model"] = "nope"
 	})
-	expectErr(t, "openai-compatible not implemented", func(cfg map[string]any) {
+	expectErr(t, "openai-compatible missing required fields", func(cfg map[string]any) {
 		cfg["models"].(map[string]any)["real"] = map[string]any{
 			"provider": "openai-compatible", "model": "open-weight",
 		}
