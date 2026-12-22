@@ -36,6 +36,13 @@ func TestS_90_4_PolicyValidationAndHashPreservation(t *testing.T) {
 	if err := engine.ValidatePolicy(p); err != nil {
 		t.Fatalf("valid LLM policy rejected: %v", err)
 	}
+	slashModel := validLLMPolicy()
+	epSlash := testEndpoint()
+	epSlash.Model = "boundless/deepseek-v4.1-flash-1017-abliterated"
+	slashModel.Models["m"] = epSlash
+	if err := engine.ValidatePolicy(slashModel); err != nil {
+		t.Fatalf("valid slash model id rejected: %v", err)
+	}
 	// Existing rule-only policies keep identical JCS bytes and hashes: no new
 	// fields serialize when empty.
 	m1 := checks.M1Policy([]string{"alice"}, []string{"acme/app"})
@@ -105,8 +112,30 @@ func TestS_90_4_PolicyValidationAndHashPreservation(t *testing.T) {
 		"fallback openai":       func(q *engine.Policy) { q.Checks[1].LLM.Fallback = true },
 		"bad provider":          func(q *engine.Policy) { e := q.Models["m"]; e.Provider = "other"; q.Models["m"] = e },
 		"bad model id":          func(q *engine.Policy) { e := q.Models["m"]; e.Model = "-bad"; q.Models["m"] = e },
-		"bad key name":          func(q *engine.Policy) { e := q.Models["m"]; e.KeyName = "Bad-Key"; q.Models["m"] = e },
-		"http remote url":       func(q *engine.Policy) { e := q.Models["m"]; e.BaseURL = "http://api.example.com/v1"; q.Models["m"] = e },
+		"slash leading model id": func(q *engine.Policy) {
+			e := q.Models["m"]
+			e.Model = "/bad"
+			q.Models["m"] = e
+		},
+		"slash trailing model id": func(q *engine.Policy) {
+			e := q.Models["m"]
+			e.Model = "bad/"
+			q.Models["m"] = e
+		},
+		"slash empty segment model id": func(q *engine.Policy) {
+			e := q.Models["m"]
+			e.Model = "a//b"
+			q.Models["m"] = e
+		},
+		"space model id":   func(q *engine.Policy) { e := q.Models["m"]; e.Model = "bad model"; q.Models["m"] = e },
+		"newline model id": func(q *engine.Policy) { e := q.Models["m"]; e.Model = "bad\nid"; q.Models["m"] = e },
+		"overlong model id": func(q *engine.Policy) {
+			e := q.Models["m"]
+			e.Model = strings.Repeat("a", 129)
+			q.Models["m"] = e
+		},
+		"bad key name":    func(q *engine.Policy) { e := q.Models["m"]; e.KeyName = "Bad-Key"; q.Models["m"] = e },
+		"http remote url": func(q *engine.Policy) { e := q.Models["m"]; e.BaseURL = "http://api.example.com/v1"; q.Models["m"] = e },
 		"url userinfo": func(q *engine.Policy) {
 			e := q.Models["m"]
 			e.BaseURL = "https://u:p@api.example.com/v1"

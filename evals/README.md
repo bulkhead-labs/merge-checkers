@@ -241,7 +241,9 @@ mc eval --set seeded --config .mc/eval/real-config.json \
   retry; adapter retries are disabled).
 - `make check` only uses loopback fake servers, temporary git mirrors and
   `sopsagetest` age identities; it makes no external network calls and holds
-  no real keys. Live capped model runs and nightly scheduling wait for M4.
+  no real keys. Capped live M3 evidence is committed
+  (`evals/reports/m3-seeded-2026-12-22.json`); nightly/scheduled live eval runs
+  and artifacts wait for M4.
 
 ## M3 seeded evidence (S-90-5) and live-run procedure
 

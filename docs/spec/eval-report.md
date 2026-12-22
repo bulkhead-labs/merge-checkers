@@ -179,9 +179,13 @@ exactly these top-level fields:
   non-symlink regular file (max 64 KiB) whose raw bytes hash to `prompt_hash`;
   `model` names an entry in `models`.
 - Model refs match `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$`; model identifiers in
-  `model` match `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`. Providers are `fake`,
-  `fixture`, `openai-compatible` and `anthropic`; unknown providers are
-  refused.
+  `model` are 1..128 bytes: first ASCII alphanumeric, then letters/digits
+  `.` `_` `:` `-`, with `/` only as a non-empty segment separator (no leading
+  or trailing `/`, no `//`; no whitespace, control or non-ASCII bytes).
+  Slashless ids remain valid, and real provider ids such as
+  `boundless/deepseek-v4.1-flash-1017-abliterated` are accepted. Providers are
+  `fake`, `fixture`, `openai-compatible` and `anthropic`; unknown providers
+  are refused.
 - **Real models (`openai-compatible` and `anthropic`)** have fields
   `provider`, `model`, `base_url`, `api_key_name`, `price`,
   `max_output_tokens` (all required) and optional `structured_output_tier`

@@ -327,6 +327,12 @@ func validateModelID(id string) error {
 		if alnum || c == '.' || c == '_' || c == ':' || c == '-' {
 			continue
 		}
+		if c == '/' {
+			if i == len(id)-1 || id[i+1] == '/' {
+				return fmt.Errorf("model id contains an empty segment")
+			}
+			continue
+		}
 		return fmt.Errorf("model id contains an invalid character")
 	}
 	return nil

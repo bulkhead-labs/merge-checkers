@@ -64,8 +64,9 @@ func ValidProvider(p string) bool {
 	return p == "openai-compatible" || p == "anthropic"
 }
 
-// ValidModelID checks the provider model-id shape (1..128 characters, first
-// alphanumeric, then letters/digits/._:-).
+// ValidModelID checks the provider model-id shape (1..128 bytes, first ASCII
+// alphanumeric, then letters/digits/._:-, with `/` only as a non-empty segment
+// separator: no leading/trailing `/` or `//`).
 func ValidModelID(id string) error {
 	if len(id) == 0 || len(id) > 128 {
 		return fmt.Errorf("model id is empty or too long")
@@ -80,6 +81,12 @@ func ValidModelID(id string) error {
 			continue
 		}
 		if alnum || c == '.' || c == '_' || c == ':' || c == '-' {
+			continue
+		}
+		if c == '/' {
+			if i == len(id)-1 || id[i+1] == '/' {
+				return fmt.Errorf("model id contains an empty segment")
+			}
 			continue
 		}
 		return fmt.Errorf("model id contains an invalid character")

@@ -55,6 +55,50 @@ func TestValidateBaseURL(t *testing.T) {
 	}
 }
 
+func TestValidateModelID(t *testing.T) {
+	valid := []string{
+		"glm-5.3-flash",
+		"mimo-v2.6-flash",
+		"gpt-4o",
+		"a",
+		strings.Repeat("a", 128),
+		"boundless/deepseek-v4.1-flash-1017-abliterated",
+		"openai/gpt-oss-120b",
+		"a/b/c",
+		"org_1/model.v2:beta-3/sub",
+	}
+	for _, id := range valid {
+		if err := ValidateModelID(id); err != nil {
+			t.Errorf("ValidateModelID(%q) = %v, want ok", id, err)
+		}
+	}
+	invalid := []string{
+		"",
+		strings.Repeat("a", 129),
+		"/a",
+		"a/",
+		"a//b",
+		"//",
+		"a//",
+		"-bad",
+		".bad",
+		"_bad",
+		":bad",
+		"bad model",
+		"bad\tid",
+		"bad\nid",
+		"bad\x00id",
+		"bad\x7fid",
+		"caf\u00e9",
+		"a\xffb",
+	}
+	for _, id := range invalid {
+		if err := ValidateModelID(id); err == nil {
+			t.Errorf("ValidateModelID(%q) succeeded, want error", id)
+		}
+	}
+}
+
 func TestCostMicros(t *testing.T) {
 	price := Price{InputMicrosPerMTok: 2_000_000, OutputMicrosPerMTok: 4_000_000}
 	cost, err := CostMicros(Usage{PromptTokens: 1000, CompletionTokens: 500}, price)

@@ -334,17 +334,26 @@ func newModel(cfg ModelConfig, state *runState) (Model, error) {
 }
 
 func validModelIdentifier(s string) bool {
-	if s == "" || len(s) > 64 {
+	if s == "" || len(s) > 128 {
 		return false
 	}
-	for i := 0; i < len(s); i++ {
+	first := s[0]
+	if !((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || (first >= '0' && first <= '9')) {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
 		c := s[i]
 		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
 			c == '.' || c == '_' || c == ':' || c == '-' {
 			continue
 		}
+		if c == '/' {
+			if i == len(s)-1 || s[i+1] == '/' {
+				return false
+			}
+			continue
+		}
 		return false
 	}
-	first := s[0]
-	return (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || (first >= '0' && first <= '9')
+	return true
 }

@@ -94,8 +94,11 @@ type CapabilityProfile struct {
 allowlist (no network packages). It validates:
 
 - `Policy.Models`: at most 64 entries; refs match `^[a-z0-9][a-z0-9-]{0,62}$`.
-- `ModelEndpoint`: provider enum; model id 1..128 characters (first
-  alphanumeric, then letters/digits/`.`/`_`/`:`/`-`); `KeyName` matches
+- `ModelEndpoint`: provider enum; model id 1..128 bytes (first ASCII
+  alphanumeric, then letters/digits/`.`/`_`/`:`/`-`, and `/` only as a
+  non-empty segment separator: no leading/trailing `/` or `//`; whitespace,
+  control and non-ASCII bytes are rejected; slashless ids stay valid);
+  `KeyName` matches
   `^[a-z][a-z0-9_]{0,63}$`; `BaseURL` 1..1024 bytes, valid UTF-8, no
   whitespace/control, absolute `https://` (plain `http://` only for
   `localhost`, `127.0.0.0/8` or `::1`), no userinfo/query/fragment/backslash,
@@ -455,9 +458,10 @@ account data):
 ```
 
 - `v` and `capability.v` are `1`; `provider` is `openai-compatible` or
-  `anthropic`; `model` passes the provider model-id check (1..128 printable
-  ASCII from letters/digits/`.`/`_`/`:`/`-`); `base_url` passes
-  `ValidateBaseURL`.
+  `anthropic`; `model` passes the provider model-id check (1..128 bytes, first
+  ASCII alphanumeric, then letters/digits/`.`/`_`/`:`/`-`, and `/` only as a
+  non-empty segment separator: no leading/trailing `/` or `//`, no whitespace,
+  control or non-ASCII bytes); `base_url` passes `ValidateBaseURL`.
 - `context_tokens` is 1..10,000,000 and `max_output_tokens` is 1..1,000,000
   (operator-supplied limits recorded in the profile; the probe sends a tiny
   fixed request, never a giant one).

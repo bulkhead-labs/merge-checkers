@@ -648,6 +648,23 @@ func TestS_71_3_RealModeConfigStrictness(t *testing.T) {
 	if err := cfg.SetModelRef("real"); err != nil {
 		t.Errorf("SetModelRef real: %v", err)
 	}
+	// Slash-bearing provider model ids are accepted.
+	slashDir := t.TempDir()
+	slashPath := valid(t, slashDir, func(cfg, rc map[string]any) {
+		rc["model"] = "boundless/deepseek-v4.1-flash-1017-abliterated"
+	})
+	slashCfg, err := LoadConfig(slashPath)
+	if err != nil {
+		t.Fatalf("valid slash real config: %v", err)
+	}
+	if got := slashCfg.Models["real"].Model; got != "boundless/deepseek-v4.1-flash-1017-abliterated" {
+		t.Errorf("slash model = %q", got)
+	}
+	if _, err := LoadConfig(valid(t, t.TempDir(), func(cfg, rc map[string]any) {
+		rc["model"] = strings.Repeat("a", 128)
+	})); err != nil {
+		t.Errorf("128-byte real model rejected: %v", err)
+	}
 	// Loopback plain http is accepted.
 	loopbackDir := t.TempDir()
 	if _, err := LoadConfig(valid(t, loopbackDir, func(cfg, rc map[string]any) {
@@ -697,6 +714,10 @@ func TestS_71_3_RealModeConfigStrictness(t *testing.T) {
 	expectErr("huge max_output_tokens", func(cfg, rc map[string]any) { rc["max_output_tokens"] = maxOutputTokens + 1 })
 	expectErr("missing max_output_tokens", func(cfg, rc map[string]any) { delete(rc, "max_output_tokens") })
 	expectErr("bad model id", func(cfg, rc map[string]any) { rc["model"] = "bad model" })
+	expectErr("leading slash model id", func(cfg, rc map[string]any) { rc["model"] = "/bad" })
+	expectErr("trailing slash model id", func(cfg, rc map[string]any) { rc["model"] = "bad/" })
+	expectErr("empty segment model id", func(cfg, rc map[string]any) { rc["model"] = "a//b" })
+	expectErr("overlong model id", func(cfg, rc map[string]any) { rc["model"] = strings.Repeat("a", 129) })
 	expectErr("unknown field", func(cfg, rc map[string]any) { rc["bogus"] = true })
 }
 
