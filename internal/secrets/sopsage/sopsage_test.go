@@ -381,12 +381,12 @@ func TestS_20_2_OneFilePerService(t *testing.T) {
 	dir := filepath.Join(root, "state")
 	id := sopsagetest.NewIdentity(t)
 	sealer := sopsagetest.Sealer(dir, id)
-	for _, svc := range []secrets.Service{secrets.Signer, secrets.Worker, secrets.App} {
+	for _, svc := range []secrets.Service{secrets.Signer, secrets.Worker, secrets.App, secrets.Mirror} {
 		if err := sealer.Set(svc, "value", []byte(string(svc)+"-value")); err != nil {
 			t.Fatalf("Set %s: %v", svc, err)
 		}
 	}
-	for _, svc := range []secrets.Service{secrets.Signer, secrets.Worker, secrets.App} {
+	for _, svc := range []secrets.Service{secrets.Signer, secrets.Worker, secrets.App, secrets.Mirror} {
 		path := filepath.Join(dir, svc.FileName())
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("missing file for %s: %v", svc, err)

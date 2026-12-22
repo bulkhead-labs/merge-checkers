@@ -263,6 +263,10 @@ func TestS_10_2_GrantMatrix(t *testing.T) {
 			roleApp:    {"SELECT": true, "INSERT": true},
 			roleSigner: {},
 		},
+		"mirror_state": {
+			roleApp:    {"SELECT": true},
+			roleSigner: {},
+		},
 		"river_job": {
 			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true},
 			roleSigner: {},

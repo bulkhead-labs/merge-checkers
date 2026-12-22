@@ -13,12 +13,13 @@ import (
 )
 
 // commands are the roles and commands listed in the technical design's
-// "Stack and repo layout" section. serve, worker, signer, audit verify, token,
-// eval, models probe, demo and dev are built so far.
+// "Stack and repo layout" section. serve, worker, signer, mirror, audit verify,
+// token, eval, models probe, demo and dev are built so far.
 var commands = []string{
 	"serve",
 	"worker",
 	"signer",
+	"mirror",
 	"egress",
 	"init",
 	"enforce",
@@ -64,6 +65,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runServe(args[1:], os.Stdout, os.Stderr)
 	case "worker":
 		return runWorker(args[1:], os.Stdout, os.Stderr)
+	case "mirror":
+		return runMirror(args[1:], stdout, stderr)
 	case "audit":
 		if len(args) >= 2 && args[1] == "verify" {
 			return audit.Run(context.Background(), args[2:], stdout, stderr)
