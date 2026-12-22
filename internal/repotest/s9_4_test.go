@@ -106,8 +106,8 @@ func TestS_9_4_CIWorkflowIsOneCheapCheckJob(t *testing.T) {
 		if !hasUses {
 			continue
 		}
-		if _, hasIf := step["if"]; hasIf {
-			t.Errorf("uses step %d must not have an if, so it runs on both PRs and main pushes", i)
+		if _, hasIf := step["if"]; hasIf && !isBootstrapGoCacheStep(step) && !isGoCacheSaveStep(step) {
+			t.Errorf("uses step %d must not have an if, so it runs on both PRs and main pushes (except the Go cache bootstrap/save conditions)", i)
 		}
 		if !pinned.MatchString(uses) {
 			t.Errorf("step %d uses %q, want a 40-character commit SHA pin", i, uses)
@@ -128,8 +128,8 @@ func TestS_9_4_CIWorkflowIsOneCheapCheckJob(t *testing.T) {
 			if versionFile, ok := with["go-version-file"].(string); !ok || versionFile != "go.mod" {
 				t.Errorf("actions/setup-go go-version-file = %v, want go.mod", with["go-version-file"])
 			}
-			if cache, ok := with["cache"].(bool); ok && !cache {
-				t.Error("actions/setup-go must keep its default module cache")
+			if cache, ok := with["cache"].(bool); !ok || cache {
+				t.Errorf("actions/setup-go cache = %v, want explicit false; the explicit Go cache steps own caching", with["cache"])
 			}
 		}
 	}
@@ -141,7 +141,7 @@ func TestS_9_4_CIWorkflowIsOneCheapCheckJob(t *testing.T) {
 	}
 
 	var runSteps []string
-	checkIndex, raceIndex := -1, -1
+	raceIndex, lastRunIndex := -1, -1
 	for i, step := range steps {
 		run, ok := step["run"].(string)
 		if !ok {
@@ -152,16 +152,16 @@ func TestS_9_4_CIWorkflowIsOneCheapCheckJob(t *testing.T) {
 		}
 		run = strings.TrimSpace(run)
 		runSteps = append(runSteps, run)
-		switch run {
-		case "make check":
-			checkIndex = i
+		lastRunIndex = i
+		switch {
+		case ciCheckRun(run):
 			if _, hasIf := step["if"]; hasIf {
-				t.Error("make check step must not have an if")
+				t.Errorf("%q step must not have an if", run)
 			}
 			if timeout, ok := step["timeout-minutes"].(int); !ok || timeout != 10 {
-				t.Errorf("make check timeout-minutes = %v, want 10", step["timeout-minutes"])
+				t.Errorf("%q timeout-minutes = %v, want 10", run, step["timeout-minutes"])
 			}
-		case "make race":
+		case run == "make race":
 			raceIndex = i
 			if guard, ok := step["if"].(string); !ok || guard != ciRaceGuard {
 				t.Errorf("make race if = %v, want %q", step["if"], ciRaceGuard)
@@ -170,15 +170,17 @@ func TestS_9_4_CIWorkflowIsOneCheapCheckJob(t *testing.T) {
 				t.Errorf("make race timeout-minutes = %v, want 10", step["timeout-minutes"])
 			}
 		default:
-			t.Errorf("unexpected run step %q; only make check then make race", run)
+			t.Errorf("unexpected run step %q; only the three make check steps then make race", run)
 		}
 	}
-	// One cheap job: make check on every run, then make race on pushes to main.
-	if len(runSteps) != 2 || runSteps[0] != "make check" || runSteps[1] != "make race" {
-		t.Errorf("run steps = %v, want exactly make check then make race", runSteps)
+	// One cheap job: the three bounded make check steps on every run, then
+	// make race on pushes to main.
+	wantRunSteps := append(append([]string{}, ciCheckStepRuns...), "make race")
+	if !ciLinesEqual(runSteps, wantRunSteps) {
+		t.Errorf("run steps = %v, want exactly %v", runSteps, wantRunSteps)
 	}
-	if checkIndex < 0 || raceIndex != checkIndex+1 {
-		t.Errorf("step indexes check=%d race=%d, want make race immediately after make check", checkIndex, raceIndex)
+	if raceIndex < 0 || raceIndex != lastRunIndex {
+		t.Errorf("step index race=%d last run step=%d, want make race last", raceIndex, lastRunIndex)
 	}
 }
 
