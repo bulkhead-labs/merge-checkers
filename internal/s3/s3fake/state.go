@@ -35,11 +35,15 @@ type Retention struct {
 
 // Bucket configures one fake bucket.
 type Bucket struct {
-	Name             string
-	Region           string
-	Versioning       bool
-	ObjectLock       bool
-	DefaultRetention *Retention
+	Name       string
+	Region     string
+	Versioning bool
+	ObjectLock bool
+	// ObjectLockNotFound makes GetBucketObjectLockConfiguration return the
+	// real S3/MinIO 404 ObjectLockConfigurationNotFoundError when ObjectLock
+	// is false instead of the legacy 200 empty XML document.
+	ObjectLockNotFound bool
+	DefaultRetention   *Retention
 }
 
 // Identity configures one SigV4 identity with a role and optional prefix

@@ -384,6 +384,45 @@ func TestS_114_6_DoctorHostConfigEgressReachableAndBucketFindings(t *testing.T) 
 		}
 	})
 
+	t.Run("object lock 404 is BUCKET missing object lock, not REACHABLE error", func(t *testing.T) {
+		env := newDocEnv(t, s3fake.Bucket{
+			Name: docBucket, Versioning: true, ObjectLock: false, ObjectLockNotFound: true,
+		})
+		env.setEnv(t)
+		code, out, errOut, rep := docRun(t, []string{"--host", "--secrets-dir", env.dir, "--age-identity-file", env.id}, docLoadRead)
+		if code != 1 || errOut != "" {
+			t.Errorf("code=%d err=%q out=%s", code, errOut, out)
+		}
+		for _, id := range []string{"CONFIG", "EGRESS", "REACHABLE"} {
+			if f := findingByID(rep, id); f.Status != "ok" {
+				t.Errorf("%s = %+v, want ok", id, f)
+			}
+		}
+		b := findingByID(rep, "BUCKET")
+		if b.Status != "error" || !strings.Contains(b.Evidence, "object lock is not enabled") || strings.Contains(b.Evidence, "unreadable") {
+			t.Errorf("BUCKET = %+v, want object lock not enabled and not unreadable", b)
+		}
+		assertDocNoLeak(t, out)
+	})
+
+	t.Run("object lock 403 remains REACHABLE error", func(t *testing.T) {
+		env := newDocEnv(t, healthyDocBucket())
+		env.setEnv(t)
+		env.fake.Inject("GetBucketObjectLockConfiguration", s3fake.Failure{Status: 403, Code: "AccessDenied"})
+		code, out, _, rep := docRun(t, []string{"--host", "--secrets-dir", env.dir, "--age-identity-file", env.id}, docLoadRead)
+		if code != 1 {
+			t.Errorf("code = %d, want 1", code)
+		}
+		r := findingByID(rep, "REACHABLE")
+		if r.Status != "error" || !strings.Contains(r.Evidence, "AccessDenied") {
+			t.Errorf("REACHABLE = %+v, want auth error", r)
+		}
+		if b := findingByID(rep, "BUCKET"); b.Status != "error" {
+			t.Errorf("BUCKET = %+v, want error", b)
+		}
+		assertDocNoLeak(t, out)
+	})
+
 	t.Run("usage errors exit 2", func(t *testing.T) {
 		clearMirrorEnv(t)
 		for _, args := range [][]string{

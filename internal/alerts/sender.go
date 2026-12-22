@@ -504,6 +504,12 @@ func validateAlertIP(ip net.IP, loopbackEndpoint bool) error {
 		ip.IsUnspecified() || ip.IsMulticast() || ip.IsInterfaceLocalMulticast() {
 		return errEgressRefused
 	}
+	// IPv6 unique-local (fc00::/7), including the AWS IPv6 metadata address
+	// fd00:ec2::254, is not part of the approved webhook policy (matching the
+	// S3 endpoint policy's IPv6 private refusal).
+	if ip.IsPrivate() {
+		return errEgressRefused
+	}
 	if ip.IsLoopback() {
 		if !loopbackEndpoint {
 			return errEgressRefused

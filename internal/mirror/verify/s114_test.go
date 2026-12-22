@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -339,5 +341,98 @@ func TestS_114_3_BucketStateProblemsAndObjectBytesLimit(t *testing.T) {
 	}
 	if res.OK || res.Reason != ReasonObjectInvalid || res.FirstBadSeq != 1 {
 		t.Errorf("oversized object_bytes result = %+v", res)
+	}
+}
+
+// S-114-4: a hostile duplicate manifest declaring a huge event count is
+// rejected against the format segment bound before any object fetch or
+// count-driven allocation.
+func TestS_114_4_HostileDuplicateManifestHugeCountBounded(t *testing.T) {
+	ctx := context.Background()
+	f := newVerifyFixture(t, "", 0)
+	evs, pg := makeChain(t, "acme", 1)
+	var buf bytes.Buffer
+	sw, err := format.NewSegmentWriter(&buf, format.WriterOptions{
+		Org: "acme", SegmentID: "000000000000000000000000000000aa",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sw.WriteEvent(evs[0]); err != nil {
+		t.Fatal(err)
+	}
+	res, err := sw.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := buf.Bytes()
+	orgSHA, err := format.OrgSHA256("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const hugeLast = int64(4_000_000_000)
+	layout := format.KeyLayout{}
+	date := "2026-12-22"
+	sealed := time.Date(2026, 12, 22, 12, 0, 5, 0, time.UTC).Format(format.AtLayout)
+	put := func(key string, b []byte) {
+		t.Helper()
+		if _, err := f.admin.PutObject(ctx, key, s3.BytesPayload(b), s3.PutOptions{}); err != nil {
+			t.Fatalf("PutObject %s: %v", key, err)
+		}
+	}
+	for _, segID := range []string{
+		"000000000000000000000000000000aa",
+		"000000000000000000000000000000bb",
+	} {
+		dataKey, err := layout.DataKey("acme", 1, hugeLast, segID, date)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := format.Manifest{
+			V: format.ManifestV, Format: format.ManifestFormat, Schema: format.SchemaID,
+			Codec: format.ManifestCodec, Org: "acme", OrgSHA256: orgSHA, SegmentID: segID,
+			FirstSeq: 1, LastSeq: hugeLast, Count: hugeLast,
+			FirstPrevHash: format.GenesisHashHex, LastHash: hex.EncodeToString(evs[0].Hash[:]),
+			ObjectKey: dataKey, ObjectBytes: res.ObjectBytes, ObjectSHA256: res.ObjectSHA256,
+			WriterVersion: "mc 0.1.0", SealedAt: sealed,
+		}
+		if err := m.Validate(""); err != nil {
+			t.Fatalf("hostile manifest setup Validate: %v", err)
+		}
+		mb, err := m.CanonicalBytes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := format.BuildAnchor(m, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ab, err := a.CanonicalBytes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifestKey, _ := layout.ManifestKey("acme", 1, hugeLast, segID, date)
+		anchorKey, _ := layout.AnchorKey("acme", 1, hugeLast, segID, date)
+		put(dataKey, data)
+		put(manifestKey, mb)
+		put(anchorKey, ab)
+	}
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	got, err := VerifyOrg(ctx, Options{Client: f.read, Layout: layout, TempDir: t.TempDir()}, "acme", pg)
+	runtime.ReadMemStats(&after)
+	if err != nil {
+		t.Fatalf("hostile duplicate manifest returned operational error: %v", err)
+	}
+	if got.OK || got.Reason != ReasonManifestInvalid || got.FirstBadSeq != 1 {
+		t.Errorf("hostile duplicate manifest result = %+v, want reason=%s first_bad=1", got, ReasonManifestInvalid)
+	}
+	if out := fmt.Sprint(got); strings.Contains(out, readSecret) || strings.Contains(out, "verify-body-CANARY") {
+		t.Errorf("result leaked canary: %s", out)
+	}
+	if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 64<<20 {
+		t.Errorf("hostile duplicate manifest allocated %d bytes, want bounded (<64 MiB)", alloc)
 	}
 }

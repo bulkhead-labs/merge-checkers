@@ -201,6 +201,19 @@ func orgRoot(layout format.KeyLayout, orgSHA string) string {
 	return base + "v1/orgs/" + orgSHA + "/"
 }
 
+// validateListedKeys strictly parses every listed key immediately after
+// listing and requires the expected kind and org root layout. Any malformed,
+// out-of-layout or wrong-org key is an operational listing failure (exit 2).
+func validateListedKeys(keys []string, kind, orgSHA string, layout format.KeyLayout) error {
+	for _, key := range keys {
+		p, err := layout.ParseKey(key)
+		if err != nil || p.Kind != kind || p.OrgSHA256 != orgSHA || p.Key != key {
+			return errors.New("mirror verify: invalid listed object key")
+		}
+	}
+	return nil
+}
+
 func listCategory(ctx context.Context, client *s3.Client, prefix string, max int) ([]string, error) {
 	var keys []string
 	seenKeys := make(map[string]bool)
@@ -290,6 +303,21 @@ func fetchSmall(ctx context.Context, client *s3.Client, key string, max int64) (
 	return data, false, false, nil
 }
 
+// manifestRangeWithinLimits rejects manifests whose sequence range/count is
+// inconsistent, overflows or exceeds the format segment event bound before any
+// object is fetched or any count-driven slice is allocated.
+func manifestRangeWithinLimits(m format.Manifest) bool {
+	const maxInt64 = int64(1<<63 - 1)
+	maxEvents := format.DefaultLimits().SegmentMaxEvents
+	if m.FirstSeq < 1 || m.LastSeq < m.FirstSeq || m.Count < 1 || m.Count > maxEvents {
+		return false
+	}
+	if m.Count-1 > maxInt64-m.FirstSeq {
+		return false
+	}
+	return m.LastSeq-m.FirstSeq == m.Count-1
+}
+
 // VerifyOrg verifies one org's mirror under opts and compares it to the
 // verified Postgres snapshot. It returns a non-nil error only for operational
 // failures (S3 auth/transport/list protocol, spool I/O, snapshot read) that
@@ -313,21 +341,33 @@ func VerifyOrg(ctx context.Context, opts Options, org string, pg PostgresSnapsho
 	if err != nil {
 		return Result{Org: org}, err
 	}
+	if err := validateListedKeys(segKeys, "segments", orgSHA, opts.Layout); err != nil {
+		return Result{Org: org}, err
+	}
 	manifestKeys, err := listCategory(ctx, opts.Client, root+"manifests/", lim.MaxManifests)
 	if err != nil {
+		return Result{Org: org}, err
+	}
+	if err := validateListedKeys(manifestKeys, "manifests", orgSHA, opts.Layout); err != nil {
 		return Result{Org: org}, err
 	}
 	anchorKeys, err := listCategory(ctx, opts.Client, root+"anchors/", lim.MaxAnchors)
 	if err != nil {
 		return Result{Org: org}, err
 	}
+	if err := validateListedKeys(anchorKeys, "anchors", orgSHA, opts.Layout); err != nil {
+		return Result{Org: org}, err
+	}
 
-	// Process manifests in (first_seq, last_seq, key) order. Unparseable
-	// listed keys sort last and fail as manifest-invalid with seq 0.
+	// Process manifests in (first_seq, last_seq, key) order. Listed keys were
+	// strictly validated above; any unexpected parse error stays operational.
 	manifestEntries := make([]listedEntry, len(manifestKeys))
 	for i, key := range manifestKeys {
 		p, perr := opts.Layout.ParseKey(key)
-		manifestEntries[i] = listedEntry{key: key, parsed: p, ok: perr == nil && p.Kind == "manifests"}
+		if perr != nil || p.Kind != "manifests" || p.OrgSHA256 != orgSHA {
+			return Result{Org: org}, errors.New("mirror verify: invalid listed object key")
+		}
+		manifestEntries[i] = listedEntry{key: key, parsed: p, ok: true}
 	}
 	sortListedEntries(manifestEntries)
 
@@ -355,7 +395,7 @@ func VerifyOrg(ctx context.Context, opts Options, org string, pg PostgresSnapsho
 		if derr != nil {
 			return Result{Org: org, Reason: ReasonManifestInvalid, FirstBadSeq: keySeq}, nil
 		}
-		if m.Org != org || m.OrgSHA256 != orgSHA {
+		if m.Org != org || m.OrgSHA256 != orgSHA || !manifestRangeWithinLimits(m) {
 			return Result{Org: org, Reason: ReasonManifestInvalid, FirstBadSeq: m.FirstSeq}, nil
 		}
 		dataKeyParsed, perr := opts.Layout.ParseKey(m.ObjectKey)
@@ -378,7 +418,10 @@ func VerifyOrg(ctx context.Context, opts Options, org string, pg PostgresSnapsho
 	anchorEntries := make([]listedEntry, len(anchorKeys))
 	for i, key := range anchorKeys {
 		p, perr := opts.Layout.ParseKey(key)
-		anchorEntries[i] = listedEntry{key: key, parsed: p, ok: perr == nil && p.Kind == "anchors"}
+		if perr != nil || p.Kind != "anchors" || p.OrgSHA256 != orgSHA {
+			return Result{Org: org}, errors.New("mirror verify: invalid listed object key")
+		}
+		anchorEntries[i] = listedEntry{key: key, parsed: p, ok: true}
 	}
 	sortListedEntries(anchorEntries)
 	anchors := make([]*anchorRec, 0, len(anchorEntries))
@@ -392,7 +435,10 @@ func VerifyOrg(ctx context.Context, opts Options, org string, pg PostgresSnapsho
 		if gerr != nil {
 			return Result{Org: org}, gerr
 		}
-		if missing || tooLarge {
+		if missing {
+			return Result{Org: org, Reason: ReasonAnchorMissing, FirstBadSeq: keySeq}, nil
+		}
+		if tooLarge {
 			return Result{Org: org, Reason: ReasonAnchorInvalid, FirstBadSeq: keySeq}, nil
 		}
 		a, derr := format.DecodeAnchor(data, opts.Layout.Prefix)
@@ -695,6 +741,9 @@ type rowHash struct {
 func verifySegment(ctx context.Context, opts Options, rec *manifestRec, org string, capture bool, cursor *hashCursor, pgSeq int64, primaryRows []rowHash) (captured []rowHash, reason string, failSeq int64, opErr error) {
 	m := rec.m
 	limits := format.DefaultLimits()
+	if !manifestRangeWithinLimits(m) {
+		return nil, ReasonManifestInvalid, m.FirstSeq, nil
+	}
 	if m.ObjectBytes > limits.MaxObjectBytes {
 		return nil, ReasonObjectInvalid, m.FirstSeq, nil
 	}
@@ -747,7 +796,11 @@ func verifySegment(ctx context.Context, opts Options, rec *manifestRec, org stri
 	}
 	defer sr.Close()
 	if capture {
-		captured = make([]rowHash, 0, m.Count)
+		capHint := m.Count
+		if capHint < 0 || capHint > limits.SegmentMaxEvents {
+			capHint = 0
+		}
+		captured = make([]rowHash, 0, int(capHint))
 	}
 	rowIndex := 0
 	for {
@@ -764,6 +817,10 @@ func verifySegment(ctx context.Context, opts Options, rec *manifestRec, org stri
 		}
 		rh := rowHash{seq: row.Seq, hash: row.Hash}
 		if capture {
+			if int64(len(captured)) >= limits.SegmentMaxEvents {
+				clear(row.Body)
+				return nil, ReasonObjectInvalid, m.FirstSeq, nil
+			}
 			captured = append(captured, rh)
 		}
 		if cursor != nil && row.Seq <= pgSeq {
@@ -807,11 +864,10 @@ func verifySegment(ctx context.Context, opts Options, rec *manifestRec, org stri
 		return nil, ReasonReordered, bad, nil
 	}
 	if err := m.CheckSummary(sr.Summary(), opts.Layout.Prefix); err != nil {
-		r, s := mapFormatError(err, m)
-		if r == "" {
-			r, s = ReasonManifestInvalid, m.FirstSeq
-		}
-		return nil, r, s, nil
+		// Footer/summary-vs-manifest mismatches are data-object failures, not
+		// manifest-object failures: the manifest already passed strict decode
+		// and validation, and the Parquet object disagrees with it.
+		return nil, ReasonObjectInvalid, m.FirstSeq, nil
 	}
 	_ = sr.Close()
 	_ = file.Close()

@@ -2,6 +2,7 @@ package s3
 
 import (
 	"context"
+	"errors"
 	"net/http"
 )
 
@@ -75,7 +76,17 @@ func (c *Client) GetBucketObjectLockConfiguration(ctx context.Context) (ObjectLo
 		return result, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return result, c.readErrorBody(op, resp, cancel)
+		err := c.readErrorBody(op, resp, cancel)
+		// Real S3 and MinIO return 404 ObjectLockConfigurationNotFoundError
+		// when object lock was never enabled on the bucket. Treat that as an
+		// empty object-lock configuration so callers report a missing WORM
+		// prerequisite rather than an unreadable/transport failure. Missing
+		// bucket and auth/protocol errors stay errors.
+		var se *Error
+		if errors.As(err, &se) && se.Status == http.StatusNotFound && se.Code == "ObjectLockConfigurationNotFoundError" {
+			return ObjectLockConfiguration{}, nil
+		}
+		return result, err
 	}
 	body, err := c.readControlBody(op, resp, cancel)
 	if err != nil {

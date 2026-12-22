@@ -188,6 +188,9 @@ func TestS_114_5_LoadAppSecretsOptionalAlertWebhook(t *testing.T) {
 		if err != nil {
 			t.Fatalf("loadAppSecrets: %v", err)
 		}
+		if string(sec.OAuthClientSecret) != "APP_OAUTH_SECRET_CANARY" {
+			t.Errorf("OAuth client secret = %q", string(sec.OAuthClientSecret))
+		}
 		if sec.AlertURL != hook || string(sec.AlertSecret) != secret || sec.AlertWarning != "" {
 			t.Errorf("alert config = URL %q secretMatch %v warning %q", sec.AlertURL, string(sec.AlertSecret) == secret, sec.AlertWarning)
 		}
@@ -257,5 +260,21 @@ func TestS_114_6_MainDoctorHostWiring(t *testing.T) {
 	code = run([]string{"audit", "verify", "--mirror", "--secrets-dir", "x"}, &stdout, &stderr)
 	if code != 2 || stdout.Len() != 0 || stderr.Len() == 0 {
 		t.Errorf("audit mirror partial flags = code %d stdout %q stderr %q", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestS_114_5_CloneAndClearSecretZeroesTemporary(t *testing.T) {
+	raw := []byte("APP_OAUTH_SECRET_CANARY")
+	copied := cloneAndClearSecret(raw)
+	if string(copied) != "APP_OAUTH_SECRET_CANARY" {
+		t.Fatalf("copied secret = %q", string(copied))
+	}
+	for i, b := range raw {
+		if b != 0 {
+			t.Fatalf("temporary secret byte %d = %d, want zero", i, b)
+		}
+	}
+	if len(copied) == 0 || copied[0] == 0 {
+		t.Fatal("copied secret was cleared too")
 	}
 }

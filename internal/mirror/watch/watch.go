@@ -17,6 +17,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/alerts"
+	"github.com/bulkhead-labs/merge-checkers/internal/queue"
 )
 
 // Interval is the fixed River periodic watcher tick in serve.
@@ -36,6 +37,15 @@ type Args struct{}
 
 // Kind implements river.JobArgs.
 func (Args) Kind() string { return "mirror.watch" }
+
+// InsertOpts implements river.JobArgsWithInsertOpts so the periodic watcher
+// runs on the decide queue that serve polls.
+func (Args) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{
+		Queue:       queue.QueueDecide,
+		MaxAttempts: 3,
+	}
+}
 
 // Sender delivers one validated mirror.lag payload. *alerts.Sender implements
 // it; tests use a fake.

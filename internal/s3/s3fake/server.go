@@ -63,11 +63,12 @@ func NewServer(cfg Config) (*Server, error) {
 			return nil, fmt.Errorf("s3fake: %w", err)
 		}
 		cfgBucket := Bucket{
-			Name:             b.Name,
-			Region:           region,
-			Versioning:       b.Versioning,
-			ObjectLock:       b.ObjectLock,
-			DefaultRetention: retention,
+			Name:               b.Name,
+			Region:             region,
+			Versioning:         b.Versioning,
+			ObjectLock:         b.ObjectLock,
+			ObjectLockNotFound: b.ObjectLockNotFound,
+			DefaultRetention:   retention,
 		}
 		s.buckets[b.Name] = &bucketState{
 			cfg:     cfgBucket,

@@ -16,6 +16,10 @@ func (s *Server) handleGetBucketVersioning(w http.ResponseWriter, b *bucketState
 }
 
 func (s *Server) handleGetBucketObjectLockConfiguration(w http.ResponseWriter, b *bucketState) {
+	if !b.cfg.ObjectLock && b.cfg.ObjectLockNotFound {
+		s.writeError(w, http.StatusNotFound, "ObjectLockConfigurationNotFoundError", "object lock configuration not found")
+		return
+	}
 	doc := objectLockConfiguration{Xmlns: s3Namespace}
 	if b.cfg.ObjectLock {
 		doc.ObjectLockEnabled = "Enabled"

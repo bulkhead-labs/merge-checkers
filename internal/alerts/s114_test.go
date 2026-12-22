@@ -183,6 +183,11 @@ func TestS_114_5_PayloadAndURLValidation(t *testing.T) {
 		{"link-local ipv4", "https://169.254.169.254/latest/meta-data/"},
 		{"link-local http", "http://169.254.169.254/hook"},
 		{"link-local ipv6", "https://[fe80::1]/hook"},
+		{"ula ipv6 fc00", "https://[fc00::1]/hook"},
+		{"ula ipv6 fd00", "https://[fd00::1]/hook"},
+		{"aws ipv6 imds", "https://[fd00:ec2::254]/hook"},
+		{"unspecified ipv6", "https://[::]/hook"},
+		{"multicast ipv6", "https://[ff02::1]/hook"},
 		{"mapped metadata", "https://[::ffff:169.254.169.254]/hook"},
 		{"ftp", "ftp://example.com/hook"},
 		{"empty", ""},
@@ -307,6 +312,32 @@ func TestS_114_5_SenderRejectsRedirectsErrorsTimeoutsAndRefusedDial(t *testing.T
 		}
 		if dialed {
 			t.Error("dialer dialed a refused address")
+		}
+	})
+
+	t.Run("dialer refuses resolved IPv6 ULA and IMDS without dialing", func(t *testing.T) {
+		for _, addr := range []string{"fc00::1", "fd00::1", "fd00:ec2::254"} {
+			ep, err := parseWebhookURL("https://alerts.example.com/hook")
+			if err != nil {
+				t.Fatal(err)
+			}
+			dialed := false
+			d := &safeDialer{
+				endpoint: ep,
+				lookupIP: func(context.Context, string) ([]net.IPAddr, error) {
+					return []net.IPAddr{{IP: net.ParseIP(addr)}}, nil
+				},
+				dial: func(context.Context, string, string) (net.Conn, error) {
+					dialed = true
+					return nil, errors.New("should not dial")
+				},
+			}
+			if _, err := d.DialContext(context.Background(), "tcp", "alerts.example.com:443"); err == nil {
+				t.Errorf("dialer accepted resolved IPv6 address %s", addr)
+			}
+			if dialed {
+				t.Errorf("dialer dialed refused IPv6 address %s", addr)
+			}
 		}
 	})
 }

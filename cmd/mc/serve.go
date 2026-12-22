@@ -97,6 +97,14 @@ func (a *appSecrets) clear() {
 	a.AlertURL = ""
 }
 
+// cloneAndClearSecret copies raw into a new byte slice and zeroes raw so the
+// temporary decrypted copy does not linger after the copy is handed off.
+func cloneAndClearSecret(raw []byte) []byte {
+	out := append([]byte(nil), raw...)
+	clear(raw)
+	return out
+}
+
 func loadAppSecrets(s settings.Settings) (appSecrets, error) {
 	if s.SecretsDir == "" || s.AgeIdentityFile == "" {
 		return appSecrets{}, errors.New("app secrets directory and age identity are required")
@@ -130,14 +138,14 @@ func loadAppSecrets(s settings.Settings) (appSecrets, error) {
 	if err != nil {
 		return appSecrets{}, fmt.Errorf("read %s: %w", secrets.GitHubOAuthClientSecret, err)
 	}
+	defer clear(rawSecret)
 	if len(rawSecret) == 0 {
-		clear(rawSecret)
 		return appSecrets{}, errors.New("OAuth client secret is empty")
 	}
 	out := appSecrets{
 		WebhookSecret:     string(rawHook),
 		OAuthClientID:     string(rawID),
-		OAuthClientSecret: append([]byte(nil), rawSecret...),
+		OAuthClientSecret: cloneAndClearSecret(rawSecret),
 	}
 	// Optional interim mirror alert webhook: both alert_webhook_url and
 	// alert_webhook_secret present (non-empty) enables delivery; both absent
@@ -171,7 +179,7 @@ func loadAppSecrets(s settings.Settings) (appSecrets, error) {
 			out.AlertWarning = "alert webhook configuration is empty or invalid"
 		default:
 			out.AlertURL = string(rawURL)
-			out.AlertSecret = append([]byte(nil), rawAlertSecret...)
+			out.AlertSecret = cloneAndClearSecret(rawAlertSecret)
 		}
 	}
 	return out, nil
@@ -207,6 +215,15 @@ func (s signerSettler) Settle(ctx context.Context, req flow.SettleTarget) error 
 // proposalsSweepPeriodic builds the serve-side periodic proposals.sweep job
 // that applies approved proposals once applies_at passes and supersedes
 // stale-base ones.
+// serveQueues returns the River queues serve works. Every job inserted by
+// serve (including the mirror watcher periodic job) must target one of these.
+func serveQueues() map[string]river.QueueConfig {
+	return map[string]river.QueueConfig{
+		queue.QueueDecide: {MaxWorkers: 4},
+		queue.QueueSettle: {MaxWorkers: 4},
+	}
+}
+
 func proposalsSweepPeriodic() *river.PeriodicJob {
 	return river.NewPeriodicJob(
 		river.PeriodicInterval(time.Minute),
@@ -316,10 +333,7 @@ func runServeRole(ctx context.Context, s settings.Settings, stdout, stderr io.Wr
 		periodic = append(periodic, watch.NewPeriodicJob())
 	}
 	serveQueue, err := queue.NewClient(pool, queue.Config{
-		Queues: map[string]river.QueueConfig{
-			queue.QueueDecide: {MaxWorkers: 4},
-			queue.QueueSettle: {MaxWorkers: 4},
-		},
+		Queues:       serveQueues(),
 		Workers:      workers,
 		PeriodicJobs: periodic,
 	})

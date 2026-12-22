@@ -134,6 +134,7 @@ func TestS_114_1_MirrorVerifyUsageSettingsSecretsAndBucketPrerequisites(t *testi
 		}{
 			{"versioning disabled", s3fake.Bucket{Name: s114Bucket, Versioning: false, ObjectLock: true, DefaultRetention: &s3fake.Retention{Mode: "COMPLIANCE", Days: 365}}},
 			{"object lock disabled", s3fake.Bucket{Name: s114Bucket, Versioning: true, ObjectLock: false}},
+			{"object lock not found 404", s3fake.Bucket{Name: s114Bucket, Versioning: true, ObjectLock: false, ObjectLockNotFound: true}},
 			{"governance retention", s3fake.Bucket{Name: s114Bucket, Versioning: true, ObjectLock: true, DefaultRetention: &s3fake.Retention{Mode: "GOVERNANCE", Days: 365}}},
 			{"missing default retention", s3fake.Bucket{Name: s114Bucket, Versioning: true, ObjectLock: true}},
 		}
@@ -364,6 +365,17 @@ func TestS_114_3_MirrorVerifyReasonsAndTamper(t *testing.T) {
 		})
 	})
 
+	t.Run("anchor listed but 404 missing", func(t *testing.T) {
+		runCase(t, 1, `FAIL org="acme" first_bad_seq=1 reason=mirror_anchor_missing`, func(t *testing.T, env *s114Env) {
+			evs := env.appendEvents(t, ctx, "acme", 2)
+			s := env.buildSegment(t, "acme", evs, "00000000000000000000000000000001", env.baseTime.Add(10*time.Second))
+			env.uploadSegment(t, ctx, "acme", s)
+			// First GetObject (manifest) succeeds via a no-op failure; the
+			// second (listed anchor) returns 404 NoSuchKey.
+			env.fake.Inject("GetObject", s3fake.Failure{}, s3fake.Failure{Status: 404, Code: "NoSuchKey"})
+		})
+	})
+
 	t.Run("anchor invalid", func(t *testing.T) {
 		runCase(t, 1, `FAIL org="acme" first_bad_seq=1 reason=mirror_anchor_invalid`, func(t *testing.T, env *s114Env) {
 			evs := env.appendEvents(t, ctx, "acme", 2)
@@ -432,6 +444,38 @@ func TestS_114_3_MirrorVerifyReasonsAndTamper(t *testing.T) {
 			manifestKey, _ := layout.ManifestKey("acme", m.FirstSeq, m.LastSeq, m.SegmentID, p.Date)
 			anchorKey, _ := layout.AnchorKey("acme", m.FirstSeq, m.LastSeq, m.SegmentID, p.Date)
 			env.put(t, ctx, m.ObjectKey, stub)
+			env.put(t, ctx, manifestKey, mb)
+			env.put(t, ctx, anchorKey, ab)
+		})
+	})
+
+	t.Run("object footer range mismatch", func(t *testing.T) {
+		runCase(t, 1, `FAIL org="acme" first_bad_seq=1 reason=mirror_object_invalid`, func(t *testing.T, env *s114Env) {
+			evs := env.appendEvents(t, ctx, "acme", 2)
+			full := env.buildSegment(t, "acme", evs, "00000000000000000000000000000001", env.baseTime.Add(10*time.Second))
+			at0, _ := time.Parse(events.AtLayout, evs[0].At)
+			sum := format.Summary{
+				Org: "acme", SegmentID: "00000000000000000000000000000001",
+				FirstSeq: 1, LastSeq: 1, Count: 1,
+				FirstPrevHash: format.GenesisHashHex, LastHash: s114HexHash(evs[0].Hash),
+				FirstAt: at0, LastAt: at0,
+			}
+			sha := sha256.Sum256(full.data)
+			m, err := format.BuildManifest(sum, int64(len(full.data)), hex.EncodeToString(sha[:]), "mc 0.1.0", env.baseTime.Add(10*time.Second), env.prefix)
+			if err != nil {
+				t.Fatalf("BuildManifest footer mismatch: %v", err)
+			}
+			mb, _ := m.CanonicalBytes()
+			a, err := format.BuildAnchor(m, env.prefix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ab, _ := a.CanonicalBytes()
+			layout := format.KeyLayout{Prefix: env.prefix}
+			p, _ := layout.ParseKey(m.ObjectKey)
+			manifestKey, _ := layout.ManifestKey("acme", m.FirstSeq, m.LastSeq, m.SegmentID, p.Date)
+			anchorKey, _ := layout.AnchorKey("acme", m.FirstSeq, m.LastSeq, m.SegmentID, p.Date)
+			env.put(t, ctx, m.ObjectKey, full.data)
 			env.put(t, ctx, manifestKey, mb)
 			env.put(t, ctx, anchorKey, ab)
 		})
@@ -513,6 +557,7 @@ func TestS_114_4_MirrorVerifyFailuresNoBypassAndNoLeaks(t *testing.T) {
 		{"list 403", "ListObjectsV2", s3fake.Failure{Status: 403, Code: "AccessDenied"}, 2},
 		{"get 503", "GetObject", s3fake.Failure{Status: 503, Code: "SlowDown"}, 2},
 		{"malformed list XML", "ListObjectsV2", s3fake.Failure{MalformedXML: true}, 2},
+		{"object lock 403", "GetBucketObjectLockConfiguration", s3fake.Failure{Status: 403, Code: "AccessDenied"}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newS114Env(t, "")
@@ -545,6 +590,35 @@ func TestS_114_4_MirrorVerifyFailuresNoBypassAndNoLeaks(t *testing.T) {
 			t.Errorf("oversize manifest code=%d stdout=%q stderr=%q want %q", code, stdout, stderr, want)
 		}
 		s114AssertNoLeak(t, stdout+stderr)
+	})
+
+	t.Run("invalid listed keys in all prefixes exit 2", func(t *testing.T) {
+		orgSHA, err := format.OrgSHA256("acme")
+		if err != nil {
+			t.Fatal(err)
+		}
+		root := "v1/orgs/" + orgSHA + "/"
+		for _, tc := range []struct {
+			name string
+			key  string
+		}{
+			{"segments malformed", root + "segments/not-a-segment.parquet"},
+			{"manifests malformed", root + "manifests/not-a-manifest.json"},
+			{"anchors malformed", root + "anchors/not-an-anchor.json"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				env := newS114Env(t, "")
+				env.configure(t)
+				evs := env.appendEvents(t, ctx, "acme", 2)
+				env.uploadMirror(t, ctx, "acme", evs, 2)
+				env.put(t, ctx, tc.key, []byte("invalid listed key"))
+				code, stdout, stderr := env.runAudit(t, ctx, env.mirrorArgs("--org", "acme")...)
+				if code != 2 || stdout != "" || stderr == "" {
+					t.Errorf("invalid listed key %q: code=%d stdout=%q stderr=%q, want exit2 sanitized stderr", tc.key, code, stdout, stderr)
+				}
+				s114AssertNoLeak(t, stdout+stderr)
+			})
+		}
 	})
 
 	t.Run("no bypass flag or env skip", func(t *testing.T) {
