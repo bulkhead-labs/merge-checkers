@@ -49,9 +49,12 @@ type runEnv struct {
 	stack   string
 	port    int
 
-	composeFile string
-	composeEnv  []string
-	composeUp   bool
+	composeFile    string
+	composeEnv     []string
+	composeUp      bool
+	composeDownRan bool
+	composeDownErr error
+	imagesPulled   map[string]bool
 
 	bucket string
 	prefix string
@@ -200,6 +203,7 @@ func newRunEnv(t *testing.T) *runEnv {
 		"MC_MIRROR_S3_ENDPOINT=https://example.invalid",
 		"MC_MIRROR_S3_REGION=us-east-1",
 		"MC_MIRROR_S3_BUCKET=example",
+		"MC_MIRROR_S3_PREFIX=mirror-e2e",
 		"MC_MIRROR_SECRETS_DIR=" + r.secretsDir,
 		"MC_MIRROR_AGE_IDENTITY_FILE=" + r.mirrorKeyPath,
 		"MC_MIRROR_CA_BUNDLE=" + r.caCertPath,
@@ -211,7 +215,9 @@ func newRunEnv(t *testing.T) *runEnv {
 	}
 	t.Cleanup(func() {
 		if r.composeUp {
-			r.composeDown()
+			if err := r.composeDown(); err != nil {
+				t.Errorf("compose down: %v", err)
+			}
 		}
 	})
 
@@ -456,9 +462,10 @@ func (r *runEnv) mustCompose(args ...string) string {
 	return out
 }
 
-func (r *runEnv) composeDown() {
+func (r *runEnv) composeDown() error {
 	if r.forwardStop != nil {
 		r.forwardStop()
+		r.forwardStop = nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -466,10 +473,29 @@ func (r *runEnv) composeDown() {
 	cmd := exec.CommandContext(ctx, "docker", full...)
 	cmd.Dir = r.root
 	cmd.Env = r.composeEnv
-	if out, err := cmd.CombinedOutput(); err != nil {
-		r.t.Logf("compose down: %v: %s", err, boundedLog(string(out)))
-	}
+	out, err := cmd.CombinedOutput()
+	r.composeDownRan = true
 	r.composeUp = false
+	if err != nil {
+		r.composeDownErr = fmt.Errorf("docker compose down: %v: %s", err, boundedLog(string(out)))
+		return r.composeDownErr
+	}
+	r.composeDownErr = nil
+	return nil
+}
+
+func (r *runEnv) composeDownOK() bool {
+	return r.composeDownRan && r.composeDownErr == nil
+}
+
+func (r *runEnv) dockerOut(args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.Dir = r.root
+	cmd.Env = r.composeEnv
+	out, err := cmd.CombinedOutput()
+	return string(out), err
 }
 
 func (r *runEnv) startCompose() {
@@ -721,21 +747,47 @@ func (r *runEnv) assertInternalNetworkAndPorts() {
 	}
 }
 
+func (r *runEnv) inspectRepoDigests(ref string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{json .RepoDigests}}", ref)
+	cmd.Env = r.composeEnv
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+// assertImagePins ensures every pinned image, including the bucket-init mcli
+// image that is not a compose service, is present on the host before checking
+// its RepoDigests. On a fresh host/CI runner the local image cache is empty,
+// so a missing image (or missing pinned digest) is pulled by exact tag@digest
+// first; a non-matching pulled digest still fails the assertion.
 func (r *runEnv) assertImagePins() {
 	r.t.Helper()
+	r.imagesPulled = map[string]bool{}
 	for _, ref := range []string{pinnedSiloImage, pinnedMcliImage, pinnedClickHouseImage} {
-		cmd := exec.Command("docker", "image", "inspect", "--format", "{{json .RepoDigests}}", ref)
-		cmd.Env = r.composeEnv
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			r.t.Fatalf("image inspect %s: %v: %s", ref, err, boundedLog(string(out)))
-		}
 		at := strings.LastIndex(ref, "@")
 		digest := ref[at+1:]
 		name := strings.SplitN(ref[:at], ":", 2)[0]
 		want := name + "@" + digest
-		if !strings.Contains(string(out), want) {
-			r.t.Fatalf("image %s RepoDigests %s missing %s", ref, strings.TrimSpace(string(out)), want)
+		out, err := r.inspectRepoDigests(ref)
+		if err != nil || !strings.Contains(out, want) {
+			r.t.Logf("mirror e2e: pulling pinned image %s (not cached or RepoDigests missing)", ref)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+			pull := exec.CommandContext(ctx, "docker", "pull", ref)
+			pull.Env = r.composeEnv
+			pullOut, pullErr := pull.CombinedOutput()
+			cancel()
+			if pullErr != nil {
+				r.t.Fatalf("docker pull %s: %v: %s (inspect err: %v %s)", ref, pullErr, boundedLog(string(pullOut)), err, out)
+			}
+			r.imagesPulled[ref] = true
+			out, err = r.inspectRepoDigests(ref)
+			if err != nil {
+				r.t.Fatalf("image inspect %s after pull: %v: %s", ref, err, boundedLog(out))
+			}
+		}
+		if !strings.Contains(out, want) {
+			r.t.Fatalf("image %s RepoDigests %s missing %s", ref, out, want)
 		}
 	}
 }

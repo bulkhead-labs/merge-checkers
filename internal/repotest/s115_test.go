@@ -301,8 +301,61 @@ func TestS_115_MirrorDeployRunbookAndE2E(t *testing.T) {
 		}
 	}
 	bucketPolicy := readRepoFile(t, filepath.Join("deploy", "mirror", "policies", "bucket-policy.json"))
-	if !strings.Contains(bucketPolicy, "aws:SecureTransport") || !strings.Contains(bucketPolicy, `<bucket>`) {
-		t.Error("bucket-policy.json must deny non-TLS via aws:SecureTransport with a <bucket> placeholder")
+	if !strings.Contains(bucketPolicy, `<bucket>`) {
+		t.Error("bucket-policy.json missing <bucket> placeholder")
+	}
+	var bucketDoc policyDoc
+	if err := json.Unmarshal([]byte(bucketPolicy), &bucketDoc); err != nil {
+		t.Fatalf("parse bucket-policy.json: %v", err)
+	}
+	if bucketDoc.Version != "2012-10-17" || len(bucketDoc.Statement) == 0 {
+		t.Error("bucket-policy.json invalid version/statements")
+	}
+	secureDeny := false
+	for _, st := range bucketDoc.Statement {
+		if st.Effect != "Deny" {
+			t.Errorf("bucket-policy.json statement %q must be explicit Deny", st.Sid)
+		}
+		rawStmt, _ := json.Marshal(st)
+		if strings.Contains(string(rawStmt), "REST-QUERY-STRING") || strings.Contains(string(rawStmt), "s3:authType") {
+			t.Errorf("bucket-policy.json statement %q must not misuse s3:authType (presigned query-string is authenticated, not anonymous)", st.Sid)
+		}
+		if st.Sid == "DenyInsecureTransport" {
+			cond, _ := json.Marshal(st.Condition)
+			if !strings.Contains(string(cond), "aws:SecureTransport") || !strings.Contains(string(cond), `"false"`) {
+				t.Errorf("bucket-policy.json DenyInsecureTransport condition = %s, want aws:SecureTransport=false", cond)
+			}
+			var resources []string
+			switch typed := st.Resource.(type) {
+			case string:
+				resources = []string{typed}
+			case []any:
+				for _, item := range typed {
+					if rs, ok := item.(string); ok {
+						resources = append(resources, rs)
+					}
+				}
+			}
+			hasBucket, hasObjects := false, false
+			for _, rs := range resources {
+				if rs == "arn:aws:s3:::<bucket>" {
+					hasBucket = true
+				}
+				if rs == "arn:aws:s3:::<bucket>/*" {
+					hasObjects = true
+				}
+			}
+			if !hasBucket || !hasObjects {
+				t.Errorf("bucket-policy.json DenyInsecureTransport resources = %v, want bucket and objects", resources)
+			}
+			secureDeny = true
+		}
+	}
+	if !secureDeny {
+		t.Error("bucket-policy.json missing DenyInsecureTransport statement")
+	}
+	if !strings.Contains(bucketPolicy, "aws:SecureTransport") {
+		t.Error("bucket-policy.json must deny non-TLS via aws:SecureTransport")
 	}
 
 	// ---- Runbook content ----
@@ -384,15 +437,29 @@ func TestS_115_MirrorDeployRunbookAndE2E(t *testing.T) {
 		"env",
 		"argv",
 		"stdin",
+		"mcli()",
+		"/cfg",
+		"/policies",
+		"bucket-policy.rendered.json",
+		"Enter Secret Key",
+		"no-echo",
+		"mode-0600 ClickHouse",
+		"keys/mirror.agekey",
+		"keys/mirror-read.agekey",
+		"certs/private.key",
+		"MC_MIRROR_S3_PREFIX",
 	} {
 		if !strings.Contains(runbook, want) {
 			t.Errorf("docs/runbooks/event-log-mirror.md missing %q", want)
 		}
 	}
-	for _, banned := range []string{"verificationMode>none", "InsecureSkipVerify", "SOPS_AGE_KEY=", "AGE-SECRET-KEY-", "-----BEGIN"} {
+	for _, banned := range []string{"verificationMode>none", "InsecureSkipVerify", "SOPS_AGE_KEY=", "AGE-SECRET-KEY-", "-----BEGIN", `/root/.mc`, `--config-dir "$ADMIN_CFG"`} {
 		if strings.Contains(runbook, banned) {
 			t.Errorf("docs/runbooks/event-log-mirror.md contains forbidden %q", banned)
 		}
+	}
+	if regexp.MustCompile(`admin user add silo\s+<[^>]+>\s+<[^>]+>`).MatchString(runbook) {
+		t.Error("docs/runbooks/event-log-mirror.md puts admin user secrets in positional argv")
 	}
 
 	// ---- Makefile / script / e2e tag isolation ----
@@ -425,13 +492,26 @@ func TestS_115_MirrorDeployRunbookAndE2E(t *testing.T) {
 		t.Error("Makefile vet lost the e2e tag vet")
 	}
 	script := readRepoFile(t, filepath.Join("scripts", "mirror-e2e.sh"))
-	for _, want := range []string{"set -euo pipefail", "docker compose version", "openssl", "free -m", "2048", "TMPDIR=/var/tmp", "mc-heavy make e2e-mirror", "go test -tags mirrore2e", "-count=1", "-timeout 30m", "./e2e/mirror/...", "down --volumes --remove-orphans", "trap", "mktemp -d /var/tmp/mc-mirror-e2e", "rm -rf", "MC_MIRROR_E2E_RUN_ID"} {
+	for _, want := range []string{"set -euo pipefail", "docker compose version", "openssl", "free -m", "2048", "TMPDIR=/var/tmp", "mc-heavy make e2e-mirror", "go test -tags mirrore2e", "-count=1", "-timeout 30m", "./e2e/mirror/...", "down --volumes --remove-orphans", "trap", "mktemp -d /var/tmp/mc-mirror-e2e", "rm -rf", "MC_MIRROR_E2E_RUN_ID", "cleanup()", "cleanup.env", "MC_MIRROR_E2E_ADMIN_ENV_FILE=$cleanup_env", ".mc/mirror-e2e/$RUN_ID", "kill_process_group", "stop_devstack", "set -m", "volume ls -q", "network ls -q", "label=com.docker.compose.project"} {
 		if !strings.Contains(script, want) {
 			t.Errorf("scripts/mirror-e2e.sh missing %q", want)
 		}
 	}
 	if regexp.MustCompile(`mktemp[^\n]*\s/tmp/`).MatchString(script) || strings.Contains(script, "tee /tmp") || strings.Contains(script, "SOPS_AGE_KEY") {
 		t.Error("scripts/mirror-e2e.sh uses /tmp or SOPS_AGE_KEY")
+	}
+	if regexp.MustCompile(`MC_MIRROR_E2E_ADMIN_ENV_FILE=[^\n]*compose\.mirror\.yaml`).MatchString(script) || strings.Contains(script, ".mc/mirror-e2e/run\"") {
+		t.Error("scripts/mirror-e2e.sh cleanup trap uses a compose YAML as env file or a non-per-run run dir")
+	}
+	setupSrc := readRepoFile(t, filepath.Join("e2e", "mirror", "setup_test.go"))
+	if !strings.Contains(setupSrc, `"docker", "pull", ref`) {
+		t.Error("e2e/mirror/setup_test.go must pull missing pinned images (including mcli) by exact tag@digest")
+	}
+	artifactsSrc := readRepoFile(t, filepath.Join("e2e", "mirror", "artifacts_test.go"))
+	for _, want := range []string{"collectJSONStrings", "recordingReporter", "TestS_115_5EvidenceScanRejectsInjectedSecret"} {
+		if !strings.Contains(artifactsSrc, want) {
+			t.Errorf("e2e/mirror/artifacts_test.go missing %q", want)
+		}
 	}
 	doc := readRepoFile(t, filepath.Join("e2e", "mirror", "doc.go"))
 	if strings.Contains(doc, "//go:build") {
@@ -465,6 +545,11 @@ func TestS_115_MirrorDeployRunbookAndE2E(t *testing.T) {
 	for _, id := range []string{"S-115-1", "S-115-2", "S-115-3", "S-115-4", "S-115-5", "S-115-6"} {
 		if !strings.Contains(testSources, id) {
 			t.Errorf("e2e/mirror tests missing scenario id %s", id)
+		}
+	}
+	for _, want := range []string{"putBucketPolicy", "doUnsigned", "duplicate_rows_deduped", "SYSTEM STOP MERGES", "composeDownOK", "label=com.docker.compose.project"} {
+		if !strings.Contains(testSources, want) {
+			t.Errorf("e2e/mirror tests missing %q", want)
 		}
 	}
 	if strings.Contains(testSources, "s3fake") {
@@ -622,12 +707,9 @@ func TestS_115_MirrorDeployRunbookAndE2E(t *testing.T) {
 	}
 	openItems := sectionText(tech, "## Open items")
 	for _, want := range []string{"MinIO + ClickHouse", "All five M4", "workflow_dispatch-only", "egress-proxy", "MinIO fork decision"} {
-		if !strings.Contains(openItems, want) && !(want == "MinIO + ClickHouse") {
+		if !strings.Contains(openItems, want) {
 			t.Errorf("docs/technical-design.md open items missing %q", want)
 		}
-	}
-	if !strings.Contains(openItems, "MinIO + ClickHouse") {
-		t.Error("docs/technical-design.md open items missing MinIO + ClickHouse pipeline item")
 	}
 	spec := readRepoFile(t, filepath.Join("docs", "spec", "event-log-mirror.md"))
 	for _, want := range []string{

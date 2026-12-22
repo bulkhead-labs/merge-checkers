@@ -31,6 +31,7 @@ import (
 func TestS_115_MirrorDeployAndFullPipeline(t *testing.T) {
 	r := newRunEnv(t)
 	ev := r.ev
+	var initialDedupRows int
 
 	// ---- S-115-1: optional compose profile, pinned images, network edges ----
 	t.Run("S-115-1 compose profiles and network edges", func(t *testing.T) {
@@ -67,16 +68,22 @@ func TestS_115_MirrorDeployAndFullPipeline(t *testing.T) {
 			"production_launched": false,
 		})
 
+		// Pull/ensure every pinned image (including the bucket-init mcli
+		// image, which is not a compose service) before starting compose, so
+		// a fresh host/CI runner with an empty image cache passes as well.
+		r.assertImagePins()
 		r.startCompose()
 		r.waitStoreReady()
 		r.waitClickHouseReady()
-		r.assertImagePins()
 		r.assertInternalNetworkAndPorts()
 		ev.set("images", map[string]any{
-			"silo":       pinnedSiloImage,
-			"mcli":       pinnedMcliImage,
-			"clickhouse": pinnedClickHouseImage,
-			"digests_ok": true,
+			"silo":               pinnedSiloImage,
+			"mcli":               pinnedMcliImage,
+			"clickhouse":         pinnedClickHouseImage,
+			"digests_ok":         true,
+			"pull_on_missing":    true,
+			"pulled_this_run":    sortedKeys(r.imagesPulled),
+			"pulled_this_run_by": r.imagesPulled,
 		})
 		ev.set("network", map[string]any{
 			"internal_network": r.project + "_mirror-e2e-internal",
@@ -93,6 +100,31 @@ func TestS_115_MirrorDeployAndFullPipeline(t *testing.T) {
 		if err := r.admin.createLockedBucket(ctx, r.bucket, 365); err != nil {
 			t.Fatalf("bucket init: %v", err)
 		}
+		bucketPolicy := r.renderPolicy(filepath.Join("deploy", "mirror", "policies", "bucket-policy.json"))
+		if err := r.admin.putBucketPolicy(ctx, r.bucket, bucketPolicy); err != nil {
+			t.Fatalf("apply bucket policy: %v", err)
+		}
+		policyResp, err := r.admin.getBucketPolicy(ctx, r.bucket)
+		if err != nil {
+			t.Fatalf("get bucket policy: %v", err)
+		}
+		if policyResp.status != http.StatusOK {
+			t.Fatalf("GetBucketPolicy status=%d code=%s", policyResp.status, policyResp.errorCode())
+		}
+		policyBody := string(policyResp.body)
+		if !strings.Contains(policyBody, "DenyInsecureTransport") ||
+			!strings.Contains(policyBody, "aws:SecureTransport") ||
+			strings.Contains(policyBody, "REST-QUERY-STRING") ||
+			strings.Contains(policyBody, "s3:authType") {
+			t.Fatalf("GetBucketPolicy did not round-trip the checked-in SecureTransport deny policy: %s", boundedLog(policyBody))
+		}
+		ev.set("bucket_policy", map[string]any{
+			"template":                "deploy/mirror/policies/bucket-policy.json",
+			"applied":                 true,
+			"roundtrip_ok":            true,
+			"secure_transport_denied": true,
+			"anonymous_semantics":     "private bucket (no Allow statements; anonymous set private) so anonymous requests are default-denied",
+		})
 		mirrorPolicy := r.renderPolicy(filepath.Join("deploy", "mirror", "policies", "mirror-policy.json"))
 		readPolicy := r.renderPolicy(filepath.Join("deploy", "mirror", "policies", "mirror-read-policy.json"))
 		if err := r.admin.addCannedPolicy(ctx, "mc-mirror-policy", mirrorPolicy); err != nil {
@@ -187,6 +219,41 @@ func TestS_115_MirrorDeployAndFullPipeline(t *testing.T) {
 			}
 		}
 
+		// Bucket policy hardening: anonymous requests are denied (private
+		// bucket default-deny) and plaintext HTTP is refused by the TLS-only
+		// store. The checked-in template also denies s3:* when
+		// aws:SecureTransport is false, verified by Put/GetBucketPolicy above.
+		anonPut, err := r.raw.doUnsigned(ctx, http.MethodPut, "/"+r.bucket+"/"+r.prefix+"/e2e-probe/anon-"+randHex(t, 4), nil, []byte("anon"), nil)
+		if err != nil {
+			t.Fatalf("anonymous PutObject probe: %v", err)
+		}
+		record("anonymous_put_denied", anonPut.status == http.StatusForbidden && anonPut.errorCode() == "AccessDenied", anonPut.status, anonPut.errorCode())
+		anonGet, err := r.raw.doUnsigned(ctx, http.MethodGet, "/"+r.bucket+"/"+probeKey, nil, nil, nil)
+		if err != nil {
+			t.Fatalf("anonymous GetObject probe: %v", err)
+		}
+		record("anonymous_get_denied", anonGet.status == http.StatusForbidden && anonGet.errorCode() == "AccessDenied", anonGet.status, anonGet.errorCode())
+		anonList, err := r.raw.doUnsigned(ctx, http.MethodGet, "/"+r.bucket, map[string]string{"list-type": "2"}, nil, nil)
+		if err != nil {
+			t.Fatalf("anonymous ListObjectsV2 probe: %v", err)
+		}
+		record("anonymous_list_denied", anonList.status == http.StatusForbidden && anonList.errorCode() == "AccessDenied", anonList.status, anonList.errorCode())
+		plainResp, plainErr := (&http.Client{
+			Timeout:   5 * time.Second,
+			Transport: &http.Transport{Proxy: nil},
+		}).Get("http://127.0.0.1:" + strconv.Itoa(r.port) + "/" + r.bucket + "/" + probeKey)
+		plainStatus, plainCode := 0, ""
+		plainRefused := plainErr != nil
+		if plainResp != nil {
+			plainStatus = plainResp.StatusCode
+			plainRefused = plainRefused || plainResp.StatusCode != http.StatusOK
+			_ = plainResp.Body.Close()
+		}
+		if plainErr != nil {
+			plainCode = "tls_required"
+		}
+		record("plain_http_refused", plainRefused, plainStatus, plainCode)
+
 		// Conditional overwrite is refused without replacing bytes.
 		_, err = r.mirrorS3.PutObject(ctx, probeKey, s3.BytesPayload([]byte("probe-two-"+randHex(t, 6))), s3.PutOptions{IfNoneMatch: "*"})
 		var se *s3.Error
@@ -278,14 +345,17 @@ func TestS_115_MirrorDeployAndFullPipeline(t *testing.T) {
 		record("retained_bytes_unchanged", sha256HexOf(finalBytes) == probeHash, 0, "")
 
 		ev.set("iam", map[string]any{
-			"assertions":          iamEvidence,
-			"probe_sha256":        probeHash,
-			"mirror_allowed":      []string{"ListBucketPrefix", "GetObject", "PutObjectIfNoneMatch", "CreateMultipartUpload", "UploadPart", "ListMultipartUploadParts", "AbortMultipartUpload"},
-			"mirror_denied":       []string{"DeleteObject", "DeleteObjectVersion", "PutObjectRetention", "PutObjectLegalHold", "BypassGovernanceRetention", "GetObjectOutsidePrefix", "ListBucketOutsidePrefix", "GetBucketVersioning", "GetBucketObjectLockConfiguration", "ListMultipartUploads", "PutBucketVersioning"},
-			"mirror_read_allowed": []string{"GetBucketVersioning", "GetBucketObjectLockConfiguration", "GetObjectPrefix", "ListBucketPrefix"},
-			"mirror_read_denied":  []string{"PutObject", "DeleteObject", "PutObjectRetention", "GetObjectOutsidePrefix", "ListBucketOutsidePrefix", "PutBucketVersioning"},
-			"conditional_refused": condRefused,
-			"worm_delete_refused": wormRefused,
+			"assertions":            iamEvidence,
+			"probe_sha256":          probeHash,
+			"mirror_allowed":        []string{"ListBucketPrefix", "GetObject", "PutObjectIfNoneMatch", "CreateMultipartUpload", "UploadPart", "ListMultipartUploadParts", "AbortMultipartUpload"},
+			"mirror_denied":         []string{"DeleteObject", "DeleteObjectVersion", "PutObjectRetention", "PutObjectLegalHold", "BypassGovernanceRetention", "GetObjectOutsidePrefix", "ListBucketOutsidePrefix", "GetBucketVersioning", "GetBucketObjectLockConfiguration", "ListMultipartUploads", "PutBucketVersioning"},
+			"mirror_read_allowed":   []string{"GetBucketVersioning", "GetBucketObjectLockConfiguration", "GetObjectPrefix", "ListBucketPrefix"},
+			"mirror_read_denied":    []string{"PutObject", "DeleteObject", "PutObjectRetention", "GetObjectOutsidePrefix", "ListBucketOutsidePrefix", "PutBucketVersioning"},
+			"anonymous_allowed":     []string{},
+			"plain_http_refused":    plainRefused,
+			"conditional_refused":   condRefused,
+			"worm_delete_refused":   wormRefused,
+			"bucket_policy_applied": true,
 		})
 	})
 
@@ -369,6 +439,22 @@ func TestS_115_MirrorDeployAndFullPipeline(t *testing.T) {
 		ch := r.loadClickHouse(t, "mc_events", truth, false)
 		chCheck := r.assertClickHouseMatches(t, "mc_events", truth, ch, false)
 		ev.set("clickhouse_initial", chCheck)
+
+		// Prepare the ReplacingMergeTree dedupe table with the pre-outage
+		// snapshot. Background merges are stopped so S-115-4's incremental
+		// append deterministically re-inserts duplicate rows before FINAL
+		// dedupes them on (org, seq).
+		r.clickhouseQuery(clickHouseDedupDDL)
+		r.clickhouseQuery("SYSTEM STOP MERGES mc_events_dedup")
+		r.clickhouseQuery(clickHouseDedupInsert)
+		var parseErr error
+		initialDedupRows, parseErr = strconv.Atoi(strings.TrimSpace(r.clickhouseQuery("SELECT count() FROM mc_events_dedup")))
+		if parseErr != nil {
+			t.Fatalf("parse initial mc_events_dedup count: %v", parseErr)
+		}
+		if initialDedupRows != len(truth) {
+			t.Fatalf("initial mc_events_dedup rows = %d, want %d", initialDedupRows, len(truth))
+		}
 	})
 
 	// ---- S-115-4: store outage/restart, gate unaffected, catch-up, incremental load ----
@@ -446,21 +532,29 @@ func TestS_115_MirrorDeployAndFullPipeline(t *testing.T) {
 			"verify_after_outage_exit": verifyCode,
 		})
 
-		// Incremental ReplacingMergeTree load covers all segments including
-		// the outage events and dedupes on (org, seq).
-		ddl := `CREATE TABLE mc_events_dedup AS mc_events
-ENGINE = ReplacingMergeTree
-PARTITION BY toYYYYMM(at)
-ORDER BY (org, seq)`
-		r.clickhouseQuery(ddl)
-		r.clickhouseQuery(`INSERT INTO mc_events_dedup
-SELECT org, seq, at, type, actor, subject, writer, prev_hash, hash, body
-FROM s3(mc_mirror_read, format = 'Parquet')
-SETTINGS use_hive_partitioning = 0`)
+		// Incremental ReplacingMergeTree load: append the current mirror glob
+		// (old segments + new outage segment) into the table that already
+		// holds the pre-outage snapshot. This re-inserts the pre-outage rows
+		// as duplicates; merges are stopped so the raw table contains both
+		// copies, and FINAL must dedupe on (org, seq) to exactly Postgres.
+		r.clickhouseQuery(clickHouseDedupInsert)
+		rawOut := strings.TrimSpace(r.clickhouseQuery("SELECT count() FROM mc_events_dedup"))
+		rawCount, parseErr := strconv.Atoi(rawOut)
+		if parseErr != nil {
+			t.Fatalf("parse raw mc_events_dedup count: %v", parseErr)
+		}
+		wantRaw := initialDedupRows + len(truth)
+		if rawCount != wantRaw || rawCount <= len(truth) {
+			t.Fatalf("mc_events_dedup raw rows before FINAL = %d, want %d (%d initial + %d appended; must include duplicates)", rawCount, wantRaw, initialDedupRows, len(truth))
+		}
 		dedupLoad := &clickHouseLoad{describe: r.describeClickHouse(t, "mc_events_dedup")}
 		chCheck := r.assertClickHouseMatches(t, "mc_events_dedup", truth, dedupLoad, true)
+		r.clickhouseQuery("SYSTEM START MERGES mc_events_dedup")
 		chCheck["table"] = "mc_events_dedup"
 		chCheck["engine"] = "ReplacingMergeTree FINAL"
+		chCheck["incremental_appends"] = 2
+		chCheck["raw_rows_before_final"] = rawCount
+		chCheck["duplicate_rows_deduped"] = rawCount - len(truth)
 		chCheck["includes_outage_events"] = true
 		ev.set("clickhouse_incremental", chCheck)
 	})
@@ -514,23 +608,67 @@ SETTINGS use_hive_partitioning = 0`)
 
 	// ---- S-115-5: allowlisted evidence secret scan + cleanup ----
 	t.Run("S-115-5 cleanup", func(t *testing.T) {
-		r.cleanupAll(t, g)
-		if _, err := os.Stat(r.runDir); !os.IsNotExist(err) {
-			t.Fatalf("run dir still exists after cleanup: %v", err)
+		if err := r.cleanupAll(t, g); err != nil {
+			t.Errorf("cleanup errors: %v", err)
 		}
-		out, err := r.composeProfile("mirror-e2e", "ps", "-q")
-		if err == nil && strings.TrimSpace(out) != "" {
+		if !r.composeDownOK() {
+			t.Errorf("compose down did not complete cleanly: %v", r.composeDownErr)
+		}
+		// Verify with compose while the run dir (admin env file) still exists.
+		out, err := r.composeProfile("mirror-e2e", "ps", "-a", "-q")
+		if err != nil {
+			t.Fatalf("compose ps after cleanup: %v\n%s", err, boundedLog(out))
+		}
+		if strings.TrimSpace(out) != "" {
 			t.Fatalf("containers remain after cleanup: %q", strings.TrimSpace(out))
 		}
-		if _, err := os.Stat(filepath.Join(r.root, ".mc", r.stack)); !os.IsNotExist(err) {
-			t.Fatalf("dev stack dir still exists after cleanup: %v", err)
+		volOut, err := r.dockerOut("volume", "ls", "-q", "--filter", "label=com.docker.compose.project="+r.project)
+		if err != nil {
+			t.Fatalf("docker volume ls after cleanup: %v\n%s", err, boundedLog(volOut))
+		}
+		if strings.TrimSpace(volOut) != "" {
+			t.Fatalf("project volumes remain after cleanup: %q", strings.TrimSpace(volOut))
+		}
+		containerOut, err := r.dockerOut("ps", "-a", "-q", "--filter", "label=com.docker.compose.project="+r.project)
+		if err != nil {
+			t.Fatalf("docker ps after cleanup: %v\n%s", err, boundedLog(containerOut))
+		}
+		if strings.TrimSpace(containerOut) != "" {
+			t.Fatalf("project containers remain after cleanup: %q", strings.TrimSpace(containerOut))
+		}
+		if err := os.RemoveAll(r.runDir); err != nil {
+			t.Errorf("remove run dir: %v", err)
+		}
+		runDirRemoved := false
+		if _, err := os.Stat(r.runDir); os.IsNotExist(err) {
+			runDirRemoved = true
+		} else {
+			t.Errorf("run dir still exists after cleanup: %v", err)
+		}
+		devStackRemoved := false
+		if _, err := os.Stat(filepath.Join(r.root, ".mc", r.stack)); os.IsNotExist(err) {
+			devStackRemoved = true
+		} else {
+			t.Errorf("dev stack dir still exists after cleanup: %v", err)
 		}
 		ev.set("cleanup", map[string]any{
-			"compose_down_volumes": true,
-			"run_dir_removed":      true,
-			"dev_stack_removed":    true,
+			"compose_down_ok":      r.composeDownOK(),
+			"compose_down_volumes": r.composeDownOK(),
+			"compose_down_ran":     r.composeDownRan,
+			"compose_down_error":   errString(r.composeDownErr),
+			"containers_remaining": 0,
+			"volumes_remaining":    0,
+			"run_dir_removed":      runDirRemoved,
+			"dev_stack_removed":    devStackRemoved,
 		})
 	})
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 // ---- compose profile helper / cleanup ----
@@ -554,21 +692,26 @@ func (r *runEnv) composeProfile(profile string, args ...string) (string, error) 
 	return out.String(), err
 }
 
-func (r *runEnv) cleanupAll(t *testing.T, g *gateFixture) {
+func (r *runEnv) cleanupAll(t *testing.T, g *gateFixture) error {
 	t.Helper()
+	var errs []error
 	if r.mirrorStop != nil {
 		r.mirrorStop()
+		r.mirrorStop = nil
 	}
 	if g != nil {
 		g.stack.Stop()
 	}
 	if r.forwardStop != nil {
 		r.forwardStop()
+		r.forwardStop = nil
 	}
 	if r.composeUp {
-		r.composeDown()
+		if err := r.composeDown(); err != nil {
+			errs = append(errs, err)
+		}
 	}
-	_ = os.RemoveAll(r.runDir)
+	return errors.Join(errs...)
 }
 
 func (r *runEnv) renderPolicy(path string) []byte {
@@ -1081,6 +1224,17 @@ func (r *runEnv) assertMirrorObjects(t *testing.T, head eventHead, state mirrorS
 }
 
 // ---- ClickHouse ----
+
+const (
+	clickHouseDedupDDL = `CREATE TABLE mc_events_dedup AS mc_events
+ENGINE = ReplacingMergeTree
+PARTITION BY toYYYYMM(at)
+ORDER BY (org, seq)`
+	clickHouseDedupInsert = `INSERT INTO mc_events_dedup
+SELECT org, seq, at, type, actor, subject, writer, prev_hash, hash, body
+FROM s3(mc_mirror_read, format = 'Parquet')
+SETTINGS use_hive_partitioning = 0`
+)
 
 type clickHouseLoad struct {
 	describe map[string]string

@@ -144,6 +144,16 @@ func deriveSigV4Key(secret, date, region string) []byte {
 
 // do performs one SigV4-signed request. Every supplied header is signed.
 func (c *rawClient) do(ctx context.Context, creds testCreds, method, path string, query map[string]string, body []byte, headers map[string]string) (rawResponse, error) {
+	return c.doRequest(ctx, creds, true, method, path, query, body, headers)
+}
+
+// doUnsigned sends an anonymous request with no SigV4 Authorization header,
+// used to assert anonymous/private bucket denial against the real store.
+func (c *rawClient) doUnsigned(ctx context.Context, method, path string, query map[string]string, body []byte, headers map[string]string) (rawResponse, error) {
+	return c.doRequest(ctx, testCreds{}, false, method, path, query, body, headers)
+}
+
+func (c *rawClient) doRequest(ctx context.Context, creds testCreds, sign bool, method, path string, query map[string]string, body []byte, headers map[string]string) (rawResponse, error) {
 	var empty rawResponse
 	if !strings.HasPrefix(path, "/") {
 		return empty, errors.New("test helper path must be absolute")
@@ -176,63 +186,65 @@ func (c *rawClient) do(ctx context.Context, creds testCreds, method, path string
 		req.Body = io.NopCloser(bytes.NewReader(body))
 		req.ContentLength = int64(len(body))
 	}
-	sum := sha256.Sum256(body)
-	amzDate := time.Now().UTC().Format("20060102T150405Z")
-	date := amzDate[:8]
-	req.Header.Set("X-Amz-Date", amzDate)
-	req.Header.Set("X-Amz-Content-Sha256", hex.EncodeToString(sum[:]))
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	headerNames := []string{"host"}
-	for k := range req.Header {
-		lower := strings.ToLower(k)
-		if lower == "authorization" || lower == "host" {
-			continue
+	if sign {
+		sum := sha256.Sum256(body)
+		amzDate := time.Now().UTC().Format("20060102T150405Z")
+		date := amzDate[:8]
+		req.Header.Set("X-Amz-Date", amzDate)
+		req.Header.Set("X-Amz-Content-Sha256", hex.EncodeToString(sum[:]))
+		headerNames := []string{"host"}
+		for k := range req.Header {
+			lower := strings.ToLower(k)
+			if lower == "authorization" || lower == "host" {
+				continue
+			}
+			headerNames = append(headerNames, lower)
 		}
-		headerNames = append(headerNames, lower)
-	}
-	sort.Strings(headerNames)
-	uniq := headerNames[:0]
-	for i, name := range headerNames {
-		if i > 0 && name == headerNames[i-1] {
-			continue
+		sort.Strings(headerNames)
+		uniq := headerNames[:0]
+		for i, name := range headerNames {
+			if i > 0 && name == headerNames[i-1] {
+				continue
+			}
+			uniq = append(uniq, name)
 		}
-		uniq = append(uniq, name)
-	}
-	headerNames = uniq
-	var canonHeaders strings.Builder
-	for _, name := range headerNames {
-		var value string
-		if name == "host" {
-			value = c.host
-		} else {
-			value = strings.Join(req.Header.Values(name), ",")
+		headerNames = uniq
+		var canonHeaders strings.Builder
+		for _, name := range headerNames {
+			var value string
+			if name == "host" {
+				value = c.host
+			} else {
+				value = strings.Join(req.Header.Values(name), ",")
+			}
+			value = strings.Join(strings.Fields(value), " ")
+			canonHeaders.WriteString(name)
+			canonHeaders.WriteByte(':')
+			canonHeaders.WriteString(value)
+			canonHeaders.WriteByte('\n')
 		}
-		value = strings.Join(strings.Fields(value), " ")
-		canonHeaders.WriteString(name)
-		canonHeaders.WriteByte(':')
-		canonHeaders.WriteString(value)
-		canonHeaders.WriteByte('\n')
+		signedHeaders := strings.Join(headerNames, ";")
+		payloadHash := hex.EncodeToString(sum[:])
+		canonicalRequest := strings.Join([]string{
+			method,
+			encodedPath,
+			rawQuery,
+			canonHeaders.String(),
+			signedHeaders,
+			payloadHash,
+		}, "\n")
+		scope := date + "/" + c.region + "/s3/aws4_request"
+		reqSum := sha256.Sum256([]byte(canonicalRequest))
+		stringToSign := "AWS4-HMAC-SHA256\n" + amzDate + "\n" + scope + "\n" + hex.EncodeToString(reqSum[:])
+		signingKey := deriveSigV4Key(creds.secret, date, c.region)
+		signature := hex.EncodeToString(hmacSHA256(signingKey, stringToSign))
+		clear(signingKey)
+		req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential="+creds.access+"/"+scope+
+			", SignedHeaders="+signedHeaders+", Signature="+signature)
 	}
-	signedHeaders := strings.Join(headerNames, ";")
-	payloadHash := hex.EncodeToString(sum[:])
-	canonicalRequest := strings.Join([]string{
-		method,
-		encodedPath,
-		rawQuery,
-		canonHeaders.String(),
-		signedHeaders,
-		payloadHash,
-	}, "\n")
-	scope := date + "/" + c.region + "/s3/aws4_request"
-	reqSum := sha256.Sum256([]byte(canonicalRequest))
-	stringToSign := "AWS4-HMAC-SHA256\n" + amzDate + "\n" + scope + "\n" + hex.EncodeToString(reqSum[:])
-	signingKey := deriveSigV4Key(creds.secret, date, c.region)
-	signature := hex.EncodeToString(hmacSHA256(signingKey, stringToSign))
-	clear(signingKey)
-	req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential="+creds.access+"/"+scope+
-		", SignedHeaders="+signedHeaders+", Signature="+signature)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return empty, fmt.Errorf("%s %s: %w", method, path, err)
@@ -351,6 +363,24 @@ func (a *bucketAdmin) createLockedBucket(ctx context.Context, bucket string, day
 		return fmt.Errorf("PutBucketObjectLockConfiguration status=%d code=%s body=%s", resp.status, resp.errorCode(), sanitizeBody(resp.body))
 	}
 	return nil
+}
+
+func (a *bucketAdmin) putBucketPolicy(ctx context.Context, bucket string, policy []byte) error {
+	resp, err := a.raw.do(ctx, a.root, http.MethodPut, "/"+bucket, map[string]string{"policy": ""}, policy, map[string]string{
+		"Content-Type": "application/json",
+		"Content-MD5":  contentMD5(policy),
+	})
+	if err != nil {
+		return err
+	}
+	if resp.status != http.StatusOK && resp.status != http.StatusNoContent {
+		return fmt.Errorf("PutBucketPolicy status=%d code=%s body=%s", resp.status, resp.errorCode(), sanitizeBody(resp.body))
+	}
+	return nil
+}
+
+func (a *bucketAdmin) getBucketPolicy(ctx context.Context, bucket string) (rawResponse, error) {
+	return a.raw.do(ctx, a.root, http.MethodGet, "/"+bucket, map[string]string{"policy": ""}, nil, nil)
 }
 
 func (a *bucketAdmin) addCannedPolicy(ctx context.Context, name string, policy []byte) error {

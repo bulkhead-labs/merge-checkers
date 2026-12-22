@@ -60,6 +60,13 @@ services:
           - silo
     mem_limit: 512m
     pids_limit: 256
+    # Test-only profile difference: the pinned Silo image's default user owns
+    # its named data volume, so this local/e2e store does not set a non-root
+    # user or read-only rootfs (it writes only the named volume and has no
+    # host data bind mounts). It still runs internal-only with no published
+    # ports, cap_drop ALL, no-new-privileges, pids/memory limits and read-only
+    # certificates; the production `mirror` service below is non-root and
+    # read-only.
     read_only: false
     tmpfs:
       - /tmp:size=32m
@@ -93,6 +100,13 @@ services:
     # ClickHouse spawns many background-pool threads; a low pids cap crashes
     # it after startup, so keep a bounded but sufficient limit.
     pids_limit: 4096
+    # Test-only profile difference: the official pinned ClickHouse image's
+    # entrypoint starts as root to chown its named data volume and drop to the
+    # unprivileged `clickhouse` user (uid 101), so this local/e2e service is
+    # not configured with a non-root user or read-only rootfs. It keeps only
+    # the minimal entrypoint capabilities below, cap_drop ALL, no-new-privileges,
+    # memory/pids limits, internal-only networking and no published ports; the
+    # production `mirror` service below is non-root and read-only.
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -132,7 +146,7 @@ services:
       MC_MIRROR_S3_ENDPOINT: ${MC_MIRROR_S3_ENDPOINT:?set MC_MIRROR_S3_ENDPOINT to the HTTPS S3 endpoint}
       MC_MIRROR_S3_REGION: ${MC_MIRROR_S3_REGION:?set MC_MIRROR_S3_REGION to the SigV4 region}
       MC_MIRROR_S3_BUCKET: ${MC_MIRROR_S3_BUCKET:?set MC_MIRROR_S3_BUCKET to the bucket name}
-      MC_MIRROR_S3_PREFIX: ${MC_MIRROR_S3_PREFIX:-}
+      MC_MIRROR_S3_PREFIX: ${MC_MIRROR_S3_PREFIX:?set MC_MIRROR_S3_PREFIX to a non-empty prefix (bucket root is not allowed in the production mirror profile)}
       MC_MIRROR_S3_PATH_STYLE: ${MC_MIRROR_S3_PATH_STYLE:-true}
       MC_MIRROR_POLL_INTERVAL: ${MC_MIRROR_POLL_INTERVAL:-2s}
       MC_MIRROR_SEGMENT_MAX_EVENTS: ${MC_MIRROR_SEGMENT_MAX_EVENTS:-10000}
