@@ -53,11 +53,15 @@ before running locally with Node and the cached Chromium revision 1260
 `e2e/stack` tests start stacks through `mc dev`, seed ghfake, run
 `npx --no-install playwright test --reporter=json` in `e2e/web` as a bounded
 subprocess with only the non-secret loopback URLs (`MC_APP_URL` and the M2
-`MC_E2E_CONTROL_URL`), and assert `/v1/events`, ghfake and the database. It covers
-the M1 loop and the M2 browser flows (S-60: release with a key, new push
-holds again, backup-flag/AAGUID policies, two-person quorum, proposal
-approval). Browser tests in CI wait for M4; `make check` stays browser-free
-and only typechecks `e2e/web`.
+`MC_E2E_CONTROL_URL`) plus, for M2, the per-run controller bearer token
+`MC_E2E_CONTROL_TOKEN` in an allowlisted env; the token is registered for
+redaction and never appears in argv, logs or artifacts, the M2 controller
+requires it on every route, and policy-change waits poll verified applied
+policy state instead of sleeping. The run asserts `/v1/events`, ghfake and
+the database. It covers the M1 loop and the M2 browser flows (S-60: release
+with a key, new push holds again, backup-flag/AAGUID policies, two-person
+quorum, proposal approval). Browser tests in CI wait for M4; `make check`
+stays browser-free and only typechecks `e2e/web`.
 
 ### Dev stack
 

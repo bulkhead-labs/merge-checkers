@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/subtle"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
@@ -47,29 +48,35 @@ import (
 )
 
 const (
-	m2Org          = "local"
-	m2Repo         = "app"
-	m2Playwright   = 180 * time.Second
-	m2FakeAAGUID   = "01020304050607080102030405060708"
-	m2WrongAAGUID  = "ffffffffffffffffffffffffffffffff"
-	m2BranchPrefix = "s60-"
+	m2Org                = "local"
+	m2Repo               = "app"
+	m2Playwright         = 180 * time.Second
+	m2PolicyWaitTimeout  = 15 * time.Second
+	m2PolicyPollInterval = 50 * time.Millisecond
+	m2FakeAAGUID         = "01020304050607080102030405060708"
+	m2WrongAAGUID        = "ffffffffffffffffffffffffffffffff"
+	m2BranchPrefix       = "s60-"
 )
 
 // m2Fixture is one real M2 stack (serve, worker, signer, Postgres, ghfake)
 // plus the loopback controller the browser specs call between UI steps. All
-// secrets stay in Go memory: tokens never enter env, argv, files or logs; an
-// invite URL is returned only over the loopback control channel at runtime.
+// product and ghfake secrets stay in Go memory: API tokens, invite URLs,
+// webhook secrets and the ghfake control token never enter env, argv, files
+// or logs. The per-run controller bearer token reaches Playwright only through
+// the allowlisted MC_E2E_CONTROL_TOKEN child variable, is registered for
+// redaction, and never appears in argv, stack files, logs or artifacts.
 type m2Fixture struct {
 	t     *testing.T
 	stack *devstacktest.Stack
 	sf    *devstack.StackFile
 
-	tracer     *httpTracer
-	httpClient *http.Client
-	controlURL string
-	controlTok string
-	appID      int64
-	baseSHA    string
+	tracer           *httpTracer
+	httpClient       *http.Client
+	controlURL       string
+	ghfakeControlTok string
+	m2ControlToken   string
+	appID            int64
+	baseSHA          string
 
 	appDSN  string
 	appPool *pgxpool.Pool
@@ -141,11 +148,21 @@ func newM2Fixture(t *testing.T, st *devstacktest.Stack) *m2Fixture {
 	if err != nil {
 		t.Fatalf("read ghfake control token: %v", err)
 	}
-	fx.controlTok = strings.TrimSpace(string(tokBytes))
-	if fx.controlTok == "" {
+	fx.ghfakeControlTok = strings.TrimSpace(string(tokBytes))
+	if fx.ghfakeControlTok == "" {
 		t.Fatal("ghfake control token is empty")
 	}
-	fx.addSecret(fx.controlTok)
+	fx.addSecret(fx.ghfakeControlTok)
+
+	m2TokenRaw := make([]byte, 32)
+	if _, err := rand.Read(m2TokenRaw); err != nil {
+		t.Fatalf("generate M2 controller token: %v", err)
+	}
+	fx.m2ControlToken = base64.RawURLEncoding.EncodeToString(m2TokenRaw)
+	if len(fx.m2ControlToken) != 43 {
+		t.Fatalf("M2 controller token length = %d, want 43", len(fx.m2ControlToken))
+	}
+	fx.addSecret(fx.m2ControlToken)
 	appID, err := strconv.ParseInt(sf.AppID, 10, 64)
 	if err != nil || appID <= 0 {
 		t.Fatalf("app_id %q: %v", sf.AppID, err)
@@ -301,7 +318,7 @@ func (fx *m2Fixture) control(method, path string, body any, want int) []byte {
 	if err != nil {
 		fx.t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+fx.controlTok)
+	req.Header.Set("Authorization", "Bearer "+fx.ghfakeControlTok)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -728,7 +745,27 @@ func (c *m2Controller) handler() http.Handler {
 	mux.HandleFunc("/merge", c.handleMerge)
 	mux.HandleFunc("/wait-check", c.handleWaitCheck)
 	mux.HandleFunc("/state", c.handleState)
-	return mux
+	return c.requireBearerAuth(mux)
+}
+
+// requireBearerAuth protects every controller route with the per-run token
+// before method, content-type or body handling. Unauthorized responses are a
+// fixed JSON error (never echoing headers or the token) with no CORS headers.
+func (c *m2Controller) requireBearerAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		const prefix = "Bearer "
+		header := r.Header.Get("Authorization")
+		got := ""
+		if strings.HasPrefix(header, prefix) {
+			got = header[len(prefix):]
+		}
+		want := c.fx.m2ControlToken
+		if want == "" || got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+			c.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (c *m2Controller) writeJSON(w http.ResponseWriter, status int, v any) {
@@ -1159,6 +1196,115 @@ func (fx *m2Fixture) postProposal(ctx context.Context, action map[string]any) (m
 	return out, nil
 }
 
+// policyAppliedObservation is one poll of verified applied-policy state.
+type policyAppliedObservation struct {
+	LatestPolicyHash string
+	SSEPolicyHash    string
+	EventTypes       []string
+	Applied          bool
+}
+
+type policyAppliedProbe func(ctx context.Context, wantHash string) (policyAppliedObservation, error)
+
+// probePolicyApplied polls verified facts.LatestPolicy and the verified
+// /v1/events SSE snapshot. A policy is applied only when the latest verified
+// policy hash is wantHash and the snapshot has a policy.version event with
+// Subject == wantHash whose decoded payload policy hashes to wantHash.
+func (fx *m2Fixture) probePolicyApplied(ctx context.Context, wantHash string) (policyAppliedObservation, error) {
+	_, latestHash, err := fx.latestPolicy(ctx)
+	if err != nil {
+		return policyAppliedObservation{}, fmt.Errorf("load latest verified policy: %w", err)
+	}
+	evs := fx.sse.Snapshot()
+	obs := policyAppliedObservation{
+		LatestPolicyHash: latestHash,
+		EventTypes:       eventTypes(evs),
+	}
+	sseMatches := false
+	for _, ev := range evs {
+		if ev.Type != facts.TypePolicyVersion {
+			continue
+		}
+		obs.SSEPolicyHash = ev.Subject
+		if ev.Subject != wantHash || sseMatches {
+			continue
+		}
+		raw, err := json.Marshal(ev.Payload)
+		if err != nil {
+			continue
+		}
+		var pv facts.PolicyVersion
+		if err := json.Unmarshal(raw, &pv); err != nil {
+			continue
+		}
+		if engine.HashPolicy(pv.Policy) == wantHash {
+			sseMatches = true
+		}
+	}
+	obs.Applied = latestHash == wantHash && sseMatches
+	return obs, nil
+}
+
+func waitPolicyApplied(ctx context.Context, wantHash string, timeout, interval time.Duration, probe policyAppliedProbe) error {
+	if wantHash == "" {
+		return fmt.Errorf("wait for applied policy: empty policy hash")
+	}
+	if probe == nil {
+		return fmt.Errorf("wait for applied policy %s: missing probe", wantHash)
+	}
+	if interval <= 0 {
+		interval = m2PolicyPollInterval
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var last policyAppliedObservation
+	var lastErr error
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		obs, err := probe(waitCtx, wantHash)
+		if err == nil {
+			last = obs
+			lastErr = nil
+			if obs.Applied {
+				return nil
+			}
+		} else {
+			lastErr = err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if waitCtx.Err() != nil {
+			return appliedPolicyTimeoutError(wantHash, last, lastErr)
+		}
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-waitCtx.Done():
+			timer.Stop()
+			return appliedPolicyTimeoutError(wantHash, last, lastErr)
+		case <-timer.C:
+		}
+	}
+}
+
+func appliedPolicyTimeoutError(wantHash string, last policyAppliedObservation, probeErr error) error {
+	err := fmt.Errorf("timed out waiting for applied policy %s: latest verified policy hash %q, sse policy.version hash %q, observed event types %v",
+		wantHash, last.LatestPolicyHash, last.SSEPolicyHash, last.EventTypes)
+	if probeErr != nil {
+		return fmt.Errorf("%w (last probe error: %v)", err, probeErr)
+	}
+	return err
+}
+
+func (fx *m2Fixture) waitPolicyAppliedCtx(ctx context.Context, wantHash string, timeout time.Duration) error {
+	return waitPolicyApplied(ctx, wantHash, timeout, m2PolicyPollInterval, fx.probePolicyApplied)
+}
+
 func (c *m2Controller) handlePRs(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Branch     string            `json:"branch"`
@@ -1201,18 +1347,20 @@ func (c *m2Controller) handlePRs(w http.ResponseWriter, r *http.Request) {
 		c.writeErr(w, http.StatusConflict, fmt.Errorf("repo %s/%s is not in the current policy repos", m2Org, m2Repo))
 		return
 	}
-	// The serve ingest manager rebuilds its receiver/reconciler on a 1s tick
-	// when the gated repo list or policy changes; give it time to observe the
-	// applied policy before the first webhook after a policy change.
+	// cmd/mc's ingestManager.ServeHTTP calls ensure synchronously on every
+	// incoming webhook request (as well as on its 1s tick), loading the latest
+	// policy from the DB and rebuilding/swapping the receiver when the gated
+	// repo list changes. Once policy.version is committed and visible in
+	// verified facts and the /v1/events snapshot, the next push's webhook is
+	// handled with the new policy; poll verified applied policy state instead
+	// of sleeping so a slower rebuild never races the push.
 	c.fx.policyLock.Lock()
 	changed := c.fx.lastPRPolicyHash != policyHash
 	c.fx.policyLock.Unlock()
 	if changed {
-		select {
-		case <-ctx.Done():
-			c.writeErr(w, http.StatusGatewayTimeout, ctx.Err())
+		if err := c.fx.waitPolicyAppliedCtx(ctx, policyHash, m2PolicyWaitTimeout); err != nil {
+			c.writeErr(w, http.StatusGatewayTimeout, err)
 			return
-		case <-time.After(1500 * time.Millisecond):
 		}
 		c.fx.policyLock.Lock()
 		c.fx.lastPRPolicyHash = policyHash
@@ -1405,6 +1553,56 @@ func (s *eventStream) waitCtx(ctx context.Context, timeout time.Duration, pred f
 
 // ---- shared M2 browser run and assertions ----
 
+// m2PlaywrightEnv builds the allowlisted child env for an M2 Playwright run:
+// the shared non-secret environment and MC_APP_URL, the loopback controller
+// URL and the per-run controller bearer token. API tokens, invite URLs and
+// other secrets never enter this env.
+func m2PlaywrightEnv(fx *m2Fixture) []string {
+	return append(playwrightSubprocessEnv(fx.sf.App.URL),
+		"MC_E2E_CONTROL_URL="+fx.ctrl.serverURL,
+		"MC_E2E_CONTROL_TOKEN="+fx.m2ControlToken,
+	)
+}
+
+func newM2PlaywrightCmd(ctx context.Context, fx *m2Fixture, specFile string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "npx", "--no-install", "playwright", "test",
+		"tests/"+specFile, "--reporter=json")
+	cmd.Dir = filepath.Join(repoRootDir, "e2e", "web")
+	cmd.Env = m2PlaywrightEnv(fx)
+	return cmd
+}
+
+func validateM2PlaywrightCmd(fx *m2Fixture, cmd *exec.Cmd) error {
+	token := fx.m2ControlToken
+	if token == "" {
+		return fmt.Errorf("M2 controller token is empty")
+	}
+	for _, arg := range cmd.Args {
+		if strings.Contains(arg, token) {
+			return fmt.Errorf("M2 Playwright argv contains the M2 controller token")
+		}
+	}
+	wantEnv := "MC_E2E_CONTROL_TOKEN=" + token
+	seen := 0
+	for _, entry := range cmd.Env {
+		if entry == wantEnv {
+			seen++
+			continue
+		}
+		if strings.Contains(entry, token) {
+			return fmt.Errorf("M2 Playwright env contains the M2 controller token outside MC_E2E_CONTROL_TOKEN")
+		}
+	}
+	if seen != 1 {
+		return fmt.Errorf("M2 Playwright env has %d MC_E2E_CONTROL_TOKEN entries, want 1", seen)
+	}
+	return nil
+}
+
+// runM2Playwright runs one M2 browser spec against the fixture's real stack.
+// The per-run controller token reaches the Playwright process only through the
+// allowlisted MC_E2E_CONTROL_TOKEN env var, never argv, and is checked absent
+// from the report and stderr after the run.
 func runM2Playwright(t *testing.T, fx *m2Fixture, specFile, specID string) {
 	t.Helper()
 	webDir := filepath.Join(repoRootDir, "e2e", "web")
@@ -1417,13 +1615,19 @@ func runM2Playwright(t *testing.T, fx *m2Fixture, specFile, specID string) {
 	fx.stack.RegisterArtifact("playwright-stderr.txt", stderr.Bytes)
 	ctx, cancel := context.WithTimeout(context.Background(), m2Playwright)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "npx", "--no-install", "playwright", "test",
-		"tests/"+specFile, "--reporter=json")
-	cmd.Dir = webDir
-	cmd.Env = append(playwrightSubprocessEnv(fx.sf.App.URL), "MC_E2E_CONTROL_URL="+fx.ctrl.serverURL)
+	cmd := newM2PlaywrightCmd(ctx, fx, specFile)
+	if err := validateM2PlaywrightCmd(fx, cmd); err != nil {
+		t.Fatalf("M2 Playwright command: %v", err)
+	}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	err := cmd.Run()
+	if bytes.Contains(stdout.Bytes(), []byte(fx.m2ControlToken)) {
+		t.Fatal("M2 Playwright JSON report contains the M2 controller token")
+	}
+	if bytes.Contains(stderr.Bytes(), []byte(fx.m2ControlToken)) {
+		t.Fatal("M2 Playwright stderr contains the M2 controller token")
+	}
 	if ctx.Err() == context.DeadlineExceeded {
 		t.Fatalf("M2 Playwright %s timed out after %s\nstderr:\n%s",
 			specFile, m2Playwright, fx.scrub(tailString(stderr.String(), playwrightFailureBytes)))
@@ -1528,6 +1732,52 @@ func (fx *m2Fixture) requireAuditOK() {
 	}
 }
 
+func (fx *m2Fixture) requireNoControlTokenLeaks() {
+	t := fx.t
+	t.Helper()
+	if fx.m2ControlToken == "" {
+		t.Fatal("M2 controller token is empty")
+	}
+	needle := []byte(fx.m2ControlToken)
+	rawStack, err := os.ReadFile(filepath.Join(fx.sf.StackDir, "stack.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(rawStack, needle) {
+		t.Errorf("stack.json contains the M2 controller token")
+	}
+	for _, pattern := range []string{
+		filepath.Join(fx.sf.StackDir, "logs", "*.log"),
+		filepath.Join(fx.sf.StackDir, "pg", "*.log"),
+	} {
+		paths, err := filepath.Glob(pattern)
+		if err != nil {
+			t.Fatalf("glob %s: %v", pattern, err)
+		}
+		if len(paths) == 0 {
+			t.Errorf("no files match %s", pattern)
+		}
+		for _, path := range paths {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read %s: %v", path, err)
+			}
+			if bytes.Contains(data, needle) {
+				rel, _ := filepath.Rel(fx.sf.StackDir, path)
+				t.Errorf("%s contains the M2 controller token", filepath.ToSlash(rel))
+			}
+		}
+	}
+	statePath := filepath.Join(fx.sf.StackDir, "ghfake", "state.json")
+	state, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(state, needle) {
+		t.Errorf("ghfake/state.json contains the M2 controller token")
+	}
+}
+
 func (fx *m2Fixture) requireNoInviteMaterialInLogs() {
 	t := fx.t
 	t.Helper()
@@ -1547,7 +1797,7 @@ func (fx *m2Fixture) requireNoInviteMaterialInLogs() {
 			t.Errorf("logs/%s contains invite material", name)
 		}
 	}
-	for _, secret := range []string{fx.readToken, fx.proposeToken, fx.controlTok, fx.checkToken} {
+	for _, secret := range []string{fx.readToken, fx.proposeToken, fx.ghfakeControlTok, fx.checkToken, fx.m2ControlToken} {
 		if secret == "" {
 			continue
 		}
@@ -1555,6 +1805,7 @@ func (fx *m2Fixture) requireNoInviteMaterialInLogs() {
 			t.Errorf("stack.json contains a registered API/control token")
 		}
 	}
+	fx.requireNoControlTokenLeaks()
 }
 
 func (fx *m2Fixture) events() []apigen.EventRecord {

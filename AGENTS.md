@@ -131,8 +131,14 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   SIGKILL restart scenario, and runs `npx --no-install playwright test
   --reporter=json` in `e2e/web` as a bounded subprocess with only the
   non-secret loopback `MC_APP_URL` (and, for M2, the in-test loopback
-  `MC_E2E_CONTROL_URL`) in an allowlisted env; tokens and invite URLs are
-  never in env, argv, logs or artifacts. The M2 specs (S-60) drive the real
+  `MC_E2E_CONTROL_URL` plus the per-run controller bearer token
+  `MC_E2E_CONTROL_TOKEN`) in an allowlisted env; product/ghfake tokens and
+  invite URLs are never in env, argv, logs or artifacts, and the M2 controller
+  token is registered for redaction and never in argv, stack files, logs or
+  artifacts. The M2 loopback controller requires that bearer token on every
+  route (401 before method/content-type/body handling, no CORS), and
+  policy-change waits poll verified applied policy and `policy.version` SSE
+  state with a bounded timeout instead of sleeping. The M2 specs (S-60) drive the real
   browser UI and virtual authenticator for enrollment,
   sign-in, Holds/PR detail, release confirmation and proposal approval. It
   needs Node and the cached Chromium revision 1260 locally; browser e2e in CI
