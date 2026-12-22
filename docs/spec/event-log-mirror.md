@@ -200,8 +200,8 @@ Exact fields and types, all required, in canonical JCS order:
 The anchor key is the segment's anchor layout (`.../anchors/date=.../seg-...json`).
 The newest anchor is the one with the greatest `seq` (then `sealed_at`, then
 key) for the org. A manifest with no matching anchor is a verification failure
-until the exporter's retry/reconcile writes the missing anchor; an anchor with
-no matching manifest is `mirror_truncated` when it is the missing chain tail or
+until the exporter's retry/startup reconcile (prefix `s3:ListBucket` +
+`s3:GetObject`) writes the missing anchor; an anchor with no matching manifest is `mirror_truncated` when it is the missing chain tail or
 `mirror_gap` when later manifests exist, as defined under verification.
 Verification strict-decodes every manifest and anchor (exact keys, JCS byte
 equality after re-canonicalization, field rules, keys under the configured
@@ -209,25 +209,42 @@ prefix and layout), never trusting object metadata alone.
 
 ### Commit order and crash recovery
 
+The mirror identity has prefix-scoped read+write access (`s3:GetObject` +
+required `s3:ListBucket` on its prefix, plus the write actions below; see
+Credentials) so every retry and recovery step can inspect existing objects
+without ever overwriting them.
+
 1. Write the Parquet data object (PutObject or multipart parts + complete).
-2. PUT the manifest (write-once) — **commit point**. If the PUT is refused
-   because the key already exists, fetch/compare the existing manifest; never
-   overwrite it.
-3. PUT the matching anchor (write-once). If a crash happens after step 2,
-   startup/retry reconciles the manifest and writes the missing anchor before
-   advancing `mirror_state`.
+2. PUT the manifest (write-once) — **commit point**. If the conditional PUT is
+   refused because the key already exists (`412`/`409`, or an ambiguous timeout
+   after the object landed), fetch the existing manifest with prefix
+   `s3:GetObject` and compare its exact canonical bytes and SHA-256 with the
+   manifest that was being written. Equal means the segment is already
+   committed; different is a sanitized error that never overwrites the object.
+3. PUT the matching anchor (write-once). If the anchor key already exists,
+   fetch it with prefix `s3:GetObject` and compare it with the expected anchor
+   (byte-for-byte canonical JCS); equal means already written, different is a
+   sanitized error and the object is never overwritten.
 4. Update `mirror_state` in one Postgres transaction only after data, manifest
    and anchor PUTs report success (or already exist and match). On failure
    update `last_attempt_at`, `last_error` (no secrets) and
    `consecutive_failures`; never advance `last_seq`/`last_hash`.
 
+If a crash happens after step 2 (manifest committed, anchor missing),
+startup/retry lists the org prefix with the required prefix `s3:ListBucket`
+permission, fetches the existing manifest with prefix `s3:GetObject`, validates
+it, and writes the missing anchor from the verified manifest fields (`org`,
+`seq`/`last_seq`, `hash`/`last_hash`, `manifest_key`, `sealed_at`) before
+advancing `mirror_state`; it never overwrites an existing manifest or anchor.
+The same prefix list+get path performs missing-anchor repair during startup
+reconciliation and finds committed segments left behind by an earlier crash.
+Reconciliation never moves the checkpoint backward unless an operator
+explicitly resets it; a database restore that regresses `mirror_state` can only
+produce duplicate segments, never overwrite history.
+
 A crash after the manifest commit and before the state update can create a
 duplicate segment on retry (a new random `segment_id` and new keys); it never
 overwrites history. Loaders dedupe by `(org, seq)` or read manifests only.
-Startup reconciliation lists the org prefix if `ListBucket` is permitted and
-never moves the checkpoint backward unless an operator explicitly resets it; a
-database restore that regresses `mirror_state` can only produce duplicate
-segments, never overwrite history.
 
 ## Streaming export, segments and multipart lifecycle
 
@@ -275,7 +292,11 @@ plus one part buffer per org.
   leaves a manifest. Backoff is exponential with jitter, bounded from 1 s to
   5 minutes, for S3/network errors. The event log is immutable, so retries
   re-read the same `seq` range. Unique write-once keys and `If-None-Match: *`
-  where supported make retries idempotent at the object level.
+  where supported make retries idempotent at the object level: on an existing
+  manifest/anchor key the retry fetches and compares it with prefix
+  `s3:GetObject` (never overwrites), and startup/retry reconciliation lists
+  the org prefix with the required prefix `s3:ListBucket` permission to repair
+  a missing anchor or find a manifest committed before a crash.
 
 ### Checkpoint state (`mirror_state`)
 
@@ -310,7 +331,7 @@ for its SOPS file and age identity file (`MC_SECRETS_DIR`,
 
 | Setting | Default | Rule |
 | --- | --- | --- |
-| `MC_MIRROR_S3_ENDPOINT` | required | HTTPS endpoint; plain HTTP only for localhost/loopback tests; no redirects, env proxy or IMDS/link-local/metadata addresses; TLS 1.2+ |
+| `MC_MIRROR_S3_ENDPOINT` | required | HTTPS endpoint; plain HTTP only for localhost/loopback tests; no redirects or env proxy; metadata/link-local (`169.254.0.0/16`) addresses are always refused, and only an explicitly configured RFC1918 private address may be named; TLS 1.2+ |
 | `MC_MIRROR_S3_REGION` | required | SigV4 region, non-empty |
 | `MC_MIRROR_S3_BUCKET` | required | Bucket name |
 | `MC_MIRROR_S3_PREFIX` | empty | Optional prefix, no leading/trailing `/` |
@@ -334,12 +355,12 @@ read path as the other services (`internal/secrets`, `internal/secrets/sopsage`;
 `MC_SECRETS_DIR`/`MC_AGE_IDENTITY_FILE`, 0600 age identity, never env, argv,
 stdin or plaintext, bundle destroyed and values cleared after use):
 
-- `secrets/mirror.sops.yaml` (write credentials, mounted/loaded only by the
-  mirror service): flat string keys `s3_access_key_id`,
+- `secrets/mirror.sops.yaml` (prefix-scoped read+write credentials, mounted/
+  loaded only by the mirror service): flat string keys `s3_access_key_id`,
   `s3_secret_access_key` and optional `s3_session_token`.
-- `secrets/mirror-read.sops.yaml` (read credentials, used only host-side by
-  `mc audit verify --mirror`/doctor; never mounted into the mirror service):
-  the same keys for the read-only identity.
+- `secrets/mirror-read.sops.yaml` (separate read-only credentials, used only
+  host-side by `mc audit verify --mirror`/doctor; never mounted into the mirror
+  service): the same keys for the read-only identity.
 
 Every leaf is encrypted as in the existing SOPS files; age X25519 keyslots.
 Logs, errors, structured fields and the SigV4 `Authorization` header are
@@ -358,37 +379,54 @@ retained objects before expiry and the mirror identity does not need
 `PutObjectRetention` permission. Governance mode is explicitly weaker
 (bypassable) and is not the default.
 
-Bucket policy/IAM for the mirror identity is prefix-scoped:
+Bucket policy/IAM for the mirror identity is prefix-scoped **read+write (no
+delete/retention changes)**. This amends approved choice 3 ("write-only") per
+Abdul's 2026-12-22 confirmation: the spec requires retry/`412` fetch-and-
+compare of existing manifests, "already exist and match" checks, crash recovery
+between the manifest and anchor PUTs, missing-anchor repair derived from the
+existing manifest, and startup reconcile over the prefix. Without prefix reads
+those steps are impossible, and `ListBucket` returns only keys, never object
+contents.
 
-- allowed: `s3:PutObject` (covers PutObject, UploadPart and
-  CompleteMultipartUpload), `s3:AbortMultipartUpload`,
-  `s3:ListMultipartUploadParts`, and optional `s3:ListBucket` on the configured
-  prefix only (for startup reconcile);
+- allowed/required on the configured prefix only: `s3:GetObject` (covers
+  GetObject and HeadObject for manifest/anchor fetch, compare, crash recovery,
+  missing-anchor repair and reconcile), `s3:PutObject` (covers PutObject,
+  UploadPart and CompleteMultipartUpload), `s3:AbortMultipartUpload`,
+  `s3:ListMultipartUploadParts`, and **required** `s3:ListBucket` on the
+  configured prefix (startup reconciliation and orphan/missing-anchor
+  discovery);
 - refused/not granted: `s3:DeleteObject`/`s3:DeleteObjectVersion`,
-  `s3:GetObject`, `s3:PutObjectRetention`, `s3:PutObjectLegalHold`,
-  `s3:BypassGovernanceRetention`, `s3:ListBucket` outside the prefix, public
-  access and any bucket administration.
+  `s3:PutObjectRetention`, `s3:PutObjectLegalHold`,
+  `s3:BypassGovernanceRetention`, any `s3:GetObject`/`s3:ListBucket` outside
+  the configured prefix, public access and any bucket administration/read of
+  bucket configuration (the mirror identity does not call
+  `GetBucketVersioning`/`GetBucketObjectLockConfiguration`).
 
 MinIO equivalents: create the bucket with object lock enabled (which enables
-versioning), set the prefix default retention to Compliance 365 days (or the
-operator's configured days), and grant the mirror identity only the allowed
-actions above. Bucket init is an operator one-shot job/runbook using separate
-bucket-admin credentials (never the mirror credentials); it verifies
-`GetBucketVersioning` enabled and `GetBucketObjectLockConfiguration` default
-retention Compliance before the mirror starts.
+versioning), set the **bucket default retention** to Compliance 365 days (or
+the operator's configured days; S3/MinIO object-lock default retention is
+bucket-level and therefore covers the prefix), and grant the mirror identity
+only the allowed/required actions above scoped to the prefix. Bucket init is an
+operator one-shot job/runbook using separate bucket-admin credentials (never
+the mirror credentials); it verifies `GetBucketVersioning` enabled and
+`GetBucketObjectLockConfiguration` default retention Compliance before the
+mirror starts.
 
-The read identity used by `mc audit verify --mirror` has only
+The separate read identity used by `mc audit verify --mirror` (and doctor) in
+`secrets/mirror-read.sops.yaml` has only
 `GetObject`/`ListBucket`/`GetBucketVersioning`/`GetBucketObjectLockConfiguration`
 (read-only) on the bucket/prefix; it has no Put/Delete/Retention actions and is
-not a gate service credential.
+not a gate service credential, and is never mounted into the mirror service.
 
 ### Encryption
 
 TLS 1.2+ is required in transit between the mirror/verify client and the S3
 endpoint. The endpoint URL must be HTTPS; plain HTTP is permitted only for
 localhost/loopback test doubles. The S3 client refuses redirects, environment
-proxies and IMDS/link-local/metadata addresses, validates endpoints, uses
-bounded timeouts and response sizes, and signs every request with SigV4
+proxies and metadata/link-local (`169.254.0.0/16`) addresses; only an
+explicitly configured RFC1918 private address may be named as the endpoint. It
+validates endpoints, uses bounded timeouts and response sizes, and signs every
+request with SigV4
 (`x-amz-content-sha256` = hex SHA-256 of the payload; no unsigned payload or
 `aws-chunked`). At rest, rely on bucket/server-side encryption configured by
 the operator (`SSE-S3` default, `SSE-KMS` where available, or MinIO SSE) and
@@ -401,9 +439,10 @@ sensitive audit data with restricted bucket access and audit logging.
 
 The optional `mirror` service may reach Postgres internally and, through the
 egress proxy, only the configured S3 endpoint host on port 443. Egress keeps a
-per-service allowlist, resolves DNS itself, uses no wildcards, and allows
-private/link-local addresses only when the configured S3 endpoint explicitly
-names them. `postgres` still has no outbound route. Compose keeps every
+per-service allowlist, resolves DNS itself and uses no wildcards. Metadata/
+link-local addresses (`169.254.0.0/16`) are always refused; only an explicitly
+configured RFC1918 private address may be named by the S3 endpoint. `postgres`
+still has no outbound route. Compose keeps every
 network `internal: true` except the existing Caddy ingress and egress edges.
 The egress self-test adds a mirror must-not-connect check; `mc doctor --host`
 reports mirror egress/bucket prerequisites (configured-but-unreachable or
@@ -447,18 +486,26 @@ deployment settings read by the mirror role; read credentials are never
 mounted into the mirror service. Existing DSN/password refusal rules and
 read-only `REPEATABLE READ` snapshot behavior are unchanged.
 
+Before the per-org checks, verify the bucket prerequisites with the read
+identity: `GetBucketVersioning` must report versioning enabled and
+`GetBucketObjectLockConfiguration` must report object lock enabled with default
+retention in **Compliance** mode (not missing or Governance). Any missing or
+weaker prerequisite reports `mirror_bucket_prerequisite` and exits 2 before
+verification proceeds.
+
 Checks, in this order per org:
 
 1. Existing Postgres chain/head verification (all existing reasons and rules
    in [`event-log.md`](event-log.md)). If Postgres fails, report its existing
    `FAIL` and exit 1 without trusting the mirror as a reference.
-2. List the mirror prefix for the org (manifests, anchors; data objects are
-   discovered from manifests and orphans reported), strict-decode every
-   manifest and anchor (JCS canonical byte-for-byte after re-canonicalization,
-   exact fields/no unknown or duplicate keys, field types/ranges, key under the
-   configured prefix and exact layout, `org`/`org_sha256`, `segment_id`,
-   `count == last_seq-first_seq+1`, hashes, matching manifest/anchor, and
-   matching footer metadata).
+2. List the mirror org prefix (`segments/`, `manifests/` and `anchors/`;
+   segments are listed so unreferenced data objects are reported as orphan
+   warnings, while data objects are validated from manifests), strict-decode
+   every manifest and anchor (JCS canonical byte-for-byte after
+   re-canonicalization, exact fields/no unknown or duplicate keys, field
+   types/ranges, key under the configured prefix and exact layout,
+   `org`/`org_sha256`, `segment_id`, `count == last_seq-first_seq+1`, hashes,
+   matching manifest/anchor, and matching footer metadata).
 3. Stream each data object: check byte size and SHA-256 against the manifest,
    decode the Parquet schema exactly (`mc-event-mirror-v1`, 10 REQUIRED flat
    columns, zstd, exact footer key/value set and version), rows in strictly
@@ -488,9 +535,10 @@ unchanged):
 | `mirror_truncated` | Mirror chain does not start at seq 1/genesis (head segment missing), or an anchor/listing proves a newer tail segment whose manifest is missing when no later manifest exists | First missing seq |
 | `mirror_reordered` | Segments overlap or are out of order with differing content/endpoints, rows are not strictly increasing by 1, or a seq is duplicated across conflicting segments | First bad seq |
 | `mirror_missing_object` | Manifest references a data object that returns `NoSuchKey`/404 | That segment's `first_seq` |
-| `mirror_manifest_invalid` | Manifest or anchor is non-canonical JCS, malformed, has unknown/missing/duplicate fields, wrong types/ranges, wrong key layout/prefix, or mismatched manifest/anchor fields | That segment's `first_seq` or offending seq |
+| `mirror_bucket_prerequisite` | Bucket versioning is disabled, object lock is not enabled, or default object-lock retention is missing or not Compliance mode (for example Governance); reported before per-org checks with exit 2 | not applicable (no seq) |
+| `mirror_manifest_invalid` | Manifest is non-canonical JCS, malformed, has unknown/missing/duplicate fields, wrong types/ranges, wrong key layout/prefix, or is not at its expected manifest key | That segment's `first_seq` or offending seq |
 | `mirror_anchor_missing` | A committed manifest has no matching anchor object | That segment's `first_seq` |
-| `mirror_anchor_invalid` | Anchor exists but fails strict JCS/schema/key/field checks or disagrees with its manifest | That segment's `first_seq` |
+| `mirror_anchor_invalid` | Anchor exists but fails strict JCS/schema/key layout/field checks, or disagrees with its manifest (`org`, `seq`, `hash`, `manifest_key`, `sealed_at`) | That segment's `first_seq` |
 | `mirror_object_hash_mismatch` | Data object byte size differs from `object_bytes` or SHA-256 differs from `object_sha256` (edited/swapped/truncated object) | That segment's `first_seq` |
 | `mirror_object_invalid` | Data object is not valid Parquet, schema/column types/repetition/compression/footer metadata mismatch the manifest or v1, or row count/bounds mismatch | That segment's `first_seq` |
 | `mirror_body_invalid` | Row body fails strict canonical decode/re-canonicalization or copied columns/writer/type/time rules | Bad row `seq` |
@@ -519,21 +567,23 @@ Exit codes: `0` only when Postgres and mirror verify and agree on the verified
 head; `1` on any verification failure or mismatch (including behind, ahead,
 diverged, gap, truncated, reordered, tamper, missing anchor/manifest/object);
 `2` on usage, invalid/missing settings or secrets/identity, database
-connection/auth, or S3 connection/auth/list failure before verification can
-complete. `--org ORG` selects one org; with one org, one output line as above.
+connection/auth, S3 connection/auth/list failure, or missing bucket
+prerequisites (versioning, object lock, Compliance default retention —
+`mirror_bucket_prerequisite`) before verification can complete. `--org ORG`
+selects one org; with one org, one output line as above.
 
 ### Tamper, gap, behind and ahead detection
 
 | Event | Detection and reason |
 | --- | --- |
 | Data object edited or truncated/replaced | Size/SHA-256 vs manifest `mirror_object_hash_mismatch`; Parquet/footer/rows `mirror_object_invalid`; row hash/body `mirror_chain_mismatch`/`mirror_body_invalid` |
-| Manifest or anchor edited/swapped | Strict JCS/schema/field/key/layout check `mirror_manifest_invalid`/`mirror_anchor_invalid`; manifest object SHA-256 mismatch against recorded/verified metadata or object row data `mirror_object_hash_mismatch`/`mirror_chain_mismatch` |
+| Manifest or anchor edited/swapped | Strict JCS/schema/field/key/layout check `mirror_manifest_invalid` (manifest itself) or `mirror_anchor_invalid` (anchor itself or anchor disagreeing with its manifest); manifest object SHA-256 mismatch against recorded/verified metadata or object row data `mirror_object_hash_mismatch`/`mirror_chain_mismatch` |
 | Segment/row reordered or duplicated | `mirror_reordered` (row order, overlap) or `mirror_chain_mismatch` (seq/prev_hash) |
 | Segment or manifest deleted inside the chain | `mirror_gap`; missing data object `mirror_missing_object`; missing anchor `mirror_anchor_missing`; chain start/tail missing `mirror_truncated` |
 | Mirror merely behind Postgres | Valid chain ends earlier -> `mirror_behind` with `behind_by` (still exit 1; strict) |
 | Postgres truncated/rewritten or mirror ahead | Mirror head/seq newer or different at common seq -> `mirror_ahead`/`head_diverged` |
 | Orphan data object from crashed upload | Ignored as a warning, never counted as a valid segment |
-| Bucket versioning/object lock misuse | Verify checks bucket prerequisites/read metadata; WORM prevents overwrite/delete during retention |
+| Bucket versioning/object lock misuse | Verify checks bucket prerequisites via `GetBucketVersioning`/`GetBucketObjectLockConfiguration` and reports `mirror_bucket_prerequisite` (exit 2) when versioning is off, object lock is absent, or default retention is not Compliance; WORM prevents overwrite/delete during retention |
 
 Verification never trusts S3 object metadata alone; object bytes, Parquet
 footer metadata, manifests/anchors and the Postgres chain are all checked.
@@ -549,10 +599,11 @@ configurable) prevents overwriting or deleting retained objects even for a
 compromised host/root or bucket-admin credentials until each object's
 retention expires. Bucket versioning keeps prior versions and the bucket policy
 denies public access and non-TLS access. The mirror identity is prefix-scoped
-write-only and has no delete/read/retention-change permission, so a compromised
-mirror process can at worst create junk/duplicate objects or cause lag/DoS and
-alerts, not alter or delete verified history during retention; it has no
-GitHub App key or model keys. Event bodies are governed by the event-log rule
+read+write (no delete/retention-change permission; no access outside its
+prefix), so a compromised mirror process can at worst read and create
+junk/duplicate objects inside its own org prefix or cause lag/DoS and alerts,
+not alter or delete verified history during retention; it has no GitHub App
+key or model keys. Event bodies are governed by the event-log rule
 that no secrets belong in them, and the mirror bucket is still restricted as
 sensitive audit data.
 
@@ -603,13 +654,19 @@ this repository):
 ```xml
 <named_collections>
   <mc_mirror_read>
-    <url>https://&lt;s3-endpoint&gt;/&lt;bucket&gt;/v1/orgs/&lt;org_sha256&gt;/segments/</url>
+    <url>https://&lt;s3-endpoint&gt;/&lt;bucket&gt;/v1/orgs/&lt;org_sha256&gt;/segments/date=*/*.parquet</url>
     <access_key_id>&lt;read-access-key-id&gt;</access_key_id>
     <secret_access_key>&lt;read-secret-access-key&gt;</secret_access_key>
     <region>&lt;region&gt;</region>
   </mc_mirror_read>
 </named_collections>
 ```
+
+Use an explicit wildcard/glob (for example `segments/date=*/*.parquet` or
+`segments/**/*.parquet`), not a trailing `segments/` prefix: ClickHouse `s3()`
+reads multiple objects via glob matching. The pinned ClickHouse + MinIO e2e
+pipeline below validates this named-collection/glob form against real MinIO
+object-lock storage.
 
 Exact table DDL (MergeTree partitioned by month, ordered by `(org, seq)`):
 
@@ -701,18 +758,24 @@ precision.
 
 ### BigQuery
 
+BigQuery cannot read the S3-compatible mirror bucket directly as `gs://`. The
+`gs://` URIs below are placeholders for the same key layout copied or made
+visible in Google Cloud Storage (for example GCS transfer/copy, a GCS bucket,
+or BigLake/Omni external access to S3-compatible storage where available); the
+mirror bucket itself needs one of those GCS/transfer/copy paths first.
+
 ```sql
--- External or load pattern (GCS/S3-compatible via BigQuery external table or LOAD DATA):
+-- External or load pattern over a GCS copy/exposure of the mirror key layout:
 CREATE EXTERNAL TABLE `project.dataset.mc_events`
 OPTIONS (
   format = 'PARQUET',
-  uris = ['gs://<bucket>/v1/orgs/<org_sha256>/segments/date=*/*.parquet']
+  uris = ['gs://<gcs-or-transfer-bucket>/v1/orgs/<org_sha256>/segments/date=*/*.parquet']
 );
 
 LOAD DATA INTO `project.dataset.mc_events`
 FROM FILES (
   format = 'PARQUET',
-  uris = ['gs://<bucket>/v1/orgs/<org_sha256>/segments/date=*/*.parquet']
+  uris = ['gs://<gcs-or-transfer-bucket>/v1/orgs/<org_sha256>/segments/date=*/*.parquet']
 );
 ```
 
@@ -720,6 +783,10 @@ FROM FILES (
 `TIMESTAMP` (UTC, microsecond), and hashes are `STRING` hex.
 
 ### Athena
+
+The object layout is `segments/date=YYYY-MM-DD/seg-...parquet`, so the
+partition key is `date`; use `PARTITIONED BY (\`date\` string)` with
+`projection.date.*` and a matching `storage.location.template`:
 
 ```sql
 CREATE EXTERNAL TABLE mc_events (
@@ -734,14 +801,15 @@ CREATE EXTERNAL TABLE mc_events (
     hash string,
     body binary
 )
-PARTITIONED BY (dt string)
+PARTITIONED BY (`date` string)
 STORED AS PARQUET
 LOCATION 's3://<bucket>/v1/orgs/<org_sha256>/segments/'
 TBLPROPERTIES (
     'projection.enabled' = 'true',
-    'projection.dt.type' = 'date',
-    'projection.dt.format' = 'yyyy-MM-dd',
-    'projection.dt.range' = '2026-01-01,NOW'
+    'projection.date.type' = 'date',
+    'projection.date.format' = 'yyyy-MM-dd',
+    'projection.date.range' = '2026-01-01,NOW',
+    'storage.location.template' = 's3://<bucket>/v1/orgs/<org_sha256>/segments/date=${date}/'
 );
 ```
 
@@ -753,13 +821,16 @@ microseconds and should be used when exact fractional time matters.
 
 ## MinIO + ClickHouse full end-to-end pipeline (optional, M4)
 
-The accepted requirement is a full pipeline usable locally and by others:
-MinIO is the local S3-compatible object-lock/versioning replica, the mirror
-writes real Parquet segments/manifests/anchors to it, and a real ClickHouse
-instance loads and queries the mirrored Parquet through `s3()`. This pipeline
-is optional and is **not** part of the no-Docker `mc dev` default:
-`mc dev` keeps its existing Postgres/ghfake/roles stack and `make check` stays
-Docker-free.
+**Required full pipeline** (accepted by Abdul on #72, implemented in M4, usable
+locally and by others): MinIO is the local S3-compatible object-lock/versioning
+replica with one-shot bucket init (object lock/versioning enabled, bucket
+default retention Compliance 365 days, prefix-scoped mirror/read identities),
+the mirror writes real Parquet segments/manifests/anchors to it, `mc audit
+verify --mirror` verifies them, and a real ClickHouse instance loads and
+queries the mirrored Parquet through `s3()`. This pipeline is optional to run
+and is **not** part of the no-Docker `mc dev` default: `mc dev` keeps its
+existing Postgres/ghfake/roles stack, `make check` stays Docker-free (in-process
+fake S3), and the full e2e runs locally and in M4 Actions/nightly.
 
 Planned deployment shape (M4 deployment slice):
 
@@ -769,9 +840,12 @@ Planned deployment shape (M4 deployment slice):
   `latest`), internal-only networks, no public ports except an explicitly
   loopback-bound test edge if needed, and a one-shot bucket-init job/runbook.
 - The bucket-init step uses separate admin credentials to create the bucket
-  with object lock enabled (versioning enabled), set default retention
-  **Compliance 365 days** (operator-configurable), and create prefix-scoped
-  write (`mirror`) and read (`mirror-read`/ClickHouse) identities. Per-run
+  with object lock enabled (versioning enabled), set the bucket default
+  retention to **Compliance 365 days** (operator-configurable), and create
+  prefix-scoped read+write (`mirror`: `GetObject` + required `ListBucket` +
+  `PutObject`/`AbortMultipartUpload`/`ListMultipartUploadParts`, no
+  delete/retention changes) and separate read (`mirror-read`/ClickHouse)
+  identities. Per-run
   generated credentials are written only in mode-0600 SOPS files under the
   test state directory (`mirror.sops.yaml`, `mirror-read.sops.yaml`) and
   ClickHouse named-collection configuration; they are never committed, in
@@ -790,8 +864,10 @@ not the required `make check`):
    backfill from `seq 1` and catch up.
 2. Assert the bucket and objects: segments under `segments/date=.../*.parquet`,
    manifests under `manifests/...`, anchors under `anchors/...`; versioning
-   enabled and object-lock default retention Compliance 365 days; overwrite and
-   delete attempts with the mirror identity are refused; object metadata and
+   enabled and bucket object-lock default retention Compliance 365 days;
+   overwrite, delete and retention-change attempts with the mirror identity are
+   refused, prefix `GetObject`/`ListBucket` work (including missing-anchor
+   recovery), and prefix-external access is refused; object metadata and
    footer metadata match the manifests.
 3. Run `mc audit verify --mirror` with `mirror-read.sops.yaml`; expect exit 0
    and `ok` output with matching `mirror_head`. Tampering/delete tests use the

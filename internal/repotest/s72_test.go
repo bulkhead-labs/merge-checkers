@@ -47,7 +47,9 @@ func TestS_72_EventLogMirrorDocs(t *testing.T) {
 		"mirror_truncated",
 		"mirror_reordered",
 		"mirror_missing_object",
+		"mirror_bucket_prerequisite",
 		"mirror_manifest_invalid",
+		"mirror_anchor_invalid",
 		"mirror_object_hash_mismatch",
 		"mirror_chain_mismatch",
 		"Exit codes",
@@ -63,11 +65,51 @@ func TestS_72_EventLogMirrorDocs(t *testing.T) {
 		"in-process",
 		"loopback fake S3",
 		"mc dev",
+		// B1: prefix-scoped read+write mirror identity and amendment note.
+		"prefix-scoped read+write",
+		"required** `s3:ListBucket`",
+		"`s3:GetObject` (covers",
+		"s3:PutObjectRetention",
+		"s3:PutObjectLegalHold",
+		"s3:BypassGovernanceRetention",
+		"Abdul's 2026-12-22 confirmation",
+		"missing-anchor repair",
+		"fetch the existing manifest",
+		// m1: bucket-level default retention.
+		"bucket default retention** to Compliance",
+		// B2: Athena partition layout matches date=YYYY-MM-DD/.
+		"PARTITIONED BY (`date` string)",
+		"projection.date.type",
+		"storage.location.template",
+		// m2: egress wording.
+		"169.254.0.0/16",
+		"RFC1918",
+		// m3: verify listing includes segments/.
+		"`segments/`, `manifests/` and `anchors/`",
+		// m4: ClickHouse explicit glob.
+		"segments/date=*/*.parquet</url>",
+		// m5: BigQuery gs:// clarification.
+		"BigQuery cannot read the S3-compatible mirror bucket directly",
+		// Required full e2e is explicit.
+		"**Required full pipeline**",
+		"object-lock/versioning",
 		"12afc19ae8a8ab96a857344628f6b196b2521ce75e0c2827b44755857d497126",
 		"855de7a32d21cde0164777658e92d96499021548155857fa8ad0a95dcf4df22e",
 	} {
 		if !strings.Contains(spec, want) {
 			t.Errorf("docs/spec/event-log-mirror.md missing %q", want)
+		}
+	}
+	for _, banned := range []string{
+		"PARTITIONED BY (dt string)",
+		"projection.dt.",
+		"optional `s3:ListBucket`",
+		"no Delete/Get/PutObjectRetention",
+		"write-only prefix-scoped",
+		"private/link-local addresses only when",
+	} {
+		if strings.Contains(spec, banned) {
+			t.Errorf("docs/spec/event-log-mirror.md still contains stale %q", banned)
 		}
 	}
 
@@ -111,9 +153,24 @@ func TestS_72_EventLogMirrorDocs(t *testing.T) {
 		"Optional MinIO + ClickHouse e2e pipeline",
 		"M4 note — off-host event-log mirror (#72",
 		"Off-host event-log mirror implementation and M4 executable/nightly tests",
+		"prefix-scoped read+write",
+		"mirror_bucket_prerequisite",
+		"169.254.0.0/16",
+		"RFC1918",
 	} {
 		if !strings.Contains(tech, want) {
 			t.Errorf("docs/technical-design.md missing %q", want)
+		}
+	}
+	for _, banned := range []string{
+		"write-only S3 mirror credentials",
+		"write-only prefix-scoped S3 credentials",
+		"prefix-scoped write-only mirror credentials",
+		"write-only prefix-scoped S3 SigV4",
+		"private/link-local S3 addresses are allowed only",
+	} {
+		if strings.Contains(tech, banned) {
+			t.Errorf("docs/technical-design.md still contains stale %q", banned)
 		}
 	}
 	if !strings.Contains(sectionText(tech, "## Change log"), "Event-log off-host mirror design accepted (#72, docs-only)") {
