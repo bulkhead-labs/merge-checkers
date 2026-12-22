@@ -58,6 +58,8 @@ func roleEnv(parent []string, role string, s settings.Settings) []string {
 		roleSettings.MDS3Metadata = s.MDS3Metadata
 	case "worker":
 		roleSettings.DatabaseURL = s.DatabaseURL
+		roleSettings.SecretsDir = s.SecretsDir
+		roleSettings.AgeIdentityFile = s.AgeIdentityFile
 	case "signer":
 		roleSettings = s
 	}

@@ -54,7 +54,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if len(args) >= 2 && args[1] == "ghfake" {
 			return ghfake.Run(args[2:], os.Stdin, os.Stdout, os.Stderr)
 		}
-		return runDev(args[1:], os.Stdout, os.Stderr)
+		if len(args) >= 2 && args[1] == "model" {
+			return runDevModel(args[2:], stdout, stderr)
+		}
+		return runDev(args[1:], stdout, stderr)
 	case "signer":
 		return runSigner(args[1:], os.Stdout, os.Stderr)
 	case "serve":

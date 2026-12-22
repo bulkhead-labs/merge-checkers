@@ -81,3 +81,24 @@ func TestM1Policy(t *testing.T) {
 		t.Error("policy hash did not change when gated repos changed")
 	}
 }
+
+func TestMapModelOutcomeExhaustive(t *testing.T) {
+	cases := []struct {
+		outcome string
+		kind    engine.VerdictKind
+		code    string
+	}{
+		{"pass", engine.VerdictPass, ""},
+		{"deny", engine.VerdictDeny, ""},
+		{"grey", engine.VerdictGrey, ""},
+		{"error", engine.VerdictError, checks.ReasonModelInvalidOutcome},
+		{"", engine.VerdictError, checks.ReasonModelInvalidOutcome},
+		{"bogus", engine.VerdictError, checks.ReasonModelInvalidOutcome},
+	}
+	for _, tc := range cases {
+		kind, code := checks.MapModelOutcome(tc.outcome)
+		if kind != tc.kind || code != tc.code {
+			t.Errorf("MapModelOutcome(%q) = %v/%q, want %v/%q", tc.outcome, kind, code, tc.kind, tc.code)
+		}
+	}
+}

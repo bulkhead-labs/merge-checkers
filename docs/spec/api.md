@@ -593,10 +593,22 @@ All four operations are backed (#58) and return `Cache-Control: no-store`.
 `policy.change` (`{type, policy: PolicyDocument}`), `person.add` (`{type,
 github_login, roles}`), `key.enroll` (`{type, person_id}`) and `key.revoke`
 (`{type, credential_id}`). `PolicyDocument` mirrors `engine.Policy` JSON
-(`checks` with `id/mode/weight/class_weights`, `thresholds` with
+(`checks` with `id/mode/weight/class_weights` and optional `kind` (`rule`/`llm`)
+and `llm` (`prompt`, `model`, `max_input_bytes`, `max_output_tokens`,
+`max_cost_micros`, `timeout_seconds`, `rate_limit {runs, window_seconds}`,
+`spend_cap {micros, window_seconds}` and optional `fallback`), `thresholds` with
 `ordinary/sensitive/privileged`, `release` with
 `required/approvers/allow_initiators/allow_synced_passkeys/aaguids` and
-optional `request_ttl_seconds`, optional `class_paths`/`repos`).
+optional `request_ttl_seconds`, optional `class_paths`/`repos`, and optional
+`models` mapping a model ref to `{provider, model, base_url, key_name, price
+{input_micros_per_mtok, output_micros_per_mtok}, limits {context_tokens,
+max_output_tokens}, capability {v, structured_output_tier, reasoning_output
+{think_tags, reasoning_content}, refusals}}`). Every optional field is
+additive and omitted when empty so existing rule-only policy bytes and hashes
+remain identical; `ModelEndpoint.key_name` names a worker SOPS key, never the
+key value. `kind`/`llm`/`models` were added in #90 PR 2 with regenerated Go
+and TypeScript types and no new API operation, event type, migration or UI
+screen.
 `release.aaguids` entries are compared exactly and case-sensitively against
 the credential's 32-lowercase-hex AAGUID (`credential.enrolled.aaguid`);
 operators must write MDS3's hyphenated UUIDs in 32-lowercase-hex form, and

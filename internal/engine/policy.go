@@ -64,6 +64,12 @@ type Check struct {
 	Mode         CheckMode           `json:"mode"`
 	Weight       int                 `json:"weight"`
 	ClassWeights map[ChangeClass]int `json:"class_weights"`
+	// Kind is "" or "rule" for a rule check and "llm" for a model check. It is
+	// omitted when empty so existing policy bytes and hashes stay identical.
+	Kind CheckKind `json:"kind,omitempty"`
+	// LLM holds the model-check configuration only when Kind == "llm"; it is
+	// omitted when nil so existing policy bytes and hashes stay identical.
+	LLM *LLMCheck `json:"llm,omitempty"`
 }
 
 // Thresholds are the hold and pass weights for one change class.
@@ -104,6 +110,9 @@ type Policy struct {
 	// Governance is the optional governance block. It is omitted when nil so
 	// existing policy documents and hashes stay byte-identical.
 	Governance *Governance `json:"governance,omitempty"`
+	// Models is the optional model endpoint map for LLM checks. It is omitted
+	// when empty so existing policy documents and hashes stay byte-identical.
+	Models map[string]ModelEndpoint `json:"models,omitempty"`
 }
 
 // EnrollmentDelay returns the effective enrollment delay in seconds: the
@@ -229,6 +238,9 @@ func ValidatePolicy(p Policy) error {
 	}
 	if requiredCount == 0 {
 		return errors.New("engine: policy has no required check")
+	}
+	if err := validateLLMConfig(p); err != nil {
+		return err
 	}
 
 	thresholdKeys := make([]string, 0, len(p.Thresholds))

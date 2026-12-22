@@ -105,12 +105,13 @@ func runDemo(args []string, stdout, stderr io.Writer) int {
 
 	var supervisor boundedBuffer
 	cfg := devstack.Config{
-		Root:           root,
-		Name:           *name,
-		Roles:          []string{"serve", "worker", "signer"},
-		Provision:      provisionDevSigner,
-		ProvisionServe: provisionDevAppSecret,
-		AfterServe:     afterServeReady,
+		Root:            root,
+		Name:            *name,
+		Roles:           []string{"serve", "worker", "signer"},
+		Provision:       provisionDevSigner,
+		ProvisionServe:  provisionDevAppSecret,
+		ProvisionWorker: provisionDevWorkerSecret,
+		AfterServe:      afterServeReady,
 		OnReady: func(runCtx context.Context, sf *devstack.StackFile) error {
 			controlToken, err := demo.ReadControlToken(sf.StackDir)
 			if err != nil {

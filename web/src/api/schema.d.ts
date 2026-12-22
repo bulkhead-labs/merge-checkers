@@ -904,6 +904,74 @@ export interface components {
             class_weights: {
                 [key: string]: number;
             } | null;
+            /**
+             * @description Check kind; omitted or rule is a rule check, llm is a model check.
+             * @enum {string}
+             */
+            kind?: "rule" | "llm";
+            llm?: components["schemas"]["PolicyLLMCheck"];
+        };
+        /** @description Rolling per-(repo, PR, check) run limit for a model check. */
+        PolicyRateLimit: {
+            runs: number;
+            window_seconds: number;
+        };
+        /** @description Rolling per-(org, check) spend cap in micros for a model check. */
+        PolicySpendCap: {
+            micros: number;
+            window_seconds: number;
+        };
+        /** @description Model-check configuration attached to a PolicyCheck with kind llm. */
+        PolicyLLMCheck: {
+            /** @description Exact instruction text; valid UTF-8, no NUL, at most 16 KiB. */
+            prompt: string;
+            /** @description Key in PolicyDocument.models. */
+            model: string;
+            max_input_bytes: number;
+            max_output_tokens: number;
+            max_cost_micros: number;
+            timeout_seconds: number;
+            rate_limit: components["schemas"]["PolicyRateLimit"];
+            spend_cap: components["schemas"]["PolicySpendCap"];
+            /** @description Anthropic server-side fallback; refused for openai-compatible. */
+            fallback?: boolean;
+        };
+        /** @description Integer price in micros per million input and output tokens. */
+        PolicyPrice: {
+            input_micros_per_mtok: number;
+            output_micros_per_mtok: number;
+        };
+        /** @description Operator-declared model token limits. */
+        PolicyModelLimits: {
+            context_tokens: number;
+            max_output_tokens: number;
+        };
+        /** @description Reasoning output observations from the capability probe. */
+        PolicyReasoningOutput: {
+            think_tags: boolean;
+            reasoning_content: boolean;
+        };
+        /** @description Capability profile copied into the policy from model-profile-v1. */
+        PolicyCapabilityProfile: {
+            v: number;
+            structured_output_tier: number;
+            reasoning_output: components["schemas"]["PolicyReasoningOutput"];
+            /** @enum {string} */
+            refusals: "error";
+        };
+        /** @description One entry in PolicyDocument.models; key_name names a worker SOPS secret, never the value. */
+        PolicyModelEndpoint: {
+            /** @enum {string} */
+            provider: "openai-compatible" | "anthropic";
+            /** @description Provider model identifier. */
+            model: string;
+            /** @description Explicit endpoint base URL; HTTPS, or loopback HTTP only, with no userinfo, query, fragment or metadata/link-local host. */
+            base_url: string;
+            /** @description Worker SOPS key name, never the key value. */
+            key_name: string;
+            price: components["schemas"]["PolicyPrice"];
+            limits: components["schemas"]["PolicyModelLimits"];
+            capability: components["schemas"]["PolicyCapabilityProfile"];
         };
         PolicyThresholds: {
             hold: number;
@@ -944,6 +1012,10 @@ export interface components {
             };
             repos?: string[];
             governance?: components["schemas"]["PolicyGovernance"];
+            /** @description Optional model endpoints referenced by LLM checks; omitted when empty so existing policy hashes stay unchanged. */
+            models?: {
+                [key: string]: components["schemas"]["PolicyModelEndpoint"];
+            };
         };
         PolicyChangeAction: {
             /**
