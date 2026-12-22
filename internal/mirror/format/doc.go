@@ -13,8 +13,9 @@
 //
 // Sentinel-to-verify mapping for #114 (mc audit verify --mirror):
 //
-//   - ErrManifestInvalid, manifest size cap -> mirror_manifest_invalid
-//   - ErrAnchorInvalid, anchor size cap -> mirror_anchor_invalid
+//   - ErrManifestInvalid (including the manifest size cap) ->
+//     mirror_manifest_invalid
+//   - ErrAnchorInvalid (including the anchor size cap) -> mirror_anchor_invalid
 //   - ErrUnsupportedVersion, ErrSchema, ErrFooterMetadata, ErrCompression,
 //     ErrInvalidParquet, ErrTruncated, ErrLimits, ErrEmptySegment ->
 //     mirror_object_invalid

@@ -50,6 +50,26 @@ Encoding and bounds:
 
 - All columns, including `body`, use Parquet zstd compression with default
   level 3. Compression is per column chunk as written by the Parquet encoder.
+- Reader/verifier page safety bounds: before any page or row is read or
+  allocated, every column chunk's page headers are scanned with a bounded,
+  allocation-safe Thrift compact protocol parser (no allocation from untrusted
+  header lengths). A page header is at most 64 KiB; each page's compressed and
+  uncompressed body size is at most 4 MiB (uncompressed also at most
+  `RowGroupMaxBytes`); a column chunk has at most 4,096 pages; dictionary pages
+  may appear only first and when `DictionaryPageOffset` is set; data page
+  value counts are positive and at most `RowGroupMaxRows`, sum exactly to
+  `ColumnMetaData.NumValues`, and for data page v2 `NumNulls` is zero (REQUIRED
+  columns), `NumRows == NumValues`, and definition/repetition level byte
+  lengths fit inside both compressed and uncompressed page sizes. Page types
+  must be data page v2, legacy data page or dictionary page with a supported
+  encoding; index/unknown/negative/malformed/overflowing headers are rejected.
+  Page offsets and the sum of header+body compressed/uncompressed sizes must
+  exactly match `DataPageOffset`, `DictionaryPageOffset`,
+  `TotalCompressedSize`, `TotalUncompressedSize` and the object bounds.
+  These safety bounds are configurable in `Limits`/`DefaultLimits`
+  (`MaxPageBytes`, `MaxPageHeaderBytes`, `MaxPagesPerChunk`) and fail closed
+  with sanitized `ErrLimits`, `ErrInvalidParquet` or `ErrTruncated` before the
+  Parquet library allocates any page buffer.
 - A Parquet row group holds at most 2,000 rows or 4 MiB of uncompressed
   column data, whichever comes first (a single row is never split across row
   groups; a row is at most 1 MiB of body plus small columns). Rows are written

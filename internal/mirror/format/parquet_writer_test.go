@@ -493,9 +493,10 @@ func TestS_72_1_WriterStreamingAndWriteErrors(t *testing.T) {
 
 // rawParquetOptions controls writeRawParquet for reader fail-closed tests.
 type rawParquetOptions struct {
-	codec  compress.Codec
-	kv     map[string]string
-	skipOK bool
+	codec      compress.Codec
+	kv         map[string]string
+	skipOK     bool
+	pageBuffer int
 }
 
 func writeRawParquet(t *testing.T, schema *parquet.Schema, rows []parquet.Row, opts rawParquetOptions) []byte {
@@ -510,6 +511,9 @@ func writeRawParquet(t *testing.T, schema *parquet.Schema, rows []parquet.Row, o
 	cfg.DataPageVersion = fixedDataPageVer
 	cfg.DataPageStatistics = true
 	cfg.PageBufferSize = fixedPageBuffer
+	if opts.pageBuffer > 0 {
+		cfg.PageBufferSize = opts.pageBuffer
+	}
 	cfg.WriteBufferSize = -1
 	cfg.Compression = opts.codec
 	cfg.KeyValueMetadata = opts.kv

@@ -145,7 +145,7 @@ func DecodeAnchor(data []byte, prefix string) (Anchor, error) {
 	const op = "decode anchor"
 	var a Anchor
 	if len(data) > MaxAnchorBytes {
-		return a, newErr(ErrLimits, op, "anchor_bytes", "exceeds anchor size cap")
+		return a, newErr(ErrAnchorInvalid, op, "anchor_bytes", "exceeds anchor size cap")
 	}
 	obj, err := strictJSONObject(data)
 	if err != nil {

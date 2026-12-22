@@ -125,7 +125,7 @@ func TestS_72_1_ManifestStrictFailures(t *testing.T) {
 		{"invalid utf8", bytes.Replace(base, []byte(`"org":"acme"`), []byte("\"org\":\"ac\xffme\""), 1), ErrManifestInvalid},
 		{"not object", []byte(`[]`), ErrManifestInvalid},
 		{"truncated", base[:len(base)/2], ErrManifestInvalid},
-		{"oversized", bytes.Repeat([]byte(" "), MaxManifestBytes+1), ErrLimits},
+		{"oversized", bytes.Repeat([]byte(" "), MaxManifestBytes+1), ErrManifestInvalid},
 	}
 	for _, tc := range rawCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -293,7 +293,7 @@ func TestS_72_1_AnchorStrictFailures(t *testing.T) {
 		{"lone surrogate", replace(`"org":"acme"`, `"org":"ac\ud800me"`), ErrAnchorInvalid},
 		{"invalid utf8", bytes.Replace(base, []byte(`"org":"acme"`), []byte("\"org\":\"ac\xffme\""), 1), ErrAnchorInvalid},
 		{"truncated", base[:len(base)/2], ErrAnchorInvalid},
-		{"oversized", bytes.Repeat([]byte(" "), MaxAnchorBytes+1), ErrLimits},
+		{"oversized", bytes.Repeat([]byte(" "), MaxAnchorBytes+1), ErrAnchorInvalid},
 	}
 	for _, tc := range rawCases {
 		t.Run(tc.name, func(t *testing.T) {

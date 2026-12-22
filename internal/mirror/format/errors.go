@@ -11,11 +11,11 @@ import (
 // manifest/anchor string values or secrets; they carry only the kind, operation,
 // field name, sequence and length/hex metadata.
 var (
-	// ErrManifestInvalid means a manifest failed strict JSON/JCS decoding or
-	// field/key/range validation.
+	// ErrManifestInvalid means a manifest failed strict JSON/JCS decoding,
+	// size cap, or field/key/range validation.
 	ErrManifestInvalid = errors.New("mirror format: manifest invalid")
-	// ErrAnchorInvalid means an anchor failed strict JSON/JCS decoding, field,
-	// key or manifest-consistency validation.
+	// ErrAnchorInvalid means an anchor failed strict JSON/JCS decoding, size
+	// cap, field, key or manifest-consistency validation.
 	ErrAnchorInvalid = errors.New("mirror format: anchor invalid")
 	// ErrUnsupportedVersion means a known-format object declares a schema,
 	// manifest or anchor version other than 1.
@@ -28,8 +28,8 @@ var (
 	ErrFooterMetadata = errors.New("mirror format: footer metadata invalid")
 	// ErrCompression means a column chunk does not use zstd compression.
 	ErrCompression = errors.New("mirror format: unsupported compression")
-	// ErrLimits means an object, row group, row, manifest or anchor exceeds a
-	// configured or format limit.
+	// ErrLimits means a Parquet object, footer, column chunk, page, row group
+	// or row exceeds a configured or format limit.
 	ErrLimits = errors.New("mirror format: limit exceeded")
 	// ErrInvalidParquet means the input is not a valid plain-footer Parquet
 	// file (magic, footer structure, pages or metadata).

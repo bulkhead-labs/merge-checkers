@@ -109,6 +109,14 @@ const (
 	DefaultMaxObjectBytes int64 = 256 * 1024 * 1024
 	// DefaultMaxFooterBytes bounds the Parquet footer read before parsing.
 	DefaultMaxFooterBytes int64 = 4 * 1024 * 1024
+	// DefaultMaxPageBytes bounds each Parquet page's compressed and uncompressed
+	// body size before parquet-go allocates a page buffer.
+	DefaultMaxPageBytes int64 = 4 * 1024 * 1024
+	// DefaultMaxPageHeaderBytes bounds each compact-Thrift Parquet page header.
+	DefaultMaxPageHeaderBytes int64 = 64 * 1024
+	// DefaultMaxPagesPerChunk bounds the number of pages scanned in one column
+	// chunk before failing closed.
+	DefaultMaxPagesPerChunk int64 = 4096
 )
 
 // Limits bounds segment, row group and reader resources. Zero fields take the
@@ -121,6 +129,9 @@ type Limits struct {
 	RowGroupMaxBytes    int64
 	MaxObjectBytes      int64
 	MaxFooterBytes      int64
+	MaxPageBytes        int64
+	MaxPageHeaderBytes  int64
+	MaxPagesPerChunk    int64
 }
 
 // DefaultLimits returns the spec defaults plus reader safety bounds.
@@ -132,13 +143,17 @@ func DefaultLimits() Limits {
 		RowGroupMaxBytes:    DefaultRowGroupMaxBytes,
 		MaxObjectBytes:      DefaultMaxObjectBytes,
 		MaxFooterBytes:      DefaultMaxFooterBytes,
+		MaxPageBytes:        DefaultMaxPageBytes,
+		MaxPageHeaderBytes:  DefaultMaxPageHeaderBytes,
+		MaxPagesPerChunk:    DefaultMaxPagesPerChunk,
 	}
 }
 
 func (l Limits) withDefaults() (Limits, error) {
 	def := DefaultLimits()
 	if l.SegmentMaxEvents < 0 || l.SegmentMaxBodyBytes < 0 || l.RowGroupMaxRows < 0 ||
-		l.RowGroupMaxBytes < 0 || l.MaxObjectBytes < 0 || l.MaxFooterBytes < 0 {
+		l.RowGroupMaxBytes < 0 || l.MaxObjectBytes < 0 || l.MaxFooterBytes < 0 ||
+		l.MaxPageBytes < 0 || l.MaxPageHeaderBytes < 0 || l.MaxPagesPerChunk < 0 {
 		return Limits{}, newErr(ErrLimits, "limits", "", "negative limit")
 	}
 	if l.SegmentMaxEvents == 0 {
@@ -159,8 +174,18 @@ func (l Limits) withDefaults() (Limits, error) {
 	if l.MaxFooterBytes == 0 {
 		l.MaxFooterBytes = def.MaxFooterBytes
 	}
+	if l.MaxPageBytes == 0 {
+		l.MaxPageBytes = def.MaxPageBytes
+	}
+	if l.MaxPageHeaderBytes == 0 {
+		l.MaxPageHeaderBytes = def.MaxPageHeaderBytes
+	}
+	if l.MaxPagesPerChunk == 0 {
+		l.MaxPagesPerChunk = def.MaxPagesPerChunk
+	}
 	if l.RowGroupMaxRows < 1 || l.RowGroupMaxBytes < 1 || l.SegmentMaxEvents < 1 ||
-		l.SegmentMaxBodyBytes < 1 || l.MaxObjectBytes < 12 || l.MaxFooterBytes < 1 {
+		l.SegmentMaxBodyBytes < 1 || l.MaxObjectBytes < 12 || l.MaxFooterBytes < 1 ||
+		l.MaxPageBytes < 1 || l.MaxPageHeaderBytes < 1 || l.MaxPagesPerChunk < 1 {
 		return Limits{}, newErr(ErrLimits, "limits", "", "limit below minimum")
 	}
 	return l, nil

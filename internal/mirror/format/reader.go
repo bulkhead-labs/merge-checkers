@@ -50,9 +50,10 @@ type SegmentReader struct {
 }
 
 // OpenSegment validates a Parquet object's magic, footer, schema, column
-// chunks, compression and footer metadata before any row is read. It rejects
-// objects larger than limits.MaxObjectBytes and footers larger than
-// limits.MaxFooterBytes before allocating or parsing them.
+// chunks, compression, footer metadata and every page header before any page
+// or row is read or allocated by parquet-go. It rejects objects larger than
+// limits.MaxObjectBytes and footers larger than limits.MaxFooterBytes before
+// allocating or parsing them.
 func OpenSegment(r io.ReaderAt, size int64, limits Limits) (*SegmentReader, error) {
 	const op = "open segment"
 	if r == nil {
@@ -102,7 +103,7 @@ func OpenSegment(r io.ReaderAt, size int64, limits Limits) (*SegmentReader, erro
 	if err != nil {
 		return nil, newErr(ErrInvalidParquet, op, "footer", "cannot parse parquet footer")
 	}
-	info, err := validateMetadata(file, lim)
+	info, err := validateMetadata(file, r, lim)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +149,7 @@ func parseCanonicalDecimal(s string) (int64, bool) {
 	return v, true
 }
 
-func validateMetadata(file *parquet.File, lim Limits) (footerInfo, error) {
+func validateMetadata(file *parquet.File, r io.ReaderAt, lim Limits) (footerInfo, error) {
 	const op = "validate segment"
 	var info footerInfo
 	md := file.Metadata()
@@ -207,7 +208,7 @@ func validateMetadata(file *parquet.File, lim Limits) (footerInfo, error) {
 			return info, newErr(ErrSchema, op, "columns", "row group does not have exactly 10 columns")
 		}
 		for ci, col := range rg.Columns {
-			if err := validateColumnChunk(ci, col, rg.NumRows, file.Size(), lim); err != nil {
+			if err := validateColumnChunk(r, ci, col, rg.NumRows, file.Size(), lim); err != nil {
 				return info, err
 			}
 		}
@@ -362,7 +363,7 @@ func validateFooterKV(list []format.KeyValue) (footerInfo, error) {
 	return info, nil
 }
 
-func validateColumnChunk(ci int, col format.ColumnChunk, rgRows, fileSize int64, lim Limits) error {
+func validateColumnChunk(r io.ReaderAt, ci int, col format.ColumnChunk, rgRows, fileSize int64, lim Limits) error {
 	const op = "column chunk"
 	name := columnNames[ci]
 	if col.FilePath != "" {
@@ -387,10 +388,10 @@ func validateColumnChunk(ci int, col format.ColumnChunk, rgRows, fileSize int64,
 	if col.MetaData.NumValues != rgRows {
 		return newErr(ErrInvalidParquet, op, name, "column value count does not match row count")
 	}
-	if col.MetaData.TotalUncompressedSize < 0 || col.MetaData.TotalUncompressedSize > lim.RowGroupMaxBytes {
+	if col.MetaData.TotalUncompressedSize <= 0 || col.MetaData.TotalUncompressedSize > lim.RowGroupMaxBytes {
 		return newErr(ErrLimits, op, name, "column uncompressed size exceeds row group limit")
 	}
-	if col.MetaData.TotalCompressedSize < 0 || col.MetaData.TotalCompressedSize > fileSize {
+	if col.MetaData.TotalCompressedSize <= 0 || col.MetaData.TotalCompressedSize > fileSize {
 		return newErr(ErrInvalidParquet, op, name, "column compressed size is invalid")
 	}
 	if col.MetaData.DataPageOffset < 4 || col.MetaData.DataPageOffset >= fileSize {
@@ -398,6 +399,224 @@ func validateColumnChunk(ci int, col format.ColumnChunk, rgRows, fileSize int64,
 	}
 	if col.MetaData.DictionaryPageOffset < 0 || col.MetaData.DictionaryPageOffset >= fileSize {
 		return newErr(ErrInvalidParquet, op, name, "dictionary page offset outside file")
+	}
+	baseOffset := col.MetaData.DataPageOffset
+	if col.MetaData.DictionaryPageOffset != 0 {
+		if col.MetaData.DictionaryPageOffset < 4 || col.MetaData.DictionaryPageOffset >= col.MetaData.DataPageOffset {
+			return newErr(ErrInvalidParquet, op, name, "dictionary page offset is not before the data page")
+		}
+		baseOffset = col.MetaData.DictionaryPageOffset
+	}
+	if baseOffset < 4 || col.MetaData.TotalCompressedSize > fileSize-baseOffset {
+		return newErr(ErrInvalidParquet, op, name, "column chunk extends past file")
+	}
+	chunkEnd := baseOffset + col.MetaData.TotalCompressedSize
+	if col.MetaData.DataPageOffset < baseOffset || col.MetaData.DataPageOffset >= chunkEnd {
+		return newErr(ErrInvalidParquet, op, name, "data page offset outside column chunk")
+	}
+	if err := scanColumnPages(r, ci, col, chunkEnd, lim); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validDataPageEncoding(ci int, enc format.Encoding) bool {
+	if ci == colSeq || ci == colAt {
+		return enc == format.Plain || enc == format.DeltaBinaryPacked
+	}
+	switch enc {
+	case format.Plain, format.PlainDictionary, format.DeltaLengthByteArray, format.DeltaByteArray, format.RLEDictionary:
+		return true
+	default:
+		return false
+	}
+}
+
+func validLevelEncoding(enc format.Encoding) bool {
+	return enc == format.RLE || enc == format.BitPacked
+}
+
+// scanColumnPages walks every page header in one column chunk, without
+// reading or allocating page bodies, before parquet-go opens any page. It
+// enforces the page caps in Limits and requires page offsets, types,
+// encodings, value counts and compressed/uncompressed totals to match the
+// footer metadata exactly.
+func scanColumnPages(r io.ReaderAt, ci int, col format.ColumnChunk, chunkEnd int64, lim Limits) error {
+	const op = "validate pages"
+	name := columnNames[ci]
+	baseOffset := col.MetaData.DataPageOffset
+	if col.MetaData.DictionaryPageOffset != 0 {
+		baseOffset = col.MetaData.DictionaryPageOffset
+	}
+	c := &pageCursor{
+		r:     r,
+		pos:   baseOffset,
+		end:   chunkEnd,
+		op:    op,
+		field: name,
+	}
+	var (
+		pageCount     int64
+		hasDictionary bool
+		hasDataPage   bool
+		sawDataOffset bool
+		totalComp     int64
+		totalUncomp   int64
+		totalValues   int64
+	)
+	for c.pos < chunkEnd {
+		if pageCount >= lim.MaxPagesPerChunk {
+			return newErr(ErrLimits, op, name, "column page count exceeds limit")
+		}
+		c.resetHeader(lim.MaxPageHeaderBytes)
+		hdr, err := parsePageHeader(c)
+		if err != nil {
+			return err
+		}
+		headerLen := c.pos - c.headerStart
+		if headerLen <= 0 || headerLen > lim.MaxPageHeaderBytes {
+			return newErr(ErrLimits, op, name, "page header exceeds limit")
+		}
+		if hdr.compressedPageSize <= 0 || hdr.uncompressedPageSize <= 0 {
+			return newErr(ErrInvalidParquet, op, name, "page header has non-positive size")
+		}
+		if hdr.compressedPageSize > lim.MaxPageBytes {
+			return newErr(ErrLimits, op, name, "page compressed size exceeds limit")
+		}
+		if hdr.uncompressedPageSize > lim.MaxPageBytes || hdr.uncompressedPageSize > lim.RowGroupMaxBytes {
+			return newErr(ErrLimits, op, name, "page uncompressed size exceeds limit")
+		}
+		if pageCount == 0 && col.MetaData.DictionaryPageOffset != 0 && hdr.pageType != format.DictionaryPage {
+			return newErr(ErrInvalidParquet, op, name, "dictionary page offset does not point to a dictionary page")
+		}
+		switch hdr.pageType {
+		case format.DictionaryPage:
+			if hdr.dictionaryPage == nil || hdr.dataPage != nil || hdr.dataPageV2 != nil {
+				return newErr(ErrInvalidParquet, op, name, "dictionary page header mismatch")
+			}
+			if hasDictionary || pageCount != 0 {
+				return newErr(ErrInvalidParquet, op, name, "dictionary page is not the single first page")
+			}
+			if col.MetaData.DictionaryPageOffset == 0 {
+				return newErr(ErrInvalidParquet, op, name, "dictionary page without dictionary page offset")
+			}
+			p := hdr.dictionaryPage
+			if p.numValues <= 0 {
+				return newErr(ErrInvalidParquet, op, name, "dictionary page has no values")
+			}
+			if p.numValues > lim.RowGroupMaxRows || p.numValues > col.MetaData.NumValues {
+				return newErr(ErrLimits, op, name, "dictionary page value count exceeds limit")
+			}
+			if p.encoding != format.Plain && p.encoding != format.PlainDictionary {
+				return newErr(ErrInvalidParquet, op, name, "unsupported dictionary page encoding")
+			}
+			hasDictionary = true
+		case format.DataPage:
+			if hdr.dataPage == nil || hdr.dictionaryPage != nil || hdr.dataPageV2 != nil {
+				return newErr(ErrInvalidParquet, op, name, "data page header mismatch")
+			}
+			if !sawDataOffset {
+				if c.headerStart != col.MetaData.DataPageOffset {
+					return newErr(ErrInvalidParquet, op, name, "data page offset mismatch")
+				}
+				sawDataOffset = true
+			}
+			p := hdr.dataPage
+			if p.numValues <= 0 {
+				return newErr(ErrInvalidParquet, op, name, "data page has no values")
+			}
+			if p.numValues > lim.RowGroupMaxRows {
+				return newErr(ErrLimits, op, name, "data page value count exceeds limit")
+			}
+			if p.numValues > col.MetaData.NumValues-totalValues {
+				return newErr(ErrInvalidParquet, op, name, "data page value counts exceed column chunk")
+			}
+			if !validDataPageEncoding(ci, p.encoding) {
+				return newErr(ErrInvalidParquet, op, name, "unsupported data page encoding")
+			}
+			if !validLevelEncoding(p.definitionLevelEncoding) || !validLevelEncoding(p.repetitionLevelEncoding) {
+				return newErr(ErrInvalidParquet, op, name, "unsupported data page level encoding")
+			}
+			totalValues += p.numValues
+			hasDataPage = true
+		case format.DataPageV2:
+			if hdr.dataPageV2 == nil || hdr.dictionaryPage != nil || hdr.dataPage != nil {
+				return newErr(ErrInvalidParquet, op, name, "data page v2 header mismatch")
+			}
+			if !sawDataOffset {
+				if c.headerStart != col.MetaData.DataPageOffset {
+					return newErr(ErrInvalidParquet, op, name, "data page offset mismatch")
+				}
+				sawDataOffset = true
+			}
+			p := hdr.dataPageV2
+			if p.numValues <= 0 {
+				return newErr(ErrInvalidParquet, op, name, "data page v2 has no values")
+			}
+			if p.numValues > lim.RowGroupMaxRows {
+				return newErr(ErrLimits, op, name, "data page v2 value count exceeds limit")
+			}
+			if p.numValues > col.MetaData.NumValues-totalValues {
+				return newErr(ErrInvalidParquet, op, name, "data page v2 value counts exceed column chunk")
+			}
+			if p.numNulls < 0 || p.numNulls > p.numValues || p.numNulls != 0 {
+				return newErr(ErrInvalidParquet, op, name, "data page v2 has invalid null count")
+			}
+			if p.numRows < 0 || p.numRows != p.numValues {
+				return newErr(ErrInvalidParquet, op, name, "data page v2 row count mismatch")
+			}
+			if p.definitionLen < 0 || p.repetitionLen < 0 {
+				return newErr(ErrInvalidParquet, op, name, "data page v2 level length is negative")
+			}
+			if p.definitionLen > hdr.compressedPageSize || p.repetitionLen > hdr.compressedPageSize-p.definitionLen {
+				return newErr(ErrInvalidParquet, op, name, "data page v2 level lengths exceed compressed size")
+			}
+			if p.definitionLen > hdr.uncompressedPageSize || p.repetitionLen > hdr.uncompressedPageSize-p.definitionLen {
+				return newErr(ErrInvalidParquet, op, name, "data page v2 level lengths exceed uncompressed size")
+			}
+			if !validDataPageEncoding(ci, p.encoding) {
+				return newErr(ErrInvalidParquet, op, name, "unsupported data page v2 encoding")
+			}
+			totalValues += p.numValues
+			hasDataPage = true
+		default:
+			return newErr(ErrInvalidParquet, op, name, "unsupported page type")
+		}
+		pageComp := headerLen + hdr.compressedPageSize
+		if pageComp < headerLen || pageComp > col.MetaData.TotalCompressedSize-totalComp {
+			return newErr(ErrInvalidParquet, op, name, "page compressed sizes do not match column chunk")
+		}
+		totalComp += pageComp
+		pageUncomp := headerLen + hdr.uncompressedPageSize
+		if pageUncomp < headerLen || pageUncomp > col.MetaData.TotalUncompressedSize-totalUncomp {
+			return newErr(ErrInvalidParquet, op, name, "page uncompressed sizes do not match column chunk")
+		}
+		totalUncomp += pageUncomp
+		if hdr.compressedPageSize > c.end-c.pos {
+			return newErr(ErrTruncated, op, name, "page body extends past column chunk")
+		}
+		if err := c.advance(hdr.compressedPageSize); err != nil {
+			return err
+		}
+		pageCount++
+	}
+	if pageCount == 0 {
+		return newErr(ErrInvalidParquet, op, name, "column chunk has no pages")
+	}
+	if !hasDataPage || !sawDataOffset {
+		return newErr(ErrInvalidParquet, op, name, "column chunk has no data pages")
+	}
+	if col.MetaData.DictionaryPageOffset != 0 && !hasDictionary {
+		return newErr(ErrInvalidParquet, op, name, "missing dictionary page at dictionary page offset")
+	}
+	if totalComp != col.MetaData.TotalCompressedSize {
+		return newErr(ErrInvalidParquet, op, name, "page compressed totals do not match column chunk")
+	}
+	if totalUncomp != col.MetaData.TotalUncompressedSize {
+		return newErr(ErrInvalidParquet, op, name, "page uncompressed totals do not match column chunk")
+	}
+	if totalValues != col.MetaData.NumValues {
+		return newErr(ErrInvalidParquet, op, name, "page value counts do not match column chunk")
 	}
 	return nil
 }

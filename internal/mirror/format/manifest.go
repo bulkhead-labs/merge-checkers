@@ -252,7 +252,7 @@ func DecodeManifest(data []byte, prefix string) (Manifest, error) {
 	const op = "decode manifest"
 	var m Manifest
 	if len(data) > MaxManifestBytes {
-		return m, newErr(ErrLimits, op, "manifest_bytes", "exceeds manifest size cap")
+		return m, newErr(ErrManifestInvalid, op, "manifest_bytes", "exceeds manifest size cap")
 	}
 	obj, err := strictJSONObject(data)
 	if err != nil {

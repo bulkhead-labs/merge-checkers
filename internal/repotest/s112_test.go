@@ -16,6 +16,8 @@ func TestS_72_4_MirrorFormatDocsStatusNoBypass(t *testing.T) {
 		"hashes below",
 		"12afc19ae8a8ab96a857344628f6b196b2521ce75e0c2827b44755857d497126",
 		"855de7a32d21cde0164777658e92d96499021548155857fa8ad0a95dcf4df22e",
+		"`MaxPageBytes`, `MaxPageHeaderBytes`, `MaxPagesPerChunk`",
+		"Reader/verifier page safety bounds",
 	} {
 		if !strings.Contains(spec, want) {
 			t.Errorf("docs/spec/event-log-mirror.md missing %q", want)
@@ -58,6 +60,9 @@ func TestS_72_4_MirrorFormatDocsStatusNoBypass(t *testing.T) {
 		"small-v1.parquet",
 		"c8ed197ad2a6056834748a7e3beec44a55ee85cc7e26b16985358a83e5db9dbb",
 		"internal/events and internal/jcs unchanged",
+		"pre-scans every Parquet page header",
+		"ErrManifestInvalid",
+		"ErrAnchorInvalid",
 	} {
 		if !strings.Contains(changeLog, want) {
 			t.Errorf("docs/technical-design.md Change log missing %q", want)
