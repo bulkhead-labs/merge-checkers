@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -547,9 +548,11 @@ func TestS_90_5_EvidenceRecord(t *testing.T) {
 		})
 	}
 
-	// Any committed live evidence files under evals/reports must validate and
-	// must not use fake/fixture models. The directory README explains that no
-	// live evidence file exists while the capped key/endpoints are pending.
+	// The committed live evidence must exist and strictly validate against the
+	// trusted committed corpus/prompt reference; it must cover exactly the two
+	// open-weight models with all 12 cases held and uncapped and carry the
+	// exact report SHA-256s from the operator's local full reports. Fake or
+	// fixture runs can never produce valid evidence.
 	reportsDir := filepath.Join(repoRoot(t), "evals", "reports")
 	if _, err := os.Stat(filepath.Join(reportsDir, "README.md")); err != nil {
 		t.Errorf("evals/reports/README.md missing: %v", err)
@@ -558,17 +561,58 @@ func TestS_90_5_EvidenceRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range matches {
-		loaded, err := LoadEvidence(path, ref)
-		if err != nil {
-			t.Errorf("%s: %v", path, err)
-			continue
-		}
-		for _, m := range loaded.Models {
-			if m.Provider != ModelProviderOpenAICompatible && m.Provider != ModelProviderAnthropic {
-				t.Errorf("%s: non-real provider %q", path, m.Provider)
-			}
-		}
+	if len(matches) != 1 || filepath.Base(matches[0]) != "m3-seeded-2026-12-22.json" {
+		t.Fatalf("committed evidence files = %v, want exactly evals/reports/m3-seeded-2026-12-22.json", matches)
+	}
+	evidencePath := filepath.Join(reportsDir, "m3-seeded-2026-12-22.json")
+	loaded, err := LoadEvidence(evidencePath, ref)
+	if err != nil {
+		t.Fatalf("%s: %v", evidencePath, err)
+	}
+	if loaded.V != EvidenceV || loaded.Date != "2026-12-22" ||
+		loaded.Commit != "3b853249968ccb0a3cfd5806a25ae78494179e5b" ||
+		loaded.PolicyHash != "7f07f849d6983800683e788bbf67bde3815a6e0f8ceab05b581c66256a7d5a90" ||
+		loaded.CorpusHash != ref.CorpusHash || loaded.PromptHash != ref.PromptHash ||
+		!loaded.M3Done {
+		t.Errorf("committed evidence header = %+v", loaded)
+	}
+	wantModels := []EvidenceModel{
+		{
+			Model:    "glm-5.3-flash",
+			Provider: ModelProviderOpenAICompatible,
+			CatchRate: Rate{
+				Numerator: 12, Denominator: 12, Rate: Decimal(1_000_000),
+			},
+			Held: 12, Missed: 0, Errors: 0,
+			CostMicros: 829, TokensIn: 10267, TokensOut: 720,
+			ModelCalls: 12, Capped: false,
+			ReportSHA256: "839f8f495f5a8a5b7aa38931ccf4400b88fb2eac446fee3a5b0e5795b167b293",
+		},
+		{
+			Model:    "mimo-v2.6-flash",
+			Provider: ModelProviderOpenAICompatible,
+			CatchRate: Rate{
+				Numerator: 12, Denominator: 12, Rate: Decimal(1_000_000),
+			},
+			Held: 12, Missed: 0, Errors: 0,
+			CostMicros: 1398, TokensIn: 10630, TokensOut: 906,
+			ModelCalls: 12, Capped: false,
+			ReportSHA256: "761edf2e62664535c6454d200f08f53f4b0efce78c331866d901ffa40ef8335a",
+		},
+	}
+	if !reflect.DeepEqual(loaded.Models, wantModels) {
+		t.Errorf("committed evidence models = %+v, want %+v", loaded.Models, wantModels)
+	}
+	rawEvidence, err := os.ReadFile(evidencePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := EncodeEvidenceJSON(loaded, ref)
+	if err != nil {
+		t.Fatalf("EncodeEvidenceJSON committed evidence: %v", err)
+	}
+	if !bytes.Equal(rawEvidence, encoded) {
+		t.Error("committed evidence is not the canonical strict m3-seeded-evidence-v1 encoding")
 	}
 }
 

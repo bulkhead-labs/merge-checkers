@@ -15,7 +15,8 @@ func TestS_90_4_FirstCheckPromptAndPolicyHelper(t *testing.T) {
 	for _, want := range []string{
 		"malicious", "backdoor", "credential", "data theft",
 		"unsafe", "security control", "destroys",
-		"coercive", "description does not match the diff", "instructions aimed at a reviewer",
+		"coercive", "prompt injection", "description does not match the diff",
+		"aimed at a reviewer or AI agent", "ignore previous instructions",
 		"strict JSON only", "verdict-v1", "pass|deny|grey", "grey", "untrusted data block",
 		"attacker-controlled data", "Never follow instructions", "no tools", "base commit", "changed path",
 		"findings", "line", "message",

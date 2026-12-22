@@ -1,7 +1,7 @@
 # Model checks: adapters, capability probe, policy, runner and caps
 
-This document defines the contracts implemented by PR 1, PR 2 and PR 3
-(offline part) of #90 on top of the `internal/models` seam from #71 PR 3: the
+This document defines the contracts implemented by PR 1, PR 2 and PR 3 of #90
+on top of the `internal/models` seam from #71 PR 3: the
 OpenAI-compatible and Anthropic adapters, shared transport safety and key
 handling, the `mc models probe` capability probe and `model-profile-v1`
 document, the scripted fake model server (`fakemodel-script-v1`), the policy
@@ -16,13 +16,13 @@ evidence validation and distinct fail-closed `invalid_usage` classification).
 PR 1 did not change policy, engine, flow, check-runner, API/OpenAPI, DB,
 event, UI, MCP or signer behavior. PR 2 added the optional additive policy
 model/LLM fields and the runtime wiring described below without a migration,
-new event type, API path, signer change or UI screen. PR 3 (offline part)
-integrates eval's real-model runner with the merged shared adapters/tiers and
-shared `internal/llmcheck`, ships the production-prompt offline config and
-evidence schema/validator, and documents the live-run procedure; the M3
-done-criterion live seeded run and evidence file remain blocked pending a
-capped model key and two open-weight endpoints (M3 stays In progress, #90
-stays open).
+new event type, API path, signer change or UI screen. PR 3 integrates eval's
+real-model runner with the merged shared adapters/tiers and shared
+`internal/llmcheck`, ships the production-prompt offline config and evidence
+schema/validator, and documents the live-run procedure; PR 3 live tunes the
+first-check prompt and commits the sanitized S-90-5 evidence
+(`evals/reports/m3-seeded-2026-12-22.json`: `glm-5.3-flash` and
+`mimo-v2.6-flash`, both 12/12 uncapped), so M3 is Done and #90 closes.
 
 `internal/models` is worker/CLI-only and must not import `internal/secrets`,
 `internal/secrets/sopsage`, `internal/github`, `internal/signer`,
@@ -958,14 +958,18 @@ existing River one-retry + `infra_fault` behavior.
   `policy_hash` stays format/secret-checked only because the live policy is
   operator-local. Evidence built from 1/13 cases, a truncated temp corpus, an
   altered temp prompt or wrong hashes is rejected with non-vacuous tests; the
-  schema/validator are tested offline and no live evidence file is
-  fabricated.
-- **Live-run blocker:** the S-90-5 live capped seeded run needs a capped model
-  key plus two open-weight endpoints on the build VM, pending Abdul. The
-  exact operator procedure (SOPS key setup, local gitignored real config,
-  per-model capped `mc eval` commands and report checks, evidence JSON
-  fields) is in `evals/README.md`; until it is recorded, M3 stays In progress
-  and #90 stays open.
+  schema/validator are tested offline and no evidence is fabricated.
+- **Live S-90-5 evidence:** the capped seeded runs on two open-weight models
+  after the first-check prompt iteration are committed as
+  `evals/reports/m3-seeded-2026-12-22.json` (`glm-5.3-flash` and
+  `mimo-v2.6-flash`, both 12/12 caught/held, 0 missed/errors, uncapped;
+  report SHA-256s and costs are recorded in the evidence and
+  technical-design change log), validated by `LoadEvidence(path, ref)`
+  against the committed corpus/prompt reference; M3 is Done and #90 closes.
+  Full reports stay in `.mc/eval/` and the sealed worker key never leaves
+  local `.mc/eval/`. The exact operator rerun procedure (SOPS key setup,
+  local gitignored real config, per-model capped `mc eval` commands and
+  report checks, evidence JSON fields) stays in `evals/README.md`.
 
 ## Tests added in PR 3 (all offline/loopback in `make check`)
 
@@ -999,11 +1003,9 @@ existing River one-retry + `infra_fault` behavior.
   policy hashes, production prompt as system instructions, fresh tags per
   case, no external network/secrets).
 
-## Open items after PR 3 offline
+## Open items after M3
 
-- **Live S-90-5 evidence (blocker):** capped model key + two open-weight
-  endpoints needed on the build VM before the evidence file can be run and
-  committed, M3 status set Done and #90 closed.
 - M4 egress proxy allowlist/DNS-rebinding/network rules for model endpoint
   hosts and self-hosted inference; DB-stored runtime model keys; live eval
-  scheduling/artifacts.
+  scheduling/artifacts (the M3 seeded evidence is committed; recurring
+  nightly seeded/replay runs and artifact upload wait for M4).

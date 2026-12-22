@@ -32,7 +32,7 @@ func TestS_90_1_ModelsDocsAndIsolation(t *testing.T) {
 	}
 	tech := readRepoFile(t, "docs/technical-design.md")
 	for _, want := range []string{
-		"| [Models](#model-providers) | In progress |",
+		"| [Models](#model-providers) | Done |",
 		"M3 model adapters, capability probe and fake server (PR 1 of 3, #90",
 		"docs/spec/model-checks.md",
 		"fakemodel-script-v1",

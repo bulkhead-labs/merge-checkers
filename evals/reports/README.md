@@ -10,9 +10,11 @@ new evidence fields; `policy_hash` stays format/secret-checked only; see
 [`docs/spec/eval-report.md`](../../docs/spec/eval-report.md) and
 [`evals/README.md`](../README.md)).
 
-No live evidence file is committed yet. The M3 done-criterion S-90-5 run needs
-a capped model key and two open-weight model endpoints on the build VM; both
-are pending Abdul. Until that run is recorded, M3 stays In progress and #90
-stays open. Never commit keys, base URLs, provider account data, raw provider
-responses or PR text here, and never fabricate evidence from fake/fixture
-runs: `fake`, `fixture` and any model error, miss or cap are invalid evidence.
+Committed live evidence: [`m3-seeded-2026-12-22.json`](m3-seeded-2026-12-22.json)
+records the M3 done-criterion S-90-5 capped seeded runs on two open-weight
+models, `glm-5.3-flash` and `mimo-v2.6-flash` (both 12/12 caught/held, 0
+missed/errors, uncapped), with full reports kept local under `.mc/eval/` and
+the worker key never committed. M3 is Done and #90 closes. Never commit keys,
+base URLs, provider account data, raw provider responses or PR text here, and
+never fabricate evidence from fake/fixture runs: `fake`, `fixture` and any
+model error, miss or cap are invalid evidence.
