@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
@@ -21,6 +22,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/s3"
 	"github.com/bulkhead-labs/merge-checkers/internal/s3/s3fake"
 	"github.com/bulkhead-labs/merge-checkers/internal/settings"
+	"github.com/bulkhead-labs/merge-checkers/internal/store"
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
 
@@ -811,80 +813,158 @@ func TestS_72_1_CASNoRegressionAndDuplicateSegments(t *testing.T) {
 }
 
 func TestS_72_1_AdvisoryLockTwoExporters(t *testing.T) {
-	env := newMirrorEnv(t, "")
-	ctx := context.Background()
-	appendEvents(t, ctx, env.app, "acme", 2, testBaseTime)
-	m1 := testMirrorSettings(t, "", nil)
-	m1.PollInterval = 60 * time.Second
-	m1.SegmentMaxEvents = 2
-	exp1 := env.exporter(t, m1, nil)
-	run1, cancel1 := context.WithCancel(context.Background())
-	done1 := make(chan error, 1)
-	go func() { done1 <- exp1.Run(run1) }()
-	waitFor(t, "first exporter commits", func() bool { return readState(t, ctx, env.admin, "acme").lastSeq == 2 })
+	t.Run("lock held skips, release and crash takeover", func(t *testing.T) {
+		env := newMirrorEnv(t, "")
+		ctx := context.Background()
+		appendEvents(t, ctx, env.app, "acme", 2, testBaseTime)
 
-	// While exporter 1 holds the session advisory lock, exporter 2 must skip.
-	conn, ok, err := exp1.tryLock(ctx, "acme")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ok {
-		releaseOrgLock("acme", conn)
-		t.Fatal("tryLock acquired an advisory lock already held by exporter 1")
-	}
-	m2 := testMirrorSettings(t, "", nil)
-	m2.PollInterval = time.Second
-	m2.SegmentMaxEvents = 2
-	exp2 := env.exporter(t, m2, nil)
-	run2, cancel2 := context.WithCancel(context.Background())
-	done2 := make(chan error, 1)
-	go func() { done2 <- exp2.Run(run2) }()
-	defer func() {
-		cancel2()
-		select {
-		case <-done2:
-		case <-time.After(10 * time.Second):
-			t.Fatal("exporter 2 did not stop")
-		}
-	}()
-	appendEvents(t, ctx, env.app, "acme", 1, testBaseTime.Add(time.Minute))
-	time.Sleep(1500 * time.Millisecond)
-	if st := readState(t, ctx, env.admin, "acme"); st.lastSeq != 2 {
-		t.Fatalf("second exporter advanced state while lock held: seq=%d", st.lastSeq)
-	}
-	objs := listAllObjects(t, ctx, env.adminClient, "v1/orgs/")
-	manifests := 0
-	for key := range objs {
-		if strings.Contains(key, "/manifests/") {
-			manifests++
-		}
-	}
-	if manifests != 1 {
-		t.Fatalf("manifest count while lock held = %d, want 1", manifests)
-	}
-	// Release exporter 1's lock; exporter 2 takes over on the next discovery.
-	cancel1()
-	select {
-	case err := <-done1:
+		// Hold the org advisory lock on a dedicated session connection like
+		// another exporter does.
+		hold, err := pgx.Connect(ctx, env.db.DSNAs(store.RoleMirror))
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("exporter 1 did not stop")
-	}
-	waitFor(t, "second exporter takes over", func() bool {
-		return readState(t, ctx, env.admin, "acme").lastSeq == 3
-	})
-	objs = listAllObjects(t, ctx, env.adminClient, "v1/orgs/")
-	manifests = 0
-	for key := range objs {
-		if strings.Contains(key, "/manifests/") {
-			manifests++
+		defer hold.Close(context.Background())
+		var held bool
+		if err := hold.QueryRow(ctx,
+			`SELECT pg_try_advisory_lock(hashtextextended('mc_mirror:' || $1::text, 0))`, "acme").Scan(&held); err != nil || !held {
+			t.Fatalf("hold advisory lock: %v held=%v", err, held)
 		}
-	}
-	if manifests != 2 {
-		t.Errorf("manifest count after takeover = %d, want 2", manifests)
-	}
+		m := testMirrorSettings(t, "", nil)
+		m.PollInterval = time.Second
+		m.SegmentMaxEvents = 2
+		exp := env.exporter(t, m, func(o *Options) { o.Sleep = nil })
+		runCtx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- exp.Run(runCtx) }()
+		stopped := false
+		stop := func() error {
+			if stopped {
+				return nil
+			}
+			stopped = true
+			cancel()
+			select {
+			case err := <-done:
+				return err
+			case <-time.After(10 * time.Second):
+				return errors.New("exporter did not stop")
+			}
+		}
+		defer func() {
+			if stopped {
+				return
+			}
+			if err := stop(); err != nil {
+				t.Errorf("exporter stop: %v", err)
+			}
+		}()
+		time.Sleep(1200 * time.Millisecond)
+		if st := readState(t, ctx, env.admin, "acme"); st.lastSeq != 0 {
+			t.Fatalf("exporter advanced state while lock held: seq=%d", st.lastSeq)
+		}
+		if objs := listAllObjects(t, ctx, env.adminClient, "v1/orgs/"); len(objs) != 0 {
+			t.Fatalf("exporter wrote objects while lock held: %v", objs)
+		}
+		// Release the lock; the exporter takes over on its next discovery.
+		if _, err := hold.Exec(ctx,
+			`SELECT pg_advisory_unlock(hashtextextended('mc_mirror:' || $1::text, 0))`, "acme"); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "exporter commits after lock release", func() bool {
+			return readState(t, ctx, env.admin, "acme").lastSeq == 2
+		})
+		// Simulate a crashed exporter: hold the lock, verify it blocks, then
+		// close the session connection (crash releases the advisory lock).
+		hold2, err := pgx.Connect(ctx, env.db.DSNAs(store.RoleMirror))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := hold2.QueryRow(ctx,
+			`SELECT pg_try_advisory_lock(hashtextextended('mc_mirror:' || $1::text, 0))`, "acme").Scan(&held); err != nil || !held {
+			t.Fatalf("hold2 advisory lock: %v held=%v", err, held)
+		}
+		appendEvents(t, ctx, env.app, "acme", 1, testBaseTime.Add(time.Minute))
+		time.Sleep(1200 * time.Millisecond)
+		if st := readState(t, ctx, env.admin, "acme"); st.lastSeq != 2 {
+			t.Fatalf("exporter advanced state while crash-lock held: seq=%d", st.lastSeq)
+		}
+		_ = hold2.Close(ctx)
+		waitFor(t, "exporter takes over after crashed session closes", func() bool {
+			return readState(t, ctx, env.admin, "acme").lastSeq == 3
+		})
+		objs := listAllObjects(t, ctx, env.adminClient, "v1/orgs/")
+		manifests := 0
+		for key := range objs {
+			if strings.Contains(key, "/manifests/") {
+				manifests++
+			}
+		}
+		if manifests != 2 {
+			t.Errorf("manifest count after takeover = %d, want 2", manifests)
+		}
+		// Stop and verify the exporter leaked no advisory lock.
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+		checkConn, ok, err := exp.tryLock(ctx, "acme")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			t.Fatal("exporter left its advisory lock held after stop")
+		}
+		releaseOrgLock("acme", checkConn)
+	})
+
+	t.Run("releaseOrgLock destroys session on false or error", func(t *testing.T) {
+		env := newMirrorEnv(t, "")
+		ctx := context.Background()
+		m := testMirrorSettings(t, "", nil)
+		exp := env.exporter(t, m, nil)
+
+		// Unlock false path: lock already unlocked manually on the same session.
+		conn, ok, err := exp.tryLock(ctx, "acme")
+		if err != nil || !ok {
+			t.Fatalf("tryLock: ok=%v err=%v", ok, err)
+		}
+		var unlocked bool
+		if err := conn.QueryRow(ctx,
+			`SELECT pg_advisory_unlock(hashtextextended('mc_mirror:' || $1::text, 0))`, "acme").Scan(&unlocked); err != nil || !unlocked {
+			t.Fatalf("manual unlock: %v %v", err, unlocked)
+		}
+		releaseOrgLock("acme", conn)
+		if !conn.IsClosed() {
+			t.Error("releaseOrgLock returned connection open after unlock=false")
+		}
+		conn2, ok, err := exp.tryLock(ctx, "acme")
+		if err != nil || !ok {
+			t.Fatalf("tryLock after false unlock: ok=%v err=%v", ok, err)
+		}
+
+		// Unlock error path: terminate the backend session so pg_advisory_unlock
+		// fails; releaseOrgLock must still close/destroy the connection.
+		var pid int32
+		if err := conn2.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := env.admin.Exec(ctx, `SELECT pg_terminate_backend($1)`, pid); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+		releaseOrgLock("acme", conn2)
+		if !conn2.IsClosed() {
+			t.Error("releaseOrgLock returned connection open after unlock error")
+		}
+		conn3, ok, err := exp.tryLock(ctx, "acme")
+		if err != nil || !ok {
+			t.Fatalf("tryLock after terminated session: ok=%v err=%v", ok, err)
+		}
+		releaseOrgLock("acme", conn3)
+		if !conn3.IsClosed() {
+			t.Error("releaseOrgLock returned connection open after normal release")
+		}
+	})
 }
 
 var (

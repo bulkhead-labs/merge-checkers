@@ -13,7 +13,11 @@ import (
 	"testing"
 )
 
-func TestS_113_MirrorExporterDocsStatusIsolationAndNoDevChanges(t *testing.T) {
+// S-72-4: mirror exporter docs/status/change-log/open-items assertions and no
+// mc dev default process/role changes (dev database role mc_mirror is
+// provisioned with the other runtime roles; no mirror process/service or
+// credentials by default).
+func TestS_113_S_72_4_MirrorExporterDocsStatusIsolationAndNoDevChanges(t *testing.T) {
 	root := repoRoot(t)
 	for _, rel := range []string{
 		filepath.Join("db", "migrations", "00019_event_mirror.sql"),
@@ -52,6 +56,7 @@ func TestS_113_MirrorExporterDocsStatusIsolationAndNoDevChanges(t *testing.T) {
 	for _, want := range []string{
 		"-- name: EnsureMirrorState", "-- name: GetMirrorState",
 		"-- name: AdvanceMirrorState", "-- name: RecordMirrorFailure",
+		"-- name: MarkMirrorHealthy",
 		"WHERE org_id = $1 AND last_seq = $7",
 	} {
 		if !strings.Contains(mirrorQueries, want) {
@@ -76,7 +81,11 @@ func TestS_113_MirrorExporterDocsStatusIsolationAndNoDevChanges(t *testing.T) {
 		"(#114)",
 		"#115",
 		"M4 remains Planned",
-		"`mc dev` default roles/provisioning are\nunchanged",
+		"`mc dev`\n  default process roles/provisioning are unchanged",
+		"its database role\n  `mc_mirror` is provisioned with the other runtime roles",
+		"no mirror process/service and creates no mirror credentials by default",
+		"short-lived advisory-locked exporter sessions per org",
+		"metadata-only segment planning plus one-row-at-a-time streaming",
 		"M4 mirror slice 3 exporter, role and state built (#113, closes #113)",
 		"optional mirror exporter/role + migration 00019_event_mirror.sql/mc_mirror/mirror_state built (#113",
 		"no normative change",
@@ -91,6 +100,7 @@ func TestS_113_MirrorExporterDocsStatusIsolationAndNoDevChanges(t *testing.T) {
 		"mirror_state`/`mc_mirror` design accepted (#72); `internal/mirror/format` implements the `mc-event-mirror-v1` Parquet/JCS manifest/anchor format (#112, pure library; migration `00019_event_mirror.sql` proposed",
 		"#72 design; not built",
 		"design accepted #72; migration\n  `00019_event_mirror.sql` proposed, not landed",
+		"no mirror role or credentials by default",
 	} {
 		if strings.Contains(tech, stale) {
 			t.Errorf("docs/technical-design.md still contains stale %q", stale)
@@ -103,7 +113,7 @@ func TestS_113_MirrorExporterDocsStatusIsolationAndNoDevChanges(t *testing.T) {
 		"internal/mirror",
 		"loadMirrorS3Source",
 		"pg_try_advisory_lock(hashtextextended('mc_mirror:'||org,0))",
-		"S-72-1..3",
+		"S-72-1..4",
 		"fresh security review pass",
 		"no new dependencies",
 		"no `mc dev`/compose/Makefile/CI changes",

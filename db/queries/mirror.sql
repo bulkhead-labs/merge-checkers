@@ -27,3 +27,11 @@ SET last_attempt_at = $2,
     last_error = $3,
     consecutive_failures = consecutive_failures + 1
 WHERE org_id = $1;
+
+-- name: MarkMirrorHealthy :execrows
+UPDATE public.mirror_state
+SET last_success_at = $2,
+    last_attempt_at = $2,
+    last_error = NULL,
+    consecutive_failures = 0
+WHERE org_id = $1;

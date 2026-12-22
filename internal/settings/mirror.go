@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Environment variable names for the optional mirror role's non-secret
@@ -192,6 +194,9 @@ func (m Mirror) validateMirror() error {
 	if strings.TrimSpace(m.S3Bucket) == "" {
 		return fmt.Errorf("%s is required", EnvMirrorS3Bucket)
 	}
+	if err := validateMirrorPrefix(m.S3Prefix); err != nil {
+		return err
+	}
 	if m.PollInterval < time.Second || m.PollInterval > 60*time.Second {
 		return fmt.Errorf("%s must be between 1s and 60s", EnvMirrorPollInterval)
 	}
@@ -218,6 +223,38 @@ func (m Mirror) validateMirror() error {
 	}
 	if m.AlertLag <= 0 {
 		return fmt.Errorf("%s must be positive", EnvMirrorAlertLag)
+	}
+	return nil
+}
+
+// validateMirrorPrefix enforces the spec's optional key-prefix rules: empty
+// for the bucket root, otherwise valid UTF-8 with no leading/trailing slash,
+// no empty or traversal path segments, no backslash and no control characters.
+func validateMirrorPrefix(prefix string) error {
+	if prefix == "" {
+		return nil
+	}
+	if len(prefix) > 1024 {
+		return fmt.Errorf("%s is too long", EnvMirrorS3Prefix)
+	}
+	if !utf8.ValidString(prefix) {
+		return fmt.Errorf("%s must be valid UTF-8", EnvMirrorS3Prefix)
+	}
+	if strings.HasPrefix(prefix, "/") || strings.HasSuffix(prefix, "/") {
+		return fmt.Errorf("%s must not have a leading or trailing slash", EnvMirrorS3Prefix)
+	}
+	if strings.Contains(prefix, "//") {
+		return fmt.Errorf("%s must not contain empty path components", EnvMirrorS3Prefix)
+	}
+	for _, r := range prefix {
+		if unicode.IsControl(r) || r == '\\' {
+			return fmt.Errorf("%s contains an invalid character", EnvMirrorS3Prefix)
+		}
+	}
+	for _, seg := range strings.Split(prefix, "/") {
+		if seg == "." || seg == ".." {
+			return fmt.Errorf("%s must not contain traversal segments", EnvMirrorS3Prefix)
+		}
 	}
 	return nil
 }

@@ -207,6 +207,110 @@ func TestS_72_2_BackoffRecoveryAndSanitizedFailureState(t *testing.T) {
 			t.Error("last_error leaked body")
 		}
 	})
+
+	t.Run("caught-up recovery clears failure state without new segment", func(t *testing.T) {
+		env := newMirrorEnv(t, "")
+		ctx := context.Background()
+		appendEvents(t, ctx, env.app, "acme", 2, testBaseTime)
+		m := testMirrorSettings(t, "", func(m *settings.Mirror) {
+			m.PollInterval = 7 * time.Second
+			m.SegmentMaxEvents = 2
+		})
+		first := env.exporter(t, m, nil)
+		runExporterCancel(t, first, func() bool {
+			return readState(t, ctx, env.admin, "acme").lastSeq == 2
+		})
+		before := readState(t, ctx, env.admin, "acme")
+		if before.lastSeq != 2 || before.lastManifestKey == "" || before.lastAnchorKey == "" || !before.lastSuccessAt.Valid {
+			t.Fatalf("initial state = %+v", before)
+		}
+		manifestCount := func() int {
+			n := 0
+			for key := range listAllObjects(t, ctx, env.adminClient, "v1/orgs/") {
+				if strings.Contains(key, "/manifests/") {
+					n++
+				}
+			}
+			return n
+		}
+		if got := manifestCount(); got != 1 {
+			t.Fatalf("manifest count before recovery = %d, want 1", got)
+		}
+		// S3 fails during startup reconcile even though the org is caught up.
+		env.fake.Inject("ListObjectsV2", s3fake.Failure{Status: http.StatusServiceUnavailable, Code: "SlowDown"})
+		var mu sync.Mutex
+		var delays []time.Duration
+		failureSeen := make(chan struct{}, 1)
+		allowRetry := make(chan struct{})
+		second := env.exporter(t, m, func(o *Options) {
+			o.Now = func() time.Time { return testBaseTime.Add(3 * time.Hour) }
+			o.Sleep = func(ctx context.Context, d time.Duration) error {
+				if d == m.PollInterval {
+					<-ctx.Done()
+					return ctx.Err()
+				}
+				mu.Lock()
+				delays = append(delays, d)
+				mu.Unlock()
+				select {
+				case failureSeen <- struct{}{}:
+				default:
+				}
+				select {
+				case <-allowRetry:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+		})
+		runCtx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- second.Run(runCtx) }()
+		select {
+		case <-failureSeen:
+		case <-time.After(10 * time.Second):
+			cancel()
+			t.Fatal("timed out waiting for failure before recovery")
+		}
+		failed := readState(t, ctx, env.admin, "acme")
+		if failed.consecutiveFailures != 1 || !failed.lastErrorValid || failed.lastSeq != before.lastSeq {
+			t.Fatalf("caught-up failure state = %+v", failed)
+		}
+		close(allowRetry)
+		waitFor(t, "caught-up recovery clears failure", func() bool {
+			st := readState(t, ctx, env.admin, "acme")
+			return !st.lastErrorValid && st.consecutiveFailures == 0 && st.lastSuccessAt.Time.After(before.lastSuccessAt.Time)
+		})
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("exporter Run: %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("exporter did not stop after recovery")
+		}
+		mu.Lock()
+		gotDelays := append([]time.Duration(nil), delays...)
+		mu.Unlock()
+		if len(gotDelays) < 1 || gotDelays[0] != time.Second {
+			t.Errorf("recovery backoff delays = %v, want first 1s", gotDelays)
+		}
+		after := readState(t, ctx, env.admin, "acme")
+		if after.lastSeq != before.lastSeq || !bytes.Equal(after.lastHash, before.lastHash) ||
+			after.lastManifestKey != before.lastManifestKey || after.lastAnchorKey != before.lastAnchorKey {
+			t.Errorf("recovery changed checkpoint: before=%+v after=%+v", before, after)
+		}
+		if after.lastErrorValid || after.consecutiveFailures != 0 ||
+			!after.lastSuccessAt.Valid || !after.lastAttemptAt.Valid ||
+			!after.lastSuccessAt.Time.After(before.lastSuccessAt.Time) {
+			t.Errorf("recovery did not clear/update failure timestamps: %+v", after)
+		}
+		if got := manifestCount(); got != 1 {
+			t.Errorf("caught-up recovery committed a new manifest: count=%d, want 1", got)
+		}
+	})
 }
 
 func queriesEnsureAndReset(t *testing.T, env *mirrorEnv, org string) error {

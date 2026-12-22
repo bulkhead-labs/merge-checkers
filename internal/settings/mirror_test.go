@@ -70,6 +70,13 @@ func TestS_72_3_MirrorSettingsRejectInvalidValues(t *testing.T) {
 		{"missing region", map[string]string{EnvMirrorS3Endpoint: "https://x", EnvMirrorS3Bucket: "b", EnvSecretsDir: "s", EnvAgeIdentityFile: "i"}, EnvMirrorS3Region},
 		{"missing bucket", map[string]string{EnvMirrorS3Endpoint: "https://x", EnvMirrorS3Region: "r", EnvSecretsDir: "s", EnvAgeIdentityFile: "i"}, EnvMirrorS3Bucket},
 		{"whitespace endpoint", map[string]string{EnvMirrorS3Endpoint: " https://x", EnvMirrorS3Region: "r", EnvMirrorS3Bucket: "b", EnvSecretsDir: "s", EnvAgeIdentityFile: "i"}, EnvMirrorS3Endpoint},
+		{"prefix leading slash", map[string]string{EnvMirrorS3Endpoint: "https://x", EnvMirrorS3Region: "r", EnvMirrorS3Bucket: "b", EnvMirrorS3Prefix: "/mirror", EnvSecretsDir: "s", EnvAgeIdentityFile: "i"}, EnvMirrorS3Prefix},
+		{"prefix trailing slash", map[string]string{EnvMirrorS3Endpoint: "https://x", EnvMirrorS3Region: "r", EnvMirrorS3Bucket: "b", EnvMirrorS3Prefix: "mirror/", EnvSecretsDir: "s", EnvAgeIdentityFile: "i"}, EnvMirrorS3Prefix},
+		{"prefix empty segment", map[string]string{EnvMirrorS3Endpoint: "https://x", EnvMirrorS3Region: "r", EnvMirrorS3Bucket: "b", EnvMirrorS3Prefix: "mirror//prod", EnvSecretsDir: "s", EnvAgeIdentityFile: "i"}, EnvMirrorS3Prefix},
+		{"prefix control char", map[string]string{EnvMirrorS3Endpoint: "https://x", EnvMirrorS3Region: "r", EnvMirrorS3Bucket: "b", EnvMirrorS3Prefix: "mirror/\x01prod", EnvSecretsDir: "s", EnvAgeIdentityFile: "i"}, EnvMirrorS3Prefix},
+		{"prefix invalid utf8", map[string]string{EnvMirrorS3Endpoint: "https://x", EnvMirrorS3Region: "r", EnvMirrorS3Bucket: "b", EnvMirrorS3Prefix: "mirror/\xff", EnvSecretsDir: "s", EnvAgeIdentityFile: "i"}, EnvMirrorS3Prefix},
+		{"prefix traversal segment", map[string]string{EnvMirrorS3Endpoint: "https://x", EnvMirrorS3Region: "r", EnvMirrorS3Bucket: "b", EnvMirrorS3Prefix: "mirror/../prod", EnvSecretsDir: "s", EnvAgeIdentityFile: "i"}, EnvMirrorS3Prefix},
+		{"prefix backslash", map[string]string{EnvMirrorS3Endpoint: "https://x", EnvMirrorS3Region: "r", EnvMirrorS3Bucket: "b", EnvMirrorS3Prefix: `mirror\prod`, EnvSecretsDir: "s", EnvAgeIdentityFile: "i"}, EnvMirrorS3Prefix},
 		{"bad bool", map[string]string{EnvMirrorS3Endpoint: "https://x", EnvMirrorS3Region: "r", EnvMirrorS3Bucket: "b", EnvSecretsDir: "s", EnvAgeIdentityFile: "i", EnvMirrorS3PathStyle: "yes-please"}, EnvMirrorS3PathStyle},
 		{"poll too small", map[string]string{EnvMirrorS3Endpoint: "https://x", EnvMirrorS3Region: "r", EnvMirrorS3Bucket: "b", EnvSecretsDir: "s", EnvAgeIdentityFile: "i", EnvMirrorPollInterval: "999ms"}, EnvMirrorPollInterval},
 		{"poll too large", map[string]string{EnvMirrorS3Endpoint: "https://x", EnvMirrorS3Region: "r", EnvMirrorS3Bucket: "b", EnvSecretsDir: "s", EnvAgeIdentityFile: "i", EnvMirrorPollInterval: "61s"}, EnvMirrorPollInterval},
@@ -125,5 +132,14 @@ func TestS_72_3_MirrorSettingsHaveNoSecretValues(t *testing.T) {
 	}
 	if err := got.Validate(); err != nil {
 		t.Errorf("Validate on loaded settings: %v", err)
+	}
+	// Direct Validate enforces the same prefix rules as LoadMirror.
+	got.S3Prefix = "mirror/"
+	if err := got.Validate(); err == nil || !strings.Contains(err.Error(), EnvMirrorS3Prefix) {
+		t.Errorf("Validate trailing-slash prefix = %v, want %s error", err, EnvMirrorS3Prefix)
+	}
+	got.S3Prefix = "mirror/prod"
+	if err := got.Validate(); err != nil {
+		t.Errorf("Validate valid prefix: %v", err)
 	}
 }

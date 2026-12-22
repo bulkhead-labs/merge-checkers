@@ -32,7 +32,30 @@ import (
 // matching the approved format test vectors.
 const WriterVersion = "mc 0.1.0"
 
-const masterPageSize = 500
+const (
+	masterPageSize        = 500
+	sessionConnectTimeout = 10 * time.Second
+	sessionOpTimeout      = 10 * time.Second
+	// maxOrgRunners caps concurrent per-org dedicated session connections so
+	// the exporter never opens an unbounded number of Postgres connections.
+	maxOrgRunners = 16
+)
+
+// Planning reads only bounded metadata (seq/at/hash/body length), never event
+// bodies. Export streams the exact planned seq range one row at a time.
+const eventsMetaPageSQL = `
+SELECT seq, at, hash, octet_length(body)::bigint
+FROM public.events
+WHERE org_id = $1 AND seq > $2
+ORDER BY seq ASC
+LIMIT $3`
+
+const eventsRangePageSQL = `
+SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+FROM public.events
+WHERE org_id = $1 AND seq > $2 AND seq <= $3
+ORDER BY seq ASC
+LIMIT $4`
 
 // Options configures an Exporter. Pool must connect as mc_mirror (the command
 // boundary enforces the session role); Client carries the prefix-scoped S3
@@ -198,46 +221,132 @@ func (e *Exporter) listOrgs(ctx context.Context) ([]string, error) {
 	return queries.New(tx).ListOrgs(ctx)
 }
 
-// tryLock acquires one dedicated connection and the per-org session advisory
-// lock. If another exporter holds it, the connection is released and ok is
-// false so discovery can retry later.
-func (e *Exporter) tryLock(ctx context.Context, org string) (conn *pgxpool.Conn, ok bool, err error) {
-	conn, err = e.pool.Acquire(ctx)
+func closeSessionConn(conn *pgx.Conn) {
+	if conn == nil || conn.IsClosed() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = conn.Close(ctx)
+}
+
+// maxOrgRunners returns the bounded number of concurrent per-org session
+// connections: the pool's MaxConns capped at maxOrgRunners, and at least one.
+func (e *Exporter) maxOrgRunners() int {
+	n := 1
+	if cfg := e.pool.Config(); cfg != nil {
+		if int(cfg.MaxConns) > n {
+			n = int(cfg.MaxConns)
+		}
+	}
+	if n > maxOrgRunners {
+		n = maxOrgRunners
+	}
+	return n
+}
+
+// tryLock opens a dedicated session connection outside the discovery query
+// pool (using the pool's mc_mirror connection config) and takes the per-org
+// session advisory lock with bounded connect/lock timeouts. If another
+// exporter holds the lock, the dedicated connection is closed and ok is false.
+func (e *Exporter) tryLock(ctx context.Context, org string) (conn *pgx.Conn, ok bool, err error) {
+	cfg := e.pool.Config().ConnConfig.Copy()
+	connectCtx, cancel := context.WithTimeout(ctx, sessionConnectTimeout)
+	conn, err = pgx.ConnectConfig(connectCtx, cfg)
+	cancel()
 	if err != nil {
 		return nil, false, err
 	}
-	if err := conn.QueryRow(ctx,
+	lockCtx, cancelLock := context.WithTimeout(ctx, sessionOpTimeout)
+	defer cancelLock()
+	if err := conn.QueryRow(lockCtx,
 		`SELECT pg_try_advisory_lock(hashtextextended('mc_mirror:' || $1::text, 0))`, org,
 	).Scan(&ok); err != nil {
-		conn.Release()
+		closeSessionConn(conn)
 		return nil, false, err
 	}
 	if !ok {
-		conn.Release()
+		closeSessionConn(conn)
 		return nil, false, nil
 	}
 	return conn, true, nil
 }
 
-func releaseOrgLock(org string, conn *pgxpool.Conn) {
+// releaseOrgLock unlocks the per-org advisory lock and closes the dedicated
+// session connection. Dedicated session connections are never returned to a
+// pool; if pg_advisory_unlock errors or reports false, closing the connection
+// is the required destroy path so a held lock cannot leak into reusable
+// session state.
+func releaseOrgLock(org string, conn *pgx.Conn) {
 	if conn == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_, _ = conn.Exec(ctx, `SELECT pg_advisory_unlock(hashtextextended('mc_mirror:' || $1::text, 0))`, org)
-	conn.Release()
+	if !conn.IsClosed() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		var unlocked bool
+		err := conn.QueryRow(ctx,
+			`SELECT pg_advisory_unlock(hashtextextended('mc_mirror:' || $1::text, 0))`, org,
+		).Scan(&unlocked)
+		cancel()
+		if err != nil || !unlocked {
+			// Fail safe: destroy the session connection so any lock state
+			// cannot be reused; dedicated connections are never pooled.
+			closeSessionConn(conn)
+			return
+		}
+	}
+	closeSessionConn(conn)
 }
 
-// Run discovers orgs and runs one advisory-locked exporter per org until ctx
-// is canceled, returning nil on a clean stop. New orgs are discovered on each
-// poll interval; an org already being handled is skipped, and an org whose
-// lock is held by another process is retried on the next discovery.
+type sessionResult struct {
+	org     string
+	err     error
+	phase   string
+	locked  bool
+	preLock bool
+}
+
+type orgSchedule struct {
+	attempt       int
+	needReconcile bool
+	active        bool
+	pending       bool
+	waiting       bool
+}
+
+// Run discovers orgs and runs short-lived advisory-locked exporter sessions
+// until ctx is canceled, returning nil on a clean stop. Each session uses a
+// dedicated session connection outside the discovery pool and is capped by
+// maxOrgRunners, so discovery and listOrgs always retain pool capacity and
+// every org (including orgs beyond the pool's MaxConns) makes progress. New
+// orgs are discovered on each poll interval; an org already active or
+// sleeping between passes is skipped, and an org whose lock is held by another
+// process is retried on the next discovery.
 func (e *Exporter) Run(ctx context.Context) error {
-	active := make(map[string]bool)
-	done := make(chan string, 64)
+	schedules := make(map[string]*orgSchedule)
+	pending := make([]string, 0)
+	active := 0
+	maxRunners := e.maxOrgRunners()
+	done := make(chan sessionResult, maxRunners+1)
+	wake := make(chan string, 64)
 	var wg sync.WaitGroup
 
+	ensure := func(org string) *orgSchedule {
+		st := schedules[org]
+		if st == nil {
+			st = &orgSchedule{needReconcile: true}
+			schedules[org] = st
+		}
+		return st
+	}
+	enqueue := func(org string) {
+		st := ensure(org)
+		if st.active || st.pending || st.waiting {
+			return
+		}
+		st.pending = true
+		pending = append(pending, org)
+	}
 	discover := func() {
 		orgs, err := e.listOrgs(ctx)
 		if err != nil {
@@ -248,35 +357,79 @@ func (e *Exporter) Run(ctx context.Context) error {
 			return
 		}
 		for _, org := range orgs {
-			if active[org] {
+			enqueue(org)
+		}
+	}
+	spawnSleep := func(org string, delay time.Duration) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := e.sleep(ctx, delay); err != nil {
+				return
+			}
+			select {
+			case wake <- org:
+			case <-ctx.Done():
+			}
+		}()
+	}
+	launch := func() {
+		for active < maxRunners && len(pending) > 0 {
+			org := pending[0]
+			pending = pending[1:]
+			st := ensure(org)
+			st.pending = false
+			if st.active || st.waiting {
 				continue
 			}
-			conn, ok, err := e.tryLock(ctx, org)
-			if err != nil {
-				if ctx.Err() != nil {
-					return
-				}
-				e.logger.Warn("mirror org lock failed", "org", org, "error", sanitizeError(err, "acquire org lock"))
-				continue
-			}
-			if !ok {
-				e.logger.Info("mirror org locked by another exporter", "org", org)
-				continue
-			}
-			active[org] = true
+			st.active = true
+			active++
+			needReconcile := st.needReconcile
 			wg.Add(1)
-			go func(org string, conn *pgxpool.Conn) {
+			go func(org string, needReconcile bool) {
 				defer wg.Done()
-				e.runOrg(ctx, org, conn)
+				res := e.runOrgSession(ctx, org, needReconcile)
 				select {
-				case done <- org:
+				case done <- res:
 				case <-ctx.Done():
 				}
-			}(org, conn)
+			}(org, needReconcile)
 		}
+	}
+	handle := func(res sessionResult) {
+		st := ensure(res.org)
+		if st.active {
+			st.active = false
+			if active > 0 {
+				active--
+			}
+		}
+		if res.locked || res.preLock {
+			// A held lock is retried by the next discovery tick; a lock/connect
+			// error is also left to the discovery tick without recording a
+			// mirror failure against the org's checkpoint.
+			return
+		}
+		if res.err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			st.attempt++
+			st.needReconcile = true
+			st.waiting = true
+			delay := backoffDelay(st.attempt-1, e.jitter())
+			e.logger.Info("mirror retry", "org", res.org, "delay", delay.String())
+			spawnSleep(res.org, delay)
+			return
+		}
+		st.attempt = 0
+		st.needReconcile = false
+		st.waiting = true
+		spawnSleep(res.org, e.settings.PollInterval)
 	}
 
 	discover()
+	launch()
 	ticker := time.NewTicker(e.settings.PollInterval)
 	defer ticker.Stop()
 	for {
@@ -284,10 +437,17 @@ func (e *Exporter) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			wg.Wait()
 			return nil
-		case org := <-done:
-			delete(active, org)
+		case res := <-done:
+			handle(res)
+			launch()
+		case org := <-wake:
+			st := ensure(org)
+			st.waiting = false
+			enqueue(org)
+			launch()
 		case <-ticker.C:
 			discover()
+			launch()
 		}
 	}
 }
@@ -317,105 +477,82 @@ type segmentPlan struct {
 	caughtUp  bool
 }
 
-func (e *Exporter) runOrg(ctx context.Context, org string, conn *pgxpool.Conn) {
+// runOrgSession performs one advisory-locked reconcile/export/healthy pass on
+// a dedicated session connection outside the query pool. The connection is
+// always closed and the advisory lock released on return.
+func (e *Exporter) runOrgSession(ctx context.Context, org string, needReconcile bool) sessionResult {
+	conn, ok, err := e.tryLock(ctx, org)
+	if err != nil {
+		if ctx.Err() == nil {
+			e.logger.Warn("mirror org lock failed", "org", org, "error", sanitizeError(err, "acquire org lock"))
+		}
+		return sessionResult{org: org, err: err, phase: "acquire org lock", preLock: true}
+	}
+	if !ok {
+		e.logger.Info("mirror org locked by another exporter", "org", org)
+		return sessionResult{org: org, locked: true}
+	}
 	defer releaseOrgLock(org, conn)
-	db := conn.Conn()
 	r := &orgRunner{
 		exp:    e,
 		org:    org,
-		db:     db,
+		db:     conn,
 		logger: e.logger,
 	}
-	r.logger.Info("mirror org runner started", "org", org)
-	attempt := 0
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-		if err := queries.New(db).EnsureMirrorState(ctx, org); err == nil {
-			if st, lerr := r.loadState(ctx); lerr == nil {
-				r.state = st
-				break
-			} else {
-				err = lerr
-				r.logStateOnlyFailure(ctx, lerr, "ensure mirror state", attempt)
-				attempt++
-				if !r.sleepBackoff(ctx, attempt-1) {
-					return
-				}
-				continue
-			}
-		} else {
-			if ctx.Err() != nil {
-				return
-			}
-			r.logger.Warn("mirror failure", "org", org, "error", sanitizeError(err, "ensure mirror state"))
-			attempt++
-			if !r.sleepBackoff(ctx, attempt-1) {
-				return
-			}
-			continue
+	if err := r.ensureAndLoad(ctx); err != nil {
+		return r.failSession(ctx, err, "ensure mirror state")
+	}
+	if needReconcile {
+		if err := r.reconcile(ctx); err != nil {
+			return r.failSession(ctx, err, "reconcile")
 		}
 	}
-
-	reconcileNeeded := true
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-		if reconcileNeeded {
-			if err := r.reconcile(ctx); err != nil {
-				if ctx.Err() != nil {
-					return
-				}
-				next, ok := r.handleFailure(ctx, err, "reconcile", attempt)
-				if !ok {
-					return
-				}
-				attempt = next
-				reconcileNeeded = true
-				continue
-			}
-			reconcileNeeded = false
-		}
-		if err := r.exportPass(ctx); err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			next, ok := r.handleFailure(ctx, err, "export", attempt)
-			if !ok {
-				return
-			}
-			attempt = next
-			reconcileNeeded = true
-			continue
-		}
-		attempt = 0
-		if err := e.sleep(ctx, e.settings.PollInterval); err != nil {
-			return
-		}
+	if err := r.exportPass(ctx); err != nil {
+		return r.failSession(ctx, err, "export")
 	}
+	if err := r.markHealthy(ctx); err != nil {
+		return r.failSession(ctx, err, "record healthy state")
+	}
+	return sessionResult{org: org}
 }
 
-func (r *orgRunner) logStateOnlyFailure(ctx context.Context, err error, phase string, attempt int) {
-	msg := sanitizeError(err, phase)
-	r.logger.Warn("mirror failure", "org", r.org, "error", msg)
-	_ = ctx
+func (r *orgRunner) ensureAndLoad(ctx context.Context) error {
+	if err := queries.New(r.db).EnsureMirrorState(ctx, r.org); err != nil {
+		return err
+	}
+	st, err := r.loadState(ctx)
+	if err != nil {
+		return err
+	}
+	r.state = st
+	return nil
 }
 
-func (r *orgRunner) sleepBackoff(ctx context.Context, attempt int) bool {
-	delay := backoffDelay(attempt, r.exp.jitter())
-	if delay < time.Second {
-		delay = time.Second
+// markHealthy records a successful pass (including caught-up passes that
+// commit no new segment) and clears stale failure state while preserving the
+// checkpoint fields.
+func (r *orgRunner) markHealthy(ctx context.Context) error {
+	now := r.exp.now().UTC()
+	rows, err := queries.New(r.db).MarkMirrorHealthy(ctx, queries.MarkMirrorHealthyParams{
+		OrgID:         r.org,
+		LastSuccessAt: pgtype.Timestamptz{Time: now, Valid: true},
+	})
+	if err != nil {
+		return err
 	}
-	if delay > 5*time.Minute {
-		delay = 5 * time.Minute
+	if rows != 1 {
+		return &mirrorError{phase: "record healthy state", detail: "mirror state row missing"}
 	}
-	r.logger.Info("mirror retry", "org", r.org, "delay", delay.String())
-	return r.exp.sleep(ctx, delay) == nil
+	return nil
 }
 
-func (r *orgRunner) handleFailure(ctx context.Context, err error, phase string, attempt int) (int, bool) {
+// failSession records a sanitized failure state (without touching the
+// checkpoint) and logs it; backoff sleep is coordinated by Run after the
+// session connection is released.
+func (r *orgRunner) failSession(ctx context.Context, err error, phase string) sessionResult {
+	if ctx.Err() != nil {
+		return sessionResult{org: r.org, err: err, phase: phase}
+	}
 	msg := sanitizeError(err, phase)
 	r.logger.Warn("mirror failure", "org", r.org, "error", msg)
 	if rerr := queries.New(r.db).RecordMirrorFailure(ctx, queries.RecordMirrorFailureParams{
@@ -423,17 +560,11 @@ func (r *orgRunner) handleFailure(ctx context.Context, err error, phase string, 
 		LastAttemptAt: pgtype.Timestamptz{Time: r.exp.now().UTC(), Valid: true},
 		LastError:     pgtype.Text{String: msg, Valid: true},
 	}); rerr != nil {
-		if ctx.Err() != nil {
-			return attempt, false
+		if ctx.Err() == nil {
+			r.logger.Warn("mirror record failure failed", "org", r.org, "error", sanitizeError(rerr, "record mirror failure"))
 		}
-		r.logger.Warn("mirror record failure failed", "org", r.org, "error", sanitizeError(rerr, "record mirror failure"))
 	}
-	delay := backoffDelay(attempt, r.exp.jitter())
-	r.logger.Info("mirror retry", "org", r.org, "delay", delay.String())
-	if err := r.exp.sleep(ctx, delay); err != nil {
-		return attempt, false
-	}
-	return attempt + 1, true
+	return sessionResult{org: r.org, err: err, phase: phase}
 }
 
 func (r *orgRunner) loadState(ctx context.Context) (mirrorState, error) {
@@ -459,7 +590,14 @@ func (r *orgRunner) formatLimits() format.Limits {
 	}
 }
 
-func (r *orgRunner) readPage(ctx context.Context, cursor int64) ([]queries.Event, queries.EventHead, error) {
+type metaRow struct {
+	seq       int64
+	at        time.Time
+	hash      []byte
+	bodyBytes int64
+}
+
+func (r *orgRunner) readMetaPage(ctx context.Context, cursor int64) ([]metaRow, queries.EventHead, error) {
 	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, queries.EventHead{}, err
@@ -476,15 +614,23 @@ func (r *orgRunner) readPage(ctx context.Context, cursor int64) ([]queries.Event
 	if len(head.Hash) != 32 {
 		return nil, head, &verifyError{reason: events.ReasonHeadMismatch, seq: head.Seq}
 	}
-	rows, err := q.EventsPage(ctx, queries.EventsPageParams{
-		OrgID: r.org,
-		Seq:   cursor,
-		Limit: masterPageSize,
-	})
+	rows, err := tx.Query(ctx, eventsMetaPageSQL, r.org, cursor, masterPageSize)
 	if err != nil {
 		return nil, head, err
 	}
-	return rows, head, nil
+	defer rows.Close()
+	var out []metaRow
+	for rows.Next() {
+		var row metaRow
+		if err := rows.Scan(&row.seq, &row.at, &row.hash, &row.bodyBytes); err != nil {
+			return nil, head, err
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, head, err
+	}
+	return out, head, nil
 }
 
 func verifyHead(org string, cursor int64, prev [32]byte, head queries.EventHead) error {
@@ -560,7 +706,7 @@ func (r *orgRunner) planSegment(ctx context.Context, cursor int64, prev [32]byte
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		rows, head, err := r.readPage(ctx, cursor)
+		rows, head, err := r.readMetaPage(ctx, cursor)
 		if err != nil {
 			return nil, err
 		}
@@ -578,12 +724,15 @@ func (r *orgRunner) planSegment(ctx context.Context, cursor int64, prev [32]byte
 			return r.finalizePlan(plan)
 		}
 		for _, row := range rows {
+			if row.seq != cursor+1 {
+				return nil, &verifyError{reason: events.ReasonSeqGap, seq: cursor + 1}
+			}
 			if plan == nil {
 				openedAt = r.exp.now()
 			} else if r.exp.now().Sub(openedAt) >= r.exp.settings.SegmentMaxOpen {
 				return r.finalizePlan(plan)
 			}
-			bodyLen := int64(len(row.Body))
+			bodyLen := row.bodyBytes
 			if plan == nil && bodyLen > r.exp.settings.SegmentMaxBytes {
 				return nil, &mirrorError{phase: "segment limits", detail: "single event exceeds segment byte limit"}
 			}
@@ -592,21 +741,21 @@ func (r *orgRunner) planSegment(ctx context.Context, cursor int64, prev [32]byte
 			}
 			if plan == nil {
 				plan = &segmentPlan{
-					firstSeq: row.Seq,
-					firstAt:  row.At.UTC(),
+					firstSeq: row.seq,
+					firstAt:  row.at.UTC(),
 				}
 			}
-			plan.lastSeq = row.Seq
-			plan.lastAt = row.At.UTC()
+			plan.lastSeq = row.seq
+			plan.lastAt = row.at.UTC()
 			plan.bodyBytes += bodyLen
 			plan.count++
-			if len(row.Hash) == 32 {
-				copy(lastHash[:], row.Hash)
+			if len(row.hash) == 32 {
+				copy(lastHash[:], row.hash)
 				haveLastHash = true
 			} else {
 				haveLastHash = false
 			}
-			cursor = row.Seq
+			cursor = row.seq
 		}
 		if len(rows) < masterPageSize {
 			if err := verifyPlanHead(plan, lastHash, haveLastHash, head); err != nil {
@@ -614,6 +763,65 @@ func (r *orgRunner) planSegment(ctx context.Context, cursor int64, prev [32]byte
 			}
 			plan.caughtUp = true
 			return r.finalizePlan(plan)
+		}
+	}
+}
+
+// streamEventRange streams the exact planned seq range (cursor, lastSeq] one
+// page and one row at a time from repeatable-read, read-only snapshots,
+// invoking fn per row without materializing a full page (and never holding
+// more than one event body). The upper seq bound is part of the query so a
+// plan can never widen or read past its planned last_seq; missing rows fail
+// closed as tail_truncated.
+func (r *orgRunner) streamEventRange(ctx context.Context, cursor, lastSeq int64, fn func(queries.Event) error) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if cursor >= lastSeq {
+			return nil
+		}
+		tx, err := r.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, eventsRangePageSQL, r.org, cursor, lastSeq, masterPageSize)
+		if err != nil {
+			_ = tx.Rollback(context.Background())
+			return err
+		}
+		pageRows := 0
+		for rows.Next() {
+			var row queries.Event
+			if err := rows.Scan(
+				&row.OrgID, &row.Seq, &row.At, &row.Type, &row.Actor, &row.Subject,
+				&row.Writer, &row.Body, &row.PrevHash, &row.Hash,
+			); err != nil {
+				rows.Close()
+				_ = tx.Rollback(context.Background())
+				return err
+			}
+			pageRows++
+			if err := fn(row); err != nil {
+				rows.Close()
+				_ = tx.Rollback(context.Background())
+				return err
+			}
+			if row.Seq > cursor {
+				cursor = row.Seq
+			}
+		}
+		rowErr := rows.Err()
+		rows.Close()
+		_ = tx.Rollback(context.Background())
+		if rowErr != nil {
+			return rowErr
+		}
+		if pageRows == 0 {
+			return &verifyError{reason: events.ReasonTailTruncated, seq: cursor + 1}
+		}
+		if pageRows < masterPageSize && cursor < lastSeq {
+			return &verifyError{reason: events.ReasonTailTruncated, seq: cursor + 1}
 		}
 	}
 }
@@ -663,42 +871,33 @@ func (r *orgRunner) exportSegment(ctx context.Context, plan *segmentPlan) (err e
 
 	cursor := r.state.lastSeq
 	prev := r.state.lastHash
-	for cursor < plan.lastSeq {
+	if err := r.streamEventRange(ctx, cursor, plan.lastSeq, func(row queries.Event) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		rows, _, err := r.readPage(ctx, cursor)
-		if err != nil {
+		expected := cursor + 1
+		ev, reason := events.VerifyRow(row, r.org, expected, prev)
+		if reason != "" {
+			bad := expected
+			if reason != events.ReasonSeqGap {
+				bad = row.Seq
+			}
+			return &verifyError{reason: reason, seq: bad}
+		}
+		if ev.Writer != "mc_app" && ev.Writer != "mc_signer" {
+			return &verifyError{reason: events.ReasonColumnMismatch, seq: ev.Seq}
+		}
+		if ev.Seq > plan.lastSeq {
+			return &verifyError{reason: events.ReasonSeqGap, seq: plan.lastSeq + 1}
+		}
+		if err := segWriter.WriteEvent(ev); err != nil {
 			return err
 		}
-		if len(rows) == 0 {
-			return &verifyError{reason: events.ReasonTailTruncated, seq: cursor + 1}
-		}
-		for _, row := range rows {
-			if cursor >= plan.lastSeq {
-				break
-			}
-			expected := cursor + 1
-			ev, reason := events.VerifyRow(row, r.org, expected, prev)
-			if reason != "" {
-				bad := expected
-				if reason != events.ReasonSeqGap {
-					bad = row.Seq
-				}
-				return &verifyError{reason: reason, seq: bad}
-			}
-			if ev.Writer != "mc_app" && ev.Writer != "mc_signer" {
-				return &verifyError{reason: events.ReasonColumnMismatch, seq: ev.Seq}
-			}
-			if ev.Seq > plan.lastSeq {
-				return &verifyError{reason: events.ReasonSeqGap, seq: plan.lastSeq + 1}
-			}
-			if err := segWriter.WriteEvent(ev); err != nil {
-				return err
-			}
-			cursor = ev.Seq
-			prev = ev.Hash
-		}
+		cursor = ev.Seq
+		prev = ev.Hash
+		return nil
+	}); err != nil {
+		return err
 	}
 	if cursor != plan.lastSeq {
 		return &verifyError{reason: events.ReasonTailTruncated, seq: cursor + 1}

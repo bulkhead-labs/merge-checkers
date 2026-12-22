@@ -85,6 +85,28 @@ func (q *Queries) GetMirrorState(ctx context.Context, orgID string) (MirrorState
 	return i, err
 }
 
+const markMirrorHealthy = `-- name: MarkMirrorHealthy :execrows
+UPDATE public.mirror_state
+SET last_success_at = $2,
+    last_attempt_at = $2,
+    last_error = NULL,
+    consecutive_failures = 0
+WHERE org_id = $1
+`
+
+type MarkMirrorHealthyParams struct {
+	OrgID         string
+	LastSuccessAt pgtype.Timestamptz
+}
+
+func (q *Queries) MarkMirrorHealthy(ctx context.Context, arg MarkMirrorHealthyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markMirrorHealthy, arg.OrgID, arg.LastSuccessAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const recordMirrorFailure = `-- name: RecordMirrorFailure :exec
 UPDATE public.mirror_state
 SET last_attempt_at = $2,
