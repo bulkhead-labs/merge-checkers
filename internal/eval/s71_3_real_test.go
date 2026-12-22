@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -307,6 +308,7 @@ func TestS_71_3_RealModeCapped(t *testing.T) {
 				case <-time.After(2 * time.Second):
 				}
 			case 9:
+				w.Header().Set("Content-Length", strconv.Itoa(models.MaxResponseBytes+100))
 				_, _ = w.Write([]byte(strings.Repeat("a", models.MaxResponseBytes+100)))
 			default:
 				t.Errorf("unexpected model call %d", call)

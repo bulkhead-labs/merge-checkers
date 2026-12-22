@@ -191,7 +191,6 @@ func TestS_54_3_DevStackLocalhostBootstrapInviteOnlyStdoutAndRestart(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
 	var rpID, origin string
 	if err := pool.QueryRow(ctx, `SELECT rp_id, origin FROM public.gate_rp WHERE org_id='local'`).Scan(&rpID, &origin); err != nil {
 		t.Fatalf("load local gate_rp: %v", err)
@@ -222,20 +221,33 @@ func TestS_54_3_DevStackLocalhostBootstrapInviteOnlyStdoutAndRestart(t *testing.
 	// Give pg's asynchronous WAL writer (fsync=off, synchronous_commit=off in
 	// the dev/test cluster) time to flush the bootstrap commits before the
 	// hard kill, as the existing crash-restart e2e tests do.
+	pool.Close()
 	time.Sleep(800 * time.Millisecond)
 	st.Kill9()
 	st.Restart(t)
 	if again := st.InviteURL(); again != "" {
 		t.Errorf("restart printed invite_url %q, want none on initialized stack", again)
 	}
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM public.enroll_invites WHERE org_id='local'`).Scan(&invites); err != nil {
+	postSF := st.File()
+	postCtx, postCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer postCancel()
+	postDSN, err := store.DSNAs(postSF.DatabaseURL, store.RoleApp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	postPool, err := pgxpool.New(postCtx, postDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer postPool.Close()
+	if err := postPool.QueryRow(postCtx, `SELECT count(*) FROM public.enroll_invites WHERE org_id='local'`).Scan(&invites); err != nil {
 		t.Fatal(err)
 	}
 	if invites != 1 {
 		t.Errorf("restart created invites = %d, want 1", invites)
 	}
 	var rpEvents int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM public.events WHERE org_id='local' AND type=$1`, facts.TypeGateRPConfigured).Scan(&rpEvents); err != nil {
+	if err := postPool.QueryRow(postCtx, `SELECT count(*) FROM public.events WHERE org_id='local' AND type=$1`, facts.TypeGateRPConfigured).Scan(&rpEvents); err != nil {
 		t.Fatal(err)
 	}
 	if rpEvents != 1 {
