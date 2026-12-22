@@ -220,8 +220,9 @@ func TestS_10_5_EnsureRolesIdempotentAndStrict(t *testing.T) {
 	owner := roleName("owner")
 	app := roleName("app")
 	signer := roleName("signer")
-	roles := store.Roles{Owner: owner, App: app, Signer: signer}
-	cleanup = append(cleanup, owner, app, signer)
+	mirror := roleName("mirror")
+	roles := store.Roles{Owner: owner, App: app, Signer: signer, Mirror: mirror}
+	cleanup = append(cleanup, owner, app, signer, mirror)
 	if err := withAdminConn(ctx, t, pool, func(c *pgx.Conn) error {
 		return store.EnsureRolesNamed(ctx, c, roles)
 	}); err != nil {
@@ -232,7 +233,7 @@ func TestS_10_5_EnsureRolesIdempotentAndStrict(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("EnsureRolesNamed second run: %v", err)
 	}
-	for _, name := range []string{owner, app, signer} {
+	for _, name := range []string{owner, app, signer, mirror} {
 		var super, createRole, createDB, replication, bypass, canLogin bool
 		if err := pool.QueryRow(ctx, `
 			SELECT rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, rolcanlogin
@@ -248,7 +249,7 @@ func TestS_10_5_EnsureRolesIdempotentAndStrict(t *testing.T) {
 
 	bad := roleName("bad")
 	create(bad, " LOGIN CREATEDB")
-	badRoles := store.Roles{Owner: roleName("badowner"), App: bad, Signer: roleName("badsigner")}
+	badRoles := store.Roles{Owner: roleName("badowner"), App: bad, Signer: roleName("badsigner"), Mirror: roleName("badmirror")}
 	if err := withAdminConn(ctx, t, pool, func(c *pgx.Conn) error {
 		return store.EnsureRolesNamed(ctx, c, badRoles)
 	}); err == nil {
@@ -269,7 +270,7 @@ func TestS_10_5_EnsureRolesIdempotentAndStrict(t *testing.T) {
 	if _, err := pool.Exec(ctx, "GRANT "+store.RoleOwner+" TO "+pgx.Identifier{member}.Sanitize()); err != nil {
 		t.Fatalf("grant mc_owner to scratch role: %v", err)
 	}
-	memberRoles := store.Roles{Owner: store.RoleOwner, App: member, Signer: roleName("memsigner")}
+	memberRoles := store.Roles{Owner: store.RoleOwner, App: member, Signer: roleName("memsigner"), Mirror: roleName("memmirror")}
 	if err := withAdminConn(ctx, t, pool, func(c *pgx.Conn) error {
 		return store.EnsureRolesNamed(ctx, c, memberRoles)
 	}); err == nil {
@@ -278,7 +279,7 @@ func TestS_10_5_EnsureRolesIdempotentAndStrict(t *testing.T) {
 
 	repl := roleName("repl")
 	create(repl, " LOGIN REPLICATION")
-	replRoles := store.Roles{Owner: roleName("replowner"), App: repl, Signer: roleName("replsigner")}
+	replRoles := store.Roles{Owner: roleName("replowner"), App: repl, Signer: roleName("replsigner"), Mirror: roleName("replmirror")}
 	if err := withAdminConn(ctx, t, pool, func(c *pgx.Conn) error {
 		return store.EnsureRolesNamed(ctx, c, replRoles)
 	}); err == nil {
@@ -292,7 +293,7 @@ func TestS_10_5_EnsureRolesIdempotentAndStrict(t *testing.T) {
 	if _, err := pool.Exec(ctx, "GRANT pg_write_all_data TO "+pgx.Identifier{privMember}.Sanitize()); err != nil {
 		t.Fatalf("grant pg_write_all_data to scratch role: %v", err)
 	}
-	privRoles := store.Roles{Owner: roleName("privowner"), App: privMember, Signer: roleName("privsigner")}
+	privRoles := store.Roles{Owner: roleName("privowner"), App: privMember, Signer: roleName("privsigner"), Mirror: roleName("privmirror")}
 	if err := withAdminConn(ctx, t, pool, func(c *pgx.Conn) error {
 		return store.EnsureRolesNamed(ctx, c, privRoles)
 	}); err == nil {
@@ -321,7 +322,7 @@ func TestS_10_5_EnsureRolesIdempotentAndStrict(t *testing.T) {
 			); err != nil {
 				t.Fatalf("grant %s to %s: %v", granted, member, err)
 			}
-			roles := store.Roles{Owner: roleName("crossowner"), App: member, Signer: granted}
+			roles := store.Roles{Owner: roleName("crossowner"), App: member, Signer: granted, Mirror: roleName("crossmirror")}
 			if tc.name == "signer-member-of-app" {
 				roles.App, roles.Signer = granted, member
 			}

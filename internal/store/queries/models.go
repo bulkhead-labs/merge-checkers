@@ -174,6 +174,18 @@ type GateRp struct {
 	At     time.Time
 }
 
+type MirrorState struct {
+	OrgID               string
+	LastSeq             int64
+	LastHash            []byte
+	LastManifestKey     pgtype.Text
+	LastAnchorKey       pgtype.Text
+	LastSuccessAt       pgtype.Timestamptz
+	LastAttemptAt       pgtype.Timestamptz
+	LastError           pgtype.Text
+	ConsecutiveFailures int32
+}
+
 type NonceUse struct {
 	OrgID        string
 	CredentialID string

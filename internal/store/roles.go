@@ -16,17 +16,19 @@ const (
 	RoleOwner  = "mc_owner"
 	RoleApp    = "mc_app"
 	RoleSigner = "mc_signer"
+	RoleMirror = "mc_mirror"
 )
 
-// Roles names the three database roles.
+// Roles names the four database roles.
 type Roles struct {
 	Owner  string
 	App    string
 	Signer string
+	Mirror string
 }
 
 // DefaultRoles are the roles the migrations expect.
-var DefaultRoles = Roles{Owner: RoleOwner, App: RoleApp, Signer: RoleSigner}
+var DefaultRoles = Roles{Owner: RoleOwner, App: RoleApp, Signer: RoleSigner, Mirror: RoleMirror}
 
 // EnsureRoles creates the default roles if missing and fails closed if an
 // existing role has dangerous attributes or belongs to any other role.
@@ -37,13 +39,14 @@ func EnsureRoles(ctx context.Context, conn *pgx.Conn) error {
 // EnsureRolesNamed is EnsureRoles with explicit role names, used by tests on
 // a scratch role so the shared cluster is not affected.
 func EnsureRolesNamed(ctx context.Context, conn *pgx.Conn, roles Roles) error {
-	names := []string{roles.Owner, roles.App, roles.Signer}
+	names := []string{roles.Owner, roles.App, roles.Signer, roles.Mirror}
 	for _, name := range names {
 		if name == "" || len(name) > 63 || !utf8.ValidString(name) || strings.ContainsRune(name, 0) {
 			return fmt.Errorf("store: invalid role name %q", name)
 		}
 	}
-	if roles.Owner == roles.App || roles.Owner == roles.Signer || roles.App == roles.Signer {
+	if roles.Owner == roles.App || roles.Owner == roles.Signer || roles.Owner == roles.Mirror ||
+		roles.App == roles.Signer || roles.App == roles.Mirror || roles.Signer == roles.Mirror {
 		return fmt.Errorf("store: role names must be distinct: %+v", roles)
 	}
 

@@ -21,7 +21,7 @@ func TestS_111_8_S3DocsStatusChangelogAndIsolation(t *testing.T) {
 		"stdlib SigV4 S3 client + loopback fake S3 test double built (#111)",
 		"S3 SigV4 client",
 		"loopback fake S3",
-		"exporter/verify/deploy remain",
+		"verify/deploy remain",
 		"Slice 1 is built in #111",
 		"#111 built slice 1",
 		"M4 mirror slice 1 built",
@@ -155,9 +155,6 @@ func TestS_111_8_S3DocsStatusChangelogAndIsolation(t *testing.T) {
 			}
 			if !inS3 && strings.HasPrefix(imp, module+"internal/s3/s3fake") {
 				t.Errorf("%s imports tests-only s3fake", rel)
-			}
-			if strings.HasPrefix(rel, "cmd/mc/") && strings.HasPrefix(imp, module+"internal/s3") {
-				t.Errorf("%s imports s3 package before the mirror CLI wiring issue", rel)
 			}
 		}
 		if inS3 && !strings.HasSuffix(rel, "doc.go") {
