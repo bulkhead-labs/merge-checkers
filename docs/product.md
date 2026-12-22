@@ -287,6 +287,7 @@ JSON format. Slack comes built in for v0.1; PagerDuty and email follow.
 | Merge freeze on or off (v0.2) | Everything is held, or flowing again |
 | Drift | Ruleset edited, check unpinned, bypass added, App suspended or uninstalled |
 | Silence | The watcher stopped hearing the heartbeat |
+| Mirror lag | The off-host event-log mirror is behind, unreachable, or failed verification |
 | Repeated tries | A PR went deny, deny, then pass |
 
 ## Evals
