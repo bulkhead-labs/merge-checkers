@@ -1,0 +1,173 @@
+# Optional standalone overlay for the off-host event-log mirror
+# (docs/runbooks/event-log-mirror.md and docs/spec/event-log-mirror.md).
+#
+# This file is never part of the default compose stack, `mc dev`, `make check`
+# or `make e2e`. It has two opt-in profiles:
+#
+#   mirror-e2e  Local/e2e test stack: a pinned MinIO-compatible Silo object
+#               store (HTTPS, object lock/versioning, internal network only,
+#               no published ports) and a pinned ClickHouse server (internal
+#               network only, no published ports). The e2e opens a host
+#               loopback-only forwarder for host-side commands. Credentials are
+#               per-run ephemeral and are never committed; `make e2e-mirror`
+#               creates and removes them under .mc/mirror-e2e/<run>/.
+#
+#   mirror      Optional production wiring example for the future self-host
+#               compose: the pinned, signed `mc` image running `mc mirror` with
+#               no published ports, read-only rootfs, non-root, dropped
+#               capabilities, no-new-privileges and only non-secret env.
+#               Mounts only secrets/mirror.sops.yaml and its 0600 age identity
+#               (never mirror-read.sops.yaml, model keys or GitHub keys).
+#
+# Network rules (docs/technical-design.md Deployment -> Network rules):
+#   - every network is internal: true except the existing Caddy ingress and
+#     egress edges; here both mirror-internal and mirror-e2e-internal are
+#     internal: true;
+#   - object-store and clickhouse attach only to mirror-e2e-internal and
+#     publish no ports at all (Docker does not publish ports from internal-only
+#     networks; the e2e test opens a loopback-only host forwarder 127.0.0.1:<port>
+#     to the store's internal container address for host `mc mirror`/verify/doctor);
+#   - the mirror service attaches only to mirror-internal (Postgres backend,
+#     internal only) and mirror-egress (the operator's egress-proxy network);
+#     its allowlist is only the configured S3 endpoint host:443, and the
+#     egress proxy refuses metadata/link-local (169.254.0.0/16) addresses,
+#     wildcards and plain HTTP.
+
+services:
+  object-store:
+    profiles: ["mirror-e2e"]
+    # Approved pinned image (2026-12-22): pgsty/silo RELEASE.2026-12-16T00-00-00Z,
+    # AGPL-3.0-or-later maintained MinIO-compatible fork. Never tag-only/latest.
+    image: pgsty/silo:RELEASE.2026-12-16T00-00-00Z@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
+    command: ["server", "--certs-dir", "/certs", "--address", ":9000", "/data"]
+    env_file:
+      - ${MC_MIRROR_E2E_ADMIN_ENV_FILE:-.mc/mirror-e2e/admin.env}
+    environment:
+      MINIO_BROWSER: "off"
+      MINIO_UPDATE: "off"
+    volumes:
+      - mirror-e2e-store-data:/data
+      - ${MC_MIRROR_E2E_RUN_DIR:-.mc/mirror-e2e/run}/certs:/certs:ro
+    # No published ports: the profile network is internal-only. The e2e
+    # opens a loopback-only host forwarder to this container's internal
+    # address for host-side `mc mirror`, `mc audit verify --mirror` and
+    # `mc doctor --host`; there is no published console port.
+    networks:
+      mirror-e2e-internal:
+        aliases:
+          # Matches the server certificate SAN and the ClickHouse named
+          # collection URL (https://silo:9000/...).
+          - silo
+    mem_limit: 512m
+    pids_limit: 256
+    read_only: false
+    tmpfs:
+      - /tmp:size=32m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: "no"
+
+  clickhouse:
+    profiles: ["mirror-e2e"]
+    # Approved pinned image (2026-12-22): ClickHouse 25.8 LTS, Apache-2.0.
+    image: clickhouse/clickhouse-server:25.8.33.6@sha256:0152dd511befe6a2c2ef53e930726179669b08116da78500b37c51c96ff5ee77
+    environment:
+      # The container entrypoint drops to the `clickhouse` user (uid 101).
+      CLICKHOUSE_DO_NOT_CHOWN: "0"
+    volumes:
+      - mirror-e2e-clickhouse-data:/var/lib/clickhouse
+      - ${MC_MIRROR_E2E_RUN_DIR:-.mc/mirror-e2e/run}/certs/ca.crt:/certs/ca.crt:ro
+      # Mode-0600 read-only per-run config files, owned by the clickhouse uid
+      # inside the container (mirror-read credentials live only in the named
+      # collection; strict TLS uses the per-run test CA, never verificationMode=none).
+      - ${MC_MIRROR_E2E_RUN_DIR:-.mc/mirror-e2e/run}/clickhouse/config.d/90-mc-named-collections.xml:/etc/clickhouse-server/config.d/90-mc-named-collections.xml:ro
+      - ${MC_MIRROR_E2E_RUN_DIR:-.mc/mirror-e2e/run}/clickhouse/config.d/91-mc-openssl.xml:/etc/clickhouse-server/config.d/91-mc-openssl.xml:ro
+      - ${MC_MIRROR_E2E_RUN_DIR:-.mc/mirror-e2e/run}/clickhouse/config.d/92-mc-memory.xml:/etc/clickhouse-server/config.d/92-mc-memory.xml:ro
+    # No published ports: ClickHouse is reached only by `docker compose exec`
+    # inside the internal-only network.
+    networks:
+      - mirror-e2e-internal
+    mem_limit: 1g
+    # ClickHouse spawns many background-pool threads; a low pids cap crashes
+    # it after startup, so keep a bounded but sufficient limit.
+    pids_limit: 4096
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      # Minimal capabilities for the official entrypoint to chown its data
+      # volume and drop to the clickhouse user; nothing else is granted.
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    restart: "no"
+
+  mirror:
+    profiles: ["mirror"]
+    # One signed `mc` image pinned by digest (M4 deploy image task); supplied by
+    # the operator. Never tag-only/latest.
+    image: ${MC_IMAGE:?set MC_IMAGE to the pinned mc image@sha256:...}
+    command: ["mirror"]
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 256
+    restart: unless-stopped
+    # Non-secret settings only. Credentials live in the sealed SOPS file and
+    # are loaded through MC_SECRETS_DIR/MC_AGE_IDENTITY_FILE; never put
+    # secret values in this environment block or in .env.
+    environment:
+      MC_DATABASE_URL: ${MC_DATABASE_URL:?set MC_DATABASE_URL to the internal Postgres DSN as mc_mirror without a password}
+      MC_MIRROR_S3_ENDPOINT: ${MC_MIRROR_S3_ENDPOINT:?set MC_MIRROR_S3_ENDPOINT to the HTTPS S3 endpoint}
+      MC_MIRROR_S3_REGION: ${MC_MIRROR_S3_REGION:?set MC_MIRROR_S3_REGION to the SigV4 region}
+      MC_MIRROR_S3_BUCKET: ${MC_MIRROR_S3_BUCKET:?set MC_MIRROR_S3_BUCKET to the bucket name}
+      MC_MIRROR_S3_PREFIX: ${MC_MIRROR_S3_PREFIX:-}
+      MC_MIRROR_S3_PATH_STYLE: ${MC_MIRROR_S3_PATH_STYLE:-true}
+      MC_MIRROR_POLL_INTERVAL: ${MC_MIRROR_POLL_INTERVAL:-2s}
+      MC_MIRROR_SEGMENT_MAX_EVENTS: ${MC_MIRROR_SEGMENT_MAX_EVENTS:-10000}
+      MC_MIRROR_SEGMENT_MAX_BYTES: ${MC_MIRROR_SEGMENT_MAX_BYTES:-67108864}
+      MC_MIRROR_SEGMENT_MAX_OPEN: ${MC_MIRROR_SEGMENT_MAX_OPEN:-5m}
+      MC_MIRROR_ROW_GROUP_MAX_ROWS: ${MC_MIRROR_ROW_GROUP_MAX_ROWS:-2000}
+      MC_MIRROR_ROW_GROUP_MAX_BYTES: ${MC_MIRROR_ROW_GROUP_MAX_BYTES:-4194304}
+      MC_MIRROR_PART_BYTES: ${MC_MIRROR_PART_BYTES:-8388608}
+      MC_MIRROR_ALERT_FAILURES: ${MC_MIRROR_ALERT_FAILURES:-3}
+      MC_MIRROR_ALERT_LAG: ${MC_MIRROR_ALERT_LAG:-5m}
+      MC_SECRETS_DIR: /run/mc/secrets
+      MC_AGE_IDENTITY_FILE: /run/mc/keys/mirror.agekey
+      SSL_CERT_FILE: /run/mc/ca/ca-bundle.pem
+    volumes:
+      # Only mirror.sops.yaml and its 0600 age identity. Never mount
+      # mirror-read.sops.yaml, model keys or GitHub App keys into this service.
+      - ${MC_MIRROR_SECRETS_DIR:?set MC_MIRROR_SECRETS_DIR to the directory holding mirror.sops.yaml}/mirror.sops.yaml:/run/mc/secrets/mirror.sops.yaml:ro
+      - ${MC_MIRROR_AGE_IDENTITY_FILE:?set MC_MIRROR_AGE_IDENTITY_FILE to the 0600 age identity file}:/run/mc/keys/mirror.agekey:ro
+      - ${MC_MIRROR_CA_BUNDLE:-/etc/ssl/certs/ca-certificates.crt}:/run/mc/ca/ca-bundle.pem:ro
+    # No published ports and no inbound listener. mirror-internal is the
+    # internal Postgres backend network; mirror-egress is the operator's
+    # egress-proxy network (only the S3 endpoint host:443 is allowed).
+    networks:
+      - mirror-internal
+      - mirror-egress
+
+volumes:
+  mirror-e2e-store-data:
+  mirror-e2e-clickhouse-data:
+
+networks:
+  mirror-e2e-internal:
+    internal: true
+  mirror-internal:
+    internal: true
+  mirror-egress:
+    external: true
+    name: ${MC_MIRROR_EGRESS_NETWORK:-mc-egress}

@@ -271,8 +271,8 @@ func TestS_34_4_NoExtraJobsMatrixOrSchedule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read .github/workflows: %v", err)
 	}
-	if len(names) != 1 || names[0] != "ci.yml" {
-		t.Errorf(".github/workflows = %v, want only ci.yml", names)
+	if len(names) != 2 || names[0] != "ci.yml" || names[1] != "mirror-e2e.yml" {
+		t.Errorf(".github/workflows = %v, want ci.yml and optional manual-only mirror-e2e.yml", names)
 	}
 }
 

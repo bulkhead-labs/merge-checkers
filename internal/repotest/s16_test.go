@@ -44,6 +44,21 @@ func TestS_16_5_CheckDoesNotRunE2E(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil {
+			return relErr
+		}
+		slash := filepath.ToSlash(rel)
+		if strings.HasPrefix(slash, "e2e/mirror/") {
+			if slash == "e2e/mirror/doc.go" {
+				if strings.Contains(string(data), "//go:build") {
+					t.Errorf("%s must stay untagged so go test ./... sees an empty package", path)
+				}
+			} else if !regexp.MustCompile(`(?m)^//go:build mirrore2e$`).Match(data) {
+				t.Errorf("%s does not carry //go:build mirrore2e", path)
+			}
+			return nil
+		}
 		if !e2eTagOnly.Match(data) {
 			t.Errorf("%s does not carry //go:build e2e", path)
 		}

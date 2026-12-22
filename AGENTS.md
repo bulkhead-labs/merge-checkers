@@ -149,6 +149,23 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   `.mc/e2e-artifacts/` after a secret scan; raw Playwright `test-results/`,
   reports, browser profiles and traces are never copied, and keys, sealed
   secrets, control tokens and Postgres data are never copied.
+- `make e2e-mirror` runs the optional full event-log mirror e2e (pinned
+  `pgsty/silo` MinIO-compatible object store + pinned `pgsty/mc` client +
+  pinned ClickHouse; Docker required, never part of `make check`, `make e2e`
+  or `mc dev`). Run it locally as `mc-heavy make e2e-mirror` (one heavy job,
+  `TMPDIR=/var/tmp`, `MemAvailable >= 2 GiB`; `scripts/mirror-e2e.sh` prints
+  the lock reminder and refuses low memory). It drives real bucket
+  init/versioning/object-lock Compliance 365d, IAM/WORM denials, a real dev
+  stack flow, `mc mirror` backfill, `mc audit verify --mirror`,
+  `mc doctor --host`, ClickHouse `s3()` load/queries and an object-store
+  outage/catch-up + incremental load. State lives under `.mc/mirror-e2e/<run>`
+  (mode 0700, created and removed per run); only allowlisted, secret-scanned
+  evidence is kept under `.mc/e2e-artifacts/mirror-<run>/` (never SOPS files,
+  age keys, CA private keys, compose env, ClickHouse config or raw env; never
+  `/tmp`). Compose overlay `deploy/compose/compose.mirror.yaml`, policies
+  `deploy/mirror/policies/*.json`, runbook
+  `docs/runbooks/event-log-mirror.md`; optional workflow_dispatch-only
+  `.github/workflows/mirror-e2e.yml`.
 - Milestones M1 to M7 on GitHub follow the build order in the technical
   design.
 - This file is the single source of rules. Harness-specific files (such as

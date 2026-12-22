@@ -860,16 +860,21 @@ this repository):
     <url>https://&lt;s3-endpoint&gt;/&lt;bucket&gt;/v1/orgs/&lt;org_sha256&gt;/segments/date=*/*.parquet</url>
     <access_key_id>&lt;read-access-key-id&gt;</access_key_id>
     <secret_access_key>&lt;read-secret-access-key&gt;</secret_access_key>
-    <region>&lt;region&gt;</region>
   </mc_mirror_read>
 </named_collections>
 ```
 
+ClickHouse 25.8 named collections accept `url`, `access_key_id` and
+`secret_access_key` (region is not a named-collection key on the pinned
+server; use the provider's default SigV4 region for path-style MinIO/Silo).
 Use an explicit wildcard/glob (for example `segments/date=*/*.parquet` or
 `segments/**/*.parquet`), not a trailing `segments/` prefix: ClickHouse `s3()`
-reads multiple objects via glob matching. The pinned ClickHouse + MinIO e2e
-pipeline below validates this named-collection/glob form against real MinIO
-object-lock storage.
+reads multiple objects via glob matching. When the glob contains Hive-style
+`date=.../` path components but the Parquet schema has no `date` column, add
+`SETTINGS use_hive_partitioning = 0` to the load query (or `SET
+use_hive_partitioning = 0` in the same session); the pinned ClickHouse +
+MinIO-compatible e2e pipeline below validates this named-collection/glob form
+against real object-lock storage.
 
 Exact table DDL (MergeTree partitioned by month, ordered by `(org, seq)`):
 
@@ -895,7 +900,8 @@ Load with `s3()` using the named collection (credentials never appear in SQL):
 ```sql
 INSERT INTO mc_events
 SELECT org, seq, at, type, actor, subject, writer, prev_hash, hash, body
-FROM s3(mc_mirror_read, format = 'Parquet');
+FROM s3(mc_mirror_read, format = 'Parquet')
+SETTINGS use_hive_partitioning = 0;
 ```
 
 If loading a glob that may include orphan/duplicate segments, use a
@@ -910,7 +916,8 @@ ORDER BY (org, seq);
 
 INSERT INTO mc_events_dedup
 SELECT org, seq, at, type, actor, subject, writer, prev_hash, hash, body
-FROM s3(mc_mirror_read, format = 'Parquet');
+FROM s3(mc_mirror_read, format = 'Parquet')
+SETTINGS use_hive_partitioning = 0;
 ```
 
 Exact verification/query examples:
@@ -1024,65 +1031,95 @@ microseconds and should be used when exact fractional time matters.
 
 ## MinIO + ClickHouse full end-to-end pipeline (optional, M4)
 
-**Required full pipeline** (accepted by Abdul on #72, implemented in M4, usable
-locally and by others): MinIO is the local S3-compatible object-lock/versioning
-replica with one-shot bucket init (object lock/versioning enabled, bucket
-default retention Compliance 365 days, prefix-scoped mirror/read identities),
-the mirror writes real Parquet segments/manifests/anchors to it, `mc audit
-verify --mirror` verifies them, and a real ClickHouse instance loads and
-queries the mirrored Parquet through `s3()`. This pipeline is optional to run
-and is **not** part of the no-Docker `mc dev` default: `mc dev` keeps its
-existing Postgres/ghfake/roles stack, `make check` stays Docker-free (in-process
-fake S3), and the full e2e runs locally and in M4 Actions/nightly.
+**Required full pipeline** (accepted by Abdul on #72, implemented in the M4
+deployment slice; usable locally and by others): a MinIO-compatible
+object-lock/versioning replica with one-shot bucket init (object lock/versioning
+enabled, bucket default retention Compliance 365 days, prefix-scoped
+mirror/read identities), the mirror writes real Parquet
+segments/manifests/anchors to it, `mc audit verify --mirror` verifies them, and
+a real ClickHouse instance loads and queries the mirrored Parquet through
+`s3()`. This pipeline is optional to run and is **not** part of the no-Docker
+`mc dev` default: `mc dev` keeps its existing Postgres/ghfake/roles stack,
+`make check` stays Docker-free (in-process fake S3), and the full e2e runs
+locally via `make e2e-mirror` and through an optional manual-dispatch Actions
+workflow (nightly scheduling/budget is an open M4 decision).
 
-Planned deployment shape (M4 deployment slice):
+Deployment shape (built in the M4 deployment slice; operator runbook:
+[`docs/runbooks/event-log-mirror.md`](../runbooks/event-log-mirror.md), compose
+overlay `deploy/compose/compose.mirror.yaml`, checked-in policies under
+`deploy/mirror/policies/`):
 
-- An optional compose profile (for example `mirror-e2e`, separate from default
-  compose) with exact-pinned `minio/minio` and
-  `clickhouse/clickhouse-server` images (pinned by version + digest, never
-  `latest`), internal-only networks, no public ports except an explicitly
-  loopback-bound test edge if needed, and a one-shot bucket-init job/runbook.
-- The bucket-init step uses separate admin credentials to create the bucket
-  with object lock enabled (versioning enabled), set the bucket default
-  retention to **Compliance 365 days** (operator-configurable), and create
-  prefix-scoped read+write (`mirror`: `GetObject` + required `ListBucket` +
-  `PutObject`/`AbortMultipartUpload`/`ListMultipartUploadParts`, no
-  delete/retention changes) and separate read (`mirror-read`/ClickHouse)
-  identities. Per-run
-  generated credentials are written only in mode-0600 SOPS files under the
-  test state directory (`mirror.sops.yaml`, `mirror-read.sops.yaml`) and
-  ClickHouse named-collection configuration; they are never committed, in
-  argv, logs or artifacts. MinIO uses HTTPS in the compose profile with a
-  per-run test CA in the client trust bundle (no disabled TLS verification).
-- A mirror service role (optional, real `mc` binary) backfills and follows
-  the local gate stack, writing Parquet segments/manifests/anchors into MinIO.
-- ClickHouse has a named collection/role for MinIO `s3()` and the `mc_events`
-  table DDL above.
+- An optional standalone compose overlay with profiles `mirror-e2e` (local
+  e2e: object store + ClickHouse, separate from default compose/`mc dev`) and
+  `mirror` (optional production wiring example for a pinned `mc` image). The
+  approved pinned images are `pgsty/silo:RELEASE.2026-12-16T00-00-00Z` (a
+  maintained community fork of the archived MinIO Community Edition with the
+  same S3 API/object-lock/versioning compatibility; AGPL-3.0-or-later;
+  independent project not affiliated with or endorsed by MinIO, Inc.;
+  “MinIO” identifies compatibility lineage), `pgsty/mc` for bucket-init
+  client commands, and `clickhouse/clickhouse-server:25.8.33.6` (LTS,
+  Apache-2.0), each pinned by exact tag and OCI index digest (digests,
+  re-verification command, license/trademark/SBOM notes in the runbook). The
+  `mirror-e2e` profile uses one `internal: true` network, memory/capability/
+  no-new-privileges limits, no published ports and only a loopback-only host
+  test edge opened by the test process (Docker does not publish ports from an
+  internal-only network); the production `mirror` profile has no published
+  ports or inbound listener, non-root/read-only/cap_drop/no-new-privileges,
+  memory limits, only non-secret env, and mounts only
+  `secrets/mirror.sops.yaml` + its 0600 age identity + optional CA bundle.
+- The bucket-init runbook (checked-in `mcli` commands) creates the bucket
+  with object lock enabled (versioning enabled), sets the bucket default
+  retention to **Compliance 365 days** (operator-configurable), and applies
+  the prefix-scoped read+write (`mirror`: `GetObject` + required `ListBucket`
+  scoped by prefix condition + `PutObject`/`AbortMultipartUpload`/
+  `ListMultipartUploadParts`, no delete/retention changes) and separate read
+  (`mirror-read`/ClickHouse: `GetObject` + `ListBucket` scoped to prefix +
+  `GetBucketVersioning`/`GetBucketObjectLockConfiguration`, no writes/
+  deletes/retention) identities and bucket policy hardening. Per-run
+  generated credentials live only in mode-0600 SOPS files under the test
+  state directory (`mirror.sops.yaml`, `mirror-read.sops.yaml`), mode-0600
+  ClickHouse named-collection configuration and an ephemeral mode-0600 test
+  store-admin env file; they are never committed, in argv, logs or artifacts.
+  The pinned store uses HTTPS with a per-run test CA in the client trust
+  bundle and ClickHouse strict CA verification (no disabled TLS verification).
+- The mirror role backfills and follows the local gate stack writing
+  Parquet segments/manifests/anchors into the object store (host-side `mc
+  mirror` in the local e2e; optional compose `mirror` service with a pinned
+  `MC_IMAGE` in production). ClickHouse has a named collection for the
+  read-only identity and the `mc_events` table DDL above.
 
-Verification flow (planned target, optional locally and in M4 Actions/nightly;
-not the required `make check`):
+Verification flow (implemented by the optional full e2e; local
+`mc-heavy make e2e-mirror` and optional manual-dispatch Actions run; not the
+required `make check`):
 
-1. Start the local gate stack and optional MinIO/ClickHouse profile; generate
-   events (held/clean PR flow or existing e2e fixture) and let `mc mirror`
+1. Start the local gate stack and the optional `mirror-e2e` compose profile;
+   generate a real held workflow PR and clean merged PR and let `mc mirror`
    backfill from `seq 1` and catch up.
 2. Assert the bucket and objects: segments under `segments/date=.../*.parquet`,
    manifests under `manifests/...`, anchors under `anchors/...`; versioning
    enabled and bucket object-lock default retention Compliance 365 days;
    overwrite, delete and retention-change attempts with the mirror identity are
-   refused, prefix `GetObject`/`ListBucket` work (including missing-anchor
-   recovery), and prefix-external access is refused; object metadata and
-   footer metadata match the manifests.
+   refused, prefix `GetObject`/`ListBucket` work, outside-prefix and
+   bucket-admin access is refused, and retained-version deletes are refused
+   with bytes/hash unchanged; object metadata and footer metadata match the
+   manifests.
 3. Run `mc audit verify --mirror` with `mirror-read.sops.yaml`; expect exit 0
-   and `ok` output with matching `mirror_head`. Tampering/delete tests use the
-   in-process fake S3/unit suite or a separate unretained test bucket because
-   Compliance lock correctly blocks deletes on retained objects.
+   and `ok` output with matching `mirror_head`; `mc doctor --host` reports all
+   findings ok and rejects disallowed egress endpoints. Tampering/delete tests
+   use the in-process fake S3/unit suite or a separate unretained test bucket
+   because Compliance lock correctly blocks deletes on retained objects.
 4. Run ClickHouse load/query: `INSERT INTO mc_events SELECT ... FROM
-   s3(mc_mirror_read, format='Parquet')`; check row count/seq range/type counts
-   match Postgres/event log, the ClickHouse chain-hash query returns zero bad
-   rows, and a `JSONExtractString(body, ...)` query sees payload fields.
-5. Append more events, let the mirror write another segment, load incrementally
-   into ClickHouse (deduping `(org, seq)` if needed), and verify both heads
-   still agree.
+   s3(mc_mirror_read, format='Parquet') SETTINGS use_hive_partitioning = 0`;
+   check row count/seq range/type counts match Postgres/event log, exact
+   columns/body bytes, the ClickHouse chain-hash and prev_hash queries return
+   zero bad rows, and a `JSONExtractString(body, ...)` query sees payload
+   fields.
+5. Stop/restart the object store during another real gate flow: the gate
+   succeeds and Postgres advances, the mirror records sanitized failures,
+   restart catches up with a new segment, `mc audit verify --mirror` exits 0
+   with both heads equal, and an incremental `ReplacingMergeTree` load queried
+   with `FINAL` dedupes `(org, seq)` and matches Postgres including the outage
+   events.
 
 Test layers and scope:
 
@@ -1093,14 +1130,16 @@ Test layers and scope:
   `pgtest` + fake S3, and verify/alerts tests with tampered/missing/gapped/
   truncated/reordered/behind/ahead fake-S3 scenarios. `sopsagetest` supplies
   fresh age identities/SOPS files; no external network or real keys.
-- Optional local full e2e: the MinIO + ClickHouse compose profile and a
-  planned `make e2e-mirror` target (implemented in M4, not present in the
-  design PR) drives real MinIO object lock/versioning and real ClickHouse
-  `s3()` loading/querying end to end.
-- M4 Actions/nightly: runs the optional MinIO + ClickHouse e2e pipeline (and
-  other optional e2e suites) on pushes/nightly with pinned images and
-  redacted, allowlisted artifacts; `mc dev` and the required `make check`
-  remain Docker-free.
+- Optional local full e2e: the `mirror-e2e` compose profile and
+  `make e2e-mirror` target (`scripts/mirror-e2e.sh`, test behind the
+  `mirrore2e` build tag with unique pinned Silo/mcli/ClickHouse images and
+  allowlisted secret-scanned evidence) drive real object lock/versioning and
+  real ClickHouse `s3()` loading/querying end to end. It requires Docker and
+  is not part of `make check`, `make e2e` or `mc dev`.
+- M4 Actions/nightly: an optional workflow_dispatch-only workflow runs the
+  optional MinIO-compatible + ClickHouse e2e pipeline with pinned images and
+  redacted, allowlisted artifacts; enabling a nightly schedule/budget is an
+  open M4 decision. `mc dev` and the required `make check` remain Docker-free.
 
 ## Test vectors
 
