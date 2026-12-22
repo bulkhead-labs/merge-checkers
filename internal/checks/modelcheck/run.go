@@ -125,7 +125,8 @@ func errorCodeFromModels(err error) string {
 func noRetryCode(code string) bool {
 	switch code {
 	case "model_key_unavailable", "model_config_invalid", "input_unreadable", "input_invalid",
-		"input_too_large", "auth_failed", "refusal", "usage_missing", "response_too_large", "canceled":
+		"input_too_large", "auth_failed", "refusal", "usage_missing", "invalid_usage",
+		"response_too_large", "canceled":
 		return true
 	}
 	return false
@@ -243,14 +244,15 @@ func (r *Runner) RunModel(ctx context.Context, in checks.ModelInput) (checks.Mod
 		}
 		attempts += callAttempts
 		for _, a := range resp.Attempts {
-			if a.Usage.PromptTokens < 0 || a.Usage.CompletionTokens < 0 {
-				return fail("usage_missing")
+			if a.Usage.PromptTokens < 0 || a.Usage.CompletionTokens < 0 ||
+				a.Usage.PromptTokens > 1<<53 || a.Usage.CompletionTokens > 1<<53 {
+				return fail("invalid_usage")
 			}
 			tokensIn += a.Usage.PromptTokens
 			tokensOut += a.Usage.CompletionTokens
 			c, cerr := models.CostMicros(models.Usage{PromptTokens: a.Usage.PromptTokens, CompletionTokens: a.Usage.CompletionTokens}, price)
 			if cerr != nil {
-				return fail("provider_fault")
+				return fail("invalid_usage")
 			}
 			costMicros += c
 		}

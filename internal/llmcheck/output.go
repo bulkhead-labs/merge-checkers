@@ -48,6 +48,7 @@ var validOutputErrors = map[string]bool{
 	"refusal":                  true,
 	"invalid_output":           true,
 	"usage_missing":            true,
+	"invalid_usage":            true,
 	"response_too_large":       true,
 	"model_runner_unavailable": true,
 	"canceled":                 true,

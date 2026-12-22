@@ -1,9 +1,13 @@
 package main
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/models/fakemodel"
@@ -22,7 +26,30 @@ func TestS_90_5_EvalCLIAnthropicWorkerSOPS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
-	hs := httptest.NewServer(srv.Handler())
+	baseHandler := srv.Handler()
+	workerDigest := sha256.Sum256([]byte(keyMarker))
+	decoyDigest := sha256.Sum256([]byte(envDecoy))
+	var mu sync.Mutex
+	var sawRequest, matchedWorker, matchedDecoy bool
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Compare the exact auth header server-side in constant time via
+		// fixed-size digests; only booleans are retained, never raw headers,
+		// keys or digests in logs or error strings.
+		gotDigest := sha256.Sum256([]byte(r.Header.Get("X-Api-Key")))
+		workerMatch := subtle.ConstantTimeCompare(gotDigest[:], workerDigest[:]) == 1
+		decoyMatch := subtle.ConstantTimeCompare(gotDigest[:], decoyDigest[:]) == 1
+		mu.Lock()
+		sawRequest = true
+		if workerMatch {
+			matchedWorker = true
+		}
+		if decoyMatch {
+			matchedDecoy = true
+		}
+		mu.Unlock()
+		baseHandler.ServeHTTP(w, r)
+	})
+	hs := httptest.NewServer(handler)
 	t.Cleanup(hs.Close)
 
 	dir := t.TempDir()
@@ -71,5 +98,17 @@ func TestS_90_5_EvalCLIAnthropicWorkerSOPS(t *testing.T) {
 		strings.Contains(strings.Join(req.Headers["X-Api-Key"], ","), keyMarker) ||
 		strings.Contains(strings.Join(req.Headers["X-Api-Key"], ","), envDecoy) {
 		t.Errorf("anthropic request = %+v headers=%v", req, req.Headers)
+	}
+	mu.Lock()
+	gotSawRequest, gotMatchedWorker, gotMatchedDecoy := sawRequest, matchedWorker, matchedDecoy
+	mu.Unlock()
+	if !gotSawRequest {
+		t.Error("server did not see the Anthropic request")
+	}
+	if !gotMatchedWorker {
+		t.Error("server-side auth comparison did not match the sealed worker SOPS key")
+	}
+	if gotMatchedDecoy {
+		t.Error("server-side auth comparison matched the ANTHROPIC_API_KEY env decoy")
 	}
 }

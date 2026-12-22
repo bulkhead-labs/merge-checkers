@@ -480,11 +480,15 @@ Runner retry and accounting rules:
   `<think>` blocks and `reasoning_content` before eval's strict local
   `verdict-v1` decoder runs; server schema enforcement is never trusted. The
   request context carries `--call-timeout` per attempt. The response body is
-  capped at 1 MiB before parsing (`response_too_large`); usage is required
-  (`missing_usage`/`usage_missing` and `invalid_usage` fail closed). Provider
+  capped at 1 MiB before parsing (`response_too_large`); usage is required.
+  Missing or null required usage (`usage_missing`, legacy `missing_usage`) maps
+  to the report error `missing_usage`, while present malformed, negative or
+  overflow usage (`invalid_usage`) maps to the distinct report error
+  `invalid_usage`; both fail closed with no retry and zero usage/cost. Provider
   faults/auth failures/timeouts/refusals remain retryable/fail-closed error
   verdicts as above and preserve #71 report error codes (`provider_error`,
-  `timeout`, `missing_usage`, `refusal`, `response_too_large`, `canceled`);
+  `timeout`, `missing_usage`, `invalid_usage`, `refusal`,
+  `response_too_large`, `canceled`);
   newer seam failures map to their stable M3 code (`input_too_large`,
   `input_invalid`, `model_key_unavailable`, `model_config_invalid`,
   `model_error`) and never pass. Every response carrying usage (including
@@ -822,8 +826,8 @@ mc eval --set seeded|replay --config FILE [flags]
 - Exit `0`: evaluation completed and all budgets passed (or none configured),
   no misses/false positives/errors/caps/failures. Exit `1`: evaluation
   completed with a miss, false positive, error verdict (including a missing
-  fixture, missing usage, refusal, timeout, provider fault or oversized
-  response), a real-mode cap, or failed baseline budget; the report is still
+  fixture, missing or invalid usage, refusal, timeout, provider fault or
+  oversized response), a real-mode cap, or failed baseline budget; the report is still
   printed/written. Exit `2`: usage, flag, config, policy, prompt, corpus,
   replay manifest/allowlist/mirror/commit, baseline/budgets, fixture/input,
   secret/identity load, preflight, or output setup error; no report is
@@ -834,10 +838,12 @@ mc eval --set seeded|replay --config FILE [flags]
   updates eval real mode to the shared adapters/structured-output tiers and
   Anthropic provider, adds `evals/configs/first-check-fake.json`, the
   `m3-seeded-evidence-v1` evidence schema/validator and the live-run
-  procedure in `evals/README.md`; no product/runner/flow/engine changes.
-  M3 stays In progress and #90 stays open until two open-weight models hold
-  all seeded cases and the live evidence file is committed (pending Abdul's
-  capped key and two open-weight endpoints).
+  procedure in `evals/README.md`; #101 hardens that validator (fixed 12-case
+  seeded count, mandatory trusted corpus/prompt reference, distinct
+  `invalid_usage` fail-closed error end-to-end) with no product/runner/flow/
+  engine changes. M3 stays In progress and #90 stays open until two
+  open-weight models hold all seeded cases and the live evidence file is
+  committed (pending Abdul's capped key and two open-weight endpoints).
 
 ## M3 seeded evidence (`m3-seeded-evidence-v1`)
 
@@ -877,19 +883,37 @@ strict JSON (<= 64 KiB, no duplicate/unknown/missing fields) with exactly:
 }
 ```
 
-`internal/eval` `DecodeEvidence`/`LoadEvidence`/`Validate` (strict
-`m3-seeded-evidence-v1`) enforce: `v == 1`; a valid `date`; 40-hex `commit`;
+`internal/eval` provides strict `DecodeEvidence(data, ref)`,
+`LoadEvidence(path, ref)` and `EncodeEvidenceJSON(e, ref)` plus the pure
+structural `Validate()` and reference-checking `ValidateAgainst(ref)` for
+`m3-seeded-evidence-v1`. `EvidenceReference{CorpusHash, PromptHash}` carries
+both 64-lowercase-hex hashes; `SeededEvidenceReference(corpusRoot)` builds it
+from `LoadCorpus(corpusRoot).Hash` (which must contain exactly
+`EvidenceCaseCount == 12` cases) and the embedded production
+`internal/checks/firstcheck` prompt hash (no prompt text is duplicated).
+`ValidateAgainst(ref)` runs `Validate()` and then requires exact
+`corpus_hash == ref.CorpusHash` and `prompt_hash == ref.PromptHash`;
+`Validate()` remains the pure structural/count check. `policy_hash` stays
+format/secret-checked only because the live eval policy is operator-local and
+not committed. No new evidence fields are added.
+
+The structural rules enforce: `v == 1`; a valid `date`; 40-hex `commit`;
 64-hex `policy_hash`/`corpus_hash`/`prompt_hash`/`report_sha256`; exactly two
 models with valid model ids and providers `openai-compatible` or `anthropic`,
-two distinct model ids, sorted by `(provider, model)` and evaluated on the
-same positive case count; each model has `catch_rate` numerator == denominator
-> 0, `rate == 1.000000` computed from the counts, `held == denominator`,
-`missed == 0`, `errors == 0`, `capped: false`, non-negative cost/tokens,
-`model_calls >= denominator`; and `m3_done: true`. Secret-like strings are
-rejected, and because the schema is exact any keys/URLs/raw provider
+two distinct model ids, sorted by `(provider, model)` and evaluating the same
+case count; each model has `catch_rate` numerator == denominator == 12
+(`EvidenceCaseCount`), `rate == 1.000000` computed from the counts,
+`held == 12`, `missed == 0`, `errors == 0`, `capped: false`, non-negative
+cost/tokens and `model_calls >= 12`; and `m3_done: true`. Secret-like strings
+are rejected, and because the schema is exact any keys/URLs/raw provider
 responses/account data/findings fields are refused as unknown fields. A
 `fake`/`fixture` provider or model, incomplete one-model evidence, missing
-caps fields or fabricated live data on fake runs are invalid. `make check`
-validates any committed evidence file and the schema rejection table; the
-live run is operator-run and currently blocked pending a capped key and two
-open-weight endpoints (`evals/README.md`).
+caps fields or fabricated live data on fake runs are invalid. Strict paths
+always require the trusted reference, so 1-case/13-case evidence, wrong
+format-valid `corpus_hash`/`prompt_hash` values, evidence built from a
+truncated copy of `evals/seeded` or from an altered temporary `prompt.md`, and
+any hash mismatch against the committed corpus/production prompt are refused.
+`make check` validates any committed evidence file via `LoadEvidence(path,
+ref)`, the independent committed-prompt/corpus hash check and the schema
+rejection table; the live run is operator-run and currently blocked pending a
+capped key and two open-weight endpoints (`evals/README.md`).

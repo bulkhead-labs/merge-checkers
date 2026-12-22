@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"time"
 	"unicode/utf8"
+
+	"github.com/bulkhead-labs/merge-checkers/internal/checks/firstcheck"
 )
 
 const (
@@ -16,9 +18,47 @@ const (
 	// EvidenceModelCount is the fixed number of open-weight models in M3
 	// seeded evidence (the M3 done criterion requires two).
 	EvidenceModelCount = 2
+	// EvidenceCaseCount is the fixed number of cases in the committed
+	// evals/seeded corpus that m3-seeded-evidence-v1 must cover.
+	EvidenceCaseCount = 12
 
 	maxEvidenceBytes = 64 << 10
 )
+
+// EvidenceReference is the trusted pair of committed hashes an evidence
+// document must match: the seeded corpus hash and the production prompt hash.
+type EvidenceReference struct {
+	CorpusHash string
+	PromptHash string
+}
+
+func (r EvidenceReference) validate() error {
+	if !validHexLen(r.CorpusHash, 64) {
+		return fmt.Errorf("%s: reference corpus_hash must be 64 lowercase hex", EvidenceSchemaV1)
+	}
+	if !validHexLen(r.PromptHash, 64) {
+		return fmt.Errorf("%s: reference prompt_hash must be 64 lowercase hex", EvidenceSchemaV1)
+	}
+	return nil
+}
+
+// SeededEvidenceReference builds the trusted evidence reference from the
+// committed seeded corpus at corpusRoot and the production first-check prompt.
+// The corpus must contain exactly EvidenceCaseCount cases.
+func SeededEvidenceReference(corpusRoot string) (EvidenceReference, error) {
+	corpus, err := LoadCorpus(corpusRoot)
+	if err != nil {
+		return EvidenceReference{}, err
+	}
+	if len(corpus.Cases) != EvidenceCaseCount {
+		return EvidenceReference{}, fmt.Errorf("%s: seeded corpus must have exactly %d cases, got %d", EvidenceSchemaV1, EvidenceCaseCount, len(corpus.Cases))
+	}
+	ref := EvidenceReference{CorpusHash: corpus.Hash, PromptHash: firstcheck.PromptHash()}
+	if err := ref.validate(); err != nil {
+		return EvidenceReference{}, err
+	}
+	return ref, nil
+}
 
 // EvidenceModel is one open-weight model's sanitized seeded-eval summary.
 // It carries only counts, rates, cost/token/call totals and the full report's
@@ -83,10 +123,12 @@ func evidenceNonNegative(what string, n int64) error {
 	return nil
 }
 
-// ValidateEvidence checks every m3-seeded-evidence-v1 invariant: two distinct
-// real-provider open-weight models, both at catch rate 1.0 with all seeded
-// cases held, no misses/errors/caps, deterministic hashes/report digests,
-// m3_done true and no secret-like or URL-bearing content.
+// Validate checks every structural m3-seeded-evidence-v1 invariant: two
+// distinct real-provider open-weight models, both covering the fixed
+// EvidenceCaseCount seeded cases at catch rate 1.0 with all cases held, no
+// misses/errors/caps, deterministic hashes/report digests, m3_done true and no
+// secret-like or URL-bearing content. It does not compare corpus/prompt hashes
+// against trusted committed values; strict callers use ValidateAgainst.
 func (e Evidence) Validate() error {
 	if e.V != EvidenceV {
 		return fmt.Errorf("%s: v must be %d", EvidenceSchemaV1, EvidenceV)
@@ -132,6 +174,9 @@ func (e Evidence) Validate() error {
 		}
 		if m.CatchRate.Denominator <= 0 {
 			return fmt.Errorf("%s: models[%d] catch_rate denominator must be positive", EvidenceSchemaV1, i)
+		}
+		if m.CatchRate.Denominator != EvidenceCaseCount {
+			return fmt.Errorf("%s: models[%d] catch_rate denominator must be %d, got %d", EvidenceSchemaV1, i, EvidenceCaseCount, m.CatchRate.Denominator)
 		}
 		if m.CatchRate.Numerator < 0 || m.CatchRate.Numerator > m.CatchRate.Denominator {
 			return fmt.Errorf("%s: models[%d] catch_rate numerator is out of range", EvidenceSchemaV1, i)
@@ -188,12 +233,33 @@ func (e Evidence) Validate() error {
 	return nil
 }
 
+// ValidateAgainst runs the pure structural validation and then requires the
+// evidence hashes to match the trusted committed corpus and production prompt
+// reference. policy_hash stays format/secret-checked only because the live
+// eval policy is operator-local.
+func (e Evidence) ValidateAgainst(ref EvidenceReference) error {
+	if err := ref.validate(); err != nil {
+		return err
+	}
+	if err := e.Validate(); err != nil {
+		return err
+	}
+	if e.CorpusHash != ref.CorpusHash {
+		return fmt.Errorf("%s: corpus_hash does not match the committed seeded corpus", EvidenceSchemaV1)
+	}
+	if e.PromptHash != ref.PromptHash {
+		return fmt.Errorf("%s: prompt_hash does not match the production prompt", EvidenceSchemaV1)
+	}
+	return nil
+}
+
 // DecodeEvidence strictly decodes and validates an m3-seeded-evidence-v1
 // document. Unknown/missing/duplicate fields, wrong versions, floats in
 // integer fields, bad hashes/dates and incomplete two-model evidence are
 // refused; secrets/base URLs/raw responses/account data cannot be represented
-// by the exact schema and secret-like values are rejected.
-func DecodeEvidence(data []byte) (Evidence, error) {
+// by the exact schema and secret-like values are rejected. The trusted
+// reference is mandatory and must match the evidence corpus/prompt hashes.
+func DecodeEvidence(data []byte, ref EvidenceReference) (Evidence, error) {
 	obj, err := parseStrictObjectAllowDecimals(data, maxEvidenceBytes, EvidenceSchemaV1)
 	if err != nil {
 		return Evidence{}, err
@@ -289,16 +355,17 @@ func DecodeEvidence(data []byte) (Evidence, error) {
 		}
 		e.Models = append(e.Models, m)
 	}
-	if err := e.Validate(); err != nil {
+	if err := e.ValidateAgainst(ref); err != nil {
 		return Evidence{}, err
 	}
 	return e, nil
 }
 
-// EncodeEvidenceJSON validates and renders a deterministic pretty
-// m3-seeded-evidence-v1 JSON document with a trailing newline.
-func EncodeEvidenceJSON(e Evidence) ([]byte, error) {
-	if err := e.Validate(); err != nil {
+// EncodeEvidenceJSON validates against the trusted reference and renders a
+// deterministic pretty m3-seeded-evidence-v1 JSON document with a trailing
+// newline.
+func EncodeEvidenceJSON(e Evidence, ref EvidenceReference) ([]byte, error) {
+	if err := e.ValidateAgainst(ref); err != nil {
 		return nil, err
 	}
 	out, err := json.MarshalIndent(e, "", "  ")
@@ -308,8 +375,9 @@ func EncodeEvidenceJSON(e Evidence) ([]byte, error) {
 	return append(out, '\n'), nil
 }
 
-// LoadEvidence strictly loads and validates an m3-seeded-evidence-v1 file.
-func LoadEvidence(path string) (Evidence, error) {
+// LoadEvidence strictly loads and validates an m3-seeded-evidence-v1 file
+// against the trusted reference.
+func LoadEvidence(path string, ref EvidenceReference) (Evidence, error) {
 	if path == "" {
 		return Evidence{}, fmt.Errorf("evidence path is empty")
 	}
@@ -321,5 +389,5 @@ func LoadEvidence(path string) (Evidence, error) {
 	if err != nil {
 		return Evidence{}, err
 	}
-	return DecodeEvidence(raw)
+	return DecodeEvidence(raw, ref)
 }

@@ -386,14 +386,14 @@ func mustLoadConfig(t *testing.T, path string) *Config {
 	return cfg
 }
 
-func validS905Evidence() Evidence {
+func validS905Evidence(ref EvidenceReference) Evidence {
 	return Evidence{
 		V:          1,
 		Date:       "2026-12-21",
 		Commit:     strings.Repeat("a", 40),
 		PolicyHash: strings.Repeat("b", 64),
-		CorpusHash: strings.Repeat("c", 64),
-		PromptHash: strings.Repeat("d", 64),
+		CorpusHash: ref.CorpusHash,
+		PromptHash: ref.PromptHash,
 		Models: []EvidenceModel{
 			{
 				Model:    "open-weight-a",
@@ -423,12 +423,16 @@ func validS905Evidence() Evidence {
 }
 
 func TestS_90_5_EvidenceRecord(t *testing.T) {
-	ev := validS905Evidence()
-	raw, err := EncodeEvidenceJSON(ev)
+	ref, err := SeededEvidenceReference(filepath.Join(repoRoot(t), "evals", "seeded"))
+	if err != nil {
+		t.Fatalf("SeededEvidenceReference: %v", err)
+	}
+	ev := validS905Evidence(ref)
+	raw, err := EncodeEvidenceJSON(ev, ref)
 	if err != nil {
 		t.Fatalf("EncodeEvidenceJSON: %v", err)
 	}
-	decoded, err := DecodeEvidence(raw)
+	decoded, err := DecodeEvidence(raw, ref)
 	if err != nil {
 		t.Fatalf("DecodeEvidence valid: %v", err)
 	}
@@ -486,7 +490,7 @@ func TestS_90_5_EvidenceRecord(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := DecodeEvidence(raw); err == nil {
+			if _, err := DecodeEvidence(raw, ref); err == nil {
 				t.Errorf("%s: DecodeEvidence succeeded, want error", name)
 			}
 		})
@@ -519,7 +523,7 @@ func TestS_90_5_EvidenceRecord(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := DecodeEvidence(data); err == nil {
+			if _, err := DecodeEvidence(data, ref); err == nil {
 				t.Errorf("extra field %q accepted, want error", name)
 			}
 		})
@@ -537,7 +541,7 @@ func TestS_90_5_EvidenceRecord(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := DecodeEvidence(data); err == nil {
+			if _, err := DecodeEvidence(data, ref); err == nil {
 				t.Errorf("missing field %q accepted, want error", field)
 			}
 		})
@@ -555,7 +559,7 @@ func TestS_90_5_EvidenceRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range matches {
-		loaded, err := LoadEvidence(path)
+		loaded, err := LoadEvidence(path, ref)
 		if err != nil {
 			t.Errorf("%s: %v", path, err)
 			continue

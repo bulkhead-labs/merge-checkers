@@ -9,7 +9,9 @@ import (
 //
 // The codes prefixed as legacy were introduced by #71 PR 3 and are preserved
 // for mc eval real-mode compatibility. The M3 model-check codes are the
-// closed set documented in docs/spec/model-checks.md.
+// closed set documented in docs/spec/model-checks.md; missing/null usage is
+// usage_missing (legacy missing_usage), while present malformed/negative/
+// overflow usage is invalid_usage in both Complete and legacy Generate.
 const (
 	// #71 transport/eval codes (preserved).
 	CodeMissingUsage     = "missing_usage"

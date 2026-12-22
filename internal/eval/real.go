@@ -236,6 +236,8 @@ func evalErrorCode(code string) string {
 		return "timeout"
 	case models.CodeUsageMissing, models.CodeMissingUsage:
 		return "missing_usage"
+	case models.CodeInvalidUsage:
+		return "invalid_usage"
 	case models.CodeRefusal:
 		return "refusal"
 	case models.CodeResponseTooLarge:
