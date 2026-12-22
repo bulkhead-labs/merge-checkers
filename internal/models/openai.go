@@ -195,12 +195,14 @@ type chatRawResponse struct {
 }
 
 func decodeRawJSONString(raw json.RawMessage) (string, bool, bool) {
-	// returns value, present, valid
+	// returns value, present, valid. JSON null is treated as absent: for
+	// content fields that is a malformed response (provider fault), while
+	// optional refusal/reasoning fields commonly arrive as null and are valid.
 	if len(raw) == 0 {
 		return "", false, true
 	}
-	if string(raw) == "null" {
-		return "", true, true
+	if strings.TrimSpace(string(raw)) == "null" {
+		return "", false, true
 	}
 	var s string
 	if err := json.Unmarshal(raw, &s); err != nil {
@@ -224,11 +226,37 @@ func decodeOpenAIUsage(u *struct {
 	return Usage{PromptTokens: p, CompletionTokens: c}, ""
 }
 
+// decodeOpenAIUsageLoose decodes only the usage object from a response body,
+// ignoring the rest of the envelope. It is used when the envelope or choices
+// are type-malformed so valid decoded usage is still attached to the provider
+// fault (#94).
+func decodeOpenAIUsageLoose(data []byte) (Usage, bool) {
+	var loose struct {
+		Usage json.RawMessage `json:"usage"`
+	}
+	if err := json.Unmarshal(data, &loose); err != nil || len(loose.Usage) == 0 {
+		return Usage{}, false
+	}
+	var u struct {
+		PromptTokens     *int64 `json:"prompt_tokens"`
+		CompletionTokens *int64 `json:"completion_tokens"`
+	}
+	if err := json.Unmarshal(loose.Usage, &u); err != nil {
+		return Usage{}, false
+	}
+	usage, issue := decodeOpenAIUsage(&u)
+	if issue != "" {
+		return Usage{}, false
+	}
+	return usage, true
+}
+
 func parseChatResponse(data []byte) attemptResult {
 	var env chatRawResponse
 	dec := json.NewDecoder(bytes.NewReader(data))
 	if err := dec.Decode(&env); err != nil {
-		return attemptResult{resp: Response{Kind: KindProviderError}, failure: &attemptFailure{code: CodeProviderFault, legacyCode: CodeProviderFault}}
+		u, _ := decodeOpenAIUsageLoose(data)
+		return attemptResult{resp: Response{Kind: KindProviderError, Usage: u}, failure: &attemptFailure{code: CodeProviderFault, legacyCode: CodeProviderFault}}
 	}
 	var extra any
 	trailing := dec.Decode(&extra) != io.EOF

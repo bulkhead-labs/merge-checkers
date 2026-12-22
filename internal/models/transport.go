@@ -155,6 +155,14 @@ func ValidateBaseURL(raw string) error {
 	if u.Path != "" && !strings.HasPrefix(u.Path, "/") {
 		return fmt.Errorf("base_url path is invalid")
 	}
+	if !utf8.ValidString(u.Path) {
+		return fmt.Errorf("base_url path is not valid UTF-8")
+	}
+	for _, r := range u.Path {
+		if r < 0x20 || r == 0x7f || unicode.IsSpace(r) {
+			return fmt.Errorf("base_url path contains whitespace or a control character")
+		}
+	}
 	if strings.Contains(u.Path, "\\") || strings.Contains(u.EscapedPath(), "%2f") || strings.Contains(u.EscapedPath(), "%2F") {
 		return fmt.Errorf("base_url path is invalid")
 	}
@@ -174,14 +182,18 @@ func validateHost(host string) error {
 		return fmt.Errorf("base_url host must not contain a zone")
 	}
 	lower := strings.ToLower(host)
-	switch lower {
+	canonical := strings.TrimRight(lower, ".")
+	if canonical == "" {
+		return fmt.Errorf("base_url host is invalid")
+	}
+	switch canonical {
 	case "metadata.google.internal", "metadata.goog", "metadata":
 		return fmt.Errorf("base_url host is a metadata endpoint")
 	}
 	if strings.ContainsAny(host, "[]") {
 		return fmt.Errorf("base_url host is invalid")
 	}
-	ip := net.ParseIP(host)
+	ip := net.ParseIP(canonical)
 	if ip == nil {
 		return nil
 	}

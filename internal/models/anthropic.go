@@ -6,12 +6,20 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 )
 
-const anthropicMaxSafeTokens = int64(1) << 53
+const (
+	anthropicMaxSafeTokens = int64(1) << 53
+	// defaultAnthropicRequestTimeout is the SDK's documented non-streaming
+	// timeout. Passing it explicitly when Request.Timeout is zero keeps the
+	// SDK's local CalculateNonStreamingTimeout check from rejecting large
+	// output budgets with "streaming is required" before any request is sent.
+	defaultAnthropicRequestTimeout = 10 * time.Minute
+)
 
 // Anthropic is the Anthropic Messages API adapter, built on the official
 // github.com/anthropics/anthropic-sdk-go. It uses output_config.format for
@@ -173,16 +181,13 @@ func (a *Anthropic) Complete(ctx context.Context, req Request) (Response, error)
 
 func (a *Anthropic) doAttempt(parent context.Context, prepared *anthropicPrepared, sdkClient anthropic.Client) attemptResult {
 	req := prepared.req
-	attemptCtx := parent
-	var cancel context.CancelFunc
-	if req.Timeout > 0 {
-		attemptCtx, cancel = context.WithTimeout(parent, req.Timeout)
-		defer cancel()
+	timeout := req.Timeout
+	if timeout <= 0 {
+		timeout = defaultAnthropicRequestTimeout
 	}
-	var callOpts []option.RequestOption
-	if req.Timeout > 0 {
-		callOpts = append(callOpts, option.WithRequestTimeout(req.Timeout))
-	}
+	attemptCtx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	callOpts := []option.RequestOption{option.WithRequestTimeout(timeout)}
 	if prepared.beta {
 		res, err := sdkClient.Beta.Messages.New(attemptCtx, prepared.betaParams, callOpts...)
 		if err != nil {

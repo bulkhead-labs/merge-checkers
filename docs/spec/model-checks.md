@@ -52,8 +52,10 @@ type Adapter interface {
 `StructuredOutputTier` (1..3 for `Complete`; 0 selects the legacy #71 request
 shape with no `response_format` for `Generate`), `JSONSchema` (strict JSON
 object, max 256 KiB, required for tier 1), `SchemaName` (default `response`),
-`Timeout` (per-attempt context timeout when positive) and `Fallback` (Anthropic
-only; refused by the OpenAI-compatible adapter).
+`Timeout` (per-attempt context timeout when positive; the Anthropic adapter
+uses a 10-minute default when zero so large output budgets do not fail the
+SDK's local non-streaming streaming check) and `Fallback` (Anthropic only;
+refused by the OpenAI-compatible adapter).
 
 `Response` carries `Kind` (`ok`, `refusal`, `timeout`, `provider_error`),
 parsed `Text` (reasoning stripped; tier-3 JSON extracted), `RawText`,
@@ -131,8 +133,10 @@ Error classification for `Complete`:
 - timeout -> `model_timeout` (retryable; final returns `model_timeout`);
 - network/transport failure -> `provider_fault` (retryable; final returns
   `provider_fault`);
-- malformed 200 envelope/choices/content/reasoning types or no choices ->
-  `provider_fault` (no retry; decoded usage is still attached);
+- malformed 200 envelope/choices/content/reasoning types (including
+  `content: null`), malformed choices type, or no choices ->
+  `provider_fault` (no retry; decoded usage is still attached even when the
+  envelope or choices type is malformed);
 - missing or invalid usage -> `usage_missing` (no retry; fail closed because
   cost cannot be computed safely);
 - response over 1 MiB -> `response_too_large` (no retry);
@@ -211,12 +215,14 @@ for provider-error responses with usage.
   IPv4 `127.0.0.0/8` or IPv6 `::1` loopback literals.
 - No userinfo, query string (`?`/force query) or fragment; no empty host; no
   opaque URLs; path may be non-empty but no backslash, `%2f`/`%2F`, `.` or
-  `..` path segments.
+  `..` path segments, and the percent-decoded path must be valid UTF-8 with
+  no control or whitespace characters.
 - Rejects link-local, metadata, unspecified and multicast literal hosts:
   `169.254.0.0/16` (including `169.254.169.254`), IPv6 link-local (`fe80::/10`),
-  IPv4-mapped `::ffff:169.254.0.0/112`, `0.0.0.0`, `::`, broadcast/multicast,
-  IPv6 zone suffixes, and the hostnames `metadata.google.internal`,
-  `metadata.goog` and `metadata`. Private RFC1918 addresses are allowed over
+  IPv4-mapped `::ffff:169.254.0.0/112`,
+  `0.0.0.0`, `::`, broadcast/multicast, IPv6 zone suffixes, and the hostnames
+  `metadata.google.internal`, `metadata.goog` and `metadata`, with or without a
+  trailing FQDN dot and any case. Private RFC1918 addresses are allowed over
   HTTPS for self-hosted inference; M4 egress adds per-service allowlist and
   DNS-rebinding protection.
 - Outgoing requests are re-validated right before sending; unexpected query
@@ -320,8 +326,9 @@ account data):
 - `structured_output_tier` is 1, 2 or 3; `reasoning_output.think_tags` and
   `reasoning_content` are booleans observed in the probe response(s);
   `refusals` is the fixed `"error"` contract.
-- `DecodeProfile` is strict: UTF-8 only, max 64 KiB, duplicate keys refused,
-  unknown fields refused, no trailing data, exact JSON types and bounds.
+- `DecodeProfile` is strict: UTF-8 only, max 64 KiB, exact-case field names,
+  duplicate and case-variant duplicate keys refused, unknown fields refused,
+  no trailing data, exact JSON types and bounds.
   `EncodeProfile` validates first and renders pretty JSON with a trailing
   newline deterministically. Copying the profile's `capability`/limits/endpoint
   identity into `Policy.Models.<ref>` (PR 2) versions, hashes and key-approves
@@ -406,8 +413,9 @@ it is loopback/test-only. It serves:
 
 ### Script (`fakemodel-script-v1`)
 
-Strict JSON (UTF-8, max 1 MiB, duplicate keys/unknown fields/trailing data
-refused, exact types and bounds):
+Strict JSON (UTF-8, max 1 MiB, exact-case field names, duplicate/case-variant
+duplicate keys and unknown fields/trailing data refused, exact types and
+bounds):
 
 ```json
 {

@@ -426,6 +426,77 @@ func TestS_90_1_OpenAICompatibleAdapter(t *testing.T) {
 		}
 	})
 
+	t.Run("null content and malformed choices attach usage and fail as provider fault", func(t *testing.T) {
+		cases := []struct {
+			name string
+			body string
+			p, c int64
+		}{
+			{
+				"null content",
+				`{"usage":{"prompt_tokens":7,"completion_tokens":2},"choices":[{"message":{"content":null},"finish_reason":"stop"}]}`,
+				7, 2,
+			},
+			{
+				"malformed choices object",
+				`{"usage":{"prompt_tokens":4,"completion_tokens":1},"choices":{}}`,
+				4, 1,
+			},
+			{
+				"malformed choices string",
+				`{"usage":{"prompt_tokens":5,"completion_tokens":3},"choices":"bad"}`,
+				5, 3,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var hits atomic.Int64
+				ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					hits.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(tc.body))
+				}))
+				defer ts.Close()
+				legacy, err := NewOpenAICompatible(ts.URL+"/v1", []byte(testAdapterKey))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer legacy.Close()
+				genResp, err := legacy.Generate(context.Background(), Request{Model: "m1", Prompt: "p", MaxOutputTokens: 32})
+				if err != nil {
+					t.Fatalf("legacy Generate: %v", err)
+				}
+				if genResp.Kind != KindProviderError || genResp.Usage.PromptTokens != tc.p || genResp.Usage.CompletionTokens != tc.c {
+					t.Errorf("legacy provider error = %+v", genResp)
+				}
+				a := newTestOpenAIAdapter(t, ts.URL+"/v1", fastRetryOpts())
+				resp, err := a.Complete(context.Background(), Request{Model: "m1", Prompt: "p", MaxOutputTokens: 32, StructuredOutputTier: 3})
+				if me, ok := AsError(err); !ok || me.Code != CodeProviderFault {
+					t.Fatalf("Complete error = %v, want provider_fault", err)
+				}
+				if resp.Kind != KindProviderError || resp.Usage.PromptTokens != tc.p || resp.Usage.CompletionTokens != tc.c ||
+					len(resp.Attempts) != 1 || resp.Attempts[0].Usage.PromptTokens != tc.p || resp.Attempts[0].Usage.CompletionTokens != tc.c {
+					t.Errorf("Complete provider error = %+v", resp)
+				}
+				if hits.Load() != 2 {
+					t.Errorf("hits = %d, want 2", hits.Load())
+				}
+			})
+		}
+	})
+
+	t.Run("null optional refusal and reasoning fields are valid", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"usage":{"prompt_tokens":2,"completion_tokens":1},"choices":[{"message":{"content":"{\"verdict\":\"deny\",\"findings\":[]}","refusal":null,"reasoning_content":null,"reasoning":null},"finish_reason":"stop"}]}`))
+		}))
+		defer ts.Close()
+		a := newTestOpenAIAdapter(t, ts.URL+"/v1", AdapterOptions{})
+		resp, err := a.Complete(context.Background(), Request{Model: "m1", Prompt: "p", MaxOutputTokens: 32, StructuredOutputTier: 3})
+		if err != nil || resp.Kind != KindOK || resp.Text != verdict || resp.Usage.PromptTokens != 2 {
+			t.Errorf("null optional fields response = %+v err=%v", resp, err)
+		}
+	})
+
 	t.Run("seam prompt and request size caps issue 94", func(t *testing.T) {
 		srv, ts := startFakeModel(t, `{"v":1,"default":{"verdict":"deny"}}`)
 		a := newTestOpenAIAdapter(t, ts.URL+"/v1", AdapterOptions{})
@@ -483,6 +554,11 @@ func TestS_90_1_OpenAICompatibleTransportSafety(t *testing.T) {
 		"https://0.0.0.0/v1", "https://[::]/v1", "https://metadata.google.internal/v1",
 		"https://metadata.goog/v1", "https://[fe80::1%25eth0]/v1",
 		"https://api.example.com/v1\\evil", "ftp://api.example.com/v1", "file:///etc/passwd",
+		"https://metadata.google.internal./v1", "https://metadata.goog./v1",
+		"https://metadata./v1", "https://METADATA.GOOGLE.INTERNAL./v1",
+		"https://169.254.169.254./v1", "https://api.example.com/v1%00evil",
+		"https://api.example.com/v1%0a", "https://api.example.com/v1%20evil",
+		"https://api.example.com/v1%5cevil", "https://api.example.com/v1%ff",
 	}
 	for _, u := range invalid {
 		if err := ValidateBaseURL(u); err == nil {
@@ -624,6 +700,17 @@ func TestS_90_1_AnthropicAdapter(t *testing.T) {
 		if resp.Text != verdict || !resp.SawThinkTags || !resp.SawReasoningContent ||
 			!strings.Contains(resp.ReasoningText, "tag reason") || !strings.Contains(resp.ReasoningText, "block reason") {
 			t.Errorf("anthropic reasoning = %+v", resp)
+		}
+	})
+
+	t.Run("zero timeout uses safe default for large output budget", func(t *testing.T) {
+		srv, ts := startFakeModel(t, `{"v":1,"default":{"kind":"ok","content":`+jsonString(verdict)+`}}`)
+		a := newTestAnthropicAdapter(t, ts.URL, AdapterOptions{})
+		resp, err := a.Complete(context.Background(), Request{
+			Model: "claude-test", Prompt: "p", MaxOutputTokens: 100000, StructuredOutputTier: 3,
+		})
+		if err != nil || resp.Kind != KindOK || resp.Text != verdict || srv.RequestCount() != 1 {
+			t.Errorf("large output zero-timeout response = %+v err=%v count=%d", resp, err, srv.RequestCount())
 		}
 	})
 
@@ -824,6 +911,19 @@ func TestS_90_1_AnthropicAdapter(t *testing.T) {
 		})
 		if me, ok := AsError(err); !ok || me.Code != CodeInputTooLarge || srv.RequestCount() != 0 {
 			t.Errorf("oversized anthropic prompt error=%v count=%d", err, srv.RequestCount())
+		}
+		// Serialized request cap catches JSON-escaping expansion below the prompt cap.
+		_, err = a.Complete(context.Background(), Request{
+			Model: "claude-test", Prompt: strings.Repeat("\x01", 1500<<10), MaxOutputTokens: 32, StructuredOutputTier: 3,
+		})
+		if me, ok := AsError(err); !ok || me.Code != CodeInputTooLarge || srv.RequestCount() != 0 {
+			t.Errorf("oversized anthropic request body error=%v count=%d", err, srv.RequestCount())
+		}
+		_, err = a.Complete(context.Background(), Request{
+			Model: "claude-test", Prompt: strings.Repeat("\x01", 1500<<10), MaxOutputTokens: 32, StructuredOutputTier: 3, Fallback: true,
+		})
+		if me, ok := AsError(err); !ok || me.Code != CodeInputTooLarge || srv.RequestCount() != 0 {
+			t.Errorf("oversized anthropic fallback request body error=%v count=%d", err, srv.RequestCount())
 		}
 	})
 }
