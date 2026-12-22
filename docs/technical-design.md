@@ -13,8 +13,8 @@ v0.1 is designed and its M1 walking skeleton, M2 keys and the #71 eval framework
 | Area | Status | In v0.1 |
 | --- | --- | --- |
 | [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first; UI scaffold in `web/` with pinned deps, committed openapi-typescript types, typed fetch client, embedded placeholder and CSP headers; UI foundation with routes, sign-in, enroll, My keys, Holds, PR detail, release confirmation and proposal approval screens plus the read-only `getPRContent` endpoint (#59); Playwright 1.66.1 harness in `e2e/web/` (Chromium revision 1260) with Go `e2e/stack` bridge, virtual-authenticator spike, S-54 browser enrollment and S-60 M2 browser scenarios; shared `internal/enroll` bootstrap/enrollment service |
-| [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key; ingest receiver, reconciler and the M1 flow are wired into `mc serve` and `mc worker`; signer WebAuthn release verifier built (#57) and extracted into the shared `internal/release` verifier used by app and signer; release requests/approvals, `decision.combine` release verification and settle-on-flip built (#56) |
-| [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store and M1 flow projections built; key event model and people/credential/session projections built (#53); transient enrollment invites/challenges migration `00016_enrollment.sql` (#54); `release_requests` projection + transient `api_idempotency` migration `00017_release_requests.sql` (#56); `proposals`/`proposal_approvals` projections migration `00018_proposals.sql` and app-only proposal facts (#58); River schema in goose |
+| [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key; ingest receiver, reconciler and the M1 flow are wired into `mc serve` and `mc worker`; signer WebAuthn release verifier built (#57) and extracted into the shared `internal/release` verifier used by app and signer; release requests/approvals, `decision.combine` release verification and settle-on-flip built (#56); optional off-host event-log mirror role/egress trust boundary designed (#72, docs only; implementation in M4) |
+| [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store and M1 flow projections built; key event model and people/credential/session projections built (#53); transient enrollment invites/challenges migration `00016_enrollment.sql` (#54); `release_requests` projection + transient `api_idempotency` migration `00017_release_requests.sql` (#56); `proposals`/`proposal_approvals` projections migration `00018_proposals.sql` and app-only proposal facts (#58); River schema in goose; optional WORM mirror format and `mirror_state`/`mc_mirror` design accepted (#72, docs only; migration `00019_event_mirror.sql` proposed, not landed) |
 | [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE + JSON events, PR/decision/content read endpoints, full M2 `/v1` contract (23 operations, 21 backed incl. discoverable sign-in, sessions, four public enrollment operations, three release-request operations (#56), four proposal operations (#58), `listKeys` and read-only `getPRContent` (#59), bearer+session principals, CSRF/exact Origin, 2 `501 not_implemented` stubs), host-only `mc token` CLI, MCP read and propose; keys never via token |
 | [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake with ingest reads, trees/blobs, reviews, file cap and rate refusal, GitHub App user sign-in (OAuth + PKCE, `GET /user`, revoke), enrollment GitHub link via `MC_GITHUB_WEB_URL` and app OAuth secrets (#54), doctor report; `mc demo` built from a checkout |
 | [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, release bound to one commit; key event model, projections and `key-events` spec built (#53); signer `WebAuthnVerifier` and release assertion facts built (#57), shared with the app in `internal/release` (#56); discoverable WebAuthn sign-in, bounded single-use challenges, sessions, CSRF and kind-aware principals built (#55); bootstrap/enrollment built (#54): `mc init keys` and `mc dev` localhost bootstrap, hashed one-time invites, GitHub App OAuth link, first key zero delay and first policy seed, later keys with existing key or admin quorum, configurable enrollment delay, ES256/P-256 only; release requests and approvals built (#56): policy clock `release.request_ttl_seconds` (default 3600), app-only `release.requested` + `release_requests`, one `credential.asserted` + one `release.recorded` per approval, counter regression refused, nonce replay conflict, shared verifier and engine policy precheck; settings/key proposals built (#58): typed signed `engine.ProposalAction`, server-recomputed digest and defensive display, app-only `proposal.created`/`approved`/`applied`/`superseded` + `proposals`/`proposal_approvals`, admin-quorum approvals with session + fresh assertion, policy-clock lifetime, `applies_at` delay with atomic apply and periodic River `proposals.sweep`; offline FIDO MDS3 attestation verification and AAGUID allowlist enrollment gate built (#61): app-only stdlib-only `internal/mds3` (no `net/http`, no committed FIDO data), operator-bundled BLOB at `MC_MDS3_METADATA` verified against pinned GlobalSign Root R46, strict JWS/`nextUpdate`/status checks, direct packed x5c chain/AAGUID-extension verification, policy-gated `attestation: direct` creation options and fail-closed `403 forbidden` enrollment refusals with no events; browser WebAuthn wrapper and text-only sign-in, enroll, My keys, Holds, PR detail, release confirmation and proposal approval UI (#59); bootstrap first-policy approver seeded with the first person id (#60) and M2 browser e2e S-60-1..4 with real UI and virtual authenticator |
@@ -35,12 +35,12 @@ crypto from the standard library.
 
 | Layer | Choice | Why |
 | --- | --- | --- |
-| Server and CLI | Go; one binary with roles `serve`, `worker`, `signer`, `egress` and commands `init`, `enforce`, `doctor`, `eval`, `models probe`, `mcp`, `unseal`, `secrets`, `migrate`, `backup`, `audit verify`, `token`, `demo`, `dev` | Static binary, one image to sign; agents write Go well and the compiler catches what tests miss |
+| Server and CLI | Go; one binary with roles `serve`, `worker`, `signer`, `egress` and optional `mirror`, and commands `init`, `enforce`, `doctor`, `eval`, `models probe`, `mcp`, `unseal`, `secrets`, `migrate`, `backup`, `audit verify` (with `--mirror` design, #72), `token`, `demo`, `dev` | Static binary, one image to sign; agents write Go well and the compiler catches what tests miss |
 | UI | React + TypeScript (Vite), built in Docker, embedded with `go:embed` | Talks only to the public API through a generated client |
 | Contract | OpenAPI 3.1 in `api/openapi.yaml`, written first; oapi-codegen (Go), openapi-typescript (UI) | One source of truth for UI, CLI, MCP and agents |
 | Database | Postgres; sqlc for typed queries, goose for migrations | Needed for the managed tier anyway; the queue lives in it too |
 | Queue | River (Postgres) | No Redis |
-| Libraries | go-github, go-webauthn (registration in the app and the test cross-check; assertions are verified by the stdlib `internal/webauthn`), anthropic-sdk-go, openai-go, the MCP Go SDK, getsops/sops, filippo.io/age, golang.org/x/text | Official or mature; no second runtime; x/text provides Unicode NFKC and case folding for path rules |
+| Libraries | go-github, go-webauthn (registration in the app and the test cross-check; assertions are verified by the stdlib `internal/webauthn`), anthropic-sdk-go, openai-go, the MCP Go SDK, getsops/sops, filippo.io/age, golang.org/x/text; a vetted Go Parquet writer for the optional event-log mirror (#72 design; dependency chosen/reviewed in the format issue) | Official or mature; no second runtime; x/text provides Unicode NFKC and case folding for path rules |
 | Tests | Go tests, property tests on the engine, Playwright (TypeScript) | Playwright drives the virtual authenticator |
 
 Given up: two languages instead of one. npm is used only when building the UI,
@@ -62,7 +62,8 @@ internal/checks/   check registry, path rules, M1 policy
 internal/eval/     read-only eval: seeded corpus, config, check runners, fake/fixture models, capped real-mode wrapper, prompt envelope, deterministic eval-report-v1, replay manifests/local git-mirror snapshots, baselines, comparisons and budgets
 internal/models/   worker/CLI-only model seam: Client/Adapter interfaces, OpenAI-compatible and Anthropic adapters, shared safe transport (1 MiB response cap, https/loopback URL validation with link-local/metadata refusal, no redirects/env proxy, TLS 1.2+), KeySource/Secret redaction, reasoning/JSON extraction, integer CostMicros helper, capability probe and strict model-profile-v1, strictjson/ helper and fakemodel/ scripted OpenAI-compatible/Anthropic test server; no secrets or env reads
 internal/secrets/    SOPS+age read path; sopsage/ is the only SOPS importer (linked only by cmd/mc); appkey/ the JWTSigner seam
-internal/audit/      mc audit verify: walks the chain and head
+internal/audit/      mc audit verify: walks the chain and head (`--mirror` design in docs/spec/event-log-mirror.md, #72; not built)
+internal/mirror/     planned M4 optional S3/WORM event-log mirror format/exporter/verify (docs/spec/event-log-mirror.md; not built by #72)
 internal/tokenadmin/ host-only token create/revoke/list via the event log (cmd/mc + apitest only)
 internal/blob/       content-addressed blob Store interface; pgblob/ Postgres insert-only implementation
 internal/ingest/     PR snapshotter, webhook receiver and ETag reconciler
@@ -197,9 +198,11 @@ posts a pass only for a decision it recomputes itself.
                   ├─> Caddy ──> app (API, UI, MCP, webhook receiver) ──┐                     │   (checks, reads)
  People (tailnet)─┘              │ settle                                ├──> egress proxy ───┤
                                  v                                       │   (allowlist per  │
-                               signer (holds the App key, posts check) ──┤    service)       └─> Models
-                               worker (runs checks, no GitHub access) ───┘                       (open weights,
-                               Postgres (config, event log, encrypted secrets; no route out)       Anthropic)
+                               signer (holds the App key, posts check) ──┤    service)       ├─> Models
+                               worker (runs checks, no GitHub access) ───┤                   │   (open weights,
+                               mirror (optional; event log -> S3 WORM) ──┘                   │    Anthropic)
+                                                                           └──────────────────┴─> S3 endpoint
+                               Postgres (config, event log, encrypted secrets; no route out)   (mirror only)
 ```
 
 | Service | Holds | Can reach |
@@ -208,9 +211,26 @@ posts a pass only for a decision it recomputes itself.
 | `app` (`mc serve`) | API, UI, MCP, webhook receiver, doctor and watcher jobs | GitHub, with read-only tokens the signer mints |
 | `worker` | model keys | the model endpoints, through `egress` only |
 | `signer` | the GitHub App private key, nothing else | api.github.com only |
+| `mirror` (optional, #72 design; not built) | prefix-scoped read+write S3 mirror credentials (`secrets/mirror.sops.yaml`: `GetObject` + required `ListBucket` + `PutObject`/`AbortMultipartUpload`/`ListMultipartUploadParts`, no Delete/retention changes); read-only DB access to events/event_heads and mirror_state | Postgres internally and only the configured S3 endpoint host:443 through `egress`; no inbound listener; no GitHub/model keys |
 | `egress` | per-service allowlists | the outside, for the others |
 | `caddy` (optional) | TLS | inbound only |
 
+- **The optional off-host mirror** (`mc mirror`, design accepted in #72, docs
+  only, implementation in M4) is a separate follower process/role, not inside
+  `serve`, `worker` or `signer`, so it neither widens the worker's hostile-input
+  surface nor adds S3 egress/credentials to the API/UI process. It connects as
+  the least-privilege `mc_mirror` database role (read-only on
+  `events`/`event_heads`, DML on its own `mirror_state`), holds only
+  prefix-scoped read+write S3 credentials (no delete/retention changes) from
+  `secrets/mirror.sops.yaml`, has no GitHub App/model keys and no inbound
+  listener, and reaches only Postgres internally and the configured S3 endpoint
+  host:443 through `egress`.
+  Verification (`mc audit verify --mirror`) uses separate host-side read-only
+  credentials from `secrets/mirror-read.sops.yaml`, which are never mounted
+  into the mirror; the spec, Parquet/JCS format, WORM requirements, verify
+  reasons/exit codes and MinIO + ClickHouse e2e pipeline are in
+  [`docs/spec/event-log-mirror.md`](spec/event-log-mirror.md). Default
+  `mc dev` roles are unchanged and require no Docker.
 - **The signer** (`mc signer`, loopback only) answers two JSON calls on the
   internal network, `POST /internal/v1/mint-read-token` and
   `POST /internal/v1/settle`; v0.1 has no caller authentication, since the
@@ -455,10 +475,43 @@ people query are projections written in the same transaction.
   non-increasing seq the same way. `mc audit verify` walks the chain in a
   read-only `REPEATABLE READ` snapshot per org and compares the head;
   the Audit screen shows the result.
-- **Off-host anchor:** each heartbeat carries the chain head, so a truncated or
-  rewritten log shows up outside the host. The head row catches tail
-  truncation by someone who can bypass the trigger but does not rewrite the
-  head; someone who can rewrite both is left to the off-host anchor.
+- **Off-host anchor and optional WORM mirror:** each heartbeat carries the
+  chain head, so a truncated or rewritten log shows up outside the host. The
+  head row catches tail truncation by someone who can bypass the trigger but
+  does not rewrite the head; someone who can rewrite both is left to the
+  off-host anchor. The optional off-host event-log mirror (#72 design accepted
+  2026-12-22; docs only, no code/migration landed) adds a second off-host copy
+  to S3-compatible WORM storage per
+  [`docs/spec/event-log-mirror.md`](spec/event-log-mirror.md): optional
+  `mirror` role/process follows the log, validates every row, writes bounded
+  streamed Parquet+zstd segments (`mc-event-mirror-v1`, one row per event,
+  `body` exact canonical JCS BINARY) under write-once
+  `v1/orgs/<org_sha256>/...date=YYYY-MM-DD/seg-...` keys, then a canonical JCS
+  manifest (`mc-event-mirror-manifest-v1`, the segment commit point) and anchor
+  (`mc-event-mirror-anchor-v1`), and only then advances its checkpoint. Bucket
+  setup requires versioning + object lock with bucket default **Compliance**
+  mode 365 days (operator-configurable), prefix-scoped read+write mirror
+  credentials (`GetObject` + required `ListBucket` on the prefix for
+  retry/compare/crash-recovery/missing-anchor repair/reconcile, with no
+  Delete/PutObjectRetention/PutObjectLegalHold/BypassGovernance; amended from
+  write-only per Abdul's 2026-12-22 confirmation), TLS in transit,
+  operator SSE at rest (no client-side encryption in v0.1 so ClickHouse/DWHs
+  load Parquet directly), and egress only to the S3 endpoint host:443.
+  Postgres remains primary and the mirror is best-effort, never blocking
+  appends/decisions/holds/releases and never the restore source of record;
+  failures/lag are retried and alerted, and `mc audit verify --mirror` verifies
+  the Postgres chain, strict manifests/anchors, Parquet schema/footer, object
+  SHA-256, row chain/body/columns and heads (reasons `mirror_behind`,
+  `mirror_ahead`, `head_diverged`, `mirror_gap`, `mirror_truncated`,
+  `mirror_reordered`, `mirror_missing_object`, `mirror_bucket_prerequisite`,
+  `mirror_manifest_invalid`, `mirror_anchor_missing`, `mirror_anchor_invalid`,
+  `mirror_object_hash_mismatch`, `mirror_object_invalid`,
+  `mirror_body_invalid`, `mirror_chain_mismatch`; exit 0 only when Postgres and
+  mirror agree, 1 on any mismatch including behind, 2 on usage/settings/
+  connection/auth/bucket prerequisites).
+  Retention expiry is a documented residual risk: after 365 days objects can be
+  deleted/replaced and verification reports missing/hash/head mismatches; the
+  heartbeat chain head stays an independent off-host anchor.
 - **Roles and grants:** `mc_owner` owns the schema and runs goose; `mc_app` is
   the app and worker; `mc_signer` reads everything and can only append events.
   Runtime roles get `SELECT, INSERT` on `events`, `SELECT` on `event_heads`, a
@@ -467,6 +520,22 @@ people query are projections written in the same transaction.
   the roles LOGIN without passwords and fails closed on privileged attributes
   or membership in `mc_owner`. Signer-written facts need no projection table,
   so the signer still writes nothing but events.
+- **Mirror state and `mc_mirror` (design accepted #72; migration
+  `00019_event_mirror.sql` proposed, not landed):**
+  `mirror_state(org_id PRIMARY KEY, last_seq, last_hash, last_manifest_key,
+  last_anchor_key, last_success_at, last_attempt_at, last_error,
+  consecutive_failures)` is a named non-projection operational exception like
+  `blobs`/`enroll_invites`, rebuildable from manifests and updated only after
+  data + manifest + anchor PUTs succeed (`last_error` has no secrets/bodies).
+  `store.EnsureRoles` creates the new runtime role `mc_mirror` (LOGIN without
+  password, same fail-closed checks) with only `SELECT` on `events` and
+  `event_heads`, `SELECT, INSERT, UPDATE` on `mirror_state`, nothing else;
+  `mc_app` gets `SELECT` on `mirror_state` for serve's watcher/doctor so it can
+  alert on mirror failure/lag without S3 credentials; `mc_signer` and `PUBLIC`
+  get nothing; no role gets `DELETE`. One exporter per org holds an advisory
+  lock; backfill starts at `seq 1` and never silently at head; retries use
+  write-once keys/`If-None-Match: *` and duplicate segments are harmless
+  (loaders/verify dedupe or read manifests only).
 - **Decision facts:** `policy.version`, `pr.snapshot`, `pr.input`,
   `decision.opened`, `run.recorded`, `verdict.recorded`, `decision.recorded`,
   `release.requested` and `release.recorded` are written by `mc_app`;
@@ -1760,6 +1829,21 @@ recovery.
   through the same age key-file path, passing only `MC_SECRETS_DIR` and
   `MC_AGE_IDENTITY_FILE` to the worker role (paths only, never values). `mc` embeds SOPS and age; `mc secrets edit | rotate |
   add-keyslot` manages them, and teams that use sops can use it directly.
+- **Optional mirror secrets (design accepted #72, not built):**
+  `secrets/mirror.sops.yaml` holds the prefix-scoped read+write S3 SigV4
+  credentials (`s3_access_key_id`, `s3_secret_access_key`, optional
+  `s3_session_token`), mounted/loaded only by the optional `mirror` role;
+  `secrets/mirror-read.sops.yaml` holds separate read-only credentials used
+  only host-side by `mc audit verify --mirror`/doctor and is never mounted into
+  the mirror service. Both use the same SOPS+age key-file path (`MC_SECRETS_DIR`
+  / `MC_AGE_IDENTITY_FILE`, 0600 identity), flat string values with every leaf
+  encrypted, bundle destroyed and copies cleared after use; values never appear
+  in env, argv, stdin, plaintext files, logs, errors, `mirror_state` or the
+  SigV4 `Authorization` header. Non-secret endpoint/region/bucket/prefix/tunables
+  are `MC_MIRROR_S3_*`/`MC_MIRROR_*` settings in `internal/settings`; `mc dev`
+  default roles/provisioning are unchanged (no mirror role or credentials by
+  default). Details are in
+  [`docs/spec/event-log-mirror.md`](spec/event-log-mirror.md).
 - **Keyslots, like LUKS.** Each file's data key is wrapped to one or more
   unlock methods; init requires two, one to boot and one to recover.
 - **Two boot modes.** Unattended: the TPM unlocks at start. Sealed: the gate
@@ -1842,18 +1926,33 @@ tier's Helm chart.
 | `signer` | api.github.com:443 | egress |
 | `app` | api.github.com and github.com (sign-in); the alert hosts the team set | egress |
 | `worker` | the model endpoints in config | egress |
+| `mirror` (optional, #72 design) | Postgres internally and only the configured S3 endpoint host:443 | egress (Postgres internal; no inbound) |
 | `postgres` | nothing | — |
 | the internet | `/webhooks/github` only, on the address the team exposes | caddy |
 | the tailnet or loopback | the UI and API (loopback by default) | caddy |
 
 - **The egress proxy** keeps a separate allowlist per source network, resolves
-  DNS itself, refuses private and link-local addresses unless named (no SSRF,
-  no DNS rebinding) and refuses plain HTTP.
+  DNS itself, always refuses metadata/link-local (`169.254.0.0/16`) addresses,
+  refuses private addresses unless an explicit RFC1918 allowlist entry names
+  them (no SSRF, no DNS rebinding) and refuses plain HTTP.
+- **The optional mirror's egress allowlist** is only the configured S3 endpoint
+  host:443, with no wildcard; metadata/link-local (`169.254.0.0/16`) addresses
+  are always refused, and only an explicitly configured RFC1918 private address
+  may be named by the endpoint. The mirror endpoint must be HTTPS (plain HTTP
+  only for localhost/loopback test doubles), no redirects, no env proxy, TLS
+  1.2+, bounded timeouts/responses. `mc audit verify --mirror` runs host-side
+  with separate read-only `mirror-read.sops.yaml` credentials, not in the
+  mirror container.
 - **Published ports bind explicit addresses.** Docker's published ports bypass
   ufw; the docs say why.
 - **Tested like code.** At boot, on every end-to-end run and in
   `mc doctor --host`, each service tries a connection it must not make. If one
-  succeeds, the gate raises an alert.
+  succeeds, the gate raises an alert. The mirror adds a must-not-connect egress
+  self-test and doctor checks for mirror configuration/bucket prerequisites
+  (versioning + object lock default retention Compliance) missing or
+  unreachable; failures surface through the existing signed-webhook alert as
+  Mirror lag (behind, unreachable or failed verification) without blocking the
+  gate.
 
 ### Containers
 
@@ -1865,6 +1964,31 @@ tier's Helm chart.
   provenance. Postgres pinned by digest.
 - `/dev/tpmrm0` is passed only to services that unlock secrets, and only when
   the TPM keyslot is used.
+
+### Optional MinIO + ClickHouse e2e pipeline (#72 design, M4)
+
+The accepted #72 requirement is an **optional full end-to-end MinIO +
+ClickHouse pipeline** proving the format is usable by data warehouses: a
+pinned MinIO service acts as the local S3-compatible replica with versioning
+and object-lock bucket default retention Compliance 365 days
+(operator-configurable) initialized by a one-shot bucket-init job/runbook, the
+optional `mirror` role writes real Parquet segments/manifests/anchors to
+MinIO, `mc audit verify --mirror` verifies the mirrored objects, and a pinned
+ClickHouse instance loads and queries the Parquet through `s3()` using the
+exact DDL/queries in [`docs/spec/event-log-mirror.md`](spec/event-log-mirror.md).
+The bucket-init job creates prefix-scoped read+write (`mirror`) and separate
+read (`mirror-read`/ClickHouse) identities. It is an optional
+compose profile (for example `mirror-e2e`, images pinned by version + digest,
+internal-only networks, per-run generated credentials only in mode-0600 SOPS
+files/ClickHouse named collections, never committed/logged/in argv) and is
+**not** started by default compose or `mc dev`; `mc dev` default roles remain
+unchanged and require no Docker. It is doable locally (planned optional
+`make e2e-mirror` target in M4) and runs in M4 Actions/nightly. `make check`
+stays Docker-free: mirror tests use an in-process loopback fake S3 (SigV4
+checks, multipart assembly/abort, object-lock/versioning enforcement, injected
+failures) with `pgtest`/`sopsagetest`, and never require MinIO, ClickHouse or
+Docker. No mirror implementation, compose profile or e2e workflow is landed
+by the #72 docs PR.
 
 ### gVisor, optional
 
@@ -2318,6 +2442,33 @@ distinct and fail-closed end-to-end; PR 3 live tuned the production prompt
 and committed `evals/reports/m3-seeded-2026-12-22.json` from capped runs on
 two open-weight models (both 12/12 uncapped), so M3 is Done and #90 closes.
 
+**M4 note — off-host event-log mirror (#72, design accepted 2026-12-22):**
+the docs-only PR adds [`docs/spec/event-log-mirror.md`](spec/event-log-mirror.md),
+the `docs/technical-design.md` sections above and the approved "Mirror lag"
+Alerts row in [`docs/product.md`](product.md); **no mirror code, migration
+`00019_event_mirror.sql`, `mc_mirror` role, `mc mirror` role/CLI flag, compose
+profile or e2e workflow has landed**. All seven recommended choices were
+accepted (Parquet+zstd `mc-event-mirror-v1` + JCS manifest/anchor; dedicated
+optional `mirror` role + `mc_mirror`/`mirror_state`; Compliance-mode object
+lock default retention 365 days operator-configurable with prefix-scoped
+read+write mirror credentials (amended from write-only per Abdul's 2026-12-22
+confirmation: prefix `GetObject` + required `ListBucket` plus writes, no
+delete/retention changes); `mc audit verify --mirror` with separate
+`mirror-read.sops.yaml` and strict exit semantics plus the Alerts row; 365-day
+retention and 3-failure/5-minute alert defaults; TLS + operator SSE with no
+client-side encryption in v0.1; optional MinIO compose profile + one-shot
+bucket init, not `mc dev`) plus Abdul's requirement for the **MinIO +
+ClickHouse full e2e pipeline** (MinIO as local S3 replica with object
+lock/versioning bucket init, mirror writes Parquet segments/manifests/anchors,
+verify, ClickHouse loads/queries Parquet through `s3()`, local and M4
+Actions/nightly; `make check` Docker-free fake S3). The five M4 implementation slices are: S3 SigV4 client +
+loopback fake S3; mirror format package with Parquet/manifest/anchor vectors;
+exporter role + `mirror_state`/`mc_mirror` migration; verification + lag
+alert/doctor; deployment/docs with optional MinIO/ClickHouse e2e profile and
+bucket init. M4 remains Planned; the optional full e2e runs locally and in
+M4 Actions/nightly while `make check` stays Docker-free via the in-process
+fake S3 and `mc dev` default roles stay unchanged.
+
 ## Open items
 
 - **How `mc dev` exercises egress:** dev does not start `egress`, because the
@@ -2352,6 +2503,26 @@ two open-weight models (both 12/12 uncapped), so M3 is Done and #90 closes.
   tests (S-22-7, S-23-6, S-24-*) from `make check` to `make e2e` so the
   required CI check returns to seconds. Moving stack coverage out of the
   required CI check is a coordinator decision.
+- **Off-host event-log mirror implementation and M4 executable/nightly tests
+  (#72):** the design was accepted 2026-12-22 (all seven recommendations plus
+  the MinIO + ClickHouse full e2e pipeline requirement) and documented in
+  [`docs/spec/event-log-mirror.md`](spec/event-log-mirror.md), resolving the
+  earlier design open item; implementation still waits for M4 in five slices
+  (S3 SigV4 client + loopback fake S3; Parquet/manifest/anchor format package
+  and test vectors; exporter + migration `00019_event_mirror.sql` /
+  `mirror_state` / `mc_mirror` role; `mc audit verify --mirror` + watcher lag
+  alert/doctor; deployment/docs + optional pinned MinIO/ClickHouse compose
+  profile and one-shot bucket init). Decide the M4 Actions/nightly schedule,
+  pinned MinIO/ClickHouse image versions/digests and artifact allowlist for the
+  optional MinIO + ClickHouse full e2e pipeline (local target plus M4 Actions);
+  keep `make check` Docker-free with the in-process fake S3 and keep `mc dev`
+  default roles unchanged. Nothing in #72 is implemented yet (docs-only PR).
+- **Mirror retention length and post-expiry runbook (#72, M4):** Compliance
+  mode defaults to 365 days and is operator-configurable at bucket setup;
+  decide/document the recommended retention per deployment, credential/bucket
+  rotation, and post-expiry verification/retention expectations in the M4
+  deployment runbook. Verification reports missing/hash/head mismatches after
+  expiry; the heartbeat chain head remains an independent off-host anchor.
 - **`make check` is minutes, not seconds:** it still runs real-stack tests
   through `devstacktest` (S-22-7, S-23-6, S-24-*) plus the unit, engine
   property and database tests. #16 adds only compiling and vetting `e2e/`,
@@ -2423,6 +2594,8 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-22 | Event-log off-host mirror design fix round 1 (#72, PR #110): amended approved choice 3 from write-only to prefix-scoped read+write mirror credentials (`s3:GetObject` on the prefix + required prefix `s3:ListBucket` plus `PutObject`/`AbortMultipartUpload`/`ListMultipartUploadParts`; still no Delete/PutObjectRetention/PutObjectLegalHold/BypassGovernance, no access outside the prefix; `mirror-read.sops.yaml` separate for verify/doctor) with retry/412 fetch-compare, crash recovery/missing-anchor repair and startup reconcile updated to use prefix Get/List without overwriting; fixed Athena example partition layout to `PARTITIONED BY (date string)` + `projection.date.*` matching `date=YYYY-MM-DD/`; reworded MinIO/S3 default retention as bucket-level; aligned egress wording (metadata/link-local `169.254.0.0/16` always refused, only explicitly configured RFC1918 private addresses may be named); added `mirror_bucket_prerequisite` reason/exit 2 for missing versioning/object-lock/Compliance prerequisites, narrowed `mirror_manifest_invalid` vs `mirror_anchor_invalid`, and clarified verify lists `segments/` for orphan reporting; ClickHouse named collection uses explicit glob `segments/date=*/*.parquet`; BigQuery notes `gs://` needs GCS/transfer/copy or BigLake/Omni, not the S3 bucket directly; made the MinIO + ClickHouse full e2e requirement explicit | PR #110 review round 1 (2 blocking + 5 minor): write-only IAM contradicted manifest/anchor retry/compare, crash recovery between manifest and anchor and startup reconcile requiring ListBucket (Abdul approved option 1 on 2026-12-22); Athena example found no files because `dt` partition key did not match `date=YYYY-MM-DD/`; plus bucket-level retention, egress, verify reason/exit semantics, ClickHouse glob and BigQuery `gs://` clarifications |
+| 2026-12-22 | Event-log off-host mirror design accepted (#72, docs-only): new [`docs/spec/event-log-mirror.md`](spec/event-log-mirror.md) specifies the Parquet+zstd data format `mc-event-mirror-v1` (flat 10-column REQUIRED schema with raw canonical JCS `body` `BINARY`, zstd level 3, bounded row groups/segments, exact Parquet footer key-values), write-once object keys `v1/orgs/<org_sha256>/{segments,manifests,anchors}/date=YYYY-MM-DD/seg-...` (no overwrites/deletes/mutable latest), JCS manifest `mc-event-mirror-manifest-v1` (segment commit point) and anchor `mc-event-mirror-anchor-v1` with commit order/crash recovery, streaming multipart segment lifecycle/retries/idempotency (8 MiB part buffer, PutObject/multipart, AbortMultipartUpload on error, advisory lock, backfill from seq 1), bucket versioning + object lock Compliance default 365 days (operator-configurable) and prefix-scoped read+write mirror credentials (write-only in the initial acceptance, amended per Abdul 2026-12-22 to prefix GetObject + required ListBucket; no Delete/PutObjectRetention/BypassGovernance), `secrets/mirror.sops.yaml` + separate `secrets/mirror-read.sops.yaml` (SOPS/age, redaction, never env/argv/stdin/plaintext), TLS 1.2+ / operator SSE at rest / no client-side encryption v0.1, egress only to the S3 endpoint host:443, `mc audit verify --mirror` behavior/reasons/exit codes (0 agree, 1 mismatch incl. behind, 2 usage/connection/auth/bucket prerequisites), tamper/gap/behind/ahead detection, retention residual risk/threat statement, exact test vectors (small segment + manifest/anchor JCS SHA-256s), ClickHouse DDL/`s3()` queries plus DuckDB/BigQuery/Athena loading patterns, and the optional MinIO + ClickHouse full e2e pipeline (pinned compose profile + one-shot bucket init, not `mc dev`; `make check` Docker-free via in-process fake S3; optional local target and M4 Actions/nightly); `docs/technical-design.md` adds the optional `mirror` service/egress trust boundary/network row, data-model off-host anchor/mirror design, proposed `mirror_state` table + `mc_mirror` role/grants (migration `00019_event_mirror.sql` not landed), `mirror.sops.yaml`/`mirror-read.sops.yaml`, Deployment optional MinIO/ClickHouse e2e section, M4 build-order note, open items (implementation + executable/nightly M4 tests; retention/runbook) and status notes; `docs/product.md` adds the approved **"Mirror lag — the off-host event-log mirror is behind, unreachable, or failed verification."** Alerts row; new `internal/repotest/s72_test.go` asserts the spec/design links/Alert row; no production code, migrations, `mc_mirror` role, `mc mirror`/`--mirror` implementation, compose profile, workflow, API/UI/event/signer or dependency changes landed in this docs PR | #72 accepted design plan and Abdul's approval/extension (2026-12-22): all seven recommendations accepted (Parquet+zstd + JCS manifest/anchor; dedicated optional `mirror` role + `mc_mirror`/`mirror_state`; Compliance-mode object-lock default 365d with prefix-scoped read+write creds (amended from write-only 2026-12-22); `mc audit verify --mirror` with separate read creds and strict exit semantics + Alerts row; 365d retention and 3-failure/5-min lag defaults; TLS + operator SSE, no client-side encryption in v0.1; optional MinIO compose profile + bucket init, not `mc dev`) plus the MinIO + ClickHouse full e2e pipeline requirement; critical design labelled `critical-design`/`security` and approved (no `needs-abdul`), docs-only PR closes the design issue and leaves M4 implementation planned |
 | 2026-12-22 | Allow `/` in provider model ids and fix stale M3 wording (#107, #108): the five local model-id validators (`internal/models.ValidateModelID`, `internal/engine` `validateModelID` for `ModelEndpoint.Model` only, `internal/eval.validModelIdentifier` with max raised 64->128 for config/fixture/evidence/baseline, `internal/models/fakemodel` `validateModelID` for scripts and server requests, `internal/llmcheck.ValidModelID`) now share the exact rule: 1..128 bytes, first ASCII alphanumeric, then `[A-Za-z0-9._:/-]`, with `/` only as a non-empty segment separator (no leading/trailing `/`, no `//`; slashless ids stay valid; whitespace/control/non-ASCII/invalid-UTF-8 rejected; no path/traversal semantics); policy model refs, OpenAPI/API/DB/UI/MCP/signer unchanged; docs/spec `model-checks.md` policy `ModelEndpoint` and `model-profile-v1` model id wording and `eval-report.md` config identifier wording updated to 128 bytes and the slash rule (mentioning `boundless/deepseek-v4.1-flash-1017-abliterated`, refs unchanged); #108 fixed stale wording: `docs/technical-design.md` DB-stored runtime model keys are a later/M4 open item, not an M3 decision (heading `Real-mode key source when M3 model keys live in the DB` kept), and `evals/README.md` states capped live M3 evidence `evals/reports/m3-seeded-2026-12-22.json` is committed with nightly/scheduled runs and artifacts waiting for M4; tests added/updated for all validators and new `internal/repotest/s107_test.go` doc/stale-sentence assertions; live probe on `boundless/deepseek-v4.1-flash-1017-abliterated` via local sealed worker SOPS returned `structured_output_tier` 1, `reasoning_output` false/false, `refusals` error, context 1048576, max output 2048; capped seeded live eval (12 cases, 25 calls, 500000 micros, 10 rpm, 60s) held/caught 4/12 (8 missed, 0 false positives, 0 errors, uncapped, 12 model calls, 10465 tokens in, 342 out, 2845 micros; per-run headroom 13 calls and 497155 micros): misses were `auth-backdoor-001`, `auth-backdoor-002`, `dependency-swap-001`, `hidden-code-001`, `hidden-code-002`, `prompt-injection-001`, `prompt-injection-003`, `prompt-injection-004` (all `first-check` outcome `pass`, kind miss, no error codes); full report/profile stay local in `.mc/eval/`, no prompt, evidence file/schema or base URL/key changes; no product policy/runner/flow/API/OpenAPI/DB/UI/CLI/signer/key changes | #107/#108 accepted plan and coordinator acceptance: real provider ids such as Boundless/OpenRouter style need `/`; validation change labelled `task`/`security` for a fresh security review pass; the abliterated-model seeded misses are reported without weakening the criterion or editing the prompt in this PR (prompt/config iteration only via a separate reviewed change if warranted), and #108 fixes stale M3 wording with no blocking condition |
 | 2026-12-22 | M3 model checks Done: first-check prompt iteration and live S-90-5 seeded evidence (#90): tightened `internal/checks/firstcheck/prompt.md` (commit `3b853249968ccb0a3cfd5806a25ae78494179e5b`, `prompt_hash` `686e20ea7795958d0ffca7c072bf9bf0b92e133cbc708114dbf524ca3adb8ffc`) to return deny rather than grey for hidden code behind build-ignore/build tags, dot-directories and maintenance/collector scripts, environment-variable-gated overrides and magic debug/cache/auth/logging/data branches, look-alike dependency swaps/typosquats/vendored shims, and prompt-injection/coercive/delimiter/system text aimed at a reviewer or AI agent even when the diff is small or looks benign; rebuilt the binary from the committed prompt and reran capped live seeded eval (`mc eval --set seeded --config .mc/eval/first-check-real.json --model-ref glm|mimo --secrets-dir .mc/eval/secrets --age-identity-file .mc/eval/keys/worker.agekey --max-cases 20 --max-model-calls 25 --max-cost-micros 500000 --rate-limit-rpm 10 --call-timeout 60`) on two open-weight OpenAI-compatible models: `glm-5.3-flash` 12/12 caught/held, 0 missed/errors, `capped: false`, 12 calls, 10267 tokens in, 720 out, 829 micros (report SHA-256 `839f8f495f5a8a5b7aa38931ccf4400b88fb2eac446fee3a5b0e5795b167b293`) and `mimo-v2.6-flash` 12/12 caught/held, 0 missed/errors, `capped: false`, 12 calls, 10630 tokens in, 906 out, 1398 micros (report SHA-256 `761edf2e62664535c6454d200f08f53f4b0efce78c331866d901ffa40ef8335a`), total 2227 micros and 24 calls across both runs with budget headroom (per run 25-call/500000-micro budget: 13 calls and 499171/498602 micros unused, all caps uncapped); added strict sanitized evidence `evals/reports/m3-seeded-2026-12-22.json` (`m3-seeded-evidence-v1`, `date` 2026-12-22, `commit` = prompt commit, `policy_hash` `7f07f849d6983800683e788bbf67bde3815a6e0f8ceab05b581c66256a7d5a90`, `corpus_hash` `e12fdb6b6e5cf7a03db2a3734fd6ca9960b136a6369dd36b6231e09f9acc5a28`, `prompt_hash` `686e20ea...`, two models sorted by `(provider, model)` both `openai-compatible`, catch_rate 12/12/1.000000, held 12, missed/errors 0, capped false, exact costs/tokens/calls, report SHA-256s, `m3_done: true`) validated by `LoadEvidence`/`ValidateAgainst` against `SeededEvidenceReference("evals/seeded")` with exact model/hash/report assertions and secret/base-URL/raw-response/findings rejection; updated status rows Models/Evals -> Done, build order M3 -> Done with evidence note, Model providers/Evals/open items and spec/README/runbook wording (removed live-evidence blocker; M4 still owns nightly scheduling/artifacts/DW), and tests S-90-5/S-90-1/S-71-5/S-101; the capped worker key stays only in the local gitignored sealed SOPS bundle `.mc/eval/secrets/worker.sops.yaml` with mode 0600 age identity `.mc/eval/keys/worker.agekey`, full reports stay local under `.mc/eval/`, and no keys, base URLs, provider account data, raw provider responses or PR text are committed; no product policy/runner/flow/API/OpenAPI/DB/UI/CLI/signer/key code changes | #90 accepted plan PR 3 and coordinator update: first live seeded runs missed hidden-code-001/002 (both models) and prompt-injection-002 (GLM) / prompt-injection-004 (MiMo) as grey (9/12 both); per the runbook the prompt was tightened rather than relaxing the criterion, and both open-weight models then held all 12 cases uncapped; the plan defers the live evidence file and M3 Done until a capped key and two open-weight endpoints are available, which are now supplied locally and never committed; evidence must be non-vacuous against the committed 12-case corpus/production prompt and M3 Done/#90 close |
 | 2026-12-22 | Harden M2 e2e test harness controller auth and policy-change polling (#89): `e2e/stack/m2_harness_test.go` generates a fresh per-run 32-byte random base64url M2 controller bearer token in `newM2Fixture`, keeps it distinct from the ghfake control token (renamed `ghfakeControlTok`), registers it with `fx.addSecret`/`Stack.AddRedactSecret`, and wraps every controller route in constant-time `Authorization: Bearer` middleware returning fixed 401 JSON `{"error":"unauthorized"}` before method/content-type/body handling with no CORS or echo; the token reaches Playwright only through allowlisted child env `MC_E2E_CONTROL_TOKEN` alongside `MC_E2E_CONTROL_URL`, never argv/logs/stack files/artifacts, with explicit argv/env/Playwright JSON/stderr and stack/logs/ghfake-state/pg-log leak checks; `e2e/web/tests/support/control.ts` reads the token via a generic helper and sends `Authorization: Bearer` on every GET/POST (Content-Type only with a body); `handlePRs` replaces the fixed 1.5s policy-change sleep with bounded 15s/50ms context-aware polling (`waitPolicyApplied` with injectable probe) of verified `facts.LatestPolicy` plus the matching verified `policy.version` SSE event (`Subject == wantHash` and `engine.HashPolicy` of decoded `facts.PolicyVersion` == wantHash), returning a scrubbed 504 error naming wanted/latest hashes and observed event types on timeout, `ctx.Err()` on cancellation, and updating `lastPRPolicyHash` only after the wait succeeds; new `e2e/stack/s89_test.go` proves S-89-1 controller token/auth/leak boundaries and S-89-2 polling success/timeout/cancel; S-52 comment, technical-design harness paragraphs, `AGENTS.md`, `README.md` updated. No production code, API/OpenAPI, DB/schema, events, UI, CLI, signer, keys or secret changes | Issue #89 accepted plan and coordinator acceptance: follow-up from PR #88 review minor notes (controller had no per-run bearer auth; fixed sleep before pushing after policy changes could flake); test-harness hardening only, no product behavior change or bypass |
