@@ -17,7 +17,7 @@ const PERSON_ID = "per_" + "a".repeat(32);
 const OTHER_PERSON_ID = "per_" + "b".repeat(32);
 const PROPOSAL_ID = "prp_" + "c".repeat(32);
 const BASE_HASH = "b".repeat(64);
-const POLICY_HASH = "p".repeat(64);
+const POLICY_HASH = "d".repeat(64);
 const DIGEST = "A".repeat(43);
 const NONCE = "n".repeat(43);
 const SESSION = {
@@ -26,26 +26,65 @@ const SESSION = {
 };
 
 type ActionType = "policy.change" | "person.add" | "key.enroll" | "key.revoke";
+type ActionOf<T extends ActionType> = Extract<Proposal["action"], { action: T }>;
 
-function action(
-  type: ActionType,
-  extra: Record<string, unknown> = {},
-): Proposal["action"] {
+const COMMON_ACTION = {
+  org: "acme",
+  base_policy_hash: BASE_HASH,
+  applies_at: 1800000000,
+  nonce: NONCE,
+  expires: 1800086400,
+};
+
+function policyChangeAction(
+  overrides: Partial<ActionOf<"policy.change">> = {},
+): ActionOf<"policy.change"> {
   return {
-    action: type,
-    org: "acme",
-    base_policy_hash: BASE_HASH,
-    applies_at: 1800000000,
-    nonce: NONCE,
-    expires: 1800086400,
-    ...extra,
-  } as unknown as Proposal["action"];
+    action: "policy.change",
+    ...COMMON_ACTION,
+    policy_hash: POLICY_HASH,
+    ...overrides,
+  };
+}
+
+function personAddAction(
+  overrides: Partial<ActionOf<"person.add">> = {},
+): ActionOf<"person.add"> {
+  return {
+    action: "person.add",
+    ...COMMON_ACTION,
+    github_login: "bob",
+    roles: ["member"],
+    ...overrides,
+  };
+}
+
+function keyEnrollAction(
+  overrides: Partial<ActionOf<"key.enroll">> = {},
+): ActionOf<"key.enroll"> {
+  return {
+    action: "key.enroll",
+    ...COMMON_ACTION,
+    person_id: PERSON_ID,
+    ...overrides,
+  };
+}
+
+function keyRevokeAction(
+  overrides: Partial<ActionOf<"key.revoke">> = {},
+): ActionOf<"key.revoke"> {
+  return {
+    action: "key.revoke",
+    ...COMMON_ACTION,
+    credential_id: "CredentialToRevoke",
+    ...overrides,
+  };
 }
 
 function proposal(overrides: Partial<Proposal> = {}): Proposal {
   return {
     proposal_id: PROPOSAL_ID,
-    action: action("key.enroll", { person_id: PERSON_ID }),
+    action: keyEnrollAction(),
     digest: DIGEST,
     display:
       "Settings or key change proposal.\n\naction: \"key.enroll\"\norg: \"acme\"\nbase_policy_hash: \"" +
@@ -76,38 +115,38 @@ describe("S-59-1 proposal approval screen", () => {
   it("renders exact action fields, digest, display text, quorum and approvals for all four action types", () => {
     const cases: Array<{
       type: ActionType;
-      extra: Record<string, unknown>;
+      action: Proposal["action"];
       labels: string[];
       values: string[];
     }> = [
       {
         type: "policy.change",
-        extra: { policy_hash: POLICY_HASH },
+        action: policyChangeAction(),
         labels: ["policy_hash"],
         values: [POLICY_HASH],
       },
       {
         type: "person.add",
-        extra: { github_login: "bob", roles: ["admin", "member"] },
+        action: personAddAction({ github_login: "bob", roles: ["admin", "member"] }),
         labels: ["github_login", "roles"],
         values: ["bob", '["admin","member"]'],
       },
       {
         type: "key.enroll",
-        extra: { person_id: PERSON_ID },
+        action: keyEnrollAction(),
         labels: ["person_id"],
         values: [PERSON_ID],
       },
       {
         type: "key.revoke",
-        extra: { credential_id: "CredentialToRevoke" },
+        action: keyRevokeAction({ credential_id: "CredentialToRevoke" }),
         labels: ["credential_id"],
         values: ["CredentialToRevoke"],
       },
     ];
 
     for (const tc of cases) {
-      const item = proposal({ action: action(tc.type, tc.extra) });
+      const item = proposal({ action: tc.action });
       const html = renderToStaticMarkup(
         <ProposalScreen
           view={{ kind: "loaded", proposal: item }}
@@ -163,7 +202,7 @@ describe("S-59-1 proposal approval screen", () => {
   });
 
   it("lists the common and type-specific action row labels", () => {
-    expect(proposalActionRows(action("policy.change", { policy_hash: POLICY_HASH })).map((r) => r.label)).toEqual([
+    expect(proposalActionRows(policyChangeAction()).map((r) => r.label)).toEqual([
       "action",
       "org",
       "base_policy_hash",
@@ -173,7 +212,7 @@ describe("S-59-1 proposal approval screen", () => {
       "policy_hash",
     ]);
     expect(
-      proposalActionRows(action("person.add", { github_login: "bob", roles: ["member"] })).map(
+      proposalActionRows(personAddAction({ github_login: "bob", roles: ["member"] })).map(
         (r) => r.label,
       ),
     ).toEqual([
@@ -186,21 +225,20 @@ describe("S-59-1 proposal approval screen", () => {
       "github_login",
       "roles",
     ]);
+    expect(proposalActionRows(keyEnrollAction()).map((r) => r.label)).toContain("person_id");
     expect(
-      proposalActionRows(action("key.enroll", { person_id: PERSON_ID })).map((r) => r.label),
-    ).toContain("person_id");
-    expect(
-      proposalActionRows(action("key.revoke", { credential_id: "CredA" })).map((r) => r.label),
+      proposalActionRows(keyRevokeAction({ credential_id: "CredA" })).map((r) => r.label),
     ).toContain("credential_id");
   });
 
   it("escapes hostile display, action fields, JSON, approvals and problems as text only", () => {
     const hostile = '<script>alert("proposal")</script><img src=x onerror=alert(1)>';
     const item = proposal({
-      action: action("person.add", {
+      action: personAddAction({
         github_login: hostile,
-        roles: [hostile],
+        roles: ["member"],
         nonce: hostile,
+        org: hostile,
       }),
       display: hostile,
       approvals: [

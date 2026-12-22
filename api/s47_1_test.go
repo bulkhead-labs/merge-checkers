@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -115,15 +116,43 @@ func s471Schema(t *testing.T, root map[string]any, name string) map[string]any {
 	return schema
 }
 
-func s471PropertyPattern(t *testing.T, schema map[string]any, prop string) string {
+func s471Property(t *testing.T, schema map[string]any, prop string) map[string]any {
 	t.Helper()
 	props, _ := schema["properties"].(map[string]any)
 	raw, ok := props[prop].(map[string]any)
 	if !ok {
 		t.Fatalf("schema has no property %q", prop)
 	}
-	pattern, _ := raw["pattern"].(string)
+	return raw
+}
+
+func s471PropertyPattern(t *testing.T, schema map[string]any, prop string) string {
+	t.Helper()
+	pattern, _ := s471Property(t, schema, prop)["pattern"].(string)
 	return pattern
+}
+
+func s471PropertyRef(t *testing.T, schema map[string]any, prop string) string {
+	t.Helper()
+	ref, _ := s471Property(t, schema, prop)["$ref"].(string)
+	return ref
+}
+
+func s471Discriminator(t *testing.T, schema map[string]any, wantProp string, wantMapping map[string]string) {
+	t.Helper()
+	disc, _ := schema["discriminator"].(map[string]any)
+	if disc["propertyName"] != wantProp {
+		t.Errorf("discriminator propertyName = %v, want %q", disc["propertyName"], wantProp)
+	}
+	mapping, _ := disc["mapping"].(map[string]any)
+	if len(mapping) != len(wantMapping) {
+		t.Errorf("discriminator mapping has %d entries, want %d", len(mapping), len(wantMapping))
+	}
+	for key, wantRef := range wantMapping {
+		if mapping[key] != wantRef {
+			t.Errorf("discriminator mapping[%q] = %v, want %q", key, mapping[key], wantRef)
+		}
+	}
 }
 
 func TestS_47_1_SpecDefinesM2OperationsCredentialsAndErrors(t *testing.T) {
@@ -259,7 +288,12 @@ func TestS_47_1_SpecDefinesM2OperationsCredentialsAndErrors(t *testing.T) {
 		"EnrollmentInvite", "EnrollRedeemRequest", "EnrollRedeemResponse",
 		"EnrollRegisterRequest", "EnrollRegisterResponse", "CredentialSummary",
 		"KeyList", "AssertionApprovalRequest", "Approval", "QuorumState",
-		"ReleaseAction", "ReleaseRequest", "ProposalAction", "PolicyDocument",
+		"ReleaseAction", "ReleaseRequest", "ProposalAction",
+		"PolicyChangeAction", "PersonAddAction", "KeyEnrollAction", "KeyRevokeAction",
+		"ProposalActionRequest",
+		"PolicyChangeActionRequest", "PersonAddActionRequest",
+		"KeyEnrollActionRequest", "KeyRevokeActionRequest",
+		"PolicyDocument",
 		"Proposal", "CreateProposalRequest", "ProposalSummary", "ProposalList",
 	} {
 		s471Schema(t, root, name)
@@ -330,20 +364,171 @@ func TestS_47_1_SpecDefinesM2OperationsCredentialsAndErrors(t *testing.T) {
 		}
 	}
 
-	// ProposalAction is a discriminated union of the four action types.
+	// ProposalAction is the signed response union discriminated by action.
 	action := s471Schema(t, root, "ProposalAction")
 	oneOf, _ := action["oneOf"].([]any)
 	if len(oneOf) != 4 {
 		t.Errorf("ProposalAction oneOf has %d entries, want 4", len(oneOf))
 	}
-	disc, _ := action["discriminator"].(map[string]any)
-	if disc["propertyName"] != "type" {
-		t.Errorf("ProposalAction discriminator propertyName = %v", disc["propertyName"])
+	s471Discriminator(t, action, "action", map[string]string{
+		"policy.change": "#/components/schemas/PolicyChangeAction",
+		"person.add":    "#/components/schemas/PersonAddAction",
+		"key.enroll":    "#/components/schemas/KeyEnrollAction",
+		"key.revoke":    "#/components/schemas/KeyRevokeAction",
+	})
+
+	// ProposalActionRequest is the create-request union discriminated by type.
+	requestAction := s471Schema(t, root, "ProposalActionRequest")
+	requestOneOf, _ := requestAction["oneOf"].([]any)
+	if len(requestOneOf) != 4 {
+		t.Errorf("ProposalActionRequest oneOf has %d entries, want 4", len(requestOneOf))
 	}
-	mapping, _ := disc["mapping"].(map[string]any)
-	for _, typ := range []string{"policy.change", "person.add", "key.enroll", "key.revoke"} {
-		if _, ok := mapping[typ]; !ok {
-			t.Errorf("ProposalAction discriminator mapping missing %s", typ)
+	s471Discriminator(t, requestAction, "type", map[string]string{
+		"policy.change": "#/components/schemas/PolicyChangeActionRequest",
+		"person.add":    "#/components/schemas/PersonAddActionRequest",
+		"key.enroll":    "#/components/schemas/KeyEnrollActionRequest",
+		"key.revoke":    "#/components/schemas/KeyRevokeActionRequest",
+	})
+	if got := s471PropertyRef(t, s471Schema(t, root, "CreateProposalRequest"), "action"); got != "#/components/schemas/ProposalActionRequest" {
+		t.Errorf("CreateProposalRequest.action ref = %q, want ProposalActionRequest", got)
+	}
+	if got := s471PropertyRef(t, s471Schema(t, root, "Proposal"), "action"); got != "#/components/schemas/ProposalAction" {
+		t.Errorf("Proposal.action ref = %q, want ProposalAction", got)
+	}
+	if got := s471PropertyRef(t, s471Schema(t, root, "ProposalSummary"), "action"); got != "#/components/schemas/ProposalAction" {
+		t.Errorf("ProposalSummary.action ref = %q, want ProposalAction", got)
+	}
+
+	// Signed response branches match engine.ProposalAction and
+	// facts.ValidateProposalAction exactly: six common fields plus type fields.
+	commonSigned := []string{"action", "org", "base_policy_hash", "applies_at", "nonce", "expires"}
+	signedCases := []struct {
+		schema     string
+		action     string
+		typeFields []string
+	}{
+		{"PolicyChangeAction", "policy.change", []string{"policy_hash"}},
+		{"PersonAddAction", "person.add", []string{"github_login", "roles"}},
+		{"KeyEnrollAction", "key.enroll", []string{"person_id"}},
+		{"KeyRevokeAction", "key.revoke", []string{"credential_id"}},
+	}
+	patternCasesSigned := []struct {
+		schema, prop, want string
+	}{
+		{"PolicyChangeAction", "base_policy_hash", `^[0-9a-f]{64}$`},
+		{"PolicyChangeAction", "nonce", `^[A-Za-z0-9_-]{43}$`},
+		{"PolicyChangeAction", "policy_hash", `^[0-9a-f]{64}$`},
+		{"PersonAddAction", "base_policy_hash", `^[0-9a-f]{64}$`},
+		{"PersonAddAction", "nonce", `^[A-Za-z0-9_-]{43}$`},
+		{"KeyEnrollAction", "base_policy_hash", `^[0-9a-f]{64}$`},
+		{"KeyEnrollAction", "nonce", `^[A-Za-z0-9_-]{43}$`},
+		{"KeyEnrollAction", "person_id", `^per_[0-9a-f]{32}$`},
+		{"KeyRevokeAction", "base_policy_hash", `^[0-9a-f]{64}$`},
+		{"KeyRevokeAction", "nonce", `^[A-Za-z0-9_-]{43}$`},
+		{"KeyRevokeAction", "credential_id", `^[A-Za-z0-9_-]{1,1365}$`},
+	}
+	for _, tc := range signedCases {
+		branch := s471Schema(t, root, tc.schema)
+		required := s471Strings(t, branch["required"])
+		wantRequired := append(append([]string{}, commonSigned...), tc.typeFields...)
+		sort.Strings(required)
+		sort.Strings(wantRequired)
+		if strings.Join(required, ",") != strings.Join(wantRequired, ",") {
+			t.Errorf("%s required = %v, want %v", tc.schema, required, wantRequired)
 		}
+		props, _ := branch["properties"].(map[string]any)
+		wantProps := append(append([]string{}, commonSigned...), tc.typeFields...)
+		sort.Strings(wantProps)
+		var gotProps []string
+		for prop := range props {
+			gotProps = append(gotProps, prop)
+		}
+		sort.Strings(gotProps)
+		if strings.Join(gotProps, ",") != strings.Join(wantProps, ",") {
+			t.Errorf("%s properties = %v, want %v", tc.schema, gotProps, wantProps)
+		}
+		for _, forbidden := range []string{"type", "policy"} {
+			if _, ok := props[forbidden]; ok {
+				t.Errorf("%s response schema has forbidden property %q", tc.schema, forbidden)
+			}
+		}
+		actionProp := s471Property(t, branch, "action")
+		if actionProp["type"] != "string" {
+			t.Errorf("%s.action type = %v, want string", tc.schema, actionProp["type"])
+		}
+		if enum := s471Strings(t, actionProp["enum"]); len(enum) != 1 || enum[0] != tc.action {
+			t.Errorf("%s.action enum = %v, want [%s]", tc.schema, enum, tc.action)
+		}
+		if s471Property(t, branch, "org")["type"] != "string" {
+			t.Errorf("%s.org type = %v, want string", tc.schema, s471Property(t, branch, "org")["type"])
+		}
+		for _, field := range []string{"applies_at", "expires"} {
+			prop := s471Property(t, branch, field)
+			if prop["type"] != "integer" || prop["format"] != "int64" {
+				t.Errorf("%s.%s type/format = %v/%v, want integer/int64", tc.schema, field, prop["type"], prop["format"])
+			}
+			if fmt.Sprint(prop["minimum"]) != "1" || fmt.Sprint(prop["maximum"]) != "9007199254740991" {
+				t.Errorf("%s.%s bounds = %v..%v, want 1..9007199254740991", tc.schema, field, prop["minimum"], prop["maximum"])
+			}
+		}
+	}
+	for _, tc := range patternCasesSigned {
+		if got := s471PropertyPattern(t, s471Schema(t, root, tc.schema), tc.prop); got != tc.want {
+			t.Errorf("%s.%s pattern = %q, want %q", tc.schema, tc.prop, got, tc.want)
+		}
+	}
+	personAdd := s471Schema(t, root, "PersonAddAction")
+	if s471Property(t, personAdd, "github_login")["type"] != "string" {
+		t.Errorf("PersonAddAction.github_login type = %v, want string", s471Property(t, personAdd, "github_login")["type"])
+	}
+	roles := s471Property(t, personAdd, "roles")
+	if roles["type"] != "array" || fmt.Sprint(roles["minItems"]) != "1" || roles["uniqueItems"] != true {
+		t.Errorf("PersonAddAction.roles constraints = %v", roles)
+	}
+	roleItems, _ := roles["items"].(map[string]any)
+	if roleItems["$ref"] != "#/components/schemas/PersonRole" {
+		t.Errorf("PersonAddAction.roles items ref = %v, want PersonRole", roleItems["$ref"])
+	}
+
+	// Request branches keep the create-request shape discriminated by type.
+	requestCases := []struct {
+		schema    string
+		action    string
+		reqFields []string
+	}{
+		{"PolicyChangeActionRequest", "policy.change", []string{"type", "policy"}},
+		{"PersonAddActionRequest", "person.add", []string{"type", "github_login", "roles"}},
+		{"KeyEnrollActionRequest", "key.enroll", []string{"type", "person_id"}},
+		{"KeyRevokeActionRequest", "key.revoke", []string{"type", "credential_id"}},
+	}
+	for _, tc := range requestCases {
+		branch := s471Schema(t, root, tc.schema)
+		required := s471Strings(t, branch["required"])
+		want := append([]string(nil), tc.reqFields...)
+		sort.Strings(required)
+		sort.Strings(want)
+		if strings.Join(required, ",") != strings.Join(want, ",") {
+			t.Errorf("%s required = %v, want %v", tc.schema, required, want)
+		}
+		typeProp := s471Property(t, branch, "type")
+		if typeProp["type"] != "string" {
+			t.Errorf("%s.type type = %v, want string", tc.schema, typeProp["type"])
+		}
+		if enum := s471Strings(t, typeProp["enum"]); len(enum) != 1 || enum[0] != tc.action {
+			t.Errorf("%s.type enum = %v, want [%s]", tc.schema, enum, tc.action)
+		}
+		for _, field := range tc.reqFields[1:] {
+			s471Property(t, branch, field)
+		}
+	}
+	if got := s471PropertyRef(t, s471Schema(t, root, "PolicyChangeActionRequest"), "policy"); got != "#/components/schemas/PolicyDocument" {
+		t.Errorf("PolicyChangeActionRequest.policy ref = %q", got)
+	}
+	requestRoles := s471Property(t, s471Schema(t, root, "PersonAddActionRequest"), "roles")
+	if _, ok := requestRoles["minItems"]; ok {
+		t.Errorf("PersonAddActionRequest.roles unexpectedly has minItems: %v", requestRoles)
+	}
+	if _, ok := requestRoles["uniqueItems"]; ok {
+		t.Errorf("PersonAddActionRequest.roles unexpectedly has uniqueItems: %v", requestRoles)
 	}
 }

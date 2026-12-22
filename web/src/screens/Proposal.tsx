@@ -16,49 +16,9 @@ import { TEST_IDS } from "../testids";
 import { formatTimestamp } from "./Keys";
 import { formatExpiresUnix } from "./ReleaseRequest";
 
-type RawProposalAction = Record<string, unknown>;
-
-function rawProposalAction(action: Proposal["action"]): RawProposalAction {
-  if (typeof action === "object" && action !== null) {
-    return action as unknown as RawProposalAction;
-  }
-  return {};
-}
-
-/** The runtime signed-action object carries `action`; fall back to `type` for safety. */
-export function proposalActionType(action: Proposal["action"]): string {
-  const raw = rawProposalAction(action);
-  if (typeof raw.action === "string" && raw.action !== "") {
-    return raw.action;
-  }
-  if (typeof raw.type === "string" && raw.type !== "") {
-    return raw.type;
-  }
-  return "unknown";
-}
-
-function actionText(value: unknown): string {
-  if (typeof value === "string") {
-    return value;
-  }
-  if (typeof value === "number" || typeof value === "boolean") {
-    return String(value);
-  }
-  if (value === null || value === undefined) {
-    return "";
-  }
-  try {
-    return JSON.stringify(value) ?? "";
-  } catch {
-    return String(value);
-  }
-}
-
-function signedUnixTime(value: unknown): string {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return formatExpiresUnix(value);
-  }
-  return actionText(value);
+/** The signed proposal action type discriminator. */
+export function proposalActionType(action: Proposal["action"]): Proposal["action"]["action"] {
+  return action.action;
 }
 
 export interface ProposalActionRow {
@@ -72,29 +32,27 @@ export interface ProposalActionRow {
  * fields for policy.change, person.add, key.enroll and key.revoke.
  */
 export function proposalActionRows(action: Proposal["action"]): ProposalActionRow[] {
-  const raw = rawProposalAction(action);
-  const type = proposalActionType(action);
   const rows: ProposalActionRow[] = [
-    { label: "action", value: actionText(raw.action) },
-    { label: "org", value: actionText(raw.org) },
-    { label: "base_policy_hash", value: actionText(raw.base_policy_hash), mono: true },
-    { label: "applies_at", value: signedUnixTime(raw.applies_at), mono: true },
-    { label: "nonce", value: actionText(raw.nonce), mono: true },
-    { label: "expires", value: signedUnixTime(raw.expires), mono: true },
+    { label: "action", value: action.action },
+    { label: "org", value: action.org },
+    { label: "base_policy_hash", value: action.base_policy_hash, mono: true },
+    { label: "applies_at", value: formatExpiresUnix(action.applies_at), mono: true },
+    { label: "nonce", value: action.nonce, mono: true },
+    { label: "expires", value: formatExpiresUnix(action.expires), mono: true },
   ];
-  switch (type) {
+  switch (action.action) {
     case "policy.change":
-      rows.push({ label: "policy_hash", value: actionText(raw.policy_hash), mono: true });
+      rows.push({ label: "policy_hash", value: action.policy_hash, mono: true });
       break;
     case "person.add":
-      rows.push({ label: "github_login", value: actionText(raw.github_login) });
-      rows.push({ label: "roles", value: actionText(raw.roles), mono: true });
+      rows.push({ label: "github_login", value: action.github_login });
+      rows.push({ label: "roles", value: JSON.stringify(action.roles), mono: true });
       break;
     case "key.enroll":
-      rows.push({ label: "person_id", value: actionText(raw.person_id), mono: true });
+      rows.push({ label: "person_id", value: action.person_id, mono: true });
       break;
     case "key.revoke":
-      rows.push({ label: "credential_id", value: actionText(raw.credential_id), mono: true });
+      rows.push({ label: "credential_id", value: action.credential_id, mono: true });
       break;
   }
   return rows;

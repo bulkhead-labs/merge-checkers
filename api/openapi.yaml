@@ -2395,6 +2395,167 @@ components:
     PolicyChangeAction:
       type: object
       required:
+        - action
+        - org
+        - base_policy_hash
+        - applies_at
+        - nonce
+        - expires
+        - policy_hash
+      properties:
+        action:
+          type: string
+          enum: [policy.change]
+        org:
+          type: string
+        base_policy_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        applies_at:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+        nonce:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+        expires:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+        policy_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+    PersonAddAction:
+      type: object
+      required:
+        - action
+        - org
+        - base_policy_hash
+        - applies_at
+        - nonce
+        - expires
+        - github_login
+        - roles
+      properties:
+        action:
+          type: string
+          enum: [person.add]
+        org:
+          type: string
+        base_policy_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        applies_at:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+        nonce:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+        expires:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+        github_login:
+          type: string
+        roles:
+          type: array
+          description: Sorted unique person roles.
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/PersonRole'
+    KeyEnrollAction:
+      type: object
+      required:
+        - action
+        - org
+        - base_policy_hash
+        - applies_at
+        - nonce
+        - expires
+        - person_id
+      properties:
+        action:
+          type: string
+          enum: [key.enroll]
+        org:
+          type: string
+        base_policy_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        applies_at:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+        nonce:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+        expires:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+        person_id:
+          type: string
+          pattern: '^per_[0-9a-f]{32}$'
+    KeyRevokeAction:
+      type: object
+      required:
+        - action
+        - org
+        - base_policy_hash
+        - applies_at
+        - nonce
+        - expires
+        - credential_id
+      properties:
+        action:
+          type: string
+          enum: [key.revoke]
+        org:
+          type: string
+        base_policy_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        applies_at:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+        nonce:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+        expires:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+        credential_id:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{1,1365}$'
+    ProposalAction:
+      description: Discriminated union of signed proposal actions by `action`; what approvals sign and what proposal responses return.
+      oneOf:
+        - $ref: '#/components/schemas/PolicyChangeAction'
+        - $ref: '#/components/schemas/PersonAddAction'
+        - $ref: '#/components/schemas/KeyEnrollAction'
+        - $ref: '#/components/schemas/KeyRevokeAction'
+      discriminator:
+        propertyName: action
+        mapping:
+          policy.change: '#/components/schemas/PolicyChangeAction'
+          person.add: '#/components/schemas/PersonAddAction'
+          key.enroll: '#/components/schemas/KeyEnrollAction'
+          key.revoke: '#/components/schemas/KeyRevokeAction'
+    PolicyChangeActionRequest:
+      type: object
+      required:
         - type
         - policy
       properties:
@@ -2403,7 +2564,7 @@ components:
           enum: [policy.change]
         policy:
           $ref: '#/components/schemas/PolicyDocument'
-    PersonAddAction:
+    PersonAddActionRequest:
       type: object
       required:
         - type
@@ -2419,7 +2580,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PersonRole'
-    KeyEnrollAction:
+    KeyEnrollActionRequest:
       type: object
       required:
         - type
@@ -2431,7 +2592,7 @@ components:
         person_id:
           type: string
           pattern: '^per_[0-9a-f]{32}$'
-    KeyRevokeAction:
+    KeyRevokeActionRequest:
       type: object
       required:
         - type
@@ -2443,27 +2604,27 @@ components:
         credential_id:
           type: string
           pattern: '^[A-Za-z0-9_-]{1,1365}$'
-    ProposalAction:
-      description: Discriminated union of proposal actions by `type`.
+    ProposalActionRequest:
+      description: Discriminated union of proposal create requests by `type`.
       oneOf:
-        - $ref: '#/components/schemas/PolicyChangeAction'
-        - $ref: '#/components/schemas/PersonAddAction'
-        - $ref: '#/components/schemas/KeyEnrollAction'
-        - $ref: '#/components/schemas/KeyRevokeAction'
+        - $ref: '#/components/schemas/PolicyChangeActionRequest'
+        - $ref: '#/components/schemas/PersonAddActionRequest'
+        - $ref: '#/components/schemas/KeyEnrollActionRequest'
+        - $ref: '#/components/schemas/KeyRevokeActionRequest'
       discriminator:
         propertyName: type
         mapping:
-          policy.change: '#/components/schemas/PolicyChangeAction'
-          person.add: '#/components/schemas/PersonAddAction'
-          key.enroll: '#/components/schemas/KeyEnrollAction'
-          key.revoke: '#/components/schemas/KeyRevokeAction'
+          policy.change: '#/components/schemas/PolicyChangeActionRequest'
+          person.add: '#/components/schemas/PersonAddActionRequest'
+          key.enroll: '#/components/schemas/KeyEnrollActionRequest'
+          key.revoke: '#/components/schemas/KeyRevokeActionRequest'
     CreateProposalRequest:
       type: object
       required:
         - action
       properties:
         action:
-          $ref: '#/components/schemas/ProposalAction'
+          $ref: '#/components/schemas/ProposalActionRequest'
     Proposal:
       type: object
       description: A settings or key change proposal awaiting approvals and its delay.

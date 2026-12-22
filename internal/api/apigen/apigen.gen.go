@@ -191,30 +191,60 @@ func (e DecisionVerdictKind) Valid() bool {
 	}
 }
 
-// Defines values for KeyEnrollActionType.
+// Defines values for KeyEnrollActionAction.
 const (
-	KeyEnroll KeyEnrollActionType = "key.enroll"
+	KeyEnrollActionActionKeyEnroll KeyEnrollActionAction = "key.enroll"
 )
 
-// Valid indicates whether the value is a known member of the KeyEnrollActionType enum.
-func (e KeyEnrollActionType) Valid() bool {
+// Valid indicates whether the value is a known member of the KeyEnrollActionAction enum.
+func (e KeyEnrollActionAction) Valid() bool {
 	switch e {
-	case KeyEnroll:
+	case KeyEnrollActionActionKeyEnroll:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for KeyRevokeActionType.
+// Defines values for KeyEnrollActionRequestType.
 const (
-	KeyRevoke KeyRevokeActionType = "key.revoke"
+	KeyEnrollActionRequestTypeKeyEnroll KeyEnrollActionRequestType = "key.enroll"
 )
 
-// Valid indicates whether the value is a known member of the KeyRevokeActionType enum.
-func (e KeyRevokeActionType) Valid() bool {
+// Valid indicates whether the value is a known member of the KeyEnrollActionRequestType enum.
+func (e KeyEnrollActionRequestType) Valid() bool {
 	switch e {
-	case KeyRevoke:
+	case KeyEnrollActionRequestTypeKeyEnroll:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KeyRevokeActionAction.
+const (
+	KeyRevokeActionActionKeyRevoke KeyRevokeActionAction = "key.revoke"
+)
+
+// Valid indicates whether the value is a known member of the KeyRevokeActionAction enum.
+func (e KeyRevokeActionAction) Valid() bool {
+	switch e {
+	case KeyRevokeActionActionKeyRevoke:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KeyRevokeActionRequestType.
+const (
+	KeyRevokeActionRequestTypeKeyRevoke KeyRevokeActionRequestType = "key.revoke"
+)
+
+// Valid indicates whether the value is a known member of the KeyRevokeActionRequestType enum.
+func (e KeyRevokeActionRequestType) Valid() bool {
+	switch e {
+	case KeyRevokeActionRequestTypeKeyRevoke:
 		return true
 	default:
 		return false
@@ -245,15 +275,30 @@ func (e PRContentDiffState) Valid() bool {
 	}
 }
 
-// Defines values for PersonAddActionType.
+// Defines values for PersonAddActionAction.
 const (
-	PersonAdd PersonAddActionType = "person.add"
+	PersonAddActionActionPersonAdd PersonAddActionAction = "person.add"
 )
 
-// Valid indicates whether the value is a known member of the PersonAddActionType enum.
-func (e PersonAddActionType) Valid() bool {
+// Valid indicates whether the value is a known member of the PersonAddActionAction enum.
+func (e PersonAddActionAction) Valid() bool {
 	switch e {
-	case PersonAdd:
+	case PersonAddActionActionPersonAdd:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PersonAddActionRequestType.
+const (
+	PersonAddActionRequestTypePersonAdd PersonAddActionRequestType = "person.add"
+)
+
+// Valid indicates whether the value is a known member of the PersonAddActionRequestType enum.
+func (e PersonAddActionRequestType) Valid() bool {
+	switch e {
+	case PersonAddActionRequestTypePersonAdd:
 		return true
 	default:
 		return false
@@ -293,15 +338,30 @@ func (e PolicyCapabilityProfileRefusals) Valid() bool {
 	}
 }
 
-// Defines values for PolicyChangeActionType.
+// Defines values for PolicyChangeActionAction.
 const (
-	PolicyChange PolicyChangeActionType = "policy.change"
+	PolicyChangeActionActionPolicyChange PolicyChangeActionAction = "policy.change"
 )
 
-// Valid indicates whether the value is a known member of the PolicyChangeActionType enum.
-func (e PolicyChangeActionType) Valid() bool {
+// Valid indicates whether the value is a known member of the PolicyChangeActionAction enum.
+func (e PolicyChangeActionAction) Valid() bool {
 	switch e {
-	case PolicyChange:
+	case PolicyChangeActionActionPolicyChange:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PolicyChangeActionRequestType.
+const (
+	PolicyChangeActionRequestTypePolicyChange PolicyChangeActionRequestType = "policy.change"
+)
+
+// Valid indicates whether the value is a known member of the PolicyChangeActionRequestType enum.
+func (e PolicyChangeActionRequestType) Valid() bool {
+	switch e {
+	case PolicyChangeActionRequestTypePolicyChange:
 		return true
 	default:
 		return false
@@ -705,8 +765,8 @@ type AssertionApprovalRequest struct {
 
 // CreateProposalRequest defines model for CreateProposalRequest.
 type CreateProposalRequest struct {
-	// Action Discriminated union of proposal actions by `type`.
-	Action ProposalAction `json:"action"`
+	// Action Discriminated union of proposal create requests by `type`.
+	Action ProposalActionRequest `json:"action"`
 }
 
 // CredentialSummary An enrolled WebAuthn credential.
@@ -928,12 +988,26 @@ type InviteToken = string
 
 // KeyEnrollAction defines model for KeyEnrollAction.
 type KeyEnrollAction struct {
-	PersonId string              `json:"person_id"`
-	Type     KeyEnrollActionType `json:"type"`
+	Action         KeyEnrollActionAction `json:"action"`
+	AppliesAt      int64                 `json:"applies_at"`
+	BasePolicyHash string                `json:"base_policy_hash"`
+	Expires        int64                 `json:"expires"`
+	Nonce          string                `json:"nonce"`
+	Org            string                `json:"org"`
+	PersonId       string                `json:"person_id"`
 }
 
-// KeyEnrollActionType defines model for KeyEnrollAction.Type.
-type KeyEnrollActionType string
+// KeyEnrollActionAction defines model for KeyEnrollAction.Action.
+type KeyEnrollActionAction string
+
+// KeyEnrollActionRequest defines model for KeyEnrollActionRequest.
+type KeyEnrollActionRequest struct {
+	PersonId string                     `json:"person_id"`
+	Type     KeyEnrollActionRequestType `json:"type"`
+}
+
+// KeyEnrollActionRequestType defines model for KeyEnrollActionRequest.Type.
+type KeyEnrollActionRequestType string
 
 // KeyList defines model for KeyList.
 type KeyList struct {
@@ -942,12 +1016,26 @@ type KeyList struct {
 
 // KeyRevokeAction defines model for KeyRevokeAction.
 type KeyRevokeAction struct {
-	CredentialId string              `json:"credential_id"`
-	Type         KeyRevokeActionType `json:"type"`
+	Action         KeyRevokeActionAction `json:"action"`
+	AppliesAt      int64                 `json:"applies_at"`
+	BasePolicyHash string                `json:"base_policy_hash"`
+	CredentialId   string                `json:"credential_id"`
+	Expires        int64                 `json:"expires"`
+	Nonce          string                `json:"nonce"`
+	Org            string                `json:"org"`
 }
 
-// KeyRevokeActionType defines model for KeyRevokeAction.Type.
-type KeyRevokeActionType string
+// KeyRevokeActionAction defines model for KeyRevokeAction.Action.
+type KeyRevokeActionAction string
+
+// KeyRevokeActionRequest defines model for KeyRevokeActionRequest.
+type KeyRevokeActionRequest struct {
+	CredentialId string                     `json:"credential_id"`
+	Type         KeyRevokeActionRequestType `json:"type"`
+}
+
+// KeyRevokeActionRequestType defines model for KeyRevokeActionRequest.Type.
+type KeyRevokeActionRequestType string
 
 // PRContent Verified PR detail content for the release screen; all text is untrusted.
 type PRContent struct {
@@ -1052,13 +1140,30 @@ type Person struct {
 
 // PersonAddAction defines model for PersonAddAction.
 type PersonAddAction struct {
-	GithubLogin string              `json:"github_login"`
-	Roles       []PersonRole        `json:"roles"`
-	Type        PersonAddActionType `json:"type"`
+	Action         PersonAddActionAction `json:"action"`
+	AppliesAt      int64                 `json:"applies_at"`
+	BasePolicyHash string                `json:"base_policy_hash"`
+	Expires        int64                 `json:"expires"`
+	GithubLogin    string                `json:"github_login"`
+	Nonce          string                `json:"nonce"`
+	Org            string                `json:"org"`
+
+	// Roles Sorted unique person roles.
+	Roles []PersonRole `json:"roles"`
 }
 
-// PersonAddActionType defines model for PersonAddAction.Type.
-type PersonAddActionType string
+// PersonAddActionAction defines model for PersonAddAction.Action.
+type PersonAddActionAction string
+
+// PersonAddActionRequest defines model for PersonAddActionRequest.
+type PersonAddActionRequest struct {
+	GithubLogin string                     `json:"github_login"`
+	Roles       []PersonRole               `json:"roles"`
+	Type        PersonAddActionRequestType `json:"type"`
+}
+
+// PersonAddActionRequestType defines model for PersonAddActionRequest.Type.
+type PersonAddActionRequestType string
 
 // PersonRole A person's role in the org.
 type PersonRole string
@@ -1083,13 +1188,27 @@ type PolicyCapabilityProfileRefusals string
 
 // PolicyChangeAction defines model for PolicyChangeAction.
 type PolicyChangeAction struct {
-	// Policy Mirrors engine.Policy JSON plus the optional governance block.
-	Policy PolicyDocument         `json:"policy"`
-	Type   PolicyChangeActionType `json:"type"`
+	Action         PolicyChangeActionAction `json:"action"`
+	AppliesAt      int64                    `json:"applies_at"`
+	BasePolicyHash string                   `json:"base_policy_hash"`
+	Expires        int64                    `json:"expires"`
+	Nonce          string                   `json:"nonce"`
+	Org            string                   `json:"org"`
+	PolicyHash     string                   `json:"policy_hash"`
 }
 
-// PolicyChangeActionType defines model for PolicyChangeAction.Type.
-type PolicyChangeActionType string
+// PolicyChangeActionAction defines model for PolicyChangeAction.Action.
+type PolicyChangeActionAction string
+
+// PolicyChangeActionRequest defines model for PolicyChangeActionRequest.
+type PolicyChangeActionRequest struct {
+	// Policy Mirrors engine.Policy JSON plus the optional governance block.
+	Policy PolicyDocument                `json:"policy"`
+	Type   PolicyChangeActionRequestType `json:"type"`
+}
+
+// PolicyChangeActionRequestType defines model for PolicyChangeActionRequest.Type.
+type PolicyChangeActionRequestType string
 
 // PolicyCheck One check entry in engine.Policy.
 type PolicyCheck struct {
@@ -1255,7 +1374,7 @@ type ProblemCode string
 
 // Proposal A settings or key change proposal awaiting approvals and its delay.
 type Proposal struct {
-	// Action Discriminated union of proposal actions by `type`.
+	// Action Discriminated union of signed proposal actions by `action`; what approvals sign and what proposal responses return.
 	Action    ProposalAction `json:"action"`
 	AppliesAt time.Time      `json:"applies_at"`
 	Approvals []Approval     `json:"approvals"`
@@ -1279,8 +1398,13 @@ type Proposal struct {
 // ProposalStatus defines model for Proposal.Status.
 type ProposalStatus string
 
-// ProposalAction Discriminated union of proposal actions by `type`.
+// ProposalAction Discriminated union of signed proposal actions by `action`; what approvals sign and what proposal responses return.
 type ProposalAction struct {
+	union json.RawMessage
+}
+
+// ProposalActionRequest Discriminated union of proposal create requests by `type`.
+type ProposalActionRequest struct {
 	union json.RawMessage
 }
 
@@ -1292,7 +1416,7 @@ type ProposalList struct {
 
 // ProposalSummary defines model for ProposalSummary.
 type ProposalSummary struct {
-	// Action Discriminated union of proposal actions by `type`.
+	// Action Discriminated union of signed proposal actions by `action`; what approvals sign and what proposal responses return.
 	Action         ProposalAction        `json:"action"`
 	AppliesAt      time.Time             `json:"applies_at"`
 	ApproveUrl     string                `json:"approve_url"`
@@ -1633,7 +1757,7 @@ func (t *ProposalAction) FromPolicyChangeAction(v PolicyChangeAction) error {
 	if err != nil {
 		return err
 	}
-	b, err = runtime.JSONMerge(b, []byte(`{"type":"policy.change"}`))
+	b, err = runtime.JSONMerge(b, []byte(`{"action":"policy.change"}`))
 	t.union = b
 	return err
 }
@@ -1644,7 +1768,7 @@ func (t *ProposalAction) MergePolicyChangeAction(v PolicyChangeAction) error {
 	if err != nil {
 		return err
 	}
-	b, err = runtime.JSONMerge(b, []byte(`{"type":"policy.change"}`))
+	b, err = runtime.JSONMerge(b, []byte(`{"action":"policy.change"}`))
 	if err != nil {
 		return err
 	}
@@ -1667,7 +1791,7 @@ func (t *ProposalAction) FromPersonAddAction(v PersonAddAction) error {
 	if err != nil {
 		return err
 	}
-	b, err = runtime.JSONMerge(b, []byte(`{"type":"person.add"}`))
+	b, err = runtime.JSONMerge(b, []byte(`{"action":"person.add"}`))
 	t.union = b
 	return err
 }
@@ -1678,7 +1802,7 @@ func (t *ProposalAction) MergePersonAddAction(v PersonAddAction) error {
 	if err != nil {
 		return err
 	}
-	b, err = runtime.JSONMerge(b, []byte(`{"type":"person.add"}`))
+	b, err = runtime.JSONMerge(b, []byte(`{"action":"person.add"}`))
 	if err != nil {
 		return err
 	}
@@ -1701,7 +1825,7 @@ func (t *ProposalAction) FromKeyEnrollAction(v KeyEnrollAction) error {
 	if err != nil {
 		return err
 	}
-	b, err = runtime.JSONMerge(b, []byte(`{"type":"key.enroll"}`))
+	b, err = runtime.JSONMerge(b, []byte(`{"action":"key.enroll"}`))
 	t.union = b
 	return err
 }
@@ -1712,7 +1836,7 @@ func (t *ProposalAction) MergeKeyEnrollAction(v KeyEnrollAction) error {
 	if err != nil {
 		return err
 	}
-	b, err = runtime.JSONMerge(b, []byte(`{"type":"key.enroll"}`))
+	b, err = runtime.JSONMerge(b, []byte(`{"action":"key.enroll"}`))
 	if err != nil {
 		return err
 	}
@@ -1735,7 +1859,7 @@ func (t *ProposalAction) FromKeyRevokeAction(v KeyRevokeAction) error {
 	if err != nil {
 		return err
 	}
-	b, err = runtime.JSONMerge(b, []byte(`{"type":"key.revoke"}`))
+	b, err = runtime.JSONMerge(b, []byte(`{"action":"key.revoke"}`))
 	t.union = b
 	return err
 }
@@ -1746,7 +1870,7 @@ func (t *ProposalAction) MergeKeyRevokeAction(v KeyRevokeAction) error {
 	if err != nil {
 		return err
 	}
-	b, err = runtime.JSONMerge(b, []byte(`{"type":"key.revoke"}`))
+	b, err = runtime.JSONMerge(b, []byte(`{"action":"key.revoke"}`))
 	if err != nil {
 		return err
 	}
@@ -1758,7 +1882,7 @@ func (t *ProposalAction) MergeKeyRevokeAction(v KeyRevokeAction) error {
 
 func (t ProposalAction) Discriminator() (string, error) {
 	var discriminator struct {
-		Discriminator string `json:"type"`
+		Discriminator string `json:"action"`
 	}
 	err := runtime.JSONUnmarshal(t.union, &discriminator)
 	return discriminator.Discriminator, err
@@ -1789,6 +1913,179 @@ func (t ProposalAction) MarshalJSON() ([]byte, error) {
 }
 
 func (t *ProposalAction) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
+// AsPolicyChangeActionRequest returns the union data inside the ProposalActionRequest as a PolicyChangeActionRequest
+func (t ProposalActionRequest) AsPolicyChangeActionRequest() (PolicyChangeActionRequest, error) {
+	var body PolicyChangeActionRequest
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromPolicyChangeActionRequest overwrites any union data inside the ProposalActionRequest as the provided PolicyChangeActionRequest
+func (t *ProposalActionRequest) FromPolicyChangeActionRequest(v PolicyChangeActionRequest) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"policy.change"}`))
+	t.union = b
+	return err
+}
+
+// MergePolicyChangeActionRequest performs a merge with any union data inside the ProposalActionRequest, using the provided PolicyChangeActionRequest
+func (t *ProposalActionRequest) MergePolicyChangeActionRequest(v PolicyChangeActionRequest) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"policy.change"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsPersonAddActionRequest returns the union data inside the ProposalActionRequest as a PersonAddActionRequest
+func (t ProposalActionRequest) AsPersonAddActionRequest() (PersonAddActionRequest, error) {
+	var body PersonAddActionRequest
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromPersonAddActionRequest overwrites any union data inside the ProposalActionRequest as the provided PersonAddActionRequest
+func (t *ProposalActionRequest) FromPersonAddActionRequest(v PersonAddActionRequest) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"person.add"}`))
+	t.union = b
+	return err
+}
+
+// MergePersonAddActionRequest performs a merge with any union data inside the ProposalActionRequest, using the provided PersonAddActionRequest
+func (t *ProposalActionRequest) MergePersonAddActionRequest(v PersonAddActionRequest) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"person.add"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsKeyEnrollActionRequest returns the union data inside the ProposalActionRequest as a KeyEnrollActionRequest
+func (t ProposalActionRequest) AsKeyEnrollActionRequest() (KeyEnrollActionRequest, error) {
+	var body KeyEnrollActionRequest
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromKeyEnrollActionRequest overwrites any union data inside the ProposalActionRequest as the provided KeyEnrollActionRequest
+func (t *ProposalActionRequest) FromKeyEnrollActionRequest(v KeyEnrollActionRequest) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"key.enroll"}`))
+	t.union = b
+	return err
+}
+
+// MergeKeyEnrollActionRequest performs a merge with any union data inside the ProposalActionRequest, using the provided KeyEnrollActionRequest
+func (t *ProposalActionRequest) MergeKeyEnrollActionRequest(v KeyEnrollActionRequest) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"key.enroll"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsKeyRevokeActionRequest returns the union data inside the ProposalActionRequest as a KeyRevokeActionRequest
+func (t ProposalActionRequest) AsKeyRevokeActionRequest() (KeyRevokeActionRequest, error) {
+	var body KeyRevokeActionRequest
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromKeyRevokeActionRequest overwrites any union data inside the ProposalActionRequest as the provided KeyRevokeActionRequest
+func (t *ProposalActionRequest) FromKeyRevokeActionRequest(v KeyRevokeActionRequest) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"key.revoke"}`))
+	t.union = b
+	return err
+}
+
+// MergeKeyRevokeActionRequest performs a merge with any union data inside the ProposalActionRequest, using the provided KeyRevokeActionRequest
+func (t *ProposalActionRequest) MergeKeyRevokeActionRequest(v KeyRevokeActionRequest) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"key.revoke"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t ProposalActionRequest) Discriminator() (string, error) {
+	var discriminator struct {
+		Discriminator string `json:"type"`
+	}
+	err := runtime.JSONUnmarshal(t.union, &discriminator)
+	return discriminator.Discriminator, err
+}
+
+func (t ProposalActionRequest) ValueByDiscriminator() (any, error) {
+	discriminator, err := t.Discriminator()
+	if err != nil {
+		return nil, err
+	}
+	switch discriminator {
+	case "key.enroll":
+		return t.AsKeyEnrollActionRequest()
+	case "key.revoke":
+		return t.AsKeyRevokeActionRequest()
+	case "person.add":
+		return t.AsPersonAddActionRequest()
+	case "policy.change":
+		return t.AsPolicyChangeActionRequest()
+	default:
+		return nil, errors.New("unknown discriminator value: " + discriminator)
+	}
+}
+
+func (t ProposalActionRequest) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *ProposalActionRequest) UnmarshalJSON(b []byte) error {
 	err := t.union.UnmarshalJSON(b)
 	return err
 }
