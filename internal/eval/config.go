@@ -26,8 +26,11 @@ const (
 	CheckKindRule = "rule"
 	CheckKindLLM  = "llm"
 
-	// ModelProviderOpenAICompatible is the capped real-model provider.
+	// ModelProviderOpenAICompatible is the capped real-model OpenAI-compatible
+	// provider.
 	ModelProviderOpenAICompatible = "openai-compatible"
+	// ModelProviderAnthropic is the capped real-model Anthropic provider.
+	ModelProviderAnthropic = "anthropic"
 
 	maxConfigBytes  = 1 << 20
 	maxPromptBytes  = 64 << 10
@@ -63,6 +66,9 @@ type ModelConfig struct {
 	APIKeyName      string
 	Price           models.Price
 	MaxOutputTokens int64
+	// StructuredOutputTier is the real-model structured output tier (1..3);
+	// omitted config entries default to tier 3.
+	StructuredOutputTier int
 }
 
 // Config is a loaded and validated eval-config-v1 document.
@@ -84,15 +90,19 @@ func (c *Config) Check(id string) (CheckConfig, bool) {
 	return CheckConfig{}, false
 }
 
-// SetModelRef overrides the model ref for every LLM check.
+func isRealModelProvider(provider string) bool {
+	return provider == ModelProviderOpenAICompatible || provider == ModelProviderAnthropic
+}
+
 func supportedModelProvider(provider string) bool {
 	switch provider {
-	case ModelProviderFake, ModelProviderFixture, ModelProviderOpenAICompatible:
+	case ModelProviderFake, ModelProviderFixture, ModelProviderOpenAICompatible, ModelProviderAnthropic:
 		return true
 	}
 	return false
 }
 
+// SetModelRef overrides the model ref for every LLM check.
 func (c *Config) SetModelRef(name string) error {
 	model, ok := c.Models[name]
 	if !ok {
@@ -109,8 +119,9 @@ func (c *Config) SetModelRef(name string) error {
 	return nil
 }
 
-// UsesRealModel reports whether any configured LLM check selects an
-// openai-compatible real model, after any --model-ref override.
+// UsesRealModel reports whether any configured LLM check selects a real
+// model provider (openai-compatible or anthropic), after any --model-ref
+// override.
 func (c *Config) UsesRealModel() bool {
 	if c == nil {
 		return false
@@ -119,7 +130,7 @@ func (c *Config) UsesRealModel() bool {
 		if ch.Kind != CheckKindLLM {
 			continue
 		}
-		if mc, ok := c.Models[ch.ModelRef]; ok && mc.Provider == ModelProviderOpenAICompatible {
+		if mc, ok := c.Models[ch.ModelRef]; ok && isRealModelProvider(mc.Provider) {
 			return true
 		}
 	}
@@ -127,7 +138,7 @@ func (c *Config) UsesRealModel() bool {
 }
 
 // SelectedRealAPIKeyNames returns the sorted unique api_key_name values
-// required by selected openai-compatible checks.
+// required by selected real-model checks.
 func (c *Config) SelectedRealAPIKeyNames() []string {
 	if c == nil {
 		return nil
@@ -139,7 +150,7 @@ func (c *Config) SelectedRealAPIKeyNames() []string {
 			continue
 		}
 		mc, ok := c.Models[ch.ModelRef]
-		if !ok || mc.Provider != ModelProviderOpenAICompatible || mc.APIKeyName == "" {
+		if !ok || !isRealModelProvider(mc.Provider) || mc.APIKeyName == "" {
 			continue
 		}
 		if !seen[mc.APIKeyName] {
@@ -151,8 +162,8 @@ func (c *Config) SelectedRealAPIKeyNames() []string {
 	return names
 }
 
-// SelectedRealCheckCount returns how many selected LLM checks use an
-// openai-compatible model.
+// SelectedRealCheckCount returns how many selected LLM checks use a real
+// model provider.
 func (c *Config) SelectedRealCheckCount() int {
 	if c == nil {
 		return 0
@@ -162,7 +173,7 @@ func (c *Config) SelectedRealCheckCount() int {
 		if ch.Kind != CheckKindLLM {
 			continue
 		}
-		if mc, ok := c.Models[ch.ModelRef]; ok && mc.Provider == ModelProviderOpenAICompatible {
+		if mc, ok := c.Models[ch.ModelRef]; ok && isRealModelProvider(mc.Provider) {
 			n++
 		}
 	}
@@ -523,9 +534,11 @@ func parseModelConfig(name string, obj map[string]any, configDir string) (ModelC
 			return ModelConfig{}, fmt.Errorf("fixtures directory for model %s is unreadable: %w", name, err)
 		}
 		return ModelConfig{Name: name, Provider: provider, Model: modelID, FixturesDir: dir}, nil
-	case ModelProviderOpenAICompatible:
-		if err := exactKeys(obj, "provider", "model", "base_url", "api_key_name", "price", "max_output_tokens"); err != nil {
-			return ModelConfig{}, fmt.Errorf("eval config model %q: %w", name, err)
+	case ModelProviderOpenAICompatible, ModelProviderAnthropic:
+		if err := allowedKeys(obj, "model "+name,
+			[]string{"provider", "model", "base_url", "api_key_name", "price", "max_output_tokens"},
+			"provider", "model", "base_url", "api_key_name", "price", "max_output_tokens", "structured_output_tier"); err != nil {
+			return ModelConfig{}, fmt.Errorf("eval config: %w", err)
 		}
 		modelID, err := stringField(obj, "model", 128)
 		if err != nil {
@@ -577,14 +590,29 @@ func parseModelConfig(name string, obj map[string]any, configDir string) (ModelC
 		if maxTokens < 1 || maxTokens > maxOutputTokens {
 			return ModelConfig{}, fmt.Errorf("eval config model %q: max_output_tokens must be between 1 and %d", name, maxOutputTokens)
 		}
+		tier := 3
+		if _, has := obj["structured_output_tier"]; has {
+			rawTier, err := intField(obj, "structured_output_tier")
+			if err != nil {
+				return ModelConfig{}, fmt.Errorf("eval config model %q: %w", name, err)
+			}
+			if rawTier < 1 || rawTier > 3 {
+				return ModelConfig{}, fmt.Errorf("eval config model %q: structured_output_tier must be 1, 2 or 3", name)
+			}
+			tier = int(rawTier)
+		}
+		if provider == ModelProviderAnthropic && tier == 2 {
+			return ModelConfig{}, fmt.Errorf("eval config model %q: anthropic does not support structured_output_tier 2", name)
+		}
 		return ModelConfig{
-			Name:            name,
-			Provider:        provider,
-			Model:           modelID,
-			BaseURL:         baseURL,
-			APIKeyName:      apiKeyName,
-			Price:           price,
-			MaxOutputTokens: maxTokens,
+			Name:                 name,
+			Provider:             provider,
+			Model:                modelID,
+			BaseURL:              baseURL,
+			APIKeyName:           apiKeyName,
+			Price:                price,
+			MaxOutputTokens:      maxTokens,
+			StructuredOutputTier: tier,
 		}, nil
 	default:
 		return ModelConfig{}, fmt.Errorf("eval config model %q: unsupported provider %q", name, provider)

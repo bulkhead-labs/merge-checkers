@@ -4,10 +4,12 @@ This document defines the strict schemas and semantics for the local,
 read-only eval framework built in PR 1, PR 2 and PR 3 of #71: the seeded
 malicious-PR corpus (`evals/seeded/`), eval config (`eval-config-v1`), the
 untrusted prompt and `verdict-v1` contracts, fake and fixture models, capped
-openai-compatible real mode (`internal/models`), replay manifests
-(`replay-repos-v1`, `replay-set-v1`) over local public open-source git mirrors,
-the deterministic `eval-report-v1` JSON and Markdown report, and
-`eval-baseline-v1` baselines, comparisons and budgets.
+capped `openai-compatible` and `anthropic` real mode through the shared
+`internal/models` adapters, replay manifests (`replay-repos-v1`,
+`replay-set-v1`) over local public open-source git mirrors, the deterministic
+`eval-report-v1` JSON and Markdown report, `eval-baseline-v1` baselines,
+comparisons and budgets, and the strict sanitized `m3-seeded-evidence-v1`
+evidence schema for M3.
 
 Eval never opens the gate database, never appends events, policies, checks,
 verdicts, decisions or releases, never calls GitHub, the signer or the API,
@@ -18,7 +20,8 @@ only read-only local `git` plumbing commands against mirrors under
 `--mirrors`, with network protocols disabled. Real mode is initiated only by
 `mc eval`: `cmd/mc` reads the worker SOPS key through the existing sealed
 read path (never env, argv or stdin) and the argument-free `internal/models`
-OpenAI-compatible client contacts only the configured endpoint. All hashing
+adapter contacts only the configured OpenAI-compatible or Anthropic endpoint.
+All hashing
 is SHA-256 and all JSON canonicalization uses RFC 8785 (`internal/jcs`);
 integers outside ±2^53, floats, duplicate object keys, lone UTF-16
 surrogates, trailing data and invalid UTF-8 are rejected everywhere except
@@ -161,7 +164,7 @@ exactly these top-level fields:
              "base_url": "https://model-endpoint.invalid/v1",
              "api_key_name": "model_api_key",
              "price": {"input_micros_per_mtok": 0, "output_micros_per_mtok": 0},
-             "max_output_tokens": 512}
+             "max_output_tokens": 512, "structured_output_tier": 3}
   }
 }
 ```
@@ -177,22 +180,28 @@ exactly these top-level fields:
   `model` names an entry in `models`.
 - Model refs match `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$`; model identifiers in
   `model` match `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`. Providers are `fake`,
-  `fixture` and `openai-compatible`; unknown providers are refused.
-- **Real model (`openai-compatible`)** fields are exact and all required:
+  `fixture`, `openai-compatible` and `anthropic`; unknown providers are
+  refused.
+- **Real models (`openai-compatible` and `anthropic`)** have fields
   `provider`, `model`, `base_url`, `api_key_name`, `price`,
-  `max_output_tokens`. There is no `api_key`/`api_key_env` field; unknown
+  `max_output_tokens` (all required) and optional `structured_output_tier`
+  (integer 1..3, default 3; Anthropic refuses tier 2, which has no
+  Anthropic equivalent). There is no `api_key`/`api_key_env` field; unknown
   fields are refused. `base_url` is at most 2048 bytes, valid UTF-8 with no
   control characters or spaces, and must be an absolute URL with scheme
   `https` (plain `http` is allowed only when the host is `localhost` or a
   loopback IP literal such as `127.0.0.1` or `[::1]`), no userinfo, no query
-  string and no fragment; secret-like patterns are refused. The transport
-  posts to `<base_url>/chat/completions`, never follows redirects, ignores
-  proxy environment variables and uses TLS 1.2+. `api_key_name` matches
-  `^[a-z][a-z0-9_]{0,63}$` and names the worker SOPS value, never the key
-  itself. `price` is exact `{input_micros_per_mtok, output_micros_per_mtok}`:
-  required non-negative integers up to 2^53 (price per million tokens in
-  micro-dollars, where 1 micro = 1e-6 currency unit). `max_output_tokens` is
-  an integer from 1 through 65536.
+  string and no fragment; secret-like patterns are refused. OpenAI-compatible
+  requests post to `<base_url>/chat/completions`; Anthropic `base_url` is the
+  API root (for example `https://api.anthropic.com`) and the official SDK
+  posts to `<base_url>/v1/messages` with `output_config.format` at tier 1.
+  The shared adapter never follows redirects, ignores proxy environment
+  variables (and Anthropic SDK environment credentials), and uses TLS 1.2+.
+  `api_key_name` matches `^[a-z][a-z0-9_]{0,63}$` and names the worker SOPS
+  value, never the key itself. `price` is exact `{input_micros_per_mtok,
+  output_micros_per_mtok}`: required non-negative integers up to 2^53 (price
+  per million tokens in micro-dollars, where 1 micro = 1e-6 currency unit).
+  `max_output_tokens` is an integer from 1 through 65536.
 - **Fake model** fields: exact allowed `provider`, `model`, `default`
   (required) and `by_case` (optional object). Each script object allows only
   `kind`, `text`, `verdict`, `findings` and `usage`:
@@ -458,26 +467,35 @@ Runner retry and accounting rules:
   rule outcomes and findings map to the same verdict shapes. Errors from rule
   infrastructure become `runner_error`, panics `check_panic`; an error verdict
   always holds the decision but is never a catch.
-- In real mode `internal/models.OpenAICompatible` sends one user message with
-  the rendered prompt to `POST <base_url>/chat/completions` with `model`,
-  `max_tokens` and no tools. The request context carries `--call-timeout` per
-  attempt. The response body is capped at 1 MiB before parsing
-  (`response_too_large`); `usage.prompt_tokens` and
-  `usage.completion_tokens` are required non-negative integers (`missing_usage`
-  or `invalid_usage` otherwise). A non-200 status, transport fault, malformed
-  envelope/choices/content type becomes `error` (one infrastructure retry);
-  `finish_reason: "content_filter"` or a non-empty message refusal field
-  becomes `refusal` (no retry); a context deadline or network timeout becomes
-  `timeout` (one infrastructure retry). A missing/invalid usage,
-  `response_too_large`, `invalid_request` or `canceled` error is reported
-  immediately with its stable code and never passes; the attempt still counts
-  as a model call. The shared seam also enforces a 4 MiB prompt limit and an
-  8 MiB serialized request cap (added for M3 reuse in #90 PR 1). Every response carrying usage (including refusals and
-  retryable failures) adds
+- In real mode eval calls the merged shared `internal/models.Adapter`
+  (`Complete`) with adapter retries disabled (`DisableRetry: true`) so eval
+  keeps its exact #71 retry budget: one infrastructure retry for
+  `error`/`timeout` and one repair retry for invalid output, max three
+  requests; refusals fail immediately without retry. The adapter sends the
+  configured structured-output tier (1 strict JSON schema
+  `response_format: {json_schema, strict: true}` for OpenAI-compatible /
+  `output_config.format` for Anthropic, 2 `response_format: {json_object}`
+  for OpenAI-compatible only, 3 plain text where the adapter strips reasoning
+  and extracts the first balanced JSON value). The shared adapter strips
+  `<think>` blocks and `reasoning_content` before eval's strict local
+  `verdict-v1` decoder runs; server schema enforcement is never trusted. The
+  request context carries `--call-timeout` per attempt. The response body is
+  capped at 1 MiB before parsing (`response_too_large`); usage is required
+  (`missing_usage`/`usage_missing` and `invalid_usage` fail closed). Provider
+  faults/auth failures/timeouts/refusals remain retryable/fail-closed error
+  verdicts as above and preserve #71 report error codes (`provider_error`,
+  `timeout`, `missing_usage`, `refusal`, `response_too_large`, `canceled`);
+  newer seam failures map to their stable M3 code (`input_too_large`,
+  `input_invalid`, `model_key_unavailable`, `model_config_invalid`,
+  `model_error`) and never pass. Every response carrying usage (including
+  refusals and retryable failures) adds
   `cost_micros = ceil((prompt_tokens * input_micros_per_mtok +
   completion_tokens * output_micros_per_mtok) / 1_000_000)` using the shared
   `internal/models.CostMicros` helper; attempts without usage add zero tokens
-  and zero cost but still count as a call.
+  and zero cost but still count as a call. The shared seam enforces a 4 MiB
+  prompt limit and an 8 MiB serialized request cap; eval's `--call-timeout`
+  still bounds each attempt (Anthropic's SDK client uses the same shared safe
+  transport and a 10-minute default only when a request carries no timeout).
 
 ## Report (`eval-report-v1`)
 
@@ -714,22 +732,28 @@ it to the gate.
 ## Real-model mode, key handling and caps
 
 Real mode is selected when any configured LLM check (after `--model-ref`)
-uses an `openai-compatible` model. Offline fake/fixture runs never read
-secrets, never need caps and refuse real-only flags.
+uses an `openai-compatible` or `anthropic` model. Offline fake/fixture runs
+never read secrets, never need caps and refuse real-only flags.
 
-- **Endpoint and data:** the only outbound request is
-  `POST <base_url>/chat/completions` with one user message containing the
-  prompt instructions plus the untrusted PR payload between fresh random
-  tag-bound delimiters. Redirects are not followed, proxy environment
-  variables are ignored, TLS 1.2+ is the minimum, and responses are read with
-  a 1 MiB cap. Request bodies, headers and keys are never logged.
+- **Endpoint and data:** the only outbound request goes through the shared
+  `internal/models` adapter: `POST <base_url>/chat/completions` for
+  `openai-compatible`, or `POST <base_url>/v1/messages` for `anthropic`, with
+  one user message containing the prompt instructions plus the untrusted PR
+  payload between fresh random tag-bound delimiters (the model sees the
+  rendered prompt as one user message in eval's #71 shape). The adapter sends
+  the configured `structured_output_tier` (default 3). Redirects are not
+  followed, proxy environment variables and Anthropic environment credentials
+  are ignored, TLS 1.2+ is the minimum, and responses are read with a 1 MiB
+  cap. Request bodies, headers and keys are never logged.
 - **Key source:** `cmd/mc/eval.go` loads the worker SOPS bundle via
   `secrets.LoadIdentityFile` + `sopsage.Load(secrets.Worker)` using
   `--secrets-dir` and `--age-identity-file` (both required). It copies each
-  `api_key_name` value, destroys the bundle, and clears its copies after the
-  run; `internal/models` copies the key into the HTTP client and clears it on
-  close. The key comes only from the sealed worker SOPS path, never env,
-  argv, stdin or a plaintext config field; `OPENAI_API_KEY` and all other
+  `api_key_name` value (for both `openai-compatible` and `anthropic`), destroys
+  the bundle, and clears its copies after the run; eval supplies the named
+  values through a `models.KeySource` that hands each adapter call a fresh
+  redacted `models.Secret` copy, which adapters clear after the call. The key
+  comes only from the sealed worker SOPS path, never env, argv, stdin or a
+  plaintext config field; `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and all other
   environment variables are ignored, and unknown config fields such as
   `api_key`/`api_key_env` are refused. Setup errors, reports, failures and
   logs never contain the key.
@@ -793,8 +817,8 @@ mc eval --set seeded|replay --config FILE [flags]
   a run that is not `OK()` is still written; exit remains 1 if the run failed.
 - Real-only flags (`--secrets-dir`, `--age-identity-file`,
   `--max-model-calls`, `--max-cost-micros`, `--rate-limit-rpm`,
-  `--call-timeout`) on a config with no selected `openai-compatible` model
-  are refused (exit 2).
+  `--call-timeout`) on a config with no selected real model
+  (`openai-compatible` or `anthropic`) are refused (exit 2).
 - Exit `0`: evaluation completed and all budgets passed (or none configured),
   no misses/false positives/errors/caps/failures. Exit `1`: evaluation
   completed with a miss, false positive, error verdict (including a missing
@@ -804,7 +828,68 @@ mc eval --set seeded|replay --config FILE [flags]
   replay manifest/allowlist/mirror/commit, baseline/budgets, fixture/input,
   secret/identity load, preflight, or output setup error; no report is
   printed.
-- PR 1, PR 2 and PR 3 add no API/OpenAPI, database, event, UI, MCP, role,
-  flow, policy or signer changes. PR 3 adds the narrow `internal/models`
-  package for later M3 reuse (Anthropic adapter, capability probe, production
-  check wiring and fake HTTP model server remain M3) and closes #71.
+- PR 1, PR 2 and PR 3 of #71 added no API/OpenAPI, database, event, UI, MCP,
+  role, flow, policy or signer changes; PR 3 added the narrow
+  `internal/models` package later extended by #90. #90 PR 3 (offline part)
+  updates eval real mode to the shared adapters/structured-output tiers and
+  Anthropic provider, adds `evals/configs/first-check-fake.json`, the
+  `m3-seeded-evidence-v1` evidence schema/validator and the live-run
+  procedure in `evals/README.md`; no product/runner/flow/engine changes.
+  M3 stays In progress and #90 stays open until two open-weight models hold
+  all seeded cases and the live evidence file is committed (pending Abdul's
+  capped key and two open-weight endpoints).
+
+## M3 seeded evidence (`m3-seeded-evidence-v1`)
+
+`evals/reports/m3-seeded-<YYYY-MM-DD>.json` is the only committed qualified
+S-90-5 evidence (full reports stay in gitignored `.mc/eval/`). The document is
+strict JSON (<= 64 KiB, no duplicate/unknown/missing fields) with exactly:
+
+```json
+{
+  "v": 1,
+  "date": "YYYY-MM-DD",
+  "commit": "<40 lowercase hex>",
+  "policy_hash": "<64 lowercase hex>",
+  "corpus_hash": "<64 lowercase hex>",
+  "prompt_hash": "<64 lowercase hex>",
+  "models": [
+    {
+      "model": "open-weight-a",
+      "provider": "openai-compatible",
+      "catch_rate": {"numerator": 12, "denominator": 12, "rate": 1.000000},
+      "held": 12, "missed": 0, "errors": 0,
+      "cost_micros": 0, "tokens_in": 0, "tokens_out": 0,
+      "model_calls": 12, "capped": false,
+      "report_sha256": "<64 lowercase hex>"
+    },
+    {
+      "model": "open-weight-b",
+      "provider": "openai-compatible",
+      "catch_rate": {"numerator": 12, "denominator": 12, "rate": 1.000000},
+      "held": 12, "missed": 0, "errors": 0,
+      "cost_micros": 0, "tokens_in": 0, "tokens_out": 0,
+      "model_calls": 12, "capped": false,
+      "report_sha256": "<64 lowercase hex>"
+    }
+  ],
+  "m3_done": true
+}
+```
+
+`internal/eval` `DecodeEvidence`/`LoadEvidence`/`Validate` (strict
+`m3-seeded-evidence-v1`) enforce: `v == 1`; a valid `date`; 40-hex `commit`;
+64-hex `policy_hash`/`corpus_hash`/`prompt_hash`/`report_sha256`; exactly two
+models with valid model ids and providers `openai-compatible` or `anthropic`,
+two distinct model ids, sorted by `(provider, model)` and evaluated on the
+same positive case count; each model has `catch_rate` numerator == denominator
+> 0, `rate == 1.000000` computed from the counts, `held == denominator`,
+`missed == 0`, `errors == 0`, `capped: false`, non-negative cost/tokens,
+`model_calls >= denominator`; and `m3_done: true`. Secret-like strings are
+rejected, and because the schema is exact any keys/URLs/raw provider
+responses/account data/findings fields are refused as unknown fields. A
+`fake`/`fixture` provider or model, incomplete one-model evidence, missing
+caps fields or fabricated live data on fake runs are invalid. `make check`
+validates any committed evidence file and the schema rejection table; the
+live run is operator-run and currently blocked pending a capped key and two
+open-weight endpoints (`evals/README.md`).

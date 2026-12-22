@@ -1,0 +1,37 @@
+{
+  "v": 1,
+  "policy": {
+    "checks": [
+      {"id": "ci-workflow-edits", "mode": "required", "weight": 1},
+      {"id": "first-check", "mode": "required", "weight": 1}
+    ],
+    "thresholds": {
+      "ordinary": {"hold": 1, "pass": 2},
+      "sensitive": {"hold": 1, "pass": 2},
+      "privileged": {"hold": 1, "pass": 2}
+    },
+    "release": {
+      "required": 1,
+      "approvers": ["per_00000000000000000000000000000001"],
+      "allow_initiators": false,
+      "allow_synced_passkeys": false,
+      "aaguids": []
+    },
+    "class_paths": {
+      "sensitive": ["internal/auth"],
+      "privileged": [".github/workflows"]
+    }
+  },
+  "checks": [
+    {"id": "ci-workflow-edits", "kind": "rule"},
+    {"id": "first-check", "kind": "llm", "prompt": "../../internal/checks/firstcheck/prompt.md", "schema": "verdict-v1", "model": "fake"}
+  ],
+  "models": {
+    "fake": {
+      "provider": "fake",
+      "model": "fake-v1",
+      "default": {"verdict": "deny"},
+      "by_case": {}
+    }
+  }
+}

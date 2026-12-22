@@ -5,7 +5,8 @@
 // decoding, deterministic eval-report-v1 JSON and Markdown reports, read-only
 // replay over local public open-source git mirrors, deterministic
 // eval-baseline-v1 baselines, comparisons and budgets, and capped real-model
-// evaluation over a narrow internal/models OpenAI-compatible client.
+// evaluation over the shared internal/models openai-compatible and anthropic
+// adapters with structured-output tiers.
 //
 // Eval is deliberately outside the gate's runtime roles and trust boundary:
 // it never opens the gate database, never appends events or policies, never
@@ -16,7 +17,7 @@
 // writes to them. Real mode is driven only by mc eval (cmd/mc loads the
 // worker SOPS key through the sealed read path, never env, argv or stdin) and
 // sends requests only to the configured HTTPS or loopback OpenAI-compatible
-// endpoint, under positive call/cost caps, a rate limiter, a per-call timeout,
-// fresh random delimiter tags per request and a 1 MiB response cap. Errors and
-// reports never include keys.
+// or Anthropic endpoint, under positive call/cost caps, a rate limiter, a
+// per-call timeout, fresh random delimiter tags per request and a 1 MiB
+// response cap. Errors and reports never include keys.
 package eval
