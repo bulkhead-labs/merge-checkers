@@ -123,6 +123,43 @@ func validateEndpoint(raw string) (endpointInfo, error) {
 	return info, nil
 }
 
+// ValidateEndpoint validates an S3 endpoint URL policy and every resolved
+// address using the same rules as the client's safe dialer, without opening a
+// connection or reading environment configuration. It is used by host-side
+// diagnostics (mc doctor --host) so egress findings match the client.
+func ValidateEndpoint(ctx context.Context, raw string) error {
+	return ValidateEndpointWithResolver(ctx, raw, nil)
+}
+
+// ValidateEndpointWithResolver is ValidateEndpoint with an injectable resolver
+// for tests. A nil lookup uses net.DefaultResolver. Resolver error text is
+// never returned.
+func ValidateEndpointWithResolver(ctx context.Context, raw string, lookup func(context.Context, string) ([]net.IPAddr, error)) error {
+	info, err := validateEndpoint(raw)
+	if err != nil {
+		return err
+	}
+	if info.isIP {
+		// validateEndpoint already rejected refused literal addresses.
+		return nil
+	}
+	if lookup == nil {
+		lookup = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+			return net.DefaultResolver.LookupIPAddr(ctx, host)
+		}
+	}
+	addrs, err := lookup(ctx, info.hostname)
+	if err != nil || len(addrs) == 0 {
+		return configError("endpoint host did not resolve")
+	}
+	for _, addr := range addrs {
+		if err := validateResolvedIP(addr.IP, info.loopback); err != nil {
+			return configError("endpoint address is not permitted by egress policy")
+		}
+	}
+	return nil
+}
+
 func validateEndpointHost(host string) error {
 	canonical := strings.ToLower(strings.TrimRight(host, "."))
 	switch canonical {

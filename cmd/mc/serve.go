@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/riverqueue/river"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/alerts"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/httpapi"
 	"github.com/bulkhead-labs/merge-checkers/internal/blob/pgblob"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
@@ -22,6 +24,7 @@ import (
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
 	"github.com/bulkhead-labs/merge-checkers/internal/keys"
 	"github.com/bulkhead-labs/merge-checkers/internal/mds3"
+	"github.com/bulkhead-labs/merge-checkers/internal/mirror/watch"
 	"github.com/bulkhead-labs/merge-checkers/internal/proposals"
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
 	"github.com/bulkhead-labs/merge-checkers/internal/release"
@@ -65,7 +68,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := runServeRole(ctx, s, stdout); err != nil {
+	if err := runServeRole(ctx, s, stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "mc serve: %v\n", err)
 		return 1
 	}
@@ -76,6 +79,10 @@ type appSecrets struct {
 	WebhookSecret     string
 	OAuthClientID     string
 	OAuthClientSecret []byte
+	// Optional interim mirror alert webhook settings from app.sops.yaml.
+	AlertURL     string
+	AlertSecret  []byte
+	AlertWarning string
 }
 
 func (a *appSecrets) clear() {
@@ -85,6 +92,17 @@ func (a *appSecrets) clear() {
 	a.WebhookSecret = ""
 	clear(a.OAuthClientSecret)
 	a.OAuthClientSecret = nil
+	clear(a.AlertSecret)
+	a.AlertSecret = nil
+	a.AlertURL = ""
+}
+
+// cloneAndClearSecret copies raw into a new byte slice and zeroes raw so the
+// temporary decrypted copy does not linger after the copy is handed off.
+func cloneAndClearSecret(raw []byte) []byte {
+	out := append([]byte(nil), raw...)
+	clear(raw)
+	return out
 }
 
 func loadAppSecrets(s settings.Settings) (appSecrets, error) {
@@ -120,15 +138,51 @@ func loadAppSecrets(s settings.Settings) (appSecrets, error) {
 	if err != nil {
 		return appSecrets{}, fmt.Errorf("read %s: %w", secrets.GitHubOAuthClientSecret, err)
 	}
+	defer clear(rawSecret)
 	if len(rawSecret) == 0 {
-		clear(rawSecret)
 		return appSecrets{}, errors.New("OAuth client secret is empty")
 	}
-	return appSecrets{
+	out := appSecrets{
 		WebhookSecret:     string(rawHook),
 		OAuthClientID:     string(rawID),
-		OAuthClientSecret: append([]byte(nil), rawSecret...),
-	}, nil
+		OAuthClientSecret: cloneAndClearSecret(rawSecret),
+	}
+	// Optional interim mirror alert webhook: both alert_webhook_url and
+	// alert_webhook_secret present (non-empty) enables delivery; both absent
+	// keeps log-only mode; partial or invalid values warn and disable
+	// delivery without failing serve.
+	rawURL, urlErr := bundle.Bytes(secrets.AlertWebhookURL)
+	rawAlertSecret, secErr := bundle.Bytes(secrets.AlertWebhookSecret)
+	urlMissing := errors.Is(urlErr, secrets.ErrMissingKey)
+	secMissing := errors.Is(secErr, secrets.ErrMissingKey)
+	switch {
+	case urlErr == nil:
+		defer clear(rawURL)
+	case !urlMissing:
+		out.AlertWarning = "alert webhook URL is unreadable"
+	}
+	switch {
+	case secErr == nil:
+		defer clear(rawAlertSecret)
+	case !secMissing:
+		if out.AlertWarning == "" {
+			out.AlertWarning = "alert webhook secret is unreadable"
+		}
+	}
+	if out.AlertWarning == "" {
+		switch {
+		case urlMissing && secMissing:
+			// log-only, no warning
+		case urlMissing || secMissing:
+			out.AlertWarning = "alert webhook configuration is partial"
+		case len(rawURL) == 0 || len(rawAlertSecret) == 0:
+			out.AlertWarning = "alert webhook configuration is empty or invalid"
+		default:
+			out.AlertURL = string(rawURL)
+			out.AlertSecret = cloneAndClearSecret(rawAlertSecret)
+		}
+	}
+	return out, nil
 }
 
 type signerSettler struct {
@@ -161,6 +215,15 @@ func (s signerSettler) Settle(ctx context.Context, req flow.SettleTarget) error 
 // proposalsSweepPeriodic builds the serve-side periodic proposals.sweep job
 // that applies approved proposals once applies_at passes and supersedes
 // stale-base ones.
+// serveQueues returns the River queues serve works. Every job inserted by
+// serve (including the mirror watcher periodic job) must target one of these.
+func serveQueues() map[string]river.QueueConfig {
+	return map[string]river.QueueConfig{
+		queue.QueueDecide: {MaxWorkers: 4},
+		queue.QueueSettle: {MaxWorkers: 4},
+	}
+}
+
 func proposalsSweepPeriodic() *river.PeriodicJob {
 	return river.NewPeriodicJob(
 		river.PeriodicInterval(time.Minute),
@@ -169,7 +232,8 @@ func proposalsSweepPeriodic() *river.PeriodicJob {
 	)
 }
 
-func runServeRole(ctx context.Context, s settings.Settings, stdout io.Writer) error {
+func runServeRole(ctx context.Context, s settings.Settings, stdout, stderr io.Writer) error {
+	logger := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	pool, err := openAppPool(ctx, s.DatabaseURL)
 	if err != nil {
 		return err
@@ -180,6 +244,21 @@ func runServeRole(ctx context.Context, s settings.Settings, stdout io.Writer) er
 		return fmt.Errorf("webhook secret: %w", err)
 	}
 	defer appSec.clear()
+	if appSec.AlertWarning != "" {
+		logger.Warn("mirror alert webhook delivery disabled", "reason", appSec.AlertWarning)
+	}
+	var alertSender *alerts.Sender
+	if appSec.AlertURL != "" && len(appSec.AlertSecret) > 0 {
+		sender, serr := alerts.NewSender(alerts.Config{URL: appSec.AlertURL, Secret: appSec.AlertSecret})
+		clear(appSec.AlertSecret)
+		appSec.AlertSecret = nil
+		if serr != nil {
+			logger.Warn("mirror alert webhook delivery disabled", "reason", "invalid webhook configuration")
+		} else {
+			alertSender = sender
+			defer alertSender.Close()
+		}
+	}
 	if err := settings.ValidateGitHubWebURL(s.GitHubWebURL); err != nil {
 		return fmt.Errorf("%s: %w", settings.EnvGitHubWebURL, err)
 	}
@@ -235,11 +314,26 @@ func runServeRole(ctx context.Context, s settings.Settings, stdout io.Writer) er
 		),
 		proposalsSweepPeriodic(),
 	}
+	// Optional mirror watcher: invalid thresholds log and disable the watcher
+	// without failing serve; the watcher reads only Postgres as mc_app and
+	// never touches S3 or gate paths.
+	alertCfg, alertErr := settings.LoadMirrorAlert(nil)
+	if alertErr != nil {
+		logger.Warn("mirror watcher disabled", "reason", alertErr.Error())
+	} else if watcher, werr := watch.New(watch.Options{
+		Pool:          pool,
+		Sender:        alertSender,
+		AlertFailures: alertCfg.Failures,
+		AlertLag:      alertCfg.Lag,
+		Logger:        logger,
+	}); werr != nil {
+		logger.Warn("mirror watcher disabled", "reason", "invalid watcher settings")
+	} else {
+		river.AddWorker(workers, &watch.Worker{Watcher: watcher, Logger: logger})
+		periodic = append(periodic, watch.NewPeriodicJob())
+	}
 	serveQueue, err := queue.NewClient(pool, queue.Config{
-		Queues: map[string]river.QueueConfig{
-			queue.QueueDecide: {MaxWorkers: 4},
-			queue.QueueSettle: {MaxWorkers: 4},
-		},
+		Queues:       serveQueues(),
 		Workers:      workers,
 		PeriodicJobs: periodic,
 	})

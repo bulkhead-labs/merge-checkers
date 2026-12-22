@@ -198,7 +198,7 @@ func TestS_72_2_BackoffRecoveryAndSanitizedFailureState(t *testing.T) {
 			return readState(t, ctx, env.admin, "acme").consecutiveFailures >= 1
 		})
 		st := readState(t, ctx, env.admin, "acme")
-		if st.lastSeq != 0 || !strings.Contains(st.lastError, "reason="+events.ReasonHashMismatch) ||
+		if st.lastSeq != 0 || !strings.Contains(st.lastError, "verify:"+events.ReasonHashMismatch) ||
 			st.lastManifestKey != "m-old" || st.lastAnchorKey != "a-old" || !st.lastSuccessAt.Valid ||
 			st.consecutiveFailures != 1 {
 			t.Errorf("failure state mutated checkpoint/success fields: %+v", st)

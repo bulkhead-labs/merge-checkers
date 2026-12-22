@@ -352,7 +352,7 @@ func TestS_72_1_TamperFailClosedSanitizedState(t *testing.T) {
 	if st.lastSeq != 2 {
 		t.Errorf("state last_seq = %d, want 2 (earlier committed segment stays, invalid row not exported)", st.lastSeq)
 	}
-	if !st.lastErrorValid || !strings.Contains(st.lastError, "reason="+events.ReasonHashMismatch) ||
+	if !st.lastErrorValid || !strings.Contains(st.lastError, "verify:"+events.ReasonHashMismatch) ||
 		!strings.Contains(st.lastError, "first_bad_seq=3") {
 		t.Errorf("last_error = %q, want hash_mismatch seq 3", st.lastError)
 	}

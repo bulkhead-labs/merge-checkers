@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/audit"
+	"github.com/bulkhead-labs/merge-checkers/internal/doctor"
 	"github.com/bulkhead-labs/merge-checkers/internal/ghfake"
 )
 
@@ -67,11 +68,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runWorker(args[1:], os.Stdout, os.Stderr)
 	case "mirror":
 		return runMirror(args[1:], stdout, stderr)
+	case "doctor":
+		if len(args) >= 2 && args[1] == "--host" {
+			return doctor.RunHost(context.Background(), args[1:], stdout, stderr, loadMirrorReadS3Source)
+		}
+		fmt.Fprintln(stderr, "mc doctor: not implemented")
+		return 1
 	case "audit":
 		if len(args) >= 2 && args[1] == "verify" {
-			return audit.Run(context.Background(), args[2:], stdout, stderr)
+			return audit.RunWithMirrorLoader(context.Background(), args[2:], stdout, stderr, loadMirrorReadS3Source)
 		}
-		fmt.Fprintln(stderr, "usage: mc audit verify [--org ORG] [--dsn CONNINFO]")
+		fmt.Fprintln(stderr, "usage: mc audit verify [--org ORG] [--dsn CONNINFO] [--mirror --secrets-dir DIR --age-identity-file FILE]")
 		return 2
 	case "init":
 		return runInit(args[1:], stdout, stderr)

@@ -21,7 +21,7 @@ func TestS_111_8_S3DocsStatusChangelogAndIsolation(t *testing.T) {
 		"stdlib SigV4 S3 client + loopback fake S3 test double built (#111)",
 		"S3 SigV4 client",
 		"loopback fake S3",
-		"verify/deploy remain",
+		"deploy remains planned in M4",
 		"Slice 1 is built in #111",
 		"#111 built slice 1",
 		"M4 mirror slice 1 built",

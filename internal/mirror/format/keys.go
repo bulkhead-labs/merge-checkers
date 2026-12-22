@@ -93,6 +93,72 @@ func (l KeyLayout) AnchorKey(org string, firstSeq, lastSeq int64, segmentID, dat
 	return l.key(org, "anchors", date, firstSeq, lastSeq, segmentID, "json")
 }
 
+// ParsedKey is a strictly parsed mirror object key under a KeyLayout. Kind is
+// one of "segments", "manifests" or "anchors". ParseKey enforces the exact
+// layout, configured prefix, lowercase hex, zero-padded decimal sequences and
+// extension for that kind; malformed or out-of-layout keys are rejected.
+type ParsedKey struct {
+	OrgSHA256 string
+	Kind      string
+	Date      string
+	FirstSeq  int64
+	LastSeq   int64
+	SegmentID string
+	Extension string
+	Key       string
+}
+
+// ParseKey strictly parses key under the layout's prefix for any of the three
+// mirror object kinds. It returns ErrInvalidArgument for any malformed,
+// out-of-prefix or non-layout key; the error text never includes key bytes.
+func (l KeyLayout) ParseKey(key string) (ParsedKey, error) {
+	if err := l.Validate(); err != nil {
+		return ParsedKey{}, newErr(ErrInvalidArgument, "parse key", "key", "invalid prefix")
+	}
+	for _, kind := range []struct {
+		dir string
+		ext string
+	}{
+		{"segments", "parquet"},
+		{"manifests", "json"},
+		{"anchors", "json"},
+	} {
+		// Let parseKey validate the prefix and full layout; probe only after
+		// the shared prefix and org sha so an out-of-prefix key gets the same
+		// sanitized error for every kind.
+		var probe string
+		if l.Prefix != "" {
+			probe = l.Prefix + "/"
+		}
+		probe += "v1/orgs/"
+		if !strings.HasPrefix(key, probe) {
+			continue
+		}
+		rest := strings.TrimPrefix(key, probe)
+		if len(rest) <= HashHexLen || rest[HashHexLen] != '/' {
+			continue
+		}
+		if !strings.HasPrefix(rest[HashHexLen+1:], kind.dir+"/") {
+			continue
+		}
+		p, err := l.parseKey(key, kind.dir, kind.ext, ErrInvalidArgument, "parse key")
+		if err != nil {
+			return ParsedKey{}, err
+		}
+		return ParsedKey{
+			OrgSHA256: p.OrgSHA256,
+			Kind:      p.Kind,
+			Date:      p.Date,
+			FirstSeq:  p.FirstSeq,
+			LastSeq:   p.LastSeq,
+			SegmentID: p.SegmentID,
+			Extension: p.Extension,
+			Key:       p.Key,
+		}, nil
+	}
+	return ParsedKey{}, newErr(ErrInvalidArgument, "parse key", "key", "not a valid mirror object key")
+}
+
 // parsedSegmentKey is the result of strictly parsing an object key.
 type parsedSegmentKey struct {
 	OrgSHA256 string

@@ -19,7 +19,7 @@ type verifyError struct {
 }
 
 func (e *verifyError) Error() string {
-	return fmt.Sprintf("verify failed: reason=%s first_bad_seq=%d", e.reason, e.seq)
+	return fmt.Sprintf("verify:%s first_bad_seq=%d", e.reason, e.seq)
 }
 
 // conflictError is a sanitized write-once/state conflict. It never carries

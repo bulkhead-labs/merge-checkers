@@ -387,8 +387,8 @@ for its SOPS file and age identity file (`MC_SECRETS_DIR`,
 | `MC_MIRROR_ROW_GROUP_MAX_ROWS` | `2000` | Positive integer |
 | `MC_MIRROR_ROW_GROUP_MAX_BYTES` | `4194304` (4 MiB) | Positive uncompressed bound |
 | `MC_MIRROR_PART_BYTES` | `8388608` (8 MiB) | Positive multipart part buffer bound |
-| `MC_MIRROR_ALERT_FAILURES` | `3` | Consecutive failures before alert |
-| `MC_MIRROR_ALERT_LAG` | `5m` | Max lag before alert |
+| `MC_MIRROR_ALERT_FAILURES` | `3` | Consecutive failures before alert; integer 1 to 1000 |
+| `MC_MIRROR_ALERT_LAG` | `5m` | Max lag before alert; duration 1 s to 24 h |
 
 ## Credentials, bucket/WORM requirements, encryption and egress
 
@@ -513,6 +513,87 @@ or bucket-prerequisite-missing finding; `mc mirror` emits structured logs.
 There is no new API/UI/SSE surface in the first slice; the existing heartbeat
 chain head remains an independent off-host anchor.
 
+### Watcher evaluation, deduplication and `last_error` convention
+
+The mirror exporter writes a local event/format verification failure to
+`mirror_state.last_error` with the machine-readable prefix `verify:<reason>`
+(one of the fixed closed reason codes, for example `verify:hash_mismatch
+first_bad_seq=3`); all other failures use sanitized non-`verify:` text that
+never contains bodies, credentials or provider messages. A successful pass
+clears `last_error` and the failure count.
+
+Serve runs the mirror watcher as a fixed 30-second River periodic job. It
+reads only Postgres as `mc_app`: orgs with a `mirror_state` row joined to
+`event_heads`, plus the first unmirrored event's `events.at` at
+`mirror_state.last_seq + 1` when `head.seq > last_seq`. Orgs without a
+`mirror_state` row are skipped. The watcher never accesses S3, holds no mirror
+credentials and adds no egress for the mirror. Invalid
+`MC_MIRROR_ALERT_FAILURES` or `MC_MIRROR_ALERT_LAG` settings are logged by
+serve and disable the watcher without failing serve or changing gate
+behavior.
+
+Per org the watcher evaluates four conditions:
+
+- **Verification failure:** `last_error` starts with `verify:` (immediate, even
+  on the first failure). If `last_seq > head_seq` or the first unmirrored event
+  row is missing, the watcher emits an immediate
+  `verify:mirror_state_inconsistent` alert for the state/DB inconsistency.
+- **Consecutive failures:** `consecutive_failures >=
+  MC_MIRROR_ALERT_FAILURES`.
+- **Lag:** `head_seq - mirrored_seq > 0` and `now - first_unmirrored_event_at
+  > MC_MIRROR_ALERT_LAG` (strictly greater; durable because it uses the event
+  timestamp rather than process uptime).
+
+Trigger priority is `verification_failure` > `consecutive_failures` > `lag`.
+The watcher keeps per-org episode state in memory: one alert is sent on
+none -> active or when the trigger changes (the payload carries all current
+flags/counters), repeats are suppressed while the same active state persists,
+and the episode resets only after a clean evaluation; a later breach alerts
+again. A failed delivery (non-2xx, redirect, timeout or transport error) does
+not mark the episode delivered: it retries with bounded exponential backoff
+from 30 s to 5 minutes using the same delivery id and exact payload until a
+2xx response. A process restart has empty in-memory state and may resend one
+alert for an active episode (at-least-once, never a tight loop). All watcher
+and delivery errors are logged sanitized and never returned to serve or gate
+paths; failing to evaluate or deliver cannot fail serve, appends, decisions,
+holds, releases or GitHub settlement.
+
+### Signed mirror.lag webhook
+
+The interim `internal/alerts` sender is enabled by two optional flat encrypted
+values in the existing `secrets/app.sops.yaml`: `alert_webhook_url` and
+`alert_webhook_secret`. Both present (non-empty) enables delivery; both absent
+keeps log-only mode with sanitized warnings; a partial, empty or invalid pair
+logs a warning and disables delivery without failing serve. There is no new
+secret file, environment value, CLI flag, database table, API, UI or MCP
+surface; M6 may later move endpoint configuration into the database/UI without
+changing the wire payload.
+
+Request headers are exactly `Content-Type: application/json`, `User-Agent: mc
+alerts/1`, `X-MC-Event: mirror.lag`, `X-MC-Delivery: <32 lowercase hex
+delivery id>`, and `X-MC-Signature-256: sha256=<lowercase hex
+HMAC-SHA256(secret, exact body)>`. The body is one bounded JSON object v1 with
+exact fields:
+
+```json
+{"v":1,"type":"mirror.lag","alert_id":"<32 hex>","org":"acme","occurred_at":"2026-12-22T12:00:00.000000Z","trigger":"verification_failure|consecutive_failures|lag","verification_failure":false,"head_seq":5,"mirrored_seq":3,"behind_by":2,"lag_seconds":400,"consecutive_failures":3,"last_success_at":null,"verify_reason":"hash_mismatch","message":"Mirror lag — the off-host event-log mirror is behind, unreachable, or failed verification."}
+```
+
+`occurred_at` and a non-null `last_success_at` are UTC timestamps with exactly
+six fractional digits. `verify_reason`, present only for a verification
+failure, is one of the fixed closed reason codes (the event verification
+reasons or `mirror_state_inconsistent`). The payload never contains event
+bodies, hashes of bodies, credentials, raw `last_error` text or payload fields.
+
+The sender validates the URL before use: HTTPS only (plain HTTP only for
+localhost/loopback tests), no userinfo, query or fragment, metadata hostnames
+and link-local (`169.254.0.0/16`, `fe80::/10`) addresses refused, and resolved
+addresses checked again at dial time (no DNS rebinding). It follows no
+redirects, reads no environment proxy, requires TLS 1.2+, uses a 10-second
+timeout, caps the request body and drains at most 4 KiB of a response, and
+zeroes its secret copy on close. Send errors are sanitized and never include
+the webhook URL, secret, response body or provider text.
+
 ## Verification: `mc audit verify --mirror`
 
 The accepted CLI UX extends the host-only read-only `mc audit verify`:
@@ -615,6 +696,84 @@ connection/auth, S3 connection/auth/list failure, or missing bucket
 prerequisites (versioning, object lock, Compliance default retention —
 `mirror_bucket_prerequisite`) before verification can complete. `--org ORG`
 selects one org; with one org, one output line as above.
+
+### Verification implementation details and limits
+
+Per org the verifier lists `segments/`, `manifests/` and `anchors/` under the
+org's exact prefix with strict path-segment-boundary pagination (page size
+1,000, no delimiter, continuation tokens required and never repeated or
+cyclic). Listing bounds per org are 10,000 manifests, 10,000 anchors and
+20,000 segment objects; exceeding a bound, a duplicate listed key, an invalid
+listing key or any list/auth/protocol/transport failure exits 2 without a
+false OK. Every listed key is checked with a strict key parser for the exact
+layout, prefix, date partition, zero-padded sequence range and extension.
+Manifests and anchors are fetched with bounded reads (never trusting object
+metadata) and strict-decoded/validated; a listed manifest returning 404 is
+`mirror_gap` when a later listed manifest exists or `mirror_truncated` as the
+tail. Manifest/segment chain pre-checks run before any data-object fetch, and
+every manifest and exact duplicate's object and anchor are still verified.
+Orphan data objects are reported sorted by key, and exact duplicate segments
+are reported sorted by manifest key; warnings never change exit.
+
+Data objects stream into an anonymous unlinked mode-0600 temporary spool file
+under the standard temporary directory (`TMPDIR`) bounded by the manifest's
+`object_bytes` and the 256 MiB object limit, computing byte length and SHA-256
+on the stream. The spool is removed on success, failure or crash; transport,
+auth, 5xx and timeout failures that prevent completion exit 2, while a clean
+short/oversize object or hash/size mismatch is
+`mirror_object_hash_mismatch`. Per-request S3 timeout is 2 minutes. A manifest
+declaring `object_bytes` above the limit is `mirror_object_invalid` before any
+object allocation. No bodies, payload fields, credentials, provider text or
+raw `last_error` text are printed.
+
+Bucket prerequisites are checked with the read identity before per-org checks:
+`GetBucketVersioning` must report `Enabled`, object lock must report
+`Enabled`, and default retention must be present with mode exactly
+`COMPLIANCE` and positive `Days` xor `Years`. A missing/weaker prerequisite
+prints one line `FAIL reason=mirror_bucket_prerequisite` (no org or
+`first_bad_seq`) and exits 2 before verification proceeds; S3 auth, transport
+or protocol errors during the prerequisite check go to stderr sanitized and
+exit 2. `first_bad_seq=0` is printed only when no sequence can be derived from
+a listed key or manifest.
+
+## Host doctor: `mc doctor --host`
+
+```
+mc doctor --host [--secrets-dir DIR --age-identity-file FILE]
+```
+
+The host doctor prints one versioned JSON report to stdout:
+
+```json
+{"schema":"mc-doctor-host-v1","findings":[{"id":"BUCKET|CONFIG|EGRESS|REACHABLE","scope":"host","status":"ok|error","evidence":"...","expected":"...","fix":"..."}]}
+```
+
+Findings are sorted by id (`BUCKET`, `CONFIG`, `EGRESS`, `REACHABLE`), all
+with `scope:"host"`, and contain sanitized evidence/expected/fix text only
+(never credentials, provider messages, URLs with userinfo or event bodies).
+Exit codes are 0 when all findings are ok (including mirror not configured), 1
+when any finding is error, and 2 for usage (including `--secrets-dir` and
+`--age-identity-file` not passed together). No-argument `mc doctor` remains
+not implemented (exit 1) and the full org/repo doctor report stays planned.
+
+- **CONFIG:** all-empty `MC_MIRROR_S3_*` settings returns ok with evidence
+  `not configured (optional)` and requires no credentials or network; partial
+  or invalid settings, missing credential paths, or missing/invalid
+  `mirror-read.sops.yaml` credentials are an error.
+- **EGRESS:** validates the configured endpoint and resolved addresses with
+  the same safe dialer policy as the mirror client (HTTPS/loopback tests, no
+  userinfo/query/fragment, metadata/link-local refused, explicitly configured
+  RFC1918 permitted), without dialing a refused address.
+- **REACHABLE:** reads bucket configuration read-only with the
+  `mirror-read` identity via `GetBucketVersioning` and, on success,
+  `GetBucketObjectLockConfiguration`; S3 errors are reported with sanitized
+  typed op/kind/status/code/request id only.
+- **BUCKET:** reports versioning Enabled, object lock Enabled and default
+  retention Compliance with positive Days xor Years, naming each missing or
+  weaker item.
+
+The host doctor never writes to S3 (no PUT, delete, retention or legal-hold
+calls).
 
 ### Tamper, gap, behind and ahead detection
 
