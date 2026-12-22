@@ -904,8 +904,11 @@ Test layers and scope:
 The event chain rows below reuse the exact canonical bodies and hashes from
 [`event-log.md`](event-log.md) (`genesis-unicode` and `second-event-nested`).
 This small two-event segment is the authoritative schema/chain/footer and
-canonical-manifest/anchor vector; the binary Parquet fixture bytes will be
-committed with the format implementation tests (`internal/mirror/format/testdata`).
+canonical-manifest/anchor vector. The binary Parquet fixture for these two rows
+and the exact eight-key footer is committed at
+`internal/mirror/format/testdata/small-v1.parquet`; the writer reproduces it
+byte-for-byte, and the spec vector hashes below (including the synthetic
+21-byte placeholder object hash `ddcfa651...`) are unchanged.
 
 ### Small segment `mc-event-mirror-v1`
 
