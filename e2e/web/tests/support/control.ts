@@ -1,6 +1,9 @@
 // Typed loopback client for the M2 scenario controller started by the Go e2e
-// test. Only the non-secret loopback URL enters the browser process; tokens
-// and invite URLs never do. Error messages never echo response bodies.
+// test. Only the non-secret loopback URL and the per-run controller bearer
+// token enter the browser process via allowlisted env; other tokens, API
+// tokens and invite URLs never do. The token is sent only in Authorization
+// headers on these loopback requests; errors never echo headers, the token or
+// raw response bodies.
 
 export interface PrepareInviteBody {
   target_login?: string;
@@ -145,16 +148,31 @@ function controlBase(): string {
   return url;
 }
 
+function controlToken(): string {
+  const token = process.env.MC_E2E_CONTROL_TOKEN;
+  if (!token) {
+    throw new Error("MC_E2E_CONTROL_TOKEN is not set");
+  }
+  return token;
+}
+
 export async function control<T>(
   path: string,
   body?: unknown,
 ): Promise<T> {
   const method = body === undefined ? "GET" : "POST";
+  const url = controlBase();
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${controlToken()}`,
+  };
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
   let resp: Response;
   try {
-    resp = await fetch(controlBase() + path, {
+    resp = await fetch(url + path, {
       method,
-      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {

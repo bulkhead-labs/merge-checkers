@@ -74,8 +74,10 @@ func (b *boundedBuffer) Truncated() bool {
 }
 
 // playwrightSubprocessEnv passes only non-secret environment variables and the
-// loopback app URL. No API token, control token, DSN, key path or sealed secret
-// reaches the browser process.
+// loopback app URL. M2 adds its loopback controller URL and per-run controller
+// token through the allowlisted child env; API tokens, invite URLs/tokens, the
+// ghfake control token, DSNs, key paths and sealed secrets never reach the
+// browser process.
 func playwrightSubprocessEnv(appURL string) []string {
 	env := []string{"MC_APP_URL=" + appURL}
 	for _, name := range []string{
