@@ -172,6 +172,15 @@ func TestS_90_4_OutputRecordStrictAndCaps(t *testing.T) {
 		back.Model != "model-v1" || back.Attempts != 2 || back.ReasoningText != "hidden" {
 		t.Errorf("round trip = %+v", back)
 	}
+	slashRec := rec
+	slashRec.Model = "boundless/deepseek-v4.1-flash-1017-abliterated"
+	slashRaw, err := EncodeOutputRecord(slashRec)
+	if err != nil {
+		t.Fatalf("EncodeOutputRecord slash model: %v", err)
+	}
+	if back, err := DecodeOutputRecord(slashRaw); err != nil || back.Model != slashRec.Model {
+		t.Errorf("slash model round trip = %+v, %v", back, err)
+	}
 	errRec := OutputRecord{
 		V: 1, Schema: VerdictSchemaV1, Outcome: "error", Verdict: nil, Error: "invalid_output",
 		Provider: "anthropic", Model: "claude-x", CapabilityTier: 3, Attempts: 0,
@@ -199,6 +208,10 @@ func TestS_90_4_OutputRecordStrictAndCaps(t *testing.T) {
 		"outcome mismatch":       {V: 1, Schema: VerdictSchemaV1, Outcome: "pass", Verdict: verdict, Provider: "openai-compatible", Model: "m", CapabilityTier: 1},
 		"bad provider":           {V: 1, Schema: VerdictSchemaV1, Outcome: "error", Error: "invalid_output", Provider: "x", Model: "m", CapabilityTier: 1},
 		"bad model":              {V: 1, Schema: VerdictSchemaV1, Outcome: "error", Error: "invalid_output", Provider: "openai-compatible", Model: "bad model", CapabilityTier: 1},
+		"leading slash model":    {V: 1, Schema: VerdictSchemaV1, Outcome: "error", Error: "invalid_output", Provider: "openai-compatible", Model: "/a", CapabilityTier: 1},
+		"trailing slash model":   {V: 1, Schema: VerdictSchemaV1, Outcome: "error", Error: "invalid_output", Provider: "openai-compatible", Model: "a/b/", CapabilityTier: 1},
+		"empty segment model":    {V: 1, Schema: VerdictSchemaV1, Outcome: "error", Error: "invalid_output", Provider: "openai-compatible", Model: "a//b", CapabilityTier: 1},
+		"overlong model":         {V: 1, Schema: VerdictSchemaV1, Outcome: "error", Error: "invalid_output", Provider: "openai-compatible", Model: strings.Repeat("a", 129), CapabilityTier: 1},
 		"bad tier":               {V: 1, Schema: VerdictSchemaV1, Outcome: "error", Error: "invalid_output", Provider: "openai-compatible", Model: "m", CapabilityTier: 4},
 		"too much text":          {V: 1, Schema: VerdictSchemaV1, Outcome: "error", Error: "invalid_output", Provider: "openai-compatible", Model: "m", CapabilityTier: 1, RawText: strings.Repeat("a", MaxTextBytes+1)},
 		"invalid utf8 text":      {V: 1, Schema: VerdictSchemaV1, Outcome: "error", Error: "invalid_output", Provider: "openai-compatible", Model: "m", CapabilityTier: 1, RawText: "a\xffb"},
@@ -215,5 +228,39 @@ func TestS_90_4_OutputRecordStrictAndCaps(t *testing.T) {
 	}
 	if got := CapText("a\xffb", 10); got == "a\xffb" || !strings.Contains(got, "\uFFFD") {
 		t.Errorf("CapText invalid UTF-8 = %q", got)
+	}
+}
+
+func TestS_107_ValidModelID(t *testing.T) {
+	valid := []string{
+		"glm-5.3-flash",
+		"a",
+		strings.Repeat("a", 128),
+		"boundless/deepseek-v4.1-flash-1017-abliterated",
+		"openai/gpt-oss-120b",
+		"a/b/c",
+	}
+	for _, id := range valid {
+		if err := ValidModelID(id); err != nil {
+			t.Errorf("ValidModelID(%q) = %v, want ok", id, err)
+		}
+	}
+	invalid := []string{
+		"",
+		strings.Repeat("a", 129),
+		"/a",
+		"a/",
+		"a//b",
+		"//",
+		"bad model",
+		"bad\nid",
+		"bad\x00id",
+		"caf\u00e9",
+		"a\xffb",
+	}
+	for _, id := range invalid {
+		if err := ValidModelID(id); err == nil {
+			t.Errorf("ValidModelID(%q) succeeded, want error", id)
+		}
 	}
 }

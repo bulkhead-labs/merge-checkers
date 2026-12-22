@@ -90,6 +90,10 @@ func TestS_90_3_FakeModelServerWireAndScripts(t *testing.T) {
 			{"broken_json without content", `{"v":1,"default":{"kind":"broken_json"}}`},
 			{"bad exhausted", `{"v":1,"default":{"verdict":"deny"},"exhausted":"maybe"}}`},
 			{"bad model override", `{"v":1,"default":{"verdict":"deny","model":"bad model"}}`},
+			{"leading slash model override", `{"v":1,"default":{"verdict":"deny","model":"/a"}}`},
+			{"trailing slash model override", `{"v":1,"default":{"verdict":"deny","model":"a/"}}`},
+			{"empty segment model override", `{"v":1,"default":{"verdict":"deny","model":"a//b"}}`},
+			{"overlong model override", `{"v":1,"default":{"verdict":"deny","model":"` + strings.Repeat("a", 129) + `"}}`},
 			{"trailing data", `{"v":1,"default":{"verdict":"deny"}} {}`},
 		}
 		for _, tc := range bad {
@@ -111,6 +115,9 @@ func TestS_90_3_FakeModelServerWireAndScripts(t *testing.T) {
 		}
 		if _, err := ParseScript([]byte(`{"v":1,"default":{"kind":"oversized"}}`)); err != nil {
 			t.Errorf("valid oversized rejected: %v", err)
+		}
+		if _, err := ParseScript([]byte(`{"v":1,"default":{"verdict":"deny","model":"boundless/deepseek-v4.1-flash-1017-abliterated"}}`)); err != nil {
+			t.Errorf("valid slash model override rejected: %v", err)
 		}
 	})
 
@@ -181,6 +188,18 @@ func TestS_90_3_FakeModelServerWireAndScripts(t *testing.T) {
 			resp, data := postJSON(t, url, "", "", body)
 			if resp.StatusCode != 400 {
 				t.Errorf("%s: status = %d body=%s, want 400", name, resp.StatusCode, data)
+			}
+		}
+		for _, model := range []string{"boundless/deepseek-v4.1-flash-1017-abliterated", "openai/gpt-oss-120b"} {
+			resp, data := postJSON(t, url, "", "", `{"model":"`+model+`","max_tokens":1,"messages":[{"role":"user","content":"x"}]}`)
+			if resp.StatusCode != 200 {
+				t.Errorf("slash model %q: status = %d body=%s, want 200", model, resp.StatusCode, data)
+			}
+		}
+		for _, model := range []string{"/a", "a/", "a//b", "bad model"} {
+			resp, data := postJSON(t, url, "", "", `{"model":"`+model+`","max_tokens":1,"messages":[{"role":"user","content":"x"}]}`)
+			if resp.StatusCode != 400 {
+				t.Errorf("bad model %q: status = %d body=%s, want 400", model, resp.StatusCode, data)
 			}
 		}
 		resp, err := http.Get(ts.URL + "/v1/models")
