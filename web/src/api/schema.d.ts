@@ -1022,10 +1022,74 @@ export interface components {
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
+            action: "policy.change";
+            org: string;
+            base_policy_hash: string;
+            /** Format: int64 */
+            applies_at: number;
+            nonce: string;
+            /** Format: int64 */
+            expires: number;
+            policy_hash: string;
+        };
+        PersonAddAction: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "person.add";
+            org: string;
+            base_policy_hash: string;
+            /** Format: int64 */
+            applies_at: number;
+            nonce: string;
+            /** Format: int64 */
+            expires: number;
+            github_login: string;
+            /** @description Sorted unique person roles. */
+            roles: components["schemas"]["PersonRole"][];
+        };
+        KeyEnrollAction: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "key.enroll";
+            org: string;
+            base_policy_hash: string;
+            /** Format: int64 */
+            applies_at: number;
+            nonce: string;
+            /** Format: int64 */
+            expires: number;
+            person_id: string;
+        };
+        KeyRevokeAction: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "key.revoke";
+            org: string;
+            base_policy_hash: string;
+            /** Format: int64 */
+            applies_at: number;
+            nonce: string;
+            /** Format: int64 */
+            expires: number;
+            credential_id: string;
+        };
+        /** @description Discriminated union of signed proposal actions by `action`; what approvals sign and what proposal responses return. */
+        ProposalAction: components["schemas"]["PolicyChangeAction"] | components["schemas"]["PersonAddAction"] | components["schemas"]["KeyEnrollAction"] | components["schemas"]["KeyRevokeAction"];
+        PolicyChangeActionRequest: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
             type: "policy.change";
             policy: components["schemas"]["PolicyDocument"];
         };
-        PersonAddAction: {
+        PersonAddActionRequest: {
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -1034,7 +1098,7 @@ export interface components {
             github_login: string;
             roles: components["schemas"]["PersonRole"][];
         };
-        KeyEnrollAction: {
+        KeyEnrollActionRequest: {
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -1042,7 +1106,7 @@ export interface components {
             type: "key.enroll";
             person_id: string;
         };
-        KeyRevokeAction: {
+        KeyRevokeActionRequest: {
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -1050,10 +1114,10 @@ export interface components {
             type: "key.revoke";
             credential_id: string;
         };
-        /** @description Discriminated union of proposal actions by `type`. */
-        ProposalAction: components["schemas"]["PolicyChangeAction"] | components["schemas"]["PersonAddAction"] | components["schemas"]["KeyEnrollAction"] | components["schemas"]["KeyRevokeAction"];
+        /** @description Discriminated union of proposal create requests by `type`. */
+        ProposalActionRequest: components["schemas"]["PolicyChangeActionRequest"] | components["schemas"]["PersonAddActionRequest"] | components["schemas"]["KeyEnrollActionRequest"] | components["schemas"]["KeyRevokeActionRequest"];
         CreateProposalRequest: {
-            action: components["schemas"]["ProposalAction"];
+            action: components["schemas"]["ProposalActionRequest"];
         };
         /** @description A settings or key change proposal awaiting approvals and its delay. */
         Proposal: {

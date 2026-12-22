@@ -290,6 +290,104 @@ func proposalActionMap(t *testing.T, action apigen.ProposalAction) map[string]an
 	return m
 }
 
+func assertProposalActionShape(t *testing.T, label, wantAction string, typeFields []string, action apigen.ProposalAction) map[string]any {
+	t.Helper()
+	m := proposalActionMap(t, action)
+	want := append([]string{"action", "org", "base_policy_hash", "applies_at", "nonce", "expires"}, typeFields...)
+	wantSet := make(map[string]bool, len(want))
+	for _, field := range want {
+		wantSet[field] = true
+		if _, ok := m[field]; !ok {
+			t.Errorf("%s action missing %q: %v", label, field, m)
+		}
+	}
+	for field := range m {
+		if !wantSet[field] {
+			t.Errorf("%s action has unexpected field %q: %v", label, field, m)
+		}
+	}
+	for _, forbidden := range []string{"type", "policy"} {
+		if _, ok := m[forbidden]; ok {
+			t.Errorf("%s action has forbidden field %q: %v", label, forbidden, m)
+		}
+	}
+	if m["action"] != wantAction {
+		t.Errorf("%s action discriminator = %v, want %q", label, m["action"], wantAction)
+	}
+	return m
+}
+
+func TestS_58_1_ServiceProposalResponseActionShape(t *testing.T) {
+	env := newS58Env(t, s58Options{})
+	newPolicy := env.policy
+	newPolicy.Release.Approvers = []string{"alice", "bob"}
+	cases := []struct {
+		name       string
+		action     string
+		req        proposals.ActionRequest
+		typeFields []string
+	}{
+		{
+			name:       "policy.change",
+			action:     "policy.change",
+			req:        proposals.ActionRequest{Type: "policy.change", Policy: &newPolicy},
+			typeFields: []string{"policy_hash"},
+		},
+		{
+			name:       "person.add",
+			action:     "person.add",
+			req:        proposals.ActionRequest{Type: "person.add", GitHubLogin: "bob", Roles: []string{"member"}},
+			typeFields: []string{"github_login", "roles"},
+		},
+		{
+			name:       "key.enroll",
+			action:     "key.enroll",
+			req:        proposals.ActionRequest{Type: "key.enroll", PersonID: env.admin.personID},
+			typeFields: []string{"person_id"},
+		},
+		{
+			name:       "key.revoke",
+			action:     "key.revoke",
+			req:        proposals.ActionRequest{Type: "key.revoke", CredentialID: env.admin.credentialID},
+			typeFields: []string{"credential_id"},
+		},
+	}
+	for _, tc := range cases {
+		view, created, err := env.svc.CreateProposal(env.ctx, env.proposeP, tc.req, "")
+		if err != nil || !created {
+			t.Fatalf("create %s = %+v created=%v err=%v", tc.name, view, created, err)
+		}
+		assertProposalActionShape(t, "create "+tc.name, tc.action, tc.typeFields, view.Action)
+		got, err := env.svc.GetProposal(env.ctx, env.readP, view.ProposalId)
+		if err != nil {
+			t.Fatalf("get %s: %v", tc.name, err)
+		}
+		assertProposalActionShape(t, "get "+tc.name, tc.action, tc.typeFields, got.Action)
+	}
+	page, err := env.svc.ListProposals(env.ctx, env.readP, api.ListProposalsParams{Limit: 10})
+	if err != nil {
+		t.Fatalf("list proposals: %v", err)
+	}
+	if len(page.Items) != len(cases) {
+		t.Fatalf("list items = %d, want %d", len(page.Items), len(cases))
+	}
+	typeFieldsByAction := make(map[string][]string, len(cases))
+	for _, tc := range cases {
+		typeFieldsByAction[tc.action] = tc.typeFields
+	}
+	for _, item := range page.Items {
+		wantAction, err := item.Action.Discriminator()
+		if err != nil {
+			t.Fatalf("list item discriminator: %v", err)
+		}
+		fields, ok := typeFieldsByAction[wantAction]
+		if !ok {
+			t.Fatalf("list item action = %q, want a proposal action type", wantAction)
+		}
+		assertProposalActionShape(t, "list "+wantAction, wantAction, fields, item.Action)
+	}
+}
+
 func TestS_58_1_ServiceCreateListGetAndPolicyClock(t *testing.T) {
 	env := newS58Env(t, s58Options{
 		policy: func(e *s58Env) engine.Policy {

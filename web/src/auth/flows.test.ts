@@ -750,7 +750,7 @@ function proposalFixture(overrides: Partial<Proposal> = {}): Proposal {
       nonce: "n".repeat(43),
       expires: 1800086400,
       person_id: PERSON_ID,
-    } as unknown as Proposal["action"],
+    },
     digest: "A".repeat(43),
     display: "Settings or key change proposal.",
     base_policy_hash: "b".repeat(64),

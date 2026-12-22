@@ -589,10 +589,11 @@ for that exact action.
 ### Proposals
 
 All four operations are backed (#58) and return `Cache-Control: no-store`.
-`ProposalAction` request bodies are a discriminated union on `type`:
-`policy.change` (`{type, policy: PolicyDocument}`), `person.add` (`{type,
-github_login, roles}`), `key.enroll` (`{type, person_id}`) and `key.revoke`
-(`{type, credential_id}`). `PolicyDocument` mirrors `engine.Policy` JSON
+`ProposalActionRequest` request bodies are a discriminated union on `type`
+(the `*ActionRequest` schemas in `api/openapi.yaml`): `policy.change`
+(`{type, policy: PolicyDocument}`), `person.add` (`{type, github_login,
+roles}`), `key.enroll` (`{type, person_id}`) and `key.revoke` (`{type,
+credential_id}`). `PolicyDocument` mirrors `engine.Policy` JSON
 (`checks` with `id/mode/weight/class_weights` and optional `kind` (`rule`/`llm`)
 and `llm` (`prompt`, `model`, `max_input_bytes`, `max_output_tokens`,
 `max_cost_micros`, `timeout_seconds`, `rate_limit {runs, window_seconds}`,
@@ -631,19 +632,24 @@ role, each of whom must hold that role).
 applies_at, expires_at, created_at, status: pending|approved|applied|expired|superseded,
 approvals:[Approval], quorum: QuorumState, approve_url}`; `ProposalSummary`
 carries the same list fields without `approvals`. The response `action` is the
-exact signed action object: `{action, org, base_policy_hash, applies_at,
+exact signed action object (`ProposalAction` in `api/openapi.yaml`, a
+discriminated union on `action`): `{action, org, base_policy_hash, applies_at,
 nonce, expires}` plus the action type fields (`policy_hash` for
 `policy.change`, `github_login` + `roles` for `person.add`, `person_id` for
-`key.enroll`, `credential_id` for `key.revoke`). It never carries the full new
-policy; the full policy is stored in the `proposal.created` fact for
-`policy.change`. `Approval = {person_id, credential_id, signed_at, seq}` where
+`key.enroll`, `credential_id` for `key.revoke`). Its schema mirrors
+`engine.ProposalAction` and `facts.ValidateProposalAction`: 64-lowercase-hex
+hashes, canonical base64url nonce, `int64` timestamps in `1..9007199254740991`,
+sorted unique non-empty roles for `person.add`, and precise id/credential
+patterns. It never carries `type` or `policy`; the full policy is stored in
+the `proposal.created` fact for `policy.change`.
+`Approval = {person_id, credential_id, signed_at, seq}` where
 `signed_at` is the `proposal.approved` event time and `seq` its event seq;
 `QuorumState = {required_people, approved_people, satisfied}` counts distinct
 approved people (two keys of one person count once). Facts and projections are
 specified in [`proposal-events.md`](proposal-events.md).
 
 - `POST /v1/proposals` (`createProposal`, propose) — body
-  `CreateProposalRequest = {action: ProposalAction}` only (strict JSON, max
+  `CreateProposalRequest = {action: ProposalActionRequest}` only (strict JSON, max
   1 MiB; unknown, duplicate, trailing or server fields such as `org`,
   `base_policy_hash`, `applies_at`, `nonce`, `expires`, `policy_hash` or
   `digest` are `400 invalid_parameter`). Server validates the action:
