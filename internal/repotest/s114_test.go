@@ -95,7 +95,7 @@ func TestS_114_7_MirrorVerifyWatcherDoctorDocsAndIsolation(t *testing.T) {
 		"alert_webhook_url",
 		"alert_webhook_secret",
 		"Slice 4 is built in #114",
-		"#115 deployment/e2e remains planned",
+		"slice 5 (#115) is built",
 		"M4 remains Planned",
 		"blocking check none",
 		"no new dependencies",
@@ -112,7 +112,7 @@ func TestS_114_7_MirrorVerifyWatcherDoctorDocsAndIsolation(t *testing.T) {
 	if !strings.Contains(sectionText(tech, "## Change log"), "M4 mirror slice 4") {
 		t.Error("change log missing #114 row")
 	}
-	if !strings.Contains(sectionText(tech, "## Open items"), "Nothing else in #72 is implemented yet beyond slices 1..4") {
+	if !strings.Contains(sectionText(tech, "## Open items"), "Nothing else in #72 is implemented yet beyond slices 1..5") {
 		t.Error("open items not updated for slice 4")
 	}
 	product := readRepoFile(t, "docs/product.md")

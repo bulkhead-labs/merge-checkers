@@ -1,0 +1,40 @@
+name: mirror-e2e
+
+# Optional, manual-only (workflow_dispatch) full mirror e2e: pinned Silo
+# object-lock store + pinned ClickHouse s3() Parquet load pipeline. No
+# pull_request/push/schedule triggers (zero cost until manually dispatched);
+# enabling a nightly schedule and its budget is an open M4 decision. The
+# required `check` workflow (ci.yml) stays Docker-free and unchanged.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  mirror-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Run mirror e2e
+        run: make e2e-mirror
+        timeout-minutes: 30
+      - name: Upload allowlisted mirror evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mirror-e2e-evidence-${{ github.run_id }}
+          path: .mc/e2e-artifacts/mirror-*/evidence.json
+          if-no-files-found: ignore
+          retention-days: 14

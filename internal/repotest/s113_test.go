@@ -76,7 +76,7 @@ func TestS_113_S_72_4_MirrorExporterDocsStatusIsolationAndNoDevChanges(t *testin
 		"mirror_state",
 		"`mc mirror`",
 		"slice 3 is now built in #113",
-		"verify is built and deploy remains planned in M4 (#115)",
+		"deployment/runbook, IAM policy templates and pinned compose mirror profiles built (#115",
 		"slice 4 (#114) is built",
 		"(#114)",
 		"#115",

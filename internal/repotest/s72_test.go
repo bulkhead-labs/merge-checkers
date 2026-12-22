@@ -105,11 +105,26 @@ func TestS_72_EventLogMirrorDocs(t *testing.T) {
 		"projection.dt.",
 		"optional `s3:ListBucket`",
 		"no Delete/Get/PutObjectRetention",
+		"delete/read/retention-change",
 		"write-only prefix-scoped",
 		"private/link-local addresses only when",
 	} {
 		if strings.Contains(spec, banned) {
 			t.Errorf("docs/spec/event-log-mirror.md still contains stale %q", banned)
+		}
+	}
+	// Whitespace-tolerant guard so stale "prefix-scoped write-only" wording
+	// cannot slip through a line wrap.
+	for _, doc := range []struct{ name, text string }{{"docs/spec/event-log-mirror.md", spec}, {"docs/technical-design.md", readRepoFile(t, "docs/technical-design.md")}} {
+		flat := strings.Join(strings.Fields(doc.text), " ")
+		for _, stale := range []string{
+			"prefix-scoped write-only",
+			"write-only prefix-scoped",
+			"delete/read/retention-change",
+		} {
+			if strings.Contains(flat, stale) {
+				t.Errorf("%s still contains stale normalized wording %q", doc.name, stale)
+			}
 		}
 	}
 
@@ -167,6 +182,7 @@ func TestS_72_EventLogMirrorDocs(t *testing.T) {
 		"write-only prefix-scoped S3 credentials",
 		"prefix-scoped write-only mirror credentials",
 		"write-only prefix-scoped S3 SigV4",
+		"delete/read/retention-change",
 		"private/link-local S3 addresses are allowed only",
 	} {
 		if strings.Contains(tech, banned) {

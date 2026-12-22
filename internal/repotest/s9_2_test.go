@@ -88,6 +88,7 @@ import "testing"
 
 func TestE2EFixture(t *testing.T) {}
 `,
+		"e2e/mirror/doc.go": "// Package mirror is empty without the mirrore2e tag.\npackage mirror\n",
 		// make check runs sqlc-check, api-check and pipes tests through
 		// noskip, so the fixture carries those inputs too. Generated code
 		// lives in hidden directories so `go test ./...` in the fixture

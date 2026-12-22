@@ -11,6 +11,7 @@ in GitHub. Self-hosted, with your own models.
 - [`docs/technical-design.md`](docs/technical-design.md): how it is built, and progress
 - [`docs/process.md`](docs/process.md): how work gets done here
 - [`docs/spec/eval-report.md`](docs/spec/eval-report.md): eval corpus, replay, config, baseline and report schemas
+- [`docs/runbooks/event-log-mirror.md`](docs/runbooks/event-log-mirror.md): optional off-host event-log mirror deployment, bucket/IAM init, SOPS+age, egress, ClickHouse loading and the local `make e2e-mirror` pipeline
 - [`evals/README.md`](evals/README.md): how to add cases, replay repos and case sets, and run/tune evals
 - [`AGENTS.md`](AGENTS.md): rules for agents (and people)
 
@@ -62,6 +63,19 @@ the database. It covers the M1 loop and the M2 browser flows (S-60: release
 with a key, new push holds again, backup-flag/AAGUID policies, two-person
 quorum, proposal approval). Browser tests in CI wait for M4; `make check`
 stays browser-free and only typechecks `e2e/web`.
+
+`make e2e-mirror` is the optional, Docker-required full event-log mirror
+pipeline (pinned `pgsty/silo` MinIO-compatible object store + pinned
+`pgsty/mc` + pinned ClickHouse): real bucket object-lock/Compliance init,
+WORM/IAM denials, a real dev-stack flow, `mc mirror` backfill,
+`mc audit verify --mirror`, `mc doctor --host`, ClickHouse `s3()` load and
+queries, object-store outage/catch-up and incremental loading. Run it under
+the shared heavy lock (`mc-heavy make e2e-mirror`); it is never part of
+`make check`, `make e2e` or `mc dev`. Only allowlisted, secret-scanned
+evidence under `.mc/e2e-artifacts/mirror-<run>/` is kept and the compose
+project/volumes/run state are cleaned up. See
+[`docs/runbooks/event-log-mirror.md`](docs/runbooks/event-log-mirror.md) for
+the full deployment and e2e runbook.
 
 ### Dev stack
 
