@@ -10,7 +10,8 @@ model/LLM configuration, the production first-check prompt, the shared
 checkrun/flow wiring, rate/spend caps, worker SOPS key loading, the `mc dev`
 fake model/worker secret, eval real-mode integration over the shared adapters
 and tiers, and the `m3-seeded-evidence-v1` evidence schema. It also folds the
-#94 hardening notes.
+#94 hardening notes and the #101 follow-up hardening (12-case trusted-reference
+evidence validation and distinct fail-closed `invalid_usage` classification).
 
 PR 1 did not change policy, engine, flow, check-runner, API/OpenAPI, DB,
 event, UI, MCP or signer behavior. PR 2 added the optional additive policy
@@ -152,9 +153,11 @@ type Adapter interface {
   eval still owns its call/repair retry budget while using the shared tiers,
   reasoning stripping, transport and usage accounting; eval maps adapter
   codes to its existing report codes (`provider_error`, `timeout`,
-  `missing_usage`, `refusal`, `response_too_large`, `canceled`) plus the new
+  `missing_usage`, `invalid_usage`, `refusal`, `response_too_large`, `canceled`) plus the new
   fail-closed seam codes (`input_too_large`, `input_invalid`,
-  `model_key_unavailable`, `model_config_invalid`, `model_error`).
+  `model_key_unavailable`, `model_config_invalid`, `model_error`), with
+  `usage_missing` mapped to `missing_usage` and `invalid_usage` kept distinct
+  as `invalid_usage` (both no retry, zero usage/cost).
 - `Complete` is the M3 adapter call. It validates the request, selects the
   structured-output tier, strips reasoning before parsing, detects refusals,
   performs at most one bounded infrastructure retry (unless disabled) and
@@ -253,8 +256,9 @@ Error classification for `Complete`:
   `content: null`), malformed choices type, or no choices ->
   `provider_fault` (no retry; decoded usage is still attached even when the
   envelope or choices type is malformed);
-- missing or invalid usage -> `usage_missing` (no retry; fail closed because
-  cost cannot be computed safely);
+- missing or null required usage -> `usage_missing` (no retry; fail closed
+  because cost cannot be computed safely); present malformed, negative or
+  overflow usage -> `invalid_usage` (no retry, zero usage, fail closed);
 - response over 1 MiB -> `response_too_large` (no retry);
 - caller canceled -> `canceled` (no retry); caller deadline exceeded ->
   `model_timeout` (no retry after parent deadline);
@@ -277,8 +281,11 @@ for provider-error responses with usage.
   never read.
 - Usage mapping: `usage.prompt_tokens` -> `PromptTokens`,
   `usage.completion_tokens` -> `CompletionTokens`. Both are required
-  non-negative integers up to 2^53; anything else is `usage_missing` (legacy
-  `Generate` maps these to `missing_usage`/`invalid_usage`).
+  non-negative integers up to 2^53. Missing/null usage or missing required
+  counts is `usage_missing`; a present malformed type, float, negative or
+  out-of-range count returns `invalid_usage`. Both fail closed
+  without retry and carry zero usage; legacy `Generate` returns
+  `missing_usage` for missing usage and `invalid_usage` for invalid usage.
 - Cost is the shared integer helper in `internal/models`:
   `ceil((prompt_tokens * input_micros_per_mtok + completion_tokens *
   output_micros_per_mtok) / 1_000_000)`, with overflow checks; `mc eval` and
@@ -316,11 +323,15 @@ for provider-error responses with usage.
   strict callers still validate `Text`.
 - Usage mapping (documented explicitly): `PromptTokens = input_tokens +
   cache_read_input_tokens + cache_creation_input_tokens`; `CompletionTokens =
-  output_tokens`. Cached/cache-creation counts default to zero when absent and
-  must be non-negative integers when present. `input_tokens` and
-  `output_tokens` must be present (JSON-valid) and non-negative; missing or
-  invalid usage is `usage_missing`. Total input overflow or above 2^53 fails
-  closed. The same `CostMicros` helper computes cost from the mapped totals.
+  output_tokens`. Classification uses the SDK `respjson.Field` metadata
+  (`Valid()`/`Raw()`): required `input_tokens`/`output_tokens` absent or null
+  -> `usage_missing`; present malformed types (including leniently coerced
+  numeric strings/floats or fractional numbers), negative values, values
+  above 2^53, invalid optional cache fields or summed-input overflow ->
+  `invalid_usage`; absent/null optional cache fields default to zero.
+  `Complete` and `Generate` agree on these codes, fail closed without retry
+  and carry zero usage. The same `CostMicros` helper computes cost from the
+  mapped totals.
 
 ## Transport and secret safety
 
@@ -397,7 +408,8 @@ files or config; `mc models probe` has no `--api-key` flag.
 | `auth_failed` | provider HTTP 401/403 | 1 |
 | `refusal` | provider refusal (never pass) | 1 |
 | `invalid_output` | probe response did not match the probe schema | 1 |
-| `usage_missing` | response lacked valid token usage | 1 |
+| `usage_missing` | response lacked required token usage | 1 |
+| `invalid_usage` | response carried malformed, negative or overflow token usage | 1 |
 | `response_too_large` | response exceeded 1 MiB cap | 1 |
 | `model_runner_unavailable` | model runner not wired in checkrun (error verdict, never pass) | 1 |
 | `canceled` | caller canceled the request | 1 |
@@ -405,12 +417,16 @@ files or config; `mc models probe` has no `--api-key` flag.
 #71 legacy codes `missing_usage`, `invalid_usage`, `invalid_request`,
 `invalid_base_url`, `invalid_api_key`, `canceled` remain for `mc eval` real
 mode compatibility (`missing_usage` is mapped from `usage_missing` internally
-for legacy `Generate`). Eval's real runner (PR 3) calls `Complete` and maps
-`provider_fault`/`auth_failed` to its existing `provider_error`,
-`model_timeout` to `timeout`, `usage_missing` to `missing_usage` and keeps
+for legacy `Generate`, while `invalid_usage` remains distinct in both). Eval's
+real runner (PR 3) calls `Complete` and maps `provider_fault`/`auth_failed` to
+its existing `provider_error`, `model_timeout` to `timeout`, `usage_missing`
+to `missing_usage`, `invalid_usage` to `invalid_usage` and keeps
 `refusal`/`response_too_large`/`canceled`; the new seam errors
 (`input_too_large`, `input_invalid`, `model_key_unavailable`,
 `model_config_invalid`, `model_error`) never retry and never pass.
+`modelcheck` includes `invalid_usage` in its no-retry closed set, maps
+per-attempt negative/out-of-range usage to `invalid_usage`, and records it in
+the valid `llm-run-output-v1` error set with attempts and no usage/cost.
 `InvalidOutput` never passes and every model error maps to an `error`
 verdict; no error code or message ever contains a key, header or raw provider
 body.
@@ -900,7 +916,10 @@ existing River one-retry + `infra_fault` behavior.
   limits, timeout, secret flags, report format and baseline behavior are
   unchanged; eval maps adapter errors to its existing report codes and keeps
   one infrastructure retry plus one repair retry (max three requests, refusal
-  no retry, failures never pass). Tier 1 sends the strict `verdict-v1` JSON
+  no retry, failures never pass). Missing/null usage maps to `missing_usage`
+  and present malformed/negative/overflow usage maps to the distinct
+  `invalid_usage`; both are fail-closed error verdicts with zero usage/cost,
+  one request and no retry. Tier 1 sends the strict `verdict-v1` JSON
   schema (OpenAI `response_format` / Anthropic `output_config.format`), tier
   2 JSON object mode (OpenAI only), tier 3 plain text with reasoning
   stripping and first-balanced-JSON extraction; local strict decoding always
@@ -914,19 +933,33 @@ existing River one-retry + `infra_fault` behavior.
   `modelcheck.Runner` + shared `llmcheck` + merged adapter with a loopback
   scripted-deny `fakemodel` and `engine.Decide` offline.
 - **Evidence schema (`m3-seeded-evidence-v1`):**
-  `internal/eval/evidence.go` provides strict `DecodeEvidence`/`LoadEvidence`/
-  `Validate`/`EncodeEvidenceJSON` for `evals/reports/m3-seeded-<date>.json`
-  with exact fields `v`, `date`, `commit`, `policy_hash`, `corpus_hash`,
-  `prompt_hash`, `models` (exactly two distinct real-provider open-weight
-  models sorted by `(provider, model)`, each with `model`, `provider`,
+  `internal/eval/evidence.go` provides strict
+  `DecodeEvidence(data, ref)`/`LoadEvidence(path, ref)`/
+  `EncodeEvidenceJSON(e, ref)` plus pure `Validate()` and
+  `ValidateAgainst(ref)` for `evals/reports/m3-seeded-<date>.json` with exact
+  fields `v`, `date`, `commit`, `policy_hash`, `corpus_hash`, `prompt_hash`,
+  `models` (exactly two distinct real-provider open-weight models sorted by
+  `(provider, model)`, each with `model`, `provider`,
   `catch_rate: {numerator, denominator, rate}`, `held`, `missed`, `errors`,
   `cost_micros`, `tokens_in`, `tokens_out`, `model_calls`, `capped`,
-  `report_sha256`) and `m3_done`. It enforces catch rate 1.0, all cases held,
-  zero misses/errors, uncapped runs, matching case counts, valid hashes/dates
-  and rejects secret-like values; unknown fields (keys/base URLs/raw provider
-  responses/account data/findings) and incomplete two-model/fake/fixture
-  evidence are refused. The schema/validator are tested offline; no live
-  evidence file is fabricated.
+  `report_sha256`) and `m3_done` (no new fields). `EvidenceReference{CorpusHash,
+  PromptHash}` holds both 64-lowercase-hex hashes and
+  `SeededEvidenceReference(corpusRoot)` builds it from the committed
+  `evals/seeded` corpus (`LoadCorpus(corpusRoot).Hash`, requiring exactly
+  `EvidenceCaseCount == 12` cases) and the embedded production
+  `firstcheck` prompt hash; the tests independently hash the committed
+  `internal/checks/firstcheck/prompt.md` and compare. `ValidateAgainst(ref)`
+  runs `Validate()` and requires exact corpus/prompt hash matches; strict
+  paths make the trusted reference mandatory. It enforces `catch_rate`
+  numerator == denominator == 12, rate 1.0, all 12 cases held, zero
+  misses/errors, uncapped runs, valid hashes/dates and rejects secret-like
+  values; unknown fields (keys/base URLs/raw provider responses/account data/
+  findings) and incomplete two-model/fake/fixture evidence are refused.
+  `policy_hash` stays format/secret-checked only because the live policy is
+  operator-local. Evidence built from 1/13 cases, a truncated temp corpus, an
+  altered temp prompt or wrong hashes is rejected with non-vacuous tests; the
+  schema/validator are tested offline and no live evidence file is
+  fabricated.
 - **Live-run blocker:** the S-90-5 live capped seeded run needs a capped model
   key plus two open-weight endpoints on the build VM, pending Abdul. The
   exact operator procedure (SOPS key setup, local gitignored real config,
@@ -946,7 +979,19 @@ existing River one-retry + `infra_fault` behavior.
   `m3-seeded-evidence-v1` valid round-trip plus rejection table (one/duplicate
   model, fake/fixture provider, misses/errors/caps, bad rates/hashes/dates,
   secret-like model, extra secret/base URL/raw response/account/findings
-  fields, missing fields, committed evidence validation).
+  fields, missing fields, committed evidence validation via
+  `LoadEvidence(path, ref)`).
+- `internal/eval/s101_test.go`, `internal/models/s101_test.go`,
+  `internal/checks/modelcheck/s101_test.go`, `internal/llmcheck/s101_test.go`
+  and `cmd/mc/s101_test.go` (#101 hardening): independent committed
+  corpus/prompt reference hashes, 12-case evidence round-trip and non-vacuous
+  1/13-case, wrong-hash, truncated-corpus and altered-prompt rejections;
+  OpenAI-compatible and Anthropic usage classification (invalid/malformed/
+  negative/overflow -> `invalid_usage`; missing/null -> `usage_missing`; legacy
+  mapping; cache defaulting); no-retry zero-usage fail-closed eval, modelcheck
+  output-record and probe CLI tests; and the Anthropic worker-SOPS CLI test
+  now compares the actual `X-Api-Key` header server-side in constant time
+  against the sealed worker key and env decoy, storing only booleans.
 - `internal/checks/firstcheck/s90_5_test.go`: S-90-5 production policy +
   pathrule registry + `modelcheck.Runner` + `llmcheck` + merged adapter +
   `engine.Decide` over all 12 seeded cases with loopback scripted-deny

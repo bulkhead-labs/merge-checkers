@@ -188,10 +188,7 @@ type chatRawResponse struct {
 		} `json:"message"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
-	Usage *struct {
-		PromptTokens     *int64 `json:"prompt_tokens"`
-		CompletionTokens *int64 `json:"completion_tokens"`
-	} `json:"usage"`
+	Usage json.RawMessage `json:"usage"`
 }
 
 func decodeRawJSONString(raw json.RawMessage) (string, bool, bool) {
@@ -211,12 +208,23 @@ func decodeRawJSONString(raw json.RawMessage) (string, bool, bool) {
 	return s, true, true
 }
 
-func decodeOpenAIUsage(u *struct {
-	PromptTokens     *int64 `json:"prompt_tokens"`
-	CompletionTokens *int64 `json:"completion_tokens"`
-}) (Usage, string) {
+// decodeOpenAIUsage classifies the raw response usage field. Absent, null or
+// missing required token counts are usage_missing; a present malformed,
+// negative or out-of-range value is usage_invalid.
+func decodeOpenAIUsage(raw json.RawMessage) (Usage, string) {
 	const maxSafe = int64(1) << 53
-	if u == nil || u.PromptTokens == nil || u.CompletionTokens == nil {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return Usage{}, "usage_missing"
+	}
+	var u struct {
+		PromptTokens     *int64 `json:"prompt_tokens"`
+		CompletionTokens *int64 `json:"completion_tokens"`
+	}
+	if err := json.Unmarshal(raw, &u); err != nil {
+		return Usage{}, "usage_invalid"
+	}
+	if u.PromptTokens == nil || u.CompletionTokens == nil {
 		return Usage{}, "usage_missing"
 	}
 	p, c := *u.PromptTokens, *u.CompletionTokens
@@ -237,14 +245,7 @@ func decodeOpenAIUsageLoose(data []byte) (Usage, bool) {
 	if err := json.Unmarshal(data, &loose); err != nil || len(loose.Usage) == 0 {
 		return Usage{}, false
 	}
-	var u struct {
-		PromptTokens     *int64 `json:"prompt_tokens"`
-		CompletionTokens *int64 `json:"completion_tokens"`
-	}
-	if err := json.Unmarshal(loose.Usage, &u); err != nil {
-		return Usage{}, false
-	}
-	usage, issue := decodeOpenAIUsage(&u)
+	usage, issue := decodeOpenAIUsage(loose.Usage)
 	if issue != "" {
 		return Usage{}, false
 	}
@@ -279,7 +280,7 @@ func parseChatResponse(data []byte) attemptResult {
 		return attemptResult{
 			resp: Response{Kind: KindProviderError},
 			failure: &attemptFailure{
-				code: CodeUsageMissing, legacyCode: CodeInvalidUsage, isError: true,
+				code: CodeInvalidUsage, legacyCode: CodeInvalidUsage, isError: true,
 			},
 		}
 	}

@@ -14,9 +14,9 @@ The `#71` eval framework ships:
   (`openai-compatible` and `anthropic`, structured-output tiers 1/2/3), with
   the worker SOPS key read only in `cmd/mc` (`--secrets-dir` +
   `--age-identity-file`), positive call/cost/rate/timeout caps, a 1 MiB
-  response cap, fresh random delimiter tags per request, and missing usage /
-  malformed output / refusal / timeout / provider faults always becoming
-  errors, never passes;
+  response cap, fresh random delimiter tags per request, and missing or
+  invalid usage / malformed output / refusal / timeout / provider faults
+  always becoming errors, never passes;
 - the production-prompt offline seeded config
   (`evals/configs/first-check-fake.json`, using the embedded
   `internal/checks/firstcheck/prompt.md`) and the strict sanitized
@@ -232,9 +232,12 @@ mc eval --set seeded --config .mc/eval/real-config.json \
   base files on every request; a tag collision regenerates the tag. The
   shared adapter strips reasoning/think blocks and the shared `llmcheck`
   decoder requires strict `verdict-v1`; malformed output, missing usage,
-  refusal, timeout, provider faults and oversized responses (> 1 MiB) become
-  errors, never passes. Eval owns the bounded retry budget (one infrastructure
-  retry and one repair retry; adapter retries are disabled).
+  invalid/malformed/negative/overflow usage, refusal, timeout, provider faults
+  and oversized responses (> 1 MiB) become errors, never passes. Missing or
+  null usage reports `missing_usage`; present invalid usage reports the
+  distinct fail-closed `invalid_usage` with no retry and zero usage/cost. Eval
+  owns the bounded retry budget (one infrastructure retry and one repair
+  retry; adapter retries are disabled).
 - `make check` only uses loopback fake servers, temporary git mirrors and
   `sopsagetest` age identities; it makes no external network calls and holds
   no real keys. Live capped model runs and nightly scheduling wait for M4.
@@ -244,9 +247,12 @@ mc eval --set seeded --config .mc/eval/real-config.json \
 M3 is done when the 12-case seeded corpus is held on two open-weight models
 through capped real-mode `mc eval`. The sanitized evidence is committed at
 `evals/reports/m3-seeded-<YYYY-MM-DD>.json` with strict schema
-`m3-seeded-evidence-v1` (validated by `internal/eval` `DecodeEvidence`/
-`LoadEvidence`); full reports stay local under `.mc/eval/` and are never
-committed.
+`m3-seeded-evidence-v1` (validated by `internal/eval`
+`DecodeEvidence(data, ref)`/`LoadEvidence(path, ref)` against a mandatory
+trusted `EvidenceReference` from `SeededEvidenceReference("evals/seeded")`,
+which fixes the committed 12-case corpus hash and the production
+`internal/checks/firstcheck/prompt.md` hash); full reports stay local under
+`.mc/eval/` and are never committed.
 
 **Current blocker:** no live evidence file is committed yet. The S-90-5 live
 run needs a capped model key plus two open-weight model endpoints reachable

@@ -86,7 +86,11 @@ for the scripted fake model. Capped real-model runs use an
 `openai-compatible` model with a worker SOPS key passed through
 `--secrets-dir`/`--age-identity-file` and positive call, cost, rate and
 timeout caps (`--max-model-calls`, `--max-cost-micros`, `--rate-limit-rpm`,
-`--call-timeout`); see [`evals/README.md`](evals/README.md) and
+`--call-timeout`). Missing required usage reports `missing_usage` and present
+malformed, negative or overflow usage reports `invalid_usage` (both fail
+closed, no retry, zero usage/cost); committed M3 `m3-seeded-evidence-v1`
+reports are validated against the 12-case seeded corpus hash and the
+production prompt hash. See [`evals/README.md`](evals/README.md) and
 [`docs/spec/eval-report.md`](docs/spec/eval-report.md).
 
 ## Model providers

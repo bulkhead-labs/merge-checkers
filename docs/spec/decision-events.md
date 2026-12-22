@@ -268,9 +268,12 @@ rules as the facts above.
   `model_config_invalid`, `input_unreadable`, `input_invalid`,
   `input_too_large`, `rate_limited`, `spend_cap_exceeded`, `model_timeout`,
   `provider_fault`, `auth_failed`, `refusal`, `invalid_output`,
-  `usage_missing`, `response_too_large`, `model_runner_unavailable`,
-  `canceled` (and `check_panic`/`infra_fault` for the existing panic/River
-  fault path). Every LLM error outcome is an `error` verdict and never passes.
+  `usage_missing`, `invalid_usage`, `response_too_large`,
+  `model_runner_unavailable`, `canceled` (and `check_panic`/`infra_fault` for
+  the existing panic/River fault path). `usage_missing` is missing/null
+  required usage; `invalid_usage` is present malformed, negative or overflow
+  usage (both fail closed, no retry, zero usage/cost). Every LLM error
+  outcome is an `error` verdict and never passes.
 - **`attempts` for LLM checks:** `attempts` is the total number of model
   request attempts made by the check run (initial + infrastructure retry +
   repair retry; adapter-internal retries are disabled so the maximum is 3).

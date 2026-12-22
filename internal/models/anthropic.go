@@ -152,8 +152,8 @@ func (a *Anthropic) Generate(ctx context.Context, req Request) (Response, error)
 
 // Complete performs one Anthropic Messages request with at most one
 // infrastructure retry for timeout, network failures, HTTP 429 and HTTP 5xx.
-// It never retries 400/401/403/404, refusals, oversized responses, missing
-// usage or configuration errors.
+// It never retries 400/401/403/404, refusals, oversized responses, missing or
+// invalid usage or configuration errors.
 func (a *Anthropic) Complete(ctx context.Context, req Request) (Response, error) {
 	prepared, err := prepareAnthropicRequest(req)
 	if err != nil {
@@ -239,38 +239,92 @@ func classifyAnthropicError(parent context.Context, err error) attemptResult {
 }
 
 type anthropicUsageInput struct {
-	input, output, cacheRead, cacheCreate   int64
-	inputValid, outputValid, cacheReadValid bool
-	cacheCreateValid                        bool
+	input, output, cacheRead, cacheCreate             int64
+	inputValid, outputValid, cacheReadValid           bool
+	cacheCreateValid                                  bool
+	inputRaw, outputRaw, cacheReadRaw, cacheCreateRaw string
 }
 
-func mapAnthropicUsage(u anthropicUsageInput) (Usage, bool) {
-	if !u.inputValid || !u.outputValid {
-		return Usage{}, false
+func anthropicUsageAbsent(valid bool, raw string) bool {
+	return !valid && (raw == "" || raw == "null")
+}
+
+func anthropicUsageIntegerRaw(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return false
 	}
-	if u.input < 0 || u.output < 0 || u.input > anthropicMaxSafeTokens || u.output > anthropicMaxSafeTokens {
-		return Usage{}, false
-	}
-	if u.cacheReadValid && (u.cacheRead < 0 || u.cacheRead > anthropicMaxSafeTokens) {
-		return Usage{}, false
-	}
-	if u.cacheCreateValid && (u.cacheCreate < 0 || u.cacheCreate > anthropicMaxSafeTokens) {
-		return Usage{}, false
-	}
-	totalIn := u.input
-	if u.cacheReadValid {
-		if totalIn > anthropicMaxSafeTokens-u.cacheRead {
-			return Usage{}, false
+	i := 0
+	if raw[0] == '-' {
+		i = 1
+		if len(raw) == 1 {
+			return false
 		}
-		totalIn += u.cacheRead
 	}
-	if u.cacheCreateValid {
-		if totalIn > anthropicMaxSafeTokens-u.cacheCreate {
-			return Usage{}, false
+	for ; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return false
 		}
-		totalIn += u.cacheCreate
 	}
-	return Usage{PromptTokens: totalIn, CompletionTokens: u.output}, true
+	return true
+}
+
+func anthropicUsageValue(value int64, valid bool, raw string, required bool) (int64, string) {
+	if !valid {
+		if anthropicUsageAbsent(valid, raw) {
+			if required {
+				return 0, CodeUsageMissing
+			}
+			return 0, ""
+		}
+		return 0, CodeInvalidUsage
+	}
+	// The SDK leniently coerces numeric strings/floats into int64 fields, so
+	// require the raw JSON token itself to be an integer literal.
+	if !anthropicUsageIntegerRaw(raw) {
+		return 0, CodeInvalidUsage
+	}
+	if value < 0 || value > anthropicMaxSafeTokens {
+		return 0, CodeInvalidUsage
+	}
+	return value, ""
+}
+
+// mapAnthropicUsage maps required input/output tokens and optional cached
+// token fields using the SDK respjson.Field metadata. Absent/null required
+// fields are usage_missing; present malformed types, negative or >2^53 values,
+// invalid cache fields and summed-input overflow are invalid_usage. Absent or
+// null cache fields default to zero.
+func mapAnthropicUsage(u anthropicUsageInput) (Usage, string) {
+	if anthropicUsageAbsent(u.inputValid, u.inputRaw) || anthropicUsageAbsent(u.outputValid, u.outputRaw) {
+		return Usage{}, CodeUsageMissing
+	}
+	input, issue := anthropicUsageValue(u.input, u.inputValid, u.inputRaw, true)
+	if issue != "" {
+		return Usage{}, issue
+	}
+	output, issue := anthropicUsageValue(u.output, u.outputValid, u.outputRaw, true)
+	if issue != "" {
+		return Usage{}, issue
+	}
+	cacheRead, issue := anthropicUsageValue(u.cacheRead, u.cacheReadValid, u.cacheReadRaw, false)
+	if issue != "" {
+		return Usage{}, issue
+	}
+	cacheCreate, issue := anthropicUsageValue(u.cacheCreate, u.cacheCreateValid, u.cacheCreateRaw, false)
+	if issue != "" {
+		return Usage{}, issue
+	}
+	totalIn := input
+	if totalIn > anthropicMaxSafeTokens-cacheRead {
+		return Usage{}, CodeInvalidUsage
+	}
+	totalIn += cacheRead
+	if totalIn > anthropicMaxSafeTokens-cacheCreate {
+		return Usage{}, CodeInvalidUsage
+	}
+	totalIn += cacheCreate
+	return Usage{PromptTokens: totalIn, CompletionTokens: output}, ""
 }
 
 func extractAnthropicBlocks(blocks []anthropic.ContentBlockUnion) (text, thinking string, sawThinking, hasText bool) {
@@ -313,11 +367,11 @@ func extractBetaAnthropicBlocks(blocks []anthropic.BetaContentBlockUnion) (text,
 	return tb.String(), rb.String(), sawThinking, hasText
 }
 
-func finishAnthropicResponse(req Request, tier int, model, stopReason string, refused bool, rawText, blockThinking string, sawThinking, hasText bool, usage Usage, usageOK bool) attemptResult {
-	if !usageOK {
+func finishAnthropicResponse(req Request, tier int, model, stopReason string, refused bool, rawText, blockThinking string, sawThinking, hasText bool, usage Usage, usageIssue string) attemptResult {
+	if usageIssue != "" {
 		return attemptResult{
 			resp:    Response{Kind: KindProviderError, Model: model, FinishReason: stopReason},
-			failure: &attemptFailure{code: CodeUsageMissing, legacyCode: CodeUsageMissing, isError: true},
+			failure: &attemptFailure{code: usageIssue, legacyCode: usageIssue, isError: true},
 		}
 	}
 	answeredModel := strings.TrimSpace(model)
@@ -385,36 +439,44 @@ func parseAnthropicMessage(req Request, tier int, res *anthropic.Message) attemp
 	if res == nil {
 		return attemptResult{resp: Response{Kind: KindProviderError}, failure: &attemptFailure{code: CodeProviderFault}}
 	}
-	usage, usageOK := mapAnthropicUsage(anthropicUsageInput{
+	usage, usageIssue := mapAnthropicUsage(anthropicUsageInput{
 		input: res.Usage.InputTokens, output: res.Usage.OutputTokens,
 		cacheRead: res.Usage.CacheReadInputTokens, cacheCreate: res.Usage.CacheCreationInputTokens,
 		inputValid:       res.Usage.JSON.InputTokens.Valid(),
 		outputValid:      res.Usage.JSON.OutputTokens.Valid(),
 		cacheReadValid:   res.Usage.JSON.CacheReadInputTokens.Valid(),
 		cacheCreateValid: res.Usage.JSON.CacheCreationInputTokens.Valid(),
+		inputRaw:         res.Usage.JSON.InputTokens.Raw(),
+		outputRaw:        res.Usage.JSON.OutputTokens.Raw(),
+		cacheReadRaw:     res.Usage.JSON.CacheReadInputTokens.Raw(),
+		cacheCreateRaw:   res.Usage.JSON.CacheCreationInputTokens.Raw(),
 	})
 	stopReason := string(res.StopReason)
 	refused := strings.EqualFold(stopReason, "refusal") || string(res.StopDetails.Category) != ""
 	rawText, thinking, sawThinking, hasText := extractAnthropicBlocks(res.Content)
-	return finishAnthropicResponse(req, tier, string(res.Model), stopReason, refused, rawText, thinking, sawThinking, hasText, usage, usageOK)
+	return finishAnthropicResponse(req, tier, string(res.Model), stopReason, refused, rawText, thinking, sawThinking, hasText, usage, usageIssue)
 }
 
 func parseBetaAnthropicMessage(req Request, tier int, res *anthropic.BetaMessage) attemptResult {
 	if res == nil {
 		return attemptResult{resp: Response{Kind: KindProviderError}, failure: &attemptFailure{code: CodeProviderFault}}
 	}
-	usage, usageOK := mapAnthropicUsage(anthropicUsageInput{
+	usage, usageIssue := mapAnthropicUsage(anthropicUsageInput{
 		input: res.Usage.InputTokens, output: res.Usage.OutputTokens,
 		cacheRead: res.Usage.CacheReadInputTokens, cacheCreate: res.Usage.CacheCreationInputTokens,
 		inputValid:       res.Usage.JSON.InputTokens.Valid(),
 		outputValid:      res.Usage.JSON.OutputTokens.Valid(),
 		cacheReadValid:   res.Usage.JSON.CacheReadInputTokens.Valid(),
 		cacheCreateValid: res.Usage.JSON.CacheCreationInputTokens.Valid(),
+		inputRaw:         res.Usage.JSON.InputTokens.Raw(),
+		outputRaw:        res.Usage.JSON.OutputTokens.Raw(),
+		cacheReadRaw:     res.Usage.JSON.CacheReadInputTokens.Raw(),
+		cacheCreateRaw:   res.Usage.JSON.CacheCreationInputTokens.Raw(),
 	})
 	stopReason := string(res.StopReason)
 	refused := strings.EqualFold(stopReason, "refusal") || string(res.StopDetails.Category) != ""
 	rawText, thinking, sawThinking, hasText := extractBetaAnthropicBlocks(res.Content)
-	return finishAnthropicResponse(req, tier, string(res.Model), stopReason, refused, rawText, thinking, sawThinking, hasText, usage, usageOK)
+	return finishAnthropicResponse(req, tier, string(res.Model), stopReason, refused, rawText, thinking, sawThinking, hasText, usage, usageIssue)
 }
 
 var _ Client = (*Anthropic)(nil)

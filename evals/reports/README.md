@@ -2,7 +2,11 @@
 
 Committed live model evidence belongs here as strict
 `m3-seeded-evidence-v1` JSON files named `m3-seeded-<YYYY-MM-DD>.json`
-(validated by `internal/eval` `DecodeEvidence`/`LoadEvidence`, see
+(validated by `internal/eval` `DecodeEvidence(data, ref)`/`LoadEvidence(path,
+ref)` against the mandatory trusted `EvidenceReference` from
+`SeededEvidenceReference("evals/seeded")`, which fixes the committed 12-case
+corpus hash and production `internal/checks/firstcheck/prompt.md` hash with no
+new evidence fields; `policy_hash` stays format/secret-checked only; see
 [`docs/spec/eval-report.md`](../../docs/spec/eval-report.md) and
 [`evals/README.md`](../README.md)).
 
