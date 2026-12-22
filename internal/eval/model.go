@@ -326,8 +326,8 @@ func newModel(cfg ModelConfig, state *runState) (Model, error) {
 			return nil, fmt.Errorf("fixture model %q has no fixtures directory", cfg.Name)
 		}
 		return &fixtureModel{modelName: cfg.Model, dir: cfg.FixturesDir}, nil
-	case ModelProviderOpenAICompatible:
-		return newOpenAIModel(cfg, state)
+	case ModelProviderOpenAICompatible, ModelProviderAnthropic:
+		return newRealModel(cfg, state)
 	default:
 		return nil, fmt.Errorf("model %q uses unsupported provider %q", cfg.Name, cfg.Provider)
 	}

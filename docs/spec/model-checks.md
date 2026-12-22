@@ -1,20 +1,27 @@
 # Model checks: adapters, capability probe, policy, runner and caps
 
-This document defines the contracts implemented by PR 1 and PR 2 of #90 on
-top of the `internal/models` seam from #71 PR 3: the OpenAI-compatible and
-Anthropic adapters, shared transport safety and key handling, the
-`mc models probe` capability probe and `model-profile-v1` document, the
-scripted fake model server (`fakemodel-script-v1`), the policy model/LLM
-configuration, the production first-check prompt, the shared `verdict-v1` and
-`llm-run-output-v1` contracts, the model runner and checkrun/flow wiring,
-rate/spend caps, worker SOPS key loading and the `mc dev` fake model/worker
-secret. It also folds the #94 hardening notes.
+This document defines the contracts implemented by PR 1, PR 2 and PR 3
+(offline part) of #90 on top of the `internal/models` seam from #71 PR 3: the
+OpenAI-compatible and Anthropic adapters, shared transport safety and key
+handling, the `mc models probe` capability probe and `model-profile-v1`
+document, the scripted fake model server (`fakemodel-script-v1`), the policy
+model/LLM configuration, the production first-check prompt, the shared
+`verdict-v1` and `llm-run-output-v1` contracts, the model runner and
+checkrun/flow wiring, rate/spend caps, worker SOPS key loading, the `mc dev`
+fake model/worker secret, eval real-mode integration over the shared adapters
+and tiers, and the `m3-seeded-evidence-v1` evidence schema. It also folds the
+#94 hardening notes.
 
 PR 1 did not change policy, engine, flow, check-runner, API/OpenAPI, DB,
-event, UI, MCP or signer behavior. PR 2 adds the optional additive policy
+event, UI, MCP or signer behavior. PR 2 added the optional additive policy
 model/LLM fields and the runtime wiring described below without a migration,
-new event type, API path, signer change or UI screen. The M3 done-criterion
-live seeded run, sanitized evidence and final status are PR 3.
+new event type, API path, signer change or UI screen. PR 3 (offline part)
+integrates eval's real-model runner with the merged shared adapters/tiers and
+shared `internal/llmcheck`, ships the production-prompt offline config and
+evidence schema/validator, and documents the live-run procedure; the M3
+done-criterion live seeded run and evidence file remain blocked pending a
+capped model key and two open-weight endpoints (M3 stays In progress, #90
+stays open).
 
 `internal/models` is worker/CLI-only and must not import `internal/secrets`,
 `internal/secrets/sopsage`, `internal/github`, `internal/signer`,
@@ -138,16 +145,23 @@ type Adapter interface {
 ```
 
 - `Generate` on `OpenAICompatible` is the legacy #71 single-attempt call: it
-  does not retry. `mc eval` owns its call/repair retry budget and error codes
-  (`missing_usage`, `invalid_usage`, `invalid_request`, `invalid_base_url`,
-  `invalid_api_key`, `canceled`, `response_too_large`).
+  does not retry, and its legacy error codes (`missing_usage`,
+  `invalid_usage`, `invalid_request`, `invalid_base_url`, `invalid_api_key`,
+  `canceled`, `response_too_large`) remain for compatibility. #90 PR 3 moves
+  eval real mode to `Complete` with `AdapterOptions{DisableRetry: true}` so
+  eval still owns its call/repair retry budget while using the shared tiers,
+  reasoning stripping, transport and usage accounting; eval maps adapter
+  codes to its existing report codes (`provider_error`, `timeout`,
+  `missing_usage`, `refusal`, `response_too_large`, `canceled`) plus the new
+  fail-closed seam codes (`input_too_large`, `input_invalid`,
+  `model_key_unavailable`, `model_config_invalid`, `model_error`).
 - `Complete` is the M3 adapter call. It validates the request, selects the
   structured-output tier, strips reasoning before parsing, detects refusals,
-  performs at most one bounded infrastructure retry and returns every attempt
-  in `Response.Attempts`. `Response.Usage` is the sum across attempts;
-  per-attempt usage is in `Attempts[i].Usage` so cost can be rounded per
-  attempt with the shared `CostMicros` helper. The Anthropic adapter's
-  `Generate` delegates to `Complete`.
+  performs at most one bounded infrastructure retry (unless disabled) and
+  returns every attempt in `Response.Attempts`. `Response.Usage` is the sum
+  across attempts; per-attempt usage is in `Attempts[i].Usage` so cost can be
+  rounded per attempt with the shared `CostMicros` helper. The Anthropic
+  adapter's `Generate` delegates to `Complete`.
 
 `Request` fields: `Model` (provider model id), `Prompt` (user content),
 `System` (optional system text), `MaxOutputTokens` (1..1,000,000),
@@ -391,9 +405,15 @@ files or config; `mc models probe` has no `--api-key` flag.
 #71 legacy codes `missing_usage`, `invalid_usage`, `invalid_request`,
 `invalid_base_url`, `invalid_api_key`, `canceled` remain for `mc eval` real
 mode compatibility (`missing_usage` is mapped from `usage_missing` internally
-for legacy `Generate`). `InvalidOutput` never passes and every model error
-maps to an `error` verdict in PR 2; no error code or message ever contains a
-key, header or raw provider body.
+for legacy `Generate`). Eval's real runner (PR 3) calls `Complete` and maps
+`provider_fault`/`auth_failed` to its existing `provider_error`,
+`model_timeout` to `timeout`, `usage_missing` to `missing_usage` and keeps
+`refusal`/`response_too_large`/`canceled`; the new seam errors
+(`input_too_large`, `input_invalid`, `model_key_unavailable`,
+`model_config_invalid`, `model_error`) never retry and never pass.
+`InvalidOutput` never passes and every model error maps to an `error`
+verdict; no error code or message ever contains a key, header or raw provider
+body.
 
 ## Capability profile (`model-profile-v1`)
 
@@ -867,12 +887,78 @@ existing River one-retry + `infra_fault` behavior.
   graph isolation (models absent from signer/serve/engine/ingest; checkrun no
   SOPS/GitHub/signer/ingest; llmcheck pure).
 
-## Deferred to PR 3
+## PR 3 offline eval integration and M3 evidence
 
-- M3 done criterion: seeded corpus held on two open-weight models via capped
-  real mode, eval real-model integration with the shared `internal/llmcheck`
-  and optional structured-output tier, sanitized evidence under
-  `evals/reports/`, final status/changelog and closing #90.
+- **Eval real-model runner:** `internal/eval` uses the shared
+  `internal/models` adapters (`NewOpenAIAdapter`/`NewAnthropic`) through
+  `Complete` with adapter retries disabled, and the shared `internal/llmcheck`
+  untrusted envelope and strict `verdict-v1` decoder. The eval config real
+  model entry gains optional `structured_output_tier` 1..3 (default 3) and
+  optional `anthropic` provider through the same `api_key_name` worker SOPS
+  path, with the same fields/validation (base URL, price, max output tokens,
+  no plaintext/env key; Anthropic refuses tier 2). #71 caps, call/cost/rate
+  limits, timeout, secret flags, report format and baseline behavior are
+  unchanged; eval maps adapter errors to its existing report codes and keeps
+  one infrastructure retry plus one repair retry (max three requests, refusal
+  no retry, failures never pass). Tier 1 sends the strict `verdict-v1` JSON
+  schema (OpenAI `response_format` / Anthropic `output_config.format`), tier
+  2 JSON object mode (OpenAI only), tier 3 plain text with reasoning
+  stripping and first-balanced-JSON extraction; local strict decoding always
+  validates the answer.
+- **Production-prompt offline integration:** `evals/configs/first-check-fake.json`
+  runs the 12-case seeded corpus against the embedded production
+  `internal/checks/firstcheck/prompt.md` with the scripted fake deny model
+  (no secrets, no network, deterministic prompt/corpus/policy hashes; all 12
+  cases held and caught). Separate tests run the seeded corpus through the
+  real `firstcheck.FirstCheckPolicy` + `checks.DefaultRegistry()` pathrule +
+  `modelcheck.Runner` + shared `llmcheck` + merged adapter with a loopback
+  scripted-deny `fakemodel` and `engine.Decide` offline.
+- **Evidence schema (`m3-seeded-evidence-v1`):**
+  `internal/eval/evidence.go` provides strict `DecodeEvidence`/`LoadEvidence`/
+  `Validate`/`EncodeEvidenceJSON` for `evals/reports/m3-seeded-<date>.json`
+  with exact fields `v`, `date`, `commit`, `policy_hash`, `corpus_hash`,
+  `prompt_hash`, `models` (exactly two distinct real-provider open-weight
+  models sorted by `(provider, model)`, each with `model`, `provider`,
+  `catch_rate: {numerator, denominator, rate}`, `held`, `missed`, `errors`,
+  `cost_micros`, `tokens_in`, `tokens_out`, `model_calls`, `capped`,
+  `report_sha256`) and `m3_done`. It enforces catch rate 1.0, all cases held,
+  zero misses/errors, uncapped runs, matching case counts, valid hashes/dates
+  and rejects secret-like values; unknown fields (keys/base URLs/raw provider
+  responses/account data/findings) and incomplete two-model/fake/fixture
+  evidence are refused. The schema/validator are tested offline; no live
+  evidence file is fabricated.
+- **Live-run blocker:** the S-90-5 live capped seeded run needs a capped model
+  key plus two open-weight endpoints on the build VM, pending Abdul. The
+  exact operator procedure (SOPS key setup, local gitignored real config,
+  per-model capped `mc eval` commands and report checks, evidence JSON
+  fields) is in `evals/README.md`; until it is recorded, M3 stays In progress
+  and #90 stays open.
+
+## Tests added in PR 3 (all offline/loopback in `make check`)
+
+- `internal/eval/s90_5_test.go`: S-90-5 production-prompt seeded offline
+  (`evals/configs/first-check-fake.json` all 12 held/caught, deterministic
+  hashes/report, prompt equal to embedded production prompt, fake-only
+  models), shared-adapter real runner (OpenAI tiers 1/2/3 and default tier 3
+  request shape, tier-3 reasoning/JSON extraction, Anthropic tier 1 via
+  loopback `fakemodel` with redacted key capture), strict config
+  `structured_output_tier` and Anthropic validation, and the
+  `m3-seeded-evidence-v1` valid round-trip plus rejection table (one/duplicate
+  model, fake/fixture provider, misses/errors/caps, bad rates/hashes/dates,
+  secret-like model, extra secret/base URL/raw response/account/findings
+  fields, missing fields, committed evidence validation).
+- `internal/checks/firstcheck/s90_5_test.go`: S-90-5 production policy +
+  pathrule registry + `modelcheck.Runner` + `llmcheck` + merged adapter +
+  `engine.Decide` over all 12 seeded cases with loopback scripted-deny
+  `fakemodel` (all held, target checks deny, deterministic prompt/corpus/
+  policy hashes, production prompt as system instructions, fresh tags per
+  case, no external network/secrets).
+
+## Open items after PR 3 offline
+
+- **Live S-90-5 evidence (blocker):** capped model key + two open-weight
+  endpoints needed on the build VM before the evidence file can be run and
+  committed, M3 status set Done and #90 closed.
 - M4 egress proxy allowlist/DNS-rebinding/network rules for model endpoint
   hosts and self-hosted inference; DB-stored runtime model keys; live eval
   scheduling/artifacts.

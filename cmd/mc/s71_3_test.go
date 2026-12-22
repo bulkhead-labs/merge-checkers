@@ -439,7 +439,7 @@ func TestS_71_3_MC_EvalCLIExitTwo(t *testing.T) {
 		}{
 			name: "offline real-only --" + flag,
 			args: []string{"--set", "seeded", "--config", configPath, "--corpus", corpusDir, "--" + flag, "1"},
-			want: "only valid with an openai-compatible model",
+			want: "only valid with a real model",
 		})
 	}
 	for _, tc := range usageCases {

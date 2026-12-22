@@ -2,10 +2,12 @@ package eval
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/llmcheck"
 	"github.com/bulkhead-labs/merge-checkers/internal/models"
 )
 
@@ -20,10 +22,10 @@ const (
 )
 
 // Options configures capped real-model evaluation. Offline fake/fixture runs
-// ignore it and need no caps or keys. When any selected check uses an
-// openai-compatible model, MaxModelCalls, MaxCostMicros, RateLimitRPM and
-// CallTimeout must all be positive and APIKeys must hold the worker SOPS key
-// named by each model's api_key_name.
+// ignore it and need no caps or keys. When any selected check uses a real
+// model (openai-compatible or anthropic), MaxModelCalls, MaxCostMicros,
+// RateLimitRPM and CallTimeout must all be positive and APIKeys must hold the
+// worker SOPS key named by each model's api_key_name.
 //
 // APIKeys carries raw key bytes copied by cmd/mc from the worker SOPS bundle;
 // eval copies them into internal/models clients and never puts them in a
@@ -206,20 +208,67 @@ func (s *runState) addCost(cost int64) bool {
 	return true
 }
 
-type openAIModel struct {
-	cfg    ModelConfig
-	client *models.OpenAICompatible
+// evalKeySource adapts eval's worker key map to models.KeySource. Each call
+// returns a fresh Secret copy; adapter calls clear the copy, never the map.
+type evalKeySource struct {
+	keys map[string][]byte
 }
 
-func (m *openAIModel) isEvalModel() {}
+func (s evalKeySource) Key(name string) (models.Secret, error) {
+	raw := s.keys[name]
+	if len(raw) == 0 {
+		return models.Secret{}, errors.New("eval: worker secret is unavailable")
+	}
+	return models.NewSecret(raw), nil
+}
 
-func (m *openAIModel) close() {
+// verdictSchemaName is the tier-1 structured-output schema name for eval.
+const verdictSchemaName = "verdict"
+
+// evalErrorCode maps merged M3 adapter error codes to the stable eval report
+// error codes from #71 (preserving provider_error, timeout and missing_usage)
+// plus the new fail-closed seam codes.
+func evalErrorCode(code string) string {
+	switch code {
+	case models.CodeProviderFault, models.CodeAuthFailed:
+		return "provider_error"
+	case models.CodeModelTimeout:
+		return "timeout"
+	case models.CodeUsageMissing, models.CodeMissingUsage:
+		return "missing_usage"
+	case models.CodeRefusal:
+		return "refusal"
+	case models.CodeResponseTooLarge:
+		return "response_too_large"
+	case models.CodeCanceled:
+		return "canceled"
+	case models.CodeInputTooLarge:
+		return "input_too_large"
+	case models.CodeInputInvalid:
+		return "input_invalid"
+	case models.CodeModelKeyUnavailable:
+		return "model_key_unavailable"
+	case models.CodeModelConfigInvalid:
+		return "model_config_invalid"
+	default:
+		return "model_error"
+	}
+}
+
+type realModel struct {
+	cfg    ModelConfig
+	client models.Adapter
+}
+
+func (m *realModel) isEvalModel() {}
+
+func (m *realModel) close() {
 	if m != nil && m.client != nil {
 		_ = m.client.Close()
 	}
 }
 
-func newOpenAIModel(cfg ModelConfig, state *runState) (Model, error) {
+func newRealModel(cfg ModelConfig, state *runState) (Model, error) {
 	if state == nil {
 		return nil, fmt.Errorf("model %q requires real-mode options", cfg.Name)
 	}
@@ -227,7 +276,19 @@ func newOpenAIModel(cfg ModelConfig, state *runState) (Model, error) {
 	if len(key) == 0 {
 		return nil, fmt.Errorf("model %q requires worker secret %q", cfg.Name, cfg.APIKeyName)
 	}
-	client, err := models.NewOpenAICompatible(cfg.BaseURL, key)
+	source := evalKeySource{keys: state.opts.APIKeys}
+	// Eval owns the call/repair retry budget, so the adapter must not retry.
+	opts := models.AdapterOptions{DisableRetry: true}
+	var client models.Adapter
+	var err error
+	switch cfg.Provider {
+	case ModelProviderOpenAICompatible:
+		client, err = models.NewOpenAIAdapter(cfg.BaseURL, cfg.APIKeyName, source, opts)
+	case ModelProviderAnthropic:
+		client, err = models.NewAnthropic(cfg.BaseURL, cfg.APIKeyName, source, opts)
+	default:
+		return nil, fmt.Errorf("model %q uses unsupported provider %q", cfg.Name, cfg.Provider)
+	}
 	if err != nil {
 		var me *models.Error
 		if errors.As(err, &me) && me.Code != "" {
@@ -235,26 +296,49 @@ func newOpenAIModel(cfg ModelConfig, state *runState) (Model, error) {
 		}
 		return nil, fmt.Errorf("model %q: invalid model client", cfg.Name)
 	}
-	return &openAIModel{cfg: cfg, client: client}, nil
+	return &realModel{cfg: cfg, client: client}, nil
 }
 
-func (m *openAIModel) Generate(ctx context.Context, req ModelRequest) (ModelResponse, error) {
+func (m *realModel) Generate(ctx context.Context, req ModelRequest) (ModelResponse, error) {
 	if m == nil || m.client == nil {
 		return ModelResponse{}, &ModelError{Code: "model_error", Detail: "real model is not configured"}
 	}
-	res, err := m.client.Generate(ctx, models.Request{
-		Model:           m.cfg.Model,
-		Prompt:          req.Prompt,
-		MaxOutputTokens: m.cfg.MaxOutputTokens,
-	})
+	tier := m.cfg.StructuredOutputTier
+	if tier < models.StructuredTierJSONSchema || tier > models.StructuredTierText {
+		return ModelResponse{}, &ModelError{Code: "model_config_invalid"}
+	}
+	mreq := models.Request{
+		Model:                m.cfg.Model,
+		Prompt:               req.Prompt,
+		MaxOutputTokens:      m.cfg.MaxOutputTokens,
+		StructuredOutputTier: tier,
+		SchemaName:           verdictSchemaName,
+	}
+	if tier == models.StructuredTierJSONSchema {
+		mreq.JSONSchema = append(json.RawMessage(nil), llmcheck.VerdictSchema...)
+	}
+	res, err := m.client.Complete(ctx, mreq)
+	usage := Usage{PromptTokens: res.Usage.PromptTokens, CompletionTokens: res.Usage.CompletionTokens}
 	if err != nil {
+		code := "model_error"
 		var me *models.Error
 		if errors.As(err, &me) && me.Code != "" {
-			return ModelResponse{}, &ModelError{Code: me.Code}
+			code = me.Code
 		}
-		return ModelResponse{}, &ModelError{Code: "model_error"}
+		// Preserve #71 retry/usage behavior: provider faults, timeouts and
+		// refusals stay response kinds so the runner charges usage and applies
+		// its own bounded retry budget. Fail-closed seam errors never retry.
+		switch code {
+		case models.CodeRefusal:
+			return ModelResponse{Kind: ResponseRefusal, Usage: usage}, nil
+		case models.CodeProviderFault, models.CodeAuthFailed:
+			return ModelResponse{Kind: ResponseError, Usage: usage}, nil
+		case models.CodeModelTimeout:
+			return ModelResponse{Kind: ResponseTimeout, Usage: usage}, nil
+		default:
+			return ModelResponse{}, &ModelError{Code: evalErrorCode(code)}
+		}
 	}
-	usage := Usage{PromptTokens: res.Usage.PromptTokens, CompletionTokens: res.Usage.CompletionTokens}
 	switch res.Kind {
 	case models.KindOK:
 		return ModelResponse{Kind: ResponseOK, Text: res.Text, Usage: usage}, nil

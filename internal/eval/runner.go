@@ -123,7 +123,7 @@ func newLLMRunner(check CheckConfig, modelCfg ModelConfig, model Model, state *r
 		check:    check,
 		modelCfg: modelCfg,
 		model:    model,
-		real:     modelCfg.Provider == ModelProviderOpenAICompatible,
+		real:     isRealModelProvider(modelCfg.Provider),
 		state:    state,
 		rng:      rand.Reader,
 	}

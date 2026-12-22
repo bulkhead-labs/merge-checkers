@@ -10,12 +10,17 @@ The `#71` eval framework ships:
   `eval-report-v1` JSON/Markdown report;
 - replay/backtests over local public open-source git mirrors, baseline
   save/compare, regressions, budgets and `scripts/eval-replay-fetch.sh`;
-- capped real-model mode (`openai-compatible` only) over the narrow
-  `internal/models` client, with the worker SOPS key read only in `cmd/mc`
-  (`--secrets-dir` + `--age-identity-file`), positive call/cost/rate/timeout
-  caps, a 1 MiB response cap, fresh random delimiter tags per request, and
-  missing usage / malformed output / refusal / timeout / provider faults
-  always becoming errors, never passes.
+- capped real-model mode over the shared `internal/models` adapters
+  (`openai-compatible` and `anthropic`, structured-output tiers 1/2/3), with
+  the worker SOPS key read only in `cmd/mc` (`--secrets-dir` +
+  `--age-identity-file`), positive call/cost/rate/timeout caps, a 1 MiB
+  response cap, fresh random delimiter tags per request, and missing usage /
+  malformed output / refusal / timeout / provider faults always becoming
+  errors, never passes;
+- the production-prompt offline seeded config
+  (`evals/configs/first-check-fake.json`, using the embedded
+  `internal/checks/firstcheck/prompt.md`) and the strict sanitized
+  `m3-seeded-evidence-v1` evidence schema/validator for the M3 live-run record.
 
 Eval stays read-only and outside the gate: it never opens the gate database,
 never appends events or policies, and never calls GitHub, the signer or the
@@ -31,14 +36,22 @@ mc eval --set seeded --config evals/configs/seeded-offline.json
 mc eval --set seeded --config evals/configs/seeded-offline.json --format json
 mc eval --set seeded --config evals/configs/seeded-offline.json --model-ref fake
 mc eval --set seeded --config evals/configs/seeded-offline.json --out report.md
+
+# Production first-check prompt with the scripted fake model (offline):
+mc eval --set seeded --config evals/configs/first-check-fake.json
+mc eval --set seeded --config evals/configs/first-check-fake.json --format json
 ```
 
 `evals/configs/seeded-offline.json` runs the real rule check
 (`ci-workflow-edits` via `checks.DefaultRegistry()`), a fixture LLM check
-(`first-check`, test prompt only, not an M3 production prompt) and combines
-verdicts through `engine.Decide`. `--model-ref fake` switches every LLM check
-to the scripted fake model. `--fixtures DIR` overrides the fixture recordings
-directory. Fake and fixture modes are offline and never read secrets.
+(`first-check`, test prompt only, not the M3 production prompt) and combines
+verdicts through `engine.Decide`. `evals/configs/first-check-fake.json` uses
+the embedded production prompt `internal/checks/firstcheck/prompt.md` and the
+scripted fake model's default deny, so all 12 seeded cases are held and caught
+offline with deterministic prompt/corpus/policy hashes and no secrets.
+`--model-ref fake` switches every LLM check to the scripted fake model.
+`--fixtures DIR` overrides the fixture recordings directory. Fake and fixture
+modes are offline and never read secrets.
 
 Exit codes: `0` all cases caught with no errors, false positives, budget
 failures or caps; `1` a miss, false positive, error verdict (including a
@@ -139,9 +152,10 @@ rates per check and per model. Nothing from a mirrored repo is committed.
 
 ## Run capped real-model mode
 
-Real mode is OpenAI-compatible only. A model entry in `eval-config-v1` has
-this shape (placeholder values only; never commit a real endpoint, provider
-account, model id you are not allowed to share, or key):
+Real mode uses the merged shared `internal/models` adapters for
+`openai-compatible` and `anthropic` models. A model entry in `eval-config-v1`
+has this shape (placeholder values only; never commit a real endpoint,
+provider account, model id you are not allowed to share, or key):
 
 ```json
 {
@@ -150,16 +164,33 @@ account, model id you are not allowed to share, or key):
   "base_url": "https://model-endpoint.invalid/v1",
   "api_key_name": "model_api_key",
   "price": {"input_micros_per_mtok": 0, "output_micros_per_mtok": 0},
-  "max_output_tokens": 512
+  "max_output_tokens": 512,
+  "structured_output_tier": 3
 }
 ```
 
+`structured_output_tier` is optional and defaults to `3`:
+- `1`: strict JSON schema response (`response_format` strict `json_schema` for
+  OpenAI-compatible; `output_config.format` for Anthropic);
+- `2`: JSON object mode for OpenAI-compatible only (Anthropic refuses tier 2);
+- `3`: plain text; the adapter strips reasoning and extracts the first
+  balanced JSON value, then eval always validates locally with strict
+  `verdict-v1`.
+
+Set the tier to the model's `model-profile-v1` capability from `mc models
+probe` (default 3 is safe for any endpoint and is what the current live config
+shape uses until probes specify a higher tier).
+
 Then point the LLM check at that model ref (or pass `--model-ref NAME`).
 `base_url` must be HTTPS; plain HTTP is accepted only for `localhost` or a
-loopback IP literal (used by local inference and loopback tests). The
-endpoint called is `<base_url>/chat/completions`. Userinfo, query strings,
-fragments and redirects are refused. The config never contains a key: it
-names the worker SOPS value through `api_key_name`.
+loopback IP literal (used by local inference and loopback tests). For
+`openai-compatible` the endpoint called is `<base_url>/chat/completions`; for
+`anthropic` `base_url` is the API root (for example `https://api.anthropic.com`)
+and the shared adapter calls `<base_url>/v1/messages` through the official
+SDK. Userinfo, query strings, fragments and redirects are refused; Anthropic
+environment credentials are ignored. The config never contains a key: it
+names the worker SOPS value through `api_key_name`. Anthropic entries use the
+same fields with `"provider": "anthropic"` and the same worker SOPS key path.
 
 The key comes only from the worker SOPS bundle through the existing sealed
 read path, in `cmd/mc` only:
@@ -198,13 +229,80 @@ mc eval --set seeded --config .mc/eval/real-config.json \
   further model calls are made; the report is still printed with
   `"summary": {..., "capped": true}` and the run exits 1.
 - Fresh random 16-byte delimiter tags wrap the untrusted PR title/body/diff/
-  base files on every request; a tag collision regenerates the tag. Model
-  output must be strict `verdict-v1`; malformed output, missing usage,
+  base files on every request; a tag collision regenerates the tag. The
+  shared adapter strips reasoning/think blocks and the shared `llmcheck`
+  decoder requires strict `verdict-v1`; malformed output, missing usage,
   refusal, timeout, provider faults and oversized responses (> 1 MiB) become
-  errors, never passes.
+  errors, never passes. Eval owns the bounded retry budget (one infrastructure
+  retry and one repair retry; adapter retries are disabled).
 - `make check` only uses loopback fake servers, temporary git mirrors and
   `sopsagetest` age identities; it makes no external network calls and holds
   no real keys. Live capped model runs and nightly scheduling wait for M4.
+
+## M3 seeded evidence (S-90-5) and live-run procedure
+
+M3 is done when the 12-case seeded corpus is held on two open-weight models
+through capped real-mode `mc eval`. The sanitized evidence is committed at
+`evals/reports/m3-seeded-<YYYY-MM-DD>.json` with strict schema
+`m3-seeded-evidence-v1` (validated by `internal/eval` `DecodeEvidence`/
+`LoadEvidence`); full reports stay local under `.mc/eval/` and are never
+committed.
+
+**Current blocker:** no live evidence file is committed yet. The S-90-5 live
+run needs a capped model key plus two open-weight model endpoints reachable
+from the build VM, and both are pending Abdul. Until that run is recorded, M3
+stays In progress and #90 stays open; do not fabricate evidence from
+fake/fixture/models or commit keys, base URLs, provider account data, raw
+provider responses or PR text.
+
+Operator procedure once the key and two endpoints are available:
+
+1. Probe each endpoint and record its tier/limits (`mc models probe` as in the
+   capability-probe section above). Keep the key in a local worker SOPS file
+   outside git (for example `.mc/eval/secrets/worker.sops.yaml`) sealed to a
+   local age identity (`.mc/eval/keys/worker.agekey`, mode 0600); never put
+   the key in env, argv, stdin, config, reports or commits.
+2. Create a local, gitignored `.mc/eval/first-check-real.json` (placeholder
+   values only shown here; do not commit it) with two distinct open-weight
+   model entries (each `provider: "openai-compatible"` or `"anthropic"`,
+   their model ids, base URLs, `price`, `max_output_tokens`,
+   `structured_output_tier`, and `api_key_name` naming the worker SOPS key),
+   policy checks `ci-workflow-edits` + `first-check` with required weight 1,
+   hold 1 / pass 2, and a `first-check` runner with `prompt:
+   "../../internal/checks/firstcheck/prompt.md"` (or an absolute path from
+   `.mc/eval` to the checkout), `schema: "verdict-v1"`, `model: "<ref>"`.
+3. Run each model separately under caps (defaults shown; both runs must be
+   uncapped and pass):
+
+   ```sh
+   mc eval --set seeded --config .mc/eval/first-check-real.json \
+     --corpus evals/seeded \
+     --model-ref <model-ref> \
+     --secrets-dir .mc/eval/secrets --age-identity-file .mc/eval/keys/worker.agekey \
+     --max-cases 20 --max-model-calls 25 --max-cost-micros 500000 \
+     --rate-limit-rpm 10 --call-timeout 60 --format json \
+     --out .mc/eval/report-<model>.json
+   ```
+
+   Confirm each full report: all 12 cases `caught: true`, `decision.outcome:
+   held`, every target check denies, `summary.caught == summary.cases`,
+   `summary.missed == 0`, `summary.errors == 0`, `summary.capped: false`,
+   cost/calls within caps. If a case misses or errors, iterate the prompt or
+   config in a normal PR and re-run; never relax the done criterion.
+4. Commit `evals/reports/m3-seeded-<YYYY-MM-DD>.json` with only the exact
+   `m3-seeded-evidence-v1` fields:
+   `v` (1), `date` (`YYYY-MM-DD`), `commit` (40-hex checkout commit),
+   `policy_hash`, `corpus_hash`, `prompt_hash`,
+   `models: [{model, provider, catch_rate: {numerator, denominator, rate},
+   held, missed, errors, cost_micros, tokens_in, tokens_out, model_calls,
+   capped, report_sha256}]` (exactly two distinct model ids, sorted by
+   `(provider, model)`, both catch rate `1.000000` with all cases held, no
+   errors/caps) and `m3_done: true`. `report_sha256` is the SHA-256 of the
+   full local report bytes. No keys, base URLs, provider account data, raw
+   provider responses/findings or PR text may appear anywhere; unknown fields
+   are refused by the strict validator and tests reject secret-like values.
+   Run `go test ./internal/eval` (S-90-5 evidence test) before opening the PR
+   that adds the evidence and updates M3 status/change-log.
 
 ## Capability probe: `mc models probe`
 
@@ -305,9 +403,10 @@ enforced from the report). The report's `comparison` lists
 budget results. Any failed budget (or a report miss/false positive/error/cap)
 exits 1 while still printing the report; setup errors exit 2. Baselines are
 deterministic JSON (`eval-baseline-v1`) with no timestamps or host paths. The
-prompt under `internal/eval/testdata/prompts/` is only an eval test prompt
-until M3 ships the first production prompt; `--model-ref NAME` must name a
-model in the config.
+production first-check prompt is `internal/checks/firstcheck/prompt.md`
+(embedded and used by `evals/configs/first-check-fake.json`); the prompt under
+`internal/eval/testdata/prompts/` remains only the legacy eval test prompt for
+the fixture config; `--model-ref NAME` must name a model in the config.
 
 ## Data and privacy rules
 
@@ -324,9 +423,14 @@ model in the config.
   proprietary PR text to this repository or to shared artifacts.
 - Real-model mode sends the prompt instructions and the untrusted PR
   title/body/diff/base files (inside the random-tag data block) only to the
-  configured OpenAI-compatible endpoint. Use an endpoint and provider your
-  team is allowed to use, and do not point it at client code or private data
-  without consent. Self-hosted inference stays on the team's network.
+  configured OpenAI-compatible or Anthropic endpoint. Use an endpoint and
+  provider your team is allowed to use, and do not point it at client code or
+  private data without consent. Self-hosted inference stays on the team's
+  network.
+- Committed evidence under `evals/reports/` is only the sanitized
+  `m3-seeded-evidence-v1` summary (hashes, model ids/providers and aggregate
+  counts/costs/rates); it never contains keys, endpoints, account data, raw
+  provider responses or PR text, and full reports stay in `.mc/eval/`.
 - A team's code is never used to train anything without its consent.
 - Fixture recordings contain model responses and synthetic token counts only;
   never commit provider secrets, API keys, bearer tokens, endpoints tied to an

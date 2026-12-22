@@ -158,7 +158,7 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 	if !realMode {
 		for _, name := range realOnlyFlags {
 			if visited[name] {
-				fmt.Fprintf(stderr, "mc eval: --%s is only valid with an openai-compatible model\n", name)
+				fmt.Fprintf(stderr, "mc eval: --%s is only valid with a real model (openai-compatible or anthropic)\n", name)
 				writeEvalUsage(stderr)
 				return 2
 			}
