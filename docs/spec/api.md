@@ -903,7 +903,27 @@ paths.
   `chain_invalid`, `internal`.
 - The UI `/policy` read view shows all sections, policy hash/seq and the
   existing proposals list (linking to `/proposals/{proposal_id}`); prompts
-  and base URLs are rendered as plain text only.
+  and base URLs are rendered as plain text only. Its Edit link opens the
+  protected `/policy/edit` structured editor (#125 PR 2), which covers the
+  full policy document (checks with rule/LLM prompt and model refs, weights
+  and class weights; model endpoints with `key_name` only and never a key
+  value; thresholds; class paths; gated repos; governance with raw person ids
+  sorted/de-duplicated and omitted-vs-explicit-0 fields; release rules with
+  raw approver person ids, allow flags, optional/nullable aaguids and optional
+  request TTL). Client-side validation mirrors `engine.ValidatePolicy` but the
+  server stays authoritative; optional fields are omitted when untouched/empty
+  to preserve canonical bytes (`aaguids` null/omitted stays null, `[]` stays
+  `[]`). Before submitting, the editor re-reads `getPolicy` and stops with a
+  reload prompt if `policy_hash`/`policy_seq` changed instead of proposing
+  against a newer base. It sends only
+  `POST /v1/proposals` `{action: {type: "policy.change", policy}}` (no direct
+  mutation, no person.add/key UI, existing approval flow unchanged), treats
+  both `201` and `200` as success, navigates only to the sanitized same-origin
+  `approve_url` (`/proposals/{proposal_id}` fallback), and maps 401 to the
+  session gate, 403 refusal, 404 not-found, 409 `invalid_state`/`conflict` to a
+  reload prompt without overwriting edits, 400/422 server rejection and
+  500/network failures without leaking secrets. The operation count stays 24
+  operations / 24 backed / 0 stubs.
 - The UI `/posture` view also reads `getPolicy` for policy-derived posture
   (gated repositories, checks and model/vendor mapping, thresholds, class
   paths, raw release/governance values, sorted model cards) and explicitly

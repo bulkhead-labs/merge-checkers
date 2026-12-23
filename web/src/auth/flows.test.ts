@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   ApiClient,
+  type PolicyDocument,
   type PRDetail,
   type PRSummary,
   type Proposal,
@@ -34,6 +35,7 @@ import {
   loadStoredInviteToken,
   parseGitHubCallback,
   parseInviteTokenFromHash,
+  policyChangeStartPath,
   redactInviteMaterial,
   redeemEnrollInvite,
   registerWithPasskey,
@@ -46,6 +48,7 @@ import {
   startGitHubLink,
   startReleaseRequest,
   storeInviteToken,
+  submitPolicyChangeFlow,
   type StorageLike,
 } from "./flows";
 import {
@@ -1305,5 +1308,132 @@ describe("S-126-3 key invite and revoke UI flows", () => {
     expect(
       keyRevokeStartPath(proposalFixture({ approve_url: "javascript:alert(1)" })),
     ).toBe(`/proposals/${PROPOSAL_ID}`);
+  });
+});
+
+describe("S-125-3 policy change proposal flow", () => {
+  const POLICY: PolicyDocument = {
+    checks: [{ id: "ci-workflow-edits", mode: "required", weight: 1, class_weights: null }],
+    thresholds: {
+      ordinary: { hold: 1, pass: 1 },
+      sensitive: { hold: 1, pass: 1 },
+      privileged: { hold: 1, pass: 1 },
+    },
+    release: {
+      required: 1,
+      approvers: [PERSON_ID],
+      allow_initiators: false,
+      allow_synced_passkeys: false,
+      aaguids: null,
+    },
+    repos: ["acme/app"],
+  };
+
+  function policyProposal(overrides: Partial<Proposal> = {}): Proposal {
+    return {
+      proposal_id: "prp_" + "c".repeat(32),
+      action: {
+        action: "policy.change",
+        org: "acme",
+        base_policy_hash: "b".repeat(64),
+        applies_at: 1800000000,
+        nonce: "n".repeat(43),
+        expires: 1800086400,
+        policy_hash: "d".repeat(64),
+      },
+      digest: "A".repeat(43),
+      display: "policy change proposal",
+      base_policy_hash: "b".repeat(64),
+      applies_at: "2027-01-15T08:00:00Z",
+      expires_at: "2027-01-16T08:00:00Z",
+      created_at: "2026-12-21T12:00:00Z",
+      status: "pending",
+      approvals: [],
+      quorum: { required_people: 1, approved_people: 0, satisfied: false },
+      approve_url: `/proposals/${"prp_" + "c".repeat(32)}`,
+      ...overrides,
+    };
+  }
+
+  it("posts exactly {action:{type:policy.change,policy}} with same-origin session credentials", async () => {
+    for (const status of [200, 201] as const) {
+      let captured: [string, RequestInit] | null = null;
+      const client = new ApiClient({
+        fetch: (async (url: string, init?: RequestInit) => {
+          captured = [url, init ?? {}];
+          return jsonResponse(policyProposal(), status);
+        }) as unknown as typeof fetch,
+      });
+      const result = await submitPolicyChangeFlow(POLICY, { client });
+      expect(result.action.action).toBe("policy.change");
+      expect(captured).not.toBeNull();
+      const [url, init] = captured!;
+      expect(url).toBe("/v1/proposals");
+      expect(init.method).toBe("POST");
+      expect(init.credentials).toBe("same-origin");
+      const headers = init.headers as Record<string, string>;
+      expect(headers["Content-Type"]).toBe("application/json");
+      expect(headers["Accept"]).toBe("application/json");
+      expect(headers.Authorization).toBeUndefined();
+      expect(headers["Idempotency-Key"]).toBeUndefined();
+      expect(JSON.parse(String(init.body))).toEqual({
+        action: { type: "policy.change", policy: POLICY },
+      });
+      expect(Object.keys(JSON.parse(String(init.body)) as object)).toEqual(["action"]);
+    }
+  });
+
+  it("propagates 401/403/404/409/422/500 and network problems as FlowError", async () => {
+    for (const [status, code] of [
+      [401, "unauthenticated"],
+      [403, "forbidden"],
+      [404, "not_found"],
+      [409, "invalid_state"],
+      [409, "conflict"],
+      [422, "invalid_parameter"],
+      [500, "internal"],
+    ] as const) {
+      const client = new ApiClient({
+        fetch: (async () =>
+          problemResponse(status, code, "server rejected the policy")) as unknown as typeof fetch,
+      });
+      await expect(submitPolicyChangeFlow(POLICY, { client })).rejects.toMatchObject({
+        name: "FlowError",
+        status,
+        code,
+      });
+    }
+    const network = new ApiClient({
+      fetch: (async () => {
+        throw new Error("network down");
+      }) as unknown as typeof fetch,
+    });
+    await expect(submitPolicyChangeFlow(POLICY, { client: network })).rejects.toMatchObject({
+      name: "FlowError",
+      status: 0,
+    });
+  });
+
+  it("resolves only same-origin proposal approve paths", () => {
+    const id = "prp_" + "c".repeat(32);
+    expect(policyChangeStartPath(policyProposal())).toBe(`/proposals/${id}`);
+    expect(
+      policyChangeStartPath(
+        policyProposal({ approve_url: `https://gate.example.com/proposals/${id}` }),
+      ),
+    ).toBe("/proposals/" + id);
+    expect(
+      policyChangeStartPath(
+        policyProposal({ approve_url: "https://evil.example/proposals/other" }),
+      ),
+    ).toBe(`/proposals/${id}`);
+    expect(
+      policyChangeStartPath(
+        policyProposal({ approve_url: `/proposals/${id}?next=https://evil.example` }),
+      ),
+    ).toBe(`/proposals/${id}`);
+    expect(policyChangeStartPath(policyProposal({ approve_url: "javascript:alert(1)" }))).toBe(
+      `/proposals/${id}`,
+    );
   });
 });

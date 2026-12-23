@@ -494,17 +494,24 @@ export function PolicyScreen({
             proposals that can change it.
           </p>
         </div>
-        {onRefresh ? (
-          <button
-            type="button"
-            className="button-secondary"
-            data-testid={TEST_IDS.policyRefreshButton}
-            onClick={onRefresh}
-            disabled={view.kind === "loading"}
-          >
-            {view.kind === "loading" ? "Refreshing…" : "Refresh"}
-          </button>
-        ) : null}
+        <div className="screen-actions">
+          {onRefresh ? (
+            <button
+              type="button"
+              className="button-secondary"
+              data-testid={TEST_IDS.policyRefreshButton}
+              onClick={onRefresh}
+              disabled={view.kind === "loading"}
+            >
+              {view.kind === "loading" ? "Refreshing…" : "Refresh"}
+            </button>
+          ) : null}
+          {view.kind === "loaded" ? (
+            <Link to="/policy/edit" className="button-secondary" data-testid={TEST_IDS.policyEditLink}>
+              Edit policy
+            </Link>
+          ) : null}
+        </div>
       </div>
 
       {view.kind === "loading" ? (

@@ -138,6 +138,9 @@ describe("S-125-2 policy read view", () => {
     expect(html).toContain(`data-testid="${TEST_IDS.policyHash}"`);
     expect(html).toContain(`data-testid="${TEST_IDS.policySeq}"`);
     expect(html).toContain(`data-testid="${TEST_IDS.policyRefreshButton}"`);
+    expect(html).toContain(`data-testid="${TEST_IDS.policyEditLink}"`);
+    expect(html).toContain('href="/policy/edit"');
+    expect(html).toContain("Edit policy");
     expect(html).toContain(POLICY_HASH);
     expect(html).toContain(">7<");
 
@@ -262,6 +265,8 @@ describe("S-125-2 policy read view", () => {
     expect(empty).toContain(`data-testid="${TEST_IDS.policyEmpty}"`);
     expect(empty).toContain("No policy version has been recorded");
     expect(empty).not.toContain(`data-testid="${TEST_IDS.policyChecks}"`);
+    expect(empty).not.toContain(`data-testid="${TEST_IDS.policyEditLink}"`);
+    expect(loading).not.toContain(`data-testid="${TEST_IDS.policyEditLink}"`);
 
     const failed = renderToStaticMarkup(
       <PolicyScreen

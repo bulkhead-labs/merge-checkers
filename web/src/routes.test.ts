@@ -22,6 +22,7 @@ describe("S-59-1 tiny routes", () => {
     expect(parseRoute("/prs")).toEqual({ kind: "prs" });
     expect(parseRoute("/holds")).toEqual({ kind: "holds" });
     expect(parseRoute("/policy")).toEqual({ kind: "policy" });
+    expect(parseRoute("/policy/edit")).toEqual({ kind: "policy-edit" });
     expect(parseRoute("/posture")).toEqual({ kind: "posture" });
     expect(parseRoute("/audit")).toEqual({ kind: "audit" });
     expect(parseRoute("/prs/acme/app/12")).toEqual({
@@ -46,6 +47,10 @@ describe("S-59-1 tiny routes", () => {
       "/keys/",
       "/prs/",
       "/policy/",
+      "/policy/edit/",
+      "/policy/edit/extra",
+      "/policy/edits",
+      "/policy/other",
       "/posture/",
       "/audit/",
       "/prs/acme/app",
@@ -71,6 +76,7 @@ describe("S-59-1 tiny routes", () => {
       "/prs",
       "/holds",
       "/policy",
+      "/policy/edit",
       "/posture",
       "/audit",
       "/prs/acme/app/1",
