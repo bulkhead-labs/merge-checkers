@@ -160,3 +160,47 @@ func jsonFieldName(tag string) string {
 	}
 	return name
 }
+
+// OrgInstallation finds the App installation for org. It uses the App JWT.
+func (a *AppClient) OrgInstallation(ctx context.Context, org string) (*gogithub.Installation, error) {
+	if a == nil || a.client == nil {
+		return nil, errors.New("github: nil App client")
+	}
+	if org == "" {
+		return nil, errors.New("github: org is required")
+	}
+	gh, err := a.gh(ctx)
+	if err != nil {
+		return nil, err
+	}
+	inst, _, err := gh.Apps.GetOrganizationInstallation(ctx, org)
+	if err != nil {
+		return nil, fmt.Errorf("github: org installation %s: %w", org, err)
+	}
+	if inst == nil || inst.GetID() <= 0 {
+		return nil, errors.New("github: org installation response has no id")
+	}
+	return inst, nil
+}
+
+// GetInstallation reads one App installation by id. It uses the App JWT.
+func (a *AppClient) GetInstallation(ctx context.Context, installationID int64) (*gogithub.Installation, error) {
+	if a == nil || a.client == nil {
+		return nil, errors.New("github: nil App client")
+	}
+	if installationID <= 0 {
+		return nil, errors.New("github: installation id must be positive")
+	}
+	gh, err := a.gh(ctx)
+	if err != nil {
+		return nil, err
+	}
+	inst, _, err := gh.Apps.GetInstallation(ctx, installationID)
+	if err != nil {
+		return nil, fmt.Errorf("github: installation %d: %w", installationID, err)
+	}
+	if inst == nil || inst.GetID() <= 0 {
+		return nil, errors.New("github: installation response has no id")
+	}
+	return inst, nil
+}

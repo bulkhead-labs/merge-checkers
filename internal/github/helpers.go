@@ -1,6 +1,9 @@
 package github
 
-import "net/url"
+import (
+	"net/url"
+	"strings"
+)
 
 func queryEscape(s string) string { return url.QueryEscape(s) }
 
@@ -97,4 +100,19 @@ func trimQuotes(s string) string {
 		return s[1 : len(s)-1]
 	}
 	return s
+}
+
+// nextLinkURL returns the URL from a Link header part with rel="next".
+func nextLinkURL(link string) (string, bool) {
+	for _, part := range splitLinks(link) {
+		if !containsRel(part, "next") {
+			continue
+		}
+		start := strings.Index(part, "<")
+		end := strings.Index(part, ">")
+		if start >= 0 && end > start {
+			return strings.TrimSpace(part[start+1 : end]), true
+		}
+	}
+	return "", false
 }

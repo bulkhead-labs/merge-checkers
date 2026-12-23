@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -102,30 +103,52 @@ type rawResponse struct {
 }
 
 func (c *InstallationClient) request(ctx context.Context, method, path string, query map[string]string, headers map[string]string, accept string) (*rawResponse, error) {
-	if c == nil || c.client == nil || c.token == "" {
+	if c == nil || c.client == nil || len(c.token) == 0 {
 		return nil, errors.New("github: nil installation client")
 	}
-	u := c.client.baseURL + strings.TrimPrefix(path, "/")
+	return c.client.doTokenRequest(ctx, c.token, method, path, query, headers, accept)
+}
+
+// doTokenRequest performs one explicit-base API request with token, no
+// redirects (enforced by the client), capped response bodies and sorted query
+// parameters for deterministic URLs. Error text never includes the token.
+func (c *Client) doTokenRequest(ctx context.Context, token []byte, method, path string, query map[string]string, headers map[string]string, accept string) (*rawResponse, error) {
+	if c == nil || len(token) == 0 {
+		return nil, errors.New("github: token is required")
+	}
+	u := c.baseURL + strings.TrimPrefix(path, "/")
 	if len(query) > 0 {
 		var b strings.Builder
 		b.WriteByte('?')
 		first := true
-		for k, v := range query {
+		keys := make([]string, 0, len(query))
+		for k := range query {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
 			if !first {
 				b.WriteByte('&')
 			}
 			first = false
 			b.WriteString(urlQueryEscape(k))
 			b.WriteByte('=')
-			b.WriteString(urlQueryEscape(v))
+			b.WriteString(urlQueryEscape(query[k]))
 		}
 		u += b.String()
 	}
-	req, err := http.NewRequestWithContext(ctx, method, u, nil)
+	return c.doRawURL(ctx, token, method, u, headers, accept)
+}
+
+func (c *Client) doRawURL(ctx context.Context, token []byte, method, rawURL string, headers map[string]string, accept string) (*rawResponse, error) {
+	if c == nil || len(token) == 0 {
+		return nil, errors.New("github: token is required")
+	}
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("github: create request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+string(token))
 	req.Header.Set("User-Agent", "merge-checkers")
 	if accept == "" {
 		accept = "application/vnd.github+json"
@@ -134,7 +157,7 @@ func (c *InstallationClient) request(ctx context.Context, method, path string, q
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := c.client.http.Do(req)
+	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, err
 	}

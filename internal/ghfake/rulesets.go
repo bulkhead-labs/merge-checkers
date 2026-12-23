@@ -60,6 +60,17 @@ func copyRuleset(rs *Ruleset) *Ruleset {
 		}
 		c.Conditions.RefName = rn
 	}
+	if rs.Conditions.RepositoryName != nil {
+		rn := &RepositoryNameCondition{
+			Include: append([]string(nil), rs.Conditions.RepositoryName.Include...),
+			Exclude: append([]string(nil), rs.Conditions.RepositoryName.Exclude...),
+		}
+		if rs.Conditions.RepositoryName.Protected != nil {
+			v := *rs.Conditions.RepositoryName.Protected
+			rn.Protected = &v
+		}
+		c.Conditions.RepositoryName = rn
+	}
 	if rs.Rules != nil {
 		c.Rules = make([]RulesetRule, len(rs.Rules))
 		for i, r := range rs.Rules {
@@ -90,7 +101,117 @@ func copyRuleset(rs *Ruleset) *Ruleset {
 	return &c
 }
 
-func (f *Fake) rulesetJSON(rs *Ruleset, repo *Repo, base string) map[string]any {
+func (f *Fake) orgPlanLocked(owner string) string {
+	if o := f.orgLocked(owner); o != nil && o.Plan != "" {
+		return lower(o.Plan)
+	}
+	return "team"
+}
+
+func (f *Fake) orgPlan(owner string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.orgPlanLocked(owner)
+}
+
+// planAllowsOrgRulesets reports whether the org plan has organization
+// rulesets (Team or Enterprise; the default for existing tests is Team).
+func (f *Fake) planAllowsOrgRulesets(owner string) bool {
+	return f.orgPlan(owner) != "free"
+}
+
+// planAllowsRepoRulesets reports whether rulesets are available for a repo:
+// public repos on every plan, private repos except on the Free plan.
+func (f *Fake) planAllowsRepoRulesets(owner string, private bool) bool {
+	if private && f.orgPlan(owner) == "free" {
+		return false
+	}
+	return true
+}
+
+func refusalOrgRulesetPlanLimit() *apiError {
+	return newAPIError(http.StatusForbidden, "Organization rulesets are not available on the Free plan.")
+}
+
+func refusalRepoRulesetPlanLimit() *apiError {
+	return newAPIError(http.StatusForbidden, "Repository rulesets are not available for private repositories on the Free plan.")
+}
+
+func (f *Fake) canSeeRepoRulesetBypass(rc *reqCtx, repo *Repo) bool {
+	if rc.auth.Kind == authUser {
+		role := f.effectiveRepoRole(repo, rc.auth.UserLogin)
+		return roleAtLeast(role, "admin")
+	}
+	if rc.auth.Kind == authInstallation {
+		return permissionAtLeast(rc.auth.Permissions, "administration", "read")
+	}
+	return false
+}
+
+func (f *Fake) canSeeOrgRulesetBypass(rc *reqCtx, org string) bool {
+	if rc.auth.Kind == authUser {
+		f.mu.Lock()
+		role := orgRoleLocked(f.store.state, org, rc.auth.UserLogin)
+		f.mu.Unlock()
+		return roleAtLeast(role, "admin")
+	}
+	if rc.auth.Kind == authInstallation {
+		return permissionAtLeast(rc.auth.Permissions, "organization_administration", "write")
+	}
+	return false
+}
+
+func ruleJSON(r RulesetRule) map[string]any {
+	entry := map[string]any{"type": r.Type}
+	if r.Parameters != nil {
+		switch r.Type {
+		case "required_status_checks":
+			checks := make([]any, 0, len(r.Parameters.RequiredStatusChecks))
+			for _, c := range r.Parameters.RequiredStatusChecks {
+				item := map[string]any{"context": c.Context}
+				if c.IntegrationID != nil {
+					item["integration_id"] = *c.IntegrationID
+				}
+				checks = append(checks, item)
+			}
+			strict := false
+			if r.Parameters.StrictRequiredStatusChecksPolicy != nil {
+				strict = *r.Parameters.StrictRequiredStatusChecksPolicy
+			}
+			params := map[string]any{
+				"required_status_checks":               checks,
+				"strict_required_status_checks_policy": strict,
+			}
+			if r.Parameters.DoNotEnforceOnCreate != nil {
+				params["do_not_enforce_on_create"] = *r.Parameters.DoNotEnforceOnCreate
+			}
+			entry["parameters"] = params
+		case "pull_request":
+			params := map[string]any{
+				"dismiss_stale_reviews_on_push":     r.Parameters.DismissStaleReviewsOnPush,
+				"require_code_owner_review":         r.Parameters.RequireCodeOwnerReview,
+				"require_last_push_approval":        r.Parameters.RequireLastPushApproval,
+				"required_approving_review_count":   r.Parameters.RequiredApprovingReviewCount,
+				"required_review_thread_resolution": r.Parameters.RequiredReviewThreadResolution,
+			}
+			if r.Parameters.AllowedMergeMethods != nil {
+				params["allowed_merge_methods"] = append([]string{}, r.Parameters.AllowedMergeMethods...)
+			}
+			entry["parameters"] = params
+		}
+	}
+	return entry
+}
+
+func rulesetRulesJSON(rules []RulesetRule) []any {
+	out := make([]any, 0, len(rules))
+	for _, r := range rules {
+		out = append(out, ruleJSON(r))
+	}
+	return out
+}
+
+func (f *Fake) rulesetJSON(rs *Ruleset, repo *Repo, base string, includeBypass bool) map[string]any {
 	actors := make([]any, 0, len(rs.BypassActors))
 	for _, a := range rs.BypassActors {
 		var actorID any
@@ -103,52 +224,19 @@ func (f *Fake) rulesetJSON(rs *Ruleset, repo *Repo, base string) map[string]any 
 			"bypass_mode": a.BypassMode,
 		})
 	}
-	rules := make([]any, 0, len(rs.Rules))
-	for _, r := range rs.Rules {
-		entry := map[string]any{"type": r.Type}
-		if r.Parameters != nil {
-			switch r.Type {
-			case "required_status_checks":
-				checks := make([]any, 0, len(r.Parameters.RequiredStatusChecks))
-				for _, c := range r.Parameters.RequiredStatusChecks {
-					item := map[string]any{"context": c.Context}
-					if c.IntegrationID != nil {
-						item["integration_id"] = *c.IntegrationID
-					}
-					checks = append(checks, item)
-				}
-				strict := false
-				if r.Parameters.StrictRequiredStatusChecksPolicy != nil {
-					strict = *r.Parameters.StrictRequiredStatusChecksPolicy
-				}
-				params := map[string]any{
-					"required_status_checks":               checks,
-					"strict_required_status_checks_policy": strict,
-				}
-				if r.Parameters.DoNotEnforceOnCreate != nil {
-					params["do_not_enforce_on_create"] = *r.Parameters.DoNotEnforceOnCreate
-				}
-				entry["parameters"] = params
-			case "pull_request":
-				params := map[string]any{
-					"dismiss_stale_reviews_on_push":     r.Parameters.DismissStaleReviewsOnPush,
-					"require_code_owner_review":         r.Parameters.RequireCodeOwnerReview,
-					"require_last_push_approval":        r.Parameters.RequireLastPushApproval,
-					"required_approving_review_count":   r.Parameters.RequiredApprovingReviewCount,
-					"required_review_thread_resolution": r.Parameters.RequiredReviewThreadResolution,
-				}
-				if r.Parameters.AllowedMergeMethods != nil {
-					params["allowed_merge_methods"] = append([]string{}, r.Parameters.AllowedMergeMethods...)
-				}
-				entry["parameters"] = params
-			}
-		}
-		rules = append(rules, entry)
+	rules := rulesetRulesJSON(rs.Rules)
+	var rsURL, htmlURL string
+	if rs.SourceType == "Organization" {
+		apiOrg := base + "/api/v3/orgs/" + escPath(rs.Source)
+		htmlOrg := base + "/" + escPath(rs.Source)
+		rsURL = apiOrg + "/rulesets/" + strconv.FormatInt(rs.ID, 10)
+		htmlURL = htmlOrg + "/rules/settings/" + strconv.FormatInt(rs.ID, 10)
+	} else {
+		apiRepo := base + "/api/v3/repos/" + escPath(repo.Owner, repo.Name)
+		htmlRepo := base + "/" + escPath(repo.Owner, repo.Name)
+		rsURL = apiRepo + "/rulesets/" + strconv.FormatInt(rs.ID, 10)
+		htmlURL = htmlRepo + "/rules/settings/" + strconv.FormatInt(rs.ID, 10)
 	}
-	apiRepo := base + "/api/v3/repos/" + escPath(repo.Owner, repo.Name)
-	htmlRepo := base + "/" + escPath(repo.Owner, repo.Name)
-	rsURL := apiRepo + "/rulesets/" + strconv.FormatInt(rs.ID, 10)
-	htmlURL := htmlRepo + "/rules/settings/" + strconv.FormatInt(rs.ID, 10)
 	out := map[string]any{
 		"id":                      rs.ID,
 		"name":                    rs.Name,
@@ -156,7 +244,6 @@ func (f *Fake) rulesetJSON(rs *Ruleset, repo *Repo, base string) map[string]any 
 		"source_type":             rs.SourceType,
 		"source":                  rs.Source,
 		"enforcement":             rs.Enforcement,
-		"bypass_actors":           actors,
 		"current_user_can_bypass": "never",
 		"node_id":                 nodeID("RRS", rs.ID),
 		"_links": map[string]any{
@@ -167,15 +254,28 @@ func (f *Fake) rulesetJSON(rs *Ruleset, repo *Repo, base string) map[string]any 
 		"created_at": formatTime(rs.CreatedAt),
 		"updated_at": formatTime(rs.UpdatedAt),
 	}
+	if includeBypass {
+		out["bypass_actors"] = actors
+	}
+	conditions := map[string]any{}
 	if rs.Conditions.RefName != nil {
-		include := append([]string{}, rs.Conditions.RefName.Include...)
-		exclude := append([]string{}, rs.Conditions.RefName.Exclude...)
-		out["conditions"] = map[string]any{
-			"ref_name": map[string]any{
-				"include": include,
-				"exclude": exclude,
-			},
+		conditions["ref_name"] = map[string]any{
+			"include": append([]string{}, rs.Conditions.RefName.Include...),
+			"exclude": append([]string{}, rs.Conditions.RefName.Exclude...),
 		}
+	}
+	if rs.Conditions.RepositoryName != nil {
+		rn := map[string]any{
+			"include": append([]string{}, rs.Conditions.RepositoryName.Include...),
+			"exclude": append([]string{}, rs.Conditions.RepositoryName.Exclude...),
+		}
+		if rs.Conditions.RepositoryName.Protected != nil {
+			rn["protected"] = *rs.Conditions.RepositoryName.Protected
+		}
+		conditions["repository_name"] = rn
+	}
+	if len(conditions) > 0 {
+		out["conditions"] = conditions
 	}
 	return out
 }
@@ -197,16 +297,27 @@ func (f *Fake) emitRulesetEvent(action string, rs *Ruleset, repo *Repo, sender s
 	f.emit(Event{Type: "repository_ruleset", Action: action, Repo: repoKey(repo.Owner, repo.Name), Payload: payload})
 }
 
+func queryBool(r *http.Request, key string) bool {
+	v := r.URL.Query().Get(key)
+	return v == "true" || v == "1"
+}
+
 func (f *Fake) handleListRepoRulesets(rc *reqCtx) *apiError {
 	repo := f.repoCopy(rc.params["owner"], rc.params["repo"])
 	if repo == nil {
 		return refusalNotFound
 	}
+	if !f.planAllowsRepoRulesets(repo.Owner, repo.Private) {
+		return refusalRepoRulesetPlanLimit()
+	}
+	includesParents := queryBool(rc.r, "includes_parents")
 	rk := repoKey(repo.Owner, repo.Name)
 	f.mu.Lock()
 	var list []*Ruleset
 	for _, rs := range f.store.state.Rulesets {
 		if rs.Repo == rk {
+			list = append(list, copyRuleset(rs))
+		} else if includesParents && rs.Org != "" && lower(rs.Org) == lower(repo.Owner) && rulesetMatchesRepo(rs, repo) {
 			list = append(list, copyRuleset(rs))
 		}
 	}
@@ -214,7 +325,11 @@ func (f *Fake) handleListRepoRulesets(rc *reqCtx) *apiError {
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	out := make([]any, 0, len(list))
 	for _, rs := range list {
-		out = append(out, f.rulesetJSON(rs, repo, rc.base))
+		includeBypass := f.canSeeRepoRulesetBypass(rc, repo)
+		if rs.Org != "" {
+			includeBypass = f.canSeeOrgRulesetBypass(rc, repo.Owner)
+		}
+		out = append(out, f.rulesetJSON(rs, repo, rc.base, includeBypass))
 	}
 	writeJSON(rc.w, http.StatusOK, out)
 	return nil
@@ -225,22 +340,34 @@ func (f *Fake) handleGetRepoRuleset(rc *reqCtx) *apiError {
 	if repo == nil {
 		return refusalNotFound
 	}
+	if !f.planAllowsRepoRulesets(repo.Owner, repo.Private) {
+		return refusalRepoRulesetPlanLimit()
+	}
 	id, err := strconv.ParseInt(rc.params["ruleset_id"], 10, 64)
 	if err != nil {
 		return refusalNotFound
 	}
+	includesParents := queryBool(rc.r, "includes_parents")
 	rk := repoKey(repo.Owner, repo.Name)
 	f.mu.Lock()
 	rs := f.store.state.Rulesets[id]
 	var cp *Ruleset
-	if rs != nil && rs.Repo == rk {
-		cp = copyRuleset(rs)
+	if rs != nil {
+		if rs.Repo == rk {
+			cp = copyRuleset(rs)
+		} else if includesParents && rs.Org != "" && lower(rs.Org) == lower(repo.Owner) && rulesetMatchesRepo(rs, repo) {
+			cp = copyRuleset(rs)
+		}
 	}
 	f.mu.Unlock()
 	if cp == nil {
 		return refusalNotFound
 	}
-	writeJSON(rc.w, http.StatusOK, f.rulesetJSON(cp, repo, rc.base))
+	includeBypass := f.canSeeRepoRulesetBypass(rc, repo)
+	if cp.Org != "" {
+		includeBypass = f.canSeeOrgRulesetBypass(rc, repo.Owner)
+	}
+	writeJSON(rc.w, http.StatusOK, f.rulesetJSON(cp, repo, rc.base, includeBypass))
 	return nil
 }
 
@@ -249,6 +376,9 @@ func (f *Fake) handleCreateRepoRuleset(rc *reqCtx) *apiError {
 	if repo == nil {
 		return refusalNotFound
 	}
+	if !f.planAllowsRepoRulesets(repo.Owner, repo.Private) {
+		return refusalRepoRulesetPlanLimit()
+	}
 	if apiErr := f.rulesetWriteAllowed(rc, repo); apiErr != nil {
 		return apiErr
 	}
@@ -256,7 +386,7 @@ func (f *Fake) handleCreateRepoRuleset(rc *reqCtx) *apiError {
 	if apiErr != nil {
 		return apiErr
 	}
-	rs, apiErr := f.parseRulesetBody(raw, nil)
+	rs, apiErr := f.parseRulesetBody(raw, nil, false)
 	if apiErr != nil {
 		return apiErr
 	}
@@ -265,6 +395,7 @@ func (f *Fake) handleCreateRepoRuleset(rc *reqCtx) *apiError {
 	f.mu.Lock()
 	rs.ID = f.store.state.nextID("ruleset")
 	rs.Repo = rk
+	rs.Org = ""
 	rs.SourceType = "Repository"
 	rs.Source = repo.Owner + "/" + repo.Name
 	rs.CreatedAt = now
@@ -277,7 +408,7 @@ func (f *Fake) handleCreateRepoRuleset(rc *reqCtx) *apiError {
 	cp := copyRuleset(rs)
 	f.mu.Unlock()
 	f.emitRulesetEvent("created", cp, repo, actorLogin(rc))
-	writeJSON(rc.w, http.StatusCreated, f.rulesetJSON(cp, repo, rc.base))
+	writeJSON(rc.w, http.StatusCreated, f.rulesetJSON(cp, repo, rc.base, true))
 	return nil
 }
 
@@ -285,6 +416,9 @@ func (f *Fake) handleUpdateRepoRuleset(rc *reqCtx) *apiError {
 	repo := f.repoCopy(rc.params["owner"], rc.params["repo"])
 	if repo == nil {
 		return refusalNotFound
+	}
+	if !f.planAllowsRepoRulesets(repo.Owner, repo.Private) {
+		return refusalRepoRulesetPlanLimit()
 	}
 	if apiErr := f.rulesetWriteAllowed(rc, repo); apiErr != nil {
 		return apiErr
@@ -308,7 +442,7 @@ func (f *Fake) handleUpdateRepoRuleset(rc *reqCtx) *apiError {
 	if apiErr != nil {
 		return apiErr
 	}
-	rs, apiErr := f.parseRulesetBody(raw, existingCopy)
+	rs, apiErr := f.parseRulesetBody(raw, existingCopy, false)
 	if apiErr != nil {
 		return apiErr
 	}
@@ -321,6 +455,7 @@ func (f *Fake) handleUpdateRepoRuleset(rc *reqCtx) *apiError {
 	}
 	rs.ID = id
 	rs.Repo = rk
+	rs.Org = ""
 	rs.SourceType = "Repository"
 	rs.Source = repo.Owner + "/" + repo.Name
 	rs.CreatedAt = stored.CreatedAt
@@ -333,7 +468,7 @@ func (f *Fake) handleUpdateRepoRuleset(rc *reqCtx) *apiError {
 	cp := copyRuleset(rs)
 	f.mu.Unlock()
 	f.emitRulesetEvent("edited", cp, repo, actorLogin(rc))
-	writeJSON(rc.w, http.StatusOK, f.rulesetJSON(cp, repo, rc.base))
+	writeJSON(rc.w, http.StatusOK, f.rulesetJSON(cp, repo, rc.base, true))
 	return nil
 }
 
@@ -341,6 +476,9 @@ func (f *Fake) handleDeleteRepoRuleset(rc *reqCtx) *apiError {
 	repo := f.repoCopy(rc.params["owner"], rc.params["repo"])
 	if repo == nil {
 		return refusalNotFound
+	}
+	if !f.planAllowsRepoRulesets(repo.Owner, repo.Private) {
+		return refusalRepoRulesetPlanLimit()
 	}
 	if apiErr := f.rulesetWriteAllowed(rc, repo); apiErr != nil {
 		return apiErr
@@ -364,6 +502,188 @@ func (f *Fake) handleDeleteRepoRuleset(rc *reqCtx) *apiError {
 	}
 	f.mu.Unlock()
 	f.emitRulesetEvent("deleted", cp, repo, actorLogin(rc))
+	rc.w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (f *Fake) orgCopyForRuleset(org string) *Org {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	o := f.orgLocked(org)
+	if o == nil {
+		return nil
+	}
+	c := *o
+	return &c
+}
+
+func (f *Fake) handleListOrgRulesets(rc *reqCtx) *apiError {
+	org := f.orgCopyForRuleset(rc.params["org"])
+	if org == nil {
+		return refusalNotFound
+	}
+	if !f.planAllowsOrgRulesets(org.Login) {
+		return refusalOrgRulesetPlanLimit()
+	}
+	f.mu.Lock()
+	var list []*Ruleset
+	for _, rs := range f.store.state.Rulesets {
+		if rs.Org != "" && lower(rs.Org) == lower(org.Login) {
+			list = append(list, copyRuleset(rs))
+		}
+	}
+	f.mu.Unlock()
+	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
+	includeBypass := f.canSeeOrgRulesetBypass(rc, org.Login)
+	out := make([]any, 0, len(list))
+	for _, rs := range list {
+		out = append(out, f.rulesetJSON(rs, nil, rc.base, includeBypass))
+	}
+	writeJSON(rc.w, http.StatusOK, out)
+	return nil
+}
+
+func (f *Fake) handleGetOrgRuleset(rc *reqCtx) *apiError {
+	org := f.orgCopyForRuleset(rc.params["org"])
+	if org == nil {
+		return refusalNotFound
+	}
+	if !f.planAllowsOrgRulesets(org.Login) {
+		return refusalOrgRulesetPlanLimit()
+	}
+	id, err := strconv.ParseInt(rc.params["ruleset_id"], 10, 64)
+	if err != nil {
+		return refusalNotFound
+	}
+	f.mu.Lock()
+	rs := f.store.state.Rulesets[id]
+	var cp *Ruleset
+	if rs != nil && rs.Org != "" && lower(rs.Org) == lower(org.Login) {
+		cp = copyRuleset(rs)
+	}
+	f.mu.Unlock()
+	if cp == nil {
+		return refusalNotFound
+	}
+	writeJSON(rc.w, http.StatusOK, f.rulesetJSON(cp, nil, rc.base, f.canSeeOrgRulesetBypass(rc, org.Login)))
+	return nil
+}
+
+func (f *Fake) handleCreateOrgRuleset(rc *reqCtx) *apiError {
+	org := f.orgCopyForRuleset(rc.params["org"])
+	if org == nil {
+		return refusalNotFound
+	}
+	if !f.planAllowsOrgRulesets(org.Login) {
+		return refusalOrgRulesetPlanLimit()
+	}
+	raw, apiErr := readRulesetBody(rc)
+	if apiErr != nil {
+		return apiErr
+	}
+	rs, apiErr := f.parseRulesetBody(raw, nil, true)
+	if apiErr != nil {
+		return apiErr
+	}
+	now := f.nowFunc()
+	f.mu.Lock()
+	rs.ID = f.store.state.nextID("ruleset")
+	rs.Repo = ""
+	rs.Org = lower(org.Login)
+	rs.SourceType = "Organization"
+	rs.Source = org.Login
+	rs.CreatedAt = now
+	rs.UpdatedAt = now
+	f.store.state.Rulesets[rs.ID] = rs
+	if err := f.persistLocked(); err != nil {
+		f.mu.Unlock()
+		return newAPIError(http.StatusInternalServerError, "Internal error")
+	}
+	cp := copyRuleset(rs)
+	f.mu.Unlock()
+	writeJSON(rc.w, http.StatusCreated, f.rulesetJSON(cp, nil, rc.base, true))
+	return nil
+}
+
+func (f *Fake) handleUpdateOrgRuleset(rc *reqCtx) *apiError {
+	org := f.orgCopyForRuleset(rc.params["org"])
+	if org == nil {
+		return refusalNotFound
+	}
+	if !f.planAllowsOrgRulesets(org.Login) {
+		return refusalOrgRulesetPlanLimit()
+	}
+	id, err := strconv.ParseInt(rc.params["ruleset_id"], 10, 64)
+	if err != nil {
+		return refusalNotFound
+	}
+	f.mu.Lock()
+	existing := f.store.state.Rulesets[id]
+	var existingCopy *Ruleset
+	if existing != nil && existing.Org != "" && lower(existing.Org) == lower(org.Login) {
+		existingCopy = copyRuleset(existing)
+	}
+	f.mu.Unlock()
+	if existingCopy == nil {
+		return refusalNotFound
+	}
+	raw, apiErr := readRulesetBody(rc)
+	if apiErr != nil {
+		return apiErr
+	}
+	rs, apiErr := f.parseRulesetBody(raw, existingCopy, true)
+	if apiErr != nil {
+		return apiErr
+	}
+	now := f.nowFunc()
+	f.mu.Lock()
+	stored := f.store.state.Rulesets[id]
+	if stored == nil || stored.Org == "" || lower(stored.Org) != lower(org.Login) {
+		f.mu.Unlock()
+		return refusalNotFound
+	}
+	rs.ID = id
+	rs.Repo = ""
+	rs.Org = lower(org.Login)
+	rs.SourceType = "Organization"
+	rs.Source = org.Login
+	rs.CreatedAt = stored.CreatedAt
+	rs.UpdatedAt = now
+	f.store.state.Rulesets[id] = rs
+	if err := f.persistLocked(); err != nil {
+		f.mu.Unlock()
+		return newAPIError(http.StatusInternalServerError, "Internal error")
+	}
+	cp := copyRuleset(rs)
+	f.mu.Unlock()
+	writeJSON(rc.w, http.StatusOK, f.rulesetJSON(cp, nil, rc.base, true))
+	return nil
+}
+
+func (f *Fake) handleDeleteOrgRuleset(rc *reqCtx) *apiError {
+	org := f.orgCopyForRuleset(rc.params["org"])
+	if org == nil {
+		return refusalNotFound
+	}
+	if !f.planAllowsOrgRulesets(org.Login) {
+		return refusalOrgRulesetPlanLimit()
+	}
+	id, err := strconv.ParseInt(rc.params["ruleset_id"], 10, 64)
+	if err != nil {
+		return refusalNotFound
+	}
+	f.mu.Lock()
+	stored := f.store.state.Rulesets[id]
+	if stored == nil || stored.Org == "" || lower(stored.Org) != lower(org.Login) {
+		f.mu.Unlock()
+		return refusalNotFound
+	}
+	delete(f.store.state.Rulesets, id)
+	if err := f.persistLocked(); err != nil {
+		f.mu.Unlock()
+		return newAPIError(http.StatusInternalServerError, "Internal error")
+	}
+	f.mu.Unlock()
 	rc.w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -439,7 +759,7 @@ func decodeStringArray(raw json.RawMessage, field string) ([]string, *apiError) 
 	return list, nil
 }
 
-func (f *Fake) parseRulesetBody(raw map[string]json.RawMessage, existing *Ruleset) (*Ruleset, *apiError) {
+func (f *Fake) parseRulesetBody(raw map[string]json.RawMessage, existing *Ruleset, orgScoped bool) (*Ruleset, *apiError) {
 	rs := &Ruleset{Target: "branch", Enforcement: "active"}
 	if existing != nil {
 		rs = copyRuleset(existing)
@@ -484,7 +804,7 @@ func (f *Fake) parseRulesetBody(raw map[string]json.RawMessage, existing *Rulese
 		rs.BypassActors = actors
 	}
 	if data, ok := raw["conditions"]; ok {
-		cond, apiErr := parseRulesetConditions(data)
+		cond, apiErr := parseRulesetConditions(data, orgScoped)
 		if apiErr != nil {
 			return nil, apiErr
 		}
@@ -560,41 +880,76 @@ func (f *Fake) parseBypassActors(raw json.RawMessage) ([]BypassActor, *apiError)
 	return out, nil
 }
 
-func parseRulesetConditions(raw json.RawMessage) (RulesetConditions, *apiError) {
+func parseRulesetConditions(raw json.RawMessage, orgScoped bool) (RulesetConditions, *apiError) {
 	var cond RulesetConditions
 	if string(raw) == "null" {
 		return cond, nil
 	}
 	allowed := map[string]bool{"ref_name": true}
+	if orgScoped {
+		allowed["repository_name"] = true
+	}
 	obj, apiErr := decodeStrictNestedMap(raw, "conditions", allowed)
 	if apiErr != nil {
 		return cond, apiErr
 	}
-	data, ok := obj["ref_name"]
-	if !ok || string(data) == "null" {
-		return cond, nil
-	}
-	refAllowed := map[string]bool{"include": true, "exclude": true}
-	refObj, apiErr := decodeStrictNestedMap(data, "conditions.ref_name", refAllowed)
-	if apiErr != nil {
-		return cond, apiErr
-	}
-	rn := &RefNameCondition{}
-	if data, ok := refObj["include"]; ok {
-		inc, apiErr := decodeStringArray(data, "conditions.ref_name.include")
+	if data, ok := obj["ref_name"]; ok && string(data) != "null" {
+		refAllowed := map[string]bool{"include": true, "exclude": true}
+		refObj, apiErr := decodeStrictNestedMap(data, "conditions.ref_name", refAllowed)
 		if apiErr != nil {
 			return cond, apiErr
 		}
-		rn.Include = inc
+		rn := &RefNameCondition{}
+		if data, ok := refObj["include"]; ok {
+			inc, apiErr := decodeStringArray(data, "conditions.ref_name.include")
+			if apiErr != nil {
+				return cond, apiErr
+			}
+			rn.Include = inc
+		}
+		if data, ok := refObj["exclude"]; ok {
+			exc, apiErr := decodeStringArray(data, "conditions.ref_name.exclude")
+			if apiErr != nil {
+				return cond, apiErr
+			}
+			rn.Exclude = exc
+		}
+		cond.RefName = rn
 	}
-	if data, ok := refObj["exclude"]; ok {
-		exc, apiErr := decodeStringArray(data, "conditions.ref_name.exclude")
+	if orgScoped {
+		data, ok := obj["repository_name"]
+		if !ok || string(data) == "null" {
+			return cond, invalidField("conditions.repository_name")
+		}
+		repoAllowed := map[string]bool{"include": true, "exclude": true, "protected": true}
+		repoObj, apiErr := decodeStrictNestedMap(data, "conditions.repository_name", repoAllowed)
 		if apiErr != nil {
 			return cond, apiErr
 		}
-		rn.Exclude = exc
+		rn := &RepositoryNameCondition{}
+		if data, ok := repoObj["include"]; ok {
+			inc, apiErr := decodeStringArray(data, "conditions.repository_name.include")
+			if apiErr != nil {
+				return cond, apiErr
+			}
+			rn.Include = inc
+		}
+		if data, ok := repoObj["exclude"]; ok {
+			exc, apiErr := decodeStringArray(data, "conditions.repository_name.exclude")
+			if apiErr != nil {
+				return cond, apiErr
+			}
+			rn.Exclude = exc
+		}
+		if data, ok := repoObj["protected"]; ok && string(data) != "null" {
+			b, apiErr := decodeBoolJSON(data, "conditions.repository_name.protected")
+			if apiErr != nil {
+				return cond, apiErr
+			}
+			rn.Protected = &b
+		}
+		cond.RepositoryName = rn
 	}
-	cond.RefName = rn
 	return cond, nil
 }
 

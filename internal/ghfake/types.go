@@ -553,10 +553,14 @@ func selectionFor(rec *TokenRecord) string {
 	return "selected"
 }
 
-func organizationJSON(o *Org, base string) map[string]any {
+func organizationJSON(o *Org, base string, includePlan bool) map[string]any {
 	api := base + "/api/v3/orgs/" + escPath(o.Login)
 	html := base + "/" + escPath(o.Login)
-	return map[string]any{
+	plan := o.Plan
+	if plan == "" {
+		plan = "team"
+	}
+	out := map[string]any{
 		"login":                     o.Login,
 		"id":                        o.ID,
 		"node_id":                   nodeID("O", o.ID),
@@ -588,6 +592,16 @@ func organizationJSON(o *Org, base string) map[string]any {
 		"type":                      "Organization",
 		"archived_at":               nil,
 	}
+	if includePlan {
+		out["plan"] = map[string]any{
+			"name":          plan,
+			"space":         0,
+			"private_repos": 0,
+			"filled_seats":  0,
+			"seats":         0,
+		}
+	}
+	return out
 }
 
 func (f *Fake) checkRunJSON(run *CheckRun, repo *Repo, base string) map[string]any {

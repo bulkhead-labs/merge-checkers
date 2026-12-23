@@ -13,7 +13,6 @@ func TestS_9_5_UnbuiltCommandsSayNotImplemented(t *testing.T) {
 	cmds := [][]string{
 		{"egress"},
 		{"enforce"},
-		{"doctor"},
 		{"mcp"},
 		{"unseal"},
 		{"secrets"},
@@ -104,14 +103,14 @@ func TestS_9_5_BinaryBuilds(t *testing.T) {
 	}
 
 	code, stdout, stderr := runBin("doctor")
-	if code != 1 {
-		t.Errorf("mc doctor exit code = %d, want 1", code)
+	if code != 2 {
+		t.Errorf("mc doctor exit code = %d, want 2", code)
 	}
 	if stdout != "" {
 		t.Errorf("mc doctor stdout = %q, want empty", stdout)
 	}
-	if want := "mc doctor: not implemented\n"; stderr != want {
-		t.Errorf("mc doctor stderr = %q, want %q", stderr, want)
+	if !strings.Contains(stderr, "usage: mc doctor") || !strings.Contains(stderr, "--org") {
+		t.Errorf("mc doctor stderr = %q, want usage", stderr)
 	}
 
 	code, stdout, stderr = runBin("help")

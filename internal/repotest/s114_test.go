@@ -72,7 +72,7 @@ func TestS_114_7_MirrorVerifyWatcherDoctorDocsAndIsolation(t *testing.T) {
 		"BUCKET`, `CONFIG`, `EGRESS`, `REACHABLE",
 		"not configured (optional)",
 		"never writes to S3",
-		"No-argument `mc doctor` remains\nnot implemented",
+		"No-argument `mc doctor` prints the\ncore-report usage and exits 2",
 	} {
 		if !strings.Contains(spec, want) {
 			t.Errorf("docs/spec/event-log-mirror.md missing %q", want)

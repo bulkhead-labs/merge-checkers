@@ -67,6 +67,62 @@ func refPatternMatches(pattern, ref, defaultBranch string) bool {
 	return err == nil && ok
 }
 
+func namePatternMatches(pattern, name string) bool {
+	if pattern == "~ALL" {
+		return true
+	}
+	var b strings.Builder
+	b.WriteString("^")
+	for _, ch := range pattern {
+		switch ch {
+		case '*':
+			b.WriteString(".*")
+		case '?':
+			b.WriteString(".")
+		default:
+			b.WriteString(regexp.QuoteMeta(string(ch)))
+		}
+	}
+	b.WriteString("$")
+	ok, err := regexp.MatchString(b.String(), name)
+	return err == nil && ok
+}
+
+// rulesetMatchesRepo reports whether an organization ruleset targets repo.
+func rulesetMatchesRepo(rs *Ruleset, repo *Repo) bool {
+	if rs.Org == "" {
+		return true
+	}
+	cond := rs.Conditions.RepositoryName
+	if cond == nil {
+		return false
+	}
+	full := repo.Owner + "/" + repo.Name
+	match := func(pattern string) bool {
+		target := repo.Name
+		if strings.Contains(pattern, "/") {
+			target = full
+		}
+		return namePatternMatches(pattern, target)
+	}
+	included := false
+	for _, p := range cond.Include {
+		if match(p) {
+			included = true
+			break
+		}
+	}
+	if !included {
+		return false
+	}
+	for _, p := range cond.Exclude {
+		if match(p) {
+			return false
+		}
+	}
+	return true
+}
+
 func rulesetMatchesRef(rs *Ruleset, repo *Repo, ref string) bool {
 	if rs.Conditions.RefName == nil {
 		return false
@@ -158,7 +214,11 @@ func (f *Fake) evaluateRules(repo *Repo, actor *pushActor, path string, u RefUpd
 	f.mu.Lock()
 	var rulesets []*Ruleset
 	for _, rs := range f.store.state.Rulesets {
-		if rs.Repo == rk && rs.Enforcement == "active" && rulesetMatchesRef(rs, repo, u.Ref) {
+		matches := rs.Repo == rk
+		if !matches && rs.Org != "" && lower(rs.Org) == lower(repo.Owner) {
+			matches = rulesetMatchesRepo(rs, repo)
+		}
+		if matches && rs.Enforcement == "active" && rulesetMatchesRef(rs, repo, u.Ref) {
 			rulesets = append(rulesets, copyRuleset(rs))
 		}
 	}

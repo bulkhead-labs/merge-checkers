@@ -68,6 +68,7 @@ var operations = []string{
 	"repos/get-org-ruleset",
 	"repos/update-org-ruleset",
 	"repos/delete-org-ruleset",
+	"repos/get-branch-rules",
 	"repos/get-branch-protection",
 	"repos/update-branch-protection",
 	"repos/delete-branch-protection",

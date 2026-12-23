@@ -142,13 +142,14 @@ func routeTable() []*Route {
 			{Method: "GET", Pattern: "/repos/{owner}/{repo}/rulesets/{ruleset_id}", OperationID: "repos/get-repo-ruleset", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "read"},
 			{Method: "PUT", Pattern: "/repos/{owner}/{repo}/rulesets/{ruleset_id}", OperationID: "repos/update-repo-ruleset", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "write"},
 			{Method: "DELETE", Pattern: "/repos/{owner}/{repo}/rulesets/{ruleset_id}", OperationID: "repos/delete-repo-ruleset", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "write"},
-			{Method: "GET", Pattern: "/orgs/{org}/rulesets", OperationID: "repos/get-org-rulesets", Auth: authSpecInstUser, OrgScoped: true, Permission: "organization_administration", Level: "read", Stub: true},
-			{Method: "POST", Pattern: "/orgs/{org}/rulesets", OperationID: "repos/create-org-ruleset", Auth: authSpecInstUser, OrgScoped: true, Permission: "organization_administration", Level: "write", Stub: true},
-			{Method: "GET", Pattern: "/orgs/{org}/rulesets/{ruleset_id}", OperationID: "repos/get-org-ruleset", Auth: authSpecInstUser, OrgScoped: true, Permission: "organization_administration", Level: "read", Stub: true},
-			{Method: "PUT", Pattern: "/orgs/{org}/rulesets/{ruleset_id}", OperationID: "repos/update-org-ruleset", Auth: authSpecInstUser, OrgScoped: true, Permission: "organization_administration", Level: "write", Stub: true},
-			{Method: "DELETE", Pattern: "/orgs/{org}/rulesets/{ruleset_id}", OperationID: "repos/delete-org-ruleset", Auth: authSpecInstUser, OrgScoped: true, Permission: "organization_administration", Level: "write", Stub: true},
+			{Method: "GET", Pattern: "/repos/{owner}/{repo}/rules/branches/{branch}", OperationID: "repos/get-branch-rules", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "read"},
+			{Method: "GET", Pattern: "/orgs/{org}/rulesets", OperationID: "repos/get-org-rulesets", Auth: authSpecInstUser, OrgScoped: true, Permission: "organization_administration", Level: "read"},
+			{Method: "POST", Pattern: "/orgs/{org}/rulesets", OperationID: "repos/create-org-ruleset", Auth: authSpecInstUser, OrgScoped: true, Permission: "organization_administration", Level: "write"},
+			{Method: "GET", Pattern: "/orgs/{org}/rulesets/{ruleset_id}", OperationID: "repos/get-org-ruleset", Auth: authSpecInstUser, OrgScoped: true, Permission: "organization_administration", Level: "read"},
+			{Method: "PUT", Pattern: "/orgs/{org}/rulesets/{ruleset_id}", OperationID: "repos/update-org-ruleset", Auth: authSpecInstUser, OrgScoped: true, Permission: "organization_administration", Level: "write"},
+			{Method: "DELETE", Pattern: "/orgs/{org}/rulesets/{ruleset_id}", OperationID: "repos/delete-org-ruleset", Auth: authSpecInstUser, OrgScoped: true, Permission: "organization_administration", Level: "write"},
 
-			{Method: "GET", Pattern: "/repos/{owner}/{repo}/branches/{branch}/protection", OperationID: "repos/get-branch-protection", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "read", Stub: true},
+			{Method: "GET", Pattern: "/repos/{owner}/{repo}/branches/{branch}/protection", OperationID: "repos/get-branch-protection", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "read"},
 			{Method: "PUT", Pattern: "/repos/{owner}/{repo}/branches/{branch}/protection", OperationID: "repos/update-branch-protection", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "write", Stub: true},
 			{Method: "DELETE", Pattern: "/repos/{owner}/{repo}/branches/{branch}/protection", OperationID: "repos/delete-branch-protection", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "write", Stub: true},
 
@@ -290,6 +291,20 @@ func handlerFor(op string) func(*reqCtx) *apiError {
 			return rc.f.handleUpdateRepoRuleset(rc)
 		case "repos/delete-repo-ruleset":
 			return rc.f.handleDeleteRepoRuleset(rc)
+		case "repos/get-branch-rules":
+			return rc.f.handleGetBranchRules(rc)
+		case "repos/get-org-rulesets":
+			return rc.f.handleListOrgRulesets(rc)
+		case "repos/create-org-ruleset":
+			return rc.f.handleCreateOrgRuleset(rc)
+		case "repos/get-org-ruleset":
+			return rc.f.handleGetOrgRuleset(rc)
+		case "repos/update-org-ruleset":
+			return rc.f.handleUpdateOrgRuleset(rc)
+		case "repos/delete-org-ruleset":
+			return rc.f.handleDeleteOrgRuleset(rc)
+		case "repos/get-branch-protection":
+			return rc.f.handleGetBranchProtection(rc)
 		case "repos/list-webhooks":
 			return rc.f.handleListWebhooks(rc)
 		case "repos/create-webhook":
