@@ -38,6 +38,7 @@ export interface PolicyChangeProposalBody {
   approvers_person_ids?: string[];
   required?: number;
   allow_synced_passkeys?: boolean;
+  allow_initiators?: boolean;
   aaguids?: string[];
   enrollment_delay_seconds?: number;
   change_delay_seconds?: number;

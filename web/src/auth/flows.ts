@@ -7,6 +7,7 @@ import {
   type EnrollRegisterResponse,
   type EnrollmentInvite,
   type EventRecord,
+  type PolicyDocument,
   type PolicyView,
   type PRContent,
   type PRDetail,
@@ -389,6 +390,31 @@ export async function loadPolicy(client: ApiClient): Promise<PolicyView | null> 
     }
     throw toFlowError(error, "Could not load the current policy.");
   }
+}
+
+/**
+ * Creates a policy.change proposal carrying exactly the new policy document.
+ * Nothing is applied here: the proposal still needs admin-quorum approval with
+ * fresh assertions and its delay. The session cookie and same-origin
+ * credentials are used by the typed client; no idempotency key is sent (the
+ * existing flows do not use one and an open duplicate is returned as 200).
+ */
+export async function submitPolicyChangeFlow(
+  policy: PolicyDocument,
+  deps: { client: ApiClient },
+): Promise<Proposal> {
+  try {
+    return await deps.client.post("/proposals", {
+      body: { action: { type: "policy.change", policy } },
+    });
+  } catch (error) {
+    throw toFlowError(error, "Could not submit the policy change proposal.");
+  }
+}
+
+/** Resolves a proposal's approve_url to a same-origin known path (/proposals/{id} fallback). */
+export function policyChangeStartPath(proposal: Proposal): string {
+  return resolveApproveUrl(proposal.approve_url, proposalPath(proposal.proposal_id));
 }
 
 export interface PolicyProposalsPageResult {

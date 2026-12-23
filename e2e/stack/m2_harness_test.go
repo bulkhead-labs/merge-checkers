@@ -1034,6 +1034,7 @@ type m2PolicyProposalRequest struct {
 	ApproversPersonIDs     *[]string `json:"approvers_person_ids"`
 	Required               *int      `json:"required"`
 	AllowSyncedPasskeys    *bool     `json:"allow_synced_passkeys"`
+	AllowInitiators        *bool     `json:"allow_initiators"`
 	AAGUIDs                *[]string `json:"aaguids"`
 	EnrollmentDelaySeconds *int      `json:"enrollment_delay_seconds"`
 	ChangeDelaySeconds     *int      `json:"change_delay_seconds"`
@@ -1105,6 +1106,9 @@ func (c *m2Controller) handleProposals(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.AllowSyncedPasskeys != nil {
 			policy.Release.AllowSyncedPasskeys = *req.AllowSyncedPasskeys
+		}
+		if req.AllowInitiators != nil {
+			policy.Release.AllowInitiators = *req.AllowInitiators
 		}
 		if req.AAGUIDs != nil {
 			policy.Release.AAGUIDs = append([]string(nil), (*req.AAGUIDs)...)

@@ -156,6 +156,17 @@ describe("S-59-1 app shell and public/protected routing", () => {
     expect(signedOut).not.toContain('data-testid="audit-table"');
   });
 
+  it("renders the protected policy editor route and gates it behind sign-in", () => {
+    const signedIn = renderToStaticMarkup(<App initialPath="/policy/edit" initialSession={session} />);
+    expect(signedIn).toContain('data-testid="policy-edit"');
+    expect(signedIn).toContain("Loading policy editor");
+    expect(signedIn).not.toContain("not-built");
+
+    const signedOut = renderToStaticMarkup(<App initialPath="/policy/edit" initialSession={null} />);
+    expect(signedOut).toContain('data-testid="sign-in-button"');
+    expect(signedOut).not.toContain('data-testid="policy-edit-form"');
+  });
+
   it("never renders the invite token from the fragment or attributes", () => {
     const token = "B".repeat(43);
     const html = renderToStaticMarkup(

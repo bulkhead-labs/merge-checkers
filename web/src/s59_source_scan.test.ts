@@ -87,6 +87,49 @@ describe("S-59-2 text-only safety and dependency rules", () => {
   });
 });
 
+describe("S-125-3 policy editor safety guards", () => {
+  it("keeps the editor, form mapping and validator free of browser storage, console and direct fetch", () => {
+    for (const file of [
+      "screens/PolicyEdit.tsx",
+      "policy/form.ts",
+      "policy/validate.ts",
+    ]) {
+      const text = readFileSync(join(SRC_ROOT, file), "utf8");
+      for (const [name, pattern] of [
+        ["sessionStorage", /\bsessionStorage\b/],
+        ["localStorage", /\blocalStorage\b/],
+        ["document.cookie", /\bdocument\s*\.\s*cookie\b/],
+        ["console", /\bconsole\s*\./],
+        ["window.history", /\bhistory\s*\./],
+        ["window.location", /\blocation\s*\./],
+        ["fetch", /\bfetch\s*\(/],
+        ["dangerouslySetInnerHTML", /dangerouslySetInnerHTML/],
+        ["innerHTML", /\binnerHTML\b/],
+        ["eval", /\beval\s*\(/],
+      ] as const) {
+        expect(pattern.test(text), `${file} contains ${name}`).toBe(false);
+      }
+    }
+  });
+
+  it("adds only the protected /policy/edit route for the policy editor", () => {
+    expect(parseRoute("/policy")).toEqual({ kind: "policy" });
+    expect(parseRoute("/policy/edit")).toEqual({ kind: "policy-edit" });
+    for (const path of [
+      "/policy/edit/",
+      "/policy/editor",
+      "/policy/new",
+      "/policy/edit/person",
+      "/policy/edit/key",
+    ]) {
+      expect(parseRoute(path), path).toEqual({ kind: "not-found" });
+    }
+    expect(readFileSync(join(SRC_ROOT, "testids.ts"), "utf8")).toContain(
+      'policyEditSubmitButton: "policy-edit-submit-button"',
+    );
+  });
+});
+
 describe("S-126-3 key invite and revoke UI safety guards", () => {
   it("keeps invite and revoke screens free of storage, console, cookie and history writes", () => {
     for (const file of ["screens/Proposal.tsx", "screens/Keys.tsx"]) {

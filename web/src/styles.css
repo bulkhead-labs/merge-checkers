@@ -323,3 +323,80 @@ button:disabled {
   cursor: pointer;
   font-size: 0.85rem;
 }
+
+.screen-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.screen-actions a.button-secondary {
+  display: inline-block;
+  padding: 0.45rem 0.9rem;
+  border: 1px solid currentColor;
+  border-radius: 0.35rem;
+  text-decoration: none;
+  color: inherit;
+}
+
+.form-field {
+  margin: 0.75rem 0;
+}
+
+.form-field input[type="text"],
+.form-field select,
+.form-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid currentColor;
+  border-radius: 0.3rem;
+  background: transparent;
+  color: inherit;
+}
+
+.form-field textarea {
+  resize: vertical;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0 1rem;
+}
+
+.form-checkbox {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.form-checkbox .hint,
+.form-checkbox .field-errors {
+  flex-basis: 100%;
+}
+
+.form-actions {
+  margin: 1.5rem 0;
+}
+
+.field-errors {
+  margin: 0.25rem 0 0;
+}
+
+.field-error {
+  margin: 0.15rem 0;
+  font-weight: 600;
+}
+
+fieldset.check-card {
+  min-width: 0;
+}
+
+fieldset.check-card.nested {
+  margin-top: 1rem;
+  padding: 0.75rem 1rem;
+}
