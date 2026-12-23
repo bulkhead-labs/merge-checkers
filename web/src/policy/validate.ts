@@ -842,42 +842,47 @@ export function validatePolicyDocument(policy: PolicyDocument): PolicyIssue[] {
     });
   });
 
-  const thresholds = policy.thresholds as unknown as
-    | Record<string, { hold?: number; pass?: number }>
-    | undefined;
-  for (const raw of sortStrings(Object.keys(thresholds ?? {}))) {
-    if (!isPolicyClass(raw)) {
-      issues.push({
-        path: `thresholds.${raw}`,
-        message: `policy has unknown change class "${raw}"`,
-      });
+  // The engine returns early when there is no required check, so threshold
+  // diagnostics are skipped in that case instead of adding noise like "out of
+  // range 1..0" beside the already-fatal "policy has no required check".
+  if (requiredCount > 0) {
+    const thresholds = policy.thresholds as unknown as
+      | Record<string, { hold?: number; pass?: number }>
+      | undefined;
+    for (const raw of sortStrings(Object.keys(thresholds ?? {}))) {
+      if (!isPolicyClass(raw)) {
+        issues.push({
+          path: `thresholds.${raw}`,
+          message: `policy has unknown change class "${raw}"`,
+        });
+      }
     }
-  }
-  for (const cls of CLASSES) {
-    const th = thresholds?.[cls];
-    if (!th) {
-      issues.push({
-        path: `thresholds.${cls}`,
-        message: `policy is missing thresholds for ${cls}`,
-      });
-      continue;
-    }
-    const total = requiredWeightTotal(policy, cls);
-    const holdMissing = typeof th.hold !== "number" || !Number.isFinite(th.hold);
-    const passMissing = typeof th.pass !== "number" || !Number.isFinite(th.pass);
-    const hold = typeof th.hold === "number" && Number.isFinite(th.hold) ? th.hold : 0;
-    const pass = typeof th.pass === "number" && Number.isFinite(th.pass) ? th.pass : 0;
-    if (holdMissing || (requiredCount > 0 && (hold < 1 || hold > total))) {
-      issues.push({
-        path: `thresholds.${cls}.hold`,
-        message: `${cls} hold threshold ${hold} out of range 1..${total}`,
-      });
-    }
-    if (passMissing || (requiredCount > 0 && (pass < 1 || pass > total))) {
-      issues.push({
-        path: `thresholds.${cls}.pass`,
-        message: `${cls} pass threshold ${pass} out of range 1..${total}`,
-      });
+    for (const cls of CLASSES) {
+      const th = thresholds?.[cls];
+      if (!th) {
+        issues.push({
+          path: `thresholds.${cls}`,
+          message: `policy is missing thresholds for ${cls}`,
+        });
+        continue;
+      }
+      const total = requiredWeightTotal(policy, cls);
+      const holdMissing = typeof th.hold !== "number" || !Number.isFinite(th.hold);
+      const passMissing = typeof th.pass !== "number" || !Number.isFinite(th.pass);
+      const hold = typeof th.hold === "number" && Number.isFinite(th.hold) ? th.hold : 0;
+      const pass = typeof th.pass === "number" && Number.isFinite(th.pass) ? th.pass : 0;
+      if (holdMissing || hold < 1 || hold > total) {
+        issues.push({
+          path: `thresholds.${cls}.hold`,
+          message: `${cls} hold threshold ${hold} out of range 1..${total}`,
+        });
+      }
+      if (passMissing || pass < 1 || pass > total) {
+        issues.push({
+          path: `thresholds.${cls}.pass`,
+          message: `${cls} pass threshold ${pass} out of range 1..${total}`,
+        });
+      }
     }
   }
 

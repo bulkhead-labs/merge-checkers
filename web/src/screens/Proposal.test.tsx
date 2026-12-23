@@ -558,6 +558,10 @@ describe("S-126-3 proposal enrollment invite action", () => {
       /<button[^>]*disabled=""[^>]*>Sign out and sign in with a different key<\/button>/,
     );
     expect(locked).toContain("Creating invite…");
+    expect(locked).toContain(
+      "Enrollment invite creation is in progress. Refresh, sign out and navigation are locked until it",
+    );
+    expect(locked).toContain("finishes so the one-time invite URL is not lost.");
 
     const settledStates = [
       { kind: "idle" as const },
@@ -579,6 +583,7 @@ describe("S-126-3 proposal enrollment invite action", () => {
       expect(html, state.kind).not.toMatch(
         /<button[^>]*disabled=""[^>]*>Sign out and sign in with a different key<\/button>/,
       );
+      expect(html, state.kind).not.toContain("Refresh, sign out and navigation are locked");
     }
 
     const approvalBusy = renderToStaticMarkup(

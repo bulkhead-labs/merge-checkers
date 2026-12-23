@@ -20,8 +20,9 @@ import { validatePolicyDocument, type PolicyIssue } from "./validate";
  * request_ttl_seconds blank/zero. Loaded explicit representations round-trip
  * unchanged: an explicit check kind "rule", an empty governance {} block,
  * class_paths entries with empty arrays (e.g. {"sensitive": []}) and untouched
- * approver lines (no silent trimming) are preserved. release.approvers is
- * always an array and release.aaguids preserves the loaded empty form:
+ * class-path lines (including surrounding whitespace) and approver lines (no
+ * silent trimming) are preserved. release.approvers is always an array and
+ * release.aaguids preserves the loaded empty form:
  * null/omitted stays null, [] stays [], and a non-empty list is an array.
  */
 
@@ -80,6 +81,8 @@ export interface PolicyFormState {
   class_paths: { sensitive: string; privileged: string };
   /** Class path entries present in the loaded policy, including empty arrays. */
   class_paths_present?: { sensitive: boolean; privileged: boolean };
+  /** Loaded class path values, so an untouched textarea round-trips exactly. */
+  class_paths_loaded?: { sensitive: string[]; privileged: string[] };
   repos: string;
   /** True when the loaded policy had a governance block, including an empty {}. */
   governance_present?: boolean;
@@ -243,6 +246,10 @@ export function policyToForm(policy: PolicyDocument): PolicyFormState {
     class_paths_present: {
       sensitive: policy.class_paths?.sensitive !== undefined,
       privileged: policy.class_paths?.privileged !== undefined,
+    },
+    class_paths_loaded: {
+      sensitive: [...(policy.class_paths?.sensitive ?? [])],
+      privileged: [...(policy.class_paths?.privileged ?? [])],
     },
     repos: (policy.repos ?? []).join("\n"),
     governance_present: governance !== undefined && governance !== null,
@@ -504,8 +511,8 @@ function buildPolicy(
     policy.models = models;
   }
 
-  const sensitivePaths = parseLines(form.class_paths.sensitive);
-  const privilegedPaths = parseLines(form.class_paths.privileged);
+  const sensitivePaths = classPathLines(form, "sensitive");
+  const privilegedPaths = classPathLines(form, "privileged");
   const classPaths: Record<string, string[]> = {};
   if (sensitivePaths.length > 0 || form.class_paths_present?.sensitive) {
     classPaths.sensitive = sensitivePaths;
@@ -567,6 +574,14 @@ function buildGovernance(
     return undefined;
   }
   return governance;
+}
+
+function classPathLines(form: PolicyFormState, cls: "sensitive" | "privileged"): string[] {
+  const loaded = form.class_paths_loaded?.[cls];
+  if (loaded && form.class_paths[cls] === loaded.join("\n")) {
+    return [...loaded];
+  }
+  return parseLines(form.class_paths[cls]);
 }
 
 function approverLines(form: PolicyFormState): string[] {

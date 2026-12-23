@@ -32,6 +32,12 @@ body {
   gap: 1rem;
 }
 
+.app-nav a[aria-disabled="true"] {
+  color: #6b7280;
+  text-decoration: none;
+  cursor: not-allowed;
+}
+
 .app-main {
   max-width: 64rem;
   margin: 2rem auto;

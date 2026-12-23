@@ -157,6 +157,18 @@ describe("S-125-3 policy validation parity: checks", () => {
     const noRequired = validPolicy();
     noRequired.checks[0]!.mode = "advisory";
     expectIssue(validatePolicyDocument(noRequired), "checks", "policy has no required check");
+
+    const noRequiredBadThresholds = validPolicy();
+    noRequiredBadThresholds.checks[0]!.mode = "advisory";
+    (noRequiredBadThresholds.thresholds.ordinary as { hold?: number }).hold = undefined;
+    delete (noRequiredBadThresholds.thresholds.sensitive as { pass?: number }).pass;
+    const noRequiredIssues = validatePolicyDocument(noRequiredBadThresholds);
+    expectIssue(noRequiredIssues, "checks", "policy has no required check");
+    expect(noRequiredIssues.map((issue) => issue.path)).not.toContain("thresholds.ordinary.hold");
+    expect(noRequiredIssues.map((issue) => issue.path)).not.toContain("thresholds.sensitive.pass");
+    expect(
+      noRequiredIssues.some((issue) => issue.message.includes("out of range 1..0")),
+    ).toBe(false);
   });
 
   it("mirrors rule/llm kind and config rules", () => {

@@ -134,7 +134,11 @@ export type ProposalInviteAction =
   | { type: "dismiss" }
   | { type: "reset" };
 
-/** True while an invite request is in flight; Refresh and sign-out stay disabled until it settles. */
+/**
+ * True while an invite request is in flight; Refresh, sign-out, shell navigation
+ * and shell sign-out stay disabled until it settles so the one-time 201 URL is
+ * never dropped by an unmount.
+ */
 export function proposalInviteBusy(state: ProposalInviteState): boolean {
   return state.kind === "busy";
 }
@@ -473,6 +477,12 @@ function LoadedProposal({
                 This applied key enrollment proposal can authorize one enrollment invite. The invite is shown once,
                 is never stored or logged, and expires after 15 minutes.
               </p>
+              {inviteBusy ? (
+                <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+                  Enrollment invite creation is in progress. Refresh, sign out and navigation are locked until it
+                  finishes so the one-time invite URL is not lost.
+                </p>
+              ) : null}
               <button
                 type="button"
                 className="button-primary"
@@ -540,6 +550,8 @@ export interface ProposalPageProps {
   proposalId: string;
   onUnauthorized: () => void;
   onSignOut?: () => void;
+  /** Reports whether an invite request is in flight so the app shell can lock navigation/sign-out. */
+  onInviteBusyChange?: (busy: boolean) => void;
 }
 
 export function ProposalPage({
@@ -550,6 +562,7 @@ export function ProposalPage({
   proposalId,
   onUnauthorized,
   onSignOut,
+  onInviteBusyChange,
 }: ProposalPageProps) {
   const [view, setView] = useState<ProposalView>({ kind: "loading" });
   const [busy, setBusy] = useState(false);
@@ -558,6 +571,19 @@ export function ProposalPage({
   const [invite, dispatchInvite] = useReducer(proposalInviteReducer, { kind: "idle" });
   const inviteSeq = useRef(0);
   const inviteInFlight = useRef(false);
+
+  const inviteBusy = proposalInviteBusy(invite);
+
+  useEffect(() => {
+    onInviteBusyChange?.(inviteBusy);
+  }, [inviteBusy, onInviteBusyChange]);
+
+  useEffect(
+    () => () => {
+      onInviteBusyChange?.(false);
+    },
+    [onInviteBusyChange],
+  );
 
   const load = useCallback(async () => {
     inviteSeq.current += 1;
