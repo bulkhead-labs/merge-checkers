@@ -20,6 +20,7 @@ describe("S-59-1 tiny routes", () => {
     expect(parseRoute("/enroll/github/callback")).toEqual({ kind: "enroll-callback" });
     expect(parseRoute("/keys")).toEqual({ kind: "keys" });
     expect(parseRoute("/holds")).toEqual({ kind: "holds" });
+    expect(parseRoute("/policy")).toEqual({ kind: "policy" });
     expect(parseRoute("/prs/acme/app/12")).toEqual({
       kind: "pr",
       owner: "acme",
@@ -40,6 +41,7 @@ describe("S-59-1 tiny routes", () => {
     for (const path of [
       "/nope",
       "/keys/",
+      "/policy/",
       "/prs/acme/app",
       "/prs/acme/app/0",
       "/prs/acme/app/abc",
@@ -61,6 +63,7 @@ describe("S-59-1 tiny routes", () => {
     for (const path of [
       "/keys",
       "/holds",
+      "/policy",
       "/prs/acme/app/1",
       `/release-requests/${REQUEST_ID}`,
       `/proposals/${PROPOSAL_ID}`,

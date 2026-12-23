@@ -1336,10 +1336,11 @@ type PolicyReasoningOutput struct {
 
 // PolicyReleaseRule defines model for PolicyReleaseRule.
 type PolicyReleaseRule struct {
-	Aaguids             []string `json:"aaguids"`
-	AllowInitiators     bool     `json:"allow_initiators"`
-	AllowSyncedPasskeys bool     `json:"allow_synced_passkeys"`
-	Approvers           []string `json:"approvers"`
+	// Aaguids Optional credential AAGUID allowlist; stored policies may serialize an empty allowlist as null.
+	Aaguids             *[]string `json:"aaguids"`
+	AllowInitiators     bool      `json:"allow_initiators"`
+	AllowSyncedPasskeys bool      `json:"allow_synced_passkeys"`
+	Approvers           []string  `json:"approvers"`
 
 	// RequestTtlSeconds Optional release request lifetime in seconds; omitted or zero uses the 3600 second default.
 	RequestTtlSeconds *int `json:"request_ttl_seconds,omitempty"`
@@ -1356,6 +1357,14 @@ type PolicySpendCap struct {
 type PolicyThresholds struct {
 	Hold int `json:"hold"`
 	Pass int `json:"pass"`
+}
+
+// PolicyView The org's current verified policy with its content hash and policy.version event seq.
+type PolicyView struct {
+	// Policy Mirrors engine.Policy JSON plus the optional governance block.
+	Policy     PolicyDocument `json:"policy"`
+	PolicyHash string         `json:"policy_hash"`
+	PolicySeq  int64          `json:"policy_seq"`
 }
 
 // Problem An RFC 9457 problem+json error body with a stable callers' code.
@@ -2345,6 +2354,17 @@ type ClientInterface interface {
 	// Corresponds with POST /keys/{credential_id}/revoke (the `RevokeKey` operationId).
 	RevokeKey(ctx context.Context, credentialId string, params *RevokeKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetPolicy Get the org's current verified policy
+	//
+	// Returns the latest verified policy.version event as the policy
+	// document, its content hash (policy_hash) and that event's seq
+	// (policy_seq). The fact is verified inside one read-only transaction;
+	// a missing or tampered fact is 500 chain_invalid, and an org with no
+	// policy.version is 404 not_found. Responses are Cache-Control: no-store.
+	//
+	// Corresponds with GET /policy (the `GetPolicy` operationId).
+	GetPolicy(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListProposals List proposals
 	//
 	// Lists proposals newest first with cursor paging.
@@ -2874,6 +2894,27 @@ func (c *Client) ListKeys(ctx context.Context, reqEditors ...RequestEditorFn) (*
 // Corresponds with POST /keys/{credential_id}/revoke (the `RevokeKey` operationId).
 func (c *Client) RevokeKey(ctx context.Context, credentialId string, params *RevokeKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRevokeKeyRequest(c.Server, credentialId, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetPolicy Get the org's current verified policy
+//
+// Returns the latest verified policy.version event as the policy
+// document, its content hash (policy_hash) and that event's seq
+// (policy_seq). The fact is verified inside one read-only transaction;
+// a missing or tampered fact is 500 chain_invalid, and an org with no
+// policy.version is 404 not_found. Responses are Cache-Control: no-store.
+//
+// Corresponds with GET /policy (the `GetPolicy` operationId).
+func (c *Client) GetPolicy(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetPolicyRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -3794,6 +3835,33 @@ func NewRevokeKeyRequest(server string, credentialId string, params *RevokeKeyPa
 	return req, nil
 }
 
+// NewGetPolicyRequest constructs an http.Request for the GetPolicy method
+func NewGetPolicyRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/policy"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListProposalsRequest constructs an http.Request for the ListProposals method
 func NewListProposalsRequest(server string, params *ListProposalsParams) (*http.Request, error) {
 	var err error
@@ -4664,6 +4732,19 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /keys/{credential_id}/revoke (the `RevokeKey` operationId).
 	RevokeKeyWithResponse(ctx context.Context, credentialId string, params *RevokeKeyParams, reqEditors ...RequestEditorFn) (*RevokeKeyResponse, error)
 
+	// GetPolicyWithResponse Get the org's current verified policy
+	//
+	// Returns the latest verified policy.version event as the policy
+	// document, its content hash (policy_hash) and that event's seq
+	// (policy_seq). The fact is verified inside one read-only transaction;
+	// a missing or tampered fact is 500 chain_invalid, and an org with no
+	// policy.version is 404 not_found. Responses are Cache-Control: no-store.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /policy (the `GetPolicy` operationId).
+	GetPolicyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetPolicyResponse, error)
+
 	// ListProposalsWithResponse List proposals
 	//
 	// Lists proposals newest first with cursor paging.
@@ -5397,6 +5478,54 @@ func (r RevokeKeyResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r RevokeKeyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetPolicyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PolicyView
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetPolicyResponse) GetJSON200() *PolicyView {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetPolicyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetPolicyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetPolicyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetPolicyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetPolicyResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -6279,6 +6408,25 @@ func (c *ClientWithResponses) RevokeKeyWithResponse(ctx context.Context, credent
 	return ParseRevokeKeyResponse(rsp)
 }
 
+// GetPolicyWithResponse Get the org's current verified policy
+//
+// Returns the latest verified policy.version event as the policy
+// document, its content hash (policy_hash) and that event's seq
+// (policy_seq). The fact is verified inside one read-only transaction;
+// a missing or tampered fact is 500 chain_invalid, and an org with no
+// policy.version is 404 not_found. Responses are Cache-Control: no-store.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /policy (the `GetPolicy` operationId).
+func (c *ClientWithResponses) GetPolicyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetPolicyResponse, error) {
+	rsp, err := c.GetPolicy(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetPolicyResponse(rsp)
+}
+
 // ListProposalsWithResponse List proposals
 //
 // Lists proposals newest first with cursor paging.
@@ -6951,6 +7099,39 @@ func ParseRevokeKeyResponse(rsp *http.Response) (*RevokeKeyResponse, error) {
 	return response, nil
 }
 
+// ParseGetPolicyResponse parses an HTTP response from a GetPolicyWithResponse call
+func ParseGetPolicyResponse(rsp *http.Response) (*GetPolicyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetPolicyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PolicyView
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListProposalsResponse parses an HTTP response from a ListProposalsWithResponse call
 func ParseListProposalsResponse(rsp *http.Response) (*ListProposalsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -7392,6 +7573,9 @@ type ServerInterface interface {
 	// RevokeKey Request revocation of an enrolled key
 	// (POST /keys/{credential_id}/revoke)
 	RevokeKey(w http.ResponseWriter, r *http.Request, credentialId string, params RevokeKeyParams)
+	// GetPolicy Get the org's current verified policy
+	// (GET /policy)
+	GetPolicy(w http.ResponseWriter, r *http.Request)
 	// ListProposals List proposals
 	// (GET /proposals)
 	ListProposals(w http.ResponseWriter, r *http.Request, params ListProposalsParams)
@@ -7874,6 +8058,20 @@ func (siw *ServerInterfaceWrapper) RevokeKey(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RevokeKey(w, r, credentialId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetPolicy operation middleware
+func (siw *ServerInterfaceWrapper) GetPolicy(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPolicy(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8534,6 +8732,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/proposals", wrapper.CreateProposal)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/proposals/{proposal_id}", wrapper.GetProposal)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/proposals/{proposal_id}/approve", wrapper.ApproveProposal)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/policy", wrapper.GetPolicy)
 
 	return m
 }
