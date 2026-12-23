@@ -96,7 +96,7 @@ var initManifestFormTemplate = template.Must(template.New("manifest-form").Parse
 <input type="hidden" name="manifest" value="{{.Manifest}}">
 <button type="submit">Create GitHub App</button>
 </form>
-<script>document.forms[0].submit();</script>
+<script nonce="{{.Nonce}}">document.forms[0].submit();</script>
 </body>
 </html>
 `))
@@ -500,6 +500,13 @@ func prepareInitSecretsDir(dir string) error {
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return errors.New("secrets directory is not a directory")
 	}
+	if info.Mode().Perm() != 0o700 {
+		return errors.New("secrets directory must be mode 0700")
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(st.Uid) != os.Geteuid() {
+		return errors.New("secrets directory must be owned by the current user")
+	}
 	return nil
 }
 
@@ -631,6 +638,12 @@ func runInitManifestFlow(ctx context.Context, org, origin, webBase string, timeo
 	}
 	state := base64.RawURLEncoding.EncodeToString(stateRaw)
 	action := webBase + "/organizations/" + url.PathEscape(org) + "/settings/apps/new?state=" + url.QueryEscape(state)
+	actionURL, err := url.Parse(action)
+	if err != nil || actionURL.Scheme == "" || actionURL.Host == "" {
+		_ = listener.Close()
+		return "", errors.New("could not determine the manifest form origin")
+	}
+	formActionOrigin := actionURL.Scheme + "://" + actionURL.Host
 
 	callbackCh := make(chan string, 1)
 	var mu sync.Mutex
@@ -641,14 +654,23 @@ func runInitManifestFlow(ctx context.Context, org, origin, webBase string, timeo
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		nonceRaw := make([]byte, 16)
+		if _, err := rand.Read(nonceRaw); err != nil {
+			http.Error(w, "could not render form", http.StatusInternalServerError)
+			return
+		}
+		nonce := base64.RawURLEncoding.EncodeToString(nonceRaw)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", fmt.Sprintf("default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action %s; script-src 'nonce-%s'", formActionOrigin, nonce))
 		var b strings.Builder
 		if err := initManifestFormTemplate.Execute(&b, struct {
 			Action   string
 			Manifest string
-		}{Action: action, Manifest: string(manifestJSON)}); err != nil {
+			Nonce    string
+		}{Action: action, Manifest: string(manifestJSON), Nonce: nonce}); err != nil {
 			http.Error(w, "could not render form", http.StatusInternalServerError)
 			return
 		}
@@ -681,6 +703,8 @@ func runInitManifestFlow(ctx context.Context, org, origin, webBase string, timeo
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, initManifestCallbackDone)
 		if flusher, ok := w.(http.Flusher); ok {
@@ -720,6 +744,16 @@ func sealInitSecrets(dir string, signerSealer, appSealer sopsage.Sealer, conv *g
 	if err := ensureInitSecretsAbsent(dir); err != nil {
 		return err
 	}
+	rollback := func(cause error, services ...secrets.Service) error {
+		errs := []error{cause}
+		for _, svc := range services {
+			path := filepath.Join(dir, svc.FileName())
+			if rmErr := os.Remove(path); rmErr != nil && !os.IsNotExist(rmErr) {
+				errs = append(errs, fmt.Errorf("rollback %s: %w", svc.FileName(), rmErr))
+			}
+		}
+		return errors.Join(errs...)
+	}
 	pem := conv.PEM.Bytes()
 	defer clear(pem)
 	webhook := conv.WebhookSecret.Bytes()
@@ -730,17 +764,16 @@ func sealInitSecrets(dir string, signerSealer, appSealer sopsage.Sealer, conv *g
 	if err := initGithubSealOne(signerSealer, secrets.Signer, map[string][]byte{
 		secrets.AppPrivateKey: pem,
 	}); err != nil {
-		return fmt.Errorf("seal signer secrets: %w", err)
+		return rollback(fmt.Errorf("seal signer secrets: %w", err), secrets.Signer)
 	}
 	if err := initGithubSealOne(appSealer, secrets.App, map[string][]byte{
 		secrets.GitHubWebhookSecret:     webhook,
 		secrets.GitHubOAuthClientID:     clientID,
 		secrets.GitHubOAuthClientSecret: oauthSecret,
 	}); err != nil {
-		if rmErr := os.Remove(filepath.Join(dir, secrets.Signer.FileName())); rmErr != nil && !os.IsNotExist(rmErr) {
-			return errors.New("seal app secrets failed and the signer rollback failed")
-		}
-		return fmt.Errorf("seal app secrets: %w", err)
+		// A late write failure can leave app.sops.yaml behind even though the
+		// sealer returned an error, so remove both files created by this run.
+		return rollback(fmt.Errorf("seal app secrets: %w", err), secrets.App, secrets.Signer)
 	}
 	return nil
 }
@@ -838,7 +871,7 @@ func verifyInitInstallation(ctx context.Context, appClient *gh.AppClient, conv *
 	if account == nil || !strings.EqualFold(account.GetLogin(), org) {
 		return errors.New("the App installation is not on the organization")
 	}
-	if typ := account.GetType(); typ != "" && !strings.EqualFold(typ, "Organization") {
+	if !strings.EqualFold(account.GetType(), "Organization") {
 		return errors.New("the App installation is not on an organization")
 	}
 	if !inst.GetSuspendedAt().Time.IsZero() {
@@ -904,7 +937,10 @@ func initDoctorPermissions() map[string]string {
 }
 
 // initDoctorTokens mints short-lived in-memory installation tokens for the
-// advisory review. No token is stored or persisted.
+// advisory review. No token is stored or persisted. Each advisory repository
+// mints about two installation tokens (one for branch discovery and one for
+// doctor.Run), bounded by initGithubMaxRepos, so large organizations can be
+// slower or hit GitHub rate limits.
 type initDoctorTokens struct {
 	api       *gh.Client
 	appClient *gh.AppClient
@@ -947,9 +983,9 @@ func (s initDoctorTokens) readClient(ctx context.Context, installationID int64) 
 	if value == "" {
 		return nil, nil, errors.New("empty temporary installation token")
 	}
+	// value is an immutable Go string and cannot be zeroed here; the
+	// InstallationClient keeps a clearable byte copy that cleanup zeroes.
 	ic, err := s.api.InstallationClient(value)
-	rawCopy := []byte(value)
-	clear(rawCopy)
 	if err != nil {
 		return nil, nil, err
 	}

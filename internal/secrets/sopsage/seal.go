@@ -168,7 +168,11 @@ func (s Sealer) seal(svc secrets.Service, incoming map[string][]byte, merge bool
 	return nil
 }
 
-func writeAtomic(dir, name string, data []byte, replace bool) error {
+// writeAtomicDirSync is a test seam for injecting a directory fsync failure
+// after the target has been published. Production always calls os.File.Sync.
+var writeAtomicDirSync = func(d *os.File) error { return d.Sync() }
+
+func writeAtomic(dir, name string, data []byte, replace bool) (err error) {
 	if dir == "" {
 		return errors.New("secrets: empty directory")
 	}
@@ -188,11 +192,23 @@ func writeAtomic(dir, name string, data []byte, replace bool) error {
 		return err
 	}
 	tmpName := tmp.Name()
+	target := filepath.Join(dir, name)
 	done := false
+	createdTarget := false
 	defer func() {
-		if !done {
-			_ = tmp.Close()
-			_ = os.Remove(tmpName)
+		if done {
+			return
+		}
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		if createdTarget {
+			if rmErr := os.Remove(target); rmErr != nil && !os.IsNotExist(rmErr) {
+				if err == nil {
+					err = rmErr
+				} else {
+					err = errors.Join(err, rmErr)
+				}
+			}
 		}
 	}()
 	if err := tmp.Chmod(0o600); err != nil {
@@ -207,7 +223,15 @@ func writeAtomic(dir, name string, data []byte, replace bool) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	target := filepath.Join(dir, name)
+	// Open the directory before publishing so a failure there cannot leave a
+	// newly linked target behind. On create-only failures after publication
+	// (temp removal or directory fsync), the deferred cleanup unlinks the
+	// target it just created. An existing target being replaced is not unlinked.
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
 	if replace {
 		if err := os.Rename(tmpName, target); err != nil {
 			return err
@@ -216,15 +240,14 @@ func writeAtomic(dir, name string, data []byte, replace bool) error {
 		if err := os.Link(tmpName, target); err != nil {
 			return err
 		}
+		createdTarget = true
 		if err := os.Remove(tmpName); err != nil {
 			return err
 		}
 	}
-	done = true
-	d, err := os.Open(dir)
-	if err != nil {
+	if err := writeAtomicDirSync(d); err != nil {
 		return err
 	}
-	defer d.Close()
-	return d.Sync()
+	done = true
+	return nil
 }

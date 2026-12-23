@@ -378,3 +378,44 @@ func TestS_130_ConvertAppManifestStrictAndRedacted(t *testing.T) {
 		}
 	}
 }
+
+func TestS_130_SecretBytesUnmarshalJSONAndClear(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"plain", `"super-secret-value"`, "super-secret-value"},
+		{"newlines", `"line1\nline2"`, "line1\nline2"},
+		{"quotes-and-slashes", `"quote\"slash\\solidus\/"`, "quote\"slash\\solidus/"},
+		{"escaped-controls", `"control\b\f\r\t"`, "control\b\f\r\t"},
+		{"unicode", `"\u0041\u00e9\ud83d\ude00"`, "Aé😀"},
+		{"empty-string", `""`, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var s gh.SecretBytes
+			if err := json.Unmarshal([]byte(tc.raw), &s); err != nil {
+				t.Fatalf("unmarshal %s: %v", tc.raw, err)
+			}
+			got := s.Bytes()
+			if string(got) != tc.want {
+				t.Errorf("decoded = %q, want %q", got, tc.want)
+			}
+			clear(got)
+			if s.Len() != len(tc.want) {
+				t.Errorf("Len = %d, want %d", s.Len(), len(tc.want))
+			}
+			s.Clear()
+			if s.Len() != 0 || len(s.Bytes()) != 0 {
+				t.Errorf("Clear left data: len=%d", s.Len())
+			}
+		})
+	}
+	for _, raw := range []string{`null`, `123`, `{"a":1}`, `"bad\q"`, `"unterminated`, `"" trailing`} {
+		var s gh.SecretBytes
+		if err := json.Unmarshal([]byte(raw), &s); err == nil {
+			t.Errorf("invalid secret JSON %q accepted", raw)
+		}
+	}
+}

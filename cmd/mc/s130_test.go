@@ -208,6 +208,28 @@ func s130StartManifest(t *testing.T, e *s130Env, run *s130Run) s130ManifestFlow 
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("local manifest form status = %d", resp.StatusCode)
 	}
+	if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("local manifest form Cache-Control = %q, want no-store", got)
+	}
+	if got := resp.Header.Get("X-Frame-Options"); got != "DENY" {
+		t.Errorf("local manifest form X-Frame-Options = %q, want DENY", got)
+	}
+	if got := resp.Header.Get("Referrer-Policy"); got != "no-referrer" {
+		t.Errorf("local manifest form Referrer-Policy = %q, want no-referrer", got)
+	}
+	csp := resp.Header.Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'none'", "base-uri 'none'", "frame-ancestors 'none'", "form-action " + e.env.URL, "script-src 'nonce-"} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("local manifest form CSP = %q, missing %q", csp, want)
+		}
+	}
+	nonceMatch := regexp.MustCompile(`<script nonce="([^"]+)">`).FindStringSubmatch(string(page))
+	if nonceMatch == nil {
+		t.Fatalf("local manifest form missing script nonce:\n%s", page)
+	}
+	if !strings.Contains(csp, "script-src 'nonce-"+nonceMatch[1]+"'") {
+		t.Errorf("local manifest form CSP = %q, nonce does not match page nonce %q", csp, nonceMatch[1])
+	}
 	actionMatch := regexp.MustCompile(`action="([^"]*)"`).FindStringSubmatch(string(page))
 	manifestMatch := regexp.MustCompile(`name="manifest" value="([^"]*)"`).FindStringSubmatch(string(page))
 	if actionMatch == nil || manifestMatch == nil {
@@ -300,6 +322,16 @@ func (f s130ManifestFlow) sendCallback(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("callback status = %d body=%s", resp.StatusCode, body)
+	}
+	for header, want := range map[string]string{
+		"Cache-Control":           "no-store",
+		"X-Frame-Options":         "DENY",
+		"Referrer-Policy":         "no-referrer",
+		"Content-Security-Policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+	} {
+		if got := resp.Header.Get(header); got != want {
+			t.Errorf("callback %s = %q, want %q", header, got, want)
+		}
 	}
 }
 
@@ -517,6 +549,13 @@ func TestS_127_5_InitGithubManifestSealInstallHintAndAdvisory(t *testing.T) {
 	if len(signerOnly) != 0 {
 		t.Error("signer bundle unexpectedly has the webhook secret")
 	}
+	// Cross-identity decryption must fail between the two SOPS bundles.
+	if bundle, err := sopsage.Load(e.secretsDir, secrets.App, e.signerID.Identities); !errors.Is(err, secrets.ErrDecrypt) || bundle != nil {
+		t.Errorf("signer identity decrypted app.sops.yaml: bundle=%v err=%v", bundle, err)
+	}
+	if bundle, err := sopsage.Load(e.secretsDir, secrets.Signer, e.appID.Identities); !errors.Is(err, secrets.ErrDecrypt) || bundle != nil {
+		t.Errorf("app identity decrypted signer.sops.yaml: bundle=%v err=%v", bundle, err)
+	}
 
 	// Advisory report is read-only, includes discovered release branch and main protection.
 	if !strings.Contains(stderr, "advisory_review: read-only protection review") {
@@ -615,6 +654,16 @@ func TestS_127_6_NoAdminFlowAndInstallVerifyRefusals(t *testing.T) {
 			conv := gh.ManifestConversion{ID: a.ID, Slug: a.Slug}
 			if err := verifyInitInstallation(ctx, appClient, &conv, ginst, nil, nil, false, "acme"); err != nil {
 				t.Fatalf("valid installation refused: %v", err)
+			}
+			for _, accountType := range []string{"", "User"} {
+				badAccount := *ginst.Account
+				typ := accountType
+				badAccount.Type = &typ
+				badInstall := *ginst
+				badInstall.Account = &badAccount
+				if err := verifyInitInstallation(ctx, appClient, &conv, &badInstall, nil, nil, false, "acme"); err == nil || !strings.Contains(err.Error(), "not on an organization") {
+					t.Errorf("account type %q: err=%v, want organization refusal", accountType, err)
+				}
 			}
 			return a
 		}
@@ -808,6 +857,72 @@ func TestS_127_7_BadCallbackAndTimeoutConversionFailureAndPartialSeal(t *testing
 		}
 		if _, err := os.Lstat(e.hintPath); !os.IsNotExist(err) {
 			t.Error("hint written after partial seal failure")
+		}
+	})
+
+	t.Run("late seal failures after target creation roll back every created file", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			fail secrets.Service
+			want string
+		}{
+			{"late signer write failure", secrets.Signer, "seal signer secrets"},
+			{"late app write failure", secrets.App, "seal app secrets"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				e := s130NewEnv(t, "team", []string{"app"}, false)
+				oldSeal := initGithubSealOne
+				t.Cleanup(func() { initGithubSealOne = oldSeal })
+				initGithubSealOne = func(sealer sopsage.Sealer, svc secrets.Service, values map[string][]byte) error {
+					if err := oldSeal(sealer, svc, values); err != nil {
+						return err
+					}
+					if svc == tc.fail {
+						return errors.New("injected late seal failure after write")
+					}
+					return nil
+				}
+				run := s130StartCLI(e.args("--manifest-timeout", "5"))
+				flow := s130StartManifest(t, e, run)
+				flow.sendCallback(t)
+				code := run.waitDone(t, 10*time.Second)
+				if code != 1 || !strings.Contains(run.stderr.String(), tc.want) {
+					t.Errorf("exit=%d stderr=%s", code, run.stderr.String())
+				}
+				for _, name := range []string{secrets.Signer.FileName(), secrets.App.FileName()} {
+					if _, err := os.Lstat(filepath.Join(e.secretsDir, name)); !os.IsNotExist(err) {
+						t.Errorf("late seal failure left %s behind", name)
+					}
+				}
+				if _, err := os.Lstat(e.hintPath); !os.IsNotExist(err) {
+					t.Error("hint written after late seal failure")
+				}
+			})
+		}
+	})
+
+	t.Run("existing secrets directory must be private and owned by the user", func(t *testing.T) {
+		for _, mode := range []os.FileMode{0o755, 0o770} {
+			e := s130NewEnv(t, "team", []string{"app"}, false)
+			if err := os.MkdirAll(e.secretsDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(e.secretsDir, mode); err != nil {
+				t.Fatal(err)
+			}
+			var out, errOut bytes.Buffer
+			code := run(append([]string{"init", "github"}, e.args("--manifest-timeout", "1")...), &out, &errOut)
+			if code != 1 || out.Len() != 0 || !strings.Contains(errOut.String(), "mode 0700") {
+				t.Errorf("secrets dir mode %o: code=%d out=%q err=%q", mode, code, out.String(), errOut.String())
+			}
+			if strings.Contains(errOut.String(), "manifest_url=") {
+				t.Errorf("secrets dir mode %o: flow started despite refusal", mode)
+			}
+			for _, name := range []string{secrets.Signer.FileName(), secrets.App.FileName()} {
+				if _, err := os.Lstat(filepath.Join(e.secretsDir, name)); !os.IsNotExist(err) {
+					t.Errorf("secrets dir mode %o: wrote %s", mode, name)
+				}
+			}
 		}
 	})
 
