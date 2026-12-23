@@ -104,7 +104,7 @@ describe("S-59-1 app shell and public/protected routing", () => {
     expect(proposal).not.toContain("not-built");
   });
 
-  it("shows the Holds, PRs and Policy navigation links and redirects home to /holds", () => {
+  it("shows the Holds, PRs, Policy and Posture navigation links and redirects home to /holds", () => {
     const html = renderToStaticMarkup(<App initialPath="/keys" initialSession={session} />);
     expect(html).toContain('href="/holds"');
     expect(html).toContain("Holds");
@@ -112,6 +112,8 @@ describe("S-59-1 app shell and public/protected routing", () => {
     expect(html).toContain("PRs");
     expect(html).toContain('href="/policy"');
     expect(html).toContain("Policy");
+    expect(html).toContain('href="/posture"');
+    expect(html).toContain("Posture");
     const home = renderToStaticMarkup(<App initialPath="/" initialSession={session} />);
     expect(home).toContain("Redirecting…");
   });
@@ -126,6 +128,17 @@ describe("S-59-1 app shell and public/protected routing", () => {
     const signedOut = renderToStaticMarkup(<App initialPath="/prs" initialSession={null} />);
     expect(signedOut).toContain('data-testid="sign-in-button"');
     expect(signedOut).not.toContain('data-testid="prs-table"');
+  });
+
+  it("renders the protected Posture route and gates it behind sign-in", () => {
+    const signedIn = renderToStaticMarkup(<App initialPath="/posture" initialSession={session} />);
+    expect(signedIn).toContain('data-testid="posture"');
+    expect(signedIn).toContain("Loading posture");
+    expect(signedIn).not.toContain("not-built");
+
+    const signedOut = renderToStaticMarkup(<App initialPath="/posture" initialSession={null} />);
+    expect(signedOut).toContain('data-testid="sign-in-button"');
+    expect(signedOut).not.toContain('data-testid="posture-checks"');
   });
 
   it("never renders the invite token from the fragment or attributes", () => {

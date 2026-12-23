@@ -860,6 +860,12 @@ paths.
 - The UI `/policy` read view shows all sections, policy hash/seq and the
   existing proposals list (linking to `/proposals/{proposal_id}`); prompts
   and base URLs are rendered as plain text only.
+- The UI `/posture` view also reads `getPolicy` for policy-derived posture
+  (gated repositories, checks and model/vendor mapping, thresholds, class
+  paths, raw release/governance values, sorted model cards) and explicitly
+  marks drift, doctor host findings and jurisdiction/compliance provider
+  checks unavailable / not yet implemented (follow-up #127); it adds no API
+  change.
 
 ### Index and queries
 
