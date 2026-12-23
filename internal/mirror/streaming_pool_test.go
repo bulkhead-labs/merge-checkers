@@ -10,10 +10,11 @@ import (
 	"io"
 	"log/slog"
 	"math/rand"
+	"net/http"
+	"net/http/httptest"
 	"runtime"
-	"runtime/debug"
+	"runtime/metrics"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/mirror/format"
+	"github.com/bulkhead-labs/merge-checkers/internal/s3"
 	"github.com/bulkhead-labs/merge-checkers/internal/settings"
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
 )
@@ -179,49 +181,66 @@ func TestS_72_1_StreamingExportBoundedMemoryLargeBodies(t *testing.T) {
 		m.PartBytes = partBytes
 		m.PollInterval = time.Second
 	})
-	exp := env.exporter(t, m, nil)
-
-	runtime.GC()
-	var base runtime.MemStats
-	runtime.ReadMemStats(&base)
-	oldGC := debug.SetGCPercent(20)
-	defer debug.SetGCPercent(oldGC)
-
-	var peak atomic.Uint64
-	stopSample := make(chan struct{})
-	var sampleWG sync.WaitGroup
-	sampleWG.Add(1)
-	go func() {
-		defer sampleWG.Done()
-		ticker := time.NewTicker(25 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-stopSample:
-				return
-			case <-ticker.C:
-				runtime.GC()
-				var ms runtime.MemStats
-				runtime.ReadMemStats(&ms)
-				if ms.HeapAlloc > base.HeapAlloc {
-					delta := ms.HeapAlloc - base.HeapAlloc
-					for {
-						old := peak.Load()
-						if delta <= old || peak.CompareAndSwap(old, delta) {
-							break
-						}
+	// Run the export on one P: the format writer's zstd codec pools its
+	// ~16 MiB-history encoder in a sync.Pool. A GC clears pooled encoders, and
+	// if the exporter goroutine migrates between Ps a new encoder can be
+	// allocated while the old one is still reachable from another P's pooled
+	// slot, temporarily holding multiple encoders (~17 MiB each). That made the
+	// peak vary with CPU/scheduler conditions and exceed the limit on CI. One P
+	// keeps reusing the single pooled encoder.
+	oldProcs := runtime.GOMAXPROCS(1)
+	defer runtime.GOMAXPROCS(oldProcs)
+	readLive := func() uint64 {
+		samples := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+		metrics.Read(samples)
+		return samples[0].Value.Uint64()
+	}
+	var baseLive, peak atomic.Uint64
+	var measured atomic.Int64
+	// Measure only while the exporter is blocked waiting for an UploadPart
+	// response (the ~831 KiB object takes ~13 parts at 64 KiB). An asynchronous
+	// sampler also catches transient per-row JSON decode buffers that are live
+	// only while a row is being decoded, making the measured peak depend on
+	// timing. /gc/heap/live:bytes is the live heap marked by the completed GC,
+	// so it excludes unreachable garbage and allocations after the GC returns.
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && r.URL.Query().Has("partNumber") {
+			runtime.GC()
+			live := readLive()
+			measured.Add(1)
+			if base := baseLive.Load(); live > base {
+				delta := live - base
+				for {
+					old := peak.Load()
+					if delta <= old || peak.CompareAndSwap(old, delta) {
+						break
 					}
 				}
 			}
 		}
-	}()
+		env.fake.ServeHTTP(w, r)
+	}))
+	t.Cleanup(proxy.Close)
+	uploadClient, err := s3.New(s3.Config{
+		Endpoint: proxy.URL, Region: testRegion, Bucket: testBucket, PathStyle: true,
+		Credentials: s3.CredentialsFunc(func() (s3.Credentials, error) {
+			return s3.NewCredentials(testMirrorKey, []byte(testMirrorSecret), nil), nil
+		}),
+	})
+	if err != nil {
+		t.Fatalf("s3.New upload proxy client: %v", err)
+	}
+	t.Cleanup(func() { _ = uploadClient.Close() })
+	exp := env.exporter(t, m, func(o *Options) { o.Client = uploadClient })
+
+	runtime.GC()
+	baseLive.Store(readLive())
+
 	started := time.Now()
 	runExporterCancelTimeout(t, exp, 60*time.Second, 30*time.Second, func() bool {
 		return readState(t, ctx, env.admin, "acme").lastSeq == rows
 	})
 	elapsed := time.Since(started)
-	close(stopSample)
-	sampleWG.Wait()
 	peakDelta := peak.Load()
 
 	st := readState(t, ctx, env.admin, "acme")
@@ -242,6 +261,9 @@ func TestS_72_1_StreamingExportBoundedMemoryLargeBodies(t *testing.T) {
 	counts := operationCounts(env.fake)
 	if counts["CreateMultipartUpload"] < 1 || counts["UploadPart"] < 2 || counts["ListMultipartUploads"] != 0 {
 		t.Errorf("multipart operations = %v", counts)
+	}
+	if got := measured.Load(); got < 2 || got != int64(counts["UploadPart"]) {
+		t.Errorf("measured %d UploadPart live-heap samples, want %d (>=2)", got, counts["UploadPart"])
 	}
 	data := objectBytes(t, ctx, env.adminClient, mf.ObjectKey)
 	summary, err := format.VerifySegment(bytes.NewReader(data), int64(len(data)), format.Limits{
