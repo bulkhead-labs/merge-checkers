@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { EventRecord } from "../api/client";
+import { FlowError, type EventsPageResult } from "../auth/flows";
 import { TEST_IDS } from "../testids";
 import {
   AUDIT_PAGE_SIZE,
@@ -8,13 +9,18 @@ import {
   AuditScreen,
   CHAIN_INVALID_MESSAGE,
   formatEventPayload,
+  handleAuditFailure,
   initialPageQuery,
   maxEventSeq,
+  maxHead,
+  mergeAuditPage,
   mergeEvents,
   minEventSeq,
   newerPageQuery,
+  normalizeHead,
   olderPageQuery,
   PAYLOAD_DISPLAY_LIMIT,
+  replaceWithNewestPage,
 } from "./Audit";
 
 function event(seq: number, overrides: Partial<EventRecord> = {}): EventRecord {
@@ -40,6 +46,15 @@ function eventsInRange(start: number, end: number): EventRecord[] {
     out.push(event(seq));
   }
   return out;
+}
+
+function pageFor(events: EventRecord[], head: number, more = false): EventsPageResult {
+  return {
+    events,
+    nextAfter: events.length > 0 ? events[events.length - 1]!.seq : 0,
+    head,
+    more,
+  };
 }
 
 describe("S-124-3 Audit screen", () => {
@@ -99,9 +114,9 @@ describe("S-124-3 Audit screen", () => {
     expect(html).toContain("Payload");
     expect(html).toContain("&quot;status&quot;: &quot;held&quot;");
 
-    // Partial chain indicator is truthful and points at mc audit verify.
+    // Partial chain indicator reports loaded count/contiguity and points at mc audit verify.
     expect(html).toContain("Rows shown verified by the server against the hash chain");
-    expect(html).toContain("seq 51–150 of head #150");
+    expect(html).toContain("loaded rows are contiguous seq 51–150; 100 of head #150 loaded");
     expect(html).toContain("full-log verification: mc audit verify");
     expect(html).not.toContain("Full log loaded");
   });
@@ -143,7 +158,8 @@ describe("S-124-3 Audit screen", () => {
       />,
     );
     expect(gap).not.toContain("Full log loaded");
-    expect(gap).toContain("seq 1–4 of head #4");
+    expect(gap).toContain("loaded rows are not contiguous; 3 rows loaded of head #4");
+    expect(gap).not.toContain("seq 1–4");
   });
 
   it("shows busy button states and chain_invalid failure indicator", () => {
@@ -304,6 +320,29 @@ describe("S-124-3 Audit screen", () => {
     expect(formatEventPayload(undefined)).toEqual({ text: "—", truncated: false });
   });
 
+  it("caps payload display at 8 KiB of UTF-8 bytes without splitting code points", () => {
+    const marker = "\n… [truncated for display]";
+    const emoji = formatEventPayload("😀".repeat(PAYLOAD_DISPLAY_LIMIT));
+    expect(emoji.truncated).toBe(true);
+    expect(emoji.text.endsWith(marker)).toBe(true);
+    const emojiBody = emoji.text.slice(0, -marker.length);
+    const emojiBytes = new TextEncoder().encode(emojiBody).length;
+    expect(emojiBytes).toBeLessThanOrEqual(PAYLOAD_DISPLAY_LIMIT);
+    expect(emojiBytes).toBeGreaterThan(PAYLOAD_DISPLAY_LIMIT - 4);
+    // No lone surrogate from a split UTF-16 pair.
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(emojiBody)).toBe(
+      false,
+    );
+
+    const accent = formatEventPayload({ big: "é".repeat(PAYLOAD_DISPLAY_LIMIT) });
+    expect(accent.truncated).toBe(true);
+    const accentBody = accent.text.slice(0, -marker.length);
+    expect(new TextEncoder().encode(accentBody).length).toBeLessThanOrEqual(
+      PAYLOAD_DISPLAY_LIMIT,
+    );
+    expect(accentBody).not.toContain("\uFFFD");
+  });
+
   it("handles missing or partial event fields without crashing", () => {
     const partial = {
       seq: 4,
@@ -323,7 +362,7 @@ describe("S-124-3 Audit screen", () => {
     expect(html).toContain(`data-testid="${TEST_IDS.auditTable}"`);
     expect(html).toContain(">4</td>");
     expect(html).toContain("—");
-    expect(html).toContain("seq 4–4 of head #4");
+    expect(html).toContain("loaded rows are contiguous seq 4; 1 of head #4 loaded");
   });
 
   it("computes newest, older and newer page queries and merges by seq", () => {
@@ -350,6 +389,81 @@ describe("S-124-3 Audit screen", () => {
     expect(maxEventSeq(merged)).toBe(3);
     expect(minEventSeq([])).toBeNull();
     expect(maxEventSeq([])).toBeNull();
+
+    expect(normalizeHead(Number.NaN)).toBe(0);
+    expect(normalizeHead(-4)).toBe(0);
+    expect(normalizeHead(12.9)).toBe(12);
+    expect(maxHead(0, Number.NaN, 150, 300)).toBe(300);
+  });
+
+  it("replaces rows on refresh so >100 new events cannot leave an unfillable gap", () => {
+    const previous = { events: eventsInRange(51, 150), head: 150 };
+    const refreshed = replaceWithNewestPage(previous, 300, pageFor(eventsInRange(201, 300), 300));
+    expect(refreshed.head).toBe(300);
+    expect(refreshed.events!.map((row) => row.seq)).toEqual(
+      eventsInRange(201, 300).map((row) => row.seq),
+    );
+    // The old 51–150 rows are replaced, so there is no 151–200 hole inside the rows.
+    expect(refreshed.events!.some((row) => row.seq <= 150)).toBe(false);
+    expect(auditChainStatus(refreshed.events!, refreshed.head).text).toContain(
+      "loaded rows are contiguous seq 201–300; 100 of head #300 loaded",
+    );
+
+    // Load older walks below the new first seq and fills toward 1 without a gap.
+    const query = olderPageQuery(minEventSeq(refreshed.events!)!);
+    expect(query).toEqual({ after: 100, limit: 100 });
+    const filled = mergeAuditPage(refreshed, pageFor(eventsInRange(101, 200), 300));
+    expect(minEventSeq(filled.events!)).toBe(101);
+    expect(maxEventSeq(filled.events!)).toBe(300);
+    expect(filled.events!.map((row) => row.seq)).toEqual(
+      eventsInRange(101, 300).map((row) => row.seq),
+    );
+    const complete = mergeAuditPage(filled, pageFor(eventsInRange(1, 100), 300));
+    expect(auditChainStatus(complete.events!, complete.head).kind).toBe("full");
+  });
+
+  it("merges older/newer pages in seq order, dedupes overlaps and advances head", () => {
+    const base = { events: eventsInRange(51, 150), head: 150 };
+    const older = mergeAuditPage(base, pageFor(eventsInRange(1, 50), 150));
+    expect(older.events!.map((row) => row.seq)).toEqual(
+      eventsInRange(1, 150).map((row) => row.seq),
+    );
+
+    const newer = mergeAuditPage(older, pageFor(eventsInRange(151, 250), 300, true));
+    expect(newer.head).toBe(300);
+    expect(newer.events!.map((row) => row.seq)).toEqual(
+      eventsInRange(1, 250).map((row) => row.seq),
+    );
+    const behind = auditChainStatus(newer.events!, newer.head);
+    expect(behind.kind).toBe("partial");
+    expect(behind.text).toContain("loaded rows are contiguous seq 1–250; 250 of head #300 loaded");
+
+    // Overlapping incoming rows replace/dedupe and keep ascending order.
+    const overlap = mergeAuditPage(newer, pageFor(eventsInRange(240, 250), 300));
+    expect(overlap.events!.map((row) => row.seq)).toEqual(
+      eventsInRange(1, 250).map((row) => row.seq),
+    );
+    const complete = mergeAuditPage(overlap, pageFor(eventsInRange(251, 300), 300));
+    expect(auditChainStatus(complete.events!, complete.head).kind).toBe("full");
+  });
+
+  it("routes 401, chain_invalid and other failures to their handlers", () => {
+    const calls: string[] = [];
+    const handlers = {
+      onUnauthorized: () => calls.push("unauthorized"),
+      onChainInvalid: () => calls.push("chain-invalid"),
+      onError: (message: string) => calls.push(`error:${message}`),
+    };
+    handleAuditFailure(new FlowError("session expired", 401, "unauthenticated"), handlers);
+    handleAuditFailure(new FlowError("tampered row", 500, "chain_invalid"), handlers);
+    handleAuditFailure(new FlowError("server broke", 500, "internal"), handlers);
+    handleAuditFailure(new Error("network down"), handlers);
+    expect(calls).toEqual([
+      "unauthorized",
+      "chain-invalid",
+      "error:server broke",
+      "error:network down",
+    ]);
   });
 
   it("derives honest full, partial and empty chain status", () => {
@@ -360,17 +474,44 @@ describe("S-124-3 Audit screen", () => {
     const partial = auditChainStatus(eventsInRange(51, 150), 150);
     expect(partial.kind).toBe("partial");
     expect(partial.text).toContain("Rows shown verified by the server against the hash chain");
-    expect(partial.text).toContain("(seq 51–150 of head #150)");
+    expect(partial.text).toContain(
+      "loaded rows are contiguous seq 51–150; 100 of head #150 loaded",
+    );
     expect(partial.text).toContain("mc audit verify");
 
     // Head bigger than loaded rows is not full.
     const behind = auditChainStatus(eventsInRange(1, 5), 8);
     expect(behind.kind).toBe("partial");
-    expect(behind.text).toContain("seq 1–5 of head #8");
+    expect(behind.text).toContain("loaded rows are contiguous seq 1–5; 5 of head #8 loaded");
 
-    // Missing rows inside the range are not full either.
+    // Missing rows inside the range are not full and the wording does not imply a contiguous range.
     const gap = auditChainStatus([event(1), event(2), event(4)], 4);
     expect(gap.kind).toBe("partial");
+    expect(gap.text).toContain("loaded rows are not contiguous; 3 rows loaded of head #4");
+    expect(gap.text).not.toContain("seq 1–4");
+
+    // Duplicate or malformed seqs are never reported as contiguous/full or as undefined–N.
+    const malformed = auditChainStatus(
+      [event(4), { ...event(4), seq: undefined } as unknown as EventRecord],
+      4,
+    );
+    expect(malformed.kind).toBe("partial");
+    expect(malformed.text).toContain("loaded rows are not contiguous; 2 rows loaded of head #4");
+    expect(malformed.text).not.toContain("undefined");
+    expect(malformed.text).not.toContain("seq 4–");
+
+    const duplicate = auditChainStatus([event(4), event(4)], 4);
+    expect(duplicate.kind).toBe("partial");
+    expect(duplicate.text).toContain("loaded rows are not contiguous; 2 rows loaded of head #4");
+    expect(duplicate.text).not.toContain("seq 4–");
+
+    const noValidSeq = auditChainStatus(
+      [{ ...event(1), seq: Number.NaN } as unknown as EventRecord],
+      3,
+    );
+    expect(noValidSeq.kind).toBe("partial");
+    expect(noValidSeq.text).toContain("No rows with a valid seq loaded of head #3");
+    expect(noValidSeq.text).not.toContain("NaN");
 
     const empty = auditChainStatus([], 0);
     expect(empty.kind).toBe("empty");
