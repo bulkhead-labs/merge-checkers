@@ -27,23 +27,105 @@ const (
 	User = "alice"
 )
 
-// WorldConfig configures the ghfake world setup.
+// WorldUser is one ghfake user and its org role in a demo or playground world.
+type WorldUser struct {
+	Login string
+	Role  string
+}
+
+// WorldConfig configures the ghfake world setup. Empty Org, Repo and Users
+// keep the mc demo defaults: org acme, private repo acme/app and user alice as
+// owner.
 type WorldConfig struct {
 	GhfakeAPIURL string
 	GhfakeGitURL string
 	ControlToken string
 	AppID        string
-	// WorkRoot, when set, creates World.Git with git work dirs under it.
+	// WorkRoot, when set, creates per-user GitPushers with git work dirs under
+	// it.
 	WorkRoot string
 	Secrets  *SecretSet
 	Client   *http.Client
+	// Org, Repo and Users generalize the world beyond the demo defaults.
+	Org   string
+	Repo  string
+	Users []WorldUser
 }
 
-// World holds the person-side clients for the demo's ghfake org.
+// World holds the person-side clients for a ghfake org. Person and Git are
+// the first configured user (alice); Persons and Gits hold every user.
 type World struct {
-	Person *PersonClient
-	Checks *PersonClient
-	Git    *GitPusher
+	Org     string
+	Repo    string
+	AppID   int64
+	Person  *PersonClient
+	Checks  *PersonClient
+	Git     *GitPusher
+	Persons map[string]*PersonClient
+	Gits    map[string]*GitPusher
+}
+
+// PersonFor returns the REST client for login.
+func (w *World) PersonFor(login string) (*PersonClient, error) {
+	if w == nil {
+		return nil, errors.New("demo: world is nil")
+	}
+	c := w.Persons[login]
+	if c == nil {
+		return nil, fmt.Errorf("demo: no ghfake client for user %q", login)
+	}
+	return c, nil
+}
+
+// GitFor returns the git pusher for login.
+func (w *World) GitFor(login string) (*GitPusher, error) {
+	if w == nil {
+		return nil, errors.New("demo: world is nil")
+	}
+	g := w.Gits[login]
+	if g == nil {
+		return nil, fmt.Errorf("demo: no git pusher for user %q", login)
+	}
+	return g, nil
+}
+
+func normalizeWorldConfig(cfg WorldConfig) (org, repo string, users []WorldUser, err error) {
+	org = strings.TrimSpace(cfg.Org)
+	if org == "" {
+		org = Org
+	}
+	repo = strings.TrimSpace(cfg.Repo)
+	if repo == "" {
+		repo = Repo
+	}
+	if org == "" || strings.ContainsAny(org, "/ \t\r\n") {
+		return "", "", nil, fmt.Errorf("demo: invalid org %q", cfg.Org)
+	}
+	if repo == "" || strings.ContainsAny(repo, "/ \t\r\n") {
+		return "", "", nil, fmt.Errorf("demo: invalid repo %q", cfg.Repo)
+	}
+	if len(cfg.Users) == 0 {
+		users = []WorldUser{{Login: User, Role: "owner"}}
+	} else {
+		users = make([]WorldUser, 0, len(cfg.Users))
+		seen := map[string]bool{}
+		for _, u := range cfg.Users {
+			login := strings.TrimSpace(u.Login)
+			role := strings.TrimSpace(u.Role)
+			if login == "" {
+				return "", "", nil, errors.New("demo: world user login is required")
+			}
+			if role == "" {
+				return "", "", nil, fmt.Errorf("demo: world user %q role is required", login)
+			}
+			if seen[login] {
+				return "", "", nil, fmt.Errorf("demo: duplicate world user %q", login)
+			}
+			seen[login] = true
+			users = append(users, WorldUser{Login: login, Role: role})
+		}
+	}
+	return org, repo, users, nil
 }
 
 type controlClient struct {
@@ -107,13 +189,18 @@ func (c *controlClient) do(ctx context.Context, method, path string, body any, w
 	return data, nil
 }
 
-// SetupWorld creates the ghfake org acme, user alice (owner), private repo
-// acme/app, the dev App's installation and a checks:read observer App whose
+// SetupWorld creates a ghfake world: the configured org, users and roles
+// (defaults: org acme, user alice as owner), the private repository (default
+// acme/app), the dev App's installation and a checks:read observer App whose
 // installation token is minted through the real App JWT flow.
 func SetupWorld(ctx context.Context, cfg WorldConfig) (*World, error) {
 	appID, err := strconv.ParseInt(cfg.AppID, 10, 64)
 	if err != nil || appID <= 0 {
 		return nil, fmt.Errorf("invalid dev App id %q", cfg.AppID)
+	}
+	org, repo, users, err := normalizeWorldConfig(cfg)
+	if err != nil {
+		return nil, err
 	}
 	secrets := cfg.Secrets
 	if secrets == nil {
@@ -128,44 +215,106 @@ func SetupWorld(ctx context.Context, cfg WorldConfig) (*World, error) {
 		return nil, err
 	}
 	secrets.Add(cfg.ControlToken)
-	if _, err := control.do(ctx, http.MethodPost, "/orgs", map[string]string{"login": Org}, http.StatusCreated, nil); err != nil {
+	if _, err := control.do(ctx, http.MethodPost, "/orgs", map[string]string{"login": org}, http.StatusCreated, nil); err != nil {
 		return nil, err
 	}
-	if _, err := control.do(ctx, http.MethodPost, "/users", map[string]string{"login": User}, http.StatusCreated, nil); err != nil {
-		return nil, err
+	userTokens := make(map[string]string, len(users))
+	order := make([]string, 0, len(users))
+	for _, u := range users {
+		if _, err := control.do(ctx, http.MethodPost, "/users", map[string]string{"login": u.Login}, http.StatusCreated, nil); err != nil {
+			return nil, err
+		}
+		if _, err := control.do(ctx, http.MethodPut, "/roles", map[string]string{"user": u.Login, "org": org, "role": u.Role}, http.StatusOK, nil); err != nil {
+			return nil, err
+		}
+		var tokResp struct {
+			Token string `json:"token"`
+		}
+		if _, err := control.do(ctx, http.MethodPost, "/users/"+u.Login+"/token", nil, http.StatusCreated, &tokResp); err != nil {
+			return nil, err
+		}
+		if tokResp.Token == "" {
+			return nil, fmt.Errorf("ghfake user token response for %q is empty", u.Login)
+		}
+		secrets.Add(tokResp.Token)
+		userTokens[u.Login] = tokResp.Token
+		order = append(order, u.Login)
 	}
-	if _, err := control.do(ctx, http.MethodPut, "/roles", map[string]string{"user": User, "org": Org, "role": "owner"}, http.StatusOK, nil); err != nil {
-		return nil, err
-	}
-	var tokResp struct {
-		Token string `json:"token"`
-	}
-	if _, err := control.do(ctx, http.MethodPost, "/users/"+User+"/token", nil, http.StatusCreated, &tokResp); err != nil {
-		return nil, err
-	}
-	if tokResp.Token == "" {
-		return nil, errors.New("ghfake user token response is empty")
-	}
-	userToken := tokResp.Token
-	secrets.Add(userToken)
-	if _, err := control.do(ctx, http.MethodPost, "/repos", map[string]any{"owner": Org, "name": Repo, "private": true}, http.StatusCreated, nil); err != nil {
+	if _, err := control.do(ctx, http.MethodPost, "/repos", map[string]any{"owner": org, "name": repo, "private": true}, http.StatusCreated, nil); err != nil {
 		return nil, err
 	}
 	if _, err := control.do(ctx, http.MethodPost, "/installations", map[string]any{
-		"app_id": appID, "account": Org, "repos": []string{Org + "/" + Repo},
+		"app_id": appID, "account": org, "repos": []string{org + "/" + repo},
 	}, http.StatusCreated, nil); err != nil {
 		return nil, err
 	}
+	checkToken, err := registerObserver(ctx, control, cfg, org, repo, hc, secrets)
+	if err != nil {
+		return nil, err
+	}
+	return buildWorld(cfg, org, repo, appID, hc, secrets, order, userTokens, checkToken), nil
+}
 
+// AttachWorld returns clients for a world SetupWorld already created in
+// ghfake, issuing fresh user tokens in memory and registering a new
+// checks:read observer App. It never creates orgs, users, repositories or the
+// dev App installation, so a resumed mc play run can push and read checks
+// without storing tokens in its state file.
+func AttachWorld(ctx context.Context, cfg WorldConfig) (*World, error) {
+	appID, err := strconv.ParseInt(cfg.AppID, 10, 64)
+	if err != nil || appID <= 0 {
+		return nil, fmt.Errorf("invalid dev App id %q", cfg.AppID)
+	}
+	org, repo, users, err := normalizeWorldConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	secrets := cfg.Secrets
+	if secrets == nil {
+		secrets = NewSecretSet()
+	}
+	hc := cfg.Client
+	if hc == nil {
+		hc = &http.Client{Timeout: 20 * time.Second}
+	}
+	control, err := newControlClient(cfg.GhfakeAPIURL, cfg.ControlToken, hc)
+	if err != nil {
+		return nil, err
+	}
+	secrets.Add(cfg.ControlToken)
+	userTokens := make(map[string]string, len(users))
+	order := make([]string, 0, len(users))
+	for _, u := range users {
+		var tokResp struct {
+			Token string `json:"token"`
+		}
+		if _, err := control.do(ctx, http.MethodPost, "/users/"+u.Login+"/token", nil, http.StatusCreated, &tokResp); err != nil {
+			return nil, err
+		}
+		if tokResp.Token == "" {
+			return nil, fmt.Errorf("ghfake user token response for %q is empty", u.Login)
+		}
+		secrets.Add(tokResp.Token)
+		userTokens[u.Login] = tokResp.Token
+		order = append(order, u.Login)
+	}
+	checkToken, err := registerObserver(ctx, control, cfg, org, repo, hc, secrets)
+	if err != nil {
+		return nil, err
+	}
+	return buildWorld(cfg, org, repo, appID, hc, secrets, order, userTokens, checkToken), nil
+}
+
+func registerObserver(ctx context.Context, control *controlClient, cfg WorldConfig, org, repo string, hc *http.Client, secrets *SecretSet) (string, error) {
 	// Register a checks:read observer App and mint its installation token
 	// through the real App JWT flow.
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
-		return nil, fmt.Errorf("generate observer key: %w", err)
+		return "", fmt.Errorf("generate observer key: %w", err)
 	}
 	pubDER, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
 	if err != nil {
-		return nil, fmt.Errorf("encode observer public key: %w", err)
+		return "", fmt.Errorf("encode observer public key: %w", err)
 	}
 	pubPEM := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER})
 	var obsApp struct {
@@ -175,63 +324,71 @@ func SetupWorld(ctx context.Context, cfg WorldConfig) (*World, error) {
 		"public_key":  string(pubPEM),
 		"permissions": map[string]string{"checks": "read"},
 	}, http.StatusCreated, &obsApp); err != nil {
-		return nil, err
+		return "", err
 	}
 	if obsApp.ID <= 0 {
-		return nil, errors.New("observer App response has no id")
+		return "", errors.New("observer App response has no id")
 	}
 	var obsInstall struct {
 		ID int64 `json:"id"`
 	}
 	if _, err := control.do(ctx, http.MethodPost, "/installations", map[string]any{
 		"app_id":  obsApp.ID,
-		"account": Org,
-		"repos":   []string{Org + "/" + Repo},
+		"account": org,
+		"repos":   []string{org + "/" + repo},
 	}, http.StatusCreated, &obsInstall); err != nil {
-		return nil, err
+		return "", err
 	}
 	if obsInstall.ID <= 0 {
-		return nil, errors.New("observer installation response has no id")
+		return "", errors.New("observer installation response has no id")
 	}
 	privPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
 	defer clear(privPEM)
 	signer, err := appkey.FromPEM(privPEM)
 	if err != nil {
-		return nil, fmt.Errorf("observer app key: %w", err)
+		return "", fmt.Errorf("observer app key: %w", err)
 	}
 	ghClient, err := github.New(cfg.GhfakeAPIURL, hc)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	appClient, err := ghClient.NewAppClient(signer, strconv.FormatInt(obsApp.ID, 10))
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	installToken, err := appClient.CreateInstallationToken(ctx, obsInstall.ID, map[string]string{"checks": "read"}, []string{Org + "/" + Repo})
+	installToken, err := appClient.CreateInstallationToken(ctx, obsInstall.ID, map[string]string{"checks": "read"}, []string{org + "/" + repo})
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	checkToken := installToken.GetToken()
 	if checkToken == "" {
-		return nil, errors.New("observer installation token is empty")
+		return "", errors.New("observer installation token is empty")
 	}
 	secrets.Add(checkToken)
+	return checkToken, nil
+}
 
-	person := &PersonClient{
-		baseURL: strings.TrimRight(cfg.GhfakeAPIURL, "/"),
-		token:   userToken,
-		http:    hc,
+func buildWorld(cfg WorldConfig, org, repo string, appID int64, hc *http.Client, secrets *SecretSet, order []string, userTokens map[string]string, checkToken string) *World {
+	baseURL := strings.TrimRight(cfg.GhfakeAPIURL, "/")
+	w := &World{
+		Org:     org,
+		Repo:    repo,
+		AppID:   appID,
+		Checks:  &PersonClient{baseURL: baseURL, token: checkToken, http: hc},
+		Persons: make(map[string]*PersonClient, len(order)),
+		Gits:    make(map[string]*GitPusher, len(order)),
 	}
-	checks := &PersonClient{
-		baseURL: strings.TrimRight(cfg.GhfakeAPIURL, "/"),
-		token:   checkToken,
-		http:    hc,
+	for _, login := range order {
+		w.Persons[login] = &PersonClient{baseURL: baseURL, token: userTokens[login], http: hc}
+		if cfg.WorkRoot != "" {
+			w.Gits[login] = NewGitPusherAs(cfg.GhfakeGitURL, userTokens[login], login, cfg.WorkRoot, secrets)
+		}
 	}
-	w := &World{Person: person, Checks: checks}
-	if cfg.WorkRoot != "" {
-		w.Git = NewGitPusher(cfg.GhfakeGitURL, userToken, cfg.WorkRoot, secrets)
+	if len(order) > 0 {
+		w.Person = w.Persons[order[0]]
+		w.Git = w.Gits[order[0]]
 	}
-	return w, nil
+	return w
 }
 
 // PersonClient is the small person-side GitHub REST client. It covers only

@@ -3,7 +3,7 @@ SHELL := bash
 .NOTPARALLEL:
 export CGO_ENABLED := 0
 
-.PHONY: check fmt-check vet openapi sqlc sqlc-check api-gen api-check web-deps web web-api-gen web-check web-e2e-deps web-e2e-check test e2e e2e-mirror fmt build race help
+.PHONY: check fmt-check vet openapi sqlc sqlc-check api-gen api-check web-deps web web-api-gen web-check web-e2e-deps web-e2e-check test e2e e2e-mirror fmt build play race help
 
 OAPI_CODEGEN := github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.9.0
 
@@ -106,6 +106,10 @@ build: web
 	@mkdir -p bin
 	@go build -trimpath -o bin/mc ./cmd/mc
 
+play: build
+	@echo "==> play"
+	@./bin/mc play $(ARGS)
+
 race:
 	@c="$$(go env | sed -n 's/^C''C=//p' | tr -d "'")"; \
 	if [ -z "$$c" ] || ! command -v "$$c" >/dev/null 2>&1; then \
@@ -130,3 +134,4 @@ help:
 	@echo "  race   run tests with the race detector (CI-only; needs a C compiler)"
 	@echo "  fmt    rewrite Go files with gofmt"
 	@echo "  build  build bin/mc (depends on web)"
+	@echo "  play   build the UI and bin/mc, then run the mc play local playground (ARGS passes flags)"

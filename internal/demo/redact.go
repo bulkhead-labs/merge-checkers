@@ -67,8 +67,10 @@ func Scrub(text string, secrets []string) string {
 	return text
 }
 
-// Failure is a failed demo step with the diagnostics printed for a person.
+// Failure is a failed walkthrough step with the diagnostics printed for a
+// person. Program is "mc play" for the playground; empty means "mc demo".
 type Failure struct {
+	Program       string
 	Step          string
 	Err           error
 	StackDir      string
@@ -78,6 +80,20 @@ type Failure struct {
 	LogLines int
 }
 
+func (f *Failure) program() string {
+	if f != nil && f.Program != "" {
+		return f.Program
+	}
+	return "mc demo"
+}
+
+func (f *Failure) errorLabel() string {
+	if f != nil && f.Program != "" {
+		return f.Program
+	}
+	return "demo"
+}
+
 // Error implements error.
 func (f *Failure) Error() string {
 	step := f.Step
@@ -85,9 +101,9 @@ func (f *Failure) Error() string {
 		step = "unknown"
 	}
 	if f.Err == nil {
-		return fmt.Sprintf("demo failed at step %s", step)
+		return fmt.Sprintf("%s failed at step %s", f.errorLabel(), step)
 	}
-	return fmt.Sprintf("demo failed at step %s: %v", step, f.Err)
+	return fmt.Sprintf("%s failed at step %s: %v", f.errorLabel(), step, f.Err)
 }
 
 // ExitCode is the process exit code for a failed demo.
@@ -114,7 +130,7 @@ func (f *Failure) Format() string {
 	if step == "" {
 		step = "unknown"
 	}
-	fmt.Fprintf(&b, "mc demo failed at step: %s\n", Scrub(step, f.Secrets))
+	fmt.Fprintf(&b, "%s failed at step: %s\n", f.program(), Scrub(step, f.Secrets))
 	if f.Err != nil {
 		fmt.Fprintf(&b, "  %s\n", Scrub(f.Err.Error(), f.Secrets))
 	}

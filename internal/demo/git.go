@@ -16,13 +16,21 @@ import (
 type GitPusher struct {
 	gitURL   string
 	token    string
+	user     string
 	workRoot string
 	secrets  *SecretSet
 }
 
-// NewGitPusher returns a pusher for gitURL and the user token.
+// NewGitPusher returns a pusher for gitURL and the user token, committing as
+// the demo's default user alice.
 func NewGitPusher(gitURL, token, workRoot string, secrets *SecretSet) *GitPusher {
-	return &GitPusher{gitURL: gitURL, token: token, workRoot: workRoot, secrets: secrets}
+	return NewGitPusherAs(gitURL, token, User, workRoot, secrets)
+}
+
+// NewGitPusherAs returns a pusher for gitURL and the user token, committing as
+// user.
+func NewGitPusherAs(gitURL, token, user, workRoot string, secrets *SecretSet) *GitPusher {
+	return &GitPusher{gitURL: gitURL, token: token, user: user, workRoot: workRoot, secrets: secrets}
 }
 
 // Push creates or updates branch with files and returns the pushed commit
@@ -30,6 +38,10 @@ func NewGitPusher(gitURL, token, workRoot string, secrets *SecretSet) *GitPusher
 func (g *GitPusher) Push(ctx context.Context, owner, repo, branch string, files map[string]string, message string) (string, error) {
 	if g.gitURL == "" || g.token == "" || g.workRoot == "" {
 		return "", fmt.Errorf("git pusher is not configured")
+	}
+	user := g.user
+	if user == "" {
+		user = User
 	}
 	if err := os.MkdirAll(g.workRoot, 0o700); err != nil {
 		return "", fmt.Errorf("create git work root: %w", err)
@@ -77,10 +89,10 @@ func (g *GitPusher) Push(ctx context.Context, owner, repo, branch string, files 
 	if _, err := run("init", "-q", "-b", "main"); err != nil {
 		return "", err
 	}
-	if _, err := run("config", "user.name", User); err != nil {
+	if _, err := run("config", "user.name", user); err != nil {
 		return "", err
 	}
-	if _, err := run("config", "user.email", User+"@ghfake.local"); err != nil {
+	if _, err := run("config", "user.email", user+"@ghfake.local"); err != nil {
 		return "", err
 	}
 	remote := strings.TrimRight(g.gitURL, "/") + "/" + owner + "/" + repo + ".git"

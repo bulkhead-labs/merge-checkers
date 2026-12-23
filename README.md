@@ -27,6 +27,7 @@ Requires Go as listed in `go.mod` and GNU Make. Building the UI or running
 scripts/install-make.sh   # only if make is missing
 make build                # builds the UI with make web, then writes bin/mc
 ./bin/mc help
+make play                 # builds the UI and bin/mc, then runs the mc play playground
 make check
 ```
 
@@ -124,6 +125,102 @@ never prints keys, headers or raw provider bodies. See
 [`docs/spec/model-checks.md`](docs/spec/model-checks.md) and
 [`evals/README.md`](evals/README.md) for the probe runbook, adapter/tier and
 fake-server contracts.
+
+## Try it: `mc play`
+
+From a Linux checkout with Go, system `git` 2.40 or newer and Node 26.15.1 /
+npm (as in `.nvmrc`, needed only to build the UI):
+
+```sh
+make play
+```
+
+`make play` builds the Vite UI into `internal/webui/assets`, builds `bin/mc`
+and runs `./bin/mc play`; `make play ARGS="--name NAME"` passes flags, and
+`make build && ./bin/mc play` is the same without the Make target. If the
+embedded `index.html` is missing, `mc play` fails fast with `UI is not built;
+run make play (or make build)`. It runs the real stack under `.mc/play/`
+(Postgres, ghfake, `serve`, `worker`, `signer` and the dev fake model) with the
+real embedded React UI: no Docker, no real GitHub and no Playwright or browser
+needed at runtime.
+
+What it seeds through the real product paths:
+
+- ghfake org `local`, users `alice` (owner) and `bob` (write), private repo
+  `local/app`, the dev App installation, a `checks:read` observer App, an
+  initial `README.md` on `main` pushed as bob, and the required `merge-checkers`
+  ruleset pinned to the dev App id with an empty bypass list.
+- A one-time bootstrap invite for alice (shown once, expires after 15
+  minutes). Open the App origin `http://localhost:<port>` (not `127.0.0.1`, so
+  the WebAuthn RP ID matches), choose Continue with GitHub, pick `alice` in
+  ghfake and create a real passkey or hardware key.
+- After enrollment, `mc play` creates a setup policy proposal from the latest
+  verified `policy.version`: required checks `ci-workflow-edits` and
+  `first-check` using the production prompt on the loopback dev fake model
+  (scripted default `pass` verdict, not a real model; script
+  `.mc/play/play-model-script.json`, mode 0600), repo `local/app`, privileged
+  path `.github/workflows`, release 1 approver alice, synced passkeys allowed
+  after setup, delays 0. It prints the proposal `approve_url` and waits for you
+  to approve it with a fresh signature; it never approves for you.
+- After the policy applies, it pushes and opens two PRs as bob: PR #1 edits
+  `.github/workflows/ci.yml` and is held (`ci-workflow-edits` deny,
+  `first-check` pass, signer failure); PR #2 edits `README.md` and is approved
+  with both checks passing (signer success, left open and mergeable). It then
+  prints a release request `approve_url` for PR #1's held decision; sign it in
+  the UI and the decision passes and the signer posts success.
+
+The click-through: open the invite URL and enroll; open the proposal
+`approve_url` and approve it; open My keys, Holds and PR detail for PR #1; start or
+open the release request and approve it; reload Holds to see PR #1 released and
+open PR #2 from its URL to see it approved. Progress lines appear in the
+terminal as events are recorded, and `mc play` stays running until Ctrl-C.
+
+### Passkeys: normal browser vs Chromium virtual authenticator
+
+- **Normal browser:** open `http://localhost:<port>` and use a device-bound
+  platform passkey or a USB security key (localhost is a secure context). The
+  bootstrap first policy is hardware-keys-only, so a synced passkey (iCloud
+  Keychain, Google Password Manager) can enroll and sign in but is refused for
+  the first proposal approval and release; the setup proposal allows synced
+  passkeys for later keys.
+- **Chromium virtual authenticator (Linux VM with no authenticator):** open
+  DevTools (F12) → More tools (⋮ → More tools) → WebAuthn, enable **Enable
+  virtual authenticator environment**, and click **Add** to add an
+  authenticator with: Protocol **CTAP2**, Transport **internal**, Supports
+  resident keys checked, Supports user verification checked, Is user verified
+  checked, Automatic presence simulation checked, and Default backup
+  eligibility / Default backup state both unchecked (off). Keep DevTools open
+  for enrollment, sign-in, proposal approval and release approval.
+
+`mc play` prints the App origin, ghfake URL, the one-time invite URL once,
+personas (alice is the gate admin and releaser; bob is the ghfake PR author and
+not a gate person), next steps and stop/reset commands. It does not launch a
+browser. API read/propose tokens are host-only in memory and never printed or
+stored; the invite URL is in memory only and never written to `stack.json`,
+logs or state; all tokens and the invite URL are redacted from failure output.
+No credential or key is seeded: every WebAuthn registration, sign-in and
+assertion is real and verified by the product.
+
+### Resume, reset and flags
+
+`mc play [--name NAME] [--fresh] [--no-seed]` (default name `play`; same name
+rules as `mc dev`/`mc demo`).
+
+- Ctrl-C or `mc dev stop --name play` stops the stack and keeps state (database,
+  ghfake repos, keys, logs); run `mc play` again to resume from
+  `.mc/play/play-state.json` and verified event replay. The invite URL is shown
+  only on the first start; if state is lost after setup it prints `run mc play
+  --name play --fresh`.
+- `mc play --fresh` requires a stopped stack (it refuses a running one), removes
+  the previous stack through `devstack.Stop(..., true)` and starts clean with a
+  new invite.
+- `mc dev stop --name play --remove` deletes `.mc/play/`; `mc dev stop --name
+  play` alone keeps it.
+- `--no-seed` starts only the stack and the bootstrap invite for debugging (no
+  ghfake world, policy, PRs or release request; the GitHub picker has no
+  persona, so it is not the click-through path).
+- There is no `--keep` (play is always interactive), no browser auto-launch and
+  no skip/insecure/auth-bypass flag.
 
 ## Try it: `mc demo`
 

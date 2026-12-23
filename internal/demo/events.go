@@ -172,6 +172,16 @@ func (s *EventStream) Close() {
 	}
 }
 
+// Err returns the stream's first fatal error, if any.
+func (s *EventStream) Err() error {
+	if s == nil {
+		return errors.New("event stream is nil")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.err
+}
+
 // Snapshot returns a copy of the events received so far.
 func (s *EventStream) Snapshot() []apigen.EventRecord {
 	s.mu.Lock()

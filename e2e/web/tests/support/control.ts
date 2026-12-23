@@ -231,3 +231,30 @@ export function waitCheck(body: WaitCheckBody): Promise<WaitCheckResponse> {
 export function getState(): Promise<StateResponse> {
   return control<StateResponse>("/state");
 }
+
+// waitPlayField long-polls the mc play scenario controller for a URL or ready
+// marker. The controller requires the same per-run bearer token as the M2
+// routes and returns the value once mc play has printed it.
+export async function waitPlayField(
+  field: "invite_url" | "proposal_url" | "release_url" | "done",
+  timeoutMs = 120_000,
+): Promise<string> {
+  const url = `${controlBase()}/wait?field=${encodeURIComponent(field)}&timeout_ms=${timeoutMs}`;
+  let resp: Response;
+  try {
+    resp = await fetch(url, {
+      headers: { Authorization: `Bearer ${controlToken()}` },
+      signal: AbortSignal.timeout(timeoutMs + 10_000),
+    });
+  } catch {
+    throw new Error(`control wait ${field} request failed`);
+  }
+  if (!resp.ok) {
+    throw new Error(`control wait ${field} failed (${resp.status})`);
+  }
+  const body = (await resp.json()) as { value?: string };
+  if (!body.value) {
+    throw new Error(`control wait ${field} returned no value`);
+  }
+  return body.value;
+}
