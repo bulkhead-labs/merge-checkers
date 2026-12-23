@@ -299,16 +299,21 @@ func TestS_72_1_MultipartStreamingSinglePutAndAbort(t *testing.T) {
 				return ctx.Err()
 			}
 		})
-		runExporterCancel(t, exp, func() bool {
-			st := readState(t, ctx, env.admin, "acme")
-			return st.consecutiveFailures >= 1
-		})
+		// Wait for the retry backoff Sleep call before canceling: the failure
+		// state is committed before Run handles the session result, so
+		// canceling on the state alone can win the Run select and skip the
+		// backoff path, leaving sleepCh empty forever.
+		run := startExporter(t, exp)
+		delay := recvWithin(t, 15*time.Second, "mirror backoff sleep delay", sleepCh)
+		if err := run.stop(10 * time.Second); err != nil {
+			failWithDump(t, fmt.Sprintf("exporter Run returned %v", err))
+		}
 		st := readState(t, ctx, env.admin, "acme")
 		if st.lastSeq != 0 || !st.lastErrorValid || !strings.Contains(st.lastError, "SlowDown") || st.consecutiveFailures != 1 {
 			t.Errorf("failure state = %+v", st)
 		}
-		if d := <-sleepCh; d < time.Second || d > 5*time.Minute {
-			t.Errorf("backoff delay = %v, want 1s..5m", d)
+		if delay < time.Second || delay > 5*time.Minute {
+			t.Errorf("backoff delay = %v, want 1s..5m", delay)
 		}
 		counts := operationCounts(env.fake)
 		if counts["AbortMultipartUpload"] < 1 {
