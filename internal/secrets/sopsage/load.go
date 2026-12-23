@@ -46,6 +46,12 @@ func quietSOPS() {
 // Load reads one service's SOPS file from dir and decrypts it in memory using
 // ids. Values are returned in a Bundle that redacts itself when formatted.
 func Load(dir string, svc secrets.Service, ids []age.Identity) (*secrets.Bundle, error) {
+	return LoadWithOptions(dir, svc, ids, Options{})
+}
+
+// LoadWithOptions reads one service's SOPS file with explicit plugin keyslot
+// options. Plugin executables come only from opts.PluginPaths.
+func LoadWithOptions(dir string, svc secrets.Service, ids []age.Identity, opts Options) (*secrets.Bundle, error) {
 	quietSOPS()
 	if !svc.Valid() {
 		return nil, fmt.Errorf("secrets: invalid service: %w", secrets.ErrFormat)
@@ -53,7 +59,7 @@ func Load(dir string, svc secrets.Service, ids []age.Identity) (*secrets.Bundle,
 	if len(ids) == 0 {
 		return nil, fmt.Errorf("secrets: %s: %w", svc, secrets.ErrIdentity)
 	}
-	if _, err := newAgeKeyClient(ids); err != nil {
+	if _, err := newAgeKeyClient(ids, opts); err != nil {
 		return nil, err
 	}
 	path := filepath.Join(dir, svc.FileName())
@@ -65,7 +71,7 @@ func Load(dir string, svc secrets.Service, ids []age.Identity) (*secrets.Bundle,
 		return nil, fmt.Errorf("secrets: %s: %s: %w", svc, svc.FileName(), secrets.ErrFormat)
 	}
 	defer clear(data)
-	values, err := decryptData(svc, path, data, ids)
+	values, err := decryptDataWithOptions(svc, path, data, ids, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -107,6 +113,10 @@ func readRegularLimited(path string, max int64) ([]byte, error) {
 }
 
 func decryptData(svc secrets.Service, path string, data []byte, ids []age.Identity) (map[string][]byte, error) {
+	return decryptDataWithOptions(svc, path, data, ids, Options{})
+}
+
+func decryptDataWithOptions(svc secrets.Service, path string, data []byte, ids []age.Identity, opts Options) (map[string][]byte, error) {
 	store := yaml.NewStore(&config.YAMLStoreConfig{})
 	tree, err := store.LoadEncryptedFile(data)
 	if err != nil {
@@ -118,7 +128,7 @@ func decryptData(svc secrets.Service, path string, data []byte, ids []age.Identi
 	if err := validateTree(&tree); err != nil {
 		return nil, formatError(svc, path)
 	}
-	client, err := newAgeKeyClient(ids)
+	client, err := newAgeKeyClient(ids, opts)
 	if err != nil || len(ids) == 0 {
 		return nil, fmt.Errorf("secrets: %s: %s: %w", svc, filepath.Base(path), secrets.ErrIdentity)
 	}
@@ -234,7 +244,7 @@ func validateTree(tree *sops.Tree) error {
 		if amk.Recipient == "" || amk.EncryptedKey == "" {
 			return secrets.ErrFormat
 		}
-		if _, err := age.ParseX25519Recipient(amk.Recipient); err != nil {
+		if err := validateKeyslotRecipient(amk.Recipient); err != nil {
 			return secrets.ErrFormat
 		}
 	}

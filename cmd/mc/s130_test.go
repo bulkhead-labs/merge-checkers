@@ -101,7 +101,9 @@ func (r *s130Run) waitDone(t *testing.T, timeout time.Duration) int {
 type s130Env struct {
 	env            *ghfaketest.Env
 	signerID       sopsagetest.Identity
+	signerRecovery sopsagetest.Identity
 	appID          sopsagetest.Identity
+	appRecovery    sopsagetest.Identity
 	secretsDir     string
 	hintPath       string
 	adminTokenPath string
@@ -126,13 +128,15 @@ func s130NewEnv(t *testing.T, plan string, repoNames []string, withAdminFile boo
 		}
 	}
 	e := &s130Env{
-		env:        env,
-		signerID:   sopsagetest.NewIdentity(t),
-		appID:      sopsagetest.NewIdentity(t),
-		secretsDir: filepath.Join(t.TempDir(), "secrets"),
-		hintPath:   filepath.Join(t.TempDir(), "github-app.json"),
-		origin:     "http://127.0.0.1:43210",
-		repos:      repoNames,
+		env:            env,
+		signerID:       sopsagetest.NewIdentity(t),
+		signerRecovery: sopsagetest.NewIdentity(t),
+		appID:          sopsagetest.NewIdentity(t),
+		appRecovery:    sopsagetest.NewIdentity(t),
+		secretsDir:     filepath.Join(t.TempDir(), "secrets"),
+		hintPath:       filepath.Join(t.TempDir(), "github-app.json"),
+		origin:         "http://127.0.0.1:43210",
+		repos:          repoNames,
 	}
 	if withAdminFile {
 		token := env.Token(t, "alice")
@@ -156,7 +160,9 @@ func (e *s130Env) args(extra ...string) []string {
 		"--origin", e.origin,
 		"--secrets-dir", e.secretsDir,
 		"--signer-age-identity-file", e.signerID.Path,
+		"--signer-keyslot", "age:" + e.signerRecovery.Path,
 		"--app-age-identity-file", e.appID.Path,
+		"--app-keyslot", "age:" + e.appRecovery.Path,
 		"--hint-out", e.hintPath,
 		"--manifest-timeout", "10",
 		"--install-timeout", "10",

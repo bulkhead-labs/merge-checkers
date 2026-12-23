@@ -1,12 +1,15 @@
 package sopsage
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 
 	"filippo.io/age"
-	soverage "github.com/getsops/sops/v3/age"
+	"filippo.io/age/agessh"
+	"filippo.io/age/armor"
 	"github.com/getsops/sops/v3/keyservice"
 	"google.golang.org/grpc"
 
@@ -23,21 +26,28 @@ var (
 // only. Decryption uses the identities passed to the client and never calls
 // SOPS's local key service or identity loading from the environment.
 type ageKeyClient struct {
-	identities []age.Identity
+	identities  []age.Identity
+	pluginPaths map[string]string
+	ui          *PluginUI
 }
 
-func newAgeKeyClient(ids []age.Identity) (*ageKeyClient, error) {
+func newAgeKeyClient(ids []age.Identity, opts Options) (*ageKeyClient, error) {
 	out := make([]age.Identity, 0, len(ids))
 	for _, id := range ids {
-		if id == nil {
+		switch id.(type) {
+		case nil:
 			return nil, fmt.Errorf("secrets: identity: %w", secrets.ErrIdentity)
-		}
-		if _, ok := id.(*age.X25519Identity); !ok {
+		case *age.X25519Identity, *agessh.Ed25519Identity, *agessh.RSAIdentity, *pluginIdentity:
+			out = append(out, id)
+		default:
 			return nil, fmt.Errorf("secrets: identity type: %w", secrets.ErrIdentity)
 		}
-		out = append(out, id)
 	}
-	return &ageKeyClient{identities: out}, nil
+	return &ageKeyClient{
+		identities:  out,
+		pluginPaths: clonePluginPaths(opts.PluginPaths),
+		ui:          opts.UI,
+	}, nil
 }
 
 func (c *ageKeyClient) Encrypt(ctx context.Context, req *keyservice.EncryptRequest, _ ...grpc.CallOption) (*keyservice.EncryptResponse, error) {
@@ -51,14 +61,51 @@ func (c *ageKeyClient) Encrypt(ctx context.Context, req *keyservice.EncryptReque
 	if !ok || k.AgeKey == nil {
 		return nil, errUnsupportedKey
 	}
-	if _, err := age.ParseX25519Recipient(k.AgeKey.Recipient); err != nil {
+	parsed, err := parseKeyslotRecipient(k.AgeKey.Recipient)
+	if err != nil {
 		return nil, errUnsupportedKey
 	}
-	mk := &soverage.MasterKey{Recipient: k.AgeKey.Recipient}
-	if err := mk.Encrypt(req.Plaintext); err != nil {
+	var rec age.Recipient
+	switch parsed.kind {
+	case recipientX25519:
+		rec, err = age.ParseX25519Recipient(k.AgeKey.Recipient)
+	case recipientSSH:
+		rec, err = agessh.ParseRecipient(k.AgeKey.Recipient)
+	case recipientPlugin:
+		rec = &pluginRecipient{
+			name:     parsed.plugin,
+			encoding: k.AgeKey.Recipient,
+			paths:    c.pluginPaths,
+			ui:       c.ui,
+		}
+	default:
+		err = errUnsupportedKey
+	}
+	if err != nil {
+		return nil, errUnsupportedKey
+	}
+	var buf bytes.Buffer
+	aw := armor.NewWriter(&buf)
+	w, err := age.Encrypt(aw, rec)
+	if err != nil {
 		return nil, errAgeEncrypt
 	}
-	return &keyservice.EncryptResponse{Ciphertext: []byte(mk.EncryptedKey)}, nil
+	if _, err := w.Write(req.Plaintext); err != nil {
+		clear(buf.Bytes())
+		return nil, errAgeEncrypt
+	}
+	if err := w.Close(); err != nil {
+		clear(buf.Bytes())
+		return nil, errAgeEncrypt
+	}
+	if err := aw.Close(); err != nil {
+		clear(buf.Bytes())
+		return nil, errAgeEncrypt
+	}
+	out := buf.Bytes()
+	cp := append([]byte(nil), out...)
+	clear(out)
+	return &keyservice.EncryptResponse{Ciphertext: cp}, nil
 }
 
 func (c *ageKeyClient) Decrypt(ctx context.Context, req *keyservice.DecryptRequest, _ ...grpc.CallOption) (*keyservice.DecryptResponse, error) {
@@ -75,16 +122,44 @@ func (c *ageKeyClient) Decrypt(ctx context.Context, req *keyservice.DecryptReque
 	if !ok || k.AgeKey == nil {
 		return nil, errUnsupportedKey
 	}
-	if _, err := age.ParseX25519Recipient(k.AgeKey.Recipient); err != nil {
+	parsed, err := parseKeyslotRecipient(k.AgeKey.Recipient)
+	if err != nil {
 		return nil, errUnsupportedKey
 	}
-	mk := &soverage.MasterKey{
-		Recipient:    k.AgeKey.Recipient,
-		EncryptedKey: string(req.Ciphertext),
+	candidates := make([]age.Identity, 0, len(c.identities))
+	for _, id := range c.identities {
+		switch v := id.(type) {
+		case *age.X25519Identity:
+			if parsed.kind == recipientX25519 {
+				candidates = append(candidates, v)
+			}
+		case *agessh.Ed25519Identity, *agessh.RSAIdentity:
+			if parsed.kind == recipientSSH {
+				candidates = append(candidates, id)
+			}
+		case *pluginIdentity:
+			if parsed.kind == recipientPlugin && v.name == parsed.plugin {
+				candidates = append(candidates, &pluginIdentity{
+					name:     v.name,
+					encoding: v.encoding,
+					paths:    clonePluginPaths(c.pluginPaths),
+					ui:       c.ui,
+				})
+			}
+		}
 	}
-	soverage.ParsedIdentities(c.identities).ApplyToMasterKey(mk)
-	out, err := mk.Decrypt()
+	if len(candidates) == 0 {
+		return nil, errAgeDecrypt
+	}
+	enc := []byte(req.Ciphertext)
+	defer clear(enc)
+	r, err := age.Decrypt(armor.NewReader(bytes.NewReader(enc)), candidates...)
 	if err != nil {
+		return nil, errAgeDecrypt
+	}
+	out, err := io.ReadAll(io.LimitReader(r, 1<<10))
+	if err != nil || len(out) != 32 {
+		clear(out)
 		return nil, errAgeDecrypt
 	}
 	return &keyservice.DecryptResponse{Plaintext: out}, nil
