@@ -23,6 +23,7 @@ var operations = []string{
 	"apps/get-org-installation",
 	"apps/list-repos-accessible-to-installation",
 	"apps/delete-token",
+	"apps/create-from-manifest",
 	"apps/get-webhook-config-for-app",
 	"apps/update-webhook-config-for-app",
 	"orgs/get",

@@ -51,6 +51,9 @@ type Fake struct {
 	oauthPending map[string]*oauthPendingRequest
 	oauthCodes   map[string]*oauthAuthCode
 
+	manifestMu      sync.Mutex
+	manifestPending map[string]*manifestPending
+
 	closed bool
 }
 
@@ -88,17 +91,18 @@ func Open(cfg Config) (*Fake, error) {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	f := &Fake{
-		cfg:          cfg,
-		nowFunc:      nowFunc,
-		log:          logger,
-		git:          gitRunner,
-		controlToken: cfg.ControlToken,
-		store:        store,
-		repoLocks:    map[string]*sync.Mutex{},
-		hookSecrets:  map[int64]string{},
-		appSecrets:   map[int64]string{},
-		oauthPending: map[string]*oauthPendingRequest{},
-		oauthCodes:   map[string]*oauthAuthCode{},
+		cfg:             cfg,
+		nowFunc:         nowFunc,
+		log:             logger,
+		git:             gitRunner,
+		controlToken:    cfg.ControlToken,
+		store:           store,
+		repoLocks:       map[string]*sync.Mutex{},
+		hookSecrets:     map[int64]string{},
+		appSecrets:      map[int64]string{},
+		oauthPending:    map[string]*oauthPendingRequest{},
+		oauthCodes:      map[string]*oauthAuthCode{},
+		manifestPending: map[string]*manifestPending{},
 	}
 	f.wh = newWebhookWorker(f)
 	return f, nil

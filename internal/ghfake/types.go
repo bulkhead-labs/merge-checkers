@@ -472,7 +472,7 @@ func mergeCommitSHA(p *PullRequest) any {
 func (f *Fake) integrationJSON(app *App, base string) map[string]any {
 	events := app.Events
 	if len(events) == 0 {
-		events = []string{"push", "pull_request", "pull_request_review", "check_run"}
+		events = []string{"push", "pull_request", "pull_request_review", "check_run", "repository_ruleset"}
 	}
 	perms := copyPermissions(app.Permissions)
 	return map[string]any{
@@ -503,7 +503,10 @@ func (f *Fake) installationJSON(inst *Installation, app *App, base string) map[s
 	}
 	f.mu.Unlock()
 	account := simpleUserWithBase(base, inst.Account, accountID, inst.AccountType)
-	events := []string{"push", "pull_request", "pull_request_review", "check_run"}
+	events := []string{"push", "pull_request", "pull_request_review", "check_run", "repository_ruleset"}
+	if app != nil && len(app.Events) > 0 {
+		events = append([]string(nil), app.Events...)
+	}
 	slug := ""
 	appID := inst.AppID
 	if app != nil {

@@ -32,6 +32,35 @@ func (a *AppClient) RepoInstallation(ctx context.Context, owner, repo string) (*
 	return inst, nil
 }
 
+// GetAuthenticatedApp reads GET /app with the App JWT and returns the App's
+// id, slug, permissions and event subscriptions. It validates the response
+// strictly so onboarding can refuse an unexpected App configuration.
+func (a *AppClient) GetAuthenticatedApp(ctx context.Context) (AppInfo, error) {
+	if a == nil || a.client == nil {
+		return AppInfo{}, errors.New("github: nil App client")
+	}
+	gh, err := a.gh(ctx)
+	if err != nil {
+		return AppInfo{}, err
+	}
+	app, _, err := gh.Apps.Get(ctx, "")
+	if err != nil {
+		return AppInfo{}, fmt.Errorf("github: authenticated app: %w", err)
+	}
+	if app == nil || app.GetID() <= 0 || app.GetSlug() == "" || app.GetName() == "" {
+		return AppInfo{}, errors.New("github: authenticated app response is incomplete")
+	}
+	perms := PermissionMap(app.Permissions)
+	if len(perms) == 0 {
+		return AppInfo{}, errors.New("github: authenticated app response has no permissions")
+	}
+	events := append([]string(nil), app.Events...)
+	if len(events) == 0 {
+		return AppInfo{}, errors.New("github: authenticated app response has no events")
+	}
+	return AppInfo{ID: app.GetID(), Slug: app.GetSlug(), Name: app.GetName(), Permissions: perms, Events: events}, nil
+}
+
 // CreateInstallationToken mints an installation token restricted to perms and
 // repos. An empty or nil permission map is refused: GitHub treats it as
 // inheriting every permission the installation has.

@@ -6,7 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -209,6 +211,53 @@ func exerciseImplementedRoutes(t *testing.T) {
 	}
 	for _, route := range ghfake.RoutesForTest() {
 		if route.Stub {
+			continue
+		}
+		if route.OperationID == "apps/create-from-manifest" {
+			manifestJSON, _ := json.Marshal(map[string]any{
+				"name": "Merge Checkers",
+				"hook_attributes": map[string]any{
+					"url": "http://127.0.0.1:1/webhooks/github", "active": true,
+				},
+				"redirect_url":             "http://127.0.0.1:1/manifest/callback",
+				"callback_urls":            []string{"http://127.0.0.1:1/enroll/github/callback"},
+				"public":                   false,
+				"request_oauth_on_install": false,
+				"default_permissions": map[string]string{
+					"checks": "write", "pull_requests": "write", "contents": "read",
+					"members": "read", "administration": "read", "organization_administration": "read",
+				},
+				"default_events": []string{"push", "pull_request", "pull_request_review", "check_run", "repository_ruleset"},
+			})
+			form := url.Values{"manifest": {string(manifestJSON)}}
+			manifestReq, err := http.NewRequest("POST", env.URL+"/organizations/acme/settings/apps/new?state=manifest-state", strings.NewReader(form.Encode()))
+			if err != nil {
+				t.Fatalf("manifest request: %v", err)
+			}
+			manifestReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			manifestResp, err := noRedirect.Do(manifestReq)
+			if err != nil {
+				t.Fatalf("manifest form POST: %v", err)
+			}
+			manifestBody, _ := io.ReadAll(manifestResp.Body)
+			_ = manifestResp.Body.Close()
+			if manifestResp.StatusCode != http.StatusFound {
+				t.Fatalf("manifest form POST status = %d, want 302; body=%s", manifestResp.StatusCode, manifestBody)
+			}
+			loc, err := url.Parse(manifestResp.Header.Get("Location"))
+			if err != nil {
+				t.Fatalf("manifest redirect location: %v", err)
+			}
+			code := loc.Query().Get("code")
+			if code == "" {
+				t.Fatalf("manifest redirect missing code: %s", manifestResp.Header.Get("Location"))
+			}
+			path := strings.ReplaceAll(route.Pattern, "{code}", url.PathEscape(code))
+			res := doAPI(t, env, route.Method, path, "", nil, nil)
+			if res.Status < 200 || res.Status >= 300 {
+				t.Errorf("implemented route %s %s (%s) status = %d, want 2xx; body=%s", route.Method, route.Pattern, route.OperationID, res.Status, res.Body)
+			}
 			continue
 		}
 		if route.Auth == "app_basic" {

@@ -26,4 +26,7 @@ e2e/web/playwright-report/
 *.key
 *.pem
 secrets/*.dec*
+# Local init secrets and non-secret App hint (mc init github)
+/secrets/
+/github-app.json
 .DS_Store
