@@ -12,8 +12,6 @@ import (
 	"time"
 
 	gogithub "github.com/google/go-github/v93/github"
-
-	"github.com/bulkhead-labs/merge-checkers/internal/secrets/appkey"
 )
 
 const (
@@ -118,16 +116,22 @@ func (c *Client) withToken(token string) (*gogithub.Client, error) {
 	)
 }
 
+// AppJWTSigner signs short-lived GitHub App JWTs. appkey.JWTSigner satisfies
+// it; the seam lives here so this package does not import the secrets tree.
+type AppJWTSigner interface {
+	SignAppJWT(ctx context.Context, appID string, now time.Time) (string, error)
+}
+
 // AppClient authenticates as a GitHub App with short-lived RS256 JWTs signed
-// through appkey.JWTSigner.
+// through an AppJWTSigner.
 type AppClient struct {
 	client *Client
-	signer appkey.JWTSigner
+	signer AppJWTSigner
 	appID  string
 }
 
 // NewAppClient returns an App client for appID using signer.
-func (c *Client) NewAppClient(signer appkey.JWTSigner, appID string) (*AppClient, error) {
+func (c *Client) NewAppClient(signer AppJWTSigner, appID string) (*AppClient, error) {
 	if c == nil {
 		return nil, errors.New("github: nil client")
 	}
@@ -149,11 +153,11 @@ func (a *AppClient) gh(ctx context.Context) (*gogithub.Client, error) {
 }
 
 // InstallationClient authenticates as one installation with an installation
-// token.
+// token. Call Clear when done so the token is not retained in memory.
 type InstallationClient struct {
 	gh     *gogithub.Client
 	client *Client
-	token  string
+	token  []byte
 }
 
 // InstallationClient returns a client using token. The token is never logged.
@@ -165,7 +169,48 @@ func (c *Client) InstallationClient(token string) (*InstallationClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &InstallationClient{gh: gh, client: c, token: token}, nil
+	return &InstallationClient{gh: gh, client: c, token: []byte(token)}, nil
+}
+
+// Clear removes the installation token from this client. The client cannot be
+// used after Clear returns.
+func (c *InstallationClient) Clear() {
+	if c == nil {
+		return
+	}
+	clear(c.token)
+	c.token = nil
+	c.gh = nil
+}
+
+// AdminClient is an explicit user/admin-token client. It exists for the one
+// admin-token path (mc init plan/org inventory); doctor never constructs one.
+// Call Clear when done.
+type AdminClient struct {
+	client *Client
+	token  []byte
+}
+
+// AdminClient returns a client using an explicit admin/user token. The token
+// is copied; the caller should clear its own copy.
+func (c *Client) AdminClient(token []byte) (*AdminClient, error) {
+	if c == nil {
+		return nil, errors.New("github: nil client")
+	}
+	if len(token) == 0 {
+		return nil, errors.New("github: token is required")
+	}
+	cp := append([]byte(nil), token...)
+	return &AdminClient{client: c, token: cp}, nil
+}
+
+// Clear removes the admin token from this client.
+func (a *AdminClient) Clear() {
+	if a == nil {
+		return
+	}
+	clear(a.token)
+	a.token = nil
 }
 
 type limitTransport struct {

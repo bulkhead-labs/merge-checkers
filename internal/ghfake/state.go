@@ -15,30 +15,32 @@ const stateVersion = 1
 // State is everything ghfake persists under <state-dir>/state.json. It never
 // contains a plaintext token: only SHA-256 hashes and expiries are kept.
 type State struct {
-	Version       int                          `json:"version"`
-	NextID        map[string]int64             `json:"next_id"`
-	Orgs          map[string]*Org              `json:"orgs"`
-	Users         map[string]*User             `json:"users"`
-	Apps          map[int64]*App               `json:"apps"`
-	Installations map[int64]*Installation      `json:"installations"`
-	Repos         map[string]*Repo             `json:"repos"`
-	PullRequests  map[string]*PullRequest      `json:"pull_requests"`
-	Reviews       map[string][]*PullReview     `json:"reviews,omitempty"`
-	CheckRuns     map[string]*CheckRun         `json:"check_runs"`
-	Tokens        map[string]*TokenRecord      `json:"tokens"`
-	RateLimits    map[string]*RateLimit        `json:"rate_limits"`
-	OrgRoles      map[string]map[string]string `json:"org_roles"`
-	RepoRoles     map[string]map[string]string `json:"repo_roles"`
-	Rulesets      map[int64]*Ruleset           `json:"rulesets"`
-	Hooks         map[int64]*Hook              `json:"hooks"`
-	AppHookConfig map[int64]*AppHookConfig     `json:"app_hook_config"`
+	Version           int                          `json:"version"`
+	NextID            map[string]int64             `json:"next_id"`
+	Orgs              map[string]*Org              `json:"orgs"`
+	Users             map[string]*User             `json:"users"`
+	Apps              map[int64]*App               `json:"apps"`
+	Installations     map[int64]*Installation      `json:"installations"`
+	Repos             map[string]*Repo             `json:"repos"`
+	PullRequests      map[string]*PullRequest      `json:"pull_requests"`
+	Reviews           map[string][]*PullReview     `json:"reviews,omitempty"`
+	CheckRuns         map[string]*CheckRun         `json:"check_runs"`
+	Tokens            map[string]*TokenRecord      `json:"tokens"`
+	RateLimits        map[string]*RateLimit        `json:"rate_limits"`
+	OrgRoles          map[string]map[string]string `json:"org_roles"`
+	RepoRoles         map[string]map[string]string `json:"repo_roles"`
+	Rulesets          map[int64]*Ruleset           `json:"rulesets"`
+	BranchProtections map[string]*BranchProtection `json:"branch_protections,omitempty"`
+	Hooks             map[int64]*Hook              `json:"hooks"`
+	AppHookConfig     map[int64]*AppHookConfig     `json:"app_hook_config"`
 }
 
 // Ruleset is a repository ruleset stored by ghfake. Only rules ghfake can
 // enforce are ever stored; see rulesets.go.
 type Ruleset struct {
 	ID           int64             `json:"id"`
-	Repo         string            `json:"repo"`
+	Repo         string            `json:"repo,omitempty"`
+	Org          string            `json:"org,omitempty"`
 	Name         string            `json:"name"`
 	Target       string            `json:"target"`
 	SourceType   string            `json:"source_type"`
@@ -52,12 +54,33 @@ type Ruleset struct {
 }
 
 type RulesetConditions struct {
-	RefName *RefNameCondition `json:"ref_name,omitempty"`
+	RefName        *RefNameCondition        `json:"ref_name,omitempty"`
+	RepositoryName *RepositoryNameCondition `json:"repository_name,omitempty"`
 }
 
 type RefNameCondition struct {
 	Include []string `json:"include,omitempty"`
 	Exclude []string `json:"exclude,omitempty"`
+}
+
+type RepositoryNameCondition struct {
+	Include   []string `json:"include,omitempty"`
+	Exclude   []string `json:"exclude,omitempty"`
+	Protected *bool    `json:"protected,omitempty"`
+}
+
+// BranchProtection is legacy branch protection stored by ghfake (seeded by
+// control for doctor tests; PUT/DELETE remain 501 stubs).
+type BranchProtection struct {
+	Repo                 string                `json:"repo"`
+	Branch               string                `json:"branch"`
+	RequiredStatusChecks []RequiredStatusCheck `json:"required_status_checks,omitempty"`
+	Contexts             []string              `json:"contexts,omitempty"`
+	Strict               bool                  `json:"strict,omitempty"`
+	EnforceAdmins        *bool                 `json:"enforce_admins,omitempty"`
+	BypassUsers          []string              `json:"bypass_users,omitempty"`
+	AllowForcePushes     bool                  `json:"allow_force_pushes,omitempty"`
+	AllowDeletions       bool                  `json:"allow_deletions,omitempty"`
 }
 
 type BypassActor struct {
@@ -124,6 +147,7 @@ type Org struct {
 	ID        int64     `json:"id"`
 	Login     string    `json:"login"`
 	Name      string    `json:"name,omitempty"`
+	Plan      string    `json:"plan,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -255,23 +279,24 @@ type TokenRecord struct {
 
 func newState() *State {
 	return &State{
-		Version:       stateVersion,
-		NextID:        map[string]int64{},
-		Orgs:          map[string]*Org{},
-		Users:         map[string]*User{},
-		Apps:          map[int64]*App{},
-		Installations: map[int64]*Installation{},
-		Repos:         map[string]*Repo{},
-		PullRequests:  map[string]*PullRequest{},
-		Reviews:       map[string][]*PullReview{},
-		CheckRuns:     map[string]*CheckRun{},
-		Tokens:        map[string]*TokenRecord{},
-		RateLimits:    map[string]*RateLimit{},
-		OrgRoles:      map[string]map[string]string{},
-		RepoRoles:     map[string]map[string]string{},
-		Rulesets:      map[int64]*Ruleset{},
-		Hooks:         map[int64]*Hook{},
-		AppHookConfig: map[int64]*AppHookConfig{},
+		Version:           stateVersion,
+		NextID:            map[string]int64{},
+		Orgs:              map[string]*Org{},
+		Users:             map[string]*User{},
+		Apps:              map[int64]*App{},
+		Installations:     map[int64]*Installation{},
+		Repos:             map[string]*Repo{},
+		PullRequests:      map[string]*PullRequest{},
+		Reviews:           map[string][]*PullReview{},
+		CheckRuns:         map[string]*CheckRun{},
+		Tokens:            map[string]*TokenRecord{},
+		RateLimits:        map[string]*RateLimit{},
+		OrgRoles:          map[string]map[string]string{},
+		RepoRoles:         map[string]map[string]string{},
+		Rulesets:          map[int64]*Ruleset{},
+		BranchProtections: map[string]*BranchProtection{},
+		Hooks:             map[int64]*Hook{},
+		AppHookConfig:     map[int64]*AppHookConfig{},
 	}
 }
 
@@ -317,6 +342,9 @@ func (s *State) ensureMaps() {
 	}
 	if s.Rulesets == nil {
 		s.Rulesets = map[int64]*Ruleset{}
+	}
+	if s.BranchProtections == nil {
+		s.BranchProtections = map[string]*BranchProtection{}
 	}
 	if s.Hooks == nil {
 		s.Hooks = map[int64]*Hook{}

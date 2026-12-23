@@ -223,7 +223,7 @@ func TestS_114_5_LoadAppSecretsOptionalAlertWebhook(t *testing.T) {
 	}
 }
 
-// S-114-6: mc doctor no-arg stays not implemented; --host reports JSON.
+// S-114-6: mc doctor no-arg prints core-report usage; --host reports JSON.
 func TestS_114_6_MainDoctorHostWiring(t *testing.T) {
 	for _, name := range []string{
 		settings.EnvMirrorS3Endpoint, settings.EnvMirrorS3Region, settings.EnvMirrorS3Bucket,
@@ -233,7 +233,7 @@ func TestS_114_6_MainDoctorHostWiring(t *testing.T) {
 	}
 	var stdout, stderr bytes.Buffer
 	code := run([]string{"doctor"}, &stdout, &stderr)
-	if code != 1 || stdout.Len() != 0 || stderr.String() != "mc doctor: not implemented\n" {
+	if code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "usage: mc doctor") {
 		t.Errorf("mc doctor = code %d stdout %q stderr %q", code, stdout.String(), stderr.String())
 	}
 	stdout.Reset()

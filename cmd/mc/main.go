@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/audit"
-	"github.com/bulkhead-labs/merge-checkers/internal/doctor"
 	"github.com/bulkhead-labs/merge-checkers/internal/ghfake"
 )
 
@@ -70,11 +69,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "mirror":
 		return runMirror(args[1:], stdout, stderr)
 	case "doctor":
-		if len(args) >= 2 && args[1] == "--host" {
-			return doctor.RunHost(context.Background(), args[1:], stdout, stderr, loadMirrorReadS3Source)
-		}
-		fmt.Fprintln(stderr, "mc doctor: not implemented")
-		return 1
+		return runDoctor(context.Background(), args[1:], stdout, stderr)
 	case "audit":
 		if len(args) >= 2 && args[1] == "verify" {
 			return audit.RunWithMirrorLoader(context.Background(), args[2:], stdout, stderr, loadMirrorReadS3Source)

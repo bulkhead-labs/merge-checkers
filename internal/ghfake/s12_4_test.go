@@ -105,6 +105,9 @@ func fillRoute(pattern, repo string, instID, checkRunID int64) string {
 		"{team_slug}":       "team",
 		"{client_id}":       "client",
 	}
+	if strings.Contains(pattern, "/orgs/") {
+		repl["{ruleset_id}"] = "2"
+	}
 	out := pattern
 	for k, v := range repl {
 		out = strings.ReplaceAll(out, k, v)
@@ -187,6 +190,24 @@ func TestS_12_4_EveryRouteEnforcesAuth(t *testing.T) {
 	}
 	if res := doAPI(t, env, "POST", "/repos/acme/r1/rulesets", aliceToken, nil, seedRuleset); res.Status != http.StatusCreated {
 		t.Fatalf("seed ruleset: %d %s", res.Status, res.Body)
+	}
+	seedOrgRuleset := map[string]any{
+		"name": "seed-org", "target": "branch", "enforcement": "active",
+		"conditions": map[string]any{
+			"ref_name":        map[string]any{"include": []string{"~DEFAULT_BRANCH"}},
+			"repository_name": map[string]any{"include": []string{"~ALL"}},
+		},
+		"rules": []any{map[string]any{"type": "deletion"}},
+	}
+	if res := doAPI(t, env, "POST", "/orgs/acme/rulesets", aliceToken, nil, seedOrgRuleset); res.Status != http.StatusCreated {
+		t.Fatalf("seed org ruleset: %d %s", res.Status, res.Body)
+	}
+	trueVal := true
+	if err := env.Fake.SetBranchProtection("acme", "r1", "main", ghfake.BranchProtection{
+		RequiredStatusChecks: []ghfake.RequiredStatusCheck{{Context: "merge-checkers"}},
+		EnforceAdmins:        &trueVal,
+	}); err != nil {
+		t.Fatalf("seed branch protection: %v", err)
 	}
 	seedHook := map[string]any{
 		"config": map[string]any{"url": "http://127.0.0.1:1/hook", "content_type": "json"},

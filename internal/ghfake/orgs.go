@@ -18,7 +18,7 @@ func (f *Fake) handleGetOrg(rc *reqCtx) *apiError {
 	if cp == nil {
 		return refusalNotFound
 	}
-	writeJSON(rc.w, http.StatusOK, organizationJSON(cp, rc.base))
+	writeJSON(rc.w, http.StatusOK, organizationJSON(cp, rc.base, f.canSeeOrgPlan(rc, cp.Login)))
 	return nil
 }
 

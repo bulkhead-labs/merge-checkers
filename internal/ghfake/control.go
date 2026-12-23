@@ -58,7 +58,7 @@ func (f *Fake) CreateOrg(login string) (*Org, error) {
 		return nil, fmt.Errorf("ghfake: org %s already exists", login)
 	}
 	now := f.nowFunc()
-	o := &Org{ID: f.store.state.nextID("org"), Login: login, Name: login, CreatedAt: now, UpdatedAt: now}
+	o := &Org{ID: f.store.state.nextID("org"), Login: login, Name: login, Plan: "team", CreatedAt: now, UpdatedAt: now}
 	f.store.state.Orgs[lower(login)] = o
 	if f.store.state.OrgRoles[lower(login)] == nil {
 		f.store.state.OrgRoles[lower(login)] = map[string]string{}
@@ -68,6 +68,71 @@ func (f *Fake) CreateOrg(login string) (*Org, error) {
 	}
 	c := *o
 	return &c, nil
+}
+
+// SetOrgPlan sets an organization's plan ("free", "team" or "enterprise").
+// Existing tests default to the permissive Team plan.
+func (f *Fake) SetOrgPlan(login, plan string) error {
+	plan = lower(plan)
+	switch plan {
+	case "free", "team", "enterprise":
+	default:
+		return fmt.Errorf("ghfake: unknown plan %q", plan)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	o := f.orgLocked(login)
+	if o == nil {
+		return fmt.Errorf("ghfake: unknown org %s", login)
+	}
+	o.Plan = plan
+	o.UpdatedAt = f.nowFunc()
+	return f.persistLocked()
+}
+
+// SetBranchProtection seeds legacy branch protection for doctor tests. GET is
+// implemented; PUT/DELETE remain 501 stubs.
+func (f *Fake) SetBranchProtection(owner, name, branch string, bp BranchProtection) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	repo := f.repoByOwnerNameLocked(owner, name)
+	if repo == nil {
+		return fmt.Errorf("ghfake: unknown repo %s/%s", owner, name)
+	}
+	if err := validateBranchName(branch); err != nil {
+		return fmt.Errorf("ghfake: invalid branch %q", branch)
+	}
+	bp.Repo = repoKey(repo.Owner, repo.Name)
+	bp.Branch = branch
+	cp := copyBranchProtection(&bp)
+	f.store.state.BranchProtections[branchProtectionKey(repo.Owner, repo.Name, branch)] = &cp
+	return f.persistLocked()
+}
+
+func branchProtectionKey(owner, name, branch string) string {
+	return owner + "/" + name + "@" + branch
+}
+
+func copyBranchProtection(bp *BranchProtection) BranchProtection {
+	if bp == nil {
+		return BranchProtection{}
+	}
+	c := *bp
+	c.RequiredStatusChecks = make([]RequiredStatusCheck, len(bp.RequiredStatusChecks))
+	for i, ch := range bp.RequiredStatusChecks {
+		c.RequiredStatusChecks[i] = ch
+		if ch.IntegrationID != nil {
+			v := *ch.IntegrationID
+			c.RequiredStatusChecks[i].IntegrationID = &v
+		}
+	}
+	c.Contexts = append([]string(nil), bp.Contexts...)
+	c.BypassUsers = append([]string(nil), bp.BypassUsers...)
+	if bp.EnforceAdmins != nil {
+		v := *bp.EnforceAdmins
+		c.EnforceAdmins = &v
+	}
+	return c
 }
 
 func (f *Fake) CreateUser(login string) (*User, error) {
@@ -540,6 +605,24 @@ func (f *Fake) handleControlHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"suspended": true})
+	case r.Method == http.MethodPut && strings.HasPrefix(path, "/orgs/") && strings.HasSuffix(path, "/plan"):
+		login := strings.TrimSuffix(strings.TrimPrefix(path, "/orgs/"), "/plan")
+		login = strings.Trim(login, "/")
+		var body struct {
+			Plan string `json:"plan"`
+		}
+		if !decodeControlBody(w, r, &body) {
+			return
+		}
+		if err := f.SetOrgPlan(login, body.Plan); err != nil {
+			status := http.StatusUnprocessableEntity
+			if strings.Contains(err.Error(), "unknown org") {
+				status = http.StatusNotFound
+			}
+			writeControlError(w, status, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "plan": lower(body.Plan)})
 	case r.Method == http.MethodPost && path == "/webhooks/drop":
 		var body map[string]any
 		if !decodeControlBody(w, r, &body) {

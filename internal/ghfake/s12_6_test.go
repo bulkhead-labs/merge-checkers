@@ -144,6 +144,16 @@ func successBodyFor(op string, mainSHA string) any {
 		}
 	case "repos/update-repo-ruleset":
 		return successBodyFor("repos/create-repo-ruleset", mainSHA)
+	case "repos/create-org-ruleset", "repos/update-org-ruleset":
+		return map[string]any{
+			"name": "org-fixture", "target": "branch", "enforcement": "active",
+			"conditions": map[string]any{
+				"ref_name":        map[string]any{"include": []string{"~DEFAULT_BRANCH"}, "exclude": []string{}},
+				"repository_name": map[string]any{"include": []string{"~ALL"}, "exclude": []string{}},
+			},
+			"bypass_actors": []any{},
+			"rules":         []any{map[string]any{"type": "deletion"}, map[string]any{"type": "non_fast_forward"}},
+		}
 	case "repos/create-webhook":
 		return map[string]any{
 			"config": map[string]any{"url": "http://127.0.0.1:1/hook", "content_type": "json", "secret": "fixture"},
@@ -190,6 +200,13 @@ func exerciseImplementedRoutes(t *testing.T) {
 		t.Fatalf("fixture check run: %v", err)
 	}
 	runID := run.GetID()
+	trueVal := true
+	if err := env.Fake.SetBranchProtection("acme", "r1", "main", ghfake.BranchProtection{
+		RequiredStatusChecks: []ghfake.RequiredStatusCheck{{Context: "merge-checkers"}},
+		EnforceAdmins:        &trueVal,
+	}); err != nil {
+		t.Fatalf("seed branch protection: %v", err)
+	}
 	for _, route := range ghfake.RoutesForTest() {
 		if route.Stub {
 			continue
