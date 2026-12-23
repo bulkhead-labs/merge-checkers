@@ -12,7 +12,6 @@ import (
 func TestS_9_5_UnbuiltCommandsSayNotImplemented(t *testing.T) {
 	cmds := [][]string{
 		{"egress"},
-		{"enforce"},
 		{"mcp"},
 		{"unseal"},
 		{"secrets"},
@@ -102,7 +101,18 @@ func TestS_9_5_BinaryBuilds(t *testing.T) {
 		return code, stdout.String(), stderr.String()
 	}
 
-	code, stdout, stderr := runBin("doctor")
+	code, stdout, stderr := runBin("enforce")
+	if code != 2 {
+		t.Errorf("mc enforce exit code = %d, want 2", code)
+	}
+	if stdout != "" {
+		t.Errorf("mc enforce stdout = %q, want empty", stdout)
+	}
+	if !strings.Contains(stderr, "usage: mc enforce") || !strings.Contains(stderr, "--org") {
+		t.Errorf("mc enforce stderr = %q, want usage", stderr)
+	}
+
+	code, stdout, stderr = runBin("doctor")
 	if code != 2 {
 		t.Errorf("mc doctor exit code = %d, want 2", code)
 	}

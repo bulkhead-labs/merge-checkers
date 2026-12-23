@@ -87,10 +87,13 @@ type RequiredStatusChecksParams struct {
 	DoNotEnforceOnCreate *bool
 }
 
-// Rule is one effective or ruleset rule. Only fields doctor needs are typed.
+// Rule is one effective or ruleset rule. Only fields doctor and enforce need
+// are typed; Raw keeps the full rule JSON (parameters included) so an existing
+// ruleset can be rewritten without dropping unrelated rules.
 type Rule struct {
 	Type           string
 	RequiredChecks *RequiredStatusChecksParams
+	Raw            json.RawMessage
 }
 
 // RefNameCondition is a ruleset ref_name condition.
@@ -274,13 +277,17 @@ type rawRule struct {
 	Parameters json.RawMessage `json:"parameters"`
 }
 
-func decodeRules(raw []rawRule) ([]Rule, error) {
+func decodeRules(raw []json.RawMessage) ([]Rule, error) {
 	out := make([]Rule, 0, len(raw))
-	for _, rr := range raw {
+	for _, item := range raw {
+		var rr rawRule
+		if err := json.Unmarshal(item, &rr); err != nil {
+			return nil, fmt.Errorf("github: decode rule: %w", err)
+		}
 		if rr.Type == "" {
 			return nil, errors.New("github: rule has no type")
 		}
-		rule := Rule{Type: rr.Type}
+		rule := Rule{Type: rr.Type, Raw: append(json.RawMessage(nil), item...)}
 		if rr.Type == "required_status_checks" && len(rr.Parameters) > 0 && string(rr.Parameters) != "null" {
 			checks, err := decodeRequiredStatusChecks(rr.Parameters)
 			if err != nil {
@@ -343,7 +350,7 @@ func decodeRuleset(raw json.RawMessage) (Ruleset, error) {
 				Protected *bool    `json:"protected"`
 			} `json:"repository_name"`
 		} `json:"conditions"`
-		Rules []rawRule `json:"rules"`
+		Rules []json.RawMessage `json:"rules"`
 	}
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return Ruleset{}, fmt.Errorf("github: decode ruleset: %w", err)
@@ -498,11 +505,7 @@ func (c *InstallationClient) ListOrgRulesets(ctx context.Context, org string) ([
 }
 
 func decodeRule(raw json.RawMessage) (Rule, error) {
-	var one rawRule
-	if err := json.Unmarshal(raw, &one); err != nil {
-		return Rule{}, fmt.Errorf("github: decode rule: %w", err)
-	}
-	rules, err := decodeRules([]rawRule{one})
+	rules, err := decodeRules([]json.RawMessage{raw})
 	if err != nil {
 		return Rule{}, err
 	}
