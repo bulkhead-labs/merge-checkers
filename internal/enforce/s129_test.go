@@ -198,8 +198,8 @@ func TestS_127_3_PlannerExactOrgAndRepoCommands(t *testing.T) {
 		if len(body.BypassActors) != 0 {
 			t.Errorf("bypass actors = %s, want []", cmd.Body)
 		}
-		if len(body.Conditions.RefName.Include) != 2 || body.Conditions.RefName.Include[0] != "refs/heads/dev" || body.Conditions.RefName.Include[1] != "refs/heads/main" {
-			t.Errorf("ref include = %v", body.Conditions.RefName.Include)
+		if len(body.Conditions.RefName.Include) != 3 || body.Conditions.RefName.Include[0] != "refs/heads/dev" || body.Conditions.RefName.Include[1] != "refs/heads/main" || body.Conditions.RefName.Include[2] != "~DEFAULT_BRANCH" {
+			t.Errorf("ref include = %v, want [refs/heads/dev refs/heads/main ~DEFAULT_BRANCH]", body.Conditions.RefName.Include)
 		}
 		if len(body.Rules) != 4 {
 			t.Fatalf("rules = %s", body.Rules)
@@ -266,6 +266,11 @@ func TestS_127_3_PlannerExactOrgAndRepoCommands(t *testing.T) {
 		}
 		body := bodyOf(t, plan)
 		conds := body["conditions"].(map[string]any)
+		ref := conds["ref_name"].(map[string]any)
+		refInc := ref["include"].([]any)
+		if len(refInc) != 2 || refInc[0] != "refs/heads/main" || refInc[1] != "~DEFAULT_BRANCH" {
+			t.Errorf("ref_name include = %v, want [refs/heads/main ~DEFAULT_BRANCH]", refInc)
+		}
 		rn := conds["repository_name"].(map[string]any)
 		inc := rn["include"].([]any)
 		if len(inc) != 2 || inc[0] != "app" || inc[1] != "other" {
@@ -278,19 +283,21 @@ func TestS_127_3_PlannerExactOrgAndRepoCommands(t *testing.T) {
 		if !strings.Contains(joined, "person-only") {
 			t.Errorf("notes = %v, want person-only mention", plan.Notes)
 		}
+		var sawUnknown, sawUpdating bool
+		for _, f := range plan.Findings {
+			if f.ID == enforce.FindingBypassUnknown && f.Status == enforce.StatusUnknown {
+				sawUnknown = true
+			}
+			if f.ID == enforce.FindingRulesetUpdating && f.Status == enforce.StatusFinding {
+				sawUpdating = true
+			}
+		}
+		if !sawUnknown || !sawUpdating {
+			t.Errorf("findings = %+v, want MC-D-004 unknown and MC-E-002", plan.Findings)
+		}
 	})
 
-	t.Run("matching org gate with hidden bypass is up to date and idempotent", func(t *testing.T) {
-		// Build the desired body first from a fresh org scope request, then feed
-		// it back as an org-sourced ruleset with bypass_actors omitted.
-		fresh, err := enforce.Build(enforce.Request{
-			Org: "acme", Scope: enforce.ScopeOrg, AppID: 321,
-			Plan: enforce.PlanTeam, PlanKnown: true,
-			Repos: []enforce.RepoFacts{repoFacts("app", "main", true)},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
+	t.Run("matching org gate with hidden bypass is open unknown and emits no PUT", func(t *testing.T) {
 		existing := gh.Ruleset{
 			ID: 11, Name: "merge-checkers", Target: "branch", Enforcement: "active",
 			SourceType: "Organization", Source: "acme",
@@ -314,14 +321,207 @@ func TestS_127_3_PlannerExactOrgAndRepoCommands(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(plan.Commands) != 0 || plan.HasOpen() {
-			t.Errorf("matching org gate should be up to date: commands=%+v findings=%+v", plan.Commands, plan.Findings)
+		if len(plan.Commands) != 0 {
+			t.Fatalf("matching org gate emitted commands: %+v", plan.Commands)
 		}
-		if len(fresh.Commands) == 0 {
-			t.Fatal("fresh org plan had no command")
+		if !plan.HasOpen() {
+			t.Error("hidden org bypass_actors must keep the plan open (never a false ok)")
+		}
+		if len(plan.Findings) != 1 {
+			t.Fatalf("findings = %+v, want one unknown bypass finding", plan.Findings)
+		}
+		f := plan.Findings[0]
+		if f.ID != enforce.FindingBypassUnknown || f.Status != enforce.StatusUnknown || !f.PersonOnly {
+			t.Errorf("finding = %+v, want MC-D-004 unknown person-only", f)
+		}
+		if len(plan.Targets) != 1 || plan.Targets[0].State != enforce.StateUnknown || !strings.Contains(plan.Targets[0].Detail, "bypass_actors not readable") {
+			t.Errorf("targets = %+v, want unknown bypass detail", plan.Targets)
 		}
 		if !strings.Contains(strings.Join(plan.Notes, "\n"), "bypass_actors are not readable") {
 			t.Errorf("notes = %v", plan.Notes)
+		}
+	})
+
+	t.Run("matching org gate with readable empty bypass is up to date", func(t *testing.T) {
+		empty := []gh.BypassActor{}
+		existing := gh.Ruleset{
+			ID: 12, Name: "merge-checkers", Target: "branch", Enforcement: "active",
+			SourceType: "Organization", Source: "acme",
+			BypassActors: &empty,
+			Conditions: gh.RulesetConditions{
+				RefName:        &gh.RefNameCondition{Include: []string{"refs/heads/main"}, Exclude: []string{}},
+				RepositoryName: &gh.RepositoryNameCondition{Include: []string{"app"}, Exclude: []string{}},
+			},
+			Rules: []gh.Rule{
+				{Type: "deletion", Raw: json.RawMessage(`{"type":"deletion"}`)},
+				{Type: "non_fast_forward", Raw: json.RawMessage(`{"type":"non_fast_forward"}`)},
+				{Type: "required_status_checks", Raw: json.RawMessage(`{"parameters":{"required_status_checks":[{"context":"merge-checkers","integration_id":321}],"strict_required_status_checks_policy":false},"type":"required_status_checks"}`)},
+			},
+		}
+		plan, err := enforce.Build(enforce.Request{
+			Org: "acme", Scope: enforce.ScopeOrg, AppID: 321,
+			Plan: enforce.PlanTeam, PlanKnown: true,
+			OrgRulesetsKnown: true,
+			OrgRulesets:      []gh.Ruleset{existing},
+			Repos:            []enforce.RepoFacts{repoFacts("app", "main", true)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Commands) != 0 || plan.HasOpen() || len(plan.Findings) != 0 {
+			t.Errorf("readable-empty matching org gate should be up to date: commands=%+v findings=%+v", plan.Commands, plan.Findings)
+		}
+		if len(plan.Targets) != 1 || plan.Targets[0].State != enforce.StateUpToDate {
+			t.Errorf("targets = %+v, want up-to-date", plan.Targets)
+		}
+	})
+
+	t.Run("repo scope existing excludes matching protected refs are dropped and PUT", func(t *testing.T) {
+		empty := []gh.BypassActor{}
+		for _, tc := range []struct {
+			name    string
+			exclude []string
+		}{
+			{"exact main exclude", []string{"refs/heads/main"}},
+			{"wildcard exclude", []string{"refs/heads/*"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				existing := gh.Ruleset{
+					ID: 21, Name: "merge-checkers", Target: "branch", Enforcement: "active",
+					BypassActors: &empty,
+					Conditions: gh.RulesetConditions{
+						RefName: &gh.RefNameCondition{Include: []string{"refs/heads/main"}, Exclude: tc.exclude},
+					},
+					Rules: []gh.Rule{{Type: "deletion"}},
+				}
+				plan, err := enforce.Build(enforce.Request{
+					Org: "acme", Scope: enforce.ScopeRepo, AppID: 555,
+					Plan: enforce.PlanTeam, PlanKnown: true,
+					Repos: []enforce.RepoFacts{repoFacts("app", "main", true, existing)},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(plan.Commands) != 1 || plan.Commands[0].Method != "PUT" || plan.Commands[0].Path != "/repos/acme/app/rulesets/21" {
+					t.Fatalf("commands = %+v, want PUT closing exclusion hole", plan.Commands)
+				}
+				body := bodyOf(t, plan)
+				ref := body["conditions"].(map[string]any)["ref_name"].(map[string]any)
+				exc := ref["exclude"].([]any)
+				if len(exc) != 0 {
+					t.Errorf("ref_name exclude = %v, want []", exc)
+				}
+				inc := ref["include"].([]any)
+				if len(inc) != 1 || inc[0] != "refs/heads/main" {
+					t.Errorf("ref_name include = %v, want [refs/heads/main]", inc)
+				}
+				if !plan.HasOpen() {
+					t.Error("exclusion hole must keep the plan open")
+				}
+				var sawUpdate bool
+				for _, f := range plan.Findings {
+					if f.ID == enforce.FindingRulesetUpdating && strings.Contains(f.Evidence, "exclude") {
+						sawUpdate = true
+					}
+				}
+				if !sawUpdate {
+					t.Errorf("findings = %+v, want MC-E-002 mentioning excluded protected branches", plan.Findings)
+				}
+			})
+		}
+	})
+
+	t.Run("org scope existing repository and ref exclusions plus protected are dropped", func(t *testing.T) {
+		empty := []gh.BypassActor{}
+		protected := true
+		existing := gh.Ruleset{
+			ID: 22, Name: "merge-checkers", Target: "branch", Enforcement: "active",
+			SourceType: "Organization", Source: "acme",
+			BypassActors: &empty,
+			Conditions: gh.RulesetConditions{
+				RefName: &gh.RefNameCondition{Include: []string{"refs/heads/main"}, Exclude: []string{"refs/heads/*"}},
+				RepositoryName: &gh.RepositoryNameCondition{
+					Include: []string{"app", "other"}, Exclude: []string{"app"}, Protected: &protected,
+				},
+			},
+			Rules: []gh.Rule{{Type: "deletion"}},
+		}
+		plan, err := enforce.Build(enforce.Request{
+			Org: "acme", Scope: enforce.ScopeOrg, AppID: 555,
+			Plan: enforce.PlanTeam, PlanKnown: true,
+			OrgRulesetsKnown: true,
+			OrgRulesets:      []gh.Ruleset{existing},
+			Repos:            []enforce.RepoFacts{repoFacts("app", "main", true)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Commands) != 1 || plan.Commands[0].Method != "PUT" || plan.Commands[0].Path != "/orgs/acme/rulesets/22" {
+			t.Fatalf("commands = %+v, want PUT closing exclusion hole", plan.Commands)
+		}
+		body := bodyOf(t, plan)
+		conds := body["conditions"].(map[string]any)
+		ref := conds["ref_name"].(map[string]any)
+		if exc := ref["exclude"].([]any); len(exc) != 0 {
+			t.Errorf("ref_name exclude = %v, want []", exc)
+		}
+		rn := conds["repository_name"].(map[string]any)
+		if exc := rn["exclude"].([]any); len(exc) != 0 {
+			t.Errorf("repository_name exclude = %v, want []", exc)
+		}
+		if _, ok := rn["protected"]; ok {
+			t.Errorf("repository_name protected carried forward: %v", rn["protected"])
+		}
+		inc := rn["include"].([]any)
+		if len(inc) != 2 || inc[0] != "app" || inc[1] != "other" {
+			t.Errorf("repository_name include = %v, want [app other]", inc)
+		}
+		if !plan.HasOpen() {
+			t.Error("org exclusions must keep the plan open")
+		}
+	})
+
+	t.Run("org single-target run preserves ~DEFAULT_BRANCH and other target repos", func(t *testing.T) {
+		empty := []gh.BypassActor{}
+		// Existing org ruleset targets app (default main) and other (default
+		// master) via ~DEFAULT_BRANCH. A single-target run for app must keep
+		// ~DEFAULT_BRANCH so other's master is not left unprotected.
+		existing := gh.Ruleset{
+			ID: 23, Name: "merge-checkers", Target: "branch", Enforcement: "active",
+			SourceType: "Organization", Source: "acme",
+			BypassActors: &empty,
+			Conditions: gh.RulesetConditions{
+				RefName:        &gh.RefNameCondition{Include: []string{"~DEFAULT_BRANCH"}},
+				RepositoryName: &gh.RepositoryNameCondition{Include: []string{"app", "other"}},
+			},
+			Rules: []gh.Rule{{Type: "deletion"}},
+		}
+		plan, err := enforce.Build(enforce.Request{
+			Org: "acme", Scope: enforce.ScopeOrg, AppID: 555,
+			Plan: enforce.PlanTeam, PlanKnown: true,
+			OrgRulesetsKnown: true,
+			OrgRulesets:      []gh.Ruleset{existing},
+			Repos:            []enforce.RepoFacts{repoFacts("app", "main", true)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Commands) != 1 || plan.Commands[0].Method != "PUT" {
+			t.Fatalf("commands = %+v, want PUT with preserved ~DEFAULT_BRANCH", plan.Commands)
+		}
+		body := bodyOf(t, plan)
+		conds := body["conditions"].(map[string]any)
+		refInc := conds["ref_name"].(map[string]any)["include"].([]any)
+		refSet := map[string]bool{}
+		for _, v := range refInc {
+			refSet[v.(string)] = true
+		}
+		if !refSet["~DEFAULT_BRANCH"] || !refSet["refs/heads/main"] {
+			t.Errorf("ref_name include = %v, want ~DEFAULT_BRANCH and refs/heads/main", refInc)
+		}
+		repoInc := conds["repository_name"].(map[string]any)["include"].([]any)
+		if len(repoInc) != 2 || repoInc[0] != "app" || repoInc[1] != "other" {
+			t.Errorf("repository_name include = %v, want [app other]", repoInc)
 		}
 	})
 }

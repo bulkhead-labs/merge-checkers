@@ -39,6 +39,7 @@ const (
 // Closed finding ids. MC-D-* match the doctor probe ids for the same condition;
 // MC-E-* are enforce's own ruleset plan findings.
 const (
+	FindingBypassUnknown   = "MC-D-004"
 	FindingAppToken        = "MC-D-010"
 	FindingPrivateFree     = "MC-D-011"
 	FindingReadGap         = "MC-D-012"
@@ -447,6 +448,20 @@ func Build(req Request) (Plan, error) {
 			matches, bypassUnknown, diffs := compareExisting(*orgGate, body, true, req.AppID)
 			if bypassUnknown {
 				addNote("org ruleset " + RulesetName + ": bypass_actors are not readable with the doctor read token; verify the bypass list is empty in GitHub (person-only)")
+				// Unreadable org-sourced bypass_actors cannot be verified empty:
+				// keep the plan open as an unknown finding instead of reporting
+				// a false up-to-date/exit 0.
+				addFinding(Finding{
+					ID:         FindingBypassUnknown,
+					Scope:      string(req.Scope),
+					Target:     req.Org,
+					Severity:   SeverityHigh,
+					Status:     StatusUnknown,
+					Evidence:   "organization ruleset " + RulesetName + " bypass_actors are not readable with the doctor read token; the empty bypass list cannot be verified",
+					Expected:   "the merge-checkers org ruleset bypass list is empty (no bypass actors and admins are enforced)",
+					Fix:        "verify the bypass list is empty in the GitHub UI (person-only) and apply the PUT command if one is printed",
+					PersonOnly: true,
+				})
 			}
 			if !matches {
 				status = StateUpdate
@@ -466,6 +481,9 @@ func Build(req Request) (Plan, error) {
 					Expected: "an active merge-checkers org ruleset requires the merge-checkers check pinned to the App integration id with an empty bypass list, deletion and non_fast_forward rules and explicit target repositories",
 					Fix:      "apply the PUT command below as a person with organization admin rights",
 				})
+			} else if bypassUnknown {
+				status = StateUnknown
+				detail = "bypass_actors not readable with the doctor read token"
 			}
 		}
 		if cmd != nil {
@@ -722,18 +740,22 @@ func buildBody(existing *gh.Ruleset, appID int64, orgScope bool, targetRepoNames
 	}
 
 	// Protected branch refs: explicit refs for every known branch plus any
-	// non-concrete existing patterns (wildcards/~ALL) so unrelated coverage is
-	// never narrowed.
+	// existing include patterns (wildcards/~ALL/~DEFAULT_BRANCH) so unrelated
+	// coverage is never narrowed. ~DEFAULT_BRANCH is preserved because it also
+	// covers other targeted repositories whose default branches differ from the
+	// repositories in this run.
+	//
+	// Existing excludes are deliberately not carried forward: on a gate ruleset
+	// an exclude can defeat an include (for example excluding refs/heads/main
+	// or refs/heads/*), leaving protected branches unprotected while a naive
+	// comparison would call the ruleset up to date. Dropping them only broadens
+	// coverage, and compareExisting reports the drift so a PUT closes the hole.
 	refSet := map[string]bool{}
 	for _, b := range branches {
 		refSet["refs/heads/"+b] = true
 	}
-	excludeSet := map[string]bool{}
 	if existing != nil && existing.Conditions.RefName != nil {
 		for _, p := range existing.Conditions.RefName.Include {
-			if p == "~DEFAULT_BRANCH" {
-				continue
-			}
 			if strings.HasPrefix(p, "refs/heads/") && !strings.ContainsAny(p, "*?") {
 				b := strings.TrimPrefix(p, "refs/heads/")
 				if ValidBranch(b) {
@@ -743,12 +765,9 @@ func buildBody(existing *gh.Ruleset, appID int64, orgScope bool, targetRepoNames
 			}
 			refSet[p] = true
 		}
-		for _, p := range existing.Conditions.RefName.Exclude {
-			excludeSet[p] = true
-		}
 	}
 	body.Conditions.RefName.Include = sortedKeys(refSet)
-	body.Conditions.RefName.Exclude = sortedKeys(excludeSet)
+	body.Conditions.RefName.Exclude = []string{}
 
 	if orgScope {
 		repoSet := map[string]bool{}
@@ -757,21 +776,18 @@ func buildBody(existing *gh.Ruleset, appID int64, orgScope bool, targetRepoNames
 				repoSet[name] = true
 			}
 		}
-		repoExclude := map[string]bool{}
 		if existing != nil && existing.Conditions.RepositoryName != nil {
 			for _, p := range existing.Conditions.RepositoryName.Include {
 				repoSet[p] = true
 			}
-			for _, p := range existing.Conditions.RepositoryName.Exclude {
-				repoExclude[p] = true
-			}
-			if existing.Conditions.RepositoryName.Protected != nil {
-				v := *existing.Conditions.RepositoryName.Protected
-				body.Conditions.RepositoryName.Protected = &v
-			}
 		}
+		// Existing repository_name exclusions and the protected flag are not
+		// carried forward for the same reason as ref_name excludes: either can
+		// drop a target repository from the gate. Leaving protected unset
+		// (false) targets all included repositories, including unprotected ones.
 		body.Conditions.RepositoryName.Include = sortedKeys(repoSet)
-		body.Conditions.RepositoryName.Exclude = sortedKeys(repoExclude)
+		body.Conditions.RepositoryName.Exclude = []string{}
+		body.Conditions.RepositoryName.Protected = nil
 	}
 
 	rules, err := mergeRules(existing, appID)
@@ -932,7 +948,8 @@ func canonicalJSON(raw []byte) (json.RawMessage, error) {
 
 // compareExisting compares an existing gate ruleset with the desired body.
 // bypassUnknown is true when an org-sourced bypass_actors field is hidden from
-// the read token; it is ignored for equality so a rerun stays idempotent.
+// the read token; it is ignored for equality so no redundant PUT is emitted,
+// but Build reports it as an open unknown finding instead of a false ok.
 func compareExisting(existing gh.Ruleset, desiredJSON []byte, orgScope bool, appID int64) (matches, bypassUnknown bool, diffs []string) {
 	var desired rulesetBody
 	if err := json.Unmarshal(desiredJSON, &desired); err != nil {
@@ -964,7 +981,11 @@ func compareExisting(existing gh.Ruleset, desiredJSON []byte, orgScope bool, app
 			sameStringSet(existing.Conditions.RefName.Exclude, desired.Conditions.RefName.Exclude)
 	}
 	if !refMatch {
-		conflicts = append(conflicts, "protected branches differ")
+		msg := "protected branches differ"
+		if existing.Conditions.RefName != nil && len(existing.Conditions.RefName.Exclude) > 0 {
+			msg = "protected branches differ (existing ref_name exclude patterns can defeat protection and are removed)"
+		}
+		conflicts = append(conflicts, msg)
 	}
 	if orgScope {
 		repoMatch := false
@@ -974,7 +995,12 @@ func compareExisting(existing gh.Ruleset, desiredJSON []byte, orgScope bool, app
 				sameBoolPtr(existing.Conditions.RepositoryName.Protected, desired.Conditions.RepositoryName.Protected)
 		}
 		if !repoMatch {
-			conflicts = append(conflicts, "target repositories differ")
+			msg := "target repositories differ"
+			if existing.Conditions.RepositoryName != nil &&
+				(len(existing.Conditions.RepositoryName.Exclude) > 0 || boolValue(existing.Conditions.RepositoryName.Protected)) {
+				msg = "target repositories differ (existing repository_name exclusions can drop target repositories and are removed)"
+			}
+			conflicts = append(conflicts, msg)
 		}
 	}
 
@@ -1082,10 +1108,11 @@ func sameStrings(a, b []string) bool {
 }
 
 func sameBoolPtr(a, b *bool) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return *a == *b
+	return boolValue(a) == boolValue(b)
+}
+
+func boolValue(v *bool) bool {
+	return v != nil && *v
 }
 
 // Render writes the deterministic text plan and exact commands.

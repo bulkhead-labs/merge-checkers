@@ -19,7 +19,13 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/signer"
 )
 
-const enforceHintMaxBytes = 64 << 10
+const (
+	enforceHintMaxBytes = 64 << 10
+	// enforceHintMaxAppID bounds the non-secret hint app_id to the largest
+	// integer exactly representable in JSON numbers; larger values are rejected
+	// instead of being silently carried into integration_id.
+	enforceHintMaxAppID = 1<<53 - 1
+)
 
 // enforceAppHint is the non-secret init hint mc init github writes (future
 // M5-C) and a person may pass to mc enforce with --hint.
@@ -372,6 +378,9 @@ func readEnforceHint(path string) (enforceAppHint, error) {
 	if hint.AppID < 0 {
 		return enforceAppHint{}, errors.New("app_id must not be negative")
 	}
+	if hint.AppID > enforceHintMaxAppID {
+		return enforceAppHint{}, errors.New("app_id is too large")
+	}
 	return hint, nil
 }
 
@@ -404,5 +413,8 @@ func writeEnforceUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage: mc enforce --org ORG [--ruleset-scope org|repo] [--hint FILE] [--branch B]... <OWNER/REPO|all>")
 	fmt.Fprintln(w, "  Prints exact person-run gh api commands for the merge-checkers ruleset.")
 	fmt.Fprintln(w, "  Read-only: never writes GitHub and never uses an admin token.")
-	fmt.Fprintln(w, "  Exit 0 when every target is already enforced with no open findings; 1 when commands or open findings remain; 2 on usage errors.")
+	fmt.Fprintln(w, "  Exit 0 only when every target is already enforced with no open findings.")
+	fmt.Fprintln(w, "  Exit 1 when commands or open findings remain (including unreadable org bypass_actors reported as an open unknown finding),")
+	fmt.Fprintln(w, "  or on input/runtime errors (invalid --hint file or content, all without --hint, missing config).")
+	fmt.Fprintln(w, "  Exit 2 on flag/argument usage errors; --help exits 0.")
 }

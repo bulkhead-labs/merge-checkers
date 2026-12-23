@@ -240,9 +240,12 @@ func TestS_127_3_MainEnforceCLIExactCommandsAndRefusal(t *testing.T) {
 		s127AssertNoTokenLeak(t, rec, stdout.String(), stderr.String())
 	}
 
-	// --help exits 0 on stdout with no stderr.
+	// --help exits 0 on stdout with no stderr and documents the exit contract.
 	var helpOut, helpErr bytes.Buffer
-	if c := run([]string{"enforce", "--help"}, &helpOut, &helpErr); c != 0 || helpErr.Len() != 0 || !strings.Contains(helpOut.String(), "usage: mc enforce") {
+	if c := run([]string{"enforce", "--help"}, &helpOut, &helpErr); c != 0 || helpErr.Len() != 0 ||
+		!strings.Contains(helpOut.String(), "usage: mc enforce") ||
+		!strings.Contains(helpOut.String(), "input/runtime errors") ||
+		!strings.Contains(helpOut.String(), "Exit 2 on flag/argument usage errors") {
 		t.Errorf("--help = code %d stdout %q stderr %q", c, helpOut.String(), helpErr.String())
 	}
 
@@ -279,6 +282,66 @@ func TestS_127_3_MainEnforceCLIExactCommandsAndRefusal(t *testing.T) {
 	if c := run([]string{"enforce", "--org", "acme", "--hint", badHint, "acme/app"}, &badOut, &badErr); c != 1 || badOut.Len() != 0 || !strings.Contains(badErr.String(), "invalid --hint") {
 		t.Errorf("bad hint = code %d stdout %q stderr %q", c, badOut.String(), badErr.String())
 	}
+
+	// Hint bounds: negative/oversized app_id, bad plan/scope/repos, too many
+	// repos, oversized file and unreadable file all exit 1 without a plan.
+	tooMany := make([]string, 1001)
+	for i := range tooMany {
+		tooMany[i] = "acme/app"
+	}
+	tooManyJSON, err := json.Marshal(map[string]any{"app_id": app.ID, "repos": tooMany})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hintCases := []struct {
+		name    string
+		content []byte
+		want    string
+	}{
+		{"negative app id", []byte(`{"app_id":-1,"repos":["acme/app"]}`), "invalid --hint"},
+		{"oversized app id", []byte(`{"app_id":9007199254740992,"repos":["acme/app"]}`), "invalid --hint"},
+		{"overflow app id", []byte(`{"app_id":99999999999999999999999,"repos":["acme/app"]}`), "invalid --hint"},
+		{"bad plan", []byte(`{"app_id":1,"plan":"bogus","repos":["acme/app"]}`), "invalid --hint plan"},
+		{"bad scope", []byte(`{"app_id":1,"ruleset_scope":"team","repos":["acme/app"]}`), "invalid --hint ruleset_scope"},
+		{"bad repo", []byte(`{"app_id":1,"repos":["acme/.."]}`), "invalid --hint repo"},
+		{"repo owner mismatch", []byte(`{"app_id":1,"repos":["other/app"]}`), "--hint repo must belong to --org"},
+		{"too many repos", tooManyJSON, "invalid --hint repos"},
+		{"oversized file", bytes.Repeat([]byte(" "), 64<<10+1), "invalid --hint"},
+	}
+	for _, tc := range hintCases {
+		hintPath := filepath.Join(t.TempDir(), "hint.json")
+		if err := os.WriteFile(hintPath, tc.content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var hOut, hErr bytes.Buffer
+		if c := run([]string{"enforce", "--org", "acme", "--hint", hintPath, "acme/app"}, &hOut, &hErr); c != 1 || hOut.Len() != 0 || !strings.Contains(hErr.String(), tc.want) {
+			t.Errorf("%s = code %d stdout %q stderr %q, want exit 1 with %q", tc.name, c, hOut.String(), hErr.String(), tc.want)
+		}
+		s127AssertNoTokenLeak(t, rec, hOut.String(), hErr.String())
+	}
+	var missingHintOut, missingHintErr bytes.Buffer
+	if c := run([]string{"enforce", "--org", "acme", "--hint", filepath.Join(t.TempDir(), "missing.json"), "acme/app"}, &missingHintOut, &missingHintErr); c != 1 || missingHintOut.Len() != 0 || !strings.Contains(missingHintErr.String(), "invalid --hint") {
+		t.Errorf("missing hint = code %d stdout %q stderr %q", c, missingHintOut.String(), missingHintErr.String())
+	}
+
+	// --ruleset-scope overrides the hint scope in both directions.
+	hintOrgScope := s129WriteHint(t, map[string]any{
+		"app_id": app.ID, "slug": "mc-test", "plan": "team", "ruleset_scope": "org",
+		"repos": []string{"acme/app"},
+	})
+	code, out, errOut = s129Run(t, "--org", "acme", "--hint", hintOrgScope, "--ruleset-scope", "repo", "acme/app")
+	if code != 1 || errOut != "" || !strings.Contains(out, "gh api --method POST '/repos/acme/app/rulesets'") || !strings.Contains(out, "scope: --ruleset-scope repo override") {
+		t.Errorf("hint org overridden by repo = code %d stderr %q stdout %s", code, errOut, out)
+	}
+	hintRepoScope := s129WriteHint(t, map[string]any{
+		"app_id": app.ID, "slug": "mc-test", "plan": "team", "ruleset_scope": "repo",
+		"repos": []string{"acme/app"},
+	})
+	code, out, errOut = s129Run(t, "--org", "acme", "--hint", hintRepoScope, "--ruleset-scope", "org", "acme/app")
+	if code != 1 || errOut != "" || !strings.Contains(out, "gh api --method POST '/orgs/acme/rulesets'") || !strings.Contains(out, "scope: --ruleset-scope org override") {
+		t.Errorf("hint repo overridden by org = code %d stderr %q stdout %s", code, errOut, out)
+	}
+	s127AssertNoTokenLeak(t, rec, out, errOut)
 
 	// Missing mandatory env/config exits 1 with no stdout.
 	t.Setenv("MC_GITHUB_APP_ID", strconv.FormatInt(app.ID, 10))
@@ -379,8 +442,8 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 		if got.Name != "merge-checkers" || got.Target != "branch" || got.Enforcement != "active" || len(got.BypassActors) != 0 {
 			t.Errorf("applied header = %+v", got)
 		}
-		if len(got.Conditions.RefName.Include) != 1 || got.Conditions.RefName.Include[0] != "refs/heads/main" {
-			t.Errorf("ref include = %v", got.Conditions.RefName.Include)
+		if len(got.Conditions.RefName.Include) != 2 || got.Conditions.RefName.Include[0] != "refs/heads/main" || got.Conditions.RefName.Include[1] != "~DEFAULT_BRANCH" {
+			t.Errorf("ref include = %v, want [refs/heads/main ~DEFAULT_BRANCH]", got.Conditions.RefName.Include)
 		}
 		if len(got.Conditions.RepositoryName.Include) != 1 || got.Conditions.RepositoryName.Include[0] != "app" {
 			t.Errorf("repo include = %v", got.Conditions.RepositoryName.Include)
@@ -428,16 +491,21 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 			t.Errorf("delete main after enforce = %+v, want refused", del)
 		}
 
-		// Rerun is idempotent: exit 0, no commands, no open findings, read-token note.
+		// Rerun emits no commands (idempotent shape), but the hidden org-sourced
+		// bypass_actors cannot be verified empty: it is an open unknown finding
+		// (MC-D-004), the target stays unknown and the exit code is 1.
 		code, out, errOut = s129Run(t, "--org", "acme", "acme/app")
-		if code != 0 || errOut != "" {
-			t.Fatalf("idempotent rerun = code %d stderr %q stdout %s", code, errOut, out)
+		if code != 1 || errOut != "" {
+			t.Fatalf("rerun with hidden bypass = code %d stderr %q stdout %s", code, errOut, out)
 		}
-		if len(s129ParseCommands(t, out)) != 0 || !strings.Contains(out, "commands:\n- none") || !strings.Contains(out, "open findings:\n- none") {
-			t.Errorf("idempotent rerun output:\n%s", out)
+		if len(s129ParseCommands(t, out)) != 0 || !strings.Contains(out, "commands:\n- none") {
+			t.Errorf("rerun with hidden bypass emitted commands:\n%s", out)
+		}
+		if strings.Contains(out, "open findings:\n- none") || !strings.Contains(out, "[MC-D-004] org acme unknown person_only=true") || !strings.Contains(out, "unknown (bypass_actors not readable with the doctor read token)") {
+			t.Errorf("rerun missing open unknown bypass finding/state:\n%s", out)
 		}
 		if !strings.Contains(out, "bypass_actors are not readable") || !strings.Contains(out, "person-only") {
-			t.Errorf("idempotent rerun missing person-only bypass note:\n%s", out)
+			t.Errorf("rerun missing person-only bypass note:\n%s", out)
 		}
 		s127AssertNoTokenLeak(t, rec, out, errOut)
 
@@ -622,8 +690,8 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 		id := int64(created["id"].(float64))
 
 		code, out, errOut = s129Run(t, "--org", "acme", "--hint", hint, "all")
-		if code != 0 || errOut != "" || len(s129ParseCommands(t, out)) != 0 {
-			t.Fatalf("all idempotent = code %d stderr %q stdout %s", code, errOut, out)
+		if code != 1 || errOut != "" || len(s129ParseCommands(t, out)) != 0 || !strings.Contains(out, "[MC-D-004] org acme unknown") {
+			t.Fatalf("all rerun with hidden bypass = code %d stderr %q stdout %s", code, errOut, out)
 		}
 
 		// A new repo appears in the refreshed init hint; org conditions add it.
@@ -648,16 +716,238 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 		if status != http.StatusOK || !strings.Contains(string(resp), `"ruleset_source_type":"Organization"`) || !strings.Contains(string(resp), `"context":"merge-checkers"`) {
 			t.Errorf("new repo branch rules = %d %s", status, resp)
 		}
-		// Rerun all is idempotent.
+		// Rerun all emits no commands; hidden org bypass stays open unknown.
 		code, out, errOut = s129Run(t, "--org", "acme", "--hint", hint2, "all")
-		if code != 0 || errOut != "" || len(s129ParseCommands(t, out)) != 0 {
+		if code != 1 || errOut != "" || len(s129ParseCommands(t, out)) != 0 || !strings.Contains(out, "[MC-D-004] org acme unknown") {
 			t.Fatalf("all after update = code %d stderr %q stdout %s", code, errOut, out)
 		}
 		// A single-repo invocation must not narrow an existing org ruleset's targets.
 		code, out, errOut = s129Run(t, "--org", "acme", "--hint", hint2, "acme/app")
-		if code != 0 || errOut != "" || len(s129ParseCommands(t, out)) != 0 {
+		if code != 1 || errOut != "" || len(s129ParseCommands(t, out)) != 0 || strings.Contains(out, "MC-E-002") {
 			t.Errorf("single target after all = code %d stderr %q stdout %s", code, errOut, out)
+		}
+		status, resp = s129HTTP(t, env, "GET", "/orgs/acme/rulesets/"+strconv.FormatInt(id, 10), token, nil)
+		if status != http.StatusOK || !strings.Contains(string(resp), `"include":["app","other"]`) {
+			t.Errorf("org ruleset targets narrowed after single target = %d %s", status, resp)
 		}
 		s127AssertNoTokenLeak(t, rec, out, errOut)
 	})
+
+	t.Run("existing org condition exclusions and protected flag are removed and protection restored", func(t *testing.T) {
+		env, app, rec, token := s127SetupCLI(t, "team", true)
+		seed := s129GateBody(app.ID, map[string]any{
+			"ref_name":        map[string]any{"include": []string{"refs/heads/main"}, "exclude": []string{"refs/heads/main"}},
+			"repository_name": map[string]any{"include": []string{"app"}, "exclude": []string{"app"}, "protected": true},
+		}, nil)
+		data, _ := json.Marshal(seed)
+		status, resp := s129HTTP(t, env, "POST", "/orgs/acme/rulesets", token, data)
+		if status != http.StatusCreated {
+			t.Fatalf("seed org ruleset = %d %s", status, resp)
+		}
+		var created struct {
+			ID int64 `json:"id"`
+		}
+		if err := json.Unmarshal(resp, &created); err != nil || created.ID <= 0 {
+			t.Fatalf("seed ruleset id: %v %s", err, resp)
+		}
+		// The seed's exclusions leave main unprotected in ghfake (exclude wins).
+		status, resp = s129HTTP(t, env, "GET", "/repos/acme/app/rules/branches/main", token, nil)
+		if status != http.StatusOK || strings.Contains(string(resp), `"context":"merge-checkers"`) {
+			t.Fatalf("seed exclusions did not leave main unprotected: %d %s", status, resp)
+		}
+
+		code, out, errOut := s129Run(t, "--org", "acme", "acme/app")
+		if code != 1 || errOut != "" {
+			t.Fatalf("exclusion fix enforce = code %d stderr %q stdout %s", code, errOut, out)
+		}
+		cmds := s129ParseCommands(t, out)
+		if len(cmds) != 1 || cmds[0].Method != "PUT" || cmds[0].Path != "/orgs/acme/rulesets/"+strconv.FormatInt(created.ID, 10) {
+			t.Fatalf("exclusion fix commands = %+v\n%s", cmds, out)
+		}
+		var body struct {
+			Conditions struct {
+				RefName struct {
+					Include []string `json:"include"`
+					Exclude []string `json:"exclude"`
+				} `json:"ref_name"`
+				RepositoryName struct {
+					Include   []string `json:"include"`
+					Exclude   []string `json:"exclude"`
+					Protected *bool    `json:"protected"`
+				} `json:"repository_name"`
+			} `json:"conditions"`
+		}
+		if err := json.Unmarshal([]byte(cmds[0].Body), &body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.Conditions.RefName.Exclude) != 0 || len(body.Conditions.RepositoryName.Exclude) != 0 || body.Conditions.RepositoryName.Protected != nil {
+			t.Errorf("PUT kept exclusions/protected: %s", cmds[0].Body)
+		}
+		if len(body.Conditions.RefName.Include) != 1 || body.Conditions.RefName.Include[0] != "refs/heads/main" {
+			t.Errorf("ref include = %v", body.Conditions.RefName.Include)
+		}
+		if len(body.Conditions.RepositoryName.Include) != 1 || body.Conditions.RepositoryName.Include[0] != "app" {
+			t.Errorf("repo include = %v", body.Conditions.RepositoryName.Include)
+		}
+		if !strings.Contains(out, "exclude patterns can defeat protection") {
+			t.Errorf("finding did not explain removed exclusions:\n%s", out)
+		}
+		s129Apply(t, env, token, cmds[0])
+
+		status, resp = s129HTTP(t, env, "GET", "/repos/acme/app/rules/branches/main", token, nil)
+		if status != http.StatusOK || !strings.Contains(string(resp), `"context":"merge-checkers"`) {
+			t.Errorf("main not protected after applying exclusion fix: %d %s", status, resp)
+		}
+		status, resp = s129HTTP(t, env, "GET", "/orgs/acme/rulesets/"+strconv.FormatInt(created.ID, 10), token, nil)
+		if status != http.StatusOK || !strings.Contains(string(resp), `"exclude":[]`) || strings.Contains(string(resp), `"protected":true`) {
+			t.Errorf("applied org ruleset still has exclusions/protected: %d %s", status, resp)
+		}
+		code, out, errOut = s129Run(t, "--org", "acme", "acme/app")
+		if code != 1 || errOut != "" || len(s129ParseCommands(t, out)) != 0 || !strings.Contains(out, "[MC-D-004] org acme unknown") {
+			t.Errorf("exclusion fix rerun = code %d stderr %q stdout %s", code, errOut, out)
+		}
+		s127AssertNoTokenLeak(t, rec, out, errOut)
+	})
+
+	t.Run("single-target run on existing org ruleset preserves ~DEFAULT_BRANCH and other targets", func(t *testing.T) {
+		env, app, rec, token := s127SetupCLI(t, "team", true)
+		env.CreateRepo(t, "acme", "other", true)
+		env.Push(t, "alice", "acme", "other", "main", map[string]any{"README.md": "other\n"}, "base")
+		seed := s129GateBody(app.ID, map[string]any{
+			"ref_name":        map[string]any{"include": []string{"~DEFAULT_BRANCH"}},
+			"repository_name": map[string]any{"include": []string{"app", "other"}},
+		}, nil)
+		data, _ := json.Marshal(seed)
+		status, resp := s129HTTP(t, env, "POST", "/orgs/acme/rulesets", token, data)
+		if status != http.StatusCreated {
+			t.Fatalf("seed org ruleset = %d %s", status, resp)
+		}
+		var created struct {
+			ID int64 `json:"id"`
+		}
+		if err := json.Unmarshal(resp, &created); err != nil || created.ID <= 0 {
+			t.Fatalf("seed ruleset id: %v %s", err, resp)
+		}
+
+		// Single-target run for acme/app must preserve ~DEFAULT_BRANCH and the
+		// existing target other rather than replacing them with refs/heads/main.
+		code, out, errOut := s129Run(t, "--org", "acme", "acme/app")
+		if code != 1 || errOut != "" {
+			t.Fatalf("single-target enforce = code %d stderr %q stdout %s", code, errOut, out)
+		}
+		cmds := s129ParseCommands(t, out)
+		if len(cmds) != 1 || cmds[0].Method != "PUT" || cmds[0].Path != "/orgs/acme/rulesets/"+strconv.FormatInt(created.ID, 10) {
+			t.Fatalf("single-target commands = %+v\n%s", cmds, out)
+		}
+		var body struct {
+			Conditions struct {
+				RefName struct {
+					Include []string `json:"include"`
+				} `json:"ref_name"`
+				RepositoryName struct {
+					Include []string `json:"include"`
+				} `json:"repository_name"`
+			} `json:"conditions"`
+		}
+		if err := json.Unmarshal([]byte(cmds[0].Body), &body); err != nil {
+			t.Fatal(err)
+		}
+		refSet := map[string]bool{}
+		for _, v := range body.Conditions.RefName.Include {
+			refSet[v] = true
+		}
+		if !refSet["~DEFAULT_BRANCH"] || !refSet["refs/heads/main"] {
+			t.Errorf("ref include = %v, want ~DEFAULT_BRANCH and refs/heads/main", body.Conditions.RefName.Include)
+		}
+		if len(body.Conditions.RepositoryName.Include) != 2 || body.Conditions.RepositoryName.Include[0] != "app" || body.Conditions.RepositoryName.Include[1] != "other" {
+			t.Errorf("repo include = %v, want [app other]", body.Conditions.RepositoryName.Include)
+		}
+		s129Apply(t, env, token, cmds[0])
+
+		// other is still covered by the org ruleset via ~DEFAULT_BRANCH.
+		status, resp = s129HTTP(t, env, "GET", "/repos/acme/other/rules/branches/main", token, nil)
+		if status != http.StatusOK || !strings.Contains(string(resp), `"context":"merge-checkers"`) {
+			t.Errorf("other lost protection after single-target run: %d %s", status, resp)
+		}
+		code, out, errOut = s129Run(t, "--org", "acme", "acme/app")
+		if code != 1 || errOut != "" || len(s129ParseCommands(t, out)) != 0 || strings.Contains(out, "MC-E-002") {
+			t.Errorf("single-target rerun = code %d stderr %q stdout %s", code, errOut, out)
+		}
+		s127AssertNoTokenLeak(t, rec, out, errOut)
+	})
+
+	t.Run("existing repo condition exclude is removed and protection restored", func(t *testing.T) {
+		env, app, rec, token := s127SetupCLI(t, "free", false)
+		env.CreateRepo(t, "acme", "pub", false)
+		env.Push(t, "alice", "acme", "pub", "main", map[string]any{"README.md": "pub\n"}, "base")
+		seed := s129GateBody(app.ID, map[string]any{
+			"ref_name": map[string]any{"include": []string{"refs/heads/main"}, "exclude": []string{"refs/heads/main"}},
+		}, nil)
+		data, _ := json.Marshal(seed)
+		status, resp := s129HTTP(t, env, "POST", "/repos/acme/pub/rulesets", token, data)
+		if status != http.StatusCreated {
+			t.Fatalf("seed repo ruleset = %d %s", status, resp)
+		}
+		var created struct {
+			ID int64 `json:"id"`
+		}
+		if err := json.Unmarshal(resp, &created); err != nil || created.ID <= 0 {
+			t.Fatalf("seed ruleset id: %v %s", err, resp)
+		}
+		status, resp = s129HTTP(t, env, "GET", "/repos/acme/pub/rules/branches/main", token, nil)
+		if status != http.StatusOK || strings.Contains(string(resp), `"context":"merge-checkers"`) {
+			t.Fatalf("seed exclude did not leave main unprotected: %d %s", status, resp)
+		}
+		code, out, errOut := s129Run(t, "--org", "acme", "acme/pub")
+		if code != 1 || errOut != "" {
+			t.Fatalf("repo exclude enforce = code %d stderr %q stdout %s", code, errOut, out)
+		}
+		cmds := s129ParseCommands(t, out)
+		if len(cmds) != 1 || cmds[0].Method != "PUT" || cmds[0].Path != "/repos/acme/pub/rulesets/"+strconv.FormatInt(created.ID, 10) {
+			t.Fatalf("repo exclude commands = %+v\n%s", cmds, out)
+		}
+		var body struct {
+			Conditions struct {
+				RefName struct {
+					Include []string `json:"include"`
+					Exclude []string `json:"exclude"`
+				} `json:"ref_name"`
+			} `json:"conditions"`
+		}
+		if err := json.Unmarshal([]byte(cmds[0].Body), &body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.Conditions.RefName.Exclude) != 0 || len(body.Conditions.RefName.Include) != 1 || body.Conditions.RefName.Include[0] != "refs/heads/main" {
+			t.Errorf("repo PUT conditions = %s", cmds[0].Body)
+		}
+		s129Apply(t, env, token, cmds[0])
+		status, resp = s129HTTP(t, env, "GET", "/repos/acme/pub/rules/branches/main", token, nil)
+		if status != http.StatusOK || !strings.Contains(string(resp), `"context":"merge-checkers"`) {
+			t.Errorf("main not protected after repo exclude fix: %d %s", status, resp)
+		}
+		code, out, errOut = s129Run(t, "--org", "acme", "acme/pub")
+		if code != 0 || errOut != "" || len(s129ParseCommands(t, out)) != 0 {
+			t.Errorf("repo exclude fix rerun = code %d stderr %q stdout %s", code, errOut, out)
+		}
+		s127AssertNoTokenLeak(t, rec, out, errOut)
+	})
+}
+
+func s129GateBody(appID int64, conditions map[string]any, bypass []any) map[string]any {
+	if bypass == nil {
+		bypass = []any{}
+	}
+	return map[string]any{
+		"name": "merge-checkers", "target": "branch", "enforcement": "active",
+		"bypass_actors": bypass,
+		"conditions":    conditions,
+		"rules": []any{
+			map[string]any{"type": "deletion"},
+			map[string]any{"type": "non_fast_forward"},
+			map[string]any{"type": "required_status_checks", "parameters": map[string]any{
+				"required_status_checks":               []any{map[string]any{"context": "merge-checkers", "integration_id": appID}},
+				"strict_required_status_checks_policy": false,
+			}},
+		},
+	}
 }
