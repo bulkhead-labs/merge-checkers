@@ -87,10 +87,14 @@ export function preflightUI(): Promise<void> {
 
 export async function newHuman(
   browser: Browser,
-  options: { backupEligible?: boolean; backupState?: boolean } = {},
+  options: { backupEligible?: boolean; backupState?: boolean; deviceScaleFactor?: number } = {},
 ): Promise<M2Human> {
   await preflightUI();
-  const context = await browser.newContext();
+  const context = await browser.newContext(
+    options.deviceScaleFactor && options.deviceScaleFactor > 0
+      ? { deviceScaleFactor: options.deviceScaleFactor }
+      : {},
+  );
   try {
     const page = await context.newPage();
     const cdp = await CdpWebAuthn.enable(page);

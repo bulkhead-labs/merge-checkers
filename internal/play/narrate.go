@@ -1,0 +1,203 @@
+package play
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+
+	"github.com/bulkhead-labs/merge-checkers/internal/demo"
+)
+
+var inviteTokenPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+
+// Output is the plain-text starting output printed once a stack is ready.
+type Output struct {
+	Name            string
+	StackDir        string
+	AppOrigin       string
+	GhfakeAPIURL    string
+	GhfakeGitURL    string
+	InviteURL       string
+	ModelScriptPath string
+	NoSeed          bool
+	// Resumed is true when continuing an existing stack rather than a fresh
+	// first start; resumed output gets a concise status instead of next steps.
+	Resumed bool
+	// Stage is the last completed playground stage on resume.
+	Stage string
+}
+
+// Render returns the plain-text playground header: app origin, ghfake URL, the
+// one-time invite URL when present, personas, next steps, fake model note and
+// stop/reset commands. It never launches a browser.
+func Render(o Output) string {
+	name := o.Name
+	if name == "" {
+		name = "play"
+	}
+	var b strings.Builder
+	fmt.Fprintln(&b, "Merge Checkers playground (mc play): the real UI, API, worker, signer, Postgres and ghfake (no Docker, no real GitHub)")
+	fmt.Fprintln(&b)
+	fmt.Fprintf(&b, "Stack: %s (.mc/%s/)\n", o.StackDir, name)
+	fmt.Fprintf(&b, "App: %s\n", o.AppOrigin)
+	fmt.Fprintf(&b, "ghfake: %s (git: %s)\n", o.GhfakeAPIURL, o.GhfakeGitURL)
+	fmt.Fprintln(&b)
+	if o.InviteURL != "" {
+		fmt.Fprintln(&b, "One-time invite URL (shown once; expires after 15 minutes):")
+		fmt.Fprintf(&b, "  %s\n", o.InviteURL)
+	} else {
+		fmt.Fprintln(&b, "No new invite URL was issued: this gate is already initialized on this stack.")
+		fmt.Fprintln(&b, "Use the invite URL printed on the first start, or reset the playground with a stopped stack:")
+		fmt.Fprintf(&b, "  mc play --name %s --fresh\n", name)
+	}
+	fmt.Fprintln(&b)
+	resumed := o.Resumed || o.InviteURL == ""
+	if o.NoSeed {
+		if resumed {
+			fmt.Fprintln(&b, "Resumed --no-seed stack: no world, policy, PRs or release request are seeded on this stack.")
+			fmt.Fprintln(&b, "For the seeded click-through, stop this stack and run mc play --fresh.")
+		} else {
+			fmt.Fprintln(&b, "Personas: none seeded (--no-seed only started the stack and bootstrap invite).")
+			fmt.Fprintln(&b)
+			fmt.Fprintln(&b, "Next steps (--no-seed):")
+			fmt.Fprintln(&b, "  1. Open the invite URL in a browser to enroll alice through ghfake and a real passkey/hardware key.")
+			fmt.Fprintf(&b, "  2. Open %s to sign in once a key is enrolled. No policy, PRs or release request are seeded.\n", o.AppOrigin)
+			fmt.Fprintln(&b, "  3. For the seeded click-through, stop this stack and run mc play --fresh.")
+		}
+	} else if resumed {
+		fmt.Fprintln(&b, "Playground status: stack already seeded; no new invite URL was issued.")
+		switch o.Stage {
+		case StageReleased:
+			fmt.Fprintln(&b, "All seeded stages are complete: PR #1 is released with signer success; PR #2 is approved and open.")
+		case "":
+		default:
+			fmt.Fprintf(&b, "Last completed stage: %s; mc play will replay the event stream and continue from there.\n", o.Stage)
+		}
+		fmt.Fprintln(&b, "Personas: alice (gate admin/releaser) and bob (ghfake author); open the App URL to click around.")
+	} else {
+		fmt.Fprintln(&b, "Personas:")
+		fmt.Fprintln(&b, "  alice - gate admin, first key holder and releaser; enrolls with the invite URL and signs proposals and releases.")
+		fmt.Fprintln(&b, "  bob   - ghfake repository author (write role); played by mc play to push and open PRs, not a gate person.")
+		fmt.Fprintln(&b)
+		fmt.Fprintln(&b, "Next steps:")
+		fmt.Fprintln(&b, "  1. Open the App URL, choose Continue with GitHub, pick alice and create a passkey or hardware key.")
+		fmt.Fprintln(&b, "     Use a hardware/device-bound key or the Chromium virtual authenticator for the first enrollment;")
+		fmt.Fprintln(&b, "     a synced passkey is refused for the first proposal approval and release.")
+		fmt.Fprintln(&b, "  2. Watch this terminal for the setup policy approve_url, open it and approve it with a fresh signature.")
+		fmt.Fprintln(&b, "     mc play never approves for you.")
+		fmt.Fprintln(&b, "  3. PR #1 (workflow edit) is held by ci-workflow-edits with first-check passing; PR #2 (docs edit) is")
+		fmt.Fprintln(&b, "     approved with both checks passing and stays open and mergeable.")
+		fmt.Fprintln(&b, "  4. Open the release approve_url (or Holds -> PR #1 -> Start release) and sign it with alice's key.")
+		fmt.Fprintln(&b, "  5. Leave this running to click around; short progress lines appear here as events are recorded.")
+		fmt.Fprintln(&b)
+		fmt.Fprintln(&b, "First-check runs on the local scripted fake model (not a real model): the production prompt with a")
+		fmt.Fprintln(&b, "scripted default pass verdict.")
+		fmt.Fprintf(&b, "  Model: %s (%s) on loopback; script: %s\n", ModelName, ModelRef, o.ModelScriptPath)
+	}
+	fmt.Fprintln(&b)
+	fmt.Fprintln(&b, "Using Chromium without a hardware key? See README \"Try it: mc play\" for the DevTools WebAuthn")
+	fmt.Fprintln(&b, "virtual authenticator settings. mc play does not open a browser for you.")
+	fmt.Fprintln(&b)
+	fmt.Fprintln(&b, "Stop and keep state (resume later): Ctrl-C or mc dev stop --name "+name)
+	fmt.Fprintf(&b, "Reset and start clean (requires a stopped stack): mc play --name %s --fresh\n", name)
+	fmt.Fprintf(&b, "Delete all state: mc dev stop --name %s --remove\n", name)
+	return b.String()
+}
+
+// Narrator writes progress lines to the user's stdout.
+type Narrator struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+// NewNarrator returns a Narrator writing to w.
+func NewNarrator(w io.Writer) *Narrator { return &Narrator{w: w} }
+
+// Line prints one progress line.
+func (n *Narrator) Line(format string, args ...any) {
+	if n == nil || n.w == nil {
+		return
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	fmt.Fprintf(n.w, format+"\n", args...)
+}
+
+// Print writes pre-rendered text.
+func (n *Narrator) Print(text string) {
+	if n == nil || n.w == nil || text == "" {
+		return
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	_, _ = io.WriteString(n.w, text)
+}
+
+// LocalOrigin returns http://localhost:<port> from a loopback serve URL, the
+// same origin the enrollment bootstrap binds WebAuthn to.
+func LocalOrigin(appURL string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(appURL))
+	if err != nil || u.Scheme != "http" || u.Host == "" {
+		return "", fmt.Errorf("play: invalid app URL %q", appURL)
+	}
+	host := u.Hostname()
+	if host != "127.0.0.1" && host != "localhost" {
+		return "", fmt.Errorf("play: app URL %q is not loopback", appURL)
+	}
+	if u.Port() == "" {
+		return "", fmt.Errorf("play: app URL %q has no port", appURL)
+	}
+	return "http://localhost:" + u.Port(), nil
+}
+
+// ResolveApproveURL joins an API approve_url to the app origin, refusing an
+// absolute URL on another origin.
+func ResolveApproveURL(appOrigin, raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", errors.New("play: approve_url is empty")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("play: invalid approve_url %q", raw)
+	}
+	if u.IsAbs() || u.Host != "" {
+		origin, perr := url.Parse(appOrigin)
+		if perr != nil || u.Scheme != origin.Scheme || u.Host != origin.Host {
+			return "", fmt.Errorf("play: approve_url %q is not on the app origin", raw)
+		}
+		return u.String(), nil
+	}
+	if !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") {
+		return "", fmt.Errorf("play: approve_url %q is not a same-origin path", raw)
+	}
+	return strings.TrimRight(appOrigin, "/") + raw, nil
+}
+
+// RegisterInviteSecrets adds the invite URL and its fragment token to the
+// redaction set and validates the URL shape.
+func RegisterInviteSecrets(secrets *demo.SecretSet, inviteURL string) error {
+	inviteURL = strings.TrimSpace(inviteURL)
+	if inviteURL == "" {
+		return nil
+	}
+	if secrets != nil {
+		secrets.Add(inviteURL)
+	}
+	u, err := url.Parse(inviteURL)
+	if err != nil || u.Scheme != "http" || u.Hostname() != "localhost" || u.Path != "/enroll" {
+		return fmt.Errorf("play: malformed invite URL")
+	}
+	token, ok := strings.CutPrefix(u.Fragment, "token=")
+	if !ok || !inviteTokenPattern.MatchString(token) {
+		return errors.New("play: invite URL has no valid fragment token")
+	}
+	if secrets != nil {
+		secrets.Add(token)
+	}
+	return nil
+}

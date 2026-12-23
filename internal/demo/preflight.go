@@ -27,8 +27,16 @@ func CheckPlatform() error {
 var gitVersionRe = regexp.MustCompile(`(?m)git version (\d+)\.(\d+)`)
 
 // CheckGit verifies that a system git >= 2.40 is on PATH (ghfake needs
-// merge-tree --write-tree and --merge-base).
+// merge-tree --write-tree and --merge-base) for mc demo.
 func CheckGit(ctx context.Context) error {
+	return CheckGitFor(ctx, "mc demo")
+}
+
+// CheckGitFor verifies system git >= 2.40 for the named command.
+func CheckGitFor(ctx context.Context, program string) error {
+	if program == "" {
+		program = "mc demo"
+	}
 	path, err := exec.LookPath("git")
 	if err != nil {
 		return errors.New("git is required on PATH (ghfake needs git 2.40 or newer)")
@@ -52,7 +60,7 @@ func CheckGit(ctx context.Context) error {
 		return fmt.Errorf("cannot read git version from %q (need git 2.40 or newer)", text)
 	}
 	if major < 2 || (major == 2 && minor < 40) {
-		return fmt.Errorf("git %d.%d is too old; ghfake and mc demo need git 2.40 or newer", major, minor)
+		return fmt.Errorf("git %d.%d is too old; ghfake and %s need git 2.40 or newer", major, minor, program)
 	}
 	return nil
 }
@@ -90,6 +98,15 @@ func StackDir(root, name string) (string, error) {
 // free (an earlier --keep run or a kill -9) through stopRemove (cmd/mc passes
 // devstack.Stop, the same reclaim and remove path as mc dev stop --remove).
 func PrepareStack(ctx context.Context, root, name string, out io.Writer, stopRemove func(ctx context.Context, root, name string, remove bool) error) error {
+	return PrepareStackFor(ctx, root, name, "demo", out, stopRemove)
+}
+
+// PrepareStackFor refuses a busy stack, or removes a leftover stack whose lock
+// is free through stopRemove. label names the command in the removal line.
+func PrepareStackFor(ctx context.Context, root, name, label string, out io.Writer, stopRemove func(ctx context.Context, root, name string, remove bool) error) error {
+	if label == "" {
+		label = "demo"
+	}
 	stackDir, err := StackDir(root, name)
 	if err != nil {
 		return err
@@ -122,7 +139,7 @@ func PrepareStack(ctx context.Context, root, name string, out io.Writer, stopRem
 	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 	_ = f.Close()
 	if out != nil {
-		fmt.Fprintf(out, "removing previous demo stack .mc/%s/\n", name)
+		fmt.Fprintf(out, "removing previous %s stack .mc/%s/\n", label, name)
 	}
 	if stopRemove == nil {
 		return errors.New("demo: stale stack cleanup is not configured")
