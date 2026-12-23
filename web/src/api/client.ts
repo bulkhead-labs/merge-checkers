@@ -43,6 +43,8 @@ export type PolicyModelEndpoint = components["schemas"]["PolicyModelEndpoint"];
 export type PolicyThresholds = components["schemas"]["PolicyThresholds"];
 export type PolicyReleaseRule = components["schemas"]["PolicyReleaseRule"];
 export type PolicyGovernance = components["schemas"]["PolicyGovernance"];
+export type EventRecord = components["schemas"]["EventRecord"];
+export type EventsPage = components["schemas"]["EventsPage"];
 
 export class ProblemError extends Error {
   readonly status: number;

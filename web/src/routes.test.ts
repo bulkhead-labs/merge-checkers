@@ -23,6 +23,7 @@ describe("S-59-1 tiny routes", () => {
     expect(parseRoute("/holds")).toEqual({ kind: "holds" });
     expect(parseRoute("/policy")).toEqual({ kind: "policy" });
     expect(parseRoute("/posture")).toEqual({ kind: "posture" });
+    expect(parseRoute("/audit")).toEqual({ kind: "audit" });
     expect(parseRoute("/prs/acme/app/12")).toEqual({
       kind: "pr",
       owner: "acme",
@@ -46,6 +47,7 @@ describe("S-59-1 tiny routes", () => {
       "/prs/",
       "/policy/",
       "/posture/",
+      "/audit/",
       "/prs/acme/app",
       "/prs/acme/app/0",
       "/prs/acme/app/abc",
@@ -70,6 +72,7 @@ describe("S-59-1 tiny routes", () => {
       "/holds",
       "/policy",
       "/posture",
+      "/audit",
       "/prs/acme/app/1",
       `/release-requests/${REQUEST_ID}`,
       `/proposals/${PROPOSAL_ID}`,
@@ -123,5 +126,12 @@ describe("S-59-1 tiny routes", () => {
     expect(parseRoute("/posture")).toEqual({ kind: "posture" });
     expect(isProtectedRoute(parseRoute("/posture"))).toBe(true);
     expect(parseRoute("/posture/")).toEqual({ kind: "not-found" });
+  });
+
+  it("parses and protects the audit route", () => {
+    expect(parseRoute("/audit")).toEqual({ kind: "audit" });
+    expect(isProtectedRoute(parseRoute("/audit"))).toBe(true);
+    expect(parseRoute("/audit/")).toEqual({ kind: "not-found" });
+    expect(parseRoute("/audit/extra")).toEqual({ kind: "not-found" });
   });
 });

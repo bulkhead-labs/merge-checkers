@@ -12,6 +12,7 @@ import {
   safeInternalPath,
   type AppRoute,
 } from "./routes";
+import { AuditPage } from "./screens/Audit";
 import { EnrollPage } from "./screens/Enroll";
 import { HoldsPage } from "./screens/Holds";
 import { KeysPage } from "./screens/Keys";
@@ -150,6 +151,9 @@ function routeContent(
     }
     if (route.kind === "posture") {
       return <PosturePage client={client} onUnauthorized={onUnauthorized} />;
+    }
+    if (route.kind === "audit") {
+      return <AuditPage client={client} onUnauthorized={onUnauthorized} />;
     }
     if (route.kind === "pr") {
       return (
