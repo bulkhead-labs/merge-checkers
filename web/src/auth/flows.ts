@@ -5,6 +5,7 @@ import {
   type EnrollGitHubFinishResponse,
   type EnrollRedeemResponse,
   type EnrollRegisterResponse,
+  type EventRecord,
   type PolicyView,
   type PRContent,
   type PRDetail,
@@ -331,6 +332,32 @@ export async function loadPRsPage(client: ApiClient, cursor?: string): Promise<P
     return { items: page.items, nextCursor: page.next_cursor ?? null };
   } catch (error) {
     throw toFlowError(error, "Could not load pull requests.");
+  }
+}
+
+export interface EventsPageResult {
+  events: EventRecord[];
+  nextAfter: number;
+  head: number;
+  more: boolean;
+}
+
+/** Loads one verified JSON page of the event log after the given cursor. */
+export async function loadEventsPage(
+  client: ApiClient,
+  after: number,
+  limit: number,
+): Promise<EventsPageResult> {
+  try {
+    const page = await client.get("/events", { query: { after, limit } });
+    return {
+      events: Array.isArray(page.events) ? page.events : [],
+      nextAfter: page.next_after,
+      head: page.head,
+      more: page.more,
+    };
+  } catch (error) {
+    throw toFlowError(error, "Could not load the event log.");
   }
 }
 

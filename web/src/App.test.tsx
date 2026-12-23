@@ -104,7 +104,7 @@ describe("S-59-1 app shell and public/protected routing", () => {
     expect(proposal).not.toContain("not-built");
   });
 
-  it("shows the Holds, PRs, Policy and Posture navigation links and redirects home to /holds", () => {
+  it("shows the Holds, PRs, Policy, Posture and Audit navigation links and redirects home to /holds", () => {
     const html = renderToStaticMarkup(<App initialPath="/keys" initialSession={session} />);
     expect(html).toContain('href="/holds"');
     expect(html).toContain("Holds");
@@ -114,6 +114,10 @@ describe("S-59-1 app shell and public/protected routing", () => {
     expect(html).toContain("Policy");
     expect(html).toContain('href="/posture"');
     expect(html).toContain("Posture");
+    expect(html).toContain('href="/audit"');
+    expect(html).toContain("Audit");
+    expect(html.indexOf('href="/posture"')).toBeLessThan(html.indexOf('href="/audit"'));
+    expect(html.indexOf('href="/audit"')).toBeLessThan(html.indexOf('href="/keys"'));
     const home = renderToStaticMarkup(<App initialPath="/" initialSession={session} />);
     expect(home).toContain("Redirecting…");
   });
@@ -139,6 +143,17 @@ describe("S-59-1 app shell and public/protected routing", () => {
     const signedOut = renderToStaticMarkup(<App initialPath="/posture" initialSession={null} />);
     expect(signedOut).toContain('data-testid="sign-in-button"');
     expect(signedOut).not.toContain('data-testid="posture-checks"');
+  });
+
+  it("renders the protected Audit route and gates it behind sign-in", () => {
+    const signedIn = renderToStaticMarkup(<App initialPath="/audit" initialSession={session} />);
+    expect(signedIn).toContain('data-testid="audit"');
+    expect(signedIn).toContain("Loading event log");
+    expect(signedIn).not.toContain("not-built");
+
+    const signedOut = renderToStaticMarkup(<App initialPath="/audit" initialSession={null} />);
+    expect(signedOut).toContain('data-testid="sign-in-button"');
+    expect(signedOut).not.toContain('data-testid="audit-table"');
   });
 
   it("never renders the invite token from the fragment or attributes", () => {

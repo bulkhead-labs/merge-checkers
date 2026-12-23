@@ -24,6 +24,7 @@ export function AppShell({ session, children, onSignOut, signOutBusy = false }: 
             <Link to="/prs">PRs</Link>
             <Link to="/policy">Policy</Link>
             <Link to="/posture">Posture</Link>
+            <Link to="/audit">Audit</Link>
             <Link to="/keys">My keys</Link>
             <span className="signed-in-user" data-testid={TEST_IDS.signedInUser}>
               {login}

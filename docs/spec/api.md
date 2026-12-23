@@ -297,6 +297,18 @@ negotiated.
   stream slot: with the stream cap full, JSON still returns 200. Records are
   the same verified `EventRecord`s the stream sends, built by the same
   `ListEvents`.
+- **UI `/audit` view:** the Audit screen is read-only and uses only this JSON
+  page form (no SSE, no new endpoint or operation). It probes
+  `after=0&limit=1` for `head`, loads the newest page
+  `after=max(head-100,0)&limit=100` newest first, pages older with
+  `limit=min(100, firstSeq-1)` and `after=firstSeq-1-limit` (prepended,
+  deduped by `seq`), checks for new events with `after=lastSeq&limit=100`
+  (appended, deduped) and offers manual Refresh with no automatic tail or
+  timers. It reports the full log loaded only when the loaded rows are
+  contiguous `1..head`; otherwise it shows that the displayed rows were
+  server-verified and points at `mc audit verify` for full-log verification.
+  A `500 chain_invalid` response shows an explicit failure indicator and adds
+  no rows from the failed page.
 - **SSE form:** at most 64 concurrent streams per process; over the cap is
   `503 too_many_streams` with `Retry-After: 1`. A successful response is `200
   text/event-stream`, starting with `retry: 1000`. Each event is one message:

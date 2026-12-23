@@ -8,6 +8,7 @@ export type AppRoute =
   | { kind: "holds" }
   | { kind: "policy" }
   | { kind: "posture" }
+  | { kind: "audit" }
   | { kind: "pr"; owner: string; repo: string; number: number }
   | { kind: "release-request"; id: string }
   | { kind: "proposal"; id: string }
@@ -57,6 +58,8 @@ export function parseRoute(pathname: string): AppRoute {
         return { kind: "policy" };
       case "posture":
         return { kind: "posture" };
+      case "audit":
+        return { kind: "audit" };
       default:
         return { kind: "not-found" };
     }
@@ -98,6 +101,7 @@ export function isProtectedRoute(route: AppRoute): boolean {
     case "holds":
     case "policy":
     case "posture":
+    case "audit":
     case "pr":
     case "release-request":
     case "proposal":

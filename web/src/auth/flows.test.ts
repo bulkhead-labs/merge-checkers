@@ -20,6 +20,7 @@ import {
   finishGitHubLink,
   freshAssertionForDigest,
   httpAuthorizeUrl,
+  loadEventsPage,
   loadHoldsPage,
   loadPolicy,
   loadPolicyProposals,
@@ -1047,6 +1048,81 @@ describe("S-124-1 PRs list data flow", () => {
         fetch: (async () => problemResponse(status, code, "nope")) as unknown as typeof fetch,
       });
       await expect(loadPRsPage(failing)).rejects.toMatchObject({ name: "FlowError", status, code });
+    }
+  });
+});
+
+describe("S-124-3 Audit event log data flow", () => {
+  const event = {
+    v: 1,
+    org: "acme",
+    seq: 1,
+    at: "2026-12-23T00:00:00Z",
+    type: "decision.recorded",
+    actor: "person:alice",
+    subject: "pr:acme/app#7",
+    writer: "mc_app",
+    payload: { status: "held" },
+    prev_hash: "0".repeat(64),
+    hash: "1".repeat(64),
+  };
+
+  it("loads the JSON page form with after/limit and Accept: application/json", async () => {
+    const calls: Array<[string, RequestInit]> = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push([url, init ?? {}]);
+      if (url === "/v1/events?after=0&limit=1") {
+        return jsonResponse({ events: [event], next_after: 1, head: 150, more: true });
+      }
+      if (url === "/v1/events?after=50&limit=100") {
+        return jsonResponse({
+          events: [{ ...event, seq: 51, hash: "2".repeat(64) }],
+          next_after: 51,
+          head: 150,
+          more: false,
+        });
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const client = new ApiClient({ fetch: fetchMock as unknown as typeof fetch });
+    const probe = await loadEventsPage(client, 0, 1);
+    expect(probe.events).toHaveLength(1);
+    expect(probe.nextAfter).toBe(1);
+    expect(probe.head).toBe(150);
+    expect(probe.more).toBe(true);
+    const page = await loadEventsPage(client, 50, 100);
+    expect(page.events).toHaveLength(1);
+    expect(page.events[0]!.seq).toBe(51);
+    expect(page.head).toBe(150);
+    expect(page.more).toBe(false);
+    expect(calls.map(([url]) => url)).toEqual([
+      "/v1/events?after=0&limit=1",
+      "/v1/events?after=50&limit=100",
+    ]);
+    for (const [, init] of calls) {
+      expect(init.method).toBe("GET");
+      expect((init.headers as Record<string, string>).Accept).toBe("application/json");
+      expect(JSON.stringify(init.headers)).not.toContain("Authorization");
+      expect(init.credentials).toBe("same-origin");
+      expect(init.body).toBeUndefined();
+    }
+  });
+
+  it("propagates 401, chain_invalid and invalid_parameter problems as FlowError", async () => {
+    for (const [status, code] of [
+      [401, "unauthenticated"],
+      [400, "invalid_parameter"],
+      [500, "chain_invalid"],
+      [500, "internal"],
+    ] as const) {
+      const failing = new ApiClient({
+        fetch: (async () => problemResponse(status, code, "nope")) as unknown as typeof fetch,
+      });
+      await expect(loadEventsPage(failing, 0, 1)).rejects.toMatchObject({
+        name: "FlowError",
+        status,
+        code,
+      });
     }
   });
 });
