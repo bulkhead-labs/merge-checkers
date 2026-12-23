@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -333,6 +334,36 @@ func (b *syncLogBuffer) String() string {
 	return b.buf.String()
 }
 
+// goroutineDump returns every goroutine stack so a timed-out wait fails with
+// the blocked point instead of only a timeout message.
+func goroutineDump() string {
+	buf := make([]byte, 1<<20)
+	n := runtime.Stack(buf, true)
+	return string(buf[:n])
+}
+
+// failWithDump fails the test with msg and the current goroutine dump.
+func failWithDump(t *testing.T, msg string) {
+	t.Helper()
+	t.Fatalf("%s\n\ngoroutine dump:\n%s", msg, goroutineDump())
+}
+
+// recvWithin waits up to timeout for one value from ch and fails the test with
+// a goroutine dump on timeout, so a missing signal cannot hang the package.
+func recvWithin[T any](t *testing.T, timeout time.Duration, desc string, ch <-chan T) T {
+	t.Helper()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case v := <-ch:
+		return v
+	case <-timer.C:
+		failWithDump(t, fmt.Sprintf("timed out waiting for %s after %s", desc, timeout))
+		var zero T
+		return zero
+	}
+}
+
 // exporterRun owns a running Exporter and guarantees it is canceled and
 // drained before the test finishes.
 type exporterRun struct {
@@ -351,7 +382,7 @@ func startExporter(t *testing.T, exp *Exporter) *exporterRun {
 	go func() { r.done <- exp.Run(ctx) }()
 	t.Cleanup(func() {
 		if err := r.stop(10 * time.Second); err != nil {
-			t.Errorf("exporter cleanup: %v", err)
+			t.Errorf("exporter cleanup: %v\n\ngoroutine dump:\n%s", err, goroutineDump())
 		}
 	})
 	return r
@@ -387,7 +418,7 @@ func pollFor(timeout time.Duration, fn func() bool) bool {
 func waitForTimeout(t *testing.T, timeout time.Duration, desc string, fn func() bool) {
 	t.Helper()
 	if !pollFor(timeout, fn) {
-		t.Fatalf("timed out waiting for %s after %s", desc, timeout)
+		failWithDump(t, fmt.Sprintf("timed out waiting for %s after %s", desc, timeout))
 	}
 }
 
@@ -402,12 +433,12 @@ func runExporterCancelTimeout(t *testing.T, exp *Exporter, conditionTimeout, sto
 	if !pollFor(conditionTimeout, until) {
 		err := r.stop(stopTimeout)
 		if err != nil {
-			t.Fatalf("timed out waiting for exporter condition after %s; %v", conditionTimeout, err)
+			failWithDump(t, fmt.Sprintf("timed out waiting for exporter condition after %s; %v", conditionTimeout, err))
 		}
-		t.Fatalf("timed out waiting for exporter condition after %s", conditionTimeout)
+		failWithDump(t, fmt.Sprintf("timed out waiting for exporter condition after %s", conditionTimeout))
 	}
 	if err := r.stop(stopTimeout); err != nil {
-		t.Fatalf("exporter Run returned %v", err)
+		failWithDump(t, fmt.Sprintf("exporter Run returned %v", err))
 	}
 }
 
