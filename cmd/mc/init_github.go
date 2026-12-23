@@ -78,10 +78,16 @@ type initGithubHint struct {
 }
 
 // initGithubSealOne is a test seam for the SOPS write step; production always
-// calls sopsage.Sealer.Replace.
-var initGithubSealOne = func(sealer sopsage.Sealer, svc secrets.Service, values map[string][]byte) error {
-	return sealer.Replace(svc, values)
+// calls sopsage.Sealer.Create so an existing or concurrently created file is
+// never decrypted, replaced or removed by this run. created reports that this
+// call created a target file that remains at the target path.
+var initGithubSealOne = func(sealer sopsage.Sealer, svc secrets.Service, values map[string][]byte) (bool, error) {
+	return sealer.Create(svc, values)
 }
+
+// initGithubEuid is a test seam for the secrets-directory owner check;
+// production always checks the process effective uid.
+var initGithubEuid = os.Geteuid
 
 var initManifestCodePattern = regexp.MustCompile(`^[A-Za-z0-9._~=-]{1,256}$`)
 var initHintSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,99}$`)
@@ -504,7 +510,7 @@ func prepareInitSecretsDir(dir string) error {
 		return errors.New("secrets directory must be mode 0700")
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || int(st.Uid) != os.Geteuid() {
+	if !ok || int(st.Uid) != initGithubEuid() {
 		return errors.New("secrets directory must be owned by the current user")
 	}
 	return nil
@@ -621,6 +627,12 @@ func runInitManifestFlow(ctx context.Context, org, origin, webBase string, timeo
 		return "", errors.New("could not determine the loopback callback port")
 	}
 	redirectURL := fmt.Sprintf("http://127.0.0.1:%d%s", addr.Port, gh.ManifestRedirectPath)
+	callbackURL, err := url.Parse(redirectURL)
+	if err != nil || callbackURL.Scheme == "" || callbackURL.Host == "" {
+		_ = listener.Close()
+		return "", errors.New("could not determine the loopback callback origin")
+	}
+	callbackOrigin := callbackURL.Scheme + "://" + callbackURL.Host
 	manifest, err := gh.BuildManifest(org, origin, redirectURL)
 	if err != nil {
 		_ = listener.Close()
@@ -644,6 +656,13 @@ func runInitManifestFlow(ctx context.Context, org, origin, webBase string, timeo
 		return "", errors.New("could not determine the manifest form origin")
 	}
 	formActionOrigin := actionURL.Scheme + "://" + actionURL.Host
+	// Browsers enforce form-action on form-submission redirects too. The form
+	// posts to the GitHub/ghfake manifest URL, which redirects to the loopback
+	// callback on a different origin, so allow both origins.
+	formAction := formActionOrigin
+	if callbackOrigin != formActionOrigin {
+		formAction += " " + callbackOrigin
+	}
 
 	callbackCh := make(chan string, 1)
 	var mu sync.Mutex
@@ -664,7 +683,7 @@ func runInitManifestFlow(ctx context.Context, org, origin, webBase string, timeo
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", fmt.Sprintf("default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action %s; script-src 'nonce-%s'", formActionOrigin, nonce))
+		w.Header().Set("Content-Security-Policy", fmt.Sprintf("default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action %s; script-src 'nonce-%s'", formAction, nonce))
 		var b strings.Builder
 		if err := initManifestFormTemplate.Execute(&b, struct {
 			Action   string
@@ -744,15 +763,49 @@ func sealInitSecrets(dir string, signerSealer, appSealer sopsage.Sealer, conv *g
 	if err := ensureInitSecretsAbsent(dir); err != nil {
 		return err
 	}
-	rollback := func(cause error, services ...secrets.Service) error {
+	// Track the exact file identity created by this run per service. Rollback
+	// removes a file only when the path still names the file this run created,
+	// so a pre-existing or concurrently created/replaced file is never removed.
+	createdFiles := make(map[secrets.Service]os.FileInfo, 2)
+	createdOrder := make([]secrets.Service, 0, 2)
+	rollback := func(cause error) error {
 		errs := []error{cause}
-		for _, svc := range services {
+		for i := len(createdOrder) - 1; i >= 0; i-- {
+			svc := createdOrder[i]
+			info := createdFiles[svc]
 			path := filepath.Join(dir, svc.FileName())
+			cur, statErr := os.Lstat(path)
+			if os.IsNotExist(statErr) {
+				continue
+			}
+			if statErr != nil {
+				errs = append(errs, fmt.Errorf("rollback %s: %w", svc.FileName(), statErr))
+				continue
+			}
+			if cur.Mode()&os.ModeSymlink != 0 || !cur.Mode().IsRegular() || !os.SameFile(info, cur) {
+				// The path no longer names the file this run created.
+				continue
+			}
 			if rmErr := os.Remove(path); rmErr != nil && !os.IsNotExist(rmErr) {
 				errs = append(errs, fmt.Errorf("rollback %s: %w", svc.FileName(), rmErr))
 			}
 		}
 		return errors.Join(errs...)
+	}
+	seal := func(sealer sopsage.Sealer, svc secrets.Service, values map[string][]byte) error {
+		createdBySeal, err := initGithubSealOne(sealer, svc, values)
+		if createdBySeal {
+			info, statErr := os.Lstat(filepath.Join(dir, svc.FileName()))
+			if statErr != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+				if err == nil {
+					err = fmt.Errorf("sealed %s is not a regular file", svc.FileName())
+				}
+			} else {
+				createdFiles[svc] = info
+				createdOrder = append(createdOrder, svc)
+			}
+		}
+		return err
 	}
 	pem := conv.PEM.Bytes()
 	defer clear(pem)
@@ -761,19 +814,19 @@ func sealInitSecrets(dir string, signerSealer, appSealer sopsage.Sealer, conv *g
 	oauthSecret := conv.ClientSecret.Bytes()
 	defer clear(oauthSecret)
 	clientID := []byte(conv.ClientID)
-	if err := initGithubSealOne(signerSealer, secrets.Signer, map[string][]byte{
+	if err := seal(signerSealer, secrets.Signer, map[string][]byte{
 		secrets.AppPrivateKey: pem,
 	}); err != nil {
-		return rollback(fmt.Errorf("seal signer secrets: %w", err), secrets.Signer)
+		return rollback(fmt.Errorf("seal signer secrets: %w", err))
 	}
-	if err := initGithubSealOne(appSealer, secrets.App, map[string][]byte{
+	if err := seal(appSealer, secrets.App, map[string][]byte{
 		secrets.GitHubWebhookSecret:     webhook,
 		secrets.GitHubOAuthClientID:     clientID,
 		secrets.GitHubOAuthClientSecret: oauthSecret,
 	}); err != nil {
 		// A late write failure can leave app.sops.yaml behind even though the
-		// sealer returned an error, so remove both files created by this run.
-		return rollback(fmt.Errorf("seal app secrets: %w", err), secrets.App, secrets.Signer)
+		// sealer returned an error, so remove every file created by this run.
+		return rollback(fmt.Errorf("seal app secrets: %w", err))
 	}
 	return nil
 }

@@ -13,9 +13,12 @@ func TestWriteAtomicRemovesCreatedTargetOnLateFailure(t *testing.T) {
 	writeAtomicDirSync = func(*os.File) error { return errors.New("injected directory fsync failure") }
 
 	dir := t.TempDir()
-	err := writeAtomic(dir, "signer.sops.yaml", []byte("encrypted-value"), false)
+	created, err := writeAtomic(dir, "signer.sops.yaml", []byte("encrypted-value"), false)
 	if err == nil {
 		t.Fatal("writeAtomic succeeded despite injected directory fsync failure")
+	}
+	if created {
+		t.Error("writeAtomic reported created after its late-failure cleanup removed the target")
 	}
 	if _, statErr := os.Lstat(filepath.Join(dir, "signer.sops.yaml")); !os.IsNotExist(statErr) {
 		t.Errorf("late write failure left target behind: %v", statErr)
@@ -35,8 +38,8 @@ func TestWriteAtomicCreateOnlyFailureDoesNotRemoveExistingTarget(t *testing.T) {
 	if err := os.WriteFile(target, []byte("existing"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeAtomic(dir, "signer.sops.yaml", []byte("new-value"), false); err == nil {
-		t.Fatal("writeAtomic overwrote an existing target")
+	if created, err := writeAtomic(dir, "signer.sops.yaml", []byte("new-value"), false); err == nil || created {
+		t.Fatalf("writeAtomic overwrote an existing target: created=%v err=%v", created, err)
 	}
 	got, err := os.ReadFile(target)
 	if err != nil {

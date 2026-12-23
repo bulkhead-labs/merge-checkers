@@ -90,6 +90,16 @@ func TestS_127_5_GhfakeManifestRegistrationAndConversion(t *testing.T) {
 	if res.Status != http.StatusOK || !strings.Contains(string(res.Body), `method="post"`) || !strings.Contains(string(res.Body), s130ManifestState) {
 		t.Fatalf("manifest page = %d %s", res.Status, res.Body)
 	}
+	for header, want := range map[string]string{
+		"Cache-Control":           "no-store",
+		"X-Frame-Options":         "DENY",
+		"Referrer-Policy":         "no-referrer",
+		"Content-Security-Policy": "default-src 'none'; form-action 'self' http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:*",
+	} {
+		if got := res.Header.Get(header); got != want {
+			t.Errorf("manifest page %s = %q, want %q", header, got, want)
+		}
+	}
 	if got := doHTTP(t, "GET", env.URL+"/organizations/acme/settings/apps/new", nil, nil).Status; got != http.StatusBadRequest {
 		t.Errorf("manifest GET without state = %d, want 400", got)
 	}

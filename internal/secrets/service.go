@@ -62,6 +62,7 @@ const (
 // Sentinel errors returned by the secrets packages.
 var (
 	ErrNotFound   = errors.New("secrets: file not found")
+	ErrExists     = errors.New("secrets: file already exists")
 	ErrIdentity   = errors.New("secrets: invalid identity")
 	ErrFormat     = errors.New("secrets: invalid file format")
 	ErrDecrypt    = errors.New("secrets: decryption failed")
