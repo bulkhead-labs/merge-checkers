@@ -300,12 +300,16 @@ negotiated.
   `after=max(head-100,0)&limit=100` newest first, pages older with
   `limit=min(100, firstSeq-1)` and `after=firstSeq-1-limit` (prepended,
   deduped by `seq`), checks for new events with `after=lastSeq&limit=100`
-  (appended, deduped) and offers manual Refresh with no automatic tail or
-  timers. It reports the full log loaded only when the loaded rows are
-  contiguous `1..head`; otherwise it shows that the displayed rows were
-  server-verified and points at `mc audit verify` for full-log verification.
-  A `500 chain_invalid` response shows an explicit failure indicator and adds
-  no rows from the failed page.
+  (appended, deduped), and offers manual Refresh that replaces the loaded
+  rows with the newest page (so more than 100 new events cannot leave an
+  unfillable gap), with no automatic tail or timers. It reports the full log
+  loaded only when every loaded row has a finite `seq` and the loaded rows
+  are contiguous `1..head`; otherwise it reports the loaded count and
+  contiguity (contiguous `seq X–Y` range or a not-contiguous count) and
+  points at `mc audit verify` for full-log verification. Payload details are
+  shown as plain text capped at 8 KiB of UTF-8 bytes with a "truncated for
+  display" marker. A `500 chain_invalid` response shows an explicit failure
+  indicator and adds no rows from the failed page.
 - **SSE form:** at most 64 concurrent streams per process; over the cap is
   `503 too_many_streams` with `Retry-After: 1`. A successful response is `200
   text/event-stream`, starting with `retry: 1000`. Each event is one message:
