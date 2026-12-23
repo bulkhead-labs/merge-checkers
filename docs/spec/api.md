@@ -478,7 +478,13 @@ base64url) are `400 invalid_parameter`.
   create an invite. The assertion-authorized `enroll.Service.IssueEnrollInvite`
   path (existing usable key/admin quorum, JCS-SHA-256 `key.enroll` action,
   `credential.asserted` purpose `enroll`, counter regression recorded/refused)
-  is unchanged and not exposed by this endpoint.
+  is unchanged and not exposed by this endpoint. UI note (#126 PR 2): the
+  existing proposal approval page (`/proposals/{proposal_id}`) shows "Create
+  enrollment invite" only for an applied `key.enroll` proposal; the returned
+  URL is rendered once as plain text in component-only state, cleared on
+  dismiss/refresh/unmount/proposal change/failure, and never stored, logged,
+  navigated to or echoed in errors (errors redact invite fragment/token
+  material).
 - `POST /v1/enroll/redeem` (`redeemEnrollInvite`, public, invite token in
   body) — body `EnrollRedeemRequest = {invite_token}`; returns
   `EnrollRedeemResponse = {person, expires_at, challenge_id, options:
@@ -545,7 +551,11 @@ base64url) are `400 invalid_parameter`.
   tampered proposal/approval/projection/fact `500 chain_invalid`. No bearer
   token and no direct revocation path exist; approval still requires admin
   quorum with fresh WebAuthn assertions and apply appends
-  `credential.revoked` and updates the credential projection.
+  `credential.revoked` and updates the credential projection. UI note (#126
+  PR 2): the existing My keys screen (`/keys`) shows a "Revoke key" action on
+  active own-key rows only; it starts the `key.revoke` proposal and navigates
+  only to the sanitized same-origin `approve_url` (fallback
+  `/proposals/{id}`), with no direct revocation path.
 
 ### Release requests
 

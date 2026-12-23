@@ -1,8 +1,14 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { CredentialSummary } from "../api/client";
+import { FlowError } from "../auth/flows";
 import { TEST_IDS } from "../testids";
-import { KeysScreen, backupKind, formatTimestamp } from "./Keys";
+import {
+  classifyKeyRevokeFailure,
+  KeysScreen,
+  backupKind,
+  formatTimestamp,
+} from "./Keys";
 
 const NOW = Date.parse("2026-12-21T12:00:00Z");
 
@@ -114,5 +120,93 @@ describe("S-59-1 my keys screen", () => {
     expect(formatTimestamp("not-a-date")).toBe("not-a-date");
     expect(backupKind(true)).toBe("Synced passkey");
     expect(backupKind(false)).toBe("Hardware or device key");
+  });
+});
+
+describe("S-126-3 My keys revoke action", () => {
+  it("shows a revoke action only on active keys and keeps revoked status visible", () => {
+    const html = renderToStaticMarkup(
+      <KeysScreen
+        items={[
+          credential(),
+          credential({
+            credential_id: "DelayedActiveKey",
+            usable_after: "2026-12-22T12:00:00Z",
+          }),
+          credential({
+            credential_id: "RevokedKeyId",
+            status: "revoked",
+            revoked_at: "2026-12-21T01:02:03Z",
+          }),
+        ]}
+        loading={false}
+        error={null}
+        now={NOW}
+        onRefresh={() => undefined}
+        onRevoke={() => undefined}
+      />,
+    );
+    expect(html).toContain("Revoke key");
+    expect(html).toContain("key.revoke proposal");
+    expect(html.match(new RegExp(TEST_IDS.keysRevokeButton, "g"))).toHaveLength(2);
+    expect(html).toContain('aria-label="Revoke key ZVoJ9f0_ykKAzlHb2WA5piQs3OXP-NgTbTT6Z8U7WLg"');
+    expect(html).toContain('aria-label="Revoke key DelayedActiveKey"');
+    expect(html).not.toContain('aria-label="Revoke key RevokedKeyId"');
+    expect(html).toContain("revoked");
+    expect(html).toContain("2026-12-21T01:02:03Z");
+    expect(html).not.toMatch(/\sstyle=/i);
+  });
+
+  it("shows a disabled busy state while a revocation proposal is being started", () => {
+    const html = renderToStaticMarkup(
+      <KeysScreen
+        items={[credential(), credential({ credential_id: "SecondKeyId" })]}
+        loading={false}
+        error={null}
+        now={NOW}
+        revokeBusyId={"ZVoJ9f0_ykKAzlHb2WA5piQs3OXP-NgTbTT6Z8U7WLg"}
+        onRevoke={() => undefined}
+      />,
+    );
+    expect(html).toContain("Requesting revocation…");
+    expect(html.match(/disabled=""/g)).toHaveLength(2);
+    expect(html).toContain("Revoke key");
+    expect(html).toContain("SecondKeyId");
+  });
+
+  it("renders revoke errors as escaped text only", () => {
+    const html = renderToStaticMarkup(
+      <KeysScreen
+        items={[credential()]}
+        loading={false}
+        error={'Could not revoke <script>alert("revoke")</script>'}
+        now={NOW}
+        onRevoke={() => undefined}
+      />,
+    );
+    expect(html).toContain(TEST_IDS.errorBanner);
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;script&gt;");
+  });
+
+  it("omits the action column when no revoke handler is wired", () => {
+    const html = renderToStaticMarkup(
+      <KeysScreen items={[credential()]} loading={false} error={null} now={NOW} />,
+    );
+    expect(html).not.toContain(TEST_IDS.keysRevokeButton);
+    expect(html).not.toContain(">Action<");
+  });
+
+  it("classifies revoke failures by status", () => {
+    expect(classifyKeyRevokeFailure(new FlowError("gone", 401, "unauthenticated"))).toBe(
+      "unauthorized",
+    );
+    expect(classifyKeyRevokeFailure(new FlowError("no", 403, "forbidden"))).toBe("refused");
+    expect(classifyKeyRevokeFailure(new FlowError("missing", 404, "not_found"))).toBe("not-found");
+    expect(classifyKeyRevokeFailure(new FlowError("revoked", 409, "invalid_state"))).toBe(
+      "invalid-state",
+    );
+    expect(classifyKeyRevokeFailure(new FlowError("boom", 500, "internal"))).toBe("error");
+    expect(classifyKeyRevokeFailure(new Error("network"))).toBe("error");
   });
 });

@@ -1,15 +1,17 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { Proposal } from "../api/client";
+import type { EnrollmentInvite, Proposal } from "../api/client";
 import { FlowError } from "../auth/flows";
 import { TEST_IDS } from "../testids";
 import {
   classifyProposalApprovalFailure,
+  classifyProposalInviteFailure,
   proposalActionJson,
   proposalActionRows,
   proposalActionType,
   proposalApprovalNotice,
   proposalDelayNote,
+  proposalInviteReducer,
   ProposalScreen,
 } from "./Proposal";
 
@@ -391,5 +393,187 @@ describe("S-59-1 proposal approval screen", () => {
     expect(classifyProposalApprovalFailure(new FlowError("no", 403, "forbidden"))).toBe("refused");
     expect(classifyProposalApprovalFailure(new FlowError("boom", 500, "internal"))).toBe("error");
     expect(classifyProposalApprovalFailure(new Error("network"))).toBe("error");
+  });
+});
+
+describe("S-126-3 proposal enrollment invite action", () => {
+  const INVITE_ID = "inv_" + "d".repeat(32);
+  const INVITE_URL = `https://gate.example.com/enroll#token=${"T".repeat(43)}`;
+
+  function invite(overrides: Partial<EnrollmentInvite> = {}): EnrollmentInvite {
+    return {
+      invite_id: INVITE_ID,
+      url: INVITE_URL,
+      expires_at: "2026-12-23T12:15:00Z",
+      person: { person_id: PERSON_ID, github_login: "alice" },
+      ...overrides,
+    };
+  }
+
+  it("shows Create enrollment invite only for an applied key.enroll proposal with a handler", () => {
+    const visible = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: proposal({ status: "applied" }) }}
+        session={SESSION}
+        onCreateInvite={() => undefined}
+      />,
+    );
+    expect(visible).toContain(`data-testid="${TEST_IDS.proposalInviteCreateButton}"`);
+    expect(visible).toContain("Create enrollment invite");
+    expect(visible).toContain("shown once");
+    expect(visible).toContain("never stored or logged");
+    expect(visible).toContain("expires after 15 minutes");
+    expect(visible).not.toContain(`data-testid="${TEST_IDS.proposalInvitePanel}"`);
+
+    const cases: Array<{ label: string; item: Proposal; withHandler: boolean }> = [
+      { label: "pending key.enroll", item: proposal({ status: "pending" }), withHandler: true },
+      { label: "approved key.enroll", item: proposal({ status: "approved" }), withHandler: true },
+      {
+        label: "expired key.enroll",
+        item: proposal({ status: "expired" }),
+        withHandler: true,
+      },
+      {
+        label: "superseded key.enroll",
+        item: proposal({ status: "superseded" }),
+        withHandler: true,
+      },
+      {
+        label: "applied policy.change",
+        item: proposal({ status: "applied", action: policyChangeAction() }),
+        withHandler: true,
+      },
+      {
+        label: "applied key.revoke",
+        item: proposal({ status: "applied", action: keyRevokeAction() }),
+        withHandler: true,
+      },
+      { label: "applied without handler", item: proposal({ status: "applied" }), withHandler: false },
+    ];
+    for (const tc of cases) {
+      const html = renderToStaticMarkup(
+        <ProposalScreen
+          view={{ kind: "loaded", proposal: tc.item }}
+          session={SESSION}
+          onCreateInvite={tc.withHandler ? () => undefined : undefined}
+        />,
+      );
+      expect(html, tc.label).not.toContain(TEST_IDS.proposalInviteCreateButton);
+      expect(html, tc.label).not.toContain("Create enrollment invite");
+    }
+  });
+
+  it("shows the returned invite URL once in component-only text with warning and metadata", () => {
+    const html = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: proposal({ status: "applied" }) }}
+        session={SESSION}
+        inviteState={{ kind: "created", invite: invite() }}
+        onCreateInvite={() => undefined}
+        onDismissInvite={() => undefined}
+      />,
+    );
+    expect(html).toContain(`data-testid="${TEST_IDS.proposalInvitePanel}"`);
+    expect(html).toContain(`data-testid="${TEST_IDS.proposalInviteUrl}"`);
+    expect(html).toContain(`data-testid="${TEST_IDS.proposalInviteDismissButton}"`);
+    expect(html.split(INVITE_URL)).toHaveLength(2);
+    expect(html).toContain("shown once and is not stored or logged");
+    expect(html).toContain("15 minutes after creation");
+    expect(html).toContain("cannot be shown again");
+    expect(html).toContain("2026-12-23T12:15:00Z");
+    expect(html).toContain(INVITE_ID);
+    expect(html).toContain("alice");
+    expect(html).not.toContain(TEST_IDS.proposalInviteCreateButton);
+    expect(html).not.toMatch(/\sstyle=/i);
+    expect(html).not.toContain("<a ");
+    expect(html).not.toContain("href=");
+
+    const hostile = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: proposal({ status: "applied" }) }}
+        session={SESSION}
+        inviteState={{
+          kind: "created",
+          invite: invite({
+            url: '"><script>alert("invite")</script>',
+            person: { person_id: PERSON_ID, github_login: "<img src=x onerror=alert(1)>" },
+          }),
+        }}
+        onCreateInvite={() => undefined}
+        onDismissInvite={() => undefined}
+      />,
+    );
+    expect(hostile).not.toContain("<script>alert");
+    expect(hostile).not.toContain("<img src=x");
+    expect(hostile).toContain("&lt;script&gt;");
+    expect(hostile).toContain("&lt;img");
+  });
+
+  it("shows busy and error invite states without a URL or create button leak", () => {
+    const busy = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: proposal({ status: "applied" }) }}
+        session={SESSION}
+        inviteState={{ kind: "busy" }}
+        onCreateInvite={() => undefined}
+      />,
+    );
+    expect(busy).toContain("Creating invite…");
+    expect(busy).toContain('disabled=""');
+    expect(busy).not.toContain(TEST_IDS.proposalInvitePanel);
+
+    const failed = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: proposal({ status: "applied" }) }}
+        session={SESSION}
+        inviteState={{
+          kind: "error",
+          message: "No invite was created: an invite was already issued or this proposal is not applied.",
+        }}
+        onCreateInvite={() => undefined}
+      />,
+    );
+    expect(failed).toContain(TEST_IDS.errorBanner);
+    expect(failed).toContain("No invite was created");
+    expect(failed).not.toContain(TEST_IDS.proposalInvitePanel);
+    expect(failed).not.toContain(TEST_IDS.proposalInviteUrl);
+    expect(failed).toContain(TEST_IDS.proposalInviteCreateButton);
+    expect(failed).not.toContain("disabled=\"\"");
+  });
+
+  it("drops the one-time invite URL on dismiss, reset, a new attempt and failure", () => {
+    const created = proposalInviteReducer({ kind: "idle" }, { type: "created", invite: invite() });
+    expect(created).toEqual({ kind: "created", invite: invite() });
+
+    const start = proposalInviteReducer(created, { type: "start" });
+    expect(start).toEqual({ kind: "busy" });
+
+    const dismissed = proposalInviteReducer(created, { type: "dismiss" });
+    expect(dismissed).toEqual({ kind: "idle" });
+    const reset = proposalInviteReducer(created, { type: "reset" });
+    expect(reset).toEqual({ kind: "idle" });
+    const failed = proposalInviteReducer(created, { type: "failed", message: "boom" });
+
+    for (const state of [start, dismissed, reset, failed]) {
+      expect(JSON.stringify(state)).not.toContain("T".repeat(43));
+      expect(JSON.stringify(state)).not.toContain(INVITE_URL);
+    }
+    expect(proposalInviteReducer({ kind: "idle" }, { type: "dismiss" })).toEqual({ kind: "idle" });
+    expect(proposalInviteReducer({ kind: "idle" }, { type: "reset" })).toEqual({ kind: "idle" });
+  });
+
+  it("classifies invite failures by status without leaking invite material", () => {
+    expect(classifyProposalInviteFailure(new FlowError("gone", 401, "unauthenticated"))).toBe(
+      "unauthorized",
+    );
+    expect(classifyProposalInviteFailure(new FlowError("no", 403, "forbidden"))).toBe("refused");
+    expect(classifyProposalInviteFailure(new FlowError("missing", 404, "not_found"))).toBe(
+      "not-found",
+    );
+    expect(classifyProposalInviteFailure(new FlowError("stale", 409, "invalid_state"))).toBe(
+      "invalid-state",
+    );
+    expect(classifyProposalInviteFailure(new FlowError("boom", 500, "chain_invalid"))).toBe("error");
+    expect(classifyProposalInviteFailure(new Error("network"))).toBe("error");
   });
 });
