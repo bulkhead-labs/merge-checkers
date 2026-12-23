@@ -5,6 +5,7 @@ import {
   type EnrollGitHubFinishResponse,
   type EnrollRedeemResponse,
   type EnrollRegisterResponse,
+  type EnrollmentInvite,
   type EventRecord,
   type PolicyView,
   type PRContent,
@@ -17,7 +18,7 @@ import {
   type WebAuthnAssertion,
 } from "../api/client";
 import { isValidInviteToken } from "../lib/base64url";
-import { releaseRequestPath, resolveApproveUrl } from "../routes";
+import { proposalPath, releaseRequestPath, resolveApproveUrl } from "../routes";
 import { WebAuthnError, type WebAuthnClient } from "./webauthn";
 
 export const SESSION_CREDENTIAL_KEY = "mc.sessionCredentialId";
@@ -488,6 +489,53 @@ export async function approveReleaseRequestFlow(
   } catch (error) {
     throw toFlowError(error, "Release approval failed. Try again.");
   }
+}
+
+/** Redacts invite URL fragments and bare invite-token material from text. */
+export function redactInviteMaterial(text: string): string {
+  return text
+    .replace(/#token=[A-Za-z0-9_-]+/g, "#token=[redacted]")
+    .replace(/(^|[^A-Za-z0-9_-])[A-Za-z0-9_-]{43,}(?=$|[^A-Za-z0-9_-])/g, "$1[redacted]");
+}
+
+/**
+ * Creates the one-time enrollment invite for a verified applied key.enroll
+ * proposal. The returned URL is shown once and is never stored here.
+ */
+export async function createEnrollInviteFlow(
+  proposalId: string,
+  deps: { client: ApiClient },
+): Promise<EnrollmentInvite> {
+  try {
+    return await deps.client.post("/enroll/invites", {
+      body: { proposal_id: proposalId },
+    });
+  } catch (error) {
+    const flowErr = toFlowError(error, "Could not create the enrollment invite.");
+    throw new FlowError(redactInviteMaterial(flowErr.message), flowErr.status, flowErr.code);
+  }
+}
+
+/**
+ * Starts a key.revoke proposal for the credential. The key is revoked only
+ * after admin-quorum approval with fresh assertions; nothing is revoked here.
+ */
+export async function requestKeyRevokeFlow(
+  credentialId: string,
+  deps: { client: ApiClient },
+): Promise<Proposal> {
+  try {
+    return await deps.client.post("/keys/{credential_id}/revoke", {
+      params: { credential_id: credentialId },
+    });
+  } catch (error) {
+    throw toFlowError(error, "Could not start key revocation.");
+  }
+}
+
+/** Resolves a key.revoke proposal's approve_url to a same-origin known path. */
+export function keyRevokeStartPath(proposal: Proposal): string {
+  return resolveApproveUrl(proposal.approve_url, proposalPath(proposal.proposal_id));
 }
 
 /** Loads one proposal. */

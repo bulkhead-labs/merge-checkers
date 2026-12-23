@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
-import type { ApiClient, Proposal, Session } from "../api/client";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import type { ApiClient, EnrollmentInvite, Proposal, Session } from "../api/client";
 import {
   approveProposalFlow,
+  createEnrollInviteFlow,
   errorMessage,
   FlowError,
   loadProposal,
@@ -120,13 +121,76 @@ export type ProposalView =
   | { kind: "error"; message: string }
   | { kind: "loaded"; proposal: Proposal };
 
+export type ProposalInviteState =
+  | { kind: "idle" }
+  | { kind: "busy" }
+  | { kind: "created"; invite: EnrollmentInvite }
+  | { kind: "error"; message: string };
+
+export type ProposalInviteAction =
+  | { type: "start" }
+  | { type: "created"; invite: EnrollmentInvite }
+  | { type: "failed"; message: string }
+  | { type: "dismiss" }
+  | { type: "reset" };
+
+/**
+ * Component-only one-time invite state. Every transition away from "created"
+ * drops the returned URL from state so it is never kept after dismissal,
+ * refresh, proposal change, a new attempt or a failure.
+ */
+export function proposalInviteReducer(
+  _state: ProposalInviteState,
+  action: ProposalInviteAction,
+): ProposalInviteState {
+  switch (action.type) {
+    case "start":
+      return { kind: "busy" };
+    case "created":
+      return { kind: "created", invite: action.invite };
+    case "failed":
+      return { kind: "error", message: action.message };
+    case "dismiss":
+    case "reset":
+      return { kind: "idle" };
+  }
+}
+
+export type ProposalInviteFailure =
+  | "unauthorized"
+  | "refused"
+  | "not-found"
+  | "invalid-state"
+  | "error";
+
+export function classifyProposalInviteFailure(error: unknown): ProposalInviteFailure {
+  if (error instanceof FlowError) {
+    if (error.status === 401) {
+      return "unauthorized";
+    }
+    if (error.status === 403) {
+      return "refused";
+    }
+    if (error.status === 404) {
+      return "not-found";
+    }
+    if (error.status === 409) {
+      return "invalid-state";
+    }
+  }
+  return "error";
+}
+
 export interface ProposalScreenProps {
   view: ProposalView;
   session: Session;
   busy?: boolean;
   error?: string | null;
   notice?: string | null;
+  inviteState?: ProposalInviteState;
   onApprove?: () => void;
+  onCreateInvite?: () => void;
+  onDismissInvite?: () => void;
   onRefresh?: () => void;
   onSignOut?: () => void;
 }
@@ -137,7 +201,10 @@ export function ProposalScreen({
   busy = false,
   error = null,
   notice = null,
+  inviteState = { kind: "idle" },
   onApprove,
+  onCreateInvite,
+  onDismissInvite,
   onRefresh,
   onSignOut,
 }: ProposalScreenProps) {
@@ -175,7 +242,10 @@ export function ProposalScreen({
           busy={busy}
           error={error}
           notice={notice}
+          inviteState={inviteState}
           onApprove={onApprove}
+          onCreateInvite={onCreateInvite}
+          onDismissInvite={onDismissInvite}
           onSignOut={onSignOut}
         />
       ) : null}
@@ -189,7 +259,10 @@ function LoadedProposal({
   busy,
   error,
   notice,
+  inviteState,
   onApprove,
+  onCreateInvite,
+  onDismissInvite,
   onSignOut,
 }: {
   proposal: Proposal;
@@ -197,7 +270,10 @@ function LoadedProposal({
   busy: boolean;
   error: string | null;
   notice: string | null;
+  inviteState: ProposalInviteState;
   onApprove?: () => void;
+  onCreateInvite?: () => void;
+  onDismissInvite?: () => void;
   onSignOut?: () => void;
 }) {
   const actionType = proposalActionType(proposal.action);
@@ -205,6 +281,12 @@ function LoadedProposal({
   const actionJson = proposalActionJson(proposal.action);
   const delayNote = proposalDelayNote(proposal);
   const canApprove = proposal.status === "pending" && Boolean(onApprove);
+  const canCreateInvite =
+    actionType === "key.enroll" &&
+    proposal.status === "applied" &&
+    Boolean(onCreateInvite);
+  const invite = inviteState.kind === "created" ? inviteState.invite : null;
+  const inviteBusy = inviteState.kind === "busy";
   const remaining = Math.max(
     0,
     proposal.quorum.required_people - proposal.quorum.approved_people,
@@ -338,6 +420,61 @@ function LoadedProposal({
         ) : null}
       </section>
 
+      {canCreateInvite ? (
+        <section className="detail-section" aria-labelledby="proposal-invite-title">
+          <h3 id="proposal-invite-title">Enrollment invite</h3>
+          {invite ? (
+            <div className="invite-panel" data-testid={TEST_IDS.proposalInvitePanel}>
+              <div className="warning-banner" role="status">
+                This invite URL is shown once and is not stored or logged. Select and copy it now; it expires at{" "}
+                {formatTimestamp(invite.expires_at)} (15 minutes after creation) and cannot be shown again.
+              </div>
+              <TextBlock
+                text={invite.url}
+                label="One-time enrollment invite URL"
+                testId={TEST_IDS.proposalInviteUrl}
+              />
+              <FieldList
+                fields={[
+                  { label: "Invite ID", value: invite.invite_id, mono: true },
+                  {
+                    label: "Person",
+                    value: invite.person.github_login || invite.person.person_id,
+                  },
+                  { label: "Expires (UTC)", value: formatTimestamp(invite.expires_at) },
+                ]}
+              />
+              <button
+                type="button"
+                className="button-secondary"
+                data-testid={TEST_IDS.proposalInviteDismissButton}
+                onClick={onDismissInvite}
+                disabled={busy}
+              >
+                Dismiss
+              </button>
+            </div>
+          ) : (
+            <>
+              <ProblemBanner message={inviteState.kind === "error" ? inviteState.message : null} />
+              <p>
+                This applied key enrollment proposal can authorize one enrollment invite. The invite is shown once,
+                is never stored or logged, and expires after 15 minutes.
+              </p>
+              <button
+                type="button"
+                className="button-primary"
+                data-testid={TEST_IDS.proposalInviteCreateButton}
+                onClick={onCreateInvite}
+                disabled={busy || inviteBusy}
+              >
+                {inviteBusy ? "Creating invite…" : "Create enrollment invite"}
+              </button>
+            </>
+          )}
+        </section>
+      ) : null}
+
       <section className="detail-section" aria-labelledby="proposal-sign-title">
         <h3 id="proposal-sign-title">Approve</h3>
         {canApprove ? (
@@ -406,8 +543,13 @@ export function ProposalPage({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [invite, dispatchInvite] = useReducer(proposalInviteReducer, { kind: "idle" });
+  const inviteSeq = useRef(0);
+  const inviteInFlight = useRef(false);
 
   const load = useCallback(async () => {
+    inviteSeq.current += 1;
+    dispatchInvite({ type: "reset" });
     setView({ kind: "loading" });
     try {
       const proposal = await loadProposal(proposalId, { client });
@@ -470,6 +612,75 @@ export function ProposalPage({
     }
   }, [view, busy, client, webauthn, storage, proposalId, onUnauthorized]);
 
+  const onCreateInvite = useCallback(async () => {
+    if (view.kind !== "loaded" || invite.kind === "busy" || inviteInFlight.current) {
+      return;
+    }
+    const current = view.proposal;
+    if (current.action.action !== "key.enroll" || current.status !== "applied") {
+      return;
+    }
+    inviteInFlight.current = true;
+    const seq = ++inviteSeq.current;
+    dispatchInvite({ type: "start" });
+    try {
+      const created = await createEnrollInviteFlow(current.proposal_id, { client });
+      if (seq !== inviteSeq.current) {
+        return;
+      }
+      dispatchInvite({ type: "created", invite: created });
+    } catch (err) {
+      if (seq !== inviteSeq.current) {
+        return;
+      }
+      const failure = classifyProposalInviteFailure(err);
+      if (failure === "unauthorized") {
+        dispatchInvite({ type: "reset" });
+        onUnauthorized();
+        return;
+      }
+      const message = errorMessage(err);
+      if (failure === "refused") {
+        dispatchInvite({
+          type: "failed",
+          message: `Your account is not allowed to create an enrollment invite for this proposal. ${message}`,
+        });
+      } else if (failure === "invalid-state") {
+        dispatchInvite({
+          type: "failed",
+          message: `No invite was created: an invite was already issued or this proposal is not applied. The proposal was refreshed. ${message}`,
+        });
+        try {
+          const fresh = await loadProposal(proposalId, { client });
+          if (seq === inviteSeq.current) {
+            setView({ kind: "loaded", proposal: fresh });
+          }
+        } catch (reloadErr) {
+          if (
+            seq === inviteSeq.current &&
+            classifyProposalInviteFailure(reloadErr) === "unauthorized"
+          ) {
+            onUnauthorized();
+          }
+        }
+      } else if (failure === "not-found") {
+        dispatchInvite({
+          type: "failed",
+          message: `This proposal was not found. ${message}`,
+        });
+      } else {
+        dispatchInvite({ type: "failed", message });
+      }
+    } finally {
+      inviteInFlight.current = false;
+    }
+  }, [view, invite.kind, client, proposalId, onUnauthorized]);
+
+  const onDismissInvite = useCallback(() => {
+    inviteSeq.current += 1;
+    dispatchInvite({ type: "dismiss" });
+  }, []);
+
   const onRefresh = useCallback(async () => {
     setError(null);
     setNotice(null);
@@ -483,7 +694,10 @@ export function ProposalPage({
       busy={busy}
       error={error}
       notice={notice}
+      inviteState={invite}
       onApprove={() => void onApprove()}
+      onCreateInvite={() => void onCreateInvite()}
+      onDismissInvite={onDismissInvite}
       onRefresh={() => void onRefresh()}
       onSignOut={onSignOut}
     />

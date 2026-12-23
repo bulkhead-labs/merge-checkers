@@ -276,6 +276,17 @@ button:disabled {
   overflow: auto;
 }
 
+.invite-panel {
+  margin: 1rem 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid currentColor;
+  border-radius: 0.35rem;
+}
+
+.invite-panel .text-block {
+  user-select: all;
+}
+
 .link-button {
   border: none;
   padding: 0;

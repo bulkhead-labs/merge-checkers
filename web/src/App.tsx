@@ -136,6 +136,7 @@ function routeContent(
           client={client}
           session={session}
           onUnauthorized={onUnauthorized}
+          navigate={navigate}
           now={props.now}
         />
       );

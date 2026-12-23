@@ -15,6 +15,7 @@ export type EnrollGitHubStartResponse = components["schemas"]["EnrollGitHubStart
 export type EnrollGitHubFinishResponse = components["schemas"]["EnrollGitHubFinishResponse"];
 export type EnrollRedeemResponse = components["schemas"]["EnrollRedeemResponse"];
 export type EnrollRegisterResponse = components["schemas"]["EnrollRegisterResponse"];
+export type EnrollmentInvite = components["schemas"]["EnrollmentInvite"];
 export type PRList = components["schemas"]["PRList"];
 export type PRSummary = components["schemas"]["PRSummary"];
 export type VerdictSummary = components["schemas"]["VerdictSummary"];

@@ -16,10 +16,12 @@ import {
   approveProposalFlow,
   approveReleaseRequestFlow,
   clearInviteToken,
+  createEnrollInviteFlow,
   errorMessage,
   finishGitHubLink,
   freshAssertionForDigest,
   httpAuthorizeUrl,
+  keyRevokeStartPath,
   loadEventsPage,
   loadHoldsPage,
   loadPolicy,
@@ -32,11 +34,13 @@ import {
   loadStoredInviteToken,
   parseGitHubCallback,
   parseInviteTokenFromHash,
+  redactInviteMaterial,
   redeemEnrollInvite,
   registerWithPasskey,
   releaseStartPath,
   rememberCredentialId,
   rememberedCredentialId,
+  requestKeyRevokeFlow,
   signInWithPasskey,
   signOut,
   startGitHubLink,
@@ -1124,5 +1128,182 @@ describe("S-124-3 Audit event log data flow", () => {
         code,
       });
     }
+  });
+});
+
+describe("S-126-3 key invite and revoke UI flows", () => {
+  const PROPOSAL_ID = "prp_" + "c".repeat(32);
+  const INVITE_ID = "inv_" + "d".repeat(32);
+  const INVITE_URL = `https://gate.example.com/enroll#token=${TOKEN}`;
+
+  function proposalFixture(overrides: Partial<Proposal> = {}): Proposal {
+    return {
+      proposal_id: PROPOSAL_ID,
+      action: {
+        action: "key.revoke",
+        org: "acme",
+        base_policy_hash: "b".repeat(64),
+        applies_at: 1800000000,
+        nonce: "n".repeat(43),
+        expires: 1800086400,
+        credential_id: CREDENTIAL_ID,
+      },
+      digest: "A".repeat(43),
+      display: "key revoke proposal",
+      base_policy_hash: "b".repeat(64),
+      applies_at: "2027-01-15T08:00:00Z",
+      expires_at: "2027-01-16T08:00:00Z",
+      created_at: "2026-12-23T12:00:00Z",
+      status: "pending",
+      approvals: [],
+      quorum: { required_people: 1, approved_people: 0, satisfied: false },
+      approve_url: `/proposals/${PROPOSAL_ID}`,
+      ...overrides,
+    };
+  }
+
+  function inviteResponse(): Response {
+    return jsonResponse(
+      {
+        invite_id: INVITE_ID,
+        url: INVITE_URL,
+        expires_at: "2026-12-23T12:15:00Z",
+        person: { person_id: PERSON_ID, github_login: "alice" },
+      },
+      201,
+    );
+  }
+
+  it("creates the one-time invite with only proposal_id, same-origin credentials and no token in the request", async () => {
+    let captured: [string, RequestInit] | null = null;
+    const client = new ApiClient({
+      fetch: (async (url: string, init?: RequestInit) => {
+        captured = [url, init ?? {}];
+        return inviteResponse();
+      }) as unknown as typeof fetch,
+    });
+    const invite = await createEnrollInviteFlow(PROPOSAL_ID, { client });
+    expect(invite.invite_id).toBe(INVITE_ID);
+    expect(invite.url).toBe(INVITE_URL);
+    expect(invite.person.github_login).toBe("alice");
+    expect(captured).not.toBeNull();
+    const [url, init] = captured!;
+    expect(url).toBe("/v1/enroll/invites");
+    expect(url).not.toContain(TOKEN);
+    expect(init.method).toBe("POST");
+    expect(init.credentials).toBe("same-origin");
+    const headers = init.headers as Record<string, string>;
+    expect(headers["Content-Type"]).toBe("application/json");
+    expect(headers.Authorization).toBeUndefined();
+    expect(JSON.stringify(headers)).not.toContain("Authorization");
+    expect(init.body).toBe(JSON.stringify({ proposal_id: PROPOSAL_ID }));
+    expect(String(init.body)).not.toContain(TOKEN);
+  });
+
+  it("handles 401/403/404/409/500 and network invite errors and never echoes invite material", async () => {
+    for (const [status, code, failure] of [
+      [401, "unauthenticated", "unauthorized"],
+      [403, "forbidden", "refused"],
+      [404, "not_found", "not-found"],
+      [409, "invalid_state", "invalid-state"],
+      [500, "chain_invalid", "error"],
+    ] as const) {
+      const client = new ApiClient({
+        fetch: (async () =>
+          problemResponse(
+            status,
+            code,
+            `refused ${INVITE_URL} token ${TOKEN}`,
+          )) as unknown as typeof fetch,
+      });
+      const err = await createEnrollInviteFlow(PROPOSAL_ID, { client }).catch(
+        (error: unknown) => error,
+      );
+      expect(err).toBeInstanceOf(FlowError);
+      expect((err as FlowError).status).toBe(status);
+      expect((err as FlowError).code).toBe(code);
+      expect((err as Error).message).not.toContain(TOKEN);
+      expect((err as Error).message).not.toContain(INVITE_URL);
+      expect((err as Error).message).toContain("#token=[redacted]");
+      expect(failure).toBeTruthy();
+    }
+
+    const network = new ApiClient({
+      fetch: (async () => {
+        throw new Error(`network down ${INVITE_URL}`);
+      }) as unknown as typeof fetch,
+    });
+    const netErr = await createEnrollInviteFlow(PROPOSAL_ID, { client: network }).catch(
+      (error: unknown) => error,
+    );
+    expect(netErr).toBeInstanceOf(FlowError);
+    expect((netErr as Error).message).not.toContain(TOKEN);
+    expect(redactInviteMaterial(`x#token=${TOKEN}y`)).toBe("x#token=[redacted]");
+  });
+
+  it("starts key revocation with an encoded credential id and no request body", async () => {
+    for (const status of [200, 201] as const) {
+      let captured: [string, RequestInit] | null = null;
+      const client = new ApiClient({
+        fetch: (async (url: string, init?: RequestInit) => {
+          captured = [url, init ?? {}];
+          return jsonResponse(proposalFixture(), status);
+        }) as unknown as typeof fetch,
+      });
+      const result = await requestKeyRevokeFlow("cred/with space", { client });
+      expect(result.proposal_id).toBe(PROPOSAL_ID);
+      expect(result.action.action).toBe("key.revoke");
+      expect(captured).not.toBeNull();
+      const [url, init] = captured!;
+      expect(url).toBe("/v1/keys/cred%2Fwith%20space/revoke");
+      expect(init.method).toBe("POST");
+      expect(init.credentials).toBe("same-origin");
+      const headers = init.headers as Record<string, string>;
+      expect(JSON.stringify(headers)).not.toContain("Authorization");
+      expect(init.body).toBeUndefined();
+    }
+  });
+
+  it("propagates revoke 401/403/404/409/500 problems as FlowError", async () => {
+    for (const [status, code] of [
+      [401, "unauthenticated"],
+      [403, "forbidden"],
+      [404, "not_found"],
+      [409, "invalid_state"],
+      [500, "internal"],
+    ] as const) {
+      const client = new ApiClient({
+        fetch: (async () => problemResponse(status, code, "nope")) as unknown as typeof fetch,
+      });
+      await expect(requestKeyRevokeFlow(CREDENTIAL_ID, { client })).rejects.toMatchObject({
+        name: "FlowError",
+        status,
+        code,
+      });
+    }
+  });
+
+  it("resolves only same-origin proposal approve paths for key revocation", () => {
+    expect(keyRevokeStartPath(proposalFixture())).toBe(`/proposals/${PROPOSAL_ID}`);
+    expect(
+      keyRevokeStartPath(
+        proposalFixture({
+          approve_url: `https://gate.example.com/proposals/${PROPOSAL_ID}`,
+        }),
+      ),
+    ).toBe(`/proposals/${PROPOSAL_ID}`);
+    expect(
+      keyRevokeStartPath(
+        proposalFixture({ approve_url: "https://evil.example/proposals/other" }),
+      ),
+    ).toBe(`/proposals/${PROPOSAL_ID}`);
+    expect(
+      keyRevokeStartPath(
+        proposalFixture({ approve_url: `/proposals/${PROPOSAL_ID}?x=1` }),
+      ),
+    ).toBe(`/proposals/${PROPOSAL_ID}`);
+    expect(
+      keyRevokeStartPath(proposalFixture({ approve_url: "javascript:alert(1)" })),
+    ).toBe(`/proposals/${PROPOSAL_ID}`);
   });
 });

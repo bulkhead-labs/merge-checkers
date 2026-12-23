@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parseRoute } from "./routes";
 
 const SRC_ROOT = fileURLToPath(new URL(".", import.meta.url));
 const WEB_ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -44,6 +45,7 @@ describe("S-59-2 text-only safety and dependency rules", () => {
       ["document.cookie", /\bdocument\s*\.\s*cookie\b/],
       ["javascript URL", /javascript\s*:/i],
       ["data URL", /data\s*:\s*text\/html/i],
+      ["console output", /\bconsole\s*\./],
     ];
     for (const file of files) {
       const text = readFileSync(file, "utf8");
@@ -82,5 +84,34 @@ describe("S-59-2 text-only safety and dependency rules", () => {
     const handler = readFileSync(join(REPO_ROOT, "internal/webui/handler.go"), "utf8");
     expect(handler).toContain('const ContentSecurityPolicy = "default-src \'self\'; frame-ancestors \'none\'"');
     expect(handler).not.toContain("unsafe-inline");
+  });
+});
+
+describe("S-126-3 key invite and revoke UI safety guards", () => {
+  it("keeps invite and revoke screens free of storage, console, cookie and history writes", () => {
+    for (const file of ["screens/Proposal.tsx", "screens/Keys.tsx"]) {
+      const text = readFileSync(join(SRC_ROOT, file), "utf8");
+      for (const [name, pattern] of [
+        ["sessionStorage", /\bsessionStorage\b/],
+        ["localStorage", /\blocalStorage\b/],
+        ["document.cookie", /\bdocument\s*\.\s*cookie\b/],
+        ["console", /\bconsole\s*\./],
+        ["window.history", /\bhistory\s*\./],
+        ["window.location", /\blocation\s*\./],
+      ] as const) {
+        expect(pattern.test(text), `${file} contains ${name}`).toBe(false);
+      }
+    }
+  });
+
+  it("adds no new UI routes for invite creation or key revocation", () => {
+    for (const path of ["/keys/revoke", "/keys/abc/revoke", "/enroll/invites"]) {
+      expect(parseRoute(path), path).toEqual({ kind: "not-found" });
+    }
+    expect(parseRoute("/keys")).toEqual({ kind: "keys" });
+    expect(parseRoute("/proposals/prp_" + "a".repeat(32))).toEqual({
+      kind: "proposal",
+      id: "prp_" + "a".repeat(32),
+    });
   });
 });
