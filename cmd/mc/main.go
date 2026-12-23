@@ -80,6 +80,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	case "init":
 		return runInit(args[1:], stdout, stderr)
+	case "secrets":
+		return runSecrets(args[1:], stdout, stderr)
 	case "token":
 		return runToken(args[1:], stdout, stderr)
 	case "eval":

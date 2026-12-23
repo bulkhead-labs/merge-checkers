@@ -18,7 +18,7 @@ import (
 
 func writeInitUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage: mc init keys --org ORG --github-login LOGIN --rp-id HOST --origin URL [--dsn CONNINFO]")
-	fmt.Fprintln(w, "       mc init github --org ORG --origin URL --secrets-dir DIR --signer-age-identity-file FILE --app-age-identity-file FILE [--admin-token-file FILE] [--repo OWNER/REPO]... [--branch B]... [--hint-out FILE] [--manifest-timeout SECONDS] [--install-timeout SECONDS]")
+	fmt.Fprintln(w, "       mc init github --org ORG --origin URL --secrets-dir DIR [--signer-age-identity-file FILE | --signer-keyslot KIND[:PATH]]... [--app-age-identity-file FILE | --app-keyslot KIND[:PATH]]... [--admin-token-file FILE] [--repo OWNER/REPO]... [--branch B]... [--hint-out FILE] [--manifest-timeout SECONDS] [--install-timeout SECONDS]")
 }
 
 func runInit(args []string, stdout, stderr io.Writer) int {

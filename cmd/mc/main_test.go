@@ -14,7 +14,6 @@ func TestS_9_5_UnbuiltCommandsSayNotImplemented(t *testing.T) {
 		{"egress"},
 		{"mcp"},
 		{"unseal"},
-		{"secrets"},
 		{"migrate"},
 		{"backup"},
 	}

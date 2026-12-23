@@ -21,12 +21,16 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/secrets"
 )
 
-// Sealer creates or updates one service's SOPS file for the given age
+// Sealer creates or updates one service's SOPS file for the given keyslot
 // recipients. Identities are required only when updating an existing file.
+// Plugin recipients run only the executables in PluginPaths (a pinned
+// allowlist supplied by cmd/mc).
 type Sealer struct {
-	Dir        string
-	Recipients []string
-	Identities []age.Identity
+	Dir         string
+	Recipients  []string
+	Identities  []age.Identity
+	PluginPaths map[string]string
+	UI          *PluginUI
 }
 
 // Set creates or updates one value in svc's SOPS file, preserving existing
@@ -90,7 +94,7 @@ func (s Sealer) seal(svc secrets.Service, incoming map[string][]byte, merge, cre
 	}
 	recipients := make([]string, 0, len(s.Recipients))
 	for _, r := range s.Recipients {
-		if _, err := age.ParseX25519Recipient(r); err != nil {
+		if err := validateKeyslotRecipient(r); err != nil {
 			return false, fmt.Errorf("secrets: %s: recipient: %w", svc, secrets.ErrFormat)
 		}
 		recipients = append(recipients, r)
@@ -118,7 +122,7 @@ func (s Sealer) seal(svc secrets.Service, incoming map[string][]byte, merge, cre
 			if len(s.Identities) == 0 {
 				return false, fmt.Errorf("secrets: %s: %s: %w", svc, svc.FileName(), secrets.ErrIdentity)
 			}
-			existing, err = decryptData(svc, path, data, s.Identities)
+			existing, err = decryptDataWithOptions(svc, path, data, s.Identities, Options{PluginPaths: s.PluginPaths, UI: s.UI})
 			if err != nil {
 				return false, err
 			}
@@ -140,6 +144,11 @@ func (s Sealer) seal(svc secrets.Service, incoming map[string][]byte, merge, cre
 	for k, v := range incoming {
 		final[k] = string(v)
 	}
+	return s.encryptAndWrite(svc, final, recipients, replaceExisting)
+}
+
+func (s Sealer) encryptAndWrite(svc secrets.Service, final map[string]string, recipients []string, replaceExisting bool) (created bool, err error) {
+	quietSOPS()
 	names := make([]string, 0, len(final))
 	for name := range final {
 		names = append(names, name)
@@ -149,14 +158,9 @@ func (s Sealer) seal(svc secrets.Service, incoming map[string][]byte, merge, cre
 	for _, name := range names {
 		branch = append(branch, sops.TreeItem{Key: name, Value: final[name]})
 	}
-
 	group := make(sops.KeyGroup, 0, len(recipients))
 	for _, r := range recipients {
-		mk, err := soverage.MasterKeyFromRecipient(r)
-		if err != nil {
-			return false, fmt.Errorf("secrets: %s: recipient: %w", svc, secrets.ErrFormat)
-		}
-		group = append(group, mk)
+		group = append(group, &soverage.MasterKey{Recipient: r})
 	}
 	tree := sops.Tree{
 		Metadata: sops.Metadata{
@@ -169,8 +173,11 @@ func (s Sealer) seal(svc secrets.Service, incoming map[string][]byte, merge, cre
 		Branches: sops.TreeBranches{branch},
 	}
 
-	encClient := &ageKeyClient{}
-	dataKey, errs := tree.GenerateDataKeyWithKeyServices([]keyservice.KeyServiceClient{encClient})
+	client, err := newAgeKeyClient(nil, Options{PluginPaths: s.PluginPaths, UI: s.UI})
+	if err != nil {
+		return false, fmt.Errorf("secrets: %s: data key encryption failed", svc)
+	}
+	dataKey, errs := tree.GenerateDataKeyWithKeyServices([]keyservice.KeyServiceClient{client})
 	if len(errs) > 0 || len(dataKey) != 32 {
 		clear(dataKey)
 		return false, fmt.Errorf("secrets: %s: data key encryption failed", svc)

@@ -14,12 +14,16 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/pgtest"
+	"github.com/bulkhead-labs/merge-checkers/internal/secrets/sopsage/sopsagetest"
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
 	"github.com/bulkhead-labs/merge-checkers/internal/store/storetest"
 	"github.com/bulkhead-labs/merge-checkers/internal/tokenadmin"
 )
 
-func TestMain(m *testing.M) { pgtest.Main(m, storetest.Options()) }
+func TestMain(m *testing.M) {
+	sopsagetest.HandleFakePluginArgs()
+	pgtest.Main(m, storetest.Options())
+}
 
 func unsetTokenEnv(t *testing.T) {
 	t.Helper()

@@ -24,7 +24,6 @@ import (
 	"syscall"
 	"time"
 
-	"filippo.io/age"
 	gogithub "github.com/google/go-github/v93/github"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/doctor"
@@ -46,7 +45,7 @@ const (
 )
 
 func writeInitGithubUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: mc init github --org ORG --origin URL --secrets-dir DIR --signer-age-identity-file FILE --app-age-identity-file FILE [--admin-token-file FILE] [--repo OWNER/REPO]... [--branch B]... [--hint-out FILE] [--manifest-timeout SECONDS] [--install-timeout SECONDS]")
+	fmt.Fprintln(w, "usage: mc init github --org ORG --origin URL --secrets-dir DIR [--signer-age-identity-file FILE | --signer-keyslot KIND[:PATH]]... [--app-age-identity-file FILE | --app-keyslot KIND[:PATH]]... [--admin-token-file FILE] [--repo OWNER/REPO]... [--branch B]... [--hint-out FILE] [--manifest-timeout SECONDS] [--install-timeout SECONDS]")
 }
 
 type initGithubList struct {
@@ -121,13 +120,16 @@ func runInitGithub(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mc init github", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var org, origin, secretsDir, signerID, appID, adminTokenFile, hintOut doctorOptionalString
+	var signerKeyslots, appKeyslots keyslotSpecList
 	var repos, branches initGithubList
 	var manifestTimeout, installTimeout int
 	fs.Var(&org, "org", "organization login")
 	fs.Var(&origin, "origin", "gate public origin (https://host, or http://127.0.0.1:port for ghfake)")
 	fs.Var(&secretsDir, "secrets-dir", "directory for signer.sops.yaml and app.sops.yaml")
-	fs.Var(&signerID, "signer-age-identity-file", "signer SOPS age identity file (0600)")
-	fs.Var(&appID, "app-age-identity-file", "app SOPS age identity file (0600)")
+	fs.Var(&signerID, "signer-age-identity-file", "signer SOPS age identity file (0600), age keyslot shorthand")
+	fs.Var(&appID, "app-age-identity-file", "app SOPS age identity file (0600), age keyslot shorthand")
+	fs.Var(&signerKeyslots, "signer-keyslot", "signer keyslot KIND[:PATH] (repeatable; at least two keyslots boot+recovery)")
+	fs.Var(&appKeyslots, "app-keyslot", "app keyslot KIND[:PATH] (repeatable; at least two keyslots boot+recovery)")
 	fs.Var(&adminTokenFile, "admin-token-file", "optional one-time admin token file (mode 0600)")
 	fs.Var(&hintOut, "hint-out", "non-secret github-app.json output path")
 	fs.Var(&repos, "repo", "target repository OWNER/REPO (repeatable)")
@@ -165,11 +167,11 @@ func runInitGithub(args []string, stdout, stderr io.Writer) int {
 	if !secretsDir.set || secretsDir.val == "" {
 		return usageErr("--secrets-dir is required")
 	}
-	if !signerID.set || signerID.val == "" {
-		return usageErr("--signer-age-identity-file is required")
+	if signerID.set && signerID.val == "" {
+		return usageErr("--signer-age-identity-file must not be empty")
 	}
-	if !appID.set || appID.val == "" {
-		return usageErr("--app-age-identity-file is required")
+	if appID.set && appID.val == "" {
+		return usageErr("--app-age-identity-file must not be empty")
 	}
 	if manifestTimeout < 1 || manifestTimeout > 3600 {
 		return usageErr("--manifest-timeout must be between 1 and 3600 seconds")
@@ -239,13 +241,32 @@ func runInitGithub(args []string, stdout, stderr io.Writer) int {
 	}
 	webBase := strings.TrimRight(webURL, "/")
 
-	signerIDs, signerRecipient, err := loadInitIdentity(signerID.val)
-	if err != nil {
-		return initGithubFail(stderr, "load --signer-age-identity-file: %v", err)
+	signerSpecs := append([]secrets.KeyslotSpec(nil), signerKeyslots.specs...)
+	if signerID.set {
+		signerSpecs = append(signerSpecs, secrets.KeyslotSpec{Kind: secrets.KeyslotAge, Path: signerID.val})
 	}
-	appIDs, appRecipient, err := loadInitIdentity(appID.val)
-	if err != nil {
-		return initGithubFail(stderr, "load --app-age-identity-file: %v", err)
+	appSpecs := append([]secrets.KeyslotSpec(nil), appKeyslots.specs...)
+	if appID.set {
+		appSpecs = append(appSpecs, secrets.KeyslotSpec{Kind: secrets.KeyslotAge, Path: appID.val})
+	}
+	tpmPresent := initGithubTPMDevice()
+	defaultKeyslots := func() []secrets.KeyslotSpec {
+		if tpmPresent {
+			return []secrets.KeyslotSpec{{Kind: secrets.KeyslotTPM}, {Kind: secrets.KeyslotYubiKey}}
+		}
+		return []secrets.KeyslotSpec{{Kind: secrets.KeyslotPassphrase}, {Kind: secrets.KeyslotYubiKey}}
+	}
+	if len(signerSpecs) == 0 {
+		signerSpecs = defaultKeyslots()
+	}
+	if len(appSpecs) == 0 {
+		appSpecs = defaultKeyslots()
+	}
+	if err := initKeyslotSpecsValid(signerSpecs); err != nil {
+		return initGithubFail(stderr, "signer keyslots: %v", err)
+	}
+	if err := initKeyslotSpecsValid(appSpecs); err != nil {
+		return initGithubFail(stderr, "app keyslots: %v", err)
 	}
 	if err := prepareInitSecretsDir(secretsDir.val); err != nil {
 		return initGithubFail(stderr, "%v", err)
@@ -335,17 +356,42 @@ func runInitGithub(args []string, stdout, stderr io.Writer) int {
 		return initGithubFail(stderr, "the App private key from the manifest conversion is unusable")
 	}
 
+	opts := secretsOptions()
+	signerRecipients, signerCleanup, err := resolveKeyslotRecipients(secrets.Signer, signerSpecs, secretsDir.val, opts)
+	if err != nil {
+		return initGithubFail(stderr, "resolve signer keyslots: %v", err)
+	}
+	appRecipients, appCleanup, err := resolveKeyslotRecipients(secrets.App, appSpecs, secretsDir.val, opts)
+	if err != nil {
+		signerCleanup()
+		return initGithubFail(stderr, "resolve app keyslots: %v", err)
+	}
+	cleanupKeyslots := func() {
+		appCleanup()
+		signerCleanup()
+	}
+	if err := sopsage.ValidateKeyslotSet(signerRecipients); err != nil {
+		cleanupKeyslots()
+		return initGithubFail(stderr, "signer keyslots: %v", err)
+	}
+	if err := sopsage.ValidateKeyslotSet(appRecipients); err != nil {
+		cleanupKeyslots()
+		return initGithubFail(stderr, "app keyslots: %v", err)
+	}
 	signerSealer := sopsage.Sealer{
-		Dir:        secretsDir.val,
-		Recipients: []string{signerRecipient},
-		Identities: signerIDs,
+		Dir:         secretsDir.val,
+		Recipients:  signerRecipients,
+		PluginPaths: opts.PluginPaths,
+		UI:          opts.UI,
 	}
 	appSealer := sopsage.Sealer{
-		Dir:        secretsDir.val,
-		Recipients: []string{appRecipient},
-		Identities: appIDs,
+		Dir:         secretsDir.val,
+		Recipients:  appRecipients,
+		PluginPaths: opts.PluginPaths,
+		UI:          opts.UI,
 	}
 	if err := sealInitSecrets(secretsDir.val, signerSealer, appSealer, &conv); err != nil {
+		cleanupKeyslots()
 		return initGithubFail(stderr, "%v", err)
 	}
 
@@ -469,24 +515,6 @@ func runInitGithub(args []string, stdout, stderr io.Writer) int {
 func initGithubFail(stderr io.Writer, format string, args ...any) int {
 	fmt.Fprintf(stderr, "mc init github: "+format+"\n", args...)
 	return 1
-}
-
-func loadInitIdentity(path string) ([]age.Identity, string, error) {
-	ids, err := secrets.LoadIdentityFile(path)
-	if err != nil {
-		return nil, "", err
-	}
-	var recipient string
-	for _, id := range ids {
-		if x, ok := id.(*age.X25519Identity); ok {
-			recipient = x.Recipient().String()
-			break
-		}
-	}
-	if recipient == "" {
-		return nil, "", errors.New("identity file has no X25519 identity")
-	}
-	return ids, recipient, nil
 }
 
 func prepareInitSecretsDir(dir string) error {
