@@ -16,6 +16,7 @@ import { EnrollPage } from "./screens/Enroll";
 import { HoldsPage } from "./screens/Holds";
 import { KeysPage } from "./screens/Keys";
 import { PolicyPage } from "./screens/Policy";
+import { PosturePage } from "./screens/Posture";
 import { PRDetailPage } from "./screens/PRDetail";
 import { PRsPage } from "./screens/PRs";
 import { ProposalPage } from "./screens/Proposal";
@@ -146,6 +147,9 @@ function routeContent(
     }
     if (route.kind === "policy") {
       return <PolicyPage client={client} onUnauthorized={onUnauthorized} />;
+    }
+    if (route.kind === "posture") {
+      return <PosturePage client={client} onUnauthorized={onUnauthorized} />;
     }
     if (route.kind === "pr") {
       return (

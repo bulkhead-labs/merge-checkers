@@ -22,6 +22,7 @@ describe("S-59-1 tiny routes", () => {
     expect(parseRoute("/prs")).toEqual({ kind: "prs" });
     expect(parseRoute("/holds")).toEqual({ kind: "holds" });
     expect(parseRoute("/policy")).toEqual({ kind: "policy" });
+    expect(parseRoute("/posture")).toEqual({ kind: "posture" });
     expect(parseRoute("/prs/acme/app/12")).toEqual({
       kind: "pr",
       owner: "acme",
@@ -44,6 +45,7 @@ describe("S-59-1 tiny routes", () => {
       "/keys/",
       "/prs/",
       "/policy/",
+      "/posture/",
       "/prs/acme/app",
       "/prs/acme/app/0",
       "/prs/acme/app/abc",
@@ -67,6 +69,7 @@ describe("S-59-1 tiny routes", () => {
       "/prs",
       "/holds",
       "/policy",
+      "/posture",
       "/prs/acme/app/1",
       `/release-requests/${REQUEST_ID}`,
       `/proposals/${PROPOSAL_ID}`,
@@ -114,5 +117,11 @@ describe("S-59-1 tiny routes", () => {
     ).toBe("/keys");
     expect(releaseRequestPath(REQUEST_ID)).toBe(`/release-requests/${REQUEST_ID}`);
     expect(proposalPath(PROPOSAL_ID)).toBe(`/proposals/${PROPOSAL_ID}`);
+  });
+
+  it("parses and protects the posture route", () => {
+    expect(parseRoute("/posture")).toEqual({ kind: "posture" });
+    expect(isProtectedRoute(parseRoute("/posture"))).toBe(true);
+    expect(parseRoute("/posture/")).toEqual({ kind: "not-found" });
   });
 });
