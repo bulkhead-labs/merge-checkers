@@ -78,6 +78,24 @@ func (q *Queries) CountEnrollInvitesForOrg(ctx context.Context, orgID string) (i
 	return count, err
 }
 
+const countEnrollInvitesForProposal = `-- name: CountEnrollInvitesForProposal :one
+SELECT count(*)::bigint AS count
+FROM public.enroll_invites
+WHERE org_id = $1 AND proposal_id = $2
+`
+
+type CountEnrollInvitesForProposalParams struct {
+	OrgID      string
+	ProposalID pgtype.Text
+}
+
+func (q *Queries) CountEnrollInvitesForProposal(ctx context.Context, arg CountEnrollInvitesForProposalParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countEnrollInvitesForProposal, arg.OrgID, arg.ProposalID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const getEnrollChallenge = `-- name: GetEnrollChallenge :one
 SELECT org_id, challenge_id, invite_id, challenge, expires_at, created_at, consumed_at
 FROM public.enroll_challenges
@@ -106,7 +124,7 @@ func (q *Queries) GetEnrollChallenge(ctx context.Context, arg GetEnrollChallenge
 
 const getEnrollInviteByTokenHash = `-- name: GetEnrollInviteByTokenHash :one
 SELECT org_id, invite_id, token_hash, kind, person_id, approved_github_login,
-       expires_at, created_at, redeemed_at, consumed_at, created_by
+       expires_at, created_at, redeemed_at, consumed_at, created_by, proposal_id
 FROM public.enroll_invites
 WHERE token_hash = $1
 `
@@ -126,6 +144,7 @@ func (q *Queries) GetEnrollInviteByTokenHash(ctx context.Context, tokenHash []by
 		&i.RedeemedAt,
 		&i.ConsumedAt,
 		&i.CreatedBy,
+		&i.ProposalID,
 	)
 	return i, err
 }
@@ -160,8 +179,8 @@ func (q *Queries) InsertEnrollChallenge(ctx context.Context, arg InsertEnrollCha
 const insertEnrollInvite = `-- name: InsertEnrollInvite :exec
 INSERT INTO public.enroll_invites (
     org_id, invite_id, token_hash, kind, person_id, approved_github_login,
-    expires_at, created_at, created_by
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    expires_at, created_at, created_by, proposal_id
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 `
 
 type InsertEnrollInviteParams struct {
@@ -174,6 +193,7 @@ type InsertEnrollInviteParams struct {
 	ExpiresAt           time.Time
 	CreatedAt           time.Time
 	CreatedBy           string
+	ProposalID          pgtype.Text
 }
 
 func (q *Queries) InsertEnrollInvite(ctx context.Context, arg InsertEnrollInviteParams) error {
@@ -187,6 +207,7 @@ func (q *Queries) InsertEnrollInvite(ctx context.Context, arg InsertEnrollInvite
 		arg.ExpiresAt,
 		arg.CreatedAt,
 		arg.CreatedBy,
+		arg.ProposalID,
 	)
 	return err
 }

@@ -14,6 +14,7 @@ import (
 
 func TestS_59_1_HTTPListKeysAndRemainingStubs(t *testing.T) {
 	admin, app, ctx := testDB(t)
+	seedHTTPPolicy(t, ctx, app, "acme")
 	world := seedHTTPKeyWorld(t, ctx, app, "acme", httpWorldOpts{
 		GitHubLogin: "alice", GitHubID: 42, CounterStep: 1, UsableAfter: 4102444800,
 	})
@@ -92,17 +93,26 @@ func TestS_59_1_HTTPListKeysAndRemainingStubs(t *testing.T) {
 		t.Errorf("other org keys = %+v", otherList)
 	}
 
-	// Remaining key/enrollment stubs stay 501 after the session/Origin gate.
-	for _, path := range []string{"/v1/enroll/invites", "/v1/keys/AQID/revoke"} {
+	// Former key/enrollment stubs are backed: after the session/Origin gate
+	// they validate their input (missing invite body is 400, unknown revoke
+	// credential is 404) and mutate nothing.
+	for _, tc := range []struct {
+		path   string
+		status int
+		code   apigen.ProblemCode
+	}{
+		{"/v1/enroll/invites", http.StatusBadRequest, apigen.ProblemCodeInvalidParameter},
+		{"/v1/keys/AQID/revoke", http.StatusNotFound, apigen.ProblemCodeNotFound},
+	} {
 		resp, data := doReq(t, ctx, srv.URL, reqOpts{
-			method: http.MethodPost, path: path, cookies: []*http.Cookie{sessionCookieReq(sessionToken)},
+			method: http.MethodPost, path: tc.path, cookies: []*http.Cookie{sessionCookieReq(sessionToken)},
 			host: httpRPID, headers: map[string]string{"Origin": httpOrigin},
 		})
-		if resp.StatusCode != http.StatusNotImplemented {
-			t.Fatalf("%s status = %d body=%s, want 501", path, resp.StatusCode, data)
+		if resp.StatusCode != tc.status {
+			t.Fatalf("%s status = %d body=%s, want %d", tc.path, resp.StatusCode, data, tc.status)
 		}
-		if p := decodeProblemBody(t, resp, data); p.Code != apigen.ProblemCodeNotImplemented {
-			t.Errorf("%s problem = %+v", path, p)
+		if p := decodeProblemBody(t, resp, data); p.Code != tc.code {
+			t.Errorf("%s problem = %+v, want %s", tc.path, p, tc.code)
 		}
 	}
 

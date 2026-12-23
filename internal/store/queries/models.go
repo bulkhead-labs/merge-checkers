@@ -144,6 +144,7 @@ type EnrollInvite struct {
 	RedeemedAt          pgtype.Timestamptz
 	ConsumedAt          pgtype.Timestamptz
 	CreatedBy           string
+	ProposalID          pgtype.Text
 }
 
 type Event struct {

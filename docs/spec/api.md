@@ -2,18 +2,18 @@
 
 The REST API is served under `/v1`, defined first in `api/openapi.yaml`
 (OpenAPI 3.1) and generated with oapi-codegen v2.9.0. This document covers the
-full M2 `/v1` contract (24 operations). Twenty-two are backed (#55, #54, #56,
-#58, #59, #125): the six read operations `streamEvents` (the SSE stream and its
+full M2 `/v1` contract (24 operations). All 24 are backed (#55, #54, #56,
+#58, #59, #125, #126 PR 1): the six read operations `streamEvents` (the SSE stream and its
 JSON page form), `listPRs`, `getPR`, `getPRContent`, `getDecision` and
 `getPolicy`; discoverable WebAuthn
 sign-in (`beginSignIn`, `finishSignIn`) and browser sessions (`getSession`,
 `endSession`); the four public enrollment operations (`beginEnrollGitHubLink`,
-`finishEnrollGitHubLink`, `redeemEnrollInvite`, `finishEnroll`); `listKeys`;
-the three release-request operations (`createReleaseRequest`,
+`finishEnrollGitHubLink`, `redeemEnrollInvite`, `finishEnroll`) plus
+session-only `createEnrollInvite`; `listKeys` and `revokeKey`; the three
+release-request operations (`createReleaseRequest`,
 `getReleaseRequest`, `approveReleaseRequest`); and the four proposal
 operations (`createProposal`, `listProposals`, `getProposal`,
-`approveProposal`). The remaining 2 operations (`createEnrollInvite`,
-`revokeKey`) return `501 not_implemented` until backed by later tasks. Token issuance is host-only
+`approveProposal`). No operation returns `501 not_implemented`. Token issuance is host-only
 through `mc token`; there is no HTTP, MCP or UI token path.
 
 ## Credentials
@@ -177,8 +177,8 @@ revoked mid-request is refused. Read and propose-start service methods accept
 a session; `GetSession`, `EndSession` and both approve methods are session-only
 and refuse bearers. Sign-in lives on a separate `api.SignInService`
 (`BeginSignIn`, `FinishSignIn`) so every `Service` method still takes a
-`Principal`; one-door tests cover both services. The 2 remaining M2 stubs have
-no service methods and mutate nothing.
+`Principal`; one-door tests cover both services and every exported service
+method.
 
 ### Credential table
 
@@ -200,11 +200,11 @@ no service methods and mutate nothing.
 | `endSession` | DELETE `/session` | session | backed (#55) |
 | `beginEnrollGitHubLink` | POST `/enroll/github/start` | none (invite token in body) | backed (#54) |
 | `finishEnrollGitHubLink` | POST `/enroll/github/finish` | none (invite token in body) | backed (#54) |
-| `createEnrollInvite` | POST `/enroll/invites` | session | `501` stub |
+| `createEnrollInvite` | POST `/enroll/invites` | session | backed (#126 PR 1) |
 | `redeemEnrollInvite` | POST `/enroll/redeem` | none (invite token in body) | backed (#54) |
 | `finishEnroll` | POST `/enroll/register` | none (invite token in body) | backed (#54) |
 | `listKeys` | GET `/keys` | read | backed (#59) |
-| `revokeKey` | POST `/keys/{credential_id}/revoke` | session | `501` stub |
+| `revokeKey` | POST `/keys/{credential_id}/revoke` | session | backed (#126 PR 1) |
 | `createReleaseRequest` | POST `/release-requests` | propose | backed (#56) |
 | `getReleaseRequest` | GET `/release-requests/{request_id}` | read | backed (#56) |
 | `approveReleaseRequest` | POST `/release-requests/{request_id}/approve` | session + fresh assertion | backed (#56) |
@@ -238,32 +238,29 @@ string an agent can act on:
 | `invalid_parameter` | 400 | malformed query, header, body or path parameter, including binder errors, both cookie and bearer, malformed/duplicate session cookie, malformed sign-in body/assertion fields, bad limits/patterns |
 | `invalid_cursor` | 400 | malformed or out-of-range cursor |
 | `not_found` | 404 | no such operation or resource (another org's resource is 404) |
-| `invalid_state` | 409 | resource exists but its state refuses the act: expired/superseded/redeemed invite, request or proposal closed, decision not held, stale base policy hash, expired `key.enroll` action, already-used (including current) policy hash on `policy.change`, new policy governance admin that is not an existing admin person |
+| `invalid_state` | 409 | resource exists but its state refuses the act: expired/superseded/redeemed invite, request or proposal closed, decision not held, stale base policy hash, expired `key.enroll` action, already-used (including current) policy hash on `policy.change`, new policy governance admin that is not an existing admin person, invitation for a proposal that is not a verified applied `key.enroll` proposal already authorized an invite, unlinked target person, or revocation of an already revoked credential |
 | `conflict` | 409 | duplicate, race, replay or idempotency conflict: nonce reuse, credential already enrolled, consumed/used registration challenge, same `Idempotency-Key` with a different body |
 | `method_not_allowed` | 405 | path exists, method does not (`Allow` lists every method declared for the path) |
 | `not_acceptable` | 406 | `Accept` allows neither `text/event-stream` nor `application/json` |
 | `too_many_streams` | 503 | concurrent stream cap reached (`Retry-After` set) |
-| `not_implemented` | 501 | declared operation not backed yet (stub) |
+| `not_implemented` | 501 | declared operation not backed yet (kept in the enum; no current operation declares it) |
 | `internal` | 500 | internal failure |
-| `chain_invalid` | 500 or terminal SSE error event | a stored event row failed hash-chain verification, or a verified PR content fact/manifest/blob or policy fact is missing, mismatched or tampered |
+| `chain_invalid` | 500 or terminal SSE error event | a stored event row failed hash-chain verification, or a verified PR content fact/manifest/blob, policy fact, proposal/approval/projection or enrollment-invite person/proposal fact is missing, mismatched or tampered |
 
 Every operation declares the applicable codes in `x-mc-error-codes`, a subset
 of the `Problem.code` enum; tests check consistency with credentials, path
-parameters and the fresh-assertion flag. New/unbacked operations declare
-`not_implemented`; existing backed operations do not. `make check` includes
+parameters and the fresh-assertion flag. All declared operations are backed
+and none declares `not_implemented`; the code remains in the enum and error
+mapper for the stub status. `make check` includes
 `make api-check` (generated Go drift) and `make web-check` (generated
 TypeScript drift, typecheck and tests), so the committed generated files match
 the spec.
 
-### `not_implemented` stubs
+### Stub status and fallbacks
 
-The 2 unbacked M2 operations are real generated handlers returning `501`
-problem+json `{"type":"about:blank","title":"Not Implemented","status":501,
-"code":"not_implemented"}` with `Cache-Control: no-store`, after the
-credential/CSRF gate and parameter checks. Request bodies are not decoded and
-no state, key or event operation exists behind them. Path-only `405`/`Allow`
-fallbacks are generated from the same credential table for every declared
-path; unknown `/v1` paths are `404 not_found`.
+All 24 M2 operations are backed; no operation returns `501 not_implemented`.
+Path-only `405`/`Allow` fallbacks are generated from the same credential table
+for every declared path; unknown `/v1` paths are `404 not_found`.
 
 Successful read responses are `200 application/json` with
 `Cache-Control: no-store` (the SSE stream uses `text/event-stream` with
@@ -334,16 +331,18 @@ negotiated.
 - Appends serialize on the org's head-row lock, so sequence numbers are dense;
   the stream also checks contiguity and fails closed on any gap or duplicate.
 
-## M2 operations (backed operations and remaining stubs)
+## M2 operations
 
 Sign-in and session (#55), the four public enrollment operations (#54), the
 three release-request operations (#56), the four proposal operations (#58),
-`listKeys`/`getPRContent` (#59) and `getPolicy` (#125) are backed;
-`createEnrollInvite` and `revokeKey` are still unbacked stubs. Every non-GET operation
+`listKeys`/`getPRContent` (#59), `getPolicy` (#125) and key invite creation
+and revocation (#126 PR 1) are backed; no stubs remain. Every non-GET operation
 declares the optional `Idempotency-Key` header and validates it. On the create
 and request operations, replaying a key with the same body returns the same
 resource, and the same key with a different body is `409 conflict`.
-`approveProposal` validates the header but does not replay approvals: each
+`createEnrollInvite` validates the header but does not replay it: the invite
+URL is shown once and only its hash is stored, so retrying the same proposal is
+`409 invalid_state`. `approveProposal` validates the header but does not replay approvals: each
 approval consumes the proposal nonce, so replaying the same assertion or
 `(credential_id, nonce)` is `409 conflict`, while a different valid assertion
 from the session credential is only accepted if the proposal is still open
@@ -455,16 +454,31 @@ base64url) are `400 invalid_parameter`.
   link appends `person.github_linked` (or is a no-op for an already-linked
   match), clears the cookie and returns `EnrollGitHubFinishResponse =
   {person}`.
-- `POST /v1/enroll/invites` (`createEnrollInvite`, session) — body
-  `EnrollInviteCreateRequest = {proposal_id}` for an approved/applied
-  `key.enroll` proposal; **still `501 not_implemented` for a later task**. Its
-  eventual service path calls `enroll.Service.IssueEnrollInvite` (existing
-  usable key assertion or admin quorum, JCS-SHA-256 `key.enroll` action
-  `{action, org, person_id, nonce, expires}`, accepted assertions recorded as
-  `credential.asserted` purpose `enroll`, action = person id, counter
-  regressions recorded and refused without auto-revoke). `201`
-  `EnrollmentInvite = {invite_id, url, expires_at, person}` with the URL
-  shown once and token in `#token=`.
+- `POST /v1/enroll/invites` (`createEnrollInvite`, session-only, backed #126
+  PR 1) — body `EnrollInviteCreateRequest = {proposal_id}` only (strict JSON,
+  optional `Idempotency-Key` 1..128 bytes validated but not replayed). Requires
+  a verified, applied `key.enroll` proposal (pending, approved-but-not-applied,
+  superseded, expired or another action is `409 invalid_state`; missing or
+  other-org proposal is `404 not_found`). The session person must be the
+  proposal's target person or an effective admin of its base policy (`403
+  forbidden` otherwise), and the target person must have a verified GitHub link
+  (unlinked target is `409 invalid_state`). `201`
+  `EnrollmentInvite = {invite_id, url, expires_at, person}`; the shared
+  `internal/enroll` mint helper uses the existing 32-random-byte token,
+  SHA-256 hash at rest, `<origin>/enroll#token=` fragment and 15-minute TTL,
+  sets `created_by` to the session person and writes no events or extra
+  assertions (the applied proposal's verified admin-quorum approvals authorize
+  it). Migration `00020_enroll_invite_proposal.sql` adds nullable
+  `enroll_invites.proposal_id` (only `kind = 'enroll'`) and a unique partial
+  index `(org_id, proposal_id) WHERE proposal_id IS NOT NULL`, so one proposal
+  authorizes exactly one invite; a repeat or concurrent request is `409
+  invalid_state` and never returns a second URL. Tokens/URLs never appear in
+  events, DB plaintext, errors or logs. A tampered proposal, approval,
+  projection or fact fails closed `500 chain_invalid`. No bearer token can
+  create an invite. The assertion-authorized `enroll.Service.IssueEnrollInvite`
+  path (existing usable key/admin quorum, JCS-SHA-256 `key.enroll` action,
+  `credential.asserted` purpose `enroll`, counter regression recorded/refused)
+  is unchanged and not exposed by this endpoint.
 - `POST /v1/enroll/redeem` (`redeemEnrollInvite`, public, invite token in
   body) — body `EnrollRedeemRequest = {invite_token}`; returns
   `EnrollRedeemResponse = {person, expires_at, challenge_id, options:
@@ -521,9 +535,17 @@ base64url) are `400 invalid_parameter`.
   subjects) in one `REPEATABLE READ, READ ONLY` transaction; any missing,
   mismatched or tampered row or fact is `500 chain_invalid` with no partial
   list. `x-mc-error-codes` includes `chain_invalid` and no `not_implemented`.
-- `POST /v1/keys/{credential_id}/revoke` (`revokeKey`, session, still `501`
-  stub) — will create (or return) a `key.revoke` proposal (`200` existing,
-  `201` new); approval revokes the key.
+- `POST /v1/keys/{credential_id}/revoke` (`revokeKey`, session-only, backed
+  #126 PR 1) — a thin wrapper around the shared proposal-creation core with
+  `ActionRequest{type: "key.revoke", credential_id}`: `201` new `key.revoke`
+  proposal or `200` the existing open one for the same action (no new event),
+  idempotency replay/conflict and stale/expired supersede rules matching
+  `createProposal`. Malformed credential or Idempotency-Key header is `400 invalid_parameter`,
+  unknown credential `404 not_found`, already revoked `409 invalid_state`,
+  tampered proposal/approval/projection/fact `500 chain_invalid`. No bearer
+  token and no direct revocation path exist; approval still requires admin
+  quorum with fresh WebAuthn assertions and apply appends
+  `credential.revoked` and updates the credential projection.
 
 ### Release requests
 

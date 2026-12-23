@@ -192,6 +192,22 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 				return err
 			},
 		},
+		"CreateEnrollInvite": {
+			sessionOnly: true,
+			sessionErr:  api.ErrInvalidState,
+			call: func(ctx context.Context, p api.Principal) error {
+				_, _, err := svc.CreateEnrollInvite(ctx, p, proposalID, "")
+				return err
+			},
+		},
+		"RevokeKey": {
+			sessionOnly: true,
+			sessionErr:  api.ErrNotFound,
+			call: func(ctx context.Context, p api.Principal) error {
+				_, _, err := svc.RevokeKey(ctx, p, "AQID", "")
+				return err
+			},
+		},
 	}
 
 	rt := reflect.TypeOf(svc)
@@ -271,10 +287,10 @@ func TestS_36_3_StaticReadOnlySurface(t *testing.T) {
 		t.Error("read allows propose")
 	}
 
-	forbidden := regexp.MustCompile(`(?i)(token|enroll|setting)`)
+	forbidden := regexp.MustCompile(`(?i)(token|setting)`)
 	rt := reflect.TypeOf(&api.Service{})
-	if rt.NumMethod() != 17 {
-		t.Errorf("Service has %d exported methods, want reads/sessions/keys/policy plus release requests and proposals", rt.NumMethod())
+	if rt.NumMethod() != 19 {
+		t.Errorf("Service has %d exported methods, want reads/sessions/keys/policy plus release requests, proposals and enrollment invites", rt.NumMethod())
 	}
 	for i := 0; i < rt.NumMethod(); i++ {
 		if forbidden.MatchString(rt.Method(i).Name) {

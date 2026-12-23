@@ -207,6 +207,36 @@ func (s *Server) RedeemEnrollInvite(w http.ResponseWriter, r *http.Request, para
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// CreateEnrollInvite serves POST /v1/enroll/invites.
+func (s *Server) CreateEnrollInvite(w http.ResponseWriter, r *http.Request, params apigen.CreateEnrollInviteParams) {
+	p, ok := PrincipalFromContext(r.Context())
+	if !ok {
+		unauthorized(w)
+		return
+	}
+	key, ok := readIdempotencyKey(r)
+	if !ok {
+		invalidParameter(w)
+		return
+	}
+	body, err := decodeEnrollBody(r, []string{"proposal_id"}, nil)
+	if err != nil {
+		invalidParameter(w)
+		return
+	}
+	proposalID, ok := rawJSONString(body["proposal_id"])
+	if !ok || !proposalIDPattern.MatchString(proposalID) {
+		invalidParameter(w)
+		return
+	}
+	resp, _, err := s.service.CreateEnrollInvite(r.Context(), p, proposalID, key)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, resp)
+}
+
 // FinishEnroll serves POST /v1/enroll/register.
 func (s *Server) FinishEnroll(w http.ResponseWriter, r *http.Request, params apigen.FinishEnrollParams) {
 	body, err := decodeEnrollBody(r, []string{"invite_token", "challenge_id", "attestation"}, nil)

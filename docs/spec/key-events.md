@@ -264,6 +264,19 @@ and leaves the tables empty after rollback.
   events): `mc_app` has SELECT/INSERT/UPDATE only, no DELETE, and `mc_signer`
   has no privileges. The plaintext invite token never appears in an event,
   projection or log.
+- Proposal-authorized invites (#126 PR 1): `createEnrollInvite` mints one
+  invite for a verified, applied `key.enroll` proposal using that proposal's
+  recorded admin-quorum approvals, adds no `credential.asserted` (purpose
+  `enroll`) and no other event, and reuses the same token/hash/fragment/15m
+  rules (the shared `MintInviteTx` helper). Additive migration
+  `00020_enroll_invite_proposal.sql` adds nullable `enroll_invites.proposal_id`
+  (`^prp_[0-9a-f]{32}$` only for `kind = 'enroll'`) with a unique partial index
+  `(org_id, proposal_id) WHERE proposal_id IS NOT NULL`, so one proposal
+  authorizes exactly one invite; bootstrap and assertion-authorized invites
+  keep `proposal_id` NULL and the existing grants stay unchanged. `revokeKey`
+  only creates a `key.revoke` proposal (session-only); apply through #58
+  appends `credential.revoked` as before. No new event types or payload fields
+  are added.
 - Offline FIDO MDS3 attestation verification (#61,
   [`mds3-attestation.md`](mds3-attestation.md)) is an enrollment-time gate
   before `credential.enrolled`: when the verified policy has a non-empty
