@@ -4,6 +4,7 @@ export type AppRoute =
   | { kind: "enroll" }
   | { kind: "enroll-callback" }
   | { kind: "keys" }
+  | { kind: "prs" }
   | { kind: "holds" }
   | { kind: "policy" }
   | { kind: "pr"; owner: string; repo: string; number: number }
@@ -47,6 +48,8 @@ export function parseRoute(pathname: string): AppRoute {
         return { kind: "enroll" };
       case "keys":
         return { kind: "keys" };
+      case "prs":
+        return { kind: "prs" };
       case "holds":
         return { kind: "holds" };
       case "policy":
@@ -88,6 +91,7 @@ export function parseRoute(pathname: string): AppRoute {
 export function isProtectedRoute(route: AppRoute): boolean {
   switch (route.kind) {
     case "keys":
+    case "prs":
     case "holds":
     case "policy":
     case "pr":
