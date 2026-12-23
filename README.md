@@ -208,9 +208,12 @@ rules as `mc dev`/`mc demo`).
 
 - Ctrl-C or `mc dev stop --name play` stops the stack and keeps state (database,
   ghfake repos, keys, logs); run `mc play` again to resume from
-  `.mc/play/play-state.json` and verified event replay. The invite URL is shown
-  only on the first start; if state is lost after setup it prints `run mc play
-  --name play --fresh`.
+  `.mc/play/play-state.json` and verified event replay (a resumed run prints a
+  concise status instead of the full next steps). The invite URL is shown only
+  on the first start; if state is lost after setup it prints `run mc play
+  --name play --fresh`. If the printed release request expires while stopped,
+  open Holds -> PR #1 -> Start release and sign the new request; `mc play`
+  accepts the released decision.
 - `mc play --fresh` requires a stopped stack (it refuses a running one), removes
   the previous stack through `devstack.Stop(..., true)` and starts clean with a
   new invite.

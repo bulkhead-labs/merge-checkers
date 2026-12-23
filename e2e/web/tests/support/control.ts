@@ -258,3 +258,10 @@ export async function waitPlayField(
   }
   return body.value;
 }
+
+// restartPlay asks the Go e2e harness to stop and resume mc play on the same
+// stack at the current intermediate stage. The controller keeps the play
+// output and URL fields current across the restart.
+export async function restartPlay(): Promise<void> {
+  await control<{ ok?: boolean }>("/play/restart", {});
+}

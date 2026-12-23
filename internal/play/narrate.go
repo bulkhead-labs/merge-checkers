@@ -24,6 +24,11 @@ type Output struct {
 	InviteURL       string
 	ModelScriptPath string
 	NoSeed          bool
+	// Resumed is true when continuing an existing stack rather than a fresh
+	// first start; resumed output gets a concise status instead of next steps.
+	Resumed bool
+	// Stage is the last completed playground stage on resume.
+	Stage string
 }
 
 // Render returns the plain-text playground header: app origin, ghfake URL, the
@@ -50,13 +55,29 @@ func Render(o Output) string {
 		fmt.Fprintf(&b, "  mc play --name %s --fresh\n", name)
 	}
 	fmt.Fprintln(&b)
+	resumed := o.Resumed || o.InviteURL == ""
 	if o.NoSeed {
-		fmt.Fprintln(&b, "Personas: none seeded (--no-seed only started the stack and bootstrap invite).")
-		fmt.Fprintln(&b)
-		fmt.Fprintln(&b, "Next steps (--no-seed):")
-		fmt.Fprintln(&b, "  1. Open the invite URL in a browser to enroll alice through ghfake and a real passkey/hardware key.")
-		fmt.Fprintf(&b, "  2. Open %s to sign in once a key is enrolled. No policy, PRs or release request are seeded.\n", o.AppOrigin)
-		fmt.Fprintln(&b, "  3. For the seeded click-through, stop this stack and run mc play --fresh.")
+		if resumed {
+			fmt.Fprintln(&b, "Resumed --no-seed stack: no world, policy, PRs or release request are seeded on this stack.")
+			fmt.Fprintln(&b, "For the seeded click-through, stop this stack and run mc play --fresh.")
+		} else {
+			fmt.Fprintln(&b, "Personas: none seeded (--no-seed only started the stack and bootstrap invite).")
+			fmt.Fprintln(&b)
+			fmt.Fprintln(&b, "Next steps (--no-seed):")
+			fmt.Fprintln(&b, "  1. Open the invite URL in a browser to enroll alice through ghfake and a real passkey/hardware key.")
+			fmt.Fprintf(&b, "  2. Open %s to sign in once a key is enrolled. No policy, PRs or release request are seeded.\n", o.AppOrigin)
+			fmt.Fprintln(&b, "  3. For the seeded click-through, stop this stack and run mc play --fresh.")
+		}
+	} else if resumed {
+		fmt.Fprintln(&b, "Playground status: stack already seeded; no new invite URL was issued.")
+		switch o.Stage {
+		case StageReleased:
+			fmt.Fprintln(&b, "All seeded stages are complete: PR #1 is released with signer success; PR #2 is approved and open.")
+		case "":
+		default:
+			fmt.Fprintf(&b, "Last completed stage: %s; mc play will replay the event stream and continue from there.\n", o.Stage)
+		}
+		fmt.Fprintln(&b, "Personas: alice (gate admin/releaser) and bob (ghfake author); open the App URL to click around.")
 	} else {
 		fmt.Fprintln(&b, "Personas:")
 		fmt.Fprintln(&b, "  alice - gate admin, first key holder and releaser; enrolls with the invite URL and signs proposals and releases.")

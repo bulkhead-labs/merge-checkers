@@ -3,7 +3,7 @@ import type { Page } from "playwright";
 import path from "node:path";
 
 import { enrollKey, newHuman, preflightUI, appOrigin } from "./support/ui";
-import { waitPlayField } from "./support/control";
+import { restartPlay, waitPlayField } from "./support/control";
 
 test.setTimeout(240_000);
 
@@ -21,6 +21,14 @@ test("S-123-3 mc play click-through with real UI and virtual authenticator", asy
     await enrollKey(alice, inviteURL, "alice", "Hardware or device key");
 
     const proposalURL = await waitPlayField("proposal_url");
+
+    // Mid-flow resume: mc play has saved the proposal_created stage and is
+    // waiting for the human approval. Ask the harness to stop it and resume on
+    // the same stack, then keep using the same browser/authenticator.
+    await restartPlay();
+    const proposalURLAfterResume = await waitPlayField("proposal_url");
+    expect(new URL(proposalURLAfterResume).pathname).toBe(new URL(proposalURL).pathname);
+
     await page.goto(proposalURL, { waitUntil: "domcontentloaded" });
     const signIn = page.getByTestId("sign-in-button");
     if (await signIn.isVisible().catch(() => false)) {

@@ -175,6 +175,14 @@ type playRun struct {
 
 func startPlay(t *testing.T, name string, args ...string) *playRun {
 	t.Helper()
+	p, err := startPlayErr(t, name, args...)
+	if err != nil {
+		t.Fatalf("start mc play: %v", err)
+	}
+	return p
+}
+
+func startPlayErr(t *testing.T, name string, args ...string) (*playRun, error) {
 	cmdArgs := append([]string{"play", "--name", name}, args...)
 	cmd := exec.Command(mcBin, cmdArgs...)
 	cmd.Dir = repoRootDir
@@ -182,7 +190,7 @@ func startPlay(t *testing.T, name string, args ...string) *playRun {
 	cmd.Stdout = playStdoutWriter{o: out}
 	cmd.Stderr = playStderrWriter{o: out}
 	if err := cmd.Start(); err != nil {
-		t.Fatalf("start mc play: %v", err)
+		return nil, err
 	}
 	p := &playRun{t: t, bin: mcBin, root: repoRootDir, name: name, cmd: cmd, out: out, exitC: make(chan struct{})}
 	go func() {
@@ -192,7 +200,7 @@ func startPlay(t *testing.T, name string, args ...string) *playRun {
 		p.errMu.Unlock()
 		close(p.exitC)
 	}()
-	return p
+	return p, nil
 }
 
 func (p *playRun) waitExit(timeout time.Duration) error {
@@ -208,19 +216,26 @@ func (p *playRun) waitExit(timeout time.Duration) error {
 
 func (p *playRun) interrupt() int {
 	p.t.Helper()
+	code, err := p.interruptErr(45 * time.Second)
+	if err != nil {
+		p.t.Fatalf("mc play %s wait: %v", p.name, err)
+	}
+	return code
+}
+
+func (p *playRun) interruptErr(timeout time.Duration) (int, error) {
 	if p.cmd.Process != nil {
 		_ = p.cmd.Process.Signal(os.Interrupt)
 	}
-	err := p.waitExit(45 * time.Second)
+	err := p.waitExit(timeout)
 	if err == nil {
-		return 0
+		return 0, nil
 	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		return exitErr.ExitCode()
+		return exitErr.ExitCode(), nil
 	}
-	p.t.Fatalf("mc play %s wait: %v", p.name, err)
-	return -1
+	return -1, err
 }
 
 func (p *playRun) cleanup() {
@@ -261,9 +276,11 @@ func (p *playRun) waitFor(desc string, timeout time.Duration, pred func(playSnap
 // obtain the invite, proposal and release URLs that mc play prints and to wait
 // for its ready line. It requires a per-run bearer token on every route.
 type s123Controller struct {
-	p     *playRun
-	token string
-	url   string
+	mu      sync.Mutex
+	p       *playRun
+	token   string
+	url     string
+	restart func() error
 }
 
 func newS123Controller(t *testing.T, p *playRun) *s123Controller {
@@ -276,10 +293,29 @@ func newS123Controller(t *testing.T, p *playRun) *s123Controller {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/wait", c.handleWait)
 	mux.HandleFunc("/state", c.handleState)
+	mux.HandleFunc("/play/restart", c.handleRestart)
 	srv := httptest.NewServer(c.requireBearer(mux))
 	t.Cleanup(srv.Close)
 	c.url = srv.URL
 	return c
+}
+
+func (c *s123Controller) current() *playRun {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.p
+}
+
+func (c *s123Controller) setPlay(p *playRun) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.p = p
+}
+
+func (c *s123Controller) setRestart(fn func() error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.restart = fn
 }
 
 func (c *s123Controller) requireBearer(next http.Handler) http.Handler {
@@ -300,7 +336,7 @@ func (c *s123Controller) requireBearer(next http.Handler) http.Handler {
 }
 
 func (c *s123Controller) value(field string) string {
-	snap := c.p.out.snapshot()
+	snap := c.current().out.snapshot()
 	switch field {
 	case "invite_url":
 		return snap.inviteURL
@@ -323,7 +359,7 @@ func (c *s123Controller) handleState(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	snap := c.p.out.snapshot()
+	snap := c.current().out.snapshot()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"app_origin":   snap.appOrigin,
@@ -332,6 +368,31 @@ func (c *s123Controller) handleState(w http.ResponseWriter, r *http.Request) {
 		"release_url":  snap.releaseURL,
 		"ready":        snap.ready,
 	})
+}
+
+// handleRestart stops mc play and restarts it on the same stack so the browser
+// spec can prove resume at an intermediate stage while keeping its virtual
+// authenticator credential.
+func (c *s123Controller) handleRestart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	c.mu.Lock()
+	restart := c.restart
+	c.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	if restart == nil {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"error":"restart is not configured"}`)
+		return
+	}
+	if err := restart(); err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": scrubS123Text(err.Error(), []string{c.token})})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 }
 
 func (c *s123Controller) handleWait(w http.ResponseWriter, r *http.Request) {
@@ -465,6 +526,48 @@ func TestS_123_1_PlayNoSeedLifecycleAndFresh(t *testing.T) {
 	}
 }
 
+// bounceS123Play proves mid-flow resume: once mc play has saved the
+// proposal_created stage, stop it with Ctrl-C semantics, start it again on the
+// same stack so internal/play attaches the ghfake world and replays events,
+// and update the controller to the resumed run. It runs from the controller
+// route handler, so it returns errors instead of calling t.Fatalf.
+func bounceS123Play(t *testing.T, ctrl *s123Controller, name string) error {
+	old := ctrl.current()
+	stackDir := filepath.Join(repoRootDir, ".mc", name)
+	st, err := play.LoadState(stackDir)
+	if err != nil {
+		return fmt.Errorf("load play state before mid-flow restart: %w", err)
+	}
+	if st.Stage != play.StageProposalCreated {
+		return fmt.Errorf("play state stage before mid-flow restart = %q, want %q", st.Stage, play.StageProposalCreated)
+	}
+	code, err := old.interruptErr(45 * time.Second)
+	if err != nil {
+		return fmt.Errorf("interrupt mc play before mid-flow restart: %w", err)
+	}
+	if code != 0 {
+		return fmt.Errorf("mc play interrupt exit = %d before mid-flow restart, want 0", code)
+	}
+	t.Logf("mid-flow resume: stopped mc play at stage %s; restarting", st.Stage)
+	resumed, err := startPlayErr(t, name)
+	if err != nil {
+		return fmt.Errorf("start resumed mc play: %w", err)
+	}
+	ctrl.setPlay(resumed)
+	deadline := time.Now().Add(120 * time.Second)
+	for {
+		snap := resumed.out.snapshot()
+		stdout, _ := resumed.out.text()
+		if snap.proposalURL != "" && strings.Contains(stdout, "Resuming playground stack") {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("timed out waiting for resumed mc play to print resume line and proposal URL")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 func TestS_123_3_PlayClickThroughAndLifecycle(t *testing.T) {
 	t.Helper()
 	root := repoRootDir
@@ -479,13 +582,15 @@ func TestS_123_3_PlayClickThroughAndLifecycle(t *testing.T) {
 	t.Logf("S-123-3 evidence dir: %s", evidenceDir)
 
 	run := startPlay(t, name)
+	initialRun := run
+	ctrl := newS123Controller(t, run)
+	ctrl.setRestart(func() error { return bounceS123Play(t, ctrl, name) })
 	cleaned := false
 	t.Cleanup(func() {
 		if !cleaned {
-			run.cleanup()
+			ctrl.current().cleanup()
 		}
 	})
-	ctrl := newS123Controller(t, run)
 
 	// mc play prints its header, App origin and one-time invite after preparing
 	// the ghfake world; wait for both before starting the browser.
@@ -496,15 +601,50 @@ func TestS_123_3_PlayClickThroughAndLifecycle(t *testing.T) {
 		t.Fatalf("invite URL printed %d times before browser, want 1\nstdout:\n%s", snap.inviteCount, scrubS123(run, snap))
 	}
 
-	// Run the real browser click-through spec.
-	runS123Playwright(t, snap.appOrigin, ctrl.url, ctrl.token)
+	// Run the real browser click-through spec; it stops and resumes mc play at
+	// an intermediate stage through the controller once the proposal exists.
+	runS123Playwright(t, snap, snap.appOrigin, ctrl.url, ctrl.token)
 
-	// Wait for mc play's ready line (release recorded, decision flip and
-	// signer success observed).
-	snap = run.waitFor("mc play ready line", 120*time.Second, func(s playSnap) bool { return s.ready })
-	if snap.inviteCount != 1 {
-		t.Fatalf("invite URL printed %d times overall, want exactly 1", snap.inviteCount)
+	// Wait for mc play's ready line on the resumed run (release recorded,
+	// decision flip and signer success observed).
+	live := ctrl.current()
+	if live == initialRun {
+		t.Fatalf("mid-flow resume did not replace the mc play run")
 	}
+	midResumedStdout, midResumedStderr := live.out.text()
+	for _, want := range []string{
+		"Resuming playground stack", "stage proposal_created", "Playground status: stack already seeded",
+	} {
+		if !strings.Contains(midResumedStdout, want) {
+			t.Errorf("mid-flow resumed stdout missing %q\n%s", want, scrubS123(live, snap))
+		}
+	}
+	for _, banned := range []string{"Next steps:", "Open the App URL", "/enroll#token="} {
+		if strings.Contains(midResumedStdout, banned) {
+			t.Errorf("mid-flow resumed stdout should not contain %q:\n%s", banned, scrubS123(live, snap))
+		}
+	}
+	if snap.inviteToken != "" && (strings.Contains(midResumedStdout, snap.inviteToken) || strings.Contains(midResumedStderr, snap.inviteToken)) {
+		t.Errorf("mid-flow resumed output repeated the invite token")
+	}
+	run = live
+	liveSnap := run.waitFor("mc play ready line", 120*time.Second, func(s playSnap) bool { return s.ready })
+	if liveSnap.inviteCount != 0 {
+		t.Fatalf("mid-flow resumed run printed an invite URL %d times, want 0", liveSnap.inviteCount)
+	}
+	if snap.inviteCount != 1 {
+		t.Fatalf("invite URL printed %d times on the first run, want exactly 1", snap.inviteCount)
+	}
+	if liveSnap.appOrigin != "" && liveSnap.appOrigin != snap.appOrigin {
+		t.Errorf("resumed app origin = %q, want %q", liveSnap.appOrigin, snap.appOrigin)
+	}
+	if liveSnap.proposalURL != "" {
+		snap.proposalURL = liveSnap.proposalURL
+	}
+	if liveSnap.releaseURL != "" {
+		snap.releaseURL = liveSnap.releaseURL
+	}
+	snap.ready = liveSnap.ready
 
 	// ---- Live stack checks ----
 	stackDir := filepath.Join(root, ".mc", name)
@@ -630,8 +770,12 @@ func TestS_123_3_PlayClickThroughAndLifecycle(t *testing.T) {
 	verifyPlayEvents(t, evs, state, snap)
 
 	// ---- Evidence files (redacted transcript, screenshots) ----
+	initialStdout, initialStderr := initialRun.out.text()
 	stdoutText, stderrText := run.out.text()
-	transcript := scrubS123Text(stdoutText+"\n--- stderr ---\n"+stderrText, snapsecrets(snap, ctrl.token))
+	transcript := scrubS123Text(
+		initialStdout+"\n--- initial stderr ---\n"+initialStderr+
+			"\n--- resumed stdout ---\n"+stdoutText+"\n--- resumed stderr ---\n"+stderrText,
+		snapsecrets(snap, ctrl.token))
 	for _, secret := range append(snapsecrets(snap, ctrl.token), ctrl.token) {
 		if secret != "" && strings.Contains(transcript, secret) {
 			t.Errorf("transcript leaked secret")
@@ -693,6 +837,12 @@ func TestS_123_3_PlayClickThroughAndLifecycle(t *testing.T) {
 	resumedStdout, _ := resumed.out.text()
 	if !strings.Contains(resumedStdout, "Resuming playground stack") {
 		t.Errorf("resumed mc play did not print resume line:\n%s", scrubS123(resumed, resumed.out.snapshot()))
+	}
+	if !strings.Contains(resumedStdout, "Playground status: stack already seeded") {
+		t.Errorf("released resume did not print concise status:\n%s", scrubS123(resumed, resumed.out.snapshot()))
+	}
+	if strings.Contains(resumedStdout, "Next steps:") || strings.Contains(resumedStdout, "Open the App URL") {
+		t.Errorf("released resume printed the fresh next steps block")
 	}
 	if strings.Contains(resumedStdout, "/enroll#token=") {
 		t.Errorf("resumed mc play printed an invite URL")
@@ -766,12 +916,15 @@ func scrubS123(p *playRun, s playSnap) string {
 	return scrubS123Text(tailString(stdout, 4096)+"\n--- stderr ---\n"+tailString(stderr, 4096), snapsecrets(s, ""))
 }
 
-func runS123Playwright(t *testing.T, appOrigin, ctrlURL, ctrlToken string) {
+func runS123Playwright(t *testing.T, snap playSnap, appOrigin, ctrlURL, ctrlToken string) {
 	t.Helper()
 	webDir := filepath.Join(repoRootDir, "e2e", "web")
 	if _, err := os.Stat(filepath.Join(webDir, "node_modules", "playwright")); err != nil {
 		t.Fatalf("e2e/web dependencies missing (run make web-e2e-deps): %v", err)
 	}
+	// Scrub every fixture secret (controller token, invite URL and invite
+	// fragment token), matching the M2 harness scrub hygiene.
+	secrets := snapsecrets(snap, ctrlToken)
 	stdout := newBoundedBuffer(playwrightStdoutLimit)
 	stderr := newBoundedBuffer(playwrightStderrLimit)
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
@@ -787,40 +940,47 @@ func runS123Playwright(t *testing.T, appOrigin, ctrlURL, ctrlToken string) {
 	cmd.Env = env
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	if err := validateS123PlaywrightCmd(cmd, ctrlToken); err != nil {
+	if err := validateS123PlaywrightCmd(cmd, ctrlToken, snap.inviteURL, snap.inviteToken); err != nil {
 		t.Fatalf("S-123 Playwright boundary: %v", err)
 	}
 	err := cmd.Run()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		t.Fatalf("S-123 Playwright timed out\nstderr:\n%s", scrubS123Text(tailString(stderr.String(), playwrightFailureBytes), []string{ctrlToken}))
+		t.Fatalf("S-123 Playwright timed out\nstderr:\n%s", scrubS123Text(tailString(stderr.String(), playwrightFailureBytes), secrets))
 	}
 	exitCode := 0
 	if err != nil {
 		var exitErr *exec.ExitError
 		if !errors.As(err, &exitErr) {
-			t.Fatalf("run S-123 Playwright: %v\nstderr:\n%s", err, scrubS123Text(tailString(stderr.String(), playwrightFailureBytes), []string{ctrlToken}))
+			t.Fatalf("run S-123 Playwright: %v\nstderr:\n%s", err, scrubS123Text(tailString(stderr.String(), playwrightFailureBytes), secrets))
 		}
 		exitCode = exitErr.ExitCode()
 	}
 	if exitCode != 0 {
 		t.Fatalf("S-123 Playwright exit = %d\nstdout:\n%s\nstderr:\n%s",
-			exitCode, scrubS123Text(tailString(stdout.String(), playwrightFailureBytes), []string{ctrlToken}),
-			scrubS123Text(tailString(stderr.String(), playwrightFailureBytes), []string{ctrlToken}))
+			exitCode, scrubS123Text(tailString(stdout.String(), playwrightFailureBytes), secrets),
+			scrubS123Text(tailString(stderr.String(), playwrightFailureBytes), secrets))
 	}
 	if stdout.Truncated() {
 		t.Fatalf("S-123 Playwright JSON report exceeded %d bytes", playwrightStdoutLimit)
 	}
-	for _, secret := range []string{ctrlToken} {
+	for name, secret := range map[string]string{
+		"controller token": ctrlToken,
+		"invite URL":       snap.inviteURL,
+		"invite token":     snap.inviteToken,
+	} {
 		if secret != "" && (strings.Contains(stdout.String(), secret) || strings.Contains(stderr.String(), secret)) {
-			t.Error("S-123 Playwright output contains the controller token")
+			t.Errorf("S-123 Playwright output contains the %s", name)
 		}
+	}
+	if strings.Contains(stdout.String(), "/enroll#token=") || strings.Contains(stderr.String(), "/enroll#token=") {
+		t.Error("S-123 Playwright output contains invite material")
 	}
 	if playTokenPattern.Match(stdout.Bytes()) || playTokenPattern.Match(stderr.Bytes()) {
 		t.Error("S-123 Playwright output contains a token pattern")
 	}
 	var report playwrightReport
 	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
-		t.Fatalf("parse S-123 Playwright report: %v\nstdout:\n%s", err, scrubS123Text(tailString(stdout.String(), playwrightFailureBytes), []string{ctrlToken}))
+		t.Fatalf("parse S-123 Playwright report: %v\nstdout:\n%s", err, scrubS123Text(tailString(stdout.String(), playwrightFailureBytes), secrets))
 	}
 	if len(report.Errors) != 0 || report.Stats.Skipped != 0 || report.Stats.Unexpected != 0 || report.Stats.Flaky != 0 || report.Stats.Expected != 1 {
 		t.Fatalf("S-123 Playwright stats = %+v errors=%d, want expected=1 skipped=0 unexpected=0 flaky=0", report.Stats, len(report.Errors))
@@ -848,13 +1008,17 @@ func runS123Playwright(t *testing.T, appOrigin, ctrlURL, ctrlToken string) {
 	}
 }
 
-func validateS123PlaywrightCmd(cmd *exec.Cmd, token string) error {
+func validateS123PlaywrightCmd(cmd *exec.Cmd, token, inviteURL, inviteToken string) error {
 	if token == "" {
 		return errors.New("controller token is empty")
 	}
 	for _, arg := range cmd.Args {
 		if strings.Contains(arg, token) {
 			return errors.New("Playwright argv contains the controller token")
+		}
+		if strings.Contains(arg, "/enroll#token=") || (inviteURL != "" && strings.Contains(arg, inviteURL)) ||
+			(inviteToken != "" && strings.Contains(arg, inviteToken)) {
+			return errors.New("Playwright argv contains invite material")
 		}
 	}
 	seen := 0
@@ -866,14 +1030,14 @@ func validateS123PlaywrightCmd(cmd *exec.Cmd, token string) error {
 		if strings.Contains(entry, token) {
 			return errors.New("Playwright env contains the controller token outside MC_E2E_CONTROL_TOKEN")
 		}
+		if strings.Contains(entry, "/enroll#token=") || strings.HasPrefix(entry, "MC_INVITE_URL=") ||
+			(inviteURL != "" && strings.Contains(entry, inviteURL)) ||
+			(inviteToken != "" && strings.Contains(entry, inviteToken)) {
+			return errors.New("Playwright env contains invite material")
+		}
 	}
 	if seen != 1 {
 		return fmt.Errorf("Playwright env has %d MC_E2E_CONTROL_TOKEN entries, want 1", seen)
-	}
-	for _, entry := range cmd.Env {
-		if strings.Contains(entry, "/enroll#token=") || strings.HasPrefix(entry, "MC_INVITE_URL=") {
-			return errors.New("Playwright env contains invite material")
-		}
 	}
 	return nil
 }

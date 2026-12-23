@@ -314,6 +314,8 @@ func (r *runner) runSeeded(ctx context.Context) error {
 		GhfakeGitURL:    r.opts.Stack.GhfakeGitURL,
 		InviteURL:       r.opts.InviteURL,
 		ModelScriptPath: r.opts.ModelScriptPath,
+		Resumed:         !fresh,
+		Stage:           r.state.Stage,
 	}))
 	if fresh {
 		r.n.Line("Prepared ghfake world: org %s, users %s (owner) and %s (write), private repo %s/%s, dev App %s installed, ruleset #%d (merge-checkers required, empty bypass). main starts at %s.",
@@ -689,6 +691,13 @@ func (r *runner) stageCreateRelease(ctx context.Context) error {
 
 func (r *runner) stageAwaitRelease(ctx context.Context) error {
 	r.setStep("wait for release approval")
+	if r.state.ReleaseRequestID != "" {
+		if status, err := r.releaseRequestStatus(ctx, r.state.ReleaseRequestID); err == nil &&
+			(status == "expired" || status == "superseded") {
+			r.n.Line("Release request %s is %s; open Holds -> PR #%d -> Start release to create and sign a new request.",
+				r.state.ReleaseRequestID, status, r.state.PR1)
+		}
+	}
 	r.n.Line("Waiting for alice to sign the release request %s: %s", r.state.ReleaseRequestID, r.state.ReleaseApproveURL)
 	evs, err := waitEvents(ctx, r.stream, r.opts.HumanTimeout, "release approval and signer success", func(evs []apigen.EventRecord) (bool, error) {
 		if releaseRecordedForDecision(evs, r.state.PR1DecisionID) == nil {
@@ -723,13 +732,27 @@ func (r *runner) stageAwaitRelease(ctx context.Context) error {
 	if err := r.waitCheckRun(ctx, worldChecks(r), r.state.PR1Head, r.state.PR1DecisionID, "success"); err != nil {
 		return err
 	}
+	// A release request that expired while the stack was stopped may have
+	// been replaced by a new one signed through Holds -> PR #1 -> Start
+	// release. Match the release.recorded action to the release.requested
+	// event that actually produced the release, falling back to the persisted
+	// request id when no event matches.
+	releasedID := releasedReleaseRequestID(evs, r.state.PR1DecisionID, r.state.ReleaseRequestID)
 	r.setStep("verify release request status")
-	status, err := r.releaseRequestStatus(ctx, r.state.ReleaseRequestID)
+	status, err := r.releaseRequestStatus(ctx, releasedID)
 	if err != nil {
 		return err
 	}
 	if status != "released" {
-		return fmt.Errorf("release request %s status = %q, want released", r.state.ReleaseRequestID, status)
+		return fmt.Errorf("release request %s status = %q, want released", releasedID, status)
+	}
+	if releasedID != r.state.ReleaseRequestID {
+		approve, err := ResolveApproveURL(r.appOrigin, "/release-requests/"+releasedID)
+		if err != nil {
+			return err
+		}
+		r.state.ReleaseRequestID = releasedID
+		r.state.ReleaseApproveURL = approve
 	}
 	r.state.Stage = StageReleased
 	if err := r.saveState(); err != nil {
@@ -1197,6 +1220,48 @@ func releaseRecordedForDecision(evs []apigen.EventRecord, decisionID string) *ap
 		}
 	}
 	return nil
+}
+
+func payloadAction(ev *apigen.EventRecord) map[string]any {
+	if ev == nil || ev.Payload == nil {
+		return nil
+	}
+	action, _ := ev.Payload["action"].(map[string]any)
+	return action
+}
+
+func actionsEqual(a, b map[string]any) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	ab, errA := json.Marshal(a)
+	bb, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(ab, bb)
+}
+
+// releasedReleaseRequestID returns the release request ID whose
+// release.requested action matches the latest release.recorded action for
+// decisionID, or fallback when no release.requested event matches.
+func releasedReleaseRequestID(evs []apigen.EventRecord, decisionID, fallback string) string {
+	rec := releaseRecordedForDecision(evs, decisionID)
+	recAction := payloadAction(rec)
+	if recAction == nil {
+		return fallback
+	}
+	for i := len(evs) - 1; i >= 0; i-- {
+		ev := evs[i]
+		if ev.Type != "release.requested" || !actionsEqual(recAction, payloadAction(&ev)) {
+			continue
+		}
+		id := ev.Subject
+		if id == "" {
+			id = payloadString(ev, "release_request_id")
+		}
+		if id != "" {
+			return id
+		}
+	}
+	return fallback
 }
 
 func short(s string) string {

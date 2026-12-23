@@ -328,10 +328,32 @@ func TestS_123_2_OutputAndRedaction(t *testing.T) {
 	if strings.Contains(resumed, "/enroll#token=") {
 		t.Error("resumed output printed an invite URL")
 	}
-	for _, want := range []string{"No new invite URL", "mc play --name play --fresh", "Stop and keep state"} {
+	for _, want := range []string{"No new invite URL", "mc play --name play --fresh", "Stop and keep state", "Playground status"} {
 		if !strings.Contains(resumed, want) {
 			t.Errorf("resumed output missing %q", want)
 		}
+	}
+	for _, banned := range []string{"Next steps:", "Open the App URL", "Open the invite URL", "approve_url"} {
+		if strings.Contains(resumed, banned) {
+			t.Errorf("resumed output should not print %q\n%s", banned, resumed)
+		}
+	}
+	released := play.Render(play.Output{
+		Name:         "play",
+		StackDir:     "/work/.mc/play",
+		AppOrigin:    appOrigin,
+		GhfakeAPIURL: "http://127.0.0.1:20002/api/v3/",
+		GhfakeGitURL: "http://127.0.0.1:20002/",
+		Resumed:      true,
+		Stage:        play.StageReleased,
+	})
+	for _, want := range []string{"Playground status", "PR #1 is released", "PR #2 is approved", "Stop and keep state"} {
+		if !strings.Contains(released, want) {
+			t.Errorf("released output missing %q", want)
+		}
+	}
+	if strings.Contains(released, "Next steps:") {
+		t.Errorf("released output should not print next steps\n%s", released)
 	}
 	noSeed := play.Render(play.Output{
 		Name:            "play",
@@ -343,8 +365,25 @@ func TestS_123_2_OutputAndRedaction(t *testing.T) {
 		ModelScriptPath: "/work/.mc/play/play-model-script.json",
 		NoSeed:          true,
 	})
-	if !strings.Contains(noSeed, "--no-seed") {
-		t.Error("--no-seed output missing note")
+	if !strings.Contains(noSeed, "--no-seed") || !strings.Contains(noSeed, "Next steps (--no-seed):") {
+		t.Error("--no-seed output missing note or next steps")
+	}
+	noSeedResumed := play.Render(play.Output{
+		Name:         "play",
+		StackDir:     "/work/.mc/play",
+		AppOrigin:    appOrigin,
+		GhfakeAPIURL: "http://127.0.0.1:20002/api/v3/",
+		GhfakeGitURL: "http://127.0.0.1:20002/",
+		Resumed:      true,
+		NoSeed:       true,
+	})
+	for _, want := range []string{"Resumed --no-seed stack", "No new invite URL", "Stop and keep state"} {
+		if !strings.Contains(noSeedResumed, want) {
+			t.Errorf("resumed --no-seed output missing %q", want)
+		}
+	}
+	if strings.Contains(noSeedResumed, "Next steps") || strings.Contains(noSeedResumed, "Open the invite URL") {
+		t.Errorf("resumed --no-seed output should not print next steps\n%s", noSeedResumed)
 	}
 
 	failure := &demo.Failure{
