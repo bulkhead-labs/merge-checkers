@@ -24,6 +24,7 @@ const (
 	authSpecInstall  authSpec = "installation"
 	authSpecUser     authSpec = "user"
 	authSpecInstUser authSpec = "installation|user"
+	authSpecNone     authSpec = "none"
 )
 
 type reqCtx struct {
@@ -95,6 +96,7 @@ func routeTable() []*Route {
 			{Method: "GET", Pattern: "/orgs/{org}/installation", OperationID: "apps/get-org-installation", Auth: authSpecAppJWT, OrgScoped: true, Permission: "metadata", Level: "read"},
 			{Method: "GET", Pattern: "/installation/repositories", OperationID: "apps/list-repos-accessible-to-installation", Auth: authSpecInstall, Permission: "metadata", Level: "read"},
 			{Method: "DELETE", Pattern: "/applications/{client_id}/token", OperationID: "apps/delete-token", Auth: authSpecAppBasic},
+			{Method: "POST", Pattern: "/app-manifests/{code}/conversions", OperationID: "apps/create-from-manifest", Auth: authSpecNone},
 
 			// Orgs, users and repos.
 			{Method: "GET", Pattern: "/orgs/{org}", OperationID: "orgs/get", Auth: authSpecInstUser, OrgScoped: true, Permission: "members", Level: "read"},
@@ -225,6 +227,8 @@ func handlerFor(op string) func(*reqCtx) *apiError {
 			return rc.f.handleListInstallationRepos(rc)
 		case "apps/delete-token":
 			return rc.f.handleDeleteAppToken(rc)
+		case "apps/create-from-manifest":
+			return rc.f.handleCreateFromManifest(rc)
 		case "orgs/get":
 			return rc.f.handleGetOrg(rc)
 		case "repos/list-for-org":
@@ -414,6 +418,12 @@ func (f *Fake) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		f.handleOAuthAuthorize(w, r)
 	case path == "/login/oauth/access_token":
 		f.handleOAuthAccessToken(w, r)
+	case isManifestNewPath(path):
+		f.handleManifestNew(w, r)
+	case isAppInstallNewPath(path):
+		f.handleAppInstallNew(w, r)
+	case isInstallationPagePath(path):
+		f.handleInstallationPage(w, r)
 	default:
 		if f.isSmartHTTPPath(path) {
 			f.handleSmartHTTP(w, r)
@@ -570,6 +580,12 @@ func (f *Fake) authorize(rc *reqCtx) *apiError {
 	if r.Auth == authSpecAppBasic {
 		if a.Kind != authAppBasic || a.ClientID != rc.params["client_id"] {
 			return refusalNotFound
+		}
+		return nil
+	}
+	if r.Auth == authSpecNone {
+		if a.Kind != authNone {
+			return refusalNotAccessible
 		}
 		return nil
 	}

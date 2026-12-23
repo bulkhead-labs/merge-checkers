@@ -24,6 +24,7 @@ const (
 	authInstallation
 	authUser
 	authAppBasic
+	authNone
 )
 
 type authInfo struct {
@@ -258,6 +259,9 @@ func (f *Fake) authenticateAppBasic(r *http.Request) (*authInfo, *apiError) {
 }
 
 func (f *Fake) authenticateRequest(r *http.Request, route *Route) (*authInfo, *apiError) {
+	if route != nil && route.Auth == authSpecNone {
+		return &authInfo{Kind: authNone}, nil
+	}
 	if route != nil && route.Auth == authSpecAppBasic {
 		return f.authenticateAppBasic(r)
 	}

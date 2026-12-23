@@ -220,6 +220,15 @@ func TestS_12_4_EveryRouteEnforcesAuth(t *testing.T) {
 	for _, route := range ghfake.RoutesForTest() {
 		name := route.Method + " " + route.Pattern
 		t.Run(name, func(t *testing.T) {
+			// The manifest conversion route is explicitly unauthenticated; an
+			// unknown code is a 404 without any credentials.
+			if route.Auth == "none" {
+				res := routeRequest(t, env, route, "r1", "", inst.ID, checkRunID)
+				if res.Status != http.StatusNotFound {
+					t.Fatalf("unauthenticated manifest route with unknown code status = %d, want 404; body=%s", res.Status, res.Body)
+				}
+				return
+			}
 			// No auth -> 401 on every route except Basic-client routes, which
 			// answer 404 like GitHub does to unauthenticated callers.
 			res := routeRequest(t, env, route, "r1", "", inst.ID, checkRunID)
@@ -402,7 +411,7 @@ func TestS_12_4_RouteTableComplete(t *testing.T) {
 		t.Fatal("empty route table")
 	}
 	seen := map[string]bool{}
-	validAuth := map[string]bool{"app_jwt": true, "app_basic": true, "installation": true, "user": true, "installation|user": true}
+	validAuth := map[string]bool{"app_jwt": true, "app_basic": true, "installation": true, "user": true, "installation|user": true, "none": true}
 	validMethods := map[string]bool{"GET": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true}
 	for _, r := range routes {
 		if !validMethods[r.Method] {
@@ -423,7 +432,7 @@ func TestS_12_4_RouteTableComplete(t *testing.T) {
 		if r.Level != "" && r.Permission == "" {
 			t.Errorf("route %s %s declares level %q without permission", r.Method, r.Pattern, r.Level)
 		}
-		if r.Auth != "user" && r.Auth != "app_basic" && r.Permission == "" {
+		if r.Auth != "user" && r.Auth != "app_basic" && r.Auth != "none" && r.Permission == "" {
 			t.Errorf("route %s %s lacks permission metadata", r.Method, r.Pattern)
 		}
 		if r.Auth == "user" && r.OperationID != "users/get-authenticated" && r.Permission == "" {

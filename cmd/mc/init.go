@@ -18,6 +18,7 @@ import (
 
 func writeInitUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage: mc init keys --org ORG --github-login LOGIN --rp-id HOST --origin URL [--dsn CONNINFO]")
+	fmt.Fprintln(w, "       mc init github --org ORG --origin URL --secrets-dir DIR --signer-age-identity-file FILE --app-age-identity-file FILE [--admin-token-file FILE] [--repo OWNER/REPO]... [--branch B]... [--hint-out FILE] [--manifest-timeout SECONDS] [--install-timeout SECONDS]")
 }
 
 func runInit(args []string, stdout, stderr io.Writer) int {
@@ -29,12 +30,16 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 		writeInitUsage(stdout)
 		return 0
 	}
-	if args[0] != "keys" {
+	switch args[0] {
+	case "keys":
+		return runInitKeys(args[1:], stdout, stderr)
+	case "github":
+		return runInitGithub(args[1:], stdout, stderr)
+	default:
 		fmt.Fprintf(stderr, "mc init: unknown stage %q\n", args[0])
 		writeInitUsage(stderr)
 		return 2
 	}
-	return runInitKeys(args[1:], stdout, stderr)
 }
 
 func runInitKeys(args []string, stdout, stderr io.Writer) int {

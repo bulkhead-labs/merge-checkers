@@ -157,6 +157,15 @@ type rawPlan struct {
 	Seats        int    `json:"seats"`
 }
 
+// AppInfo is the authenticated App's non-secret identity.
+type AppInfo struct {
+	ID          int64
+	Slug        string
+	Name        string
+	Permissions map[string]string
+	Events      []string
+}
+
 func decodeOrgPlan(raw *rawPlan) (*OrgPlan, error) {
 	if raw == nil {
 		return nil, nil
@@ -223,6 +232,92 @@ func (a *AdminClient) GetOrgPlan(ctx context.Context, org string) (OrgPlan, erro
 		return OrgPlan{}, errors.New("github: organization plan is not visible to this token")
 	}
 	return *info.Plan, nil
+}
+
+// ListOrgRepos reads GET /orgs/{org}/repos with the one-time admin token and
+// returns sorted owner/name values for the organization. Only the onboarding
+// inventory uses this admin path.
+func (a *AdminClient) ListOrgRepos(ctx context.Context, org string) ([]string, Rate, error) {
+	if a == nil || a.client == nil || len(a.token) == 0 {
+		return nil, Rate{}, errors.New("github: nil admin client")
+	}
+	if org == "" {
+		return nil, Rate{}, errors.New("github: org is required")
+	}
+	path := fmt.Sprintf("orgs/%s/repos", queryEscape(org))
+	return a.client.listOrgRepos(ctx, a.token, org, path)
+}
+
+// ListOrgRepos reads GET /orgs/{org}/repos with the installation token; an
+// installation token only sees repositories accessible to the installation.
+func (c *InstallationClient) ListOrgRepos(ctx context.Context, org string) ([]string, Rate, error) {
+	if org == "" {
+		return nil, Rate{}, errors.New("github: org is required")
+	}
+	if c == nil || c.client == nil || len(c.token) == 0 {
+		return nil, Rate{}, errors.New("github: nil installation client")
+	}
+	path := fmt.Sprintf("orgs/%s/repos", queryEscape(org))
+	return c.client.listOrgRepos(ctx, c.token, org, path)
+}
+
+func (c *Client) listOrgRepos(ctx context.Context, token []byte, org, path string) ([]string, Rate, error) {
+	raws, rate, err := paginate(ctx, c, token, path, nil, func(raw json.RawMessage) (string, error) {
+		var r struct {
+			Name     string `json:"name"`
+			FullName string `json:"full_name"`
+			Owner    struct {
+				Login string `json:"login"`
+			} `json:"owner"`
+		}
+		if err := json.Unmarshal(raw, &r); err != nil {
+			return "", fmt.Errorf("github: decode repo: %w", err)
+		}
+		if r.Name == "" {
+			return "", errors.New("github: repo response has no name")
+		}
+		full := r.FullName
+		if full == "" {
+			owner := r.Owner.Login
+			if owner == "" {
+				owner = org
+			}
+			full = owner + "/" + r.Name
+		}
+		owner, name, ok := strings.Cut(full, "/")
+		if !ok || owner == "" || name == "" || name != r.Name || !strings.EqualFold(owner, org) {
+			return "", errors.New("github: repo response is outside the organization")
+		}
+		return full, nil
+	})
+	if err != nil {
+		return nil, rate, err
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(raws))
+	for _, full := range raws {
+		key := strings.ToLower(full)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, full)
+	}
+	sort.Strings(out)
+	return out, rate, nil
+}
+
+// ListOrgRulesets reads GET /orgs/{org}/rulesets with the one-time admin
+// token. It is the org ruleset inventory for mc init's hint.
+func (a *AdminClient) ListOrgRulesets(ctx context.Context, org string) ([]Ruleset, Rate, error) {
+	if a == nil || a.client == nil || len(a.token) == 0 {
+		return nil, Rate{}, errors.New("github: nil admin client")
+	}
+	if org == "" {
+		return nil, Rate{}, errors.New("github: org is required")
+	}
+	path := fmt.Sprintf("orgs/%s/rulesets", queryEscape(org))
+	return paginate(ctx, a.client, a.token, path, nil, decodeRuleset)
 }
 
 // GetRepo reads GET /repos/{owner}/{repo}.
