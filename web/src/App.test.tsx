@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import App from "./App";
+import App, { shellLocked } from "./App";
 
 describe("S-51-4 scaffold shell", () => {
   it("renders the minimal shell without inline styles", () => {
@@ -165,6 +165,11 @@ describe("S-59-1 app shell and public/protected routing", () => {
     const signedOut = renderToStaticMarkup(<App initialPath="/policy/edit" initialSession={null} />);
     expect(signedOut).toContain('data-testid="sign-in-button"');
     expect(signedOut).not.toContain('data-testid="policy-edit-form"');
+  });
+
+  it("guards shell route and sign-out changes while an invite is in flight", () => {
+    expect(shellLocked(true)).toBe(true);
+    expect(shellLocked(false)).toBe(false);
   });
 
   it("never renders the invite token from the fragment or attributes", () => {

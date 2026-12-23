@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiClient, type Session } from "./api/client";
 import { errorMessage, type StorageLike } from "./auth/flows";
 import { browserWebAuthn, type WebAuthnClient } from "./auth/webauthn";
@@ -26,6 +26,11 @@ import { ReleaseRequestPage } from "./screens/ReleaseRequest";
 import { SignInScreen } from "./screens/SignIn";
 import { useSessionManager } from "./session";
 import { TEST_IDS } from "./testids";
+
+/** True when shell navigation and sign-out must be ignored (one-time invite response in flight). */
+export function shellLocked(inviteBusy: boolean): boolean {
+  return inviteBusy;
+}
 
 export interface AppProps {
   client?: ApiClient;
@@ -63,6 +68,7 @@ function routeContent(
   onRetrySession: () => void,
   onSwitchKey: () => void,
   navigate: (to: string) => void,
+  onInviteBusyChange: (busy: boolean) => void,
 ) {
   if (route.kind === "not-found") {
     return (
@@ -200,6 +206,7 @@ function routeContent(
           proposalId={route.id}
           onUnauthorized={onUnauthorized}
           onSignOut={onSwitchKey}
+          onInviteBusyChange={onInviteBusyChange}
         />
       );
     }
@@ -224,6 +231,17 @@ export default function App(props: AppProps) {
   const [signInError, setSignInError] = useState<string | null>(null);
   const [signOutBusy, setSignOutBusy] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const inviteBusyRef = useRef(false);
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
+
+  // Shell controls and route changes stay locked while a one-time invite
+  // response is in flight so it cannot resolve into an unmounted page.
+  const onInviteBusyChange = useCallback((busy: boolean) => {
+    inviteBusyRef.current = busy;
+    setInviteBusy(busy);
+  }, []);
 
   const {
     status: sessionStatus,
@@ -247,6 +265,9 @@ export default function App(props: AppProps) {
 
   const go = useCallback(
     (to: string) => {
+      if (shellLocked(inviteBusyRef.current)) {
+        return;
+      }
       const target = safeInternalPath(to);
       if (!target) {
         return;
@@ -264,7 +285,19 @@ export default function App(props: AppProps) {
     if (props.initialPath !== undefined || typeof window === "undefined") {
       return;
     }
-    const onPop = () => setPathname(currentPathname());
+    const onPop = () => {
+      if (shellLocked(inviteBusyRef.current)) {
+        // Keep the proposal mounted and restore its URL instead of dropping an
+        // in-flight invite response and its one-time URL.
+        try {
+          window.history.pushState({}, "", pathnameRef.current);
+        } catch {
+          // Ignore history failures; the route state stays on the proposal.
+        }
+        return;
+      }
+      setPathname(currentPathname());
+    };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, [props.initialPath]);
@@ -302,6 +335,9 @@ export default function App(props: AppProps) {
   }, [signIn, returnTo, protectedRoute, pathname, clearReturnTo, go]);
 
   const onSignOut = useCallback(async () => {
+    if (shellLocked(inviteBusyRef.current)) {
+      return;
+    }
     setSignOutBusy(true);
     setSignOutError(null);
     try {
@@ -320,6 +356,9 @@ export default function App(props: AppProps) {
   }, [markUnauthorized, pathname]);
 
   const onSwitchKey = useCallback(async () => {
+    if (shellLocked(inviteBusyRef.current)) {
+      return;
+    }
     setSignOutBusy(true);
     setSignOutError(null);
     try {
@@ -349,6 +388,7 @@ export default function App(props: AppProps) {
     retrySession,
     () => void onSwitchKey(),
     go,
+    onInviteBusyChange,
   );
 
   return (
@@ -356,6 +396,7 @@ export default function App(props: AppProps) {
       session={session}
       onSignOut={session ? () => void onSignOut() : undefined}
       signOutBusy={signOutBusy}
+      navigationLocked={inviteBusy}
     >
       <ProblemBanner message={signOutError} />
       {content}

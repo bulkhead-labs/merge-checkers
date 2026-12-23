@@ -11,6 +11,7 @@ import {
   proposalActionType,
   proposalApprovalNotice,
   proposalDelayNote,
+  proposalInviteBusy,
   proposalInviteReducer,
   ProposalScreen,
 } from "./Proposal";
@@ -539,6 +540,70 @@ describe("S-126-3 proposal enrollment invite action", () => {
     expect(failed).not.toContain(TEST_IDS.proposalInviteUrl);
     expect(failed).toContain(TEST_IDS.proposalInviteCreateButton);
     expect(failed).not.toContain("disabled=\"\"");
+  });
+
+  it("disables Refresh and Sign-out while an invite request is in flight and re-enables both after it settles", () => {
+    const locked = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: proposal({ status: "applied" }) }}
+        session={SESSION}
+        inviteState={{ kind: "busy" }}
+        onCreateInvite={() => undefined}
+        onRefresh={() => undefined}
+        onSignOut={() => undefined}
+      />,
+    );
+    expect(locked).toMatch(/<button[^>]*disabled=""[^>]*>Refresh<\/button>/);
+    expect(locked).toMatch(
+      /<button[^>]*disabled=""[^>]*>Sign out and sign in with a different key<\/button>/,
+    );
+    expect(locked).toContain("Creating invite…");
+    expect(locked).toContain(
+      "Enrollment invite creation is in progress. Refresh, sign out and navigation are locked until it",
+    );
+    expect(locked).toContain("finishes so the one-time invite URL is not lost.");
+
+    const settledStates = [
+      { kind: "idle" as const },
+      { kind: "created" as const, invite: invite() },
+      { kind: "error" as const, message: "boom" },
+    ];
+    for (const state of settledStates) {
+      const html = renderToStaticMarkup(
+        <ProposalScreen
+          view={{ kind: "loaded", proposal: proposal({ status: "applied" }) }}
+          session={SESSION}
+          inviteState={state}
+          onCreateInvite={() => undefined}
+          onRefresh={() => undefined}
+          onSignOut={() => undefined}
+        />,
+      );
+      expect(html, state.kind).not.toMatch(/<button[^>]*disabled=""[^>]*>Refresh<\/button>/);
+      expect(html, state.kind).not.toMatch(
+        /<button[^>]*disabled=""[^>]*>Sign out and sign in with a different key<\/button>/,
+      );
+      expect(html, state.kind).not.toContain("Refresh, sign out and navigation are locked");
+    }
+
+    const approvalBusy = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: proposal() }}
+        session={SESSION}
+        busy={true}
+        onRefresh={() => undefined}
+        onSignOut={() => undefined}
+      />,
+    );
+    expect(approvalBusy).toMatch(/<button[^>]*disabled=""[^>]*>Refresh<\/button>/);
+    expect(approvalBusy).toMatch(
+      /<button[^>]*disabled=""[^>]*>Sign out and sign in with a different key<\/button>/,
+    );
+
+    expect(proposalInviteBusy({ kind: "busy" })).toBe(true);
+    expect(proposalInviteBusy({ kind: "idle" })).toBe(false);
+    expect(proposalInviteBusy({ kind: "created", invite: invite() })).toBe(false);
+    expect(proposalInviteBusy({ kind: "error", message: "boom" })).toBe(false);
   });
 
   it("drops the one-time invite URL on dismiss, reset, a new attempt and failure", () => {

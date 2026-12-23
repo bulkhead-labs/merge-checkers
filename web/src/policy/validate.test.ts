@@ -157,6 +157,18 @@ describe("S-125-3 policy validation parity: checks", () => {
     const noRequired = validPolicy();
     noRequired.checks[0]!.mode = "advisory";
     expectIssue(validatePolicyDocument(noRequired), "checks", "policy has no required check");
+
+    const noRequiredBadThresholds = validPolicy();
+    noRequiredBadThresholds.checks[0]!.mode = "advisory";
+    (noRequiredBadThresholds.thresholds.ordinary as { hold?: number }).hold = undefined;
+    delete (noRequiredBadThresholds.thresholds.sensitive as { pass?: number }).pass;
+    const noRequiredIssues = validatePolicyDocument(noRequiredBadThresholds);
+    expectIssue(noRequiredIssues, "checks", "policy has no required check");
+    expect(noRequiredIssues.map((issue) => issue.path)).not.toContain("thresholds.ordinary.hold");
+    expect(noRequiredIssues.map((issue) => issue.path)).not.toContain("thresholds.sensitive.pass");
+    expect(
+      noRequiredIssues.some((issue) => issue.message.includes("out of range 1..0")),
+    ).toBe(false);
   });
 
   it("mirrors rule/llm kind and config rules", () => {
@@ -213,6 +225,20 @@ describe("S-125-3 policy validation parity: checks", () => {
       mutate(policy.checks[0]!.llm!);
       expectIssue(validatePolicyDocument(policy), path, message);
     }
+
+    const atEndpointLimit = validLLMPolicy();
+    atEndpointLimit.models!.m!.limits.max_output_tokens = 1_000_000;
+    atEndpointLimit.checks[0]!.llm!.max_output_tokens = 1_000_000;
+    expect(validatePolicyDocument(atEndpointLimit)).toEqual([]);
+
+    const overEndpointLimit = validLLMPolicy();
+    overEndpointLimit.models!.m!.limits.max_output_tokens = 1_000_000;
+    overEndpointLimit.checks[0]!.llm!.max_output_tokens = 1_000_001;
+    expectIssue(
+      validatePolicyDocument(overEndpointLimit),
+      "checks[0].llm.max_output_tokens",
+      "out of range",
+    );
 
     const fallbackOpenAI = validLLMPolicy();
     fallbackOpenAI.models!.m!.provider = "openai-compatible";
@@ -353,6 +379,37 @@ describe("S-125-3 policy validation parity: thresholds, release, paths, repos, g
     expect(validatePolicyDocument(classWeighted)).toEqual([]);
     classWeighted.thresholds.ordinary.pass = 6;
     expectIssue(validatePolicyDocument(classWeighted), "thresholds.ordinary.pass", "out of range 1..5");
+  });
+
+  it("flags undefined threshold hold and pass and missing threshold blocks", () => {
+    const missingHold = validPolicy();
+    (missingHold.thresholds.ordinary as { hold?: number }).hold = undefined;
+    expectIssue(
+      validatePolicyDocument(missingHold),
+      "thresholds.ordinary.hold",
+      "out of range 1..2",
+    );
+
+    const missingPass = validPolicy();
+    delete (missingPass.thresholds.sensitive as { pass?: number }).pass;
+    expectIssue(
+      validatePolicyDocument(missingPass),
+      "thresholds.sensitive.pass",
+      "out of range 1..2",
+    );
+
+    const emptyBlock = validPolicy();
+    emptyBlock.thresholds.privileged = {} as unknown as PolicyDocument["thresholds"]["privileged"];
+    const blockIssues = validatePolicyDocument(emptyBlock);
+    expectIssue(blockIssues, "thresholds.privileged.hold", "out of range 1..2");
+    expectIssue(blockIssues, "thresholds.privileged.pass", "out of range 1..2");
+
+    const noThresholds = validPolicy() as unknown as { thresholds?: unknown };
+    delete noThresholds.thresholds;
+    const noThresholdsIssues = validatePolicyDocument(noThresholds as PolicyDocument);
+    expectIssue(noThresholdsIssues, "thresholds.ordinary", "missing thresholds for ordinary");
+    expectIssue(noThresholdsIssues, "thresholds.sensitive", "missing thresholds for sensitive");
+    expectIssue(noThresholdsIssues, "thresholds.privileged", "missing thresholds for privileged");
   });
 
   it("mirrors release rules and aaguids", () => {

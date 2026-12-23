@@ -143,6 +143,65 @@ describe("S-125-3 policy form mapping round-trip and omission semantics", () => 
     expect(result.policy!.checks[0]!.class_weights).toBeNull();
   });
 
+  it("preserves explicit rule kind, empty governance, empty class path arrays and untrimmed approvers", () => {
+    const policy = minimalPolicy();
+    policy.checks[0] = { ...policy.checks[0]!, kind: "rule" };
+    policy.governance = {};
+    policy.class_paths = { sensitive: [] };
+    policy.release.approvers = [` ${PERSON_A} `];
+
+    const form = policyToForm(policy);
+    expect(form.checks[0]!.kind).toBe("rule");
+    expect(form.checks[0]!.kind_explicit).toBe(true);
+    expect(form.governance_present).toBe(true);
+    expect(form.class_paths_present).toEqual({ sensitive: true, privileged: false });
+    expect(form.release.approvers_loaded).toEqual([` ${PERSON_A} `]);
+
+    const result = validatePolicyForm(form);
+    expect(result.issues).toEqual([]);
+    expect(result.policy).toEqual(policy);
+    expect(policyDocumentsEqual(result.policy!, policy)).toBe(true);
+    expect(result.policy!.checks[0]!.kind).toBe("rule");
+    expect("governance" in result.policy!).toBe(true);
+    expect(result.policy!.governance).toEqual({});
+    expect(result.policy!.class_paths).toEqual({ sensitive: [] });
+    expect(result.policy!.release.approvers).toEqual([` ${PERSON_A} `]);
+
+    const editedApprovers = validatePolicyForm({
+      ...form,
+      release: { ...form.release, approvers: `  ${PERSON_A}  \n ${PERSON_B} ` },
+    });
+    expect(editedApprovers.issues).toEqual([]);
+    expect(editedApprovers.policy!.release.approvers).toEqual([PERSON_A, PERSON_B]);
+  });
+
+  it("preserves untouched whitespace class-path entries and trims edited ones", () => {
+    const policy = minimalPolicy();
+    policy.class_paths = { sensitive: [" foo "], privileged: ["bar"] };
+    const form = policyToForm(policy);
+    expect(form.class_paths_loaded).toEqual({
+      sensitive: [" foo "],
+      privileged: ["bar"],
+    });
+    expect(form.class_paths).toEqual({ sensitive: " foo ", privileged: "bar" });
+
+    const untouched = validatePolicyForm(form);
+    expect(untouched.issues).toEqual([]);
+    expect(untouched.policy!.class_paths).toEqual({ sensitive: [" foo "], privileged: ["bar"] });
+    expect(policyDocumentsEqual(untouched.policy!, policy)).toBe(true);
+
+    const repeated = validatePolicyForm(policyToForm(untouched.policy!));
+    expect(repeated.issues).toEqual([]);
+    expect(repeated.policy!.class_paths).toEqual({ sensitive: [" foo "], privileged: ["bar"] });
+
+    const edited = validatePolicyForm({
+      ...form,
+      class_paths: { sensitive: ` ${PERSON_A} \n`, privileged: "bar" },
+    });
+    expect(edited.issues).toEqual([]);
+    expect(edited.policy!.class_paths).toEqual({ sensitive: [PERSON_A], privileged: ["bar"] });
+  });
+
   it("preserves aaguids [] vs null and allows editing to an array", () => {
     const emptyArray = minimalPolicy();
     emptyArray.release.aaguids = [];
