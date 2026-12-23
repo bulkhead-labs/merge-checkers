@@ -33,7 +33,8 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 		"StreamEvents": true, "ListPRs": true, "GetPR": true, "GetPRContent": true, "GetDecision": true, "GetPolicy": true,
 		"BeginSignIn": true, "FinishSignIn": true, "GetSession": true, "EndSession": true,
 		"BeginEnrollGitHubLink": true, "FinishEnrollGitHubLink": true,
-		"RedeemEnrollInvite": true, "FinishEnroll": true, "ListKeys": true,
+		"CreateEnrollInvite": true, "RedeemEnrollInvite": true, "FinishEnroll": true, "ListKeys": true,
+		"RevokeKey":            true,
 		"CreateReleaseRequest": true, "GetReleaseRequest": true, "ApproveReleaseRequest": true,
 		"CreateProposal": true, "ListProposals": true, "GetProposal": true, "ApproveProposal": true,
 	}
@@ -96,8 +97,8 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 			t.Errorf("%s must be public or accept session: %+v", name, op)
 		}
 	}
-	if implemented != 22 || stubs != 2 {
-		t.Errorf("implemented=%d stubs=%d, want 22 and 2", implemented, stubs)
+	if implemented != 24 || stubs != 0 {
+		t.Errorf("implemented=%d stubs=%d, want 24 and 0", implemented, stubs)
 	}
 	if len(wantBearer) != 12 || len(fresh) != 2 || publicOps != 6 || sessionOnly != 6 || readOrPropose != 12 {
 		t.Errorf("bearer=%d fresh=%d public=%d sessionOnly=%d readOrPropose=%d, want 12/2/6/6/12",
@@ -323,6 +324,22 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 			sessionErr:  api.ErrInvalidParameter,
 			read: func(ctx context.Context, p api.Principal) error {
 				_, err := svc.ApproveProposal(ctx, p, proposalID, facts.ReleaseAssertion{}, "")
+				return err
+			},
+		},
+		"CreateEnrollInvite": {
+			sessionOnly: true,
+			sessionErr:  api.ErrInvalidState,
+			read: func(ctx context.Context, p api.Principal) error {
+				_, _, err := svc.CreateEnrollInvite(ctx, p, proposalID, "")
+				return err
+			},
+		},
+		"RevokeKey": {
+			sessionOnly: true,
+			sessionErr:  api.ErrNotFound,
+			read: func(ctx context.Context, p api.Principal) error {
+				_, _, err := svc.RevokeKey(ctx, p, "AQID", "")
 				return err
 			},
 		},

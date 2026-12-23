@@ -108,8 +108,8 @@ func TestS_55_2_SessionReadsStartsPrivilegedRefusalAndBothCredentials(t *testing
 		status int
 		code   apigen.ProblemCode
 	}{
-		{"/v1/enroll/invites", http.StatusNotImplemented, apigen.ProblemCodeNotImplemented},
-		{"/v1/keys/AQID/revoke", http.StatusNotImplemented, apigen.ProblemCodeNotImplemented},
+		{"/v1/enroll/invites", http.StatusBadRequest, apigen.ProblemCodeInvalidParameter},
+		{"/v1/keys/AQID/revoke", http.StatusNotFound, apigen.ProblemCodeNotFound},
 		{"/v1/release-requests/" + requestID + "/approve", http.StatusBadRequest, apigen.ProblemCodeInvalidParameter},
 		{"/v1/proposals/" + proposalID + "/approve", http.StatusBadRequest, apigen.ProblemCodeInvalidParameter},
 	} {
@@ -329,17 +329,21 @@ func TestS_55_2_CSRFAndBearerWrites(t *testing.T) {
 		t.Errorf("CSRF refusals mutated events: %d -> %d", before, got)
 	}
 
-	// Exact gate Origin passes the CSRF gate: a session write stub reaches
-	// 501 (and mutates nothing), and DELETE /v1/session signs out with 204.
+	// Exact gate Origin passes the CSRF gate: a session write without a body
+	// reaches 400 invalid_parameter (and mutates nothing), and DELETE
+	// /v1/session signs out with 204.
 	resp, data := doReq(t, ctx, srv.URL, reqOpts{
 		method: http.MethodPost, path: "/v1/enroll/invites", cookies: cookie,
 		host: httpRPID, headers: map[string]string{"Origin": httpOrigin},
 	})
-	if resp.StatusCode != http.StatusNotImplemented {
-		t.Fatalf("exact origin session stub status = %d body=%s, want 501", resp.StatusCode, data)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("exact origin session write status = %d body=%s, want 400", resp.StatusCode, data)
+	}
+	if p := decodeProblemBody(t, resp, data); p.Code != apigen.ProblemCodeInvalidParameter {
+		t.Errorf("exact origin session write problem = %+v", p)
 	}
 	if got := countEvents(); got != before {
-		t.Errorf("session write stub mutated events: %d -> %d", before, got)
+		t.Errorf("session write mutated events: %d -> %d", before, got)
 	}
 	resp, data = doReq(t, ctx, srv.URL, reqOpts{
 		method: http.MethodDelete, path: "/v1/session", cookies: cookie,

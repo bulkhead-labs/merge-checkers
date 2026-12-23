@@ -118,7 +118,11 @@ same seq range (so this also works during `events.Replay`). A projected policy's
   `proposal.created`), `person.added` via `keys.Writer.AddPerson` for
   `person.add`, `credential.revoked` via `keys.Writer.RevokeCredential` for
   `key.revoke`, or no further event for `key.enroll` (the applied marker
-  authorizes #54's invite). Appending a new `policy.version` also appends
+  authorizes exactly one #54 enrollment invite through `createEnrollInvite`;
+  its transient `enroll_invites.proposal_id` binding and unique partial index
+  from migration `00020_enroll_invite_proposal.sql` prevent one proposal from
+  minting a second invite, and no new events are appended). `revokeKey` only
+  creates the `key.revoke` proposal; the effect still applies here. Appending a new `policy.version` also appends
   `proposal.superseded` (`reason: "stale_base"`) for every other open proposal
   whose base policy hash differs, in one transaction under the org head lock.
   An apply failure rolls back all events and projections. A `policy.change`

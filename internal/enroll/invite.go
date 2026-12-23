@@ -243,37 +243,20 @@ func (s *Service) IssueEnrollInvite(ctx context.Context, req IssueInviteRequest)
 		return IssuedInvite{}, fmt.Errorf("%w: admin quorum not met", ErrForbidden)
 	}
 
-	token, err := newInviteToken()
-	if err != nil {
-		return IssuedInvite{}, err
-	}
-	inviteID, err := newInviteID()
-	if err != nil {
-		return IssuedInvite{}, err
-	}
-	expiresAt := at.Add(s.inviteTTL)
-	hash := hashInviteToken(token)
-	if err := q.InsertEnrollInvite(ctx, queries.InsertEnrollInviteParams{
-		OrgID:               req.Org,
-		InviteID:            inviteID,
-		TokenHash:           hash[:],
-		Kind:                "enroll",
+	issued, err := MintInviteTx(ctx, tx, MintInviteRequest{
+		Org:                 req.Org,
 		PersonID:            req.PersonID,
-		ApprovedGithubLogin: approvedLogin,
-		ExpiresAt:           expiresAt,
-		CreatedAt:           at,
-		CreatedBy:           req.Actor,
-	}); err != nil {
-		return IssuedInvite{}, fmt.Errorf("enroll: insert invite: %w", err)
+		ApprovedGitHubLogin: approvedLogin,
+		Actor:               req.Actor,
+		Now:                 at,
+		InviteTTL:           s.inviteTTL,
+	})
+	if err != nil {
+		return IssuedInvite{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return IssuedInvite{}, fmt.Errorf("enroll: commit invite: %w", err)
 	}
 	rolledBack = true
-	return IssuedInvite{
-		InviteID:  inviteID,
-		PersonID:  req.PersonID,
-		URL:       inviteURL(rp.Origin, token),
-		ExpiresAt: expiresAt.UTC(),
-	}, nil
+	return issued, nil
 }

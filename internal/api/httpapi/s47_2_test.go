@@ -43,106 +43,43 @@ func TestS_47_2_UnbackedOperationsReturnNotImplemented(t *testing.T) {
 		return resp
 	}
 
-	requestID := "rrq_" + strings.Repeat("a", 32)
-	proposalID := "prp_" + strings.Repeat("b", 32)
-	const (
-		kindPublic  = "public"
-		kindSession = "session"
-		kindRead    = "read"
-		kindPropose = "propose"
-	)
-	requests := map[string]struct {
-		method, path, kind string
-	}{
-		"CreateEnrollInvite": {http.MethodPost, "/v1/enroll/invites", kindSession},
-		"RevokeKey":          {http.MethodPost, "/v1/keys/AQID/revoke", kindSession},
-	}
-
 	table := api.OperationScopes()
 	unimplemented := 0
 	for name, op := range table {
 		if !op.Implemented {
 			unimplemented++
+			t.Errorf("operation %s is still unbacked", name)
 		}
-		req, ok := requests[name]
+	}
+	if unimplemented != 0 {
+		t.Fatalf("unimplemented operations = %d, want 0", unimplemented)
+	}
+	if len(table) != 24 {
+		t.Fatalf("operation table = %d, want 24", len(table))
+	}
+
+	// The two former M2 stubs are now backed session-only operations: no
+	// credential is 401 and any bearer token is 403 insufficient_scope.
+	requests := map[string]struct{ method, path string }{
+		"CreateEnrollInvite": {http.MethodPost, "/v1/enroll/invites"},
+		"RevokeKey":          {http.MethodPost, "/v1/keys/AQID/revoke"},
+	}
+	for name, req := range requests {
+		op, ok := table[name]
 		if !ok {
-			if !op.Implemented {
-				t.Errorf("unbacked operation %s has no request mapping", name)
-			}
-			continue
+			t.Fatalf("table missing %s", name)
 		}
-		if op.Implemented {
-			t.Errorf("mapping includes backed operation %s", name)
+		if !op.Implemented || !op.SessionOnly() || op.AllowsBearer() {
+			t.Errorf("%s = %+v, want implemented session-only", name, op)
 		}
 		if found, ok := api.LookupOperation(req.method, req.path); !ok || found.ID != op.ID || op.Method != req.method {
 			t.Errorf("%s mapping %s %s does not match table operation %s %s", name, req.method, req.path, op.Method, op.Path)
 		}
-		switch req.kind {
-		case kindPublic:
-			if !op.Public() {
-				t.Errorf("%s mapped public but table accepts credentials %+v", name, op)
-			}
-		case kindSession:
-			if !op.AllowsSession() || op.AllowsBearer() {
-				t.Errorf("%s mapped session-only but table accepts %+v", name, op)
-			}
-		case kindRead:
-			if op.BearerScope != api.ScopeRead || !op.AllowsSession() {
-				t.Errorf("%s mapped read but table accepts %+v", name, op)
-			}
-		case kindPropose:
-			if op.BearerScope != api.ScopePropose || !op.AllowsSession() {
-				t.Errorf("%s mapped propose but table accepts %+v", name, op)
-			}
-		}
-	}
-	if unimplemented != 2 || len(requests) != 2 {
-		t.Fatalf("unimplemented operations = %d, request table = %d, want 2", unimplemented, len(requests))
-	}
-
-	expectNotImplemented := func(t *testing.T, resp *http.Response, label string) {
-		t.Helper()
-		if resp.StatusCode != http.StatusNotImplemented {
-			resp.Body.Close()
-			t.Fatalf("%s status = %d, want 501", label, resp.StatusCode)
-		}
-		if ct := resp.Header.Get("Content-Type"); ct != "application/problem+json" {
-			t.Errorf("%s Content-Type = %q, want application/problem+json", label, ct)
-		}
-		if cc := resp.Header.Get("Cache-Control"); cc != "no-store" {
-			t.Errorf("%s Cache-Control = %q, want no-store", label, cc)
-		}
-		p := readProblemResponse(t, resp)
-		if p.Type != "about:blank" || p.Title != "Not Implemented" || p.Status != http.StatusNotImplemented || p.Code != apigen.ProblemCodeNotImplemented {
-			t.Errorf("%s problem = %+v, want 501 not_implemented about:blank", label, p)
-		}
-	}
-
-	for name, req := range requests {
-		req := req
 		t.Run(name, func(t *testing.T) {
-			switch req.kind {
-			case kindPublic:
-				expectNotImplemented(t, do(req.method, req.path, ""), "no credential")
-				checkProblem(t, do(req.method, req.path, readToken), http.StatusForbidden, apigen.ProblemCodeInsufficientScope)
-				checkProblem(t, do(req.method, req.path, proposeToken), http.StatusForbidden, apigen.ProblemCodeInsufficientScope)
-				checkProblem(t, do(req.method, req.path, revokedToken), http.StatusUnauthorized, apigen.ProblemCodeUnauthenticated)
-			case kindSession:
-				checkProblem(t, do(req.method, req.path, ""), http.StatusUnauthorized, apigen.ProblemCodeUnauthenticated)
-				checkProblem(t, do(req.method, req.path, readToken), http.StatusForbidden, apigen.ProblemCodeInsufficientScope)
-				checkProblem(t, do(req.method, req.path, proposeToken), http.StatusForbidden, apigen.ProblemCodeInsufficientScope)
-				checkProblem(t, do(req.method, req.path, revokedToken), http.StatusUnauthorized, apigen.ProblemCodeUnauthenticated)
-			case kindRead:
-				checkProblem(t, do(req.method, req.path, ""), http.StatusUnauthorized, apigen.ProblemCodeUnauthenticated)
-				checkProblem(t, do(req.method, req.path, revokedToken), http.StatusUnauthorized, apigen.ProblemCodeUnauthenticated)
-				expectNotImplemented(t, do(req.method, req.path, readToken), "read token")
-				expectNotImplemented(t, do(req.method, req.path, proposeToken), "propose token")
-			case kindPropose:
-				checkProblem(t, do(req.method, req.path, ""), http.StatusUnauthorized, apigen.ProblemCodeUnauthenticated)
-				checkProblem(t, do(req.method, req.path, revokedToken), http.StatusUnauthorized, apigen.ProblemCodeUnauthenticated)
-				checkProblem(t, do(req.method, req.path, readToken), http.StatusForbidden, apigen.ProblemCodeInsufficientScope)
-				expectNotImplemented(t, do(req.method, req.path, proposeToken), "propose token")
-			}
+			checkProblem(t, do(req.method, req.path, ""), http.StatusUnauthorized, apigen.ProblemCodeUnauthenticated)
+			checkProblem(t, do(req.method, req.path, readToken), http.StatusForbidden, apigen.ProblemCodeInsufficientScope)
+			checkProblem(t, do(req.method, req.path, proposeToken), http.StatusForbidden, apigen.ProblemCodeInsufficientScope)
+			checkProblem(t, do(req.method, req.path, revokedToken), http.StatusUnauthorized, apigen.ProblemCodeUnauthenticated)
 		})
 	}
 
@@ -178,6 +115,8 @@ func TestS_47_2_UnbackedOperationsReturnNotImplemented(t *testing.T) {
 			paths = append(paths, path)
 		}
 		sort.Strings(paths)
+		requestID := "rrq_" + strings.Repeat("a", 32)
+		proposalID := "prp_" + strings.Repeat("b", 32)
 		concrete := func(path string) string {
 			path = strings.ReplaceAll(path, "{owner}", "acme")
 			path = strings.ReplaceAll(path, "{repo}", "app")

@@ -131,6 +131,7 @@ func TestE2EFixture(t *testing.T) {}
 			`out: "internal/store/queries"`,
 			`out: "_sqlc_out"`, 1),
 	}
+	files["db/migrations/00020_enroll_invite_proposal.sql"] = readRepoFile(t, "db/migrations/00020_enroll_invite_proposal.sql")
 	for rel, content := range files {
 		writeFixtureFile(t, dir, rel, content)
 	}

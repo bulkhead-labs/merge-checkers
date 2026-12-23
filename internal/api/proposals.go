@@ -239,6 +239,24 @@ func (s *Service) CreateProposal(ctx context.Context, p Principal, in proposals.
 	if err := authorize(p, ScopePropose); err != nil {
 		return apigen.Proposal{}, false, err
 	}
+	return s.createProposal(ctx, p, in, idempotencyKey)
+}
+
+// RevokeKey creates a new key.revoke proposal for the credential or returns
+// the existing open one. It is session-only and shares the proposal-creation
+// core: revocation takes effect only through admin-quorum approval with fresh
+// WebAuthn assertions and apply appending credential.revoked.
+func (s *Service) RevokeKey(ctx context.Context, p Principal, credentialID, idempotencyKey string) (apigen.Proposal, bool, error) {
+	if err := authorizeSession(p); err != nil {
+		return apigen.Proposal{}, false, err
+	}
+	if _, err := facts.ValidateCredentialID(credentialID); err != nil {
+		return apigen.Proposal{}, false, ErrInvalidParameter
+	}
+	return s.createProposal(ctx, p, proposals.ActionRequest{Type: "key.revoke", CredentialID: credentialID}, idempotencyKey)
+}
+
+func (s *Service) createProposal(ctx context.Context, p Principal, in proposals.ActionRequest, idempotencyKey string) (apigen.Proposal, bool, error) {
 	if idempotencyKey != "" {
 		if err := facts.ValidateIdempotencyKey(idempotencyKey); err != nil {
 			return apigen.Proposal{}, false, ErrInvalidParameter

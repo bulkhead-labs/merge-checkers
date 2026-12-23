@@ -247,9 +247,17 @@ export interface paths {
         put?: never;
         /**
          * Create a one-time enrollment invite
-         * @description Creates a short-lived, one-time enrollment invite for an approved
-         *     `key.enroll` proposal. The invite URL is returned once and carries the
-         *     token in the fragment, never in a path, query or log.
+         * @description Session-only. Mints one short-lived, one-time enrollment invite for a
+         *     verified, applied `key.enroll` proposal. The caller must be the
+         *     proposal's target person or an effective admin of its base policy; the
+         *     target person must be GitHub-linked (an unlinked target is 409
+         *     invalid_state). One proposal authorizes exactly one invite: a repeat
+         *     request is 409 invalid_state and creates no second row or URL. The
+         *     invite URL is returned once and carries the token in the fragment,
+         *     never in a path, query, error, event or log; only the SHA-256 token
+         *     hash is stored. No events are appended. A tampered proposal, approval,
+         *     projection or fact fails closed with 500 chain_invalid. No bearer token
+         *     can create an invite.
          */
         post: operations["createEnrollInvite"];
         delete?: never;
@@ -333,9 +341,15 @@ export interface paths {
         put?: never;
         /**
          * Request revocation of an enrolled key
-         * @description Creates (or returns the existing open) `key.revoke` proposal for the
-         *     credential. Revocation takes effect only when the proposal is approved
-         *     with fresh WebAuthn assertions; no bearer token can revoke a key.
+         * @description Session-only. Creates a `key.revoke` proposal for the credential
+         *     (201) or returns the existing open proposal for the same action (200).
+         *     Revocation takes effect only when the proposal is approved with fresh
+         *     WebAuthn assertions from admin quorum and applied, appending
+         *     credential.revoked and updating the credential projection. A missing
+         *     credential is 404 not_found, an already revoked credential is 409
+         *     invalid_state, and a tampered proposal/approval/projection/fact fails
+         *     closed with 500 chain_invalid. No bearer token can revoke a key and no
+         *     direct revocation path exists.
          */
         post: operations["revokeKey"];
         delete?: never;
@@ -1589,7 +1603,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict. */
+                /** @description Optional idempotency key (1..128 bytes), validated but not replayed because the invite URL is shown once and never stored; retrying the same proposal is 409 invalid_state. */
                 "Idempotency-Key"?: string;
             };
             path?: never;
@@ -1726,7 +1740,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict. */
+                /** @description Optional idempotency key for safe retries; replaying the same key with the same action returns the same proposal, while a different action is 409 conflict. */
                 "Idempotency-Key"?: string;
             };
             path: {

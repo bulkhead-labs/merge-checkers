@@ -96,16 +96,16 @@ func TestS_55_3_ErrorResponsesAreProblemJSON(t *testing.T) {
 		t.Errorf("CSRF delete problem = %+v", p)
 	}
 
-	// Session write stub with exact Origin is 501 not_implemented.
+	// Session write with exact Origin and no body is 400 invalid_parameter.
 	resp, data = doReq(t, ctx, srv.URL, reqOpts{
 		method: http.MethodPost, path: "/v1/enroll/invites", cookies: []*http.Cookie{sessionCookieReq(token)},
 		host: httpRPID, headers: map[string]string{"Origin": httpOrigin},
 	})
-	if resp.StatusCode != http.StatusNotImplemented {
-		t.Fatalf("session stub status = %d body=%s, want 501", resp.StatusCode, data)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("session write status = %d body=%s, want 400", resp.StatusCode, data)
 	}
-	if p := decodeProblemBody(t, resp, data); p.Code != apigen.ProblemCodeNotImplemented {
-		t.Errorf("session stub problem = %+v", p)
+	if p := decodeProblemBody(t, resp, data); p.Code != apigen.ProblemCodeInvalidParameter {
+		t.Errorf("session write problem = %+v", p)
 	}
 
 	// Unknown path with a session is 404 not_found problem+json.

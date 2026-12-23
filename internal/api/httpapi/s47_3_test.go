@@ -181,11 +181,13 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 				}
 				sresp := doSession(req.method, req.path, req.accept)
 				want := http.StatusOK
-				if op.ID == "endSession" {
+				switch op.ID {
+				case "endSession":
 					want = http.StatusNoContent
-				}
-				if op.ID == "approveReleaseRequest" || op.ID == "approveProposal" {
+				case "approveReleaseRequest", "approveProposal", "createEnrollInvite":
 					want = http.StatusBadRequest
+				case "revokeKey":
+					want = http.StatusNotFound
 				}
 				if sresp.StatusCode != want {
 					p := readProblemResponse(t, sresp)

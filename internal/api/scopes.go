@@ -186,10 +186,11 @@ var operationScopes = map[string]Operation{
 		Implemented: true,
 	},
 	"CreateEnrollInvite": {
-		ID:      "createEnrollInvite",
-		Method:  http.MethodPost,
-		Path:    "/v1/enroll/invites",
-		Session: true,
+		ID:          "createEnrollInvite",
+		Method:      http.MethodPost,
+		Path:        "/v1/enroll/invites",
+		Session:     true,
+		Implemented: true,
 	},
 	"RedeemEnrollInvite": {
 		ID:          "redeemEnrollInvite",
@@ -212,10 +213,11 @@ var operationScopes = map[string]Operation{
 		Implemented: true,
 	},
 	"RevokeKey": {
-		ID:      "revokeKey",
-		Method:  http.MethodPost,
-		Path:    "/v1/keys/{credential_id}/revoke",
-		Session: true,
+		ID:          "revokeKey",
+		Method:      http.MethodPost,
+		Path:        "/v1/keys/{credential_id}/revoke",
+		Session:     true,
+		Implemented: true,
 	},
 	"CreateReleaseRequest": {
 		ID:          "createReleaseRequest",

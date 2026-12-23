@@ -7,11 +7,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 )
 
-// M2 API stubs. Every operation declared in api/openapi.yaml has a handler;
-// the operations not backed yet return 501 problem+json not_implemented after
-// the credential/CSRF gate (Server.Auth) and the parameter checks below.
-// Request bodies are deliberately not decoded: no business logic, state or
-// key operation exists until #58/#59 back each operation.
+// Shared parameter helpers for API handlers.
 
 var proposalIDPattern = regexp.MustCompile(`^prp_[0-9a-f]{32}$`)
 
@@ -31,24 +27,6 @@ func validCredentialID(s string) bool {
 	return true
 }
 
-func writeNotImplemented(w http.ResponseWriter) {
-	writeProblem(w, http.StatusNotImplemented, apigen.ProblemCodeNotImplemented, "operation is not implemented")
-}
-
 func invalidParameter(w http.ResponseWriter) {
 	writeProblem(w, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter, "invalid request parameter")
-}
-
-// CreateEnrollInvite serves POST /v1/enroll/invites.
-func (s *Server) CreateEnrollInvite(w http.ResponseWriter, r *http.Request, params apigen.CreateEnrollInviteParams) {
-	writeNotImplemented(w)
-}
-
-// RevokeKey serves POST /v1/keys/{credential_id}/revoke.
-func (s *Server) RevokeKey(w http.ResponseWriter, r *http.Request, credentialID string, params apigen.RevokeKeyParams) {
-	if !validCredentialID(credentialID) {
-		invalidParameter(w)
-		return
-	}
-	writeNotImplemented(w)
 }
