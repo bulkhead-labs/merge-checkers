@@ -194,9 +194,11 @@ func (o *OAuth) ExchangeUser(ctx context.Context, code, verifier, redirectURI st
 func readCapped(r io.Reader, max int64) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(r, max+1))
 	if err != nil {
+		clear(data)
 		return nil, err
 	}
 	if int64(len(data)) > max {
+		clear(data)
 		return nil, ErrResponseTooLarge
 	}
 	return data, nil

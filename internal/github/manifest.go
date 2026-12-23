@@ -315,18 +315,120 @@ func hasControlChar(s string) bool {
 
 // SecretBytes is a byte carrier for GitHub App secrets. It never reveals its
 // value through fmt, slog, JSON or text marshaling. Call Clear when done.
+// Clearing is best-effort: Go strings and copies created internally by
+// libraries or the runtime cannot be reliably zeroed; this carrier avoids
+// creating immutable intermediate copies itself.
 type SecretBytes struct {
 	data []byte
 }
 
-// UnmarshalJSON decodes a JSON string into the secret carrier.
+// UnmarshalJSON decodes a JSON string directly into the secret carrier. It
+// avoids decoding through an immutable Go string so the carrier owns the only
+// copy it controls.
 func (s *SecretBytes) UnmarshalJSON(b []byte) error {
-	var str string
-	if err := json.Unmarshal(b, &str); err != nil {
+	data, err := decodeSecretJSONString(b)
+	if err != nil {
 		return err
 	}
-	s.data = []byte(str)
+	clear(s.data)
+	s.data = data
 	return nil
+}
+
+func decodeSecretJSONString(b []byte) ([]byte, error) {
+	b = bytes.TrimSpace(b)
+	if !json.Valid(b) || len(b) < 2 || b[0] != '"' || b[len(b)-1] != '"' {
+		return nil, errors.New("github: secret value must be a JSON string")
+	}
+	out := make([]byte, 0, len(b)-2)
+	for i := 1; i < len(b)-1; i++ {
+		c := b[i]
+		if c == '\\' {
+			i++
+			if i >= len(b)-1 {
+				clear(out)
+				return nil, errors.New("github: secret value has an invalid escape")
+			}
+			switch b[i] {
+			case '"', '\\', '/':
+				out = append(out, b[i])
+			case 'b':
+				out = append(out, '\b')
+			case 'f':
+				out = append(out, '\f')
+			case 'n':
+				out = append(out, '\n')
+			case 'r':
+				out = append(out, '\r')
+			case 't':
+				out = append(out, '\t')
+			case 'u':
+				if i+4 >= len(b)-1 {
+					clear(out)
+					return nil, errors.New("github: secret value has an invalid escape")
+				}
+				r, ok := decodeJSONHex4(b[i+1 : i+5])
+				if !ok {
+					clear(out)
+					return nil, errors.New("github: secret value has an invalid escape")
+				}
+				i += 4
+				if r >= 0xD800 && r <= 0xDBFF {
+					if i+6 < len(b)-1 && b[i+1] == '\\' && b[i+2] == 'u' {
+						low, lowOK := decodeJSONHex4(b[i+3 : i+7])
+						if lowOK && low >= 0xDC00 && low <= 0xDFFF {
+							r = 0x10000 + ((r - 0xD800) << 10) + (low - 0xDC00)
+							i += 6
+						} else {
+							r = utf8.RuneError
+						}
+					} else {
+						r = utf8.RuneError
+					}
+				} else if r >= 0xDC00 && r <= 0xDFFF {
+					r = utf8.RuneError
+				}
+				out = utf8.AppendRune(out, r)
+			default:
+				clear(out)
+				return nil, errors.New("github: secret value has an invalid escape")
+			}
+			continue
+		}
+		if c < utf8.RuneSelf {
+			out = append(out, c)
+			continue
+		}
+		r, size := utf8.DecodeRune(b[i : len(b)-1])
+		if r == utf8.RuneError && size == 1 {
+			out = utf8.AppendRune(out, utf8.RuneError)
+		} else {
+			out = append(out, b[i:i+size]...)
+		}
+		i += size - 1
+	}
+	return out, nil
+}
+
+func decodeJSONHex4(b []byte) (rune, bool) {
+	if len(b) != 4 {
+		return 0, false
+	}
+	var r rune
+	for _, c := range b {
+		r <<= 4
+		switch {
+		case c >= '0' && c <= '9':
+			r |= rune(c - '0')
+		case c >= 'a' && c <= 'f':
+			r |= rune(c - 'a' + 10)
+		case c >= 'A' && c <= 'F':
+			r |= rune(c - 'A' + 10)
+		default:
+			return 0, false
+		}
+	}
+	return r, true
 }
 
 // Bytes returns a copy of the secret bytes.
@@ -497,7 +599,10 @@ func validateConversion(raw *rawManifestConversion) error {
 	if !printableSecretBytes(raw.WebhookSecret, 1, maxManifestSecretLen) {
 		return errors.New("github: app manifest conversion response has an invalid webhook secret")
 	}
-	if err := validateRSAKeyPEM(raw.PEM.Bytes()); err != nil {
+	pemCopy := raw.PEM.Bytes()
+	pemErr := validateRSAKeyPEM(pemCopy)
+	clear(pemCopy)
+	if pemErr != nil {
 		return errors.New("github: app manifest conversion response has an invalid private key")
 	}
 	if !validConversionPermissions(raw.Permissions) {

@@ -188,6 +188,11 @@ func s130StartManifest(t *testing.T, e *s130Env, run *s130Run) s130ManifestFlow 
 	if !strings.HasPrefix(localURL, "http://127.0.0.1:") {
 		t.Fatalf("local manifest URL = %q", localURL)
 	}
+	localParsed, err := url.Parse(localURL)
+	if err != nil || localParsed.Hostname() != "127.0.0.1" || localParsed.Port() == "" {
+		t.Fatalf("local manifest URL = %q", localURL)
+	}
+	callbackOrigin := localParsed.Scheme + "://" + localParsed.Host
 	if !strings.HasPrefix(githubManifestURL, e.env.URL+"/organizations/acme/settings/apps/new?state=") {
 		t.Fatalf("github manifest URL = %q", githubManifestURL)
 	}
@@ -207,6 +212,55 @@ func s130StartManifest(t *testing.T, e *s130Env, run *s130Run) s130ManifestFlow 
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("local manifest form status = %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("local manifest form Cache-Control = %q, want no-store", got)
+	}
+	if got := resp.Header.Get("X-Frame-Options"); got != "DENY" {
+		t.Errorf("local manifest form X-Frame-Options = %q, want DENY", got)
+	}
+	if got := resp.Header.Get("Referrer-Policy"); got != "no-referrer" {
+		t.Errorf("local manifest form Referrer-Policy = %q, want no-referrer", got)
+	}
+	csp := resp.Header.Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'none'", "base-uri 'none'", "frame-ancestors 'none'", "script-src 'nonce-"} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("local manifest form CSP = %q, missing %q", csp, want)
+		}
+	}
+	// Browsers enforce form-action on form-submission redirects, so the form
+	// CSP must allow both the GitHub/ghfake manifest origin it posts to and the
+	// loopback callback origin ghfake redirects to.
+	formAction := ""
+	for _, directive := range strings.Split(csp, ";") {
+		directive = strings.TrimSpace(directive)
+		if strings.HasPrefix(directive, "form-action ") {
+			formAction = strings.TrimSpace(strings.TrimPrefix(directive, "form-action "))
+		}
+	}
+	formActionOrigins := strings.Fields(formAction)
+	hasOrigin := func(origin string) bool {
+		for _, got := range formActionOrigins {
+			if got == origin {
+				return true
+			}
+		}
+		return false
+	}
+	for _, want := range []string{e.env.URL, callbackOrigin} {
+		if !hasOrigin(want) {
+			t.Errorf("local manifest form CSP form-action = %q, missing origin %q", formAction, want)
+		}
+	}
+	if len(formActionOrigins) != 2 {
+		t.Errorf("local manifest form CSP form-action = %q, want exactly the manifest and callback origins", formAction)
+	}
+	nonceMatch := regexp.MustCompile(`<script nonce="([^"]+)">`).FindStringSubmatch(string(page))
+	if nonceMatch == nil {
+		t.Fatalf("local manifest form missing script nonce:\n%s", page)
+	}
+	if !strings.Contains(csp, "script-src 'nonce-"+nonceMatch[1]+"'") {
+		t.Errorf("local manifest form CSP = %q, nonce does not match page nonce %q", csp, nonceMatch[1])
 	}
 	actionMatch := regexp.MustCompile(`action="([^"]*)"`).FindStringSubmatch(string(page))
 	manifestMatch := regexp.MustCompile(`name="manifest" value="([^"]*)"`).FindStringSubmatch(string(page))
@@ -238,6 +292,9 @@ func s130StartManifest(t *testing.T, e *s130Env, run *s130Run) s130ManifestFlow 
 	redirectParsed, err := url.Parse(redirectRaw)
 	if err != nil || redirectParsed.Scheme != "http" || redirectParsed.Hostname() != "127.0.0.1" || redirectParsed.Path != "/manifest/callback" || redirectParsed.Port() == "" {
 		t.Fatalf("manifest redirect_url = %q", redirectRaw)
+	}
+	if got := redirectParsed.Scheme + "://" + redirectParsed.Host; got != callbackOrigin {
+		t.Fatalf("manifest redirect origin = %q, want callback origin %q", got, callbackOrigin)
 	}
 	perms := manifest["default_permissions"].(map[string]any)
 	wantPerms := map[string]string{
@@ -300,6 +357,16 @@ func (f s130ManifestFlow) sendCallback(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("callback status = %d body=%s", resp.StatusCode, body)
+	}
+	for header, want := range map[string]string{
+		"Cache-Control":           "no-store",
+		"X-Frame-Options":         "DENY",
+		"Referrer-Policy":         "no-referrer",
+		"Content-Security-Policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+	} {
+		if got := resp.Header.Get(header); got != want {
+			t.Errorf("callback %s = %q, want %q", header, got, want)
+		}
 	}
 }
 
@@ -517,6 +584,13 @@ func TestS_127_5_InitGithubManifestSealInstallHintAndAdvisory(t *testing.T) {
 	if len(signerOnly) != 0 {
 		t.Error("signer bundle unexpectedly has the webhook secret")
 	}
+	// Cross-identity decryption must fail between the two SOPS bundles.
+	if bundle, err := sopsage.Load(e.secretsDir, secrets.App, e.signerID.Identities); !errors.Is(err, secrets.ErrDecrypt) || bundle != nil {
+		t.Errorf("signer identity decrypted app.sops.yaml: bundle=%v err=%v", bundle, err)
+	}
+	if bundle, err := sopsage.Load(e.secretsDir, secrets.Signer, e.appID.Identities); !errors.Is(err, secrets.ErrDecrypt) || bundle != nil {
+		t.Errorf("app identity decrypted signer.sops.yaml: bundle=%v err=%v", bundle, err)
+	}
 
 	// Advisory report is read-only, includes discovered release branch and main protection.
 	if !strings.Contains(stderr, "advisory_review: read-only protection review") {
@@ -615,6 +689,16 @@ func TestS_127_6_NoAdminFlowAndInstallVerifyRefusals(t *testing.T) {
 			conv := gh.ManifestConversion{ID: a.ID, Slug: a.Slug}
 			if err := verifyInitInstallation(ctx, appClient, &conv, ginst, nil, nil, false, "acme"); err != nil {
 				t.Fatalf("valid installation refused: %v", err)
+			}
+			for _, accountType := range []string{"", "User"} {
+				badAccount := *ginst.Account
+				typ := accountType
+				badAccount.Type = &typ
+				badInstall := *ginst
+				badInstall.Account = &badAccount
+				if err := verifyInitInstallation(ctx, appClient, &conv, &badInstall, nil, nil, false, "acme"); err == nil || !strings.Contains(err.Error(), "not on an organization") {
+					t.Errorf("account type %q: err=%v, want organization refusal", accountType, err)
+				}
 			}
 			return a
 		}
@@ -788,9 +872,9 @@ func TestS_127_7_BadCallbackAndTimeoutConversionFailureAndPartialSeal(t *testing
 		e := s130NewEnv(t, "team", []string{"app"}, false)
 		oldSeal := initGithubSealOne
 		t.Cleanup(func() { initGithubSealOne = oldSeal })
-		initGithubSealOne = func(sealer sopsage.Sealer, svc secrets.Service, values map[string][]byte) error {
+		initGithubSealOne = func(sealer sopsage.Sealer, svc secrets.Service, values map[string][]byte) (bool, error) {
 			if svc == secrets.App {
-				return errors.New("injected app seal failure")
+				return false, errors.New("injected app seal failure")
 			}
 			return oldSeal(sealer, svc, values)
 		}
@@ -809,6 +893,192 @@ func TestS_127_7_BadCallbackAndTimeoutConversionFailureAndPartialSeal(t *testing
 		if _, err := os.Lstat(e.hintPath); !os.IsNotExist(err) {
 			t.Error("hint written after partial seal failure")
 		}
+	})
+
+	t.Run("late seal failures after target creation roll back every created file", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			fail secrets.Service
+			want string
+		}{
+			{"late signer write failure", secrets.Signer, "seal signer secrets"},
+			{"late app write failure", secrets.App, "seal app secrets"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				e := s130NewEnv(t, "team", []string{"app"}, false)
+				oldSeal := initGithubSealOne
+				t.Cleanup(func() { initGithubSealOne = oldSeal })
+				initGithubSealOne = func(sealer sopsage.Sealer, svc secrets.Service, values map[string][]byte) (bool, error) {
+					created, err := oldSeal(sealer, svc, values)
+					if err != nil {
+						return created, err
+					}
+					if svc == tc.fail {
+						return created, errors.New("injected late seal failure after write")
+					}
+					return created, nil
+				}
+				run := s130StartCLI(e.args("--manifest-timeout", "5"))
+				flow := s130StartManifest(t, e, run)
+				flow.sendCallback(t)
+				code := run.waitDone(t, 10*time.Second)
+				if code != 1 || !strings.Contains(run.stderr.String(), tc.want) {
+					t.Errorf("exit=%d stderr=%s", code, run.stderr.String())
+				}
+				for _, name := range []string{secrets.Signer.FileName(), secrets.App.FileName()} {
+					if _, err := os.Lstat(filepath.Join(e.secretsDir, name)); !os.IsNotExist(err) {
+						t.Errorf("late seal failure left %s behind", name)
+					}
+				}
+				if _, err := os.Lstat(e.hintPath); !os.IsNotExist(err) {
+					t.Error("hint written after late seal failure")
+				}
+			})
+		}
+	})
+
+	t.Run("rollback never removes files this run did not create", func(t *testing.T) {
+		t.Run("pre-write seal failure keeps a concurrent signer file", func(t *testing.T) {
+			e := s130NewEnv(t, "team", []string{"app"}, false)
+			oldSeal := initGithubSealOne
+			t.Cleanup(func() { initGithubSealOne = oldSeal })
+			concurrentPath := filepath.Join(e.secretsDir, secrets.Signer.FileName())
+			initGithubSealOne = func(sealer sopsage.Sealer, svc secrets.Service, values map[string][]byte) (bool, error) {
+				if svc == secrets.Signer {
+					if err := os.MkdirAll(e.secretsDir, 0o700); err != nil {
+						return false, err
+					}
+					if err := os.WriteFile(concurrentPath, []byte("concurrent-operator-file"), 0o600); err != nil {
+						return false, err
+					}
+				}
+				return false, errors.New("injected pre-write seal failure")
+			}
+			run := s130StartCLI(e.args("--manifest-timeout", "5"))
+			flow := s130StartManifest(t, e, run)
+			flow.sendCallback(t)
+			code := run.waitDone(t, 10*time.Second)
+			if code != 1 || !strings.Contains(run.stderr.String(), "seal signer secrets") {
+				t.Errorf("exit=%d stderr=%s", code, run.stderr.String())
+			}
+			got, err := os.ReadFile(concurrentPath)
+			if err != nil || string(got) != "concurrent-operator-file" {
+				t.Errorf("rollback removed or changed the concurrent signer file: got=%q err=%v", got, err)
+			}
+			if _, err := os.Lstat(filepath.Join(e.secretsDir, secrets.App.FileName())); !os.IsNotExist(err) {
+				t.Error("app secret written after signer seal failure")
+			}
+		})
+
+		t.Run("app seal failure keeps a concurrent app file and removes only this run's signer file", func(t *testing.T) {
+			e := s130NewEnv(t, "team", []string{"app"}, false)
+			oldSeal := initGithubSealOne
+			t.Cleanup(func() { initGithubSealOne = oldSeal })
+			concurrentApp := filepath.Join(e.secretsDir, secrets.App.FileName())
+			initGithubSealOne = func(sealer sopsage.Sealer, svc secrets.Service, values map[string][]byte) (bool, error) {
+				if svc == secrets.App {
+					if err := os.WriteFile(concurrentApp, []byte("concurrent-app-file"), 0o600); err != nil {
+						return false, err
+					}
+					return false, errors.New("injected app seal failure")
+				}
+				return oldSeal(sealer, svc, values)
+			}
+			run := s130StartCLI(e.args("--manifest-timeout", "5"))
+			flow := s130StartManifest(t, e, run)
+			flow.sendCallback(t)
+			code := run.waitDone(t, 10*time.Second)
+			if code != 1 || !strings.Contains(run.stderr.String(), "seal app secrets") {
+				t.Errorf("exit=%d stderr=%s", code, run.stderr.String())
+			}
+			got, err := os.ReadFile(concurrentApp)
+			if err != nil || string(got) != "concurrent-app-file" {
+				t.Errorf("rollback removed or changed the concurrent app file: got=%q err=%v", got, err)
+			}
+			if _, err := os.Lstat(filepath.Join(e.secretsDir, secrets.Signer.FileName())); !os.IsNotExist(err) {
+				t.Error("rollback left the signer file created by this run behind")
+			}
+		})
+
+		t.Run("app seal failure keeps a concurrently replaced signer file", func(t *testing.T) {
+			e := s130NewEnv(t, "team", []string{"app"}, false)
+			oldSeal := initGithubSealOne
+			t.Cleanup(func() { initGithubSealOne = oldSeal })
+			signerPath := filepath.Join(e.secretsDir, secrets.Signer.FileName())
+			initGithubSealOne = func(sealer sopsage.Sealer, svc secrets.Service, values map[string][]byte) (bool, error) {
+				if svc == secrets.App {
+					tmp := filepath.Join(e.secretsDir, ".concurrent.tmp")
+					if err := os.WriteFile(tmp, []byte("concurrent-replacement"), 0o600); err != nil {
+						return false, err
+					}
+					if err := os.Rename(tmp, signerPath); err != nil {
+						return false, err
+					}
+					return false, errors.New("injected app seal failure")
+				}
+				return oldSeal(sealer, svc, values)
+			}
+			run := s130StartCLI(e.args("--manifest-timeout", "5"))
+			flow := s130StartManifest(t, e, run)
+			flow.sendCallback(t)
+			code := run.waitDone(t, 10*time.Second)
+			if code != 1 || !strings.Contains(run.stderr.String(), "seal app secrets") {
+				t.Errorf("exit=%d stderr=%s", code, run.stderr.String())
+			}
+			got, err := os.ReadFile(signerPath)
+			if err != nil || string(got) != "concurrent-replacement" {
+				t.Errorf("rollback removed or changed the concurrently replaced signer file: got=%q err=%v", got, err)
+			}
+		})
+	})
+
+	t.Run("existing secrets directory must be private and owned by the user", func(t *testing.T) {
+		for _, mode := range []os.FileMode{0o755, 0o770} {
+			e := s130NewEnv(t, "team", []string{"app"}, false)
+			if err := os.MkdirAll(e.secretsDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(e.secretsDir, mode); err != nil {
+				t.Fatal(err)
+			}
+			var out, errOut bytes.Buffer
+			code := run(append([]string{"init", "github"}, e.args("--manifest-timeout", "1")...), &out, &errOut)
+			if code != 1 || out.Len() != 0 || !strings.Contains(errOut.String(), "mode 0700") {
+				t.Errorf("secrets dir mode %o: code=%d out=%q err=%q", mode, code, out.String(), errOut.String())
+			}
+			if strings.Contains(errOut.String(), "manifest_url=") {
+				t.Errorf("secrets dir mode %o: flow started despite refusal", mode)
+			}
+			for _, name := range []string{secrets.Signer.FileName(), secrets.App.FileName()} {
+				if _, err := os.Lstat(filepath.Join(e.secretsDir, name)); !os.IsNotExist(err) {
+					t.Errorf("secrets dir mode %o: wrote %s", mode, name)
+				}
+			}
+		}
+		// Unprivileged tests cannot chown to a different uid, so inject a
+		// mismatched effective uid to cover the owner refusal.
+		t.Run("owner mismatch is refused", func(t *testing.T) {
+			e := s130NewEnv(t, "team", []string{"app"}, false)
+			if err := os.MkdirAll(e.secretsDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			oldEuid := initGithubEuid
+			t.Cleanup(func() { initGithubEuid = oldEuid })
+			initGithubEuid = func() int { return os.Geteuid() + 1 }
+			var out, errOut bytes.Buffer
+			code := run(append([]string{"init", "github"}, e.args("--manifest-timeout", "1")...), &out, &errOut)
+			if code != 1 || out.Len() != 0 || !strings.Contains(errOut.String(), "owned by the current user") {
+				t.Errorf("secrets dir owner mismatch: code=%d out=%q err=%q", code, out.String(), errOut.String())
+			}
+			if strings.Contains(errOut.String(), "manifest_url=") {
+				t.Error("secrets dir owner mismatch: flow started despite refusal")
+			}
+			for _, name := range []string{secrets.Signer.FileName(), secrets.App.FileName()} {
+				if _, err := os.Lstat(filepath.Join(e.secretsDir, name)); !os.IsNotExist(err) {
+					t.Errorf("secrets dir owner mismatch: wrote %s", name)
+				}
+			}
+		})
 	})
 
 	t.Run("existing or partial secrets files are refused before the flow", func(t *testing.T) {

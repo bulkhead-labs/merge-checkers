@@ -1010,3 +1010,35 @@ func TestS_20_5_NoPlaintextKeyInStateOrEnv(t *testing.T) {
 		t.Fatalf("walk state: %v", err)
 	}
 }
+
+func TestSealerCreateIsCreateOnly(t *testing.T) {
+	dir := t.TempDir()
+	id := sopsagetest.NewIdentity(t)
+	sealer := sopsagetest.Sealer(dir, id)
+	created, err := sealer.Create(secrets.Signer, map[string][]byte{secrets.AppPrivateKey: []byte(marker)})
+	if err != nil || !created {
+		t.Fatalf("Create new file: created=%v err=%v", created, err)
+	}
+	path := filepath.Join(dir, secrets.Signer.FileName())
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Same-identity Create must refuse instead of decrypting and replacing.
+	created, err = sealer.Create(secrets.Signer, map[string][]byte{secrets.AppPrivateKey: []byte(secondMarker)})
+	if !errors.Is(err, secrets.ErrExists) || created {
+		t.Fatalf("Create existing file: created=%v err=%v, want ErrExists", created, err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Error("Create modified an existing SOPS file")
+	}
+	bundle := sopsagetest.Load(t, dir, secrets.Signer, id)
+	got, err := bundle.Bytes(secrets.AppPrivateKey)
+	if err != nil || string(got) != marker {
+		t.Errorf("existing value = %q err=%v, want original marker", got, err)
+	}
+}

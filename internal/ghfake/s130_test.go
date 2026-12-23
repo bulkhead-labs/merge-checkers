@@ -90,6 +90,16 @@ func TestS_127_5_GhfakeManifestRegistrationAndConversion(t *testing.T) {
 	if res.Status != http.StatusOK || !strings.Contains(string(res.Body), `method="post"`) || !strings.Contains(string(res.Body), s130ManifestState) {
 		t.Fatalf("manifest page = %d %s", res.Status, res.Body)
 	}
+	for header, want := range map[string]string{
+		"Cache-Control":           "no-store",
+		"X-Frame-Options":         "DENY",
+		"Referrer-Policy":         "no-referrer",
+		"Content-Security-Policy": "default-src 'none'; form-action 'self' http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:*",
+	} {
+		if got := res.Header.Get(header); got != want {
+			t.Errorf("manifest page %s = %q, want %q", header, got, want)
+		}
+	}
 	if got := doHTTP(t, "GET", env.URL+"/organizations/acme/settings/apps/new", nil, nil).Status; got != http.StatusBadRequest {
 		t.Errorf("manifest GET without state = %d, want 400", got)
 	}
@@ -117,13 +127,21 @@ func TestS_127_5_GhfakeManifestRegistrationAndConversion(t *testing.T) {
 			t.Errorf("invalid manifest %s status = %d, want 422; body=%s", name, status, body)
 		}
 	}
-	// A mismatched hidden state is refused.
+	// The query state is authoritative; a supplied hidden state must be one
+	// matching value, while forms without the hidden field remain valid.
 	data, _ := json.Marshal(s130ManifestForm())
-	status, _, _ := s130PostForm(t, env.URL+"/organizations/acme/settings/apps/new?state="+s130ManifestState, url.Values{
-		"manifest": {string(data)}, "state": {"wrong-state"},
-	})
-	if status != http.StatusBadRequest {
-		t.Errorf("mismatched form state status = %d, want 400", status)
+	for name, form := range map[string]url.Values{
+		"mismatched hidden state": {"manifest": {string(data)}, "state": {"wrong-state"}},
+		"empty hidden state":      {"manifest": {string(data)}, "state": {""}},
+		"duplicate hidden state":  {"manifest": {string(data)}, "state": {s130ManifestState, s130ManifestState}},
+	} {
+		status, _, _ := s130PostForm(t, env.URL+"/organizations/acme/settings/apps/new?state="+s130ManifestState, form)
+		if status != http.StatusBadRequest {
+			t.Errorf("%s status = %d, want 400", name, status)
+		}
+	}
+	if got := doHTTP(t, "GET", env.URL+"/organizations/acme/settings/apps/new?state="+s130ManifestState+"&state=other", nil, nil).Status; got != http.StatusBadRequest {
+		t.Errorf("duplicate query state status = %d, want 400", got)
 	}
 
 	code, _ := s130ManifestCode(t, env, s130ManifestForm(), s130ManifestState)

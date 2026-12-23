@@ -146,6 +146,7 @@ func writeManifestHTMLPage(w http.ResponseWriter, status int, body string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.WriteHeader(status)
 	_, _ = w.Write([]byte(body))
 }
@@ -166,15 +167,21 @@ func (f *Fake) handleManifestNew(w http.ResponseWriter, r *http.Request) {
 		writeManifestErrorPage(w, http.StatusNotFound, "Organization not found.")
 		return
 	}
-	state := r.URL.Query().Get("state")
-	if state == "" || len(state) > oauthMaxStateLen || containsControlChar(state) {
+	stateValues := r.URL.Query()["state"]
+	if len(stateValues) != 1 || stateValues[0] == "" || len(stateValues[0]) > oauthMaxStateLen || containsControlChar(stateValues[0]) {
 		writeManifestErrorPage(w, http.StatusBadRequest, "Invalid state parameter.")
 		return
 	}
+	state := stateValues[0]
 	switch r.Method {
 	case http.MethodGet:
 		action := r.URL.Path + "?state=" + url.QueryEscape(state)
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; form-action 'self'")
+		// The form posts to ghfake and ghfake answers with a 302 to the
+		// manifest's validated loopback redirect_url (unknown until the form is
+		// submitted). Browsers enforce form-action on form-submission redirects
+		// too, so allow loopback origins on any port. CSP host-sources have no
+		// IPv6 literal form in Chromium, so ::1 callbacks are not listed.
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; form-action 'self' http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:*")
 		writeManifestHTMLPage(w, http.StatusOK, renderTemplate(manifestPageTemplate, struct {
 			Org      string
 			Action   string
@@ -200,9 +207,15 @@ func (f *Fake) handleManifestPost(w http.ResponseWriter, r *http.Request, org, s
 		writeManifestErrorPage(w, http.StatusBadRequest, "Invalid form body.")
 		return
 	}
-	if formState := r.PostForm.Get("state"); formState != "" && !constantTimeEqual(formState, state) {
-		writeManifestErrorPage(w, http.StatusBadRequest, "Invalid state parameter.")
-		return
+	// The query state was validated above and is authoritative. The manifest
+	// page also renders a hidden state field; when the form supplies it, it
+	// must be exactly one matching value. Forms without the hidden field (for
+	// example the CLI loopback form posting only the manifest) remain valid.
+	if formStates, ok := r.PostForm["state"]; ok {
+		if len(formStates) != 1 || !constantTimeEqual(formStates[0], state) {
+			writeManifestErrorPage(w, http.StatusBadRequest, "Invalid state parameter.")
+			return
+		}
 	}
 	rawManifest := r.PostForm.Get("manifest")
 	if rawManifest == "" || len(rawManifest) > 64<<10 {
