@@ -1063,6 +1063,38 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /policy:
+    get:
+      operationId: getPolicy
+      summary: Get the org's current verified policy
+      description: |
+        Returns the latest verified policy.version event as the policy
+        document, its content hash (policy_hash) and that event's seq
+        (policy_seq). The fact is verified inside one read-only transaction;
+        a missing or tampered fact is 500 chain_invalid, and an org with no
+        policy.version is 404 not_found. Responses are Cache-Control: no-store.
+      security:
+        - bearer: [read]
+        - session: []
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - not_found
+        - chain_invalid
+        - internal
+      responses:
+        '200':
+          description: The org's latest verified policy, content hash and event seq.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyView'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
 components:
   securitySchemes:
     bearer:
@@ -2319,7 +2351,8 @@ components:
         allow_synced_passkeys:
           type: boolean
         aaguids:
-          type: array
+          type: [array, 'null']
+          description: Optional credential AAGUID allowlist; stored policies may serialize an empty allowlist as null.
           items:
             type: string
         request_ttl_seconds:
@@ -2392,6 +2425,23 @@ components:
           additionalProperties:
             $ref: '#/components/schemas/PolicyModelEndpoint'
           description: Optional model endpoints referenced by LLM checks; omitted when empty so existing policy hashes stay unchanged.
+    PolicyView:
+      type: object
+      description: The org's current verified policy with its content hash and policy.version event seq.
+      required:
+        - policy
+        - policy_hash
+        - policy_seq
+      properties:
+        policy:
+          $ref: '#/components/schemas/PolicyDocument'
+        policy_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        policy_seq:
+          type: integer
+          format: int64
+          minimum: 1
     PolicyChangeAction:
       type: object
       required:

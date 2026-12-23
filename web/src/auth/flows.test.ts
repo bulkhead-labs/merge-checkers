@@ -21,6 +21,8 @@ import {
   freshAssertionForDigest,
   httpAuthorizeUrl,
   loadHoldsPage,
+  loadPolicy,
+  loadPolicyProposals,
   loadPRDetailContent,
   loadProposal,
   loadReleaseRequest,
@@ -471,6 +473,80 @@ function releaseRequestFixture(overrides: Partial<ReleaseRequest> = {}): Release
     ...overrides,
   };
 }
+
+describe("S-125-2 policy read flows", () => {
+  const policyView = {
+    policy_hash: "a".repeat(64),
+    policy_seq: 4,
+    policy: {
+      checks: [{ id: "ci-workflow-edits", mode: "required", weight: 1, class_weights: null }],
+      thresholds: {
+        ordinary: { hold: 1, pass: 1 },
+        sensitive: { hold: 1, pass: 1 },
+        privileged: { hold: 1, pass: 1 },
+      },
+      release: {
+        required: 1,
+        approvers: ["per_" + "1".repeat(32)],
+        allow_initiators: false,
+        allow_synced_passkeys: false,
+        aaguids: null,
+      },
+    },
+  };
+
+  it("loads the verified policy and treats 404 as no policy yet", async () => {
+    const urls: string[] = [];
+    const client = new ApiClient({
+      fetch: (async (url: string) => {
+        urls.push(url);
+        return jsonResponse(policyView);
+      }) as unknown as typeof fetch,
+    });
+    expect(await loadPolicy(client)).toEqual(policyView);
+    expect(urls).toEqual(["/v1/policy"]);
+
+    const missing = new ApiClient({
+      fetch: (async () => problemResponse(404, "not_found")) as unknown as typeof fetch,
+    });
+    expect(await loadPolicy(missing)).toBeNull();
+
+    for (const [status, code] of [
+      [401, "unauthenticated"],
+      [500, "internal"],
+    ] as const) {
+      const failing = new ApiClient({
+        fetch: (async () => problemResponse(status, code, "nope")) as unknown as typeof fetch,
+      });
+      await expect(loadPolicy(failing)).rejects.toMatchObject({ status, code });
+    }
+  });
+
+  it("loads proposals newest first with cursor pagination and propagates errors", async () => {
+    const urls: string[] = [];
+    const client = new ApiClient({
+      fetch: (async (url: string) => {
+        urls.push(url);
+        if (url === "/v1/proposals") {
+          return jsonResponse({ items: [{ proposal_id: "prp_" + "b".repeat(32) }], next_cursor: "cur1" });
+        }
+        return jsonResponse({ items: [], next_cursor: null });
+      }) as unknown as typeof fetch,
+    });
+    const first = await loadPolicyProposals(client);
+    expect(first.items).toHaveLength(1);
+    expect(first.nextCursor).toBe("cur1");
+    const second = await loadPolicyProposals(client, "cur1");
+    expect(second.items).toEqual([]);
+    expect(second.nextCursor).toBeNull();
+    expect(urls).toEqual(["/v1/proposals", "/v1/proposals?cursor=cur1"]);
+
+    const failing = new ApiClient({
+      fetch: (async () => problemResponse(401, "unauthenticated")) as unknown as typeof fetch,
+    });
+    await expect(loadPolicyProposals(failing)).rejects.toMatchObject({ status: 401 });
+  });
+});
 
 describe("S-59-1 release screens data flows", () => {
   it("loads held PRs with status=held and cursor pagination", async () => {

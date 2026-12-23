@@ -2,9 +2,10 @@
 
 The REST API is served under `/v1`, defined first in `api/openapi.yaml`
 (OpenAPI 3.1) and generated with oapi-codegen v2.9.0. This document covers the
-full M2 `/v1` contract (23 operations). Twenty-one are backed (#55, #54, #56,
-#58, #59): the five read operations `streamEvents` (the SSE stream and its JSON
-page form), `listPRs`, `getPR`, `getPRContent` and `getDecision`; discoverable WebAuthn
+full M2 `/v1` contract (24 operations). Twenty-two are backed (#55, #54, #56,
+#58, #59, #125): the six read operations `streamEvents` (the SSE stream and its
+JSON page form), `listPRs`, `getPR`, `getPRContent`, `getDecision` and
+`getPolicy`; discoverable WebAuthn
 sign-in (`beginSignIn`, `finishSignIn`) and browser sessions (`getSession`,
 `endSession`); the four public enrollment operations (`beginEnrollGitHubLink`,
 `finishEnrollGitHubLink`, `redeemEnrollInvite`, `finishEnroll`); `listKeys`;
@@ -140,7 +141,7 @@ request gets `401`. Expiry behaves the same way.
 There are exactly two token scopes:
 
 - `read`: read operations, including event stream/page, PR content, decision,
-  key list, release request and proposal reads.
+  policy, key list, release request and proposal reads.
 - `propose`: `read` plus proposing changes (`createReleaseRequest` and
   `createProposal`). Starting a proposal or release request changes no gate
   state. No token scope can release, approve, revoke a key, enroll a key or
@@ -192,6 +193,7 @@ no service methods and mutate nothing.
 | `getPR` | GET `/prs/{owner}/{repo}/{number}` | read | backed |
 | `getPRContent` | GET `/prs/{owner}/{repo}/{number}/content` | read | backed (#59) |
 | `getDecision` | GET `/decisions/{decision_id}` | read | backed |
+| `getPolicy` | GET `/policy` | read | backed (#125) |
 | `beginSignIn` | POST `/auth/sign-in/begin` | none | backed (#55) |
 | `finishSignIn` | POST `/auth/sign-in/finish` | none | backed (#55) |
 | `getSession` | GET `/session` | session | backed (#55) |
@@ -243,7 +245,7 @@ string an agent can act on:
 | `too_many_streams` | 503 | concurrent stream cap reached (`Retry-After` set) |
 | `not_implemented` | 501 | declared operation not backed yet (stub) |
 | `internal` | 500 | internal failure |
-| `chain_invalid` | 500 or terminal SSE error event | a stored event row failed hash-chain verification, or a verified PR content fact/manifest/blob is missing, mismatched or tampered |
+| `chain_invalid` | 500 or terminal SSE error event | a stored event row failed hash-chain verification, or a verified PR content fact/manifest/blob or policy fact is missing, mismatched or tampered |
 
 Every operation declares the applicable codes in `x-mc-error-codes`, a subset
 of the `Problem.code` enum; tests check consistency with credentials, path
@@ -323,9 +325,9 @@ negotiated.
 ## M2 operations (backed operations and remaining stubs)
 
 Sign-in and session (#55), the four public enrollment operations (#54), the
-three release-request operations (#56), the four proposal operations (#58) and
-`listKeys`/`getPRContent` (#59) are backed; `createEnrollInvite` and `revokeKey`
-are still unbacked stubs. Every non-GET operation
+three release-request operations (#56), the four proposal operations (#58),
+`listKeys`/`getPRContent` (#59) and `getPolicy` (#125) are backed;
+`createEnrollInvite` and `revokeKey` are still unbacked stubs. Every non-GET operation
 declares the optional `Idempotency-Key` header and validates it. On the create
 and request operations, replaying a key with the same body returns the same
 resource, and the same key with a different body is `409 conflict`.
@@ -613,7 +615,11 @@ screen.
 `release.aaguids` entries are compared exactly and case-sensitively against
 the credential's 32-lowercase-hex AAGUID (`credential.enrolled.aaguid`);
 operators must write MDS3's hyphenated UUIDs in 32-lowercase-hex form, and
-UUID-form or uppercase entries never match and fail closed. `PolicyDocument`
+UUID-form or uppercase entries never match and fail closed. In
+`api/openapi.yaml` `PolicyReleaseRule.aaguids` is `type: [array, 'null']` to
+match stored policy JSON, which serializes a nil allowlist as `null`; the
+generated Go and TypeScript types accept `null` and the UI treats it as `[]`.
+`PolicyDocument`
 also carries the optional `governance` block (`admins`, `admin_quorum`,
 `enrollment_delay_seconds`, `change_delay_seconds`). `engine.Policy` carries
 that optional `governance` block itself; `omitempty` on the whole block keeps
@@ -827,6 +833,31 @@ paths.
   from the latest verified `signer.settled` fact; its `seq` is that event's
   sequence. Verdicts join `runs` on `run_id` (null when there is no matching
   run row). A row that fails verification is `500 chain_invalid`.
+
+### `GET /v1/policy` (`getPolicy`)
+
+- Read operation accepting `read` bearer or session, with no request
+  parameters, returning the org's current verified policy. Responses are
+  `Cache-Control: no-store`.
+- Body: `PolicyView = {policy: PolicyDocument, policy_hash, policy_seq}`.
+  `policy` is the latest verified `policy.version` payload, `policy_hash` is
+  its content hash (`^[0-9a-f]{64}$`) and `policy_seq` is that event's
+  sequence (int64 `>= 1`). The hash is recomputed from the payload and
+  checked against the event subject; the row hash, writer, envelope and
+  strict payload are verified inside one `REPEATABLE READ, READ ONLY`
+  transaction after the caller's credential is revalidated. The read appends
+  no events and no new tables, events or migrations are added;
+  `facts.LatestPolicyWithSeq` exposes the seq while `facts.LatestPolicy`
+  keeps its existing signature.
+- Errors: missing, malformed, unknown, expired or revoked credentials are
+  handled by the shared credential gate; an org with no `policy.version` is
+  `404 not_found`; any tampered, mismatched or unverified policy fact is
+  `500 chain_invalid`; other failures are `500 internal`.
+- `x-mc-error-codes`: `unauthenticated`, `insufficient_scope`, `not_found`,
+  `chain_invalid`, `internal`.
+- The UI `/policy` read view shows all sections, policy hash/seq and the
+  existing proposals list (linking to `/proposals/{proposal_id}`); prompts
+  and base URLs are rendered as plain text only.
 
 ### Index and queries
 

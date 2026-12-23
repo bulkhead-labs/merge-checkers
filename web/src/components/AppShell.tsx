@@ -21,6 +21,7 @@ export function AppShell({ session, children, onSignOut, signOutBusy = false }: 
         {session ? (
           <nav className="app-nav" aria-label="Primary">
             <Link to="/holds">Holds</Link>
+            <Link to="/policy">Policy</Link>
             <Link to="/keys">My keys</Link>
             <span className="signed-in-user" data-testid={TEST_IDS.signedInUser}>
               {login}

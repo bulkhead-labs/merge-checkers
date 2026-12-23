@@ -5,10 +5,12 @@ import {
   type EnrollGitHubFinishResponse,
   type EnrollRedeemResponse,
   type EnrollRegisterResponse,
+  type PolicyView,
   type PRContent,
   type PRDetail,
   type PRSummary,
   type Proposal,
+  type ProposalSummary,
   type ReleaseRequest,
   type Session,
   type WebAuthnAssertion,
@@ -331,6 +333,36 @@ export async function loadHoldsPage(client: ApiClient, cursor?: string): Promise
     return { items: page.items, nextCursor: page.next_cursor ?? null };
   } catch (error) {
     throw toFlowError(error, "Could not load held pull requests.");
+  }
+}
+
+/** Loads the current verified policy; a 404 means the org has no policy yet. */
+export async function loadPolicy(client: ApiClient): Promise<PolicyView | null> {
+  try {
+    return await client.get("/policy");
+  } catch (error) {
+    if (error instanceof ProblemError && error.status === 404) {
+      return null;
+    }
+    throw toFlowError(error, "Could not load the current policy.");
+  }
+}
+
+export interface PolicyProposalsPageResult {
+  items: ProposalSummary[];
+  nextCursor: string | null;
+}
+
+/** Loads one page of proposals, newest first. */
+export async function loadPolicyProposals(
+  client: ApiClient,
+  cursor?: string,
+): Promise<PolicyProposalsPageResult> {
+  try {
+    const page = await client.get("/proposals", cursor ? { query: { cursor } } : undefined);
+    return { items: page.items, nextCursor: page.next_cursor ?? null };
+  } catch (error) {
+    throw toFlowError(error, "Could not load policy proposals.");
   }
 }
 

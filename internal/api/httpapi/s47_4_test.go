@@ -73,6 +73,7 @@ func TestS_47_4_NoScopedTokenCanReleaseApproveEnrollOrChangeSettings(t *testing.
 		"GetPR":                  {http.MethodGet, "/v1/prs/acme/app/1"},
 		"GetPRContent":           {http.MethodGet, "/v1/prs/acme/app/1/content"},
 		"GetDecision":            {http.MethodGet, "/v1/decisions/" + decisionID},
+		"GetPolicy":              {http.MethodGet, "/v1/policy"},
 		"BeginSignIn":            {http.MethodPost, "/v1/auth/sign-in/begin"},
 		"FinishSignIn":           {http.MethodPost, "/v1/auth/sign-in/finish"},
 		"GetSession":             {http.MethodGet, "/v1/session"},
@@ -94,8 +95,8 @@ func TestS_47_4_NoScopedTokenCanReleaseApproveEnrollOrChangeSettings(t *testing.
 	}
 
 	table := api.OperationScopes()
-	if len(table) != 23 || len(requests) != 23 {
-		t.Fatalf("credential table=%d, request table=%d, want 23", len(table), len(requests))
+	if len(table) != 24 || len(requests) != 24 {
+		t.Fatalf("credential table=%d, request table=%d, want 24", len(table), len(requests))
 	}
 	for name, op := range table {
 		req, ok := requests[name]

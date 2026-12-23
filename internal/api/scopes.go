@@ -139,6 +139,14 @@ var operationScopes = map[string]Operation{
 		Session:     true,
 		Implemented: true,
 	},
+	"GetPolicy": {
+		ID:          "getPolicy",
+		Method:      http.MethodGet,
+		Path:        "/v1/policy",
+		BearerScope: ScopeRead,
+		Session:     true,
+		Implemented: true,
+	},
 	"BeginSignIn": {
 		ID:          "beginSignIn",
 		Method:      http.MethodPost,

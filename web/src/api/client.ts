@@ -34,6 +34,14 @@ export type ProposalSummary = components["schemas"]["ProposalSummary"];
 export type ProposalAction = components["schemas"]["ProposalAction"];
 export type Approval = components["schemas"]["Approval"];
 export type QuorumState = components["schemas"]["QuorumState"];
+export type PolicyView = components["schemas"]["PolicyView"];
+export type PolicyDocument = components["schemas"]["PolicyDocument"];
+export type PolicyCheck = components["schemas"]["PolicyCheck"];
+export type PolicyLLMCheck = components["schemas"]["PolicyLLMCheck"];
+export type PolicyModelEndpoint = components["schemas"]["PolicyModelEndpoint"];
+export type PolicyThresholds = components["schemas"]["PolicyThresholds"];
+export type PolicyReleaseRule = components["schemas"]["PolicyReleaseRule"];
+export type PolicyGovernance = components["schemas"]["PolicyGovernance"];
 
 export class ProblemError extends Error {
   readonly status: number;

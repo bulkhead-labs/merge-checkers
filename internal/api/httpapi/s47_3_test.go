@@ -90,6 +90,7 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 		"GetPR":                  {http.MethodGet, "/v1/prs/acme/app/1", ""},
 		"GetPRContent":           {http.MethodGet, "/v1/prs/acme/app/1/content", ""},
 		"GetDecision":            {http.MethodGet, "/v1/decisions/" + decisionID, ""},
+		"GetPolicy":              {http.MethodGet, "/v1/policy", ""},
 		"BeginSignIn":            {http.MethodPost, "/v1/auth/sign-in/begin", ""},
 		"FinishSignIn":           {http.MethodPost, "/v1/auth/sign-in/finish", ""},
 		"GetSession":             {http.MethodGet, "/v1/session", ""},
@@ -112,8 +113,8 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 
 	iface := reflect.TypeOf((*apigen.ServerInterface)(nil)).Elem()
 	table := api.OperationScopes()
-	if iface.NumMethod() != 23 || len(table) != 23 || len(requests) != 23 {
-		t.Fatalf("ServerInterface=%d, credential table=%d, request table=%d; want 23 each", iface.NumMethod(), len(table), len(requests))
+	if iface.NumMethod() != 24 || len(table) != 24 || len(requests) != 24 {
+		t.Fatalf("ServerInterface=%d, credential table=%d, request table=%d; want 24 each", iface.NumMethod(), len(table), len(requests))
 	}
 	for i := 0; i < iface.NumMethod(); i++ {
 		name := iface.Method(i).Name

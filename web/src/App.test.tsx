@@ -79,6 +79,11 @@ describe("S-59-1 app shell and public/protected routing", () => {
     expect(holds).toContain("Loading held pull requests");
     expect(holds).not.toContain("not-built");
 
+    const policy = renderToStaticMarkup(<App initialPath="/policy" initialSession={session} />);
+    expect(policy).toContain('data-testid="policy"');
+    expect(policy).toContain("Loading policy");
+    expect(policy).not.toContain("not-built");
+
     const pr = renderToStaticMarkup(<App initialPath="/prs/acme/app/1" initialSession={session} />);
     expect(pr).toContain('data-testid="pr-detail"');
     expect(pr).toContain("Loading pull request");
@@ -99,10 +104,12 @@ describe("S-59-1 app shell and public/protected routing", () => {
     expect(proposal).not.toContain("not-built");
   });
 
-  it("shows the Holds navigation link and redirects home to /holds", () => {
+  it("shows the Holds and Policy navigation links and redirects home to /holds", () => {
     const html = renderToStaticMarkup(<App initialPath="/keys" initialSession={session} />);
     expect(html).toContain('href="/holds"');
     expect(html).toContain("Holds");
+    expect(html).toContain('href="/policy"');
+    expect(html).toContain("Policy");
     const home = renderToStaticMarkup(<App initialPath="/" initialSession={session} />);
     expect(home).toContain("Redirecting…");
   });

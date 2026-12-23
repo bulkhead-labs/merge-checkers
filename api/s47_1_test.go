@@ -21,6 +21,7 @@ var s471Expected = map[string]s471Op{
 	"getPR":        {"get", "/prs/{owner}/{repo}/{number}", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "not_found", "chain_invalid", "internal"}},
 	"getPRContent": {"get", "/prs/{owner}/{repo}/{number}/content", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "not_found", "chain_invalid", "internal"}},
 	"getDecision":  {"get", "/decisions/{decision_id}", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "not_found", "chain_invalid", "internal"}},
+	"getPolicy":    {"get", "/policy", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "not_found", "chain_invalid", "internal"}},
 	"beginSignIn":  {"post", "/auth/sign-in/begin", "none", false, []string{"invalid_parameter", "internal"}},
 	"finishSignIn": {"post", "/auth/sign-in/finish", "none", false, []string{"unauthenticated", "invalid_parameter", "internal"}},
 	"getSession":   {"get", "/session", "session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "internal"}},

@@ -20,6 +20,13 @@ import (
 
 // LatestPolicy loads and verifies the org's latest policy.version event.
 func LatestPolicy(ctx context.Context, tx pgx.Tx, org string) (engine.Policy, string, error) {
+	policy, hash, _, err := LatestPolicyWithSeq(ctx, tx, org)
+	return policy, hash, err
+}
+
+// LatestPolicyWithSeq is LatestPolicy and also returns the event seq of the
+// verified policy.version row.
+func LatestPolicyWithSeq(ctx context.Context, tx pgx.Tx, org string) (engine.Policy, string, int64, error) {
 	q := queries.New(tx)
 	policyRow, err := q.LatestEventByType(ctx, queries.LatestEventByTypeParams{
 		OrgID: org,
@@ -27,21 +34,24 @@ func LatestPolicy(ctx context.Context, tx pgx.Tx, org string) (engine.Policy, st
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return engine.Policy{}, "", fmt.Errorf("policy.version for org %q: %w", org, ErrNotFound)
+			return engine.Policy{}, "", 0, fmt.Errorf("policy.version for org %q: %w", org, ErrNotFound)
 		}
-		return engine.Policy{}, "", fmt.Errorf("facts: load policy.version: %w", err)
+		return engine.Policy{}, "", 0, fmt.Errorf("facts: load policy.version: %w", err)
 	}
 	if err := verifyRow(policyRow, org, TypePolicyVersion, "", WriterApp); err != nil {
-		return engine.Policy{}, "", fmt.Errorf("facts: policy.version seq %d: %w", policyRow.Seq, err)
+		return engine.Policy{}, "", 0, fmt.Errorf("facts: policy.version seq %d: %w", policyRow.Seq, err)
 	}
 	var pv PolicyVersion
 	if err := decodePayload(policyRow.Body, []string{"policy"}, &pv); err != nil {
-		return engine.Policy{}, "", fmt.Errorf("%w: facts: policy.version seq %d payload: %v", ErrInvalid, policyRow.Seq, err)
+		return engine.Policy{}, "", 0, fmt.Errorf("%w: facts: policy.version seq %d payload: %v", ErrInvalid, policyRow.Seq, err)
 	}
 	if got := engine.HashPolicy(pv.Policy); got == "" || got != policyRow.Subject {
-		return engine.Policy{}, "", fmt.Errorf("%w: facts: policy.version seq %d payload hash does not match subject", ErrInvalid, policyRow.Seq)
+		return engine.Policy{}, "", 0, fmt.Errorf("%w: facts: policy.version seq %d payload hash does not match subject", ErrInvalid, policyRow.Seq)
 	}
-	return pv.Policy, policyRow.Subject, nil
+	if policyRow.Seq < 1 {
+		return engine.Policy{}, "", 0, fmt.Errorf("%w: facts: policy.version seq %d is invalid", ErrInvalid, policyRow.Seq)
+	}
+	return pv.Policy, policyRow.Subject, policyRow.Seq, nil
 }
 
 // LatestSnapshot loads and verifies the latest pr.snapshot for (repo, pr).

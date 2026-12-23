@@ -56,6 +56,7 @@ func TestS_47_4_ScopedTokensRefusedOnPrivilegedOperations(t *testing.T) {
 		"getPR":                "bearer:read,session",
 		"getPRContent":         "bearer:read,session",
 		"getDecision":          "bearer:read,session",
+		"getPolicy":            "bearer:read,session",
 		"listKeys":             "bearer:read,session",
 		"getReleaseRequest":    "bearer:read,session",
 		"listProposals":        "bearer:read,session",

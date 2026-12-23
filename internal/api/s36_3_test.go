@@ -119,6 +119,12 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 				return err
 			},
 		},
+		"GetPolicy": {
+			call: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.GetPolicy(ctx, p)
+				return err
+			},
+		},
 		"GetSession": {
 			sessionOnly: true,
 			call: func(ctx context.Context, p api.Principal) error {
@@ -267,8 +273,8 @@ func TestS_36_3_StaticReadOnlySurface(t *testing.T) {
 
 	forbidden := regexp.MustCompile(`(?i)(token|enroll|setting)`)
 	rt := reflect.TypeOf(&api.Service{})
-	if rt.NumMethod() != 16 {
-		t.Errorf("Service has %d exported methods, want reads/sessions/keys plus release requests and proposals", rt.NumMethod())
+	if rt.NumMethod() != 17 {
+		t.Errorf("Service has %d exported methods, want reads/sessions/keys/policy plus release requests and proposals", rt.NumMethod())
 	}
 	for i := 0; i < rt.NumMethod(); i++ {
 		if forbidden.MatchString(rt.Method(i).Name) {
@@ -290,6 +296,7 @@ func TestS_36_3_StaticReadOnlySurface(t *testing.T) {
 		"GetPR":                api.ScopeRead,
 		"GetPRContent":         api.ScopeRead,
 		"GetDecision":          api.ScopeRead,
+		"GetPolicy":            api.ScopeRead,
 		"ListKeys":             api.ScopeRead,
 		"GetReleaseRequest":    api.ScopeRead,
 		"ListProposals":        api.ScopeRead,
@@ -340,6 +347,8 @@ func TestS_36_3_RequiredScopeMatchesTemplates(t *testing.T) {
 		{"GET", "/v1/prs//app/12", "", false},
 		{"GET", "/v1/prs/acme/app/12/extra", "", false},
 		{"GET", "/v1/decisions/" + decisionID, api.ScopeRead, true},
+		{"GET", "/v1/policy", api.ScopeRead, true},
+		{"POST", "/v1/policy", "", false},
 		{"GET", "/v1/decisions/", "", false},
 		{"GET", "/v1/decisions/a/b", "", false},
 		{"GET", "/v1/keys", api.ScopeRead, true},
@@ -380,6 +389,7 @@ func TestS_36_3_RequiredScopeMatchesTemplates(t *testing.T) {
 		{"DELETE", "/v1/session", "endSession"},
 		{"POST", "/v1/enroll/redeem", "redeemEnrollInvite"},
 		{"GET", "/v1/prs/acme/app/12/content", "getPRContent"},
+		{"GET", "/v1/policy", "getPolicy"},
 		{"POST", "/v1/keys/cred/revoke", "revokeKey"},
 		{"GET", "/v1/keys", "listKeys"},
 		{"POST", "/v1/proposals/" + proposalID + "/approve", "approveProposal"},

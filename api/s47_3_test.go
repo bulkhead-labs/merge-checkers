@@ -11,8 +11,8 @@ func TestS_47_3_ContractCoversEveryOperationAndRoute(t *testing.T) {
 		t.Fatalf("api/openapi.yaml does not validate against the OpenAPI 3.1 schema: %v", err)
 	}
 	ops := specOperations(t)
-	if len(ops) != 23 {
-		t.Fatalf("spec has %d operations, want 23", len(ops))
+	if len(ops) != 24 {
+		t.Fatalf("spec has %d operations, want 24", len(ops))
 	}
 	root, _ := normalizeYAML(doc).(map[string]any)
 	paths, _ := root["paths"].(map[string]any)
@@ -69,8 +69,8 @@ func TestS_47_3_ContractCoversEveryOperationAndRoute(t *testing.T) {
 			t.Errorf("path %s has no operations", path)
 		}
 	}
-	if len(seenIDs) != 23 {
-		t.Errorf("unique operationIds = %d, want 23", len(seenIDs))
+	if len(seenIDs) != 24 {
+		t.Errorf("unique operationIds = %d, want 24", len(seenIDs))
 	}
 	if len(ops) != len(s471Expected) {
 		t.Errorf("specOps helper sees %d operations, want %d", len(ops), len(s471Expected))

@@ -492,6 +492,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the org's current verified policy
+         * @description Returns the latest verified policy.version event as the policy
+         *     document, its content hash (policy_hash) and that event's seq
+         *     (policy_seq). The fact is verified inside one read-only transaction;
+         *     a missing or tampered fact is 500 chain_invalid, and an org with no
+         *     policy.version is 404 not_found. Responses are Cache-Control: no-store.
+         */
+        get: operations["getPolicy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -982,7 +1006,8 @@ export interface components {
             approvers: string[];
             allow_initiators: boolean;
             allow_synced_passkeys: boolean;
-            aaguids: string[];
+            /** @description Optional credential AAGUID allowlist; stored policies may serialize an empty allowlist as null. */
+            aaguids: string[] | null;
             /** @description Optional release request lifetime in seconds; omitted or zero uses the 3600 second default. */
             request_ttl_seconds?: number;
         };
@@ -1016,6 +1041,13 @@ export interface components {
             models?: {
                 [key: string]: components["schemas"]["PolicyModelEndpoint"];
             };
+        };
+        /** @description The org's current verified policy with its content hash and policy.version event seq. */
+        PolicyView: {
+            policy: components["schemas"]["PolicyDocument"];
+            policy_hash: string;
+            /** Format: int64 */
+            policy_seq: number;
         };
         PolicyChangeAction: {
             /**
@@ -1987,6 +2019,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The org's latest verified policy, content hash and event seq. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyView"];
                 };
             };
             /** @description A problem+json error response. */
