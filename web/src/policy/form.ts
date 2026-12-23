@@ -17,9 +17,12 @@ import { validatePolicyDocument, type PolicyIssue } from "./validate";
  * are omitted when untouched/empty so canonical policy bytes and hashes are
  * preserved: models, governance (and each of its fields), class_paths, repos,
  * check kind "rule", llm for rule checks, fallback false and
- * request_ttl_seconds blank/zero. release.approvers is always an array and
- * release.aaguids preserves the loaded empty form: null/omitted stays null,
- * [] stays [], and a non-empty list is an array.
+ * request_ttl_seconds blank/zero. Loaded explicit representations round-trip
+ * unchanged: an explicit check kind "rule", an empty governance {} block,
+ * class_paths entries with empty arrays (e.g. {"sensitive": []}) and untouched
+ * approver lines (no silent trimming) are preserved. release.approvers is
+ * always an array and release.aaguids preserves the loaded empty form:
+ * null/omitted stays null, [] stays [], and a non-empty list is an array.
  */
 
 export interface PolicyFormLLM {
@@ -40,6 +43,8 @@ export interface PolicyFormCheck {
   weight: string;
   class_weights: { ordinary: string; sensitive: string; privileged: string };
   kind: "rule" | "llm";
+  /** True when the loaded check had an explicit kind (including "rule"). */
+  kind_explicit?: boolean;
   llm: PolicyFormLLM;
 }
 
@@ -73,7 +78,11 @@ export interface PolicyFormState {
     privileged: PolicyFormThresholds;
   };
   class_paths: { sensitive: string; privileged: string };
+  /** Class path entries present in the loaded policy, including empty arrays. */
+  class_paths_present?: { sensitive: boolean; privileged: boolean };
   repos: string;
+  /** True when the loaded policy had a governance block, including an empty {}. */
+  governance_present?: boolean;
   governance: {
     admins: string;
     admin_quorum: string;
@@ -83,6 +92,8 @@ export interface PolicyFormState {
   release: {
     required: string;
     approvers: string;
+    /** Loaded approver values, so an untouched textarea round-trips exactly. */
+    approvers_loaded?: string[];
     allow_initiators: boolean;
     allow_synced_passkeys: boolean;
     aaguids: string;
@@ -118,6 +129,7 @@ export function newCheckForm(): PolicyFormCheck {
     weight: "1",
     class_weights: { ordinary: "", sensitive: "", privileged: "" },
     kind: "rule",
+    kind_explicit: false,
     llm: emptyLLMForm(),
   };
 }
@@ -177,6 +189,7 @@ export function policyToForm(policy: PolicyDocument): PolicyFormState {
         privileged: overrides.privileged !== undefined ? String(overrides.privileged) : "",
       },
       kind: check.kind === "llm" ? "llm" : "rule",
+      kind_explicit: check.kind !== undefined,
       llm: llmToForm(check.llm),
     };
   });
@@ -227,7 +240,12 @@ export function policyToForm(policy: PolicyDocument): PolicyFormState {
       sensitive: (policy.class_paths?.sensitive ?? []).join("\n"),
       privileged: (policy.class_paths?.privileged ?? []).join("\n"),
     },
+    class_paths_present: {
+      sensitive: policy.class_paths?.sensitive !== undefined,
+      privileged: policy.class_paths?.privileged !== undefined,
+    },
     repos: (policy.repos ?? []).join("\n"),
+    governance_present: governance !== undefined && governance !== null,
     governance: {
       admins: (governance?.admins ?? []).join("\n"),
       admin_quorum:
@@ -244,6 +262,7 @@ export function policyToForm(policy: PolicyDocument): PolicyFormState {
     release: {
       required: String(release.required),
       approvers: release.approvers.join("\n"),
+      approvers_loaded: [...release.approvers],
       allow_initiators: release.allow_initiators,
       allow_synced_passkeys: release.allow_synced_passkeys,
       aaguids: (release.aaguids ?? []).join("\n"),
@@ -381,12 +400,16 @@ function buildCheck(
       llm,
     };
   }
-  return {
+  const rule: PolicyCheck = {
     id: check.id,
     mode: check.mode,
     weight,
     class_weights: classWeights,
   };
+  if (check.kind_explicit) {
+    rule.kind = "rule";
+  }
+  return rule;
 }
 
 function buildModel(
@@ -483,14 +506,14 @@ function buildPolicy(
 
   const sensitivePaths = parseLines(form.class_paths.sensitive);
   const privilegedPaths = parseLines(form.class_paths.privileged);
-  if (sensitivePaths.length > 0 || privilegedPaths.length > 0) {
-    const classPaths: Record<string, string[]> = {};
-    if (sensitivePaths.length > 0) {
-      classPaths.sensitive = sensitivePaths;
-    }
-    if (privilegedPaths.length > 0) {
-      classPaths.privileged = privilegedPaths;
-    }
+  const classPaths: Record<string, string[]> = {};
+  if (sensitivePaths.length > 0 || form.class_paths_present?.sensitive) {
+    classPaths.sensitive = sensitivePaths;
+  }
+  if (privilegedPaths.length > 0 || form.class_paths_present?.privileged) {
+    classPaths.privileged = privilegedPaths;
+  }
+  if (Object.keys(classPaths).length > 0) {
     policy.class_paths = classPaths;
   }
 
@@ -540,14 +563,22 @@ function buildGovernance(
   if (changeDelay !== undefined) {
     governance.change_delay_seconds = changeDelay;
   }
-  if (Object.keys(governance).length === 0) {
+  if (Object.keys(governance).length === 0 && !form.governance_present) {
     return undefined;
   }
   return governance;
 }
 
+function approverLines(form: PolicyFormState): string[] {
+  const loaded = form.release.approvers_loaded;
+  if (loaded && form.release.approvers === loaded.join("\n")) {
+    return [...loaded];
+  }
+  return parseLines(form.release.approvers);
+}
+
 function buildRelease(form: PolicyFormState, issues: PolicyIssue[]): PolicyReleaseRule {
-  const approvers = parseLines(form.release.approvers);
+  const approvers = approverLines(form);
   const aaguids = parseLines(form.release.aaguids);
   const release: PolicyReleaseRule = {
     required: parseRequiredInteger(form.release.required, "release.required", issues) ?? 0,

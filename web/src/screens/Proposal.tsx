@@ -134,6 +134,11 @@ export type ProposalInviteAction =
   | { type: "dismiss" }
   | { type: "reset" };
 
+/** True while an invite request is in flight; Refresh and sign-out stay disabled until it settles. */
+export function proposalInviteBusy(state: ProposalInviteState): boolean {
+  return state.kind === "busy";
+}
+
 /**
  * Component-only one-time invite state. Every transition away from "created"
  * drops the returned URL from state so it is never kept after dismissal,
@@ -208,6 +213,7 @@ export function ProposalScreen({
   onRefresh,
   onSignOut,
 }: ProposalScreenProps) {
+  const refreshLocked = busy || proposalInviteBusy(inviteState);
   return (
     <section
       className="screen proposal-screen"
@@ -222,7 +228,12 @@ export function ProposalScreen({
           ) : null}
         </div>
         {onRefresh ? (
-          <button type="button" className="button-secondary" onClick={onRefresh} disabled={busy}>
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={onRefresh}
+            disabled={refreshLocked}
+          >
             Refresh
           </button>
         ) : null}
@@ -286,7 +297,8 @@ function LoadedProposal({
     proposal.status === "applied" &&
     Boolean(onCreateInvite);
   const invite = inviteState.kind === "created" ? inviteState.invite : null;
-  const inviteBusy = inviteState.kind === "busy";
+  const inviteBusy = proposalInviteBusy(inviteState);
+  const navigationLocked = busy || inviteBusy;
   const remaining = Math.max(
     0,
     proposal.quorum.required_people - proposal.quorum.approved_people,
@@ -509,7 +521,7 @@ function LoadedProposal({
               type="button"
               className="link-button"
               onClick={onSignOut}
-              disabled={busy}
+              disabled={navigationLocked}
             >
               Sign out and sign in with a different key
             </button>
@@ -682,10 +694,20 @@ export function ProposalPage({
   }, []);
 
   const onRefresh = useCallback(async () => {
+    if (busy || proposalInviteBusy(invite) || inviteInFlight.current) {
+      return;
+    }
     setError(null);
     setNotice(null);
     await load();
-  }, [load]);
+  }, [busy, invite, load]);
+
+  const onSignOutGuarded = useCallback(() => {
+    if (busy || proposalInviteBusy(invite) || inviteInFlight.current) {
+      return;
+    }
+    onSignOut?.();
+  }, [busy, invite, onSignOut]);
 
   return (
     <ProposalScreen
@@ -699,7 +721,7 @@ export function ProposalPage({
       onCreateInvite={() => void onCreateInvite()}
       onDismissInvite={onDismissInvite}
       onRefresh={() => void onRefresh()}
-      onSignOut={onSignOut}
+      onSignOut={onSignOut ? onSignOutGuarded : undefined}
     />
   );
 }
