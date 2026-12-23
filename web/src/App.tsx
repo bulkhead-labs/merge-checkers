@@ -17,6 +17,7 @@ import { HoldsPage } from "./screens/Holds";
 import { KeysPage } from "./screens/Keys";
 import { PolicyPage } from "./screens/Policy";
 import { PRDetailPage } from "./screens/PRDetail";
+import { PRsPage } from "./screens/PRs";
 import { ProposalPage } from "./screens/Proposal";
 import { ReleaseRequestPage } from "./screens/ReleaseRequest";
 import { SignInScreen } from "./screens/SignIn";
@@ -136,6 +137,9 @@ function routeContent(
           now={props.now}
         />
       );
+    }
+    if (route.kind === "prs") {
+      return <PRsPage client={client} onUnauthorized={onUnauthorized} />;
     }
     if (route.kind === "holds") {
       return <HoldsPage client={client} onUnauthorized={onUnauthorized} />;

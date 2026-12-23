@@ -19,6 +19,7 @@ describe("S-59-1 tiny routes", () => {
     expect(parseRoute("/enroll")).toEqual({ kind: "enroll" });
     expect(parseRoute("/enroll/github/callback")).toEqual({ kind: "enroll-callback" });
     expect(parseRoute("/keys")).toEqual({ kind: "keys" });
+    expect(parseRoute("/prs")).toEqual({ kind: "prs" });
     expect(parseRoute("/holds")).toEqual({ kind: "holds" });
     expect(parseRoute("/policy")).toEqual({ kind: "policy" });
     expect(parseRoute("/prs/acme/app/12")).toEqual({
@@ -41,6 +42,7 @@ describe("S-59-1 tiny routes", () => {
     for (const path of [
       "/nope",
       "/keys/",
+      "/prs/",
       "/policy/",
       "/prs/acme/app",
       "/prs/acme/app/0",
@@ -62,6 +64,7 @@ describe("S-59-1 tiny routes", () => {
     expect(isPublicRoute(parseRoute("/keys"))).toBe(false);
     for (const path of [
       "/keys",
+      "/prs",
       "/holds",
       "/policy",
       "/prs/acme/app/1",

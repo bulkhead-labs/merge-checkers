@@ -17,6 +17,7 @@ export type EnrollRedeemResponse = components["schemas"]["EnrollRedeemResponse"]
 export type EnrollRegisterResponse = components["schemas"]["EnrollRegisterResponse"];
 export type PRList = components["schemas"]["PRList"];
 export type PRSummary = components["schemas"]["PRSummary"];
+export type VerdictSummary = components["schemas"]["VerdictSummary"];
 export type PRDetail = components["schemas"]["PRDetail"];
 export type PRContent = components["schemas"]["PRContent"];
 export type PRContentDiff = components["schemas"]["PRContentDiff"];

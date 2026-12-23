@@ -24,6 +24,7 @@ import {
   loadPolicy,
   loadPolicyProposals,
   loadPRDetailContent,
+  loadPRsPage,
   loadProposal,
   loadReleaseRequest,
   loadSession,
@@ -989,6 +990,63 @@ describe("S-59-1 proposal screens data flows", () => {
       await expect(
         loadProposal("prp_" + "a".repeat(32), { client: failing }),
       ).rejects.toMatchObject({ name: "FlowError", status, code });
+    }
+  });
+});
+
+describe("S-124-1 PRs list data flow", () => {
+  it("loads PRs with a decision newest first and cursor pagination without a status filter", async () => {
+    const calls: string[] = [];
+    const fetchMock = vi.fn(async (url: string) => {
+      calls.push(url);
+      if (url === "/v1/prs") {
+        return jsonResponse({
+          items: [
+            {
+              owner: "acme",
+              repo: "app",
+              number: 7,
+              decision: {
+                decision_id: "d".repeat(64),
+                head_sha: "1".repeat(40),
+                base_sha: "2".repeat(40),
+                policy_hash: "p".repeat(64),
+                class: "ordinary",
+                status: "approved",
+                complete: true,
+                valid: true,
+                opened_seq: 12,
+                recorded_seq: 15,
+                verdicts: [{ check: "ci-workflow-edits", kind: "pass" }],
+              },
+            },
+          ],
+          next_cursor: "cur1",
+        });
+      }
+      if (url === "/v1/prs?cursor=cur1") {
+        return jsonResponse({ items: [], next_cursor: null });
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const client = new ApiClient({ fetch: fetchMock as unknown as typeof fetch });
+    const first = await loadPRsPage(client);
+    expect(first.items).toHaveLength(1);
+    expect(first.items[0]!.number).toBe(7);
+    expect(first.nextCursor).toBe("cur1");
+    const second = await loadPRsPage(client, "cur1");
+    expect(second.items).toEqual([]);
+    expect(second.nextCursor).toBeNull();
+    expect(calls).toEqual(["/v1/prs", "/v1/prs?cursor=cur1"]);
+
+    for (const [status, code] of [
+      [401, "unauthenticated"],
+      [500, "internal"],
+    ] as const) {
+      const failing = new ApiClient({
+        fetch: (async () => problemResponse(status, code, "nope")) as unknown as typeof fetch,
+      });
+      await expect(loadPRsPage(failing)).rejects.toMatchObject({ name: "FlowError", status, code });
     }
   });
 });

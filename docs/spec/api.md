@@ -740,7 +740,9 @@ paths.
   PR's **latest** decision (highest `opened_seq`), newest first. PRs with a
   snapshot but no decision yet are not listed; they still resolve on the
   detail endpoint. GitHub's open/closed state is not recorded by ingest, so it
-  is not exposed.
+  is not exposed. The UI `/prs` screen lists these items newest first with
+  cursor Load more and links to `/prs/{owner}/{repo}/{number}`, and states
+  that the list has no open/closed state and omits PRs without decisions.
 - Query parameters: `limit` 1–100 (default 50), opaque `cursor`, `repo` (bare
   name, case-insensitive), `status` (`deciding|held|pending|approved`).
 - Body: `{"items":[PRSummary], "next_cursor": string|null}` with

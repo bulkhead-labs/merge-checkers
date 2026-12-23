@@ -319,6 +319,21 @@ export async function registerWithPasskey(
   }
 }
 
+export interface PRsPageResult {
+  items: PRSummary[];
+  nextCursor: string | null;
+}
+
+/** Loads one page of PRs with a decision, newest first, without status filters. */
+export async function loadPRsPage(client: ApiClient, cursor?: string): Promise<PRsPageResult> {
+  try {
+    const page = await client.get("/prs", cursor ? { query: { cursor } } : undefined);
+    return { items: page.items, nextCursor: page.next_cursor ?? null };
+  } catch (error) {
+    throw toFlowError(error, "Could not load pull requests.");
+  }
+}
+
 export interface HoldsPageResult {
   items: PRSummary[];
   nextCursor: string | null;
