@@ -14,7 +14,7 @@ import (
 
 // commands are the roles and commands listed in the technical design's
 // "Stack and repo layout" section. serve, worker, signer, mirror, audit verify,
-// token, eval, models probe, enforce, demo, dev and play are built so far.
+// token, eval, models probe, enforce, mcp, demo, dev and play are built so far.
 var commands = []string{
 	"serve",
 	"worker",

@@ -379,6 +379,44 @@ func toolErrorCode(t *testing.T, ctx context.Context, session *sdkmcp.ClientSess
 	return code
 }
 
+func toolErrorCodeRaw(t *testing.T, ctx context.Context, url, token, name, rawArgs string) string {
+	t.Helper()
+	resp, data := callToolRaw(t, ctx, url, token, name, json.RawMessage(rawArgs))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("%s raw status=%d body=%s, want 200 tool error", name, resp.StatusCode, data)
+	}
+	var rpc struct {
+		Result struct {
+			IsError           bool           `json:"isError"`
+			StructuredContent map[string]any `json:"structuredContent"`
+			Content           []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(data, &rpc); err != nil {
+		t.Fatalf("%s decode raw response %s: %v", name, data, err)
+	}
+	if !rpc.Result.IsError {
+		t.Fatalf("%s raw args %s: expected tool error, got %s", name, rawArgs, data)
+	}
+	structured := rpc.Result.StructuredContent
+	if structured == nil && len(rpc.Result.Content) > 0 {
+		if err := json.Unmarshal([]byte(rpc.Result.Content[0].Text), &structured); err != nil {
+			t.Fatalf("%s decode raw error text %q: %v", name, rpc.Result.Content[0].Text, err)
+		}
+	}
+	errObj, ok := structured["error"].(map[string]any)
+	if !ok {
+		t.Fatalf("%s raw error structured content = %+v", name, structured)
+	}
+	code, _ := errObj["code"].(string)
+	if code == "" {
+		t.Fatalf("%s raw error code empty: %+v", name, structured)
+	}
+	return code
+}
+
 func apiGET(t *testing.T, ctx context.Context, url, token, path, accept string) []byte {
 	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+path, nil)
@@ -679,6 +717,29 @@ func TestS_160_2_MCPToolListAndVerifiedReadsMatchAPI(t *testing.T) {
 	}
 	if code := toolErrorCode(t, ctx, session, ToolListPRs, map[string]any{"bogus": true}); code != problemCodeInvalidParameter {
 		t.Errorf("unknown field code = %q, want invalid_parameter", code)
+	}
+	// All read tools use exact, case-sensitive keys and refuse duplicates,
+	// case-variant aliases and unknown fields with invalid_parameter.
+	for _, tc := range []struct {
+		name string
+		tool string
+		raw  string
+	}{
+		{"list_prs duplicate", ToolListPRs, `{"limit":1,"limit":2}`},
+		{"list_prs case alias", ToolListPRs, `{"Limit":1}`},
+		{"list_prs unknown", ToolListPRs, `{"bogus":true}`},
+		{"get_decision duplicate", ToolGetDecision, `{"decision_id":"a","decision_id":"b"}`},
+		{"get_decision case alias", ToolGetDecision, `{"Decision_ID":"a"}`},
+		{"list_events duplicate", ToolListEvents, `{"after":0,"after":1}`},
+		{"list_events case alias", ToolListEvents, `{"After":0}`},
+		{"get_policy duplicate", ToolGetPolicy, `{"detail":true,"detail":false}`},
+		{"get_policy case alias", ToolGetPolicy, `{"Detail":true}`},
+		{"explain_hold case alias", ToolExplainHold, `{"Owner":"acme","repo":"app","number":1}`},
+		{"run_doctor case alias", ToolRunDoctor, `{"Branches":["main"]}`},
+	} {
+		if code := toolErrorCodeRaw(t, ctx, w.mcpSrv.URL, w.readToken, tc.tool, tc.raw); code != problemCodeInvalidParameter {
+			t.Errorf("%s code = %q, want invalid_parameter", tc.name, code)
+		}
 	}
 	if code := toolErrorCode(t, ctx, session, ToolListPRs, map[string]any{"cursor": "not-a-cursor"}); code != problemCodeInvalidCursor {
 		t.Errorf("bad cursor code = %q, want invalid_cursor", code)
