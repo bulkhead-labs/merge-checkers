@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"filippo.io/age"
 
@@ -65,8 +64,8 @@ func TestS_148_A3_InitGithubKeyslotSpecs(t *testing.T) {
 			"--origin", e.origin,
 			"--secrets-dir", e.secretsDir,
 			"--hint-out", e.hintPath,
-			"--manifest-timeout", "10",
-			"--install-timeout", "10",
+			"--manifest-timeout", cliTestFlowTimeoutSecs,
+			"--install-timeout", cliTestFlowTimeoutSecs,
 			"--signer-age-identity-file", e.signerID.Path,
 			"--signer-keyslot", "ssh:" + sshSigner.Path,
 			"--app-age-identity-file", e.appID.Path,
@@ -76,7 +75,7 @@ func TestS_148_A3_InitGithubKeyslotSpecs(t *testing.T) {
 		flow := s130StartManifest(t, e, run)
 		flow.sendCallback(t)
 		s130InstallFromPage(t, e, run, "")
-		if code := run.waitDone(t, 30*time.Second); code != 0 {
+		if code := run.waitDone(t, cliTestWaitTimeout); code != 0 {
 			t.Fatalf("exit=%d stderr=%s", code, run.stderr.String())
 		}
 		signerRecipients, err := sopsage.Recipients(e.secretsDir, secrets.Signer)
@@ -143,14 +142,14 @@ func TestS_148_A3_InitGithubKeyslotSpecs(t *testing.T) {
 			"--origin", e.origin,
 			"--secrets-dir", e.secretsDir,
 			"--hint-out", e.hintPath,
-			"--manifest-timeout", "10",
-			"--install-timeout", "10",
+			"--manifest-timeout", cliTestFlowTimeoutSecs,
+			"--install-timeout", cliTestFlowTimeoutSecs,
 		}
 		run := s130StartCLI(args)
 		flow := s130StartManifest(t, e, run)
 		flow.sendCallback(t)
 		s130InstallFromPage(t, e, run, "")
-		if code := run.waitDone(t, 30*time.Second); code != 0 {
+		if code := run.waitDone(t, cliTestWaitTimeout); code != 0 {
 			t.Fatalf("exit=%d stderr=%s", code, run.stderr.String())
 		}
 		for _, svc := range []secrets.Service{secrets.Signer, secrets.App} {
@@ -238,14 +237,14 @@ func TestS_148_A3_InitGithubKeyslotSpecs(t *testing.T) {
 			"--origin", e.origin,
 			"--secrets-dir", e.secretsDir,
 			"--hint-out", e.hintPath,
-			"--manifest-timeout", "10",
-			"--install-timeout", "10",
+			"--manifest-timeout", cliTestFlowTimeoutSecs,
+			"--install-timeout", cliTestFlowTimeoutSecs,
 		}
 		run := s130StartCLI(args)
 		flow := s130StartManifest(t, e, run)
 		flow.sendCallback(t)
 		s130InstallFromPage(t, e, run, "")
-		if code := run.waitDone(t, 30*time.Second); code != 0 {
+		if code := run.waitDone(t, cliTestWaitTimeout); code != 0 {
 			t.Fatalf("exit=%d stderr=%s", code, run.stderr.String())
 		}
 		opts := sopsage.Options{PluginPaths: pluginPaths}
