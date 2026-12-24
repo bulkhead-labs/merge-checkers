@@ -153,6 +153,15 @@ func NewServer(pool *pgxpool.Pool, opts Options) *Server {
 	}
 }
 
+// Service returns the shared service layer used by the /v1 handlers. Other
+// front doors (the MCP handler) call the same instance so every tool goes
+// through the one door and its authorization checks.
+func (s *Server) Service() *api.Service { return s.service }
+
+// Authenticator returns the bearer/session authenticator shared with other
+// front doors (the MCP handler revalidates bearer tokens through it).
+func (s *Server) Authenticator() *api.Authenticator { return s.authenticator }
+
 type principalKey struct{}
 
 // PrincipalFromContext returns the authenticated principal placed by Auth.

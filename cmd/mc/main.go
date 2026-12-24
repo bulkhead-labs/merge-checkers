@@ -64,6 +64,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runSigner(args[1:], os.Stdout, os.Stderr)
 	case "serve":
 		return runServe(args[1:], os.Stdout, os.Stderr)
+	case "mcp":
+		return runMCP(args[1:], os.Stdin, stdout, stderr)
 	case "worker":
 		return runWorker(args[1:], os.Stdout, os.Stderr)
 	case "mirror":

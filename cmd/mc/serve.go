@@ -23,6 +23,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/flow"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
 	"github.com/bulkhead-labs/merge-checkers/internal/keys"
+	"github.com/bulkhead-labs/merge-checkers/internal/mcp"
 	"github.com/bulkhead-labs/merge-checkers/internal/mds3"
 	"github.com/bulkhead-labs/merge-checkers/internal/mirror/watch"
 	"github.com/bulkhead-labs/merge-checkers/internal/proposals"
@@ -34,10 +35,16 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/signer"
 )
 
-// serveRootHandler composes /v1 and the UI through apiHandler while keeping
-// the GitHub webhook receiver on its own path.
-func serveRootHandler(apiHandler, webhook http.Handler) http.Handler {
+// serveRootHandler composes /v1, the MCP endpoint and the UI through
+// apiHandler while keeping the GitHub webhook receiver on its own path. The
+// exact /mcp path is mounted ahead of the UI catch-all; /mcp/ subtree paths are
+// not served.
+func serveRootHandler(apiHandler, mcpHandler, webhook http.Handler) http.Handler {
 	root := http.NewServeMux()
+	root.Handle("/mcp", mcpHandler)
+	root.HandleFunc("/mcp/", func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	})
 	root.Handle("/v1/", apiHandler)
 	root.Handle("/webhooks/github", webhook)
 	root.Handle("/", apiHandler)
@@ -361,8 +368,13 @@ func runServeRole(ctx context.Context, s settings.Settings, stdout, stderr io.Wr
 	httpOpts.Producer = producer
 	httpOpts.Blobs = blobs
 	httpOpts.MDS3 = mds3.NewVerifier(s.MDS3Metadata, mds3.PinnedRoots())
-	apiHandler := httpapi.NewServer(pool, httpOpts).Handler()
-	root := serveRootHandler(apiHandler, manager)
+	apiServer := httpapi.NewServer(pool, httpOpts)
+	apiHandler := apiServer.Handler()
+	mcpHandler := mcp.NewHandler(mcp.Options{
+		Service:       apiServer.Service(),
+		Authenticator: apiServer.Authenticator(),
+	})
+	root := serveRootHandler(apiHandler, mcpHandler, manager)
 
 	listener, err := net.Listen("tcp", s.ListenAddr)
 	if err != nil {
