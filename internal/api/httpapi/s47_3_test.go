@@ -91,6 +91,8 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 		"GetPRContent":           {http.MethodGet, "/v1/prs/acme/app/1/content", ""},
 		"GetDecision":            {http.MethodGet, "/v1/decisions/" + decisionID, ""},
 		"GetPolicy":              {http.MethodGet, "/v1/policy", ""},
+		"ExplainHold":            {http.MethodGet, "/v1/prs/acme/app/1/explain", ""},
+		"RunDoctor":              {http.MethodGet, "/v1/doctor", ""},
 		"BeginSignIn":            {http.MethodPost, "/v1/auth/sign-in/begin", ""},
 		"FinishSignIn":           {http.MethodPost, "/v1/auth/sign-in/finish", ""},
 		"GetSession":             {http.MethodGet, "/v1/session", ""},
@@ -113,8 +115,8 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 
 	iface := reflect.TypeOf((*apigen.ServerInterface)(nil)).Elem()
 	table := api.OperationScopes()
-	if iface.NumMethod() != 24 || len(table) != 24 || len(requests) != 24 {
-		t.Fatalf("ServerInterface=%d, credential table=%d, request table=%d; want 24 each", iface.NumMethod(), len(table), len(requests))
+	if iface.NumMethod() != 26 || len(table) != 26 || len(requests) != 26 {
+		t.Fatalf("ServerInterface=%d, credential table=%d, request table=%d; want 26 each", iface.NumMethod(), len(table), len(requests))
 	}
 	for i := 0; i < iface.NumMethod(); i++ {
 		name := iface.Method(i).Name
@@ -239,7 +241,14 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 				sresp.Body.Close()
 			case op.Implemented:
 				resp := do(req.method, req.path, readToken, req.accept)
-				if resp.StatusCode != http.StatusOK {
+				if op.ID == "runDoctor" {
+					if resp.StatusCode != http.StatusInternalServerError {
+						p := readProblemResponse(t, resp)
+						t.Errorf("status = %d, want 500 without doctor deps (problem %+v)", p.Status, p)
+					} else if p := readProblemResponse(t, resp); p.Code != apigen.ProblemCodeInternal {
+						t.Errorf("problem = %+v, want internal", p)
+					}
+				} else if resp.StatusCode != http.StatusOK {
 					p := readProblemResponse(t, resp)
 					t.Errorf("status = %d, want 200 (problem %+v)", p.Status, p)
 				}

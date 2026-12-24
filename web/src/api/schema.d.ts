@@ -100,6 +100,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/prs/{owner}/{repo}/{number}/explain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Explain why a PR is held or what is needed to release it
+         * @description Derives a plain explanation of the PR's latest verified decision from
+         *     verified getPR/getDecision/policy facts: outcome, held/passes flags,
+         *     each check's effective verdict and weight, pending checks, whether a
+         *     person must release, and the policy's release rule. The summary is
+         *     static text and never includes untrusted PR or policy prose. With
+         *     `detail=true` the verified decision's decoded path-rule findings are
+         *     added (bounded). Unknown or other-org PRs without a decision are 404;
+         *     any tampered fact fails closed 500 chain_invalid.
+         */
+        get: operations["explainHold"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/decisions/{decision_id}": {
         parameters: {
             query?: never;
@@ -530,6 +557,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/doctor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Run the org/repo doctor report
+         * @description Runs internal/doctor.Run for the caller's organization with the
+         *     existing signer doctor-purpose read token per repository and returns
+         *     the canonical mc-doctor-report-v1 JSON report. `repo` is optional
+         *     OWNER/REPO and its owner must equal the caller's org; `branch` may be
+         *     repeated and defaults to the repository default branch. Malformed
+         *     values, duplicate branch values and unknown or duplicate query
+         *     parameters are 400 invalid_parameter. Bounded read gaps report
+         *     unknown, never a false ok. Read-only: no report caching, events or
+         *     writes.
+         */
+        get: operations["runDoctor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -684,6 +739,60 @@ export interface components {
             decision: components["schemas"]["Decision"] | null;
             history: components["schemas"]["DecisionSummary"][];
             history_truncated: boolean;
+        };
+        /** @description One policy check's effective verdict and weight for the decision. */
+        ExplainHoldReason: {
+            check_id: string;
+            /** @enum {string} */
+            verdict: "pass" | "deny" | "grey" | "error";
+            weight: number;
+        };
+        /** @description The release rule that applies to a releasable held or pending decision. */
+        ExplainHoldRelease: {
+            allowed: boolean;
+            required_approvals: number;
+            /** @enum {string} */
+            initiator_rule: "initiators_allowed" | "initiators_excluded";
+            /** @description Present only when a current open release request exists for the decision. */
+            approve_url?: string;
+        };
+        /** @description Derived explanation of a PR's latest verified decision. */
+        ExplainHold: {
+            repo: string;
+            /** Format: int64 */
+            number: number;
+            decision_id: string;
+            /** @enum {string} */
+            outcome: "deciding" | "held" | "pending" | "approved";
+            held: boolean;
+            passes: boolean;
+            reasons: components["schemas"]["ExplainHoldReason"][];
+            pending_checks: string[];
+            requires_person: boolean;
+            release: components["schemas"]["ExplainHoldRelease"];
+            summary: string;
+            /** @description Present only when detail=true; decoded path-rule findings from the latest decision's check runs. */
+            findings?: components["schemas"]["PRContentFinding"][];
+            /** @description Present only when detail=true; true when the findings list was capped. */
+            findings_truncated?: boolean;
+        };
+        /** @description One deterministic doctor finding. */
+        DoctorFinding: {
+            id: string;
+            scope: string;
+            target: string;
+            severity: string;
+            status: string;
+            evidence: string;
+            expected: string;
+            fix: string;
+            person_only: boolean;
+        };
+        /** @description The canonical mc-doctor-report-v1 JSON document. */
+        DoctorReport: {
+            /** @enum {string} */
+            schema: "mc-doctor-report-v1";
+            findings: components["schemas"]["DoctorFinding"][];
         };
         /** @description The recorded diff for the latest verified PR input. */
         PRContentDiff: {
@@ -1356,6 +1465,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PRContent"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    explainHold: {
+        parameters: {
+            query?: {
+                /** @description Include the verified decision's decoded path-rule findings. */
+                detail?: boolean;
+            };
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The derived explanation of the PR's latest verified decision. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplainHold"];
                 };
             };
             /** @description A problem+json error response. */
@@ -2062,6 +2207,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PolicyView"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    runDoctor: {
+        parameters: {
+            query?: {
+                /** @description Repository as OWNER/REPO; owner must equal the token's org. */
+                repo?: string;
+                /** @description Protected branch to diagnose; repeat for several branches (duplicates refused). Defaults to the default branch. */
+                branch?: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The mc-doctor-report-v1 JSON report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DoctorReport"];
                 };
             };
             /** @description A problem+json error response. */

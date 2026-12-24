@@ -22,6 +22,8 @@ const (
 const (
 	ToolListPRs       = "list_prs"
 	ToolGetDecision   = "get_decision"
+	ToolExplainHold   = "explain_hold"
+	ToolRunDoctor     = "run_doctor"
 	ToolListEvents    = "list_events"
 	ToolGetPolicy     = "get_policy"
 	ToolProposeChange = "propose_change"
@@ -125,6 +127,65 @@ var toolDefs = []toolDef{
 			Scope:         api.ScopeRead,
 		},
 		run: runGetDecision,
+	},
+	{
+		spec: ToolSpec{
+			Name: ToolExplainHold,
+			Description: "Explain why a PR is held or what a person must do to release it. Derived from the " +
+				"verified latest decision and policy: outcome, held/passes, each check's verdict and weight, " +
+				"pending checks, whether a person must release and the release rule. Default output is small; " +
+				"pass detail=true to add the verified decision's decoded path-rule findings." + untrustedNote,
+			InputSchema: schemaObject(map[string]any{
+				"owner": map[string]any{
+					"type":        "string",
+					"pattern":     `^[A-Za-z0-9-]{1,39}$`,
+					"description": "Repository owner; must match the token's org.",
+				},
+				"repo": map[string]any{
+					"type":        "string",
+					"pattern":     `^[A-Za-z0-9._-]{1,100}$`,
+					"description": "Bare repository name.",
+				},
+				"number": map[string]any{
+					"type":        "integer",
+					"format":      "int64",
+					"minimum":     1,
+					"description": "Pull request number.",
+				},
+				"detail": schemaBool("Include the verified decision's decoded path-rule findings."),
+			}, "owner", "repo", "number"),
+			OperationID:   "explainHold",
+			ServiceMethod: "ExplainHold",
+			Scope:         api.ScopeRead,
+		},
+		run: runExplainHold,
+	},
+	{
+		spec: ToolSpec{
+			Name: ToolRunDoctor,
+			Description: "Run the read-only org/repo doctor report for the token's org and return the summary " +
+				"with open findings (id, scope, target, severity, status, person_only, fix). Findings with " +
+				"person_only=true must be handed to a person, never acted on by an agent. Pass detail=true to " +
+				"add evidence and expected text. Read-only: it changes nothing and makes no GitHub writes." +
+				untrustedNote,
+			InputSchema: schemaObject(map[string]any{
+				"repo": map[string]any{
+					"type":        "string",
+					"pattern":     `^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`,
+					"description": "Optional repository as owner/name; owner must match the token's org.",
+				},
+				"branches": map[string]any{
+					"type":        "array",
+					"items":       map[string]any{"type": "string"},
+					"description": "Optional protected branches to diagnose (defaults to the repository default branch).",
+				},
+				"detail": schemaBool("Include evidence and expected text on open findings."),
+			}),
+			OperationID:   "runDoctor",
+			ServiceMethod: "RunDoctor",
+			Scope:         api.ScopeRead,
+		},
+		run: runRunDoctor,
 	},
 	{
 		spec: ToolSpec{

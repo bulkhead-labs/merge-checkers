@@ -54,6 +54,9 @@ type signerDoctorTokens struct {
 }
 
 func (s signerDoctorTokens) MintDoctorToken(ctx context.Context, repo string) (doctor.Token, error) {
+	if s.client == nil {
+		return doctor.Token{}, &doctor.TokenError{Kind: doctor.TokenUnavailable, Detail: "signer is unavailable"}
+	}
 	resp, err := s.client.MintReadToken(ctx, signer.MintRequest{Repo: repo, Purpose: "doctor"})
 	if err != nil {
 		var apiErr *signer.APIError

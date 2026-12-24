@@ -191,6 +191,87 @@ func (e DecisionVerdictKind) Valid() bool {
 	}
 }
 
+// Defines values for DoctorReportSchema.
+const (
+	McDoctorReportV1 DoctorReportSchema = "mc-doctor-report-v1"
+)
+
+// Valid indicates whether the value is a known member of the DoctorReportSchema enum.
+func (e DoctorReportSchema) Valid() bool {
+	switch e {
+	case McDoctorReportV1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ExplainHoldOutcome.
+const (
+	ExplainHoldOutcomeApproved ExplainHoldOutcome = "approved"
+	ExplainHoldOutcomeDeciding ExplainHoldOutcome = "deciding"
+	ExplainHoldOutcomeHeld     ExplainHoldOutcome = "held"
+	ExplainHoldOutcomePending  ExplainHoldOutcome = "pending"
+)
+
+// Valid indicates whether the value is a known member of the ExplainHoldOutcome enum.
+func (e ExplainHoldOutcome) Valid() bool {
+	switch e {
+	case ExplainHoldOutcomeApproved:
+		return true
+	case ExplainHoldOutcomeDeciding:
+		return true
+	case ExplainHoldOutcomeHeld:
+		return true
+	case ExplainHoldOutcomePending:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ExplainHoldReasonVerdict.
+const (
+	ExplainHoldReasonVerdictDeny  ExplainHoldReasonVerdict = "deny"
+	ExplainHoldReasonVerdictError ExplainHoldReasonVerdict = "error"
+	ExplainHoldReasonVerdictGrey  ExplainHoldReasonVerdict = "grey"
+	ExplainHoldReasonVerdictPass  ExplainHoldReasonVerdict = "pass"
+)
+
+// Valid indicates whether the value is a known member of the ExplainHoldReasonVerdict enum.
+func (e ExplainHoldReasonVerdict) Valid() bool {
+	switch e {
+	case ExplainHoldReasonVerdictDeny:
+		return true
+	case ExplainHoldReasonVerdictError:
+		return true
+	case ExplainHoldReasonVerdictGrey:
+		return true
+	case ExplainHoldReasonVerdictPass:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ExplainHoldReleaseInitiatorRule.
+const (
+	InitiatorsAllowed  ExplainHoldReleaseInitiatorRule = "initiators_allowed"
+	InitiatorsExcluded ExplainHoldReleaseInitiatorRule = "initiators_excluded"
+)
+
+// Valid indicates whether the value is a known member of the ExplainHoldReleaseInitiatorRule enum.
+func (e ExplainHoldReleaseInitiatorRule) Valid() bool {
+	switch e {
+	case InitiatorsAllowed:
+		return true
+	case InitiatorsExcluded:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for KeyEnrollActionAction.
 const (
 	KeyEnrollActionActionKeyEnroll KeyEnrollActionAction = "key.enroll"
@@ -870,6 +951,28 @@ type DecisionVerdict struct {
 // DecisionVerdictKind defines model for DecisionVerdict.Kind.
 type DecisionVerdictKind string
 
+// DoctorFinding One deterministic doctor finding.
+type DoctorFinding struct {
+	Evidence   string `json:"evidence"`
+	Expected   string `json:"expected"`
+	Fix        string `json:"fix"`
+	Id         string `json:"id"`
+	PersonOnly bool   `json:"person_only"`
+	Scope      string `json:"scope"`
+	Severity   string `json:"severity"`
+	Status     string `json:"status"`
+	Target     string `json:"target"`
+}
+
+// DoctorReport The canonical mc-doctor-report-v1 JSON document.
+type DoctorReport struct {
+	Findings []DoctorFinding    `json:"findings"`
+	Schema   DoctorReportSchema `json:"schema"`
+}
+
+// DoctorReportSchema defines model for DoctorReport.Schema.
+type DoctorReportSchema string
+
 // EnrollGitHubFinishRequest defines model for EnrollGitHubFinishRequest.
 type EnrollGitHubFinishRequest struct {
 	Code string `json:"code"`
@@ -980,6 +1083,55 @@ type EventsPage struct {
 	More      bool          `json:"more"`
 	NextAfter int64         `json:"next_after"`
 }
+
+// ExplainHold Derived explanation of a PR's latest verified decision.
+type ExplainHold struct {
+	DecisionId string `json:"decision_id"`
+
+	// Findings Present only when detail=true; decoded path-rule findings from the latest decision's check runs.
+	Findings *[]PRContentFinding `json:"findings,omitempty"`
+
+	// FindingsTruncated Present only when detail=true; true when the findings list was capped.
+	FindingsTruncated *bool               `json:"findings_truncated,omitempty"`
+	Held              bool                `json:"held"`
+	Number            int64               `json:"number"`
+	Outcome           ExplainHoldOutcome  `json:"outcome"`
+	Passes            bool                `json:"passes"`
+	PendingChecks     []string            `json:"pending_checks"`
+	Reasons           []ExplainHoldReason `json:"reasons"`
+
+	// Release The release rule that applies to a releasable held or pending decision.
+	Release        ExplainHoldRelease `json:"release"`
+	Repo           string             `json:"repo"`
+	RequiresPerson bool               `json:"requires_person"`
+	Summary        string             `json:"summary"`
+}
+
+// ExplainHoldOutcome defines model for ExplainHold.Outcome.
+type ExplainHoldOutcome string
+
+// ExplainHoldReason One policy check's effective verdict and weight for the decision.
+type ExplainHoldReason struct {
+	CheckId string                   `json:"check_id"`
+	Verdict ExplainHoldReasonVerdict `json:"verdict"`
+	Weight  int                      `json:"weight"`
+}
+
+// ExplainHoldReasonVerdict defines model for ExplainHoldReason.Verdict.
+type ExplainHoldReasonVerdict string
+
+// ExplainHoldRelease The release rule that applies to a releasable held or pending decision.
+type ExplainHoldRelease struct {
+	Allowed bool `json:"allowed"`
+
+	// ApproveUrl Present only when a current open release request exists for the decision.
+	ApproveUrl        *string                         `json:"approve_url,omitempty"`
+	InitiatorRule     ExplainHoldReleaseInitiatorRule `json:"initiator_rule"`
+	RequiredApprovals int                             `json:"required_approvals"`
+}
+
+// ExplainHoldReleaseInitiatorRule defines model for ExplainHoldRelease.InitiatorRule.
+type ExplainHoldReleaseInitiatorRule string
 
 // InviteToken One-time enrollment invite token: 32 random bytes as unpadded base64url
 // (43 characters). Sent only in the invite URL fragment and request
@@ -1607,6 +1759,15 @@ type FinishSignInParams struct {
 	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
 }
 
+// RunDoctorParams defines parameters for RunDoctor.
+type RunDoctorParams struct {
+	// Repo Repository as OWNER/REPO; owner must equal the token's org.
+	Repo *string `form:"repo,omitempty" json:"repo,omitempty"`
+
+	// Branch Protected branch to diagnose; repeat for several branches (duplicates refused). Defaults to the default branch.
+	Branch *[]string `form:"branch,omitempty" json:"branch,omitempty"`
+}
+
 // FinishEnrollGitHubLinkParams defines parameters for FinishEnrollGitHubLink.
 type FinishEnrollGitHubLinkParams struct {
 	// IdempotencyKey Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
@@ -1699,6 +1860,12 @@ type ListPRsParams struct {
 
 // ListPRsParamsStatus defines parameters for ListPRs.
 type ListPRsParamsStatus string
+
+// ExplainHoldParams defines parameters for ExplainHold.
+type ExplainHoldParams struct {
+	// Detail Include the verified decision's decoded path-rule findings.
+	Detail *bool `form:"detail,omitempty" json:"detail,omitempty"`
+}
 
 // CreateReleaseRequestJSONBody defines body for CreateReleaseRequest for application/json ContentType.
 type CreateReleaseRequestJSONBody struct {
@@ -2215,6 +2382,21 @@ type ClientInterface interface {
 	// Corresponds with GET /decisions/{decision_id} (the `GetDecision` operationId).
 	GetDecision(ctx context.Context, decisionId string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// RunDoctor Run the org/repo doctor report
+	//
+	// Runs internal/doctor.Run for the caller's organization with the
+	// existing signer doctor-purpose read token per repository and returns
+	// the canonical mc-doctor-report-v1 JSON report. `repo` is optional
+	// OWNER/REPO and its owner must equal the caller's org; `branch` may be
+	// repeated and defaults to the repository default branch. Malformed
+	// values, duplicate branch values and unknown or duplicate query
+	// parameters are 400 invalid_parameter. Bounded read gaps report
+	// unknown, never a false ok. Read-only: no report caching, events or
+	// writes.
+	//
+	// Corresponds with GET /doctor (the `RunDoctor` operationId).
+	RunDoctor(ctx context.Context, params *RunDoctorParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// FinishEnrollGitHubLinkWithBody Finish linking a GitHub account during enrollment
 	//
 	// Exchanges the GitHub OAuth code and links the GitHub account to the
@@ -2502,6 +2684,20 @@ type ClientInterface interface {
 	// Corresponds with GET /prs/{owner}/{repo}/{number}/content (the `GetPRContent` operationId).
 	GetPRContent(ctx context.Context, owner string, repo string, number int64, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ExplainHold Explain why a PR is held or what is needed to release it
+	//
+	// Derives a plain explanation of the PR's latest verified decision from
+	// verified getPR/getDecision/policy facts: outcome, held/passes flags,
+	// each check's effective verdict and weight, pending checks, whether a
+	// person must release, and the policy's release rule. The summary is
+	// static text and never includes untrusted PR or policy prose. With
+	// `detail=true` the verified decision's decoded path-rule findings are
+	// added (bounded). Unknown or other-org PRs without a decision are 404;
+	// any tampered fact fails closed 500 chain_invalid.
+	//
+	// Corresponds with GET /prs/{owner}/{repo}/{number}/explain (the `ExplainHold` operationId).
+	ExplainHold(ctx context.Context, owner string, repo string, number int64, params *ExplainHoldParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// CreateReleaseRequestWithBody Create or fetch a release request for a held decision
 	//
 	// Creates a pending release request for a decision (or returns the
@@ -2647,6 +2843,31 @@ func (c *Client) FinishSignIn(ctx context.Context, params *FinishSignInParams, b
 // Corresponds with GET /decisions/{decision_id} (the `GetDecision` operationId).
 func (c *Client) GetDecision(ctx context.Context, decisionId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetDecisionRequest(c.Server, decisionId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RunDoctor Run the org/repo doctor report
+//
+// Runs internal/doctor.Run for the caller's organization with the
+// existing signer doctor-purpose read token per repository and returns
+// the canonical mc-doctor-report-v1 JSON report. `repo` is optional
+// OWNER/REPO and its owner must equal the caller's org; `branch` may be
+// repeated and defaults to the repository default branch. Malformed
+// values, duplicate branch values and unknown or duplicate query
+// parameters are 400 invalid_parameter. Bounded read gaps report
+// unknown, never a false ok. Read-only: no report caching, events or
+// writes.
+//
+// Corresponds with GET /doctor (the `RunDoctor` operationId).
+func (c *Client) RunDoctor(ctx context.Context, params *RunDoctorParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRunDoctorRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -3174,6 +3395,30 @@ func (c *Client) GetPRContent(ctx context.Context, owner string, repo string, nu
 	return c.Client.Do(req)
 }
 
+// ExplainHold Explain why a PR is held or what is needed to release it
+//
+// Derives a plain explanation of the PR's latest verified decision from
+// verified getPR/getDecision/policy facts: outcome, held/passes flags,
+// each check's effective verdict and weight, pending checks, whether a
+// person must release, and the policy's release rule. The summary is
+// static text and never includes untrusted PR or policy prose. With
+// `detail=true` the verified decision's decoded path-rule findings are
+// added (bounded). Unknown or other-org PRs without a decision are 404;
+// any tampered fact fails closed 500 chain_invalid.
+//
+// Corresponds with GET /prs/{owner}/{repo}/{number}/explain (the `ExplainHold` operationId).
+func (c *Client) ExplainHold(ctx context.Context, owner string, repo string, number int64, params *ExplainHoldParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewExplainHoldRequest(c.Server, owner, repo, number, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // CreateReleaseRequestWithBody Create or fetch a release request for a held decision
 //
 // Creates a pending release request for a decision (or returns the
@@ -3437,6 +3682,72 @@ func NewGetDecisionRequest(server string, decisionId string) (*http.Request, err
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRunDoctorRequest constructs an http.Request for the RunDoctor method
+func NewRunDoctorRequest(server string, params *RunDoctorParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/doctor"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Repo != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "repo", *params.Repo, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Branch != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "branch", *params.Branch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -4321,6 +4632,81 @@ func NewGetPRContentRequest(server string, owner string, repo string, number int
 	return req, nil
 }
 
+// NewExplainHoldRequest constructs an http.Request for the ExplainHold method
+func NewExplainHoldRequest(server string, owner string, repo string, number int64, params *ExplainHoldParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "owner", owner, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "repo", repo, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "number", number, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: "int64"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/prs/" + pathParam0 + "/" + pathParam1 + "/" + pathParam2 + "/explain"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Detail != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "detail", *params.Detail, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewCreateReleaseRequestRequest calls the generic CreateReleaseRequest builder with application/json body
 func NewCreateReleaseRequestRequest(server string, params *CreateReleaseRequestParams, body CreateReleaseRequestJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -4631,6 +5017,23 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /decisions/{decision_id} (the `GetDecision` operationId).
 	GetDecisionWithResponse(ctx context.Context, decisionId string, reqEditors ...RequestEditorFn) (*GetDecisionResponse, error)
 
+	// RunDoctorWithResponse Run the org/repo doctor report
+	//
+	// Runs internal/doctor.Run for the caller's organization with the
+	// existing signer doctor-purpose read token per repository and returns
+	// the canonical mc-doctor-report-v1 JSON report. `repo` is optional
+	// OWNER/REPO and its owner must equal the caller's org; `branch` may be
+	// repeated and defaults to the repository default branch. Malformed
+	// values, duplicate branch values and unknown or duplicate query
+	// parameters are 400 invalid_parameter. Bounded read gaps report
+	// unknown, never a false ok. Read-only: no report caching, events or
+	// writes.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /doctor (the `RunDoctor` operationId).
+	RunDoctorWithResponse(ctx context.Context, params *RunDoctorParams, reqEditors ...RequestEditorFn) (*RunDoctorResponse, error)
+
 	// FinishEnrollGitHubLinkWithBodyWithResponse Finish linking a GitHub account during enrollment
 	//
 	// Exchanges the GitHub OAuth code and links the GitHub account to the
@@ -4936,6 +5339,22 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /prs/{owner}/{repo}/{number}/content (the `GetPRContent` operationId).
 	GetPRContentWithResponse(ctx context.Context, owner string, repo string, number int64, reqEditors ...RequestEditorFn) (*GetPRContentResponse, error)
 
+	// ExplainHoldWithResponse Explain why a PR is held or what is needed to release it
+	//
+	// Derives a plain explanation of the PR's latest verified decision from
+	// verified getPR/getDecision/policy facts: outcome, held/passes flags,
+	// each check's effective verdict and weight, pending checks, whether a
+	// person must release, and the policy's release rule. The summary is
+	// static text and never includes untrusted PR or policy prose. With
+	// `detail=true` the verified decision's decoded path-rule findings are
+	// added (bounded). Unknown or other-org PRs without a decision are 404;
+	// any tampered fact fails closed 500 chain_invalid.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /prs/{owner}/{repo}/{number}/explain (the `ExplainHold` operationId).
+	ExplainHoldWithResponse(ctx context.Context, owner string, repo string, number int64, params *ExplainHoldParams, reqEditors ...RequestEditorFn) (*ExplainHoldResponse, error)
+
 	// CreateReleaseRequestWithBodyWithResponse Create or fetch a release request for a held decision
 	//
 	// Creates a pending release request for a decision (or returns the
@@ -5153,6 +5572,54 @@ func (r GetDecisionResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetDecisionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RunDoctorResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *DoctorReport
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RunDoctorResponse) GetJSON200() *DoctorReport {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RunDoctorResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RunDoctorResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RunDoctorResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RunDoctorResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RunDoctorResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -5941,6 +6408,54 @@ func (r GetPRContentResponse) ContentType() string {
 	return ""
 }
 
+type ExplainHoldResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ExplainHold
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ExplainHoldResponse) GetJSON200() *ExplainHold {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ExplainHoldResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ExplainHoldResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ExplainHoldResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ExplainHoldResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ExplainHoldResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type CreateReleaseRequestResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -6249,6 +6764,29 @@ func (c *ClientWithResponses) GetDecisionWithResponse(ctx context.Context, decis
 		return nil, err
 	}
 	return ParseGetDecisionResponse(rsp)
+}
+
+// RunDoctorWithResponse Run the org/repo doctor report
+//
+// Runs internal/doctor.Run for the caller's organization with the
+// existing signer doctor-purpose read token per repository and returns
+// the canonical mc-doctor-report-v1 JSON report. `repo` is optional
+// OWNER/REPO and its owner must equal the caller's org; `branch` may be
+// repeated and defaults to the repository default branch. Malformed
+// values, duplicate branch values and unknown or duplicate query
+// parameters are 400 invalid_parameter. Bounded read gaps report
+// unknown, never a false ok. Read-only: no report caching, events or
+// writes.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /doctor (the `RunDoctor` operationId).
+func (c *ClientWithResponses) RunDoctorWithResponse(ctx context.Context, params *RunDoctorParams, reqEditors ...RequestEditorFn) (*RunDoctorResponse, error) {
+	rsp, err := c.RunDoctor(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRunDoctorResponse(rsp)
 }
 
 // FinishEnrollGitHubLinkWithBodyWithResponse Finish linking a GitHub account during enrollment
@@ -6694,6 +7232,28 @@ func (c *ClientWithResponses) GetPRContentWithResponse(ctx context.Context, owne
 	return ParseGetPRContentResponse(rsp)
 }
 
+// ExplainHoldWithResponse Explain why a PR is held or what is needed to release it
+//
+// Derives a plain explanation of the PR's latest verified decision from
+// verified getPR/getDecision/policy facts: outcome, held/passes flags,
+// each check's effective verdict and weight, pending checks, whether a
+// person must release, and the policy's release rule. The summary is
+// static text and never includes untrusted PR or policy prose. With
+// `detail=true` the verified decision's decoded path-rule findings are
+// added (bounded). Unknown or other-org PRs without a decision are 404;
+// any tampered fact fails closed 500 chain_invalid.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /prs/{owner}/{repo}/{number}/explain (the `ExplainHold` operationId).
+func (c *ClientWithResponses) ExplainHoldWithResponse(ctx context.Context, owner string, repo string, number int64, params *ExplainHoldParams, reqEditors ...RequestEditorFn) (*ExplainHoldResponse, error) {
+	rsp, err := c.ExplainHold(ctx, owner, repo, number, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseExplainHoldResponse(rsp)
+}
+
 // CreateReleaseRequestWithBodyWithResponse Create or fetch a release request for a held decision
 //
 // Creates a pending release request for a decision (or returns the
@@ -6896,6 +7456,39 @@ func ParseGetDecisionResponse(rsp *http.Response) (*GetDecisionResponse, error) 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Decision
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRunDoctorResponse parses an HTTP response from a RunDoctorWithResponse call
+func ParseRunDoctorResponse(rsp *http.Response) (*RunDoctorResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RunDoctorResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest DoctorReport
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -7458,6 +8051,39 @@ func ParseGetPRContentResponse(rsp *http.Response) (*GetPRContentResponse, error
 	return response, nil
 }
 
+// ParseExplainHoldResponse parses an HTTP response from a ExplainHoldWithResponse call
+func ParseExplainHoldResponse(rsp *http.Response) (*ExplainHoldResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ExplainHoldResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ExplainHold
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseCreateReleaseRequestResponse parses an HTTP response from a CreateReleaseRequestWithResponse call
 func ParseCreateReleaseRequestResponse(rsp *http.Response) (*CreateReleaseRequestResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -7637,6 +8263,9 @@ type ServerInterface interface {
 	// GetDecision Get one decision with verdicts, runs and settlement
 	// (GET /decisions/{decision_id})
 	GetDecision(w http.ResponseWriter, r *http.Request, decisionId string)
+	// RunDoctor Run the org/repo doctor report
+	// (GET /doctor)
+	RunDoctor(w http.ResponseWriter, r *http.Request, params RunDoctorParams)
 	// FinishEnrollGitHubLink Finish linking a GitHub account during enrollment
 	// (POST /enroll/github/finish)
 	FinishEnrollGitHubLink(w http.ResponseWriter, r *http.Request, params FinishEnrollGitHubLinkParams)
@@ -7685,6 +8314,9 @@ type ServerInterface interface {
 	// GetPRContent Get one PR's verified input content for review
 	// (GET /prs/{owner}/{repo}/{number}/content)
 	GetPRContent(w http.ResponseWriter, r *http.Request, owner string, repo string, number int64)
+	// ExplainHold Explain why a PR is held or what is needed to release it
+	// (GET /prs/{owner}/{repo}/{number}/explain)
+	ExplainHold(w http.ResponseWriter, r *http.Request, owner string, repo string, number int64, params ExplainHoldParams)
 	// CreateReleaseRequest Create or fetch a release request for a held decision
 	// (POST /release-requests)
 	CreateReleaseRequest(w http.ResponseWriter, r *http.Request, params CreateReleaseRequestParams)
@@ -7810,6 +8442,52 @@ func (siw *ServerInterfaceWrapper) GetDecision(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetDecision(w, r, decisionId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RunDoctor operation middleware
+func (siw *ServerInterfaceWrapper) RunDoctor(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RunDoctorParams
+
+	// ------------- Optional query parameter "repo" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "repo", r.URL.Query(), &params.Repo, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "repo"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "repo", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "branch" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "branch", r.URL.Query(), &params.Branch, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "branch"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "branch", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RunDoctor(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8505,6 +9183,66 @@ func (siw *ServerInterfaceWrapper) GetPRContent(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// ExplainHold operation middleware
+func (siw *ServerInterfaceWrapper) ExplainHold(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "owner" -------------
+	var owner string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "owner", r.PathValue("owner"), &owner, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "owner", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "repo" -------------
+	var repo string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "repo", r.PathValue("repo"), &repo, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "repo", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "number" -------------
+	var number int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "number", r.PathValue("number"), &number, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "number", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ExplainHoldParams
+
+	// ------------- Optional query parameter "detail" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "detail", r.URL.Query(), &params.Detail, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "detail"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "detail", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ExplainHold(w, r, owner, repo, number, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CreateReleaseRequest operation middleware
 func (siw *ServerInterfaceWrapper) CreateReleaseRequest(w http.ResponseWriter, r *http.Request) {
 
@@ -8801,6 +9539,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/prs", wrapper.ListPRs)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/prs/{owner}/{repo}/{number}", wrapper.GetPR)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/prs/{owner}/{repo}/{number}/content", wrapper.GetPRContent)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/prs/{owner}/{repo}/{number}/explain", wrapper.ExplainHold)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/decisions/{decision_id}", wrapper.GetDecision)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/sign-in/begin", wrapper.BeginSignIn)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/sign-in/finish", wrapper.FinishSignIn)
@@ -8821,6 +9560,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/proposals/{proposal_id}", wrapper.GetProposal)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/proposals/{proposal_id}/approve", wrapper.ApproveProposal)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/policy", wrapper.GetPolicy)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/doctor", wrapper.RunDoctor)
 
 	return m
 }

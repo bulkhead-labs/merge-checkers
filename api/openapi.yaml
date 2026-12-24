@@ -240,6 +240,69 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /prs/{owner}/{repo}/{number}/explain:
+    get:
+      operationId: explainHold
+      summary: Explain why a PR is held or what is needed to release it
+      description: |
+        Derives a plain explanation of the PR's latest verified decision from
+        verified getPR/getDecision/policy facts: outcome, held/passes flags,
+        each check's effective verdict and weight, pending checks, whether a
+        person must release, and the policy's release rule. The summary is
+        static text and never includes untrusted PR or policy prose. With
+        `detail=true` the verified decision's decoded path-rule findings are
+        added (bounded). Unknown or other-org PRs without a decision are 404;
+        any tampered fact fails closed 500 chain_invalid.
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9-]{1,39}$'
+        - name: repo
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9._-]{1,100}$'
+        - name: number
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+        - name: detail
+          in: query
+          required: false
+          description: Include the verified decision's decoded path-rule findings.
+          schema:
+            type: boolean
+            default: false
+      security:
+        - bearer: [read]
+        - session: []
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - invalid_parameter
+        - not_found
+        - chain_invalid
+        - internal
+      responses:
+        '200':
+          description: The derived explanation of the PR's latest verified decision.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExplainHold'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /decisions/{decision_id}:
     get:
       operationId: getDecision
@@ -1109,6 +1172,59 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /doctor:
+    get:
+      operationId: runDoctor
+      summary: Run the org/repo doctor report
+      description: |
+        Runs internal/doctor.Run for the caller's organization with the
+        existing signer doctor-purpose read token per repository and returns
+        the canonical mc-doctor-report-v1 JSON report. `repo` is optional
+        OWNER/REPO and its owner must equal the caller's org; `branch` may be
+        repeated and defaults to the repository default branch. Malformed
+        values, duplicate branch values and unknown or duplicate query
+        parameters are 400 invalid_parameter. Bounded read gaps report
+        unknown, never a false ok. Read-only: no report caching, events or
+        writes.
+      parameters:
+        - name: repo
+          in: query
+          required: false
+          description: Repository as OWNER/REPO; owner must equal the token's org.
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$'
+        - name: branch
+          in: query
+          required: false
+          description: Protected branch to diagnose; repeat for several branches (duplicates refused). Defaults to the default branch.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+      security:
+        - bearer: [read]
+        - session: []
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - invalid_parameter
+        - internal
+      responses:
+        '200':
+          description: The mc-doctor-report-v1 JSON report.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DoctorReport'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
 components:
   securitySchemes:
     bearer:
@@ -1521,6 +1637,140 @@ components:
             $ref: '#/components/schemas/DecisionSummary'
         history_truncated:
           type: boolean
+    ExplainHoldReason:
+      type: object
+      description: One policy check's effective verdict and weight for the decision.
+      required:
+        - check_id
+        - verdict
+        - weight
+      properties:
+        check_id:
+          type: string
+        verdict:
+          type: string
+          enum: [pass, deny, grey, error]
+        weight:
+          type: integer
+    ExplainHoldRelease:
+      type: object
+      description: The release rule that applies to a releasable held or pending decision.
+      required:
+        - allowed
+        - required_approvals
+        - initiator_rule
+      properties:
+        allowed:
+          type: boolean
+        required_approvals:
+          type: integer
+          minimum: 1
+        initiator_rule:
+          type: string
+          enum: [initiators_allowed, initiators_excluded]
+        approve_url:
+          type: string
+          description: Present only when a current open release request exists for the decision.
+    ExplainHold:
+      type: object
+      description: Derived explanation of a PR's latest verified decision.
+      required:
+        - repo
+        - number
+        - decision_id
+        - outcome
+        - held
+        - passes
+        - reasons
+        - pending_checks
+        - requires_person
+        - release
+        - summary
+      properties:
+        repo:
+          type: string
+        number:
+          type: integer
+          format: int64
+          minimum: 1
+        decision_id:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        outcome:
+          type: string
+          enum: [deciding, held, pending, approved]
+        held:
+          type: boolean
+        passes:
+          type: boolean
+        reasons:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExplainHoldReason'
+        pending_checks:
+          type: array
+          items:
+            type: string
+        requires_person:
+          type: boolean
+        release:
+          $ref: '#/components/schemas/ExplainHoldRelease'
+        summary:
+          type: string
+        findings:
+          type: array
+          description: Present only when detail=true; decoded path-rule findings from the latest decision's check runs.
+          items:
+            $ref: '#/components/schemas/PRContentFinding'
+        findings_truncated:
+          type: boolean
+          description: Present only when detail=true; true when the findings list was capped.
+    DoctorFinding:
+      type: object
+      description: One deterministic doctor finding.
+      required:
+        - id
+        - scope
+        - target
+        - severity
+        - status
+        - evidence
+        - expected
+        - fix
+        - person_only
+      properties:
+        id:
+          type: string
+        scope:
+          type: string
+        target:
+          type: string
+        severity:
+          type: string
+        status:
+          type: string
+        evidence:
+          type: string
+        expected:
+          type: string
+        fix:
+          type: string
+        person_only:
+          type: boolean
+    DoctorReport:
+      type: object
+      description: The canonical mc-doctor-report-v1 JSON document.
+      required:
+        - schema
+        - findings
+      properties:
+        schema:
+          type: string
+          enum: [mc-doctor-report-v1]
+        findings:
+          type: array
+          items:
+            $ref: '#/components/schemas/DoctorFinding'
     PRContentDiff:
       type: object
       description: The recorded diff for the latest verified PR input.

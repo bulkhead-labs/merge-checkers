@@ -64,7 +64,10 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pgblob.New: %v", err)
 	}
-	svc := api.NewServiceWithOptions(app, api.Options{Blobs: blobStore})
+	doctorClient, doctorTokens := newTestDoctorDeps(t)
+	svc := api.NewServiceWithOptions(app, api.Options{
+		Blobs: blobStore, DoctorClient: doctorClient, DoctorTokens: doctorTokens,
+	})
 	seedPRContentFixture(t, ctx, app, signer, policy, policyHash, contentSeedOpts{
 		Org: "acme", Repo: "app", PR: 2,
 	})
@@ -122,6 +125,18 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 		"GetPolicy": {
 			call: func(ctx context.Context, p api.Principal) error {
 				_, err := svc.GetPolicy(ctx, p)
+				return err
+			},
+		},
+		"ExplainHold": {
+			call: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.ExplainHold(ctx, p, api.ExplainHoldParams{Owner: "acme", Repo: "app", Number: 1})
+				return err
+			},
+		},
+		"RunDoctor": {
+			call: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.RunDoctor(ctx, p, api.RunDoctorParams{})
 				return err
 			},
 		},
@@ -289,8 +304,8 @@ func TestS_36_3_StaticReadOnlySurface(t *testing.T) {
 
 	forbidden := regexp.MustCompile(`(?i)(token|setting)`)
 	rt := reflect.TypeOf(&api.Service{})
-	if rt.NumMethod() != 19 {
-		t.Errorf("Service has %d exported methods, want reads/sessions/keys/policy plus release requests, proposals and enrollment invites", rt.NumMethod())
+	if rt.NumMethod() != 21 {
+		t.Errorf("Service has %d exported methods, want reads/sessions/keys/policy plus release requests, proposals, enrollment invites, explain_hold and run_doctor", rt.NumMethod())
 	}
 	for i := 0; i < rt.NumMethod(); i++ {
 		if forbidden.MatchString(rt.Method(i).Name) {
@@ -313,6 +328,8 @@ func TestS_36_3_StaticReadOnlySurface(t *testing.T) {
 		"GetPRContent":         api.ScopeRead,
 		"GetDecision":          api.ScopeRead,
 		"GetPolicy":            api.ScopeRead,
+		"ExplainHold":          api.ScopeRead,
+		"RunDoctor":            api.ScopeRead,
 		"ListKeys":             api.ScopeRead,
 		"GetReleaseRequest":    api.ScopeRead,
 		"ListProposals":        api.ScopeRead,

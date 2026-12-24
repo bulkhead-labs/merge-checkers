@@ -2,10 +2,10 @@
 
 The REST API is served under `/v1`, defined first in `api/openapi.yaml`
 (OpenAPI 3.1) and generated with oapi-codegen v2.9.0. This document covers the
-full M2 `/v1` contract (24 operations). All 24 are backed (#55, #54, #56,
-#58, #59, #125, #126 PR 1): the six read operations `streamEvents` (the SSE stream and its
-JSON page form), `listPRs`, `getPR`, `getPRContent`, `getDecision` and
-`getPolicy`; discoverable WebAuthn
+full `/v1` contract (26 operations). All 26 are backed (#55, #54, #56,
+#58, #59, #125, #126 PR 1, #164): the eight read operations `streamEvents`
+(the SSE stream and its JSON page form), `listPRs`, `getPR`, `getPRContent`,
+`getDecision`, `getPolicy`, `explainHold` and `runDoctor`; discoverable WebAuthn
 sign-in (`beginSignIn`, `finishSignIn`) and browser sessions (`getSession`,
 `endSession`); the four public enrollment operations (`beginEnrollGitHubLink`,
 `finishEnrollGitHubLink`, `redeemEnrollInvite`, `finishEnroll`) plus
@@ -16,10 +16,12 @@ operations (`createProposal`, `listProposals`, `getProposal`,
 `approveProposal`). No operation returns `501 not_implemented`. Token issuance is host-only
 through `mc token`; there is no HTTP, MCP or UI token path.
 
-The MCP endpoint at `/mcp` is specified in [`mcp.md`](mcp.md). M6-B adds no
+The MCP endpoint at `/mcp` is specified in [`mcp.md`](mcp.md). M6-B added no
 `/v1` operation: its tools map one-to-one to existing operations (`listPRs`,
 `getDecision`, the JSON page of `streamEvents`, `getPolicy`, `createProposal`)
-and call the same `api.Service` methods with bearer tokens only.
+and call the same `api.Service` methods with bearer tokens only. M6-C adds the
+two read operations `explainHold` and `runDoctor`, which back the
+`explain_hold` and `run_doctor` MCP tools (read scope, also session).
 
 ## Credentials
 
@@ -199,6 +201,8 @@ method.
 | `getPRContent` | GET `/prs/{owner}/{repo}/{number}/content` | read | backed (#59) |
 | `getDecision` | GET `/decisions/{decision_id}` | read | backed |
 | `getPolicy` | GET `/policy` | read | backed (#125) |
+| `explainHold` | GET `/prs/{owner}/{repo}/{number}/explain` | read | backed (#164) |
+| `runDoctor` | GET `/doctor` | read | backed (#164) |
 | `beginSignIn` | POST `/auth/sign-in/begin` | none | backed (#55) |
 | `finishSignIn` | POST `/auth/sign-in/finish` | none | backed (#55) |
 | `getSession` | GET `/session` | session | backed (#55) |
@@ -344,8 +348,9 @@ negotiated.
 
 Sign-in and session (#55), the four public enrollment operations (#54), the
 three release-request operations (#56), the four proposal operations (#58),
-`listKeys`/`getPRContent` (#59), `getPolicy` (#125) and key invite creation
-and revocation (#126 PR 1) are backed; no stubs remain. Every non-GET operation
+`listKeys`/`getPRContent` (#59), `getPolicy` (#125), key invite creation and
+revocation (#126 PR 1), and the read-only `explainHold`/`runDoctor` (#164) are
+backed; no stubs remain. Every non-GET operation
 declares the optional `Idempotency-Key` header and validates it. On the create
 and request operations, replaying a key with the same body returns the same
 resource, and the same key with a different body is `409 conflict`.
@@ -889,6 +894,63 @@ paths.
   sequence. Verdicts join `runs` on `run_id` (null when there is no matching
   run row). A row that fails verification is `500 chain_invalid`.
 
+### `GET /v1/prs/{owner}/{repo}/{number}/explain` (`explainHold`)
+
+- Read operation accepting `read` bearer or session, returning the derived
+  `ExplainHold` body. `{owner}` must equal the token's org
+  case-insensitively and `{repo}` is case-insensitive; malformed path
+  parameters are `400 invalid_parameter`, another org or a PR with no
+  decision is `404 not_found`, and every verification failure is
+  `500 chain_invalid` with no partial body. Responses are
+  `Cache-Control: no-store`.
+- Body:
+  `{repo, number, decision_id, outcome: deciding|held|pending|approved, held,
+  passes, reasons:[{check_id, verdict: pass|deny|grey|error, weight}],
+  pending_checks:[string], requires_person, release:{allowed,
+  required_approvals, initiator_rule: initiators_allowed|initiators_excluded,
+  approve_url?}, summary}`. With `detail=true` the response also carries
+  `findings:[PRContentFinding]` and `findings_truncated` (the verified latest
+  decision's decoded path-rule findings, capped at 200); without detail both
+  fields are omitted.
+- Facts: the latest decision row is cross-checked against its verified
+  `decision.opened` fact and decision id; the decision's policy is loaded by
+  hash and the snapshot at its `snapshot_seq`; verified `verdict.recorded` and
+  `release.recorded` facts are recomputed through `changeclass` and
+  `engine.Decide`; the latest policy hash and snapshot determine whether the
+  decision is current. `reasons` lists each present policy check's effective
+  verdict and class weight; `pending_checks` lists checks with no verdict.
+  `requires_person` is true when the decision is valid, complete, releasable
+  and not passing; `release.allowed` additionally requires the decision to be
+  current (latest policy hash and snapshot head/base match) and recorded, so a
+  stale decision cannot be released. `approve_url` is the sanitized
+  `/release-requests/{id}` path only when a current open release request
+  exists for the decision. `summary` is static text built from outcome,
+  weights/thresholds, the release rule and counts; it never echoes untrusted
+  PR titles/bodies, prompts or event prose.
+- `x-mc-error-codes`: `unauthenticated`, `insufficient_scope`,
+  `invalid_parameter`, `not_found`, `chain_invalid`, `internal`.
+
+### `GET /v1/doctor` (`runDoctor`)
+
+- Read operation accepting `read` bearer or session. The org comes from the
+  principal. Query parameters are strictly validated: only `repo`
+  (`OWNER/REPO`, at most once) and `branch` (repeatable, unique valid branch
+  names) are allowed; unknown keys, duplicate `repo`, empty values, duplicate
+  branch values, malformed encoding and invalid values (including a repo owner
+  other than the principal's org) are `400 invalid_parameter`. `repo` and
+  `branch` are optional; without `repo` the report is the org-only unknown
+  `MC-D-012`, and without `branch` the repository default branch is used.
+- Body: the canonical `mc-doctor-report-v1` `DoctorReport`
+  `{schema:"mc-doctor-report-v1", findings:[{id, scope, target, severity,
+  status, evidence, expected, fix, person_only}]}` from
+  `internal/doctor.Run`, using the existing signer doctor-purpose read token
+  per repository (never an admin token and no signer purpose/permission
+  change). Bounded read gaps report `unknown`, never a false `ok`. Missing
+  GitHub or signer dependencies fail closed `500 internal`. Read-only: no
+  report caching, events or writes.
+- `x-mc-error-codes`: `unauthenticated`, `insufficient_scope`,
+  `invalid_parameter`, `internal`.
+
 ### `GET /v1/policy` (`getPolicy`)
 
 - Read operation accepting `read` bearer or session, with no request
@@ -931,8 +993,9 @@ paths.
   `approve_url` (`/proposals/{proposal_id}` fallback), and maps 401 to the
   session gate, 403 refusal, 404 not-found, 409 `invalid_state`/`conflict` to a
   reload prompt without overwriting edits, 400/422 server rejection and
-  500/network failures without leaking secrets. The operation count stays 24
-  operations / 24 backed / 0 stubs.
+  500/network failures without leaking secrets. The operation count at that PR
+  was 24 operations / 24 backed / 0 stubs; it is now 26 operations / 26
+  backed / 0 stubs after #164 added `explainHold` and `runDoctor`.
 - The UI `/posture` view also reads `getPolicy` for policy-derived posture
   (gated repositories, checks and model/vendor mapping, thresholds, class
   paths, raw release/governance values, sorted model cards) and explicitly

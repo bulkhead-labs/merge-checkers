@@ -12,8 +12,10 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/blob"
+	"github.com/bulkhead-labs/merge-checkers/internal/doctor"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
@@ -38,17 +40,27 @@ type Options struct {
 	Now      func() time.Time
 	Producer *queue.Client
 	// Blobs is the content-addressed blob store for read endpoints that
-	// render verified input content (getPRContent). Nil fails closed.
+	// render verified input content (getPRContent/explainHold detail). Nil
+	// fails closed.
 	Blobs blob.Store
+	// DoctorClient and DoctorTokens are the existing GitHub read client and
+	// signer doctor-purpose token source used by runDoctor. Nil fails closed.
+	DoctorClient *gh.Client
+	DoctorTokens doctor.TokenSource
+	// DoctorAppID is the pinned GitHub App id for the doctor check-pin probe.
+	DoctorAppID int64
 }
 
 // Service is the single door for API handlers and future MCP tools. Every
 // exported method takes a Principal and authorizes it before doing any work.
 type Service struct {
-	pool     *pgxpool.Pool
-	now      func() time.Time
-	producer *queue.Client
-	blobs    blob.Store
+	pool         *pgxpool.Pool
+	now          func() time.Time
+	producer     *queue.Client
+	blobs        blob.Store
+	doctorClient *gh.Client
+	doctorTokens doctor.TokenSource
+	doctorAppID  int64
 }
 
 // NewService returns a Service reading pool.
@@ -68,7 +80,10 @@ func NewServiceWithOptions(pool *pgxpool.Pool, opts Options) *Service {
 	if now == nil {
 		now = time.Now
 	}
-	return &Service{pool: pool, now: now, producer: opts.Producer, blobs: opts.Blobs}
+	return &Service{
+		pool: pool, now: now, producer: opts.Producer, blobs: opts.Blobs,
+		doctorClient: opts.DoctorClient, doctorTokens: opts.DoctorTokens, doctorAppID: opts.DoctorAppID,
+	}
 }
 
 func validatePrincipal(p Principal) error {

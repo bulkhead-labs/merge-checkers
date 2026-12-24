@@ -147,6 +147,22 @@ var operationScopes = map[string]Operation{
 		Session:     true,
 		Implemented: true,
 	},
+	"ExplainHold": {
+		ID:          "explainHold",
+		Method:      http.MethodGet,
+		Path:        "/v1/prs/{owner}/{repo}/{number}/explain",
+		BearerScope: ScopeRead,
+		Session:     true,
+		Implemented: true,
+	},
+	"RunDoctor": {
+		ID:          "runDoctor",
+		Method:      http.MethodGet,
+		Path:        "/v1/doctor",
+		BearerScope: ScopeRead,
+		Session:     true,
+		Implemented: true,
+	},
 	"BeginSignIn": {
 		ID:          "beginSignIn",
 		Method:      http.MethodPost,

@@ -20,8 +20,8 @@ import (
 func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 	iface := reflect.TypeOf((*apigen.ServerInterface)(nil)).Elem()
 	table := api.OperationScopes()
-	if iface.NumMethod() != 24 || len(table) != 24 {
-		t.Fatalf("ServerInterface=%d table=%d, want 24", iface.NumMethod(), len(table))
+	if iface.NumMethod() != 26 || len(table) != 26 {
+		t.Fatalf("ServerInterface=%d table=%d, want 26", iface.NumMethod(), len(table))
 	}
 	for i := 0; i < iface.NumMethod(); i++ {
 		name := iface.Method(i).Name
@@ -31,6 +31,7 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 	}
 	wantImplemented := map[string]bool{
 		"StreamEvents": true, "ListPRs": true, "GetPR": true, "GetPRContent": true, "GetDecision": true, "GetPolicy": true,
+		"ExplainHold": true, "RunDoctor": true,
 		"BeginSignIn": true, "FinishSignIn": true, "GetSession": true, "EndSession": true,
 		"BeginEnrollGitHubLink": true, "FinishEnrollGitHubLink": true,
 		"CreateEnrollInvite": true, "RedeemEnrollInvite": true, "FinishEnroll": true, "ListKeys": true,
@@ -41,7 +42,8 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 	implemented, stubs := 0, 0
 	wantBearer := map[string]api.Scope{
 		"StreamEvents": api.ScopeRead, "ListPRs": api.ScopeRead, "GetPR": api.ScopeRead, "GetPRContent": api.ScopeRead,
-		"GetDecision": api.ScopeRead, "GetPolicy": api.ScopeRead, "ListKeys": api.ScopeRead, "GetReleaseRequest": api.ScopeRead,
+		"GetDecision": api.ScopeRead, "GetPolicy": api.ScopeRead, "ExplainHold": api.ScopeRead, "RunDoctor": api.ScopeRead,
+		"ListKeys": api.ScopeRead, "GetReleaseRequest": api.ScopeRead,
 		"ListProposals": api.ScopeRead, "GetProposal": api.ScopeRead,
 		"CreateReleaseRequest": api.ScopePropose, "CreateProposal": api.ScopePropose,
 	}
@@ -97,11 +99,11 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 			t.Errorf("%s must be public or accept session: %+v", name, op)
 		}
 	}
-	if implemented != 24 || stubs != 0 {
-		t.Errorf("implemented=%d stubs=%d, want 24 and 0", implemented, stubs)
+	if implemented != 26 || stubs != 0 {
+		t.Errorf("implemented=%d stubs=%d, want 26 and 0", implemented, stubs)
 	}
-	if len(wantBearer) != 12 || len(fresh) != 2 || publicOps != 6 || sessionOnly != 6 || readOrPropose != 12 {
-		t.Errorf("bearer=%d fresh=%d public=%d sessionOnly=%d readOrPropose=%d, want 12/2/6/6/12",
+	if len(wantBearer) != 14 || len(fresh) != 2 || publicOps != 6 || sessionOnly != 6 || readOrPropose != 14 {
+		t.Errorf("bearer=%d fresh=%d public=%d sessionOnly=%d readOrPropose=%d, want 14/2/6/6/14",
 			len(wantBearer), len(fresh), publicOps, sessionOnly, readOrPropose)
 	}
 
@@ -117,8 +119,8 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 			specByID[op.OperationID] = op
 		}
 	}
-	if len(specByID) != 24 {
-		t.Fatalf("spec operations = %d, want 24", len(specByID))
+	if len(specByID) != 26 {
+		t.Fatalf("spec operations = %d, want 26", len(specByID))
 	}
 	for _, op := range table {
 		spec, ok := specByID[op.ID]
@@ -176,7 +178,10 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pgblob.New: %v", err)
 	}
-	svc := api.NewServiceWithOptions(app, api.Options{Now: clock.Now, Blobs: blobStore})
+	doctorClient, doctorTokens := newTestDoctorDeps(t)
+	svc := api.NewServiceWithOptions(app, api.Options{
+		Now: clock.Now, Blobs: blobStore, DoctorClient: doctorClient, DoctorTokens: doctorTokens,
+	})
 	seedPRContentFixture(t, ctx, app, signer, policy, policyHash, contentSeedOpts{
 		Org: "acme", Repo: "app", PR: 2,
 	})
@@ -257,6 +262,18 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 		"GetPolicy": {
 			read: func(ctx context.Context, p api.Principal) error {
 				_, err := svc.GetPolicy(ctx, p)
+				return err
+			},
+		},
+		"ExplainHold": {
+			read: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.ExplainHold(ctx, p, api.ExplainHoldParams{Owner: "acme", Repo: "app", Number: 1})
+				return err
+			},
+		},
+		"RunDoctor": {
+			read: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.RunDoctor(ctx, p, api.RunDoctorParams{})
 				return err
 			},
 		},

@@ -174,6 +174,8 @@ func TestS_55_2_SessionReadsStartsPrivilegedRefusalAndBothCredentials(t *testing
 			"GetPRContent":           {http.MethodGet, "/v1/prs/acme/app/1/content"},
 			"GetDecision":            {http.MethodGet, "/v1/decisions/" + decisionID},
 			"GetPolicy":              {http.MethodGet, "/v1/policy"},
+			"ExplainHold":            {http.MethodGet, "/v1/prs/acme/app/1/explain"},
+			"RunDoctor":              {http.MethodGet, "/v1/doctor"},
 			"BeginSignIn":            {http.MethodPost, "/v1/auth/sign-in/begin"},
 			"FinishSignIn":           {http.MethodPost, "/v1/auth/sign-in/finish"},
 			"GetSession":             {http.MethodGet, "/v1/session"},
