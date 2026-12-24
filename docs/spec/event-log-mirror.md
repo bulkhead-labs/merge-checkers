@@ -755,7 +755,7 @@ Exit codes are 0 when all findings are ok (including mirror not configured), 1
 when any finding is error, and 2 for usage (including `--secrets-dir` and
 `--age-identity-file` not passed together). No-argument `mc doctor` prints the
 core-report usage and exits 2; the org/repo doctor report is
-`mc doctor --org ORG [--repo OWNER/REPO] [--branch B]... [--format markdown|json]`
+`mc doctor --org ORG [--repo OWNER/REPO] [--branch B]... [--format markdown|json|agent]`
 (`mc-doctor-report-v1`, #128).
 
 - **CONFIG:** all-empty `MC_MIRROR_S3_*` settings returns ok with evidence

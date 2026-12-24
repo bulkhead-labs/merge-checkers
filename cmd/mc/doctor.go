@@ -73,7 +73,7 @@ func (s signerDoctorTokens) MintDoctorToken(ctx context.Context, repo string) (d
 
 // runDoctor handles both `mc doctor --host ...` (unchanged) and the core
 // org/repo report: `mc doctor --org ORG [--repo OWNER/REPO] [--branch B]...
-// [--format markdown|json]`.
+// [--format markdown|json|agent]`.
 func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "--host" {
 		return doctor.RunHost(ctx, args, stdout, stderr, loadMirrorReadS3Source)
@@ -85,7 +85,7 @@ func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	fs.Var(&org, "org", "organization login")
 	fs.Var(&repo, "repo", "repository owner/name filter")
 	fs.Var(&branches, "branch", "protected branch (repeatable)")
-	fs.Var(&format, "format", "markdown or json")
+	fs.Var(&format, "format", "markdown, json or agent")
 	if err := fs.Parse(args); err != nil {
 		fmt.Fprintf(stderr, "mc doctor: %v\n", err)
 		writeDoctorUsage(stderr)
@@ -125,13 +125,9 @@ func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		formatArg = format.val
 	}
 	switch formatArg {
-	case "markdown", "json":
-	case "agent":
-		fmt.Fprintln(stderr, "mc doctor: --format agent is not implemented yet (M6)")
-		writeDoctorUsage(stderr)
-		return 2
+	case "markdown", "json", "agent":
 	default:
-		fmt.Fprintln(stderr, "mc doctor: --format must be markdown or json")
+		fmt.Fprintln(stderr, "mc doctor: --format must be markdown, json or agent")
 		writeDoctorUsage(stderr)
 		return 2
 	}
@@ -187,6 +183,11 @@ func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer) int
 			fmt.Fprintln(stderr, "mc doctor: report encode failed")
 			return 1
 		}
+	case "agent":
+		if err := doctor.RenderAgent(stdout, report); err != nil {
+			fmt.Fprintln(stderr, "mc doctor: report encode failed")
+			return 1
+		}
 	default:
 		if err := doctor.RenderMarkdown(stdout, report); err != nil {
 			fmt.Fprintln(stderr, "mc doctor: report encode failed")
@@ -200,6 +201,6 @@ func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer) int
 }
 
 func writeDoctorUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: mc doctor --org ORG [--repo OWNER/REPO] [--branch B]... [--format markdown|json]")
+	fmt.Fprintln(w, "usage: mc doctor --org ORG [--repo OWNER/REPO] [--branch B]... [--format markdown|json|agent]")
 	fmt.Fprintln(w, "       mc doctor --host [--secrets-dir DIR --age-identity-file FILE]")
 }

@@ -309,7 +309,6 @@ func TestS_127_1_MainDoctorCLIReport(t *testing.T) {
 		{"doctor", "--org", "acme", "--org", "acme2"},
 		{"doctor", "--org", "acme", "--repo", "other/app"},
 		{"doctor", "--org", "acme", "--repo", "acme/app", "--format", "xml"},
-		{"doctor", "--org", "acme", "--repo", "acme/app", "--format", "agent"},
 		{"doctor", "--org", "acme", "--repo", "acme/app", "--branch", "main", "--branch", "main"},
 		{"doctor", "--org", "acme", "--repo", "acme/app", "--bogus"},
 		{"doctor", "--org", "acme", "--repo", "acme/app", "extra"},

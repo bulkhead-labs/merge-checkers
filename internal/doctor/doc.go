@@ -1,5 +1,4 @@
-// Package doctor implements host-side doctor checks. The full org/repo doctor
-// report is still planned; this package currently provides `mc doctor --host`
-// (mc-doctor-host-v1) for the optional mirror's configuration, egress,
-// reachability and bucket prerequisites.
+// Package doctor implements host-side doctor checks (`mc doctor --host`,
+// mc-doctor-host-v1) and the org/repo doctor report (mc-doctor-report-v1)
+// rendered as JSON, Markdown or agent text.
 package doctor
