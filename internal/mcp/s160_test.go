@@ -734,8 +734,13 @@ func TestS_160_2_MCPToolListAndVerifiedReadsMatchAPI(t *testing.T) {
 		{"list_events case alias", ToolListEvents, `{"After":0}`},
 		{"get_policy duplicate", ToolGetPolicy, `{"detail":true,"detail":false}`},
 		{"get_policy case alias", ToolGetPolicy, `{"Detail":true}`},
+		{"explain_hold duplicate", ToolExplainHold, `{"owner":"acme","owner":"other","repo":"app","number":1}`},
 		{"explain_hold case alias", ToolExplainHold, `{"Owner":"acme","repo":"app","number":1}`},
+		{"explain_hold unknown", ToolExplainHold, `{"owner":"acme","repo":"app","number":1,"bogus":true}`},
+		{"run_doctor duplicate", ToolRunDoctor, `{"detail":false,"detail":true}`},
+		{"run_doctor duplicate branches", ToolRunDoctor, `{"branches":["main"],"branches":["main"]}`},
 		{"run_doctor case alias", ToolRunDoctor, `{"Branches":["main"]}`},
+		{"run_doctor unknown", ToolRunDoctor, `{"repo":"acme/app","bogus":true}`},
 	} {
 		if code := toolErrorCodeRaw(t, ctx, w.mcpSrv.URL, w.readToken, tc.tool, tc.raw); code != problemCodeInvalidParameter {
 			t.Errorf("%s code = %q, want invalid_parameter", tc.name, code)

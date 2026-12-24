@@ -514,6 +514,13 @@ func TestS_160_5_MCPRunDoctorAgainstGithubFake(t *testing.T) {
 	if code := toolErrorCode(t, ctx, session, ToolRunDoctor, map[string]any{"repo": "acme/app", "branches": []string{"main", "main"}}); code != problemCodeInvalidParameter {
 		t.Errorf("duplicate branch code = %q, want invalid_parameter", code)
 	}
+	overCapBranches := make([]string, 0, api.MaxDoctorBranches+1)
+	for i := 0; i <= api.MaxDoctorBranches; i++ {
+		overCapBranches = append(overCapBranches, "b"+strconv.Itoa(i))
+	}
+	if code := toolErrorCode(t, ctx, session, ToolRunDoctor, map[string]any{"repo": "acme/app", "branches": overCapBranches}); code != problemCodeInvalidParameter {
+		t.Errorf("over-cap branches code = %q, want invalid_parameter", code)
+	}
 	if code := toolErrorCode(t, ctx, session, ToolRunDoctor, map[string]any{"repo": "acme/app", "bogus": true}); code != problemCodeInvalidParameter {
 		t.Errorf("unknown field code = %q, want invalid_parameter", code)
 	}

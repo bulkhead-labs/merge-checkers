@@ -1764,7 +1764,7 @@ type RunDoctorParams struct {
 	// Repo Repository as OWNER/REPO; owner must equal the token's org.
 	Repo *string `form:"repo,omitempty" json:"repo,omitempty"`
 
-	// Branch Protected branch to diagnose; repeat for several branches (duplicates refused). Defaults to the default branch.
+	// Branch Protected branch to diagnose; repeat for up to 50 unique valid branches (duplicates, invalid names and more than 50 refused). Defaults to the default branch.
 	Branch *[]string `form:"branch,omitempty" json:"branch,omitempty"`
 }
 
@@ -2388,11 +2388,13 @@ type ClientInterface interface {
 	// existing signer doctor-purpose read token per repository and returns
 	// the canonical mc-doctor-report-v1 JSON report. `repo` is optional
 	// OWNER/REPO and its owner must equal the caller's org; `branch` may be
-	// repeated and defaults to the repository default branch. Malformed
-	// values, duplicate branch values and unknown or duplicate query
-	// parameters are 400 invalid_parameter. Bounded read gaps report
-	// unknown, never a false ok. Read-only: no report caching, events or
-	// writes.
+	// repeated at most 50 times and defaults to the repository default
+	// branch. Malformed values, duplicate branch values, more than 50
+	// branches and unknown or duplicate query parameters are 400
+	// invalid_parameter. Finding text fields are capped at 512 bytes and the
+	// serialized report is capped at 1 MiB; an oversized report fails closed
+	// with 500 internal. Bounded read gaps report unknown, never a false ok.
+	// Read-only: no report caching, events or writes.
 	//
 	// Corresponds with GET /doctor (the `RunDoctor` operationId).
 	RunDoctor(ctx context.Context, params *RunDoctorParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2859,11 +2861,13 @@ func (c *Client) GetDecision(ctx context.Context, decisionId string, reqEditors 
 // existing signer doctor-purpose read token per repository and returns
 // the canonical mc-doctor-report-v1 JSON report. `repo` is optional
 // OWNER/REPO and its owner must equal the caller's org; `branch` may be
-// repeated and defaults to the repository default branch. Malformed
-// values, duplicate branch values and unknown or duplicate query
-// parameters are 400 invalid_parameter. Bounded read gaps report
-// unknown, never a false ok. Read-only: no report caching, events or
-// writes.
+// repeated at most 50 times and defaults to the repository default
+// branch. Malformed values, duplicate branch values, more than 50
+// branches and unknown or duplicate query parameters are 400
+// invalid_parameter. Finding text fields are capped at 512 bytes and the
+// serialized report is capped at 1 MiB; an oversized report fails closed
+// with 500 internal. Bounded read gaps report unknown, never a false ok.
+// Read-only: no report caching, events or writes.
 //
 // Corresponds with GET /doctor (the `RunDoctor` operationId).
 func (c *Client) RunDoctor(ctx context.Context, params *RunDoctorParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -5023,11 +5027,13 @@ type ClientWithResponsesInterface interface {
 	// existing signer doctor-purpose read token per repository and returns
 	// the canonical mc-doctor-report-v1 JSON report. `repo` is optional
 	// OWNER/REPO and its owner must equal the caller's org; `branch` may be
-	// repeated and defaults to the repository default branch. Malformed
-	// values, duplicate branch values and unknown or duplicate query
-	// parameters are 400 invalid_parameter. Bounded read gaps report
-	// unknown, never a false ok. Read-only: no report caching, events or
-	// writes.
+	// repeated at most 50 times and defaults to the repository default
+	// branch. Malformed values, duplicate branch values, more than 50
+	// branches and unknown or duplicate query parameters are 400
+	// invalid_parameter. Finding text fields are capped at 512 bytes and the
+	// serialized report is capped at 1 MiB; an oversized report fails closed
+	// with 500 internal. Bounded read gaps report unknown, never a false ok.
+	// Read-only: no report caching, events or writes.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -6772,11 +6778,13 @@ func (c *ClientWithResponses) GetDecisionWithResponse(ctx context.Context, decis
 // existing signer doctor-purpose read token per repository and returns
 // the canonical mc-doctor-report-v1 JSON report. `repo` is optional
 // OWNER/REPO and its owner must equal the caller's org; `branch` may be
-// repeated and defaults to the repository default branch. Malformed
-// values, duplicate branch values and unknown or duplicate query
-// parameters are 400 invalid_parameter. Bounded read gaps report
-// unknown, never a false ok. Read-only: no report caching, events or
-// writes.
+// repeated at most 50 times and defaults to the repository default
+// branch. Malformed values, duplicate branch values, more than 50
+// branches and unknown or duplicate query parameters are 400
+// invalid_parameter. Finding text fields are capped at 512 bytes and the
+// serialized report is capped at 1 MiB; an oversized report fails closed
+// with 500 internal. Bounded read gaps report unknown, never a false ok.
+// Read-only: no report caching, events or writes.
 //
 // Returns a wrapper object for the known response body format(s).
 //

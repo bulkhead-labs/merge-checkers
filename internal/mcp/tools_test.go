@@ -2,10 +2,13 @@ package mcp
 
 import (
 	"encoding/json"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 )
 
@@ -209,4 +212,95 @@ func TestBoundEventsDetailOversizedNonPayloadFields(t *testing.T) {
 	if payload["truncated"] != true {
 		t.Errorf("bounded detail payload = %+v, want truncated marker", payload)
 	}
+}
+
+func TestBoundDoctorToolOutputTrimsLongestPrefix(t *testing.T) {
+	pad := strings.Repeat("x", 200)
+	findings := make([]doctorToolFinding, 0, 10000)
+	for i := 0; i < 10000; i++ {
+		findings = append(findings, doctorToolFinding{
+			ID: "MC-D-002", Scope: "repo", Target: "acme/app@b" + strconv.Itoa(i),
+			Severity: "high", Status: "finding", Fix: pad,
+		})
+	}
+	out := doctorToolOutput{
+		Schema:   "mc-doctor-report-v1",
+		Summary:  doctorToolSummary{Finding: len(findings), Total: len(findings)},
+		Findings: findings,
+	}
+	bounded, err := boundDoctorToolOutput(out)
+	if err != nil {
+		t.Fatalf("boundDoctorToolOutput: %v", err)
+	}
+	data, err := json.Marshal(bounded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) > MaxToolResultBytes {
+		t.Fatalf("bounded result %d bytes exceeds %d", len(data), MaxToolResultBytes)
+	}
+	if !bounded.Truncated {
+		t.Error("bounded result is not marked truncated")
+	}
+	if len(bounded.Findings) == 0 || len(bounded.Findings) >= len(findings) {
+		t.Fatalf("bounded findings = %d, want a non-empty strict prefix of %d", len(bounded.Findings), len(findings))
+	}
+	if !reflect.DeepEqual(bounded.Findings, findings[:len(bounded.Findings)]) {
+		t.Error("bounded findings are not the original prefix")
+	}
+	if bounded.Summary != out.Summary {
+		t.Errorf("summary changed: %+v -> %+v", out.Summary, bounded.Summary)
+	}
+	// Adding one more finding must exceed the bound: the prefix is maximal.
+	next, err := json.Marshal(doctorToolOutput{
+		Schema: bounded.Schema, Summary: bounded.Summary,
+		Findings: findings[:len(bounded.Findings)+1], Truncated: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(next) <= MaxToolResultBytes {
+		t.Errorf("prefix + 1 fits in %d bytes; prefix was not maximal", len(next))
+	}
+
+	// A fitting result is returned unchanged and not marked truncated.
+	small := doctorToolOutput{
+		Schema: "mc-doctor-report-v1", Summary: doctorToolSummary{Finding: 1, Total: 1},
+		Findings: []doctorToolFinding{{
+			ID: "MC-D-002", Scope: "repo", Target: "acme/app@main",
+			Severity: "high", Status: "finding", Fix: "run mc enforce",
+		}},
+	}
+	got, err := boundDoctorToolOutput(small)
+	if err != nil {
+		t.Fatalf("boundDoctorToolOutput small: %v", err)
+	}
+	if !reflect.DeepEqual(got, small) {
+		t.Errorf("small output changed: %+v -> %+v", small, got)
+	}
+}
+
+func TestRunDoctorSchemaPinsBranchBounds(t *testing.T) {
+	for _, spec := range ToolSpecs() {
+		if spec.Name != ToolRunDoctor {
+			continue
+		}
+		props, ok := spec.InputSchema["properties"].(map[string]any)
+		if !ok {
+			t.Fatalf("input schema properties missing: %+v", spec.InputSchema)
+		}
+		branches, ok := props["branches"].(map[string]any)
+		if !ok {
+			t.Fatalf("branches schema missing: %+v", props)
+		}
+		if branches["maxItems"] != api.MaxDoctorBranches {
+			t.Errorf("branches maxItems = %v, want %d", branches["maxItems"], api.MaxDoctorBranches)
+		}
+		items, ok := branches["items"].(map[string]any)
+		if !ok || items["type"] != "string" || items["pattern"] == nil {
+			t.Errorf("branches items = %+v, want string with pattern", branches["items"])
+		}
+		return
+	}
+	t.Fatal("run_doctor tool not found")
 }

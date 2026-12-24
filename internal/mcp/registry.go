@@ -175,9 +175,13 @@ var toolDefs = []toolDef{
 					"description": "Optional repository as owner/name; owner must match the token's org.",
 				},
 				"branches": map[string]any{
-					"type":        "array",
-					"items":       map[string]any{"type": "string"},
-					"description": "Optional protected branches to diagnose (defaults to the repository default branch).",
+					"type":     "array",
+					"maxItems": api.MaxDoctorBranches,
+					"items": map[string]any{
+						"type":    "string",
+						"pattern": `^[A-Za-z0-9/._-]{1,255}$`,
+					},
+					"description": "Optional protected branches to diagnose, at most 50 unique valid branch names (defaults to the repository default branch).",
 				},
 				"detail": schemaBool("Include evidence and expected text on open findings."),
 			}),

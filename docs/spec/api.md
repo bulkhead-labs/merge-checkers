@@ -925,8 +925,12 @@ paths.
   stale decision cannot be released. `approve_url` is the sanitized
   `/release-requests/{id}` path only when a current open release request
   exists for the decision. `summary` is static text built from outcome,
-  weights/thresholds, the release rule and counts; it never echoes untrusted
-  PR titles/bodies, prompts or event prose.
+  weights/thresholds, the release rule and counts, plus verified release facts
+  (person id(s) and signing time) when the decision was released; it never
+  echoes untrusted PR titles/bodies, prompts or event prose. A released
+  held/pending decision keeps its held/pending `outcome`, reports `passes:
+  true`, `requires_person: false`, `release.allowed: false` and a `summary`
+  starting `Released:` (even when a newer policy makes it stale).
 - `x-mc-error-codes`: `unauthenticated`, `insufficient_scope`,
   `invalid_parameter`, `not_found`, `chain_invalid`, `internal`.
 
@@ -934,20 +938,26 @@ paths.
 
 - Read operation accepting `read` bearer or session. The org comes from the
   principal. Query parameters are strictly validated: only `repo`
-  (`OWNER/REPO`, at most once) and `branch` (repeatable, unique valid branch
-  names) are allowed; unknown keys, duplicate `repo`, empty values, duplicate
-  branch values, malformed encoding and invalid values (including a repo owner
-  other than the principal's org) are `400 invalid_parameter`. `repo` and
-  `branch` are optional; without `repo` the report is the org-only unknown
-  `MC-D-012`, and without `branch` the repository default branch is used.
+  (`OWNER/REPO`, at most once) and `branch` (repeatable, at most 50 unique
+  valid branch names) are allowed; unknown keys, duplicate `repo`, empty
+  values, duplicate branch values, more than 50 branches, malformed encoding
+  and invalid values (including a repo owner other than the principal's org)
+  are `400 invalid_parameter`. `repo` and `branch` are optional; without
+  `repo` the report is the org-only unknown `MC-D-012`, and without `branch`
+  the repository default branch is used.
 - Body: the canonical `mc-doctor-report-v1` `DoctorReport`
   `{schema:"mc-doctor-report-v1", findings:[{id, scope, target, severity,
   status, evidence, expected, fix, person_only}]}` from
   `internal/doctor.Run`, using the existing signer doctor-purpose read token
   per repository (never an admin token and no signer purpose/permission
-  change). Bounded read gaps report `unknown`, never a false `ok`. Missing
-  GitHub or signer dependencies fail closed `500 internal`. Read-only: no
-  report caching, events or writes.
+  change). Bounded read gaps report `unknown`, never a false `ok`. Report
+  output is bounded: `target`, `evidence`, `expected` and `fix` are
+  sanitized and capped at 512 bytes each, at most 253 findings (five branch
+  probes for 50 branches plus the three org/repo probes) are accepted, and the
+  serialized report is capped at 1 MiB; a report over any bound fails closed
+  `500 internal` with no partial body instead of returning an unbounded
+  response. Missing GitHub or signer dependencies fail closed `500 internal`.
+  Read-only: no report caching, events or writes.
 - `x-mc-error-codes`: `unauthenticated`, `insufficient_scope`,
   `invalid_parameter`, `internal`.
 
