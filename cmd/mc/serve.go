@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -363,11 +364,20 @@ func runServeRole(ctx context.Context, s settings.Settings, stdout, stderr io.Wr
 	}
 	go manager.run(ctx)
 
+	var doctorAppID int64
+	if s.GitHubAppID != "" {
+		if v, perr := strconv.ParseInt(s.GitHubAppID, 10, 64); perr == nil && v > 0 {
+			doctorAppID = v
+		}
+	}
 	httpOpts := httpapi.DefaultOptions()
 	httpOpts.OAuth = oauthClient
 	httpOpts.Producer = producer
 	httpOpts.Blobs = blobs
 	httpOpts.MDS3 = mds3.NewVerifier(s.MDS3Metadata, mds3.PinnedRoots())
+	httpOpts.DoctorClient = ghClient
+	httpOpts.DoctorTokens = signerDoctorTokens{client: signerClient}
+	httpOpts.DoctorAppID = doctorAppID
 	apiServer := httpapi.NewServer(pool, httpOpts)
 	apiHandler := apiServer.Handler()
 	mcpHandler := mcp.NewHandler(mcp.Options{

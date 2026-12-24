@@ -22,11 +22,14 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apitest"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/httpapi"
+	"github.com/bulkhead-labs/merge-checkers/internal/blob/pgblob"
 	"github.com/bulkhead-labs/merge-checkers/internal/checks"
+	"github.com/bulkhead-labs/merge-checkers/internal/checks/pathrule"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/flow"
+	"github.com/bulkhead-labs/merge-checkers/internal/jcs"
 	"github.com/bulkhead-labs/merge-checkers/internal/keys"
 	"github.com/bulkhead-labs/merge-checkers/internal/pgtest"
 	"github.com/bulkhead-labs/merge-checkers/internal/proposals"
@@ -109,12 +112,11 @@ func newMCPTestWorld(t *testing.T) *mcpTestWorld {
 	})
 
 	const (
-		repo   = "app"
-		pr     = int64(1)
-		check  = "ci-workflow-edits"
-		head   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-		base   = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-		output = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+		repo  = "app"
+		pr    = int64(1)
+		check = "ci-workflow-edits"
+		head  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		base  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	)
 	sum := sha256.Sum256([]byte(fmt.Sprintf("acme/%s/%d/%s", repo, pr, head)))
 	inputHash := hex.EncodeToString(sum[:])
@@ -143,6 +145,26 @@ func newMCPTestWorld(t *testing.T) *mcpTestWorld {
 		},
 	)
 	snapshotSeq := evs[0].Seq
+	blobStore, err := pgblob.New(app)
+	if err != nil {
+		t.Fatalf("pgblob.New: %v", err)
+	}
+	outRaw, err := jcs.Marshal(pathrule.Result{
+		Outcome: pathrule.Deny,
+		Findings: []pathrule.Finding{{
+			Check: check, Kind: pathrule.KindProtectedPath, Side: pathrule.SideNew, Status: "modified",
+			Path: ".github/workflows/ci.yml", Normalized: ".github/workflows/ci.yml",
+			Protected: ".github/workflows", Line: 0, Message: "Protected path modified.",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("marshal pathrule output: %v", err)
+	}
+	outDigest, err := blobStore.Put(ctx, "acme", outRaw)
+	if err != nil {
+		t.Fatalf("put output blob: %v", err)
+	}
+	output := outDigest.Hex()
 	appendMCPEvents(t, ctx, app, "acme",
 		events.Draft{
 			Type:    facts.TypeDecisionOpened,
@@ -571,7 +593,8 @@ func TestS_160_2_MCPToolListAndVerifiedReadsMatchAPI(t *testing.T) {
 		t.Fatalf("ListTools: %v", err)
 	}
 	wantNames := map[string]bool{
-		ToolListPRs: true, ToolGetDecision: true, ToolListEvents: true, ToolGetPolicy: true, ToolProposeChange: true,
+		ToolListPRs: true, ToolGetDecision: true, ToolExplainHold: true, ToolRunDoctor: true,
+		ToolListEvents: true, ToolGetPolicy: true, ToolProposeChange: true,
 	}
 	if len(list.Tools) != len(wantNames) {
 		t.Fatalf("tools = %d, want %d", len(list.Tools), len(wantNames))

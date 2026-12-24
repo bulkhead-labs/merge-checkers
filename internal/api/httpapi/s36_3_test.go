@@ -75,6 +75,8 @@ func TestS_36_3_EveryOperationRequiresDeclaredCredential(t *testing.T) {
 		"GetPRContent":           {http.MethodGet, "/v1/prs/acme/app/1/content", ""},
 		"GetDecision":            {http.MethodGet, "/v1/decisions/" + decisionID, ""},
 		"GetPolicy":              {http.MethodGet, "/v1/policy", ""},
+		"ExplainHold":            {http.MethodGet, "/v1/prs/acme/app/1/explain", ""},
+		"RunDoctor":              {http.MethodGet, "/v1/doctor", ""},
 		"BeginSignIn":            {http.MethodPost, "/v1/auth/sign-in/begin", ""},
 		"FinishSignIn":           {http.MethodPost, "/v1/auth/sign-in/finish", ""},
 		"GetSession":             {http.MethodGet, "/v1/session", ""},
@@ -129,6 +131,8 @@ func TestS_36_3_EveryOperationRequiresDeclaredCredential(t *testing.T) {
 				return http.StatusBadRequest
 			case "getReleaseRequest", "getProposal":
 				return http.StatusNotFound
+			case "runDoctor":
+				return http.StatusInternalServerError
 			default:
 				return http.StatusOK
 			}
@@ -212,6 +216,11 @@ func TestS_36_3_EveryOperationRequiresDeclaredCredential(t *testing.T) {
 					p := readProblemResponse(t, resp)
 					if p.Code != apigen.ProblemCodeNotFound {
 						t.Errorf("%s: problem = %+v, want not_found", tc.label, p)
+					}
+				case http.StatusInternalServerError:
+					p := readProblemResponse(t, resp)
+					if p.Code != apigen.ProblemCodeInternal {
+						t.Errorf("%s: problem = %+v, want internal", tc.label, p)
 					}
 				}
 			}

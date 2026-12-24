@@ -29,6 +29,8 @@ func TestS_160_2_MCPOneDoorRegistryMatchesOpenAPIServiceAndAuth(t *testing.T) {
 		"get_decision":   {op: "getDecision", serviceMethod: "GetDecision", scope: api.ScopeRead},
 		"list_events":    {op: "streamEvents", serviceMethod: "ListEvents", scope: api.ScopeRead},
 		"get_policy":     {op: "getPolicy", serviceMethod: "GetPolicy", scope: api.ScopeRead},
+		"explain_hold":   {op: "explainHold", serviceMethod: "ExplainHold", scope: api.ScopeRead},
+		"run_doctor":     {op: "runDoctor", serviceMethod: "RunDoctor", scope: api.ScopeRead},
 		"propose_change": {op: "createProposal", serviceMethod: "CreateProposal", scope: api.ScopePropose},
 	}
 	if len(specs) != len(want) {

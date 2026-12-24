@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
+	"github.com/bulkhead-labs/merge-checkers/internal/doctor"
 )
 
 func TestS_160_1_MainDoctorCLIAgentFormat(t *testing.T) {
@@ -696,5 +698,14 @@ func TestS_160_3_ServeRootMountsMCPAheadOfUI(t *testing.T) {
 			t.Errorf("%s = status %d handler %q, want status %d handler %q",
 				tc.path, rec.Code, rec.Header().Get("X-Test-Handler"), tc.wantCode, tc.want)
 		}
+	}
+}
+
+func TestS_160_4_ServeDoctorTokenSourceFailsClosedWithoutSigner(t *testing.T) {
+	src := signerDoctorTokens{}
+	_, err := src.MintDoctorToken(context.Background(), "acme/app")
+	var te *doctor.TokenError
+	if !errors.As(err, &te) || te.Kind != doctor.TokenUnavailable {
+		t.Fatalf("nil signer client err = %v, want TokenUnavailable", err)
 	}
 }

@@ -54,8 +54,8 @@ func TestS_47_2_UnbackedOperationsReturnNotImplemented(t *testing.T) {
 	if unimplemented != 0 {
 		t.Fatalf("unimplemented operations = %d, want 0", unimplemented)
 	}
-	if len(table) != 24 {
-		t.Fatalf("operation table = %d, want 24", len(table))
+	if len(table) != 26 {
+		t.Fatalf("operation table = %d, want 26", len(table))
 	}
 
 	// The two former M2 stubs are now backed session-only operations: no

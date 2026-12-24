@@ -2,19 +2,21 @@
 
 Merge Checkers serves an MCP server over the streamable HTTP transport at
 `/mcp` and ships `mc mcp` as a stdio bridge. The API is the product: every MCP
-tool maps one-to-one to an existing `/v1` OpenAPI operation and calls the same
+tool maps one-to-one to a `/v1` OpenAPI operation and calls the same
 `api.Service` method (the one door), with the same bearer token revalidation
-and scope checks. M6-B (`#163`) builds the endpoint, the core tools
+and scope checks. M6-B (`#163`) built the endpoint, the core tools
 `list_prs`, `get_decision`, `list_events`, `get_policy` and `propose_change`,
-and `mc mcp`; M6-C adds `explain_hold` and `run_doctor` with their matching
-additive API operations.
+and `mc mcp`; M6-C (`#164`) added `explain_hold` and `run_doctor` with their
+matching additive API operations `explainHold` and `runDoctor`.
 
 The MCP endpoint exposes only read tools and one propose-start tool. There is
 no MCP tool for releasing, approving, enrolling a key, revoking a key or
 changing settings; a token can never do those acts. `propose_change` creates
 a pending proposal that a person must open at `approve_url` and approve with a
-hardware key. There is no release, approve, enroll, key or settings tool. No
-new `/v1` API operation is added in M6-B.
+hardware key. There is no release, approve, enroll, key or settings tool. M6-B
+added no `/v1` API operation; M6-C adds only the two read operations
+`explainHold` and `runDoctor` with their schemas pinned in `api/openapi.yaml`
+and [`api.md`](api.md).
 
 ## Dependency
 
@@ -98,6 +100,8 @@ Tool input mappings:
 | `get_decision` | `getDecision` (`GET /v1/decisions/{decision_id}`) | `api.Service.GetDecision` | read |
 | `list_events` | `streamEvents` JSON page (`GET /v1/events` with JSON) | `api.Service.ListEvents` | read |
 | `get_policy` | `getPolicy` (`GET /v1/policy`) | `api.Service.GetPolicy` | read |
+| `explain_hold` | `explainHold` (`GET /v1/prs/{owner}/{repo}/{number}/explain`) | `api.Service.ExplainHold` | read |
+| `run_doctor` | `runDoctor` (`GET /v1/doctor`) | `api.Service.RunDoctor` | read |
 | `propose_change` | `createProposal` (`POST /v1/proposals`) | `api.Service.CreateProposal` | propose |
 
 The one-door test reflects this registry against `api.OperationScopes()`,
@@ -185,6 +189,54 @@ Input: `{"detail": false}`.
 - Small output: `{policy_hash, policy_seq}` (plus `truncated: true` only when
   detail was requested but fell back to the bound).
 - Detail output: the full `PolicyView` schema (`{policy, policy_hash, policy_seq}`).
+
+### `explain_hold`
+
+Input: `{"owner": "acme", "repo": "app", "number": 1, "detail": false}`;
+`owner`, `repo` and `number` are required (`number >= 1`).
+
+- Calls `api.Service.ExplainHold` (the same method `explainHold` serves). The
+  explanation is derived only from verified facts (the latest decision row and
+  its `decision.opened`/`decision.recorded` facts, the decision's verified
+  policy, the snapshot at the decision's `snapshot_seq`, verified
+  `verdict.recorded`/`release.recorded` facts and the latest verified policy
+  and snapshot): outcome, held/passes, each policy check's effective verdict
+  and weight in `reasons:[{check_id, verdict, weight}]`, `pending_checks`,
+  `requires_person` (a releasable held/pending decision that is not passing),
+  `release:{allowed, required_approvals, initiator_rule}` where
+  `initiator_rule` is `initiators_allowed` or `initiators_excluded` and
+  `approve_url` is present only when a current open release request exists,
+  and a static `summary` (no PR title/body, prompt or event prose).
+- `detail: true` adds the verified latest decision's decoded path-rule
+  findings (`findings`, matching `PRContentFinding`) and
+  `findings_truncated`, bounded to 200 findings. The default small form omits
+  both fields. If a detail result exceeds 1 MiB the tool falls back to the
+  small form with `truncated: true`.
+- Errors: an owner other than the token's org or an unknown PR without a
+  decision is `not_found`; malformed parameters are `invalid_parameter`; any
+  tampered fact fails closed `chain_invalid`.
+
+### `run_doctor`
+
+Input: `{"repo": "acme/app", "branches": ["main"], "detail": false}`; all
+fields are optional. `repo` is `owner/name` whose owner must equal the token's
+org; `branches` is an optional array of unique valid branch names (the default
+branch is used when omitted). A bad repo, org mismatch, invalid or duplicate
+branch is `invalid_parameter`.
+
+- Calls `api.Service.RunDoctor` (the same method `runDoctor` serves), which
+  runs `internal/doctor.Run` with the existing signer doctor-purpose read
+  token per repository (never an admin token, no permission or signer-purpose
+  change) and returns the canonical `mc-doctor-report-v1` report. Bounded read
+  gaps report `unknown`, never a false `ok`; missing GitHub or signer
+  dependencies fail closed. Read-only: no report caching, events or writes.
+- Small output (default):
+  `{schema:"mc-doctor-report-v1", summary:{ok, finding, unknown, total}, findings:[{id, scope, target, severity, status, person_only, fix}]}`
+  where `findings` contains only open findings (`status` `finding` or
+  `unknown`; `ok` findings are counted in `summary` only).
+- `detail: true` adds `evidence` and `expected` to each open finding. A
+  result over 1 MiB is trimmed from the end of `findings` with
+  `truncated: true` while keeping the summary.
 
 ### `propose_change`
 
@@ -279,6 +331,8 @@ formatters keep results within the bound without producing invalid JSON:
 - `list_prs`, `get_decision`, `get_policy` detail: if the full verified payload
   exceeds the bound, the tool returns the small form with
   `"truncated": true`.
+- `explain_hold` detail: falls back to the small form with `"truncated": true`.
+- `run_doctor`: trims the findings list from the end with `"truncated": true`.
 - `propose_change`: falls back to the bounded proposal summary with
   `"truncated": true`.
 - A final check in the tool dispatcher refuses any result over the bound with
@@ -327,7 +381,28 @@ the app's `/mcp` streamable HTTP endpoint and mirrors the remote tools:
   or SOPS files, writes no temp files or artifacts and links no CLI-only
   exposed surface; it holds the token only in memory for the HTTP header.
 
-## Tests (S-160-2..3)
+## Tools added in M6-C and plan clarifications
+
+`explain_hold` and `run_doctor` are read-scope tools mapping to the additive
+`explainHold` and `runDoctor` operations (both also accept the browser
+session). The M6 plan left three details open; the simplest contract is
+pinned here and in `api.md`:
+
+- `explainHold` takes an optional `detail` query flag; `detail: true` adds the
+  verified decision's decoded path-rule findings (`findings` /
+  `findings_truncated`). The summary is static text and never includes
+  untrusted PR or policy prose.
+- `initiator_rule` in the release block is the closed enum
+  `initiators_allowed|initiators_excluded` (matching
+  `policy.release.allow_initiators`).
+- `run_doctor` small output lists open findings only (with `summary` counts of
+  all findings) and `detail: true` adds `evidence` and `expected`; the
+  `runDoctor` HTTP operation always returns the full canonical
+  `mc-doctor-report-v1` report. The doctor report refuses unknown or duplicate
+  query keys, repeated `repo`, invalid values and duplicate branches with
+  `400 invalid_parameter`.
+
+## Tests (S-160-2..6)
 
 - **One door:** `internal/api/httpapi/s160_test.go` reflects the MCP registry
   against `api.OperationScopes()`, the `api.Service` method signatures and
@@ -355,3 +430,19 @@ the app's `/mcp` streamable HTTP endpoint and mirrors the remote tools:
   ignored, token absent from stderr/stdout/argv, redirects refused, static
   sanitized failures, URL/token config validation and `/mcp` root mount ahead
   of the UI. No real network or real MCP server is used in tests.
+- **M6-C (`explain_hold`/`run_doctor`):** one-door registry/scope tests cover
+  all seven tools; `internal/api/s160_test.go` covers verified
+  `ExplainHold` fields, stale decisions, unknown/other-org/bad parameters and
+  tampered-fact `chain_invalid`, and `RunDoctor` against ghfake (known
+  fixable and `person_only` findings, org-only unknown, signer-unavailable
+  unknown never false ok, org mismatch/bad repo/branch, missing deps fail
+  closed, no events); `internal/api/httpapi/s160_explain_doctor_test.go`
+  covers HTTP `explainHold` detail findings, strict `runDoctor` query
+  validation, token scope refusals and no writes; `internal/mcp/s160_test.go`
+  and `internal/mcp/s160_explain_doctor_test.go` cover `explain_hold` /
+  `run_doctor` tools, detail, error codes, token non-leakage and the M6 done
+  criterion scenario (seed ghfake + pgtest, read+propose token `run_doctor`
+  sees an agent-fixable finding and a `person_only` finding, `propose_change`
+  creates a pending proposal with `approve_url`, settings stay unchanged until
+  a person approves with a fresh assertion and the change delay elapses and
+  applies, no MCP path mutates GitHub).

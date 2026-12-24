@@ -217,3 +217,71 @@ func TestS_160_7_MCPDocsDependencyAndIsolation(t *testing.T) {
 	}
 	checkImports(filepath.Join("cmd", "mc", "mcp.go"), bridgeAllowed)
 }
+
+// S-160-8: M6-C docs, one-door registry, API ops and serve wiring guards.
+func TestS_160_8_M6CDocsAndGuardChecks(t *testing.T) {
+	mcpSpec := readRepoFile(t, filepath.Join("docs", "spec", "mcp.md"))
+	for _, want := range []string{
+		"`explain_hold`", "`run_doctor`", "`explainHold`", "`runDoctor`",
+		"mc-doctor-report-v1", "initiators_allowed", "initiators_excluded",
+		"person_only", "`findings`", "`summary`", "`evidence`", "`expected`",
+	} {
+		if !strings.Contains(mcpSpec, want) {
+			t.Errorf("docs/spec/mcp.md missing %q", want)
+		}
+	}
+	apiDoc := readRepoFile(t, filepath.Join("docs", "spec", "api.md"))
+	for _, want := range []string{
+		"26 operations", "All 26 are backed", "26 operations / 26", "`explainHold`", "`runDoctor`",
+		"GET /v1/prs/{owner}/{repo}/{number}/explain", "GET /v1/doctor",
+	} {
+		if !strings.Contains(apiDoc, want) {
+			t.Errorf("docs/spec/api.md missing %q", want)
+		}
+	}
+	tech := readRepoFile(t, "docs/technical-design.md")
+	for _, want := range []string{
+		"Built in #164 (doctor through API and MCP)",
+		"M6-C MCP `explain_hold` + `run_doctor`, matching API ops and M6 done scenario built (#164, closes #164; refs #160 and #128, no closing keywords for them)",
+		"`explainHold`", "`runDoctor`", "26 operations, 26 backed",
+		"fresh security review pending",
+	} {
+		if !strings.Contains(tech, want) {
+			t.Errorf("docs/technical-design.md missing %q", want)
+		}
+	}
+	if strings.Contains(tech, "`explain_hold` and `run_doctor` with their additive API operations are\n  M6-C.") {
+		t.Error("docs/technical-design.md still says M6-C is future work")
+	}
+	changelog := sectionText(tech, "## Change log")
+	if strings.Index(changelog, "M6-C MCP `explain_hold` + `run_doctor`") > strings.Index(changelog, "M6-B MCP `/mcp` server") {
+		t.Error("change log #164 row is not newest-first")
+	}
+	openAPI := readRepoFile(t, filepath.Join("api", "openapi.yaml"))
+	for _, want := range []string{
+		"operationId: explainHold", "operationId: runDoctor",
+		"ExplainHold:", "DoctorReport:", "DoctorFinding:",
+	} {
+		if !strings.Contains(openAPI, want) {
+			t.Errorf("api/openapi.yaml missing %q", want)
+		}
+	}
+	registry := readRepoFile(t, filepath.Join("internal", "mcp", "registry.go"))
+	for _, want := range []string{"ToolExplainHold", "ToolRunDoctor", `OperationID:   "explainHold"`, `OperationID:   "runDoctor"`} {
+		if !strings.Contains(registry, want) {
+			t.Errorf("internal/mcp/registry.go missing %q", want)
+		}
+	}
+	serve := readRepoFile(t, filepath.Join("cmd", "mc", "serve.go"))
+	for _, want := range []string{"httpOpts.DoctorClient = ghClient", "httpOpts.DoctorTokens = signerDoctorTokens{client: signerClient}", "httpOpts.DoctorAppID = doctorAppID"} {
+		if !strings.Contains(serve, want) {
+			t.Errorf("cmd/mc/serve.go missing %q", want)
+		}
+	}
+	// No new event types or signer purpose were added by M6-C.
+	for _, banned := range []string{"explain.hold", "doctor.report", `Purpose: "doctor2"`} {
+		if strings.Contains(serve, banned) {
+			t.Errorf("cmd/mc/serve.go unexpectedly contains %q", banned)
+		}
+	}
+}

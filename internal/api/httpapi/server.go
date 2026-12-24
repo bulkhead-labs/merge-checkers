@@ -17,6 +17,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/blob"
 	"github.com/bulkhead-labs/merge-checkers/internal/blob/pgblob"
+	"github.com/bulkhead-labs/merge-checkers/internal/doctor"
 	"github.com/bulkhead-labs/merge-checkers/internal/enroll"
 	"github.com/bulkhead-labs/merge-checkers/internal/github"
 	"github.com/bulkhead-labs/merge-checkers/internal/mds3"
@@ -67,6 +68,12 @@ type Options struct {
 	// Blobs is the content-addressed blob store used by getPRContent. Nil
 	// defaults to a pgblob store over the server's pool.
 	Blobs blob.Store
+	// DoctorClient and DoctorTokens are the existing GitHub read client and
+	// signer doctor-purpose token source used by runDoctor. Nil fails closed.
+	DoctorClient *github.Client
+	DoctorTokens doctor.TokenSource
+	// DoctorAppID is the pinned GitHub App id for the doctor check-pin probe.
+	DoctorAppID int64
 }
 
 // DefaultOptions returns the production defaults: poll every 1s, keepalive
@@ -144,7 +151,10 @@ func NewServer(pool *pgxpool.Pool, opts Options) *Server {
 		}
 	}
 	return &Server{
-		service:       api.NewServiceWithOptions(pool, api.Options{Now: opts.Now, Producer: opts.Producer, Blobs: blobs}),
+		service: api.NewServiceWithOptions(pool, api.Options{
+			Now: opts.Now, Producer: opts.Producer, Blobs: blobs,
+			DoctorClient: opts.DoctorClient, DoctorTokens: opts.DoctorTokens, DoctorAppID: opts.DoctorAppID,
+		}),
 		signIn:        api.NewSignInService(pool, api.SignInOptions{Now: opts.Now, SessionTTL: opts.SessionTTL, ChallengeTTL: opts.SignInChallengeTTL}),
 		enroll:        enroll.NewService(pool, enroll.Options{Now: opts.Now, OAuth: opts.OAuth, InviteTTL: opts.InviteTTL, ChallengeTTL: opts.EnrollChallengeTTL, OAuthCookieTTL: opts.OAuthCookieTTL, MDS3: opts.MDS3}),
 		authenticator: api.NewAuthenticatorWithClock(pool, opts.Now),

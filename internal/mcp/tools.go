@@ -574,3 +574,147 @@ func runProposeChange(ctx context.Context, svc *api.Service, p api.Principal, ra
 	}
 	return proposalSmallFrom(prop, true), nil
 }
+
+// ---- explain_hold ----
+
+type explainHoldArgs struct {
+	Owner  string `json:"owner"`
+	Repo   string `json:"repo"`
+	Number *int64 `json:"number"`
+	Detail *bool  `json:"detail"`
+}
+
+type explainToolOutput struct {
+	apigen.ExplainHold
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+func runExplainHold(ctx context.Context, svc *api.Service, p api.Principal, raw json.RawMessage) (any, error) {
+	var args explainHoldArgs
+	if err := decodeStrict(raw, &args); err != nil {
+		return nil, err
+	}
+	if args.Owner == "" || args.Repo == "" {
+		return nil, invalidArgument("owner and repo are required")
+	}
+	if args.Number == nil || *args.Number < 1 {
+		return nil, invalidArgument("number must be >= 1")
+	}
+	detail := args.Detail != nil && *args.Detail
+	out, err := svc.ExplainHold(ctx, p, api.ExplainHoldParams{
+		Owner: args.Owner, Repo: args.Repo, Number: *args.Number, Detail: detail,
+	})
+	if err != nil {
+		return nil, err
+	}
+	wrapped := explainToolOutput{ExplainHold: out}
+	if withinLimit(wrapped) {
+		return wrapped, nil
+	}
+	small, err := svc.ExplainHold(ctx, p, api.ExplainHoldParams{
+		Owner: args.Owner, Repo: args.Repo, Number: *args.Number, Detail: false,
+	})
+	if err != nil {
+		return nil, err
+	}
+	fallback := explainToolOutput{ExplainHold: small, Truncated: true}
+	if !withinLimit(fallback) {
+		return nil, &codedError{code: problemCodeInternal, message: "tool result exceeded the output bound"}
+	}
+	return fallback, nil
+}
+
+// ---- run_doctor ----
+
+type runDoctorArgs struct {
+	Repo     *string  `json:"repo"`
+	Branches []string `json:"branches"`
+	Detail   *bool    `json:"detail"`
+}
+
+type doctorToolSummary struct {
+	Ok      int `json:"ok"`
+	Finding int `json:"finding"`
+	Unknown int `json:"unknown"`
+	Total   int `json:"total"`
+}
+
+type doctorToolFinding struct {
+	ID         string  `json:"id"`
+	Scope      string  `json:"scope"`
+	Target     string  `json:"target"`
+	Severity   string  `json:"severity"`
+	Status     string  `json:"status"`
+	PersonOnly bool    `json:"person_only"`
+	Fix        string  `json:"fix"`
+	Evidence   *string `json:"evidence,omitempty"`
+	Expected   *string `json:"expected,omitempty"`
+}
+
+type doctorToolOutput struct {
+	Schema    string              `json:"schema"`
+	Summary   doctorToolSummary   `json:"summary"`
+	Findings  []doctorToolFinding `json:"findings"`
+	Truncated bool                `json:"truncated,omitempty"`
+}
+
+func runRunDoctor(ctx context.Context, svc *api.Service, p api.Principal, raw json.RawMessage) (any, error) {
+	var args runDoctorArgs
+	if err := decodeStrict(raw, &args); err != nil {
+		return nil, err
+	}
+	params := api.RunDoctorParams{Branches: args.Branches}
+	if args.Repo != nil {
+		params.Repo = *args.Repo
+	}
+	report, err := svc.RunDoctor(ctx, p, params)
+	if err != nil {
+		return nil, err
+	}
+	detail := args.Detail != nil && *args.Detail
+	out := doctorToolOutput{
+		Schema:   string(report.Schema),
+		Findings: make([]doctorToolFinding, 0),
+	}
+	for _, f := range report.Findings {
+		out.Summary.Total++
+		switch f.Status {
+		case "ok":
+			out.Summary.Ok++
+			continue
+		case "finding":
+			out.Summary.Finding++
+		case "unknown":
+			out.Summary.Unknown++
+		}
+		item := doctorToolFinding{
+			ID: f.Id, Scope: string(f.Scope), Target: f.Target,
+			Severity: string(f.Severity), Status: string(f.Status),
+			PersonOnly: f.PersonOnly, Fix: f.Fix,
+		}
+		if detail {
+			evidence := f.Evidence
+			expected := f.Expected
+			item.Evidence = &evidence
+			item.Expected = &expected
+		}
+		out.Findings = append(out.Findings, item)
+	}
+	if withinLimit(out) {
+		return out, nil
+	}
+	// Trim the findings prefix to fit the 1 MiB bound while keeping the
+	// summary and paging-free deterministic order.
+	for len(out.Findings) > 0 {
+		out.Findings = out.Findings[:len(out.Findings)-1]
+		out.Truncated = true
+		if withinLimit(out) {
+			return out, nil
+		}
+	}
+	out.Truncated = true
+	if withinLimit(out) {
+		return out, nil
+	}
+	return nil, &codedError{code: problemCodeInternal, message: "tool result exceeded the output bound"}
+}
