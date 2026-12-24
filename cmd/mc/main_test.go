@@ -12,7 +12,6 @@ import (
 func TestS_9_5_UnbuiltCommandsSayNotImplemented(t *testing.T) {
 	cmds := [][]string{
 		{"egress"},
-		{"mcp"},
 		{"unseal"},
 		{"migrate"},
 		{"backup"},

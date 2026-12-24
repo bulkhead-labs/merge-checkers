@@ -16,6 +16,11 @@ operations (`createProposal`, `listProposals`, `getProposal`,
 `approveProposal`). No operation returns `501 not_implemented`. Token issuance is host-only
 through `mc token`; there is no HTTP, MCP or UI token path.
 
+The MCP endpoint at `/mcp` is specified in [`mcp.md`](mcp.md). M6-B adds no
+`/v1` operation: its tools map one-to-one to existing operations (`listPRs`,
+`getDecision`, the JSON page of `streamEvents`, `getPolicy`, `createProposal`)
+and call the same `api.Service` methods with bearer tokens only.
+
 ## Credentials
 
 - Operations that declare `bearer` accept `Authorization: Bearer <token>`
