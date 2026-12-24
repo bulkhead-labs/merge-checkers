@@ -21,17 +21,29 @@ var (
 )
 
 // decodeStrict decodes a tool's arguments object into dst, refusing unknown
-// fields, non-objects and trailing data. Missing or empty arguments decode as
-// an empty object (all fields optional).
-func decodeStrict(raw json.RawMessage, dst any) error {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
-		trimmed = []byte("{}")
+// fields, duplicate keys, case-variant field aliases, non-objects and trailing
+// data. Field names must match one of the exact, case-sensitive allowed keys
+// (the tool's schema properties). Missing or empty arguments decode as an
+// empty object (all fields optional).
+func decodeStrict(raw json.RawMessage, dst any, allowedKeys ...string) error {
+	fields, err := decodeObject(raw)
+	if err != nil {
+		return err
 	}
-	if trimmed[0] != '{' {
-		return invalidArgument("arguments must be a JSON object")
+	allowed := make(map[string]bool, len(allowedKeys))
+	for _, key := range allowedKeys {
+		allowed[key] = true
 	}
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	for key := range fields {
+		if !allowed[key] {
+			return invalidArgument("arguments do not match the tool schema")
+		}
+	}
+	normalized, err := json.Marshal(fields)
+	if err != nil {
+		return invalidArgument("arguments do not match the tool schema")
+	}
+	dec := json.NewDecoder(bytes.NewReader(normalized))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
 		return invalidArgument("arguments do not match the tool schema")
@@ -146,7 +158,7 @@ func prListSmallFrom(list apigen.PRList, truncated bool) prListSmall {
 
 func runListPRs(ctx context.Context, svc *api.Service, p api.Principal, raw json.RawMessage) (any, error) {
 	var args listPRsArgs
-	if err := decodeStrict(raw, &args); err != nil {
+	if err := decodeStrict(raw, &args, "status", "repo", "cursor", "limit", "detail"); err != nil {
 		return nil, err
 	}
 	params := api.ListPRsParams{Limit: 50}
@@ -236,7 +248,7 @@ func decisionSmallFrom(d apigen.Decision, truncated bool) decisionSmall {
 
 func runGetDecision(ctx context.Context, svc *api.Service, p api.Principal, raw json.RawMessage) (any, error) {
 	var args getDecisionArgs
-	if err := decodeStrict(raw, &args); err != nil {
+	if err := decodeStrict(raw, &args, "decision_id", "detail"); err != nil {
 		return nil, err
 	}
 	if args.DecisionID == "" {
@@ -318,6 +330,43 @@ func trimEventsPage(page apigen.EventsPage, n int) apigen.EventsPage {
 	return out
 }
 
+// maxEventTextBytes bounds a single non-payload event text field when an
+// event must be returned in capped form to stay inside the tool output bound.
+const maxEventTextBytes = 1024
+
+func capEventText(s string) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	if len(s) <= maxEventTextBytes {
+		return s
+	}
+	cut := maxEventTextBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+func cappedEventSmall(ev eventSmall) eventSmall {
+	return eventSmall{
+		Seq:     ev.Seq,
+		At:      capEventText(ev.At),
+		Type:    capEventText(ev.Type),
+		Actor:   capEventText(ev.Actor),
+		Subject: capEventText(ev.Subject),
+		Writer:  capEventText(ev.Writer),
+	}
+}
+
+func cappedEventRecord(ev apigen.EventRecord) apigen.EventRecord {
+	ev.At = capEventText(ev.At)
+	ev.Type = capEventText(ev.Type)
+	ev.Actor = capEventText(ev.Actor)
+	ev.Subject = capEventText(ev.Subject)
+	ev.Writer = capEventText(ev.Writer)
+	ev.Org = capEventText(ev.Org)
+	return ev
+}
+
 func boundEventsDetail(page apigen.EventsPage) any {
 	full := eventsPageDetail{EventsPage: page}
 	if withinLimit(full) {
@@ -337,20 +386,31 @@ func boundEventsDetail(page apigen.EventsPage) any {
 	if lo == 0 && len(evs) > 0 {
 		// A single event is larger than the result bound. Keep its identity
 		// and chain position, replace the oversized payload with a marker and
-		// still advance next_after past it so paging cannot loop.
-		ev := evs[0]
-		ev.Payload = map[string]any{"truncated": true}
-		one := apigen.EventsPage{
-			Events:    []apigen.EventRecord{ev},
-			NextAfter: ev.Seq,
-			Head:      page.Head,
-			More:      ev.Seq < page.Head || page.More,
+		// still advance next_after past it so paging cannot loop. If its
+		// non-payload fields are oversized too, cap them so the event still
+		// fits and is never skipped.
+		makeOne := func(record apigen.EventRecord) apigen.EventsPage {
+			record.Payload = map[string]any{"truncated": true}
+			return apigen.EventsPage{
+				Events:    []apigen.EventRecord{record},
+				NextAfter: record.Seq,
+				Head:      page.Head,
+				More:      record.Seq < page.Head || page.More,
+			}
 		}
+		one := makeOne(evs[0])
 		cand := eventsPageDetail{EventsPage: one, Truncated: true}
 		if withinLimit(cand) {
 			return cand
 		}
-		return eventsSmallFrom(one, true)
+		one = makeOne(cappedEventRecord(evs[0]))
+		cand = eventsPageDetail{EventsPage: one, Truncated: true}
+		if withinLimit(cand) {
+			return cand
+		}
+		small := eventsSmallFrom(one, true)
+		small.Events[0] = cappedEventSmall(small.Events[0])
+		return small
 	}
 	return eventsPageDetail{EventsPage: trimEventsPage(page, lo), Truncated: true}
 }
@@ -360,11 +420,32 @@ func boundEventsSmall(small eventsSmall) (any, error) {
 		return small, nil
 	}
 	evs := small.Events
-	for len(evs) > 0 {
-		evs = evs[:len(evs)-1]
-		cand := eventsSmall{Events: evs, NextAfter: small.NextAfter, Head: small.Head, More: true, Truncated: true}
-		if len(evs) > 0 {
-			cand.NextAfter = evs[len(evs)-1].Seq
+	for n := len(evs) - 1; n >= 1; n-- {
+		kept := evs[:n]
+		cand := eventsSmall{
+			Events:    kept,
+			NextAfter: kept[n-1].Seq,
+			Head:      small.Head,
+			More:      true,
+			Truncated: true,
+		}
+		if withinLimit(cand) {
+			return cand, nil
+		}
+	}
+	if len(evs) > 0 {
+		// No whole event fits. Keep the first event's seq, paging position and
+		// chain metadata with its non-payload text fields capped, so a client
+		// advances past it (next_after = its seq) without skipping events or
+		// looping on the same page.
+		first := cappedEventSmall(evs[0])
+		more := small.More || len(evs) > 1 || first.Seq < small.Head
+		cand := eventsSmall{
+			Events:    []eventSmall{first},
+			NextAfter: first.Seq,
+			Head:      small.Head,
+			More:      more,
+			Truncated: true,
 		}
 		if withinLimit(cand) {
 			return cand, nil
@@ -375,7 +456,7 @@ func boundEventsSmall(small eventsSmall) (any, error) {
 
 func runListEvents(ctx context.Context, svc *api.Service, p api.Principal, raw json.RawMessage) (any, error) {
 	var args listEventsArgs
-	if err := decodeStrict(raw, &args); err != nil {
+	if err := decodeStrict(raw, &args, "after", "limit", "detail"); err != nil {
 		return nil, err
 	}
 	var after int64
@@ -425,7 +506,7 @@ type policySmall struct {
 
 func runGetPolicy(ctx context.Context, svc *api.Service, p api.Principal, raw json.RawMessage) (any, error) {
 	var args getPolicyArgs
-	if err := decodeStrict(raw, &args); err != nil {
+	if err := decodeStrict(raw, &args, "detail"); err != nil {
 		return nil, err
 	}
 	view, err := svc.GetPolicy(ctx, p)
@@ -591,7 +672,7 @@ type explainToolOutput struct {
 
 func runExplainHold(ctx context.Context, svc *api.Service, p api.Principal, raw json.RawMessage) (any, error) {
 	var args explainHoldArgs
-	if err := decodeStrict(raw, &args); err != nil {
+	if err := decodeStrict(raw, &args, "owner", "repo", "number", "detail"); err != nil {
 		return nil, err
 	}
 	if args.Owner == "" || args.Repo == "" {
@@ -660,7 +741,7 @@ type doctorToolOutput struct {
 
 func runRunDoctor(ctx context.Context, svc *api.Service, p api.Principal, raw json.RawMessage) (any, error) {
 	var args runDoctorArgs
-	if err := decodeStrict(raw, &args); err != nil {
+	if err := decodeStrict(raw, &args, "repo", "branches", "detail"); err != nil {
 		return nil, err
 	}
 	params := api.RunDoctorParams{Branches: args.Branches}
