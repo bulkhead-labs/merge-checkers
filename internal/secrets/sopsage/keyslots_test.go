@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 	"github.com/bulkhead-labs/merge-checkers/internal/secrets"
@@ -252,12 +253,6 @@ func TestS_148_A1_MetadataKeyTypeEnvAndDefaultRefusals(t *testing.T) {
 	sopsagetest.Seal(t, dir, secrets.Signer, secrets.AppPrivateKey, []byte(marker), ageID)
 	path := filepath.Join(dir, secrets.Signer.FileName())
 
-	rewrite := func(t *testing.T, fn func(doc map[string]any)) {
-		t.Helper()
-		doc := readYAML(t, path)
-		fn(doc)
-		writeYAML(t, path, doc)
-	}
 	meta := func(doc map[string]any) map[string]any {
 		return doc["sops"].(map[string]any)
 	}
@@ -288,7 +283,7 @@ func TestS_148_A1_MetadataKeyTypeEnvAndDefaultRefusals(t *testing.T) {
 		})
 	}
 
-	t.Run("non_age_key_group_refused", func(t *testing.T) {
+	t.Run("age_entry_wrong_ciphertext_refused", func(t *testing.T) {
 		d := t.TempDir()
 		sopsagetest.Seal(t, d, secrets.Signer, secrets.AppPrivateKey, []byte(marker), ageID)
 		p := filepath.Join(d, secrets.Signer.FileName())
@@ -299,6 +294,22 @@ func TestS_148_A1_MetadataKeyTypeEnvAndDefaultRefusals(t *testing.T) {
 		// ciphertext does not match, not because of the shape.
 		if _, err := sopsage.LoadWithOptions(d, secrets.Signer, ageID.Identities, sopsage.Options{}); err == nil {
 			t.Fatal("replaced age ciphertext decrypted")
+		}
+	})
+
+	t.Run("non_age_metadata_refused", func(t *testing.T) {
+		d := t.TempDir()
+		sopsagetest.Seal(t, d, secrets.Signer, secrets.AppPrivateKey, []byte(marker), ageID)
+		p := filepath.Join(d, secrets.Signer.FileName())
+		doc := readYAML(t, p)
+		meta(doc)["pgp"] = []any{map[string]any{
+			"created_at": "2026-01-01T00:00:00Z",
+			"enc":        "unused",
+			"fp":         "0123456789ABCDEF0123456789ABCDEF01234567",
+		}}
+		writeYAML(t, p, doc)
+		if bundle, err := sopsage.LoadWithOptions(d, secrets.Signer, ageID.Identities, sopsage.Options{}); !errors.Is(err, secrets.ErrFormat) || bundle != nil {
+			t.Errorf("load with pgp key group: bundle=%v err=%v, want ErrFormat", bundle, err)
 		}
 	})
 
@@ -322,7 +333,201 @@ func TestS_148_A1_MetadataKeyTypeEnvAndDefaultRefusals(t *testing.T) {
 	if bundle, err := sopsage.LoadWithOptions(envDir, secrets.Signer, ageID.Identities, sopsage.Options{}); !errors.Is(err, secrets.ErrDecrypt) || bundle != nil {
 		t.Errorf("SOPS age env/default path opened file: bundle=%v err=%v, want ErrDecrypt", bundle, err)
 	}
-	_ = rewrite
+}
+
+func TestS_161_PluginProtocolIOTimeoutAndBodyCap(t *testing.T) {
+	t.Run("hung plugin read times out", func(t *testing.T) {
+		pluginPaths := sopsagetest.FakePluginPaths(t, "tpm")
+		path := filepath.Join(t.TempDir(), "tpm.identity")
+		fake := sopsagetest.WriteFakePluginKeyslotFile(t, path, "tpm", sopsagetest.FakeModeHang, sopsagetest.FakeModeOK)
+		ageID := sopsagetest.NewIdentity(t)
+		dir := t.TempDir()
+		sealer := sopsage.Sealer{Dir: dir, Recipients: []string{ageID.Recipient, fake.Recipient}, PluginPaths: pluginPaths}
+		if err := sealer.Replace(secrets.Signer, map[string][]byte{secrets.AppPrivateKey: []byte(marker)}); err != nil {
+			t.Fatalf("seal with healthy recipient: %v", err)
+		}
+		opts := sopsage.Options{PluginPaths: pluginPaths, PluginIOTimeout: 200 * time.Millisecond}
+		identity, _, err := sopsage.LoadPluginKeyslotFile(path, secrets.KeyslotTPM, opts)
+		if err != nil {
+			t.Fatalf("LoadPluginKeyslotFile hang identity: %v", err)
+		}
+		start := time.Now()
+		bundle, err := sopsage.LoadWithOptions(dir, secrets.Signer, []age.Identity{identity}, opts)
+		if err == nil || bundle != nil || !errors.Is(err, secrets.ErrDecrypt) {
+			t.Errorf("hung plugin load: bundle=%v err=%v, want nil + ErrDecrypt", bundle, err)
+		}
+		if elapsed := time.Since(start); elapsed > 5*time.Second {
+			t.Errorf("hung plugin load took %s, want bounded by the configured timeout", elapsed)
+		}
+	})
+
+	t.Run("oversized plugin stanza body fails closed", func(t *testing.T) {
+		pluginPaths := sopsagetest.FakePluginPaths(t, "yubikey")
+		path := filepath.Join(t.TempDir(), "yubikey.identity")
+		fake := sopsagetest.WriteFakePluginKeyslotFile(t, path, "yubikey", sopsagetest.FakeModeOK, sopsagetest.FakeModeHugeBody)
+		ageID := sopsagetest.NewIdentity(t)
+		dir := t.TempDir()
+		sealer := sopsage.Sealer{Dir: dir, Recipients: []string{ageID.Recipient, fake.Recipient}, PluginPaths: pluginPaths}
+		if err := sealer.Replace(secrets.Signer, map[string][]byte{secrets.AppPrivateKey: []byte(marker)}); err == nil {
+			t.Fatal("seal with oversized plugin stanza body succeeded")
+		}
+		if _, err := os.Lstat(filepath.Join(dir, secrets.Signer.FileName())); !os.IsNotExist(err) {
+			t.Errorf("failed seal left a file behind: %v", err)
+		}
+	})
+}
+
+func TestS_161_SealingAndRewriteHonorPluginIOTimeout(t *testing.T) {
+	const shortTimeout = 200 * time.Millisecond
+	const maxElapsed = 5 * time.Second
+	t.Run("seal recipient wrap", func(t *testing.T) {
+		pluginPaths := sopsagetest.FakePluginPaths(t, "tpm")
+		path := filepath.Join(t.TempDir(), "tpm.identity")
+		fake := sopsagetest.WriteFakePluginKeyslotFile(t, path, "tpm", sopsagetest.FakeModeOK, sopsagetest.FakeModeHang)
+		ageID := sopsagetest.NewIdentity(t)
+		dir := t.TempDir()
+		sealer := sopsage.Sealer{
+			Dir:             dir,
+			Recipients:      []string{ageID.Recipient, fake.Recipient},
+			PluginPaths:     pluginPaths,
+			PluginIOTimeout: shortTimeout,
+		}
+		start := time.Now()
+		if err := sealer.Replace(secrets.Signer, map[string][]byte{secrets.AppPrivateKey: []byte(marker)}); err == nil {
+			t.Fatal("seal with hung plugin recipient succeeded")
+		}
+		if elapsed := time.Since(start); elapsed > maxElapsed {
+			t.Errorf("hung plugin seal took %s, want bounded by the configured PluginIOTimeout", elapsed)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, secrets.Signer.FileName())); !os.IsNotExist(err) {
+			t.Errorf("failed seal left a file behind: %v", err)
+		}
+	})
+
+	t.Run("sealer existing file decrypt", func(t *testing.T) {
+		pluginPaths := sopsagetest.FakePluginPaths(t, "tpm")
+		path := filepath.Join(t.TempDir(), "tpm.identity")
+		fake := sopsagetest.WriteFakePluginKeyslotFile(t, path, "tpm", sopsagetest.FakeModeHang, sopsagetest.FakeModeOK)
+		ageID := sopsagetest.NewIdentity(t)
+		dir := t.TempDir()
+		base := sopsage.Sealer{Dir: dir, Recipients: []string{ageID.Recipient, fake.Recipient}, PluginPaths: pluginPaths}
+		if err := base.Replace(secrets.Signer, map[string][]byte{secrets.AppPrivateKey: []byte(marker)}); err != nil {
+			t.Fatalf("seal base: %v", err)
+		}
+		before, err := os.ReadFile(filepath.Join(dir, secrets.Signer.FileName()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts := sopsage.Options{PluginPaths: pluginPaths, PluginIOTimeout: shortTimeout}
+		identity, _, err := sopsage.LoadPluginKeyslotFile(path, secrets.KeyslotTPM, opts)
+		if err != nil {
+			t.Fatalf("LoadPluginKeyslotFile hang identity: %v", err)
+		}
+		sealer := sopsage.Sealer{
+			Dir:             dir,
+			Recipients:      []string{ageID.Recipient, fake.Recipient},
+			Identities:      []age.Identity{identity},
+			PluginPaths:     pluginPaths,
+			PluginIOTimeout: shortTimeout,
+		}
+		start := time.Now()
+		if err := sealer.Set(secrets.Signer, "new_key", []byte(secondMarker)); err == nil {
+			t.Fatal("update with hung plugin identity succeeded")
+		}
+		if elapsed := time.Since(start); elapsed > maxElapsed {
+			t.Errorf("hung plugin seal update took %s, want bounded by the configured PluginIOTimeout", elapsed)
+		}
+		after, err := os.ReadFile(filepath.Join(dir, secrets.Signer.FileName()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before, after) {
+			t.Error("failed seal update changed the SOPS file")
+		}
+	})
+
+	t.Run("rewrite recipient wrap", func(t *testing.T) {
+		pluginPaths := sopsagetest.FakePluginPaths(t, "tpm")
+		path := filepath.Join(t.TempDir(), "tpm.identity")
+		fake := sopsagetest.WriteFakePluginKeyslotFile(t, path, "tpm", sopsagetest.FakeModeOK, sopsagetest.FakeModeHang)
+		age1 := sopsagetest.NewIdentity(t)
+		age2 := sopsagetest.NewIdentity(t)
+		dir := t.TempDir()
+		base := sopsage.Sealer{Dir: dir, Recipients: []string{age1.Recipient, age2.Recipient}}
+		if err := base.Replace(secrets.Signer, map[string][]byte{secrets.AppPrivateKey: []byte(marker)}); err != nil {
+			t.Fatalf("seal base: %v", err)
+		}
+		before, err := os.ReadFile(filepath.Join(dir, secrets.Signer.FileName()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts := sopsage.Options{PluginPaths: pluginPaths, PluginIOTimeout: shortTimeout}
+		start := time.Now()
+		err = sopsage.RewriteKeyslotSet(dir, secrets.Signer, age1.Identities, []string{age1.Recipient, age2.Recipient, fake.Recipient}, opts)
+		if err == nil {
+			t.Fatal("rewrite with hung plugin recipient succeeded")
+		}
+		if elapsed := time.Since(start); elapsed > maxElapsed {
+			t.Errorf("hung plugin rewrite took %s, want bounded by the configured PluginIOTimeout", elapsed)
+		}
+		after, err := os.ReadFile(filepath.Join(dir, secrets.Signer.FileName()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before, after) {
+			t.Error("failed rewrite changed the SOPS file")
+		}
+	})
+}
+
+func TestS_161_PreflightKeyslotAndDistinctRecipients(t *testing.T) {
+	ageID := sopsagetest.NewIdentity(t)
+	sshID := sopsagetest.NewSSHIdentityFile(t, "ed25519")
+	pluginPaths := sopsagetest.FakePluginPaths(t, "yubikey")
+	pluginPath := filepath.Join(t.TempDir(), "yubikey.identity")
+	fake := sopsagetest.WriteFakePluginKeyslotFile(t, pluginPath, "yubikey", sopsagetest.FakeModeOK, sopsagetest.FakeModeOK)
+	opts := sopsage.Options{PluginPaths: pluginPaths}
+	if got, err := sopsage.PreflightKeyslot(secrets.KeyslotSpec{Kind: secrets.KeyslotAge}, ageID.Path, opts); err != nil || got != ageID.Recipient {
+		t.Errorf("age preflight = %q err=%v, want %q", got, err, ageID.Recipient)
+	}
+	if got, err := sopsage.PreflightKeyslot(secrets.KeyslotSpec{Kind: secrets.KeyslotSSH}, sshID.Path, opts); err != nil || got != sshID.Recipient {
+		t.Errorf("ssh preflight = %q err=%v, want %q", got, err, sshID.Recipient)
+	}
+	if got, err := sopsage.PreflightKeyslot(secrets.KeyslotSpec{Kind: secrets.KeyslotYubiKey}, filepath.Join(t.TempDir(), "missing"), opts); err == nil {
+		t.Errorf("missing plugin keyslot file preflight = %q, want error", got)
+	}
+	if got, err := sopsage.PreflightKeyslot(secrets.KeyslotSpec{Kind: secrets.KeyslotYubiKey}, pluginPath, opts); err != nil || got != fake.Recipient {
+		t.Errorf("plugin preflight = %q err=%v, want %q", got, err, fake.Recipient)
+	}
+	// Missing passphrase identity is allowed (init creates it later), while an
+	// existing valid passphrase identity is checked without prompting.
+	passPath := filepath.Join(t.TempDir(), "new-passphrase.age")
+	if got, err := sopsage.PreflightKeyslot(secrets.KeyslotSpec{Kind: secrets.KeyslotPassphrase}, passPath, opts); err != nil || got != "" {
+		t.Errorf("missing passphrase preflight = %q err=%v, want empty+nil", got, err)
+	}
+	if _, err := sopsage.CreatePassphraseIdentityFile(passPath, []byte("passphrase-123")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := sopsage.PreflightKeyslot(secrets.KeyslotSpec{Kind: secrets.KeyslotPassphrase}, passPath, opts); err != nil || got != "" {
+		t.Errorf("existing passphrase preflight = %q err=%v, want empty+nil", got, err)
+	}
+	if err := os.Chmod(passPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sopsage.PreflightKeyslot(secrets.KeyslotSpec{Kind: secrets.KeyslotPassphrase}, passPath, opts); !errors.Is(err, secrets.ErrIdentity) {
+		t.Errorf("bad-mode passphrase preflight error = %v, want ErrIdentity", err)
+	}
+	if err := sopsage.ValidateDistinctKeyslotRecipients([]string{ageID.Recipient, sshID.Recipient}); err != nil {
+		t.Errorf("distinct recipients refused: %v", err)
+	}
+	if err := sopsage.ValidateDistinctKeyslotRecipients([]string{ageID.Recipient, ageID.Recipient}); !errors.Is(err, secrets.ErrFormat) {
+		t.Errorf("duplicate recipients error = %v, want ErrFormat", err)
+	}
+	// Explicit age+SSH is accepted (lenient boot-kind rule), matching legacy
+	// age key-file flows and the documented two-keyslot rule.
+	if err := sopsage.ValidateKeyslotSet([]string{ageID.Recipient, sshID.Recipient}); err != nil {
+		t.Errorf("age+ssh keyslot set refused: %v", err)
+	}
 }
 
 func readFileString(t *testing.T, path string) string {
@@ -504,6 +709,25 @@ func TestS_148_A2_RewriteEditRotateRules(t *testing.T) {
 	}
 	if _, err := os.Lstat(passPath); !os.IsNotExist(err) {
 		t.Errorf("mismatched passphrase left a file: %v", err)
+	}
+	// Cleanup only removes the exact identity file this call created.
+	if _, cleanup, err = sopsage.KeyslotRecipient(spec, passPath, opts, passPrompt); err != nil {
+		t.Fatalf("KeyslotRecipient replacement setup: %v", err)
+	}
+	const replacement = "replacement-operator-file"
+	replacementTmp := filepath.Join(filepath.Dir(passPath), ".replacement.tmp")
+	if err := os.WriteFile(replacementTmp, []byte(replacement), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacementTmp, passPath); err != nil {
+		t.Fatal(err)
+	}
+	cleanup()
+	if got, err := os.ReadFile(passPath); err != nil || string(got) != replacement {
+		t.Errorf("cleanup removed or changed a replaced passphrase path: got=%q err=%v", got, err)
+	}
+	if err := os.Remove(passPath); err != nil {
+		t.Fatal(err)
 	}
 	// Wrong passphrase fails closed.
 	if _, err := sopsage.CreatePassphraseIdentityFile(passPath, []byte("right-pass")); err != nil {

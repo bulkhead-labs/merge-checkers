@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf8"
 
 	"filippo.io/age"
@@ -29,9 +30,13 @@ const maxKeyslotFileSize = 64 << 10
 // Options configures plugin keyslot execution. PluginPaths is an explicit
 // allowlist mapping "tpm" and/or "yubikey" to absolute, pinned executable
 // paths. No PATH lookup, shell or environment fallback is used.
+// PluginIOTimeout bounds each plugin protocol read/write; zero uses the
+// generous interactive default (120s) so hardware touch waits can finish,
+// while a hung plugin still fails closed.
 type Options struct {
-	PluginPaths map[string]string
-	UI          *PluginUI
+	PluginPaths     map[string]string
+	UI              *PluginUI
+	PluginIOTimeout time.Duration
 }
 
 type recipientKind int
@@ -94,7 +99,13 @@ func validateKeyslotRecipient(text string) error {
 }
 
 // ValidateKeyslotSet enforces the two-keyslot rule: at least two distinct
-// keyslots, at most one TPM boot keyslot and at least one recovery keyslot.
+// keyslots, at most one TPM keyslot and at least one recovery keyslot (age,
+// SSH, passphrase or YubiKey; TPM is bound to the machine and cannot recover).
+// It deliberately does not require a specific boot kind such as TPM or
+// passphrase: the defaults always choose TPM or passphrase boot, while
+// explicit sets may pair any supported kinds (including the legacy age
+// key-file + SSH recovery or age + age shorthand) as long as the two-keyslot
+// rule holds.
 func ValidateKeyslotSet(recipients []string) error {
 	if len(recipients) < 2 {
 		return fmt.Errorf("secrets: keyslot set requires at least two keyslots (boot and recovery): %w", secrets.ErrFormat)
@@ -124,6 +135,26 @@ func ValidateKeyslotSet(recipients []string) error {
 	}
 	if !recovery {
 		return fmt.Errorf("secrets: keyslot set requires a recovery keyslot: %w", secrets.ErrFormat)
+	}
+	return nil
+}
+
+// ValidateDistinctKeyslotRecipients checks that every recipient parses and no
+// two canonical recipients are equal. It does not enforce a minimum count or
+// recovery/TPM rules, so callers can reject duplicate keyslots early when only
+// some keyslot recipients are known yet (for example an existing passphrase
+// identity that needs an interactive prompt to decrypt).
+func ValidateDistinctKeyslotRecipients(recipients []string) error {
+	seen := make(map[string]bool, len(recipients))
+	for _, r := range recipients {
+		parsed, err := parseKeyslotRecipient(r)
+		if err != nil {
+			return fmt.Errorf("secrets: keyslot set: %w", secrets.ErrFormat)
+		}
+		if seen[parsed.canonical] {
+			return fmt.Errorf("secrets: keyslot set has a duplicate keyslot: %w", secrets.ErrFormat)
+		}
+		seen[parsed.canonical] = true
 	}
 	return nil
 }
@@ -258,6 +289,7 @@ func LoadPluginKeyslotFile(path string, kind secrets.KeyslotKind, opts Options) 
 			encoding: identityLine,
 			paths:    clonePluginPaths(opts.PluginPaths),
 			ui:       opts.UI,
+			timeout:  opts.PluginIOTimeout,
 		}
 	}
 	return identity, recipientLine, nil
@@ -455,7 +487,19 @@ func KeyslotRecipient(spec secrets.KeyslotSpec, path string, opts Options, promp
 			if err != nil {
 				return "", noop, err
 			}
-			cleanup := func() { _ = os.Remove(path) }
+			createdInfo, statErr := os.Lstat(path)
+			cleanup := func() {
+				if statErr != nil || createdInfo == nil || createdInfo.Mode()&os.ModeSymlink != 0 || !createdInfo.Mode().IsRegular() {
+					return
+				}
+				// Only unlink the exact file this call created; never a
+				// pre-existing or concurrently replaced path.
+				cur, curErr := os.Lstat(path)
+				if curErr != nil || cur.Mode()&os.ModeSymlink != 0 || !cur.Mode().IsRegular() || !os.SameFile(createdInfo, cur) {
+					return
+				}
+				_ = os.Remove(path)
+			}
 			return recipient, cleanup, nil
 		} else if statErr != nil {
 			return "", noop, fmt.Errorf("secrets: passphrase identity: %w", secrets.ErrIdentity)
@@ -478,6 +522,53 @@ func KeyslotRecipient(spec secrets.KeyslotSpec, path string, opts Options, promp
 		return r, noop, nil
 	default:
 		return "", noop, fmt.Errorf("secrets: keyslot kind: %w", secrets.ErrIdentity)
+	}
+}
+
+// PreflightKeyslot validates a keyslot spec non-interactively before prompts,
+// network flows or writes: it checks the key file type, permissions, owner and
+// contents and the plugin allowlist/executable, and returns the public
+// recipient when it can be computed without a prompt. For a passphrase spec it
+// validates an existing identity file without decrypting it (missing is
+// allowed because init creates it later) and returns an empty recipient. It
+// never runs a plugin, prompts or writes.
+func PreflightKeyslot(spec secrets.KeyslotSpec, path string, opts Options) (recipient string, err error) {
+	if !spec.Kind.Valid() || path == "" {
+		return "", fmt.Errorf("secrets: keyslot spec: %w", secrets.ErrIdentity)
+	}
+	switch spec.Kind {
+	case secrets.KeyslotAge:
+		ids, err := secrets.LoadIdentityFile(path)
+		if err != nil {
+			return "", err
+		}
+		return x25519RecipientFromIdentities(ids)
+	case secrets.KeyslotSSH:
+		_, r, err := LoadSSHIdentityFile(path)
+		return r, err
+	case secrets.KeyslotPassphrase:
+		if _, statErr := os.Lstat(path); errors.Is(statErr, os.ErrNotExist) {
+			return "", nil
+		} else if statErr != nil {
+			return "", fmt.Errorf("secrets: passphrase identity: %w", secrets.ErrIdentity)
+		}
+		data, err := readPrivateFile(path, maxKeyslotFileSize)
+		if err != nil {
+			return "", err
+		}
+		clear(data)
+		return "", nil
+	case secrets.KeyslotTPM, secrets.KeyslotYubiKey:
+		_, r, err := LoadPluginKeyslotFile(path, spec.Kind, opts)
+		if err != nil {
+			return "", err
+		}
+		if r == "" {
+			return "", fmt.Errorf("secrets: plugin keyslot recipient missing: %w", secrets.ErrIdentity)
+		}
+		return r, nil
+	default:
+		return "", fmt.Errorf("secrets: keyslot kind: %w", secrets.ErrIdentity)
 	}
 }
 
@@ -558,7 +649,7 @@ func RewriteKeyslotSet(dir string, svc secrets.Service, unlockIDs []age.Identity
 			clear(v)
 		}
 	}()
-	sealer := Sealer{Dir: dir, Recipients: parsed, PluginPaths: opts.PluginPaths, UI: opts.UI}
+	sealer := Sealer{Dir: dir, Recipients: parsed, PluginPaths: opts.PluginPaths, UI: opts.UI, PluginIOTimeout: opts.PluginIOTimeout}
 	if err := validateSealValues(svc, values); err != nil {
 		return err
 	}
@@ -573,7 +664,8 @@ func RewriteKeyslotSet(dir string, svc secrets.Service, unlockIDs []age.Identity
 // Edit decrypts svc's existing file with ids, calls fn with the current
 // recipients and mutable values, then re-seals the values under the same
 // recipients with a fresh data key. It enforces the two-keyslot rule before
-// calling fn and never writes when unlocking fails.
+// calling fn (so a legacy single-keyslot file is refused until a second
+// keyslot is added with add-keyslot) and never writes when unlocking fails.
 func Edit(dir string, svc secrets.Service, ids []age.Identity, opts Options, fn func(recipients []string, values map[string][]byte) error) error {
 	if !svc.Valid() {
 		return fmt.Errorf("secrets: invalid service: %w", secrets.ErrFormat)
@@ -619,7 +711,7 @@ func Edit(dir string, svc secrets.Service, ids []age.Identity, opts Options, fn 
 	for k, v := range values {
 		final[k] = string(v)
 	}
-	sealer := Sealer{Dir: dir, Recipients: recipients, PluginPaths: opts.PluginPaths, UI: opts.UI}
+	sealer := Sealer{Dir: dir, Recipients: recipients, PluginPaths: opts.PluginPaths, UI: opts.UI, PluginIOTimeout: opts.PluginIOTimeout}
 	_, err = sealer.encryptAndWrite(svc, final, recipients, true)
 	return err
 }

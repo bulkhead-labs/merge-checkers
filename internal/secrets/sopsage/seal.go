@@ -24,13 +24,16 @@ import (
 // Sealer creates or updates one service's SOPS file for the given keyslot
 // recipients. Identities are required only when updating an existing file.
 // Plugin recipients run only the executables in PluginPaths (a pinned
-// allowlist supplied by cmd/mc).
+// allowlist supplied by cmd/mc). PluginIOTimeout bounds each plugin protocol
+// read/write for both existing-file decryption and recipient wrapping; zero
+// uses the generous interactive default (120s).
 type Sealer struct {
-	Dir         string
-	Recipients  []string
-	Identities  []age.Identity
-	PluginPaths map[string]string
-	UI          *PluginUI
+	Dir             string
+	Recipients      []string
+	Identities      []age.Identity
+	PluginPaths     map[string]string
+	UI              *PluginUI
+	PluginIOTimeout time.Duration
 }
 
 // Set creates or updates one value in svc's SOPS file, preserving existing
@@ -122,7 +125,7 @@ func (s Sealer) seal(svc secrets.Service, incoming map[string][]byte, merge, cre
 			if len(s.Identities) == 0 {
 				return false, fmt.Errorf("secrets: %s: %s: %w", svc, svc.FileName(), secrets.ErrIdentity)
 			}
-			existing, err = decryptDataWithOptions(svc, path, data, s.Identities, Options{PluginPaths: s.PluginPaths, UI: s.UI})
+			existing, err = decryptDataWithOptions(svc, path, data, s.Identities, Options{PluginPaths: s.PluginPaths, UI: s.UI, PluginIOTimeout: s.PluginIOTimeout})
 			if err != nil {
 				return false, err
 			}
@@ -173,7 +176,7 @@ func (s Sealer) encryptAndWrite(svc secrets.Service, final map[string]string, re
 		Branches: sops.TreeBranches{branch},
 	}
 
-	client, err := newAgeKeyClient(nil, Options{PluginPaths: s.PluginPaths, UI: s.UI})
+	client, err := newAgeKeyClient(nil, Options{PluginPaths: s.PluginPaths, UI: s.UI, PluginIOTimeout: s.PluginIOTimeout})
 	if err != nil {
 		return false, fmt.Errorf("secrets: %s: data key encryption failed", svc)
 	}

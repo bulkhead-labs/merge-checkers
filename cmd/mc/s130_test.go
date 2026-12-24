@@ -1077,9 +1077,9 @@ func TestS_127_7_BadCallbackAndTimeoutConversionFailureAndPartialSeal(t *testing
 			if err := os.MkdirAll(e.secretsDir, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			oldEuid := initGithubEuid
-			t.Cleanup(func() { initGithubEuid = oldEuid })
-			initGithubEuid = func() int { return os.Geteuid() + 1 }
+			oldEuid := secretsDirEuid
+			t.Cleanup(func() { secretsDirEuid = oldEuid })
+			secretsDirEuid = func() int { return os.Geteuid() + 1 }
 			var out, errOut bytes.Buffer
 			code := run(append([]string{"init", "github"}, e.args("--manifest-timeout", "1")...), &out, &errOut)
 			if code != 1 || out.Len() != 0 || !strings.Contains(errOut.String(), "owned by the current user") {

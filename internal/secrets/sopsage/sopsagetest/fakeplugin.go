@@ -1,6 +1,7 @@
 package sopsagetest
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 	"filippo.io/age/plugin"
@@ -21,10 +23,12 @@ import (
 // or recipient payload. Tests use these to exercise fail-closed paths without
 // any production seam.
 const (
-	FakeModeOK      byte = 0
-	FakeModeDeny    byte = 1
-	FakeModeCrash   byte = 2
-	FakeModeConfirm byte = 3
+	FakeModeOK       byte = 0
+	FakeModeDeny     byte = 1
+	FakeModeCrash    byte = 2
+	FakeModeConfirm  byte = 3
+	FakeModeHang     byte = 4
+	FakeModeHugeBody byte = 5
 )
 
 // HandleFakePluginArgs re-executes the current test binary as a fake age
@@ -91,6 +95,9 @@ func (m *fakeKeyMaterial) checkTouch() error {
 			return errors.New("touch declined")
 		}
 		return nil
+	case FakeModeHang:
+		time.Sleep(time.Hour)
+		return errors.New("hung plugin woke")
 	default:
 		return fmt.Errorf("unknown fake plugin mode %d", m.mode)
 	}
@@ -109,6 +116,9 @@ func newFakeRecipient(name string, p *plugin.Plugin, data []byte) (age.Recipient
 }
 
 func (r *fakeRecipient) Wrap(fileKey []byte) ([]*age.Stanza, error) {
+	if r.m.mode == FakeModeHugeBody {
+		return []*age.Stanza{{Type: "fake-" + r.m.name, Body: bytes.Repeat([]byte("x"), 128<<10)}}, nil
+	}
 	if err := r.m.checkTouch(); err != nil {
 		return nil, err
 	}

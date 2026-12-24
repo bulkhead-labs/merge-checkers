@@ -16,6 +16,15 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/secrets/sopsage/sopsagetest"
 )
 
+func s148SecretsDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func s148PassphraseReader(pass string) func(string) ([]byte, error) {
 	return func(string) ([]byte, error) {
 		return []byte(pass), nil
@@ -179,9 +188,6 @@ func TestS_148_A3_InitGithubKeyslotSpecs(t *testing.T) {
 				{secrets.KeyslotTPM, tpmFiles[svc]},
 				{secrets.KeyslotYubiKey, yubiFiles[svc]},
 			} {
-				if svc == secrets.App && tc.kind == secrets.KeyslotTPM {
-					continue
-				}
 				ids, err := sopsage.UnlockKeyslot(secrets.KeyslotSpec{Kind: tc.kind}, tc.path, opts, nil)
 				if err != nil {
 					t.Fatalf("%s %s unlock: %v", svc, tc.kind, err)
@@ -346,7 +352,7 @@ func TestS_148_A3_InitGithubKeyslotSpecs(t *testing.T) {
 
 func TestS_148_A2_SecretsCommands(t *testing.T) {
 	t.Run("rotate rewrites a two-keyslot file and refuses wrong unlock or single keyslot", func(t *testing.T) {
-		dir := t.TempDir()
+		dir := s148SecretsDir(t)
 		id1 := sopsagetest.NewIdentity(t)
 		id2 := sopsagetest.NewIdentity(t)
 		const sentinel = "rotate-secret-sentinel-71ab"
@@ -392,7 +398,7 @@ func TestS_148_A2_SecretsCommands(t *testing.T) {
 			t.Error("wrong unlock rotate changed the file")
 		}
 
-		singleDir := t.TempDir()
+		singleDir := s148SecretsDir(t)
 		workerID := sopsagetest.NewIdentity(t)
 		s148SealAgeSet(t, singleDir, secrets.Worker, map[string][]byte{secrets.WorkerModelAPIKey: []byte(sentinel)}, workerID)
 		workerPath := filepath.Join(singleDir, secrets.Worker.FileName())
@@ -411,14 +417,14 @@ func TestS_148_A2_SecretsCommands(t *testing.T) {
 		}
 
 		// A symlinked service file is refused without touching its target.
-		realDir := t.TempDir()
+		realDir := s148SecretsDir(t)
 		s148SealAgeSet(t, realDir, secrets.Signer, map[string][]byte{secrets.AppPrivateKey: []byte(sentinel)}, id1, id2)
 		realPath := filepath.Join(realDir, secrets.Signer.FileName())
 		realBefore, err := os.ReadFile(realPath)
 		if err != nil {
 			t.Fatal(err)
 		}
-		symDir := t.TempDir()
+		symDir := s148SecretsDir(t)
 		if err := os.Symlink(realPath, filepath.Join(symDir, secrets.Signer.FileName())); err != nil {
 			t.Fatal(err)
 		}
@@ -435,7 +441,7 @@ func TestS_148_A2_SecretsCommands(t *testing.T) {
 	})
 
 	t.Run("add-keyslot preserves values, adds SSH, passphrase and YubiKey, and refuses wrong unlock", func(t *testing.T) {
-		dir := t.TempDir()
+		dir := s148SecretsDir(t)
 		id1 := sopsagetest.NewIdentity(t)
 		id2 := sopsagetest.NewIdentity(t)
 		const sentinel = "add-keyslot-sentinel-2c91"
@@ -543,7 +549,7 @@ func TestS_148_A2_SecretsCommands(t *testing.T) {
 	})
 
 	t.Run("edit updates hidden prompted values and refuses wrong unlock without prompting or writing", func(t *testing.T) {
-		dir := t.TempDir()
+		dir := s148SecretsDir(t)
 		id1 := sopsagetest.NewIdentity(t)
 		id2 := sopsagetest.NewIdentity(t)
 		const oldValue = "edit-old-sentinel-1102"
@@ -617,7 +623,7 @@ func TestS_148_A2_SecretsCommands(t *testing.T) {
 		}
 
 		// Passphrase unlock is interactive via the PTTY seam, never argv/stdin.
-		passDir := t.TempDir()
+		passDir := s148SecretsDir(t)
 		passPath := filepath.Join(t.TempDir(), "pass.age")
 		const pass = "edit-passphrase-sentinel-31d8"
 		passRecipient, err := sopsage.CreatePassphraseIdentityFile(passPath, []byte(pass))

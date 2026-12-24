@@ -40,14 +40,26 @@ still read them directly.
   `/usr/local/bin/age-plugin-tpm`, `/usr/bin/age-plugin-yubikey`,
   `/usr/local/bin/age-plugin-yubikey`). It never uses `PATH`, a shell or an
   environment override, and refuses an executable that is a symlink, not
-  executable, or group/world-writable.
+  executable, group/world-writable, setuid/setgid, or not owned by root or the
+  current user. The checked file is executed by descriptor through
+  `/proc/self/fd/3` (fail closed if unavailable), so replacing the path after
+  the check cannot change which executable runs. Plugin protocol lines and
+  stanza bodies are capped and every read/write has a bounded deadline (two
+  minutes by default so an interactive hardware touch or slow TPM can finish
+  after a plugin prompt/confirm stanza; a hung or oversized plugin fails closed
+  once the bound expires). The same deadline applies when sealing or rewriting
+  plugin recipients; an internal caller can override it with
+  `Options.PluginIOTimeout`.
 - The loader accepts only age X25519, SSH and `tpm`/`yubikey` plugin
   recipients, one standard `sops.age` key-group, flat encrypted leaves and
   strict metadata; it checks the MAC in constant time, ignores SOPS age
   environment variables and default paths, and takes identities only from
   explicit files or the terminal/plugin.
-- Init requires at least two distinct keyslots (one boot, one recovery; at most
-  one TPM). `mc dev` keeps its single age key-file keyslot.
+- Init requires at least two distinct keyslots, at most one TPM and at least
+  one recovery keyslot (age, SSH, passphrase or YubiKey). Defaults always pick
+  a TPM or passphrase boot keyslot; explicit sets accept any supported kinds as
+  long as this rule holds (for example legacy age key-file + SSH recovery).
+  `mc dev` keeps its single age key-file keyslot.
 
 ## `mc init github` keyslot selection
 
@@ -62,11 +74,21 @@ remain the age key-file keyslot shorthand. Keyslot specs are repeatable:
     (`passphrase`, writing an age scrypt-encrypted identity file under
     `secrets/keys/`) and YubiKey recovery (`yubikey`). To use SSH or another
     passphrase as recovery, pass it explicitly with `--*-keyslot`.
-- Explicit specs (or a legacy age flag) are combined; fewer than two keyslots,
-  duplicate keyslots, more than one TPM or no recovery keyslot is refused
-  before the GitHub manifest flow starts.
+- Explicit specs (or a legacy age flag) are combined. Before the GitHub
+  manifest flow starts, init refuses fewer than two keyslots, duplicate spec
+  strings, more than one TPM, no recovery keyslot, missing or bad age/SSH
+  keyslot files, bad existing passphrase identity file metadata, missing
+  plugin keyslot files or unavailable plugin executables, and duplicate known
+  recipients (for example the same age/SSH/plugin key through another path). A
+  missing passphrase identity file is allowed here because init creates it
+  later, and init never prompts for a passphrase before the manifest flow.
+- Passphrase prompts (including decrypting an existing passphrase identity),
+  passphrase identity creation and the final duplicate-recipient/two-keyslot
+  check run after the manifest conversion and before any secret file is
+  sealed.
 - Init never writes a plaintext unlock key to disk. On a failed seal it removes
-  any passphrase identity files it created; on success the encrypted identity
+  any passphrase identity files it created (checking the file identity, so a
+  concurrently replaced path is left alone); on success the encrypted identity
   file stays for unlock.
 - Passphrase, TPM and YubiKey input is read from the controlling terminal
   (`/dev/tty`, no echo for secrets) or through the plugin's touch/confirm
@@ -95,10 +117,14 @@ mc secrets rotate --service worker --secrets-dir secrets \
   --unlock tpm:secrets/keys/worker-tpm.identity
 ```
 
+- `--secrets-dir` must be an existing directory owned by the current user with
+  mode 0700 (symlinks are refused); `mc init github` creates a missing one with
+  mode 0700 and applies the same check.
 - Writes are atomic mode-0600 renames; symlinks, non-regular files and wrong
   service names are refused.
 - A wrong keyslot/passphrase or denied touch fails closed before any write or
-  prompt loop. `rotate` refuses files with fewer than two keyslots.
+  prompt loop. `edit` and `rotate` refuse files with fewer than two keyslots
+  (use `add-keyslot` to add a second keyslot first).
 - No command prints or logs key material or secret values.
 - `add-keyslot` is additive: existing keyslots stay until removed with `sops
   updatekeys` (or a future explicit remove command); rotate the data key after
@@ -123,7 +149,8 @@ protocol plus fail-closed cases. Before a release, run this checklist on real
 hardware:
 
 - [ ] Install `age-plugin-tpm` and `age-plugin-yubikey` at the pinned allowlist
-      paths (regular executable files, not symlinks, not group/world-writable).
+      paths (regular executable files, not symlinks, not group/world-writable,
+      not setuid/setgid, owned by root or the current user).
 - [ ] Generate a TPM identity/recipient and a YubiKey identity/recipient; write
       mode-0600 keyslot files with both lines.
 - [ ] On a host with `/dev/tpmrm0`, run `mc init github` with no keyslot flags
@@ -134,11 +161,13 @@ hardware:
       identity file, no `AGE-SECRET-KEY-` anywhere on disk, and one
       `age1yubikey1...` recipient plus the passphrase recipient.
 - [ ] Unlock with TPM (unattended), passphrase (hidden terminal prompt) and
-      YubiKey (touch prompt); confirm the value decrypts and wrong
+      YubiKey (touch prompt; allow up to the two-minute plugin protocol
+      deadline for the touch); confirm the value decrypts and wrong
       passphrase/touch denial/cancel/missing device fails closed without
       writing.
 - [ ] Run `mc secrets add-keyslot`, `edit` and `rotate` with TPM and YubiKey
-      unlocks; confirm atomic mode-0600 output, two-keyslot enforcement and no
-      key material in output, logs, argv or environment.
+      unlocks; confirm atomic mode-0600 output, two-keyslot enforcement, that a
+      hardware touch wait longer than 10 seconds completes, and no key material
+      in output, logs, argv or environment.
 - [ ] Confirm a copied SOPS file cannot be unlocked by TPM on another machine
       and that a removed/absent YubiKey fails closed.
