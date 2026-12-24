@@ -17,7 +17,7 @@ v0.1 is designed and its M1 walking skeleton is built.
 | [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store and M1 flow projections built; River schema in goose |
 | [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE, MCP read and propose; keys never via token |
 | [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake with ingest reads, trees/blobs, reviews, file cap and rate refusal, doctor report |
-| [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | Planned | passkeys or hardware keys by policy, release bound to one commit |
+| [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | assertion verifier shared by app and signer built; passkeys or hardware keys by policy, release bound to one commit |
 | [Models](#model-providers) | Planned | OpenAI-compatible (open weights first) and Anthropic |
 | [Secrets and boot](#secrets-and-boot) | In progress | SOPS files per service; TPM unattended, passphrase sealed |
 | [Deployment](#deployment) | Planned | compose, locked-down networks, optional gVisor |
@@ -39,7 +39,7 @@ crypto from the standard library.
 | Contract | OpenAPI 3.1 in `api/openapi.yaml`, written first; oapi-codegen (Go), openapi-typescript (UI) | One source of truth for UI, CLI, MCP and agents |
 | Database | Postgres; sqlc for typed queries, goose for migrations | Needed for the managed tier anyway; the queue lives in it too |
 | Queue | River (Postgres) | No Redis |
-| Libraries | go-github, go-webauthn, anthropic-sdk-go, openai-go, the MCP Go SDK, getsops/sops, filippo.io/age, golang.org/x/text | Official or mature; no second runtime; x/text provides Unicode NFKC and case folding for path rules |
+| Libraries | go-github, go-webauthn (app registration ceremony and test cross-check only), anthropic-sdk-go, openai-go, the MCP Go SDK, getsops/sops, filippo.io/age, golang.org/x/text | Official or mature; no second runtime; x/text provides Unicode NFKC and case folding for path rules; WebAuthn assertions are verified by the stdlib-only `internal/webauthn` shared by app and signer |
 | Tests | Go tests, property tests on the engine, Playwright (TypeScript) | Playwright drives the virtual authenticator |
 
 Given up: two languages instead of one. npm is used only when building the UI,
@@ -50,7 +50,8 @@ borrow its ideas for large diffs.
 ```
 cmd/mc/              one binary: all roles and the CLI
 internal/engine/     Decide(): pure function, shared by app and signer
-internal/{api,mcp,signer,github,doctor,webauthn,checks,models,events,store,alerts}
+internal/{api,mcp,signer,github,doctor,checks,models,events,store,alerts}
+internal/webauthn/   stdlib-only assertion verifier shared by app and signer; webauthntest/ software authenticator, tests only, never linked by cmd/mc
 internal/api/{apigen,httpapi,apitest}  generated contract, HTTP/SSE handlers, test-only token helper
 internal/{facts,changeclass}  decision fact loader and pure path-to-class mapper
 internal/{queue,flow,flow/checkrun,policystore}  River wrapper, transactional flow steps, worker-side check runner, first policy seed
@@ -596,9 +597,11 @@ disk.
 Every release, approval and settings change is a WebAuthn signature over the
 exact action, checked by the app and again by the signer.
 
-- **Libraries:** go-webauthn on the server, a thin TypeScript wrapper in the
-  browser. User verification is required (PIN or touch); credentials are
-  discoverable, so sign-in needs no username.
+- **Libraries:** go-webauthn in the app for the registration ceremony and as a
+  test-only cross-check; assertions are verified by the stdlib-only
+  `internal/webauthn` package shared by the app and the signer. A thin
+  TypeScript wrapper sits in the browser. User verification is required (PIN
+  or touch); credentials are discoverable, so sign-in needs no username.
 - **The RP ID is the gate's hostname, fixed at init.** Changing it means
   re-enrolling every key, so init asks once and warns. WebAuthn needs HTTPS:
   `tailscale serve`, or Caddy with a DNS-01 certificate.
@@ -611,14 +614,23 @@ exact action, checked by the app and again by the signer.
   the sign counter is checked (0 means the authenticator keeps none).
 - **What the verifier checks:** the WebAuthn assertion over
   `authenticatorData ‖ sha256(clientDataJSON)` with the stored public key, the
-  type, origin, RP ID hash, user-verification flag and sign counter; challenge
-  equals the action digest; the nonce is single-use (a unique `(nonce,
-  credential)` row in the store) and fresh against the verifier's own clock
-  (`now <= expires`); `usable_after`, backup-eligible, the AAGUID against the
-  bundled MDS3 and the person's linked GitHub id all come from the event log,
-  never from the request. This verification plugs into the signer's
-  `ReleaseVerifier` seam during settle (M2); M1's verifier accepts no
-  signatures, so a release fact alone can never pass a held decision.
+  type (`webauthn.get`), exact origin bytes (no normalization or trailing
+  slash), no `crossOrigin` or `topOrigin`, RP ID hash, UP and UV flags, RP ID
+  and sign counter; challenge equals the action digest as canonical base64url
+  of 32 bytes; only ES256 on P-256 in v0.1; attested-credential and extension
+  (ED) data are refused in an assertion, and duplicate client-data JSON keys
+  are refused. The BE flag must equal the enrolled value; the sign counter
+  (0 means the authenticator keeps none) is checked last: 0→0 or a strict
+  increase is accepted, anything else is a distinct `counter_regression`
+  reason. The contract and reason codes are in
+  [`docs/spec/webauthn-assertion.md`](spec/webauthn-assertion.md). The nonce is
+  single-use (a unique `(nonce, credential)` row in the store) and fresh
+  against the verifier's own clock (`now <= expires`); `usable_after`,
+  backup-eligible, the AAGUID against the bundled MDS3 and the person's linked
+  GitHub id all come from the event log, never from the request. This
+  verification plugs into the signer's `ReleaseVerifier` seam during settle
+  (M2); M1's verifier accepts no signatures, so a release fact alone can never
+  pass a held decision.
 - **What the engine checks (pure):** the action binding (`action == release`,
   org, repo, PR, head, base and policy hash equal the decision key, decision id
   matches); a non-empty nonce not shared with a release for a different action
@@ -637,8 +649,12 @@ exact action, checked by the app and again by the signer.
 - **Identity in v0.1** is GitHub sign-in through the same App (to link a
   person to their login, for the initiator rule) plus a key. GitHub's own MFA
   is never trusted. OIDC SSO arrives in v0.3.
-- **Tests** use Chrome's virtual authenticator through Playwright, with its
-  backup flags set to exercise both policies. Its AAGUID goes into the test
+- **Tests** use a test-only Go software authenticator
+  (`internal/webauthn/webauthntest`, standard library only, never linked by
+  `cmd/mc`) for real `none` and `packed` registrations and assertions,
+  cross-checked against go-webauthn on a mutation corpus and fixed vectors,
+  alongside Chrome's virtual authenticator through Playwright with its backup
+  flags set to exercise both policies. Its AAGUID goes into the test
   instance's allowlist through config, the way a team adds a YubiKey model.
   Nothing bypasses keys; a real YubiKey is tested by hand before each release.
 
@@ -1120,6 +1136,12 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
   through `devstacktest` (S-22-7, S-23-6, S-24-*) plus the unit, engine
   property and database tests. #16 adds only compiling and vetting `e2e/`,
   no runtime; the M4 split above brings it towards seconds.
+- **Additional WebAuthn algorithms** (RS256 for Windows Hello, EdDSA): the
+  v0.1 assertion verifier accepts ES256 on P-256 only. Decide whether to add
+  them with #54 enrollment, keeping the verifier stdlib-only.
+- **ED-flag assertions:** refused in v0.1 because we request no extensions and
+  parsing extensions would need CBOR. Revisit if a supported authenticator
+  sends unrequested extensions (#52 and #60 will show this).
 - **Where the dogfood VM lives:** decided at M7.
 
 ## Change log
@@ -1128,6 +1150,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-23 | WebAuthn assertions are verified by the stdlib-only `internal/webauthn` package shared by app and signer; `internal/webauthn/webauthntest` is a test-only software authenticator never linked by `cmd/mc`; go-webauthn's role is narrowed to the app's registration ceremony and the test cross-check, specified in `docs/spec/webauthn-assertion.md` with strict readings (exact origin, no crossOrigin/topOrigin, 37-byte auth data with AT/ED refused, duplicate client-data keys refused, BE equals enrolled, ES256/P-256 only, counter regression distinct and checked last) | #48: coordinator accepted the narrowed go-webauthn role as an implementation detail of the design requirement that app and signer both verify assertions, and the signer must link no CBOR or go-webauthn (#53, #57); strict readings fail closed |
 | 2026-12-20 | River clients set `JobTimeout` to 1 minute explicitly and `RescueStuckJobsAfter` to 2 minutes (test-only `queue.Config.RescueAfter`), so a job left `running` by a mid-job SIGKILL is retried after about 2.5 minutes instead of River's one-hour default | #16: S-16-3 requires restart without stranding an open PR; queue liveness tuning, not signer or engine design |
 | 2026-12-20 | `e2e/stack` carries `//go:build e2e`; `make e2e` runs `go test -tags e2e -count=1 -timeout 20m -json ./e2e/...` through noskip locally for M1, while `make check` only vets `e2e/` with `-tags e2e`; CI Actions e2e runs deferred to M4 | #16: M1 e2e is the local stack loop; `make check` stays the every-PR loop and adds no runtime |
 | 2026-12-20 | S-16-2 and S-16-3 tolerate identical duplicate `merge-checkers` check runs (same `external_id` and conclusion) after a crash between the check-run post and `signer.settled`; a contradicting run is still a failure | #16: the signer posts then appends in two steps; deduplicating by `external_id` would be a signer change (critical design) |

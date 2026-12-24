@@ -1,0 +1,848 @@
+{
+  "description": "Fixed WebAuthn assertion vectors generated once for #48. They pin the verifier and the go-webauthn v0.18.2 cross-check against webauthntest changes; each vector documents any deliberate divergence where go-webauthn is more lenient. Bytes are standard base64.",
+  "vectors": [
+    {
+      "name": "valid_counter_zero",
+      "description": "valid ES256 assertion with UP+UV and 0-\u003e0 sign counter",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+        "signature": "MEUCIQCI3i30F1NCYqK+ecoX/LxIY3Yb05I/2fjUnpYg0KgNnwIgFgibQbFE/UwpSMxOqJN8dV+0d4bTIPjh7nKLW4VZ28E=",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "",
+      "go_webauthn": "accepted"
+    },
+    {
+      "name": "valid_be_bs",
+      "description": "valid assertion with BE=1 and BS=1",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": true,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MdAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+        "signature": "MEYCIQCjhjgxPDujS4LPj+DfxCkWWuhqvgWx0WBt087+A+6QgAIhALgs/1mxy454ZNql9Tqq2GXilQwLGTnWBaQmPimFC3bQ",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "",
+      "go_webauthn": "accepted"
+    },
+    {
+      "name": "wrong_type",
+      "description": "type webauthn.create in an assertion",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+        "signature": "MEUCIQDVqszE0RmTJVsYn4VYUywszMCHhle3Z7k8bLWlT6K+BAIgFzeCnFc/z+uN+1PHhmtY9OHKTMGyIfVpCL4zdmY+RQA=",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "wrong_type",
+      "go_webauthn": "rejected"
+    },
+    {
+      "name": "wrong_origin_other_host",
+      "description": "another origin host",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZXZpbC5leGFtcGxlIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ==",
+        "signature": "MEUCIQCeEHiVOyj/HoZ9zv94ejnkpVzvBBgjGe8JusD2x+fS4QIgdwoNWWmzgBUCvbEDfbPQlH7WVIQvwYzjRJdNgSuCrXs=",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "wrong_origin",
+      "go_webauthn": "rejected"
+    },
+    {
+      "name": "wrong_origin_trailing_slash",
+      "description": "origin with a trailing slash",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbS8iLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+        "signature": "MEUCIQDT10xKEwzpC86WkrvJ5g1bY/mgChtlU3zA+46wYcGhigIgAOIPBoEEvPCozuHd6GgZwC0Ed+O92yZOoYsJdb5tAW4=",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "wrong_origin",
+      "go_webauthn": "accepted",
+      "divergence": "origin normalization: go-webauthn compares only scheme and host and ignores the trailing slash; ours compares origin bytes exactly"
+    },
+    {
+      "name": "origin_uppercase_host",
+      "description": "origin host differs only by case",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vR0FURS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+        "signature": "MEUCIQC3TROt6u0E4ATtKZdjU08zjdxW9vo8Y3lgPJWXACDwBAIgB28sJzRjWNJpEGj5tPGn1nZDH7dvtaEwx8aNkxEW81U=",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "wrong_origin",
+      "go_webauthn": "accepted",
+      "divergence": "origin normalization: go-webauthn compares scheme and host case-insensitively; ours compares origin bytes exactly"
+    },
+    {
+      "name": "origin_default_port",
+      "description": "origin names the default HTTPS port",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbTo0NDMiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+        "signature": "MEYCIQCQDDC0usOpyJbaTshztOpw+XaFm8GT4LGTaWfauL8E4wIhAIn0Vg3Cm0+w1EdWf+CnGPe1x0l+2wX8acfRtyj6f/Sl",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "wrong_origin",
+      "go_webauthn": "accepted",
+      "divergence": "origin normalization: go-webauthn strips the default port; ours compares origin bytes exactly"
+    },
+    {
+      "name": "cross_origin_true",
+      "description": "crossOrigin true",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjp0cnVlfQ==",
+        "signature": "MEUCIFg6sPSt81LRqcH6DcaXnOqYqbW3MCBuS80O+4CZ4m/pAiEAiP+RSnEOpcwRCzMkz5a6JEr/6/8K2VvjmXPFjYU8QV4=",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "cross_origin",
+      "go_webauthn": "rejected"
+    },
+    {
+      "name": "top_origin_other",
+      "description": "topOrigin present with another origin",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZSwidG9wT3JpZ2luIjoiaHR0cHM6Ly90b3AuZXhhbXBsZS5jb20ifQ==",
+        "signature": "MEYCIQCOFYQ3nH3nidmIuJqCXfFNSPZ7U77AbkBrwg//UN4VswIhALC55drkSUJHy5mcqavNDVgVJ6XH/uMwkVqmqTqTw9oe",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "cross_origin",
+      "go_webauthn": "rejected"
+    },
+    {
+      "name": "top_origin_empty",
+      "description": "topOrigin present with an empty string",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZSwidG9wT3JpZ2luIjoiIn0=",
+        "signature": "MEQCIEtIu2WpAfiPWML8UGzGD0MT+LiMhuTuKy25zvOa8E+iAiAEtD6h08XOWeVtGlYJqzcuqvsjsWw5Z0OLEeoyqUHQQQ==",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "cross_origin",
+      "go_webauthn": "accepted",
+      "divergence": "topOrigin: an empty topOrigin is ignored by go-webauthn but refused by ours as present"
+    },
+    {
+      "name": "rp_id_other",
+      "description": "RP ID hash for another host",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "cnUvsAgYcrKLiw9Qs60lBBVYTIAeZ5kR5za4GQcSeUcFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+        "signature": "MEQCIG5zFf5Ho5RBanFxPAtMlfjimG1A6OGOyaMi3/6bMvTiAiAEuuCJ7ihRw99pAI/7isYwvl90VmE0MW38JxqTKaz7vQ==",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "rp_id_mismatch",
+      "go_webauthn": "rejected"
+    },
+    {
+      "name": "up_off",
+      "description": "UP flag clear",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MEAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+        "signature": "MEYCIQD5dNx2eN4oaRZvrrun2vezleaRzJJgMtMKwGa49oX7owIhAMghiEDofO8qfCLKYElwvCxrpReS6DZ80qFbGreWHnC/",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "user_not_present",
+      "go_webauthn": "rejected"
+    },
+    {
+      "name": "uv_off",
+      "description": "UV flag clear",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MBAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+        "signature": "MEYCIQD3mzObLfhbUVqIeHonhi31180XHJQq7YJhT8bvzmi5IgIhAPXttuogJ7rEReaF1mBU2ST+WBoeq3BGvj+YHAkjewMz",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "user_not_verified",
+      "go_webauthn": "rejected"
+    },
+    {
+      "name": "challenge_other_digest",
+      "description": "clientData challenge for another digest",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+        "signature": "MEYCIQDDuswNd2townJvRU6qI3AYqtCRxLH7ecU0nan3sQrvvwIhALo6NyVwTS1b/xjiqp70VZK/LdS5ZWFZ0Rb2fnveuwwS",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "challenge_mismatch",
+      "go_webauthn": "rejected"
+    },
+    {
+      "name": "be_mismatch",
+      "description": "assertion BE differs from enrolled BE",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": true,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+        "signature": "MEUCIQCEmdI6vxRNnFVHyJf6Tq3IWnn3ULbdz+1s3B9BUp5VWgIgQ+fom8su0LVzQHp5Mlt6es6NbMyUuESPwCiAVOYa8q8=",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "backup_eligible_mismatch",
+      "go_webauthn": "rejected"
+    },
+    {
+      "name": "bad_signature",
+      "description": "corrupted signature",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+        "signature": "MEUCIFJQIqZIJLr5xzRu0fIhivlIb6JkZsEaKSDLcEWSiOKoAiEAmSqeJBRXC4n1BntyCTskxRpJ9NKXRhVGDRQxNWjJRUE=",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "bad_signature",
+      "go_webauthn": "rejected"
+    },
+    {
+      "name": "wrong_preimage",
+      "description": "signature over authData || clientDataJSON without hashing client data",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+        "signature": "MEQCIAPZW24rK/f2WbHU50LH0qPPD2tAhIM1ipobYhOQSy+vAiBwqx/xu8XY446CXH0bHeZRyCVTTD2WHtOWpdByrHB9aQ==",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "bad_signature",
+      "go_webauthn": "rejected"
+    },
+    {
+      "name": "credential_id_mismatch",
+      "description": "assertion credential ID differs from the stored credential",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "b3RoZXItY3JlZGVudGlhbA==",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+        "signature": "MEUCIQD/wzxT9qCa9Ca2hLhm9qhscqW6SB8EgUQXmtKWIUXaYQIgSrNlhClJRcjE/6V+4OoLdr4lVsXCcDgPFsSkcD5g1ls=",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "credential_mismatch",
+      "go_webauthn": "rejected"
+    },
+    {
+      "name": "auth_data_trailing_bytes",
+      "description": "authenticator data longer than 37 bytes",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAAA=",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+        "signature": "MEUCIGiv6aDlp3Z/q3QxxKkvCsXWXBA5AGo0j3mzP+7XRPwsAiEAxEcGU/DF8kc7+3gw3AHyzl9aCRncRVGeM4c1xOqtb/A=",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "malformed_authenticator_data",
+      "go_webauthn": "rejected"
+    },
+    {
+      "name": "auth_data_at_flag",
+      "description": "AT flag set in assertion authenticator data",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9NFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+        "signature": "MEUCIFnRgidZBd5EgMT7QLz9gCPIEftYu5+DlJVOtKaHOKErAiEAj8lQelG3EMKKeVr23rc/SBwTpHl+Sqyowd+Ph/Zmmw0=",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "unsupported_authenticator_data",
+      "go_webauthn": "rejected"
+    },
+    {
+      "name": "auth_data_ed_flag",
+      "description": "ED flag set without extension bytes",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9OFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+        "signature": "MEUCIGFAe3uiXRiVFbKexQCExS5CATt7zlPADLWqtO80/a9hAiEA4edZf/GKWKyv6c6LIB6JaEKSO/N+i8FsMS3ALl8SmvA=",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "unsupported_authenticator_data",
+      "go_webauthn": "rejected"
+    },
+    {
+      "name": "ed_flag_empty_extensions",
+      "description": "ED flag set with an empty CBOR extension map",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9OFAAAAAKA=",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+        "signature": "MEUCIF3CmQUYghDxxK7Tx1ybvlTRUx/u6Opc8/d4wnjJD/x8AiEA0wD9MOqEZ8sA617TGNagOXeC3hjepojs0XSPWTNtPpU=",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "unsupported_authenticator_data",
+      "go_webauthn": "accepted",
+      "divergence": "ED/extensions: go-webauthn parses and accepts an empty extension map; ours refuses any ED-flagged assertion"
+    },
+    {
+      "name": "bs_without_be",
+      "description": "BS flag set with BE clear",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MVAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+        "signature": "MEUCIF/eSl9x3Greig0adBDQV+LE+J0qltkEyADkR3mROp3GAiEA0j/jRsOBmVwrYSF5w4SQ2es6uLJbsplRqGMh/5ZRNYk=",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "malformed_authenticator_data",
+      "go_webauthn": "rejected"
+    },
+    {
+      "name": "client_data_invalid_utf8",
+      "description": "clientDataJSON is not valid UTF-8",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAA==",
+        "client_data_json": "//57fQ==",
+        "signature": "MEYCIQDTAZLZeeDIpNim2BrdGE6OebImhY6VHSavYE8c0C3GlQIhAOr5m6SOgb3YFxqvQ/oHNNOuE7k0tOZPwJVZ1n4Ee6y6",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "malformed_client_data",
+      "go_webauthn": "rejected"
+    },
+    {
+      "name": "client_data_not_object",
+      "description": "clientDataJSON is an array",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAA==",
+        "client_data_json": "WyJ3ZWJhdXRobi5nZXQiXQ==",
+        "signature": "MEUCIEvQZ/i/Nq+P0fLDoATc56OyKVPXmbYzFQxH2fHeSFmWAiEAkOGoc9/ei2CCP9kj0AlMYB1nq+2ag9uhk/ukKZ4m3Vo=",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "malformed_client_data",
+      "go_webauthn": "rejected"
+    },
+    {
+      "name": "duplicate_client_data_key",
+      "description": "duplicate type key in clientDataJSON",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZSwidHlwZSI6IndlYmF1dGhuLmdldCJ9",
+        "signature": "MEQCIBq4RUHp5081XsgaWKMvvoFVxkVLGI6uMPARc2IrmIhqAiA9fPe15lZZiik7HT5yMpH/YVMkNAd3SZxXnHdC6HGa+A==",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "malformed_client_data",
+      "go_webauthn": "accepted",
+      "divergence": "duplicate JSON keys: go-webauthn's JSON decoder accepts duplicate keys; ours refuses them"
+    },
+    {
+      "name": "duplicate_conflicting_origin",
+      "description": "duplicate origin key, first wrong and last valid",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZXZpbC5leGFtcGxlIiwib3JpZ2luIjoiaHR0cHM6Ly9nYXRlLmV4YW1wbGUuY29tIn0=",
+        "signature": "MEUCICg8NvEAyrKZ6LRStbtl+chz8tSQoyBXoENuHI+33B/4AiEAzwRXM3biWphBYutgjFoWD4tZiksTjtaW6eeGdyzxPT8=",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "malformed_client_data",
+      "go_webauthn": "accepted",
+      "divergence": "duplicate JSON keys: go-webauthn's JSON decoder takes the last duplicate origin; ours refuses duplicate keys"
+    },
+    {
+      "name": "token_binding_present",
+      "description": "tokenBinding status present",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsInRva2VuQmluZGluZyI6eyJzdGF0dXMiOiJwcmVzZW50In19",
+        "signature": "MEUCIB/jNnDQ3rh4km7R4GbsoWM9Gzr9wMt+bApNzu89LWVpAiEA8ZodzvRzAv7Hj9cQ30kVYV8fRP+PkhSGlWkIxLPQ5qw=",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "unsupported_client_data",
+      "go_webauthn": "accepted",
+      "divergence": "tokenBinding: go-webauthn validates only that status is known; ours refuses status present"
+    },
+    {
+      "name": "token_binding_not_supported",
+      "description": "tokenBinding status not-supported",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 0
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsInRva2VuQmluZGluZyI6eyJzdGF0dXMiOiJub3Qtc3VwcG9ydGVkIn19",
+        "signature": "MEYCIQCbEikNA6s6BA0yWdtx/UG1TYwS0GniUPOrkWP0cI0ezwIhAL0LYbxIcsDEVFbU9JuYkOSOw4emFV109d3pDMqd5lgX",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "",
+      "go_webauthn": "accepted"
+    },
+    {
+      "name": "counter_regression_equal",
+      "description": "stored counter 5, assertion counter 5",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 5
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAABQ==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+        "signature": "MEYCIQDJxyDLTySTaSI6ZgATOLD1mXsQ5LSInoIWAyvMC5UILwIhAMUWOvX8+tRa+jHs/yMtU/JRHXaawrLD6c37gzWLd+LT",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "counter_regression",
+      "go_webauthn": "accepted_clone_warning",
+      "divergence": "counter handling: go-webauthn accepts a non-increasing counter with CloneWarning; ours refuses with counter_regression"
+    },
+    {
+      "name": "counter_regression_lower",
+      "description": "stored counter 5, assertion counter 3",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 5
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAw==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+        "signature": "MEYCIQC65NI3Mw4BKJ3Z5JLJrmLHUW3Mw/g8NsFrtGxpOz6ykgIhAKqvPOtnll+2TC49V+yZYl8QB4jJtkLI9vX3HWyO7Q5j",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "counter_regression",
+      "go_webauthn": "accepted_clone_warning",
+      "divergence": "counter handling: go-webauthn accepts a lower counter with CloneWarning; ours refuses with counter_regression"
+    },
+    {
+      "name": "counter_regression_zero_after_nonzero",
+      "description": "stored counter 5, assertion counter 0",
+      "credential": {
+        "id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "alg": -7,
+        "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7NRAO/7zgHdQ3QdNpI7yzuKExjinJCrHos3sxZKHUJuD/HVMETq2fQdBXRPa/7WAUN3BmTVF37z2gsd5kPohIQ==",
+        "cose_key": "pQECAyYgASFYIOzUQDv+84B3UN0HTaSO8s7ihMY4pyQqx6LN7MWSh1CbIlggg/x1TBE6tn0HQV0T2v+1gFDdwZk1Rd+89oLHeZD6ISE=",
+        "backup_eligible": false,
+        "sign_count": 5
+      },
+      "expect": {
+        "rp_id": "gate.example.com",
+        "origin": "https://gate.example.com",
+        "challenge": "Bbq6SwZgBWHVXpYJ7kU1YDSAOabi/0YDQxBXi8h46KM="
+      },
+      "assertion": {
+        "credential_id": "rFOovMXU64m/WcoHG+2qFMP2kGOMgB7cWmcW+Kn7qB0=",
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAA==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQmJxNlN3WmdCV0hWWHBZSjdrVTFZRFNBT2FiaV8wWURReEJYaThoNDZLTSIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+        "signature": "MEYCIQCDVd80Xo6yH4KZh8/irw8wPa7EOMKfcWqp2H1jAd33iQIhAL9529rGbb5SFhxMCpecILYIBphofsJMUf/kxZndebGi",
+        "user_handle": "dXNlci00OA=="
+      },
+      "our_reason": "counter_regression",
+      "go_webauthn": "accepted_clone_warning",
+      "divergence": "counter handling: go-webauthn accepts a counter reset to 0 with CloneWarning; ours refuses with counter_regression"
+    }
+  ]
+}
