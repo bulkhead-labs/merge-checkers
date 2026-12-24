@@ -75,7 +75,7 @@ func s127FakeSigner(t *testing.T, env *ghfaketest.Env, app *ghfaketest.App, rec 
 		rec.mu.Lock()
 		rec.reqs = append(rec.reqs, req.Repo)
 		rec.mu.Unlock()
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), cliTestWaitTimeout)
 		defer cancel()
 		owner, name, _ := strings.Cut(req.Repo, "/")
 		inst, err := appClient.RepoInstallation(ctx, owner, name)

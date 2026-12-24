@@ -32,6 +32,15 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/secrets/sopsage/sopsagetest"
 )
 
+// cmd/mc CLI tests run under the race detector in CI on main pushes, where
+// manifest conversion, key generation, SOPS sealing and keyslot setup take
+// much longer than in a normal build. These are generous upper bounds for
+// waits that return as soon as the expected output or exit arrives.
+const (
+	cliTestWaitTimeout     = 120 * time.Second
+	cliTestFlowTimeoutSecs = "120"
+)
+
 type s130SyncBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -164,8 +173,8 @@ func (e *s130Env) args(extra ...string) []string {
 		"--app-age-identity-file", e.appID.Path,
 		"--app-keyslot", "age:" + e.appRecovery.Path,
 		"--hint-out", e.hintPath,
-		"--manifest-timeout", "10",
-		"--install-timeout", "10",
+		"--manifest-timeout", cliTestFlowTimeoutSecs,
+		"--install-timeout", cliTestFlowTimeoutSecs,
 	}
 	if e.adminTokenPath != "" {
 		args = append(args, "--admin-token-file", e.adminTokenPath)
@@ -187,8 +196,8 @@ type s130ManifestFlow struct {
 
 func s130StartManifest(t *testing.T, e *s130Env, run *s130Run) s130ManifestFlow {
 	t.Helper()
-	localLine := run.waitPattern(t, regexp.MustCompile(`(?m)^manifest_url=(.+)$`), 5*time.Second)
-	githubLine := run.waitPattern(t, regexp.MustCompile(`(?m)^github_manifest_url=(.+)$`), 5*time.Second)
+	localLine := run.waitPattern(t, regexp.MustCompile(`(?m)^manifest_url=(.+)$`), cliTestWaitTimeout)
+	githubLine := run.waitPattern(t, regexp.MustCompile(`(?m)^github_manifest_url=(.+)$`), cliTestWaitTimeout)
 	localURL := strings.TrimSpace(localLine[1])
 	githubManifestURL := strings.TrimSpace(githubLine[1])
 	if !strings.HasPrefix(localURL, "http://127.0.0.1:") {
@@ -400,7 +409,7 @@ func s130PostForm(t *testing.T, rawURL string, form url.Values) (s130FormResult,
 
 func s130InstallFromPage(t *testing.T, e *s130Env, run *s130Run, reposField string) (string, string) {
 	t.Helper()
-	line := run.waitPattern(t, regexp.MustCompile(`(?m)^install_url=(.+)$`), 10*time.Second)
+	line := run.waitPattern(t, regexp.MustCompile(`(?m)^install_url=(.+)$`), cliTestWaitTimeout)
 	installURL := strings.TrimSpace(line[1])
 	parsed, err := url.Parse(installURL)
 	if err != nil || !strings.HasPrefix(installURL, e.env.URL+"/apps/") || !strings.HasSuffix(parsed.Path, "/installations/new") {
@@ -503,7 +512,7 @@ func TestS_127_5_InitGithubManifestSealInstallHintAndAdvisory(t *testing.T) {
 	}
 	flow.sendCallback(t)
 	slug, installURL := s130InstallFromPage(t, e, run, "")
-	code := run.waitDone(t, 30*time.Second)
+	code := run.waitDone(t, cliTestWaitTimeout)
 	if code != 0 {
 		t.Fatalf("mc init github exit = %d\nstdout: %s\nstderr: %s", code, run.stdout.String(), run.stderr.String())
 	}
@@ -635,7 +644,7 @@ func TestS_127_6_NoAdminFlowAndInstallVerifyRefusals(t *testing.T) {
 		flow := s130StartManifest(t, e, run)
 		flow.sendCallback(t)
 		slug, _ := s130InstallFromPage(t, e, run, "")
-		code := run.waitDone(t, 30*time.Second)
+		code := run.waitDone(t, cliTestWaitTimeout)
 		if code != 0 {
 			t.Fatalf("exit = %d\nstdout: %s\nstderr: %s", code, run.stdout.String(), run.stderr.String())
 		}
@@ -826,7 +835,7 @@ func TestS_127_7_BadCallbackAndTimeoutConversionFailureAndPartialSeal(t *testing
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Errorf("bad code callback = %d, want 400", resp.StatusCode)
 		}
-		code := run.waitDone(t, 5*time.Second)
+		code := run.waitDone(t, cliTestWaitTimeout)
 		if code != 1 || !strings.Contains(run.stderr.String(), "timed out waiting for the manifest callback") {
 			t.Errorf("exit=%d stderr=%s", code, run.stderr.String())
 		}
@@ -848,10 +857,10 @@ func TestS_127_7_BadCallbackAndTimeoutConversionFailureAndPartialSeal(t *testing
 		}))
 		defer failAPI.Close()
 		t.Setenv("MC_GITHUB_API_URL", failAPI.URL+"/api/v3/")
-		run := s130StartCLI(e.args("--manifest-timeout", "5"))
+		run := s130StartCLI(e.args())
 		flow := s130StartManifest(t, e, run)
 		flow.sendCallback(t)
-		code := run.waitDone(t, 10*time.Second)
+		code := run.waitDone(t, cliTestWaitTimeout)
 		stderr := run.stderr.String()
 		if code != 1 || !strings.Contains(stderr, "app manifest conversion failed") || !strings.Contains(stderr, "422") {
 			t.Errorf("exit=%d stderr=%s", code, stderr)
@@ -884,10 +893,10 @@ func TestS_127_7_BadCallbackAndTimeoutConversionFailureAndPartialSeal(t *testing
 			}
 			return oldSeal(sealer, svc, values)
 		}
-		run := s130StartCLI(e.args("--manifest-timeout", "5"))
+		run := s130StartCLI(e.args())
 		flow := s130StartManifest(t, e, run)
 		flow.sendCallback(t)
-		code := run.waitDone(t, 10*time.Second)
+		code := run.waitDone(t, cliTestWaitTimeout)
 		if code != 1 || !strings.Contains(run.stderr.String(), "seal app secrets") {
 			t.Errorf("exit=%d stderr=%s", code, run.stderr.String())
 		}
@@ -924,10 +933,10 @@ func TestS_127_7_BadCallbackAndTimeoutConversionFailureAndPartialSeal(t *testing
 					}
 					return created, nil
 				}
-				run := s130StartCLI(e.args("--manifest-timeout", "5"))
+				run := s130StartCLI(e.args())
 				flow := s130StartManifest(t, e, run)
 				flow.sendCallback(t)
-				code := run.waitDone(t, 10*time.Second)
+				code := run.waitDone(t, cliTestWaitTimeout)
 				if code != 1 || !strings.Contains(run.stderr.String(), tc.want) {
 					t.Errorf("exit=%d stderr=%s", code, run.stderr.String())
 				}
@@ -960,10 +969,10 @@ func TestS_127_7_BadCallbackAndTimeoutConversionFailureAndPartialSeal(t *testing
 				}
 				return false, errors.New("injected pre-write seal failure")
 			}
-			run := s130StartCLI(e.args("--manifest-timeout", "5"))
+			run := s130StartCLI(e.args())
 			flow := s130StartManifest(t, e, run)
 			flow.sendCallback(t)
-			code := run.waitDone(t, 10*time.Second)
+			code := run.waitDone(t, cliTestWaitTimeout)
 			if code != 1 || !strings.Contains(run.stderr.String(), "seal signer secrets") {
 				t.Errorf("exit=%d stderr=%s", code, run.stderr.String())
 			}
@@ -990,10 +999,10 @@ func TestS_127_7_BadCallbackAndTimeoutConversionFailureAndPartialSeal(t *testing
 				}
 				return oldSeal(sealer, svc, values)
 			}
-			run := s130StartCLI(e.args("--manifest-timeout", "5"))
+			run := s130StartCLI(e.args())
 			flow := s130StartManifest(t, e, run)
 			flow.sendCallback(t)
-			code := run.waitDone(t, 10*time.Second)
+			code := run.waitDone(t, cliTestWaitTimeout)
 			if code != 1 || !strings.Contains(run.stderr.String(), "seal app secrets") {
 				t.Errorf("exit=%d stderr=%s", code, run.stderr.String())
 			}
@@ -1024,10 +1033,10 @@ func TestS_127_7_BadCallbackAndTimeoutConversionFailureAndPartialSeal(t *testing
 				}
 				return oldSeal(sealer, svc, values)
 			}
-			run := s130StartCLI(e.args("--manifest-timeout", "5"))
+			run := s130StartCLI(e.args())
 			flow := s130StartManifest(t, e, run)
 			flow.sendCallback(t)
-			code := run.waitDone(t, 10*time.Second)
+			code := run.waitDone(t, cliTestWaitTimeout)
 			if code != 1 || !strings.Contains(run.stderr.String(), "seal app secrets") {
 				t.Errorf("exit=%d stderr=%s", code, run.stderr.String())
 			}
@@ -1099,7 +1108,7 @@ func TestS_127_7_BadCallbackAndTimeoutConversionFailureAndPartialSeal(t *testing
 				t.Fatal(err)
 			}
 			run := s130StartCLI(e.args("--manifest-timeout", "1"))
-			code := run.waitDone(t, 5*time.Second)
+			code := run.waitDone(t, cliTestWaitTimeout)
 			if code != 1 || !strings.Contains(run.stderr.String(), "refusing to overwrite existing secrets file") {
 				t.Errorf("existing %s: exit=%d stderr=%s", existing, code, run.stderr.String())
 			}
