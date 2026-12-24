@@ -386,16 +386,18 @@ func runInitGithub(args []string, stdout, stderr io.Writer) int {
 		return initGithubFail(stderr, "app keyslots: %v", err)
 	}
 	signerSealer := sopsage.Sealer{
-		Dir:         secretsDir.val,
-		Recipients:  signerRecipients,
-		PluginPaths: opts.PluginPaths,
-		UI:          opts.UI,
+		Dir:             secretsDir.val,
+		Recipients:      signerRecipients,
+		PluginPaths:     opts.PluginPaths,
+		UI:              opts.UI,
+		PluginIOTimeout: opts.PluginIOTimeout,
 	}
 	appSealer := sopsage.Sealer{
-		Dir:         secretsDir.val,
-		Recipients:  appRecipients,
-		PluginPaths: opts.PluginPaths,
-		UI:          opts.UI,
+		Dir:             secretsDir.val,
+		Recipients:      appRecipients,
+		PluginPaths:     opts.PluginPaths,
+		UI:              opts.UI,
+		PluginIOTimeout: opts.PluginIOTimeout,
 	}
 	if err := sealInitSecrets(secretsDir.val, signerSealer, appSealer, &conv); err != nil {
 		cleanupKeyslots()

@@ -34,7 +34,14 @@ type PluginUI struct {
 }
 
 const (
-	defaultPluginIOTimeout = 10 * time.Second
+	// defaultPluginIOTimeout bounds each plugin protocol read/write. It is
+	// deliberately generous so an interactive hardware touch wait (YubiKey,
+	// slow TPM) after a plugin prompt/confirm stanza can finish; a hung plugin
+	// still fails closed once the bound expires. The read deadline is refreshed
+	// before every stanza read, so the plugin gets the full timeout to complete
+	// a touch before sending file-key/recipient-stanza. Callers can override it
+	// through Options.PluginIOTimeout.
+	defaultPluginIOTimeout = 120 * time.Second
 	maxPluginLineBytes     = 8 << 10
 	maxPluginStanzaBody    = 64 << 10
 	maxPluginStanzas       = 1024

@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/secrets"
 	"github.com/bulkhead-labs/merge-checkers/internal/secrets/sopsage"
@@ -259,6 +261,147 @@ func TestS_161_SecretsCommandsValidateSecretsDir(t *testing.T) {
 		code := run([]string{"secrets", "rotate", "--service", "signer", "--secrets-dir", baseDir, "--unlock", "age:" + id1.Path}, &out, &errOut)
 		if code != 1 || !strings.Contains(errOut.String(), "owned by the current user") {
 			t.Errorf("owner mismatch: code=%d stderr=%q, want refusal", code, errOut.String())
+		}
+	})
+}
+
+type syntheticPluginCandidateInfo struct {
+	size int64
+	mode os.FileMode
+	sys  any
+}
+
+func (f syntheticPluginCandidateInfo) Name() string       { return "age-plugin-tpm" }
+func (f syntheticPluginCandidateInfo) Size() int64        { return f.size }
+func (f syntheticPluginCandidateInfo) Mode() os.FileMode  { return f.mode }
+func (f syntheticPluginCandidateInfo) ModTime() time.Time { return time.Time{} }
+func (f syntheticPluginCandidateInfo) IsDir() bool        { return f.mode.IsDir() }
+func (f syntheticPluginCandidateInfo) Sys() any           { return f.sys }
+
+func TestS_161_PluginCandidateFiltering(t *testing.T) {
+	const euid = 1000
+	stat := func(uid uint32) *syscall.Stat_t { return &syscall.Stat_t{Uid: uid} }
+	for _, tc := range []struct {
+		name string
+		info syntheticPluginCandidateInfo
+		want bool
+	}{
+		{"current_owner_executable", syntheticPluginCandidateInfo{size: 100, mode: 0o755, sys: stat(euid)}, true},
+		{"root_owner_executable", syntheticPluginCandidateInfo{size: 100, mode: 0o755, sys: stat(0)}, true},
+		{"other_owner_refused", syntheticPluginCandidateInfo{size: 100, mode: 0o755, sys: stat(euid + 1)}, false},
+		{"non_executable_refused", syntheticPluginCandidateInfo{size: 100, mode: 0o644, sys: stat(euid)}, false},
+		{"group_writable_refused", syntheticPluginCandidateInfo{size: 100, mode: 0o775, sys: stat(euid)}, false},
+		{"world_writable_refused", syntheticPluginCandidateInfo{size: 100, mode: 0o757, sys: stat(euid)}, false},
+		{"setuid_refused", syntheticPluginCandidateInfo{size: 100, mode: 0o755 | os.ModeSetuid, sys: stat(euid)}, false},
+		{"setgid_refused", syntheticPluginCandidateInfo{size: 100, mode: 0o755 | os.ModeSetgid, sys: stat(euid)}, false},
+		{"symlink_refused", syntheticPluginCandidateInfo{size: 100, mode: 0o755 | os.ModeSymlink, sys: stat(euid)}, false},
+		{"directory_refused", syntheticPluginCandidateInfo{size: 100, mode: 0o755 | os.ModeDir, sys: stat(euid)}, false},
+		{"empty_refused", syntheticPluginCandidateInfo{size: 0, mode: 0o755, sys: stat(euid)}, false},
+		{"missing_stat_refused", syntheticPluginCandidateInfo{size: 100, mode: 0o755}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := pluginCandidateAllowed(tc.info, euid); got != tc.want {
+				t.Errorf("pluginCandidateAllowed(%+v, %d) = %v, want %v", tc.info, euid, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestS_161_DefaultSecretsPluginPathsFiltering(t *testing.T) {
+	oldCandidates := secretsPluginCandidates
+	oldEuid := secretsPluginEuid
+	t.Cleanup(func() {
+		secretsPluginCandidates = oldCandidates
+		secretsPluginEuid = oldEuid
+	})
+	secretsPluginEuid = os.Geteuid
+	writeCandidate := func(t *testing.T, dir, content string, perm os.FileMode, mode os.FileMode) string {
+		t.Helper()
+		path := filepath.Join(dir, "age-plugin-tpm")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if content != "" {
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, os.FileMode(perm)|mode); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	goodDir := t.TempDir()
+	good := writeCandidate(t, goodDir, "#!/bin/sh\nexit 0\n", 0o700, 0)
+	setCandidates := func(tpm, yubikey []string) {
+		secretsPluginCandidates = map[string][]string{"tpm": tpm, "yubikey": yubikey}
+	}
+
+	t.Run("allowed executable selected", func(t *testing.T) {
+		setCandidates([]string{good}, nil)
+		got := defaultSecretsPluginPaths()
+		if got["tpm"] != good || len(got) != 1 {
+			t.Errorf("defaultSecretsPluginPaths = %v, want tpm=%q", got, good)
+		}
+	})
+
+	t.Run("refused candidates skipped", func(t *testing.T) {
+		root := t.TempDir()
+		linkTarget := writeCandidate(t, filepath.Join(root, "target"), "#!/bin/sh\nexit 0\n", 0o700, 0)
+		linkDir := filepath.Join(root, "symlink")
+		if err := os.MkdirAll(linkDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(linkDir, "age-plugin-tpm")
+		if err := os.Symlink(linkTarget, link); err != nil {
+			t.Fatal(err)
+		}
+		dirCandidate := filepath.Join(root, "directory", "age-plugin-tpm")
+		if err := os.MkdirAll(dirCandidate, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		bad := []string{
+			link,
+			dirCandidate,
+			filepath.Join(root, "missing", "age-plugin-tpm"),
+			writeCandidate(t, filepath.Join(root, "empty"), "", 0o700, 0),
+			writeCandidate(t, filepath.Join(root, "noexec"), "#!/bin/sh\nexit 0\n", 0o644, 0),
+			writeCandidate(t, filepath.Join(root, "group-writable"), "#!/bin/sh\nexit 0\n", 0o775, 0),
+			writeCandidate(t, filepath.Join(root, "world-writable"), "#!/bin/sh\nexit 0\n", 0o757, 0),
+			writeCandidate(t, filepath.Join(root, "setuid"), "#!/bin/sh\nexit 0\n", 0o755, os.ModeSetuid),
+			writeCandidate(t, filepath.Join(root, "setgid"), "#!/bin/sh\nexit 0\n", 0o755, os.ModeSetgid),
+			good,
+		}
+		setCandidates(bad, nil)
+		got := defaultSecretsPluginPaths()
+		if got["tpm"] != good {
+			t.Errorf("defaultSecretsPluginPaths = %v, want first allowed candidate %q", got, good)
+		}
+	})
+
+	t.Run("owner mismatch skipped", func(t *testing.T) {
+		secretsPluginEuid = func() int { return os.Geteuid() + 1 }
+		setCandidates([]string{good}, []string{good})
+		got := defaultSecretsPluginPaths()
+		if len(got) != 0 {
+			t.Errorf("defaultSecretsPluginPaths with owner mismatch = %v, want empty", got)
+		}
+		secretsPluginEuid = os.Geteuid
+	})
+
+	t.Run("both plugin kinds selected independently", func(t *testing.T) {
+		yubiDir := t.TempDir()
+		yubi := writeCandidate(t, yubiDir, "#!/bin/sh\nexit 0\n", 0o755, 0)
+		if err := os.Rename(yubi, filepath.Join(yubiDir, "age-plugin-yubikey")); err != nil {
+			t.Fatal(err)
+		}
+		yubi = filepath.Join(yubiDir, "age-plugin-yubikey")
+		setCandidates([]string{good}, []string{yubi})
+		got := defaultSecretsPluginPaths()
+		if got["tpm"] != good || got["yubikey"] != yubi || len(got) != 2 {
+			t.Errorf("defaultSecretsPluginPaths = %v, want tpm=%q yubikey=%q", got, good, yubi)
 		}
 	})
 }

@@ -31,7 +31,8 @@ const maxKeyslotFileSize = 64 << 10
 // allowlist mapping "tpm" and/or "yubikey" to absolute, pinned executable
 // paths. No PATH lookup, shell or environment fallback is used.
 // PluginIOTimeout bounds each plugin protocol read/write; zero uses the
-// default (10s).
+// generous interactive default (120s) so hardware touch waits can finish,
+// while a hung plugin still fails closed.
 type Options struct {
 	PluginPaths     map[string]string
 	UI              *PluginUI
@@ -648,7 +649,7 @@ func RewriteKeyslotSet(dir string, svc secrets.Service, unlockIDs []age.Identity
 			clear(v)
 		}
 	}()
-	sealer := Sealer{Dir: dir, Recipients: parsed, PluginPaths: opts.PluginPaths, UI: opts.UI}
+	sealer := Sealer{Dir: dir, Recipients: parsed, PluginPaths: opts.PluginPaths, UI: opts.UI, PluginIOTimeout: opts.PluginIOTimeout}
 	if err := validateSealValues(svc, values); err != nil {
 		return err
 	}
@@ -710,7 +711,7 @@ func Edit(dir string, svc secrets.Service, ids []age.Identity, opts Options, fn 
 	for k, v := range values {
 		final[k] = string(v)
 	}
-	sealer := Sealer{Dir: dir, Recipients: recipients, PluginPaths: opts.PluginPaths, UI: opts.UI}
+	sealer := Sealer{Dir: dir, Recipients: recipients, PluginPaths: opts.PluginPaths, UI: opts.UI, PluginIOTimeout: opts.PluginIOTimeout}
 	_, err = sealer.encryptAndWrite(svc, final, recipients, true)
 	return err
 }

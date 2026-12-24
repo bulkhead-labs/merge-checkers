@@ -253,12 +253,6 @@ func TestS_148_A1_MetadataKeyTypeEnvAndDefaultRefusals(t *testing.T) {
 	sopsagetest.Seal(t, dir, secrets.Signer, secrets.AppPrivateKey, []byte(marker), ageID)
 	path := filepath.Join(dir, secrets.Signer.FileName())
 
-	rewrite := func(t *testing.T, fn func(doc map[string]any)) {
-		t.Helper()
-		doc := readYAML(t, path)
-		fn(doc)
-		writeYAML(t, path, doc)
-	}
 	meta := func(doc map[string]any) map[string]any {
 		return doc["sops"].(map[string]any)
 	}
@@ -339,7 +333,6 @@ func TestS_148_A1_MetadataKeyTypeEnvAndDefaultRefusals(t *testing.T) {
 	if bundle, err := sopsage.LoadWithOptions(envDir, secrets.Signer, ageID.Identities, sopsage.Options{}); !errors.Is(err, secrets.ErrDecrypt) || bundle != nil {
 		t.Errorf("SOPS age env/default path opened file: bundle=%v err=%v, want ErrDecrypt", bundle, err)
 	}
-	_ = rewrite
 }
 
 func TestS_161_PluginProtocolIOTimeoutAndBodyCap(t *testing.T) {
@@ -380,6 +373,109 @@ func TestS_161_PluginProtocolIOTimeoutAndBodyCap(t *testing.T) {
 		}
 		if _, err := os.Lstat(filepath.Join(dir, secrets.Signer.FileName())); !os.IsNotExist(err) {
 			t.Errorf("failed seal left a file behind: %v", err)
+		}
+	})
+}
+
+func TestS_161_SealingAndRewriteHonorPluginIOTimeout(t *testing.T) {
+	const shortTimeout = 200 * time.Millisecond
+	const maxElapsed = 5 * time.Second
+	t.Run("seal recipient wrap", func(t *testing.T) {
+		pluginPaths := sopsagetest.FakePluginPaths(t, "tpm")
+		path := filepath.Join(t.TempDir(), "tpm.identity")
+		fake := sopsagetest.WriteFakePluginKeyslotFile(t, path, "tpm", sopsagetest.FakeModeOK, sopsagetest.FakeModeHang)
+		ageID := sopsagetest.NewIdentity(t)
+		dir := t.TempDir()
+		sealer := sopsage.Sealer{
+			Dir:             dir,
+			Recipients:      []string{ageID.Recipient, fake.Recipient},
+			PluginPaths:     pluginPaths,
+			PluginIOTimeout: shortTimeout,
+		}
+		start := time.Now()
+		if err := sealer.Replace(secrets.Signer, map[string][]byte{secrets.AppPrivateKey: []byte(marker)}); err == nil {
+			t.Fatal("seal with hung plugin recipient succeeded")
+		}
+		if elapsed := time.Since(start); elapsed > maxElapsed {
+			t.Errorf("hung plugin seal took %s, want bounded by the configured PluginIOTimeout", elapsed)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, secrets.Signer.FileName())); !os.IsNotExist(err) {
+			t.Errorf("failed seal left a file behind: %v", err)
+		}
+	})
+
+	t.Run("sealer existing file decrypt", func(t *testing.T) {
+		pluginPaths := sopsagetest.FakePluginPaths(t, "tpm")
+		path := filepath.Join(t.TempDir(), "tpm.identity")
+		fake := sopsagetest.WriteFakePluginKeyslotFile(t, path, "tpm", sopsagetest.FakeModeHang, sopsagetest.FakeModeOK)
+		ageID := sopsagetest.NewIdentity(t)
+		dir := t.TempDir()
+		base := sopsage.Sealer{Dir: dir, Recipients: []string{ageID.Recipient, fake.Recipient}, PluginPaths: pluginPaths}
+		if err := base.Replace(secrets.Signer, map[string][]byte{secrets.AppPrivateKey: []byte(marker)}); err != nil {
+			t.Fatalf("seal base: %v", err)
+		}
+		before, err := os.ReadFile(filepath.Join(dir, secrets.Signer.FileName()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts := sopsage.Options{PluginPaths: pluginPaths, PluginIOTimeout: shortTimeout}
+		identity, _, err := sopsage.LoadPluginKeyslotFile(path, secrets.KeyslotTPM, opts)
+		if err != nil {
+			t.Fatalf("LoadPluginKeyslotFile hang identity: %v", err)
+		}
+		sealer := sopsage.Sealer{
+			Dir:             dir,
+			Recipients:      []string{ageID.Recipient, fake.Recipient},
+			Identities:      []age.Identity{identity},
+			PluginPaths:     pluginPaths,
+			PluginIOTimeout: shortTimeout,
+		}
+		start := time.Now()
+		if err := sealer.Set(secrets.Signer, "new_key", []byte(secondMarker)); err == nil {
+			t.Fatal("update with hung plugin identity succeeded")
+		}
+		if elapsed := time.Since(start); elapsed > maxElapsed {
+			t.Errorf("hung plugin seal update took %s, want bounded by the configured PluginIOTimeout", elapsed)
+		}
+		after, err := os.ReadFile(filepath.Join(dir, secrets.Signer.FileName()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before, after) {
+			t.Error("failed seal update changed the SOPS file")
+		}
+	})
+
+	t.Run("rewrite recipient wrap", func(t *testing.T) {
+		pluginPaths := sopsagetest.FakePluginPaths(t, "tpm")
+		path := filepath.Join(t.TempDir(), "tpm.identity")
+		fake := sopsagetest.WriteFakePluginKeyslotFile(t, path, "tpm", sopsagetest.FakeModeOK, sopsagetest.FakeModeHang)
+		age1 := sopsagetest.NewIdentity(t)
+		age2 := sopsagetest.NewIdentity(t)
+		dir := t.TempDir()
+		base := sopsage.Sealer{Dir: dir, Recipients: []string{age1.Recipient, age2.Recipient}}
+		if err := base.Replace(secrets.Signer, map[string][]byte{secrets.AppPrivateKey: []byte(marker)}); err != nil {
+			t.Fatalf("seal base: %v", err)
+		}
+		before, err := os.ReadFile(filepath.Join(dir, secrets.Signer.FileName()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts := sopsage.Options{PluginPaths: pluginPaths, PluginIOTimeout: shortTimeout}
+		start := time.Now()
+		err = sopsage.RewriteKeyslotSet(dir, secrets.Signer, age1.Identities, []string{age1.Recipient, age2.Recipient, fake.Recipient}, opts)
+		if err == nil {
+			t.Fatal("rewrite with hung plugin recipient succeeded")
+		}
+		if elapsed := time.Since(start); elapsed > maxElapsed {
+			t.Errorf("hung plugin rewrite took %s, want bounded by the configured PluginIOTimeout", elapsed)
+		}
+		after, err := os.ReadFile(filepath.Join(dir, secrets.Signer.FileName()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before, after) {
+			t.Error("failed rewrite changed the SOPS file")
 		}
 	})
 }

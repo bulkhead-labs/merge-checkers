@@ -27,16 +27,31 @@ var secretsPluginCandidates = map[string][]string{
 	"yubikey": {"/usr/bin/age-plugin-yubikey", "/usr/local/bin/age-plugin-yubikey"},
 }
 
+// secretsPluginEuid is a test seam for the allowlist owner check; production
+// always checks the process effective uid.
+var secretsPluginEuid = os.Geteuid
+
+func pluginCandidateAllowed(info os.FileInfo, euid int) bool {
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() <= 0 {
+		return false
+	}
+	if info.Mode().Perm()&0o111 == 0 || info.Mode().Perm()&0o022 != 0 || info.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	return int(st.Uid) == 0 || int(st.Uid) == euid
+}
+
 func defaultSecretsPluginPaths() map[string]string {
+	euid := secretsPluginEuid()
 	out := make(map[string]string, len(secretsPluginCandidates))
 	for _, name := range []string{"tpm", "yubikey"} {
 		for _, path := range secretsPluginCandidates[name] {
 			info, err := os.Lstat(path)
-			if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 || info.Mode().Perm()&0o022 != 0 || info.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
-				continue
-			}
-			st, ok := info.Sys().(*syscall.Stat_t)
-			if !ok || (int(st.Uid) != 0 && int(st.Uid) != os.Geteuid()) {
+			if err != nil || !pluginCandidateAllowed(info, euid) {
 				continue
 			}
 			out[name] = path
@@ -126,6 +141,9 @@ func terminalPluginUI() *sopsage.PluginUI {
 }
 
 func secretsOptions() sopsage.Options {
+	// PluginIOTimeout stays zero to use the generous interactive default,
+	// which leaves enough time for hardware touch waits while failing closed
+	// on a hung plugin.
 	return sopsage.Options{PluginPaths: secretsPluginPaths(), UI: terminalPluginUI()}
 }
 

@@ -44,8 +44,12 @@ still read them directly.
   current user. The checked file is executed by descriptor through
   `/proc/self/fd/3` (fail closed if unavailable), so replacing the path after
   the check cannot change which executable runs. Plugin protocol lines and
-  stanza bodies are capped and every read/write has a bounded deadline (10s by
-  default), so a hung or oversized plugin fails closed.
+  stanza bodies are capped and every read/write has a bounded deadline (two
+  minutes by default so an interactive hardware touch or slow TPM can finish
+  after a plugin prompt/confirm stanza; a hung or oversized plugin fails closed
+  once the bound expires). The same deadline applies when sealing or rewriting
+  plugin recipients; an internal caller can override it with
+  `Options.PluginIOTimeout`.
 - The loader accepts only age X25519, SSH and `tpm`/`yubikey` plugin
   recipients, one standard `sops.age` key-group, flat encrypted leaves and
   strict metadata; it checks the MAC in constant time, ignores SOPS age
@@ -157,11 +161,13 @@ hardware:
       identity file, no `AGE-SECRET-KEY-` anywhere on disk, and one
       `age1yubikey1...` recipient plus the passphrase recipient.
 - [ ] Unlock with TPM (unattended), passphrase (hidden terminal prompt) and
-      YubiKey (touch prompt); confirm the value decrypts and wrong
+      YubiKey (touch prompt; allow up to the two-minute plugin protocol
+      deadline for the touch); confirm the value decrypts and wrong
       passphrase/touch denial/cancel/missing device fails closed without
       writing.
 - [ ] Run `mc secrets add-keyslot`, `edit` and `rotate` with TPM and YubiKey
-      unlocks; confirm atomic mode-0600 output, two-keyslot enforcement and no
-      key material in output, logs, argv or environment.
+      unlocks; confirm atomic mode-0600 output, two-keyslot enforcement, that a
+      hardware touch wait longer than 10 seconds completes, and no key material
+      in output, logs, argv or environment.
 - [ ] Confirm a copied SOPS file cannot be unlocked by TPM on another machine
       and that a removed/absent YubiKey fails closed.

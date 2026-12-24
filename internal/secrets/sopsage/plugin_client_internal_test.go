@@ -4,10 +4,10 @@ import (
 	"bufio"
 	"encoding/base64"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -57,40 +57,146 @@ func TestPluginExecutableOwnerCheck(t *testing.T) {
 	}
 }
 
+type syntheticPluginFileInfo struct {
+	name string
+	size int64
+	mode os.FileMode
+	sys  any
+}
+
+func (f syntheticPluginFileInfo) Name() string       { return f.name }
+func (f syntheticPluginFileInfo) Size() int64        { return f.size }
+func (f syntheticPluginFileInfo) Mode() os.FileMode  { return f.mode }
+func (f syntheticPluginFileInfo) ModTime() time.Time { return time.Time{} }
+func (f syntheticPluginFileInfo) IsDir() bool        { return f.mode.IsDir() }
+func (f syntheticPluginFileInfo) Sys() any           { return f.sys }
+
+func TestPluginExecutableModeOwnerRefusals(t *testing.T) {
+	const euid = 1000
+	oldEuid := pluginEuid
+	t.Cleanup(func() { pluginEuid = oldEuid })
+	pluginEuid = func() int { return euid }
+	stat := func(uid uint32) *syscall.Stat_t { return &syscall.Stat_t{Uid: uid} }
+	for _, tc := range []struct {
+		name string
+		info syntheticPluginFileInfo
+		want bool
+	}{
+		{"current_owner_executable", syntheticPluginFileInfo{size: 100, mode: 0o755, sys: stat(euid)}, true},
+		{"root_owner_executable", syntheticPluginFileInfo{size: 100, mode: 0o755, sys: stat(0)}, true},
+		{"other_owner_refused", syntheticPluginFileInfo{size: 100, mode: 0o755, sys: stat(euid + 1)}, false},
+		{"non_executable_refused", syntheticPluginFileInfo{size: 100, mode: 0o644, sys: stat(euid)}, false},
+		{"group_writable_refused", syntheticPluginFileInfo{size: 100, mode: 0o775, sys: stat(euid)}, false},
+		{"world_writable_refused", syntheticPluginFileInfo{size: 100, mode: 0o757, sys: stat(euid)}, false},
+		{"setuid_refused", syntheticPluginFileInfo{size: 100, mode: 0o755 | os.ModeSetuid, sys: stat(euid)}, false},
+		{"setgid_refused", syntheticPluginFileInfo{size: 100, mode: 0o755 | os.ModeSetgid, sys: stat(euid)}, false},
+		{"symlink_refused", syntheticPluginFileInfo{size: 100, mode: 0o755 | os.ModeSymlink, sys: stat(euid)}, false},
+		{"directory_refused", syntheticPluginFileInfo{size: 100, mode: 0o755 | os.ModeDir, sys: stat(euid)}, false},
+		{"empty_refused", syntheticPluginFileInfo{size: 0, mode: 0o755, sys: stat(euid)}, false},
+		{"missing_stat_refused", syntheticPluginFileInfo{size: 100, mode: 0o755}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkPluginExecutable("tpm", tc.info)
+			if tc.want {
+				if err != nil {
+					t.Errorf("checkPluginExecutable = %v, want nil", err)
+				}
+				return
+			}
+			if !errors.Is(err, secrets.ErrIdentity) {
+				t.Errorf("checkPluginExecutable = %v, want ErrIdentity", err)
+			}
+		})
+	}
+}
+
+func TestPluginOpenFileRefusals(t *testing.T) {
+	writeExec := func(t *testing.T, path string, perm os.FileMode, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, os.FileMode(perm)|mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		perm os.FileMode
+		mode os.FileMode
+	}{
+		{"group_writable", 0o775, 0},
+		{"world_writable", 0o757, 0},
+		{"not_executable", 0o644, 0},
+		{"setuid", 0o755, os.ModeSetuid},
+		{"setgid", 0o755, os.ModeSetgid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "age-plugin-tpm")
+			writeExec(t, path, tc.perm, tc.mode)
+			if _, err := pluginExecutable("tpm", map[string]string{"tpm": path}); !errors.Is(err, secrets.ErrIdentity) {
+				t.Errorf("pluginExecutable = %v, want ErrIdentity", err)
+			}
+		})
+	}
+	t.Run("empty", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "age-plugin-tpm")
+		if err := os.WriteFile(path, nil, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pluginExecutable("tpm", map[string]string{"tpm": path}); !errors.Is(err, secrets.ErrIdentity) {
+			t.Errorf("empty pluginExecutable = %v, want ErrIdentity", err)
+		}
+	})
+	t.Run("symlink", func(t *testing.T) {
+		dir := t.TempDir()
+		target := filepath.Join(dir, "real-age-plugin-tpm")
+		writeTestPluginScript(t, target, "#!/bin/sh\nexit 0\n")
+		link := filepath.Join(dir, "age-plugin-tpm")
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pluginExecutable("tpm", map[string]string{"tpm": link}); !errors.Is(err, secrets.ErrIdentity) {
+			t.Errorf("symlink pluginExecutable = %v, want ErrIdentity", err)
+		}
+	})
+	t.Run("non_regular_directory", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "age-plugin-tpm")
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pluginExecutable("tpm", map[string]string{"tpm": path}); !errors.Is(err, secrets.ErrIdentity) {
+			t.Errorf("directory pluginExecutable = %v, want ErrIdentity", err)
+		}
+	})
+}
+
+func TestPluginIOTimeoutDefault(t *testing.T) {
+	if defaultPluginIOTimeout < 120*time.Second {
+		t.Fatalf("defaultPluginIOTimeout = %s, want at least 120s for interactive hardware touch waits", defaultPluginIOTimeout)
+	}
+	if got := effectivePluginIOTimeout(0); got != defaultPluginIOTimeout {
+		t.Errorf("effectivePluginIOTimeout(0) = %s, want %s", got, defaultPluginIOTimeout)
+	}
+	if got := effectivePluginIOTimeout(250 * time.Millisecond); got != 250*time.Millisecond {
+		t.Errorf("effectivePluginIOTimeout(250ms) = %s, want 250ms", got)
+	}
+}
+
 func TestPluginExecByFD(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "age-plugin-tpm")
-	srcPath, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	src, err := os.Open(srcPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dst, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o755)
-	if err != nil {
-		_ = src.Close()
-		t.Fatal(err)
-	}
-	if _, err := io.Copy(dst, src); err != nil {
-		_ = dst.Close()
-		_ = src.Close()
-		t.Fatal(err)
-	}
-	_ = src.Close()
-	if err := dst.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(path, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	marker := filepath.Join(dir, "replacement-ran")
+	originalMarker := filepath.Join(dir, "original-ran")
+	replacementMarker := filepath.Join(dir, "replacement-ran")
+	writeTestPluginScript(t, path, "#!/bin/sh\necho original > '"+originalMarker+"'\nexit 0\n")
 	oldAfterOpen := pluginAfterOpen
 	t.Cleanup(func() { pluginAfterOpen = oldAfterOpen })
 	pluginAfterOpen = func(p string) {
 		replacement := filepath.Join(dir, "replacement.sh")
-		script := "#!/bin/sh\ntouch '" + marker + "'\nexit 0\n"
+		script := "#!/bin/sh\necho replacement > '" + replacementMarker + "'\nexit 0\n"
 		if err := os.WriteFile(replacement, []byte(script), 0o700); err != nil {
 			t.Errorf("write replacement: %v", err)
 			return
@@ -103,8 +209,19 @@ func TestPluginExecByFD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("openPluginConnection: %v", err)
 	}
+	// Let the original script run and record its marker before close signals it.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, statErr := os.Stat(originalMarker); statErr == nil || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	conn.close()
-	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+	if data, err := os.ReadFile(originalMarker); err != nil || strings.TrimSpace(string(data)) != "original" {
+		t.Errorf("opened original plugin was not executed: marker=%q err=%v", data, err)
+	}
+	if _, err := os.Stat(replacementMarker); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("executed the replacement at the path instead of the opened file (marker err=%v)", err)
 	}
 }
