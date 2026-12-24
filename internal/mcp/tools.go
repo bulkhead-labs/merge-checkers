@@ -744,6 +744,9 @@ func runRunDoctor(ctx context.Context, svc *api.Service, p api.Principal, raw js
 	if err := decodeStrict(raw, &args, "repo", "branches", "detail"); err != nil {
 		return nil, err
 	}
+	if len(args.Branches) > api.MaxDoctorBranches {
+		return nil, invalidArgument("branches must contain at most 50 items")
+	}
 	params := api.RunDoctorParams{Branches: args.Branches}
 	if args.Repo != nil {
 		params.Repo = *args.Repo
@@ -781,21 +784,38 @@ func runRunDoctor(ctx context.Context, svc *api.Service, p api.Principal, raw js
 		}
 		out.Findings = append(out.Findings, item)
 	}
+	bounded, err := boundDoctorToolOutput(out)
+	if err != nil {
+		return nil, err
+	}
+	return bounded, nil
+}
+
+// boundDoctorToolOutput keeps the longest fitting prefix of findings so the
+// result stays inside the 1 MiB bound while keeping the summary and
+// deterministic order. It binary-searches the prefix length instead of
+// re-marshalling the whole result for every dropped finding.
+func boundDoctorToolOutput(out doctorToolOutput) (doctorToolOutput, error) {
 	if withinLimit(out) {
 		return out, nil
 	}
-	// Trim the findings prefix to fit the 1 MiB bound while keeping the
-	// summary and paging-free deterministic order.
-	for len(out.Findings) > 0 {
-		out.Findings = out.Findings[:len(out.Findings)-1]
-		out.Truncated = true
-		if withinLimit(out) {
-			return out, nil
+	findings := out.Findings
+	lo, hi := 0, len(findings)
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		cand := out
+		cand.Findings = findings[:mid]
+		cand.Truncated = true
+		if withinLimit(cand) {
+			lo = mid
+		} else {
+			hi = mid - 1
 		}
 	}
+	out.Findings = findings[:lo]
 	out.Truncated = true
 	if withinLimit(out) {
 		return out, nil
 	}
-	return nil, &codedError{code: problemCodeInternal, message: "tool result exceeded the output bound"}
+	return doctorToolOutput{}, &codedError{code: problemCodeInternal, message: "tool result exceeded the output bound"}
 }

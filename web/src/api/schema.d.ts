@@ -570,11 +570,13 @@ export interface paths {
          *     existing signer doctor-purpose read token per repository and returns
          *     the canonical mc-doctor-report-v1 JSON report. `repo` is optional
          *     OWNER/REPO and its owner must equal the caller's org; `branch` may be
-         *     repeated and defaults to the repository default branch. Malformed
-         *     values, duplicate branch values and unknown or duplicate query
-         *     parameters are 400 invalid_parameter. Bounded read gaps report
-         *     unknown, never a false ok. Read-only: no report caching, events or
-         *     writes.
+         *     repeated at most 50 times and defaults to the repository default
+         *     branch. Malformed values, duplicate branch values, more than 50
+         *     branches and unknown or duplicate query parameters are 400
+         *     invalid_parameter. Finding text fields are capped at 512 bytes and the
+         *     serialized report is capped at 1 MiB; an oversized report fails closed
+         *     with 500 internal. Bounded read gaps report unknown, never a false ok.
+         *     Read-only: no report caching, events or writes.
          */
         get: operations["runDoctor"];
         put?: never;
@@ -2225,7 +2227,7 @@ export interface operations {
             query?: {
                 /** @description Repository as OWNER/REPO; owner must equal the token's org. */
                 repo?: string;
-                /** @description Protected branch to diagnose; repeat for several branches (duplicates refused). Defaults to the default branch. */
+                /** @description Protected branch to diagnose; repeat for up to 50 unique valid branches (duplicates, invalid names and more than 50 refused). Defaults to the default branch. */
                 branch?: string[];
             };
             header?: never;

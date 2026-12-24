@@ -225,6 +225,7 @@ func TestS_160_8_M6CDocsAndGuardChecks(t *testing.T) {
 		"`explain_hold`", "`run_doctor`", "`explainHold`", "`runDoctor`",
 		"mc-doctor-report-v1", "initiators_allowed", "initiators_excluded",
 		"person_only", "`findings`", "`summary`", "`evidence`", "`expected`",
+		"maxItems: 50", "at most 50", "pins the seven tools", "Released:",
 	} {
 		if !strings.Contains(mcpSpec, want) {
 			t.Errorf("docs/spec/mcp.md missing %q", want)
@@ -234,6 +235,7 @@ func TestS_160_8_M6CDocsAndGuardChecks(t *testing.T) {
 	for _, want := range []string{
 		"26 operations", "All 26 are backed", "26 operations / 26", "`explainHold`", "`runDoctor`",
 		"GET /v1/prs/{owner}/{repo}/{number}/explain", "GET /v1/doctor",
+		"at most 50 unique", "capped at 1 MiB", "Released:",
 	} {
 		if !strings.Contains(apiDoc, want) {
 			t.Errorf("docs/spec/api.md missing %q", want)
@@ -245,6 +247,7 @@ func TestS_160_8_M6CDocsAndGuardChecks(t *testing.T) {
 		"M6-C MCP `explain_hold` + `run_doctor`, matching API ops and M6 done scenario built (#164, closes #164; refs #160 and #128, no closing keywords for them)",
 		"`explainHold`", "`runDoctor`", "26 operations, 26 backed",
 		"fresh security review pending",
+		"MCP explain/doctor hardening follow-ups from PR #175 review 6489353910 (#176, closes #176; refs #175, #164, #160",
 	} {
 		if !strings.Contains(tech, want) {
 			t.Errorf("docs/technical-design.md missing %q", want)
@@ -257,10 +260,15 @@ func TestS_160_8_M6CDocsAndGuardChecks(t *testing.T) {
 	if strings.Index(changelog, "M6-C MCP `explain_hold` + `run_doctor`") > strings.Index(changelog, "M6-B MCP `/mcp` server") {
 		t.Error("change log #164 row is not newest-first")
 	}
+	if strings.Index(changelog, "MCP explain/doctor hardening follow-ups from PR #175 review 6489353910 (#176") >
+		strings.Index(changelog, "MCP hardening follow-ups from PR #172 review (#174") {
+		t.Error("change log #176 row is not newest-first before #174")
+	}
 	openAPI := readRepoFile(t, filepath.Join("api", "openapi.yaml"))
 	for _, want := range []string{
 		"operationId: explainHold", "operationId: runDoctor",
 		"ExplainHold:", "DoctorReport:", "DoctorFinding:",
+		"maxItems: 50",
 	} {
 		if !strings.Contains(openAPI, want) {
 			t.Errorf("api/openapi.yaml missing %q", want)

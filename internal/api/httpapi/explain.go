@@ -27,9 +27,9 @@ func (s *Server) ExplainHold(w http.ResponseWriter, r *http.Request, owner, repo
 }
 
 // RunDoctor serves GET /v1/doctor with strict query validation: only `repo`
-// (at most once) and `branch` (repeatable, unique valid branches) are
-// accepted; unknown keys, duplicate repo values, empty values and malformed
-// encoding are 400 invalid_parameter.
+// (at most once) and `branch` (repeatable, at most api.MaxDoctorBranches unique
+// valid branches) are accepted; unknown keys, duplicate repo values, empty
+// values, too many branches and malformed encoding are 400 invalid_parameter.
 func (s *Server) RunDoctor(w http.ResponseWriter, r *http.Request, _ apigen.RunDoctorParams) {
 	p, ok := PrincipalFromContext(r.Context())
 	if !ok {
@@ -62,6 +62,10 @@ func (s *Server) RunDoctor(w http.ResponseWriter, r *http.Request, _ apigen.RunD
 				}
 			}
 			params.Branches = append(params.Branches, vals...)
+			if len(params.Branches) > api.MaxDoctorBranches {
+				writeProblem(w, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter, "invalid request parameter")
+				return
+			}
 		default:
 			writeProblem(w, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter, "invalid request parameter")
 			return

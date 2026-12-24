@@ -208,7 +208,11 @@ Input: `{"owner": "acme", "repo": "app", "number": 1, "detail": false}`;
   `release:{allowed, required_approvals, initiator_rule}` where
   `initiator_rule` is `initiators_allowed` or `initiators_excluded` and
   `approve_url` is present only when a current open release request exists,
-  and a static `summary` (no PR title/body, prompt or event prose).
+  and a static `summary` (no PR title/body, prompt or event prose). A released
+  held/pending decision reports `passes: true`, `requires_person: false`,
+  `release.allowed: false`, no `approve_url`, and a `summary` starting
+  `Released:` with the verified releaser person id(s) and signing time (UTC
+  RFC 3339) when available; it keeps the held/pending `outcome`.
 - `detail: true` adds the verified latest decision's decoded path-rule
   findings (`findings`, matching `PRContentFinding`) and
   `findings_truncated`, bounded to 200 findings. The default small form omits
@@ -222,9 +226,10 @@ Input: `{"owner": "acme", "repo": "app", "number": 1, "detail": false}`;
 
 Input: `{"repo": "acme/app", "branches": ["main"], "detail": false}`; all
 fields are optional. `repo` is `owner/name` whose owner must equal the token's
-org; `branches` is an optional array of unique valid branch names (the default
-branch is used when omitted). A bad repo, org mismatch, invalid or duplicate
-branch is `invalid_parameter`.
+org; `branches` is an optional array of at most 50 (`maxItems: 50`) unique
+valid branch names matching `^[A-Za-z0-9/._-]{1,255}$` with no `..` (the
+default branch is used when omitted). A bad repo, org mismatch, invalid or
+duplicate branch, or more than 50 branches is `invalid_parameter`.
 
 - Calls `api.Service.RunDoctor` (the same method `runDoctor` serves), which
   runs `internal/doctor.Run` with the existing signer doctor-purpose read
@@ -237,8 +242,11 @@ branch is `invalid_parameter`.
   where `findings` contains only open findings (`status` `finding` or
   `unknown`; `ok` findings are counted in `summary` only).
 - `detail: true` adds `evidence` and `expected` to each open finding. A
-  result over 1 MiB is trimmed from the end of `findings` with
-  `truncated: true` while keeping the summary.
+  result over 1 MiB keeps the longest fitting prefix of `findings` (found by
+  binary search, not one-by-one re-marshalling) with `truncated: true` while
+  keeping the summary. The HTTP `runDoctor` report is separately bounded to
+  1 MiB (512-byte finding text fields and 50 branches), failing closed
+  `500 internal` if a synthetic report would exceed it.
 
 ### `propose_change`
 
@@ -340,7 +348,8 @@ formatters keep results within the bound without producing invalid JSON:
   exceeds the bound, the tool returns the small form with
   `"truncated": true`.
 - `explain_hold` detail: falls back to the small form with `"truncated": true`.
-- `run_doctor`: trims the findings list from the end with `"truncated": true`.
+- `run_doctor`: keeps the longest fitting prefix of `findings` (binary
+  search) with `"truncated": true` and the summary unchanged.
 - `propose_change`: falls back to the bounded proposal summary with
   `"truncated": true`.
 - A final check in the tool dispatcher refuses any result over the bound with
@@ -408,13 +417,18 @@ pinned here and in `api.md`:
   `runDoctor` HTTP operation always returns the full canonical
   `mc-doctor-report-v1` report. The doctor report refuses unknown or duplicate
   query keys, repeated `repo`, invalid values and duplicate branches with
-  `400 invalid_parameter`.
+  `400 invalid_parameter`. `run_doctor` (HTTP and MCP) caps branches at 50
+  (`maxItems: 50`, stable `400`/`invalid_parameter` over the cap), and the
+  HTTP report is bounded to 1 MiB with 512-byte finding text fields
+  (`500 internal` if over) so a read token cannot amplify GitHub reads or
+  response size; decoding is strict (duplicate keys, case variants and
+  unknown fields are `invalid_parameter`), matching #174.
 
 ## Tests (S-160-2..6)
 
 - **One door:** `internal/api/httpapi/s160_test.go` reflects the MCP registry
   against `api.OperationScopes()`, the `api.Service` method signatures and
-  `api/openapi.yaml`, pins the five tools and scopes, checks every description
+  `api/openapi.yaml`, pins the seven tools and scopes, checks every description
   carries the untrusted-data note, and refuses privileged tool names.
 - **Auth and transport:** `internal/mcp/s160_test.go` covers 401 for missing,
   malformed, unknown, expired and revoked tokens with `WWW-Authenticate:
@@ -444,16 +458,25 @@ pinned here and in `api.md`:
 - **M6-C (`explain_hold`/`run_doctor`):** one-door registry/scope tests cover
   all seven tools; `internal/api/s160_test.go` covers verified
   `ExplainHold` fields, stale decisions, unknown/other-org/bad parameters and
-  tampered-fact `chain_invalid`, and `RunDoctor` against ghfake (known
-  fixable and `person_only` findings, org-only unknown, signer-unavailable
-  unknown never false ok, org mismatch/bad repo/branch, missing deps fail
-  closed, no events); `internal/api/httpapi/s160_explain_doctor_test.go`
-  covers HTTP `explainHold` detail findings, strict `runDoctor` query
-  validation, token scope refusals and no writes; `internal/mcp/s160_test.go`
+  tampered-fact `chain_invalid`, released held/pending decisions (person-released
+  held and needs-person pending: `passes: true`, `requires_person: false`,
+  `release.allowed: false`, `Released:` summary with releaser and time, and
+  consistency after a newer policy makes them stale), and `RunDoctor` against
+  ghfake (known fixable and `person_only` findings, org-only unknown,
+  signer-unavailable unknown never false ok, org mismatch/bad repo/branch,
+  duplicate and over-50 branches, at-cap 50-branch bounded report, missing
+  deps fail closed, no events); `internal/api/doctor_internal_test.go` covers
+  report field caps and oversized-report fail-closed bounds;
+  `internal/api/httpapi/s160_explain_doctor_test.go` covers HTTP `explainHold`
+  detail findings, strict `runDoctor` query validation including over-cap and
+  at-cap branches, token scope refusals and no writes; `internal/mcp/s160_test.go`
   and `internal/mcp/s160_explain_doctor_test.go` cover `explain_hold` /
-  `run_doctor` tools, detail, error codes, token non-leakage and the M6 done
-  criterion scenario (seed ghfake + pgtest, read+propose token `run_doctor`
-  sees an agent-fixable finding and a `person_only` finding, `propose_change`
-  creates a pending proposal with `approve_url`, settings stay unchanged until
-  a person approves with a fresh assertion and the change delay elapses and
-  applies, no MCP path mutates GitHub).
+  `run_doctor` tools, strict duplicate/case/unknown argument decoding, detail,
+  error codes, over-cap branches, token non-leakage and the M6 done criterion
+  scenario (seed ghfake + pgtest, read+propose token `run_doctor` sees an
+  agent-fixable finding and a `person_only` finding, `propose_change` creates
+  a pending proposal with `approve_url`, settings stay unchanged until a
+  person approves with a fresh assertion and the change delay elapses and
+  applies, no MCP path mutates GitHub); `internal/mcp/tools_test.go` covers the
+  bounded findings prefix trim on a large result and the `run_doctor` branch
+  schema bounds.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -12,17 +13,23 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/checks"
 	"github.com/bulkhead-labs/merge-checkers/internal/doctor"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/flow"
 	"github.com/bulkhead-labs/merge-checkers/internal/ghfake/ghfaketest"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
+	"github.com/bulkhead-labs/merge-checkers/internal/queue"
+	"github.com/bulkhead-labs/merge-checkers/internal/release"
 	"github.com/bulkhead-labs/merge-checkers/internal/secrets/appkey"
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
+	"github.com/bulkhead-labs/merge-checkers/internal/webauthn/webauthntest"
 )
 
 func TestS_160_4_ExplainHoldMatchesVerifiedDecisionAndPolicy(t *testing.T) {
@@ -254,6 +261,11 @@ func TestS_160_4_RunDoctorServiceAgainstGithubFake(t *testing.T) {
 	}
 	before := countEvents()
 
+	fiftyBranches := make([]string, 0, api.MaxDoctorBranches)
+	for i := 0; i < api.MaxDoctorBranches; i++ {
+		fiftyBranches = append(fiftyBranches, "b"+strconv.Itoa(i))
+	}
+	overCapBranches := append(append([]string(nil), fiftyBranches...), "b-over")
 	for name, params := range map[string]api.RunDoctorParams{
 		"org mismatch":   {Repo: "other/app"},
 		"bad repo":       {Repo: "acme"},
@@ -261,6 +273,7 @@ func TestS_160_4_RunDoctorServiceAgainstGithubFake(t *testing.T) {
 		"bad branch":     {Repo: "acme/app", Branches: []string{"../main"}},
 		"bad branch chr": {Repo: "acme/app", Branches: []string{"a b"}},
 		"dup branch":     {Repo: "acme/app", Branches: []string{"main", "main"}},
+		"over cap":       {Repo: "acme/app", Branches: overCapBranches},
 	} {
 		if _, err := svc.RunDoctor(ctx, readP, params); !errors.Is(err, api.ErrInvalidParameter) {
 			t.Errorf("%s err = %v, want ErrInvalidParameter", name, err)
@@ -312,13 +325,161 @@ func TestS_160_4_RunDoctorServiceAgainstGithubFake(t *testing.T) {
 		}
 	}
 
-	// Missing doctor dependencies fail closed.
+	// The branch cap allows exactly MaxDoctorBranches and bounds the report
+	// size even in the worst case (every branch probe unknown).
+	largeReport, err := unknownSvc.RunDoctor(ctx, readP, api.RunDoctorParams{Repo: "acme/app", Branches: fiftyBranches})
+	if err != nil {
+		t.Fatalf("RunDoctor at branch cap: %v", err)
+	}
+	largeJSON, err := json.Marshal(largeReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(largeJSON) > api.MaxDoctorReportBytes {
+		t.Errorf("max branch report %d bytes exceeds %d", len(largeJSON), api.MaxDoctorReportBytes)
+	}
+	if len(largeReport.Findings) != api.MaxDoctorFindings {
+		t.Errorf("max branch findings = %d, want %d", len(largeReport.Findings), api.MaxDoctorFindings)
+	}
+
+	// Missing doctor dependencies fail closed; over-cap branches are refused
+	// before dependency checks.
 	noDeps := api.NewService(appPool)
 	if _, err := noDeps.RunDoctor(ctx, readP, api.RunDoctorParams{Repo: "acme/app"}); !errors.Is(err, api.ErrInternal) {
 		t.Errorf("missing deps err = %v, want ErrInternal", err)
 	}
+	if _, err := noDeps.RunDoctor(ctx, readP, api.RunDoctorParams{Repo: "acme/app", Branches: fiftyBranches}); !errors.Is(err, api.ErrInternal) {
+		t.Errorf("at-cap branches no-deps err = %v, want ErrInternal", err)
+	}
+	if _, err := noDeps.RunDoctor(ctx, readP, api.RunDoctorParams{Repo: "acme/app", Branches: overCapBranches}); !errors.Is(err, api.ErrInvalidParameter) {
+		t.Errorf("over-cap no-deps err = %v, want ErrInvalidParameter", err)
+	}
 
 	if after := countEvents(); after != before {
 		t.Errorf("runDoctor appended events: before=%d after=%d", before, after)
+	}
+}
+
+func TestS_160_4_ExplainHoldReleasedDecisionSummary(t *testing.T) {
+	db, _, app, ctx := testDB(t)
+	signer := db.PoolAs(t, store.RoleSigner)
+	world := seedKeyWorld(t, ctx, app, "acme", keyWorldOpts{GitHubLogin: "alice", GitHubID: 42, CounterStep: 1})
+	policy := checks.M1Policy([]string{world.personID}, []string{"acme/app", "acme/other"})
+	policy.Release.AllowInitiators = true
+	policyHash := engine.HashPolicy(policy)
+	appendAPIApp(t, ctx, app, "acme", events.Draft{
+		Type: facts.TypePolicyVersion, Actor: "init", Subject: policyHash,
+		Payload: facts.PolicyVersion{Policy: policy},
+	})
+	clock := newTestClock(time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC))
+	producer, err := queue.NewProducer(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flowSvc, err := flow.NewService(flow.Options{
+		Pool: app, Producer: producer,
+		Log:   events.NewLog(append(flow.Projectors(), release.Projectors()...)...),
+		Clock: clock.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := api.NewServiceWithOptions(app, api.Options{Now: clock.Now, Producer: producer})
+	_, readP := issueAndAuth(t, ctx, app, "acme", api.ScopeRead)
+	_, proposeP := issueAndAuth(t, ctx, app, "acme", api.ScopePropose)
+	auth := api.NewAuthenticatorWithClock(app, clock.Now)
+	signIn := api.NewSignInService(app, api.SignInOptions{Now: clock.Now})
+	signInRes := beginAndSignIn(t, ctx, app, signIn, world)
+	sessionP, err := auth.AuthenticateSession(ctx, signInRes.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type releaseCase struct {
+		pr          int64
+		verdict     engine.VerdictKind
+		outcome     engine.Outcome
+		wantOutcome apigen.ExplainHoldOutcome
+		wantHeld    bool
+	}
+	cases := []*releaseCase{
+		{pr: 1, verdict: engine.VerdictDeny, outcome: engine.OutcomeHeld, wantOutcome: apigen.ExplainHoldOutcomeHeld, wantHeld: true},
+		{pr: 2, verdict: engine.VerdictGrey, outcome: engine.OutcomePending, wantOutcome: apigen.ExplainHoldOutcomePending, wantHeld: false},
+	}
+	for _, tc := range cases {
+		decisionID, _, _, _ := seedDecision(t, ctx, app, signer, decisionSeed{
+			Org: "acme", Repo: "app", PR: tc.pr, Policy: policy, PolicyHash: policyHash,
+			Outcome: tc.outcome, VerdictKind: tc.verdict,
+		})
+		before, err := svc.ExplainHold(ctx, readP, api.ExplainHoldParams{Owner: "acme", Repo: "app", Number: tc.pr})
+		if err != nil {
+			t.Fatalf("before release ExplainHold PR %d: %v", tc.pr, err)
+		}
+		if before.Outcome != tc.wantOutcome || before.Passes || !before.RequiresPerson ||
+			!before.Release.Allowed || strings.HasPrefix(before.Summary, "Released:") {
+			t.Errorf("before release PR %d = %+v", tc.pr, before)
+		}
+		request, created, err := svc.CreateReleaseRequest(ctx, proposeP, decisionID, "")
+		if err != nil || !created {
+			t.Fatalf("CreateReleaseRequest PR %d = %+v created=%v err=%v", tc.pr, request, created, err)
+		}
+		digest, err := base64.RawURLEncoding.DecodeString(request.Digest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertion, err := world.auth.GetAssertion(world.rpID, world.origin, digest, webauthntest.Mutate{})
+		if err != nil {
+			t.Fatalf("GetAssertion PR %d: %v", tc.pr, err)
+		}
+		b64 := base64.RawURLEncoding.EncodeToString
+		wire := facts.ReleaseAssertion{
+			CredentialID:      b64(assertion.CredentialID),
+			AuthenticatorData: b64(assertion.AuthenticatorData),
+			ClientDataJSON:    b64(assertion.ClientDataJSON),
+			Signature:         b64(assertion.Signature),
+		}
+		if _, err := svc.ApproveReleaseRequest(ctx, sessionP, request.ReleaseRequestId, wire, ""); err != nil {
+			t.Fatalf("ApproveReleaseRequest PR %d: %v", tc.pr, err)
+		}
+		if err := flowSvc.Combine(ctx, flow.DecisionCombineArgs{Org: "acme", DecisionID: decisionID, Trigger: "test"}); err != nil {
+			t.Fatalf("flow Combine PR %d: %v", tc.pr, err)
+		}
+		out, err := svc.ExplainHold(ctx, readP, api.ExplainHoldParams{Owner: "acme", Repo: "app", Number: tc.pr})
+		if err != nil {
+			t.Fatalf("released ExplainHold PR %d: %v", tc.pr, err)
+		}
+		if out.Outcome != tc.wantOutcome || out.Held != tc.wantHeld || !out.Passes ||
+			out.RequiresPerson || out.Release.Allowed || out.Release.ApproveUrl != nil {
+			t.Errorf("released PR %d = %+v", tc.pr, out)
+		}
+		if !strings.HasPrefix(out.Summary, "Released:") ||
+			!strings.Contains(out.Summary, world.personID) ||
+			!strings.Contains(out.Summary, "2026-12-20T12:00:00Z") {
+			t.Errorf("released PR %d summary = %q, want Released with person and time", tc.pr, out.Summary)
+		}
+	}
+
+	// A newer policy makes the released decisions stale for release purposes,
+	// but their released facts still pass; release.allowed stays false and the
+	// summary still reports Released rather than Held/Pending.
+	stalePolicy := policy
+	stalePolicy.Repos = []string{"acme/app", "acme/other", "acme/third"}
+	staleHash := engine.HashPolicy(stalePolicy)
+	appendAPIApp(t, ctx, app, "acme", events.Draft{
+		Type: facts.TypePolicyVersion, Actor: "init", Subject: staleHash,
+		Payload: facts.PolicyVersion{Policy: stalePolicy},
+	})
+	for _, tc := range cases {
+		out, err := svc.ExplainHold(ctx, readP, api.ExplainHoldParams{Owner: "acme", Repo: "app", Number: tc.pr})
+		if err != nil {
+			t.Fatalf("stale released ExplainHold PR %d: %v", tc.pr, err)
+		}
+		if out.Outcome != tc.wantOutcome || out.Held != tc.wantHeld || !out.Passes ||
+			out.RequiresPerson || out.Release.Allowed || out.Release.ApproveUrl != nil {
+			t.Errorf("stale released PR %d = %+v", tc.pr, out)
+		}
+		if !strings.HasPrefix(out.Summary, "Released:") {
+			t.Errorf("stale released PR %d summary = %q, want Released", tc.pr, out.Summary)
+		}
 	}
 }

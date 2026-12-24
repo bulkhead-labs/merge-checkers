@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -169,6 +170,19 @@ func TestS_160_4_HTTPExplainHoldDetailAndStrictRunDoctor(t *testing.T) {
 		resp, data = do(http.MethodGet, path, readToken, nil)
 		checkProblem(t, resp, data, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter)
 	}
+	buildDoctorQuery := func(n int) string {
+		parts := make([]string, 0, n)
+		for i := 0; i < n; i++ {
+			parts = append(parts, "branch=b"+strconv.Itoa(i))
+		}
+		return "/v1/doctor?" + strings.Join(parts, "&")
+	}
+	resp, data = do(http.MethodGet, buildDoctorQuery(api.MaxDoctorBranches+1), readToken, nil)
+	checkProblem(t, resp, data, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter)
+	// Exactly the cap is accepted by validation and fails closed on the
+	// missing doctor dependencies below.
+	resp, data = do(http.MethodGet, buildDoctorQuery(api.MaxDoctorBranches), readToken, nil)
+	checkProblem(t, resp, data, http.StatusInternalServerError, apigen.ProblemCodeInternal)
 	resp, data = do(http.MethodGet, "/v1/doctor?repo=acme/app&branch=main", readToken, nil)
 	checkProblem(t, resp, data, http.StatusInternalServerError, apigen.ProblemCodeInternal)
 	resp, data = do(http.MethodGet, "/v1/doctor", readToken, nil)

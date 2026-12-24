@@ -42,14 +42,54 @@ func explainVerdictName(k engine.VerdictKind) (apigen.ExplainHoldReasonVerdict, 
 	}
 }
 
-func explainSummary(outcome apigen.ExplainHoldOutcome, d engine.Decision, requiredApprovals int, requiresPerson, releaseAllowed bool, pending []string, stale bool) string {
+func explainReleasedSummary(d engine.Decision, approvals []release.Approval) string {
+	base := "Released: a person released this decision with a key"
+	peopleSet := make(map[string]bool)
+	countedNonces := make(map[string]bool)
+	for _, r := range d.Releases {
+		if !r.Counted {
+			continue
+		}
+		countedNonces[r.Nonce] = true
+		for _, person := range r.People {
+			peopleSet[person] = true
+		}
+	}
+	people := make([]string, 0, len(peopleSet))
+	for person := range peopleSet {
+		people = append(people, person)
+	}
+	sort.Strings(people)
+	var signedAt time.Time
+	for _, a := range approvals {
+		if !countedNonces[a.Action.Nonce] || !peopleSet[a.PersonID] {
+			continue
+		}
+		if a.SignedAt.After(signedAt) {
+			signedAt = a.SignedAt
+		}
+	}
+	details := make([]string, 0, 2)
+	if len(people) > 0 {
+		details = append(details, "by "+strings.Join(people, ", "))
+	}
+	if !signedAt.IsZero() {
+		details = append(details, "at "+signedAt.UTC().Format(time.RFC3339))
+	}
+	if len(details) == 0 {
+		return base + "."
+	}
+	return base + " (" + strings.Join(details, " ") + ")."
+}
+
+func explainSummary(outcome apigen.ExplainHoldOutcome, d engine.Decision, requiredApprovals int, requiresPerson, releaseAllowed bool, pending []string, stale bool, releasedSummary string) string {
+	if d.Released {
+		return releasedSummary
+	}
 	switch outcome {
 	case apigen.ExplainHoldOutcomeDeciding:
 		return "Deciding: no decision has been recorded yet."
 	case apigen.ExplainHoldOutcomeApproved:
-		if d.Released {
-			return "Released: a person released this decision with a key."
-		}
 		return "Passed: the change meets the pass threshold."
 	case apigen.ExplainHoldOutcomeHeld:
 		base := "Held: the change does not pass the gate"
@@ -269,7 +309,8 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 		PendingChecks:  pending,
 		RequiresPerson: requiresPerson,
 		Release:        releaseInfo,
-		Summary:        explainSummary(outcome, d, policy.Release.Required, requiresPerson, releaseAllowed, pending, !current && requiresPerson),
+		Summary: explainSummary(outcome, d, policy.Release.Required, requiresPerson, releaseAllowed, pending,
+			!current && requiresPerson, explainReleasedSummary(d, verified.Approvals)),
 	}
 	if row.RecordedSeq.Valid {
 		recorded, rerr := facts.LoadDecisionRecorded(ctx, tx, p.Org, row.DecisionID, row.RecordedSeq.Int64)
