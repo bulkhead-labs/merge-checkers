@@ -84,9 +84,10 @@ var initGithubSealOne = func(sealer sopsage.Sealer, svc secrets.Service, values 
 	return sealer.Create(svc, values)
 }
 
-// initGithubEuid is a test seam for the secrets-directory owner check;
-// production always checks the process effective uid.
-var initGithubEuid = os.Geteuid
+// secretsDirEuid is a test seam for the secrets-directory owner check used
+// by `mc init github` and `mc secrets`; production always checks the process
+// effective uid.
+var secretsDirEuid = os.Geteuid
 
 var initManifestCodePattern = regexp.MustCompile(`^[A-Za-z0-9._~=-]{1,256}$`)
 var initHintSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,99}$`)
@@ -277,6 +278,13 @@ func runInitGithub(args []string, stdout, stderr io.Writer) int {
 	if err := validateInitHintPath(hintPath, secretsDir.val); err != nil {
 		return initGithubFail(stderr, "%v", err)
 	}
+	opts := secretsOptions()
+	if err := preflightKeyslotSpecs(secrets.Signer, signerSpecs, secretsDir.val, opts); err != nil {
+		return initGithubFail(stderr, "signer keyslots: %v", err)
+	}
+	if err := preflightKeyslotSpecs(secrets.App, appSpecs, secretsDir.val, opts); err != nil {
+		return initGithubFail(stderr, "app keyslots: %v", err)
+	}
 
 	var adminToken []byte
 	if adminTokenFile.set {
@@ -356,7 +364,6 @@ func runInitGithub(args []string, stdout, stderr io.Writer) int {
 		return initGithubFail(stderr, "the App private key from the manifest conversion is unusable")
 	}
 
-	opts := secretsOptions()
 	signerRecipients, signerCleanup, err := resolveKeyslotRecipients(secrets.Signer, signerSpecs, secretsDir.val, opts)
 	if err != nil {
 		return initGithubFail(stderr, "resolve signer keyslots: %v", err)
@@ -517,6 +524,28 @@ func initGithubFail(stderr io.Writer, format string, args ...any) int {
 	return 1
 }
 
+func checkSecretsDirInfo(info os.FileInfo) error {
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return errors.New("secrets directory is not a directory")
+	}
+	if info.Mode().Perm() != 0o700 {
+		return errors.New("secrets directory must be mode 0700")
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(st.Uid) != secretsDirEuid() {
+		return errors.New("secrets directory must be owned by the current user")
+	}
+	return nil
+}
+
+func validateExistingSecretsDir(dir string) error {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return errors.New("could not inspect secrets directory")
+	}
+	return checkSecretsDirInfo(info)
+}
+
 func prepareInitSecretsDir(dir string) error {
 	info, err := os.Lstat(dir)
 	switch {
@@ -531,17 +560,7 @@ func prepareInitSecretsDir(dir string) error {
 	case err != nil:
 		return errors.New("could not inspect secrets directory")
 	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return errors.New("secrets directory is not a directory")
-	}
-	if info.Mode().Perm() != 0o700 {
-		return errors.New("secrets directory must be mode 0700")
-	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || int(st.Uid) != initGithubEuid() {
-		return errors.New("secrets directory must be owned by the current user")
-	}
-	return nil
+	return checkSecretsDirInfo(info)
 }
 
 func ensureInitSecretsAbsent(dir string) error {

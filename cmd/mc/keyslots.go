@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"filippo.io/age"
 	"golang.org/x/term"
@@ -31,10 +32,15 @@ func defaultSecretsPluginPaths() map[string]string {
 	for _, name := range []string{"tpm", "yubikey"} {
 		for _, path := range secretsPluginCandidates[name] {
 			info, err := os.Lstat(path)
-			if err == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
-				out[name] = path
-				break
+			if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 || info.Mode().Perm()&0o022 != 0 || info.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
+				continue
 			}
+			st, ok := info.Sys().(*syscall.Stat_t)
+			if !ok || (int(st.Uid) != 0 && int(st.Uid) != os.Geteuid()) {
+				continue
+			}
+			out[name] = path
+			break
 		}
 	}
 	return out
@@ -244,6 +250,30 @@ func initKeyslotSpecsValid(specs []secrets.KeyslotSpec) error {
 	return nil
 }
 
+// preflightKeyslotSpecs validates every non-interactive keyslot input for svc
+// before network/manifest work: keyslot file type, permissions, owner and
+// contents, plugin allowlist/executable availability, and duplicate known
+// recipients. Passphrase identities are only checked as files when present
+// (never decrypted or prompted here); the final duplicate-recipient and
+// two-keyslot checks that need a passphrase run after resolution.
+func preflightKeyslotSpecs(svc secrets.Service, specs []secrets.KeyslotSpec, secretsDir string, opts sopsage.Options) error {
+	known := make([]string, 0, len(specs))
+	for _, spec := range specs {
+		path, err := resolveKeyslotPath(spec, svc, secretsDir)
+		if err != nil {
+			return err
+		}
+		recipient, err := sopsage.PreflightKeyslot(spec, path, opts)
+		if err != nil {
+			return fmt.Errorf("keyslot %s: %w", spec.Kind, err)
+		}
+		if recipient != "" {
+			known = append(known, recipient)
+		}
+	}
+	return sopsage.ValidateDistinctKeyslotRecipients(known)
+}
+
 func writeSecretsUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage: mc secrets add-keyslot --service SVC --secrets-dir DIR --unlock KIND[:PATH] --add KIND[:PATH]...")
 	fmt.Fprintln(w, "       mc secrets edit --service SVC --secrets-dir DIR --unlock KIND[:PATH]")
@@ -328,6 +358,10 @@ func (c *secretsCommonFlags) parse(name string, args []string, stderr io.Writer,
 	unlockSpec, err := secrets.ParseKeyslotSpec(c.unlock.val)
 	if err != nil {
 		return usageErr("invalid --unlock keyslot spec")
+	}
+	if err := validateExistingSecretsDir(c.secretsDir.val); err != nil {
+		fmt.Fprintf(stderr, "mc secrets %s: %v\n", name, err)
+		return "", "", secrets.KeyslotSpec{}, 1
 	}
 	return secrets.Service(c.service.val), c.secretsDir.val, unlockSpec, 0
 }

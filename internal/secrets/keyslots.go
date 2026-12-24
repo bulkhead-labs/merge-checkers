@@ -39,19 +39,10 @@ func (k KeyslotKind) RequiresPath() bool {
 	return k == KeyslotAge || k == KeyslotSSH
 }
 
-// IsPlugin reports whether k uses an external age plugin executable.
-func (k KeyslotKind) IsPlugin() bool {
-	return k == KeyslotTPM || k == KeyslotYubiKey
-}
-
-// IsBoot reports whether k can boot without a human (TPM) or with a
-// passphrase for sealed boot.
-func (k KeyslotKind) IsBoot() bool {
-	return k == KeyslotTPM || k == KeyslotPassphrase
-}
-
 // IsRecovery reports whether k can serve as a recovery keyslot. A TPM keyslot
-// is bound to the machine and is not a recovery method.
+// is bound to the machine and is not a recovery method. Boot-kind selection is
+// not a key property: init defaults choose TPM or passphrase boot, while
+// explicit sets accept any non-TPM companion (see sopsage.ValidateKeyslotSet).
 func (k KeyslotKind) IsRecovery() bool {
 	switch k {
 	case KeyslotAge, KeyslotSSH, KeyslotPassphrase, KeyslotYubiKey:

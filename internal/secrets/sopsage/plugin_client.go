@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -32,11 +33,28 @@ type PluginUI struct {
 	WaitTimer      func(name string)
 }
 
+const (
+	defaultPluginIOTimeout = 10 * time.Second
+	maxPluginLineBytes     = 8 << 10
+	maxPluginStanzaBody    = 64 << 10
+	maxPluginStanzas       = 1024
+	pluginExecFDPath       = "/proc/self/fd/3"
+)
+
+// pluginEuid is a test seam for the plugin executable owner check; production
+// always checks the process effective uid.
+var pluginEuid = os.Geteuid
+
+// pluginAfterOpen is a test seam called after the plugin executable is opened
+// and checked, before it is started by fd; production leaves it nil.
+var pluginAfterOpen func(path string)
+
 type pluginIdentity struct {
 	name     string
 	encoding string
 	paths    map[string]string
 	ui       *PluginUI
+	timeout  time.Duration
 }
 
 var _ age.Identity = (*pluginIdentity)(nil)
@@ -46,6 +64,7 @@ type pluginRecipient struct {
 	encoding string
 	paths    map[string]string
 	ui       *PluginUI
+	timeout  time.Duration
 }
 
 var _ age.Recipient = (*pluginRecipient)(nil)
@@ -68,70 +87,174 @@ func validPluginKind(name string) bool {
 	return name == "tpm" || name == "yubikey"
 }
 
-func pluginExecutable(name string, paths map[string]string) (string, error) {
+func pluginOwnerAllowed(uid, euid int) bool {
+	return uid == 0 || uid == euid
+}
+
+func checkPluginExecutable(name string, info os.FileInfo) error {
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() <= 0 {
+		return fmt.Errorf("secrets: age plugin %q executable is unavailable: %w", name, secrets.ErrIdentity)
+	}
+	if info.Mode().Perm()&0o111 == 0 || info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("secrets: age plugin %q executable permissions are refused: %w", name, secrets.ErrIdentity)
+	}
+	if info.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
+		return fmt.Errorf("secrets: age plugin %q executable permissions are refused: %w", name, secrets.ErrIdentity)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !pluginOwnerAllowed(int(st.Uid), pluginEuid()) {
+		return fmt.Errorf("secrets: age plugin %q executable owner is refused: %w", name, secrets.ErrIdentity)
+	}
+	return nil
+}
+
+// openPluginFile validates the pinned allowlisted plugin executable, enforces
+// its file type/mode/owner rules, opens it and re-checks that the open file is
+// still the checked file. The caller starts the returned file directly (by fd)
+// so a path replacement after the check cannot change which executable runs.
+func openPluginFile(name string, paths map[string]string) (*os.File, string, error) {
 	if !validPluginKind(name) {
-		return "", fmt.Errorf("secrets: age plugin %q is not supported: %w", name, secrets.ErrIdentity)
+		return nil, "", fmt.Errorf("secrets: age plugin %q is not supported: %w", name, secrets.ErrIdentity)
 	}
 	path, ok := paths[name]
 	if !ok || path == "" {
-		return "", fmt.Errorf("secrets: age plugin %q is not allowlisted: %w", name, secrets.ErrIdentity)
+		return nil, "", fmt.Errorf("secrets: age plugin %q is not allowlisted: %w", name, secrets.ErrIdentity)
 	}
 	if !filepath.IsAbs(path) || filepath.Base(path) != "age-plugin-"+name {
-		return "", fmt.Errorf("secrets: age plugin %q path is not pinned: %w", name, secrets.ErrIdentity)
+		return nil, "", fmt.Errorf("secrets: age plugin %q path is not pinned: %w", name, secrets.ErrIdentity)
 	}
 	info, err := os.Lstat(path)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() <= 0 {
-		return "", fmt.Errorf("secrets: age plugin %q executable is unavailable: %w", name, secrets.ErrIdentity)
+	if err != nil {
+		return nil, "", fmt.Errorf("secrets: age plugin %q executable is unavailable: %w", name, secrets.ErrIdentity)
 	}
-	if info.Mode().Perm()&0o111 == 0 || info.Mode().Perm()&0o022 != 0 {
-		return "", fmt.Errorf("secrets: age plugin %q executable permissions are refused: %w", name, secrets.ErrIdentity)
+	if err := checkPluginExecutable(name, info); err != nil {
+		return nil, "", err
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return "", fmt.Errorf("secrets: age plugin %q executable is unavailable: %w", name, secrets.ErrIdentity)
+		return nil, "", fmt.Errorf("secrets: age plugin %q executable is unavailable: %w", name, secrets.ErrIdentity)
 	}
-	defer f.Close()
 	finfo, err := f.Stat()
 	if err != nil || !os.SameFile(info, finfo) || !finfo.Mode().IsRegular() {
-		return "", fmt.Errorf("secrets: age plugin %q executable changed: %w", name, secrets.ErrIdentity)
+		_ = f.Close()
+		return nil, "", fmt.Errorf("secrets: age plugin %q executable changed: %w", name, secrets.ErrIdentity)
 	}
+	if err := checkPluginExecutable(name, finfo); err != nil {
+		_ = f.Close()
+		return nil, "", err
+	}
+	return f, path, nil
+}
+
+func pluginExecutable(name string, paths map[string]string) (string, error) {
+	f, path, err := openPluginFile(name, paths)
+	if err != nil {
+		return "", err
+	}
+	_ = f.Close()
 	return path, nil
 }
 
-type pluginConn struct {
-	cmd    *exec.Cmd
-	reader *bufio.Reader
-	writer io.Writer
-	stdin  io.WriteCloser
-	stdout io.ReadCloser
-	once   sync.Once
+func effectivePluginIOTimeout(timeout time.Duration) time.Duration {
+	if timeout <= 0 {
+		return defaultPluginIOTimeout
+	}
+	return timeout
 }
 
-func openPluginConnection(name, protocol string, paths map[string]string) (*pluginConn, error) {
-	path, err := pluginExecutable(name, paths)
+type pluginDeadlineWriter struct {
+	w       io.Writer
+	set     func(time.Time) error
+	timeout time.Duration
+}
+
+func (w pluginDeadlineWriter) Write(p []byte) (int, error) {
+	if w.set != nil {
+		if err := w.set(time.Now().Add(w.timeout)); err != nil {
+			return 0, errPluginProtocol
+		}
+	}
+	return w.w.Write(p)
+}
+
+type pluginConn struct {
+	cmd          *exec.Cmd
+	reader       *bufio.Reader
+	writer       io.Writer
+	stdin        io.WriteCloser
+	stdout       io.ReadCloser
+	once         sync.Once
+	timeout      time.Duration
+	readDeadline func(time.Time) error
+}
+
+func (c *pluginConn) readStanza() (*pluginStanza, error) {
+	if c.readDeadline == nil {
+		return nil, errPluginProtocol
+	}
+	if err := c.readDeadline(time.Now().Add(c.timeout)); err != nil {
+		return nil, errPluginProtocol
+	}
+	return readPluginStanza(c.reader)
+}
+
+func openPluginConnection(name, protocol string, paths map[string]string, timeout time.Duration) (*pluginConn, error) {
+	f, path, err := openPluginFile(name, paths)
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(path, "--age-plugin="+protocol)
+	if pluginAfterOpen != nil {
+		pluginAfterOpen(path)
+	}
+	// Execute the already-open and checked file by descriptor through
+	// /proc/self/fd/3 so replacing the path after the check cannot swap the
+	// executable. Fail closed when exec-by-fd is unavailable.
+	cmd := exec.Command(pluginExecFDPath, "--age-plugin="+protocol)
+	cmd.Args[0] = path
 	cmd.Env = []string{}
 	cmd.Dir = "/"
+	cmd.ExtraFiles = []*os.File{f}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		_ = f.Close()
 		return nil, errPluginProtocol
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
+		_ = stdout.Close()
+		_ = f.Close()
 		return nil, errPluginProtocol
 	}
+	readDeadline, ok := stdout.(interface{ SetReadDeadline(time.Time) error })
+	if !ok {
+		_ = stdin.Close()
+		_ = stdout.Close()
+		_ = f.Close()
+		return nil, fmt.Errorf("secrets: age plugin %q protocol deadline unavailable: %w", name, secrets.ErrIdentity)
+	}
+	writeDeadline, ok := stdin.(interface{ SetWriteDeadline(time.Time) error })
+	if !ok {
+		_ = stdin.Close()
+		_ = stdout.Close()
+		_ = f.Close()
+		return nil, fmt.Errorf("secrets: age plugin %q protocol deadline unavailable: %w", name, secrets.ErrIdentity)
+	}
 	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		_ = stdout.Close()
+		_ = f.Close()
 		return nil, fmt.Errorf("secrets: start age plugin %q: %w", name, secrets.ErrIdentity)
 	}
+	_ = f.Close()
+	ioTimeout := effectivePluginIOTimeout(timeout)
 	return &pluginConn{
-		cmd:    cmd,
-		reader: bufio.NewReader(stdout),
-		writer: stdin,
-		stdin:  stdin,
-		stdout: stdout,
+		cmd:          cmd,
+		reader:       bufio.NewReader(stdout),
+		writer:       pluginDeadlineWriter{w: stdin, set: writeDeadline.SetWriteDeadline, timeout: ioTimeout},
+		stdin:        stdin,
+		stdout:       stdout,
+		timeout:      ioTimeout,
+		readDeadline: readDeadline.SetReadDeadline,
 	}, nil
 }
 
@@ -214,12 +337,32 @@ func writePluginStanza(w io.Writer, typ string, args []string, body []byte) erro
 	return nil
 }
 
-func readPluginStanza(r *bufio.Reader) (*pluginStanza, error) {
-	line, err := r.ReadString('\n')
-	if err != nil {
-		return nil, errPluginProtocol
+// readPluginLine reads one newline-terminated line with a hard cap on the
+// line length; a missing newline or an overlong line is a protocol error.
+func readPluginLine(r *bufio.Reader, max int) (string, error) {
+	var buf []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if len(buf)+len(chunk) > max {
+			return "", errPluginProtocol
+		}
+		buf = append(buf, chunk...)
+		if err == nil {
+			if len(buf) == 0 || buf[len(buf)-1] != '\n' {
+				return "", errPluginProtocol
+			}
+			return string(buf), nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		return "", errPluginProtocol
 	}
-	if !strings.HasSuffix(line, "\n") {
+}
+
+func readPluginStanza(r *bufio.Reader) (*pluginStanza, error) {
+	line, err := readPluginLine(r, maxPluginLineBytes)
+	if err != nil {
 		return nil, errPluginProtocol
 	}
 	line = strings.TrimSuffix(line, "\n")
@@ -237,8 +380,8 @@ func readPluginStanza(r *bufio.Reader) (*pluginStanza, error) {
 	}
 	s := &pluginStanza{typ: fields[1], args: append([]string(nil), fields[2:]...)}
 	for {
-		bodyLine, err := r.ReadString('\n')
-		if err != nil || !strings.HasSuffix(bodyLine, "\n") {
+		bodyLine, err := readPluginLine(r, maxPluginLineBytes)
+		if err != nil {
 			return nil, errPluginProtocol
 		}
 		bodyLine = strings.TrimSuffix(bodyLine, "\n")
@@ -247,6 +390,9 @@ func readPluginStanza(r *bufio.Reader) (*pluginStanza, error) {
 		}
 		decoded, err := base64.RawStdEncoding.Strict().DecodeString(bodyLine)
 		if err != nil || len(decoded) > 48 {
+			return nil, errPluginProtocol
+		}
+		if len(s.body)+len(decoded) > maxPluginStanzaBody {
 			return nil, errPluginProtocol
 		}
 		s.body = append(s.body, decoded...)
@@ -358,7 +504,7 @@ func (r *pluginRecipient) WrapWithLabels(fileKey []byte) (stanzas []*age.Stanza,
 	if name, _, parseErr := plugin.ParseRecipient(r.encoding); parseErr != nil || name != r.name {
 		return nil, nil, errUnsupportedKey
 	}
-	conn, err := openPluginConnection(r.name, "recipient-v1", r.paths)
+	conn, err := openPluginConnection(r.name, "recipient-v1", r.paths, r.timeout)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -375,8 +521,11 @@ func (r *pluginRecipient) WrapWithLabels(fileKey []byte) (stanzas []*age.Stanza,
 	if err := writePluginStanza(conn.writer, "done", nil, nil); err != nil {
 		return nil, nil, err
 	}
-	for {
-		s, readErr := readPluginStanza(conn.reader)
+	for received := 0; ; received++ {
+		if received >= maxPluginStanzas {
+			return nil, nil, fmt.Errorf("secrets: age plugin %q failed: %w", r.name, secrets.ErrIdentity)
+		}
+		s, readErr := conn.readStanza()
 		if readErr != nil {
 			return nil, nil, fmt.Errorf("secrets: age plugin %q failed: %w", r.name, secrets.ErrIdentity)
 		}
@@ -430,7 +579,7 @@ func (i *pluginIdentity) Unwrap(stanzas []*age.Stanza) ([]byte, error) {
 	if name, _, parseErr := plugin.ParseIdentity(i.encoding); parseErr != nil || name != i.name {
 		return nil, errUnsupportedKey
 	}
-	conn, err := openPluginConnection(i.name, "identity-v1", i.paths)
+	conn, err := openPluginConnection(i.name, "identity-v1", i.paths, i.timeout)
 	if err != nil {
 		return nil, err
 	}
@@ -449,8 +598,12 @@ func (i *pluginIdentity) Unwrap(stanzas []*age.Stanza) ([]byte, error) {
 		return nil, err
 	}
 	var fileKey []byte
-	for {
-		s, readErr := readPluginStanza(conn.reader)
+	for received := 0; ; received++ {
+		if received >= maxPluginStanzas {
+			clear(fileKey)
+			return nil, fmt.Errorf("secrets: age plugin %q failed: %w", i.name, secrets.ErrIdentity)
+		}
+		s, readErr := conn.readStanza()
 		if readErr != nil {
 			return nil, fmt.Errorf("secrets: age plugin %q failed: %w", i.name, secrets.ErrIdentity)
 		}

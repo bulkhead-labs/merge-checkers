@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"filippo.io/age"
 	"filippo.io/age/agessh"
@@ -29,6 +30,7 @@ type ageKeyClient struct {
 	identities  []age.Identity
 	pluginPaths map[string]string
 	ui          *PluginUI
+	ioTimeout   time.Duration
 }
 
 func newAgeKeyClient(ids []age.Identity, opts Options) (*ageKeyClient, error) {
@@ -47,6 +49,7 @@ func newAgeKeyClient(ids []age.Identity, opts Options) (*ageKeyClient, error) {
 		identities:  out,
 		pluginPaths: clonePluginPaths(opts.PluginPaths),
 		ui:          opts.UI,
+		ioTimeout:   opts.PluginIOTimeout,
 	}, nil
 }
 
@@ -77,6 +80,7 @@ func (c *ageKeyClient) Encrypt(ctx context.Context, req *keyservice.EncryptReque
 			encoding: k.AgeKey.Recipient,
 			paths:    c.pluginPaths,
 			ui:       c.ui,
+			timeout:  c.ioTimeout,
 		}
 	default:
 		err = errUnsupportedKey
@@ -144,6 +148,7 @@ func (c *ageKeyClient) Decrypt(ctx context.Context, req *keyservice.DecryptReque
 					encoding: v.encoding,
 					paths:    clonePluginPaths(c.pluginPaths),
 					ui:       c.ui,
+					timeout:  c.ioTimeout,
 				})
 			}
 		}
