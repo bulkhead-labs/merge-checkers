@@ -328,7 +328,7 @@ func TestS_52_3_DocsCIAndScenarioIds(t *testing.T) {
 	ciText := readRepoFile(t, ".github/workflows/ci.yml")
 	for _, forbidden := range []string{"playwright install", "chromium", "make e2e"} {
 		if strings.Contains(strings.ToLower(ciText), forbidden) {
-			t.Errorf("ci.yml mentions %q; browser e2e stays local until M4", forbidden)
+			t.Errorf("ci.yml mentions %q; browser e2e lives in e2e.yml and ci.yml stays browser-free", forbidden)
 		}
 	}
 

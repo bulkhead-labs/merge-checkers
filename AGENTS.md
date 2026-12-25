@@ -159,8 +159,14 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   state with a bounded timeout instead of sleeping. The M2 specs (S-60) drive the real
   browser UI and virtual authenticator for enrollment,
   sign-in, Holds/PR detail, release confirmation and proposal approval. It
-  needs Node and the cached Chromium revision 1260 locally; browser e2e in CI
-  waits for M4. `e2e/` is behind `//go:build e2e`: `make check` only vets it
+  needs Node and the cached Chromium revision 1260 locally. CI runs the same
+  loop in `.github/workflows/e2e.yml` on path-filtered `pull_request`s, pushes
+  to `main` and `workflow_dispatch` (Node from `.nvmrc`, Go from `go.mod`,
+  cached Chromium revision 1260 headless shell, `TMPDIR=/var/tmp`, 45-minute
+  job cap, `contents: read`, pinned action SHAs) and uploads only allowlisted,
+  secret-scanned `.mc/e2e-artifacts/` evidence for 14 days; `make check` stays
+  fast and browser-free, and nightly/live-model/compose e2e runs wait for
+  M4/#153. `e2e/` is behind `//go:build e2e`: `make check` only vets it
   and typechecks `e2e/web` (no browser, no UI build) and stays fast. On
   failure, allowlisted logs, state, SSE transcript, HTTP trace, bounded
   Playwright JSON/stdout/stderr and `mc audit verify` output are kept under
