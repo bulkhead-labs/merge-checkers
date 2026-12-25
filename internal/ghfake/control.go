@@ -212,6 +212,33 @@ func (f *Fake) SetRole(login, org, repo, role string) error {
 	return f.persistLocked()
 }
 
+// DismissReview marks a submitted APPROVED or CHANGES_REQUESTED pull review
+// as DISMISSED, as GitHub does when a review is dismissed. GitHub no longer
+// reports the review's prior state after dismissal.
+func (f *Fake) DismissReview(owner, name string, number int, reviewID int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	repo := f.repoByOwnerNameLocked(owner, name)
+	if repo == nil {
+		return fmt.Errorf("ghfake: unknown repo %s/%s", owner, name)
+	}
+	rk := repoKey(repo.Owner, repo.Name)
+	if f.store.state.PullRequests[prKey(rk, number)] == nil {
+		return fmt.Errorf("ghfake: unknown pull %s/%s#%d", owner, name, number)
+	}
+	for _, r := range f.store.state.Reviews[prKey(rk, number)] {
+		if r.ID != reviewID {
+			continue
+		}
+		if r.State != "APPROVED" && r.State != "CHANGES_REQUESTED" {
+			return fmt.Errorf("ghfake: review %d in state %s cannot be dismissed", reviewID, r.State)
+		}
+		r.State = "DISMISSED"
+		return f.persistLocked()
+	}
+	return fmt.Errorf("ghfake: unknown review %d", reviewID)
+}
+
 func (f *Fake) RegisterApp(publicKeyPEM []byte, permissions map[string]string) (*App, error) {
 	return f.RegisterAppWithEvents(publicKeyPEM, permissions, nil)
 }

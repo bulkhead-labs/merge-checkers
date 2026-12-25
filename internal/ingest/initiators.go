@@ -12,11 +12,11 @@ import (
 // unread marks the initiator list incomplete.
 const initiatorPageLimit = 100
 
-// fetchInitiators returns the PR's authors, pushers and approvers and whether
-// every commit and review page was read in full. complete is false when the
-// PR has more than MaxCommits or 250 commits, a commit page is left over, or
-// commit or review pagination stops at initiatorPageLimit with more pages
-// pending.
+// fetchInitiators returns the PR's authors, pushers and anyone who ever
+// submitted an APPROVED review, and whether every commit and review page was
+// read in full. complete is false when the PR has more than MaxCommits or 250
+// commits, a commit page is left over, or commit or review pagination stops at
+// initiatorPageLimit with more pages pending.
 func (s *Service) fetchInitiators(ctx context.Context, ic *gh.InstallationClient, owner, name string, pr gh.Pull) ([]int64, bool, error) {
 	set := map[int64]bool{}
 	if pr.UserID > 0 {
@@ -68,9 +68,12 @@ func (s *Service) fetchInitiators(ctx context.Context, ic *gh.InstallationClient
 		}
 	}
 
-	// Reviews: the latest review per reviewer decides whether that reviewer is
-	// an approver initiator.
-	latest := map[string]gh.Review{}
+	// Reviews: anyone who ever submitted an APPROVED review is an approver
+	// initiator. A later COMMENTED or CHANGES_REQUESTED review does not erase
+	// an earlier approval. GitHub reports a dismissed review only as
+	// DISMISSED without its prior state, so count DISMISSED conservatively
+	// (it may have been an approval); extra initiators only exclude more
+	// people from releasing, never fewer.
 	for page := 1; page <= initiatorPageLimit; page++ {
 		res, err := ic.ListReviews(ctx, owner, name, pr.Number, 100, page)
 		s.observe(owner, res.Rate)
@@ -81,19 +84,15 @@ func (s *Service) fetchInitiators(ctx context.Context, ic *gh.InstallationClient
 			return nil, false, fmt.Errorf("ingest: list pull reviews: %w", err)
 		}
 		for _, r := range res.Reviews {
-			key := fmt.Sprintf("%d:%s", r.UserID, r.UserLogin)
-			latest[key] = r
+			if r.UserID > 0 && (r.State == "APPROVED" || r.State == "DISMISSED") {
+				set[r.UserID] = true
+			}
 		}
 		if !res.NextPage {
 			break
 		}
 		if page == initiatorPageLimit {
 			complete = false
-		}
-	}
-	for _, r := range latest {
-		if r.State == "APPROVED" && r.UserID > 0 {
-			set[r.UserID] = true
 		}
 	}
 
