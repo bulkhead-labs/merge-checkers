@@ -13,6 +13,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
+	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
 
 // SettleRequest carries identifiers only. Unknown fields are rejected by the
@@ -136,21 +137,34 @@ func (s *Service) Settle(ctx context.Context, req SettleRequest) (SettleResponse
 	}, req.PR, class, in.Snapshot)
 	d := engine.Decide(in.Policy, in.Verdicts, releases, subject)
 	conclusion, title := conclusionFor(d, req.DecisionID)
-	run, err := s.postCheckRun(ctx, req, conclusion, title, checkSummary(req.DecisionID, d.Reasons))
-	if err != nil {
-		return SettleResponse{}, mapGitHubError("post check run", err)
-	}
 	passes := d.Passes() && d.ID == req.DecisionID
-	settled := facts.SettledFact{
+	desired := facts.SettledFact{
 		DecisionID: req.DecisionID,
 		Key:        subject.Key,
 		Class:      d.Class,
 		Outcome:    d.Outcome,
 		Passes:     passes,
 		Conclusion: conclusion,
-		CheckRunID: run.ID,
 		Reasons:    append([]engine.Reason(nil), d.Reasons...),
 	}
+	// A retry or recovery sweep can re-send a settle for facts whose current
+	// conclusion is already the latest signer.settled at or after the latest
+	// decision.recorded. Return that settlement instead of posting a duplicate
+	// GitHub check run or appending a duplicate signer.settled event.
+	if existing, ok := s.existingCurrentSettlement(ctx, req.Org, req.DecisionID, desired); ok {
+		return SettleResponse{
+			DecisionID: req.DecisionID,
+			Conclusion: existing.Conclusion,
+			CheckRunID: existing.CheckRunID,
+			Reasons:    append([]engine.Reason(nil), existing.Reasons...),
+		}, nil
+	}
+	run, err := s.postCheckRun(ctx, req, conclusion, title, checkSummary(req.DecisionID, d.Reasons))
+	if err != nil {
+		return SettleResponse{}, mapGitHubError("post check run", err)
+	}
+	settled := desired
+	settled.CheckRunID = run.ID
 	if err := s.appendSettled(ctx, req.Org, settled); err != nil {
 		return SettleResponse{}, newAPIError(500, "recompute_error", "recording signer.settled failed")
 	}
@@ -166,11 +180,7 @@ func (s *Service) Settle(ctx context.Context, req SettleRequest) (SettleResponse
 // returns recompute_error. If posting itself fails it returns github_error.
 func (s *Service) failClosed(ctx context.Context, req SettleRequest, detail string) *APIError {
 	reasons := []engine.Reason{{Code: "recompute_error"}}
-	run, err := s.postCheckRun(ctx, req, "failure", "Error", checkSummary(req.DecisionID, reasons))
-	if err != nil {
-		return mapGitHubError("post check run", err)
-	}
-	settled := facts.SettledFact{
+	desired := facts.SettledFact{
 		DecisionID: req.DecisionID,
 		Key: engine.Key{
 			Org:        req.Org,
@@ -182,13 +192,68 @@ func (s *Service) failClosed(ctx context.Context, req SettleRequest, detail stri
 		Outcome:    engine.OutcomeHeld,
 		Passes:     false,
 		Conclusion: "failure",
-		CheckRunID: run.ID,
 		Reasons:    reasons,
 	}
+	if _, ok := s.existingCurrentSettlement(ctx, req.Org, req.DecisionID, desired); ok {
+		return newAPIError(500, "recompute_error", detail)
+	}
+	run, err := s.postCheckRun(ctx, req, "failure", "Error", checkSummary(req.DecisionID, reasons))
+	if err != nil {
+		return mapGitHubError("post check run", err)
+	}
+	settled := desired
+	settled.CheckRunID = run.ID
 	// Recording the settled fact is best effort when loading failed; the
 	// failure check run is already posted and this returns recompute_error.
 	_ = s.appendSettled(ctx, req.Org, settled)
 	return newAPIError(500, "recompute_error", detail)
+}
+
+// existingCurrentSettlement reports whether the latest signer.settled for
+// decisionID already records exactly want and is at or after the latest
+// decision.recorded event. The check is an idempotency guard only: a read
+// failure is treated as no existing settlement so the fail-closed settle path
+// still runs. The signer holds its per-head lock around Settle, so a single
+// signer never races two posts for the same head.
+func (s *Service) existingCurrentSettlement(ctx context.Context, org, decisionID string, want facts.SettledFact) (facts.SettledFact, bool) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return facts.SettledFact{}, false
+	}
+	defer tx.Rollback(context.Background())
+	existing, settledSeq, err := facts.LatestSettled(ctx, tx, org, decisionID)
+	if err != nil {
+		return facts.SettledFact{}, false
+	}
+	row, err := queries.New(tx).LatestEventByTypeSubject(ctx, queries.LatestEventByTypeSubjectParams{
+		OrgID:   org,
+		Type:    facts.TypeDecisionRecorded,
+		Subject: decisionID,
+	})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return facts.SettledFact{}, false
+	}
+	if err == nil && settledSeq < row.Seq {
+		return facts.SettledFact{}, false
+	}
+	if !sameSettledFact(existing, want) {
+		return facts.SettledFact{}, false
+	}
+	return existing, true
+}
+
+func sameSettledFact(a, b facts.SettledFact) bool {
+	if a.DecisionID != b.DecisionID || a.Key != b.Key || a.Class != b.Class ||
+		a.Outcome != b.Outcome || a.Passes != b.Passes || a.Conclusion != b.Conclusion ||
+		len(a.Reasons) != len(b.Reasons) {
+		return false
+	}
+	for i := range a.Reasons {
+		if a.Reasons[i] != b.Reasons[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // postCheckRun mints a repo-scoped token with only checks:write and creates

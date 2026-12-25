@@ -25,8 +25,12 @@ const (
 	QueueSettle = "settle"
 )
 
-// DefaultRetryDelay is the fixed delay between retries on a failed job.
-const DefaultRetryDelay = 2 * time.Second
+// DefaultRetryDelay is the base delay of the bounded exponential retry
+// schedule for a failed job (1s, 2s, 4s, ... up to DefaultMaxRetryDelay).
+const DefaultRetryDelay = time.Second
+
+// DefaultMaxRetryDelay bounds the exponential retry delay at five minutes.
+const DefaultMaxRetryDelay = 5 * time.Minute
 
 // DefaultJobTimeout is the maximum time a job may run before River cancels
 // its context. It is River's default made explicit: the M1 path rule takes
@@ -39,14 +43,15 @@ const DefaultJobTimeout = time.Minute
 // a mid-job SIGKILL, well below flow.DefaultRunDeadline's ten minutes.
 const DefaultRescueAfter = 2 * time.Minute
 
-// Config configures a River client. RetryDelay, FetchPollInterval, JobTimeout
-// and RescueAfter are tunable in tests only; roles never read them from the
-// environment.
+// Config configures a River client. RetryDelay, MaxRetryDelay,
+// FetchPollInterval, JobTimeout and RescueAfter are tunable in tests only;
+// roles never read them from the environment.
 type Config struct {
 	Queues            map[string]river.QueueConfig
 	Workers           *river.Workers
 	PeriodicJobs      []*river.PeriodicJob
 	RetryDelay        time.Duration
+	MaxRetryDelay     time.Duration
 	FetchPollInterval time.Duration
 	JobTimeout        time.Duration
 	RescueAfter       time.Duration
@@ -67,6 +72,10 @@ func NewClient(pool *pgxpool.Pool, cfg Config) (*Client, error) {
 	if delay <= 0 {
 		delay = DefaultRetryDelay
 	}
+	maxDelay := cfg.MaxRetryDelay
+	if maxDelay <= 0 {
+		maxDelay = DefaultMaxRetryDelay
+	}
 	jobTimeout := cfg.JobTimeout
 	if jobTimeout == 0 {
 		jobTimeout = DefaultJobTimeout
@@ -79,7 +88,7 @@ func NewClient(pool *pgxpool.Pool, cfg Config) (*Client, error) {
 		Queues:               cfg.Queues,
 		Workers:              cfg.Workers,
 		PeriodicJobs:         cfg.PeriodicJobs,
-		RetryPolicy:          FixedRetryPolicy{Delay: delay},
+		RetryPolicy:          ExponentialRetryPolicy{BaseDelay: delay, MaxDelay: maxDelay},
 		Logger:               slog.New(slog.NewTextHandler(io.Discard, nil)),
 		JobTimeout:           jobTimeout,
 		RescueStuckJobsAfter: rescueAfter,

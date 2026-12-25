@@ -420,6 +420,14 @@ with title `Error` on a current key, and records `recompute_error` as the
 reason; with no recomputed decision, `class` is the empty string and `outcome`
 is `held`.
 
+A repeated settle for facts whose latest `signer.settled` already matches the
+recomputed key, class, outcome, passes, conclusion and reasons and is at or
+after the latest `decision.recorded` returns that existing settlement
+(including `check_run_id`) without posting another check run or appending
+another `signer.settled` event. This makes retries and the periodic recovery
+sweep idempotent; after a crash between the check-run post and this append, no
+matching `signer.settled` exists and the retry posts again.
+
 ## Staleness
 
 The signer refuses a settle with HTTP 409 `stale` and posts nothing when the

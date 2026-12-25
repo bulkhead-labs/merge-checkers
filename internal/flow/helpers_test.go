@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -53,13 +54,15 @@ func (w testLogWriter) Write(p []byte) (int, error) {
 }
 
 type flowOptions struct {
-	registry    *checks.Registry
-	modelRunner checks.ModelRunner
-	runDeadline time.Duration
-	clock       func() time.Time
-	startQueues bool
-	noRuleset   bool
-	maxCommits  int
+	registry      *checks.Registry
+	modelRunner   checks.ModelRunner
+	runDeadline   time.Duration
+	clock         func() time.Time
+	startQueues   bool
+	noRuleset     bool
+	maxCommits    int
+	retryDelay    time.Duration
+	maxRetryDelay time.Duration
 }
 
 type flowEnv struct {
@@ -75,6 +78,7 @@ type flowEnv struct {
 	signerSvc     *signer.Service
 	signerClient  *signer.Client
 	signerURL     string
+	signerDown    *atomic.Bool
 	blobs         *pgblob.Store
 	producer      *queue.Client
 	flowSvc       *flow.Service
@@ -84,6 +88,8 @@ type flowEnv struct {
 	receiverSrv   *httptest.Server
 	serveQueue    *queue.Client
 	workerQueue   *queue.Client
+	retryDelay    time.Duration
+	maxRetryDelay time.Duration
 	webhookSecret string
 	org           string
 	repo          string
@@ -157,7 +163,15 @@ func newEnv(t *testing.T, opts flowOptions) *flowEnv {
 	if err != nil {
 		t.Fatalf("signer.NewService: %v", err)
 	}
-	signerSrv := httptest.NewServer(signerSvc.Handler())
+	var signerDown atomic.Bool
+	signerHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if signerDown.Load() {
+			http.Error(w, "signer unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		signerSvc.Handler().ServeHTTP(w, r)
+	})
+	signerSrv := httptest.NewServer(signerHandler)
 	t.Cleanup(signerSrv.Close)
 	signerClient, err := signer.NewClient(signerSrv.URL, signerSrv.Client())
 	if err != nil {
@@ -269,6 +283,7 @@ func newEnv(t *testing.T, opts flowOptions) *flowEnv {
 		signerSvc:     signerSvc,
 		signerClient:  signerClient,
 		signerURL:     signerSrv.URL,
+		signerDown:    &signerDown,
 		blobs:         blobs,
 		producer:      producer,
 		flowSvc:       flowSvc,
@@ -281,6 +296,8 @@ func newEnv(t *testing.T, opts flowOptions) *flowEnv {
 		repo:          "app",
 		aliceTok:      aliceTok,
 		baseSHA:       baseSHA,
+		retryDelay:    opts.retryDelay,
+		maxRetryDelay: opts.maxRetryDelay,
 	}
 	if opts.startQueues {
 		e.startQueues(opts.clock)
@@ -298,6 +315,10 @@ func newEnv(t *testing.T, opts flowOptions) *flowEnv {
 func (e *flowEnv) startQueues(clock func() time.Time) {
 	e.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
+	retryDelay := e.retryDelay
+	if retryDelay <= 0 {
+		retryDelay = 20 * time.Millisecond
+	}
 	serveWorkers := river.NewWorkers()
 	river.AddWorker(serveWorkers, &flow.OpenWorker{Svc: e.flowSvc})
 	river.AddWorker(serveWorkers, &flow.CombineWorker{Svc: e.flowSvc})
@@ -309,7 +330,8 @@ func (e *flowEnv) startQueues(clock func() time.Time) {
 			queue.QueueSettle: {MaxWorkers: 2},
 		},
 		Workers:           serveWorkers,
-		RetryDelay:        20 * time.Millisecond,
+		RetryDelay:        retryDelay,
+		MaxRetryDelay:     e.maxRetryDelay,
 		FetchPollInterval: 10 * time.Millisecond,
 	})
 	if err != nil {
@@ -323,7 +345,8 @@ func (e *flowEnv) startQueues(clock func() time.Time) {
 	workerQueue, err := queue.NewClient(e.appPool, queue.Config{
 		Queues:            map[string]river.QueueConfig{queue.QueueChecks: {MaxWorkers: 2}},
 		Workers:           workerWorkers,
-		RetryDelay:        20 * time.Millisecond,
+		RetryDelay:        retryDelay,
+		MaxRetryDelay:     e.maxRetryDelay,
 		FetchPollInterval: 10 * time.Millisecond,
 	})
 	if err != nil {
