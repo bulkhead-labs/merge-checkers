@@ -76,17 +76,56 @@ func DecodeGateRPConfigured(body []byte) (GateRPConfigured, error) {
 }
 
 // DecodePersonAdded strictly decodes and validates a person.added payload.
+// It accepts the old two-field form (person_id + roles) and the v2 form
+// (person_id + access_version: 2, no roles).
 func DecodePersonAdded(body []byte) (PersonAdded, error) {
-	var p PersonAdded
-	err := decodePayloadChecked(body, []string{"person_id", "roles"}, &p, func(obj map[string]any) error {
-		return requireFieldTypes(obj,
-			fieldType{"person_id", "string"},
-			fieldType{"roles", "strings"},
-		)
-	})
+	obj, err := payloadObject(body)
 	if err != nil {
 		return PersonAdded{}, err
 	}
+	_, hasRoles := obj["roles"]
+	_, hasVersion := obj["access_version"]
+	if hasRoles == hasVersion {
+		return PersonAdded{}, errors.New("payload must have exactly one of roles or access_version")
+	}
+	if hasVersion {
+		if err := requireExactFields(obj, []string{"person_id", "access_version"}); err != nil {
+			return PersonAdded{}, err
+		}
+		personID, err := jsonStringField(obj, "person_id")
+		if err != nil {
+			return PersonAdded{}, err
+		}
+		version, err := jsonIntField(obj, "access_version")
+		if err != nil {
+			return PersonAdded{}, err
+		}
+		p := PersonAdded{PersonID: personID, AccessVersion: version}
+		if err := ValidatePersonAdded(p); err != nil {
+			return PersonAdded{}, err
+		}
+		return p, nil
+	}
+	if err := requireExactFields(obj, []string{"person_id", "roles"}); err != nil {
+		return PersonAdded{}, err
+	}
+	personID, err := jsonStringField(obj, "person_id")
+	if err != nil {
+		return PersonAdded{}, err
+	}
+	rawRoles, err := jsonArrayField(obj, "roles")
+	if err != nil {
+		return PersonAdded{}, err
+	}
+	roles := make([]string, 0, len(rawRoles))
+	for i, item := range rawRoles {
+		s, ok := item.(string)
+		if !ok {
+			return PersonAdded{}, fmt.Errorf("payload field \"roles\"[%d] must be a JSON string", i)
+		}
+		roles = append(roles, s)
+	}
+	p := PersonAdded{PersonID: personID, Roles: roles}
 	if err := ValidatePersonAdded(p); err != nil {
 		return PersonAdded{}, err
 	}

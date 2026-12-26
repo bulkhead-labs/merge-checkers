@@ -287,6 +287,16 @@ func TestS_10_2_GrantMatrix(t *testing.T) {
 			roleSigner: {},
 			roleWorker: {},
 		},
+		"person_access": {
+			roleApp:    {"SELECT": true, "INSERT": true},
+			roleSigner: {"SELECT": true},
+			roleWorker: {},
+		},
+		"repo_identities": {
+			roleApp:    {"SELECT": true, "INSERT": true},
+			roleSigner: {"SELECT": true},
+			roleWorker: {},
+		},
 		"mirror_state": {
 			roleApp:    {"SELECT": true},
 			roleSigner: {},

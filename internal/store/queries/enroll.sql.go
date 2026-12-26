@@ -245,9 +245,9 @@ func (q *Queries) ListActiveCredentialsForPerson(ctx context.Context, arg ListAc
 }
 
 const listPersonsForOrg = `-- name: ListPersonsForOrg :many
-SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at
+SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at, removed_seq, removed_at
 FROM public.persons
-WHERE org_id = $1
+WHERE org_id = $1 AND removed_seq IS NULL
 ORDER BY person_id
 `
 
@@ -270,6 +270,8 @@ func (q *Queries) ListPersonsForOrg(ctx context.Context, orgID string) ([]Person
 			&i.AddedAt,
 			&i.LinkedSeq,
 			&i.LinkedAt,
+			&i.RemovedSeq,
+			&i.RemovedAt,
 		); err != nil {
 			return nil, err
 		}

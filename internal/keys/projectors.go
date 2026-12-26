@@ -23,6 +23,9 @@ func Projectors() []events.Projector {
 	return []events.Projector{
 		gateRPProjector{},
 		personAddedProjector{},
+		personRolesSetProjector{},
+		personRemovedProjector{},
+		repoIdentifiedProjector{},
 		personGitHubLinkedProjector{},
 		credentialEnrolledProjector{},
 		credentialRevokedProjector{},
@@ -122,14 +125,222 @@ func (personAddedProjector) Apply(ctx context.Context, tx pgx.Tx, ev events.Even
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("person.added check existing: %w", err)
 	}
+	roles := []string{}
+	if p.AccessVersion != 2 {
+		roles = append([]string{}, p.Roles...)
+	}
 	if err := q.InsertPerson(ctx, queries.InsertPersonParams{
 		OrgID:    ev.Org,
 		PersonID: p.PersonID,
-		Roles:    append([]string(nil), p.Roles...),
+		Roles:    roles,
 		AddedSeq: ev.Seq,
 		AddedAt:  at,
 	}); err != nil {
 		return fmt.Errorf("person.added insert: %w", err)
+	}
+	return nil
+}
+
+// Finalize enforces that a v2 person.added (no legacy roles) is followed by a
+// person.roles_set row in the same append or replay transaction. It only
+// touches persons/person_access when this batch (or a whole-log replay) can
+// contain a v2 person.added, so worker/signer appends of run/verdict events
+// never need grants on those tables.
+func (personAddedProjector) Finalize(ctx context.Context, tx pgx.Tx, org string, batch []events.Event) error {
+	if batch != nil {
+		hasV2 := false
+		for _, ev := range batch {
+			if ev.Type != facts.TypePersonAdded {
+				continue
+			}
+			p, err := facts.DecodePersonAdded(ev.Body)
+			if err == nil && p.AccessVersion == 2 {
+				hasV2 = true
+				break
+			}
+		}
+		if !hasV2 {
+			return nil
+		}
+	}
+	var missing int64
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*)
+		FROM public.persons p
+		WHERE p.org_id = $1 AND cardinality(p.roles) = 0
+		  AND NOT EXISTS (
+			SELECT 1 FROM public.person_access a
+			WHERE a.org_id = p.org_id AND a.person_id = p.person_id
+		  )`, org).Scan(&missing); err != nil {
+		return fmt.Errorf("v2 person.added finalize: %w", err)
+	}
+	if missing > 0 {
+		return errors.New("v2 person.added must be followed by person.roles_set in the same transaction")
+	}
+	return nil
+}
+
+func latestPersonAccessSeq(ctx context.Context, tx pgx.Tx, org, personID string) (int64, error) {
+	var seq int64
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE(MAX(seq), 0)
+		FROM public.person_access
+		WHERE org_id = $1 AND person_id = $2`, org, personID).Scan(&seq); err != nil {
+		return 0, err
+	}
+	return seq, nil
+}
+
+func expectedPreviousAccessSeq(ctx context.Context, tx pgx.Tx, org string, person queries.Person) (int64, error) {
+	seq, err := latestPersonAccessSeq(ctx, tx, org, person.PersonID)
+	if err != nil {
+		return 0, err
+	}
+	if seq > 0 {
+		return seq, nil
+	}
+	if len(person.Roles) > 0 {
+		return person.AddedSeq, nil
+	}
+	return 0, nil
+}
+
+type personRolesSetProjector struct{}
+
+func (personRolesSetProjector) Types() []string { return []string{facts.TypePersonRolesSet} }
+
+func (personRolesSetProjector) Apply(ctx context.Context, tx pgx.Tx, ev events.Event) error {
+	if err := checkAppWriter(ev); err != nil {
+		return err
+	}
+	p, err := facts.DecodePersonRolesSet(ev.Body)
+	if err != nil {
+		return fmt.Errorf("person.roles_set payload: %w", err)
+	}
+	if ev.Subject != p.PersonID {
+		return errors.New("person.roles_set subject does not match person_id")
+	}
+	at, err := eventAt(ev)
+	if err != nil {
+		return err
+	}
+	q := queries.New(tx)
+	person, err := q.GetPerson(ctx, queries.GetPersonParams{OrgID: ev.Org, PersonID: p.PersonID})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errors.New("person.roles_set person does not exist")
+		}
+		return fmt.Errorf("person.roles_set load person: %w", err)
+	}
+	if person.RemovedSeq.Valid {
+		return errors.New("person.roles_set refused: person is removed")
+	}
+	expected, err := expectedPreviousAccessSeq(ctx, tx, ev.Org, person)
+	if err != nil {
+		return fmt.Errorf("person.roles_set previous access seq: %w", err)
+	}
+	if p.PreviousSeq != expected {
+		return fmt.Errorf("person.roles_set previous_seq %d does not match latest access seq %d", p.PreviousSeq, expected)
+	}
+	access, err := facts.CanonicalAccessBytes(p.Access)
+	if err != nil {
+		return fmt.Errorf("person.roles_set access bytes: %w", err)
+	}
+	if err := q.InsertPersonAccess(ctx, queries.InsertPersonAccessParams{
+		OrgID:               ev.Org,
+		PersonID:            p.PersonID,
+		Seq:                 ev.Seq,
+		PreviousSeq:         p.PreviousSeq,
+		ProposalID:          p.ProposalID,
+		AuthorityPermission: p.Authority.Permission,
+		AuthoritySeq:        p.Authority.Seq,
+		Access:              access,
+		At:                  at,
+	}); err != nil {
+		return fmt.Errorf("person.roles_set insert: %w", err)
+	}
+	return nil
+}
+
+type personRemovedProjector struct{}
+
+func (personRemovedProjector) Types() []string { return []string{facts.TypePersonRemoved} }
+
+func (personRemovedProjector) Apply(ctx context.Context, tx pgx.Tx, ev events.Event) error {
+	if err := checkAppWriter(ev); err != nil {
+		return err
+	}
+	p, err := facts.DecodePersonRemoved(ev.Body)
+	if err != nil {
+		return fmt.Errorf("person.removed payload: %w", err)
+	}
+	if ev.Subject != p.PersonID {
+		return errors.New("person.removed subject does not match person_id")
+	}
+	at, err := eventAt(ev)
+	if err != nil {
+		return err
+	}
+	q := queries.New(tx)
+	person, err := q.GetPerson(ctx, queries.GetPersonParams{OrgID: ev.Org, PersonID: p.PersonID})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errors.New("person.removed person does not exist")
+		}
+		return fmt.Errorf("person.removed load person: %w", err)
+	}
+	if person.RemovedSeq.Valid {
+		return errors.New("person.removed refused: person is already removed")
+	}
+	expected, err := expectedPreviousAccessSeq(ctx, tx, ev.Org, person)
+	if err != nil {
+		return fmt.Errorf("person.removed previous access seq: %w", err)
+	}
+	if expected < 1 || p.PreviousSeq != expected {
+		return fmt.Errorf("person.removed previous_seq %d does not match latest access seq %d", p.PreviousSeq, expected)
+	}
+	n, err := q.MarkPersonRemoved(ctx, queries.MarkPersonRemovedParams{
+		OrgID:      ev.Org,
+		PersonID:   p.PersonID,
+		RemovedSeq: pgtype.Int8{Int64: ev.Seq, Valid: true},
+		RemovedAt:  pgtype.Timestamptz{Time: at, Valid: true},
+	})
+	if err != nil {
+		return fmt.Errorf("person.removed mark removed: %w", err)
+	}
+	if n != 1 {
+		return errors.New("person.removed person is missing or already removed")
+	}
+	return nil
+}
+
+type repoIdentifiedProjector struct{}
+
+func (repoIdentifiedProjector) Types() []string { return []string{facts.TypeRepoIdentified} }
+
+func (repoIdentifiedProjector) Apply(ctx context.Context, tx pgx.Tx, ev events.Event) error {
+	if err := checkAppWriter(ev); err != nil {
+		return err
+	}
+	p, err := facts.DecodeRepoIdentified(ev.Body)
+	if err != nil {
+		return fmt.Errorf("repo.identified payload: %w", err)
+	}
+	if ev.Subject != p.Name {
+		return errors.New("repo.identified subject does not match name")
+	}
+	at, err := eventAt(ev)
+	if err != nil {
+		return err
+	}
+	if err := queries.New(tx).InsertRepoIdentity(ctx, queries.InsertRepoIdentityParams{
+		OrgID:  ev.Org,
+		RepoID: p.ID,
+		Name:   p.Name,
+		Seq:    ev.Seq,
+		At:     at,
+	}); err != nil {
+		return fmt.Errorf("repo.identified insert: %w", err)
 	}
 	return nil
 }

@@ -189,10 +189,17 @@ func (r *Reconciler) tickRepo(ctx context.Context, repo string) error {
 			r.mu.Unlock()
 			return fmt.Errorf("ingest: read facts for %s#%d: %w", pullName, pull.Number, err)
 		}
+		identityCurrent, err := r.svc.repoIdentityCurrent(ctx, pullName, pull.BaseRepo.ID)
+		if err != nil {
+			r.mu.Lock()
+			r.failed[failKey] = true
+			r.mu.Unlock()
+			return fmt.Errorf("ingest: repo identity for %s#%d: %w", pullName, pull.Number, err)
+		}
 		r.mu.Lock()
 		failedBefore := r.failed[failKey]
 		r.mu.Unlock()
-		needs := failedBefore ||
+		needs := failedBefore || !identityCurrent ||
 			snap.Repo == "" || snap.Head != pull.Head.SHA || snap.Base != pull.Base.SHA ||
 			in.Repo == "" || in.Head != pull.Head.SHA || in.Base != pull.Base.SHA || in.InputHash == ""
 		if !needs && in.InputHash != "" {

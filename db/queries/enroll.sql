@@ -57,7 +57,7 @@ WHERE org_id = $1 AND person_id = $2 AND revoked_at IS NULL
 ORDER BY credential_id;
 
 -- name: ListPersonsForOrg :many
-SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at
+SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at, removed_seq, removed_at
 FROM public.persons
-WHERE org_id = $1
+WHERE org_id = $1 AND removed_seq IS NULL
 ORDER BY person_id;

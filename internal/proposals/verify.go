@@ -271,26 +271,18 @@ func validateApplied(ctx context.Context, tx pgx.Tx, org string, v Verified, ev 
 		if ev.Applied.PolicyHash != "" || ev.Applied.PersonID == "" {
 			return invalidf("proposal.applied person_id is missing for person.add")
 		}
-		added, err := facts.LoadPersonAddedFacts(ctx, tx, org, ev.Seq)
+		roster, err := facts.LoadRoster(ctx, tx, org, ev.Seq)
 		if err != nil {
-			return invalidf("person.add person.added facts: %v", err)
+			return invalidf("person.add roster facts: %v", err)
 		}
-		var match *facts.PersonAddedFact
-		for i := range added {
-			if added[i].PersonID == ev.Applied.PersonID {
-				if match != nil {
-					return invalidf("person.add applied person has duplicate person.added facts")
-				}
-				match = &added[i]
-			}
-		}
-		if match == nil {
+		match, ok := roster.People[ev.Applied.PersonID]
+		if !ok {
 			return invalidf("person.add new person.added is missing")
 		}
-		if match.Seq <= v.Row.CreatedSeq || match.Seq >= ev.Seq {
-			return invalidf("person.add person.added seq %d is outside the applied proposal range", match.Seq)
+		if match.AddedSeq <= v.Row.CreatedSeq || match.AddedSeq >= ev.Seq {
+			return invalidf("person.add person.added seq %d is outside the applied proposal range", match.AddedSeq)
 		}
-		if !slices.Equal(match.Roles, v.Action.Roles) {
+		if match.AddedVersion != 0 || !slices.Equal(match.LegacyRoles, v.Action.Roles) {
 			return invalidf("person.add person.added roles do not match the signed action roles")
 		}
 	case "key.revoke":

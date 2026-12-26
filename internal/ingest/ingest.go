@@ -22,6 +22,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
 	"github.com/bulkhead-labs/merge-checkers/internal/jcs"
+	"github.com/bulkhead-labs/merge-checkers/internal/keys"
 )
 
 // ActorIngest is the actor recorded on ingest facts.
@@ -127,7 +128,7 @@ func New(opts Options) (*Service, error) {
 	}
 	log := opts.Log
 	if log == nil {
-		log = events.NewLog()
+		log = keys.NewLog()
 	}
 	limits := NormalizeLimits(Limits{
 		MaxFiles:     opts.MaxFiles,
@@ -289,7 +290,8 @@ func (s *Service) IngestPR(ctx context.Context, repo string, pr int64) error {
 		}
 		if fresh.Pull.Head.SHA != res.Snapshot.Head ||
 			fresh.Pull.Base.SHA != res.Snapshot.Base ||
-			fresh.Pull.ChangedFiles != res.Changed {
+			fresh.Pull.ChangedFiles != res.Changed ||
+			fresh.Pull.BaseRepo.ID != res.RepoID {
 			continue
 		}
 		return s.persist(ctx, res)
@@ -352,19 +354,54 @@ func (s *Service) persist(ctx context.Context, res *BuildResult) error {
 	} else if !errors.Is(err, facts.ErrNotFound) {
 		return err
 	}
-	if sameSnap && sameInput {
+	identityNeeded := true
+	if res.RepoID <= 0 {
+		return errors.New("ingest: missing base repo id")
+	}
+	if cur, found, err := facts.LatestRepoIdentity(ctx, tx, s.org, res.Name); err != nil {
+		return fmt.Errorf("ingest: load repo identity: %w", err)
+	} else if found && cur.ID == res.RepoID {
+		identityNeeded = false
+	}
+	if sameSnap && sameInput && !identityNeeded {
 		return nil
 	}
-	if _, err := s.log.Append(ctx, tx, s.org,
-		snapshotDraft(res.Snapshot),
-		inputDraft(res.Input),
-	); err != nil {
+	drafts := make([]events.Draft, 0, 3)
+	if identityNeeded {
+		d, err := keys.DraftRepoIdentified(ActorIngest, facts.RepoIdentified{ID: res.RepoID, Name: res.Name})
+		if err != nil {
+			return fmt.Errorf("ingest: repo.identified: %w", err)
+		}
+		drafts = append(drafts, d)
+	}
+	if !sameSnap || !sameInput {
+		drafts = append(drafts, snapshotDraft(res.Snapshot), inputDraft(res.Input))
+	}
+	if _, err := s.log.Append(ctx, tx, s.org, drafts...); err != nil {
 		return fmt.Errorf("ingest: append facts: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("ingest: commit facts: %w", err)
 	}
 	return nil
+}
+
+// repoIdentityCurrent reports whether the latest verified repo.identified
+// event for name (case-insensitive) already names id.
+func (s *Service) repoIdentityCurrent(ctx context.Context, name string, id int64) (bool, error) {
+	if id <= 0 {
+		return false, nil
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return false, fmt.Errorf("ingest: begin repo identity read: %w", err)
+	}
+	defer tx.Rollback(context.Background())
+	cur, found, err := facts.LatestRepoIdentity(ctx, tx, s.org, name)
+	if err != nil {
+		return false, err
+	}
+	return found && cur.ID == id, nil
 }
 
 // readLatestSnapshot reads the latest snapshot for reconcile comparisons.

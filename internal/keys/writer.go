@@ -144,7 +144,7 @@ func (w *Writer) LinkGitHub(ctx context.Context, tx pgx.Tx, org, actor, personID
 func checkLinkUnique(ctx context.Context, tx pgx.Tx, org, login string, githubID int64) error {
 	var loginUsed, idUsed bool
 	if err := tx.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM public.persons WHERE org_id = $1 AND lower(github_login) = lower($2))`,
+		`SELECT EXISTS (SELECT 1 FROM public.persons WHERE org_id = $1 AND lower(github_login) = lower($2) AND removed_seq IS NULL)`,
 		org, login,
 	).Scan(&loginUsed); err != nil {
 		return fmt.Errorf("keys: check github_login: %w", err)
@@ -153,7 +153,7 @@ func checkLinkUnique(ctx context.Context, tx pgx.Tx, org, login string, githubID
 		return errors.New("keys: person.github_linked refused: github_login already linked")
 	}
 	if err := tx.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM public.persons WHERE org_id = $1 AND github_id = $2)`,
+		`SELECT EXISTS (SELECT 1 FROM public.persons WHERE org_id = $1 AND github_id = $2 AND removed_seq IS NULL)`,
 		org, githubID,
 	).Scan(&idUsed); err != nil {
 		return fmt.Errorf("keys: check github_id: %w", err)

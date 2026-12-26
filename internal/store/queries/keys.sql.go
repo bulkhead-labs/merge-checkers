@@ -104,7 +104,7 @@ func (q *Queries) GetGateRP(ctx context.Context, orgID string) (GateRp, error) {
 }
 
 const getPerson = `-- name: GetPerson :one
-SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at
+SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at, removed_seq, removed_at
 FROM public.persons
 WHERE org_id = $1 AND person_id = $2
 `
@@ -127,14 +127,16 @@ func (q *Queries) GetPerson(ctx context.Context, arg GetPersonParams) (Person, e
 		&i.AddedAt,
 		&i.LinkedSeq,
 		&i.LinkedAt,
+		&i.RemovedSeq,
+		&i.RemovedAt,
 	)
 	return i, err
 }
 
 const getPersonByGitHubID = `-- name: GetPersonByGitHubID :one
-SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at
+SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at, removed_seq, removed_at
 FROM public.persons
-WHERE org_id = $1 AND github_id = $2
+WHERE org_id = $1 AND github_id = $2 AND removed_seq IS NULL
 `
 
 type GetPersonByGitHubIDParams struct {
@@ -155,14 +157,16 @@ func (q *Queries) GetPersonByGitHubID(ctx context.Context, arg GetPersonByGitHub
 		&i.AddedAt,
 		&i.LinkedSeq,
 		&i.LinkedAt,
+		&i.RemovedSeq,
+		&i.RemovedAt,
 	)
 	return i, err
 }
 
 const getPersonByGitHubLogin = `-- name: GetPersonByGitHubLogin :one
-SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at
+SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at, removed_seq, removed_at
 FROM public.persons
-WHERE org_id = $1 AND lower(github_login) = lower($2::text)
+WHERE org_id = $1 AND lower(github_login) = lower($2::text) AND removed_seq IS NULL
 `
 
 type GetPersonByGitHubLoginParams struct {
@@ -183,6 +187,8 @@ func (q *Queries) GetPersonByGitHubLogin(ctx context.Context, arg GetPersonByGit
 		&i.AddedAt,
 		&i.LinkedSeq,
 		&i.LinkedAt,
+		&i.RemovedSeq,
+		&i.RemovedAt,
 	)
 	return i, err
 }
@@ -384,6 +390,64 @@ func (q *Queries) InsertPerson(ctx context.Context, arg InsertPersonParams) erro
 	return err
 }
 
+const insertPersonAccess = `-- name: InsertPersonAccess :exec
+INSERT INTO public.person_access (
+    org_id, person_id, seq, previous_seq, proposal_id,
+    authority_permission, authority_seq, access, at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+`
+
+type InsertPersonAccessParams struct {
+	OrgID               string
+	PersonID            string
+	Seq                 int64
+	PreviousSeq         int64
+	ProposalID          string
+	AuthorityPermission string
+	AuthoritySeq        int64
+	Access              []byte
+	At                  time.Time
+}
+
+func (q *Queries) InsertPersonAccess(ctx context.Context, arg InsertPersonAccessParams) error {
+	_, err := q.db.Exec(ctx, insertPersonAccess,
+		arg.OrgID,
+		arg.PersonID,
+		arg.Seq,
+		arg.PreviousSeq,
+		arg.ProposalID,
+		arg.AuthorityPermission,
+		arg.AuthoritySeq,
+		arg.Access,
+		arg.At,
+	)
+	return err
+}
+
+const insertRepoIdentity = `-- name: InsertRepoIdentity :exec
+INSERT INTO public.repo_identities (org_id, repo_id, name, seq, at)
+VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertRepoIdentityParams struct {
+	OrgID  string
+	RepoID int64
+	Name   string
+	Seq    int64
+	At     time.Time
+}
+
+func (q *Queries) InsertRepoIdentity(ctx context.Context, arg InsertRepoIdentityParams) error {
+	_, err := q.db.Exec(ctx, insertRepoIdentity,
+		arg.OrgID,
+		arg.RepoID,
+		arg.Name,
+		arg.Seq,
+		arg.At,
+	)
+	return err
+}
+
 const insertSession = `-- name: InsertSession :exec
 INSERT INTO public.sessions (
     org_id, session_id, person_id, credential_id, token_hash,
@@ -419,7 +483,7 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 const linkPersonGitHub = `-- name: LinkPersonGitHub :execrows
 UPDATE public.persons
 SET github_login = $3, github_id = $4, linked_seq = $5, linked_at = $6
-WHERE org_id = $1 AND person_id = $2 AND linked_seq IS NULL
+WHERE org_id = $1 AND person_id = $2 AND linked_seq IS NULL AND removed_seq IS NULL
 `
 
 type LinkPersonGitHubParams struct {
@@ -541,8 +605,46 @@ func (q *Queries) ListGateRPOrgs(ctx context.Context) ([]string, error) {
 	return items, nil
 }
 
+const listPersonAccessForOrg = `-- name: ListPersonAccessForOrg :many
+SELECT org_id, person_id, seq, previous_seq, proposal_id,
+       authority_permission, authority_seq, access, at
+FROM public.person_access
+WHERE org_id = $1
+ORDER BY person_id, seq
+`
+
+func (q *Queries) ListPersonAccessForOrg(ctx context.Context, orgID string) ([]PersonAccess, error) {
+	rows, err := q.db.Query(ctx, listPersonAccessForOrg, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PersonAccess
+	for rows.Next() {
+		var i PersonAccess
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.PersonID,
+			&i.Seq,
+			&i.PreviousSeq,
+			&i.ProposalID,
+			&i.AuthorityPermission,
+			&i.AuthoritySeq,
+			&i.Access,
+			&i.At,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPersonsByOrg = `-- name: ListPersonsByOrg :many
-SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at
+SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at, removed_seq, removed_at
 FROM public.persons
 WHERE org_id = $1
 ORDER BY person_id
@@ -567,6 +669,8 @@ func (q *Queries) ListPersonsByOrg(ctx context.Context, orgID string) ([]Person,
 			&i.AddedAt,
 			&i.LinkedSeq,
 			&i.LinkedAt,
+			&i.RemovedSeq,
+			&i.RemovedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -576,6 +680,65 @@ func (q *Queries) ListPersonsByOrg(ctx context.Context, orgID string) ([]Person,
 		return nil, err
 	}
 	return items, nil
+}
+
+const listRepoIdentitiesForOrg = `-- name: ListRepoIdentitiesForOrg :many
+SELECT org_id, repo_id, name, seq, at
+FROM public.repo_identities
+WHERE org_id = $1
+ORDER BY seq, repo_id
+`
+
+func (q *Queries) ListRepoIdentitiesForOrg(ctx context.Context, orgID string) ([]RepoIdentity, error) {
+	rows, err := q.db.Query(ctx, listRepoIdentitiesForOrg, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RepoIdentity
+	for rows.Next() {
+		var i RepoIdentity
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.RepoID,
+			&i.Name,
+			&i.Seq,
+			&i.At,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markPersonRemoved = `-- name: MarkPersonRemoved :execrows
+UPDATE public.persons
+SET removed_seq = $3, removed_at = $4
+WHERE org_id = $1 AND person_id = $2 AND removed_seq IS NULL
+`
+
+type MarkPersonRemovedParams struct {
+	OrgID      string
+	PersonID   string
+	RemovedSeq pgtype.Int8
+	RemovedAt  pgtype.Timestamptz
+}
+
+func (q *Queries) MarkPersonRemoved(ctx context.Context, arg MarkPersonRemovedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markPersonRemoved,
+		arg.OrgID,
+		arg.PersonID,
+		arg.RemovedSeq,
+		arg.RemovedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const nonceUseExists = `-- name: NonceUseExists :one

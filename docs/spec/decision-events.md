@@ -219,6 +219,11 @@ read in v0.1; their payloads, verification and projections are specified in
 [`proposal-events.md`](proposal-events.md). Proposal approval counts the
 starter like any other effective admin towards `governance.admin_quorum`;
 `release.allow_initiators` applies to releases only.
+Roster facts (`person.roles_set`, `person.removed`, the v2 `person.added`
+form) and the repo identity fact `repo.identified` added by #236 PR 1 are also
+app-written facts the signer does not read yet; their payloads, projections
+and `LoadRoster`/`LoadRepoIndex` loaders are specified in
+[`key-events.md`](key-events.md).
 
 The flow appends these facts through `mc_app`, except that the worker writes
 `run.recorded` as `mc_worker`; the signer never loads the facts in this

@@ -316,21 +316,31 @@ func ValidateGateRPConfigured(p GateRPConfigured) error {
 	return ValidateOrigin(p.RPID, p.Origin)
 }
 
-// ValidatePersonAdded validates a person.added payload.
+// ValidatePersonAdded validates a person.added payload. The old form has
+// sorted legacy roles; the v2 form has access_version 2 and no roles.
 func ValidatePersonAdded(p PersonAdded) error {
 	if err := ValidatePersonID(p.PersonID); err != nil {
 		return err
 	}
-	if len(p.Roles) < 1 {
-		return errors.New("roles must be a non-empty array")
-	}
-	for i, r := range p.Roles {
-		if r != RoleAdmin && r != RoleMember {
-			return fmt.Errorf("unknown role %q", r)
+	switch p.AccessVersion {
+	case 0:
+		if len(p.Roles) < 1 {
+			return errors.New("roles must be a non-empty array")
 		}
-		if i > 0 && !(p.Roles[i-1] < r) {
-			return errors.New("roles must be sorted and unique")
+		for i, r := range p.Roles {
+			if r != RoleAdmin && r != RoleMember {
+				return fmt.Errorf("unknown role %q", r)
+			}
+			if i > 0 && !(p.Roles[i-1] < r) {
+				return errors.New("roles must be sorted and unique")
+			}
 		}
+	case 2:
+		if len(p.Roles) != 0 {
+			return errors.New("access_version 2 must not carry roles")
+		}
+	default:
+		return fmt.Errorf("unsupported access_version %d", p.AccessVersion)
 	}
 	return nil
 }

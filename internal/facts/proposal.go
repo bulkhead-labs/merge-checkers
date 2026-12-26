@@ -924,20 +924,19 @@ func LoadPersonAddedFacts(ctx context.Context, tx pgx.Tx, org string, maxSeq int
 	return out, nil
 }
 
-// PersonsWithRole loads verified person.added facts and returns sorted person
-// ids whose current roles include role. It cross-checks the persons projection
-// row for each person; any mismatch fails closed with ErrInvalid.
+// PersonsWithRole loads the verified roster and returns sorted person ids
+// whose current roles include role. It cross-checks the persons and
+// person_access projection rows; any mismatch fails closed with ErrInvalid.
 func PersonsWithRole(ctx context.Context, tx pgx.Tx, org, role string) ([]string, error) {
-	facts, err := LoadPersonAddedFacts(ctx, tx, org, 0)
+	roster, err := LoadRoster(ctx, tx, org, 0)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]string, 0, len(facts))
-	for _, f := range facts {
-		if slices.Contains(f.Roles, role) {
-			out = append(out, f.PersonID)
+	out := make([]string, 0, len(roster.People))
+	for _, id := range roster.PersonIDs() {
+		if roster.People[id].HasRole(role) {
+			out = append(out, id)
 		}
 	}
-	slices.Sort(out)
 	return out, nil
 }

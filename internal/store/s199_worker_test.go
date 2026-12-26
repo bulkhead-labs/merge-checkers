@@ -191,6 +191,8 @@ func TestS_199_8_McWorkerGrantMatrix(t *testing.T) {
 		"api_idempotency":    {},
 		"proposals":          {},
 		"proposal_approvals": {},
+		"person_access":      {},
+		"repo_identities":    {},
 		"mirror_state":       {},
 		"river_leader":       {},
 		"river_notification": {},
