@@ -352,6 +352,24 @@ func TestS_235_2_StoreKeysAndEnrollOrgScoped(t *testing.T) {
 				t.Errorf("ListPersonsByOrg %s returned org %s", org, p.OrgID)
 			}
 		}
+		// ListPersonsForOrg reads the roles used to authorize enrollment
+		// invites; it must see only the asked org's rows.
+		forOrg, err := q.ListPersonsForOrg(ctx, org)
+		if err != nil || len(forOrg) != 2 {
+			t.Errorf("ListPersonsForOrg %s = %+v err=%v, want 2 rows", org, forOrg, err)
+			continue
+		}
+		for _, p := range forOrg {
+			if p.OrgID != org {
+				t.Errorf("ListPersonsForOrg %s returned org %s", org, p.OrgID)
+			}
+			if org == "acme" && strings.Join(p.Roles, ",") != "admin" {
+				t.Errorf("ListPersonsForOrg acme roles = %v, want admin", p.Roles)
+			}
+			if org == "beta" && strings.Join(p.Roles, ",") != "member" {
+				t.Errorf("ListPersonsForOrg beta roles = %v, want member", p.Roles)
+			}
+		}
 	}
 
 	// credentials: same credential_id in both orgs with different key data and
@@ -820,6 +838,12 @@ func TestS_235_4_StoreFlowDecisionAndRunQueriesOrgScoped(t *testing.T) {
 		if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.policy_versions WHERE org_id=$1 AND policy_hash=$2`, org, policyHash).Scan(&n); err != nil || n != 1 {
 			t.Errorf("policy_versions %s count = %d err=%v", org, n, err)
 		}
+	}
+	// PolicyVersionOrgs is the ingest manager's global discovery query: it
+	// lists every org with a policy and never duplicates or drops one.
+	policyOrgs, err := q.PolicyVersionOrgs(ctx)
+	if err != nil || strings.Join(policyOrgs, ",") != "acme,beta" {
+		t.Errorf("PolicyVersionOrgs = %v err=%v, want acme,beta", policyOrgs, err)
 	}
 
 	// Same decision id/key in both orgs with different row data.

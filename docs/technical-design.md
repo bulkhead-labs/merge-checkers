@@ -995,22 +995,35 @@ people query are projections written in the same transaction.
   exactly one configured relying party and credential ids are install-wide,
   so ambiguous sign-in fails closed with 500/401 and no session. Enrollment
   refuses a credential id already present in any org so one org cannot
-  disturb another org's sign-in credential set. Backtest hosts/results tables
-  do not exist yet (#200 PR1 only shares builders); when added they must carry
-  `org_id` and extend these tests. **Known gaps:** Postgres row-level
-  security (RLS) is not implemented yet; org scoping is application/sqlc-level
-  and database roles have no per-service passwords until #152; repo-level
-  visibility scoping (roles, Auditor, per-repo filtered event view,
-  hidden-repo semantics and live GitHub access checks) lands with #231
-  A3/A4/A6. Test-only helpers: `internal/webauthn/webauthntest`
-  `Options.CredentialID` pins a credential id for cross-org enrollment tests,
-  and `internal/api/apitest` issues real hashed tokens (`internal/tokenadmin`
-  stays host-only, linked by `cmd/mc` and `apitest` only). Separation suites
-  live in `internal/store/s235_test.go`,
-  `internal/api/httpapi/s235_test.go`, `internal/mcp/s235_test.go`,
-  `internal/doctor/s235_test.go`, `internal/enroll/s235_test.go`,
-  `internal/blob/pgblob/s235_test.go`, `internal/tokenadmin/s235_test.go` and
-  `e2e/stack/s235_test.go` (two separate `mc dev --roles serve` installs).
+  disturb another org's sign-in credential set; concurrent cross-org
+  enrollments serialize on a transaction advisory lock keyed by credential id.
+  The duplicate-credential refusal is `409 conflict`, which tells a caller
+  that already holds a valid invite for its own org and knows the credential
+  id that the id exists somewhere in the install, not which org owns it.
+  Backtest hosts/results tables do not exist yet (#200 PR1 only shares
+  builders); when added they must carry `org_id` and extend these tests. The
+  hand-written recovery SQL in `internal/flow/sweep.go` and
+  `internal/signer/settle.go` is covered by two-org tests alongside the sqlc
+  store paths; deliberately global discovery queries (`ListGateRPOrgs`,
+  `ListCredentialOrgs`, `ListProposalOrgs`, `ListOrgs`,
+  `GetSessionByTokenHashAnyOrg`, `PolicyVersionOrgs`) are tested as
+  cross-org lookups whose callers enforce org-safe handling. **Known gaps:**
+  Postgres row-level security (RLS) is not implemented yet; org scoping is
+  application/sqlc-level and database roles have no per-service passwords
+  until #152; repo-level visibility scoping (roles, Auditor, per-repo
+  filtered event view, hidden-repo semantics and live GitHub access checks)
+  lands with #231 A3/A4/A6. Test-only helpers:
+  `internal/webauthn/webauthntest` `Options.CredentialID` pins a credential id
+  for cross-org enrollment tests, and `internal/api/apitest` issues real
+  hashed tokens (`internal/tokenadmin` stays host-only, linked by `cmd/mc`
+  and `apitest` only). Separation suites live in
+  `internal/store/s235_test.go`, `internal/flow/s235_test.go`,
+  `internal/signer/s235_test.go`, `internal/api/httpapi/s235_test.go`,
+  `internal/mcp/s235_test.go`, `internal/doctor/s235_test.go`,
+  `internal/enroll/s235_test.go`, `internal/blob/pgblob/s235_test.go`,
+  `internal/tokenadmin/s235_test.go` and `e2e/stack/s235_test.go` (two
+  separate `mc dev --roles serve` installs plus two same-org live installs
+  for E23 session/invite/signature separation).
 - **"Never rerolls" is in the schema:** a unique index on
   `decisions(org_id, repo, head_sha, base_sha, policy_hash)`. The decision id
   is `sha256(JCS({org, repo, head, base, policy_hash}))` and the policy hash

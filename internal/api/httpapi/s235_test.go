@@ -21,8 +21,11 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api/httpapi"
 	"github.com/bulkhead-labs/merge-checkers/internal/checks"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
+	"github.com/bulkhead-labs/merge-checkers/internal/enroll"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/ghfake/ghfaketest"
+	"github.com/bulkhead-labs/merge-checkers/internal/github"
 	"github.com/bulkhead-labs/merge-checkers/internal/keys"
 	"github.com/bulkhead-labs/merge-checkers/internal/pgtest"
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
@@ -1085,4 +1088,286 @@ func TestS_235_4_HTTPSignInAndSessionSeparation(t *testing.T) {
 			t.Errorf("sessions after ambiguous sign-in = %d, want 0", sessions)
 		}
 	})
+}
+
+// TestS_235_9_HTTPEnrollmentCrossOrg exercises the public enrollment and
+// GitHub-link HTTP endpoints with two orgs: cross-org OAuth cookies, invites
+// and challenges are refused without consuming state, and the cross-org
+// duplicate credential refusal is reached over HTTP.
+func TestS_235_9_HTTPEnrollmentCrossOrg(t *testing.T) {
+	db := pgtest.NewDB(t)
+	admin := db.Pool(t)
+	app := db.PoolAs(t, store.RoleApp)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	clock := newFakeClock(time.Now().UTC().Truncate(time.Second))
+	gh := ghfaketest.Start(t)
+	gh.User(t, "alice")
+	gh.User(t, "bob")
+	appGH := gh.NewApp(t, ghfaketest.DesignPermissions())
+	clientID, secret := gh.EnableOAuth(t, appGH, []string{
+		httpOrigin + "/enroll/github/callback",
+		s235BetaOrigin + "/enroll/github/callback",
+	})
+	oauth, err := github.NewOAuth(gh.APIURL, gh.URL, clientID, []byte(secret), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bootA, err := enroll.Bootstrap(ctx, app, enroll.BootstrapOptions{
+		Org: "acme", Actor: "init", GitHubLogin: "alice",
+		RPID: httpRPID, Origin: httpOrigin, Now: clock.Now, InviteTTL: 15 * time.Minute,
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap acme: %v", err)
+	}
+	bootB, err := enroll.Bootstrap(ctx, app, enroll.BootstrapOptions{
+		Org: "beta", Actor: "init", GitHubLogin: "bob",
+		RPID: s235BetaRPID, Origin: s235BetaOrigin, Now: clock.Now, InviteTTL: 15 * time.Minute,
+	})
+	if err != nil {
+		t.Fatalf("Bootstrap beta: %v", err)
+	}
+	srv := apitest.NewServer(t, app, httpapi.Options{
+		Now: clock.Now, OAuth: oauth, InviteTTL: 15 * time.Minute,
+		EnrollChallengeTTL: 10 * time.Minute, OAuthCookieTTL: 10 * time.Minute,
+	})
+	tokenFromURL := func(inviteURL, origin string) string {
+		t.Helper()
+		prefix := origin + "/enroll#token="
+		if !strings.HasPrefix(inviteURL, prefix) {
+			t.Fatalf("invite URL %q does not start with %q", inviteURL, prefix)
+		}
+		tok := strings.TrimPrefix(inviteURL, prefix)
+		if len(tok) != 43 {
+			t.Fatalf("invite token length = %d, want 43", len(tok))
+		}
+		return tok
+	}
+	tokenA := tokenFromURL(bootA.InviteURL, httpOrigin)
+	tokenB := tokenFromURL(bootB.InviteURL, s235BetaOrigin)
+	post := func(path string, body any, cookie *http.Cookie) (*http.Response, []byte) {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cookies []*http.Cookie
+		if cookie != nil {
+			cookies = []*http.Cookie{cookie}
+		}
+		return doReq(t, ctx, srv.URL, reqOpts{
+			method: http.MethodPost, path: path, body: raw,
+			headers: map[string]string{"Content-Type": "application/json"},
+			cookies: cookies,
+		})
+	}
+	oauthCookie := func(resp *http.Response) *http.Cookie {
+		t.Helper()
+		for _, c := range resp.Cookies() {
+			if c.Name == enroll.OAuthCookieName && c.Value != "" {
+				return &http.Cookie{Name: c.Name, Value: c.Value}
+			}
+		}
+		t.Fatalf("no %s Set-Cookie in headers %v", enroll.OAuthCookieName, resp.Header.Values("Set-Cookie"))
+		return nil
+	}
+	startLink := func(token string) (*http.Cookie, string, string) {
+		t.Helper()
+		resp, data := post("/v1/enroll/github/start", map[string]string{"invite_token": token}, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("github start status=%d body=%s", resp.StatusCode, data)
+		}
+		var begin apigen.EnrollGitHubStartResponse
+		if err := json.Unmarshal(data, &begin); err != nil {
+			t.Fatal(err)
+		}
+		return oauthCookie(resp), begin.AuthorizeUrl, begin.AuthorizeUrl
+	}
+	cookieA, authURLA, _ := startLink(tokenA)
+	cbA := gh.OAuthSignIn(t, authURLA, "alice")
+	codeA, stateA := cbA.Query().Get("code"), cbA.Query().Get("state")
+	cookieB, authURLB, _ := startLink(tokenB)
+	cbB := gh.OAuthSignIn(t, authURLB, "bob")
+	codeB, stateB := cbB.Query().Get("code"), cbB.Query().Get("state")
+	if codeA == "" || stateA == "" || codeB == "" || stateB == "" {
+		t.Fatalf("OAuth callbacks incomplete: %v %v", cbA, cbB)
+	}
+
+	// Each org's sealed OAuth cookie is bound to its own invite: using acme's
+	// cookie with beta's invite (matching acme state/code) and vice versa is
+	// refused and links nothing.
+	for _, tc := range []struct {
+		name, token, code, state string
+		cookie                   *http.Cookie
+	}{
+		{"acme cookie with beta invite", tokenB, codeA, stateA, cookieA},
+		{"beta cookie with acme invite", tokenA, codeB, stateB, cookieB},
+	} {
+		resp, data := post("/v1/enroll/github/finish", map[string]string{
+			"invite_token": tc.token, "code": tc.code, "state": tc.state,
+		}, tc.cookie)
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s status=%d body=%s, want 401", tc.name, resp.StatusCode, data)
+			continue
+		}
+		if p := decodeProblemBody(t, resp, data); p.Code != apigen.ProblemCodeUnauthenticated {
+			t.Errorf("%s problem=%+v", tc.name, p)
+		}
+		s235NoLeak(t, data, tokenA, tokenB, bootA.PersonID, bootB.PersonID)
+	}
+	for _, org := range []string{"acme", "beta"} {
+		var links int
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.events WHERE org_id=$1 AND type=$2`, org, facts.TypePersonGitHubLinked).Scan(&links); err != nil {
+			t.Fatal(err)
+		}
+		if links != 0 {
+			t.Errorf("%s person.github_linked events after cross-cookie refusals = %d, want 0", org, links)
+		}
+	}
+	resp, data := post("/v1/enroll/github/finish", map[string]string{
+		"invite_token": tokenA, "code": codeA, "state": stateA,
+	}, cookieA)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("own acme github finish status=%d body=%s", resp.StatusCode, data)
+	}
+	resp, data = post("/v1/enroll/github/finish", map[string]string{
+		"invite_token": tokenB, "code": codeB, "state": stateB,
+	}, cookieB)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("own beta github finish status=%d body=%s", resp.StatusCode, data)
+	}
+
+	// Redeem both invites to get one live registration challenge per org.
+	redeem := func(token string) apigen.EnrollRedeemResponse {
+		t.Helper()
+		resp, data := post("/v1/enroll/redeem", map[string]string{"invite_token": token}, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("redeem status=%d body=%s", resp.StatusCode, data)
+		}
+		var out apigen.EnrollRedeemResponse
+		if err := json.Unmarshal(data, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	redeemA := redeem(tokenA)
+	redeemB := redeem(tokenB)
+	challengeA, _ := base64.RawURLEncoding.DecodeString(redeemA.Options.Challenge)
+	challengeB, _ := base64.RawURLEncoding.DecodeString(redeemB.Options.Challenge)
+	handleA, _ := base64.RawURLEncoding.DecodeString(redeemA.Options.UserId)
+	handleB, _ := base64.RawURLEncoding.DecodeString(redeemB.Options.UserId)
+	authA, err := webauthntest.New(webauthntest.Options{UV: true, UP: true, CounterStep: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authB, err := webauthntest.New(webauthntest.Options{UV: true, UP: true, CounterStep: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	regA, err := authA.MakeCredential(redeemA.Options.RpId, httpOrigin, challengeA, handleA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	regB, err := authB.MakeCredential(redeemB.Options.RpId, s235BetaOrigin, challengeB, handleB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registerBody := func(token, challengeID string, reg webauthntest.Registration) apigen.EnrollRegisterRequest {
+		b64 := base64.RawURLEncoding.EncodeToString
+		return apigen.EnrollRegisterRequest{
+			InviteToken: token,
+			ChallengeId: challengeID,
+			Attestation: apigen.WebAuthnAttestation{
+				CredentialId:      b64(reg.CredentialID),
+				ClientDataJson:    b64(reg.ClientDataJSON),
+				AttestationObject: b64(reg.AttestationObject),
+			},
+		}
+	}
+
+	// A challenge belongs to the invite's org: each org's invite with the
+	// other org's challenge_id is 401 (not found in the invite's org), appends
+	// nothing and leaves both challenges usable.
+	for _, tc := range []struct {
+		name string
+		body apigen.EnrollRegisterRequest
+	}{
+		{"acme invite with beta challenge", registerBody(tokenA, redeemB.ChallengeId, regA)},
+		{"beta invite with acme challenge", registerBody(tokenB, redeemA.ChallengeId, regB)},
+	} {
+		resp, data := post("/v1/enroll/register", tc.body, nil)
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s status=%d body=%s, want 401", tc.name, resp.StatusCode, data)
+			continue
+		}
+		if p := decodeProblemBody(t, resp, data); p.Code != apigen.ProblemCodeUnauthenticated {
+			t.Errorf("%s problem=%+v", tc.name, p)
+		}
+		s235NoLeak(t, data, tokenA, tokenB, bootA.PersonID, bootB.PersonID)
+	}
+	var enrolledA, enrolledB int
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.credentials WHERE org_id='acme'`).Scan(&enrolledA); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.credentials WHERE org_id='beta'`).Scan(&enrolledB); err != nil {
+		t.Fatal(err)
+	}
+	if enrolledA != 0 || enrolledB != 0 {
+		t.Errorf("credentials after cross-challenge refusals acme=%d beta=%d, want 0/0", enrolledA, enrolledB)
+	}
+
+	// Acme enrolls its own key.
+	resp, data = post("/v1/enroll/register", registerBody(tokenA, redeemA.ChallengeId, regA), nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("acme own register status=%d body=%s", resp.StatusCode, data)
+	}
+
+	// Beta cannot enroll acme's credential id (409 conflict over HTTP), and
+	// its own invite/challenge remain usable for beta's distinct key.
+	acmeCredID := base64.RawURLEncoding.EncodeToString(regA.CredentialID)
+	dupAuth, err := webauthntest.New(webauthntest.Options{CredentialID: regA.CredentialID, UV: true, UP: true, CounterStep: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dupReg, err := dupAuth.MakeCredential(redeemB.Options.RpId, s235BetaOrigin, challengeB, handleB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, data = post("/v1/enroll/register", registerBody(tokenB, redeemB.ChallengeId, dupReg), nil)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("beta duplicate acme credential register status=%d body=%s, want 409", resp.StatusCode, data)
+	}
+	if p := decodeProblemBody(t, resp, data); p.Code != apigen.ProblemCodeConflict {
+		t.Errorf("duplicate credential problem=%+v", p)
+	}
+	s235NoLeak(t, data, tokenA, tokenB)
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.credentials WHERE org_id='beta'`).Scan(&enrolledB); err != nil {
+		t.Fatal(err)
+	}
+	if enrolledB != 0 {
+		t.Errorf("beta credentials after duplicate refusal = %d, want 0", enrolledB)
+	}
+
+	// Beta then enrolls its own distinct key with the same invite/challenge.
+	resp, data = post("/v1/enroll/register", registerBody(tokenB, redeemB.ChallengeId, regB), nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("beta own register status=%d body=%s", resp.StatusCode, data)
+	}
+	betaCredID := base64.RawURLEncoding.EncodeToString(regB.CredentialID)
+	var crossA, crossB, totalA, totalB int
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.credentials WHERE org_id='acme' AND credential_id=$1`, betaCredID).Scan(&crossA); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.credentials WHERE org_id='beta' AND credential_id=$1`, acmeCredID).Scan(&crossB); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.credentials WHERE org_id='acme'`).Scan(&totalA); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.credentials WHERE org_id='beta'`).Scan(&totalB); err != nil {
+		t.Fatal(err)
+	}
+	if crossA != 0 || crossB != 0 || totalA != 1 || totalB != 1 {
+		t.Errorf("credentials total acme=%d beta=%d cross acme/beta=%d/%d, want 1/1 and 0/0", totalA, totalB, crossA, crossB)
+	}
 }

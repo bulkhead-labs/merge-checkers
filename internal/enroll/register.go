@@ -258,6 +258,13 @@ func (s *Service) FinishEnroll(ctx context.Context, in RegisterInput) (apigen.En
 		Scan(&headSeq, &headHash, &headWriter); err != nil {
 		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: lock head: %w", err)
 	}
+	// Credential ids are install-wide, so two orgs enrolling the same id
+	// concurrently could both pass the check below when serialized only by
+	// their separate org head locks. Serialize on a transaction advisory lock
+	// keyed by credential id before reading any credential rows.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('mc_enroll_credential:' || $1, 0))`, in.CredentialID); err != nil {
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: lock credential id: %w", err)
+	}
 	qw := queries.New(tx)
 	invRow, err := qw.GetEnrollInviteByTokenHash(ctx, inv.TokenHash)
 	if err != nil {
