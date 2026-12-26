@@ -219,13 +219,11 @@ read in v0.1; their payloads, verification and projections are specified in
 [`proposal-events.md`](proposal-events.md).
 
 The flow appends these facts through `mc_app`, except that the worker writes
-`run.recorded` and `verdict.recorded` as `mc_worker`; the signer never loads
-`decision.opened`, `pr.input`, `decision.recorded` or the release facts, but
-it does load `run.recorded`/`verdict.recorded` through the same verified
-loaders (accepting both `mc_worker` and `mc_app` writers). They carry the
-projections (runs, decisions and verdicts) and the transactional outbox
-arguments. Every row follows the same row checks and strict envelope rules as
-the facts above.
+`run.recorded` as `mc_worker`; the signer never loads the facts in this
+section. (`verdict.recorded`, specified above, is signer-read and may be
+written by either role.) They carry the projections (runs, decisions and
+verdicts) and the transactional outbox arguments. Every row follows the same
+row checks and strict envelope rules as the facts above.
 
 ### `decision.opened`
 

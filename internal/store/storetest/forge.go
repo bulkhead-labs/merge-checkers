@@ -17,7 +17,8 @@ import (
 // builds rows that the writer/type trigger would refuse (for example a
 // policy.version written by mc_worker) so loaders and projectors can be tested
 // against rows that already exist in a log. The caller's org head advances to
-// the new chain, and triggers are restored before AppendForged returns.
+// the new chain, and the events and event_heads triggers (all ENABLE ALWAYS)
+// are restored to ENABLE ALWAYS before AppendForged returns.
 func AppendForged(ctx context.Context, admin *pgxpool.Pool, org, writer string, drafts ...events.Draft) ([]events.Event, error) {
 	if admin == nil {
 		return nil, fmt.Errorf("storetest: admin pool is required")
@@ -100,8 +101,11 @@ func AppendForged(ctx context.Context, admin *pgxpool.Pool, org, writer string, 
 		return nil, fmt.Errorf("storetest: forge update head: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
-		ALTER TABLE public.events ENABLE TRIGGER ALL;
-		ALTER TABLE public.event_heads ENABLE TRIGGER ALL;`); err != nil {
+		ALTER TABLE public.events ENABLE ALWAYS TRIGGER events_before_insert;
+		ALTER TABLE public.events ENABLE ALWAYS TRIGGER events_refuse_update_delete;
+		ALTER TABLE public.events ENABLE ALWAYS TRIGGER events_refuse_truncate;
+		ALTER TABLE public.event_heads ENABLE ALWAYS TRIGGER event_heads_guard_update_delete;
+		ALTER TABLE public.event_heads ENABLE ALWAYS TRIGGER event_heads_guard_truncate;`); err != nil {
 		return nil, fmt.Errorf("storetest: restore event triggers: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
