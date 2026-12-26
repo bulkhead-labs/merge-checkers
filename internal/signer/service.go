@@ -22,10 +22,14 @@ const CheckName = "merge-checkers"
 
 // Service answers mint-read-token and settle.
 type Service struct {
-	pool     *pgxpool.Pool
-	app      *gh.AppClient
-	verifier ReleaseVerifier
-	locks    lockSet
+	pool       *pgxpool.Pool
+	app        *gh.AppClient
+	verifier   ReleaseVerifier
+	locks      lockSet
+	unrecorded struct {
+		mu    sync.Mutex
+		heads map[string]bool
+	}
 }
 
 // NewService builds a signer service. verifier nil uses WebAuthnVerifier.
@@ -94,6 +98,31 @@ func (l *lockSet) lock(key string) func() {
 		}
 		l.mu.Unlock()
 	}
+}
+
+// markUnrecordedPost remembers that a check run was posted on the head but
+// the signer.settled event recording it was not appended. The idempotency
+// guard is skipped for such a head until a post is recorded, so a later
+// recompute cannot leave GitHub showing the unrecorded post.
+func (s *Service) markUnrecordedPost(org, repo, head string) {
+	s.unrecorded.mu.Lock()
+	if s.unrecorded.heads == nil {
+		s.unrecorded.heads = map[string]bool{}
+	}
+	s.unrecorded.heads[org+"\x00"+repo+"\x00"+head] = true
+	s.unrecorded.mu.Unlock()
+}
+
+func (s *Service) clearUnrecordedPost(org, repo, head string) {
+	s.unrecorded.mu.Lock()
+	delete(s.unrecorded.heads, org+"\x00"+repo+"\x00"+head)
+	s.unrecorded.mu.Unlock()
+}
+
+func (s *Service) hasUnrecordedPost(org, repo, head string) bool {
+	s.unrecorded.mu.Lock()
+	defer s.unrecorded.mu.Unlock()
+	return s.unrecorded.heads[org+"\x00"+repo+"\x00"+head]
 }
 
 // checkRunResult is one posted check run.

@@ -3,8 +3,10 @@ package flow_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/prinput"
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
 	"github.com/bulkhead-labs/merge-checkers/internal/release"
+	"github.com/bulkhead-labs/merge-checkers/internal/signer"
 )
 
 func pendingStateStrings() []string {
@@ -1111,5 +1114,227 @@ func TestS_181_SettleRecoveryUsesLatestSettlement(t *testing.T) {
 	}
 	if got := activeJobs(t, e, flow.KindSettle, `args->>'decision_id'=$1 AND args->>'passes'='true'`, decisionID); got != 1 {
 		t.Errorf("active settle jobs after repeated sweep = %d, want 1", got)
+	}
+}
+
+// TestS_181_OpenBurstOnFourConnectionPool covers B5: a burst of decision.open
+// jobs on a 4-connection pool must not deadlock by taking a second connection
+// for the manifest blob while holding the org head lock. Real River workers
+// process 12 opens on a MaxConns=4 app pool and all decisions must open
+// quickly (the old second-connection read stalled until the 1-minute job
+// timeout).
+func TestS_181_OpenBurstOnFourConnectionPool(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, flowOptions{startQueues: false, noRuleset: true, appMaxConns: 4})
+	const prs = 12
+	for i := 0; i < prs; i++ {
+		e.createPR(map[string]any{fmt.Sprintf("docs/burst-%d.md", i): "a\n"}, fmt.Sprintf("burst %d", i))
+	}
+	e.waitEvents("all pr inputs", func(evs []eventRow) bool {
+		n := 0
+		for _, ev := range evs {
+			if ev.Type == facts.TypePRInput {
+				n++
+			}
+		}
+		return n == prs
+	})
+	e.waitUntil("queued decision.open jobs", func() bool {
+		return e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1 AND state::text = ANY($2::text[])`,
+			flow.KindDecisionOpen, pendingStateStrings()) == prs
+	})
+
+	queueCtx, cancel := context.WithCancel(ctx)
+	workers := river.NewWorkers()
+	river.AddWorker(workers, &flow.OpenWorker{Svc: e.flowSvc})
+	client, err := queue.NewClient(e.appPool, queue.Config{
+		Queues:            map[string]river.QueueConfig{queue.QueueDecide: {MaxWorkers: 4}},
+		Workers:           workers,
+		RetryDelay:        20 * time.Millisecond,
+		MaxRetryDelay:     100 * time.Millisecond,
+		FetchPollInterval: 10 * time.Millisecond,
+	})
+	if err != nil {
+		cancel()
+		t.Fatalf("decide queue: %v", err)
+	}
+	if err := client.Start(queueCtx); err != nil {
+		cancel()
+		t.Fatalf("start decide queue: %v", err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stopCancel()
+		_ = client.Stop(stopCtx)
+	})
+
+	start := time.Now()
+	deadline := start.Add(15 * time.Second)
+	for {
+		opened := e.count(`SELECT count(*) FROM public.events WHERE type=$1`, facts.TypeDecisionOpened)
+		if opened == prs {
+			break
+		}
+		if time.Now().After(deadline) {
+			active := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1 AND state::text = ANY($2::text[])`,
+				flow.KindDecisionOpen, pendingStateStrings())
+			t.Fatalf("opened decisions = %d/%d after %s (active decision.open jobs %d): decision.open stalled on the 4-connection pool", opened, prs, time.Since(start), active)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Errorf("opening %d decisions on a 4-connection pool took %s, want well under 10s", prs, elapsed)
+	}
+	if n := e.count(`SELECT count(*) FROM public.decisions`); n != prs {
+		t.Errorf("decisions = %d, want %d", n, prs)
+	}
+	if n := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1 AND state='completed'`, flow.KindDecisionOpen); n != prs {
+		t.Errorf("completed decision.open jobs = %d, want %d", n, prs)
+	}
+}
+
+// TestS_181_ExpiredReleaseDoesNotReenqueueSettle covers N1: a release that
+// expires before its settle runs makes the signer record a held settlement for
+// a decision.recorded that still has passes=true. The sweep must not enqueue
+// settle for it every minute because recomputing from current facts can no
+// longer produce passes=true.
+func TestS_181_ExpiredReleaseDoesNotReenqueueSettle(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, flowOptions{startQueues: false})
+	people := seedFlowKeyPeople(t, e, 1)
+	flowSeedPersonPolicy(t, e, people, nil)
+	pr, head, _ := createWorkflowPR(t, e, "expired release before settle")
+	e.waitEvents("pr input", func(evs []eventRow) bool { return hasEvent(evs, facts.TypePRInput) })
+	if err := e.flowSvc.Open(ctx, flow.DecisionOpenArgs{Org: e.org, Repo: e.repo, PR: int64(pr)}); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	decisionID := decisionIDForPR(t, e, pr)
+	stop := startChecksOnly(t, e, 20*time.Millisecond)
+	e.waitUntil("verdict recorded", func() bool {
+		return e.count(`SELECT count(*) FROM public.events WHERE type=$1 AND subject=$2`, facts.TypeVerdictRecorded, decisionID) > 0
+	})
+	stop()
+	if err := e.flowSvc.Combine(ctx, flow.DecisionCombineArgs{Org: e.org, DecisionID: decisionID}); err != nil {
+		t.Fatalf("held Combine: %v", err)
+	}
+	d := loadFlowDecision(t, e, decisionID)
+	settleReq := signer.SettleRequest{
+		Org: d.Org, Repo: d.Repo, PR: d.PR, Head: d.Head, Base: d.Base,
+		PolicyHash: d.PolicyHash, DecisionID: d.ID,
+	}
+	if _, err := e.signerClient.Settle(ctx, settleReq); err != nil {
+		t.Fatalf("held settle: %v", err)
+	}
+
+	now := time.Now().UTC()
+	signedAt := time.Unix(now.Unix(), 0).UTC()
+	nonce, err := release.NewNonce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expires := signedAt.Unix() + 3
+	_, action := seedFlowReleaseRequest(t, e, d, nonce, expires, now)
+	seedFlowReleaseApproval(t, e, people[0], action, signedAt)
+	if err := e.flowSvc.Combine(ctx, flow.DecisionCombineArgs{Org: e.org, DecisionID: decisionID}); err != nil {
+		t.Fatalf("release Combine: %v", err)
+	}
+	if n := e.count(`SELECT count(*) FROM public.events WHERE type=$1 AND subject=$2 AND (convert_from(body, 'UTF8') LIKE '%"passes":true%')`,
+		facts.TypeDecisionRecorded, decisionID); n != 1 {
+		t.Fatalf("released decision.recorded = %d, want 1", n)
+	}
+	var settleID int64
+	if err := e.adminPool.QueryRow(ctx, `SELECT id FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2 AND args->>'passes'='true'`,
+		flow.KindSettle, decisionID).Scan(&settleID); err != nil {
+		t.Fatalf("released settle job: %v", err)
+	}
+	// The release expires before that settle job runs.
+	discardRiverJob(t, e, settleID)
+	if wait := time.Until(time.Unix(expires+1, 0)); wait > 0 {
+		time.Sleep(wait)
+	}
+	// A late settle now records the held (failure) settlement for the still
+	// passes=true decision.recorded.
+	if _, err := e.signerClient.Settle(ctx, settleReq); err != nil {
+		t.Fatalf("late settle: %v", err)
+	}
+	if n := e.count(`SELECT count(*) FROM public.events WHERE type=$1 AND subject=$2`, facts.TypeSignerSettled, decisionID); n != 2 {
+		t.Fatalf("signer.settled = %d, want 2 (held + late held)", n)
+	}
+	if n := len(e.runs(head, true)); n != 2 {
+		t.Fatalf("check runs = %d, want 2 (no success)", n)
+	}
+
+	settleJobsBefore := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2`, flow.KindSettle, decisionID)
+	eventsBefore := e.decisionEventCounts(decisionID)
+	runsBefore := len(e.runs(head, true))
+	for i := 0; i < 5; i++ {
+		if err := e.flowSvc.RunSweep(ctx); err != nil {
+			t.Fatalf("sweep %d: %v", i+1, err)
+		}
+	}
+	if got := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2`, flow.KindSettle, decisionID); got != settleJobsBefore {
+		t.Errorf("settle job rows after 5 sweeps with expired release = %d, want %d (no repeated re-enqueue)", got, settleJobsBefore)
+	}
+	if got := e.decisionEventCounts(decisionID); fmt.Sprint(got) != fmt.Sprint(eventsBefore) {
+		t.Errorf("event counts after 5 sweeps = %v, want %v", got, eventsBefore)
+	}
+	if got := len(e.runs(head, true)); got != runsBefore {
+		t.Errorf("check runs after 5 sweeps = %d, want %d", got, runsBefore)
+	}
+}
+
+// TestS_181_SweepPhaseBudgetReportsErrors covers N3: a phase that exhausts
+// its time budget must report an error (including row errors already
+// collected) instead of returning silently.
+func TestS_181_SweepPhaseBudgetReportsErrors(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, flowOptions{startQueues: false, noRuleset: true, sweepPhaseTimeout: time.Second})
+	pr, _, _ := e.createPR(map[string]any{"docs/a.md": "a\n"}, "sweep phase budget")
+	e.waitEvents("pr input", func(evs []eventRow) bool { return hasEvent(evs, facts.TypePRInput) })
+	if err := e.flowSvc.Open(ctx, flow.DecisionOpenArgs{Org: e.org, Repo: e.repo, PR: int64(pr)}); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	decisionID := decisionIDForPR(t, e, pr)
+	stop := startChecksOnly(t, e, 20*time.Millisecond)
+	e.waitUntil("verdict recorded", func() bool {
+		return e.count(`SELECT count(*) FROM public.events WHERE type=$1 AND subject=$2`, facts.TypeVerdictRecorded, decisionID) > 0
+	})
+	stop()
+	if err := e.flowSvc.Combine(ctx, flow.DecisionCombineArgs{Org: e.org, DecisionID: decisionID}); err != nil {
+		t.Fatalf("Combine: %v", err)
+	}
+	var settleID int64
+	if err := e.adminPool.QueryRow(ctx, `SELECT id FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2`,
+		flow.KindSettle, decisionID).Scan(&settleID); err != nil {
+		t.Fatal(err)
+	}
+	discardRiverJob(t, e, settleID)
+
+	lockTx, err := e.adminPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lockTx.Rollback(context.Background())
+	var locked string
+	if err := lockTx.QueryRow(ctx, `SELECT decision_id FROM public.decisions WHERE org_id=$1 AND decision_id=$2 FOR UPDATE`,
+		e.org, decisionID).Scan(&locked); err != nil {
+		t.Fatalf("lock decision row: %v", err)
+	}
+	err = e.flowSvc.RunSweep(ctx)
+	if err == nil {
+		t.Fatal("RunSweep with blocked settle phase returned nil, want a budget-exhausted error")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("RunSweep error = %v, want context.DeadlineExceeded", err)
+	}
+	for _, want := range []string{"settle budget exhausted", "lock decision"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("RunSweep error = %v, missing %q", err, want)
+		}
+	}
+	if got := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2 AND state::text = ANY($3::text[])`,
+		flow.KindSettle, decisionID, pendingStateStrings()); got != 0 {
+		t.Errorf("active settle jobs after timed-out phase = %d, want 0", got)
 	}
 }

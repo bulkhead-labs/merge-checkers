@@ -17,10 +17,11 @@ const (
 
 // DefaultFlowMaxAttempts is the attempt budget for critical flow jobs
 // (decision.open, decision.combine and settle). With the queue's bounded
-// exponential backoff (1s doubling to 5m) this covers over an hour of
-// unavailability before the job is discarded; the periodic recovery sweep
-// re-enqueues any discarded work because uniqueness is over pending states
-// only. check.run intentionally keeps its one-infrastructure-retry budget.
+// exponential backoff (1s doubling to 5m) the 19 retry delays add up to about
+// 58.5 minutes (1+2+...+256s plus 10 x 300s), plus attempt time, before the
+// job is discarded; the periodic recovery sweep re-enqueues any discarded work
+// because uniqueness is over pending states only. check.run intentionally
+// keeps its one-infrastructure-retry budget.
 const DefaultFlowMaxAttempts = 20
 
 // DecisionOpenArgs opens a decision for the latest snapshot and policy of a

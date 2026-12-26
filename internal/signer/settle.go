@@ -150,24 +150,29 @@ func (s *Service) Settle(ctx context.Context, req SettleRequest) (SettleResponse
 	// A retry or recovery sweep can re-send a settle for facts whose current
 	// conclusion is already the latest signer.settled at or after the latest
 	// decision.recorded. Return that settlement instead of posting a duplicate
-	// GitHub check run or appending a duplicate signer.settled event.
-	if existing, ok := s.existingCurrentSettlement(ctx, req.Org, req.DecisionID, desired); ok {
-		return SettleResponse{
-			DecisionID: req.DecisionID,
-			Conclusion: existing.Conclusion,
-			CheckRunID: existing.CheckRunID,
-			Reasons:    append([]engine.Reason(nil), existing.Reasons...),
-		}, nil
+	// GitHub check run or appending a duplicate signer.settled event, unless
+	// this process posted a check run on the head and failed to record it.
+	if !s.hasUnrecordedPost(req.Org, req.Repo, req.Head) {
+		if existing, ok := s.existingCurrentSettlement(ctx, req.Org, req.DecisionID, desired); ok {
+			return SettleResponse{
+				DecisionID: req.DecisionID,
+				Conclusion: existing.Conclusion,
+				CheckRunID: existing.CheckRunID,
+				Reasons:    append([]engine.Reason(nil), existing.Reasons...),
+			}, nil
+		}
 	}
 	run, err := s.postCheckRun(ctx, req, conclusion, title, checkSummary(req.DecisionID, d.Reasons))
 	if err != nil {
 		return SettleResponse{}, mapGitHubError("post check run", err)
 	}
+	s.markUnrecordedPost(req.Org, req.Repo, req.Head)
 	settled := desired
 	settled.CheckRunID = run.ID
 	if err := s.appendSettled(ctx, req.Org, settled); err != nil {
 		return SettleResponse{}, newAPIError(500, "recompute_error", "recording signer.settled failed")
 	}
+	s.clearUnrecordedPost(req.Org, req.Repo, req.Head)
 	return SettleResponse{
 		DecisionID: req.DecisionID,
 		Conclusion: conclusion,
@@ -194,18 +199,25 @@ func (s *Service) failClosed(ctx context.Context, req SettleRequest, detail stri
 		Conclusion: "failure",
 		Reasons:    reasons,
 	}
-	if _, ok := s.existingCurrentSettlement(ctx, req.Org, req.DecisionID, desired); ok {
-		return newAPIError(500, "recompute_error", detail)
+	if !s.hasUnrecordedPost(req.Org, req.Repo, req.Head) {
+		if _, ok := s.existingCurrentSettlement(ctx, req.Org, req.DecisionID, desired); ok {
+			return newAPIError(500, "recompute_error", detail)
+		}
 	}
 	run, err := s.postCheckRun(ctx, req, "failure", "Error", checkSummary(req.DecisionID, reasons))
 	if err != nil {
 		return mapGitHubError("post check run", err)
 	}
+	s.markUnrecordedPost(req.Org, req.Repo, req.Head)
 	settled := desired
 	settled.CheckRunID = run.ID
 	// Recording the settled fact is best effort when loading failed; the
-	// failure check run is already posted and this returns recompute_error.
-	_ = s.appendSettled(ctx, req.Org, settled)
+	// failure check run is already posted and this returns recompute_error. If
+	// recording fails the head stays marked unrecorded so the next settle
+	// re-posts instead of trusting an older settlement.
+	if err := s.appendSettled(ctx, req.Org, settled); err == nil {
+		s.clearUnrecordedPost(req.Org, req.Repo, req.Head)
+	}
 	return newAPIError(500, "recompute_error", detail)
 }
 

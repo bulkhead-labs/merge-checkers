@@ -130,7 +130,7 @@ func (s *Service) open(ctx context.Context, args DecisionOpenArgs, complete comp
 
 	class := changeclass.Classify(policy, snap)
 	checks := policyCheckIDs(policy)
-	built, err := s.inputBuiltForPolicy(ctx, args.Org, in.InputHash, policyHash)
+	built, err := s.inputBuiltForPolicy(ctx, tx, args.Org, in.InputHash, policyHash)
 	if err != nil {
 		return err
 	}

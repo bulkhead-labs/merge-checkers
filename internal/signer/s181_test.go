@@ -3,8 +3,12 @@ package signer
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
@@ -121,5 +125,101 @@ func TestS_181_FailClosedSettleIsIdempotentForCurrentFacts(t *testing.T) {
 	}
 	if got := s57EventCount(t, env, facts.TypeSignerSettled); got != beforeEvents+1 {
 		t.Errorf("signer.settled events = %d, want %d", got, beforeEvents+1)
+	}
+}
+
+type failOnceVerifier struct {
+	fail atomic.Bool
+}
+
+func (v *failOnceVerifier) VerifyReleases(ctx context.Context, tx pgx.Tx, org, decisionID string, records []facts.ReleaseRecord) ([]engine.Release, error) {
+	if v.fail.CompareAndSwap(true, false) {
+		return nil, errors.New("injected verification failure")
+	}
+	return WebAuthnVerifier{}.VerifyReleases(ctx, tx, org, decisionID, records)
+}
+
+// TestS_181_UnrecordedPostRepostsOnNextSettle covers N2: if a fail-closed
+// settle posts a failure check run but recording signer.settled also fails,
+// the next settle must not trust the older matching success settlement and
+// leave GitHub showing failure; it re-posts success and records it.
+func TestS_181_UnrecordedPostRepostsOnNextSettle(t *testing.T) {
+	env := newTestEnv(t, nil)
+	p := basePolicy()
+	env.seedPolicy(p)
+	k, id := decisionFor(p, "app", 1, env.head, env.base)
+	env.seedSnapshot(defaultSnapshot("app", 1, env.head, env.base))
+	env.seedVerdicts(id, makeVerdict(id, "review", engine.VerdictPass, 100))
+	req := settleReq(k, id, 1)
+	ctx := context.Background()
+
+	first, apiErr := env.httpClient.Settle(ctx, req)
+	if apiErr != nil {
+		t.Fatalf("first settle: %v", apiErr)
+	}
+	if first.Conclusion != "success" {
+		t.Fatalf("first settle conclusion = %q, want success", first.Conclusion)
+	}
+	if got := s57EventCount(t, env, facts.TypeSignerSettled); got != 1 {
+		t.Fatalf("signer.settled events = %d, want 1", got)
+	}
+	if runs := env.runs(env.head, true); len(runs) != 1 || runs[0].GetConclusion() != "success" {
+		t.Fatalf("check runs = %d, want 1 success", len(runs))
+	}
+
+	// A one-off verification failure triggers the fail-closed failure post.
+	v := &failOnceVerifier{}
+	v.fail.Store(true)
+	env.service.verifier = v
+	if _, err := env.adminPool.Exec(ctx, `REVOKE INSERT ON TABLE public.events FROM mc_signer`); err != nil {
+		t.Fatalf("revoke signer insert: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = env.adminPool.Exec(context.Background(), `GRANT SELECT, INSERT ON TABLE public.events TO mc_signer`)
+	})
+	if _, err := env.httpClient.Settle(ctx, req); err == nil {
+		t.Fatal("fail-closed settle succeeded, want recompute_error")
+	} else if apiErr := asAPIError(t, err); apiErr.Code != "recompute_error" {
+		t.Fatalf("fail-closed settle error = %v, want recompute_error", apiErr)
+	}
+	runs := env.runs(env.head, true)
+	if len(runs) != 2 || env.latestRun(env.head).GetConclusion() != "failure" {
+		t.Fatalf("check runs after unrecorded failure post = %d (latest %v), want 2 with latest failure", len(runs), env.latestRun(env.head).GetConclusion())
+	}
+	if got := s57EventCount(t, env, facts.TypeSignerSettled); got != 1 {
+		t.Fatalf("signer.settled events after failed append = %d, want 1 (failure post was not recorded)", got)
+	}
+
+	if _, err := env.adminPool.Exec(ctx, `GRANT SELECT, INSERT ON TABLE public.events TO mc_signer`); err != nil {
+		t.Fatalf("restore signer insert: %v", err)
+	}
+	third, apiErr := env.httpClient.Settle(ctx, req)
+	if apiErr != nil {
+		t.Fatalf("settle after recording restored: %v", apiErr)
+	}
+	if third.Conclusion != "success" {
+		t.Fatalf("settle after recording restored conclusion = %q, want success", third.Conclusion)
+	}
+	runs = env.runs(env.head, true)
+	if len(runs) != 3 || env.latestRun(env.head).GetConclusion() != "success" {
+		t.Fatalf("check runs after re-post = %d (latest %v), want 3 with latest success", len(runs), env.latestRun(env.head).GetConclusion())
+	}
+	if got := s57EventCount(t, env, facts.TypeSignerSettled); got != 2 {
+		t.Fatalf("signer.settled events after re-post = %d, want 2", got)
+	}
+
+	// Once the post is recorded again, the idempotency guard resumes.
+	fourth, apiErr := env.httpClient.Settle(ctx, req)
+	if apiErr != nil {
+		t.Fatalf("follow-up settle: %v", apiErr)
+	}
+	if fourth.CheckRunID != third.CheckRunID {
+		t.Errorf("follow-up settle check_run_id = %d, want %d", fourth.CheckRunID, third.CheckRunID)
+	}
+	if runs := env.runs(env.head, true); len(runs) != 3 {
+		t.Errorf("check runs after idempotent follow-up = %d, want 3", len(runs))
+	}
+	if got := s57EventCount(t, env, facts.TypeSignerSettled); got != 2 {
+		t.Errorf("signer.settled events after idempotent follow-up = %d, want 2", got)
 	}
 }

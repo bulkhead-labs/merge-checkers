@@ -54,15 +54,17 @@ func (w testLogWriter) Write(p []byte) (int, error) {
 }
 
 type flowOptions struct {
-	registry      *checks.Registry
-	modelRunner   checks.ModelRunner
-	runDeadline   time.Duration
-	clock         func() time.Time
-	startQueues   bool
-	noRuleset     bool
-	maxCommits    int
-	retryDelay    time.Duration
-	maxRetryDelay time.Duration
+	registry          *checks.Registry
+	modelRunner       checks.ModelRunner
+	runDeadline       time.Duration
+	clock             func() time.Time
+	startQueues       bool
+	noRuleset         bool
+	maxCommits        int
+	retryDelay        time.Duration
+	maxRetryDelay     time.Duration
+	sweepPhaseTimeout time.Duration
+	appMaxConns       int32
 }
 
 type flowEnv struct {
@@ -158,6 +160,19 @@ func newEnv(t *testing.T, opts flowOptions) *flowEnv {
 		t.Fatalf("NewAppClient: %v", err)
 	}
 	appPool := db.PoolAs(t, store.RoleApp)
+	if opts.appMaxConns > 0 {
+		cfg, err := pgxpool.ParseConfig(db.DSNAs(store.RoleApp))
+		if err != nil {
+			t.Fatalf("parse app pool config: %v", err)
+		}
+		cfg.MaxConns = opts.appMaxConns
+		pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+		if err != nil {
+			t.Fatalf("open bounded app pool: %v", err)
+		}
+		t.Cleanup(pool.Close)
+		appPool = pool
+	}
 	signerPool := db.PoolAs(t, store.RoleSigner)
 	signerSvc, err := signer.NewService(signerPool, appClient, nil)
 	if err != nil {
@@ -187,13 +202,14 @@ func newEnv(t *testing.T, opts flowOptions) *flowEnv {
 	}
 	flowLog := events.NewLog(append(flow.Projectors(), release.Projectors()...)...)
 	flowSvc, err := flow.NewService(flow.Options{
-		Pool:        appPool,
-		Producer:    producer,
-		Log:         flowLog,
-		Blobs:       blobs,
-		Settler:     flowSettler{client: signerClient},
-		Clock:       opts.clock,
-		RunDeadline: opts.runDeadline,
+		Pool:              appPool,
+		Producer:          producer,
+		Log:               flowLog,
+		Blobs:             blobs,
+		Settler:           flowSettler{client: signerClient},
+		Clock:             opts.clock,
+		RunDeadline:       opts.runDeadline,
+		SweepPhaseTimeout: opts.sweepPhaseTimeout,
 	})
 	if err != nil {
 		t.Fatalf("flow.NewService: %v", err)

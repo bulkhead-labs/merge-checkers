@@ -433,7 +433,15 @@ appending another `signer.settled` event. This makes retries and the periodic
 recovery sweep idempotent; after a crash between the check-run post and this
 append, no matching `signer.settled` exists and the retry posts again, and a
 later settlement for another decision on the same head still allows this
-decision to re-post its fail-closed conclusion.
+decision to re-post its fail-closed conclusion. If the append fails after a
+post succeeds (including the fail-closed failure post), the signer remembers
+that org, repository and head for the life of the process and skips this
+guard for that head until a post is recorded, so the next settle re-posts
+rather than leaving GitHub on the unrecorded post while the log shows an
+older settlement; a crash or another signer replica still fails closed to the
+guard. An expired or superseded release approval is omitted from the
+recomputed releases, so a repeated settle for that decision returns the
+existing held settlement without posting or appending again.
 
 ## Staleness
 

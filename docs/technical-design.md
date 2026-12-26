@@ -400,7 +400,9 @@ posts a pass only for a decision it recomputes itself.
     the org only, never secrets, outcomes or snapshots. Critical flow jobs
     (`decision.open`, `decision.combine`, `settle`) allow 20 attempts with the
     queue's bounded exponential backoff (1s base doubling to a 5-minute cap);
-    `check.run` keeps its 2-attempt budget. Their River uniqueness is by args
+    `check.run` keeps its 2-attempt budget. For the 20-attempt plans the 19
+    retry delays add up to about 58.5 minutes (511s plus 10 x 300s), plus
+    attempt time, before discard. Their River uniqueness is by args
     over pending states only (`available`, `pending`, `running`, `scheduled`,
     `retryable`), so a discarded job can be re-enqueued while duplicate
     pending work still coalesces.
@@ -411,9 +413,11 @@ posts a pass only for a decision it recomputes itself.
     `(org_id, repo, head_sha, base_sha, policy_hash)` refuses a second
     decision for the key. Before opening a new decision it also verifies that
     the manifest blob for the latest `pr.input` was built for the current
-    policy; if the input predates a policy change it records nothing and lets
-    the reconciler re-ingest open PRs for the new policy, so `decision.opened`
-    never pins an input built for an old policy. It inserts one `check.run`
+    policy, reading the blob through the same open transaction (never a second
+    pool connection while holding the org head lock, so a burst of opens on a
+    small pool cannot deadlock); if the input predates a policy change it
+    records nothing and lets the reconciler re-ingest open PRs for the new
+    policy, so `decision.opened` never pins an input built for an old policy. It inserts one `check.run`
     per policy check, unique by args while pending and backed by the
     deterministic run id, the unique `(org_id, decision_id, check_id)` verdict
     row and the worker's completed-verdict no-op, so a discarded check can be
@@ -472,16 +476,31 @@ posts a pass only for a decision it recomputes itself.
     re-enqueues therefore converge on one current check post and event, a
     signer that fails after posting but before recording its fact is still
     retried, and another decision's later settlement on the same head cannot
-    make this decision skip a required fail-closed re-post.
+    make this decision skip a required fail-closed re-post. When a check run
+    is posted but recording its `signer.settled` fails (including the
+    fail-closed path), the signer remembers that org/repo/head for the life
+    of the process and skips the idempotency guard for that head until a post
+    is recorded, so the next settle re-posts instead of leaving GitHub on the
+    unrecorded failure while the log still shows an older success. A signer
+    process crash between that post and the failed append, or a retry served
+    by another signer replica, still falls back to the guard and fails closed
+    (two faults are required to reach it).
   - **`runs.sweep`** runs every minute in serve as the flow recovery sweep.
     Each phase (`decision.open`, unrecorded, settle, release combine) has its
     own 10-second budget inside the sweep job's 1-minute timeout so a slow
-    phase cannot starve later phases; work not reached waits for the next
-    sweep. Candidate queries are keyset-paged in 100-row batches (batching
-    bounds rows per query, while the phase budget bounds elapsed work); each
-    decision is locked and re-checked in its own transaction, errors are
-    joined so one failure does not stop later rows or orgs, and every enqueue
-    is idempotent through pending-state uniqueness. The sweep only selects
+    phase cannot starve later phases. A phase that exhausts its budget returns
+    an error that joins any row errors already collected, so the sweep job
+    reports/logs it instead of failing silently, and later phases still run;
+    the next sweep restarts that phase from the beginning and re-scans the
+    candidates (already-recovered work is skipped by idempotency), so a
+    persistently slow phase is visible on every sweep. Candidate queries are
+    keyset-paged in 100-row batches (batching bounds rows per query, while the
+    phase budget bounds elapsed work); each decision is locked and re-checked
+    in its own transaction, errors are joined so one failure does not stop
+    later rows or orgs, and every enqueue is idempotent through pending-state
+    uniqueness. Blob reads and writes under a transaction (manifest checks in
+    `decision.open` and open recovery, and the `run_lost` output blob in the
+    sweep) go through that same transaction. The sweep only selects
     decisions whose policy, head and base are still current (matching
     `facts.LoadInput`) and re-checks that under the row lock, so superseded
     decisions are skipped and repeated sweeps add no jobs for them:
@@ -500,7 +519,14 @@ posts a pass only for a decision it recomputes itself.
       `run.recorded`) and a combine;
     - a current recorded decision whose latest `signer.settled` at or after
       the latest `decision.recorded` is missing or has the other `passes`
-      value gets `settle` re-enqueued; and
+      value gets `settle` re-enqueued, unless recomputing from the current
+      facts shows the recorded `passes` can no longer be produced (for
+      example the release approvals that flipped it to pass have all expired
+      or been superseded by an action that no longer reaches quorum, so the
+      signer would answer held again); in that case the sweep skips the
+      decision until a fresh approval triggers combine or a new push/policy
+      changes the key, instead of re-enqueueing a terminal no-op every
+      minute; and
     - a current recorded decision with a `release.recorded` event after its
       latest `decision.recorded` whose release combine never completed (for
       example a discarded `release:<seq>` job) gets a recovery
@@ -3743,6 +3769,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-26 | PR #186 second review-round fixes for #181 H3 (review 6511831918, blocking B5 + N1-N5): `internal/flow/util.go` `inputBuiltForPolicy` now reads the `pr.input` manifest through the caller's transaction via new `txBlobStore`/`pgblob.Store.GetTx` (`internal/blob/pgblob/pgblob.go`), and the sweep's `run_lost` output blob uses `pgblob.Store.PutTx`, so no flow path takes a second pool connection while holding the org head lock or a decision row lock (fixes the decision.open burst deadlock on 4-connection pools); `internal/flow/sweep.go` `sweepUnsettledDecision` now skips re-enqueueing `settle` when recomputing from current facts (shared `facts.LoadInput` + `release.Verify` + `engine.Decide`) shows the recorded `passes` can no longer be produced (for example an expired or superseded release approval), so an expired release no longer re-settles every minute; phase budget exhaustion is no longer silent (each phase reports a budget-exhausted error, joins row errors already collected instead of dropping them, and later phases still run; `Options.SweepPhaseTimeout` is test-tunable and docs now say the next sweep restarts and re-scans rather than resuming a cursor); `internal/signer/service.go`/`settle.go` remember org/repo/head whose check post was not recorded after an append failure and skip the idempotency guard for that head until a post is recorded (narrowing the fail-closed failure-vs-success guard hazard), documented with the crash/other-replica residual; `internal/flow/args.go` retry comment corrected to about 58.5 minutes of delay (511s + 10 x 300s) plus attempt time; `internal/repotest/s184_test.go` no longer asserts the newest change-log row is #184/#186, locating the dated #184 row by content instead; docs `docs/technical-design.md` and `docs/spec/decision-events.md` updated; tests add a 12-PR decision.open burst on a 4-connection pool (`internal/flow/s181_test.go`), expired-release sweep no-re-enqueue, sweep phase budget error reporting, and signer unrecorded-post re-post (`internal/signer/s181_test.go`); no new event types, tables, migrations, API/OpenAPI/UI/MCP changes, no bypass/secrets/new deps | PR #186 fresh Opus 5.6 high re-review 6511831918 (REQUEST_CHANGES) B5 decision.open pool deadlock, N1 expired release repeated settle recovery, N2 unrecorded post signer guard, N3 silent sweep phase budget/dropped errors, N4 retry comment accuracy, N5 fragile change-log newest-row assertion; labels `task`,`security` need fresh Opus 5.6 re-review before merge |
 | 2026-12-26 | PR #186 review-round fixes for #181 H3 (review 6511611198, blocking B1-B4 + N1-N7): `internal/queue/retry.go` `ExponentialRetryPolicy.NextRetry` measures each delay from attempt completion (`time.Now`) rather than `AttemptedAt`, so a slow attempt always returns a future retry time, River never falls back to its own `attempt^4` policy (5-minute cap honored) and `MaxAttempts` still discards at the cap; deterministic no-jitter schedule documented; unused `FixedRetryPolicy` and unused `ListSweepCandidates`/`ListVerdictChecks` sqlc queries removed; `internal/flow/sweep.go` selects only decisions whose policy, head and base are current (matching `facts.LoadInput`) with the same check re-run under each row lock, uses the latest `signer.settled` at/after `decision.recorded` (not any earlier matching settlement) for settle recovery and `hasCurrentSettledTx`, and gives each phase (`decision.open`, unrecorded, settle, release combine) its own 10-second budget inside the 1-minute sweep job so a slow phase cannot starve later phases; open recovery requires the latest `pr.input` to be newer than the latest `policy.version` and its manifest `policy_hash` to match the current policy (re-verified under the org head lock before enqueue, and `decision.open` itself now verifies the same manifest policy hash before appending `decision.opened` and otherwise records nothing for the reconciler to re-ingest), so merged PRs plus policy changes and stale-policy inputs produce no new decisions/checks/events and superseded decisions get no repeated jobs; release combine recovery is current-key filtered and documents River completed-job retention; `internal/signer/settle.go` `existingCurrentSettlement` returns the existing settlement only when no later `signer.settled` exists on the same org, repo and head SHA under another decision, so another decision's later success cannot suppress a needed fail-closed failure re-post; docs `docs/technical-design.md` and `docs/spec/decision-events.md` updated (decision.open input-policy guard, signer idempotency head guard, sweep current-key/phase-budget/latest-settlement/retention/jitter/retry-completion semantics); no new event types, tables, migrations, API/OpenAPI/UI/MCP changes, no bypass/secrets/new deps; tests add `internal/queue/s181_test.go` slow-attempt policy/fallback and attempt-cap discard tests, `internal/signer/s181_test.go` same-head other-decision re-post, and `internal/flow/s181_test.go` superseded-decisions repeated-sweep/no-starvation, merged-PR policy change, and open-PR sweep-before-reconciler tests; relation to #187 shared-head check bypass noted in PR (this PR keeps signer guard per-head-aware but does not change release/check semantics for other decisions on a shared head, which #187 addresses) | PR #186 fresh Opus 5.6 high review 6511611198 (REQUEST_CHANGES) B1 superseded decision sweep growth/starvation, B2 policy-change sweep opens merged PRs or stale-policy input, B3 slow-attempt retry falls back to River attempt^4 past 5m cap, B4 signer guard ignores other decisions on the same head; non-blocking N1-N7 (latest settlement, retention, scan cost, jitter doc, outage test gap, dead code, docs accuracy) addressed where sensible; labels `task`,`security` need fresh Opus 5.6 re-review before merge |
 | 2026-12-25 | ghfake PR 1 for #187 (#189, closes #189; refs #187, no closing keyword for #187): `PATCH /repos/{owner}/{repo}/pulls/{pull_number}` now supports `base` for open PRs: resolves the target branch tip in the repo (so retargeting between two branches at the same SHA still updates the base ref) and updates the open PR's `base_ref`/`base_sha` for subsequent reads, file/commit diffs and merge checks; a base ref change runs the same `mergeBase` and `revListRange` history checks as PR creation under the repo lock (refusing the PR's own head branch, a branch at the same commit and unrelated history with 422, leaving the PR and its title untouched with no event); `pull_request.edited` is emitted in-process and as an HMAC-signed webhook with `pull_request.base` at the new ref/sha, `changes.base.ref.from`/`changes.base.sha.from` at the old values and `sender` set to the actor only when the base ref name actually changes, while a same-base PATCH refreshes a stale `base.sha` with no event; rejects an empty, malformed, missing, closed/merged or conflicting duplicate head/base target with 422 and keeps strict unknown-field (422) / unsupported-known-field (501) handling; existing title/body/state edit behavior is unchanged; the pinned GitHub OpenAPI slice is unchanged because `pulls/update` already declares `base`; review round 1 fixes add isolated closed/merged refusal tests (valid non-duplicate target), a different-actor sender test, a partial-inclusion new-base file/commit test and no-event/no-partial-edit assertions on rejected PATCHes; tests `TestS189_PatchBaseBranchAndEditedWebhook`, `TestS189_BaseChangeValidationAndExistingEdits`, `TestS189_BaseChangeRejectsBasesCreateRefuses`, `TestS189_SameBasePatchRefreshesStaleSHAWithoutEvent`, `TestS189_BaseChangeMergeUsesNewBase`; `internal/repotest/s184_test.go` now finds the #184 change-log row instead of requiring it to stay the newest row; `mc-heavy make check` passed (Go 3615 passed, 0 skipped; Vitest 22 files / 182 tests) and `mc-heavy make build` passed; no product/API/OpenAPI/UI/DB/event/signer/migration changes, no new deps/secrets | #187 plan (comment 8081621922) PR 1: decision-free prep so retarget scenarios (`dev -> main`, including same-SHA branches) can be tested in ghfake before the per-base check-name fix; round 1 Opus 5.6 review found PATCH accepted bases create refuses, a same-base PATCH could emit a false `edited` event from a stale closed-PR base SHA, and the closed/merged refusal test was masked by the duplicate check |
 | 2026-12-25 | Phase 1 PR-triggered real-stack e2e CI workflow built (#184, closes #184): new `.github/workflows/e2e.yml` runs `make e2e` on path-filtered pull_request and push-to-main events (`web/**`, `e2e/**`, `api/**`, `db/**`, `internal/webui/**`, `internal/api/**`, `internal/play/**`, `internal/devstack/**`, `internal/ghfake/**`, `cmd/mc/**`, `Makefile`, `.nvmrc`, `.github/workflows/**`, `go.mod`, `go.sum`) plus `workflow_dispatch`; single `e2e` job on ubuntu-latest with a 45-minute cap (30-minute `make e2e` step cap, bounded install steps), `contents: read` only, SHA-pinned actions matching `ci.yml`, concurrency cancelling superseded runs per PR/ref, Node from `.nvmrc`, Go from `go.mod`, Go/Postgres/npm caches shared with `ci.yml`; Playwright Chromium revision 1260 headless shell cached under `~/.cache/ms-playwright` keyed on `e2e/web/package-lock.json` + 1260 and installed with `npx --no-install playwright install --with-deps --only-shell chromium` after `make web-e2e-deps`; job env only `TMPDIR=/var/tmp` (no repository/product/ghfake tokens in env/argv/logs); `make e2e` runs the real-stack M1/M2/S-123 browser flow; upload-artifact (`if: always()`, 14-day retention, `if-no-files-found: ignore`) uploads only explicit allowlisted secret-scanned `.mc/e2e-artifacts/` evidence paths (S-123 evidence/transcript/screenshots and failure stack/ghfake/log/pg/Playwright/SSE/HTTP-trace files; never keys, sealed secrets, control tokens, raw DB or raw Playwright results/traces); new `internal/repotest/s184_test.go` workflow invariants (triggers/paths, permissions, concurrency, pinned SHAs, timeouts, cache alignment, TMPDIR-only env, no secrets/expression injection/`pull_request_target`/schedule, allowlisted artifacts/retention) and existing inventory/docs guards updated; technical-design Status/Build pipeline/Where the work runs/Open items/change log, AGENTS.md and README.md document path filters, expected ~10 minutes warm and 45-minute cap; `make check` stays fast/browser-free; no product/API/OpenAPI/UI/DB/event/signer/engine/Makefile/dependency changes; nightly/live-model/compose runs remain M4/#153; local YAML parse/repotest and `mc-heavy make check` passed (Go 3598 passed, 0 skipped; Vitest 22 files / 182 tests); fresh review pending | #184 Phase 1 (split from #153 after the approved GitHub Actions budget): real-stack browser e2e ran only on the build VM, so PRs touching the UI/web/e2e/API/CLI stack could regress browser flows without Actions coverage; a separate path-filtered, read-only, SHA-pinned, cached and bounded workflow adds PR/main coverage with allowlisted evidence while keeping the required `check` job fast and browser-free and leaving nightly/live-model/compose/gVisor runs in M4/#153 |

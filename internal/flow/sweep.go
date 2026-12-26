@@ -11,10 +11,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/changeclass"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/jcs"
+	"github.com/bulkhead-labs/merge-checkers/internal/release"
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
 
@@ -28,12 +30,15 @@ var liveCheckStates = []string{"available", "pending", "retryable", "running", "
 // decision does not stop or starve later rows or orgs.
 const sweepBatchSize = 100
 
-// sweepPhaseTimeout bounds each recovery phase independently. The sweep job
-// has a one-minute River timeout; without a per-phase budget a slow or large
-// early phase could consume the whole call and the settle and release phases
-// would never run. Work not reached within a phase budget is picked up by the
-// next periodic sweep.
-const sweepPhaseTimeout = 10 * time.Second
+// defaultSweepPhaseTimeout bounds each recovery phase independently. The
+// sweep job has a one-minute River timeout; without a per-phase budget a slow
+// or large early phase could consume the whole call and the settle and release
+// phases would never run. A phase that exhausts its budget returns an error
+// (so the sweep job logs it) and keeps any row errors it already collected;
+// later phases still run. The next sweep starts that phase from the beginning
+// and re-scans (already-recovered work is skipped by idempotency), so a
+// persistently slow phase reports on every sweep instead of failing silently.
+const defaultSweepPhaseTimeout = 10 * time.Second
 
 // SweepWorker is the periodic runs.sweep worker. Despite the historical kind
 // name it is the flow recovery sweep: it records run_lost verdicts after the
@@ -77,15 +82,22 @@ func (s *Service) RunSweep(ctx context.Context) error {
 	cutoff := now.Add(-s.runDeadline)
 	var errs []error
 	phase := func(name string, fn func(context.Context) error) {
-		pctx, cancel := context.WithTimeout(ctx, sweepPhaseTimeout)
+		pctx, cancel := context.WithTimeout(ctx, s.sweepPhaseTimeout)
 		defer cancel()
 		err := fn(pctx)
-		if err == nil {
+		if pctx.Err() != nil && ctx.Err() == nil {
+			// This phase spent its budget. Report it (and any row errors it
+			// collected) instead of dropping it silently; later phases still
+			// run, and the next sweep rescans from the start of the phase.
+			if err == nil {
+				err = pctx.Err()
+			} else {
+				err = errors.Join(err, pctx.Err())
+			}
+			errs = append(errs, fmt.Errorf("flow: recovery sweep %s budget exhausted after %s: %w", name, s.sweepPhaseTimeout, err))
 			return
 		}
-		if ctx.Err() == nil && pctx.Err() != nil {
-			// This phase spent its budget. Later phases still run, and the next
-			// sweep resumes the remaining work.
+		if err == nil {
 			return
 		}
 		errs = append(errs, fmt.Errorf("flow: recovery sweep %s: %w", name, err))
@@ -167,7 +179,7 @@ func (s *Service) sweepMissingDecisionOpens(ctx context.Context) error {
 	var errs []error
 	for {
 		if ctx.Err() != nil {
-			return nil
+			return errors.Join(errs...)
 		}
 		rows, err := s.pool.Query(ctx, listOpenRecoverySQL,
 			cursorOrg, cursorSubject, sweepBatchSize, liveCheckStates, KindDecisionOpen)
@@ -194,7 +206,7 @@ func (s *Service) sweepMissingDecisionOpens(ctx context.Context) error {
 		for _, c := range batch {
 			cursorOrg, cursorSubject = c.Org, c.Subject
 			if ctx.Err() != nil {
-				return nil
+				return errors.Join(errs...)
 			}
 			if err := s.recoverDecisionOpen(ctx, c); err != nil {
 				errs = append(errs, fmt.Errorf("flow: recovery enqueue decision.open %s %s#%d: %w", c.Org, c.Repo, c.PR, err))
@@ -248,7 +260,7 @@ func (s *Service) recoverDecisionOpen(ctx context.Context, c openRecoveryCandida
 	if snap.Head != in.Head || snap.Base != in.Base {
 		return tx.Commit(ctx)
 	}
-	built, err := s.inputBuiltForPolicy(ctx, c.Org, in.InputHash, policyHash)
+	built, err := s.inputBuiltForPolicy(ctx, tx, c.Org, in.InputHash, policyHash)
 	if err != nil {
 		return err
 	}
@@ -326,7 +338,7 @@ func (s *Service) sweepUnrecordedDecisions(ctx context.Context, cutoff, now time
 	var errs []error
 	for {
 		if ctx.Err() != nil {
-			return nil
+			return errors.Join(errs...)
 		}
 		rows, err := s.pool.Query(ctx, listOpenDecisionRecoverySQL, cursorOrg, cursorDecision, sweepBatchSize)
 		if err != nil {
@@ -353,7 +365,7 @@ func (s *Service) sweepUnrecordedDecisions(ctx context.Context, cutoff, now time
 		for _, c := range batch {
 			cursorOrg, cursorDecision = c.OrgID, c.DecisionID
 			if ctx.Err() != nil {
-				return nil
+				return errors.Join(errs...)
 			}
 			if err := s.sweepUnrecordedDecision(ctx, c, cutoff, now); err != nil {
 				errs = append(errs, fmt.Errorf("flow: recovery sweep decision %s/%s: %w", c.OrgID, c.DecisionID, err))
@@ -442,7 +454,7 @@ func (s *Service) sweepUnrecordedDecision(ctx context.Context, cand openDecision
 			if err != nil {
 				return err
 			}
-			digest, err := s.blobs.Put(ctx, row.OrgID, raw)
+			digest, err := s.putBlobTx(ctx, tx, row.OrgID, raw)
 			if err != nil {
 				return fmt.Errorf("flow: sweep store raw output: %w", err)
 			}
@@ -595,7 +607,7 @@ func (s *Service) sweepUnsettledDecisions(ctx context.Context) error {
 	var errs []error
 	for {
 		if ctx.Err() != nil {
-			return nil
+			return errors.Join(errs...)
 		}
 		rows, err := s.pool.Query(ctx, listSettleRecoverySQL,
 			cursorOrg, cursorDecision, sweepBatchSize, liveCheckStates, KindSettle)
@@ -623,7 +635,7 @@ func (s *Service) sweepUnsettledDecisions(ctx context.Context) error {
 		for _, c := range batch {
 			cursorOrg, cursorDecision = c.org, c.decision
 			if ctx.Err() != nil {
-				return nil
+				return errors.Join(errs...)
 			}
 			if err := s.sweepUnsettledDecision(ctx, c.org, c.decision); err != nil {
 				errs = append(errs, fmt.Errorf("flow: recovery sweep settle %s/%s: %w", c.org, c.decision, err))
@@ -681,6 +693,13 @@ func (s *Service) sweepUnsettledDecision(ctx context.Context, org, decisionID st
 	if pending {
 		return tx.Commit(ctx)
 	}
+	canMatch, err := s.recordedPassesRecomputable(ctx, tx, row, recorded.Passes)
+	if err != nil {
+		return err
+	}
+	if !canMatch {
+		return tx.Commit(ctx)
+	}
 	if _, err := s.producer.InsertTx(ctx, tx, SettleArgs{
 		Org:        row.OrgID,
 		Repo:       row.Repo,
@@ -694,6 +713,48 @@ func (s *Service) sweepUnsettledDecision(ctx context.Context, org, decisionID st
 		return fmt.Errorf("flow: sweep enqueue settle: %w", err)
 	}
 	return tx.Commit(ctx)
+}
+
+// recordedPassesRecomputable reports whether recomputing the decision from
+// the current facts could still produce recordedPasses. A release-backed
+// decision.recorded passes:true whose release approvals have all expired (or
+// been superseded by an action that no longer reaches quorum) will always
+// settle as held; re-enqueueing settle every sweep would only repeat a
+// terminal no-op until new facts arrive (a fresh approval triggers combine; a
+// new push or policy changes the key). If recomputation itself fails here,
+// return true and let the signer fail closed as before.
+func (s *Service) recordedPassesRecomputable(ctx context.Context, tx pgx.Tx, row queries.Decision, recordedPasses bool) (bool, error) {
+	req := facts.Request{
+		Org:        row.OrgID,
+		Repo:       row.Repo,
+		PR:         row.Pr,
+		Head:       row.HeadSha,
+		Base:       row.BaseSha,
+		PolicyHash: row.PolicyHash,
+		DecisionID: row.DecisionID,
+	}
+	in, err := facts.LoadInput(ctx, tx, row.OrgID, req)
+	if err != nil {
+		if errors.Is(err, facts.ErrStale) {
+			return false, nil
+		}
+		return true, nil
+	}
+	verified, err := release.Verify(ctx, tx, row.OrgID, row.DecisionID, in.Releases, s.clock())
+	if err != nil {
+		return true, nil
+	}
+	key := engine.Key{
+		Org:        row.OrgID,
+		Repo:       row.Repo,
+		Head:       row.HeadSha,
+		Base:       row.BaseSha,
+		PolicyHash: row.PolicyHash,
+	}
+	class := changeclass.Classify(in.Policy, in.Snapshot)
+	subject := facts.NewSubject(key, row.Pr, class, in.Snapshot)
+	d := engine.Decide(in.Policy, in.Verdicts, verified.Releases, subject)
+	return d.Passes() == recordedPasses, nil
 }
 
 // listReleaseCombineSQL finds current recorded decisions with a release.recorded
@@ -750,7 +811,7 @@ func (s *Service) sweepReleaseCombines(ctx context.Context) error {
 	var errs []error
 	for {
 		if ctx.Err() != nil {
-			return nil
+			return errors.Join(errs...)
 		}
 		rows, err := s.pool.Query(ctx, listReleaseCombineSQL,
 			cursorOrg, cursorDecision, sweepBatchSize, liveCheckStates, KindDecisionCombine)
@@ -778,7 +839,7 @@ func (s *Service) sweepReleaseCombines(ctx context.Context) error {
 		for _, c := range batch {
 			cursorOrg, cursorDecision = c.org, c.decision
 			if ctx.Err() != nil {
-				return nil
+				return errors.Join(errs...)
 			}
 			if err := s.sweepReleaseCombine(ctx, c.org, c.decision); err != nil {
 				errs = append(errs, fmt.Errorf("flow: recovery sweep combine %s/%s: %w", c.org, c.decision, err))
