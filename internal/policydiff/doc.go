@@ -2,12 +2,20 @@
 // classifier.
 //
 // Compare takes two engine policies and returns deterministic, bounded change
-// records. Each record is labelled loosening, tightening or neutral, and a
-// policy change is loosening when any record loosens. Classify takes a base
-// policy, a signed proposal action and (for policy.change) the proposed policy,
-// and reports the overall effect, whether code or a model key moves to a new
-// destination (egress), and whether the change waits out the governance change
-// delay (only a loosening while the base policy gates at least one repo).
+// records. Each record is labelled loosening, tightening or neutral, carries
+// the untruncated before/after byte lengths and whether those values were
+// truncated, and a policy change is loosening when any record loosens. A hash
+// difference with no rule-visible field change still yields a neutral record.
+// Class-path comparisons use pathrule's symmetric prefix matching, enumerate
+// path witnesses, close the (old, new) class transition set under component-wise
+// max for multi-file PRs, and compare each check's rule protected-path coverage
+// (including the legacy ci-workflow-edits fallback) so moving or removing a path
+// cannot silently drop a rule's protection. Classify takes a base policy, a
+// signed proposal action and (for policy.change) the proposed policy, checks
+// both the signed base_policy_hash and policy_hash, and reports the overall
+// effect, whether code or a model key moves to a new destination (egress), and
+// whether the change waits out the governance change delay (only a loosening
+// while the base policy gates at least one repo).
 //
 // The package is pure: it imports only internal/engine and the standard
 // library, performs no I/O, reads no clock and uses no randomness or mutable

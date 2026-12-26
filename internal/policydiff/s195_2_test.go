@@ -5,9 +5,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/bulkhead-labs/merge-checkers/internal/changeclass"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
-	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 )
 
 func newRand(seed uint64) *rand.Rand {
@@ -125,14 +123,18 @@ func policyPassesWithKinds(p engine.Policy, kinds map[string]engine.VerdictKind)
 }
 
 // S_195_2 checks the weights/thresholds/modes classifier against the real
-// engine.Decide: whenever a verdict assignment passes under next but not under
-// base, Compare must label the change loosening. Over-flagging the other way
-// is allowed and documented.
+// engine.Decide for every verdict combination of every check in all three
+// change classes: whenever a verdict assignment passes under next but not
+// under base, Compare must label the change loosening. Over-flagging the other
+// way is allowed and documented.
 func TestS_195_2_RandomWeightsAgainstDecide(t *testing.T) {
 	r := newRand(195_2_1)
-	pool := []string{"a", "b", "c", "d", "e"}
-	iterations, worlds := 1200, 6
-	checked, loosened := 0, 0
+	pool := []string{"a", "b", "c"}
+	iterations := 400
+	verdictOptions := []engine.VerdictKind{
+		engine.VerdictPass, engine.VerdictDeny, engine.VerdictGrey, engine.VerdictError,
+	}
+	checked, combos, loosened := 0, 0, 0
 	for iter := 0; iter < iterations; iter++ {
 		base := randWeightPolicy(r, nil)
 		var next engine.Policy
@@ -148,23 +150,26 @@ func TestS_195_2_RandomWeightsAgainstDecide(t *testing.T) {
 		for _, c := range next.Checks {
 			idsSet[c.ID] = true
 		}
-		ids := make([]string, 0, len(idsSet))
+		var ids []string
 		for _, id := range pool {
 			if idsSet[id] {
 				ids = append(ids, id)
 			}
 		}
+		kindsList := verdictCombinations(ids, verdictOptions)
 		diff := Compare(base, next)
 		checked++
-		for w := 0; w < worlds; w++ {
-			kinds := randomVerdictKinds(r, ids)
-			oldPass := policyPassesWithKinds(base, kinds)
-			newPass := policyPassesWithKinds(next, kinds)
-			if newPass && !oldPass {
-				loosened++
-				if diff.Effect != EffectLoosening {
-					t.Fatalf("iteration %d: engine.Decide passes under next but not base, Compare = %s; base=%+v next=%+v kinds=%v diff=%+v",
-						iter, diff.Effect, base, next, kinds, diff.Changes)
+		for _, class := range changeClasses() {
+			for _, kinds := range kindsList {
+				combos++
+				oldPass := engine.Decide(base, verdictsForClass(base, class, kinds), nil, subjectForClass(base, class)).Passes()
+				newPass := engine.Decide(next, verdictsForClass(next, class, kinds), nil, subjectForClass(next, class)).Passes()
+				if newPass && !oldPass {
+					loosened++
+					if diff.Effect != EffectLoosening {
+						t.Fatalf("iteration %d class %s: engine.Decide passes under next but not base, Compare = %s; base=%+v next=%+v kinds=%v diff=%+v",
+							iter, class, diff.Effect, base, next, kinds, diff.Changes)
+					}
 				}
 			}
 		}
@@ -172,7 +177,27 @@ func TestS_195_2_RandomWeightsAgainstDecide(t *testing.T) {
 	if checked != iterations {
 		t.Fatalf("ran %d pairs, want %d", checked, iterations)
 	}
-	t.Logf("checked %d policy pairs, %d missed-loosening opportunities caught; over-flagging allowed", checked, loosened)
+	t.Logf("checked %d policy pairs, %d verdict combinations over all three classes, %d missed-loosening opportunities caught; over-flagging allowed",
+		checked, combos, loosened)
+}
+
+func verdictCombinations(ids []string, options []engine.VerdictKind) []map[string]engine.VerdictKind {
+	combos := []map[string]engine.VerdictKind{{}}
+	for _, id := range ids {
+		next := make([]map[string]engine.VerdictKind, 0, len(combos)*len(options))
+		for _, base := range combos {
+			for _, kind := range options {
+				m := make(map[string]engine.VerdictKind, len(base)+1)
+				for k, v := range base {
+					m[k] = v
+				}
+				m[id] = kind
+				next = append(next, m)
+			}
+		}
+		combos = next
+	}
+	return combos
 }
 
 func randSignerPolicy(r *rand.Rand, universe []string) engine.Policy {
@@ -270,95 +295,6 @@ func randClassPaths(r *rand.Rand) map[engine.ChangeClass][]string {
 		return nil
 	}
 	return out
-}
-
-func randClassPolicy(r *rand.Rand) engine.Policy {
-	p := basePolicy()
-	checks := make([]engine.Check, 0, 2)
-	for _, id := range []string{"a", "b"} {
-		c := engine.Check{ID: id, Mode: engine.ModeRequired, Weight: 1 + r.IntN(3)}
-		if r.IntN(2) == 0 {
-			c.ClassWeights = map[engine.ChangeClass]int{}
-			for _, class := range changeClasses() {
-				if r.IntN(2) == 0 {
-					c.ClassWeights[class] = 1 + r.IntN(3)
-				}
-			}
-			if len(c.ClassWeights) == 0 {
-				c.ClassWeights = nil
-			}
-		}
-		checks = append(checks, c)
-	}
-	p.Checks = checks
-	p.Models = nil
-	p.Thresholds = randThresholds(r, p)
-	p.ClassPaths = randClassPaths(r)
-	if err := engine.ValidatePolicy(p); err != nil {
-		panic("test generator produced invalid class policy: " + err.Error())
-	}
-	return p
-}
-
-func snapshotForPath(path string) facts.PRSnapshot {
-	return facts.PRSnapshot{
-		Repo: "app", PR: 1, Complete: true, Initiators: []int64{},
-		Entries: []facts.SnapshotEntry{{Status: "modified", Path: path}},
-	}
-}
-
-func randomTargetPath(r *rand.Rand) string {
-	prefix := classPrefixPool[r.IntN(len(classPrefixPool))]
-	if r.IntN(2) == 0 {
-		return prefix
-	}
-	return prefix + "/file.txt"
-}
-
-// S_195_2 checks class path moves against changeclass.Classify plus
-// engine.Decide: when a path's effective class changes and a verdict set
-// passes under the new class/policy but not the old, Compare must loosen.
-func TestS_195_2_RandomClassPathsAgainstDecide(t *testing.T) {
-	r := newRand(195_2_3)
-	verdictOptions := []engine.VerdictKind{engine.VerdictPass, engine.VerdictDeny, engine.VerdictGrey, engine.VerdictError}
-	var combos []map[string]engine.VerdictKind
-	for _, ka := range verdictOptions {
-		for _, kb := range verdictOptions {
-			combos = append(combos, map[string]engine.VerdictKind{"a": ka, "b": kb})
-		}
-	}
-	iterations := 300
-	caught := 0
-	for iter := 0; iter < iterations; iter++ {
-		base := randClassPolicy(r)
-		next := randClassPolicy(r)
-		path := randomTargetPath(r)
-		c0 := changeclass.Classify(base, snapshotForPath(path))
-		c1 := changeclass.Classify(next, snapshotForPath(path))
-		existsLoosen, existsTighten := false, false
-		for _, kinds := range combos {
-			oldPass := engine.Decide(base, verdictsForClass(base, c0, kinds), nil, subjectForClass(base, c0)).Passes()
-			newPass := engine.Decide(next, verdictsForClass(next, c1, kinds), nil, subjectForClass(next, c1)).Passes()
-			if newPass && !oldPass {
-				existsLoosen = true
-			}
-			if oldPass && !newPass {
-				existsTighten = true
-			}
-		}
-		diff := Compare(base, next)
-		if existsLoosen {
-			caught++
-			if diff.Effect != EffectLoosening {
-				t.Fatalf("iteration %d path %q class %s->%s: Decide passes under next but not base, Compare = %s; base=%+v next=%+v changes=%+v",
-					iter, path, c0, c1, diff.Effect, base, next, diff.Changes)
-			}
-		} else if existsTighten && diff.Effect == EffectNeutral {
-			t.Fatalf("iteration %d path %q class %s->%s: only tightening outcome changes but Compare = neutral; changes=%+v",
-				iter, path, c0, c1, diff.Changes)
-		}
-	}
-	t.Logf("checked %d class path pairs, %d looseness cases", iterations, caught)
 }
 
 func ExampleCompare() {

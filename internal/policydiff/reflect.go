@@ -21,6 +21,9 @@ func knownTemplateSet() map[string]bool {
 		"checks.*.weight":                                        true,
 		"checks.*.class_weights":                                 true,
 		"checks.*.kind":                                          true,
+		"checks.*.rule":                                          true,
+		"checks.*.rule.type":                                     true,
+		"checks.*.rule.classes":                                  true,
 		"checks.*.llm":                                           true,
 		"checks.*.llm.prompt":                                    true,
 		"checks.*.llm.model":                                     true,
@@ -64,27 +67,8 @@ func knownTemplateSet() map[string]bool {
 	}
 }
 
-// forwardRuleTemplates are the H4 rule field templates (#197 plan, comment
-// 8083158024) the classifier registers ahead of the engine shape. They are
-// treated as known so compareRules handles them (and a future engine Check.Rule
-// does not fall into the unknown-field loosening path), while the reflection
-// test keeps them matched to the planned RuleCheck shape. Fields beyond these
-// still fail closed as unknown.
-func forwardRuleTemplates() map[string]bool {
-	return map[string]bool{
-		"checks.*.rule":                true,
-		"checks.*.rule.type":           true,
-		"checks.*.rule.classes":        true,
-		"checks.*.rule.agent_accounts": true,
-	}
-}
-
 func registeredTemplateSet() map[string]bool {
-	out := knownTemplateSet()
-	for tpl := range forwardRuleTemplates() {
-		out[tpl] = true
-	}
-	return out
+	return knownTemplateSet()
 }
 
 type rawLeaf struct {
@@ -181,6 +165,34 @@ func templatesForType(root reflect.Type, rootTpl string) []string {
 	return out
 }
 
+func structStringField(v reflect.Value, jsonName string) (string, bool) {
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return "", false
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Struct {
+		return "", false
+	}
+	t := v.Type()
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		name, ok := jsonFieldName(f)
+		if !ok {
+			continue
+		}
+		if name != jsonName && f.Name != jsonName {
+			continue
+		}
+		fv := v.Field(i)
+		if fv.Kind() == reflect.String {
+			return fv.String(), true
+		}
+	}
+	return "", false
+}
+
 // walkLeaves flattens a policy into raw leaf values keyed by concrete path and
 // field template. It is used only to catch differences in fields that have no
 // explicit rule.
@@ -229,8 +241,22 @@ func walkLeaves(p engine.Policy) map[string]rawLeaf {
 				if v.IsNil() {
 					return
 				}
+				used := map[string]bool{}
 				for i := 0; i < v.Len(); i++ {
 					key := strconv.Itoa(i)
+					// Slices of identified records (checks) are keyed by id,
+					// so swapping values between checks and reordering them
+					// is still reported as an unknown-field difference.
+					if id, ok := structStringField(v.Index(i), "id"); ok && id != "" {
+						candidate := strconv.Quote(id)
+						if !used[candidate] {
+							key = candidate
+						}
+					}
+					if used[key] {
+						key = key + "[" + strconv.Itoa(i) + "]"
+					}
+					used[key] = true
 					walk(v.Index(i), path+"["+key+"]", tpl+".*")
 				}
 			} else {

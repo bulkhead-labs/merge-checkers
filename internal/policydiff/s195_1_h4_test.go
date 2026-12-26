@@ -184,22 +184,24 @@ func TestS_195_1_H4RuleFields(t *testing.T) {
 }
 
 func TestS_195_1_H4RuleFieldExtraction(t *testing.T) {
-	cv := reflect.ValueOf(plannedCheck{Rule: &plannedRuleCheck{
-		Type:          "protected_paths",
-		Classes:       []engine.ChangeClass{engine.ClassSensitive, engine.ClassPrivileged},
-		AgentAccounts: []int64{7, 9},
-	}})
-	rv := extractRuleView(cv)
-	if !rv.present || rv.typeVal != "protected_paths" ||
-		!reflect.DeepEqual(rv.classes, []string{"sensitive", "privileged"}) ||
-		!reflect.DeepEqual(rv.agentAccounts, []int64{7, 9}) {
-		t.Fatalf("extractRuleView planned check = %+v", rv)
+	check := engine.Check{
+		ID: "review", Mode: engine.ModeRequired, Kind: engine.CheckKindRule,
+		Rule: &engine.RuleCheck{
+			Type:    engine.RuleTypeProtectedPaths,
+			Classes: []engine.ChangeClass{engine.ClassPrivileged, engine.ClassSensitive},
+		},
 	}
-	if rv := extractRuleView(reflect.ValueOf(plannedCheck{})); rv.present {
+	rv := ruleViewOf(check)
+	if !rv.present || rv.typeVal != "protected_paths" ||
+		!reflect.DeepEqual(rv.classes, []string{"privileged", "sensitive"}) ||
+		len(rv.agentAccounts) != 0 {
+		t.Fatalf("ruleViewOf engine check = %+v", rv)
+	}
+	if rv := ruleViewOf(engine.Check{}); rv.present {
 		t.Fatalf("nil rule pointer extracted as present: %+v", rv)
 	}
-	if rv := extractRuleView(reflect.ValueOf(engine.Check{ID: "review", Mode: engine.ModeRequired})); rv.present {
-		t.Fatalf("engine check without rule field extracted as present: %+v", rv)
+	if rv := ruleViewOf(engine.Check{ID: "review", Mode: engine.ModeRequired}); rv.present {
+		t.Fatalf("engine check without rule extracted as present: %+v", rv)
 	}
 	// A real engine policy without rule fields produces no rule changes.
 	base := basePolicy()
@@ -346,22 +348,4 @@ func TestS_195_1_H4ClassPathPrecedenceAndAnywherePatterns(t *testing.T) {
 	})
 
 	checkDiffCases(t, cases)
-
-	for _, tc := range []struct {
-		prefix string
-		want   bool
-	}{
-		{"**/action.yml", true},
-		{"**/CODEOWNERS", true},
-		{"action.yml", false},
-		{"a/**/b", false},
-		{"**/a/b", false},
-		{"**/", false},
-		{"**/..", false},
-		{"**/a*", false},
-	} {
-		if got := anywherePattern(tc.prefix); got != tc.want {
-			t.Errorf("anywherePattern(%q) = %v, want %v", tc.prefix, got, tc.want)
-		}
-	}
 }

@@ -18,22 +18,6 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 )
 
-type plannedRuleCheck struct {
-	Type          string               `json:"type"`
-	Classes       []engine.ChangeClass `json:"classes"`
-	AgentAccounts []int64              `json:"agent_accounts,omitempty"`
-}
-
-type plannedCheck struct {
-	ID           string                     `json:"id"`
-	Mode         engine.CheckMode           `json:"mode"`
-	Weight       int                        `json:"weight"`
-	ClassWeights map[engine.ChangeClass]int `json:"class_weights"`
-	Kind         engine.CheckKind           `json:"kind,omitempty"`
-	Rule         *plannedRuleCheck          `json:"rule,omitempty"`
-	LLM          *engine.LLMCheck           `json:"llm,omitempty"`
-}
-
 func TestS_195_3_EveryPolicyFieldHasARule(t *testing.T) {
 	templates := policyTemplates()
 	known := knownTemplateSet()
@@ -56,30 +40,17 @@ func TestS_195_3_EveryPolicyFieldHasARule(t *testing.T) {
 		t.Fatalf("policyTemplates returned only %d templates; reflection walker is incomplete", len(templates))
 	}
 
-	// The forward H4 rule templates must match the planned engine Check shape
-	// exactly, so #197 PR1/#197 PR4 fields are already registered.
-	planned := templatesForType(reflect.TypeOf(plannedCheck{}), "checks.*")
-	plannedSet := map[string]bool{}
-	for _, tpl := range planned {
-		plannedSet[tpl] = true
-	}
-	for tpl := range forwardRuleTemplates() {
-		if !plannedSet[tpl] {
-			t.Errorf("forward rule template %q does not match the planned Check/RuleCheck shape", tpl)
-		}
-	}
+	// Engine Check (including Check.Rule) templates must all be registered.
 	engineCheck := map[string]bool{}
 	for _, tpl := range templatesForType(reflect.TypeOf(engine.Check{}), "checks.*") {
 		engineCheck[tpl] = true
-	}
-	for tpl := range plannedSet {
-		if !engineCheck[tpl] && !forwardRuleTemplates()[tpl] {
-			t.Errorf("planned Check template %q is neither an engine.Check field nor a registered forward rule template", tpl)
+		if !registered[tpl] {
+			t.Errorf("engine.Check field template %q has no policydiff rule", tpl)
 		}
 	}
-	for tpl := range engineCheck {
-		if !plannedSet[tpl] {
-			t.Errorf("engine.Check template %q is missing from the planned Check shape", tpl)
+	for tpl := range known {
+		if strings.HasPrefix(tpl, "checks.*.") && !engineCheck[tpl] {
+			t.Errorf("policydiff check rule %q does not match any engine.Check field", tpl)
 		}
 	}
 }

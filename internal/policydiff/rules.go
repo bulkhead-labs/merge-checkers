@@ -1,7 +1,6 @@
 package policydiff
 
 import (
-	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -13,10 +12,9 @@ import (
 const ruleTypeProtectedPaths = "protected_paths"
 
 // ruleView is the policydiff view of the optional H4 rule configuration on a
-// check. The engine policy shape gains Check.Rule (RuleCheck: type, classes,
-// agent_accounts) in #197 PR1/#197 PR4; the classifier reads it through
-// reflection so it registers the fields now without depending on the engine
-// change landing first, and picks them up automatically when it does.
+// check, read directly from engine.Check.Rule. agentAccounts is reserved for
+// the H4 PR4 field, which the engine does not carry yet; tests exercise it
+// through this view.
 type ruleView struct {
 	present       bool
 	typeVal       string
@@ -54,146 +52,93 @@ func int64ListStr(items []int64) string {
 func ruleViews(p engine.Policy) map[string]ruleView {
 	out := make(map[string]ruleView, len(p.Checks))
 	for _, c := range p.Checks {
-		out[c.ID] = extractRuleView(reflect.ValueOf(c))
+		out[c.ID] = ruleViewOf(c)
 	}
 	return out
 }
 
-// fieldByJSONName returns the struct field whose json tag (or Go name) is name.
-func fieldByJSONName(v reflect.Value, name string) (reflect.Value, bool) {
-	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
-		if v.IsNil() {
-			return reflect.Value{}, false
-		}
-		v = v.Elem()
-	}
-	if v.Kind() != reflect.Struct {
-		return reflect.Value{}, false
-	}
-	t := v.Type()
-	for i := 0; i < t.NumField(); i++ {
-		f := t.Field(i)
-		if f.PkgPath != "" {
-			continue
-		}
-		jsonName, ok := jsonFieldName(f)
-		if !ok {
-			continue
-		}
-		if jsonName == name || f.Name == name {
-			return v.Field(i), true
-		}
-	}
-	return reflect.Value{}, false
-}
-
-func scalarString(v reflect.Value) (string, bool) {
-	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
-		if v.IsNil() {
-			return "", false
-		}
-		v = v.Elem()
-	}
-	switch v.Kind() {
-	case reflect.String:
-		return v.String(), true
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return strconv.FormatInt(v.Int(), 10), true
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return strconv.FormatUint(v.Uint(), 10), true
-	case reflect.Bool:
-		return strconv.FormatBool(v.Bool()), true
-	default:
-		return "", false
-	}
-}
-
-func scalarInt64(v reflect.Value) (int64, bool) {
-	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
-		if v.IsNil() {
-			return 0, false
-		}
-		v = v.Elem()
-	}
-	switch v.Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return v.Int(), true
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		u := v.Uint()
-		if u > 1<<63-1 {
-			return 0, false
-		}
-		return int64(u), true
-	default:
-		return 0, false
-	}
-}
-
-func stringSlice(v reflect.Value) []string {
-	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
-		if v.IsNil() {
-			return nil
-		}
-		v = v.Elem()
-	}
-	if v.Kind() != reflect.Slice && v.Kind() != reflect.Array {
-		return nil
-	}
-	out := make([]string, 0, v.Len())
-	for i := 0; i < v.Len(); i++ {
-		if s, ok := scalarString(v.Index(i)); ok {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
-func int64Slice(v reflect.Value) []int64 {
-	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
-		if v.IsNil() {
-			return nil
-		}
-		v = v.Elem()
-	}
-	if v.Kind() != reflect.Slice && v.Kind() != reflect.Array {
-		return nil
-	}
-	out := make([]int64, 0, v.Len())
-	for i := 0; i < v.Len(); i++ {
-		if n, ok := scalarInt64(v.Index(i)); ok {
-			out = append(out, n)
-		}
-	}
-	return out
-}
-
-// extractRuleView reads the optional rule field from one check value. It
-// returns present=false when the check has no rule field or the field is nil.
-func extractRuleView(cv reflect.Value) ruleView {
-	rf, ok := fieldByJSONName(cv, "rule")
-	if !ok {
+// ruleViewOf reads the optional rule field from one check. A nil rule yields
+// present=false; a rule with no classes/type has the zero rule values.
+func ruleViewOf(c engine.Check) ruleView {
+	if c.Rule == nil {
 		return ruleView{}
 	}
-	for rf.Kind() == reflect.Pointer || rf.Kind() == reflect.Interface {
-		if rf.IsNil() {
-			return ruleView{}
+	classes := make([]string, 0, len(c.Rule.Classes))
+	for _, class := range c.Rule.Classes {
+		classes = append(classes, string(class))
+	}
+	return ruleView{present: true, typeVal: c.Rule.Type, classes: classes}
+}
+
+// ruleProtectedPrefixes returns the sorted unique class_paths prefixes that a
+// protected_paths rule protects. The registry unions class_paths for each
+// chosen class without applying effective-class shadowing.
+func ruleProtectedPrefixes(p engine.Policy, r ruleView) []string {
+	seen := map[string]bool{}
+	for _, raw := range r.classes {
+		for _, prefix := range p.ClassPaths[engine.ChangeClass(raw)] {
+			seen[prefix] = true
 		}
-		rf = rf.Elem()
 	}
-	if rf.Kind() != reflect.Struct {
-		return ruleView{}
+	out := make([]string, 0, len(seen))
+	for prefix := range seen {
+		out = append(out, prefix)
 	}
-	v := ruleView{present: true}
-	if tf, ok := fieldByJSONName(rf, "type"); ok {
-		v.typeVal, _ = scalarString(tf)
+	sort.Strings(out)
+	return out
+}
+
+// prefixCoveredBy reports whether target is protected by some prefix in set.
+// A path is protected when it equals a listed prefix or is an ancestor or
+// descendant of one (pathrule's symmetric matchPrefix).
+func prefixCoveredBy(set []string, target string) bool {
+	for _, prefix := range set {
+		if prefix == target || strings.HasPrefix(target, prefix+"/") {
+			return true
+		}
 	}
-	if cf, ok := fieldByJSONName(rf, "classes"); ok {
-		v.classes = stringSlice(cf)
+	return false
+}
+
+// coverageDiff returns prefixes lost from and gained by oldSet -> newSet.
+// Coverage(oldSet) contains every path comparable to an old prefix; oldSet is
+// covered by newSet only when every old prefix has an ancestor-or-equal in
+// newSet, since a finite set of descendants cannot cover all sibling paths.
+func coverageDiff(oldSet, newSet []string) (lost, gained []string) {
+	for _, prefix := range oldSet {
+		if !prefixCoveredBy(newSet, prefix) {
+			lost = append(lost, prefix)
+		}
 	}
-	if af, ok := fieldByJSONName(rf, "agent_accounts"); ok {
-		v.agentAccounts = int64Slice(af)
+	for _, prefix := range newSet {
+		if !prefixCoveredBy(oldSet, prefix) {
+			gained = append(gained, prefix)
+		}
 	}
-	return v
+	sort.Strings(lost)
+	sort.Strings(gained)
+	return lost, gained
+}
+
+// compareRuleCoverage reports changes in the paths a protected_paths rule
+// protects. Losing any protected path is loosening; only adding coverage is
+// tightening.
+func compareRuleCoverage(id string, oldSet, newSet []string) []Change {
+	lost, gained := coverageDiff(oldSet, newSet)
+	if len(lost) == 0 && len(gained) == 0 {
+		return nil
+	}
+	eff := EffectTightening
+	summary := "add protected paths to rule of check " + quoteStr(id) + ": " + listStr(gained)
+	if len(lost) > 0 {
+		eff = EffectLoosening
+		summary = "remove protected paths from rule of check " + quoteStr(id) + ": " + listStr(lost)
+		if len(gained) > 0 {
+			summary += " (adds " + listStr(gained) + ")"
+		}
+	}
+	return []Change{change("checks."+id+".rule.protected_paths", "checks", summary,
+		listStr(oldSet), listStr(newSet), eff, false)}
 }
 
 func isLegacyWorkflowCheck(c engine.Check) bool {
@@ -334,6 +279,10 @@ func compareRuleViews(bv, nv map[string]ruleView, base, next engine.Policy) []Ch
 					"change rule type of check "+quoteStr(id),
 					quoteStr(br.typeVal), quoteStr(nr.typeVal), EffectLoosening, false))
 			}
+			if br.typeVal == ruleTypeProtectedPaths && nr.typeVal == ruleTypeProtectedPaths {
+				out = append(out, compareRuleCoverage(id,
+					ruleProtectedPrefixes(base, br), ruleProtectedPrefixes(next, nr))...)
+			}
 
 			if !slices.Equal(br.classes, nr.classes) {
 				added, removed := stringSetDiff(br.classes, nr.classes)
@@ -369,18 +318,4 @@ func compareRuleViews(bv, nv map[string]ruleView, base, next engine.Policy) []Ch
 		}
 	}
 	return out
-}
-
-// anywherePattern reports whether prefix uses the H4 `**/name` form: a
-// leading `**/` plus one file name and no other path separator or wildcard.
-func anywherePattern(prefix string) bool {
-	const lead = "**/"
-	if !strings.HasPrefix(prefix, lead) {
-		return false
-	}
-	name := prefix[len(lead):]
-	if name == "" || name == "." || name == ".." {
-		return false
-	}
-	return !strings.ContainsAny(name, "/*\\")
 }

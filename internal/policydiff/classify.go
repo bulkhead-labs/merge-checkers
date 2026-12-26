@@ -9,18 +9,27 @@ import (
 
 // Classify labels one signed proposal action against its base policy.
 //
-// A policy.change is classified by Compare against next (whose hash must match
-// the signed action). A person.add is loosening only when it grants the admin
-// role while governance.admins is omitted/empty, because only then does the
-// role itself add an effective admin; a member-only add is neutral and an
-// admin grant with an explicit admin list is tightening. key.revoke and
-// key.enroll are tightening (a stolen key revokes at once and a new key waits
-// out the enrollment delay, per #198).
+// The signed action's base_policy_hash must match base, so a caller cannot
+// classify against the wrong base. A policy.change also requires next to hash
+// to the signed policy_hash and is classified with Compare. A person.add is
+// loosening only when it grants the admin role while governance.admins is
+// omitted/empty, because only then does the role itself add an effective admin;
+// a member-only add and an admin grant with an explicit admin list are neutral
+// (the explicit admin quorum does not change). key.revoke and key.enroll are
+// tightening (a stolen key revokes at once and a new key waits out the
+// enrollment delay, per #198).
 //
 // Waits follows the #195 plan: only a loosening while the base policy gates at
 // least one repository waits for the change delay. First setup (no gated repo)
 // never waits because no PR can pass the gate yet.
 func Classify(base engine.Policy, a engine.ProposalAction, next *engine.Policy) (Result, error) {
+	baseHash := engine.HashPolicy(base)
+	if baseHash == "" {
+		return Result{}, errors.New("policydiff: base policy cannot be hashed")
+	}
+	if a.BasePolicyHash == "" || a.BasePolicyHash != baseHash {
+		return Result{}, errors.New("policydiff: base_policy_hash does not match the base policy")
+	}
 	switch a.Action {
 	case "policy.change":
 		if next == nil {
@@ -59,12 +68,8 @@ func Classify(base engine.Policy, a engine.ProposalAction, next *engine.Policy) 
 		}
 		explicitAdmins := base.Governance != nil && len(base.Governance.Admins) > 0
 		eff := EffectNeutral
-		if hasAdmin {
-			if explicitAdmins {
-				eff = EffectTightening
-			} else {
-				eff = EffectLoosening
-			}
+		if hasAdmin && !explicitAdmins {
+			eff = EffectLoosening
 		}
 		return Result{
 			Effect: eff,

@@ -559,19 +559,19 @@ func TestS_195_1_Classify(t *testing.T) {
 	tightenPolicy.Repos = []string{"acme/app", "acme/other"}
 	tightenPolicy = validPolicy(t, tightenPolicy)
 
-	action := func(typ string, p *engine.Policy) engine.ProposalAction {
-		a := engine.ProposalAction{Action: typ}
+	action := func(b engine.Policy, typ string, p *engine.Policy) engine.ProposalAction {
+		a := engine.ProposalAction{Action: typ, BasePolicyHash: engine.HashPolicy(b)}
 		if p != nil {
 			a.PolicyHash = engine.HashPolicy(*p)
 		}
 		return a
 	}
 
-	res, err := Classify(base, action("policy.change", &loosenPolicy), &loosenPolicy)
+	res, err := Classify(base, action(base, "policy.change", &loosenPolicy), &loosenPolicy)
 	if err != nil || res.Effect != EffectLoosening || !res.Waits || res.Egress {
 		t.Fatalf("loosening policy.change = %+v, %v", res, err)
 	}
-	res, err = Classify(base, action("policy.change", &tightenPolicy), &tightenPolicy)
+	res, err = Classify(base, action(base, "policy.change", &tightenPolicy), &tightenPolicy)
 	if err != nil || res.Effect != EffectTightening || res.Waits {
 		t.Fatalf("tightening policy.change = %+v, %v", res, err)
 	}
@@ -583,7 +583,7 @@ func TestS_195_1_Classify(t *testing.T) {
 	firstLoosen := clonePolicy(t, firstSetup)
 	firstLoosen.Release.AllowInitiators = true
 	firstLoosen = validPolicy(t, firstLoosen)
-	res, err = Classify(firstSetup, action("policy.change", &firstLoosen), &firstLoosen)
+	res, err = Classify(firstSetup, action(firstSetup, "policy.change", &firstLoosen), &firstLoosen)
 	if err != nil || res.Effect != EffectLoosening || res.Waits {
 		t.Fatalf("first setup policy.change = %+v, %v", res, err)
 	}
@@ -594,61 +594,74 @@ func TestS_195_1_Classify(t *testing.T) {
 	llmNext.Models["m2"] = modelEndpoint(engine.ProviderAnthropic, "claude-x", "https://api.other.example/v1", "other_key")
 	llmNext.Checks[0].LLM.Model = "m2"
 	llmNext = validPolicy(t, llmNext)
-	res, err = Classify(llm, action("policy.change", &llmNext), &llmNext)
+	res, err = Classify(llm, action(llm, "policy.change", &llmNext), &llmNext)
 	if err != nil || res.Effect != EffectLoosening || !res.Egress || !res.Waits {
 		t.Fatalf("egress policy.change = %+v, %v", res, err)
 	}
 
 	// Policy-change validation errors.
-	if _, err := Classify(base, action("policy.change", nil), nil); err == nil {
+	if _, err := Classify(base, action(base, "policy.change", nil), nil); err == nil {
 		t.Fatal("policy.change with nil next did not error")
 	}
-	badHash := action("policy.change", &loosenPolicy)
+	badBase := action(base, "policy.change", &loosenPolicy)
+	badBase.BasePolicyHash = "not-a-hash"
+	if _, err := Classify(base, badBase, &loosenPolicy); err == nil {
+		t.Fatal("policy.change with mismatched base hash did not error")
+	}
+	emptyBase := action(base, "policy.change", &loosenPolicy)
+	emptyBase.BasePolicyHash = ""
+	if _, err := Classify(base, emptyBase, &loosenPolicy); err == nil {
+		t.Fatal("policy.change with empty base hash did not error")
+	}
+	badHash := action(base, "policy.change", &loosenPolicy)
 	badHash.PolicyHash = "not-a-hash"
 	if _, err := Classify(base, badHash, &loosenPolicy); err == nil {
 		t.Fatal("policy.change with mismatched hash did not error")
 	}
-	emptyHash := action("policy.change", &loosenPolicy)
+	emptyHash := action(base, "policy.change", &loosenPolicy)
 	emptyHash.PolicyHash = ""
 	if _, err := Classify(base, emptyHash, &loosenPolicy); err == nil {
 		t.Fatal("policy.change with empty hash did not error")
 	}
 
 	// People and key actions.
-	res, err = Classify(base, engine.ProposalAction{Action: "person.add", Roles: []string{"admin"}}, nil)
+	personAction := func(b engine.Policy, action string, roles ...string) engine.ProposalAction {
+		return engine.ProposalAction{Action: action, BasePolicyHash: engine.HashPolicy(b), Roles: roles}
+	}
+	res, err = Classify(base, personAction(base, "person.add", "admin"), nil)
 	if err != nil || res.Effect != EffectLoosening || !res.Waits {
 		t.Fatalf("person.add admin omitted admins = %+v, %v", res, err)
 	}
-	res, err = Classify(base, engine.ProposalAction{Action: "person.add", Roles: []string{"admin", "member"}}, nil)
+	res, err = Classify(base, personAction(base, "person.add", "admin", "member"), nil)
 	if err != nil || res.Effect != EffectLoosening || !res.Waits {
 		t.Fatalf("person.add admin+member omitted admins = %+v, %v", res, err)
 	}
-	res, err = Classify(base, engine.ProposalAction{Action: "person.add", Roles: []string{"member"}}, nil)
+	res, err = Classify(base, personAction(base, "person.add", "member"), nil)
 	if err != nil || res.Effect != EffectNeutral || res.Waits {
 		t.Fatalf("person.add member = %+v, %v", res, err)
 	}
 	explicit := clonePolicy(t, base)
 	explicit.Governance = &engine.Governance{Admins: []string{"per_" + "0123456789abcdef0123456789abcdef"}}
-	res, err = Classify(explicit, engine.ProposalAction{Action: "person.add", Roles: []string{"admin"}}, nil)
-	if err != nil || res.Effect != EffectTightening || res.Waits {
+	res, err = Classify(explicit, personAction(explicit, "person.add", "admin"), nil)
+	if err != nil || res.Effect != EffectNeutral || res.Waits {
 		t.Fatalf("person.add admin explicit admins = %+v, %v", res, err)
 	}
 	// No gated repo: admin add does not wait.
-	res, err = Classify(firstSetup, engine.ProposalAction{Action: "person.add", Roles: []string{"admin"}}, nil)
+	res, err = Classify(firstSetup, personAction(firstSetup, "person.add", "admin"), nil)
 	if err != nil || res.Effect != EffectLoosening || res.Waits {
 		t.Fatalf("person.add admin no repos = %+v, %v", res, err)
 	}
 	for _, typ := range []string{"key.revoke", "key.enroll"} {
-		res, err = Classify(base, engine.ProposalAction{Action: typ}, nil)
+		res, err = Classify(base, personAction(base, typ), nil)
 		if err != nil || res.Effect != EffectTightening || res.Waits || res.Egress {
 			t.Fatalf("%s = %+v, %v", typ, res, err)
 		}
 	}
 	for _, bad := range []engine.ProposalAction{
-		{Action: "person.add"},
-		{Action: "person.add", Roles: []string{"owner"}},
-		{Action: "person.add", Roles: []string{"admin", "admin"}},
-		{Action: "unknown"},
+		{Action: "person.add", BasePolicyHash: engine.HashPolicy(base)},
+		{Action: "person.add", BasePolicyHash: engine.HashPolicy(base), Roles: []string{"owner"}},
+		{Action: "person.add", BasePolicyHash: engine.HashPolicy(base), Roles: []string{"admin", "admin"}},
+		{Action: "unknown", BasePolicyHash: engine.HashPolicy(base)},
 		{},
 	} {
 		if _, err := Classify(base, bad, nil); err == nil {

@@ -7,6 +7,9 @@
       "summary": "add rule config to check \"added-nonlegacy\"",
       "before": "",
       "after": "type=\"protected_paths\" classes=[\"sensitive\"]",
+      "before_bytes": 0,
+      "after_bytes": 44,
+      "truncated": false,
       "effect": "loosening",
       "egress": false
     },
@@ -16,6 +19,21 @@
       "summary": "remove rule classes of check \"agent-check\": [\"privileged\"]",
       "before": "[\"sensitive\", \"privileged\"]",
       "after": "[\"sensitive\"]",
+      "before_bytes": 27,
+      "after_bytes": 13,
+      "truncated": false,
+      "effect": "loosening",
+      "egress": false
+    },
+    {
+      "path": "checks.agent-check.rule.protected_paths",
+      "area": "checks",
+      "summary": "remove protected paths from rule of check \"agent-check\": [\"other\"]",
+      "before": "[\".github/workflows\", \"other\"]",
+      "after": "[\".github/workflows\"]",
+      "before_bytes": 30,
+      "after_bytes": 21,
+      "truncated": false,
       "effect": "loosening",
       "egress": false
     },
@@ -25,6 +43,9 @@
       "summary": "remove rule config from check \"removed-rule\"",
       "before": "type=\"protected_paths\" classes=[\"sensitive\"]",
       "after": "",
+      "before_bytes": 44,
+      "after_bytes": 0,
+      "truncated": false,
       "effect": "loosening",
       "egress": false
     },
@@ -34,6 +55,9 @@
       "summary": "remove rule agent accounts of check \"type-change\": [100]",
       "before": "[100]",
       "after": "[]",
+      "before_bytes": 5,
+      "after_bytes": 2,
+      "truncated": false,
       "effect": "loosening",
       "egress": false
     },
@@ -43,6 +67,9 @@
       "summary": "change rule type of check \"type-change\"",
       "before": "\"bot_author\"",
       "after": "\"protected_paths\"",
+      "before_bytes": 12,
+      "after_bytes": 17,
+      "truncated": false,
       "effect": "loosening",
       "egress": false
     },
@@ -52,6 +79,9 @@
       "summary": "add rule agent accounts to check \"agent-check\": [300]",
       "before": "[100]",
       "after": "[100, 300]",
+      "before_bytes": 5,
+      "after_bytes": 10,
+      "truncated": false,
       "effect": "tightening",
       "egress": false
     },
@@ -61,6 +91,9 @@
       "summary": "legacy ci-workflow-edits check \"ci-workflow-edits\" gains protected_paths rule covering .github/workflows",
       "before": "legacy protected paths: [\".github/workflows\"]",
       "after": "type=\"protected_paths\" classes=[\"sensitive\"]",
+      "before_bytes": 45,
+      "after_bytes": 44,
+      "truncated": false,
       "effect": "tightening",
       "egress": false
     }
@@ -68,7 +101,7 @@
   "effect": "loosening",
   "egress": false,
   "counts": {
-    "loosening": 5,
+    "loosening": 6,
     "tightening": 2,
     "neutral": 0
   }

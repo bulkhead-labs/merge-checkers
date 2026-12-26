@@ -44,12 +44,9 @@ func classOutcome(base engine.Policy, c0 engine.ChangeClass, next engine.Policy,
 	if l := looserThan(base, c0, next, c1, removed); l != triFalse {
 		return EffectLoosening
 	}
+	// The forward comparison proved no verdict set newly passes, so an
+	// undecided reverse comparison is at most a tightening, never a loosening.
 	if l := looserThan(next, c1, base, c0, anyCheckMissing(next, base)); l != triFalse {
-		// Unknown in this direction is still treated as loosening below;
-		// only a definite extra passing set is a tightening.
-		if l == triUnknown {
-			return EffectLoosening
-		}
 		return EffectTightening
 	}
 	return EffectNeutral

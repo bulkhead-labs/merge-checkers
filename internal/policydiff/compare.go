@@ -352,6 +352,9 @@ func compareCheckLLM(next engine.Policy, id string, bc, nc engine.Check, newDest
 	baseRequired := bc.Mode == engine.ModeRequired
 	nextAdvisory := nc.Mode == engine.ModeAdvisory
 
+	// Prompt edits on a check that stays advisory are neutral; model and
+	// endpoint changes stay conservatively loosening even on advisory checks,
+	// stricter than the #195 plan required.
 	if b.Prompt != n.Prompt {
 		eff := EffectLoosening
 		if !baseRequired && nextAdvisory {
@@ -469,7 +472,7 @@ func compareThresholds(base, next engine.Policy) []Change {
 
 func endpointSummary(e engine.ModelEndpoint) string {
 	return fmt.Sprintf("provider=%s model=%s base_url=%s key_name=%s",
-		e.Provider, e.Model, e.BaseURL, e.KeyName)
+		quoteStr(e.Provider), quoteStr(e.Model), quoteStr(e.BaseURL), quoteStr(e.KeyName))
 }
 
 func compareModels(base, next engine.Policy) []Change {
@@ -952,8 +955,14 @@ func compareRepos(base, next engine.Policy) []Change {
 	return out
 }
 
+// matchPathPrefix mirrors pathrule's prefix matching: a path is protected by
+// a prefix when the path and prefix are equal or one is an ancestor of the
+// other. changeclass uses pathrule, so class-path comparisons must too.
 func matchPathPrefix(path, prefix string) bool {
-	return path == prefix || strings.HasPrefix(path, prefix+"/")
+	if path == "" || prefix == "" {
+		return false
+	}
+	return path == prefix || strings.HasPrefix(path, prefix+"/") || strings.HasPrefix(prefix, path+"/")
 }
 
 // effectiveClassPath returns the class a path gets under p. Per #197 H4,
@@ -982,6 +991,106 @@ func prefixListed(p engine.Policy, prefix string) bool {
 	return false
 }
 
+type classPair struct {
+	c0 engine.ChangeClass
+	c1 engine.ChangeClass
+}
+
+func maxClass(a, b engine.ChangeClass) engine.ChangeClass {
+	if classRank(a) >= classRank(b) {
+		return a
+	}
+	return b
+}
+
+// classPathWitnesses returns paths whose class transitions cover every
+// transition any real path can have under base and next: each listed prefix,
+// each of its ancestor paths, a generic descendant of each prefix with a fresh
+// segment no prefix uses, and one fresh unlisted path.
+func classPathWitnesses(base, next engine.Policy) []string {
+	prefixSet := map[string]bool{}
+	segments := map[string]bool{}
+	for _, p := range []engine.Policy{base, next} {
+		for _, class := range []engine.ChangeClass{engine.ClassSensitive, engine.ClassPrivileged} {
+			for _, prefix := range p.ClassPaths[class] {
+				prefixSet[prefix] = true
+				for _, seg := range strings.Split(prefix, "/") {
+					segments[seg] = true
+				}
+			}
+		}
+	}
+	fresh := "policydiff-witness"
+	for segments[fresh] {
+		fresh += "x"
+	}
+	witnesses := map[string]bool{fresh: true}
+	for prefix := range prefixSet {
+		witnesses[prefix] = true
+		segs := strings.Split(prefix, "/")
+		for i := 1; i < len(segs); i++ {
+			witnesses[strings.Join(segs[:i], "/")] = true
+		}
+		witnesses[prefix+"/"+fresh] = true
+	}
+	out := make([]string, 0, len(witnesses))
+	for p := range witnesses {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func classPathPairs(base, next engine.Policy) []classPair {
+	seen := map[classPair]bool{{c0: engine.ClassOrdinary, c1: engine.ClassOrdinary}: true}
+	for _, path := range classPathWitnesses(base, next) {
+		seen[classPair{c0: effectiveClassPath(base, path), c1: effectiveClassPath(next, path)}] = true
+	}
+	// A PR may touch several files, and changeclass takes the highest class of
+	// all changed paths. Close the transition set under component-wise max.
+	changed := true
+	for changed {
+		changed = false
+		pairs := make([]classPair, 0, len(seen))
+		for p := range seen {
+			pairs = append(pairs, p)
+		}
+		for _, p := range pairs {
+			for _, q := range pairs {
+				maxed := classPair{c0: maxClass(p.c0, q.c0), c1: maxClass(p.c1, q.c1)}
+				if !seen[maxed] {
+					seen[maxed] = true
+					changed = true
+				}
+			}
+		}
+	}
+	out := make([]classPair, 0, len(seen))
+	for p := range seen {
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].c0 != out[j].c0 {
+			return classRank(out[i].c0) < classRank(out[j].c0)
+		}
+		return classRank(out[i].c1) < classRank(out[j].c1)
+	})
+	return out
+}
+
+func classPairEffect(base, next engine.Policy, c0, c1 engine.ChangeClass) Effect {
+	if c0 == c1 {
+		return EffectNeutral
+	}
+	if classRank(c1) < classRank(c0) {
+		return EffectLoosening
+	}
+	if looserThan(base, c0, next, c1, anyCheckMissing(base, next)) != triFalse {
+		return EffectLoosening
+	}
+	return EffectTightening
+}
+
 func compareClassPaths(base, next engine.Policy) []Change {
 	var out []Change
 	prefixes := map[string]bool{}
@@ -998,6 +1107,7 @@ func compareClassPaths(base, next engine.Policy) []Change {
 	}
 	sort.Strings(sortedPrefixes)
 
+	represented := map[classPair]bool{}
 	for _, prefix := range sortedPrefixes {
 		c0 := effectiveClassPath(base, prefix)
 		c1 := effectiveClassPath(next, prefix)
@@ -1014,22 +1124,22 @@ func compareClassPaths(base, next engine.Policy) []Change {
 			}
 			continue
 		}
-		eff := EffectTightening
-		switch {
-		case classRank(c1) < classRank(c0):
-			eff = EffectLoosening
-		case classRank(c1) > classRank(c0):
-			if classPathMoveLooser(base, c0, next, c1) {
-				eff = EffectLoosening
-			} else {
-				eff = EffectTightening
-			}
-		default:
-			eff = EffectLoosening
-		}
+		represented[classPair{c0: c0, c1: c1}] = true
 		out = append(out, change("class_paths", "class_paths",
 			fmt.Sprintf("move %s from %s to %s", quoteStr(prefix), c0, c1),
-			string(c0), string(c1), eff, false))
+			string(c0), string(c1), classPairEffect(base, next, c0, c1), false))
+	}
+	// Multi-file PRs (and generic descendants of listed prefixes) can take
+	// class transitions no single listed prefix shows. Report each unrepresented
+	// transition so a looser combined class is never missed.
+	for _, pair := range classPathPairs(base, next) {
+		if pair.c0 == pair.c1 || represented[pair] {
+			continue
+		}
+		out = append(out, change("class_paths", "class_paths",
+			fmt.Sprintf("class transition from %s to %s", pair.c0, pair.c1),
+			string(pair.c0), string(pair.c1),
+			classPairEffect(base, next, pair.c0, pair.c1), false))
 	}
 
 	// Report order-only or unknown-class differences.
@@ -1085,8 +1195,4 @@ func compareClassPaths(base, next engine.Policy) []Change {
 			listStr(bList), listStr(nList), EffectLoosening, false))
 	}
 	return out
-}
-
-func classPathMoveLooser(base engine.Policy, c0 engine.ChangeClass, next engine.Policy, c1 engine.ChangeClass) bool {
-	return looserThan(base, c0, next, c1, anyCheckMissing(base, next)) != triFalse
 }

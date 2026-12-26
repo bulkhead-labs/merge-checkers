@@ -35,15 +35,21 @@ const (
 	EffectNeutral Effect = "neutral"
 )
 
-// Change is one deterministic policy difference record.
+// Change is one deterministic policy difference record. BeforeBytes and
+// AfterBytes record the untruncated byte length of the sanitized before/after
+// values, and Truncated says those values were shortened to MaxValueBytes, so
+// callers can tell apart values that differ only past the bound.
 type Change struct {
-	Path    string `json:"path"`
-	Area    string `json:"area"`
-	Summary string `json:"summary"`
-	Before  string `json:"before"`
-	After   string `json:"after"`
-	Effect  Effect `json:"effect"`
-	Egress  bool   `json:"egress"`
+	Path        string `json:"path"`
+	Area        string `json:"area"`
+	Summary     string `json:"summary"`
+	Before      string `json:"before"`
+	After       string `json:"after"`
+	BeforeBytes int    `json:"before_bytes"`
+	AfterBytes  int    `json:"after_bytes"`
+	Truncated   bool   `json:"truncated"`
+	Effect      Effect `json:"effect"`
+	Egress      bool   `json:"egress"`
 }
 
 // Counts is the number of change records per effect.
@@ -105,16 +111,31 @@ func Compare(base, next engine.Policy) Diff {
 				destList(baseUsed), destList(nextUsed), EffectLoosening, true))
 		}
 	}
+
+	// Invariant: when the policy bytes differ but no explicit rule noticed,
+	// report a neutral record so an approver never sees an empty diff.
+	if len(changes) == 0 {
+		baseHash, nextHash := engine.HashPolicy(base), engine.HashPolicy(next)
+		if baseHash != nextHash {
+			changes = append(changes, change("policy", "policy",
+				"policy bytes changed with no rule-visible difference",
+				baseHash, nextHash, EffectNeutral, false))
+		}
+	}
 	return finalize(changes)
 }
 
 func destList(m map[endpointDest]bool) string {
 	items := make([]string, 0, len(m))
 	for d := range m {
-		items = append(items, d.Provider+" "+d.BaseURL+" "+d.KeyName)
+		items = append(items,
+			quoteStr(d.Provider)+" "+quoteStr(d.BaseURL)+" "+quoteStr(d.KeyName))
 	}
 	sort.Strings(items)
-	return listStr(items)
+	if len(items) == 0 {
+		return "[]"
+	}
+	return "[" + strings.Join(items, ", ") + "]"
 }
 
 func finalize(changes []Change) Diff {
@@ -123,8 +144,13 @@ func finalize(changes []Change) Diff {
 	for _, c := range changes {
 		c.Path = bound(sanitizePlain(c.Path), MaxPathBytes)
 		c.Summary = bound(sanitizePlain(c.Summary), MaxSummaryBytes)
-		c.Before = bound(sanitizePlain(c.Before), MaxValueBytes)
-		c.After = bound(sanitizePlain(c.After), MaxValueBytes)
+		before := sanitizePlain(c.Before)
+		after := sanitizePlain(c.After)
+		c.BeforeBytes = len(before)
+		c.AfterBytes = len(after)
+		c.Truncated = len(before) > MaxValueBytes || len(after) > MaxValueBytes
+		c.Before = bound(before, MaxValueBytes)
+		c.After = bound(after, MaxValueBytes)
 		if c.Effect != EffectLoosening && c.Effect != EffectTightening && c.Effect != EffectNeutral {
 			// Fail closed: an effect we do not understand is a loosening.
 			c.Effect = EffectLoosening
@@ -133,7 +159,11 @@ func finalize(changes []Change) Diff {
 			// A destination change cannot be neutral or tightening.
 			c.Effect = EffectLoosening
 		}
-		key := strings.Join([]string{c.Path, c.Area, c.Summary, c.Before, c.After, string(c.Effect), strconv.FormatBool(c.Egress)}, "\x00")
+		key := strings.Join([]string{
+			c.Path, c.Area, c.Summary, c.Before, c.After,
+			strconv.Itoa(c.BeforeBytes), strconv.Itoa(c.AfterBytes), strconv.FormatBool(c.Truncated),
+			string(c.Effect), strconv.FormatBool(c.Egress),
+		}, "\x00")
 		if seen[key] {
 			continue
 		}
@@ -261,12 +291,17 @@ func listStr(items []string) string {
 // sanitizePlain makes s valid UTF-8 with no raw control characters, keeping
 // the text plain. Quoted values are already escaped; this is a final guard for
 // paths and fixed summaries built from untrusted identifiers.
+func isDirectionalControl(r rune) bool {
+	return (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) ||
+		r == 0x200E || r == 0x200F || r == 0x061C
+}
+
 func sanitizePlain(s string) string {
 	if !utf8.ValidString(s) {
 		s = strings.ToValidUTF8(s, "\uFFFD")
 	}
 	return strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || r == 0x7f || isDirectionalControl(r) {
 			return '?'
 		}
 		return r
