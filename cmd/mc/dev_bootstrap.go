@@ -8,6 +8,7 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/devstack"
 	"github.com/bulkhead-labs/merge-checkers/internal/enroll"
+	"github.com/bulkhead-labs/merge-checkers/internal/store"
 )
 
 // provisionDevBootstrap calls the same enrollment bootstrap function as
@@ -22,7 +23,7 @@ func provisionDevBootstrap(ctx context.Context, req devstack.BootstrapRequest) (
 	if req.Origin != fmt.Sprintf("http://localhost:%d", req.AppPort) {
 		return "", errors.New("devstack bootstrap origin is not the localhost app origin")
 	}
-	pool, err := openAppPool(ctx, req.DatabaseURL)
+	pool, err := openRolePool(ctx, req.DatabaseURL, store.RoleApp)
 	if err != nil {
 		return "", fmt.Errorf("open app database: %w", err)
 	}

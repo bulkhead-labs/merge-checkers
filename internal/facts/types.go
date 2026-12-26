@@ -37,6 +37,7 @@ const (
 const (
 	WriterApp    = "mc_app"
 	WriterSigner = "mc_signer"
+	WriterWorker = "mc_worker"
 )
 
 var (

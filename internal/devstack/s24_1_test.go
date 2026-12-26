@@ -15,6 +15,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/secrets"
 	"github.com/bulkhead-labs/merge-checkers/internal/secrets/sopsage"
 	"github.com/bulkhead-labs/merge-checkers/internal/settings"
+	"github.com/bulkhead-labs/merge-checkers/internal/store"
 )
 
 func TestS_24_1_StackDotMcIsGitignored(t *testing.T) {
@@ -294,6 +295,26 @@ func TestS_24_4_EnvAllowlistNoSecretsAndSignerSettings(t *testing.T) {
 	for name, pid := range allPids {
 		envData, _ := os.ReadFile(filepath.Join("/proc", itoa(pid), "environ"))
 		text := string(envData)
+		var dbEnv string
+		for _, entry := range splitNUL(text) {
+			if k, v, ok := cutOnce(entry, "="); ok && k == settings.EnvDatabaseURL {
+				dbEnv = v
+			}
+		}
+		switch name {
+		case "serve":
+			if !contains(dbEnv, "user="+store.RoleApp) {
+				t.Errorf("serve database URL role = %q, want %s", dbEnv, store.RoleApp)
+			}
+		case "worker":
+			if !contains(dbEnv, "user="+store.RoleWorker) {
+				t.Errorf("worker database URL role = %q, want %s", dbEnv, store.RoleWorker)
+			}
+		case "signer":
+			if !contains(dbEnv, "user="+store.RoleSigner) {
+				t.Errorf("signer database URL role = %q, want %s", dbEnv, store.RoleSigner)
+			}
+		}
 		if name == "signer" {
 			continue
 		}

@@ -247,7 +247,7 @@ func VerdictsForDecision(ctx context.Context, tx pgx.Tx, org, decisionID string)
 	}
 	verdicts := make([]engine.Verdict, 0, len(verdictRows))
 	for _, row := range verdictRows {
-		if err := verifyRow(row, org, TypeVerdictRecorded, decisionID, WriterApp); err != nil {
+		if err := verifyRowAny(row, org, TypeVerdictRecorded, decisionID, WriterApp, WriterWorker); err != nil {
 			return nil, fmt.Errorf("facts: verdict.recorded seq %d: %w", row.Seq, err)
 		}
 		var v engine.Verdict
@@ -287,6 +287,11 @@ func ReleaseRecordsForDecision(ctx context.Context, tx pgx.Tx, org, decisionID s
 }
 
 func verifyRow(row queries.Event, wantOrg, wantType, wantSubject, wantWriter string) error {
+	return verifyRowAny(row, wantOrg, wantType, wantSubject, wantWriter)
+}
+
+// verifyRowAny is verifyRow with one or more allowed writers.
+func verifyRowAny(row queries.Event, wantOrg, wantType, wantSubject string, wantWriters ...string) error {
 	if len(row.PrevHash) != 32 || len(row.Hash) != 32 {
 		return fmt.Errorf("%w: hash lengths are not 32 bytes", ErrInvalid)
 	}
@@ -312,10 +317,15 @@ func verifyRow(row queries.Event, wantOrg, wantType, wantSubject, wantWriter str
 	if err != nil || !row.At.Equal(at) {
 		return fmt.Errorf("%w: at column does not match body", ErrInvalid)
 	}
-	if env.Writer != wantWriter {
-		return fmt.Errorf("%w: unexpected writer %q, want %q", ErrInvalid, env.Writer, wantWriter)
+	for _, wantWriter := range wantWriters {
+		if env.Writer == wantWriter {
+			return nil
+		}
 	}
-	return nil
+	if len(wantWriters) == 1 {
+		return fmt.Errorf("%w: unexpected writer %q, want %q", ErrInvalid, env.Writer, wantWriters[0])
+	}
+	return fmt.Errorf("%w: unexpected writer %q, want one of %q", ErrInvalid, env.Writer, wantWriters)
 }
 
 // LatestSnapshotFoldWithSeq is LatestSnapshotWithSeq matching the repository

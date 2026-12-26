@@ -23,6 +23,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
 	"github.com/bulkhead-labs/merge-checkers/internal/release"
 	"github.com/bulkhead-labs/merge-checkers/internal/settings"
+	"github.com/bulkhead-labs/merge-checkers/internal/store"
 )
 
 func runWorker(args []string, stdout, stderr io.Writer) int {
@@ -87,7 +88,7 @@ func runWorkerRole(ctx context.Context, s settings.Settings, stdout, stderr io.W
 	defer keySource.Destroy()
 	writeMissingHostBindingWarnings(stderr, keySource.MissingHostBindings())
 
-	pool, err := openAppPool(ctx, s.DatabaseURL)
+	pool, err := openRolePool(ctx, s.DatabaseURL, store.RoleWorker)
 	if err != nil {
 		return err
 	}

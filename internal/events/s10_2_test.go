@@ -22,11 +22,13 @@ func TestS_10_2_RuntimeRolesCannotMutateEvents(t *testing.T) {
 	defer cancel()
 	appendN(t, ctx, app, "acme", 2)
 
+	worker := db.PoolAs(t, roleWorker)
 	roles := map[string]interface {
 		Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 	}{
 		roleApp:    app,
 		roleSigner: signer,
+		roleWorker: worker,
 	}
 	statements := []string{
 		`UPDATE public.events SET actor = 'x' WHERE org_id = 'acme' AND seq = 1`,
@@ -54,6 +56,7 @@ func TestS_10_2_TempTriggerCannotBypassEventLog(t *testing.T) {
 	admin := db.Pool(t)
 	app := db.PoolAs(t, roleApp)
 	signer := db.PoolAs(t, roleSigner)
+	worker := db.PoolAs(t, roleWorker)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	appendN(t, ctx, app, "acme", 1)
@@ -91,6 +94,7 @@ func TestS_10_2_TempTriggerCannotBypassEventLog(t *testing.T) {
 	}{
 		{roleApp, app},
 		{roleSigner, signer},
+		{roleWorker, worker},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			conn, err := tc.pool.Acquire(ctx)
@@ -186,110 +190,137 @@ func TestS_10_2_GrantMatrix(t *testing.T) {
 		"events": {
 			roleApp:    {"SELECT": true, "INSERT": true},
 			roleSigner: {"SELECT": true, "INSERT": true},
+			roleWorker: {"SELECT": true, "INSERT": true},
 		},
 		"event_heads": {
 			roleApp:    {"SELECT": true},
 			roleSigner: {"SELECT": true},
+			roleWorker: {},
 		},
 		"signer_facts": {
 			roleApp:    {"SELECT": true},
 			roleSigner: {"SELECT": true},
+			roleWorker: {},
 		},
 		"api_tokens": {
 			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true},
 			roleSigner: {},
+			roleWorker: {},
 		},
 		"blobs": {
 			roleApp:    {"SELECT": true, "INSERT": true},
 			roleSigner: {"SELECT": true},
+			roleWorker: {"SELECT": true, "INSERT": true},
 		},
 		"policy_versions": {
 			roleApp:    {"SELECT": true, "INSERT": true},
 			roleSigner: {"SELECT": true},
+			roleWorker: {},
 		},
 		"decisions": {
 			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true},
 			roleSigner: {"SELECT": true},
+			roleWorker: {"SELECT": true},
 		},
 		"runs": {
 			roleApp:    {"SELECT": true, "INSERT": true},
 			roleSigner: {"SELECT": true},
+			roleWorker: {"SELECT": true, "INSERT": true},
 		},
 		"verdicts": {
 			roleApp:    {"SELECT": true, "INSERT": true},
 			roleSigner: {"SELECT": true},
+			roleWorker: {"SELECT": true, "INSERT": true},
 		},
 		"gate_rp": {
 			roleApp:    {"SELECT": true, "INSERT": true},
 			roleSigner: {"SELECT": true},
+			roleWorker: {},
 		},
 		"persons": {
 			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true},
 			roleSigner: {"SELECT": true},
+			roleWorker: {},
 		},
 		"credentials": {
 			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true},
 			roleSigner: {"SELECT": true},
+			roleWorker: {},
 		},
 		"nonce_uses": {
 			roleApp:    {"SELECT": true, "INSERT": true},
 			roleSigner: {"SELECT": true},
+			roleWorker: {},
 		},
 		"sessions": {
 			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true},
 			roleSigner: {"SELECT": true},
+			roleWorker: {},
 		},
 		"enroll_invites": {
 			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true},
 			roleSigner: {},
+			roleWorker: {},
 		},
 		"enroll_challenges": {
 			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true},
 			roleSigner: {},
+			roleWorker: {},
 		},
 		"release_requests": {
 			roleApp:    {"SELECT": true, "INSERT": true},
 			roleSigner: {"SELECT": true},
+			roleWorker: {},
 		},
 		"api_idempotency": {
 			roleApp:    {"SELECT": true, "INSERT": true},
 			roleSigner: {},
+			roleWorker: {},
 		},
 		"proposals": {
 			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true},
 			roleSigner: {},
+			roleWorker: {},
 		},
 		"proposal_approvals": {
 			roleApp:    {"SELECT": true, "INSERT": true},
 			roleSigner: {},
+			roleWorker: {},
 		},
 		"mirror_state": {
 			roleApp:    {"SELECT": true},
 			roleSigner: {},
+			roleWorker: {},
 		},
 		"river_job": {
 			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true},
 			roleSigner: {},
+			roleWorker: {"SELECT": true, "INSERT": true, "UPDATE": true},
 		},
 		"river_leader": {
 			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true},
 			roleSigner: {},
+			roleWorker: {},
 		},
 		"river_queue": {
 			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true},
 			roleSigner: {},
+			roleWorker: {"SELECT": true, "INSERT": true, "UPDATE": true},
 		},
 		"river_notification": {
 			roleApp:    {"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true},
 			roleSigner: {},
+			roleWorker: {},
 		},
 		"river_migration": {
 			roleApp:    {"SELECT": true},
 			roleSigner: {},
+			roleWorker: {},
 		},
 		"goose_db_version": {
 			roleApp:    {},
 			roleSigner: {},
+			roleWorker: {},
 		},
 	}
 	privileges := []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"}
@@ -322,7 +353,7 @@ func TestS_10_2_GrantMatrix(t *testing.T) {
 			continue
 		}
 		seen[table] = true
-		for _, role := range []string{roleApp, roleSigner} {
+		for _, role := range []string{roleApp, roleSigner, roleWorker} {
 			wantPrivs := roleMatrix[role]
 			for _, priv := range privileges {
 				var has bool
@@ -344,7 +375,7 @@ func TestS_10_2_GrantMatrix(t *testing.T) {
 		}
 	}
 
-	for _, role := range []string{roleApp, roleSigner} {
+	for _, role := range []string{roleApp, roleSigner, roleWorker} {
 		var super, createRole, createDB, bypass, login bool
 		if err := admin.QueryRow(ctx, `
 			SELECT rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, rolcanlogin
@@ -398,30 +429,42 @@ func TestS_10_2_GrantMatrix(t *testing.T) {
 		"mc_lock_head(text)": {
 			roleApp:    true,
 			roleSigner: true,
+			roleWorker: true,
+		},
+		"mc_lock_decision(text, text)": {
+			roleApp:    false,
+			roleSigner: false,
+			roleWorker: true,
 		},
 		"events_before_insert()": {
 			roleApp:    false,
 			roleSigner: false,
+			roleWorker: false,
 		},
 		"events_refuse_change()": {
 			roleApp:    false,
 			roleSigner: false,
+			roleWorker: false,
 		},
 		"event_heads_guard()": {
 			roleApp:    false,
 			roleSigner: false,
+			roleWorker: false,
 		},
 		"blobs_before_insert()": {
 			roleApp:    false,
 			roleSigner: false,
+			roleWorker: false,
 		},
 		"blobs_refuse_change()": {
 			roleApp:    false,
 			roleSigner: false,
+			roleWorker: false,
 		},
 		"river_job_state_in_bitmask(bit, river_job_state)": {
 			roleApp:    true,
 			roleSigner: false,
+			roleWorker: true,
 		},
 	}
 	frows, err := admin.Query(ctx, `
@@ -454,7 +497,7 @@ func TestS_10_2_GrantMatrix(t *testing.T) {
 			continue
 		}
 		seenFuncs[fn] = true
-		for _, role := range []string{roleApp, roleSigner} {
+		for _, role := range []string{roleApp, roleSigner, roleWorker} {
 			var has bool
 			if err := admin.QueryRow(ctx,
 				`SELECT pg_catalog.has_function_privilege($1::name, $2, 'EXECUTE')`,

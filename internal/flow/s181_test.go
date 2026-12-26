@@ -95,7 +95,7 @@ func startChecksOnly(t *testing.T, e *flowEnv, retryDelay time.Duration) func() 
 	ctx, cancel := context.WithCancel(context.Background())
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &checkrun.Worker{Svc: e.checkSvc})
-	client, err := queue.NewClient(e.appPool, queue.Config{
+	client, err := queue.NewClient(e.workerPool, queue.Config{
 		Queues:                 map[string]river.QueueConfig{queue.QueueChecks: {MaxWorkers: 1}},
 		Workers:                workers,
 		RetryDelay:             retryDelay,

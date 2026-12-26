@@ -243,5 +243,6 @@ func rolePool(t *testing.T, ctx context.Context, dsn, role string, maxConns int3
 const (
 	roleApp    = store.RoleApp
 	roleSigner = store.RoleSigner
+	roleWorker = store.RoleWorker
 	roleOwner  = store.RoleOwner
 )

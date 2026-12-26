@@ -50,17 +50,34 @@ The `events` table stores `body` plus copies of `org`, `seq`, `at`, `type`,
 `actor`, `subject` and `writer` for indexing. A database trigger locks the
 org's head row, refuses a row whose `seq` is not `head.seq + 1`, whose
 `prev_hash` is not `head.hash`, whose `hash` is not `sha256(prev_hash || body)`,
-whose `writer` is not `session_user`, or whose copied columns differ from the
+whose `writer` is not `session_user`, whose session user may not append that
+event type (matrix under Append-only), or whose copied columns differ from the
 body, and advances the head in the same transaction. The copied columns are
 checked against `convert_from(body, 'UTF8')::jsonb` for consistency only;
 nothing that gets hashed is re-serialized by Postgres.
 
 ## Append-only
 
-Runtime roles (`mc_app`, `mc_signer`) have `SELECT, INSERT` on `events`,
-`SELECT` on `event_heads`, `SELECT` on `signer_facts`, and `EXECUTE` on
-`mc_lock_head` only. `mc_signer` has no write grant on any projection table;
-signer-written facts are read through the `signer_facts` view over `events`.
+The insert trigger maps the database session user (`writer`) to the event
+types it may append:
+
+| Writer | May append |
+| --- | --- |
+| `mc_worker` | `run.recorded`, `verdict.recorded` only |
+| `mc_signer` | `signer.*` only (at least one non-empty segment after `signer.`) |
+| `mc_app` | everything except `signer.*` |
+| anyone else (including `mc_owner`, other roles and `PUBLIC`) | nothing |
+
+`key.recovery_*` events planned in #198 are therefore refused for `mc_worker`
+and allowed for `mc_app` without another migration.
+
+`mc_app` and `mc_signer` have `SELECT, INSERT` on `events`, `SELECT` on
+`event_heads` and `signer_facts`, and `EXECUTE` on `mc_lock_head`. `mc_worker`
+has `SELECT, INSERT` on `events` and `EXECUTE` on `mc_lock_head` and
+`mc_lock_decision` (a `SECURITY DEFINER` row lock on `decisions`); it gets
+nothing on `event_heads` or `signer_facts`. `mc_signer` has no write grant on
+any projection table; signer-written facts are read through the
+`signer_facts` view over `events`.
 
 `UPDATE`, `DELETE` and `TRUNCATE` on `events`, and `DELETE`/`TRUNCATE` on
 `event_heads`, are refused by triggers even for the owner and when
@@ -112,6 +129,13 @@ The head row catches tail truncation by someone who can bypass the insert
 trigger or disable triggers but does not rewrite the head. Someone who can
 rewrite both the log and the head rows consistently is caught by the off-host
 anchor (the heartbeat carries the chain head), which is out of scope here.
+
+The writer-to-event-type restriction is keyed on `session_user` and database
+roles have no passwords today. The accepted D2 recommendation for #152 is to
+make Postgres accept each service only as its own role; until that lands, the
+`mc_worker` role (M2, #209) is an application-level restriction that limits
+mistakes and prepares the boundary, not a full security boundary against a
+hosted worker that can authenticate as `mc_app`.
 
 ## Test vectors
 

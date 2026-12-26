@@ -154,16 +154,17 @@ func openMirrorPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	}
 	var sessionUser string
 	var superuser bool
-	var ownerMember, appMember, signerMember bool
+	var ownerMember, appMember, signerMember, workerMember bool
 	if err := pool.QueryRow(ctx, `
 		SELECT session_user, r.rolsuper,
 		       pg_catalog.pg_has_role(current_user, $1::name, 'MEMBER'),
 		       pg_catalog.pg_has_role(current_user, $2::name, 'MEMBER'),
-		       pg_catalog.pg_has_role(current_user, $3::name, 'MEMBER')
+		       pg_catalog.pg_has_role(current_user, $3::name, 'MEMBER'),
+		       pg_catalog.pg_has_role(current_user, $4::name, 'MEMBER')
 		FROM pg_catalog.pg_roles AS r
 		WHERE r.rolname = current_user`,
-		store.RoleOwner, store.RoleApp, store.RoleSigner,
-	).Scan(&sessionUser, &superuser, &ownerMember, &appMember, &signerMember); err != nil {
+		store.RoleOwner, store.RoleApp, store.RoleSigner, store.RoleWorker,
+	).Scan(&sessionUser, &superuser, &ownerMember, &appMember, &signerMember, &workerMember); err != nil {
 		pool.Close()
 		return nil, errors.New("inspect database role failed")
 	}
@@ -175,7 +176,7 @@ func openMirrorPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 		pool.Close()
 		return nil, fmt.Errorf("database role %s is a superuser; refusing", sessionUser)
 	}
-	if ownerMember || appMember || signerMember {
+	if ownerMember || appMember || signerMember || workerMember {
 		pool.Close()
 		return nil, fmt.Errorf("database role %s is a member of another runtime role; refusing", sessionUser)
 	}

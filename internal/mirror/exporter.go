@@ -884,7 +884,7 @@ func (r *orgRunner) exportSegment(ctx context.Context, plan *segmentPlan) (err e
 			}
 			return &verifyError{reason: reason, seq: bad}
 		}
-		if ev.Writer != "mc_app" && ev.Writer != "mc_signer" {
+		if ev.Writer != "mc_app" && ev.Writer != "mc_worker" && ev.Writer != "mc_signer" {
 			return &verifyError{reason: events.ReasonColumnMismatch, seq: ev.Seq}
 		}
 		if ev.Seq > plan.lastSeq {

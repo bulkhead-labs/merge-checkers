@@ -12,6 +12,7 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/store/storetest"
 )
 
 func decodeForType(t *testing.T, typ string, body []byte) error {
@@ -220,25 +221,20 @@ func TestS_53_3_MalformedAndTamperedRows(t *testing.T) {
 		}
 
 		// Wrong writer for a key event is rejected by the verified loader.
+		// The database trigger refuses a key event written by mc_signer, so
+		// forge the row as the owner with triggers disabled.
 		ctx, cancel := e.ctx()
 		defer cancel()
-		tx, err := e.signerPool.Begin(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
 		nonce := "signer-nonce"
-		if _, err := events.NewLog().Append(ctx, tx, testOrg, events.Draft{
+		if _, err := storetest.AppendForged(ctx, e.adminPool, testOrg, facts.WriterSigner, events.Draft{
 			Type:    facts.TypeCredentialAsserted,
 			Actor:   "app",
 			Subject: all.credID,
 			Payload: credAssert(all.credID, all.personID, nonce, 6),
 		}); err != nil {
-			t.Fatalf("signer bare append: %v", err)
+			t.Fatalf("forge signer credential.asserted: %v", err)
 		}
-		if err := tx.Commit(ctx); err != nil {
-			t.Fatal(err)
-		}
-		err = e.readTx(func(ctx context.Context, tx pgx.Tx) error {
+		err := e.readTx(func(ctx context.Context, tx pgx.Tx) error {
 			_, err := facts.CredentialAssertions(ctx, tx, testOrg, all.credID)
 			return err
 		})

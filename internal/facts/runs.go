@@ -30,7 +30,7 @@ func RunsForDecision(ctx context.Context, tx pgx.Tx, org, decisionID string) ([]
 	}
 	runs := make([]RunFact, 0, len(rows))
 	for _, row := range rows {
-		if err := verifyRow(row, org, TypeRunRecorded, decisionID, WriterApp); err != nil {
+		if err := verifyRowAny(row, org, TypeRunRecorded, decisionID, WriterApp, WriterWorker); err != nil {
 			return nil, fmt.Errorf("facts: run.recorded seq %d: %w", row.Seq, err)
 		}
 		r, err := DecodeRunRecorded(row.Body)

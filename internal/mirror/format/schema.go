@@ -464,7 +464,7 @@ func validateSummary(s Summary, op string) error {
 }
 
 func validWriterRole(w string) bool {
-	return w == "mc_app" || w == "mc_signer"
+	return w == "mc_app" || w == "mc_worker" || w == "mc_signer"
 }
 
 func validateWriterVersion(v string) error {
