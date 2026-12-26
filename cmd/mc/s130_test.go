@@ -292,7 +292,7 @@ func s130StartManifest(t *testing.T, e *s130Env, run *s130Run) s130ManifestFlow 
 		t.Fatalf("form manifest JSON: %v", err)
 	}
 	// Exact product manifest shape.
-	if manifest["name"] != gh.ManifestName || manifest["public"] != false || manifest["request_oauth_on_install"] != false {
+	if manifest["name"] != gh.ManifestName || manifest["url"] != e.origin || manifest["public"] != false || manifest["request_oauth_on_install"] != false {
 		t.Fatalf("manifest = %v", manifest)
 	}
 	hook := manifest["hook_attributes"].(map[string]any)

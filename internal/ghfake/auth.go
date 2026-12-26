@@ -366,20 +366,23 @@ func (f *Fake) authenticateRequest(r *http.Request, route *Route) (*authInfo, *a
 		f.mu.Lock()
 		user := f.userLocked(recCopy.UserLogin)
 		var appID int64
-		if f.store.state.Apps[recCopy.AppID] != nil {
+		var appPerms map[string]string
+		if app := f.store.state.Apps[recCopy.AppID]; app != nil {
 			appID = recCopy.AppID
+			appPerms = copyPermissions(app.Permissions)
 		}
 		f.mu.Unlock()
 		if user == nil || appID == 0 {
 			return nil, refusalBadCredentials
 		}
 		return &authInfo{
-			Kind:      authUser,
-			AppID:     appID,
-			UserLogin: user.Login,
-			TokenHash: hash,
-			RateKey:   recCopy.RateKey,
-			UserOAuth: true,
+			Kind:           authUser,
+			AppID:          appID,
+			UserLogin:      user.Login,
+			TokenHash:      hash,
+			RateKey:        recCopy.RateKey,
+			UserOAuth:      true,
+			AppPermissions: appPerms,
 		}, nil
 	}
 	return nil, refusalBadCredentials

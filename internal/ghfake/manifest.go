@@ -41,6 +41,7 @@ type manifestPending struct {
 
 type manifestInput struct {
 	Name                  string
+	URL                   string
 	HookURL               string
 	HookActive            bool
 	RedirectURL           string
@@ -280,6 +281,7 @@ func (f *Fake) sweepManifestLocked(now time.Time) {
 func parseManifestInput(raw string) (manifestInput, error) {
 	var body struct {
 		Name           string `json:"name"`
+		URL            string `json:"url"`
 		HookAttributes *struct {
 			URL    string `json:"url"`
 			Active *bool  `json:"active"`
@@ -303,20 +305,27 @@ func parseManifestInput(raw string) (manifestInput, error) {
 	if strings.TrimSpace(body.Name) == "" || len(body.Name) > 100 || containsControlChar(body.Name) {
 		return manifestInput{}, errors.New("Manifest name is invalid.")
 	}
-	if body.HookAttributes == nil || !validLoopbackHTTPURL(body.HookAttributes.URL) {
-		return manifestInput{}, errors.New("Manifest hook_attributes.url is invalid.")
+	if !validManifestURL(body.URL) {
+		return manifestInput{}, errors.New("Manifest url is invalid.")
 	}
+	hookURL := ""
 	active := true
-	if body.HookAttributes.Active != nil {
-		active = *body.HookAttributes.Active
-	}
-	if !active {
-		return manifestInput{}, errors.New("Manifest hook_attributes.active must be true.")
+	if body.HookAttributes != nil {
+		if !validLoopbackHTTPURL(body.HookAttributes.URL) {
+			return manifestInput{}, errors.New("Manifest hook_attributes.url is invalid.")
+		}
+		hookURL = body.HookAttributes.URL
+		if body.HookAttributes.Active != nil {
+			active = *body.HookAttributes.Active
+		}
+		if !active {
+			return manifestInput{}, errors.New("Manifest hook_attributes.active must be true.")
+		}
 	}
 	if !validLoopbackHTTPURL(body.RedirectURL) {
 		return manifestInput{}, errors.New("Manifest redirect_url must be a loopback http(s) URL.")
 	}
-	if len(body.CallbackURLs) == 0 || len(body.CallbackURLs) > manifestMaxCallbacks {
+	if len(body.CallbackURLs) > manifestMaxCallbacks {
 		return manifestInput{}, errors.New("Manifest callback_urls is invalid.")
 	}
 	for _, cb := range body.CallbackURLs {
@@ -341,7 +350,7 @@ func parseManifestInput(raw string) (manifestInput, error) {
 		}
 		perms[k] = v
 	}
-	if len(body.DefaultEvents) == 0 || len(body.DefaultEvents) > manifestMaxEvents {
+	if len(body.DefaultEvents) > manifestMaxEvents {
 		return manifestInput{}, errors.New("Manifest default_events is invalid.")
 	}
 	seenEvents := map[string]bool{}
@@ -353,15 +362,36 @@ func parseManifestInput(raw string) (manifestInput, error) {
 	}
 	return manifestInput{
 		Name:                  body.Name,
-		HookURL:               body.HookAttributes.URL,
+		URL:                   body.URL,
+		HookURL:               hookURL,
 		HookActive:            active,
 		RedirectURL:           body.RedirectURL,
-		CallbackURLs:          append([]string(nil), body.CallbackURLs...),
+		CallbackURLs:          append([]string{}, body.CallbackURLs...),
 		Public:                body.Public != nil && *body.Public,
 		RequestOAuthOnInstall: body.RequestOAuthOnInstall != nil && *body.RequestOAuthOnInstall,
 		Permissions:           perms,
-		Events:                append([]string(nil), body.DefaultEvents...),
+		Events:                append([]string{}, body.DefaultEvents...),
 	}, nil
+}
+
+// validManifestURL checks the manifest's required homepage/app URL. The gate
+// sends its public origin; ghfake accepts any absolute http(s) URL without
+// userinfo, fragment or control characters.
+func validManifestURL(raw string) bool {
+	if raw == "" || len(raw) > manifestMaxURL || containsControlChar(raw) || strings.TrimSpace(raw) != raw {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.Hostname() == "" {
+		return false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	if u.User != nil || u.Fragment != "" || u.Opaque != "" {
+		return false
+	}
+	return true
 }
 
 func validLoopbackHTTPURL(raw string) bool {
@@ -422,13 +452,16 @@ func (f *Fake) handleCreateFromManifest(rc *reqCtx) *apiError {
 		clear(privatePEM)
 		return newAPIError(http.StatusInternalServerError, "Internal error")
 	}
-	webhookRaw := make([]byte, 20)
-	if _, err := rand.Read(webhookRaw); err != nil {
-		clear(privatePEM)
-		return newAPIError(http.StatusInternalServerError, "Internal error")
+	var webhookSecret string
+	if pending.Manifest.HookURL != "" {
+		webhookRaw := make([]byte, 20)
+		if _, err := rand.Read(webhookRaw); err != nil {
+			clear(privatePEM)
+			return newAPIError(http.StatusInternalServerError, "Internal error")
+		}
+		webhookSecret = hex.EncodeToString(webhookRaw)
+		clear(webhookRaw)
 	}
-	webhookSecret := hex.EncodeToString(webhookRaw)
-	clear(webhookRaw)
 	clientRaw := make([]byte, 8)
 	if _, err := rand.Read(clientRaw); err != nil {
 		clear(privatePEM)
@@ -450,24 +483,25 @@ func (f *Fake) handleCreateFromManifest(rc *reqCtx) *apiError {
 		Name:             pending.Manifest.Name,
 		ClientID:         clientID,
 		ClientSecretHash: hashToken(clientSecret),
-		CallbackURLs:     append([]string(nil), pending.Manifest.CallbackURLs...),
+		CallbackURLs:     append([]string{}, pending.Manifest.CallbackURLs...),
 		PublicKeyPEM:     string(publicPEM),
 		Permissions:      copyPermissions(pending.Manifest.Permissions),
-		Events:           append([]string(nil), pending.Manifest.Events...),
+		Events:           append([]string{}, pending.Manifest.Events...),
 		CreatedAt:        now,
 		UpdatedAt:        now,
 	}
-	hookCfg := &AppHookConfig{
-		AppID:            id,
-		URL:              pending.Manifest.HookURL,
-		ContentType:      "json",
-		InsecureSSL:      "0",
-		SecretConfigured: true,
-		UpdatedAt:        now,
-	}
 	f.store.state.Apps[id] = app
-	f.store.state.AppHookConfig[id] = hookCfg
-	f.appSecrets[id] = webhookSecret
+	if pending.Manifest.HookURL != "" {
+		f.store.state.AppHookConfig[id] = &AppHookConfig{
+			AppID:            id,
+			URL:              pending.Manifest.HookURL,
+			ContentType:      "json",
+			InsecureSSL:      "0",
+			SecretConfigured: true,
+			UpdatedAt:        now,
+		}
+		f.appSecrets[id] = webhookSecret
+	}
 	if err := f.persistLocked(); err != nil {
 		delete(f.store.state.Apps, id)
 		delete(f.store.state.AppHookConfig, id)
@@ -481,7 +515,11 @@ func (f *Fake) handleCreateFromManifest(rc *reqCtx) *apiError {
 
 	out := f.integrationJSON(appCopy, rc.base)
 	out["client_secret"] = clientSecret
-	out["webhook_secret"] = webhookSecret
+	if webhookSecret != "" {
+		out["webhook_secret"] = webhookSecret
+	} else {
+		out["webhook_secret"] = nil
+	}
 	out["pem"] = string(privatePEM)
 	clear(privatePEM)
 	writeJSON(rc.w, http.StatusCreated, out)

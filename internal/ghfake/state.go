@@ -162,17 +162,18 @@ type User struct {
 }
 
 type App struct {
-	ID               int64             `json:"id"`
-	Slug             string            `json:"slug"`
-	Name             string            `json:"name"`
-	ClientID         string            `json:"client_id"`
-	ClientSecretHash string            `json:"client_secret_hash,omitempty"`
-	CallbackURLs     []string          `json:"callback_urls,omitempty"`
-	PublicKeyPEM     string            `json:"public_key_pem"`
-	Permissions      map[string]string `json:"permissions"`
-	Events           []string          `json:"events"`
-	CreatedAt        time.Time         `json:"created_at"`
-	UpdatedAt        time.Time         `json:"updated_at"`
+	ID                int64             `json:"id"`
+	Slug              string            `json:"slug"`
+	Name              string            `json:"name"`
+	ClientID          string            `json:"client_id"`
+	ClientSecretHash  string            `json:"client_secret_hash,omitempty"`
+	CallbackURLs      []string          `json:"callback_urls,omitempty"`
+	DeviceFlowEnabled bool              `json:"device_flow_enabled,omitempty"`
+	PublicKeyPEM      string            `json:"public_key_pem"`
+	Permissions       map[string]string `json:"permissions"`
+	Events            []string          `json:"events"`
+	CreatedAt         time.Time         `json:"created_at"`
+	UpdatedAt         time.Time         `json:"updated_at"`
 }
 
 type Installation struct {

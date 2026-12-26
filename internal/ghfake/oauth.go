@@ -15,10 +15,11 @@ import (
 )
 
 const (
-	oauthMaxCallbacks = 10
-	oauthMaxStateLen  = 1024
-	oauthPendingTTL   = 10 * time.Minute
-	oauthCodeTTL      = 10 * time.Minute
+	oauthMaxCallbacks      = 10
+	oauthMaxStateLen       = 1024
+	oauthPendingTTL        = 10 * time.Minute
+	oauthCodeTTL           = 10 * time.Minute
+	oauthSessionCookieName = "ghfake_signed_in"
 )
 
 // oauthPendingRequest is a validated authorize request waiting for the persona
@@ -233,6 +234,18 @@ func (f *Fake) handleOAuthAuthorizeGet(w http.ResponseWriter, r *http.Request) {
 	for _, u := range f.store.state.Users {
 		users = append(users, u.Login)
 	}
+	remembered := ""
+	if c, err := r.Cookie(oauthSessionCookieName); err == nil {
+		if decoded, err := url.QueryUnescape(c.Value); err == nil {
+			remembered = decoded
+		}
+	}
+	rememberedLogin := ""
+	if remembered != "" {
+		if u := f.userLocked(remembered); u != nil {
+			rememberedLogin = u.Login
+		}
+	}
 	f.mu.Unlock()
 	sort.Strings(users)
 
@@ -258,6 +271,18 @@ func (f *Fake) handleOAuthAuthorizeGet(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := f.nowFunc()
+	if rememberedLogin != "" && q.Get("prompt") != "select_account" {
+		code, err := f.createOAuthCode(appID, redirectURI, challenge, rememberedLogin, now)
+		if err != nil {
+			writeOAuthErrorPage(w, http.StatusInternalServerError, "Could not create authorization code.")
+			return
+		}
+		redirectOAuth(w, redirectURI, url.Values{
+			"code":  {code},
+			"state": {stateParam},
+		})
+		return
+	}
 	var pendingID string
 	for attempts := 0; attempts < 5; attempts++ {
 		raw, err := randomBase62(40)
@@ -292,6 +317,14 @@ func (f *Fake) handleOAuthAuthorizeGet(w http.ResponseWriter, r *http.Request) {
 		if hint != "" && strings.EqualFold(login, hint) {
 			selected = login
 			break
+		}
+	}
+	if selected == "" && rememberedLogin != "" {
+		for _, login := range users {
+			if login == rememberedLogin {
+				selected = login
+				break
+			}
 		}
 	}
 	setOAuthPageHeadersForOrigin(w, callbackOrigin(redirectURI))
@@ -351,38 +384,47 @@ func (f *Fake) handleOAuthAuthorizePost(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	var code string
+	code, err := f.createOAuthCode(pending.AppID, pending.RedirectURI, pending.CodeChallenge, canonicalLogin, now)
+	if err != nil {
+		writeOAuthErrorPage(w, http.StatusInternalServerError, "Could not create authorization code.")
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     oauthSessionCookieName,
+		Value:    url.QueryEscape(canonicalLogin),
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+	redirectOAuth(w, pending.RedirectURI, url.Values{
+		"code":  {code},
+		"state": {pending.State},
+	})
+}
+
+func (f *Fake) createOAuthCode(appID int64, redirectURI, challenge, login string, now time.Time) (string, error) {
 	for attempts := 0; attempts < 5; attempts++ {
 		raw, err := randomBase62(40)
 		if err != nil {
-			writeOAuthErrorPage(w, http.StatusInternalServerError, "Could not create authorization code.")
-			return
+			return "", err
 		}
 		f.oauthMu.Lock()
 		f.sweepOAuthLocked(now)
 		if _, exists := f.oauthCodes[raw]; !exists {
 			f.oauthCodes[raw] = &oauthAuthCode{
 				Code:          raw,
-				AppID:         pending.AppID,
-				RedirectURI:   pending.RedirectURI,
-				CodeChallenge: pending.CodeChallenge,
-				UserLogin:     canonicalLogin,
+				AppID:         appID,
+				RedirectURI:   redirectURI,
+				CodeChallenge: challenge,
+				UserLogin:     login,
 				ExpiresAt:     now.Add(oauthCodeTTL),
 			}
-			code = raw
 			f.oauthMu.Unlock()
-			break
+			return raw, nil
 		}
 		f.oauthMu.Unlock()
 	}
-	if code == "" {
-		writeOAuthErrorPage(w, http.StatusInternalServerError, "Could not create authorization code.")
-		return
-	}
-	redirectOAuth(w, pending.RedirectURI, url.Values{
-		"code":  {code},
-		"state": {pending.State},
-	})
+	return "", errors.New("ghfake: could not allocate an OAuth code")
 }
 
 func redirectOAuth(w http.ResponseWriter, redirectURI string, params url.Values) {
@@ -546,6 +588,76 @@ func (f *Fake) handleOAuthAccessToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.writeOAuthTokenSuccess(w, r, token)
+}
+
+// ---- POST /login/device/code ----
+
+func writeOAuthDeviceCodeSuccess(w http.ResponseWriter, r *http.Request, body map[string]any) {
+	if oauthJSONMode(r) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(body)
+		return
+	}
+	vals := url.Values{}
+	for k, v := range body {
+		vals.Set(k, fmt.Sprint(v))
+	}
+	w.Header().Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(vals.Encode()))
+}
+
+func (f *Fake) handleOAuthDeviceCode(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeAPIError(w, notFound())
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		f.writeOAuthTokenError(w, r, oauthErrorIncorrectClientCredentials)
+		return
+	}
+	clientID := r.PostForm.Get("client_id")
+	if clientID == "" {
+		clientID = r.URL.Query().Get("client_id")
+	}
+	f.mu.Lock()
+	app := f.appByClientIDLocked(clientID)
+	enabled := false
+	if app != nil {
+		enabled = app.DeviceFlowEnabled
+	}
+	f.mu.Unlock()
+	if app == nil {
+		f.writeOAuthTokenError(w, r, oauthErrorIncorrectClientCredentials)
+		return
+	}
+	if !enabled {
+		f.writeOAuthTokenError(w, r, oauthErrorDeviceFlowDisabled)
+		return
+	}
+	deviceCode, err := randomBase62(40)
+	if err != nil {
+		writeAPIError(w, newAPIError(http.StatusInternalServerError, "Internal error"))
+		return
+	}
+	userRaw, err := randomBase62(8)
+	if err != nil {
+		writeAPIError(w, newAPIError(http.StatusInternalServerError, "Internal error"))
+		return
+	}
+	userCode := strings.ToUpper(userRaw[:4]) + "-" + strings.ToUpper(userRaw[4:8])
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	writeOAuthDeviceCodeSuccess(w, r, map[string]any{
+		"device_code":      deviceCode,
+		"user_code":        userCode,
+		"verification_uri": scheme + "://" + r.Host + "/login/device",
+		"expires_in":       900,
+		"interval":         5,
+	})
 }
 
 // ---- DELETE /applications/{client_id}/token ----

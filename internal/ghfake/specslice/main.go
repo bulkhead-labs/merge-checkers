@@ -27,6 +27,7 @@ var operations = []string{
 	"apps/get-webhook-config-for-app",
 	"apps/update-webhook-config-for-app",
 	"orgs/get",
+	"orgs/list-app-installations",
 	"repos/list-for-org",
 	"repos/create-in-org",
 	"repos/get",

@@ -3454,6 +3454,64 @@
      "updated_at": "2018-02-09T20:51:14Z"
     }
    },
+   "installation-paginated": {
+    "value": {
+     "installations": [
+      {
+       "access_tokens_url": "https://api.github.com/app/installations/25381/access_tokens",
+       "account": {
+        "avatar_url": "https://avatars3.githubusercontent.com/u/6811672?v=4",
+        "events_url": "https://api.github.com/users/octo-org/events{/privacy}",
+        "followers_url": "https://api.github.com/users/octo-org/followers",
+        "following_url": "https://api.github.com/users/octo-org/following{/other_user}",
+        "gists_url": "https://api.github.com/users/octo-org/gists{/gist_id}",
+        "gravatar_id": "",
+        "html_url": "https://github.com/octo-org",
+        "id": 6811672,
+        "login": "octo-org",
+        "node_id": "MDEyOk9yZ2FuaXphdGlvbjY4MTE2NzI=",
+        "organizations_url": "https://api.github.com/users/octo-org/orgs",
+        "received_events_url": "https://api.github.com/users/octo-org/received_events",
+        "repos_url": "https://api.github.com/users/octo-org/repos",
+        "site_admin": false,
+        "starred_url": "https://api.github.com/users/octo-org/starred{/owner}{/repo}",
+        "subscriptions_url": "https://api.github.com/users/octo-org/subscriptions",
+        "type": "Organization",
+        "url": "https://api.github.com/users/octo-org"
+       },
+       "app_id": 2218,
+       "app_slug": "github-actions",
+       "created_at": "2017-05-16T08:47:09.000-07:00",
+       "events": [
+        "deployment",
+        "deployment_status"
+       ],
+       "has_multiple_single_files": true,
+       "html_url": "https://github.com/organizations/octo-org/settings/installations/25381",
+       "id": 25381,
+       "permissions": {
+        "deployments": "write",
+        "metadata": "read",
+        "pull_requests": "read",
+        "statuses": "read"
+       },
+       "repositories_url": "https://api.github.com/installation/repositories",
+       "repository_selection": "selected",
+       "single_file_name": "config.yml",
+       "single_file_paths": [
+        "config.yml",
+        ".github/issue_TEMPLATE.md"
+       ],
+       "suspended_at": null,
+       "suspended_by": null,
+       "target_id": 6811672,
+       "target_type": "Organization",
+       "updated_at": "2017-06-06T11:23:23.000-07:00"
+      }
+     ],
+     "total_count": 1
+    }
+   },
    "installation-token": {
     "value": {
      "expires_at": "2016-07-11T22:14:10Z",
@@ -20627,6 +20685,74 @@
      "enabledForGitHubApps": false,
      "githubCloudOnly": false,
      "subcategory": "apps"
+    }
+   }
+  },
+  "/orgs/{org}/installations": {
+   "get": {
+    "description": "Lists all GitHub Apps in an organization. The installation count includes\nall GitHub Apps installed on repositories in the organization.\n\nThe authenticated user must be an organization owner to use this endpoint.\n\nOAuth app tokens and personal access tokens (classic) need the `admin:read` scope to use this endpoint.",
+    "externalDocs": {
+     "description": "API method documentation",
+     "url": "https://docs.github.com/rest/orgs/orgs#list-app-installations-for-an-organization"
+    },
+    "operationId": "orgs/list-app-installations",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/org"
+     },
+     {
+      "$ref": "#/components/parameters/per-page"
+     },
+     {
+      "$ref": "#/components/parameters/page"
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "examples": {
+         "default": {
+          "$ref": "#/components/examples/installation-paginated"
+         }
+        },
+        "schema": {
+         "properties": {
+          "installations": {
+           "items": {
+            "$ref": "#/components/schemas/installation"
+           },
+           "type": "array"
+          },
+          "total_count": {
+           "type": "integer"
+          }
+         },
+         "required": [
+          "total_count",
+          "installations"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Response",
+      "headers": {
+       "Link": {
+        "$ref": "#/components/headers/link"
+       }
+      }
+     }
+    },
+    "summary": "List app installations for an organization",
+    "tags": [
+     "orgs"
+    ],
+    "x-github": {
+     "category": "orgs",
+     "enabledForGitHubApps": true,
+     "githubCloudOnly": false,
+     "subcategory": "orgs"
     }
    }
   },
