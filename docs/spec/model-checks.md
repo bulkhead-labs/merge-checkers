@@ -352,6 +352,11 @@ for provider-error responses with usage.
 - UTF-8, non-empty, max 2048 bytes; no whitespace or control characters.
 - Absolute URL, HTTPS required; plain `http://` allowed only for `localhost`,
   IPv4 `127.0.0.0/8` or IPv6 `::1` loopback literals.
+- Host is ASCII only; any non-ASCII host (literal or percent-encoded) is
+  refused before comparison or dialing, because Go's `strings.ToLower` and
+  IDNA map some Unicode hosts differently (for example U+0130 `İ`). ASCII
+  punycode names (`xn--...`) are allowed and match only their exact ASCII
+  spelling.
 - No userinfo, query string (`?`/force query) or fragment; no empty host; no
   opaque URLs; path may be non-empty but no backslash, `%2f`/`%2F`, `.` or
   `..` path segments, and the percent-decoded path must be valid UTF-8 with
@@ -420,7 +425,7 @@ model_api_key_hosts:  api.deepseek.com, 127.0.0.1:8000
 | Rule | Detail |
 | --- | --- |
 | Entry | Exact `host` or `host:port`, comma-separated, surrounding ASCII whitespace trimmed. No port means 443. Loopback entries (`localhost`, `127.0.0.0/8`, `::1`) must name the port |
-| Matching | Case-insensitive, exact on host and port, using the same parsed URL the request uses; IP literals are canonicalized; https without a port matches 443 and http without a port matches 80 |
+| Matching | ASCII case-insensitive, exact on host and port, using the same parsed URL the request uses; IP literals are canonicalized; https without a port matches 443 and http without a port matches 80. Non-ASCII `base_url` hosts are refused before comparing (fail closed), so literal/percent-encoded and punycode lookalikes never match an ASCII binding; an ASCII punycode name matches only if it is the exact sealed host |
 | Refused | Wildcards, schemes, paths, user info, trailing/leading dots, non-ASCII names, underscores or invalid hostname labels, metadata hostnames (`metadata`, `metadata.google.internal`, `metadata.goog`), link-local/unspecified/multicast/broadcast addresses, duplicate entries, empty entries, more than 16 entries |
 | Reserved names | A key name ending in `_hosts` fails validation and never resolves to a key or to a binding value |
 | Known limit | The binding is to a host, not a path. On a gateway serving many customers from one host, another customer's path still matches; prefer a provider's own host |
@@ -946,7 +951,13 @@ existing River one-retry + `infra_fault` behavior.
   matching table — case, default/explicit ports, IPv6, localhost, lookalike
   and suffix hosts, trailing dot, every refused form (wildcards, schemes,
   paths, userinfo, metadata/link-local, loopback without port, duplicates,
-  >16 entries), `HostEntryForURL`, and no content echo in parse errors.
+  >16 entries), `HostEntryForURL`, and no content echo in parse errors;
+  non-ASCII host lookalikes (`İ` U+0130 literal and percent-encoded, other
+  Unicode forms, double-encoded escapes and ASCII punycode lookalikes) are
+  refused by `ValidateBaseURL`, `matchURLHost`, binding matching,
+  `HostBoundKeySource` (no key released), adapter construction and the pinned
+  transport (inner RoundTripper never called); exact ASCII punycode binding
+  still matches its own host.
 - **S-199-4** (`internal/flow/s199_test.go`): a policy moved to another
   `base_url` host gets zero requests, records `model_host_not_allowed` with
   attempts 1 and zero usage/cost, holds the PR (`held`/`failure`) and blocks
@@ -956,10 +967,12 @@ existing River one-retry + `infra_fault` behavior.
   value only), key without `_hosts` worker warning, reserved `_hosts` key name
   never resolves, no key or host list in logs, events or errors.
 - **S-199-6** (`cmd/mc/s199_test.go`): `mc eval` and `mc models probe` refuse
-  missing/wrong/malformed/reserved bindings before any call and exit 2; the
-  allowed loopback host succeeds.
+  missing/wrong/malformed/reserved bindings before any call and exit 2, and
+  the malformed-binding errors name the `<key_name>_hosts` value without
+  leaking its content; the allowed loopback host succeeds.
 - **S-199-7** (`internal/models/s199_test.go`): the shared transport refuses
-  another host, port or scheme before opening a connection for both providers.
+  another host, valid other port or scheme with `errBaseURLMismatch` before
+  opening a connection for both providers.
 
 ### PR 2 tests (S-90-3 flow loops, S-90-4)
 

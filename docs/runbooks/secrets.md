@@ -145,9 +145,11 @@ model_api_key_hosts:  api.deepseek.com, 127.0.0.1:8000
 ```
 
 - Entries are comma-separated exact hosts. No port means 443. Loopback entries
-  (`localhost`, `127.0.0.0/8`, `::1`) must name the port. Matching is
+  (`localhost`, `127.0.0.0/8`, `::1`) must name the port. Matching is ASCII
   case-insensitive on the canonical host and effective port parsed from the
-  policy `base_url` (https default 443, http loopback default 80).
+  policy `base_url` (https default 443, http loopback default 80). Non-ASCII
+  `base_url` hosts (literal or percent-encoded) are refused before matching;
+  an ASCII punycode name only matches if it is the exact sealed host.
 - Wildcards, schemes, paths, user info, trailing/leading dots, non-ASCII
   names, metadata hostnames, link-local/unspecified/multicast addresses,
   duplicate entries, empty entries and more than 16 entries are refused.

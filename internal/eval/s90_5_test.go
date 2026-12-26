@@ -364,8 +364,8 @@ func TestS_90_5_EvalRealConfigTierAndAnthropicStrictness(t *testing.T) {
 			c.Models["real"].StructuredOutputTier != wantTier {
 			t.Errorf("anthropic tier %d config = %+v", tier, c.Models["real"])
 		}
-		if names := c.SelectedRealAPIKeyNames(); len(names) != 1 || names[0] != "model_api_key" {
-			t.Errorf("anthropic key names = %v", names)
+		if realModels := c.SelectedRealModels(); len(realModels) != 1 || realModels[0].APIKeyName != "model_api_key" {
+			t.Errorf("anthropic real models = %+v", realModels)
 		}
 	}
 	if _, err := LoadConfig(build(t, func(rc map[string]any) {

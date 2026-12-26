@@ -175,14 +175,42 @@ func ValidateBaseURL(raw string) error {
 	return nil
 }
 
+// isASCII reports whether s contains only ASCII bytes. Host canonicalization
+// for URL validation, binding matching and origin checks refuses non-ASCII
+// hosts: Go's HTTP stack applies IDNA mapping to them (for example U+0130
+// lowers to "i" with strings.ToLower but maps to "i" plus a combining dot
+// under IDNA), so the binding check and the dialer could otherwise disagree.
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+// asciiLower lowercases ASCII letters only. Callers must ensure s is ASCII.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
 func validateHost(host string) error {
 	if host == "" {
 		return fmt.Errorf("base_url host is empty")
 	}
+	if !isASCII(host) {
+		return fmt.Errorf("base_url host must be ASCII")
+	}
 	if strings.Contains(host, "%") {
 		return fmt.Errorf("base_url host must not contain a zone")
 	}
-	lower := strings.ToLower(host)
+	lower := asciiLower(host)
 	canonical := strings.TrimRight(lower, ".")
 	if canonical == "" {
 		return fmt.Errorf("base_url host is invalid")

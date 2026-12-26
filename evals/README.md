@@ -204,7 +204,8 @@ read path, in `cmd/mc` only:
   `model_api_key_hosts: 127.0.0.1:8000`. Real-model `mc eval` and
   `mc models probe` need this manual entry and exit 2 with
   `model_host_not_allowed` when the host is not listed (or the value is
-  malformed, `model_config_invalid`). See `docs/runbooks/secrets.md`.
+  malformed, `model_config_invalid` naming the `<api_key_name>_hosts` value and
+  never its content). See `docs/runbooks/secrets.md`.
 - Pass `--secrets-dir DIR` and `--age-identity-file FILE`. Both are required
   in real mode; `OPENAI_API_KEY` and any other environment variable are
   ignored, and plaintext key fields in the eval config are refused as unknown

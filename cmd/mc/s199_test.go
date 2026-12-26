@@ -393,6 +393,7 @@ func TestS_199_5_ProbeCLIHostBindingRefusals(t *testing.T) {
 			seal     func(t *testing.T, dir, idPath string)
 			keyName  string
 			wantCode string
+			wantName string
 			noLeak   string
 		}{
 			{
@@ -417,6 +418,7 @@ func TestS_199_5_ProbeCLIHostBindingRefusals(t *testing.T) {
 				},
 				keyName:  secrets.WorkerModelAPIKey,
 				wantCode: models.CodeModelConfigInvalid,
+				wantName: secrets.WorkerModelAPIKeyHosts,
 				noLeak:   "malformed-marker.example",
 			},
 			{
@@ -440,6 +442,9 @@ func TestS_199_5_ProbeCLIHostBindingRefusals(t *testing.T) {
 				}
 				if calls.Load() != before {
 					t.Errorf("refused probe made %d calls", calls.Load()-before)
+				}
+				if tc.wantName != "" && !strings.Contains(errOut, tc.wantName) {
+					t.Errorf("refusal did not name %s: %q", tc.wantName, errOut)
 				}
 				if strings.Contains(errOut, keyMarker) || (tc.noLeak != "" && strings.Contains(errOut, tc.noLeak)) {
 					t.Errorf("refusal leaked content: %q", errOut)
@@ -521,6 +526,7 @@ func TestS_199_6_EvalCLIHostBindingRefusals(t *testing.T) {
 			cfg      string
 			corpus   string
 			wantCode string
+			wantName string
 			noLeak   string
 		}{
 			{
@@ -546,6 +552,7 @@ func TestS_199_6_EvalCLIHostBindingRefusals(t *testing.T) {
 				},
 				cfg: cfgPath, corpus: corpus,
 				wantCode: models.CodeModelConfigInvalid,
+				wantName: secrets.WorkerModelAPIKeyHosts,
 				noLeak:   "malformed-eval-marker.example",
 			},
 			{
@@ -569,6 +576,9 @@ func TestS_199_6_EvalCLIHostBindingRefusals(t *testing.T) {
 				}
 				if calls.Load() != before {
 					t.Errorf("refused eval made %d calls", calls.Load()-before)
+				}
+				if tc.wantName != "" && !strings.Contains(errOut, tc.wantName) {
+					t.Errorf("refusal did not name %s: %q", tc.wantName, errOut)
 				}
 				if strings.Contains(errOut, keyMarker) || (tc.noLeak != "" && strings.Contains(errOut, tc.noLeak)) {
 					t.Errorf("refusal leaked content: %q", errOut)

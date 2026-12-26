@@ -646,8 +646,8 @@ func TestS_71_3_RealModeConfigStrictness(t *testing.T) {
 	if !cfg.UsesRealModel() || cfg.SelectedRealCheckCount() != 1 {
 		t.Errorf("UsesRealModel=%v realChecks=%d", cfg.UsesRealModel(), cfg.SelectedRealCheckCount())
 	}
-	if names := cfg.SelectedRealAPIKeyNames(); len(names) != 1 || names[0] != "model_api_key" {
-		t.Errorf("key names = %v", names)
+	if realModels := cfg.SelectedRealModels(); len(realModels) != 1 || realModels[0].APIKeyName != "model_api_key" {
+		t.Errorf("real models = %+v", realModels)
 	}
 	mc := cfg.Models["real"]
 	if mc.BaseURL != "https://model.example.invalid/v1" || mc.APIKeyName != "model_api_key" ||

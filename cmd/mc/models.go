@@ -110,7 +110,7 @@ func runModelsProbe(args []string, stdout, stderr io.Writer) int {
 		if me, ok := models.AsError(err); ok && me.Code != "" {
 			code = me.Code
 		}
-		fmt.Fprintf(stderr, "mc models probe: %s: %s\n", code, models.ExplainErrorCode(code))
+		fmt.Fprintf(stderr, "mc models probe: %s\n", formatWorkerKeyCLIError(code, err))
 		return 2
 	}
 	defer keySource.Destroy()

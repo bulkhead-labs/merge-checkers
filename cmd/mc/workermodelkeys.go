@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -20,14 +21,47 @@ type workerModelKeySource struct {
 	missing []string
 }
 
+// workerModelKeyError carries a stable model code plus a content-safe detail
+// (for example the binding secret name) that never includes a key, host list
+// or secret content.
+type workerModelKeyError struct {
+	detail string
+	err    error
+}
+
+func (e *workerModelKeyError) Error() string {
+	if e == nil || e.err == nil {
+		return "worker model key error"
+	}
+	if e.detail == "" {
+		return e.err.Error()
+	}
+	return e.detail + ": " + e.err.Error()
+}
+
+func (e *workerModelKeyError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.err
+}
+
 // Dialog-safe error helper: errors carry a stable model code plus a detail
 // that never includes a key, host list or secret content.
 func workerKeyError(code, detail string) error {
-	base := &models.Error{Code: code}
-	if detail == "" {
-		return base
+	return &workerModelKeyError{detail: detail, err: &models.Error{Code: code}}
+}
+
+// formatWorkerKeyCLIError renders a worker key loader failure for mc eval and
+// mc models probe with the stable code and the loader's content-safe detail
+// (for example the malformed `<key_name>_hosts` secret name), falling back to
+// the fixed explanation when there is no detail.
+func formatWorkerKeyCLIError(code string, err error) string {
+	var ke *workerModelKeyError
+	if errors.As(err, &ke) && ke.detail != "" {
+		return fmt.Sprintf("%s: %s", code, ke.detail)
 	}
-	return fmt.Errorf("%s: %w", detail, base)
+	return fmt.Sprintf("%s: %s", code, models.ExplainErrorCode(code))
 }
 
 func loadWorkerModelKeys(secretsDir, identityFile string) (*workerModelKeySource, error) {

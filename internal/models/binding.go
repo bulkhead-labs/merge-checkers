@@ -154,7 +154,7 @@ func canonicalBindHost(raw string) (string, error) {
 	if strings.HasSuffix(raw, ".") || strings.HasPrefix(raw, ".") {
 		return "", errors.New("host binding entry has a trailing or leading dot")
 	}
-	lower := strings.ToLower(raw)
+	lower := asciiLower(raw)
 	if strings.Contains(lower, ":") {
 		ip := net.ParseIP(lower)
 		if ip == nil || ip.To4() != nil {
@@ -241,16 +241,19 @@ func isLoopbackHostName(host string) bool {
 }
 
 // matchURLHost canonicalizes a URL host for exact comparison with binding
-// entries. Case is ignored and IP literals are canonicalized; a trailing dot
-// is preserved so it can never match a binding entry.
+// entries and transport origins. ASCII case is ignored and IP literals are
+// canonicalized; a trailing dot is preserved so it can never match a binding
+// entry. Non-ASCII hosts are refused before comparing: Go lowercases some
+// non-ASCII runes differently from IDNA when dialing, so a lookalike host
+// must never match an ASCII binding.
 func matchURLHost(raw string) (string, bool) {
-	if raw == "" || !utf8.ValidString(raw) || strings.Contains(raw, "%") {
+	if raw == "" || !utf8.ValidString(raw) || strings.Contains(raw, "%") || !isASCII(raw) {
 		return "", false
 	}
 	if ip := net.ParseIP(raw); ip != nil {
 		return ip.String(), true
 	}
-	return strings.ToLower(raw), true
+	return asciiLower(raw), true
 }
 
 func urlPort(u *url.URL, scheme string) (string, bool) {
