@@ -16,7 +16,9 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Warm main pushes take about 17m (check ~5m + race 10-12m). The 30m cap
+    # covers the worst-case 10m check step plus the 18m race cap + setup.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -74,7 +76,9 @@ jobs:
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         name: Race
         run: make race
-        timeout-minutes: 10
+        # Warm main runs finish in 10-12m; 18m leaves headroom for test growth
+        # without trimming race coverage (#227).
+        timeout-minutes: 18
       - name: Save Go modules and build cache
         if: success() && steps.go-cache.outputs.cache-hit != 'true'
         continue-on-error: true # cache outage must not fail the required check

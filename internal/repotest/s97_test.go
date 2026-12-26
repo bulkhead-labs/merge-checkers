@@ -90,8 +90,8 @@ func makefileCheckPrereqs(t *testing.T) []string {
 
 func TestS_97_1_CICheckStepsMatchMakefileWithCapsAndPins(t *testing.T) {
 	job, steps := ciCheckJob(t)
-	if cap, ok := job["timeout-minutes"].(int); !ok || cap != 20 {
-		t.Errorf("jobs.check.timeout-minutes = %v, want 20", job["timeout-minutes"])
+	if cap, ok := job["timeout-minutes"].(int); !ok || cap != 30 {
+		t.Errorf("jobs.check.timeout-minutes = %v, want 30", job["timeout-minutes"])
 	}
 
 	pinned := regexp.MustCompile(`^[^@\s]+@[0-9a-f]{40}$`)
@@ -107,8 +107,8 @@ func TestS_97_1_CICheckStepsMatchMakefileWithCapsAndPins(t *testing.T) {
 			t.Errorf("step %d uses is not a string", i)
 		}
 		if rawCap, hasCap := step["timeout-minutes"]; hasCap {
-			if cap, ok := rawCap.(int); !ok || cap <= 0 || cap > 10 {
-				t.Errorf("step %d timeout-minutes = %v, want an integer from 1 to 10", i, rawCap)
+			if cap, ok := rawCap.(int); !ok || cap <= 0 || cap > 18 {
+				t.Errorf("step %d timeout-minutes = %v, want an integer from 1 to 18", i, rawCap)
 			}
 		}
 
@@ -121,10 +121,14 @@ func TestS_97_1_CICheckStepsMatchMakefileWithCapsAndPins(t *testing.T) {
 		}
 		run = strings.TrimSpace(run)
 		lastRunIndex = i
-		if cap, ok := step["timeout-minutes"].(int); !ok || cap <= 0 || cap > 10 {
-			t.Errorf("run step %d (%s) timeout-minutes = %v, want an integer from 1 to 10", i, run, step["timeout-minutes"])
+		cap, ok := step["timeout-minutes"].(int)
+		if !ok || cap <= 0 {
+			t.Errorf("run step %d (%s) timeout-minutes = %v, want a positive integer", i, run, step["timeout-minutes"])
 		}
 		if run == "make race" {
+			if cap != 18 {
+				t.Errorf("make race timeout-minutes = %v, want 18", step["timeout-minutes"])
+			}
 			if raceIndex >= 0 {
 				t.Error("workflow has more than one make race step")
 			}
@@ -133,6 +137,9 @@ func TestS_97_1_CICheckStepsMatchMakefileWithCapsAndPins(t *testing.T) {
 				t.Errorf("make race if = %v, want %q", step["if"], ciRaceGuard)
 			}
 			continue
+		}
+		if cap != 10 {
+			t.Errorf("run step %d (%s) timeout-minutes = %v, want 10", i, run, step["timeout-minutes"])
 		}
 		if _, hasIf := step["if"]; hasIf {
 			t.Errorf("check step %d (%s) must not have an if", i, run)
@@ -353,8 +360,10 @@ func TestS_97_3_DocsAndAgentsDescribeSplitAndCache(t *testing.T) {
 		t.Fatal("technical-design.md Where the work runs has no make check row")
 	}
 	for _, want := range []string{
-		"20-minute cap",
-		"10 per run step",
+		"30-minute cap",
+		"10-minute caps on the make check steps",
+		"18 minutes on `make race`",
+		"about 10-12 minutes",
 		"three bounded steps",
 		"`make fmt-check vet`",
 		"`make test`",
