@@ -80,7 +80,7 @@ func TestS_113_S_72_4_MirrorExporterDocsStatusIsolationAndNoDevChanges(t *testin
 		"slice 4 (#114) is built",
 		"(#114)",
 		"#115",
-		"M4 remains Planned",
+		"M4 is In progress",
 		"`mc dev`\n  default process roles/provisioning are unchanged",
 		"its database role\n  `mc_mirror` is provisioned with the other runtime roles",
 		"no mirror process/service and creates no mirror credentials by default",

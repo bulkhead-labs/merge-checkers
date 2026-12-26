@@ -8,21 +8,28 @@ change-log row with the reason). Product decisions are in
 
 ## Status
 
-v0.1 is designed and its M1 walking skeleton, M2 keys and the #71 eval framework are built.
+v0.1 is designed. Built: M1 walking skeleton, M2 keys, M3 model checks and the
+#71 eval framework, the local UI playground and core UI screens, M4-A keyslots
+and `mc secrets`, the optional off-host event-log mirror (M4 slices 1-5),
+M5-A/B/C offline (`mc doctor`, `mc enforce`, `mc init github`), and M6-A/B/C
+(`mc doctor --format agent`, MCP `/mcp` server and tools, `mc mcp`). Not built
+yet: M4-B/C/D/E (sealed boot #150, egress #151, compose/image/gVisor #152,
+Actions/nightly #153), M5-D live test org (#131), M6-D..H alerts (#165-#169),
+and M7. PR history lives in the change log; the sections below keep specifics.
 
 | Area | Status | In v0.1 |
 | --- | --- | --- |
-| [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc`, React UI embedded, Postgres, OpenAPI first; UI scaffold in `web/` with pinned deps, committed openapi-typescript types, typed fetch client, embedded placeholder and CSP headers; UI foundation with routes, sign-in, enroll, My keys (with key.revoke proposal action, #126 PR 2), PRs list (`/prs`, #124 PR 1), Posture (`/posture`, #124 PR 2), Audit (`/audit`, #124 PR 3, follow-ups #139), Holds, PR detail, release confirmation, proposal approval (with one-time enrollment invite creation on applied key.enroll proposals and invite-busy Refresh/Sign-out plus app-shell navigation/Sign-out guard, #126 PR 2 / #147) and Policy read view and editor screens (with policy-editor round-trip edge preservation including whitespace class paths and defensive validation polish, #147) plus the read-only `getPRContent` (#59) and `getPolicy` (#125 PR 1) endpoints; Playwright 1.66.1 harness in `e2e/web/` (Chromium revision 1260) with Go `e2e/stack` bridge, virtual-authenticator spike, S-54 browser enrollment, S-60 M2 browser scenarios and S-125 policy editor roundtrip; shared `internal/enroll` bootstrap/enrollment service; optional `mc mirror` role/exporter + `internal/mirror` + migration `00019_event_mirror.sql`/`mc_mirror` built (#113); `mc audit verify --mirror` (`internal/mirror/verify`), DB-only serve mirror watcher with optional signed `mirror.lag` webhook (`internal/mirror/watch`, `internal/alerts`), and `mc doctor --host` (`internal/doctor`) built (#114); one-command local clickable UI playground `mc play` / `make play` with `internal/play` built (#123) |
-| [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer, egress; the signer alone holds the App key; ingest receiver, reconciler and the M1 flow are wired into `mc serve` and `mc worker`; initiators count anyone who ever approved a PR (later comments or dismissal do not erase it, #182); signer WebAuthn release verifier built (#57) and extracted into the shared `internal/release` verifier used by app and signer; release requests/approvals, `decision.combine` release verification and settle-on-flip built (#56); optional off-host event-log mirror role/egress trust boundary designed (#72); stdlib SigV4 S3 client + loopback fake S3 test double built (#111); mirror format package built (#112: deterministic Parquet+zstd writer/reader, strict JCS manifest/anchor codecs, key layout and vectors); optional mirror exporter/role + migration 00019_event_mirror.sql/mc_mirror/mirror_state built (#113: verified keyset reads, bounded streaming single-PUT/multipart segments, conditional write-once manifest/anchor commit, crash reconciliation, advisory-lock runner); host-only `mc audit verify --mirror` with strict bucket prerequisites/reasons/warnings and `internal/mirror/verify`, DB-only 30s serve mirror watcher with episode dedupe/retry plus narrow signed `mirror.lag` webhook sender (`internal/alerts`, optional app.sops keys), and read-only `mc doctor --host` (mc-doctor-host-v1) built (#114); deployment/runbook, IAM policy templates and pinned compose mirror profiles built (#115: `deploy/compose/compose.mirror.yaml`, `deploy/mirror/policies/`, `docs/runbooks/event-log-mirror.md`, `e2e/mirror/` `mirrore2e` tag, `scripts/mirror-e2e.sh`, `make e2e-mirror`, workflow_dispatch-only `mirror-e2e.yml`); bounded exponential flow retry with pending-only job uniqueness, periodic flow recovery sweep for missing open/check/combine/settle work (current-key/current-policy guarded, per-phase budgeted) and idempotent current-fact signer settlement (per-head guard) built (#181) |
-| [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org hash chain, insert-only, projections in the same transaction, blob store and M1 flow projections built; key event model and people/credential/session projections built (#53); transient enrollment invites/challenges migration `00016_enrollment.sql` (#54) and single-use invite proposal binding migration `00020_enroll_invite_proposal.sql` (#126 PR 1); `release_requests` projection + transient `api_idempotency` migration `00017_release_requests.sql` (#56); `proposals`/`proposal_approvals` projections migration `00018_proposals.sql` and app-only proposal facts (#58); River schema in goose; optional WORM mirror format and `mirror_state`/`mc_mirror` design accepted (#72); `internal/mirror/format` implements the `mc-event-mirror-v1` Parquet/JCS manifest/anchor format (#112, pure library); migration `00019_event_mirror.sql` lands `mirror_state` and the `mc_mirror` role/grants and `internal/mirror` implements the exporter (#113); `mc audit verify --mirror` built (#114, host-only read-only with `secrets/mirror-read.sops.yaml`); deployment/runbook and full MinIO-compatible + ClickHouse e2e pipeline built (#115: pinned Silo fork + ClickHouse compose profile, bucket init/IAM templates, `make e2e-mirror`) |
-| [API and MCP](#api-and-mcp) | In progress | REST `/v1`, SSE + JSON events, PR/decision/content/policy read endpoints, full `/v1` contract (26 operations, 26 backed incl. discoverable sign-in, sessions, four public enrollment operations, session-only `createEnrollInvite` and `revokeKey` (#126 PR 1), three release-request operations (#56), four proposal operations (#58), `listKeys` and read-only `getPRContent` (#59), read-only `getPolicy` (#125 PR 1), read-only `explainHold` and `runDoctor` (#164), bearer+session principals, CSRF/exact Origin, no stubs), host-only `mc token` CLI, MCP read and propose; MCP streamable HTTP `/mcp` server and `mc mcp` stdio bridge with core tools `list_prs`/`get_decision`/`list_events`/`get_policy`/`propose_change` built (#163) and `explain_hold`/`run_doctor` built (#164, spec `docs/spec/mcp.md`: bearer-only, Origin-checked, one-door API/service mapping, small/detail bounded outputs, no release/approve/enroll/key/settings tool); keys never via token |
-| [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own App, required check, a local GitHub fake with ingest reads, trees/blobs, reviews, file cap and rate refusal, GitHub App user sign-in (OAuth + PKCE, `GET /user`, revoke), enrollment GitHub link via `MC_GITHUB_WEB_URL` and app OAuth secrets (#54); M5-A GitHub read layer + `mc doctor` core report built (#128: `internal/github` explicit-base read layer with no redirects/caps/bounded pagination/loop guard/token clearing for org/repo/installation, rulesets incl. `includes_parents`, effective branch rules, branch protection and admin-token-only plan read; `internal/ghfake` plan-aware org rulesets, free/team/enterprise plan limits (default Team), `includes_parents`, branch-protection GET, branch-rules reads and pinned OpenAPI slice; `internal/doctor` `mc-doctor-report-v1` JSON + Markdown probes MC-D-001..005 and MC-D-010..012 using the signer doctor-purpose read token per repo, unknown on read gaps, no admin token; `mc doctor --org ORG [--repo OWNER/REPO] [--branch B]... [--format markdown|json|agent]`); M6-A `mc doctor --format agent` built (#162: deterministic read-only preamble and per-finding plain-text sections over the same report, `person_only` distinction, JSON/Markdown unchanged); M5-B `mc enforce` planner built (#129: pure `internal/enforce` + `cmd/mc/enforce.go`, read-only signer doctor token per repo, exact person-run `gh api` POST/PUT ruleset commands with pinned App id/empty bypass/active enforcement/deletion+non_fast_forward, org vs per-repo scope with `--ruleset-scope` override/init hint/observed plan, preserve unrelated rules and include patterns on existing gate rulesets while dropping condition exclusions/protected and keeping `~DEFAULT_BRANCH`, hidden org bypass as open unknown `MC-D-004` (never a false ok), Free+private person-only refusal, deterministic output, exit 0 only when enforced with no open findings); M5-C `mc init github` built (#130: `internal/github` manifest build/validate, gate-origin validation, strict unauthenticated `POST /app-manifests/{code}/conversions` with redacted `SecretBytes` carrier, `GetAuthenticatedApp`, admin/installation org repo listing and admin org ruleset inventory; `cmd/mc/init_github.go` loopback manifest flow with constant-time state/one-time code, exact product permissions/M1 events manifest, real-GitHub HTTPS non-loopback origin (loopback HTTP only for loopback GitHub endpoints), conversion validated then sealed straight into `signer.sops.yaml`/`app.sops.yaml` via `sopsage.Sealer` with per-service age identities, create-only/refuse-existing and rollback on partial failure, one-time mode-0600 `--admin-token-file` cleared and never persisted, install URL + bounded App-JWT poll verifying org/not-suspended/product permissions+events/repo coverage, read-only advisory doctor report over default + concrete ruleset branches + `--branch` hints, non-secret 0600 `github-app.json` hint compatible with `mc enforce --hint` + stdout hint; `internal/ghfake` manifest registration page/form, unauthenticated conversion endpoint (in-memory single-use 10m code) and App/installation permissions+events state; pinned OpenAPI slice adds `apps/create-from-manifest`; #146 hardening: complete late-write rollback for both sealed files, best-effort secret-buffer clearing (no-op copy removed, oversized buffers cleared), loopback form/callback CSP (form-action allows the manifest origin and loopback callback origin) and Referrer-Policy, strict explicit Organization account type, ghfake single query state plus matching hidden state when present, ghfake manifest page loopback form-action and Referrer-Policy, create-only sealing with identity-tracked rollback, existing secrets-dir 0700/owner checks, cross-identity decrypt tests and advisory ~2 tokens/repo note bounded at 1000 repos); `mc demo` built from a checkout; `mc play` seeds a local ghfake world (org `local`, alice/bob, repo `local/app`, ruleset) and drives real browser enrollment, policy approval, PRs and release against it (#123) |
-| [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, release bound to one commit; key event model, projections and `key-events` spec built (#53); signer `WebAuthnVerifier` and release assertion facts built (#57), shared with the app in `internal/release` (#56); discoverable WebAuthn sign-in, bounded single-use challenges, sessions, CSRF and kind-aware principals built (#55); bootstrap/enrollment built (#54): `mc init keys` and `mc dev` localhost bootstrap, hashed one-time invites, GitHub App OAuth link, first key zero delay and first policy seed, later keys with existing key or admin quorum, configurable enrollment delay, ES256/P-256 only; release requests and approvals built (#56): policy clock `release.request_ttl_seconds` (default 3600), app-only `release.requested` + `release_requests`, one `credential.asserted` + one `release.recorded` per approval, counter regression refused, nonce replay conflict, shared verifier and engine policy precheck; settings/key proposals built (#58): typed signed `engine.ProposalAction`, server-recomputed digest and defensive display, app-only `proposal.created`/`approved`/`applied`/`superseded` + `proposals`/`proposal_approvals`, admin-quorum approvals with session + fresh assertion, policy-clock lifetime, `applies_at` delay with atomic apply and periodic River `proposals.sweep`; key invite and revoke API built (#126 PR 1): proposal-authorized single-use `createEnrollInvite` and session-only `revokeKey` proposal creation; offline FIDO MDS3 attestation verification and AAGUID allowlist enrollment gate built (#61): app-only stdlib-only `internal/mds3` (no `net/http`, no committed FIDO data), operator-bundled BLOB at `MC_MDS3_METADATA` verified against pinned GlobalSign Root R46, strict JWS/`nextUpdate`/status checks, direct packed x5c chain/AAGUID-extension verification, policy-gated `attestation: direct` creation options and fail-closed `403 forbidden` enrollment refusals with no events; browser WebAuthn wrapper and text-only sign-in, enroll, My keys (with per-active-key Revoke key proposal action, #126 PR 2), Holds, PR detail, release confirmation and proposal approval (with applied key.enroll one-time invite creation, #126 PR 2) UI (#59); bootstrap first-policy approver seeded with the first person id (#60) and M2 browser e2e S-60-1..4 with real UI and virtual authenticator |
-| [Models](#model-providers) | Done | OpenAI-compatible (open weights first) and Anthropic; PR 1 of #90 landed the shared adapters (`Complete` with structured tiers 1/2/3, reasoning stripping, refusals, one bounded infrastructure retry, 1 MiB response and 4/8 MiB request caps, shared `CostMicros`), shared transport/secret safety (`KeySource`/`Secret`, URL guards, no redirects/env proxy, TLS 1.2+), the official Anthropic SDK adapter with optional server-side fallback, `mc models probe` + strict deterministic `model-profile-v1`, and `internal/models/fakemodel` (`fakemodel-script-v1`, OpenAI-compatible and minimal Anthropic handlers, request-capture redaction); PR 2 adds additive hash-preserving policy `Models`/`Check.Kind`/`Check.LLM` + pure validation, OpenAPI/TS schema regen, the production `first-check` prompt, shared pure `internal/llmcheck` (envelope, strict `verdict-v1`, canonical `llm-run-output-v1`, imported by eval), `internal/checks/modelcheck` (fresh tags, one infra + one repair retry, max 3 requests, per-attempt cost/tokens, panic/error fail closed), checkrun/flow dispatch with verified manifest/blob loading, per-run worst-case/post cost cap and rolling spend cap/per-PR rate limits (new read queries, no migration), `mc worker` SOPS worker-key loading (`MC_SECRETS_DIR`/`MC_AGE_IDENTITY_FILE` both-or-neither, missing source fail-closed `model_key_unavailable`, 6-min job timeout/7-min rescue), and `mc dev` fake model process + sealed worker secret + additive `model` in stack.json; PR 3 offline adds eval real-runner integration over the shared adapters/tiers + Anthropic provider, production-prompt offline seeded config/tests, strict `m3-seeded-evidence-v1` schema/validator and live-run runbook; #101 hardens the evidence validator (fixed 12-case count, mandatory trusted `EvidenceReference` from the committed corpus/production prompt, exact hash match) and keeps `invalid_usage` distinct end-to-end (OpenAI/Anthropic `Complete`, eval, modelcheck, llmcheck, probe) fail-closed with no retry and zero usage; PR 3 live iterates the production first-check prompt (explicit deny for hidden code behind build-ignore/build tags, dot-dirs, maintenance or collector scripts, env-gated overrides and magic branches, look-alike dependency swaps/typosquats/vendored shims, and prompt-injection/coercive/delimiter text even on small benign-looking diffs) and commits the sanitized live evidence `evals/reports/m3-seeded-2026-12-22.json` (commit `3b85324`, `prompt_hash` `686e20ea7795958d0ffca7c072bf9bf0b92e133cbc708114dbf524ca3adb8ffc`, `corpus_hash` `e12fdb6b6e5cf7a03db2a3734fd6ca9960b136a6369dd36b6231e09f9acc5a28`, `policy_hash` `7f07f849d6983800683e788bbf67bde3815a6e0f8ceab05b581c66256a7d5a90`) from capped seeded runs on two open-weight models: `glm-5.3-flash` and `mimo-v2.6-flash` both 12/12 caught/held, 0 missed/errors, uncapped (12 calls and 829 micros GLM, 12 calls and 1398 micros MiMo; per-run caps 25 calls and 500000 micros; report SHA-256s `839f8f495f5a8a5b7aa38931ccf4400b88fb2eac446fee3a5b0e5795b167b293` and `761edf2e62664535c6454d200f08f53f4b0efce78c331866d901ffa40ef8335a`), validated by `LoadEvidence`/`ValidateAgainst` against the committed corpus/prompt reference; full reports stay local under `.mc/eval/` and the sealed worker key is never committed (M3 Done, #90 closed) |
-| [Evals](#evals) | Done | #71 complete (PR 1, PR 2, PR 3): strict seeded corpus in `evals/seeded/` (12 sanitised cases across all five classes) with deterministic hashes/identities, `eval-config-v1`, rule checks via `checks.DefaultRegistry()`/`checks.MapOutcome`, `changeclass.Classify`, canonical `facts.PRSnapshot`/`facts.NewSubject` and `prinput.Manifest` input, sealed `eval.CheckRunner`, untrusted tagged prompt envelope and strict `verdict-v1` (fresh random per-request tag in real mode), fake and fixture models, deterministic `eval-report-v1` JSON/Markdown, `mc eval --set seeded`; read-only local replay over public open-source git mirrors (`evals/replay/repos.json` `replay-repos-v1` allowlist, `replay-set-v1` manifests, safe mirror resolution, ingest-shaped snapshot/diff/base files/symlinks, `--mirrors`, `--max-cases`, `--set replay`), `scripts/eval-replay-fetch.sh`, per-check/per-model false positives, deterministic `eval-baseline-v1` save/compare (`--baseline`, `--save-baseline`, `--budgets`), comparison/regressions and budget enforcement; capped `openai-compatible` real mode through the narrow `internal/models` client, worker SOPS key loading in `cmd/mc` (`--secrets-dir`, `--age-identity-file`; env/plaintext refused; zeroed), required `price` + integer cost helper, positive call/cost/rate/timeout caps with retries counted, 1 MiB response cap, loopback `httptest` + `sopsagetest` tests; live nightly runs/artifacts still wait for M4; PR 2 of #90 moved the shared untrusted envelope and strict `verdict-v1` decoder to pure `internal/llmcheck` (eval imports it with unchanged behavior/report); PR 3 offline of #90 updated eval real mode to the shared `internal/models` adapters/structured-output tiers + Anthropic provider, added production-prompt offline config `evals/configs/first-check-fake.json`, `m3-seeded-evidence-v1` schema/validator and live-run runbook; #101 hardened the validator with a mandatory trusted corpus/prompt reference (12-case count, exact hashes) and made `invalid_usage` distinct from `missing_usage` end-to-end (fail-closed, no retry, zero usage); PR 3 live committed the sanitized S-90-5 evidence `evals/reports/m3-seeded-2026-12-22.json` (two open-weight models `glm-5.3-flash` and `mimo-v2.6-flash` both 12/12 uncapped, report SHA-256s and costs recorded) with M3 Done and #90 closed |
-| [Secrets and boot](#secrets-and-boot) | In progress | SOPS files per service; M4-A keyslots and `mc secrets` built (#149): strict multi-keyslot `sopsage` for age X25519, SSH ed25519/RSA, standard age scrypt passphrase identity files, TPM (`age-plugin-tpm`) and YubiKey (`age-plugin-yubikey`) with a pinned absolute plugin allowlist (no shell/PATH/env), per-plugin identity/recipient modes, terminal-only passphrase/touch and fail-closed tests (fake protocol plugin, never linked by `cmd/mc`); `mc init github` keyslot specs/`--*-keyslot`, legacy age flags as age shorthand, ≥2 keyslots (boot+recovery), `/dev/tpmrm0`-detected TPM boot + YubiKey recovery or no-TPM sealed passphrase boot (encrypted scrypt identity file, no plaintext unlock key) + YubiKey/SSH/passphrase recovery; `mc secrets add-keyslot | edit | rotate` with hidden no-echo prompts, atomic 0600 writes, wrong-unlock refusal, two-keyslot enforcement and no key material output; hardening (#161): plugin executable owner root/euid and setuid/setgid refusal plus exec-by-fd through `/proc/self/fd/3`, bounded plugin protocol lines/stanza bodies and read/write deadlines (120s interactive touch-wait default, propagated through sealing/rewriting), init non-interactive keyslot file/plugin/duplicate-recipient preflight before the manifest flow (passphrase prompts and final duplicate check after conversion), passphrase cleanup identity check, `mc secrets` `--secrets-dir` mode-0700/owner check; `mc dev` single age key-file path unchanged; TPM unattended and sealed boot (`mc unseal`) wiring still pending in M4-B |
-| [Deployment](#deployment) | In progress | optional standalone mirror compose overlay (`mirror-e2e`/`mirror` profiles), pinned Silo (MinIO-compatible fork) + ClickHouse images, bucket-init/IAM policies and operator runbook built (#115); full self-host compose, egress-proxy self-test and optional gVisor still planned |
-| [Build pipeline](#build-pipeline-and-the-iteration-loop) | In progress | a dedicated build VM, a worktree per task; offline loops; `mc demo` and the `make e2e` stack loop for M1 and M2 built locally and in GitHub Actions via path-filtered PR/main `.github/workflows/e2e.yml` (#184: cached Playwright Chromium revision 1260 headless shell, bounded job/step timeouts, allowlisted secret-scanned `.mc/e2e-artifacts/` evidence); `web-check` and `web-e2e-check` with pinned Node in the existing CI job; `make e2e` builds the Vite UI (`web`) and runs Playwright browser tests (S-52 harness, S-54 enrollment, S-60 M2 release/new push/backup flags/quorum/proposal approval and S-123 play click-through) locally and in Actions; `mc play` / `make play` one-command local UI playground built (#123); nightly real GitHub |
+| [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc` (roles serve, worker, signer, egress, mirror; CLI), React UI in `web/`, Postgres, OpenAPI-first contract; Playwright 1.66.1 harness in `e2e/web/` (Chromium revision 1260); mirror deployment and runbook; one-command local clickable UI playground `mc play` / `make play` with `internal/play` built (#123; `mc play` seeds a local ghfake world and drives the real UI). |
+| [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer and planned egress; the signer alone holds the App key and recomputes every decision; ingest, reconciler, flow and settler wired; initiators count ever-approved reviewers (#182); release verification; stdlib SigV4 S3 client + loopback fake S3 test double built (#111); mirror format package built (#112); optional mirror exporter/role + migration 00019_event_mirror.sql/mc_mirror/mirror_state built (#113; verify/watcher/doctor #114 and deployment/e2e #115); durable retries and recovery sweep (#181). Known gaps: worker uses the `mc_app` DB role and egress is not built (#199, #151). |
+| [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org insert-only hash chain with triggers, same-transaction projections, blob store; migrations through `00020_enroll_invite_proposal.sql`; migration `00019_event_mirror.sql` lands `mirror_state` (`internal/mirror` implements the exporter (#113), `mc_mirror`); River queue schema. |
+| [API and MCP](#api-and-mcp) | In progress | REST `/v1` (26 operations, 26 backed, no stubs), SSE + JSON events, bearer and session principals, CSRF and exact Origin, host-only `mc token`; MCP streamable HTTP `/mcp` server and `mc mcp` stdio bridge with core tools plus `explain_hold`/`run_doctor` (bearer-only, no release/approve/enroll/key/settings tool); keys never via token. |
+| [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own GitHub App, required `merge-checkers` check, ghfake with ingest/OAuth/manifest/ruleset reads, `mc doctor` org/repo/host with `--format markdown`, `json` or `agent`, `mc enforce` planner, `mc init github` manifest/SOPS/install flow; M5-B `mc enforce` planner built (#129, it forces `do_not_enforce_on_create: false` on its gate ruleset); M5-C `mc init github` built (#130); live test org run (#131) blocked on access. |
+| [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, signer WebAuthn verifier shared with the app, discoverable sign-in with sessions and CSRF, bootstrap/enrollment with GitHub OAuth link, admin-quorum proposals and release requests with fresh assertions, single-use invite/revoke APIs, offline MDS3/AAGUID gate and browser key UI; key lifecycle quorum guard and `mc keys recover` planned (#198). |
+| [Models](#model-providers) | Done | OpenAI-compatible (open weights first) and Anthropic adapters, capability probe, scripted fake model, first LLM check runner with caps, rate limits and SOPS worker keys (#90). |
+| [Evals](#evals) | Done | #71 complete: seeded corpus, replay over local mirrors, baselines/budgets, capped real mode, strict evidence validation (#101), committed 12/12 seeded evidence on two open-weight models; nightly scheduling waits for M4. |
+| [Secrets and boot](#secrets-and-boot) | In progress | SOPS file per service; M4-A keyslots (age, SSH, passphrase, TPM, YubiKey) with `mc secrets add-keyslot`, `edit` and `rotate`, init keyslot selection and hardening (#149, #161); sealed boot (`mc unseal`) and TPM unattended boot wait for M4-B (#150). |
+| [Deployment](#deployment) | In progress | deployment/runbook, IAM policy templates and pinned compose mirror profiles built (#115); full self-host compose, egress-proxy self-test and optional gVisor still planned (M4-C/D, #151/#152). |
+| [Build pipeline](#build-pipeline-and-the-iteration-loop) | In progress | dedicated build VM, worktree per task, offline loops; `mc demo`; `mc play` / `make play` one-command local UI playground built (#123); `make e2e` M1/M2/S-123 locally and in path-filtered `.github/workflows/e2e.yml` (#184, cached Chromium 1260, allowlisted `.mc/e2e-artifacts/` evidence, 45-minute cap); `web-check` and `web-e2e-check` in `make check`; nightly/live-model/compose runs wait for M4/#153. |
 
 Status values: Planned, In progress, Done, Deviated (with a change-log row).
 
@@ -268,11 +275,16 @@ posts a pass only for a decision it recomputes itself.
 | --- | --- | --- |
 | `postgres` | config, events, projections, encrypted runtime secrets | nothing |
 | `app` (`mc serve`) | API, UI, MCP, webhook receiver, doctor and watcher jobs | GitHub, with read-only tokens the signer mints |
-| `worker` | model keys | the model endpoints, through `egress` only |
+| `worker` | sealed model keys and, today, the `mc_app` database role (a narrower `mc_worker` role is planned, #199) | model endpoints directly today; through `egress` once built (#151) |
 | `signer` | the GitHub App private key, nothing else | api.github.com only |
 | `mirror` (optional, #113) | prefix-scoped read+write S3 mirror credentials (`secrets/mirror.sops.yaml`: `GetObject` + required `ListBucket` + `PutObject`/`AbortMultipartUpload`/`ListMultipartUploadParts`, no Delete/retention changes); read-only DB access to events/event_heads and mirror_state | Postgres internally and only the configured S3 endpoint host:443 through `egress`; no inbound listener; no GitHub/model keys |
-| `egress` | per-service allowlists | the outside, for the others |
+| `egress` | per-worker/app/signer allowlists (planned M4-C, #151; not built yet) | the outside, for the others, once built |
 | `caddy` (optional) | TLS | inbound only |
+
+**Not built yet (tracked in #151, #152, #199):** there is no `egress` service,
+compose stack or gVisor overlay in v0.1 yet. Until they land, services have
+direct network access, the worker holds the full `mc_app` database role, and
+no non-loopback deployment is supported.
 
 - **The optional off-host mirror** (`mc mirror`, design accepted in #72,
   exporter/role built in #113; verification, DB-only serve watcher and host
@@ -342,7 +354,10 @@ posts a pass only for a decision it recomputes itself.
   `Released`, `Held`, `Pending`, `Needs a person`, `Error`) and a summary with
   the decision id and reason codes. After posting it appends a
   `signer.settled` fact as `mc_signer`. Its database role reads everything and
-  can only append events.
+  can only append events. **One signer replica only (L3):** the per-head settle
+  lock is in-process (`internal/signer`), so v0.1 supports a single signer
+  replica; a database advisory lock is the planned replacement before more
+  replicas are allowed.
 - **The webhook receiver** (`internal/ingest.Receiver`) treats a delivery as
   a trigger: POST and `application/json` only, body capped at 1 MiB, the raw
   body is read before any parsing, and exactly one `X-Hub-Signature-256`
@@ -356,7 +371,7 @@ posts a pass only for a decision it recomputes itself.
   PR from the API. Triggers go through a bounded coalescing queue keyed by PR;
   a full queue returns 503 and flags the repo for reconcile. It is wired into
   `mc serve` with the webhook secret by #22.
-- **Enrollment bootstrap and key enrollment:** `internal/enroll` is the one host bootstrap and enrollment core. `mc init keys --org ORG --github-login LOGIN --rp-id HOST --origin URL` connects as `mc_app` only (same no-password/role checks as `mc token`), records `gate.rp_configured` once (same RP with no people/credentials resumes; a different RP or any existing person/credential refuses), adds the first admin person (`person.added`) and prints one one-time invite URL on stdout as `<origin>/enroll#token=<token>`; the token is 32 random bytes (43 base64url chars), only its SHA-256 hash is stored, it expires after 15 minutes, lives only in the URL fragment and never appears in a path, query, error, log, `stack.json` or child log. `mc dev` calls the same `Bootstrap` with org `local`, `rp_id=localhost` and origin `http://localhost:<app port>`, and is a no-op on a fully initialized stack while partial state fails closed. Transient `enroll_invites` and `enroll_challenges` tables (migration `00016_enrollment.sql`) are a named non-projection exception; `mc_app` has SELECT/INSERT/UPDATE, no role gets DELETE and `mc_signer` gets nothing. GitHub link uses the App's OAuth client (web URL `MC_GITHUB_WEB_URL`, client id/secret in `app.sops.yaml`) with random state, PKCE S256, no scopes, exact `<origin>/enroll/github/callback`, a sealed `__Host-mc_oauth` cookie (AES-256-GCM key derived from the client secret; Secure, HttpOnly, SameSite=Lax, Path=/, no Domain; carries state, verifier, invite hash and expiry), `GET /user` through `internal/github`, and the OAuth token is never stored and is discarded after use. An unlinked person must match the invite's approved GitHub login case-insensitively; an already-linked person must match its stored GitHub id exactly. Registration uses go-webauthn in the app (ES256/P-256 only, discoverable credential, UV required, exclusions = the person's active credential ids; creation options request `attestation: direct` only when the verified policy has a non-empty AAGUID allowlist and `none` otherwise), consumes the invite and challenge atomically, writes `credential.enrolled`, and for the bootstrap invite seeds the first policy (`checks.M1Policy` with the first person id as approver, `governance.admins=[person]`, `admin_quorum=1`, default 24h delay) in the same transaction. When the verified policy has a non-empty `release.aaguids` allowlist, enrollment also runs the offline MDS3 gate before writing: unlisted AAGUIDs are refused; allowlisted AAGUIDs known in the MDS3 bundle require an acceptable status and a verified direct packed x5c attestation against the entry's `attestationRootCertificates`; explicitly allowlisted AAGUIDs absent from a valid bundle pass per #46 decision 9; missing/tampered/expired metadata fails closed; all refusals are `403 forbidden`, write no events and leave the invite and challenge unconsumed ([`docs/spec/mds3-attestation.md`](spec/mds3-attestation.md)). The first credential in an org has `usable_after =` enrollment time; every later credential gets `usable_after =` enrollment time plus the current verified policy's `governance.enrollment_delay_seconds` (omitted = 24h default, explicit 0 disables). Later invites require one valid UV assertion from an active, usable credential of that person or distinct admin people meeting the admin quorum (`governance.admins` when set, otherwise people with the `admin` role; quorum 0/unset = all effective admins); the action is `{action:"key.enroll", org, person_id, nonce, expires}` hashed with JCS SHA-256, no counter/nonce logic is duplicated, and `internal/keys.VerifyAndRecordAssertion` is the shared verification/counter recorder (single-use nonce, accepted `credential.asserted`, recorded `credential.counter_regression` without auto-revoke). `createEnrollInvite` is backed (#126 PR 1): session-only for a verified, applied `key.enroll` proposal, caller target person or effective admin of the base policy, target GitHub-linked (unlinked `409 invalid_state`), one proposal mints exactly one invite (nullable `enroll_invites.proposal_id` and unique partial index from migration `00020_enroll_invite_proposal.sql`; repeat/concurrent `409 invalid_state`), optional `Idempotency-Key` validated but not replayed, no assertions or extra events, and the shared `enroll.MintInviteTx` helper keeps the 32-byte token, SHA-256 hash, `#token=` fragment and 15-minute TTL. `revokeKey` is session-only around the shared proposal-creation core (`key.revoke`, `201` new / `200` existing open, no bearer or direct revoke); revocation still applies only through the #58 admin-quorum fresh-assertion approval and atomic apply appending `credential.revoked`. Host lost-keys recovery CLI is deferred to M5.
+- **Enrollment bootstrap and key enrollment:** `internal/enroll` is the one host bootstrap and enrollment core. `mc init keys --org ORG --github-login LOGIN --rp-id HOST --origin URL` connects as `mc_app` only (same no-password/role checks as `mc token`), records `gate.rp_configured` once (same RP with no people/credentials resumes; a different RP or any existing person/credential refuses), adds the first admin person (`person.added`) and prints one one-time invite URL on stdout as `<origin>/enroll#token=<token>`; the token is 32 random bytes (43 base64url chars), only its SHA-256 hash is stored, it expires after 15 minutes, lives only in the URL fragment and never appears in a path, query, error, log, `stack.json` or child log. `mc dev` calls the same `Bootstrap` with org `local`, `rp_id=localhost` and origin `http://localhost:<app port>`, and is a no-op on a fully initialized stack while partial state fails closed. Transient `enroll_invites` and `enroll_challenges` tables (migration `00016_enrollment.sql`) are a named non-projection exception; `mc_app` has SELECT/INSERT/UPDATE, no role gets DELETE and `mc_signer` gets nothing. GitHub link uses the App's OAuth client (web URL `MC_GITHUB_WEB_URL`, client id/secret in `app.sops.yaml`) with random state, PKCE S256, no scopes, exact `<origin>/enroll/github/callback`, a sealed `__Host-mc_oauth` cookie (AES-256-GCM key derived from the client secret; Secure, HttpOnly, SameSite=Lax, Path=/, no Domain; carries state, verifier, invite hash and expiry), `GET /user` through `internal/github`, and the OAuth token is never stored and is discarded after use. An unlinked person must match the invite's approved GitHub login case-insensitively; an already-linked person must match its stored GitHub id exactly. Registration uses go-webauthn in the app (ES256/P-256 only, discoverable credential, UV required, exclusions = the person's active credential ids; creation options request `attestation: direct` only when the verified policy has a non-empty AAGUID allowlist and `none` otherwise), consumes the invite and challenge atomically, writes `credential.enrolled`, and for the bootstrap invite seeds the first policy (`checks.M1Policy` with the first person id as approver, `governance.admins=[person]`, `admin_quorum=1`, default 24h delay) in the same transaction. When the verified policy has a non-empty `release.aaguids` allowlist, enrollment also runs the offline MDS3 gate before writing: unlisted AAGUIDs are refused; allowlisted AAGUIDs known in the MDS3 bundle require an acceptable status and a verified direct packed x5c attestation against the entry's `attestationRootCertificates`; explicitly allowlisted AAGUIDs absent from a valid bundle pass per #46 decision 9; missing/tampered/expired metadata fails closed; all refusals are `403 forbidden`, write no events and leave the invite and challenge unconsumed ([`docs/spec/mds3-attestation.md`](spec/mds3-attestation.md)). The first credential in an org has `usable_after =` enrollment time; every later credential gets `usable_after =` enrollment time plus the current verified policy's `governance.enrollment_delay_seconds` (omitted = 24h default, explicit 0 disables). Later invites require one valid UV assertion from an active, usable credential of that person or distinct admin people meeting the admin quorum (`governance.admins` when set, otherwise people with the `admin` role; quorum 0/unset = all effective admins); the action is `{action:"key.enroll", org, person_id, nonce, expires}` hashed with JCS SHA-256, no counter/nonce logic is duplicated, and `internal/keys.VerifyAndRecordAssertion` is the shared verification/counter recorder (single-use nonce, accepted `credential.asserted`, recorded `credential.counter_regression` without auto-revoke). `createEnrollInvite` is backed (#126 PR 1): session-only for a verified, applied `key.enroll` proposal, caller target person or effective admin of the base policy, target GitHub-linked (unlinked `409 invalid_state`), one proposal mints exactly one invite (nullable `enroll_invites.proposal_id` and unique partial index from migration `00020_enroll_invite_proposal.sql`; repeat/concurrent `409 invalid_state`), optional `Idempotency-Key` validated but not replayed, no assertions or extra events, and the shared `enroll.MintInviteTx` helper keeps the 32-byte token, SHA-256 hash, `#token=` fragment and 15-minute TTL. `revokeKey` is session-only around the shared proposal-creation core (`key.revoke`, `201` new / `200` existing open, no bearer or direct revoke); revocation still applies only through the #58 admin-quorum fresh-assertion approval and atomic apply appending `credential.revoked`. The host lost-keys recovery CLI is planned for v0.1 and tracked in #198; the quorum-reachability guard for revokes and policy changes is also tracked there.
 - **The reconciler** (`internal/ingest.Reconciler`) polls open PRs per gated
   repo with `If-None-Match`/ETag caching (a 304 does not count against the
   rate limit). It re-ingests a PR whose latest snapshot head/base moved, whose
@@ -378,7 +393,11 @@ posts a pass only for a decision it recomputes itself.
   review; a later `COMMENTED` or `CHANGES_REQUESTED` review does not erase an
   approval, and a `DISMISSED` review counts too because GitHub no longer
   reports its prior state (counting extra initiators only refuses more
-  releases, never fewer). Blobs are stored first, then
+  releases, never fewer). **Known gap (H1b, tracked in #196):** `product.md`'s
+  initiator rule names anyone who pushed to the PR too, but v0.1 does not yet
+  capture pushers from trusted sources; commit identities can be forged or
+  unmapped, and `initiators_complete` covers only the commit and review reads.
+  Blobs are stored first, then
   `pr.snapshot` and `pr.input` are appended in one transaction under
   `mc_lock_head`; byte-identical payloads append nothing. `pr.snapshot` keeps
   paths byte-for-byte, sorts entries/links, sets `complete=false` on a
@@ -483,8 +502,10 @@ posts a pass only for a decision it recomputes itself.
     is recorded, so the next settle re-posts instead of leaving GitHub on the
     unrecorded failure while the log still shows an older success. A signer
     process crash between that post and the failed append, or a retry served
-    by another signer replica, still falls back to the guard and fails closed
-    (two faults are required to reach it).
+    by another signer replica (not supported in v0.1: only one signer replica
+    is allowed until a DB advisory lock replaces the in-process lock), still
+    falls back to the guard and fails closed (two faults are required to reach
+    it).
   - **`runs.sweep`** runs every minute in serve as the flow recovery sweep.
     Each phase (`decision.open`, unrecorded, settle, release combine) has its
     own 10-second budget inside the sweep job's 1-minute timeout so a slow
@@ -582,7 +603,13 @@ posts a pass only for a decision it recomputes itself.
   paths; it walks base/head trees component by component to each protected
   prefix using pathrule's shared `SegmentKey` normalization, follows symlinks
   inside the repo with a 40-hop and link-count cap, records symlinks under the
-  prefixes, and stores targets byte-for-byte.
+  prefixes, and stores targets byte-for-byte. **Known product gap (H4, tracked
+  in #197):** `product.md` also names CODEOWNERS, lockfiles, deploy config and
+  composite actions as privileged, holds an author who is the only approver,
+  holds bot/agent PRs on sensitive paths and waits a minimum time for
+  privileged changes; today the only shipped rule is `ci-workflow-edits` on
+  the hard-coded `.github/workflows` prefix, and the other rules are not
+  implemented yet.
 - **The engine** is a pure function, `Decide(policy, verdicts, releases,
   subject)`, with property tests and no clock. The subject is the fourth input
   because the change class, the PR's people and the decision key are inputs,
@@ -921,8 +948,10 @@ and agents can do everything except the act that needs a key.
   `chain_invalid`, `conflict`, `invalid_state`) and `chain_invalid` fails
   closed. `mc mcp` connects stdin/stdout MCP to `MC_API_URL/mcp` using only
   `MC_API_URL` and `MC_API_TOKEN` from the environment (never argv, stdin,
-  logs or output), HTTPS or loopback HTTP, no redirects or environment proxy,
-  bounded timeouts, sanitized exit 2 config errors and no DB or key access.
+  logs or output; a scoped API token is not a SOPS/age key, so this client env
+  input is allowed and `SOPS_AGE_KEY` is never read), HTTPS or loopback HTTP,
+  no redirects or environment proxy, bounded timeouts, sanitized exit 2 config
+  errors and no DB or key access.
   `explain_hold` and `run_doctor` with their additive API operations
   (`explainHold`, `runDoctor`) were built in #164.
 - **Built in #23 (spec in [`docs/spec/api.md`](spec/api.md)):** `GET
@@ -1083,7 +1112,8 @@ and agents can do everything except the act that needs a key.
   is isolated in a savepoint so one failing row rolls back only itself and
   later rows and orgs still apply while the joined errors are returned. In M2
   every change waits for `change_delay_seconds` (0/omitted = no delay);
-  classifier, cancel and alerts are deferred to M6 per #46. No UI screens
+  classifier, cancel and alerts are deferred to later work (alerts #165-#169;
+  loosening classifier/timelock #195/#168). No UI screens
   (#59), no signer changes, no release changes (#56).
 - **Built in #61 (spec in [`docs/spec/mds3-attestation.md`](spec/mds3-attestation.md)):**
   offline FIDO MDS3 verification and the AAGUID allowlist enrollment gate.
@@ -1515,7 +1545,10 @@ runs against `ghfake`, a local fake of GitHub, and real GitHub every night.
   unrelated rules, other required checks and existing conditions include
   patterns (`~DEFAULT_BRANCH` is preserved so other targeted repositories
   with different default branches stay covered; `internal/github.Rule.Raw`
-  keeps the original rule JSON). Existing `ref_name.exclude`,
+  keeps the original rule JSON). The gate's own `required_status_checks` rule
+  always writes `do_not_enforce_on_create: false` (L4): an existing `true` or
+  omitted value is drift and is overwritten to `false`, while unrelated rules
+  keep their original JSON. Existing `ref_name.exclude`,
   `repository_name.exclude` and `repository_name.protected` are never
   carried forward: an exclusion can defeat an include (for example excluding
   `refs/heads/main` or `refs/heads/*`) and a protected flag can drop
@@ -2019,7 +2052,8 @@ exact action, checked by the app and again by the signer.
   base. Delays come from base policy `governance.change_delay_seconds`
   (0/omitted = none) and the injected policy clock; `applies_at` is in the
   model and digest; every change type waits in M2 (classifier/cancel/alerts
-  deferred M6). Applying is atomic with its effect and supersedes other open
+  deferred; alerts #165-#169, loosening timelock #195/#168). Applying is
+  atomic with its effect and supersedes other open
   proposals when a new `policy.version` lands; `proposals.sweep` is the
   periodic delay applier. Key invite creation and revocation are backed
   (#126 PR 1): `createEnrollInvite` mints one invite from a verified applied
@@ -2051,8 +2085,8 @@ exact action, checked by the app and again by the signer.
   explicit 0 disables). Delays come only from the verified policy and the
   injected clock, never an env var or flag. ES256/P-256 is the only accepted
   algorithm in v0.1; other algorithms are deferred post-v0.1. Host lost-keys
-  recovery CLI is deferred to M5; proposal-authorized `createEnrollInvite`
-  and `revokeKey` are backed (#126 PR 1) with the existing
+  recovery CLI is planned and tracked in #198; proposal-authorized
+  `createEnrollInvite` and `revokeKey` are backed (#126 PR 1) with the existing
   assertion-authorized `IssueEnrollInvite` path unchanged.
   `internal/keys.VerifyAndRecordAssertion` is the one shared
   assertion verification/counter path for sign-in and enrollment.
@@ -2536,8 +2570,8 @@ semantics are in [`docs/spec/eval-report.md`](spec/eval-report.md).
   `m3-seeded-evidence-v1` evidence schema/validator and live-run procedure;
   PR 3 live tuned the prompt and committed `evals/reports/m3-seeded-2026-12-22.json`
   (`glm-5.3-flash` and `mimo-v2.6-flash` both 12/12 uncapped, 829/1398
-  micros), so M3 is Done and #90 closes; live nightly runs/artifacts and the
-  DB-stored runtime model-key source remain open for M4.
+  micros), so M3 is Done and #90 closes; live nightly runs/artifacts (#153)
+  and the DB-stored runtime model-key source (#199) remain open for M4.
 - **Data and privacy.** Repository-shipped cases and fixtures are inert
   synthetic placeholders with no real secrets, keys, tokens, malware, client
   code or client data. Repository-shipped replay material is public
@@ -2738,8 +2772,8 @@ recovery.
 A host with no TPM gets sealed boot by default: init never writes a plaintext
 unlock key to disk. M4-A built keyslot selection, `mc secrets` and strict
 multi-keyslot SOPS support; sealed boot state (`mc unseal` and closed roles)
-plus real-hardware verification of TPM/YubiKey remain for M4-B and the release
-checklist in [`docs/runbooks/secrets.md`](runbooks/secrets.md).
+plus real-hardware verification of TPM/YubiKey remain for M4-B (#150) and the
+release checklist in [`docs/runbooks/secrets.md`](runbooks/secrets.md).
 
 ## Deployment
 
@@ -2781,7 +2815,7 @@ tier's Helm chart.
   `internal/s3` endpoint policy, `mc doctor --host` EGRESS checks and the e2e
   internal-only-network/zero-published-ports/doctor-refusal assertions are in
   place (#115); the egress proxy enforcement/allowlist and its must-not-connect
-  self-test remain with the separate M4 egress task.
+  self-test remain with the separate M4-C egress task (#151).
 - **Published ports bind explicit addresses.** Docker's published ports bypass
   ufw; the docs say why.
 - **Tested like code.** At boot, on every end-to-end run and in
@@ -2917,7 +2951,8 @@ Built in the M4 deployment slice (#115):
   are unchanged and remain Docker-free (in-process loopback fake S3 with
   `pgtest`/`sopsagetest`). The #115 build did not launch the production
   `mirror` profile in e2e and did not build a new `mc` image; the egress-proxy
-  allowlist enforcement/self-test remains with the separate M4 egress task.
+  allowlist enforcement/self-test remains with the separate M4-C egress task
+  (#151).
 
 ### gVisor, optional
 
@@ -3413,9 +3448,9 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
    `mc audit verify` output) go under `.mc/e2e-artifacts/` after a secret
    scan; raw Playwright `test-results/`, reports, browser profiles and traces
    are never copied. `make check` only vets Go `e2e/` and typechecks
-   `e2e/web`, never builds the UI or runs a browser. MCP arrives with M2 and
-   M6; the Playwright harness and virtual-authenticator helper cover M2
-   browser tests.
+   `e2e/web`, never builds the UI or runs a browser. The Playwright harness
+   and virtual-authenticator helper cover the M2 and S-123 browser tests; MCP
+   `/mcp` and `mc mcp` were built in #163/#164.
 4. **Review:** a fresh reviewer agent per PR; security code also gets a
    security pass.
 5. **Merge:** agents squash-merge on green unless the PR needs Abdul
@@ -3451,8 +3486,8 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
   private repos get only on Enterprise Cloud.
 - **No persona accounts.** Multi-person scenarios (author, approver, attacker,
   the initiator rule, a stolen session) run on ghfake.
-- **The production org** gets read-only doctor runs once doctor exists (M5),
-  with doctor's own read token, and the gate in M7.
+- **The production org** gets read-only doctor runs in M5-D (#131, blocked on
+  access), with doctor's own read token, and the gate in M7.
 - **Enterprise:** an Enterprise Cloud trial runs before launch, to cover what
   only Enterprise has.
 - **Test Apps:** one in the test org for nightly runs and agents' work.
@@ -3469,8 +3504,8 @@ caches `~/.cache/mc/postgres`. The harness is Linux-only for now.
 | M1 | **Walking skeleton:** repo, `mc dev`, event log, engine, signer, ghfake core (repos, PRs, check runs, rulesets, an enforcing merge), one path rule | a PR touching `.github/workflows` is held on ghfake and its merge is refused | Done |
 | M2 | **Keys:** enrollment, sign-in, release, settings proposals approved with keys, virtual-authenticator tests | a held PR is released with a key for one commit, and a new push holds it again | Done |
 | M3 | **Model checks:** both adapters, capability probe, fake model, the first check's prompt, weights and thresholds | the seeded set is held on two open-weight models; committed evidence `evals/reports/m3-seeded-2026-12-22.json` (`glm-5.3-flash` and `mimo-v2.6-flash`, 12/12 each, uncapped) | Done |
-| M4 | **Secrets and deploy:** SOPS keyslots (TPM, YubiKey, passphrase, SSH), sealed boot, compose with network rules and self-test, gVisor overlay, Actions runs | a fresh VM reaches advisory mode in 10 minutes, the self-test passes, and no secret is in plaintext (age key-file read path landed early in M1, #20) | Planned |
-| M5 | **Real GitHub:** `init` manifest flow, `enforce`, doctor probes, nightly contract run, parity score | the nightly run passes on the test org and reports parity | Planned |
+| M4 | **Secrets and deploy:** SOPS keyslots (TPM, YubiKey, passphrase, SSH), sealed boot, compose with network rules and self-test, gVisor overlay, Actions runs | a fresh VM reaches advisory mode in 10 minutes, the self-test passes, and no secret is in plaintext (age key-file read path landed early in M1, #20) | In progress |
+| M5 | **Real GitHub:** `init` manifest flow, `enforce`, doctor probes, nightly contract run, parity score | the nightly run passes on the test org and reports parity | In progress |
 | M6 | **Alerts and MCP:** signed webhooks and Slack, MCP tools, `doctor --format agent` | an agent fixes a doctor finding through MCP, and its settings change waits for a key | In progress |
 | M7 | **Dogfood and launch:** UI taste rounds, docs and risk statement, the gate on Bulkhead's repos, YubiKey pass, open-sourcing | it gates Bulkhead's repos and holds every seeded PR | Planned |
 
@@ -3538,10 +3573,10 @@ required full Silo (MinIO-compatible) + ClickHouse pipeline (`e2e/mirror`
 behind `mirrore2e`, allowlisted secret-scanned evidence/cleanup) and an
 optional workflow_dispatch-only Actions workflow; the production `mirror`
 profile is config-validated but not launched locally and no `mc` image is
-built here; M4 remains Planned and the remaining M4 slices are SOPS
-keyslots/sealed boot, full self-host compose/network self-test, gVisor,
-Actions/nightly scheduling and the egress proxy (all five mirror slices are
-built) and `mc dev` default process
+built here; M4 is In progress: M4-A keyslots and `mc secrets` (#149/#161) and
+all five mirror slices are built; M4-B sealed boot (#150), M4-C egress (#151),
+M4-D compose/image/gVisor (#152) and M4-E Actions/nightly (#153) are the
+remaining M4 slices and remain planned. `mc dev` default process
 roles/provisioning are unchanged (the dev database role `mc_mirror` is
 provisioned with the other runtime roles; no mirror process/service or
 credentials run by default). All seven recommended choices were
@@ -3575,8 +3610,9 @@ interim signed `mirror.lag` sender `internal/alerts`, `mc doctor --host` in
 `deploy/compose/compose.mirror.yaml`, `deploy/mirror/policies/`,
 `docs/runbooks/event-log-mirror.md`, `e2e/mirror` `mirrore2e` full pipeline,
 `scripts/mirror-e2e.sh`, `make e2e-mirror`, workflow_dispatch-only
-`mirror-e2e.yml`); all five M4 mirror slices are built. M4 remains Planned;
-the optional full e2e runs locally (and via a manual-only workflow; nightly
+`mirror-e2e.yml`); all five M4 mirror slices are built. M4 is In progress
+(the remaining M4-B/C/D/E slices are #150-#153); the optional full e2e runs
+locally (and via a manual-only workflow; nightly
 schedule/budget is open) while `make check`
 stays Docker-free via the in-process fake S3 and `mc dev` default process
 roles stay unchanged (the dev database role `mc_mirror` is provisioned with
@@ -3616,25 +3652,26 @@ through create-only sealing and per-file identity tracking, secrets-dir
 page CSP/Referrer-Policy, strict explicit Organization account type, ghfake
 state consistency, bound secret-buffer clearing and cross-identity/advisory
 token note. The live runbook/test-org
-slice (#131, blocked on Abdul) remains; M5 stays Planned. **M6-A built in
+slice (#131, blocked on Abdul) remains; M5 is In progress. **M6-A built in
 #162:** `mc doctor --format agent` renders the same `mc-doctor-report-v1`
 findings as deterministic one-line plain text with a fixed read-only preamble
-and per-finding `person_only` hand-off rules; the rest of M6 (MCP, alerts)
-stays Planned.
+and per-finding `person_only` hand-off rules; MCP was built in #163/#164, and
+the rest of M6 (alerts, M6-D..H #165-#169) stays Planned.
 
 ## Open items
 
 - **How `mc dev` exercises egress:** dev does not start `egress`, because the
   design egress refuses plain HTTP and private or loopback addresses while
   ghfake is plain HTTP on loopback and dev has no network isolation. Decide
-  with the egress task in M4 how dev exercises egress against ghfake.
+  with the M4-C egress task (#151) how dev exercises egress against ghfake.
 - **`mc demo` and `git` in the distroless image:** the M1 `mc demo` runs from
   a Linux checkout using the system `git` (>= 2.40); running from an installed
   binary outside a checkout is not supported yet, and the distroless image has
-  no `git`. Decide with the demo image in M4: add `git` to the demo image, or
-  use a pure-Go backend.
-- **Create the test org** (Abdul, 2026-12-19): the org, the agent account
-  as owner, both tokens. The test App follows when M5 needs it.
+  no `git`. Decide with the M4-D demo image (#152): add `git` to the demo
+  image, or use a pure-Go backend.
+- **Test org:** created 2026-12-19 (separate Team org, agent account as owner,
+  two fine-grained tokens). The live runbook/test-org run (#131, blocked on
+  Abdul) remains.
 - **SOPS dependency weight:** `getsops/sops` adds about 64 MB unstripped
   (about 44 MB with `-s -w`), about 800 non-standard packages (cloud KMS SDKs,
   gRPC) and about 470 lines to `go.sum` (570 total at the end of M1). Because
@@ -3649,7 +3686,8 @@ stays Planned.
   Decide a retention policy with backup/restore and the managed tier.
 - **Fork PRs:** ingest currently assumes base and head live in the PR's
   repository (`base.repo`); cross-repo fork PRs (and private forks) need
-  token/contents decisions before M5's real-GitHub work.
+  token/contents decisions before M5's real-GitHub work (#131) and the H1b
+  pusher capture work (#196).
 - **`make e2e` in CI (M4 Actions, Phase 1 landed in #184):** `.github/workflows/e2e.yml`
   now runs `make e2e` on path-filtered PRs, pushes to `main` and manual
   dispatch with cached Chromium revision 1260 and allowlisted evidence. Still
@@ -3691,11 +3729,24 @@ stays Planned.
   provisioned with the other runtime roles, but no mirror process/service or
   credentials run by default). MinIO fork decision accepted 2026-12-22 and
   recorded in the runbook. Nothing else in #72 is implemented yet beyond slices 1..5.
+- **Known product gaps from the Opus 5.6 review (#8, comment 8017715367) and
+  follow-up issues:** `product.md` promises some controls that are not built
+  yet and are tracked rather than silently assumed: H1b pusher capture and L2
+  shared-head/PR initiators (#196), H2a policy proposal diff and loosening
+  timelock (#195), H2b model-key host binding, `mc_worker` DB role and event
+  time skew (#199), H4 configurable privileged paths / rule floor (#197), H5
+  key lifecycle quorum guard and `mc keys recover` (#198), M3 policy rollback
+  A->B->A (#194), and M6-D..H alerts (#165-#169). M4-B/C/D/E are #150-#153 and
+  live M5-D is #131. **Single signer replica (L3):** the settle lock is
+  in-process; a DB advisory lock is future work. **Heartbeat/doctor watcher:**
+  the signed heartbeat webhook and the product's "every admin is told" alerts
+  remain part of the unbuilt alert work (#165).
 - **Alert endpoint configuration (M6):** the mirror watcher's signed
   `mirror.lag` webhook uses optional encrypted `alert_webhook_url` and
   `alert_webhook_secret` values in `app.sops.yaml` as approved interim M4
-  configuration until M6 adds DB/UI alert endpoints and the full Alerts
-  system; the wire payload/headers are versioned v1 and can stay unchanged.
+  configuration until M6-D..H (#165-#169) adds DB/UI alert endpoints and the
+  full Alerts system; the wire payload/headers are versioned v1 and can stay
+  unchanged.
 - **`make check` is minutes, not seconds:** it still runs real-stack tests
   through `devstacktest` (S-22-7, S-23-6, S-24-*) plus the unit, engine
   property and database tests. #16 adds only compiling and vetting `e2e/`,
@@ -3735,7 +3786,7 @@ stays Planned.
   (`evals/reports/m3-seeded-2026-12-22.json`, M3 Done), while recurring live
   seeded/replay evals on hosted open-weight models, nightly scheduling,
   artifact upload and dogfood-before-wire (DW) review wait for M4 Actions
-  (the capped real-model client and caps exist from #71 PR 3).
+  (#153; the capped real-model client and caps exist from #71 PR 3).
 - **Fixture refresh workflow:** missing or stale strict fixtures fail
   evaluations rather than skipping; refreshing recorded fixtures after prompt,
   input or model changes is documented in `evals/README.md` as a manual step
@@ -3745,7 +3796,8 @@ stays Planned.
   model key only from the worker SOPS file via `--secrets-dir` and
   `--age-identity-file` (never env/argv/stdin; `OPENAI_API_KEY` ignored;
   bundle destroyed and copies cleared); reading DB-stored runtime model keys
-  encrypted to the worker remains a later/M4 open item, not an M3 decision.
+  encrypted to the worker remains a later/M4 open item, not an M3 decision
+  (tracked with the worker host-binding and role work in #199).
 - **M4 egress allowlist for model endpoints:** `mc eval` real mode and
   `mc models probe` are operator-run CLIs that send requests only to the
   validated HTTPS/loopback `base_url` (HTTPS or localhost/loopback HTTP, no
@@ -3754,14 +3806,15 @@ stays Planned.
   (including self-hosted inference on the team's network), M4 egress proxy
   mediation must allowlist the worker's model endpoint hosts and add DNS
   rebinding/allowlist/network rules; decide the allowlist configuration and
-  self-hosted address flow with the egress task in M4.
+  self-hosted address flow with the M4-C egress task (#151, #199).
 - **Replay allowlist curation and licensing:** PR 1/PR 2 repository-shipped
   replay sets accept public open-source repositories only, with required
   public URL and permissive license in `evals/replay/repos.json`; PR 2 ships
   the schema, a small public permissive example (`github/gitignore`, CC0-1.0)
   and `scripts/eval-replay-fetch.sh`, with no cloned repo data committed.
   Curating broader allowlists/case sets and live/nightly replay runs wait for
-  M4; self-hosted teams may point local replay at their own repos locally.
+  M4 Actions (#153); self-hosted teams may point local replay at their own
+  repos locally.
 
 ## Change log
 
@@ -3769,6 +3822,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-26 | Phase 0 docs + small fixes (#193, closes #193; refs #8 Opus review comment 8017715367 and #148/#160, no closing keywords for them): `docs/technical-design.md` rewrites the Status summary and table into short rows with PR history moved to the change log, fixes stale M4/M5/M6 status lines (M4 and M5 build-order rows now In progress; MCP is built and only M6-D..H alerts stay planned), corrects the deferred host lost-keys recovery CLI to #198 and links other deferred items to issues (#131, #150-#153, #165-#169, #194-#199), and adds known-gap notes for product/docs divergences from the Opus review (H1b pusher capture #196, H4 privileged rule floor #197, worker `mc_app` DB role and missing egress #199/#151). L3 documents one signer replica until a DB advisory lock replaces the in-process settle lock. L4: `internal/enforce/plan.go` forces `do_not_enforce_on_create: false` on the gate ruleset's own `required_status_checks` rule instead of carrying an existing value forward, reports the drift when an existing rule has it `true` or omits it, and still preserves unrelated rules, other required checks and conditions; `docs/technical-design.md` records it. L5: `AGENTS.md` clarifies the "never put a key in env" rule covers SOPS/age keys and other secret key material, not scoped API tokens such as the `MC_API_TOKEN` env input read by `mc mcp`; the MCP section notes the same. Tests update exact org/repo bodies and add end-to-end ghfake coverage of an existing `true` rule becoming `false` plus repotest doc-guard updates. No other behavior, API/OpenAPI/UI/DB/event/signer/engine/migration changes, no new deps/bypass/secrets; `mc-heavy make check` passed (tests 3642 passed, 0 skipped; Vitest 22 files / 182 tests) and `mc-heavy make build` passed; fresh review pending | #193 (Phase 0 docs + L3/L4/L5 from the Opus 5.6 review on #8, comment 8017715367): status/docs drifted from the built state, the gate ruleset could keep `do_not_enforce_on_create=true`, and the AGENTS.md env-key wording could be read to forbid the scoped `MC_API_TOKEN` used by `mc mcp`; labels `task` |
 | 2026-12-26 | PR #186 second review-round fixes for #181 H3 (review 6511831918, blocking B5 + N1-N5): `internal/flow/util.go` `inputBuiltForPolicy` now reads the `pr.input` manifest through the caller's transaction via new `txBlobStore`/`pgblob.Store.GetTx` (`internal/blob/pgblob/pgblob.go`), and the sweep's `run_lost` output blob uses `pgblob.Store.PutTx`, so no flow path takes a second pool connection while holding the org head lock or a decision row lock (fixes the decision.open burst deadlock on 4-connection pools); `internal/flow/sweep.go` `sweepUnsettledDecision` now skips re-enqueueing `settle` when recomputing from current facts (shared `facts.LoadInput` + `release.Verify` + `engine.Decide`) shows the recorded `passes` can no longer be produced (for example an expired or superseded release approval), so an expired release no longer re-settles every minute; phase budget exhaustion is no longer silent (each phase reports a budget-exhausted error, joins row errors already collected instead of dropping them, and later phases still run; `Options.SweepPhaseTimeout` is test-tunable and docs now say the next sweep restarts and re-scans rather than resuming a cursor); `internal/signer/service.go`/`settle.go` remember org/repo/head whose check post was not recorded after an append failure and skip the idempotency guard for that head until a post is recorded (narrowing the fail-closed failure-vs-success guard hazard), documented with the crash/other-replica residual; `internal/flow/args.go` retry comment corrected to about 58.5 minutes of delay (511s + 10 x 300s) plus attempt time; `internal/repotest/s184_test.go` no longer asserts the newest change-log row is #184/#186, locating the dated #184 row by content instead; docs `docs/technical-design.md` and `docs/spec/decision-events.md` updated; tests add a 12-PR decision.open burst on a 4-connection pool (`internal/flow/s181_test.go`), expired-release sweep no-re-enqueue, sweep phase budget error reporting, and signer unrecorded-post re-post (`internal/signer/s181_test.go`); no new event types, tables, migrations, API/OpenAPI/UI/MCP changes, no bypass/secrets/new deps | PR #186 fresh Opus 5.6 high re-review 6511831918 (REQUEST_CHANGES) B5 decision.open pool deadlock, N1 expired release repeated settle recovery, N2 unrecorded post signer guard, N3 silent sweep phase budget/dropped errors, N4 retry comment accuracy, N5 fragile change-log newest-row assertion; labels `task`,`security` need fresh Opus 5.6 re-review before merge |
 | 2026-12-26 | PR #186 review-round fixes for #181 H3 (review 6511611198, blocking B1-B4 + N1-N7): `internal/queue/retry.go` `ExponentialRetryPolicy.NextRetry` measures each delay from attempt completion (`time.Now`) rather than `AttemptedAt`, so a slow attempt always returns a future retry time, River never falls back to its own `attempt^4` policy (5-minute cap honored) and `MaxAttempts` still discards at the cap; deterministic no-jitter schedule documented; unused `FixedRetryPolicy` and unused `ListSweepCandidates`/`ListVerdictChecks` sqlc queries removed; `internal/flow/sweep.go` selects only decisions whose policy, head and base are current (matching `facts.LoadInput`) with the same check re-run under each row lock, uses the latest `signer.settled` at/after `decision.recorded` (not any earlier matching settlement) for settle recovery and `hasCurrentSettledTx`, and gives each phase (`decision.open`, unrecorded, settle, release combine) its own 10-second budget inside the 1-minute sweep job so a slow phase cannot starve later phases; open recovery requires the latest `pr.input` to be newer than the latest `policy.version` and its manifest `policy_hash` to match the current policy (re-verified under the org head lock before enqueue, and `decision.open` itself now verifies the same manifest policy hash before appending `decision.opened` and otherwise records nothing for the reconciler to re-ingest), so merged PRs plus policy changes and stale-policy inputs produce no new decisions/checks/events and superseded decisions get no repeated jobs; release combine recovery is current-key filtered and documents River completed-job retention; `internal/signer/settle.go` `existingCurrentSettlement` returns the existing settlement only when no later `signer.settled` exists on the same org, repo and head SHA under another decision, so another decision's later success cannot suppress a needed fail-closed failure re-post; docs `docs/technical-design.md` and `docs/spec/decision-events.md` updated (decision.open input-policy guard, signer idempotency head guard, sweep current-key/phase-budget/latest-settlement/retention/jitter/retry-completion semantics); no new event types, tables, migrations, API/OpenAPI/UI/MCP changes, no bypass/secrets/new deps; tests add `internal/queue/s181_test.go` slow-attempt policy/fallback and attempt-cap discard tests, `internal/signer/s181_test.go` same-head other-decision re-post, and `internal/flow/s181_test.go` superseded-decisions repeated-sweep/no-starvation, merged-PR policy change, and open-PR sweep-before-reconciler tests; relation to #187 shared-head check bypass noted in PR (this PR keeps signer guard per-head-aware but does not change release/check semantics for other decisions on a shared head, which #187 addresses) | PR #186 fresh Opus 5.6 high review 6511611198 (REQUEST_CHANGES) B1 superseded decision sweep growth/starvation, B2 policy-change sweep opens merged PRs or stale-policy input, B3 slow-attempt retry falls back to River attempt^4 past 5m cap, B4 signer guard ignores other decisions on the same head; non-blocking N1-N7 (latest settlement, retention, scan cost, jitter doc, outage test gap, dead code, docs accuracy) addressed where sensible; labels `task`,`security` need fresh Opus 5.6 re-review before merge |
 | 2026-12-25 | ghfake PR 1 for #187 (#189, closes #189; refs #187, no closing keyword for #187): `PATCH /repos/{owner}/{repo}/pulls/{pull_number}` now supports `base` for open PRs: resolves the target branch tip in the repo (so retargeting between two branches at the same SHA still updates the base ref) and updates the open PR's `base_ref`/`base_sha` for subsequent reads, file/commit diffs and merge checks; a base ref change runs the same `mergeBase` and `revListRange` history checks as PR creation under the repo lock (refusing the PR's own head branch, a branch at the same commit and unrelated history with 422, leaving the PR and its title untouched with no event); `pull_request.edited` is emitted in-process and as an HMAC-signed webhook with `pull_request.base` at the new ref/sha, `changes.base.ref.from`/`changes.base.sha.from` at the old values and `sender` set to the actor only when the base ref name actually changes, while a same-base PATCH refreshes a stale `base.sha` with no event; rejects an empty, malformed, missing, closed/merged or conflicting duplicate head/base target with 422 and keeps strict unknown-field (422) / unsupported-known-field (501) handling; existing title/body/state edit behavior is unchanged; the pinned GitHub OpenAPI slice is unchanged because `pulls/update` already declares `base`; review round 1 fixes add isolated closed/merged refusal tests (valid non-duplicate target), a different-actor sender test, a partial-inclusion new-base file/commit test and no-event/no-partial-edit assertions on rejected PATCHes; tests `TestS189_PatchBaseBranchAndEditedWebhook`, `TestS189_BaseChangeValidationAndExistingEdits`, `TestS189_BaseChangeRejectsBasesCreateRefuses`, `TestS189_SameBasePatchRefreshesStaleSHAWithoutEvent`, `TestS189_BaseChangeMergeUsesNewBase`; `internal/repotest/s184_test.go` now finds the #184 change-log row instead of requiring it to stay the newest row; `mc-heavy make check` passed (Go 3615 passed, 0 skipped; Vitest 22 files / 182 tests) and `mc-heavy make build` passed; no product/API/OpenAPI/UI/DB/event/signer/migration changes, no new deps/secrets | #187 plan (comment 8081621922) PR 1: decision-free prep so retarget scenarios (`dev -> main`, including same-SHA branches) can be tested in ghfake before the per-base check-name fix; round 1 Opus 5.6 review found PATCH accepted bases create refuses, a same-base PATCH could emit a false `edited` event from a stale closed-PR base SHA, and the closed/merged refusal test was masked by the duplicate check |

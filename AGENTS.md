@@ -96,8 +96,11 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   (the build VM has no C compiler), and CI runs it on pushes to `main`, not on
   PRs.
 - Secrets in dev and tests go through `sopsagetest` or the `Sealer` with a
-  fresh age identity per test (mode 0600). Never put a key in env, argv,
-  stdin or a plaintext file; `SOPS_AGE_KEY` is ignored by design.
+  fresh age identity per test (mode 0600). Never put a SOPS/age key or other
+  secret key material in env, argv, stdin or a plaintext file; `SOPS_AGE_KEY`
+  is ignored by design. Scoped API tokens are not SOPS/age keys: a client that
+  needs one reads it from the environment by design (for example `mc mcp`
+  reads `MC_API_TOKEN`, never argv, stdin, logs or output).
 - `make build`: builds `bin/mc`. `make fmt` rewrites Go files.
 - `e2e/web/` is a separate npm Playwright project with its own exact-pinned
   `package-lock.json` (`playwright@1.66.1`, Chromium revision 1260);

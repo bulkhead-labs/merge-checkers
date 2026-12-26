@@ -676,7 +676,7 @@ func TestS_115_MirrorDeployRunbookAndE2E(t *testing.T) {
 		"Apache-2.0",
 		"all five M4 mirror slices are built",
 		"Slice 5",
-		"M4 remains Planned",
+		"M4 is In progress",
 		"Optional MinIO + ClickHouse e2e pipeline",
 		"egress-proxy",
 		"nightly schedule",
@@ -697,6 +697,7 @@ func TestS_115_MirrorDeployRunbookAndE2E(t *testing.T) {
 		"#115 deployment/e2e remains planned",
 		"verify is built and deploy remains planned",
 		"slices 1..4",
+		"M4 remains Planned",
 	} {
 		if strings.Contains(techCurrent, banned) {
 			t.Errorf("docs/technical-design.md current sections still contain stale %q", banned)
