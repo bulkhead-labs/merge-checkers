@@ -77,8 +77,11 @@ boundary against a database writer.
   change class is then privileged). `entries` and `links` list every changed
   path (both old and new sides for renames/copies) and every base/head symlink
   under a protected path. `initiators` are the GitHub ids of authors, pushers
-  and approvers; the signer never takes them from the request. The latest
-  snapshot for `(repo, pr)` is current.
+  and anyone who ever submitted an `APPROVED` review; a later `COMMENTED` or
+  `CHANGES_REQUESTED` review does not erase an approval, and a `DISMISSED`
+  review counts because GitHub no longer reports its prior state. The signer
+  never takes them from the request. The latest snapshot for `(repo, pr)` is
+  current.
 - `initiators_complete` is a JSON boolean: `true` only when every commit page
   and every review page was read in full; `false` when the PR has more than
   250 commits or `MaxCommits`, a commit page was left over, or commit or review

@@ -775,6 +775,15 @@ func (e *Env) CreateReview(t *testing.T, login, owner, repo string, number int, 
 	return review
 }
 
+// DismissReview marks a submitted APPROVED or CHANGES_REQUESTED review as
+// DISMISSED, as GitHub does when a review is dismissed.
+func (e *Env) DismissReview(t *testing.T, owner, repo string, number int, reviewID int64) {
+	t.Helper()
+	if err := e.Fake.DismissReview(owner, repo, number, reviewID); err != nil {
+		t.Fatalf("DismissReview: %v", err)
+	}
+}
+
 // PushManyFiles pushes n tiny files named <prefix><i>.txt on branch.
 func (e *Env) PushManyFiles(t *testing.T, login, owner, name, branch, prefix string, n int, message string) string {
 	t.Helper()
