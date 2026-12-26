@@ -283,7 +283,7 @@ func (f *Fake) handleUpdatePull(rc *reqCtx) *apiError {
 	if existing == nil {
 		return refusalNotFound
 	}
-	implemented := map[string]bool{"title": true, "body": true, "state": true}
+	implemented := map[string]bool{"title": true, "body": true, "state": true, "base": true}
 	raw, apiErr := decodeStrictBody(rc, implemented)
 	if apiErr != nil {
 		return apiErr
@@ -318,12 +318,57 @@ func (f *Fake) handleUpdatePull(rc *reqCtx) *apiError {
 			return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "state", Code: "invalid"})
 		}
 	}
+	var base string
+	baseSet := false
+	if _, ok := raw["base"]; ok {
+		baseSet = true
+		if apiErr := decodeBodyField(raw, "base", &base); apiErr != nil {
+			return apiErr
+		}
+		if err := validateBranchName(base); err != nil {
+			return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "base", Code: "invalid"})
+		}
+	}
 	now := f.nowFunc()
+	dir := f.store.repoDir(repo.Owner, repo.Name)
+	unlock := f.repoLock(rk)
+	var baseSHA string
+	if baseSet {
+		sha, err := f.git.resolveBranch(dir, base)
+		if err != nil {
+			unlock()
+			return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "base", Code: "invalid"})
+		}
+		baseSHA = sha
+	}
 	f.mu.Lock()
 	p := f.store.state.PullRequests[prKey(rk, num)]
 	if p == nil {
 		f.mu.Unlock()
+		unlock()
 		return refusalNotFound
+	}
+	if baseSet && (p.State != "open" || p.Merged) {
+		f.mu.Unlock()
+		unlock()
+		return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "base", Code: "invalid"})
+	}
+	oldBaseRef, oldBaseSHA := p.BaseRef, p.BaseSHA
+	baseChanged := false
+	if baseSet && (base != oldBaseRef || baseSHA != oldBaseSHA) {
+		for _, other := range f.store.state.PullRequests {
+			if other == p || other.Repo != rk || other.State != "open" || other.Merged {
+				continue
+			}
+			if other.HeadRef == p.HeadRef && other.BaseRef == base {
+				f.mu.Unlock()
+				unlock()
+				return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "base", Code: "custom"})
+			}
+		}
+		p.BaseRef = base
+		p.BaseSHA = baseSHA
+		baseChanged = true
 	}
 	wasClosed := p.State == "closed"
 	if titleSet {
@@ -346,6 +391,7 @@ func (f *Fake) handleUpdatePull(rc *reqCtx) *apiError {
 	p.UpdatedAt = now
 	if err := f.persistLocked(); err != nil {
 		f.mu.Unlock()
+		unlock()
 		return newAPIError(http.StatusInternalServerError, "Internal error")
 	}
 	cp := *p
@@ -358,6 +404,19 @@ func (f *Fake) handleUpdatePull(rc *reqCtx) *apiError {
 		cp.ClosedAt = &t
 	}
 	f.mu.Unlock()
+	unlock()
+	if baseChanged {
+		payload := prEventPayload(&cp, repo)
+		payload["action"] = "edited"
+		payload["changes"] = map[string]any{
+			"base": map[string]any{
+				"ref": map[string]any{"from": oldBaseRef},
+				"sha": map[string]any{"from": oldBaseSHA},
+			},
+		}
+		payload["sender"] = senderPayload(actorLogin(rc))
+		f.emit(Event{Type: "pull_request", Action: "edited", Repo: rk, Payload: payload})
+	}
 	if emittedClosed {
 		payload := prEventPayload(&cp, repo)
 		payload["action"] = "closed"
