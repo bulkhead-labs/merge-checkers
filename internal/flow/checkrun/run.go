@@ -117,6 +117,30 @@ type Worker struct {
 	Svc *Service
 }
 
+// RescueOnlyWorker registers the check.run kind on a River client that does
+// not work the checks queue (serve). River's leader rescuer looks up the
+// registered worker for a stuck job's kind to get its timeout; without this
+// registration the serve leader treats a running check.run job as an unknown
+// kind and discards it after the client rescue horizon. Its timeout is
+// WorkerRescueAfter rather than the service worker's 6-minute model timeout,
+// so serve ignores a model check until past 7 minutes and then rescues it.
+// Serve never polls the checks queue, so Work only runs if that wiring
+// regresses and fails closed.
+type RescueOnlyWorker struct {
+	river.WorkerDefaults[flow.CheckRunArgs]
+}
+
+// Timeout returns WorkerRescueAfter, the horizon after which the serve leader
+// rescuer may retry a stuck check.run job.
+func (RescueOnlyWorker) Timeout(*river.Job[flow.CheckRunArgs]) time.Duration {
+	return WorkerRescueAfter
+}
+
+// Work refuses to run a check job on a client that should only rescue it.
+func (RescueOnlyWorker) Work(context.Context, *river.Job[flow.CheckRunArgs]) error {
+	return errors.New("checkrun: rescue-only worker must not run check jobs")
+}
+
 // Timeout bounds one check.run job. Model checks can need up to three
 // TimeoutSeconds-bounded requests; other workers keep queue defaults.
 func (w *Worker) Timeout(*river.Job[flow.CheckRunArgs]) time.Duration {

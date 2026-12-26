@@ -340,6 +340,7 @@ func (e *flowEnv) startQueues(clock func() time.Time) {
 	river.AddWorker(serveWorkers, &flow.CombineWorker{Svc: e.flowSvc})
 	river.AddWorker(serveWorkers, &flow.SettleWorker{Svc: e.flowSvc})
 	river.AddWorker(serveWorkers, &flow.SweepWorker{Svc: e.flowSvc})
+	river.AddWorker(serveWorkers, &checkrun.RescueOnlyWorker{})
 	serveQueue, err := queue.NewClient(e.appPool, queue.Config{
 		Queues: map[string]river.QueueConfig{
 			queue.QueueDecide: {MaxWorkers: 2},
@@ -359,11 +360,14 @@ func (e *flowEnv) startQueues(clock func() time.Time) {
 	workerWorkers := river.NewWorkers()
 	river.AddWorker(workerWorkers, &checkrun.Worker{Svc: e.checkSvc})
 	workerQueue, err := queue.NewClient(e.appPool, queue.Config{
-		Queues:            map[string]river.QueueConfig{queue.QueueChecks: {MaxWorkers: 2}},
-		Workers:           workerWorkers,
-		RetryDelay:        retryDelay,
-		MaxRetryDelay:     e.maxRetryDelay,
-		FetchPollInterval: 10 * time.Millisecond,
+		Queues:                 map[string]river.QueueConfig{queue.QueueChecks: {MaxWorkers: 2}},
+		Workers:                workerWorkers,
+		RetryDelay:             retryDelay,
+		MaxRetryDelay:          e.maxRetryDelay,
+		FetchPollInterval:      10 * time.Millisecond,
+		JobTimeout:             checkrun.MaxModelJobTimeout,
+		RescueAfter:            checkrun.WorkerRescueAfter,
+		LeaderElectionDisabled: true,
 	})
 	if err != nil {
 		e.t.Fatalf("worker queue: %v", err)
