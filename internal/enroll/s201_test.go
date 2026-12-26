@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/enroll"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
@@ -202,7 +203,8 @@ func (s *s201World) mintInvite(proposalID, personID, login string) (url, token s
 func (s *s201World) registerInputForInvite(inviteURL string, auth *webauthntest.Authenticator) enroll.RegisterInput {
 	s.w.t.Helper()
 	token := inviteToken(s.w.t, inviteURL)
-	redeem, err := s.w.svc.Redeem(s.w.ctx, token)
+	proof := s.w.proofForToken(s.w.t, token)
+	redeem, err := s.w.svc.Redeem(s.w.ctx, token, proof)
 	if err != nil {
 		s.w.t.Fatalf("Redeem: %v", err)
 	}
@@ -224,6 +226,31 @@ func (s *s201World) registerInputForInvite(inviteURL string, auth *webauthntest.
 		CredentialID:      base64.RawURLEncoding.EncodeToString(reg.CredentialID),
 		ClientDataJSON:    base64.RawURLEncoding.EncodeToString(reg.ClientDataJSON),
 		AttestationObject: base64.RawURLEncoding.EncodeToString(reg.AttestationObject),
+		ProofCookie:       proof,
+	}
+}
+
+func (s *s201World) finishInputFromRedeem(token string, redeem apigen.EnrollRedeemResponse, auth *webauthntest.Authenticator, proof string) enroll.RegisterInput {
+	s.w.t.Helper()
+	challenge, err := base64.RawURLEncoding.DecodeString(redeem.Options.Challenge)
+	if err != nil {
+		s.w.t.Fatal(err)
+	}
+	handle, err := base64.RawURLEncoding.DecodeString(redeem.Options.UserId)
+	if err != nil {
+		s.w.t.Fatal(err)
+	}
+	reg, err := auth.MakeCredential(redeem.Options.RpId, s.w.origin, challenge, handle)
+	if err != nil {
+		s.w.t.Fatal(err)
+	}
+	return enroll.RegisterInput{
+		InviteToken:       token,
+		ChallengeID:       redeem.ChallengeId,
+		CredentialID:      base64.RawURLEncoding.EncodeToString(reg.CredentialID),
+		ClientDataJSON:    base64.RawURLEncoding.EncodeToString(reg.ClientDataJSON),
+		AttestationObject: base64.RawURLEncoding.EncodeToString(reg.AttestationObject),
+		ProofCookie:       proof,
 	}
 }
 
@@ -321,14 +348,14 @@ func TestS_201_1_OneRoundPersonAddLinkAndFirstKey(t *testing.T) {
 	}
 
 	// Expired and reused links map to the same unavailable error class.
-	if _, err := s.w.svc.Redeem(s.w.ctx, token); !errors.Is(err, enroll.ErrInviteUnavailable) || !errors.Is(err, enroll.ErrUnauthenticated) {
+	if _, err := s.w.svc.Redeem(s.w.ctx, token, s.w.proofForToken(s.w.t, token)); !errors.Is(err, enroll.ErrInviteUnavailable) || !errors.Is(err, enroll.ErrUnauthenticated) {
 		t.Errorf("reused invite = %v, want ErrInviteUnavailable wrapping ErrUnauthenticated", err)
 	}
 	ex := newS201World(t)
 	exProposal, exBob := ex.addPerson("bob")
 	exURL, exToken := ex.mintInvite(exProposal, exBob, "bob")
 	ex.w.clock.Advance(16 * time.Minute)
-	if _, err := ex.w.svc.Redeem(ex.w.ctx, exToken); !errors.Is(err, enroll.ErrInviteUnavailable) {
+	if _, err := ex.w.svc.Redeem(ex.w.ctx, exToken, ""); !errors.Is(err, enroll.ErrInviteUnavailable) {
 		t.Errorf("expired invite = %v, want ErrInviteUnavailable", err)
 	}
 	if _, err := ex.w.linkPerson(exURL, "bob"); !errors.Is(err, enroll.ErrInviteUnavailable) {
@@ -458,7 +485,7 @@ func TestS_201_16_ExpiredFirstLinkReplacementAndOpenPersonAddInvite(t *testing.T
 		firstProposal, bobID := s.addPerson("bob")
 		firstURL, firstToken := s.mintInvite(firstProposal, bobID, "bob")
 		s.w.clock.Advance(16 * time.Minute)
-		if _, err := s.w.svc.Redeem(s.w.ctx, firstToken); !errors.Is(err, enroll.ErrInviteUnavailable) {
+		if _, err := s.w.svc.Redeem(s.w.ctx, firstToken, ""); !errors.Is(err, enroll.ErrInviteUnavailable) {
 			t.Fatalf("expired first invite redeem = %v, want ErrInviteUnavailable", err)
 		}
 
@@ -506,6 +533,230 @@ func TestS_201_16_ExpiredFirstLinkReplacementAndOpenPersonAddInvite(t *testing.T
 		}
 		if got := countEvents(t, s.w.admin, s.w.ctx, testOrg, facts.TypeCredentialEnrolled); got != before {
 			t.Errorf("refused second key appended credential.enrolled: %d -> %d", before, got)
+		}
+	})
+}
+
+func TestS_201_18_FirstKeyRecheckedUnderOrgLock(t *testing.T) {
+	s := newS201World(t)
+	personProposal, bobID := s.addPerson("bob")
+	keyProposal := s.keyEnroll(bobID)
+	personURL, _ := s.mintInvite(personProposal, bobID, "bob")
+	keyURL, keyToken := s.mintInvite(keyProposal, bobID, "bob")
+	// Link bob and complete GitHub sign-in for both invites so both FinishEnroll
+	// calls pass the read-phase checks.
+	if _, err := s.w.linkPerson(keyURL, "bob"); err != nil {
+		t.Fatalf("link bob via key.enroll invite: %v", err)
+	}
+	personInput := s.registerInputForInvite(personURL, newAuthenticator(t, false))
+	keyInput := s.registerInputForInvite(keyURL, newAuthenticator(t, false))
+
+	// Hold the row lock on the key.enroll invite so its FinishEnroll commits
+	// last while holding the org head lock; then the person.add FinishEnroll
+	// blocks on the org lock after its read snapshot saw no credentials.
+	keyHash := sha256HexBytes(keyToken)
+	var keyInviteID string
+	if err := s.w.admin.QueryRow(s.w.ctx,
+		`SELECT invite_id FROM public.enroll_invites WHERE org_id=$1 AND token_hash=$2`,
+		testOrg, keyHash).Scan(&keyInviteID); err != nil {
+		t.Fatalf("load key.enroll invite id: %v", err)
+	}
+	blockTx, err := s.w.admin.Begin(s.w.ctx)
+	if err != nil {
+		t.Fatalf("begin block tx: %v", err)
+	}
+	defer func() { _ = blockTx.Rollback(s.w.ctx) }()
+	if err := blockTx.QueryRow(s.w.ctx,
+		`SELECT invite_id FROM public.enroll_invites WHERE org_id=$1 AND invite_id=$2 FOR UPDATE`,
+		testOrg, keyInviteID).Scan(&keyInviteID); err != nil {
+		t.Fatalf("lock key.enroll invite row: %v", err)
+	}
+
+	keyDone := make(chan error, 1)
+	go func() {
+		_, err := s.w.svc.FinishEnroll(s.w.ctx, keyInput)
+		keyDone <- err
+	}()
+	waitLockWaiters := func(want int, desc string) {
+		t.Helper()
+		deadline := time.Now().Add(15 * time.Second)
+		for time.Now().Before(deadline) {
+			var n int
+			if err := s.w.admin.QueryRow(s.w.ctx, `
+				SELECT count(*) FROM pg_stat_activity
+				WHERE datname = current_database() AND state = 'active' AND wait_event_type = 'Lock'
+				  AND (query ILIKE '%UPDATE public.enroll_invites%' OR query ILIKE '%mc_lock_head%')`).Scan(&n); err != nil {
+				t.Fatalf("query lock waiters: %v", err)
+			}
+			if n >= want {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s (%d waiters)", desc, want)
+	}
+	waitLockWaiters(1, "key.enroll finish waiting on invite row lock")
+
+	personDone := make(chan error, 1)
+	go func() {
+		_, err := s.w.svc.FinishEnroll(s.w.ctx, personInput)
+		personDone <- err
+	}()
+	waitLockWaiters(2, "person.add finish waiting on org lock")
+
+	if err := blockTx.Commit(s.w.ctx); err != nil {
+		t.Fatalf("commit block tx: %v", err)
+	}
+	var keyErr, personErr error
+	select {
+	case keyErr = <-keyDone:
+	case <-time.After(15 * time.Second):
+		t.Fatal("key.enroll FinishEnroll did not finish")
+	}
+	select {
+	case personErr = <-personDone:
+	case <-time.After(15 * time.Second):
+		t.Fatal("person.add FinishEnroll did not finish")
+	}
+	if keyErr != nil {
+		t.Fatalf("key.enroll FinishEnroll = %v, want success", keyErr)
+	}
+	if !errors.Is(personErr, enroll.ErrConflict) {
+		t.Fatalf("person.add FinishEnroll = %v, want ErrConflict from first-key re-check under org lock", personErr)
+	}
+	if got := countEvents(t, s.w.admin, s.w.ctx, testOrg, facts.TypeCredentialEnrolled); got != 2 {
+		t.Errorf("credential.enrolled events = %d, want 2 (alice + one key for bob)", got)
+	}
+}
+
+func TestS_201_3_TamperedKeyEnrollInviteLoginChainInvalid(t *testing.T) {
+	s := newS201World(t)
+	_, bobID := s.addPerson("bob")
+	keyProposal := s.keyEnroll(bobID)
+	inviteURL, _ := s.mintInvite(keyProposal, bobID, "bob")
+	if _, err := s.w.admin.Exec(s.w.ctx,
+		`UPDATE public.enroll_invites SET approved_github_login='carol' WHERE org_id=$1 AND proposal_id=$2`,
+		testOrg, keyProposal); err != nil {
+		t.Fatal(err)
+	}
+	linkedBefore := countEvents(t, s.w.admin, s.w.ctx, testOrg, facts.TypePersonGitHubLinked)
+	for _, login := range []string{"carol", "bob"} {
+		if _, err := s.w.linkPerson(inviteURL, login); !errors.Is(err, enroll.ErrChainInvalid) {
+			t.Fatalf("link key.enroll invite with tampered login as %s = %v, want ErrChainInvalid", login, err)
+		}
+	}
+	if got := countEvents(t, s.w.admin, s.w.ctx, testOrg, facts.TypePersonGitHubLinked); got != linkedBefore {
+		t.Errorf("tampered key.enroll invite linked %d people", got-linkedBefore)
+	}
+}
+
+func TestS_201_19_BrowserProofCookieBindsEnrollmentToGitHubSignIn(t *testing.T) {
+	t.Run("hijack from another browser fails and same browser succeeds", func(t *testing.T) {
+		s := newS201World(t)
+		proposalID, bobID := s.addPerson("bob")
+		_, token := s.mintInvite(proposalID, bobID, "bob")
+
+		// Before bob signs in, the URL holder has no proof cookie.
+		if _, err := s.w.svc.Redeem(s.w.ctx, token, ""); !errors.Is(err, enroll.ErrEnrollmentProof) || !errors.Is(err, enroll.ErrGitHubSignInFailed) || !errors.Is(err, enroll.ErrUnauthenticated) {
+			t.Fatalf("redeem before sign-in without proof = %v, want ErrEnrollmentProof wrapping sign-in failed/unauthenticated", err)
+		}
+
+		// Bob completes GitHub sign-in in his own browser.
+		_, bobProof, err := s.w.finishLinkToken(token, "bob")
+		if err != nil {
+			t.Fatalf("bob GitHub sign-in: %v", err)
+		}
+
+		// The URL holder still cannot redeem or register after bob links.
+		if _, err := s.w.svc.Redeem(s.w.ctx, token, ""); !errors.Is(err, enroll.ErrEnrollmentProof) {
+			t.Fatalf("holder redeem after bob linked = %v, want ErrEnrollmentProof", err)
+		}
+		for _, badProof := range []string{"", "not-a-sealed-cookie"} {
+			if _, err := s.w.svc.Redeem(s.w.ctx, token, badProof); !errors.Is(err, enroll.ErrEnrollmentProof) {
+				t.Fatalf("holder redeem with proof %q = %v, want ErrEnrollmentProof", badProof, err)
+			}
+		}
+
+		// Bob's own browser redeems and prepares the attestation.
+		redeem, err := s.w.svc.Redeem(s.w.ctx, token, bobProof)
+		if err != nil {
+			t.Fatalf("bob redeem with proof: %v", err)
+		}
+		auth := newAuthenticator(t, false)
+		input := s.finishInputFromRedeem(token, redeem, auth, "")
+		before := countEvents(t, s.w.admin, s.w.ctx, testOrg, facts.TypeCredentialEnrolled)
+
+		// The holder with the challenge and their own key but no proof is refused.
+		if _, err := s.w.svc.FinishEnroll(s.w.ctx, input); !errors.Is(err, enroll.ErrEnrollmentProof) {
+			t.Fatalf("holder FinishEnroll without proof = %v, want ErrEnrollmentProof", err)
+		}
+		// A proof bound to a different invite for the same person is also refused.
+		keyProposal := s.keyEnroll(bobID)
+		otherInviteURL, otherToken := s.mintInvite(keyProposal, bobID, "bob")
+		_, otherProof, err := s.w.finishLinkToken(otherToken, "bob")
+		if err != nil {
+			t.Fatalf("second invite sign-in: %v", err)
+		}
+		_ = otherInviteURL
+		if _, err := s.w.svc.Redeem(s.w.ctx, token, otherProof); !errors.Is(err, enroll.ErrEnrollmentProof) {
+			t.Fatalf("redeem with other invite proof = %v, want ErrEnrollmentProof", err)
+		}
+		if _, err := s.w.svc.FinishEnroll(s.w.ctx, enroll.RegisterInput{
+			InviteToken: input.InviteToken, ChallengeID: input.ChallengeID,
+			CredentialID: input.CredentialID, ClientDataJSON: input.ClientDataJSON,
+			AttestationObject: input.AttestationObject, ProofCookie: otherProof,
+		}); !errors.Is(err, enroll.ErrEnrollmentProof) {
+			t.Fatalf("FinishEnroll with other invite proof = %v, want ErrEnrollmentProof", err)
+		}
+		if got := countEvents(t, s.w.admin, s.w.ctx, testOrg, facts.TypeCredentialEnrolled); got != before {
+			t.Fatalf("refused proof attempts enrolled %d credentials", got-before)
+		}
+
+		// Same-browser registration with the matching proof succeeds.
+		input.ProofCookie = bobProof
+		reg, err := s.w.svc.FinishEnroll(s.w.ctx, input)
+		if err != nil {
+			t.Fatalf("bob FinishEnroll with proof: %v", err)
+		}
+		if reg.Person.PersonId != bobID || reg.Credential.Status != apigen.Active {
+			t.Errorf("registered = %+v", reg)
+		}
+		if got := countEvents(t, s.w.admin, s.w.ctx, testOrg, facts.TypeCredentialEnrolled); got != before+1 {
+			t.Errorf("credential.enrolled events = %d, want %d", got, before+1)
+		}
+	})
+
+	t.Run("tampered proof cookie refused", func(t *testing.T) {
+		s := newS201World(t)
+		proposalID, bobID := s.addPerson("bob")
+		inviteURL, token := s.mintInvite(proposalID, bobID, "bob")
+		if _, err := s.w.linkPerson(inviteURL, "bob"); err != nil {
+			t.Fatalf("link bob: %v", err)
+		}
+		proof := s.w.proofForToken(t, token)
+		tampered := []byte(proof)
+		if tampered[0] == 'A' {
+			tampered[0] = 'B'
+		} else {
+			tampered[0] = 'A'
+		}
+		if _, err := s.w.svc.Redeem(s.w.ctx, token, string(tampered)); !errors.Is(err, enroll.ErrEnrollmentProof) {
+			t.Fatalf("redeem with tampered proof = %v, want ErrEnrollmentProof", err)
+		}
+	})
+
+	t.Run("expired proof cookie refused while invite is still active", func(t *testing.T) {
+		s := newS201World(t)
+		proposalID, bobID := s.addPerson("bob")
+		inviteURL, token := s.mintInvite(proposalID, bobID, "bob")
+		if _, err := s.w.linkPerson(inviteURL, "bob"); err != nil {
+			t.Fatalf("link bob: %v", err)
+		}
+		proof := s.w.proofForToken(t, token)
+		// Proof TTL is 10m; invite TTL is 15m.
+		s.w.clock.Advance(11 * time.Minute)
+		if _, err := s.w.svc.Redeem(s.w.ctx, token, proof); !errors.Is(err, enroll.ErrEnrollmentProof) {
+			t.Fatalf("redeem with expired proof = %v, want ErrEnrollmentProof", err)
 		}
 	})
 }

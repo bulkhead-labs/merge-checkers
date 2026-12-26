@@ -150,12 +150,18 @@ closed as `500 chain_invalid`.
   `proposals.LoginTaken` returns true for a linked person with that login or a
   person still waiting to link whose applied `person.add` approved it,
   ignoring case; create returns `409 conflict` and apply fails with the
-  `precondition` supersede reason. `proposals.ApprovedLogin` finds the applied
-  `person.add` for a person, re-verifies it with `LoadVerified`, requires its
-  applied person id to match, and returns the signed login (none is
-  `ErrNotFound`, mismatch is `chain_invalid`); `createEnrollInvite` uses it
-  for an unlinked `key.enroll` target and `finishEnrollGitHubLink` re-derives
-  and compares the login for unlinked proposal-bound invites. `Apply` creates
+  `precondition` supersede reason. `LoginTaken` loads verified linked-person
+  facts once and checks applied `person.add` proposals only for people who are
+  still unlinked, loading and verifying the full proposal only when its signed
+  action login matches (so unrelated old proposals are not re-verified while
+  holding the org lock); `ApprovedLogin` finds the one applied `person.add` for
+  a person from verified `proposal.applied` facts (payload person id or the
+  immediately preceding `person.added` subject), re-verifies only that
+  proposal with `LoadVerified`, requires its applied person id to match, and
+  returns the signed login (none is `ErrNotFound`, mismatch is
+  `chain_invalid`); `createEnrollInvite` uses it for an unlinked `key.enroll`
+  target and `finishEnrollGitHubLink` re-derives and compares the login for
+  unlinked proposal-bound invites. `Apply` creates
   an unlinked `person.added` (`person_id`, `roles`) because
   `person.github_linked` requires a GitHub OAuth `github_id`. The applied
   `person.added` roles must equal the signed action roles; the verified loader

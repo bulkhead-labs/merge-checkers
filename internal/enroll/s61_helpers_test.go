@@ -165,7 +165,8 @@ func (w *enrollWorld) issueInviteWith(t *testing.T, auth *webauthntest.Authentic
 func (w *enrollWorld) redeemInvite(t *testing.T, inviteURL string) (string, apigen.EnrollRedeemResponse, []byte, []byte) {
 	t.Helper()
 	token := inviteToken(t, inviteURL)
-	redeem, err := w.svc.Redeem(w.ctx, token)
+	proof := w.proofForToken(t, token)
+	redeem, err := w.svc.Redeem(w.ctx, token, proof)
 	if err != nil {
 		t.Fatalf("Redeem: %v", err)
 	}
@@ -192,6 +193,7 @@ func (w *enrollWorld) finishWith(t *testing.T, token string, redeem apigen.Enrol
 		CredentialID:      base64.RawURLEncoding.EncodeToString(reg.CredentialID),
 		ClientDataJSON:    base64.RawURLEncoding.EncodeToString(reg.ClientDataJSON),
 		AttestationObject: base64.RawURLEncoding.EncodeToString(reg.AttestationObject),
+		ProofCookie:       w.proofForToken(t, token),
 	})
 }
 

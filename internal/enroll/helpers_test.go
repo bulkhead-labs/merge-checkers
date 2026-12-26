@@ -66,6 +66,7 @@ type enrollWorld struct {
 	svc    *enroll.Service
 	clock  *testClock
 	users  map[string]*ghfakeUser
+	proofs map[string]string
 	origin string
 	rpID   string
 }
@@ -111,7 +112,8 @@ func newEnrollWorldWithMDS3(t *testing.T, mds3Verifier *mds3.Verifier) *enrollWo
 	})
 	return &enrollWorld{
 		t: t, ctx: ctx, admin: admin, app: app, gh: gh, appGH: appGH,
-		svc: svc, clock: clock, users: users, origin: testOrigin, rpID: testRPID,
+		svc: svc, clock: clock, users: users, proofs: map[string]string{},
+		origin: testOrigin, rpID: testRPID,
 	}
 }
 
@@ -148,12 +150,11 @@ func inviteToken(t *testing.T, inviteURL string) string {
 	return token
 }
 
-func (w *enrollWorld) linkPerson(inviteURL, login string) (apigen.Person, error) {
+func (w *enrollWorld) finishLinkToken(token, login string) (apigen.Person, string, error) {
 	w.t.Helper()
-	token := inviteToken(w.t, inviteURL)
 	begin, err := w.svc.BeginGitHubLink(w.ctx, token)
 	if err != nil {
-		return apigen.Person{}, err
+		return apigen.Person{}, "", err
 	}
 	callback := w.gh.OAuthSignIn(w.t, begin.AuthorizeURL, login)
 	code := callback.Query().Get("code")
@@ -161,13 +162,59 @@ func (w *enrollWorld) linkPerson(inviteURL, login string) (apigen.Person, error)
 	if code == "" || state == "" {
 		w.t.Fatalf("OAuth callback missing code/state: %s", callback.String())
 	}
-	return w.svc.FinishGitHubLink(w.ctx, token, code, state, begin.CookieValue)
+	res, err := w.svc.FinishGitHubLink(w.ctx, token, code, state, begin.CookieValue)
+	if err != nil {
+		return apigen.Person{}, "", err
+	}
+	w.proofs[token] = res.ProofCookieValue
+	return res.Person, res.ProofCookieValue, nil
+}
+
+func (w *enrollWorld) linkPerson(inviteURL, login string) (apigen.Person, error) {
+	w.t.Helper()
+	token := inviteToken(w.t, inviteURL)
+	person, _, err := w.finishLinkToken(token, login)
+	return person, err
+}
+
+func (w *enrollWorld) linkedLoginForToken(token string) string {
+	w.t.Helper()
+	hash := sha256HexBytes(token)
+	var login string
+	if err := w.admin.QueryRow(w.ctx, `
+		SELECT COALESCE(p.github_login, '') FROM public.enroll_invites i
+		JOIN public.persons p ON p.org_id = i.org_id AND p.person_id = i.person_id
+		WHERE i.org_id = $1 AND i.token_hash = $2`, testOrg, hash).Scan(&login); err != nil {
+		w.t.Fatalf("load linked login for invite: %v", err)
+	}
+	return login
+}
+
+func (w *enrollWorld) proofForToken(t *testing.T, token string) string {
+	t.Helper()
+	if p := w.proofs[token]; p != "" {
+		return p
+	}
+	login := w.linkedLoginForToken(token)
+	if login == "" {
+		t.Fatalf("invite person is not linked; complete linkPerson first")
+	}
+	if _, _, err := w.finishLinkToken(token, login); err != nil {
+		t.Fatalf("GitHub sign-in for invite proof: %v", err)
+	}
+	return w.proofs[token]
+}
+
+func (w *enrollWorld) proofForURL(t *testing.T, inviteURL string) string {
+	t.Helper()
+	return w.proofForToken(t, inviteToken(t, inviteURL))
 }
 
 func (w *enrollWorld) registerKey(inviteURL string, auth *webauthntest.Authenticator) (apigen.EnrollRegisterResponse, error) {
 	w.t.Helper()
 	token := inviteToken(w.t, inviteURL)
-	redeem, err := w.svc.Redeem(w.ctx, token)
+	proof := w.proofForToken(w.t, token)
+	redeem, err := w.svc.Redeem(w.ctx, token, proof)
 	if err != nil {
 		return apigen.EnrollRegisterResponse{}, err
 	}
@@ -189,6 +236,7 @@ func (w *enrollWorld) registerKey(inviteURL string, auth *webauthntest.Authentic
 		CredentialID:      base64.RawURLEncoding.EncodeToString(reg.CredentialID),
 		ClientDataJSON:    base64.RawURLEncoding.EncodeToString(reg.ClientDataJSON),
 		AttestationObject: base64.RawURLEncoding.EncodeToString(reg.AttestationObject),
+		ProofCookie:       proof,
 	})
 }
 

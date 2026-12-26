@@ -96,7 +96,7 @@ func writeEnrollError(w http.ResponseWriter, err error) {
 	}
 }
 
-func readOAuthCookie(r *http.Request) (string, bool) {
+func readStrictCookie(r *http.Request, name string) (string, bool) {
 	count := 0
 	value := ""
 	for _, header := range r.Header.Values("Cookie") {
@@ -105,9 +105,9 @@ func readOAuthCookie(r *http.Request) (string, bool) {
 			if part == "" {
 				continue
 			}
-			name, val, ok := strings.Cut(part, "=")
-			name = strings.TrimSpace(name)
-			if !ok || name != enroll.OAuthCookieName {
+			cookieName, val, ok := strings.Cut(part, "=")
+			cookieName = strings.TrimSpace(cookieName)
+			if !ok || cookieName != name {
 				continue
 			}
 			if strings.ContainsAny(val, " \t\r\n\"\\,") {
@@ -126,9 +126,17 @@ func readOAuthCookie(r *http.Request) (string, bool) {
 	return value, true
 }
 
-func setOAuthCookie(w http.ResponseWriter, value string, maxAge int) {
+func readOAuthCookie(r *http.Request) (string, bool) {
+	return readStrictCookie(r, enroll.OAuthCookieName)
+}
+
+func readProofCookie(r *http.Request) (string, bool) {
+	return readStrictCookie(r, enroll.ProofCookieName)
+}
+
+func setEnrollCookie(w http.ResponseWriter, name, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     enroll.OAuthCookieName,
+		Name:     name,
 		Value:    value,
 		Path:     "/",
 		MaxAge:   maxAge,
@@ -138,9 +146,9 @@ func setOAuthCookie(w http.ResponseWriter, value string, maxAge int) {
 	})
 }
 
-func clearOAuthCookie(w http.ResponseWriter) {
+func clearEnrollCookie(w http.ResponseWriter, name string) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     enroll.OAuthCookieName,
+		Name:     name,
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
@@ -148,6 +156,22 @@ func clearOAuthCookie(w http.ResponseWriter) {
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 	})
+}
+
+func setOAuthCookie(w http.ResponseWriter, value string, maxAge int) {
+	setEnrollCookie(w, enroll.OAuthCookieName, value, maxAge)
+}
+
+func clearOAuthCookie(w http.ResponseWriter) {
+	clearEnrollCookie(w, enroll.OAuthCookieName)
+}
+
+func setProofCookie(w http.ResponseWriter, value string, maxAge int) {
+	setEnrollCookie(w, enroll.ProofCookieName, value, maxAge)
+}
+
+func clearProofCookie(w http.ResponseWriter) {
+	clearEnrollCookie(w, enroll.ProofCookieName)
 }
 
 // BeginEnrollGitHubLink serves POST /v1/enroll/github/start.
@@ -190,13 +214,14 @@ func (s *Server) FinishEnrollGitHubLink(w http.ResponseWriter, r *http.Request, 
 		writeProblem(w, http.StatusUnauthorized, apigen.ProblemCodeUnauthenticated, enrollSignInFailedMessage)
 		return
 	}
-	person, err := s.enroll.FinishGitHubLink(r.Context(), token, code, state, cookie)
+	res, err := s.enroll.FinishGitHubLink(r.Context(), token, code, state, cookie)
 	if err != nil {
 		writeEnrollError(w, err)
 		return
 	}
 	clearOAuthCookie(w)
-	writeJSON(w, http.StatusOK, apigen.EnrollGitHubFinishResponse{Person: person})
+	setProofCookie(w, res.ProofCookieValue, res.ProofCookieMaxAge)
+	writeJSON(w, http.StatusOK, apigen.EnrollGitHubFinishResponse{Person: res.Person})
 }
 
 // RedeemEnrollInvite serves POST /v1/enroll/redeem.
@@ -211,8 +236,12 @@ func (s *Server) RedeemEnrollInvite(w http.ResponseWriter, r *http.Request, para
 		invalidParameter(w)
 		return
 	}
-	resp, err := s.enroll.Redeem(r.Context(), token)
+	proof, _ := readProofCookie(r)
+	resp, err := s.enroll.Redeem(r.Context(), token, proof)
 	if err != nil {
+		if errors.Is(err, enroll.ErrEnrollmentProof) {
+			clearProofCookie(w)
+		}
 		writeEnrollError(w, err)
 		return
 	}
@@ -294,6 +323,7 @@ func (s *Server) FinishEnroll(w http.ResponseWriter, r *http.Request, params api
 			return
 		}
 	}
+	proof, _ := readProofCookie(r)
 	resp, err := s.enroll.FinishEnroll(r.Context(), enroll.RegisterInput{
 		InviteToken:       token,
 		ChallengeID:       challengeID,
@@ -301,10 +331,15 @@ func (s *Server) FinishEnroll(w http.ResponseWriter, r *http.Request, params api
 		ClientDataJSON:    clientData,
 		AttestationObject: attObj,
 		Transports:        transports,
+		ProofCookie:       proof,
 	})
 	if err != nil {
+		if errors.Is(err, enroll.ErrEnrollmentProof) {
+			clearProofCookie(w)
+		}
 		writeEnrollError(w, err)
 		return
 	}
+	clearProofCookie(w)
 	writeJSON(w, http.StatusCreated, resp)
 }

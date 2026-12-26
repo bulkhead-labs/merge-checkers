@@ -3,6 +3,7 @@ package proposals_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/jcs"
+	"github.com/bulkhead-labs/merge-checkers/internal/keys"
 	"github.com/bulkhead-labs/merge-checkers/internal/proposals"
 	"github.com/bulkhead-labs/merge-checkers/internal/webauthn/webauthntest"
 )
@@ -252,5 +254,77 @@ func TestS_201_12_FirstKeyWriterRejectsTwoRoundBase(t *testing.T) {
 	}
 	if _, err := proposals.DecodeActionRequest(reqRaw); err == nil {
 		t.Error("DecodeActionRequest accepted first_key as a request field")
+	}
+}
+
+func TestS_201_20_LoginChecksDoNotReverifyEveryPersonAdd(t *testing.T) {
+	e := newTestEnv(t)
+	people := e.seedWorld(personSpec{Roles: []string{facts.RoleAdmin}, Login: "alice"})
+	alice := people[0]
+	basePolicy := makePolicy(func(p *engine.Policy) {
+		p.Governance = &engine.Governance{Admins: []string{alice.PersonID}, AdminQuorum: intPtr(1)}
+	})
+	baseHash := e.seedPolicy(basePolicy)
+	now := e.clock.Now().UTC().Truncate(time.Microsecond)
+
+	const count = 60
+	proposalIDs := make([]string, 0, count)
+	logins := make([]string, 0, count)
+	for i := 0; i < count; i++ {
+		login := fmt.Sprintf("user%02d", i)
+		action := testProposalAction("person.add", e.org, baseHash, "", now)
+		action.GitHubLogin = login
+		action.Roles = []string{facts.RoleMember}
+		action.FirstKey = true
+		id, payload := e.appendCreated(action, nil, "", "", now)
+		action = payload.Action
+		wire, sc := signProposalAction(t, alice.Creds[0], action, webauthntest.Mutate{})
+		e.appendApproval(alice.Creds[0], id, action, wire, sc, now)
+		proposalIDs = append(proposalIDs, id)
+		logins = append(logins, login)
+	}
+	if err := proposals.NewSweeperWithClock(e.appPool, e.clock.Now).RunSweep(e.ctx); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	// Link the first 59 people so only one waiting approved login remains.
+	personIDs := make([]string, count)
+	for i, id := range proposalIDs {
+		v, err := e.load(id)
+		if err != nil {
+			t.Fatalf("load applied %s: %v", id, err)
+		}
+		if v.Applied == nil || v.Applied.Applied.PersonID == "" {
+			t.Fatalf("proposal %s not applied: %+v", id, v.Row)
+		}
+		personIDs[i] = v.Applied.Applied.PersonID
+	}
+	e.tx(func(ctx context.Context, tx pgx.Tx) error {
+		kw := keys.NewWriter(proposals.NewFullLog(now))
+		for i := 0; i < count-1; i++ {
+			if _, err := kw.LinkGitHub(ctx, tx, e.org, "init", personIDs[i], logins[i], int64(1000+i)); err != nil {
+				return fmt.Errorf("link person %d: %w", i, err)
+			}
+		}
+		return nil
+	})
+
+	start := time.Now()
+	if taken, err := e.loginTaken(logins[count-1]); err != nil || !taken {
+		t.Fatalf("LoginTaken(waiting last login) = %v, %v; want true", taken, err)
+	}
+	waitingElapsed := time.Since(start)
+	start = time.Now()
+	if taken, err := e.loginTaken("brand-new-login"); err != nil || taken {
+		t.Fatalf("LoginTaken(new login) = %v, %v; want false", taken, err)
+	}
+	newElapsed := time.Since(start)
+	start = time.Now()
+	if login, err := e.approvedLogin(personIDs[count-1]); err != nil || login != logins[count-1] {
+		t.Fatalf("ApprovedLogin(last) = %q, %v; want %q", login, err, logins[count-1])
+	}
+	approvedElapsed := time.Since(start)
+	t.Logf("60 people: LoginTaken(waiting)=%s LoginTaken(new)=%s ApprovedLogin=%s", waitingElapsed, newElapsed, approvedElapsed)
+	if total := waitingElapsed + newElapsed + approvedElapsed; total > time.Second {
+		t.Fatalf("login checks took %s for 60 people, want under 1s", total)
 	}
 }

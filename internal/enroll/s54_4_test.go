@@ -18,9 +18,10 @@ func TestS_54_4_RegistrationAndInviteRefusals(t *testing.T) {
 	if _, err := w.linkPerson(res.InviteURL, "alice"); err != nil {
 		t.Fatalf("link alice: %v", err)
 	}
+	proof := w.proofForToken(t, token)
 
 	// Wrong origin and wrong RP registrations are refused with no events.
-	redeem, err := w.svc.Redeem(w.ctx, token)
+	redeem, err := w.svc.Redeem(w.ctx, token, proof)
 	if err != nil {
 		t.Fatalf("Redeem: %v", err)
 	}
@@ -37,6 +38,7 @@ func TestS_54_4_RegistrationAndInviteRefusals(t *testing.T) {
 		CredentialID:      base64.RawURLEncoding.EncodeToString(regWrongOrigin.CredentialID),
 		ClientDataJSON:    base64.RawURLEncoding.EncodeToString(regWrongOrigin.ClientDataJSON),
 		AttestationObject: base64.RawURLEncoding.EncodeToString(regWrongOrigin.AttestationObject),
+		ProofCookie:       proof,
 	}
 	if _, err := w.svc.FinishEnroll(w.ctx, inputWrongOrigin); !errors.Is(err, enroll.ErrForbidden) {
 		t.Errorf("wrong origin register = %v, want ErrForbidden", err)
@@ -51,6 +53,7 @@ func TestS_54_4_RegistrationAndInviteRefusals(t *testing.T) {
 		CredentialID:      base64.RawURLEncoding.EncodeToString(regWrongRP.CredentialID),
 		ClientDataJSON:    base64.RawURLEncoding.EncodeToString(regWrongRP.ClientDataJSON),
 		AttestationObject: base64.RawURLEncoding.EncodeToString(regWrongRP.AttestationObject),
+		ProofCookie:       proof,
 	}
 	if _, err := w.svc.FinishEnroll(w.ctx, inputWrongRP); !errors.Is(err, enroll.ErrForbidden) {
 		t.Errorf("wrong RP register = %v, want ErrForbidden", err)
@@ -88,7 +91,8 @@ func TestS_54_4_RegistrationAndInviteRefusals(t *testing.T) {
 		t.Fatalf("IssueEnrollInvite duplicate test: %v", err)
 	}
 	dupToken := inviteToken(t, inv.URL)
-	dupRedeem, err := w.svc.Redeem(w.ctx, dupToken)
+	dupProof := w.proofForToken(t, dupToken)
+	dupRedeem, err := w.svc.Redeem(w.ctx, dupToken, dupProof)
 	if err != nil {
 		t.Fatalf("Redeem duplicate invite: %v", err)
 	}
@@ -104,6 +108,7 @@ func TestS_54_4_RegistrationAndInviteRefusals(t *testing.T) {
 		CredentialID:      base64.RawURLEncoding.EncodeToString(dupReg.CredentialID),
 		ClientDataJSON:    base64.RawURLEncoding.EncodeToString(dupReg.ClientDataJSON),
 		AttestationObject: base64.RawURLEncoding.EncodeToString(dupReg.AttestationObject),
+		ProofCookie:       dupProof,
 	}
 	if _, err := w.svc.FinishEnroll(w.ctx, dupInput); !errors.Is(err, enroll.ErrConflict) {
 		t.Errorf("duplicate credential register = %v, want ErrConflict", err)
@@ -125,7 +130,7 @@ func TestS_54_4_RegistrationAndInviteRefusals(t *testing.T) {
 	}
 
 	// An expired registration challenge is unauthenticated.
-	thirdRedeem, err := w.svc.Redeem(w.ctx, dupToken)
+	thirdRedeem, err := w.svc.Redeem(w.ctx, dupToken, dupProof)
 	if err != nil {
 		t.Fatalf("Redeem third challenge: %v", err)
 	}
@@ -137,6 +142,7 @@ func TestS_54_4_RegistrationAndInviteRefusals(t *testing.T) {
 		CredentialID:      base64.RawURLEncoding.EncodeToString(thirdReg.CredentialID),
 		ClientDataJSON:    base64.RawURLEncoding.EncodeToString(thirdReg.ClientDataJSON),
 		AttestationObject: base64.RawURLEncoding.EncodeToString(thirdReg.AttestationObject),
+		ProofCookie:       dupProof,
 	}
 	w.clock.Advance(11 * time.Minute)
 	if _, err := w.svc.FinishEnroll(w.ctx, thirdInput); !errors.Is(err, enroll.ErrUnauthenticated) {

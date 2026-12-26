@@ -257,6 +257,10 @@ export interface paths {
          * Finish linking a GitHub account during enrollment
          * @description Exchanges the GitHub OAuth code and links the GitHub account to the
          *     approved person. The GitHub user id must match the approved person.
+         *     On success it clears the OAuth cookie, sets the sealed
+         *     `__Host-mc_enroll` browser sign-in proof cookie bound to the invite,
+         *     org, person and linked GitHub id (expiry capped by the invite), and
+         *     returns the person. Redeem and finishEnroll require that proof cookie.
          */
         post: operations["finishEnrollGitHubLink"];
         delete?: never;
@@ -279,14 +283,16 @@ export interface paths {
          * @description Session-only. Mints one short-lived, one-time enrollment invite for a
          *     verified, applied proposal. Two proposal kinds are accepted:
          *     an applied `key.enroll` proposal (the caller must be the target person
-         *     or an effective admin of its base policy; the login is the linked
-         *     login, or for an unlinked target the login approved by their applied
-         *     `person.add`), or an applied `person.add` proposal with signed
-         *     `first_key: true` (the caller must be an effective admin, the current
-         *     policy must still use one approval round
-         *     `governance.person_add_rounds`, the person must never have enrolled a
-         *     key including revoked ones, and the login is the signed login or the
-         *     linked login when already linked). Any failed condition is 409
+         *     or a current effective admin who is also an effective admin of the
+         *     proposal's base policy; the login is the linked login, or for an
+         *     unlinked target the login approved by their applied `person.add`), or
+         *     an applied `person.add` proposal with signed `first_key: true` (the
+         *     caller must be a current effective admin who is also an effective
+         *     admin of the base policy, the current policy must still use one
+         *     approval round `governance.person_add_rounds`, the person must never
+         *     have enrolled a key including revoked ones, and the login is the
+         *     signed login or the linked login when already linked). Any failed
+         *     admin check is 403 forbidden; other failed conditions are 409
          *     invalid_state, and a `person.add` without `first_key` is also 409.
          *     One proposal authorizes exactly one invite: a repeat request is 409
          *     invalid_state and creates no second row or URL. The invite URL is
@@ -316,7 +322,10 @@ export interface paths {
          * Redeem a one-time enrollment invite
          * @description Redeems an enrollment invite token from the body and returns the
          *     person info, challenge_id and WebAuthn creation options for
-         *     navigator.credentials.create.
+         *     navigator.credentials.create. Requires the sealed `__Host-mc_enroll`
+         *     proof cookie issued by finishEnrollGitHubLink for the same invite,
+         *     person, org and linked GitHub id; a missing, mismatched, tampered or
+         *     expired proof cookie is 401 unauthenticated (sign-in failed message).
          */
         post: operations["redeemEnrollInvite"];
         delete?: never;
@@ -338,7 +347,12 @@ export interface paths {
          * Finish enrollment with a WebAuthn registration
          * @description Verifies the WebAuthn attestation for the invite's creation challenge,
          *     creates the person's credential and returns the enrolled person and
-         *     credential. The invite token is accepted only in the body.
+         *     credential. The invite token is accepted only in the body. Requires
+         *     the sealed `__Host-mc_enroll` proof cookie issued by
+         *     finishEnrollGitHubLink for the same invite, person, org and linked
+         *     GitHub id (re-checked under the org lock); missing, mismatched,
+         *     tampered or expired proof is 401 unauthenticated. Clears the proof
+         *     cookie on success.
          */
         post: operations["finishEnroll"];
         delete?: never;
@@ -1277,8 +1291,9 @@ export interface components {
              *     covers the person, roles and one first-key enrollment invite.
              *     Omitted on older proposals and when the base policy requires 2
              *     rounds; an explicit false is refused.
+             * @enum {boolean}
              */
-            first_key?: boolean;
+            first_key?: true;
         };
         KeyEnrollAction: {
             /**

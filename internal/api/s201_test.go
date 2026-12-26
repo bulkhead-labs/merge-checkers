@@ -3,6 +3,7 @@ package api_test
 import (
 	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -289,5 +290,51 @@ func TestS_201_3_PersonAddInviteTamperChainInvalid(t *testing.T) {
 	}
 	if _, _, err := env.svc.CreateEnrollInvite(env.ctx, env.sessionP, approved.ProposalId, ""); !errors.Is(err, api.ErrChainInvalid) {
 		t.Errorf("tampered person.add proposal invite = %v, want ErrChainInvalid", err)
+	}
+}
+
+func TestS_201_21_FormerAdminCannotCreateInvite(t *testing.T) {
+	env := newS58Env(t, s58Options{
+		extra: []extraKeyOpts{{Roles: []string{"admin"}, Login: "carol", GitHubID: 43}},
+		policy: func(e *s58Env) engine.Policy {
+			admins := []string{e.admin.personID, e.extras[0].personID}
+			sort.Strings(admins)
+			return s58Policy([]string{e.admin.personID}, func(p *engine.Policy) {
+				p.Governance = &engine.Governance{
+					Admins:      admins,
+					AdminQuorum: intPtrAPI(1),
+				}
+			})
+		},
+	})
+	carol := env.extras[0]
+	// Approved under the old policy where alice is an effective admin.
+	personAdd := s201CreatePersonAdd(t, env, "bob", "member")
+	personAddApplied := s201Approve(t, env, personAdd)
+	bobID := s201AppliedPersonID(t, env, personAdd.ProposalId)
+	keyEnroll := s126ApplyKeyEnroll(t, env, bobID)
+
+	// Demote alice: the new policy's only effective admin is carol.
+	demote := env.policy
+	demote.Governance = &engine.Governance{
+		Admins:      []string{carol.personID},
+		AdminQuorum: intPtrAPI(1),
+	}
+	s201ApplyPolicyChange(t, env, demote)
+
+	if _, _, err := env.svc.CreateEnrollInvite(env.ctx, env.sessionP, personAddApplied.ProposalId, ""); !errors.Is(err, api.ErrForbidden) {
+		t.Errorf("former admin person.add invite = %v, want ErrForbidden", err)
+	}
+	if _, _, err := env.svc.CreateEnrollInvite(env.ctx, env.sessionP, keyEnroll.ProposalId, ""); !errors.Is(err, api.ErrForbidden) {
+		t.Errorf("former admin key.enroll invite = %v, want ErrForbidden", err)
+	}
+
+	// The current effective admin can still mint both invites.
+	carolSession := env.sessionFor(carol)
+	if inv, created, err := env.svc.CreateEnrollInvite(env.ctx, carolSession, personAddApplied.ProposalId, ""); err != nil || !created {
+		t.Errorf("current admin person.add invite = %+v created=%v err=%v", inv, created, err)
+	}
+	if inv, created, err := env.svc.CreateEnrollInvite(env.ctx, carolSession, keyEnroll.ProposalId, ""); err != nil || !created {
+		t.Errorf("current admin key.enroll invite = %+v created=%v err=%v", inv, created, err)
 	}
 }

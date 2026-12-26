@@ -298,7 +298,7 @@ string an agent can act on:
 
 | Code | HTTP status | Meaning |
 | --- | --- | --- |
-| `unauthenticated` | 401 | missing, malformed, unknown, expired or revoked bearer token; missing, unknown, expired, ended or revoked-credential session; failed sign-in assertion; malformed, unknown, expired or consumed enrollment invite token or challenge/cookie |
+| `unauthenticated` | 401 | missing, malformed, unknown, expired or revoked bearer token; missing, unknown, expired, ended or revoked-credential session; failed sign-in assertion; malformed, unknown, expired or consumed enrollment invite token or challenge/cookie; missing/malformed/tampered/expired/mismatched `__Host-mc_enroll` sign-in proof cookie on redeem or register, or cancelled/failed GitHub sign-in (fixed sign-in-failed message) |
 | `insufficient_scope` | 403 | valid token whose scope does not allow the operation or required permission, or a valid bearer on an operation that does not declare `bearer` (including session-only operations) |
 | `forbidden` | 403 | authenticated caller or valid assertion refused: missing session permission (from #231 PR 3), not an admin, wrong GitHub account or approved-person mismatch, backup-flag/AAGUID policy refusal, release initiator policy refusal, missing/failed fresh assertion, origin/CSRF mismatch, a session on an operation that does not declare `session` |
 | `invalid_parameter` | 400 | malformed query, header, body or path parameter, including binder errors, both cookie and bearer, malformed/duplicate session cookie, malformed sign-in body/assertion fields, bad limits/patterns |
@@ -531,8 +531,13 @@ base64url) are `400 invalid_parameter`.
   the stored `github_id` to match exactly, otherwise `403 forbidden` with the
   wrong-account message and no event. A successful
   link appends `person.github_linked` (or is a no-op for an already-linked
-  match), clears the cookie and returns `EnrollGitHubFinishResponse =
-  {person}`.
+  match), clears the OAuth cookie, sets the sealed `__Host-mc_enroll` browser
+  sign-in proof cookie (AES-256-GCM with a separate key derived from the App
+  OAuth client secret; `Secure; HttpOnly; SameSite=Lax; Path=/`; no `Domain`;
+  lifetime `min(10m, invite expiry)`; carries the invite token hash, org,
+  person id, linked GitHub id and expiry, never the plaintext invite token;
+  rotated on each successful finish) and returns
+  `EnrollGitHubFinishResponse = {person}`.
 - `POST /v1/enroll/invites` (`createEnrollInvite`, session-only, backed #126
   PR 1, widened #201 PR 1) — body `EnrollInviteCreateRequest = {proposal_id}`
   only (strict JSON, optional `Idempotency-Key` 1..128 bytes validated but not
@@ -540,16 +545,18 @@ base64url) are `400 invalid_parameter`.
   approved-but-not-applied, superseded, expired or another action is `409
   invalid_state`; missing or other-org proposal is `404 not_found`). Two
   proposal kinds are accepted: (a) applied `key.enroll` — the session person
-  must be the target person or an effective admin of the base policy (`403
-  forbidden` otherwise); the approved login is the linked login, or for an
-  unlinked target the login approved by their applied `person.add` (no applied
-  `person.add` is `409 invalid_state`); (b) applied `person.add` with signed
-  `first_key: true` — the session person must be an effective admin, the
-  current policy must still have `governance.person_add_rounds` 1, and the
-  person must never have enrolled a key including revoked ones, otherwise
-  `409 invalid_state`; the login is the signed `github_login`, or the linked
-  login when already linked. A `person.add` without `first_key` is `409
-  invalid_state`. `201`
+  must be the target person or a current effective admin who is also an
+  effective admin of the base policy (`403 forbidden` otherwise); the approved
+  login is the linked login, or for an unlinked target the login approved by
+  their applied `person.add` (no applied `person.add` is `409 invalid_state`);
+  (b) applied `person.add` with signed `first_key: true` — the session person
+  must be a current effective admin who is also an effective admin of the base
+  policy (`403 forbidden` otherwise, so a former admin cannot mint from an old
+  proposal), the current policy must still have `governance.person_add_rounds`
+  1, and the person must never have enrolled a key including revoked ones,
+  otherwise `409 invalid_state`; the login is the signed `github_login`, or
+  the linked login when already linked. A `person.add` without `first_key` is
+  `409 invalid_state`. `201`
   `EnrollmentInvite = {invite_id, url, expires_at, person}` (`person.
   github_login` is the approved login until the person links); the shared
   `internal/enroll` mint helper uses the existing 32-random-byte token,
@@ -580,7 +587,15 @@ base64url) are `400 invalid_parameter`.
   on start/redeem/finish. `Enroll.tsx` shows the same fixed wrong-account,
   link-unavailable and sign-in-failed messages as the API.
 - `POST /v1/enroll/redeem` (`redeemEnrollInvite`, public, invite token in
-  body) — body `EnrollRedeemRequest = {invite_token}`; returns
+  body) — body `EnrollRedeemRequest = {invite_token}` and the sealed
+  `__Host-mc_enroll` proof cookie. Requires the proof cookie issued by
+  `finishEnrollGitHubLink` for the same invite, org, person and the person's
+  current linked GitHub id, unexpired; a missing, malformed, tampered,
+  expired or mismatched proof cookie is `401 unauthenticated` with the
+  sign-in-failed message (active invite lookup and proposal verification still
+  run first, so expired/used/unknown links keep the identical link message).
+  The proof cookie also binds `finishEnroll`, so an invite link alone (or
+  another browser) cannot register a key as the linked person. Returns
   `EnrollRedeemResponse = {person, expires_at, challenge_id, options:
   WebAuthnCreationOptions}`. Each redeem issues a fresh stored challenge (10m
   expiry) bound to the invite and the verified `gate_rp`; options exclude the
@@ -590,11 +605,15 @@ base64url) are `400 invalid_parameter`.
   facts fail closed as before).
 - `POST /v1/enroll/register` (`finishEnroll`, public, invite token in body) —
   body `EnrollRegisterRequest = {invite_token, challenge_id, attestation:
-  WebAuthnAttestation}`; `201` `EnrollRegisterResponse = {person,
-  credential: CredentialSummary}`. The app verifies the registration with
+  WebAuthnAttestation}` and the sealed `__Host-mc_enroll` proof cookie;
+  `201` `EnrollRegisterResponse = {person, credential: CredentialSummary}`.
+  Missing/mismatched/tampered/expired proof is `401 unauthenticated`
+  (sign-in-failed message) and is cleared by the response; successful
+  registration clears the proof cookie. The app verifies the registration with
   go-webauthn against the verified `gate_rp` (ES256/P-256 only, discoverable
   credential, UV required, active credential exclusions), re-verifies any
-  proposal-bound invite and requires the person
+  proposal-bound invite, re-checks the proof against the current linked GitHub
+  id under the org lock, and requires the person
   to be GitHub-linked (`403 forbidden` if not), consumes the invite and
   challenge atomically, rejects duplicate credentials (`409 conflict`), and
   for a `person.add` first-key invite re-checks under the org lock that the

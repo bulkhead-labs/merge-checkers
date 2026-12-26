@@ -163,18 +163,14 @@ func TestS_126_1_ServiceCreateEnrollInvite(t *testing.T) {
 		t.Error("invite token plaintext appears in token_hash")
 	}
 
-	// Redeeming through the existing enrollment path works and adds no events.
+	// Redeem requires the sealed browser sign-in proof cookie issued by
+	// FinishGitHubLink; without it the invite fails closed and appends nothing.
 	enrollSvc := enroll.NewService(env.appPool, enroll.Options{Now: env.clock.Now})
-	redeemed, err := enrollSvc.Redeem(env.ctx, token)
-	if err != nil {
-		t.Fatalf("Redeem issued invite: %v", err)
-	}
-	if redeemed.Person.PersonId != carol.personID || redeemed.Person.GithubLogin != "carol" ||
-		!strings.HasPrefix(redeemed.ChallengeId, "chl_") {
-		t.Errorf("Redeem = %+v", redeemed)
+	if _, err := enrollSvc.Redeem(env.ctx, token, ""); !errors.Is(err, enroll.ErrGitHubSignInFailed) || !errors.Is(err, enroll.ErrUnauthenticated) {
+		t.Fatalf("Redeem without proof = %v, want ErrGitHubSignInFailed wrapping ErrUnauthenticated", err)
 	}
 	if got := env.countEvents(); got != beforeEvents {
-		t.Errorf("invite redemption appended events: %d -> %d", beforeEvents, got)
+		t.Errorf("refused invite redemption appended events: %d -> %d", beforeEvents, got)
 	}
 
 	// Repeat by admin or target is invalid_state and creates no second row.

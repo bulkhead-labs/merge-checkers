@@ -40,11 +40,14 @@ type RegisterInput struct {
 	ClientDataJSON    string
 	AttestationObject string
 	Transports        []string
+	// ProofCookie is the sealed __Host-mc_enroll value issued by
+	// FinishGitHubLink for this invite and browser.
+	ProofCookie string
 }
 
 // Redeem validates a one-time invite and issues a registration challenge and
 // WebAuthn creation options bound to the verified gate.rp_configured.
-func (s *Service) Redeem(ctx context.Context, inviteToken string) (apigen.EnrollRedeemResponse, error) {
+func (s *Service) Redeem(ctx context.Context, inviteToken, proofCookie string) (apigen.EnrollRedeemResponse, error) {
 	if s == nil || s.pool == nil {
 		return apigen.EnrollRedeemResponse{}, ErrInternal
 	}
@@ -66,6 +69,9 @@ func (s *Service) Redeem(ctx context.Context, inviteToken string) (apigen.Enroll
 	}
 	added, link, err := loadPersonFacts(ctx, tx, inv.OrgID, inv.PersonID)
 	if err != nil {
+		return apigen.EnrollRedeemResponse{}, err
+	}
+	if err := s.verifyProof(proofCookie, inviteToken, inv, link, at); err != nil {
 		return apigen.EnrollRedeemResponse{}, err
 	}
 	rp, err := loadRP(ctx, tx, inv.OrgID)
@@ -254,6 +260,10 @@ func (s *Service) FinishEnroll(ctx context.Context, in RegisterInput) (apigen.En
 		_ = readTx.Rollback(context.Background())
 		return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: person has not linked GitHub", ErrForbidden)
 	}
+	if err := s.verifyProof(in.ProofCookie, in.InviteToken, inv, link, at); err != nil {
+		_ = readTx.Rollback(context.Background())
+		return apigen.EnrollRegisterResponse{}, err
+	}
 	rp, err := loadRP(ctx, readTx, inv.OrgID)
 	if err != nil {
 		_ = readTx.Rollback(context.Background())
@@ -318,13 +328,17 @@ func (s *Service) FinishEnroll(ctx context.Context, in RegisterInput) (apigen.En
 	if !chNow.ExpiresAt.After(at) || len(chNow.Challenge) != 32 {
 		return apigen.EnrollRegisterResponse{}, ErrUnauthenticated
 	}
-	// Re-check the person is still linked inside the write transaction.
+	// Re-check the person is still linked and the sign-in proof still matches
+	// inside the write transaction.
 	added, link, err = loadPersonFacts(ctx, tx, invRow.OrgID, invRow.PersonID)
 	if err != nil {
 		return apigen.EnrollRegisterResponse{}, err
 	}
 	if link == nil {
 		return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: person has not linked GitHub", ErrForbidden)
+	}
+	if err := s.verifyProof(in.ProofCookie, in.InviteToken, invRow, link, at); err != nil {
+		return apigen.EnrollRegisterResponse{}, err
 	}
 	if _, err := qw.GetCredential(ctx, queries.GetCredentialParams{OrgID: inv.OrgID, CredentialID: in.CredentialID}); err == nil {
 		return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: credential already enrolled", ErrConflict)

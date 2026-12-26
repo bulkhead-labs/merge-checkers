@@ -89,7 +89,7 @@ func TestS_54_1_BootstrapInviteHashExpiryAndRefusals(t *testing.T) {
 	if _, err := expiredWorld.svc.BeginGitHubLink(expiredWorld.ctx, expiredToken); !errors.Is(err, enroll.ErrUnauthenticated) {
 		t.Errorf("BeginGitHubLink expired = %v, want ErrUnauthenticated", err)
 	}
-	if _, err := expiredWorld.svc.Redeem(expiredWorld.ctx, expiredToken); !errors.Is(err, enroll.ErrUnauthenticated) {
+	if _, err := expiredWorld.svc.Redeem(expiredWorld.ctx, expiredToken, ""); !errors.Is(err, enroll.ErrUnauthenticated) {
 		t.Errorf("Redeem expired = %v, want ErrUnauthenticated", err)
 	}
 	if _, err := expiredWorld.svc.FinishEnroll(expiredWorld.ctx, enroll.RegisterInput{
@@ -98,6 +98,7 @@ func TestS_54_1_BootstrapInviteHashExpiryAndRefusals(t *testing.T) {
 		CredentialID:      "AQID",
 		ClientDataJSON:    "e30",
 		AttestationObject: "AQID",
+		ProofCookie:       "",
 	}); !errors.Is(err, enroll.ErrUnauthenticated) {
 		t.Errorf("FinishEnroll expired = %v, want ErrUnauthenticated", err)
 	}
@@ -188,7 +189,7 @@ func TestS_54_1_OAuthGitHubLinkAndFirstKey(t *testing.T) {
 	}
 
 	// Redeem returns WebAuthn creation options from gate_rp.
-	redeem, err := w.svc.Redeem(w.ctx, token)
+	redeem, err := w.svc.Redeem(w.ctx, token, w.proofForToken(t, token))
 	if err != nil {
 		t.Fatalf("Redeem: %v", err)
 	}
@@ -255,7 +256,7 @@ func TestS_54_1_OAuthGitHubLinkAndFirstKey(t *testing.T) {
 
 	// Consumed invite is unauthenticated on reuse; consumed challenge is
 	// conflict if the invite were still valid (tested separately).
-	if _, err := w.svc.Redeem(w.ctx, token); !errors.Is(err, enroll.ErrUnauthenticated) {
+	if _, err := w.svc.Redeem(w.ctx, token, w.proofForToken(t, token)); !errors.Is(err, enroll.ErrUnauthenticated) {
 		t.Errorf("Redeem reused invite = %v, want ErrUnauthenticated", err)
 	}
 	if _, err := w.svc.BeginGitHubLink(w.ctx, token); !errors.Is(err, enroll.ErrUnauthenticated) {

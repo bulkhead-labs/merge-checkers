@@ -179,9 +179,19 @@ func TestS_201_5_HTTPEnrollmentErrorMessagesAndInviteLifecycle(t *testing.T) {
 		finish.Person.GithubId == nil || *finish.Person.GithubId != alice.ID {
 		t.Errorf("finish person = %+v", finish.Person)
 	}
+	proofCookie := requireProofCookie(t, resp)
 
-	// Redeem and register to consume the invite.
+	// Redeem and register require the browser sign-in proof cookie. Missing
+	// proof is 401 sign-in-failed for a still-valid invite.
 	resp, data = post("/v1/enroll/redeem", map[string]string{"invite_token": token}, nil)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("redeem without proof status=%d body=%s, want 401", resp.StatusCode, data)
+	}
+	problem = decodeProblem(resp.StatusCode, data)
+	if problem.Code != apigen.ProblemCodeUnauthenticated || *problem.Detail != s201SignInFailed {
+		t.Errorf("redeem without proof problem = %+v detail=%q, want %q", problem, *problem.Detail, s201SignInFailed)
+	}
+	resp, data = post("/v1/enroll/redeem", map[string]string{"invite_token": token}, proofCookie)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("redeem status=%d body=%s", resp.StatusCode, data)
 	}
@@ -199,7 +209,7 @@ func TestS_201_5_HTTPEnrollmentErrorMessagesAndInviteLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, data = post("/v1/enroll/register", apigen.EnrollRegisterRequest{
+	registerBody := apigen.EnrollRegisterRequest{
 		InviteToken: token,
 		ChallengeId: redeem.ChallengeId,
 		Attestation: apigen.WebAuthnAttestation{
@@ -207,9 +217,21 @@ func TestS_201_5_HTTPEnrollmentErrorMessagesAndInviteLifecycle(t *testing.T) {
 			ClientDataJson:    base64.RawURLEncoding.EncodeToString(reg.ClientDataJSON),
 			AttestationObject: base64.RawURLEncoding.EncodeToString(reg.AttestationObject),
 		},
-	}, nil)
+	}
+	resp, data = post("/v1/enroll/register", registerBody, nil)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("register without proof status=%d body=%s, want 401", resp.StatusCode, data)
+	}
+	problem = decodeProblem(resp.StatusCode, data)
+	if problem.Code != apigen.ProblemCodeUnauthenticated || *problem.Detail != s201SignInFailed {
+		t.Errorf("register without proof problem = %+v detail=%q, want %q", problem, *problem.Detail, s201SignInFailed)
+	}
+	resp, data = post("/v1/enroll/register", registerBody, proofCookie)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("register status=%d body=%s", resp.StatusCode, data)
+	}
+	if cleared := responseCookie(t, resp, enroll.ProofCookieName); cleared == nil || cleared.MaxAge >= 0 {
+		t.Errorf("register did not clear proof cookie: %v", resp.Header.Values("Set-Cookie"))
 	}
 
 	// Expired, used and unknown links give identical 401 bodies.

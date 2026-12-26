@@ -86,8 +86,17 @@ func (s *Service) CreateEnrollInvite(ctx context.Context, p Principal, proposalI
 	var targetPersonID string
 	switch v.Action.Action {
 	case "key.enroll":
-		if p.PersonID != v.Action.PersonID && !admin {
-			return apigen.EnrollmentInvite{}, false, ErrForbidden
+		if p.PersonID != v.Action.PersonID {
+			if !admin {
+				return apigen.EnrollmentInvite{}, false, ErrForbidden
+			}
+			current, aerr := currentEffectiveAdmins(ctx, tx, p.Org)
+			if aerr != nil {
+				return apigen.EnrollmentInvite{}, false, aerr
+			}
+			if !slices.Contains(current, p.PersonID) {
+				return apigen.EnrollmentInvite{}, false, ErrForbidden
+			}
 		}
 		targetPersonID = v.Action.PersonID
 	case "person.add":
@@ -95,6 +104,13 @@ func (s *Service) CreateEnrollInvite(ctx context.Context, p Principal, proposalI
 			return apigen.EnrollmentInvite{}, false, ErrInvalidState
 		}
 		if !admin {
+			return apigen.EnrollmentInvite{}, false, ErrForbidden
+		}
+		current, aerr := currentEffectiveAdmins(ctx, tx, p.Org)
+		if aerr != nil {
+			return apigen.EnrollmentInvite{}, false, aerr
+		}
+		if !slices.Contains(current, p.PersonID) {
 			return apigen.EnrollmentInvite{}, false, ErrForbidden
 		}
 		targetPersonID = v.Applied.Applied.PersonID
@@ -197,4 +213,28 @@ func (s *Service) CreateEnrollInvite(ctx context.Context, p Principal, proposalI
 			GithubLogin: login,
 		},
 	}, true, nil
+}
+
+// currentEffectiveAdmins resolves the current policy's effective admins so a
+// former admin cannot mint an invite from a stale base-policy right.
+func currentEffectiveAdmins(ctx context.Context, tx pgx.Tx, org string) ([]string, error) {
+	policy, _, err := facts.LatestPolicy(ctx, tx, org)
+	if err != nil {
+		switch {
+		case errors.Is(err, facts.ErrNotFound):
+			return nil, ErrInvalidState
+		case errors.Is(err, facts.ErrInvalid):
+			return nil, ErrChainInvalid
+		default:
+			return nil, fmt.Errorf("api: load current policy for invite: %w", err)
+		}
+	}
+	admins, _, err := proposals.EffectiveAdmins(ctx, tx, org, policy, 0)
+	if err != nil {
+		if errors.Is(err, facts.ErrInvalid) || errors.Is(err, proposals.ErrInvalidAdmins) {
+			return nil, ErrChainInvalid
+		}
+		return nil, fmt.Errorf("api: resolve current effective admins: %w", err)
+	}
+	return admins, nil
 }

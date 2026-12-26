@@ -371,6 +371,21 @@ func (e PersonAddActionAction) Valid() bool {
 	}
 }
 
+// Defines values for PersonAddActionFirstKey.
+const (
+	True PersonAddActionFirstKey = true
+)
+
+// Valid indicates whether the value is a known member of the PersonAddActionFirstKey enum.
+func (e PersonAddActionFirstKey) Valid() bool {
+	switch e {
+	case True:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PersonAddActionRequestType.
 const (
 	PersonAddActionRequestTypePersonAdd PersonAddActionRequestType = "person.add"
@@ -1356,10 +1371,10 @@ type PersonAddAction struct {
 	// covers the person, roles and one first-key enrollment invite.
 	// Omitted on older proposals and when the base policy requires 2
 	// rounds; an explicit false is refused.
-	FirstKey    *bool  `json:"first_key,omitempty"`
-	GithubLogin string `json:"github_login"`
-	Nonce       string `json:"nonce"`
-	Org         string `json:"org"`
+	FirstKey    *PersonAddActionFirstKey `json:"first_key,omitempty"`
+	GithubLogin string                   `json:"github_login"`
+	Nonce       string                   `json:"nonce"`
+	Org         string                   `json:"org"`
 
 	// Roles Sorted unique person roles.
 	Roles []PersonRole `json:"roles"`
@@ -1367,6 +1382,13 @@ type PersonAddAction struct {
 
 // PersonAddActionAction defines model for PersonAddAction.Action.
 type PersonAddActionAction string
+
+// PersonAddActionFirstKey Server-set for a person.add under a base policy whose
+// governance.person_add_rounds is 1 (the default): one approval round
+// covers the person, roles and one first-key enrollment invite.
+// Omitted on older proposals and when the base policy requires 2
+// rounds; an explicit false is refused.
+type PersonAddActionFirstKey bool
 
 // PersonAddActionRequest defines model for PersonAddActionRequest.
 type PersonAddActionRequest struct {
@@ -2600,6 +2622,10 @@ type ClientInterface interface {
 	//
 	// Exchanges the GitHub OAuth code and links the GitHub account to the
 	// approved person. The GitHub user id must match the approved person.
+	// On success it clears the OAuth cookie, sets the sealed
+	// `__Host-mc_enroll` browser sign-in proof cookie bound to the invite,
+	// org, person and linked GitHub id (expiry capped by the invite), and
+	// returns the person. Redeem and finishEnroll require that proof cookie.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -2610,6 +2636,10 @@ type ClientInterface interface {
 	//
 	// Exchanges the GitHub OAuth code and links the GitHub account to the
 	// approved person. The GitHub user id must match the approved person.
+	// On success it clears the OAuth cookie, sets the sealed
+	// `__Host-mc_enroll` browser sign-in proof cookie bound to the invite,
+	// org, person and linked GitHub id (expiry capped by the invite), and
+	// returns the person. Redeem and finishEnroll require that proof cookie.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -2645,14 +2675,16 @@ type ClientInterface interface {
 	// Session-only. Mints one short-lived, one-time enrollment invite for a
 	// verified, applied proposal. Two proposal kinds are accepted:
 	// an applied `key.enroll` proposal (the caller must be the target person
-	// or an effective admin of its base policy; the login is the linked
-	// login, or for an unlinked target the login approved by their applied
-	// `person.add`), or an applied `person.add` proposal with signed
-	// `first_key: true` (the caller must be an effective admin, the current
-	// policy must still use one approval round
-	// `governance.person_add_rounds`, the person must never have enrolled a
-	// key including revoked ones, and the login is the signed login or the
-	// linked login when already linked). Any failed condition is 409
+	// or a current effective admin who is also an effective admin of the
+	// proposal's base policy; the login is the linked login, or for an
+	// unlinked target the login approved by their applied `person.add`), or
+	// an applied `person.add` proposal with signed `first_key: true` (the
+	// caller must be a current effective admin who is also an effective
+	// admin of the base policy, the current policy must still use one
+	// approval round `governance.person_add_rounds`, the person must never
+	// have enrolled a key including revoked ones, and the login is the
+	// signed login or the linked login when already linked). Any failed
+	// admin check is 403 forbidden; other failed conditions are 409
 	// invalid_state, and a `person.add` without `first_key` is also 409.
 	// One proposal authorizes exactly one invite: a repeat request is 409
 	// invalid_state and creates no second row or URL. The invite URL is
@@ -2672,14 +2704,16 @@ type ClientInterface interface {
 	// Session-only. Mints one short-lived, one-time enrollment invite for a
 	// verified, applied proposal. Two proposal kinds are accepted:
 	// an applied `key.enroll` proposal (the caller must be the target person
-	// or an effective admin of its base policy; the login is the linked
-	// login, or for an unlinked target the login approved by their applied
-	// `person.add`), or an applied `person.add` proposal with signed
-	// `first_key: true` (the caller must be an effective admin, the current
-	// policy must still use one approval round
-	// `governance.person_add_rounds`, the person must never have enrolled a
-	// key including revoked ones, and the login is the signed login or the
-	// linked login when already linked). Any failed condition is 409
+	// or a current effective admin who is also an effective admin of the
+	// proposal's base policy; the login is the linked login, or for an
+	// unlinked target the login approved by their applied `person.add`), or
+	// an applied `person.add` proposal with signed `first_key: true` (the
+	// caller must be a current effective admin who is also an effective
+	// admin of the base policy, the current policy must still use one
+	// approval round `governance.person_add_rounds`, the person must never
+	// have enrolled a key including revoked ones, and the login is the
+	// signed login or the linked login when already linked). Any failed
+	// admin check is 403 forbidden; other failed conditions are 409
 	// invalid_state, and a `person.add` without `first_key` is also 409.
 	// One proposal authorizes exactly one invite: a repeat request is 409
 	// invalid_state and creates no second row or URL. The invite URL is
@@ -2698,7 +2732,10 @@ type ClientInterface interface {
 	//
 	// Redeems an enrollment invite token from the body and returns the
 	// person info, challenge_id and WebAuthn creation options for
-	// navigator.credentials.create.
+	// navigator.credentials.create. Requires the sealed `__Host-mc_enroll`
+	// proof cookie issued by finishEnrollGitHubLink for the same invite,
+	// person, org and linked GitHub id; a missing, mismatched, tampered or
+	// expired proof cookie is 401 unauthenticated (sign-in failed message).
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -2709,7 +2746,10 @@ type ClientInterface interface {
 	//
 	// Redeems an enrollment invite token from the body and returns the
 	// person info, challenge_id and WebAuthn creation options for
-	// navigator.credentials.create.
+	// navigator.credentials.create. Requires the sealed `__Host-mc_enroll`
+	// proof cookie issued by finishEnrollGitHubLink for the same invite,
+	// person, org and linked GitHub id; a missing, mismatched, tampered or
+	// expired proof cookie is 401 unauthenticated (sign-in failed message).
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -2720,7 +2760,12 @@ type ClientInterface interface {
 	//
 	// Verifies the WebAuthn attestation for the invite's creation challenge,
 	// creates the person's credential and returns the enrolled person and
-	// credential. The invite token is accepted only in the body.
+	// credential. The invite token is accepted only in the body. Requires
+	// the sealed `__Host-mc_enroll` proof cookie issued by
+	// finishEnrollGitHubLink for the same invite, person, org and linked
+	// GitHub id (re-checked under the org lock); missing, mismatched,
+	// tampered or expired proof is 401 unauthenticated. Clears the proof
+	// cookie on success.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -2731,7 +2776,12 @@ type ClientInterface interface {
 	//
 	// Verifies the WebAuthn attestation for the invite's creation challenge,
 	// creates the person's credential and returns the enrolled person and
-	// credential. The invite token is accepted only in the body.
+	// credential. The invite token is accepted only in the body. Requires
+	// the sealed `__Host-mc_enroll` proof cookie issued by
+	// finishEnrollGitHubLink for the same invite, person, org and linked
+	// GitHub id (re-checked under the org lock); missing, mismatched,
+	// tampered or expired proof is 401 unauthenticated. Clears the proof
+	// cookie on success.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -3133,6 +3183,10 @@ func (c *Client) RunDoctor(ctx context.Context, params *RunDoctorParams, reqEdit
 //
 // Exchanges the GitHub OAuth code and links the GitHub account to the
 // approved person. The GitHub user id must match the approved person.
+// On success it clears the OAuth cookie, sets the sealed
+// `__Host-mc_enroll` browser sign-in proof cookie bound to the invite,
+// org, person and linked GitHub id (expiry capped by the invite), and
+// returns the person. Redeem and finishEnroll require that proof cookie.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3153,6 +3207,10 @@ func (c *Client) FinishEnrollGitHubLinkWithBody(ctx context.Context, params *Fin
 //
 // Exchanges the GitHub OAuth code and links the GitHub account to the
 // approved person. The GitHub user id must match the approved person.
+// On success it clears the OAuth cookie, sets the sealed
+// `__Host-mc_enroll` browser sign-in proof cookie bound to the invite,
+// org, person and linked GitHub id (expiry capped by the invite), and
+// returns the person. Redeem and finishEnroll require that proof cookie.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3218,14 +3276,16 @@ func (c *Client) BeginEnrollGitHubLink(ctx context.Context, params *BeginEnrollG
 // Session-only. Mints one short-lived, one-time enrollment invite for a
 // verified, applied proposal. Two proposal kinds are accepted:
 // an applied `key.enroll` proposal (the caller must be the target person
-// or an effective admin of its base policy; the login is the linked
-// login, or for an unlinked target the login approved by their applied
-// `person.add`), or an applied `person.add` proposal with signed
-// `first_key: true` (the caller must be an effective admin, the current
-// policy must still use one approval round
-// `governance.person_add_rounds`, the person must never have enrolled a
-// key including revoked ones, and the login is the signed login or the
-// linked login when already linked). Any failed condition is 409
+// or a current effective admin who is also an effective admin of the
+// proposal's base policy; the login is the linked login, or for an
+// unlinked target the login approved by their applied `person.add`), or
+// an applied `person.add` proposal with signed `first_key: true` (the
+// caller must be a current effective admin who is also an effective
+// admin of the base policy, the current policy must still use one
+// approval round `governance.person_add_rounds`, the person must never
+// have enrolled a key including revoked ones, and the login is the
+// signed login or the linked login when already linked). Any failed
+// admin check is 403 forbidden; other failed conditions are 409
 // invalid_state, and a `person.add` without `first_key` is also 409.
 // One proposal authorizes exactly one invite: a repeat request is 409
 // invalid_state and creates no second row or URL. The invite URL is
@@ -3255,14 +3315,16 @@ func (c *Client) CreateEnrollInviteWithBody(ctx context.Context, params *CreateE
 // Session-only. Mints one short-lived, one-time enrollment invite for a
 // verified, applied proposal. Two proposal kinds are accepted:
 // an applied `key.enroll` proposal (the caller must be the target person
-// or an effective admin of its base policy; the login is the linked
-// login, or for an unlinked target the login approved by their applied
-// `person.add`), or an applied `person.add` proposal with signed
-// `first_key: true` (the caller must be an effective admin, the current
-// policy must still use one approval round
-// `governance.person_add_rounds`, the person must never have enrolled a
-// key including revoked ones, and the login is the signed login or the
-// linked login when already linked). Any failed condition is 409
+// or a current effective admin who is also an effective admin of the
+// proposal's base policy; the login is the linked login, or for an
+// unlinked target the login approved by their applied `person.add`), or
+// an applied `person.add` proposal with signed `first_key: true` (the
+// caller must be a current effective admin who is also an effective
+// admin of the base policy, the current policy must still use one
+// approval round `governance.person_add_rounds`, the person must never
+// have enrolled a key including revoked ones, and the login is the
+// signed login or the linked login when already linked). Any failed
+// admin check is 403 forbidden; other failed conditions are 409
 // invalid_state, and a `person.add` without `first_key` is also 409.
 // One proposal authorizes exactly one invite: a repeat request is 409
 // invalid_state and creates no second row or URL. The invite URL is
@@ -3291,7 +3353,10 @@ func (c *Client) CreateEnrollInvite(ctx context.Context, params *CreateEnrollInv
 //
 // Redeems an enrollment invite token from the body and returns the
 // person info, challenge_id and WebAuthn creation options for
-// navigator.credentials.create.
+// navigator.credentials.create. Requires the sealed `__Host-mc_enroll`
+// proof cookie issued by finishEnrollGitHubLink for the same invite,
+// person, org and linked GitHub id; a missing, mismatched, tampered or
+// expired proof cookie is 401 unauthenticated (sign-in failed message).
 //
 // Takes any type of body and a specified content type.
 //
@@ -3312,7 +3377,10 @@ func (c *Client) RedeemEnrollInviteWithBody(ctx context.Context, params *RedeemE
 //
 // Redeems an enrollment invite token from the body and returns the
 // person info, challenge_id and WebAuthn creation options for
-// navigator.credentials.create.
+// navigator.credentials.create. Requires the sealed `__Host-mc_enroll`
+// proof cookie issued by finishEnrollGitHubLink for the same invite,
+// person, org and linked GitHub id; a missing, mismatched, tampered or
+// expired proof cookie is 401 unauthenticated (sign-in failed message).
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3333,7 +3401,12 @@ func (c *Client) RedeemEnrollInvite(ctx context.Context, params *RedeemEnrollInv
 //
 // Verifies the WebAuthn attestation for the invite's creation challenge,
 // creates the person's credential and returns the enrolled person and
-// credential. The invite token is accepted only in the body.
+// credential. The invite token is accepted only in the body. Requires
+// the sealed `__Host-mc_enroll` proof cookie issued by
+// finishEnrollGitHubLink for the same invite, person, org and linked
+// GitHub id (re-checked under the org lock); missing, mismatched,
+// tampered or expired proof is 401 unauthenticated. Clears the proof
+// cookie on success.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3354,7 +3427,12 @@ func (c *Client) FinishEnrollWithBody(ctx context.Context, params *FinishEnrollP
 //
 // Verifies the WebAuthn attestation for the invite's creation challenge,
 // creates the person's credential and returns the enrolled person and
-// credential. The invite token is accepted only in the body.
+// credential. The invite token is accepted only in the body. Requires
+// the sealed `__Host-mc_enroll` proof cookie issued by
+// finishEnrollGitHubLink for the same invite, person, org and linked
+// GitHub id (re-checked under the org lock); missing, mismatched,
+// tampered or expired proof is 401 unauthenticated. Clears the proof
+// cookie on success.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -5385,6 +5463,10 @@ type ClientWithResponsesInterface interface {
 	//
 	// Exchanges the GitHub OAuth code and links the GitHub account to the
 	// approved person. The GitHub user id must match the approved person.
+	// On success it clears the OAuth cookie, sets the sealed
+	// `__Host-mc_enroll` browser sign-in proof cookie bound to the invite,
+	// org, person and linked GitHub id (expiry capped by the invite), and
+	// returns the person. Redeem and finishEnroll require that proof cookie.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -5395,6 +5477,10 @@ type ClientWithResponsesInterface interface {
 	//
 	// Exchanges the GitHub OAuth code and links the GitHub account to the
 	// approved person. The GitHub user id must match the approved person.
+	// On success it clears the OAuth cookie, sets the sealed
+	// `__Host-mc_enroll` browser sign-in proof cookie bound to the invite,
+	// org, person and linked GitHub id (expiry capped by the invite), and
+	// returns the person. Redeem and finishEnroll require that proof cookie.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -5430,14 +5516,16 @@ type ClientWithResponsesInterface interface {
 	// Session-only. Mints one short-lived, one-time enrollment invite for a
 	// verified, applied proposal. Two proposal kinds are accepted:
 	// an applied `key.enroll` proposal (the caller must be the target person
-	// or an effective admin of its base policy; the login is the linked
-	// login, or for an unlinked target the login approved by their applied
-	// `person.add`), or an applied `person.add` proposal with signed
-	// `first_key: true` (the caller must be an effective admin, the current
-	// policy must still use one approval round
-	// `governance.person_add_rounds`, the person must never have enrolled a
-	// key including revoked ones, and the login is the signed login or the
-	// linked login when already linked). Any failed condition is 409
+	// or a current effective admin who is also an effective admin of the
+	// proposal's base policy; the login is the linked login, or for an
+	// unlinked target the login approved by their applied `person.add`), or
+	// an applied `person.add` proposal with signed `first_key: true` (the
+	// caller must be a current effective admin who is also an effective
+	// admin of the base policy, the current policy must still use one
+	// approval round `governance.person_add_rounds`, the person must never
+	// have enrolled a key including revoked ones, and the login is the
+	// signed login or the linked login when already linked). Any failed
+	// admin check is 403 forbidden; other failed conditions are 409
 	// invalid_state, and a `person.add` without `first_key` is also 409.
 	// One proposal authorizes exactly one invite: a repeat request is 409
 	// invalid_state and creates no second row or URL. The invite URL is
@@ -5457,14 +5545,16 @@ type ClientWithResponsesInterface interface {
 	// Session-only. Mints one short-lived, one-time enrollment invite for a
 	// verified, applied proposal. Two proposal kinds are accepted:
 	// an applied `key.enroll` proposal (the caller must be the target person
-	// or an effective admin of its base policy; the login is the linked
-	// login, or for an unlinked target the login approved by their applied
-	// `person.add`), or an applied `person.add` proposal with signed
-	// `first_key: true` (the caller must be an effective admin, the current
-	// policy must still use one approval round
-	// `governance.person_add_rounds`, the person must never have enrolled a
-	// key including revoked ones, and the login is the signed login or the
-	// linked login when already linked). Any failed condition is 409
+	// or a current effective admin who is also an effective admin of the
+	// proposal's base policy; the login is the linked login, or for an
+	// unlinked target the login approved by their applied `person.add`), or
+	// an applied `person.add` proposal with signed `first_key: true` (the
+	// caller must be a current effective admin who is also an effective
+	// admin of the base policy, the current policy must still use one
+	// approval round `governance.person_add_rounds`, the person must never
+	// have enrolled a key including revoked ones, and the login is the
+	// signed login or the linked login when already linked). Any failed
+	// admin check is 403 forbidden; other failed conditions are 409
 	// invalid_state, and a `person.add` without `first_key` is also 409.
 	// One proposal authorizes exactly one invite: a repeat request is 409
 	// invalid_state and creates no second row or URL. The invite URL is
@@ -5483,7 +5573,10 @@ type ClientWithResponsesInterface interface {
 	//
 	// Redeems an enrollment invite token from the body and returns the
 	// person info, challenge_id and WebAuthn creation options for
-	// navigator.credentials.create.
+	// navigator.credentials.create. Requires the sealed `__Host-mc_enroll`
+	// proof cookie issued by finishEnrollGitHubLink for the same invite,
+	// person, org and linked GitHub id; a missing, mismatched, tampered or
+	// expired proof cookie is 401 unauthenticated (sign-in failed message).
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -5494,7 +5587,10 @@ type ClientWithResponsesInterface interface {
 	//
 	// Redeems an enrollment invite token from the body and returns the
 	// person info, challenge_id and WebAuthn creation options for
-	// navigator.credentials.create.
+	// navigator.credentials.create. Requires the sealed `__Host-mc_enroll`
+	// proof cookie issued by finishEnrollGitHubLink for the same invite,
+	// person, org and linked GitHub id; a missing, mismatched, tampered or
+	// expired proof cookie is 401 unauthenticated (sign-in failed message).
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -5505,7 +5601,12 @@ type ClientWithResponsesInterface interface {
 	//
 	// Verifies the WebAuthn attestation for the invite's creation challenge,
 	// creates the person's credential and returns the enrolled person and
-	// credential. The invite token is accepted only in the body.
+	// credential. The invite token is accepted only in the body. Requires
+	// the sealed `__Host-mc_enroll` proof cookie issued by
+	// finishEnrollGitHubLink for the same invite, person, org and linked
+	// GitHub id (re-checked under the org lock); missing, mismatched,
+	// tampered or expired proof is 401 unauthenticated. Clears the proof
+	// cookie on success.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -5516,7 +5617,12 @@ type ClientWithResponsesInterface interface {
 	//
 	// Verifies the WebAuthn attestation for the invite's creation challenge,
 	// creates the person's credential and returns the enrolled person and
-	// credential. The invite token is accepted only in the body.
+	// credential. The invite token is accepted only in the body. Requires
+	// the sealed `__Host-mc_enroll` proof cookie issued by
+	// finishEnrollGitHubLink for the same invite, person, org and linked
+	// GitHub id (re-checked under the org lock); missing, mismatched,
+	// tampered or expired proof is 401 unauthenticated. Clears the proof
+	// cookie on success.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -7242,6 +7348,10 @@ func (c *ClientWithResponses) RunDoctorWithResponse(ctx context.Context, params 
 //
 // Exchanges the GitHub OAuth code and links the GitHub account to the
 // approved person. The GitHub user id must match the approved person.
+// On success it clears the OAuth cookie, sets the sealed
+// `__Host-mc_enroll` browser sign-in proof cookie bound to the invite,
+// org, person and linked GitHub id (expiry capped by the invite), and
+// returns the person. Redeem and finishEnroll require that proof cookie.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -7258,6 +7368,10 @@ func (c *ClientWithResponses) FinishEnrollGitHubLinkWithBodyWithResponse(ctx con
 //
 // Exchanges the GitHub OAuth code and links the GitHub account to the
 // approved person. The GitHub user id must match the approved person.
+// On success it clears the OAuth cookie, sets the sealed
+// `__Host-mc_enroll` browser sign-in proof cookie bound to the invite,
+// org, person and linked GitHub id (expiry capped by the invite), and
+// returns the person. Redeem and finishEnroll require that proof cookie.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -7311,14 +7425,16 @@ func (c *ClientWithResponses) BeginEnrollGitHubLinkWithResponse(ctx context.Cont
 // Session-only. Mints one short-lived, one-time enrollment invite for a
 // verified, applied proposal. Two proposal kinds are accepted:
 // an applied `key.enroll` proposal (the caller must be the target person
-// or an effective admin of its base policy; the login is the linked
-// login, or for an unlinked target the login approved by their applied
-// `person.add`), or an applied `person.add` proposal with signed
-// `first_key: true` (the caller must be an effective admin, the current
-// policy must still use one approval round
-// `governance.person_add_rounds`, the person must never have enrolled a
-// key including revoked ones, and the login is the signed login or the
-// linked login when already linked). Any failed condition is 409
+// or a current effective admin who is also an effective admin of the
+// proposal's base policy; the login is the linked login, or for an
+// unlinked target the login approved by their applied `person.add`), or
+// an applied `person.add` proposal with signed `first_key: true` (the
+// caller must be a current effective admin who is also an effective
+// admin of the base policy, the current policy must still use one
+// approval round `governance.person_add_rounds`, the person must never
+// have enrolled a key including revoked ones, and the login is the
+// signed login or the linked login when already linked). Any failed
+// admin check is 403 forbidden; other failed conditions are 409
 // invalid_state, and a `person.add` without `first_key` is also 409.
 // One proposal authorizes exactly one invite: a repeat request is 409
 // invalid_state and creates no second row or URL. The invite URL is
@@ -7344,14 +7460,16 @@ func (c *ClientWithResponses) CreateEnrollInviteWithBodyWithResponse(ctx context
 // Session-only. Mints one short-lived, one-time enrollment invite for a
 // verified, applied proposal. Two proposal kinds are accepted:
 // an applied `key.enroll` proposal (the caller must be the target person
-// or an effective admin of its base policy; the login is the linked
-// login, or for an unlinked target the login approved by their applied
-// `person.add`), or an applied `person.add` proposal with signed
-// `first_key: true` (the caller must be an effective admin, the current
-// policy must still use one approval round
-// `governance.person_add_rounds`, the person must never have enrolled a
-// key including revoked ones, and the login is the signed login or the
-// linked login when already linked). Any failed condition is 409
+// or a current effective admin who is also an effective admin of the
+// proposal's base policy; the login is the linked login, or for an
+// unlinked target the login approved by their applied `person.add`), or
+// an applied `person.add` proposal with signed `first_key: true` (the
+// caller must be a current effective admin who is also an effective
+// admin of the base policy, the current policy must still use one
+// approval round `governance.person_add_rounds`, the person must never
+// have enrolled a key including revoked ones, and the login is the
+// signed login or the linked login when already linked). Any failed
+// admin check is 403 forbidden; other failed conditions are 409
 // invalid_state, and a `person.add` without `first_key` is also 409.
 // One proposal authorizes exactly one invite: a repeat request is 409
 // invalid_state and creates no second row or URL. The invite URL is
@@ -7376,7 +7494,10 @@ func (c *ClientWithResponses) CreateEnrollInviteWithResponse(ctx context.Context
 //
 // Redeems an enrollment invite token from the body and returns the
 // person info, challenge_id and WebAuthn creation options for
-// navigator.credentials.create.
+// navigator.credentials.create. Requires the sealed `__Host-mc_enroll`
+// proof cookie issued by finishEnrollGitHubLink for the same invite,
+// person, org and linked GitHub id; a missing, mismatched, tampered or
+// expired proof cookie is 401 unauthenticated (sign-in failed message).
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -7393,7 +7514,10 @@ func (c *ClientWithResponses) RedeemEnrollInviteWithBodyWithResponse(ctx context
 //
 // Redeems an enrollment invite token from the body and returns the
 // person info, challenge_id and WebAuthn creation options for
-// navigator.credentials.create.
+// navigator.credentials.create. Requires the sealed `__Host-mc_enroll`
+// proof cookie issued by finishEnrollGitHubLink for the same invite,
+// person, org and linked GitHub id; a missing, mismatched, tampered or
+// expired proof cookie is 401 unauthenticated (sign-in failed message).
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -7410,7 +7534,12 @@ func (c *ClientWithResponses) RedeemEnrollInviteWithResponse(ctx context.Context
 //
 // Verifies the WebAuthn attestation for the invite's creation challenge,
 // creates the person's credential and returns the enrolled person and
-// credential. The invite token is accepted only in the body.
+// credential. The invite token is accepted only in the body. Requires
+// the sealed `__Host-mc_enroll` proof cookie issued by
+// finishEnrollGitHubLink for the same invite, person, org and linked
+// GitHub id (re-checked under the org lock); missing, mismatched,
+// tampered or expired proof is 401 unauthenticated. Clears the proof
+// cookie on success.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -7427,7 +7556,12 @@ func (c *ClientWithResponses) FinishEnrollWithBodyWithResponse(ctx context.Conte
 //
 // Verifies the WebAuthn attestation for the invite's creation challenge,
 // creates the person's credential and returns the enrolled person and
-// credential. The invite token is accepted only in the body.
+// credential. The invite token is accepted only in the body. Requires
+// the sealed `__Host-mc_enroll` proof cookie issued by
+// finishEnrollGitHubLink for the same invite, person, org and linked
+// GitHub id (re-checked under the org lock); missing, mismatched,
+// tampered or expired proof is 401 unauthenticated. Clears the proof
+// cookie on success.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

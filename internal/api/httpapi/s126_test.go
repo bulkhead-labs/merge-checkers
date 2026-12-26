@@ -168,24 +168,21 @@ func TestS_126_1_HTTPCreateEnrollInvite(t *testing.T) {
 		t.Errorf("token appears in %d event bodies", hits)
 	}
 
-	// The issued token redeems through the existing public endpoint.
+	// A proposal-bound invite cannot be redeemed without the sealed browser
+	// sign-in proof cookie; without proof it fails closed and appends nothing.
 	redeemBody, _ := json.Marshal(map[string]string{"invite_token": token})
 	resp, data = doReq(t, env.ctx, env.baseURL, reqOpts{
 		method: http.MethodPost, path: "/v1/enroll/redeem",
 		body: redeemBody, headers: map[string]string{"Content-Type": "application/json"},
 	})
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("redeem status=%d body=%s", resp.StatusCode, data)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("redeem without proof status=%d body=%s, want 401", resp.StatusCode, data)
 	}
-	var redeem apigen.EnrollRedeemResponse
-	if err := json.Unmarshal(data, &redeem); err != nil {
-		t.Fatal(err)
-	}
-	if redeem.Person.PersonId != carol.personID || !strings.HasPrefix(redeem.ChallengeId, "chl_") {
-		t.Errorf("redeem = %+v", redeem)
+	if p := decodeProblemBody(t, resp, data); p.Code != apigen.ProblemCodeUnauthenticated {
+		t.Errorf("redeem without proof problem = %+v", p)
 	}
 	if got := env.countEvents(); got != beforeEvents {
-		t.Errorf("redemption appended events: %d -> %d", beforeEvents, got)
+		t.Errorf("refused redemption appended events: %d -> %d", beforeEvents, got)
 	}
 
 	// Repeat is 409 invalid_state and creates no second row or URL.

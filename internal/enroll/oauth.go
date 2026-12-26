@@ -29,6 +29,14 @@ type OAuthBeginResult struct {
 	CookieMaxAge int
 }
 
+// OAuthFinishResult is the linked person and the sealed browser sign-in proof
+// cookie material that Redeem and FinishEnroll require for this invite.
+type OAuthFinishResult struct {
+	Person            apigen.Person
+	ProofCookieValue  string
+	ProofCookieMaxAge int
+}
+
 type sealedOAuthState struct {
 	State       string `json:"state"`
 	Verifier    string `json:"verifier"`
@@ -169,71 +177,71 @@ func (s *Service) BeginGitHubLink(ctx context.Context, inviteToken string) (OAut
 // discards the token and links the GitHub identity to the approved person.
 // An unlinked person must match the invite's approved login; an already-linked
 // person must match its stored GitHub id exactly.
-func (s *Service) FinishGitHubLink(ctx context.Context, inviteToken, code, state, cookieValue string) (apigen.Person, error) {
+func (s *Service) FinishGitHubLink(ctx context.Context, inviteToken, code, state, cookieValue string) (OAuthFinishResult, error) {
 	if s == nil || s.pool == nil {
-		return apigen.Person{}, ErrInternal
+		return OAuthFinishResult{}, ErrInternal
 	}
 	if !validInviteToken(inviteToken) {
-		return apigen.Person{}, ErrInvalidParameter
+		return OAuthFinishResult{}, ErrInvalidParameter
 	}
 	if code == "" || state == "" {
-		return apigen.Person{}, ErrInvalidParameter
+		return OAuthFinishResult{}, ErrInvalidParameter
 	}
 	if s.oauth == nil {
-		return apigen.Person{}, fmt.Errorf("%w: GitHub OAuth is not configured", ErrInternal)
+		return OAuthFinishResult{}, fmt.Errorf("%w: GitHub OAuth is not configured", ErrInternal)
 	}
 	st, err := s.openOAuthState(cookieValue)
 	if err != nil {
-		return apigen.Person{}, err
+		return OAuthFinishResult{}, err
 	}
 	at := s.clock()
 	if st.ExpiresUnix < at.Unix() {
-		return apigen.Person{}, fmt.Errorf("%w: OAuth state expired", ErrGitHubSignInFailed)
+		return OAuthFinishResult{}, fmt.Errorf("%w: OAuth state expired", ErrGitHubSignInFailed)
 	}
 	if subtle.ConstantTimeCompare([]byte(st.State), []byte(state)) != 1 {
-		return apigen.Person{}, fmt.Errorf("%w: OAuth state mismatch", ErrGitHubSignInFailed)
+		return OAuthFinishResult{}, fmt.Errorf("%w: OAuth state mismatch", ErrGitHubSignInFailed)
 	}
 	tokenHash := hashInviteToken(inviteToken)
 	if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(tokenHash[:])), []byte(st.InviteHash)) != 1 {
-		return apigen.Person{}, fmt.Errorf("%w: invite does not match the OAuth state", ErrInviteUnavailable)
+		return OAuthFinishResult{}, fmt.Errorf("%w: invite does not match the OAuth state", ErrInviteUnavailable)
 	}
 
 	readTx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return apigen.Person{}, fmt.Errorf("enroll: begin oauth finish read: %w", err)
+		return OAuthFinishResult{}, fmt.Errorf("enroll: begin oauth finish read: %w", err)
 	}
 	inv, err := lookupActiveInvite(ctx, readTx, inviteToken, at)
 	if err != nil {
 		_ = readTx.Rollback(context.Background())
-		return apigen.Person{}, err
+		return OAuthFinishResult{}, err
 	}
 	if _, _, err := verifyInviteProposal(ctx, readTx, inv); err != nil {
 		_ = readTx.Rollback(context.Background())
-		return apigen.Person{}, err
+		return OAuthFinishResult{}, err
 	}
 	rp, err := loadRP(ctx, readTx, inv.OrgID)
 	if err != nil {
 		_ = readTx.Rollback(context.Background())
-		return apigen.Person{}, err
+		return OAuthFinishResult{}, err
 	}
 	if _, _, err := loadPersonFacts(ctx, readTx, inv.OrgID, inv.PersonID); err != nil {
 		_ = readTx.Rollback(context.Background())
-		return apigen.Person{}, err
+		return OAuthFinishResult{}, err
 	}
 	_ = readTx.Rollback(context.Background())
 
 	redirectURI := rp.Origin + "/enroll/github/callback"
 	identity, err := s.oauth.ExchangeUser(ctx, code, st.Verifier, redirectURI)
 	if err != nil {
-		return apigen.Person{}, fmt.Errorf("%w: GitHub OAuth exchange failed", ErrGitHubSignInFailed)
+		return OAuthFinishResult{}, fmt.Errorf("%w: GitHub OAuth exchange failed", ErrGitHubSignInFailed)
 	}
 	if err := facts.ValidateGitHubLogin(identity.Login); err != nil {
-		return apigen.Person{}, fmt.Errorf("%w: GitHub identity login is invalid", ErrGitHubSignInFailed)
+		return OAuthFinishResult{}, fmt.Errorf("%w: GitHub identity login is invalid", ErrGitHubSignInFailed)
 	}
 
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return apigen.Person{}, fmt.Errorf("enroll: begin oauth finish: %w", err)
+		return OAuthFinishResult{}, fmt.Errorf("enroll: begin oauth finish: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	var headSeq int64
@@ -241,51 +249,67 @@ func (s *Service) FinishGitHubLink(ctx context.Context, inviteToken, code, state
 	var headWriter string
 	if err := tx.QueryRow(ctx, `SELECT seq, hash, writer FROM public.mc_lock_head($1::text)`, inv.OrgID).
 		Scan(&headSeq, &headHash, &headWriter); err != nil {
-		return apigen.Person{}, fmt.Errorf("enroll: lock head: %w", err)
+		return OAuthFinishResult{}, fmt.Errorf("enroll: lock head: %w", err)
 	}
 	// Revalidate inside the serialized write transaction.
 	invRow, err := queries.New(tx).GetEnrollInviteByTokenHash(ctx, tokenHash[:])
 	if err != nil || invRow.ConsumedAt.Valid || !invRow.ExpiresAt.After(at) ||
 		invRow.OrgID != inv.OrgID || invRow.InviteID != inv.InviteID {
-		return apigen.Person{}, fmt.Errorf("%w: invite not active", ErrInviteUnavailable)
+		return OAuthFinishResult{}, fmt.Errorf("%w: invite not active", ErrInviteUnavailable)
 	}
 	v, hasProposal, err := verifyInviteProposal(ctx, tx, invRow)
 	if err != nil {
-		return apigen.Person{}, err
+		return OAuthFinishResult{}, err
 	}
 	added, link, err := loadPersonFacts(ctx, tx, invRow.OrgID, invRow.PersonID)
 	if err != nil {
-		return apigen.Person{}, err
+		return OAuthFinishResult{}, err
 	}
 	kw := keys.NewWriter(newFullLog(at))
 	if link != nil {
 		if link.GitHubID != identity.ID {
-			return apigen.Person{}, fmt.Errorf("%w: GitHub identity does not match the linked person", ErrWrongGitHubAccount)
+			return OAuthFinishResult{}, fmt.Errorf("%w: GitHub identity does not match the linked person", ErrWrongGitHubAccount)
 		}
-		return personView(invRow.PersonID, added, link), nil
+		proofValue, proofMaxAge, perr := s.issueProof(invRow, tokenHash, identity.ID, at)
+		if perr != nil {
+			return OAuthFinishResult{}, perr
+		}
+		return OAuthFinishResult{
+			Person:            personView(invRow.PersonID, added, link),
+			ProofCookieValue:  proofValue,
+			ProofCookieMaxAge: proofMaxAge,
+		}, nil
 	}
 	if hasProposal {
 		expected, err := expectedUnlinkedInviteLogin(ctx, tx, invRow, v)
 		if err != nil {
-			return apigen.Person{}, err
+			return OAuthFinishResult{}, err
 		}
 		if !equalLoginFold(expected, invRow.ApprovedGithubLogin) {
-			return apigen.Person{}, fmt.Errorf("%w: invite login does not match the signed proposal", ErrChainInvalid)
+			return OAuthFinishResult{}, fmt.Errorf("%w: invite login does not match the signed proposal", ErrChainInvalid)
 		}
 	}
 	if !equalLoginFold(identity.Login, invRow.ApprovedGithubLogin) {
-		return apigen.Person{}, fmt.Errorf("%w: GitHub login does not match the approved person", ErrWrongGitHubAccount)
+		return OAuthFinishResult{}, fmt.Errorf("%w: GitHub login does not match the approved person", ErrWrongGitHubAccount)
 	}
 	if _, err := kw.LinkGitHub(ctx, tx, invRow.OrgID, actorApp, invRow.PersonID, identity.Login, identity.ID); err != nil {
-		return apigen.Person{}, fmt.Errorf("%w: GitHub identity could not be linked", ErrForbidden)
+		return OAuthFinishResult{}, fmt.Errorf("%w: GitHub identity could not be linked", ErrForbidden)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return apigen.Person{}, fmt.Errorf("enroll: commit GitHub link: %w", err)
+		return OAuthFinishResult{}, fmt.Errorf("enroll: commit GitHub link: %w", err)
 	}
 	freshLink := &facts.PersonGitHubLinked{
 		PersonID:    invRow.PersonID,
 		GitHubLogin: identity.Login,
 		GitHubID:    identity.ID,
 	}
-	return personView(invRow.PersonID, added, freshLink), nil
+	proofValue, proofMaxAge, err := s.issueProof(invRow, tokenHash, identity.ID, at)
+	if err != nil {
+		return OAuthFinishResult{}, err
+	}
+	return OAuthFinishResult{
+		Person:            personView(invRow.PersonID, added, freshLink),
+		ProofCookieValue:  proofValue,
+		ProofCookieMaxAge: proofMaxAge,
+	}, nil
 }

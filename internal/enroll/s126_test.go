@@ -167,13 +167,16 @@ func TestS_126_MintInviteTxProposalBindingAndRules(t *testing.T) {
 		t.Errorf("nil tx = %v, want ErrInternal", err)
 	}
 
-	// The unbound token redeems through the existing service path.
-	svc := enroll.NewService(w.app, enroll.Options{Now: w.clock.Now, InviteTTL: enroll.DefaultInviteTTL})
+	// The unbound token redeems through the existing service path after the
+	// person completes GitHub sign-in for it.
 	rawToken, err := decodeInviteToken(unbound.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	redeemed, err := svc.Redeem(w.ctx, rawToken)
+	if _, err := w.linkPerson(unbound.URL, testLogin); err != nil {
+		t.Fatalf("link via unbound invite: %v", err)
+	}
+	redeemed, err := w.svc.Redeem(w.ctx, rawToken, w.proofForToken(t, rawToken))
 	if err != nil {
 		t.Fatalf("Redeem: %v", err)
 	}
