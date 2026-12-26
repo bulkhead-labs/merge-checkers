@@ -955,42 +955,6 @@ func compareRepos(base, next engine.Policy) []Change {
 	return out
 }
 
-// matchPathPrefix mirrors pathrule's prefix matching: a path is protected by
-// a prefix when the path and prefix are equal or one is an ancestor of the
-// other. changeclass uses pathrule, so class-path comparisons must too.
-func matchPathPrefix(path, prefix string) bool {
-	if path == "" || prefix == "" {
-		return false
-	}
-	return path == prefix || strings.HasPrefix(path, prefix+"/") || strings.HasPrefix(prefix, path+"/")
-}
-
-// effectiveClassPath returns the class a path gets under p. Per #197 H4,
-// privileged always wins over sensitive regardless of prefix depth: with
-// `src` privileged and `src/docs` sensitive, `src/docs/a.md` is privileged.
-func effectiveClassPath(p engine.Policy, path string) engine.ChangeClass {
-	for _, prefix := range p.ClassPaths[engine.ClassPrivileged] {
-		if matchPathPrefix(path, prefix) {
-			return engine.ClassPrivileged
-		}
-	}
-	for _, prefix := range p.ClassPaths[engine.ClassSensitive] {
-		if matchPathPrefix(path, prefix) {
-			return engine.ClassSensitive
-		}
-	}
-	return engine.ClassOrdinary
-}
-
-func prefixListed(p engine.Policy, prefix string) bool {
-	for _, class := range []engine.ChangeClass{engine.ClassSensitive, engine.ClassPrivileged} {
-		if slices.Contains(p.ClassPaths[class], prefix) {
-			return true
-		}
-	}
-	return false
-}
-
 type classPair struct {
 	c0 engine.ChangeClass
 	c1 engine.ChangeClass
@@ -1001,81 +965,6 @@ func maxClass(a, b engine.ChangeClass) engine.ChangeClass {
 		return a
 	}
 	return b
-}
-
-// classPathWitnesses returns paths whose class transitions cover every
-// transition any real path can have under base and next: each listed prefix,
-// each of its ancestor paths, a generic descendant of each prefix with a fresh
-// segment no prefix uses, and one fresh unlisted path.
-func classPathWitnesses(base, next engine.Policy) []string {
-	prefixSet := map[string]bool{}
-	segments := map[string]bool{}
-	for _, p := range []engine.Policy{base, next} {
-		for _, class := range []engine.ChangeClass{engine.ClassSensitive, engine.ClassPrivileged} {
-			for _, prefix := range p.ClassPaths[class] {
-				prefixSet[prefix] = true
-				for _, seg := range strings.Split(prefix, "/") {
-					segments[seg] = true
-				}
-			}
-		}
-	}
-	fresh := "policydiff-witness"
-	for segments[fresh] {
-		fresh += "x"
-	}
-	witnesses := map[string]bool{fresh: true}
-	for prefix := range prefixSet {
-		witnesses[prefix] = true
-		segs := strings.Split(prefix, "/")
-		for i := 1; i < len(segs); i++ {
-			witnesses[strings.Join(segs[:i], "/")] = true
-		}
-		witnesses[prefix+"/"+fresh] = true
-	}
-	out := make([]string, 0, len(witnesses))
-	for p := range witnesses {
-		out = append(out, p)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func classPathPairs(base, next engine.Policy) []classPair {
-	seen := map[classPair]bool{{c0: engine.ClassOrdinary, c1: engine.ClassOrdinary}: true}
-	for _, path := range classPathWitnesses(base, next) {
-		seen[classPair{c0: effectiveClassPath(base, path), c1: effectiveClassPath(next, path)}] = true
-	}
-	// A PR may touch several files, and changeclass takes the highest class of
-	// all changed paths. Close the transition set under component-wise max.
-	changed := true
-	for changed {
-		changed = false
-		pairs := make([]classPair, 0, len(seen))
-		for p := range seen {
-			pairs = append(pairs, p)
-		}
-		for _, p := range pairs {
-			for _, q := range pairs {
-				maxed := classPair{c0: maxClass(p.c0, q.c0), c1: maxClass(p.c1, q.c1)}
-				if !seen[maxed] {
-					seen[maxed] = true
-					changed = true
-				}
-			}
-		}
-	}
-	out := make([]classPair, 0, len(seen))
-	for p := range seen {
-		out = append(out, p)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].c0 != out[j].c0 {
-			return classRank(out[i].c0) < classRank(out[j].c0)
-		}
-		return classRank(out[i].c1) < classRank(out[j].c1)
-	})
-	return out
 }
 
 func classPairEffect(base, next engine.Policy, c0, c1 engine.ChangeClass) Effect {
@@ -1093,13 +982,15 @@ func classPairEffect(base, next engine.Policy, c0, c1 engine.ChangeClass) Effect
 
 func compareClassPaths(base, next engine.Policy) []Change {
 	var out []Change
+	analysis := analyzeClassPaths(base, next)
+	baseListed := listedClassPaths(base)
+	nextListed := listedClassPaths(next)
 	prefixes := map[string]bool{}
-	for _, p := range []engine.Policy{base, next} {
-		for _, class := range []engine.ChangeClass{engine.ClassSensitive, engine.ClassPrivileged} {
-			for _, prefix := range p.ClassPaths[class] {
-				prefixes[prefix] = true
-			}
-		}
+	for prefix := range baseListed {
+		prefixes[prefix] = true
+	}
+	for prefix := range nextListed {
+		prefixes[prefix] = true
 	}
 	sortedPrefixes := make([]string, 0, len(prefixes))
 	for p := range prefixes {
@@ -1109,11 +1000,10 @@ func compareClassPaths(base, next engine.Policy) []Change {
 
 	represented := map[classPair]bool{}
 	for _, prefix := range sortedPrefixes {
-		c0 := effectiveClassPath(base, prefix)
-		c1 := effectiveClassPath(next, prefix)
+		c0, c1 := analysis.prefixClasses(prefix)
 		if c0 == c1 {
-			listedB := prefixListed(base, prefix)
-			listedN := prefixListed(next, prefix)
+			listedB := baseListed[prefix]
+			listedN := nextListed[prefix]
 			if listedB != listedN {
 				summary := fmt.Sprintf("remove %s from class_paths (still %s)", quoteStr(prefix), c1)
 				if listedN {
@@ -1132,7 +1022,7 @@ func compareClassPaths(base, next engine.Policy) []Change {
 	// Multi-file PRs (and generic descendants of listed prefixes) can take
 	// class transitions no single listed prefix shows. Report each unrepresented
 	// transition so a looser combined class is never missed.
-	for _, pair := range classPathPairs(base, next) {
+	for _, pair := range analysis.transitions() {
 		if pair.c0 == pair.c1 || represented[pair] {
 			continue
 		}

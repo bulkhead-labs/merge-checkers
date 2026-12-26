@@ -93,7 +93,7 @@ func ruleProtectedPrefixes(p engine.Policy, r ruleView) []string {
 // descendant of one (pathrule's symmetric matchPrefix).
 func prefixCoveredBy(set []string, target string) bool {
 	for _, prefix := range set {
-		if prefix == target || strings.HasPrefix(target, prefix+"/") {
+		if isPathPrefixOrEqual(prefix, target) {
 			return true
 		}
 	}
@@ -149,7 +149,7 @@ func isLegacyWorkflowCheck(c engine.Check) bool {
 // ci-workflow-edits protection of .github/workflows and everything under it.
 func prefixCoversWorkflows(prefix string) bool {
 	const workflows = ".github/workflows"
-	return prefix == workflows || strings.HasPrefix(workflows, prefix+"/")
+	return isPathPrefixOrEqual(prefix, workflows)
 }
 
 func classPathsCoverWorkflows(p engine.Policy, classes []string) bool {

@@ -94,7 +94,8 @@ func TestS_195_3_PackagePurity(t *testing.T) {
 		"strconv":      true,
 		"strings":      true,
 		"unicode/utf8": true,
-		"github.com/bulkhead-labs/merge-checkers/internal/engine": true,
+		"github.com/bulkhead-labs/merge-checkers/internal/engine":          true,
+		"github.com/bulkhead-labs/merge-checkers/internal/checks/pathrule": true,
 	}
 	fset := token.NewFileSet()
 	pkgs, err := parser.ParseDir(fset, ".", nil, 0)

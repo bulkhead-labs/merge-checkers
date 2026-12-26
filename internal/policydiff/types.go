@@ -288,14 +288,16 @@ func listStr(items []string) string {
 	return b.String()
 }
 
-// sanitizePlain makes s valid UTF-8 with no raw control characters, keeping
-// the text plain. Quoted values are already escaped; this is a final guard for
-// paths and fixed summaries built from untrusted identifiers.
+// isDirectionalControl reports Unicode bidirectional control characters that
+// can visually reorder surrounding text.
 func isDirectionalControl(r rune) bool {
 	return (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) ||
 		r == 0x200E || r == 0x200F || r == 0x061C
 }
 
+// sanitizePlain makes s valid UTF-8 with no raw control characters, keeping
+// the text plain. Quoted values are already escaped; this is a final guard for
+// paths and fixed summaries built from untrusted identifiers.
 func sanitizePlain(s string) string {
 	if !utf8.ValidString(s) {
 		s = strings.ToValidUTF8(s, "\uFFFD")

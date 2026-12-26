@@ -247,8 +247,15 @@ func TestS_195_2_RandomClassRulesAgainstDecide(t *testing.T) {
 	caught := 0
 	for iter := 0; iter < iterations; iter++ {
 		th := randomNonMonotoneThresholds(r)
-		base := randomRuleClassPolicy(r, th)
-		next := randomRuleClassPolicy(r, th)
+		var base, next engine.Policy
+		if iter%2 == 0 {
+			// Half the pairs keep rule classes fixed so only class_paths move
+			// and rule coverage loss is exercised on its own.
+			base, next = fixedRuleClassPolicyPair(r, th)
+		} else {
+			base = randomRuleClassPolicy(r, th)
+			next = randomRuleClassPolicy(r, th)
+		}
 		diff := Compare(base, next)
 
 		existsLoosen := false
@@ -355,18 +362,12 @@ func randomRuleClasses(r *rand.Rand, cp map[engine.ChangeClass][]string) []engin
 	return classes
 }
 
-func randomRuleClassPolicy(r *rand.Rand, th map[engine.ChangeClass]engine.Thresholds) engine.Policy {
-	cp := randClassPaths(r)
-	if len(cp[engine.ClassSensitive]) == 0 && len(cp[engine.ClassPrivileged]) == 0 {
-		cp = map[engine.ChangeClass][]string{
-			engine.ClassSensitive: {classPrefixPool[r.IntN(len(classPrefixPool))]},
-		}
-	}
+func buildRuleClassPolicy(cp map[engine.ChangeClass][]string, th map[engine.ChangeClass]engine.Thresholds, classesA, classesB []engine.ChangeClass) engine.Policy {
 	p := basePolicy()
 	p.Models = nil
 	p.Checks = []engine.Check{
-		protectedRuleCheck("rule-a", randomRuleClasses(r, cp)...),
-		protectedRuleCheck("rule-b", randomRuleClasses(r, cp)...),
+		protectedRuleCheck("rule-a", classesA...),
+		protectedRuleCheck("rule-b", classesB...),
 		{ID: "plain", Mode: engine.ModeRequired, Weight: 1},
 	}
 	p.ClassPaths = cp
@@ -375,4 +376,66 @@ func randomRuleClassPolicy(r *rand.Rand, th map[engine.ChangeClass]engine.Thresh
 		panic("test generator produced invalid class/rule policy: " + err.Error())
 	}
 	return p
+}
+
+func randomNonEmptyClassPaths(r *rand.Rand) map[engine.ChangeClass][]string {
+	cp := randClassPaths(r)
+	if len(cp[engine.ClassSensitive]) == 0 && len(cp[engine.ClassPrivileged]) == 0 {
+		cp = map[engine.ChangeClass][]string{
+			engine.ClassSensitive: {classPrefixPool[r.IntN(len(classPrefixPool))]},
+		}
+	}
+	return cp
+}
+
+func randomRuleClassPolicy(r *rand.Rand, th map[engine.ChangeClass]engine.Thresholds) engine.Policy {
+	cp := randomNonEmptyClassPaths(r)
+	return buildRuleClassPolicy(cp, th, randomRuleClasses(r, cp), randomRuleClasses(r, cp))
+}
+
+// fixedRuleClassPolicyPair returns two policies with the same rule classes on
+// each check id, random class_paths, and at least one class path shared in one
+// class so the fixed rule classes stay valid on both policies.
+func fixedRuleClassPolicyPair(r *rand.Rand, th map[engine.ChangeClass]engine.Thresholds) (engine.Policy, engine.Policy) {
+	baseCP := randClassPaths(r)
+	nextCP := randClassPaths(r)
+	sharedClass := []engine.ChangeClass{engine.ClassSensitive, engine.ClassPrivileged}[r.IntN(2)]
+	sharedPrefix := classPrefixPool[r.IntN(len(classPrefixPool))]
+	addUnique := func(cp map[engine.ChangeClass][]string, class engine.ChangeClass, prefix string) map[engine.ChangeClass][]string {
+		if cp == nil {
+			cp = map[engine.ChangeClass][]string{}
+		}
+		for _, p := range cp[class] {
+			if p == prefix {
+				return cp
+			}
+		}
+		cp[class] = append(cp[class], prefix)
+		return cp
+	}
+	baseCP = addUnique(baseCP, sharedClass, sharedPrefix)
+	nextCP = addUnique(nextCP, sharedClass, sharedPrefix)
+
+	var available []engine.ChangeClass
+	for _, class := range []engine.ChangeClass{engine.ClassPrivileged, engine.ClassSensitive} {
+		if len(baseCP[class]) > 0 && len(nextCP[class]) > 0 {
+			available = append(available, class)
+		}
+	}
+	if len(available) == 0 {
+		panic("fixed rule class generator has no shared class path")
+	}
+	pick := func() []engine.ChangeClass {
+		mask := 1 + r.IntN((1<<len(available))-1)
+		var classes []engine.ChangeClass
+		for i, class := range available {
+			if mask&(1<<i) != 0 {
+				classes = append(classes, class)
+			}
+		}
+		return classes
+	}
+	classesA, classesB := pick(), pick()
+	return buildRuleClassPolicy(baseCP, th, classesA, classesB),
+		buildRuleClassPolicy(nextCP, th, classesA, classesB)
 }
