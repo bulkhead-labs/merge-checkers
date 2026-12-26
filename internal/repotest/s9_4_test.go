@@ -88,8 +88,8 @@ func TestS_9_4_CIWorkflowIsOneCheapCheckJob(t *testing.T) {
 	if runsOn, ok := job["runs-on"].(string); !ok || runsOn != "ubuntu-latest" {
 		t.Errorf("jobs.check.runs-on = %v, want ubuntu-latest", job["runs-on"])
 	}
-	if timeout, ok := job["timeout-minutes"].(int); !ok || timeout != 20 {
-		t.Errorf("jobs.check.timeout-minutes = %v, want 20", job["timeout-minutes"])
+	if timeout, ok := job["timeout-minutes"].(int); !ok || timeout != 30 {
+		t.Errorf("jobs.check.timeout-minutes = %v, want 30", job["timeout-minutes"])
 	}
 	if _, hasStrategy := job["strategy"]; hasStrategy {
 		t.Error("jobs.check must not have a strategy or matrix")
@@ -166,8 +166,8 @@ func TestS_9_4_CIWorkflowIsOneCheapCheckJob(t *testing.T) {
 			if guard, ok := step["if"].(string); !ok || guard != ciRaceGuard {
 				t.Errorf("make race if = %v, want %q", step["if"], ciRaceGuard)
 			}
-			if timeout, ok := step["timeout-minutes"].(int); !ok || timeout != 10 {
-				t.Errorf("make race timeout-minutes = %v, want 10", step["timeout-minutes"])
+			if timeout, ok := step["timeout-minutes"].(int); !ok || timeout != 18 {
+				t.Errorf("make race timeout-minutes = %v, want 18", step["timeout-minutes"])
 			}
 		default:
 			t.Errorf("unexpected run step %q; only the three make check steps then make race", run)

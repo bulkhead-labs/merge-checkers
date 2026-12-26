@@ -144,8 +144,8 @@ func TestS_34_2_MainPushRunsRaceWithHeadroom(t *testing.T) {
 		}
 	}
 	raceCap, ok := raceStep["timeout-minutes"].(int)
-	if !ok || raceCap != 10 {
-		t.Errorf("make race timeout-minutes = %v, want 10", raceStep["timeout-minutes"])
+	if !ok || raceCap != 18 {
+		t.Errorf("make race timeout-minutes = %v, want 18", raceStep["timeout-minutes"])
 	}
 	jobCap, ok := job["timeout-minutes"].(int)
 	if !ok {
@@ -179,7 +179,7 @@ func TestS_34_3_DocsExplainSplit(t *testing.T) {
 	if row == "" {
 		t.Fatal("technical-design.md Where the work runs has no make check on every PR and push to main row")
 	}
-	for _, want := range []string{"`make race`", "pushes to `main`", "20-minute cap"} {
+	for _, want := range []string{"`make race`", "pushes to `main`", "30-minute cap", "18 minutes on `make race`", "about 10-12 minutes"} {
 		if !strings.Contains(row, want) {
 			t.Errorf("Where the work runs row missing %q: %s", want, row)
 		}
