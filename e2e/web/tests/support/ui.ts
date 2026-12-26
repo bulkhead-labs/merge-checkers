@@ -233,10 +233,33 @@ function actionDisplayValue(value: unknown): string {
   return JSON.stringify(value) ?? "";
 }
 
+async function waitForActionRow(
+  page: Page,
+  containerTestId: string,
+  expectedAction?: string,
+): Promise<void> {
+  // The screen test id is rendered even while the request is loading, so wait
+  // for the action-fields table's action row (and its value when expected)
+  // before any non-retrying read such as evaluateAll.
+  const actionRow = page
+    .getByTestId(containerTestId)
+    .locator("table.action-fields tbody tr")
+    .filter({ has: page.locator("th", { hasText: /^action$/ }) });
+  await expect(actionRow).toHaveCount(1, { timeout: 15_000 });
+  await expect(actionRow).toBeVisible({ timeout: 15_000 });
+  if (expectedAction !== undefined) {
+    await expect(actionRow.locator("td")).toHaveText(expectedAction, {
+      timeout: 15_000,
+    });
+  }
+}
+
 async function readActionTable(
   page: Page,
   containerTestId: string,
+  expectedAction?: string,
 ): Promise<Record<string, string>> {
+  await waitForActionRow(page, containerTestId, expectedAction);
   return page
     .getByTestId(containerTestId)
     .locator("table.action-fields tbody tr")
@@ -256,7 +279,9 @@ async function readActionTable(
 async function readFieldRows(
   scope: ReturnType<Page["locator"]>,
 ): Promise<Record<string, string>> {
-  return scope.locator(".field-list .field-row").evaluateAll((rows) => {
+  const rows = scope.locator(".field-list .field-row");
+  await expect(rows.first()).toBeVisible({ timeout: 15_000 });
+  return rows.evaluateAll((rows) => {
     const out: Record<string, string> = {};
     for (const row of rows) {
       const dt = row.querySelector("dt");
@@ -273,13 +298,15 @@ async function assertProposalFields(
   page: Page,
   proposal: ProposalResponse,
 ): Promise<void> {
-  await expect(page.getByTestId("proposal")).toBeVisible();
-  await expect(page.getByTestId("proposal-digest")).toHaveText(proposal.digest);
-  const display = await page
-    .getByTestId("proposal-display")
-    .evaluate((el) => el.textContent ?? "");
+  await expect(page.getByTestId("proposal")).toBeVisible({ timeout: 15_000 });
+  const rows = await readActionTable(page, "proposal", proposal.action.action);
+  await expect(page.getByTestId("proposal-digest")).toHaveText(proposal.digest, {
+    timeout: 15_000,
+  });
+  const displayEl = page.getByTestId("proposal-display");
+  await expect(displayEl).toBeVisible({ timeout: 15_000 });
+  const display = await displayEl.evaluate((el) => el.textContent ?? "");
   expect(display).toBe(proposal.display);
-  const rows = await readActionTable(page, "proposal");
   const action = proposal.action as Record<string, unknown>;
   const keys = ["action", "org", "base_policy_hash", "applies_at", "nonce", "expires"];
   switch (proposal.action.action) {
@@ -305,9 +332,11 @@ async function assertProposalFields(
       expect(rows[key]).toBe(actionDisplayValue(value));
     }
   }
-  const jsonText = await page
-    .locator('section[aria-labelledby="proposal-action-title"] pre.action-json')
-    .evaluate((el) => el.textContent ?? "");
+  const jsonEl = page.locator(
+    'section[aria-labelledby="proposal-action-title"] pre.action-json',
+  );
+  await expect(jsonEl).toBeVisible({ timeout: 15_000 });
+  const jsonText = await jsonEl.evaluate((el) => el.textContent ?? "");
   expect(JSON.parse(jsonText)).toEqual(proposal.action);
 }
 
@@ -413,7 +442,7 @@ export async function startRelease(
   });
   const path = new URL(page.url()).pathname;
   expect(path).toMatch(/^\/release-requests\/rrq_[0-9a-f]{32}$/);
-  const fields = await readActionTable(page, "release-request");
+  const fields = await readActionTable(page, "release-request", "release");
   const expected: Record<string, string> = {
     action: "release",
     org: "local",
@@ -437,9 +466,11 @@ export async function startRelease(
   expect(digest).toMatch(/^[A-Za-z0-9_-]{43}$/);
   expect(fieldRows["Created"]).toBeTruthy();
   expect(fieldRows["Expires"]).toBeTruthy();
-  const display = await page
-    .locator('section[aria-labelledby="release-display-title"] pre')
-    .evaluate((el) => el.textContent ?? "");
+  const displayEl = page.locator(
+    'section[aria-labelledby="release-display-title"] pre',
+  );
+  await expect(displayEl).toBeVisible({ timeout: 15_000 });
+  const display = await displayEl.evaluate((el) => el.textContent ?? "");
   expect(display).toContain("Release held decision for one commit only.");
   expect(display).toContain(
     "A new push, moved base or new policy holds again and needs a new release.",
@@ -459,11 +490,11 @@ export async function startRelease(
     `expires: ${new Date(expiresUnix * 1000).toISOString().replace(".000Z", "Z")}`,
   );
   const quorum = page.getByTestId("release-quorum");
-  const quorumText = (await quorum.innerText()).replace(/\s+/g, " ");
   const suffix = expectedApproved >= expectedRequired ? "satisfied" : "not yet satisfied";
-  expect(quorumText).toContain(
-    `${expectedApproved} / ${expectedRequired} people approved · ${suffix}`,
-  );
+  const expectedQuorum = `${expectedApproved} / ${expectedRequired} people approved · ${suffix}`;
+  await expect(quorum).toContainText(expectedQuorum, { timeout: 15_000 });
+  const quorumText = (await quorum.innerText()).replace(/\s+/g, " ");
+  expect(quorumText).toContain(expectedQuorum);
   return {
     path,
     request_id: path.split("/").pop() ?? "",
@@ -477,9 +508,13 @@ export async function startRelease(
 async function approvalPeople(
   page: Page,
   containerTestId: string,
+  expectedRows: number,
 ): Promise<string[]> {
-  const raw = await page
-    .getByTestId(containerTestId)
+  const container = page.getByTestId(containerTestId);
+  await expect(
+    container.locator("table.approvals-table tbody tr"),
+  ).toHaveCount(expectedRows, { timeout: 15_000 });
+  const raw = await container
     .locator("table.approvals-table tbody tr td:first-child")
     .allInnerTexts();
   return raw.map((text) => text.replace(/\s*\(You\)\s*$/, "").trim());
@@ -493,6 +528,7 @@ export async function openReleaseRequest(
   await expect(human.page.getByTestId("release-request")).toBeVisible({
     timeout: 15_000,
   });
+  await waitForActionRow(human.page, "release-request", "release");
 }
 
 export async function approveReleaseWaiting(
@@ -505,21 +541,17 @@ export async function approveReleaseWaiting(
   const approve = page.getByTestId("release-approve-button");
   await expect(approve).toBeVisible({ timeout: 15_000 });
   await approve.click();
+  const expectedQuorum = `${expectedApproved} / ${expectedRequired} people approved · ${
+    expectedApproved >= expectedRequired ? "satisfied" : "not yet satisfied"
+  }`;
   const quorum = page.getByTestId("release-quorum");
-  await expect(quorum).toContainText(
-    `${expectedApproved} / ${expectedRequired} people approved`,
-    { timeout: 15_000 },
-  );
+  await expect(quorum).toContainText(expectedQuorum, { timeout: 15_000 });
   const quorumText = (await quorum.innerText()).replace(/\s+/g, " ");
-  expect(quorumText).toContain(
-    `${expectedApproved} / ${expectedRequired} people approved · ${
-      expectedApproved >= expectedRequired ? "satisfied" : "not yet satisfied"
-    }`,
-  );
+  expect(quorumText).toContain(expectedQuorum);
   await expect(page.getByTestId("release-request")).toContainText(
     `Approval recorded — waiting for ${expectedRequired - expectedApproved} more people.`,
   );
-  const people = await approvalPeople(page, "release-request");
+  const people = await approvalPeople(page, "release-request", expectedRows);
   expect(people).toHaveLength(expectedRows);
   return people;
 }
@@ -535,11 +567,11 @@ export async function approveReleaseSuccess(
   await expect(page.getByText("Release complete:")).toBeVisible({
     timeout: 15_000,
   });
+  const expectedQuorum = `${expectedRequired} / ${expectedRequired} people approved · satisfied`;
   const quorum = page.getByTestId("release-quorum");
+  await expect(quorum).toContainText(expectedQuorum, { timeout: 15_000 });
   const quorumText = (await quorum.innerText()).replace(/\s+/g, " ");
-  expect(quorumText).toContain(
-    `${expectedRequired} / ${expectedRequired} people approved · satisfied`,
-  );
+  expect(quorumText).toContain(expectedQuorum);
   await expect(page.getByTestId("release-approve-button")).toHaveCount(0);
 }
 
@@ -557,12 +589,12 @@ export async function approveReleaseRefusal(
   await expect(banner).toBeVisible({ timeout: 15_000 });
   const text = (await banner.innerText()).trim();
   expect(text.length).toBeGreaterThan(0);
+  const expectedQuorum = `${expectedApproved} / ${expectedRequired} people approved · not yet satisfied`;
   const quorum = page.getByTestId("release-quorum");
+  await expect(quorum).toContainText(expectedQuorum, { timeout: 15_000 });
   const quorumText = (await quorum.innerText()).replace(/\s+/g, " ");
-  expect(quorumText).toContain(
-    `${expectedApproved} / ${expectedRequired} people approved · not yet satisfied`,
-  );
-  const people = await approvalPeople(page, "release-request");
+  expect(quorumText).toContain(expectedQuorum);
+  const people = await approvalPeople(page, "release-request", expectedRows);
   expect(people).toHaveLength(expectedRows);
   await expect(page.getByTestId("release-approve-button")).toBeVisible();
   return text;
