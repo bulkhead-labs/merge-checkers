@@ -2709,8 +2709,10 @@ type ClientInterface interface {
 	// ListPRs List PRs that have at least one decision
 	//
 	// One item per (repo, PR) with at least one decision, using each PR's
-	// latest decision (highest opened_seq), newest first. A PR that gets a
-	// new decision during traversal moves to the front of the list.
+	// latest decision (greatest effective order: the later of its
+	// opened_seq and the newest policy.version seq for its policy hash, then
+	// opened_seq), newest first. A PR that gets a new decision during
+	// traversal moves to the front of the list.
 	//
 	// Corresponds with GET /prs (the `ListPRs` operationId).
 	ListPRs(ctx context.Context, params *ListPRsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -3392,8 +3394,10 @@ func (c *Client) ApproveProposal(ctx context.Context, proposalId string, params 
 // ListPRs List PRs that have at least one decision
 //
 // One item per (repo, PR) with at least one decision, using each PR's
-// latest decision (highest opened_seq), newest first. A PR that gets a
-// new decision during traversal moves to the front of the list.
+// latest decision (greatest effective order: the later of its
+// opened_seq and the newest policy.version seq for its policy hash, then
+// opened_seq), newest first. A PR that gets a new decision during
+// traversal moves to the front of the list.
 //
 // Corresponds with GET /prs (the `ListPRs` operationId).
 func (c *Client) ListPRs(ctx context.Context, params *ListPRsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -5362,8 +5366,10 @@ type ClientWithResponsesInterface interface {
 	// ListPRsWithResponse List PRs that have at least one decision
 	//
 	// One item per (repo, PR) with at least one decision, using each PR's
-	// latest decision (highest opened_seq), newest first. A PR that gets a
-	// new decision during traversal moves to the front of the list.
+	// latest decision (greatest effective order: the later of its
+	// opened_seq and the newest policy.version seq for its policy hash, then
+	// opened_seq), newest first. A PR that gets a new decision during
+	// traversal moves to the front of the list.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -7239,8 +7245,10 @@ func (c *ClientWithResponses) ApproveProposalWithResponse(ctx context.Context, p
 // ListPRsWithResponse List PRs that have at least one decision
 //
 // One item per (repo, PR) with at least one decision, using each PR's
-// latest decision (highest opened_seq), newest first. A PR that gets a
-// new decision during traversal moves to the front of the list.
+// latest decision (greatest effective order: the later of its
+// opened_seq and the newest policy.version seq for its policy hash, then
+// opened_seq), newest first. A PR that gets a new decision during
+// traversal moves to the front of the list.
 //
 // Returns a wrapper object for the known response body format(s).
 //

@@ -379,7 +379,7 @@ func TestS_58_2_ApplyEffectsAndAtomicRollback(t *testing.T) {
 		}
 	})
 
-	t.Run("pre-existing policy hash is a precondition and later rows and orgs apply", func(t *testing.T) {
+	t.Run("historical policy reinstall A B A applies and later rows and orgs apply", func(t *testing.T) {
 		e := newTestEnv(t)
 		people := e.seedWorld(personSpec{Roles: []string{facts.RoleAdmin}})
 		alice := people[0]
@@ -401,8 +401,8 @@ func TestS_58_2_ApplyEffectsAndAtomicRollback(t *testing.T) {
 		if err := sweeper.RunSweep(e.ctx); err != nil {
 			t.Fatalf("apply B: %v", err)
 		}
-		// A stored/raced revert to the previously used policy A bypasses the
-		// API create rejection; apply treats it as a precondition.
+		// Reinstall the historical policy A: a new policy.version event with
+		// the same hash and a new seq; the projection admits both A rows.
 		actionA := testProposalAction("policy.change", e.org, hashB, "", now)
 		actionA.PolicyHash = hashA
 		idA, createdA := e.appendCreated(actionA, &policyA, "", "", now)
@@ -410,6 +410,8 @@ func TestS_58_2_ApplyEffectsAndAtomicRollback(t *testing.T) {
 		wireA, countA := signProposalAction(t, alice.Creds[0], actionA, webauthntest.Mutate{})
 		e.appendApproval(alice.Creds[0], idA, actionA, wireA, countA, now.Add(time.Second))
 
+		// A proposal created against base B before the reinstall is superseded
+		// by the new policy A.
 		later := testProposalAction("key.enroll", e.org, hashB, "", now.Add(2*time.Second))
 		later.PersonID = alice.PersonID
 		laterID, laterCreated := e.appendCreated(later, nil, "", "", now.Add(2*time.Second))
@@ -433,23 +435,30 @@ func TestS_58_2_ApplyEffectsAndAtomicRollback(t *testing.T) {
 
 		e.clock.Advance(5 * time.Second)
 		if err := sweeper.RunSweep(e.ctx); err != nil {
-			t.Fatalf("sweep with pre-existing policy hash: %v", err)
+			t.Fatalf("sweep with historical policy reinstall: %v", err)
 		}
 		vA, err := e.load(idA)
 		if err != nil {
 			t.Fatalf("LoadVerified revert: %v", err)
 		}
-		if vA.Applied != nil || vA.Superseded == nil || vA.Row.Status != "superseded" ||
-			vA.Superseded.Superseded.Reason != facts.SupersededPrecondition {
-			t.Errorf("revert after sweep = applied=%+v superseded=%+v status=%s",
-				vA.Applied, vA.Superseded, vA.Row.Status)
+		if vA.Applied == nil || vA.Applied.Applied.PolicyHash != hashA || vA.Row.Status != "applied" {
+			t.Errorf("revert after sweep = applied=%+v status=%s", vA.Applied, vA.Row.Status)
+		}
+		vB, err := e.load(idB)
+		if err != nil {
+			t.Fatalf("LoadVerified B: %v", err)
+		}
+		if vB.Applied == nil || vB.Applied.Applied.PolicyHash != hashB || vB.Row.Status != "applied" {
+			t.Errorf("applied B = %+v status=%s", vB.Applied, vB.Row.Status)
 		}
 		vLater, err := e.load(laterID)
 		if err != nil {
 			t.Fatalf("LoadVerified later: %v", err)
 		}
-		if vLater.Applied == nil || vLater.Row.Status != "applied" {
-			t.Errorf("later same-org proposal = applied=%+v status=%s", vLater.Applied, vLater.Row.Status)
+		if vLater.Applied != nil || vLater.Superseded == nil || vLater.Row.Status != "superseded" ||
+			vLater.Superseded.Superseded.Reason != facts.SupersededStaleBase {
+			t.Errorf("later same-org proposal = applied=%+v superseded=%+v status=%s",
+				vLater.Applied, vLater.Superseded, vLater.Row.Status)
 		}
 		vOther, err := other.load(otherID)
 		if err != nil {
@@ -459,11 +468,23 @@ func TestS_58_2_ApplyEffectsAndAtomicRollback(t *testing.T) {
 			t.Errorf("other-org proposal = applied=%+v status=%s", vOther.Applied, vOther.Row.Status)
 		}
 		_, latestHash, err := facts.LatestPolicy(e.ctx, mustTx(t, e), e.org)
-		if err != nil || latestHash != hashB {
-			t.Errorf("latest policy = %s err=%v, want %s", latestHash, err, hashB)
+		if err != nil || latestHash != hashA {
+			t.Errorf("latest policy = %s err=%v, want %s", latestHash, err, hashA)
 		}
-		if got := e.countEventType(facts.TypePolicyVersion); got != 2 {
-			t.Errorf("policy.version events = %d, want 2", got)
+		if got := e.countEventType(facts.TypePolicyVersion); got != 3 {
+			t.Errorf("policy.version events = %d, want 3", got)
+		}
+		var rows, aRows int
+		if err := e.ownerPool.QueryRow(e.ctx,
+			`SELECT count(*) FROM public.policy_versions WHERE org_id=$1`, e.org).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.ownerPool.QueryRow(e.ctx,
+			`SELECT count(*) FROM public.policy_versions WHERE org_id=$1 AND policy_hash=$2`, e.org, hashA).Scan(&aRows); err != nil {
+			t.Fatal(err)
+		}
+		if rows != 3 || aRows != 2 {
+			t.Errorf("policy_versions rows = %d (A rows %d), want 3 (2)", rows, aRows)
 		}
 	})
 

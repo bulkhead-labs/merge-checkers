@@ -247,7 +247,7 @@ string an agent can act on:
 | `invalid_parameter` | 400 | malformed query, header, body or path parameter, including binder errors, both cookie and bearer, malformed/duplicate session cookie, malformed sign-in body/assertion fields, bad limits/patterns |
 | `invalid_cursor` | 400 | malformed or out-of-range cursor |
 | `not_found` | 404 | no such operation or resource (another org's resource is 404) |
-| `invalid_state` | 409 | resource exists but its state refuses the act: expired/superseded/redeemed invite, request or proposal closed, decision not held, stale base policy hash, expired `key.enroll` action, already-used (including current) policy hash on `policy.change`, new policy governance admin that is not an existing admin person, invitation for a proposal that is not a verified applied `key.enroll` proposal already authorized an invite, unlinked target person, or revocation of an already revoked credential |
+| `invalid_state` | 409 | resource exists but its state refuses the act: expired/superseded/redeemed invite, request or proposal closed, decision not held, stale base policy hash, expired `key.enroll` action, current policy hash on `policy.change`, new policy governance admin that is not an existing admin person, invitation for a proposal that is not a verified applied `key.enroll` proposal already authorized an invite, unlinked target person, or revocation of an already revoked credential |
 | `conflict` | 409 | duplicate, race, replay or idempotency conflict: nonce reuse, credential already enrolled, consumed/used registration challenge, same `Idempotency-Key` with a different body |
 | `method_not_allowed` | 405 | path exists, method does not (`Allow` lists every method declared for the path) |
 | `not_acceptable` | 406 | `Accept` allows neither `text/event-stream` nor `application/json` |
@@ -781,8 +781,9 @@ specified in [`proposal-events.md`](proposal-events.md).
   `person.added`, `credential.revoked`, or none for `key.enroll`), plus
   `proposal.applied` and supersedes for a new policy, commit in the same
   transaction. If an apply precondition fails (for example a stored proposal
-  naming an already-installed policy hash or an unresolvable governance admin)
-  it is superseded with `precondition` instead of failing. Otherwise the
+  with an unresolvable governance admin) it is superseded with `precondition`
+  instead of failing; reinstalling a historical policy hash (A -> B -> A) is
+  applied normally. Otherwise the
   proposal stays `approved` until the periodic `proposals.sweep` job (serve,
   every minute, unique by args) applies it at `applies_at`; each swept
   proposal is isolated in a savepoint so one failing row never starves later
@@ -804,7 +805,13 @@ paths.
 ### `GET /v1/prs` (`listPRs`)
 
 - Lists one item per `(repo, PR)` that has at least one decision, using each
-  PR's **latest** decision (highest `opened_seq`), newest first. PRs with a
+  PR's **latest** decision: greatest effective order, the later of
+  `opened_seq` and the newest `policy.version` seq for the decision's policy
+  hash, then `opened_seq` newest first; pages are ordered by the selected
+  latest decision's `opened_seq` newest first (the cursor is its
+  `opened_seq`). Reinstalling a historical policy hash (A -> B -> A)
+  therefore makes the existing decision under that hash the latest one
+  again. PRs with a
   snapshot but no decision yet are not listed; they still resolve on the
   detail endpoint. GitHub's open/closed state is not recorded by ingest, so it
   is not exposed. The UI `/prs` screen lists these items newest first with
@@ -836,10 +843,12 @@ paths.
   decision: Decision|null, history: [DecisionSummary], history_truncated:
   bool}`.
 - `snapshot` and `input` come from the latest verified `pr.snapshot` and
-  `pr.input`; `decision` is the latest decision with its verified
+  `pr.input`; `decision` is the latest decision (highest effective order:
+  later of `opened_seq` and the newest `policy.version` seq for its policy
+  hash, then `opened_seq`) with its verified
   `decision.recorded` and `signer.settled` facts. `history` holds the newest
-  20 decisions (newest first) and `history_truncated` is true when older ones
-  exist.
+  20 decisions (effective order, newest first) and `history_truncated` is
+  true when older ones exist.
 - `current` is true only when the latest decision's head/base equal the latest
   verified snapshot's and its `policy_hash` equals the latest
   `policy.version`.

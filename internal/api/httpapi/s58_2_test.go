@@ -459,16 +459,20 @@ func TestS_58_2_HTTPStaleBaseDelaySweepEffectsAndRollback(t *testing.T) {
 		t.Error("key.revoke did not revoke the credential")
 	}
 
-	// A policy hash may only be installed once: after A -> B, reverting to the
-	// previously used policy A is refused 409 invalid_state with no events.
+	// Operational rollback A -> B -> A reinstalls the historical policy hash;
+	// the new policy.version event keeps a distinct seq and the projection
+	// keeps both A rows.
 	envRevert := newS58H(t, s58HOptions{
 		policy: func(e *s58HEnv) engine.Policy {
 			return s58PolicyWith([]string{e.admin.personID}, 1, nil)
 		},
 	})
 	cookieR := envRevert.signIn(envRevert.admin)
+	policyA := envRevert.policy
+	hashA := envRevert.baseHash
 	policyB := envRevert.policy
 	policyB.Release.Approvers = append(append([]string(nil), policyB.Release.Approvers...), "bob")
+	hashB := engine.HashPolicy(policyB)
 	resp, data = envRevert.postProposal(t, s58PolicyActionBody(t, policyB), nil)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("revert setup policy B status=%d body=%s", resp.StatusCode, data)
@@ -479,14 +483,58 @@ func TestS_58_2_HTTPStaleBaseDelaySweepEffectsAndRollback(t *testing.T) {
 		t.Fatalf("apply B status=%d body=%s", resp.StatusCode, data)
 	}
 	beforeRevert := envRevert.countEvents()
-	resp, data = envRevert.postProposal(t, s58PolicyActionBody(t, envRevert.policy), nil)
-	if resp.StatusCode != http.StatusConflict {
-		t.Fatalf("revert policy A create status=%d body=%s, want 409", resp.StatusCode, data)
+	resp, data = envRevert.postProposal(t, s58PolicyActionBody(t, policyA), nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("revert policy A create status=%d body=%s, want 201", resp.StatusCode, data)
 	}
-	if p := decodeProblemBody(t, resp, data); p.Code != apigen.ProblemCodeInvalidState {
-		t.Errorf("revert policy A problem = %+v", p)
+	propA := decodeS58Proposal(t, data)
+	if propA.BasePolicyHash != hashB || actionJSONMap(t, propA.Action)["policy_hash"] != hashA {
+		t.Errorf("revert proposal = base %s action %v, want base %s policy %s",
+			propA.BasePolicyHash, actionJSONMap(t, propA.Action), hashB, hashA)
 	}
-	if envRevert.countEvents() != beforeRevert {
-		t.Errorf("rejected policy revert appended %d events, want 0", envRevert.countEvents()-beforeRevert)
+	resp, data = envRevert.approve(t, cookieR, propA.ProposalId, s58AssertionBody(t, envRevert.admin, propA.Digest, webauthntest.Mutate{}), nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("apply revert A status=%d body=%s", resp.StatusCode, data)
+	}
+	if got := decodeS58Proposal(t, data).Status; got != apigen.ProposalStatusApplied {
+		t.Errorf("revert policy A status = %s, want applied", got)
+	}
+	if envRevert.countType(facts.TypeProposalApplied) != 2 || envRevert.countType(facts.TypePolicyVersion) != 3 {
+		t.Errorf("after revert applied=%d policy.version=%d, want 2 and 3",
+			envRevert.countType(facts.TypeProposalApplied), envRevert.countType(facts.TypePolicyVersion))
+	}
+	if got := envRevert.countEvents() - beforeRevert; got != 5 {
+		t.Errorf("revert appended %d events, want 5", got)
+	}
+	var versions int
+	if err := envRevert.adminPool.QueryRow(envRevert.ctx,
+		`SELECT count(*) FROM public.policy_versions WHERE org_id='acme' AND policy_hash=$1`, hashA).Scan(&versions); err != nil {
+		t.Fatal(err)
+	}
+	if versions != 2 {
+		t.Errorf("policy A projection rows = %d, want 2 (initial and reinstalled)", versions)
+	}
+	var seqA1, seqA2 int64
+	if err := envRevert.adminPool.QueryRow(envRevert.ctx, `
+		SELECT min(seq), max(seq) FROM public.policy_versions
+		WHERE org_id='acme' AND policy_hash=$1`, hashA).Scan(&seqA1, &seqA2); err != nil {
+		t.Fatal(err)
+	}
+	if seqA2 <= seqA1 {
+		t.Errorf("reinstalled policy A seq = %d, initial seq = %d; want distinct and newer", seqA2, seqA1)
+	}
+	resp, data = doReq(t, envRevert.ctx, envRevert.baseURL, reqOpts{
+		method: http.MethodGet, path: "/v1/policy",
+		headers: map[string]string{"Authorization": "Bearer " + envRevert.readToken},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("getPolicy after revert status=%d body=%s", resp.StatusCode, data)
+	}
+	var pv apigen.PolicyView
+	if err := json.Unmarshal(data, &pv); err != nil {
+		t.Fatal(err)
+	}
+	if pv.PolicyHash != hashA || pv.PolicySeq != seqA2 {
+		t.Errorf("policy view = hash %s seq %d, want hash %s seq %d", pv.PolicyHash, pv.PolicySeq, hashA, seqA2)
 	}
 }

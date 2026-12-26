@@ -40,8 +40,10 @@ export interface paths {
         /**
          * List PRs that have at least one decision
          * @description One item per (repo, PR) with at least one decision, using each PR's
-         *     latest decision (highest opened_seq), newest first. A PR that gets a
-         *     new decision during traversal moves to the front of the list.
+         *     latest decision (greatest effective order: the later of its
+         *     opened_seq and the newest policy.version seq for its policy hash, then
+         *     opened_seq), newest first. A PR that gets a new decision during
+         *     traversal moves to the front of the list.
          */
         get: operations["listPRs"];
         put?: never;
@@ -1405,7 +1407,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A page of PR summaries ordered by latest decision opened_seq, newest first. */
+            /** @description A page of PR summaries ordered by each PR's latest decision opened_seq, newest first. */
             200: {
                 headers: {
                     [name: string]: unknown;

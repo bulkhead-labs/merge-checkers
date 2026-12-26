@@ -161,11 +161,18 @@ func (q *Queries) GetDecisionByKey(ctx context.Context, arg GetDecisionByKeyPara
 }
 
 const getLatestDecisionForPR = `-- name: GetLatestDecisionForPR :one
-SELECT org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
-       class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq
-FROM public.decisions
-WHERE org_id = $1 AND lower(repo) = lower($2::text) AND pr = $3::bigint
-ORDER BY opened_seq DESC
+SELECT d.org_id, d.decision_id, d.repo, d.pr, d.head_sha, d.base_sha, d.policy_hash,
+       d.class, d.snapshot_seq, d.input_hash, d.opened_seq, d.outcome, d.complete,
+       d.valid, d.recorded_seq
+FROM public.decisions d
+WHERE d.org_id = $1 AND lower(d.repo) = lower($2::text) AND d.pr = $3::bigint
+ORDER BY GREATEST(d.opened_seq, COALESCE((
+            SELECT max(pe.seq) FROM public.events pe
+            WHERE pe.org_id = d.org_id AND pe.type = 'policy.version'
+              AND pe.subject = d.policy_hash
+        ), d.opened_seq)) DESC,
+        d.opened_seq DESC,
+        d.decision_id DESC
 LIMIT 1
 `
 
@@ -175,6 +182,10 @@ type GetLatestDecisionForPRParams struct {
 	Column3 int64
 }
 
+// The latest decision is the one with the greatest effective order: the later
+// of opened_seq and the newest policy.version seq for the decision's policy
+// hash. Reinstalling a historical policy hash makes its existing decision
+// current again without re-opening the same decision key.
 func (q *Queries) GetLatestDecisionForPR(ctx context.Context, arg GetLatestDecisionForPRParams) (Decision, error) {
 	row := q.db.QueryRow(ctx, getLatestDecisionForPR, arg.OrgID, arg.Column2, arg.Column3)
 	var i Decision
@@ -364,11 +375,18 @@ func (q *Queries) InsertVerdict(ctx context.Context, arg InsertVerdictParams) er
 }
 
 const listDecisionsForPR = `-- name: ListDecisionsForPR :many
-SELECT org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
-       class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq
-FROM public.decisions
-WHERE org_id = $1 AND lower(repo) = lower($2::text) AND pr = $3::bigint
-ORDER BY opened_seq DESC
+SELECT d.org_id, d.decision_id, d.repo, d.pr, d.head_sha, d.base_sha, d.policy_hash,
+       d.class, d.snapshot_seq, d.input_hash, d.opened_seq, d.outcome, d.complete,
+       d.valid, d.recorded_seq
+FROM public.decisions d
+WHERE d.org_id = $1 AND lower(d.repo) = lower($2::text) AND d.pr = $3::bigint
+ORDER BY GREATEST(d.opened_seq, COALESCE((
+            SELECT max(pe.seq) FROM public.events pe
+            WHERE pe.org_id = d.org_id AND pe.type = 'policy.version'
+              AND pe.subject = d.policy_hash
+        ), d.opened_seq)) DESC,
+        d.opened_seq DESC,
+        d.decision_id DESC
 LIMIT $4::int
 `
 
@@ -422,12 +440,20 @@ func (q *Queries) ListDecisionsForPR(ctx context.Context, arg ListDecisionsForPR
 
 const listLatestDecisionPerPRPage = `-- name: ListLatestDecisionPerPRPage :many
 WITH latest AS (
-    SELECT DISTINCT ON (repo, pr)
-        org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
-        class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq
-    FROM public.decisions
-    WHERE org_id = $1
-    ORDER BY repo, pr, opened_seq DESC
+    SELECT DISTINCT ON (d.repo, d.pr)
+        d.org_id, d.decision_id, d.repo, d.pr, d.head_sha, d.base_sha, d.policy_hash,
+        d.class, d.snapshot_seq, d.input_hash, d.opened_seq, d.outcome, d.complete,
+        d.valid, d.recorded_seq
+    FROM public.decisions d
+    WHERE d.org_id = $1
+    ORDER BY d.repo, d.pr,
+        GREATEST(d.opened_seq, COALESCE((
+            SELECT max(pe.seq) FROM public.events pe
+            WHERE pe.org_id = d.org_id AND pe.type = 'policy.version'
+              AND pe.subject = d.policy_hash
+        ), d.opened_seq)) DESC,
+        d.opened_seq DESC,
+        d.decision_id DESC
 )
 SELECT org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
        class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq
@@ -465,6 +491,9 @@ type ListLatestDecisionPerPRPageRow struct {
 	RecordedSeq pgtype.Int8
 }
 
+// A decision's effective order is the later of its opened_seq and the newest
+// policy.version seq for its policy hash, so reinstalling a historical policy
+// hash (A -> B -> A) makes the existing decision under A the latest one again.
 func (q *Queries) ListLatestDecisionPerPRPage(ctx context.Context, arg ListLatestDecisionPerPRPageParams) ([]ListLatestDecisionPerPRPageRow, error) {
 	rows, err := q.db.Query(ctx, listLatestDecisionPerPRPage,
 		arg.OrgID,

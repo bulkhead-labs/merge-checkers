@@ -72,11 +72,14 @@ same seq range (so this also works during `events.Replay`). A projected policy's
   the base policy; the writer, projector and verified loader all enforce this
   exact server clock rule. A configured change delay may exceed the 24-hour
   approval lifetime: approvals must be recorded before `expires`, and an
-  approved proposal still waits until `applies_at`. The server refuses a
-  `policy.change` whose `policy_hash` already exists anywhere in the org's
-  `policy.version` history (`409 invalid_state`), and an apply of a stored
-  proposal with an already-installed policy hash is a `precondition`
-  supersede, never a projection collision.
+  approved proposal still waits until `applies_at`. The server refuses only a
+  `policy.change` whose `policy_hash` equals the current policy
+  (`409 invalid_state`). A historical policy hash may be proposed and applied
+  again for operational rollback (A -> B -> A): apply appends a new
+  `policy.version` event with the same hash and a new seq, and the
+  rebuildable `policy_versions` projection is keyed by
+  `(org_id, policy_hash, seq)` (migration `00021_policy_versions_seq.sql`), so
+  the same hash recurs without a projection collision.
 - Projected into `proposals` with `action_body` (canonical JCS action bytes),
   `action_hash` (hex SHA-256), `digest` (base64url), `action_type`,
   `base_policy_hash`, `policy_hash` (new policy hash or empty),
@@ -126,9 +129,9 @@ same seq range (so this also works during `events.Replay`). A projected policy's
   `proposal.superseded` (`reason: "stale_base"`) for every other open proposal
   whose base policy hash differs, in one transaction under the org head lock.
   An apply failure rolls back all events and projections. A `policy.change`
-  whose new policy hash already exists in history, or whose new policy
-  `governance.admins` do not resolve to verified admin people, is superseded
-  with `reason: "precondition"` instead of failing the transaction.
+  whose new policy `governance.admins` do not resolve to verified admin
+  people is superseded with `reason: "precondition"` instead of failing the
+  transaction; reinstalling a historical policy hash is applied normally.
 - `person.add`'s signed `github_login` is a create-time uniqueness pre-check,
   display field and signed approval binding only: `Apply` creates an unlinked
   `person.added` (`person_id`, `roles`) because `person.github_linked` requires

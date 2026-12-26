@@ -42,7 +42,15 @@ boundary against a database writer.
 - Subject: the policy hash, `engine.HashPolicy(policy)`.
 - Payload: `{"policy": <engine.Policy>}`.
 - `engine.HashPolicy(policy)` must equal the subject. The current policy for
-  the org is the latest `policy.version` event. The policy document includes
+  the org is the latest `policy.version` event (highest `seq`). A historical
+  policy hash may be reinstalled (A -> B -> A): the same subject may appear
+  again at a new `seq`, and the policy is unchanged because its bytes are
+  named by the hash. Decisions and releases remain keyed by the policy hash,
+  so when an older hash becomes current again its existing decision is the
+  current one again (latest-decision reads rank by the later of
+  `opened_seq` and the newest `policy.version` seq for the decision's policy
+  hash); `policy_versions` keeps one row per `(org_id, policy_hash, seq)`.
+  The policy document includes
   checks, thresholds, release rules, optional `class_paths` (sensitive and
   privileged root-anchored path prefixes), optional `repos` (the gated
   repositories as `owner/name`), the optional `governance` block (#54/#58) and
@@ -235,7 +243,9 @@ rules as the facts above.
 - `decision.open` appends this event only when the latest `pr.input` was built
   for the current policy (the manifest blob's `policy_hash` matches the latest
   `policy.version` subject). A stale-policy input records nothing and is left
-  to the reconciler to re-ingest for open PRs.
+  to the reconciler to re-ingest for open PRs; the recovery sweep also selects
+  a latest `pr.input` whose manifest matches the current policy hash even when
+  its event predates the latest `policy.version` (a fast A -> B -> A rollback).
 
 ### `run.recorded`
 
@@ -433,13 +443,18 @@ is `held`.
 A repeated settle for facts whose latest `signer.settled` already matches the
 recomputed key, class, outcome, passes, conclusion and reasons, is at or after
 the latest `decision.recorded`, and has no later `signer.settled` on the same
-org, repository and head SHA under another decision returns that existing
-settlement (including `check_run_id`) without posting another check run or
-appending another `signer.settled` event. This makes retries and the periodic
-recovery sweep idempotent; after a crash between the check-run post and this
-append, no matching `signer.settled` exists and the retry posts again, and a
-later settlement for another decision on the same head still allows this
-decision to re-post its fail-closed conclusion. If the append fails after a
+org, repository and head SHA under another decision with a different policy
+hash returns that existing settlement (including `check_run_id`) without
+posting another check run or appending another `signer.settled` event. This
+makes retries and the periodic recovery sweep idempotent; after a crash
+between the check-run post and this append, no matching `signer.settled`
+exists and the retry posts again, and a later settlement for another decision
+on the same head under a different policy hash (a reinstated historical
+policy after rollback) still allows this decision to re-post its fail-closed
+conclusion. A later settlement under the same policy hash (two open PRs from
+one branch to different bases sharing a head SHA) is ignored so the head's
+check does not alternate; the shared-head last-writer-wins weakness is tracked
+in #187. If the append fails after a
 post succeeds (including the fail-closed failure post), the signer remembers
 that org, repository and head for the life of the process and skips this
 guard for that head until a post is recorded, so the next settle re-posts
