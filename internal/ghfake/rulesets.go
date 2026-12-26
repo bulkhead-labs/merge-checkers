@@ -211,6 +211,43 @@ func rulesetRulesJSON(rules []RulesetRule) []any {
 	return out
 }
 
+func (f *Fake) rulesetBaseJSON(rs *Ruleset, repo *Repo, base string) map[string]any {
+	var rsURL, htmlURL string
+	if rs.SourceType == "Organization" {
+		apiOrg := base + "/api/v3/orgs/" + escPath(rs.Source)
+		htmlOrg := base + "/" + escPath(rs.Source)
+		rsURL = apiOrg + "/rulesets/" + strconv.FormatInt(rs.ID, 10)
+		htmlURL = htmlOrg + "/rules/settings/" + strconv.FormatInt(rs.ID, 10)
+	} else {
+		apiRepo := base + "/api/v3/repos/" + escPath(repo.Owner, repo.Name)
+		htmlRepo := base + "/" + escPath(repo.Owner, repo.Name)
+		rsURL = apiRepo + "/rulesets/" + strconv.FormatInt(rs.ID, 10)
+		htmlURL = htmlRepo + "/rules/settings/" + strconv.FormatInt(rs.ID, 10)
+	}
+	return map[string]any{
+		"id":                      rs.ID,
+		"name":                    rs.Name,
+		"target":                  rs.Target,
+		"source_type":             rs.SourceType,
+		"source":                  rs.Source,
+		"enforcement":             rs.Enforcement,
+		"current_user_can_bypass": "never",
+		"node_id":                 nodeID("RRS", rs.ID),
+		"_links": map[string]any{
+			"self": map[string]any{"href": rsURL},
+			"html": map[string]any{"href": htmlURL},
+		},
+		"created_at": formatTime(rs.CreatedAt),
+		"updated_at": formatTime(rs.UpdatedAt),
+	}
+}
+
+// rulesetSummaryJSON matches GitHub's list endpoints, which omit conditions,
+// rules and bypass_actors.
+func (f *Fake) rulesetSummaryJSON(rs *Ruleset, repo *Repo, base string) map[string]any {
+	return f.rulesetBaseJSON(rs, repo, base)
+}
+
 func (f *Fake) rulesetJSON(rs *Ruleset, repo *Repo, base string, includeBypass bool) map[string]any {
 	actors := make([]any, 0, len(rs.BypassActors))
 	for _, a := range rs.BypassActors {
@@ -225,35 +262,8 @@ func (f *Fake) rulesetJSON(rs *Ruleset, repo *Repo, base string, includeBypass b
 		})
 	}
 	rules := rulesetRulesJSON(rs.Rules)
-	var rsURL, htmlURL string
-	if rs.SourceType == "Organization" {
-		apiOrg := base + "/api/v3/orgs/" + escPath(rs.Source)
-		htmlOrg := base + "/" + escPath(rs.Source)
-		rsURL = apiOrg + "/rulesets/" + strconv.FormatInt(rs.ID, 10)
-		htmlURL = htmlOrg + "/rules/settings/" + strconv.FormatInt(rs.ID, 10)
-	} else {
-		apiRepo := base + "/api/v3/repos/" + escPath(repo.Owner, repo.Name)
-		htmlRepo := base + "/" + escPath(repo.Owner, repo.Name)
-		rsURL = apiRepo + "/rulesets/" + strconv.FormatInt(rs.ID, 10)
-		htmlURL = htmlRepo + "/rules/settings/" + strconv.FormatInt(rs.ID, 10)
-	}
-	out := map[string]any{
-		"id":                      rs.ID,
-		"name":                    rs.Name,
-		"target":                  rs.Target,
-		"source_type":             rs.SourceType,
-		"source":                  rs.Source,
-		"enforcement":             rs.Enforcement,
-		"current_user_can_bypass": "never",
-		"node_id":                 nodeID("RRS", rs.ID),
-		"_links": map[string]any{
-			"self": map[string]any{"href": rsURL},
-			"html": map[string]any{"href": htmlURL},
-		},
-		"rules":      rules,
-		"created_at": formatTime(rs.CreatedAt),
-		"updated_at": formatTime(rs.UpdatedAt),
-	}
+	out := f.rulesetBaseJSON(rs, repo, base)
+	out["rules"] = rules
 	if includeBypass {
 		out["bypass_actors"] = actors
 	}
@@ -325,11 +335,7 @@ func (f *Fake) handleListRepoRulesets(rc *reqCtx) *apiError {
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	out := make([]any, 0, len(list))
 	for _, rs := range list {
-		includeBypass := f.canSeeRepoRulesetBypass(rc, repo)
-		if rs.Org != "" {
-			includeBypass = f.canSeeOrgRulesetBypass(rc, repo.Owner)
-		}
-		out = append(out, f.rulesetJSON(rs, repo, rc.base, includeBypass))
+		out = append(out, f.rulesetSummaryJSON(rs, repo, rc.base))
 	}
 	writeJSON(rc.w, http.StatusOK, out)
 	return nil
@@ -534,10 +540,9 @@ func (f *Fake) handleListOrgRulesets(rc *reqCtx) *apiError {
 	}
 	f.mu.Unlock()
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
-	includeBypass := f.canSeeOrgRulesetBypass(rc, org.Login)
 	out := make([]any, 0, len(list))
 	for _, rs := range list {
-		out = append(out, f.rulesetJSON(rs, nil, rc.base, includeBypass))
+		out = append(out, f.rulesetSummaryJSON(rs, nil, rc.base))
 	}
 	writeJSON(rc.w, http.StatusOK, out)
 	return nil

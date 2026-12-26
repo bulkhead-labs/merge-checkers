@@ -230,6 +230,8 @@ optional (v0.4), and a change made in git still needs keys.
   branch it covers has a per-branch ruleset. When any covered repository or
   branch (or wildcard pattern) is not replaced, `mc enforce` keeps the plain
   check, reports what is missing and exits open instead of dropping the gate.
+  It reads each ruleset's full detail and refuses to print a rewrite it cannot
+  read completely or that would narrow an existing ruleset's coverage.
   Run again, it re-reads GitHub and reports what is still open, new repos
   included.
 - **`mc doctor`** diagnoses the org, its teams and every repo and prints a

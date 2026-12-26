@@ -1,10 +1,13 @@
 package doctor_test
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/doctor"
+	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
 )
 
 func TestS18710_DoctorReportsOldPlainCheckAndMultiBranchRuleset(t *testing.T) {
@@ -78,4 +81,38 @@ func TestS18710_DoctorReportsOldPlainCheckAndMultiBranchRuleset(t *testing.T) {
 			t.Errorf("MC-D-002 missing for dev: %+v", rep.Findings)
 		}
 	})
+}
+
+func TestS18710_DoctorReadsRulesetDetailAndUnknownOnDetailFailure(t *testing.T) {
+	e := newDoctorTestEnv(t, "team", true)
+	e.createRepoRuleset(t, repoRulesetBody(e.app.ID, true, []any{}))
+	rep, _, _ := runDoc(t, e.client, e.tokens, e.repo, []string{"main"}, e.app.ID)
+	if f := reportFinding(t, rep, "MC-D-014"); f.Status != doctor.StatusOK {
+		t.Fatalf("healthy detail MC-D-014 = %+v, want ok", f)
+	}
+
+	// List succeeds with summaries (ghfake list shape) but detail reads fail:
+	// doctor must report unknown, never OK, for ruleset-derived probes.
+	inner := e.env.Fake.Handler()
+	wrapped := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v3/repos/acme/app/rulesets/") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"Resource not accessible by integration"}`))
+			return
+		}
+		inner.ServeHTTP(w, r)
+	}))
+	defer wrapped.Close()
+	client, err := gh.New(wrapped.URL+"/api/v3/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repUnknown, _, _ := runDoc(t, client, e.tokens, e.repo, []string{"main"}, e.app.ID)
+	for _, id := range []string{"MC-D-001", "MC-D-002", "MC-D-003", "MC-D-004", "MC-D-005", "MC-D-012", "MC-D-013", "MC-D-014"} {
+		f := reportFinding(t, repUnknown, id)
+		if f.Status != doctor.StatusUnknown {
+			t.Errorf("%s on detail failure = %+v, want unknown", id, f)
+		}
+	}
 }

@@ -279,7 +279,7 @@ func runEnforce(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			if finalScope == enforce.ScopeOrg && !orgRulesetsAttempted {
 				orgRulesetsAttempted = true
 				if list, _, err := ic.ListOrgRulesets(ctx, org.val); err == nil {
-					orgRulesets = list
+					orgRulesets = loadOrgRulesetDetails(ctx, ic, org.val, list)
 					orgRulesetsKnown = true
 				} else {
 					orgRulesetsErr = enforceReadGapReason(err)
@@ -297,7 +297,7 @@ func runEnforce(ctx context.Context, args []string, stdout, stderr io.Writer) in
 				freePrivate := enforce.ValidPlan(planText) && planText == enforce.PlanFree && facts.Private
 				if !freePrivate {
 					if list, _, err := ic.ListRepoRulesets(ctx, owner, name, true); err == nil {
-						facts.Rulesets = list
+						facts.Rulesets = loadRepoRulesetDetails(ctx, ic, owner, name, list)
 						facts.RulesetsKnown = true
 					} else {
 						facts.RulesetsErr = enforceReadGapReason(err)
@@ -382,6 +382,60 @@ func readEnforceHint(path string) (enforceAppHint, error) {
 		return enforceAppHint{}, errors.New("app_id is too large")
 	}
 	return hint, nil
+}
+
+// loadOrgRulesetDetails fetches GET /orgs/{org}/rulesets/{id} for each
+// summary from the list endpoint. A failed detail read keeps the summary with
+// a ReadGap reason so the planner fails closed instead of treating the missing
+// conditions/rules as empty.
+func loadOrgRulesetDetails(ctx context.Context, ic *gh.InstallationClient, org string, list []gh.Ruleset) []gh.Ruleset {
+	out := make([]gh.Ruleset, 0, len(list))
+	for _, rs := range list {
+		if rs.ID <= 0 {
+			rs.ReadGap = "ruleset summary has no id"
+			out = append(out, rs)
+			continue
+		}
+		detail, _, err := ic.GetOrgRuleset(ctx, org, rs.ID)
+		if err != nil {
+			rs.ReadGap = "detail read failed (" + enforceReadGapReason(err) + ")"
+			out = append(out, rs)
+			continue
+		}
+		out = append(out, detail)
+	}
+	return out
+}
+
+// loadRepoRulesetDetails fetches the detail endpoint for each applicable repo
+// ruleset summary (organization-sourced entries use the org detail route).
+func loadRepoRulesetDetails(ctx context.Context, ic *gh.InstallationClient, owner, name string, list []gh.Ruleset) []gh.Ruleset {
+	out := make([]gh.Ruleset, 0, len(list))
+	for _, rs := range list {
+		if rs.ID <= 0 {
+			rs.ReadGap = "ruleset summary has no id"
+			out = append(out, rs)
+			continue
+		}
+		var detail gh.Ruleset
+		var err error
+		if rs.SourceType == "Organization" || rs.SourceType == "Enterprise" {
+			detailOrg := rs.Source
+			if detailOrg == "" {
+				detailOrg = owner
+			}
+			detail, _, err = ic.GetOrgRuleset(ctx, detailOrg, rs.ID)
+		} else {
+			detail, _, err = ic.GetRepoRuleset(ctx, owner, name, rs.ID, false)
+		}
+		if err != nil {
+			rs.ReadGap = "detail read failed (" + enforceReadGapReason(err) + ")"
+			out = append(out, rs)
+			continue
+		}
+		out = append(out, detail)
+	}
+	return out
 }
 
 func enforceReadGapReason(err error) string {

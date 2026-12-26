@@ -100,6 +100,13 @@ func TestS18710_EnforceUpgradeOrderAndBlocksSharedHeadBypass(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for i := range rsList {
+		detail, _, err := ic.GetRepoRuleset(ctx, "acme", "app", rsList[i].ID, false)
+		if err != nil {
+			t.Fatalf("ruleset detail %d: %v", rsList[i].ID, err)
+		}
+		rsList[i] = detail
+	}
 	plan, err := enforce.Build(enforce.Request{
 		Org: "acme", Scope: enforce.ScopeRepo, AppID: app.ID,
 		Plan: enforce.PlanTeam, PlanKnown: true,
@@ -399,6 +406,138 @@ func TestS18710_EnforceLegacyUpgradeNeverDropsUncoveredPlainCheck(t *testing.T) 
 		findings := s187Findings(plan, enforce.FindingLegacyUncovered)
 		if len(findings) != 1 || !strings.Contains(findings[0].Evidence, "feature+x") {
 			t.Fatalf("MC-E-003 findings = %+v, want feature+x pattern", findings)
+		}
+	})
+
+	t.Run("summary-shaped legacy ruleset keeps plain check and prints no PUT", func(t *testing.T) {
+		existing := gh.Ruleset{
+			ID: 20, Name: "merge-checkers", Target: "branch", Enforcement: "active",
+			SourceType: "Organization", Source: "acme",
+			ConditionsAbsent: true, RulesAbsent: true,
+		}
+		plan, err := enforce.Build(enforce.Request{
+			Org: "acme", Scope: enforce.ScopeOrg, AppID: appID,
+			Plan: enforce.PlanTeam, PlanKnown: true,
+			OrgRulesetsKnown: true, OrgRulesets: []gh.Ruleset{existing},
+			Repos: []enforce.RepoFacts{repoFacts("app", "main", true, existing)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, cmd := range plan.Commands {
+			if cmd.Method == "PUT" {
+				t.Fatalf("legacy PUT emitted from summary-only ruleset: %+v", cmd)
+			}
+		}
+		findings := s187Findings(plan, enforce.FindingLegacyUncovered)
+		if len(findings) != 1 || !strings.Contains(findings[0].Evidence, "no PUT is printed") {
+			t.Fatalf("MC-E-003 findings = %+v, want summary read gap", findings)
+		}
+	})
+
+	t.Run("legacy ruleset missing repository_name or ref_name keeps plain check and prints no PUT", func(t *testing.T) {
+		cases := []struct {
+			name string
+			rs   gh.Ruleset
+		}{
+			{
+				name: "org missing repository_name",
+				rs: gh.Ruleset{
+					ID: 21, Name: "merge-checkers", Target: "branch", Enforcement: "active",
+					SourceType: "Organization", Source: "acme",
+					Conditions: gh.RulesetConditions{RefName: &gh.RefNameCondition{Include: []string{"~DEFAULT_BRANCH"}}},
+					Rules:      s187FullLegacyRules(appID),
+				},
+			},
+			{
+				name: "org missing ref_name",
+				rs: gh.Ruleset{
+					ID: 22, Name: "merge-checkers", Target: "branch", Enforcement: "active",
+					SourceType: "Organization", Source: "acme",
+					Conditions: gh.RulesetConditions{RepositoryName: &gh.RepositoryNameCondition{Include: []string{"app"}}},
+					Rules:      s187FullLegacyRules(appID),
+				},
+			},
+			{
+				name: "org repository_id unmodelled",
+				rs: gh.Ruleset{
+					ID: 23, Name: "merge-checkers", Target: "branch", Enforcement: "active",
+					SourceType: "Organization", Source: "acme",
+					Conditions:           gh.RulesetConditions{RefName: &gh.RefNameCondition{Include: []string{"~DEFAULT_BRANCH"}}},
+					Rules:                s187FullLegacyRules(appID),
+					UnmodelledConditions: []string{"repository_id"},
+				},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				plan, err := enforce.Build(enforce.Request{
+					Org: "acme", Scope: enforce.ScopeOrg, AppID: appID,
+					Plan: enforce.PlanTeam, PlanKnown: true,
+					OrgRulesetsKnown: true, OrgRulesets: []gh.Ruleset{tc.rs},
+					Repos: []enforce.RepoFacts{repoFacts("app", "main", true)},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, cmd := range plan.Commands {
+					if cmd.Method == "PUT" {
+						t.Fatalf("legacy PUT emitted from partial/unmodelled ruleset: %+v", cmd)
+					}
+				}
+				if len(s187Findings(plan, enforce.FindingLegacyUncovered)) != 1 {
+					t.Fatalf("findings = %+v, want MC-E-003", plan.Findings)
+				}
+			})
+		}
+	})
+
+	t.Run("existing branch ruleset summary or extra branch pattern prints no PUT", func(t *testing.T) {
+		cases := []struct {
+			name string
+			rs   gh.Ruleset
+		}{
+			{
+				name: "summary only",
+				rs: gh.Ruleset{
+					ID: 30, Name: "merge-checkers/main", Target: "branch", Enforcement: "active",
+					ConditionsAbsent: true, RulesAbsent: true, ReadGap: "detail read failed (HTTP 403)",
+				},
+			},
+			{
+				name: "extra branch pattern",
+				rs: gh.Ruleset{
+					ID: 31, Name: "merge-checkers/main", Target: "branch", Enforcement: "active",
+					Conditions: gh.RulesetConditions{RefName: &gh.RefNameCondition{Include: []string{"refs/heads/main", "refs/heads/release/*"}}},
+					Rules:      s187FullLegacyRules(appID),
+				},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				plan, err := enforce.Build(enforce.Request{
+					Org: "acme", Scope: enforce.ScopeRepo, AppID: appID,
+					Plan: enforce.PlanTeam, PlanKnown: true,
+					Repos: []enforce.RepoFacts{repoFacts("app", "main", true, tc.rs)},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, cmd := range plan.Commands {
+					if cmd.Method == "PUT" {
+						t.Fatalf("PUT emitted for unsafe existing branch ruleset: %+v", cmd)
+					}
+				}
+				if len(plan.Commands) != 0 {
+					t.Fatalf("commands = %+v, want none", plan.Commands)
+				}
+				if len(s187Findings(plan, enforce.FindingRulesetUpdating)) != 1 {
+					t.Fatalf("findings = %+v, want MC-E-002", plan.Findings)
+				}
+				if !plan.HasOpen() {
+					t.Fatal("unsafe existing branch ruleset must stay open")
+				}
+			})
 		}
 	})
 

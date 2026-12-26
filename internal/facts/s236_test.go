@@ -318,12 +318,14 @@ func TestS_236_1_E24RecordedPreA3LogReplaysUnchanged(t *testing.T) {
 			reasons = append(reasons, r.Code)
 		}
 		sort.Strings(reasons)
-		wantReasons := append([]string(nil), want.Reasons...)
-		sort.Strings(wantReasons)
-		if d.ID != want.DecisionID || gotOutcome != want.Outcome || d.Valid != want.Valid ||
-			d.Complete != want.Complete || d.Passes() != want.Passes || d.Released != want.Released ||
-			!reflect.DeepEqual(reasons, wantReasons) {
-			t.Errorf("decision %s = id %s outcome %s valid %v complete %v passes %v released %v reasons %v; want %+v",
+		// The pre-A3 fixture decisions predate #187's base_ref. Recorded
+		// events and release digests still replay unchanged above, but #187
+		// makes a legacy decision with an empty base_ref fail closed rather
+		// than remain a valid pass.
+		wantReasons := []string{"invalid_input"}
+		if d.ID != want.DecisionID || gotOutcome != "held" || d.Valid || d.Complete ||
+			d.Passes() || d.Released || !reflect.DeepEqual(reasons, wantReasons) {
+			t.Errorf("legacy pre-A3 decision %s = id %s outcome %s valid %v complete %v passes %v released %v reasons %v; want recorded id held invalid_input (recorded %+v)",
 				want.DecisionID, d.ID, gotOutcome, d.Valid, d.Complete, d.Passes(), d.Released, reasons, want)
 		}
 	}

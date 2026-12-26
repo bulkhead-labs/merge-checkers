@@ -122,17 +122,30 @@ type BypassActor struct {
 	BypassMode string
 }
 
-// Ruleset is one repository or organization ruleset.
+// Ruleset is one repository or organization ruleset. GitHub's list endpoints
+// return summaries without conditions, rules or bypass_actors; callers that
+// need the full object must fetch GET .../rulesets/{id}. ConditionsAbsent and
+// RulesAbsent record that the response omitted those fields, so a summary is
+// never mistaken for a ruleset with empty conditions or rules.
 type Ruleset struct {
-	ID           int64
-	Name         string
-	Target       string
-	SourceType   string
-	Source       string
-	Enforcement  string
-	BypassActors *[]BypassActor // nil when GitHub omitted bypass_actors (read gap)
-	Conditions   RulesetConditions
-	Rules        []Rule
+	ID                   int64
+	Name                 string
+	Target               string
+	SourceType           string
+	Source               string
+	Enforcement          string
+	BypassActors         *[]BypassActor // nil when GitHub omitted bypass_actors (read gap)
+	Conditions           RulesetConditions
+	Rules                []Rule
+	ConditionsAbsent     bool
+	RulesAbsent          bool
+	UnmodelledConditions []string // condition keys this model does not understand (e.g. repository_id)
+	ReadGap              string   // safe caller-supplied detail read failure reason
+}
+
+// FullyRead reports whether the response carried modelled conditions and rules.
+func (r Ruleset) FullyRead() bool {
+	return !r.ConditionsAbsent && !r.RulesAbsent && len(r.UnmodelledConditions) == 0
 }
 
 // BranchProtection is the subset of legacy branch protection doctor reads.
@@ -423,29 +436,15 @@ func decodeRequiredStatusChecks(raw json.RawMessage) (*RequiredStatusChecksParam
 
 func decodeRuleset(raw json.RawMessage) (Ruleset, error) {
 	var r struct {
-		ID           int64  `json:"id"`
-		Name         string `json:"name"`
-		Target       string `json:"target"`
-		SourceType   string `json:"source_type"`
-		Source       string `json:"source"`
-		Enforcement  string `json:"enforcement"`
-		BypassActors *[]struct {
-			ActorID    *int64 `json:"actor_id"`
-			ActorType  string `json:"actor_type"`
-			BypassMode string `json:"bypass_mode"`
-		} `json:"bypass_actors"`
-		Conditions *struct {
-			RefName *struct {
-				Include []string `json:"include"`
-				Exclude []string `json:"exclude"`
-			} `json:"ref_name"`
-			RepositoryName *struct {
-				Include   []string `json:"include"`
-				Exclude   []string `json:"exclude"`
-				Protected *bool    `json:"protected"`
-			} `json:"repository_name"`
-		} `json:"conditions"`
-		Rules []json.RawMessage `json:"rules"`
+		ID           int64           `json:"id"`
+		Name         string          `json:"name"`
+		Target       string          `json:"target"`
+		SourceType   string          `json:"source_type"`
+		Source       string          `json:"source"`
+		Enforcement  string          `json:"enforcement"`
+		BypassActors json.RawMessage `json:"bypass_actors"`
+		Conditions   json.RawMessage `json:"conditions"`
+		Rules        json.RawMessage `json:"rules"`
 	}
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return Ruleset{}, fmt.Errorf("github: decode ruleset: %w", err)
@@ -457,9 +456,17 @@ func decodeRuleset(raw json.RawMessage) (Ruleset, error) {
 		ID: r.ID, Name: r.Name, Target: r.Target, SourceType: r.SourceType,
 		Source: r.Source, Enforcement: r.Enforcement,
 	}
-	if r.BypassActors != nil {
-		list := make([]BypassActor, 0, len(*r.BypassActors))
-		for _, a := range *r.BypassActors {
+	if len(r.BypassActors) > 0 && string(r.BypassActors) != "null" {
+		var actors []struct {
+			ActorID    *int64 `json:"actor_id"`
+			ActorType  string `json:"actor_type"`
+			BypassMode string `json:"bypass_mode"`
+		}
+		if err := json.Unmarshal(r.BypassActors, &actors); err != nil {
+			return Ruleset{}, fmt.Errorf("github: decode bypass_actors: %w", err)
+		}
+		list := make([]BypassActor, 0, len(actors))
+		for _, a := range actors {
 			if a.ActorType == "" {
 				return Ruleset{}, errors.New("github: bypass actor has no type")
 			}
@@ -467,26 +474,71 @@ func decodeRuleset(raw json.RawMessage) (Ruleset, error) {
 		}
 		rs.BypassActors = &list
 	}
-	if r.Conditions != nil {
-		if r.Conditions.RefName != nil {
-			rs.Conditions.RefName = &RefNameCondition{
-				Include: append([]string(nil), r.Conditions.RefName.Include...),
-				Exclude: append([]string(nil), r.Conditions.RefName.Exclude...),
-			}
+	if len(r.Conditions) == 0 || string(r.Conditions) == "null" {
+		rs.ConditionsAbsent = true
+	} else {
+		var cond map[string]json.RawMessage
+		if err := json.Unmarshal(r.Conditions, &cond); err != nil {
+			return Ruleset{}, fmt.Errorf("github: decode conditions: %w", err)
 		}
-		if r.Conditions.RepositoryName != nil {
-			rs.Conditions.RepositoryName = &RepositoryNameCondition{
-				Include:   append([]string(nil), r.Conditions.RepositoryName.Include...),
-				Exclude:   append([]string(nil), r.Conditions.RepositoryName.Exclude...),
-				Protected: r.Conditions.RepositoryName.Protected,
+		keys := make([]string, 0, len(cond))
+		for k := range cond {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			val := cond[k]
+			switch k {
+			case "ref_name":
+				if len(val) == 0 || string(val) == "null" {
+					continue
+				}
+				var ref struct {
+					Include []string `json:"include"`
+					Exclude []string `json:"exclude"`
+				}
+				if err := json.Unmarshal(val, &ref); err != nil {
+					return Ruleset{}, fmt.Errorf("github: decode ref_name: %w", err)
+				}
+				rs.Conditions.RefName = &RefNameCondition{
+					Include: append([]string(nil), ref.Include...),
+					Exclude: append([]string(nil), ref.Exclude...),
+				}
+			case "repository_name":
+				if len(val) == 0 || string(val) == "null" {
+					continue
+				}
+				var rn struct {
+					Include   []string `json:"include"`
+					Exclude   []string `json:"exclude"`
+					Protected *bool    `json:"protected"`
+				}
+				if err := json.Unmarshal(val, &rn); err != nil {
+					return Ruleset{}, fmt.Errorf("github: decode repository_name: %w", err)
+				}
+				rs.Conditions.RepositoryName = &RepositoryNameCondition{
+					Include:   append([]string(nil), rn.Include...),
+					Exclude:   append([]string(nil), rn.Exclude...),
+					Protected: rn.Protected,
+				}
+			default:
+				rs.UnmodelledConditions = append(rs.UnmodelledConditions, k)
 			}
 		}
 	}
-	rules, err := decodeRules(r.Rules)
-	if err != nil {
-		return Ruleset{}, err
+	if len(r.Rules) == 0 || string(r.Rules) == "null" {
+		rs.RulesAbsent = true
+	} else {
+		var rawRules []json.RawMessage
+		if err := json.Unmarshal(r.Rules, &rawRules); err != nil {
+			return Ruleset{}, fmt.Errorf("github: decode rules: %w", err)
+		}
+		rules, err := decodeRules(rawRules)
+		if err != nil {
+			return Ruleset{}, err
+		}
+		rs.Rules = rules
 	}
-	rs.Rules = rules
 	return rs, nil
 }
 
@@ -605,6 +657,58 @@ func (c *InstallationClient) ListOrgRulesets(ctx context.Context, org string) ([
 	}
 	path := fmt.Sprintf("orgs/%s/rulesets", queryEscape(org))
 	return paginate(ctx, c.client, c.token, path, nil, decodeRuleset)
+}
+
+// GetRepoRuleset reads GET /repos/{owner}/{repo}/rulesets/{ruleset_id}: the
+// full ruleset including conditions, rules and bypass_actors.
+func (c *InstallationClient) GetRepoRuleset(ctx context.Context, owner, repo string, id int64, includesParents bool) (Ruleset, Rate, error) {
+	if owner == "" || repo == "" {
+		return Ruleset{}, Rate{}, errors.New("github: owner and repo are required")
+	}
+	if id <= 0 {
+		return Ruleset{}, Rate{}, errors.New("github: positive ruleset id is required")
+	}
+	if c == nil || c.client == nil || len(c.token) == 0 {
+		return Ruleset{}, Rate{}, errors.New("github: nil installation client")
+	}
+	path := fmt.Sprintf("repos/%s/%s/rulesets/%d", queryEscape(owner), queryEscape(repo), id)
+	var q map[string]string
+	if includesParents {
+		q = map[string]string{"includes_parents": "true"}
+	}
+	resp, err := c.request(ctx, http.MethodGet, path, q, nil, "")
+	if err != nil {
+		return Ruleset{}, respRate(resp), err
+	}
+	rs, err := decodeRuleset(resp.Body)
+	if err != nil {
+		return Ruleset{}, resp.Rate, err
+	}
+	return rs, resp.Rate, nil
+}
+
+// GetOrgRuleset reads GET /orgs/{org}/rulesets/{ruleset_id}: the full ruleset
+// including conditions and rules (bypass_actors are present only when readable).
+func (c *InstallationClient) GetOrgRuleset(ctx context.Context, org string, id int64) (Ruleset, Rate, error) {
+	if org == "" {
+		return Ruleset{}, Rate{}, errors.New("github: org is required")
+	}
+	if id <= 0 {
+		return Ruleset{}, Rate{}, errors.New("github: positive ruleset id is required")
+	}
+	if c == nil || c.client == nil || len(c.token) == 0 {
+		return Ruleset{}, Rate{}, errors.New("github: nil installation client")
+	}
+	path := fmt.Sprintf("orgs/%s/rulesets/%d", queryEscape(org), id)
+	resp, err := c.request(ctx, http.MethodGet, path, nil, nil, "")
+	if err != nil {
+		return Ruleset{}, respRate(resp), err
+	}
+	rs, err := decodeRuleset(resp.Body)
+	if err != nil {
+		return Ruleset{}, resp.Rate, err
+	}
+	return rs, resp.Rate, nil
 }
 
 func decodeRule(raw json.RawMessage) (Rule, error) {

@@ -33,15 +33,24 @@ func TestS_128_ReadLayerParsesAndCaps(t *testing.T) {
 			t.Errorf("includes_parents = %q, want true", r.URL.Query().Get("includes_parents"))
 		}
 		w.Header().Set("Content-Type", "application/json")
+		// Real GitHub list summaries omit conditions, rules and bypass_actors.
 		_, _ = w.Write([]byte(`[
-			{"id":1,"name":"repo","target":"branch","source_type":"Repository","source":"acme/app","enforcement":"active",
+			{"id":1,"name":"repo","target":"branch","source_type":"Repository","source":"acme/app","enforcement":"active"},
+			{"id":2,"name":"org","target":"branch","source_type":"Organization","source":"acme","enforcement":"active"}
+		]`))
+	})
+	mux.HandleFunc("/repos/acme/app/rulesets/1", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":1,"name":"repo","target":"branch","source_type":"Repository","source":"acme/app","enforcement":"active",
 			 "bypass_actors":[],
 			 "conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"]}},
-			 "rules":[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"merge-checkers","integration_id":42}],"strict_required_status_checks_policy":false}}]},
-			{"id":2,"name":"org","target":"branch","source_type":"Organization","source":"acme","enforcement":"active",
+			 "rules":[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"merge-checkers","integration_id":42}],"strict_required_status_checks_policy":false}}]}`))
+	})
+	mux.HandleFunc("/orgs/acme/rulesets/2", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":2,"name":"org","target":"branch","source_type":"Organization","source":"acme","enforcement":"active",
 			 "conditions":{"ref_name":{"include":["~ALL"]},"repository_name":{"include":["~ALL"]}},
-			 "rules":[{"type":"deletion"}]}
-		]`))
+			 "rules":[{"type":"deletion"}]}`))
 	})
 	mux.HandleFunc("/repos/acme/app/rules/branches/main", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -81,18 +90,40 @@ func TestS_128_ReadLayerParsesAndCaps(t *testing.T) {
 	if err != nil || len(rulesets) != 2 {
 		t.Fatalf("ListRepoRulesets = %+v err=%v", rulesets, err)
 	}
-	if rulesets[0].BypassActors == nil || len(*rulesets[0].BypassActors) != 0 {
-		t.Errorf("repo bypass actors = %v, want present empty", rulesets[0].BypassActors)
+	for i, rs := range rulesets {
+		if !rs.ConditionsAbsent || !rs.RulesAbsent || rs.FullyRead() {
+			t.Errorf("list summary[%d] = %+v, want conditions/rules marked absent", i, rs)
+		}
+		if rs.BypassActors != nil {
+			t.Errorf("list summary[%d] bypass actors = %v, want nil (omitted)", i, rs.BypassActors)
+		}
 	}
-	if rulesets[1].BypassActors != nil {
-		t.Errorf("org bypass actors = %v, want nil (omitted)", rulesets[1].BypassActors)
+	repoRS, _, err := ic.GetRepoRuleset(ctx, "acme", "app", 1, false)
+	if err != nil || !repoRS.FullyRead() {
+		t.Fatalf("GetRepoRuleset = %+v err=%v", repoRS, err)
 	}
-	if len(rulesets[0].Rules) != 3 || rulesets[0].Rules[2].RequiredChecks == nil || len(rulesets[0].Rules[2].RequiredChecks.Checks) != 1 {
-		t.Fatalf("rules decoded = %+v", rulesets[0].Rules)
+	if repoRS.BypassActors == nil || len(*repoRS.BypassActors) != 0 {
+		t.Errorf("repo bypass actors = %v, want present empty", repoRS.BypassActors)
 	}
-	check := rulesets[0].Rules[2].RequiredChecks.Checks[0]
+	if len(repoRS.Rules) != 3 || repoRS.Rules[2].RequiredChecks == nil || len(repoRS.Rules[2].RequiredChecks.Checks) != 1 {
+		t.Fatalf("rules decoded = %+v", repoRS.Rules)
+	}
+	check := repoRS.Rules[2].RequiredChecks.Checks[0]
 	if check.Context != "merge-checkers" || check.IntegrationID == nil || *check.IntegrationID != 42 {
 		t.Errorf("required check = %+v", check)
+	}
+	orgRS, _, err := ic.GetOrgRuleset(ctx, "acme", 2)
+	if err != nil || !orgRS.FullyRead() {
+		t.Fatalf("GetOrgRuleset = %+v err=%v", orgRS, err)
+	}
+	if orgRS.BypassActors != nil {
+		t.Errorf("org bypass actors = %v, want nil (omitted)", orgRS.BypassActors)
+	}
+	if orgRS.Conditions.RefName == nil || len(orgRS.Conditions.RefName.Include) != 1 || orgRS.Conditions.RefName.Include[0] != "~ALL" {
+		t.Errorf("org conditions = %+v", orgRS.Conditions)
+	}
+	if orgRS.Conditions.RepositoryName == nil || len(orgRS.Conditions.RepositoryName.Include) != 1 || orgRS.Conditions.RepositoryName.Include[0] != "~ALL" {
+		t.Errorf("org repository conditions = %+v", orgRS.Conditions.RepositoryName)
 	}
 	rules, _, err := ic.GetBranchRules(ctx, "acme", "app", "main")
 	if err != nil || len(rules) != 1 || rules[0].RequiredChecks == nil {
@@ -302,6 +333,50 @@ func TestS_128_ReadLayerErrorsAndPaginationGuards(t *testing.T) {
 			t.Fatalf("paginated = %+v err=%v", list, err)
 		}
 	})
+}
+
+func TestS_128_RulesetUnmodelledConditionsAndDetailErrors(t *testing.T) {
+	ctx := context.Background()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/orgs/acme/rulesets/5", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":5,"name":"by-id","target":"branch","source_type":"Organization","source":"acme","enforcement":"active",
+			"conditions":{"ref_name":{"include":["~ALL"]},"repository_id":{"repository_ids":[7,8]}},
+			"rules":[{"type":"deletion"}]}`))
+	})
+	mux.HandleFunc("/repos/acme/app/rulesets/6", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	client, err := gh.New(srv.URL+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ic, err := client.InstallationClient("tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs, _, err := ic.GetOrgRuleset(ctx, "acme", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rs.ConditionsAbsent || rs.RulesAbsent {
+		t.Errorf("detail flagged absent: %+v", rs)
+	}
+	if rs.FullyRead() {
+		t.Errorf("repository_id condition treated as fully modelled: %+v", rs)
+	}
+	if len(rs.UnmodelledConditions) != 1 || rs.UnmodelledConditions[0] != "repository_id" {
+		t.Errorf("unmodelled conditions = %v, want [repository_id]", rs.UnmodelledConditions)
+	}
+	if _, _, err := ic.GetRepoRuleset(ctx, "acme", "app", 6, false); !gh.IsNotFound(err) {
+		t.Errorf("detail 404 err = %v, want not found", err)
+	}
+	if _, _, err := ic.GetOrgRuleset(ctx, "acme", 0); err == nil {
+		t.Error("GetOrgRuleset accepted id 0")
+	}
 }
 
 func nextPageURL(r *http.Request, page int) string {

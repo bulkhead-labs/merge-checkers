@@ -217,7 +217,34 @@ func Run(ctx context.Context, req Request) (Report, error) {
 	var rulesets []gh.Ruleset
 	var rulesetsErr error
 	if repoErr == nil {
-		rulesets, _, rulesetsErr = installation.ListRepoRulesets(ctx, owner, name, true)
+		list, _, listErr := installation.ListRepoRulesets(ctx, owner, name, true)
+		if listErr != nil {
+			rulesetsErr = listErr
+		} else {
+			rulesets = make([]gh.Ruleset, 0, len(list))
+			for _, rs := range list {
+				var detail gh.Ruleset
+				var detailErr error
+				if rs.SourceType == "Organization" || rs.SourceType == "Enterprise" {
+					detailOrg := rs.Source
+					if detailOrg == "" {
+						detailOrg = req.Org
+					}
+					detail, _, detailErr = installation.GetOrgRuleset(ctx, detailOrg, rs.ID)
+				} else {
+					detail, _, detailErr = installation.GetRepoRuleset(ctx, owner, name, rs.ID, false)
+				}
+				if detailErr == nil && !detail.FullyRead() {
+					detailErr = errRulesetDetailIncomplete
+				}
+				if detailErr != nil {
+					rulesets = nil
+					rulesetsErr = detailErr
+					break
+				}
+				rulesets = append(rulesets, detail)
+			}
+		}
 	}
 
 	if len(branches) == 0 {
@@ -864,12 +891,17 @@ func globMatch(pattern, value string) bool {
 	return err == nil && ok
 }
 
+var errRulesetDetailIncomplete = errors.New("ruleset detail is incomplete or uses an unmodelled condition")
+
 func readGapReason(err error) string {
 	if err == nil {
 		return ""
 	}
 	if errors.Is(err, gh.ErrResponseTooLarge) {
 		return "response exceeded size limit"
+	}
+	if errors.Is(err, errRulesetDetailIncomplete) {
+		return err.Error()
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "request timed out"

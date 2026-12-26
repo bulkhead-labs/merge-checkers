@@ -469,6 +469,23 @@ func Build(req Request) (Plan, error) {
 	addBranchRuleset := func(target, scopeName, repoKey string, existing *gh.Ruleset, branch string, orgScope bool, targetRepos []string) error {
 		context := checkname.ContextFor(branch)
 		ruleSet[context] = true
+		if existing != nil {
+			if problem := branchRulesetProblem(*existing, orgScope, branch); problem != "" {
+				addNote("existing ruleset " + context + " cannot be safely updated (" + problem + "); no PUT printed")
+				addFinding(Finding{
+					ID:       FindingRulesetUpdating,
+					Scope:    scopeName,
+					Target:   target,
+					Severity: SeverityHigh,
+					Status:   StatusFinding,
+					Evidence: fmt.Sprintf("existing ruleset %s cannot be safely updated (%s); refusing to print a PUT that could drop unrelated checks or coverage", context, problem),
+					Expected: "existing per-branch ruleset details and conditions are fully readable and can be preserved in a rewrite",
+					Fix:      "fix the ruleset read gap or review and update the ruleset in the GitHub UI, then re-run mc enforce",
+				})
+				addAction(repoKey, StateUnknown, "ruleset "+context+" cannot be safely updated ("+problem+"); no PUT printed")
+				return nil
+			}
+		}
 		body, err := buildBranchBody(existing, req.AppID, orgScope, targetRepos, branch)
 		if err != nil {
 			return err
@@ -557,7 +574,22 @@ func Build(req Request) (Plan, error) {
 		if existing.ID <= 0 {
 			return nil
 		}
-		dropGate := true
+		if problem := legacyConditionProblem(existing, orgScope); problem != "" {
+			addFinding(Finding{
+				ID:       FindingLegacyUncovered,
+				Scope:    scopeName,
+				Target:   target,
+				Severity: SeverityHigh,
+				Status:   StatusFinding,
+				Evidence: fmt.Sprintf("legacy ruleset %s cannot be safely rewritten (%s); the plain %s check is kept and no PUT is printed", name, problem, CheckContext),
+				Expected: fmt.Sprintf("legacy ruleset %s details, conditions and rules are fully readable before any rewrite", name),
+				Fix:      "fix the ruleset read gap or review and update the legacy ruleset in the GitHub UI, then re-run mc enforce",
+			})
+			addNote("legacy ruleset " + name + " cannot be safely rewritten (" + problem + "); no PUT printed and the plain " + CheckContext + " check is kept")
+			addAction(repoKey, StateUnknown, "legacy ruleset details unavailable or conditions not fully modelled; plain check kept (no PUT)")
+			return nil
+		}
+		dropGate := false
 		var uncovered []string
 		if legacyHasGateCheck(existing) {
 			repoName := ""
@@ -1003,6 +1035,86 @@ func buildBranchBody(existing *gh.Ruleset, appID int64, orgScope bool, targetRep
 		return nil, fmt.Errorf("enforce: encode ruleset body: %w", err)
 	}
 	return data, nil
+}
+
+func rulesetReadProblem(rs gh.Ruleset) string {
+	if rs.ReadGap != "" {
+		return rs.ReadGap
+	}
+	if !rs.FullyRead() {
+		var parts []string
+		if rs.ConditionsAbsent {
+			parts = append(parts, "conditions missing (list summary only)")
+		}
+		if rs.RulesAbsent {
+			parts = append(parts, "rules missing (list summary only)")
+		}
+		if len(rs.UnmodelledConditions) > 0 {
+			parts = append(parts, "unmodelled condition(s): "+strings.Join(rs.UnmodelledConditions, ", "))
+		}
+		return strings.Join(parts, "; ")
+	}
+	return ""
+}
+
+// legacyConditionProblem reports why a legacy ruleset cannot be safely
+// rewritten with only the fields modelled here. An absent/empty ref_name or
+// repository_name include would otherwise be narrowed to this run's branches
+// or repositories.
+func legacyConditionProblem(existing gh.Ruleset, orgScope bool) string {
+	if problem := rulesetReadProblem(existing); problem != "" {
+		return problem
+	}
+	if existing.Conditions.RefName == nil {
+		return "ref_name condition is missing"
+	}
+	if len(existing.Conditions.RefName.Include) == 0 {
+		return "ref_name include is empty"
+	}
+	if orgScope {
+		if existing.Conditions.RepositoryName == nil {
+			return "repository_name condition is missing"
+		}
+		if len(existing.Conditions.RepositoryName.Include) == 0 {
+			return "repository_name include is empty"
+		}
+	}
+	return ""
+}
+
+// branchRulesetProblem reports why an existing per-branch ruleset cannot be
+// safely rewritten. Extra branch patterns or unmodelled repository targeting
+// would be silently narrowed by the exact-ref PUT body.
+func branchRulesetProblem(existing gh.Ruleset, orgScope bool, branch string) string {
+	if problem := rulesetReadProblem(existing); problem != "" {
+		return problem
+	}
+	if existing.Conditions.RefName == nil {
+		return "ref_name condition is missing"
+	}
+	if len(existing.Conditions.RefName.Include) == 0 {
+		return "ref_name include is empty"
+	}
+	want := "refs/heads/" + branch
+	for _, p := range existing.Conditions.RefName.Include {
+		if p != want {
+			return fmt.Sprintf("ref_name includes %q beyond exact ref %s; rewriting would narrow branch coverage", p, want)
+		}
+	}
+	if orgScope {
+		if existing.Conditions.RepositoryName == nil {
+			return "repository_name condition is missing"
+		}
+		if len(existing.Conditions.RepositoryName.Include) == 0 {
+			return "repository_name include is empty"
+		}
+		for _, p := range existing.Conditions.RepositoryName.Include {
+			if !ValidOrg(p) {
+				return fmt.Sprintf("repository_name includes %q which cannot be preserved; rewriting would narrow repository coverage", p)
+			}
+		}
+	}
+	return ""
 }
 
 func legacyHasGateCheck(existing gh.Ruleset) bool {

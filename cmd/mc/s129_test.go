@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -816,7 +817,7 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 		s127AssertNoTokenLeak(t, rec, out, errOut)
 	})
 
-	t.Run("single-target run on existing org ruleset preserves ~DEFAULT_BRANCH and other targets", func(t *testing.T) {
+	t.Run("single-target run on existing org ruleset with ~DEFAULT_BRANCH fails closed with no PUT", func(t *testing.T) {
 		env, app, rec, token := s127SetupCLI(t, "team", true)
 		env.CreateRepo(t, "acme", "other", true)
 		env.Push(t, "alice", "acme", "other", "main", map[string]any{"README.md": "other\n"}, "base")
@@ -836,45 +837,28 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 			t.Fatalf("seed ruleset id: %v %s", err, resp)
 		}
 
-		// Single-target run for acme/app must preserve ~DEFAULT_BRANCH and the
-		// existing target other rather than replacing them with refs/heads/main.
+		// A single-target run for acme/app cannot keep ~DEFAULT_BRANCH when
+		// rewriting merge-checkers/main as an exact-ref ruleset, and narrowing
+		// it would drop the other repository/branches it covers, so mc enforce
+		// prints no PUT.
 		code, out, errOut := s129Run(t, "--org", "acme", "acme/app")
 		if code != 1 || errOut != "" {
 			t.Fatalf("single-target enforce = code %d stderr %q stdout %s", code, errOut, out)
 		}
-		cmds := s129ParseCommands(t, out)
-		if len(cmds) != 1 || cmds[0].Method != "PUT" || cmds[0].Path != "/orgs/acme/rulesets/"+strconv.FormatInt(created.ID, 10) {
-			t.Fatalf("single-target commands = %+v\n%s", cmds, out)
+		if cmds := s129ParseCommands(t, out); len(cmds) != 0 {
+			t.Fatalf("single-target commands = %+v, want none\n%s", cmds, out)
 		}
-		var body struct {
-			Conditions struct {
-				RefName struct {
-					Include []string `json:"include"`
-				} `json:"ref_name"`
-				RepositoryName struct {
-					Include []string `json:"include"`
-				} `json:"repository_name"`
-			} `json:"conditions"`
+		if !strings.Contains(out, "[MC-E-002]") || !strings.Contains(out, "cannot be safely updated") || !strings.Contains(out, "~DEFAULT_BRANCH") {
+			t.Errorf("single-target output missing fail-closed finding:\n%s", out)
 		}
-		if err := json.Unmarshal([]byte(cmds[0].Body), &body); err != nil {
-			t.Fatal(err)
+		// The existing ruleset was left unchanged and still covers other@dev.
+		status, resp = s129HTTP(t, env, "GET", "/orgs/acme/rulesets/"+strconv.FormatInt(created.ID, 10), token, nil)
+		if status != http.StatusOK || !strings.Contains(string(resp), `"~DEFAULT_BRANCH"`) {
+			t.Errorf("existing ruleset changed: %d %s", status, resp)
 		}
-		if len(body.Conditions.RefName.Include) != 1 || body.Conditions.RefName.Include[0] != "refs/heads/main" {
-			t.Errorf("ref include = %v, want exact [refs/heads/main]", body.Conditions.RefName.Include)
-		}
-		if len(body.Conditions.RepositoryName.Include) != 2 || body.Conditions.RepositoryName.Include[0] != "app" || body.Conditions.RepositoryName.Include[1] != "other" {
-			t.Errorf("repo include = %v, want [app other]", body.Conditions.RepositoryName.Include)
-		}
-		s129Apply(t, env, token, cmds[0])
-
-		// other is still covered by the org ruleset via ~DEFAULT_BRANCH.
 		status, resp = s129HTTP(t, env, "GET", "/repos/acme/other/rules/branches/main", token, nil)
 		if status != http.StatusOK || !strings.Contains(string(resp), `"context":"merge-checkers/main"`) {
-			t.Errorf("other lost protection after single-target run: %d %s", status, resp)
-		}
-		code, out, errOut = s129Run(t, "--org", "acme", "acme/app")
-		if code != 1 || errOut != "" || len(s129ParseCommands(t, out)) != 0 || strings.Contains(out, "MC-E-002") {
-			t.Errorf("single-target rerun = code %d stderr %q stdout %s", code, errOut, out)
+			t.Errorf("other@main lost protection after refused rewrite: %d %s", status, resp)
 		}
 		s127AssertNoTokenLeak(t, rec, out, errOut)
 	})
@@ -934,6 +918,96 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 		}
 		s127AssertNoTokenLeak(t, rec, out, errOut)
 	})
+}
+
+func TestS_187_EnforceCLIReadsRulesetDetailAndFailsClosedOnSummary(t *testing.T) {
+	env, app, rec, token := s127SetupCLI(t, "team", true)
+	legacyBody := map[string]any{
+		"name": "merge-checkers", "target": "branch", "enforcement": "active",
+		"bypass_actors": []any{},
+		"conditions": map[string]any{
+			"ref_name":        map[string]any{"include": []string{"~DEFAULT_BRANCH"}},
+			"repository_name": map[string]any{"include": []string{"app"}},
+		},
+		"rules": []any{
+			map[string]any{"type": "deletion"},
+			map[string]any{"type": "non_fast_forward"},
+			map[string]any{"type": "required_status_checks", "parameters": map[string]any{
+				"required_status_checks":               []any{map[string]any{"context": "merge-checkers", "integration_id": app.ID}},
+				"strict_required_status_checks_policy": false,
+			}},
+		},
+	}
+	data, _ := json.Marshal(legacyBody)
+	status, resp := s129HTTP(t, env, "POST", "/orgs/acme/rulesets", token, data)
+	if status != http.StatusCreated {
+		t.Fatalf("seed legacy org ruleset = %d %s", status, resp)
+	}
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(resp, &created); err != nil || created.ID <= 0 {
+		t.Fatalf("seed ruleset id: %v %s", err, resp)
+	}
+
+	// The fake now matches real GitHub: its list endpoint returns summaries
+	// without conditions, rules or bypass_actors.
+	status, resp = s129HTTP(t, env, "GET", "/orgs/acme/rulesets", token, nil)
+	if status != http.StatusOK || strings.Contains(string(resp), `"conditions"`) ||
+		strings.Contains(string(resp), `"rules"`) || strings.Contains(string(resp), `"bypass_actors"`) {
+		t.Fatalf("ghfake list shape = %d %s", status, resp)
+	}
+
+	// With the detail read available, enforce fetches each ruleset detail and
+	// can safely print the full-drop legacy PUT after the per-branch POST.
+	code, out, errOut := s129Run(t, "--org", "acme", "--ruleset-scope", "org", "acme/app")
+	if code != 1 || errOut != "" {
+		t.Fatalf("detail enforce = code %d stderr %q stdout %s", code, errOut, out)
+	}
+	cmds := s129ParseCommands(t, out)
+	if len(cmds) != 2 || cmds[0].Method != "POST" || cmds[0].Path != "/orgs/acme/rulesets" ||
+		cmds[1].Method != "PUT" || cmds[1].Path != "/orgs/acme/rulesets/"+strconv.FormatInt(created.ID, 10) {
+		t.Fatalf("detail commands = %+v\n%s", cmds, out)
+	}
+	if strings.Contains(cmds[1].Body, `"context":"merge-checkers"`) || !strings.Contains(cmds[1].Body, `"type":"non_fast_forward"`) {
+		t.Errorf("full-detail legacy PUT body = %s", cmds[1].Body)
+	}
+	if strings.Contains(out, "[MC-E-003]") {
+		t.Errorf("covered legacy upgrade unexpectedly reported MC-E-003:\n%s", out)
+	}
+	s127AssertNoTokenLeak(t, rec, out, errOut)
+
+	// Now the list endpoint still succeeds with summaries but the detail
+	// endpoint fails. enforce must fail closed: only the per-branch POST is
+	// printed, no legacy PUT, and MC-E-003 keeps the plain check.
+	inner := env.Fake.Handler()
+	blocked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v3/orgs/acme/rulesets/") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"Resource not accessible by integration"}`))
+			return
+		}
+		inner.ServeHTTP(w, r)
+	}))
+	defer blocked.Close()
+	t.Setenv("MC_GITHUB_API_URL", blocked.URL+"/api/v3/")
+
+	code, out, errOut = s129Run(t, "--org", "acme", "--ruleset-scope", "org", "acme/app")
+	if code != 1 || errOut != "" {
+		t.Fatalf("blocked-detail enforce = code %d stderr %q stdout %s", code, errOut, out)
+	}
+	cmds = s129ParseCommands(t, out)
+	if len(cmds) != 1 || cmds[0].Method != "POST" || cmds[0].Path != "/orgs/acme/rulesets" {
+		t.Fatalf("blocked-detail commands = %+v, want only per-branch POST\n%s", cmds, out)
+	}
+	if strings.Contains(out, "gh api --method PUT") {
+		t.Fatalf("blocked detail printed a legacy PUT:\n%s", out)
+	}
+	if !strings.Contains(out, "[MC-E-003]") || !strings.Contains(out, "no PUT is printed") || !strings.Contains(out, "detail read failed") || !strings.Contains(out, "HTTP 403") {
+		t.Errorf("blocked-detail output missing fail-closed finding/read gap:\n%s", out)
+	}
+	s127AssertNoTokenLeak(t, rec, out, errOut)
 }
 
 func s129GateBody(appID int64, conditions map[string]any, bypass []any) map[string]any {

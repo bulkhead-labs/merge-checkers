@@ -379,7 +379,7 @@ func TestS18710_UnencodableBaseBranchStaysHeldWithReasonAndDoesNotLoopSettle(t *
 		t.Fatalf("create long base branch: rejected=%v err=%v out=%s", out.Rejected, out.Err, out.Output)
 	}
 	head := e.fake.Push(t, "alice", "acme", "app", "feature-long", map[string]any{"docs/a.md": "a\n"}, "docs")
-	pr := e.fake.CreatePR(t, "alice", "acme", "app", "long base branch", "", "feature-long", longBase)
+	_ = e.fake.CreatePR(t, "alice", "acme", "app", "long base branch", "", "feature-long", longBase)
 
 	var id string
 	evs := e.waitEvents("long base decision recorded", func(evs []eventRow) bool {
@@ -445,5 +445,4 @@ func TestS18710_UnencodableBaseBranchStaysHeldWithReasonAndDoesNotLoopSettle(t *
 	if got := len(e.decisionEventsByID(id)); got == 0 {
 		t.Fatal("missing decision events")
 	}
-	_ = pr
 }

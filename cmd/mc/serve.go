@@ -197,6 +197,7 @@ func loadAppSecrets(s settings.Settings) (appSecrets, error) {
 
 type signerSettler struct {
 	client *signer.Client
+	logger *slog.Logger
 }
 
 func (s signerSettler) Settle(ctx context.Context, req flow.SettleTarget) error {
@@ -222,7 +223,22 @@ func (s signerSettler) Settle(ctx context.Context, req flow.SettleTarget) error 
 	// as a check name) would just exhaust River attempts and loop through the
 	// recovery sweep. The decision already records base_ref_unencodable so the
 	// PR stays blocked with a visible reason.
-	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusBadRequest || apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusConflict) {
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusBadRequest {
+		logger := s.logger
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.Warn("signer settle refused as terminal",
+			"status", apiErr.Status,
+			"code", apiErr.Code,
+			"repo", req.Repo,
+			"pr", req.PR,
+			"base_ref", req.BaseRef,
+			"decision_id", req.DecisionID,
+		)
+		return nil
+	}
+	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusConflict) {
 		return nil
 	}
 	return err
@@ -340,7 +356,7 @@ func runServeRole(ctx context.Context, s settings.Settings, stdout, stderr io.Wr
 		Producer: producer,
 		Log:      log,
 		Blobs:    blobs,
-		Settler:  signerSettler{client: signerClient},
+		Settler:  signerSettler{client: signerClient, logger: logger},
 	})
 	if err != nil {
 		return err

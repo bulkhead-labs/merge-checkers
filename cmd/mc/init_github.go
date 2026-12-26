@@ -1111,6 +1111,25 @@ func discoverInitBranches(ctx context.Context, tokens initDoctorTokens, installa
 	}
 	if rulesets, _, err := ic.ListRepoRulesets(ctx, owner, name, true); err == nil {
 		for _, rs := range rulesets {
+			if !rs.FullyRead() && rs.ID > 0 {
+				if rs.SourceType == "Organization" || rs.SourceType == "Enterprise" {
+					detailOrg := rs.Source
+					if detailOrg == "" {
+						detailOrg = owner
+					}
+					detail, _, detailErr := ic.GetOrgRuleset(ctx, detailOrg, rs.ID)
+					if detailErr != nil {
+						continue
+					}
+					rs = detail
+				} else {
+					detail, _, detailErr := ic.GetRepoRuleset(ctx, owner, name, rs.ID, false)
+					if detailErr != nil {
+						continue
+					}
+					rs = detail
+				}
+			}
 			if rs.Conditions.RefName == nil {
 				continue
 			}
