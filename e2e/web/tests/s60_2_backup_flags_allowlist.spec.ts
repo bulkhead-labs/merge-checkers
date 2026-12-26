@@ -13,12 +13,12 @@ import {
   approveReleaseSuccess,
   assertMergeAllowed,
   assertMergeRefused,
+  createEnrollmentInvite,
   enrollKey,
   newHuman,
   openHeldPR,
   openReleaseRequest,
   preflightUI,
-  requestInvite,
   signIn,
   startRelease,
 } from "./support/ui";
@@ -53,10 +53,12 @@ test("S-60-2 backup-flag policies and AAGUID allowlist", async ({ browser }) => 
     });
     await approveProposal(hardware, setupPolicy);
 
-    const inviteURL = await requestInvite(hardware, {
-      target_login: "alice",
-      approved_login: "alice",
+    const aliceSecond = await createProposal({
+      type: "key.enroll",
+      person_login: "alice",
     });
+    await approveProposal(hardware, aliceSecond);
+    const inviteURL = await createEnrollmentInvite(hardware, aliceSecond);
     await enrollKey(passkey, inviteURL, "alice", "Synced passkey");
     await signIn(passkey, "alice");
 

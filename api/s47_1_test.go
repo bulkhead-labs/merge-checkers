@@ -363,10 +363,14 @@ func TestS_47_1_SpecDefinesM2OperationsCredentialsAndErrors(t *testing.T) {
 	}
 	gov := s471Schema(t, root, "PolicyGovernance")
 	govProps, _ := gov["properties"].(map[string]any)
-	for _, name := range []string{"admins", "admin_quorum", "enrollment_delay_seconds", "change_delay_seconds"} {
+	for _, name := range []string{"admins", "admin_quorum", "enrollment_delay_seconds", "change_delay_seconds", "person_add_rounds"} {
 		if _, ok := govProps[name]; !ok {
 			t.Errorf("PolicyGovernance missing %s", name)
 		}
+	}
+	rounds := s471Property(t, gov, "person_add_rounds")
+	if rounds["type"] != "integer" || fmt.Sprint(rounds["minimum"]) != "1" || fmt.Sprint(rounds["maximum"]) != "2" {
+		t.Errorf("PolicyGovernance.person_add_rounds = %v, want integer 1..2", rounds)
 	}
 
 	// ProposalAction is the signed response union discriminated by action.
@@ -408,14 +412,15 @@ func TestS_47_1_SpecDefinesM2OperationsCredentialsAndErrors(t *testing.T) {
 	// facts.ValidateProposalAction exactly: six common fields plus type fields.
 	commonSigned := []string{"action", "org", "base_policy_hash", "applies_at", "nonce", "expires"}
 	signedCases := []struct {
-		schema     string
-		action     string
-		typeFields []string
+		schema         string
+		action         string
+		typeFields     []string
+		optionalFields []string
 	}{
-		{"PolicyChangeAction", "policy.change", []string{"policy_hash"}},
-		{"PersonAddAction", "person.add", []string{"github_login", "roles"}},
-		{"KeyEnrollAction", "key.enroll", []string{"person_id"}},
-		{"KeyRevokeAction", "key.revoke", []string{"credential_id"}},
+		{"PolicyChangeAction", "policy.change", []string{"policy_hash"}, nil},
+		{"PersonAddAction", "person.add", []string{"github_login", "roles"}, []string{"first_key"}},
+		{"KeyEnrollAction", "key.enroll", []string{"person_id"}, nil},
+		{"KeyRevokeAction", "key.revoke", []string{"credential_id"}, nil},
 	}
 	patternCasesSigned := []struct {
 		schema, prop, want string
@@ -443,6 +448,7 @@ func TestS_47_1_SpecDefinesM2OperationsCredentialsAndErrors(t *testing.T) {
 		}
 		props, _ := branch["properties"].(map[string]any)
 		wantProps := append(append([]string{}, commonSigned...), tc.typeFields...)
+		wantProps = append(wantProps, tc.optionalFields...)
 		sort.Strings(wantProps)
 		var gotProps []string
 		for prop := range props {
@@ -485,6 +491,9 @@ func TestS_47_1_SpecDefinesM2OperationsCredentialsAndErrors(t *testing.T) {
 	personAdd := s471Schema(t, root, "PersonAddAction")
 	if s471Property(t, personAdd, "github_login")["type"] != "string" {
 		t.Errorf("PersonAddAction.github_login type = %v, want string", s471Property(t, personAdd, "github_login")["type"])
+	}
+	if s471Property(t, personAdd, "first_key")["type"] != "boolean" {
+		t.Errorf("PersonAddAction.first_key type = %v, want boolean", s471Property(t, personAdd, "first_key")["type"])
 	}
 	roles := s471Property(t, personAdd, "roles")
 	if roles["type"] != "array" || fmt.Sprint(roles["minItems"]) != "1" || roles["uniqueItems"] != true {

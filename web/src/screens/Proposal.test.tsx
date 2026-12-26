@@ -236,6 +236,11 @@ describe("S-59-1 proposal approval screen", () => {
       "github_login",
       "roles",
     ]);
+    expect(
+      proposalActionRows(
+        personAddAction({ github_login: "bob", roles: ["member"], first_key: true }),
+      ),
+    ).toContainEqual({ label: "first_key", value: "true", mono: true });
     expect(proposalActionRows(keyEnrollAction()).map((r) => r.label)).toContain("person_id");
     expect(
       proposalActionRows(keyRevokeAction({ credential_id: "CredA" })).map((r) => r.label),
@@ -431,8 +436,35 @@ describe("S-126-3 proposal enrollment invite action", () => {
     expect(visible).toContain("Create enrollment invite");
     expect(visible).toContain("shown once");
     expect(visible).toContain("never stored or logged");
-    expect(visible).toContain("expires after 15 minutes");
+    expect(visible).toContain("expires in 15 minutes");
+    expect(visible).toContain("The link works once");
+    expect(visible).toContain("new key.enroll approval is needed");
     expect(visible).not.toContain(`data-testid="${TEST_IDS.proposalInvitePanel}"`);
+
+    const firstKeyProposal = proposal({
+      status: "applied",
+      action: personAddAction({ github_login: "bob", roles: ["member"], first_key: true }),
+    });
+    const firstKeyHTML = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: firstKeyProposal }}
+        session={SESSION}
+        onCreateInvite={() => undefined}
+      />,
+    );
+    expect(firstKeyHTML).toContain(`data-testid="${TEST_IDS.proposalInviteCreateButton}"`);
+    expect(firstKeyHTML).toContain("Create enrollment invite");
+    expect(firstKeyHTML).toContain("Includes first key: yes, one invite link");
+    expect(firstKeyHTML).toContain("This applied person proposal includes one first-key enrollment invite");
+
+    const oldPersonAdd = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: proposal({ status: "applied", action: personAddAction() }) }}
+        session={SESSION}
+        onCreateInvite={() => undefined}
+      />,
+    );
+    expect(oldPersonAdd).not.toContain(TEST_IDS.proposalInviteCreateButton);
 
     const cases: Array<{ label: string; item: Proposal; withHandler: boolean }> = [
       { label: "pending key.enroll", item: proposal({ status: "pending" }), withHandler: true },

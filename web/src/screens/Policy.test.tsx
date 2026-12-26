@@ -73,6 +73,7 @@ function policyView(overrides: Partial<PolicyView> = {}): PolicyView {
         admin_quorum: 1,
         enrollment_delay_seconds: 3600,
         change_delay_seconds: 0,
+        person_add_rounds: 2,
       },
       models: {
         m: {
@@ -195,6 +196,8 @@ describe("S-125-2 policy read view", () => {
     expect(html).toContain(PERSON_ALICE);
     expect(html).toContain("3600s");
     expect(html).toContain("0s (no delay)");
+    expect(html).toContain("Approval rounds to add someone");
+    expect(html).toContain("2 rounds");
     expect(html).toContain("None (no AAGUID allowlist)");
     expect(html).toContain("Default (3600s / 1h)");
     expect(html).toContain("Allow synced passkeys");

@@ -434,12 +434,18 @@ func TestS_126_1_HTTPCreateEnrollInvite(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || decodeS58Proposal(t, data).Status != apigen.ProposalStatusApplied {
 		t.Fatalf("approve person.add status=%d body=%s", resp.StatusCode, data)
 	}
+	// The applied person.add carries default one-round first_key, so its
+	// signed login authorizes one first-key invite.
 	resp, data = s126HInvite(t, env, adminCookie, s126HInviteBody(personAdd.ProposalId), nil)
-	if resp.StatusCode != http.StatusConflict {
-		t.Fatalf("wrong action status=%d body=%s, want 409", resp.StatusCode, data)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("person.add first_key invite status=%d body=%s, want 201", resp.StatusCode, data)
 	}
-	if p := decodeProblemBody(t, resp, data); p.Code != apigen.ProblemCodeInvalidState {
-		t.Errorf("wrong action problem = %+v", p)
+	var firstInv apigen.EnrollmentInvite
+	if err := json.Unmarshal(data, &firstInv); err != nil {
+		t.Fatal(err)
+	}
+	if firstInv.Person.GithubLogin != "erin" || firstInv.Person.PersonId == "" {
+		t.Errorf("person.add first_key invite person = %+v, want erin", firstInv.Person)
 	}
 	unlinkedProp := s126HApplyKeyEnroll(t, env, unlinked.personID)
 	resp, data = s126HInvite(t, env, adminCookie, s126HInviteBody(unlinkedProp.ProposalId), nil)

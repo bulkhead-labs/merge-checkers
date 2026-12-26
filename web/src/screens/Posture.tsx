@@ -314,6 +314,10 @@ function LoadedPosture({ view }: { view: PolicyView }) {
               value: rawSeconds(governance?.enrollment_delay_seconds),
             },
             { label: "Change delay", value: rawSeconds(governance?.change_delay_seconds) },
+            {
+              label: "Approval rounds to add someone",
+              value: rawNumber(governance?.person_add_rounds),
+            },
           ]}
         />
       </section>

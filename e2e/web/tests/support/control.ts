@@ -5,32 +5,6 @@
 // headers on these loopback requests; errors never echo headers, the token or
 // raw response bodies.
 
-export interface PrepareInviteBody {
-  target_login?: string;
-  target_person_id?: string;
-  approved_login?: string;
-}
-
-export interface PrepareInviteResponse {
-  challenge_id: string;
-  challenge: string;
-  rp_id: string;
-}
-
-export interface InviteAssertion {
-  credential_id: string;
-  authenticator_data: string;
-  client_data_json: string;
-  signature: string;
-  user_handle?: string;
-}
-
-export interface FinishInviteResponse {
-  invite_url: string;
-  invite_id: string;
-  expires_at: string;
-}
-
 export interface PolicyChangeProposalBody {
   type: "policy.change";
   repos?: string[];
@@ -45,6 +19,7 @@ export interface PolicyChangeProposalBody {
   governance_admins?: string[];
   governance_admin_quorum?: number;
   pad_advisory_checks?: number;
+  person_add_rounds?: number;
 }
 
 export interface PersonAddProposalBody {
@@ -53,7 +28,15 @@ export interface PersonAddProposalBody {
   roles: string[];
 }
 
-export type ProposalBody = PolicyChangeProposalBody | PersonAddProposalBody;
+export interface KeyEnrollProposalBody {
+  type: "key.enroll";
+  person_login: string;
+}
+
+export type ProposalBody =
+  | PolicyChangeProposalBody
+  | PersonAddProposalBody
+  | KeyEnrollProposalBody;
 
 export interface ProposalAction {
   action: string;
@@ -65,6 +48,7 @@ export interface ProposalAction {
   policy_hash?: string;
   github_login?: string;
   roles?: string[];
+  first_key?: boolean;
   person_id?: string;
   credential_id?: string;
   [key: string]: unknown;
@@ -231,17 +215,6 @@ export async function control<T>(
 
 export function getBootstrapInvite(): Promise<{ invite_url: string }> {
   return control<{ invite_url: string }>("/bootstrap-invite");
-}
-
-export function prepareInvite(body: PrepareInviteBody): Promise<PrepareInviteResponse> {
-  return control<PrepareInviteResponse>("/invite/prepare", body);
-}
-
-export function finishInvite(body: {
-  challenge_id: string;
-  assertion: InviteAssertion;
-}): Promise<FinishInviteResponse> {
-  return control<FinishInviteResponse>("/invite/finish", body);
 }
 
 export function createProposal(body: ProposalBody): Promise<ProposalResponse> {

@@ -61,6 +61,9 @@ func (s *Service) Redeem(ctx context.Context, inviteToken string) (apigen.Enroll
 	if err != nil {
 		return apigen.EnrollRedeemResponse{}, err
 	}
+	if _, _, err := verifyInviteProposal(ctx, tx, inv); err != nil {
+		return apigen.EnrollRedeemResponse{}, err
+	}
 	added, link, err := loadPersonFacts(ctx, tx, inv.OrgID, inv.PersonID)
 	if err != nil {
 		return apigen.EnrollRedeemResponse{}, err
@@ -200,6 +203,24 @@ func (s *Service) FinishEnroll(ctx context.Context, in RegisterInput) (apigen.En
 		return apigen.EnrollRegisterResponse{}, err
 	}
 	q := queries.New(readTx)
+	invProposal, hasProposal, err := verifyInviteProposal(ctx, readTx, inv)
+	if err != nil {
+		_ = readTx.Rollback(context.Background())
+		return apigen.EnrollRegisterResponse{}, err
+	}
+	if hasProposal && invProposal.Action.Action == "person.add" {
+		hasCred, cerr := q.PersonHasCredential(ctx, queries.PersonHasCredentialParams{
+			OrgID: inv.OrgID, PersonID: inv.PersonID,
+		})
+		if cerr != nil {
+			_ = readTx.Rollback(context.Background())
+			return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: check person credentials: %w", cerr)
+		}
+		if hasCred {
+			_ = readTx.Rollback(context.Background())
+			return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: person already enrolled a key", ErrConflict)
+		}
+	}
 	chRow, err := q.GetEnrollChallenge(ctx, queries.GetEnrollChallengeParams{OrgID: inv.OrgID, ChallengeID: in.ChallengeID})
 	if err != nil {
 		_ = readTx.Rollback(context.Background())
@@ -264,7 +285,22 @@ func (s *Service) FinishEnroll(ctx context.Context, in RegisterInput) (apigen.En
 		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: reload invite: %w", err)
 	}
 	if invRow.OrgID != inv.OrgID || invRow.InviteID != inv.InviteID || invRow.ConsumedAt.Valid || !invRow.ExpiresAt.After(at) {
-		return apigen.EnrollRegisterResponse{}, ErrUnauthenticated
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: invite not active", ErrInviteUnavailable)
+	}
+	writeProposal, writeHasProposal, err := verifyInviteProposal(ctx, tx, invRow)
+	if err != nil {
+		return apigen.EnrollRegisterResponse{}, err
+	}
+	if writeHasProposal && writeProposal.Action.Action == "person.add" {
+		hasCred, cerr := qw.PersonHasCredential(ctx, queries.PersonHasCredentialParams{
+			OrgID: invRow.OrgID, PersonID: invRow.PersonID,
+		})
+		if cerr != nil {
+			return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: check person credentials: %w", cerr)
+		}
+		if hasCred {
+			return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: person already enrolled a key", ErrConflict)
+		}
 	}
 	chNow, err := qw.GetEnrollChallenge(ctx, queries.GetEnrollChallengeParams{OrgID: inv.OrgID, ChallengeID: in.ChallengeID})
 	if err != nil {
@@ -283,7 +319,7 @@ func (s *Service) FinishEnroll(ctx context.Context, in RegisterInput) (apigen.En
 		return apigen.EnrollRegisterResponse{}, ErrUnauthenticated
 	}
 	// Re-check the person is still linked inside the write transaction.
-	added, link, err = loadPersonFacts(ctx, tx, inv.OrgID, inv.PersonID)
+	added, link, err = loadPersonFacts(ctx, tx, invRow.OrgID, invRow.PersonID)
 	if err != nil {
 		return apigen.EnrollRegisterResponse{}, err
 	}

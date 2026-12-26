@@ -565,16 +565,24 @@ paths:
       summary: Create a one-time enrollment invite
       description: |
         Session-only. Mints one short-lived, one-time enrollment invite for a
-        verified, applied `key.enroll` proposal. The caller must be the
-        proposal's target person or an effective admin of its base policy; the
-        target person must be GitHub-linked (an unlinked target is 409
-        invalid_state). One proposal authorizes exactly one invite: a repeat
-        request is 409 invalid_state and creates no second row or URL. The
-        invite URL is returned once and carries the token in the fragment,
-        never in a path, query, error, event or log; only the SHA-256 token
-        hash is stored. No events are appended. A tampered proposal, approval,
-        projection or fact fails closed with 500 chain_invalid. No bearer token
-        can create an invite.
+        verified, applied proposal. Two proposal kinds are accepted:
+        an applied `key.enroll` proposal (the caller must be the target person
+        or an effective admin of its base policy; the login is the linked
+        login, or for an unlinked target the login approved by their applied
+        `person.add`), or an applied `person.add` proposal with signed
+        `first_key: true` (the caller must be an effective admin, the current
+        policy must still use one approval round
+        `governance.person_add_rounds`, the person must never have enrolled a
+        key including revoked ones, and the login is the signed login or the
+        linked login when already linked). Any failed condition is 409
+        invalid_state, and a `person.add` without `first_key` is also 409.
+        One proposal authorizes exactly one invite: a repeat request is 409
+        invalid_state and creates no second row or URL. The invite URL is
+        returned once and carries the token in the fragment, never in a path,
+        query, error, event or log; only the SHA-256 token hash is stored. No
+        events are appended. A tampered proposal, approval, projection or fact
+        fails closed with 500 chain_invalid. No bearer token can create an
+        invite.
       security:
         - session: []
       parameters:
@@ -950,7 +958,13 @@ paths:
         It stays pending until approvals from distinct admin people record
         fresh WebAuthn assertions; a bearer token can start a proposal but
         never approve it. The base policy hash gates application: a stale base
-        refuses approval with 409 invalid_state.
+        refuses approval with 409 invalid_state. For `person.add`, the server
+        adds `first_key: true` to the signed action when the base policy uses
+        one approval round (`governance.person_add_rounds` omitted or 1), which
+        authorizes one first-key enrollment invite; sending `first_key` in the
+        request is refused as an unknown field. A duplicate GitHub login
+        (linked or approved for someone waiting to link, ignoring case) is
+        409 conflict.
       security:
         - bearer: [propose]
         - session: []
@@ -1958,6 +1972,7 @@ components:
           pattern: '^per_[0-9a-f]{32}$'
         github_login:
           type: string
+          description: The linked GitHub login, or for an enrollment invite target the approved login until the person links.
     Person:
       type: object
       description: A person in the org with their linked GitHub identity and roles.
@@ -2175,7 +2190,7 @@ components:
           $ref: '#/components/schemas/Person'
     EnrollInviteCreateRequest:
       type: object
-      description: Create an enrollment invite for an approved key.enroll proposal.
+      description: Create an enrollment invite for an applied key.enroll or person.add (with first_key) proposal.
       required:
         - proposal_id
       properties:
@@ -2700,10 +2715,13 @@ components:
       type: object
       description: |
         Optional governance block per the M2 decisions (#46): admins,
-        admin quorum and the configurable enrollment change delays. Omitted
-        fields or zero values disable the delay / let implementation defaults
-        and #58 tune them. The person who starts a change counts towards
-        admin_quorum like any other effective admin.
+        admin quorum, the configurable enrollment and change delays and the
+        number of approval rounds to add someone. Omitted fields use defaults
+        (enrollment delay 24h, change delay 0, person_add_rounds 1); an
+        explicit 0 disables a delay and admin_quorum 0 means all effective
+        admins. The person who starts a change counts towards admin_quorum
+        like any other effective admin. person_add_rounds must be 1 or 2 when
+        present.
       properties:
         admins:
           type: array
@@ -2719,6 +2737,11 @@ components:
         change_delay_seconds:
           type: integer
           minimum: 0
+        person_add_rounds:
+          type: integer
+          minimum: 1
+          maximum: 2
+          description: Approval rounds to add someone; 1 (omitted default) covers the person, roles and one first-key invite, 2 requires a separate key.enroll proposal.
     PolicyDocument:
       type: object
       description: Mirrors engine.Policy JSON plus the optional governance block.
@@ -2857,6 +2880,14 @@ components:
           uniqueItems: true
           items:
             $ref: '#/components/schemas/PersonRole'
+        first_key:
+          type: boolean
+          description: |
+            Server-set for a person.add under a base policy whose
+            governance.person_add_rounds is 1 (the default): one approval round
+            covers the person, roles and one first-key enrollment invite.
+            Omitted on older proposals and when the base policy requires 2
+            rounds; an explicit false is refused.
     KeyEnrollAction:
       type: object
       required:

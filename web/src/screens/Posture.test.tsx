@@ -64,6 +64,7 @@ function policyView(overrides: Partial<PolicyView> = {}): PolicyView {
         admin_quorum: 2,
         enrollment_delay_seconds: 3600,
         change_delay_seconds: 0,
+        person_add_rounds: 2,
       },
       models: {
         "z-model": {
@@ -169,6 +170,8 @@ describe("S-124-2 Posture screen", () => {
     expect(html).toContain("Admin quorum");
     expect(html).toContain("3600s");
     expect(html).toContain("0s");
+    expect(html).toContain("Approval rounds to add someone");
+    expect(html).toContain("2");
 
     // Model cards sorted by key, with provider/model/host/key name but never a key value.
     const modelsSection = html.slice(html.indexOf(`data-testid="${TEST_IDS.postureModels}"`));

@@ -61,3 +61,9 @@ SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, l
 FROM public.persons
 WHERE org_id = $1 AND removed_seq IS NULL
 ORDER BY person_id;
+
+-- name: PersonHasCredential :one
+SELECT EXISTS (
+    SELECT 1 FROM public.credentials
+    WHERE org_id = $1 AND person_id = $2
+)::boolean AS has_credential;

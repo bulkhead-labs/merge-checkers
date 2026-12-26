@@ -167,9 +167,9 @@ func TestS_126_MintInviteTxProposalBindingAndRules(t *testing.T) {
 		t.Errorf("nil tx = %v, want ErrInternal", err)
 	}
 
-	// The token redeems through the existing service path.
+	// The unbound token redeems through the existing service path.
 	svc := enroll.NewService(w.app, enroll.Options{Now: w.clock.Now, InviteTTL: enroll.DefaultInviteTTL})
-	rawToken, err := decodeInviteToken(issued.URL)
+	rawToken, err := decodeInviteToken(unbound.URL)
 	if err != nil {
 		t.Fatal(err)
 	}

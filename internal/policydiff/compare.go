@@ -1048,6 +1048,27 @@ func compareGovernance(base, next engine.Policy) []Change {
 			fmt.Sprintf("change change delay (effective %ds to %ds)", changeOld, changeNew),
 			changeRawOld, changeRawNew, eff, false))
 	}
+
+	roundsOld, roundsNew := base.AddRounds(), next.AddRounds()
+	roundsRawOld, roundsRawNew := "(omitted)", "(omitted)"
+	if bg != nil && bg.PersonAddRounds != nil {
+		roundsRawOld = intStr(int64(*bg.PersonAddRounds))
+	}
+	if ng != nil && ng.PersonAddRounds != nil {
+		roundsRawNew = intStr(int64(*ng.PersonAddRounds))
+	}
+	if roundsRawOld != roundsRawNew || roundsOld != roundsNew {
+		eff := EffectNeutral
+		switch {
+		case roundsNew > roundsOld:
+			eff = EffectTightening
+		case roundsNew < roundsOld:
+			eff = EffectLoosening
+		}
+		out = append(out, change("governance.person_add_rounds", "governance",
+			fmt.Sprintf("change approval rounds to add someone (effective %d to %d)", roundsOld, roundsNew),
+			roundsRawOld, roundsRawNew, eff, false))
+	}
 	return out
 }
 

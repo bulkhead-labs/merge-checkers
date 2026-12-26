@@ -337,7 +337,7 @@ func TestS_58_1_ServiceProposalResponseActionShape(t *testing.T) {
 			name:       "person.add",
 			action:     "person.add",
 			req:        proposals.ActionRequest{Type: "person.add", GitHubLogin: "bob", Roles: []string{"member"}},
-			typeFields: []string{"github_login", "roles"},
+			typeFields: []string{"github_login", "roles", "first_key"},
 		},
 		{
 			name:       "key.enroll",

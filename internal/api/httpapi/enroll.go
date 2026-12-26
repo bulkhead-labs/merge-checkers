@@ -63,10 +63,22 @@ func rawJSONString(raw json.RawMessage) (string, bool) {
 	return s, true
 }
 
+const (
+	enrollWrongAccountMessage    = "This isn't the GitHub account the invite was made for. Switch accounts and try again."
+	enrollLinkUnavailableMessage = "This link has expired, was already used or isn't valid. Ask an admin for a new link."
+	enrollSignInFailedMessage    = "GitHub sign-in didn't finish. Open the invite link again. If it still fails, ask for a new one."
+)
+
 func writeEnrollError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, enroll.ErrInvalidParameter):
 		writeProblem(w, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter, "invalid request parameter")
+	case errors.Is(err, enroll.ErrWrongGitHubAccount):
+		writeProblem(w, http.StatusForbidden, apigen.ProblemCodeForbidden, enrollWrongAccountMessage)
+	case errors.Is(err, enroll.ErrInviteUnavailable):
+		writeProblem(w, http.StatusUnauthorized, apigen.ProblemCodeUnauthenticated, enrollLinkUnavailableMessage)
+	case errors.Is(err, enroll.ErrGitHubSignInFailed):
+		writeProblem(w, http.StatusUnauthorized, apigen.ProblemCodeUnauthenticated, enrollSignInFailedMessage)
 	case errors.Is(err, enroll.ErrUnauthenticated):
 		writeProblem(w, http.StatusUnauthorized, apigen.ProblemCodeUnauthenticated, "authentication required")
 	case errors.Is(err, enroll.ErrForbidden):
@@ -175,7 +187,7 @@ func (s *Server) FinishEnrollGitHubLink(w http.ResponseWriter, r *http.Request, 
 	}
 	cookie, ok := readOAuthCookie(r)
 	if !ok {
-		writeProblem(w, http.StatusUnauthorized, apigen.ProblemCodeUnauthenticated, "OAuth state cookie is missing or malformed")
+		writeProblem(w, http.StatusUnauthorized, apigen.ProblemCodeUnauthenticated, enrollSignInFailedMessage)
 		return
 	}
 	person, err := s.enroll.FinishGitHubLink(r.Context(), token, code, state, cookie)

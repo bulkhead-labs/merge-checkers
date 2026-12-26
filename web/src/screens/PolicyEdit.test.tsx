@@ -62,6 +62,7 @@ function policy(): PolicyDocument {
       admin_quorum: 1,
       enrollment_delay_seconds: 3600,
       change_delay_seconds: 0,
+      person_add_rounds: 2,
     },
     models: {
       m: {

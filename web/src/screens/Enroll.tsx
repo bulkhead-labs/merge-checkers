@@ -48,8 +48,23 @@ export interface EnrollScreenProps {
   onRetryRedeem?: () => void;
 }
 
-const INVALID_MESSAGE =
-  "This enrollment link is missing, expired, or returned an invalid invite. Ask an admin for a fresh invite.";
+export const ENROLL_WRONG_ACCOUNT_MESSAGE =
+  "This isn't the GitHub account the invite was made for. Switch accounts and try again.";
+export const ENROLL_LINK_UNAVAILABLE_MESSAGE =
+  "This link has expired, was already used or isn't valid. Ask an admin for a new link.";
+export const ENROLL_SIGNIN_FAILED_MESSAGE =
+  "GitHub sign-in didn't finish. Open the invite link again. If it still fails, ask for a new one.";
+
+const INVALID_MESSAGE = ENROLL_LINK_UNAVAILABLE_MESSAGE;
+
+function inviteErrorMessage(flowErr: { status?: number; message: string }): string {
+  if (flowErr.status === 401) {
+    return flowErr.message === ENROLL_SIGNIN_FAILED_MESSAGE
+      ? ENROLL_SIGNIN_FAILED_MESSAGE
+      : INVALID_MESSAGE;
+  }
+  return flowErr.message;
+}
 
 export function EnrollScreen({
   view,
@@ -356,7 +371,7 @@ export function EnrollPage({
       callbackStartedRef.current = true;
       setState({
         token: currentToken,
-        stage: { kind: "github", error: "GitHub did not return a complete link response. Try again.", busy: false },
+        stage: { kind: "github", error: ENROLL_SIGNIN_FAILED_MESSAGE, busy: false },
       });
       return;
     }
@@ -374,12 +389,16 @@ export function EnrollPage({
         const flowErr = toFlowError(error, "GitHub linking did not complete.", currentToken);
         if (flowErr.status === 401) {
           clearInviteToken(storage);
-          setState({ token: null, stage: { kind: "invalid", message: flowErr.message } });
+          setState({ token: null, stage: { kind: "invalid", message: inviteErrorMessage(flowErr) } });
           return;
         }
         setState({
           token: currentToken,
-          stage: { kind: "github", error: flowErr.message, busy: false },
+          stage: {
+            kind: "github",
+            error: flowErr.status === 403 ? ENROLL_WRONG_ACCOUNT_MESSAGE : flowErr.message,
+            busy: false,
+          },
         });
       }
     })();
@@ -401,12 +420,16 @@ export function EnrollPage({
       const flowErr = toFlowError(error, "Could not start GitHub linking.", currentToken);
       if (flowErr.status === 401) {
         clearInviteToken(storage);
-        setState({ token: null, stage: { kind: "invalid", message: INVALID_MESSAGE } });
+        setState({ token: null, stage: { kind: "invalid", message: inviteErrorMessage(flowErr) } });
         return;
       }
       setState({
         token: currentToken,
-        stage: { kind: "github", error: flowErr.message, busy: false },
+        stage: {
+          kind: "github",
+          error: flowErr.status === 401 ? inviteErrorMessage(flowErr) : flowErr.message,
+          busy: false,
+        },
       });
     }
   };

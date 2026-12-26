@@ -99,6 +99,7 @@ export interface PolicyFormState {
     admin_quorum: string;
     enrollment_delay_seconds: string;
     change_delay_seconds: string;
+    person_add_rounds: string;
   };
   release: {
     required: string;
@@ -287,6 +288,10 @@ export function policyToForm(policy: PolicyDocument): PolicyFormState {
       change_delay_seconds:
         governance?.change_delay_seconds !== undefined
           ? String(governance.change_delay_seconds)
+          : "",
+      person_add_rounds:
+        governance?.person_add_rounds !== undefined
+          ? String(governance.person_add_rounds)
           : "",
     },
     release: {
@@ -602,6 +607,14 @@ function buildGovernance(
   );
   if (changeDelay !== undefined) {
     governance.change_delay_seconds = changeDelay;
+  }
+  const addRounds = parseOptionalInteger(
+    form.governance.person_add_rounds,
+    "governance.person_add_rounds",
+    issues,
+  );
+  if (addRounds !== undefined) {
+    governance.person_add_rounds = addRounds;
   }
   if (Object.keys(governance).length === 0 && !form.governance_present) {
     return undefined;

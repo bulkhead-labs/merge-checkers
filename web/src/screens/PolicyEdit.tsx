@@ -1389,6 +1389,24 @@ export function PolicyEditScreen({
                   placeholder="Use default (0s / no delay)"
                   inputMode="numeric"
                 />
+                <TextField
+                  label="Approval rounds to add someone"
+                  path="governance.person_add_rounds"
+                  value={form.governance.person_add_rounds}
+                  onChange={(value) =>
+                    onChange?.({
+                      ...form,
+                      governance: { ...form.governance, person_add_rounds: value },
+                    })
+                  }
+                  testId={TEST_IDS.policyEditGovernancePersonAddRounds}
+                  issues={issues}
+                  showErrors={showErrors}
+                  disabled={busy}
+                  placeholder="Use default (1 round; 2 adds key.enroll)"
+                  inputMode="numeric"
+                  hint="1 (default) covers the person, roles and one first-key invite in one approval round; 2 requires a separate key.enroll approval. Values other than 1 or 2 are refused."
+                />
               </div>
             </section>
 

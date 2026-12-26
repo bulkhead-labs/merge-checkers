@@ -51,6 +51,7 @@ func knownTemplateSet() map[string]bool {
 		"governance.admin_quorum":                                true,
 		"governance.enrollment_delay_seconds":                    true,
 		"governance.change_delay_seconds":                        true,
+		"governance.person_add_rounds":                           true,
 		"models.*.provider":                                      true,
 		"models.*.model":                                         true,
 		"models.*.base_url":                                      true,

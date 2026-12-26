@@ -74,6 +74,7 @@ function fullPolicy(): PolicyDocument {
       admin_quorum: 1,
       enrollment_delay_seconds: 3600,
       change_delay_seconds: 0,
+      person_add_rounds: 2,
     },
     models: {
       m: {
@@ -133,6 +134,7 @@ describe("S-125-3 policy form mapping round-trip and omission semantics", () => 
       admin_quorum: "",
       enrollment_delay_seconds: "",
       change_delay_seconds: "",
+      person_add_rounds: "",
     });
     expect(form.release.aaguids_null).toBe(true);
     const result = validatePolicyForm(form);
@@ -255,6 +257,7 @@ describe("S-125-3 policy form mapping round-trip and omission semantics", () => 
         admin_quorum: "0",
         enrollment_delay_seconds: "0",
         change_delay_seconds: "0",
+        person_add_rounds: "",
       },
     };
     const zeroPolicy = validatePolicyForm(zeros);
@@ -272,11 +275,39 @@ describe("S-125-3 policy form mapping round-trip and omission semantics", () => 
         admin_quorum: "",
         enrollment_delay_seconds: "3600",
         change_delay_seconds: "",
+        person_add_rounds: "",
       },
     };
     const partialPolicy = validatePolicyForm(partial);
     expect(partialPolicy.issues).toEqual([]);
     expect(partialPolicy.policy!.governance).toEqual({ enrollment_delay_seconds: 3600 });
+  });
+
+  it("keeps two approval rounds for adding someone after an unrelated edit and refuses other values", () => {
+    const policy = fullPolicy();
+    policy.governance = { ...policy.governance!, person_add_rounds: 2 };
+    const form = policyToForm(policy);
+    expect(form.governance.person_add_rounds).toBe("2");
+
+    const unrelated = validatePolicyForm({
+      ...form,
+      repos: "acme/other",
+    });
+    expect(unrelated.issues).toEqual([]);
+    expect(unrelated.policy!.governance!.person_add_rounds).toBe(2);
+    expect(unrelated.policy!.repos).toEqual(["acme/other"]);
+
+    for (const bad of ["0", "3", "-1"]) {
+      const invalid = validatePolicyForm({
+        ...form,
+        governance: { ...form.governance, person_add_rounds: bad },
+      });
+      expect(
+        invalid.issues.some((issue) => issue.path === "governance.person_add_rounds"),
+        bad,
+      ).toBe(true);
+      expect(invalid.policy!.governance!.person_add_rounds, bad).toBe(Number(bad));
+    }
   });
 
   it("omits blank/false optional LLM, TTL and capability fields", () => {

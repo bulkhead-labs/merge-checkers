@@ -30,25 +30,36 @@ func TestS_60_3_TwoPersonQuorumAndInitiatorRule(t *testing.T) {
 		t.Fatalf("person ids alice=%q bob=%q, want two distinct people", aliceID, bobID)
 	}
 
-	// person.add bob proposal was approved by alice and applied with bob's id.
+	// person.add bob proposal was approved once, applied with bob's id and
+	// carries the one-round first_key right.
 	created := eventsOfType(evs, facts.TypeProposalCreated)
-	if len(created) != 3 {
-		t.Fatalf("proposal.created events = %d, want 3 (person.add + policyTwo + policyOne)", len(created))
+	if len(created) != 5 {
+		t.Fatalf("proposal.created events = %d, want 5 (setup policy + person.add + key.enroll + policyTwo + policyOne)", len(created))
 	}
 	var personAddProposal facts.ProposalCreated
 	foundPersonAdd := false
+	foundKeyEnroll := false
 	for _, ev := range created {
 		p := decodeEventPayload[facts.ProposalCreated](t, ev)
-		if p.Action.Action == "person.add" {
+		switch p.Action.Action {
+		case "person.add":
 			foundPersonAdd = true
 			personAddProposal = p
+		case "key.enroll":
+			foundKeyEnroll = true
 		}
 	}
 	if !foundPersonAdd {
 		t.Fatalf("no person.add proposal.created event")
 	}
+	if !foundKeyEnroll {
+		t.Fatalf("no key.enroll proposal.created event for alice's second key")
+	}
 	if personAddProposal.Action.GitHubLogin != "bob" || len(personAddProposal.Action.Roles) != 1 || personAddProposal.Action.Roles[0] != "member" {
 		t.Errorf("person.add action = %+v, want bob member", personAddProposal.Action)
+	}
+	if !personAddProposal.Action.FirstKey {
+		t.Errorf("person.add action = %+v, want first_key true under the default one-round policy", personAddProposal.Action)
 	}
 	if personAddProposal.ProposerPersonID != "" {
 		t.Errorf("propose-bearer person.add proposer_person_id = %q, want empty", personAddProposal.ProposerPersonID)
@@ -72,10 +83,11 @@ func TestS_60_3_TwoPersonQuorumAndInitiatorRule(t *testing.T) {
 		t.Fatalf("no proposal.approved events")
 	}
 
-	// Policy versions: bootstrap seed, required 2 with [alice,bob], required 1.
+	// Policy versions: bootstrap seed, setup (alice-only, delay 0), required 2
+	// with [alice,bob], required 1 with [alice,bob].
 	policies := eventsOfType(evs, facts.TypePolicyVersion)
-	if len(policies) != 3 {
-		t.Fatalf("policy.version events = %d, want 3; events=%v", len(policies), eventTypes(evs))
+	if len(policies) != 4 {
+		t.Fatalf("policy.version events = %d, want 4; events=%v", len(policies), eventTypes(evs))
 	}
 	var policyPayloads []facts.PolicyVersion
 	for _, ev := range policies {
@@ -85,23 +97,29 @@ func TestS_60_3_TwoPersonQuorumAndInitiatorRule(t *testing.T) {
 		}
 		policyPayloads = append(policyPayloads, p)
 	}
+	if got := policyPayloads[1].Policy.Release.Approvers; len(got) != 1 || got[0] != aliceID {
+		t.Errorf("setup policy approvers = %v, want [%s]", got, aliceID)
+	}
+	if got := policyPayloads[1].Policy.EnrollmentDelay(); got != 0 {
+		t.Errorf("setup policy enrollment delay = %d, want 0", got)
+	}
 	wantApprovers := []string{aliceID, bobID}
 	sort.Strings(wantApprovers)
-	for _, idx := range []int{1, 2} {
+	for _, idx := range []int{2, 3} {
 		approvers := append([]string(nil), policyPayloads[idx].Policy.Release.Approvers...)
 		sort.Strings(approvers)
 		if len(approvers) != 2 || approvers[0] != wantApprovers[0] || approvers[1] != wantApprovers[1] {
 			t.Errorf("policy %d approvers = %v, want %v", idx, approvers, wantApprovers)
 		}
 	}
-	if policyPayloads[1].Policy.Release.Required != 2 {
-		t.Errorf("policyTwo required = %d, want 2", policyPayloads[1].Policy.Release.Required)
+	if policyPayloads[2].Policy.Release.Required != 2 {
+		t.Errorf("policyTwo required = %d, want 2", policyPayloads[2].Policy.Release.Required)
 	}
-	if policyPayloads[2].Policy.Release.Required != 1 {
-		t.Errorf("policyOne required = %d, want 1", policyPayloads[2].Policy.Release.Required)
+	if policyPayloads[3].Policy.Release.Required != 1 {
+		t.Errorf("policyOne required = %d, want 1", policyPayloads[3].Policy.Release.Required)
 	}
-	policyTwoHash := policies[1].Subject
-	policyOneHash := policies[2].Subject
+	policyTwoHash := policies[2].Subject
+	policyOneHash := policies[3].Subject
 
 	// Three hardware credentials: alice (first key), bob, alice (second key).
 	enrolled := eventsOfType(evs, facts.TypeCredentialEnrolled)

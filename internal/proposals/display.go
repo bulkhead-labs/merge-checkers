@@ -34,6 +34,9 @@ func Display(action engine.ProposalAction) string {
 		}
 		fmt.Fprintf(&b, "roles: [%s]\n", strings.Join(quoted, ", "))
 	}
+	if action.FirstKey {
+		b.WriteString("first_key: true\n")
+	}
 	if action.PersonID != "" {
 		fmt.Fprintf(&b, "person_id: %s\n", QuoteDisplay(action.PersonID))
 	}

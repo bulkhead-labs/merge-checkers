@@ -98,8 +98,15 @@ never logged, never in an error, and invitation URLs carry it only in the
 `enroll_invites`; invites expire after 15 minutes and are single-use. Every
 enrollment operation responds with `Cache-Control: no-store`; malformed
 bodies/fields are `400 invalid_parameter`, unknown/expired/consumed invite
-tokens are `401 unauthenticated`, mismatches are `403 forbidden`, and
-duplicate/used challenge or credential is `409 conflict`.
+tokens are `401 unauthenticated` with the identical body/message "This link
+has expired, was already used or isn't valid. Ask an admin for a new link.",
+a wrong GitHub account or approved-person mismatch is `403 forbidden` with
+"This isn't the GitHub account the invite was made for. Switch accounts and
+try again." (the fixed message never names the expected login),
+cancelled/timed-out/failed GitHub sign-in or missing/invalid OAuth state is
+`401 unauthenticated` with "GitHub sign-in didn't finish. Open the invite link
+again. If it still fails, ask for a new one.", and duplicate/used challenge or
+credential is `409 conflict`.
 
 A bearer token presented to any operation that does not declare `bearer`
 (public or session-only) is refused `403 insufficient_scope`; an invalid,
@@ -251,7 +258,7 @@ tests cover both services and every exported service method.
 | `endSession` | DELETE `/session` | session | none (self) | backed (#55) |
 | `beginEnrollGitHubLink` | POST `/enroll/github/start` | none (invite token in body) | none (invite token) | backed (#54) |
 | `finishEnrollGitHubLink` | POST `/enroll/github/finish` | none (invite token in body) | none (invite token) | backed (#54) |
-| `createEnrollInvite` | POST `/enroll/invites` | session | `people.invite` | backed (#126 PR 1) |
+| `createEnrollInvite` | POST `/enroll/invites` | session | `people.invite` | backed (#126 PR 1, #201 PR 1) |
 | `redeemEnrollInvite` | POST `/enroll/redeem` | none (invite token in body) | none (invite token) | backed (#54) |
 | `finishEnroll` | POST `/enroll/register` | none (invite token in body) | none (invite token) | backed (#54) |
 | `listKeys` | GET `/keys` | read | `gate.read` | backed (#59) |
@@ -297,8 +304,8 @@ string an agent can act on:
 | `invalid_parameter` | 400 | malformed query, header, body or path parameter, including binder errors, both cookie and bearer, malformed/duplicate session cookie, malformed sign-in body/assertion fields, bad limits/patterns |
 | `invalid_cursor` | 400 | malformed or out-of-range cursor |
 | `not_found` | 404 | no such operation or resource (another org's resource is 404) |
-| `invalid_state` | 409 | resource exists but its state refuses the act: expired/superseded/redeemed invite, request or proposal closed, decision not held, stale base policy hash, expired `key.enroll` action, current policy hash on `policy.change`, new policy governance admin that is not an existing admin person, invitation for a proposal that is not a verified applied `key.enroll` proposal already authorized an invite, unlinked target person, or revocation of an already revoked credential |
-| `conflict` | 409 | duplicate, race, replay or idempotency conflict: nonce reuse, credential already enrolled, consumed/used registration challenge, same `Idempotency-Key` with a different body |
+| `invalid_state` | 409 | resource exists but its state refuses the act: expired/superseded/redeemed invite, request or proposal closed, decision not held, stale base policy hash, expired `key.enroll` action, current policy hash on `policy.change`, new policy governance admin that is not an existing admin person, invitation for a proposal that is not a verified applied `key.enroll` or `person.add` (with signed `first_key: true`) proposal, a `person.add` without `first_key`, a `person.add` invite under a current policy that no longer uses one approval round, a target who already enrolled a key (including a revoked one), an unlinked `key.enroll` target with no applied `person.add` approved login, already authorized invite, or revocation of an already revoked credential |
+| `conflict` | 409 | duplicate, race, replay or idempotency conflict: nonce reuse, credential already enrolled, consumed/used registration challenge, duplicate `person.add` GitHub login (linked or waiting, ignoring case), a `person.add` first-key invite registering after a key already exists, same `Idempotency-Key` with a different body |
 | `method_not_allowed` | 405 | path exists, method does not (`Allow` lists every method declared for the path) |
 | `not_acceptable` | 406 | `Accept` allows neither `text/event-stream` nor `application/json` |
 | `too_many_streams` | 503 | concurrent stream cap reached (`Retry-After` set) |
@@ -510,25 +517,41 @@ base64url) are `400 invalid_parameter`.
   token in body) — body `EnrollGitHubFinishRequest = {invite_token, code,
   state}` and the `__Host-mc_oauth` cookie. Missing/malformed/tampered/expired
   cookie, state mismatch, invite hash mismatch, or OAuth code/PKCE/redirect
-  refusal is `401 unauthenticated` and appends nothing. The token exchange
+  refusal is `401 unauthenticated` (expired/used/unknown invite uses the link
+  message; cancelled/timed-out/failed sign-in or missing/invalid state uses
+  the sign-in message) and appends nothing. The token exchange
   uses the App client id/secret from `app.sops.yaml`, reads `GET /user` and
-  discards the token (never stored, logged, returned or refreshed). An unlinked
-  person requires the GitHub login to match the invite's approved login
-  case-insensitively; an already-linked person requires the stored `github_id`
-  to match exactly, otherwise `403 forbidden` with no event. A successful
+  discards the token (never stored, logged, returned or refreshed). For a
+  proposal-bound invite the applied proposal is re-verified with
+  `LoadVerified`; for an unlinked person the signed login is re-derived from
+  the proposal (`person.add` signed login, or `key.enroll`'s applied
+  `person.add` approved login) and must equal the invite row (a changed row is
+  `500 chain_invalid` and links nothing), then the GitHub login must match the
+  invite's approved login case-insensitively; an already-linked person requires
+  the stored `github_id` to match exactly, otherwise `403 forbidden` with the
+  wrong-account message and no event. A successful
   link appends `person.github_linked` (or is a no-op for an already-linked
   match), clears the cookie and returns `EnrollGitHubFinishResponse =
   {person}`.
 - `POST /v1/enroll/invites` (`createEnrollInvite`, session-only, backed #126
-  PR 1) — body `EnrollInviteCreateRequest = {proposal_id}` only (strict JSON,
-  optional `Idempotency-Key` 1..128 bytes validated but not replayed). Requires
-  a verified, applied `key.enroll` proposal (pending, approved-but-not-applied,
-  superseded, expired or another action is `409 invalid_state`; missing or
-  other-org proposal is `404 not_found`). The session person must be the
-  proposal's target person or an effective admin of its base policy (`403
-  forbidden` otherwise), and the target person must have a verified GitHub link
-  (unlinked target is `409 invalid_state`). `201`
-  `EnrollmentInvite = {invite_id, url, expires_at, person}`; the shared
+  PR 1, widened #201 PR 1) — body `EnrollInviteCreateRequest = {proposal_id}`
+  only (strict JSON, optional `Idempotency-Key` 1..128 bytes validated but not
+  replayed). Requires a verified, applied proposal (pending,
+  approved-but-not-applied, superseded, expired or another action is `409
+  invalid_state`; missing or other-org proposal is `404 not_found`). Two
+  proposal kinds are accepted: (a) applied `key.enroll` — the session person
+  must be the target person or an effective admin of the base policy (`403
+  forbidden` otherwise); the approved login is the linked login, or for an
+  unlinked target the login approved by their applied `person.add` (no applied
+  `person.add` is `409 invalid_state`); (b) applied `person.add` with signed
+  `first_key: true` — the session person must be an effective admin, the
+  current policy must still have `governance.person_add_rounds` 1, and the
+  person must never have enrolled a key including revoked ones, otherwise
+  `409 invalid_state`; the login is the signed `github_login`, or the linked
+  login when already linked. A `person.add` without `first_key` is `409
+  invalid_state`. `201`
+  `EnrollmentInvite = {invite_id, url, expires_at, person}` (`person.
+  github_login` is the approved login until the person links); the shared
   `internal/enroll` mint helper uses the existing 32-random-byte token,
   SHA-256 hash at rest, `<origin>/enroll#token=` fragment and 15-minute TTL,
   sets `created_by` to the session person and writes no events or extra
@@ -537,19 +560,25 @@ base64url) are `400 invalid_parameter`.
   `enroll_invites.proposal_id` (only `kind = 'enroll'`) and a unique partial
   index `(org_id, proposal_id) WHERE proposal_id IS NOT NULL`, so one proposal
   authorizes exactly one invite; a repeat or concurrent request is `409
-  invalid_state` and never returns a second URL. Tokens/URLs never appear in
-  events, DB plaintext, errors or logs. A tampered proposal, approval,
-  projection or fact fails closed `500 chain_invalid`. No bearer token can
-  create an invite. The assertion-authorized `enroll.Service.IssueEnrollInvite`
-  path (existing usable key/admin quorum, JCS-SHA-256 `key.enroll` action,
-  `credential.asserted` purpose `enroll`, counter regression recorded/refused)
-  is unchanged and not exposed by this endpoint. UI note (#126 PR 2): the
-  existing proposal approval page (`/proposals/{proposal_id}`) shows "Create
-  enrollment invite" only for an applied `key.enroll` proposal; the returned
-  URL is rendered once as plain text in component-only state, cleared on
+  invalid_state` and never returns a second URL (an expired link needs a new
+  `key.enroll` approval). Tokens/URLs never appear in events, DB plaintext,
+  errors or logs. A tampered proposal, approval, projection or fact fails
+  closed `500 chain_invalid`. No bearer token can create an invite. The
+  assertion-authorized `enroll.Service.IssueEnrollInvite` path (existing
+  usable key/admin quorum, JCS-SHA-256 `key.enroll` action, `credential.asserted`
+  purpose `enroll`, counter regression recorded/refused) is unchanged and not
+  exposed by this endpoint. UI note (#126 PR 2, #201 PR 1): the existing
+  proposal approval page (`/proposals/{proposal_id}`) shows "Create enrollment
+  invite" for an applied `key.enroll` proposal or an applied `person.add` with
+  signed `first_key: true` (with "Includes first key: yes, one invite link"
+  and the 15-minute help text, explaining that an already-used/expired link
+  needs a new `key.enroll` approval); the returned URL is rendered once as
+  plain text in component-only state, cleared on
   dismiss/refresh/unmount/proposal change/failure, and never stored, logged,
   navigated to or echoed in errors (errors redact invite fragment/token
-  material).
+  material). Every proposal-bound invite is re-verified with `LoadVerified`
+  on start/redeem/finish. `Enroll.tsx` shows the same fixed wrong-account,
+  link-unavailable and sign-in-failed messages as the API.
 - `POST /v1/enroll/redeem` (`redeemEnrollInvite`, public, invite token in
   body) — body `EnrollRedeemRequest = {invite_token}`; returns
   `EnrollRedeemResponse = {person, expires_at, challenge_id, options:
@@ -564,9 +593,12 @@ base64url) are `400 invalid_parameter`.
   WebAuthnAttestation}`; `201` `EnrollRegisterResponse = {person,
   credential: CredentialSummary}`. The app verifies the registration with
   go-webauthn against the verified `gate_rp` (ES256/P-256 only, discoverable
-  credential, UV required, active credential exclusions), requires the person
+  credential, UV required, active credential exclusions), re-verifies any
+  proposal-bound invite and requires the person
   to be GitHub-linked (`403 forbidden` if not), consumes the invite and
-  challenge atomically, rejects duplicate credentials (`409 conflict`),
+  challenge atomically, rejects duplicate credentials (`409 conflict`), and
+  for a `person.add` first-key invite re-checks under the org lock that the
+  person never enrolled a key including revoked ones (`409 conflict`);
   appends `credential.enrolled`, and fixes `usable_after` at enrollment: the
   first credential in an org uses enrollment time (zero delay); every later
   credential uses enrollment time plus the current verified policy's
@@ -739,11 +771,14 @@ match stored policy JSON, which serializes a nil allowlist as `null`; the
 generated Go and TypeScript types accept `null` and the UI treats it as `[]`.
 `PolicyDocument`
 also carries the optional `governance` block (`admins`, `admin_quorum`,
-`enrollment_delay_seconds`, `change_delay_seconds`). `engine.Policy` carries
+`enrollment_delay_seconds`, `change_delay_seconds`, `person_add_rounds`).
+`engine.Policy` carries
 that optional `governance` block itself; `omitempty` on the whole block keeps
 existing policy bytes and hashes unchanged. Numeric fields are pointers to
 distinguish omitted from explicit 0; validation requires sorted unique
-`per_…` admin person ids, quorum 0 or 1..admins, and delays 0..30 days. For
+`per_…` admin person ids, quorum 0 or 1..admins, delays 0..30 days and
+`person_add_rounds` exactly 1 or 2 when present (omitted means 1; `Policy.AddRounds()`
+returns the effective value). For
 enrollment, omitted `enrollment_delay_seconds` means 24h and explicit 0
 disables the delay; for proposal application, omitted or explicit 0
 `change_delay_seconds` means no delay and a positive value delays every
@@ -796,8 +831,14 @@ The response `action` is the
 exact signed action object (`ProposalAction` in `api/openapi.yaml`, a
 discriminated union on `action`): `{action, org, base_policy_hash, applies_at,
 nonce, expires}` plus the action type fields (`policy_hash` for
-`policy.change`, `github_login` + `roles` for `person.add`, `person_id` for
-`key.enroll`, `credential_id` for `key.revoke`). Its schema mirrors
+`policy.change`, `github_login` + `roles` and optional `first_key: true` for
+`person.add`, `person_id` for `key.enroll`, `credential_id` for `key.revoke`).
+`first_key` is server-set only when a `person.add` is created against a base
+policy with `governance.person_add_rounds` omitted or 1; it is not a request
+field (sending it is `400 invalid_parameter`), strict decode accepts only JSON
+true on `person.add`, and a `first_key` under a two-round base policy fails
+closed `chain_invalid`. Absent is always valid: older proposals keep their
+exact bytes and digest and never gain invite rights. Its schema mirrors
 `engine.ProposalAction` and `facts.ValidateProposalAction`: 64-lowercase-hex
 hashes, canonical base64url nonce, `int64` timestamps in `1..9007199254740991`,
 sorted unique non-empty roles for `person.add`, and precise id/credential
@@ -816,8 +857,9 @@ specified in [`proposal-events.md`](proposal-events.md).
   `digest` are `400 invalid_parameter`). Server validates the action:
   `policy.change` requires a valid policy whose hash differs from the current
   policy (`409 invalid_state` if unchanged); `person.add` requires a valid
-  GitHub login and sorted unique `admin|member` roles (`409 conflict` if the
-  login is already linked); `key.enroll` requires an existing person (`404`);
+  GitHub login and sorted unique `admin|member` roles and sets `first_key: true`
+  when the base policy uses one round (`409 conflict` if the login is already
+  linked or approved for someone waiting to link, ignoring case); `key.enroll` requires an existing person (`404`);
   `key.revoke` requires an existing, non-revoked credential (`404`/`409
   invalid_state`). The server computes org, base policy hash, `applies_at`,
   `expires_at` (24h policy lifetime), nonce (32 random bytes canonical
@@ -901,7 +943,8 @@ specified in [`proposal-events.md`](proposal-events.md).
   is met and `now >= applies_at`, the effect events (`policy.version`,
   `person.added`, `credential.revoked`, or none for `key.enroll`), plus
   `proposal.applied` and supersedes for a new policy, commit in the same
-  transaction. If an apply precondition fails (for example a stored proposal
+  transaction. A `person.add` apply precondition (duplicate linked/waiting
+  login ignoring case) supersedes with `precondition`. If an apply precondition fails (for example a stored proposal
   with an unresolvable governance admin) it is superseded with `precondition`
   instead of failing; reinstalling a historical policy hash (A -> B -> A) is
   applied normally. Otherwise the
@@ -1129,13 +1172,16 @@ paths.
   and class weights, optional rule type/covered classes preserved across
   unrelated edits; model endpoints with `key_name` only and never a key
   value; thresholds; class paths; gated repos; governance with raw person ids
-  sorted/de-duplicated and omitted-vs-explicit-0 fields; release rules with
+  sorted/de-duplicated, omitted-vs-explicit-0 fields and approval rounds to
+  add someone (1 default or 2, round-tripped so an unrelated edit keeps 2);
+  release rules with
   raw approver person ids, allow flags, optional/nullable aaguids and optional
   request TTL). Client-side validation mirrors `engine.ValidatePolicy` and the
   `checks.ValidateNewPolicy` rule/path-matcher traps but the
   server stays authoritative; optional fields are omitted when untouched/empty
   to preserve canonical bytes (`aaguids` null/omitted stays null, `[]` stays
-  `[]`). Before submitting, the editor re-reads `getPolicy` and stops with a
+  `[]`). The `/policy` and `/posture` screens display approval rounds to add
+  someone alongside the other governance fields. Before submitting, the editor re-reads `getPolicy` and stops with a
   reload prompt if `policy_hash`/`policy_seq` changed instead of proposing
   against a newer base. It sends only
   `POST /v1/proposals` `{action: {type: "policy.change", policy}}` (no direct

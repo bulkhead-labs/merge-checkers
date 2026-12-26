@@ -302,3 +302,22 @@ func (q *Queries) MarkEnrollInviteRedeemed(ctx context.Context, arg MarkEnrollIn
 	}
 	return result.RowsAffected(), nil
 }
+
+const personHasCredential = `-- name: PersonHasCredential :one
+SELECT EXISTS (
+    SELECT 1 FROM public.credentials
+    WHERE org_id = $1 AND person_id = $2
+)::boolean AS has_credential
+`
+
+type PersonHasCredentialParams struct {
+	OrgID    string
+	PersonID string
+}
+
+func (q *Queries) PersonHasCredential(ctx context.Context, arg PersonHasCredentialParams) (bool, error) {
+	row := q.db.QueryRow(ctx, personHasCredential, arg.OrgID, arg.PersonID)
+	var has_credential bool
+	err := row.Scan(&has_credential)
+	return has_credential, err
+}

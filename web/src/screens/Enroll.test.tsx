@@ -56,8 +56,26 @@ describe("S-59-1 enrollment screens", () => {
   it("shows an invalid invite without any token", () => {
     const html = render({ kind: "invalid" });
     expect(html).toContain(TEST_IDS.enrollInvalid);
-    expect(html).toContain("Ask an admin for a fresh invite");
+    expect(html).toContain("Ask an admin for a new link");
+    expect(html).toContain(
+      "This link has expired, was already used or isn&#x27;t valid. Ask an admin for a new link.",
+    );
     expect(html).not.toMatch(/\sstyle=/i);
+  });
+
+  it("uses the shared invite failure, sign-in failure and wrong-account texts", () => {
+    const wrong = render({
+      kind: "github",
+      error: "This isn't the GitHub account the invite was made for. Switch accounts and try again.",
+    });
+    expect(wrong).toContain(
+      "This isn&#x27;t the GitHub account the invite was made for. Switch accounts and try again.",
+    );
+    const failed = render({
+      kind: "github",
+      error: "GitHub sign-in didn't finish. Open the invite link again. If it still fails, ask for a new one.",
+    });
+    expect(failed).toContain("GitHub sign-in didn&#x27;t finish. Open the invite link again.");
   });
 
   it("renders GitHub linking step, busy state and escaped errors", () => {

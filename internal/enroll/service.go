@@ -60,6 +60,15 @@ var (
 	ErrBootstrapConflict  = errors.New("enroll: bootstrap refused: the org is already configured or initialized")
 	ErrBootstrapPartial   = errors.New("enroll: bootstrap refused: partial initialization state")
 	ErrAlreadyInitialized = errors.New("enroll: already initialized")
+	// ErrWrongGitHubAccount wraps ErrForbidden for a GitHub login or linked id
+	// that does not match the invite's expected account.
+	ErrWrongGitHubAccount = fmt.Errorf("%w: GitHub account does not match the invite", ErrForbidden)
+	// ErrInviteUnavailable wraps ErrUnauthenticated for an expired, used or
+	// unknown enrollment invite; callers present one identical message.
+	ErrInviteUnavailable = fmt.Errorf("%w: enrollment invite is expired, used or unknown", ErrUnauthenticated)
+	// ErrGitHubSignInFailed wraps ErrUnauthenticated when the GitHub OAuth
+	// sign-in was cancelled, timed out or failed.
+	ErrGitHubSignInFailed = fmt.Errorf("%w: GitHub sign-in did not finish", ErrUnauthenticated)
 )
 
 // Options configures a Service. Tests inject a clock and shorter TTLs; roles
@@ -261,12 +270,12 @@ func lookupActiveInvite(ctx context.Context, tx pgx.Tx, token string, now time.T
 	row, err := queries.New(tx).GetEnrollInviteByTokenHash(ctx, hash[:])
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return queries.EnrollInvite{}, ErrUnauthenticated
+			return queries.EnrollInvite{}, fmt.Errorf("%w: invite not found", ErrInviteUnavailable)
 		}
 		return queries.EnrollInvite{}, fmt.Errorf("enroll: load invite: %w", err)
 	}
 	if row.ConsumedAt.Valid || !row.ExpiresAt.After(now) {
-		return queries.EnrollInvite{}, ErrUnauthenticated
+		return queries.EnrollInvite{}, fmt.Errorf("%w: invite not active", ErrInviteUnavailable)
 	}
 	return row, nil
 }

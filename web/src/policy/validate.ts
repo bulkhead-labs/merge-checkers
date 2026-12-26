@@ -948,6 +948,15 @@ function validateGovernance(
       });
     }
   }
+  if (governance.person_add_rounds !== undefined) {
+    const rounds = governance.person_add_rounds;
+    if (rounds !== 1 && rounds !== 2) {
+      issues.push({
+        path: "governance.person_add_rounds",
+        message: `governance person_add_rounds ${rounds} must be 1 or 2`,
+      });
+    }
+  }
 }
 
 function effectiveClassWeight(

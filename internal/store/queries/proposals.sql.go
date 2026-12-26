@@ -194,6 +194,33 @@ func (q *Queries) InsertProposalApproval(ctx context.Context, arg InsertProposal
 	return err
 }
 
+const listAppliedPersonAddProposalsForOrg = `-- name: ListAppliedPersonAddProposalsForOrg :many
+SELECT proposal_id
+FROM public.proposals
+WHERE org_id = $1 AND action_type = 'person.add' AND status = 'applied'
+ORDER BY applied_seq ASC
+`
+
+func (q *Queries) ListAppliedPersonAddProposalsForOrg(ctx context.Context, orgID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listAppliedPersonAddProposalsForOrg, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var proposal_id string
+		if err := rows.Scan(&proposal_id); err != nil {
+			return nil, err
+		}
+		items = append(items, proposal_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOpenProposalsForOrg = `-- name: ListOpenProposalsForOrg :many
 SELECT org_id, proposal_id, action_type, action_body, action_hash, digest,
        base_policy_hash, policy_hash, applies_at, expires_at, created_seq,

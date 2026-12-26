@@ -14,12 +14,12 @@ import {
   approveReleaseWaiting,
   assertMergeAllowed,
   assertMergeRefused,
+  createEnrollmentInvite,
   enrollKey,
   newHuman,
   openHeldPR,
   openReleaseRequest,
   preflightUI,
-  requestInvite,
   signIn,
   startRelease,
 } from "./support/ui";
@@ -38,6 +38,21 @@ test("S-60-3 two-person quorum and initiator rule", async ({ browser }) => {
     await enrollKey(alice, boot.invite_url, "alice", "Hardware or device key");
     await signIn(alice, "alice");
 
+    // Policy with alice as the only approver and no enrollment delay, so bob's
+    // first key and alice's second key are usable immediately.
+    const setupPolicy = await createProposal({
+      type: "policy.change",
+      repos: ["local/app"],
+      approvers_logins: ["alice"],
+      required: 1,
+      allow_synced_passkeys: false,
+      aaguids: [],
+      enrollment_delay_seconds: 0,
+    });
+    await approveProposal(alice, setupPolicy);
+
+    // One approval round: person.add with first_key authorizes bob's first
+    // enrollment invite.
     const addBob = await createProposal({
       type: "person.add",
       github_login: "bob",
@@ -45,8 +60,31 @@ test("S-60-3 two-person quorum and initiator rule", async ({ browser }) => {
     });
     expect(addBob.action.github_login).toBe("bob");
     expect(addBob.action.roles).toEqual(["member"]);
+    expect(addBob.action.first_key).toBe(true);
     await approveProposal(alice, addBob);
+    const bobInvite = await createEnrollmentInvite(alice, addBob);
+    await enrollKey(bob, bobInvite, "bob", "Hardware or device key");
+    await signIn(bob, "bob");
 
+    // Alice's second key uses the two-round style key.enroll proposal path.
+    const aliceSecondProposal = await createProposal({
+      type: "key.enroll",
+      person_login: "alice",
+    });
+    await approveProposal(alice, aliceSecondProposal);
+    const aliceSecondInvite = await createEnrollmentInvite(
+      alice,
+      aliceSecondProposal,
+    );
+    await enrollKey(
+      aliceSecond,
+      aliceSecondInvite,
+      "alice",
+      "Hardware or device key",
+    );
+    await signIn(aliceSecond, "alice");
+
+    // Enroll both people before the two-person policy (#198 will require it).
     const policyTwo = await createProposal({
       type: "policy.change",
       repos: ["local/app"],
@@ -57,25 +95,6 @@ test("S-60-3 two-person quorum and initiator rule", async ({ browser }) => {
       enrollment_delay_seconds: 0,
     });
     await approveProposal(alice, policyTwo);
-
-    const bobInvite = await requestInvite(alice, {
-      target_login: "bob",
-      approved_login: "bob",
-    });
-    await enrollKey(bob, bobInvite, "bob", "Hardware or device key");
-    await signIn(bob, "bob");
-
-    const aliceSecondInvite = await requestInvite(alice, {
-      target_login: "alice",
-      approved_login: "alice",
-    });
-    await enrollKey(
-      aliceSecond,
-      aliceSecondInvite,
-      "alice",
-      "Hardware or device key",
-    );
-    await signIn(aliceSecond, "alice");
 
     const pr1 = await pushPR({
       branch: "s60-3-ci-1",
