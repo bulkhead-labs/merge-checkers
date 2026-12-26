@@ -89,11 +89,14 @@ type Principal struct {
 	TokenID string
 	Scope   Scope
 
-	// Session credentials.
+	// Session credentials. Roles are the person's verified roles loaded with
+	// the session (sorted; #231 PR 1 defines the seven built-in roles but keeps
+	// today's admin/member behavior).
 	SessionID    string
 	PersonID     string
 	CredentialID string
 	ExpiresAt    time.Time
+	Roles        []string
 }
 
 // Authenticator authenticates bearer tokens against the api_tokens

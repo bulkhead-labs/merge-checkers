@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 )
@@ -46,7 +47,7 @@ func policyDocument(policy engine.Policy) (apigen.PolicyDocument, error) {
 // missing policy is ErrNotFound and any tampered or mismatched fact fails
 // closed with ErrChainInvalid.
 func (s *Service) GetPolicy(ctx context.Context, p Principal) (apigen.PolicyView, error) {
-	if err := authorize(p, ScopeRead); err != nil {
+	if err := authorize(p, authz.PermissionGateRead); err != nil {
 		return apigen.PolicyView{}, err
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
@@ -54,7 +55,7 @@ func (s *Service) GetPolicy(ctx context.Context, p Principal) (apigen.PolicyView
 		return apigen.PolicyView{}, fmt.Errorf("api: begin policy read: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	if err := s.revalidate(ctx, tx, p, ScopeRead); err != nil {
+	if err := s.requirePermission(ctx, tx, p, authz.PermissionGateRead); err != nil {
 		return apigen.PolicyView{}, err
 	}
 	policy, hash, seq, err := facts.LatestPolicyWithSeq(ctx, tx, p.Org)

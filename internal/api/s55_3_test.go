@@ -10,6 +10,7 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 	"github.com/bulkhead-labs/merge-checkers/internal/blob/pgblob"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
@@ -224,9 +225,9 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 		proposeOnly bool
 		sessionErr  error
 	}{
-		"CheckScope": {
+		"RequirePermission": {
 			read: func(ctx context.Context, p api.Principal) error {
-				return svc.CheckScope(ctx, p, api.ScopeRead)
+				return svc.RequirePermission(ctx, p, authz.PermissionGateRead)
 			},
 		},
 		"ListEvents": {
@@ -409,14 +410,14 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 			}
 		})
 	}
-	// CheckScope obeys the bearer scope matrix and accepts sessions for both.
-	if err := svc.CheckScope(ctx, readP, api.ScopePropose); !errors.Is(err, api.ErrInsufficientScope) {
+	// RequirePermission obeys the bearer scope matrix and accepts sessions for both.
+	if err := svc.RequirePermission(ctx, readP, authz.PermissionPolicyPropose); !errors.Is(err, api.ErrInsufficientScope) {
 		t.Errorf("read bearer on propose = %v, want ErrInsufficientScope", err)
 	}
-	if err := svc.CheckScope(ctx, proposeP, api.ScopePropose); err != nil {
+	if err := svc.RequirePermission(ctx, proposeP, authz.PermissionPolicyPropose); err != nil {
 		t.Errorf("propose bearer on propose = %v", err)
 	}
-	if err := svc.CheckScope(ctx, sessionP, api.ScopePropose); err != nil {
+	if err := svc.RequirePermission(ctx, sessionP, authz.PermissionPolicyPropose); err != nil {
 		t.Errorf("session on propose = %v", err)
 	}
 
@@ -430,7 +431,9 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 		t.Fatalf("EndSession: %v", err)
 	}
 	for label, call := range map[string]func(context.Context, api.Principal) error{
-		"CheckScope": func(ctx context.Context, p api.Principal) error { return svc.CheckScope(ctx, p, api.ScopeRead) },
+		"RequirePermission": func(ctx context.Context, p api.Principal) error {
+			return svc.RequirePermission(ctx, p, authz.PermissionGateRead)
+		},
 		"ListEvents": func(ctx context.Context, p api.Principal) error { _, err := svc.ListEvents(ctx, p, 0, 10); return err },
 		"ListPRs": func(ctx context.Context, p api.Principal) error {
 			_, err := svc.ListPRs(ctx, p, api.ListPRsParams{Limit: 10})

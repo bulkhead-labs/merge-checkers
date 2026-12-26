@@ -180,6 +180,7 @@ func loadSessionState(ctx context.Context, tx pgx.Tx, org, sessionID string, exp
 		PersonID:     started.PersonID,
 		CredentialID: started.CredentialID,
 		ExpiresAt:    expiresAt,
+		Roles:        append([]string(nil), person.Roles...),
 	}
 	return principal, sessionView{Started: started, Person: person, Link: link}, nil
 }

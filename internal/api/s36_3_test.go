@@ -12,6 +12,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apitest"
+	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 	"github.com/bulkhead-labs/merge-checkers/internal/blob/pgblob"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
@@ -87,9 +88,9 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 		proposeOnly bool
 		sessionErr  error
 	}{
-		"CheckScope": {
+		"RequirePermission": {
 			call: func(ctx context.Context, p api.Principal) error {
-				return svc.CheckScope(ctx, p, api.ScopeRead)
+				return svc.RequirePermission(ctx, p, authz.PermissionGateRead)
 			},
 		},
 		"ListEvents": {

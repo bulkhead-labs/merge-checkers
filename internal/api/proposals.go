@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 	"github.com/bulkhead-labs/merge-checkers/internal/checks"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
@@ -237,7 +238,8 @@ func requestMatchesProposalAction(in proposals.ActionRequest, a engine.ProposalA
 // proposal for the same action. It accepts propose bearers and sessions; it
 // returns created=true only when a new proposal.created event was appended.
 func (s *Service) CreateProposal(ctx context.Context, p Principal, in proposals.ActionRequest, idempotencyKey string) (apigen.Proposal, bool, error) {
-	if err := authorize(p, ScopePropose); err != nil {
+	perm := authz.ProposalActionPermission(in.Type)
+	if err := authorize(p, perm); err != nil {
 		return apigen.Proposal{}, false, err
 	}
 	return s.createProposal(ctx, p, in, idempotencyKey)
@@ -258,6 +260,10 @@ func (s *Service) RevokeKey(ctx context.Context, p Principal, credentialID, idem
 }
 
 func (s *Service) createProposal(ctx context.Context, p Principal, in proposals.ActionRequest, idempotencyKey string) (apigen.Proposal, bool, error) {
+	perm := authz.ProposalActionPermission(in.Type)
+	if err := authorize(p, perm); err != nil {
+		return apigen.Proposal{}, false, err
+	}
 	if idempotencyKey != "" {
 		if err := facts.ValidateIdempotencyKey(idempotencyKey); err != nil {
 			return apigen.Proposal{}, false, ErrInvalidParameter
@@ -272,7 +278,7 @@ func (s *Service) createProposal(ctx context.Context, p Principal, in proposals.
 		return apigen.Proposal{}, false, fmt.Errorf("api: begin proposal create: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	if err := s.revalidate(ctx, tx, p, ScopePropose); err != nil {
+	if err := s.requirePermission(ctx, tx, p, perm); err != nil {
 		return apigen.Proposal{}, false, err
 	}
 	if err := lockOrgHead(ctx, tx, p.Org); err != nil {
@@ -487,7 +493,7 @@ func (s *Service) createProposal(ctx context.Context, p Principal, in proposals.
 
 // GetProposal returns a proposal with its verified approvals and quorum state.
 func (s *Service) GetProposal(ctx context.Context, p Principal, proposalID string) (apigen.Proposal, error) {
-	if err := authorize(p, ScopeRead); err != nil {
+	if err := authorize(p, authz.PermissionGateRead); err != nil {
 		return apigen.Proposal{}, err
 	}
 	if err := facts.ValidateProposalID(proposalID); err != nil {
@@ -498,7 +504,7 @@ func (s *Service) GetProposal(ctx context.Context, p Principal, proposalID strin
 		return apigen.Proposal{}, fmt.Errorf("api: begin proposal read: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	if err := s.revalidate(ctx, tx, p, ScopeRead); err != nil {
+	if err := s.requirePermission(ctx, tx, p, authz.PermissionGateRead); err != nil {
 		return apigen.Proposal{}, err
 	}
 	v, err := proposals.LoadVerified(ctx, tx, p.Org, proposalID)
@@ -510,7 +516,7 @@ func (s *Service) GetProposal(ctx context.Context, p Principal, proposalID strin
 
 // ListProposals lists proposals newest first with keyset cursor paging.
 func (s *Service) ListProposals(ctx context.Context, p Principal, params ListProposalsParams) (apigen.ProposalList, error) {
-	if err := authorize(p, ScopeRead); err != nil {
+	if err := authorize(p, authz.PermissionGateRead); err != nil {
 		return apigen.ProposalList{}, err
 	}
 	if params.Limit < 1 || params.Limit > maxProposalLimit {
@@ -534,7 +540,7 @@ func (s *Service) ListProposals(ctx context.Context, p Principal, params ListPro
 		return apigen.ProposalList{}, fmt.Errorf("api: begin proposal list: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	if err := s.revalidate(ctx, tx, p, ScopeRead); err != nil {
+	if err := s.requirePermission(ctx, tx, p, authz.PermissionGateRead); err != nil {
 		return apigen.ProposalList{}, err
 	}
 	rows, err := queries.New(tx).ListProposalsForOrg(ctx, p.Org)
@@ -601,7 +607,7 @@ func (s *Service) ApproveProposal(ctx context.Context, p Principal, proposalID s
 		return apigen.Proposal{}, fmt.Errorf("api: begin proposal approval: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	if err := s.revalidate(ctx, tx, p, ""); err != nil {
+	if err := s.requirePermission(ctx, tx, p, authz.PermissionNone); err != nil {
 		return apigen.Proposal{}, err
 	}
 	if err := lockOrgHead(ctx, tx, p.Org); err != nil {

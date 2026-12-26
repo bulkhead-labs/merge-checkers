@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 	"github.com/bulkhead-labs/merge-checkers/internal/changeclass"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
@@ -128,7 +129,7 @@ func recordIdempotency(ctx context.Context, tx pgx.Tx, org, operation, key strin
 // returns the current open request for it. It accepts propose bearers and
 // sessions; created is true only when a new request event was appended.
 func (s *Service) CreateReleaseRequest(ctx context.Context, p Principal, decisionID, idempotencyKey string) (apigen.ReleaseRequest, bool, error) {
-	if err := authorize(p, ScopePropose); err != nil {
+	if err := authorize(p, authz.PermissionReleaseRequest); err != nil {
 		return apigen.ReleaseRequest{}, false, err
 	}
 	if !validDecisionID(decisionID) || !validIdempotencyKey(idempotencyKey) {
@@ -139,7 +140,7 @@ func (s *Service) CreateReleaseRequest(ctx context.Context, p Principal, decisio
 		return apigen.ReleaseRequest{}, false, fmt.Errorf("api: begin release request: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	if err := s.revalidate(ctx, tx, p, ScopePropose); err != nil {
+	if err := s.requirePermission(ctx, tx, p, authz.PermissionReleaseRequest); err != nil {
 		return apigen.ReleaseRequest{}, false, err
 	}
 	if err := lockOrgHead(ctx, tx, p.Org); err != nil {
@@ -330,7 +331,7 @@ func (s *Service) CreateReleaseRequest(ctx context.Context, p Principal, decisio
 // GetReleaseRequest returns a release request with its derived status,
 // verified approvals and quorum state.
 func (s *Service) GetReleaseRequest(ctx context.Context, p Principal, requestID string) (apigen.ReleaseRequest, error) {
-	if err := authorize(p, ScopeRead); err != nil {
+	if err := authorize(p, authz.PermissionGateRead); err != nil {
 		return apigen.ReleaseRequest{}, err
 	}
 	if !validReleaseRequestID(requestID) {
@@ -341,7 +342,7 @@ func (s *Service) GetReleaseRequest(ctx context.Context, p Principal, requestID 
 		return apigen.ReleaseRequest{}, fmt.Errorf("api: begin release request read: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	if err := s.revalidate(ctx, tx, p, ScopeRead); err != nil {
+	if err := s.requirePermission(ctx, tx, p, authz.PermissionGateRead); err != nil {
 		return apigen.ReleaseRequest{}, err
 	}
 	return s.loadReleaseRequestViewTx(ctx, tx, p.Org, requestID, s.now().UTC())
@@ -707,7 +708,7 @@ func (s *Service) ApproveReleaseRequest(ctx context.Context, p Principal, reques
 		return apigen.ReleaseRequest{}, fmt.Errorf("api: begin release approval: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	if err := s.revalidate(ctx, tx, p, ""); err != nil {
+	if err := s.requirePermission(ctx, tx, p, authz.PermissionNone); err != nil {
 		return apigen.ReleaseRequest{}, err
 	}
 	if err := lockOrgHead(ctx, tx, p.Org); err != nil {

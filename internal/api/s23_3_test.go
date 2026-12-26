@@ -11,6 +11,7 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apitest"
+	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/pgtest"
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
@@ -199,19 +200,19 @@ func TestS_23_3_ScopeChecks(t *testing.T) {
 		t.Fatalf("Authenticate propose: %v", err)
 	}
 
-	if err := svc.CheckScope(ctx, api.Principal{}, api.ScopeRead); !errors.Is(err, api.ErrUnauthenticated) {
+	if err := svc.RequirePermission(ctx, api.Principal{}, authz.PermissionGateRead); !errors.Is(err, api.ErrUnauthenticated) {
 		t.Errorf("zero principal = %v, want ErrUnauthenticated", err)
 	}
-	if err := svc.CheckScope(ctx, readPrincipal, api.ScopePropose); !errors.Is(err, api.ErrInsufficientScope) {
+	if err := svc.RequirePermission(ctx, readPrincipal, authz.PermissionPolicyPropose); !errors.Is(err, api.ErrInsufficientScope) {
 		t.Errorf("read scope on propose = %v, want ErrInsufficientScope", err)
 	}
-	if err := svc.CheckScope(ctx, readPrincipal, api.ScopeRead); err != nil {
+	if err := svc.RequirePermission(ctx, readPrincipal, authz.PermissionGateRead); err != nil {
 		t.Errorf("read scope on read = %v", err)
 	}
-	if err := svc.CheckScope(ctx, proposePrincipal, api.ScopeRead); err != nil {
+	if err := svc.RequirePermission(ctx, proposePrincipal, authz.PermissionGateRead); err != nil {
 		t.Errorf("propose scope on read = %v", err)
 	}
-	if err := svc.CheckScope(ctx, proposePrincipal, api.ScopePropose); err != nil {
+	if err := svc.RequirePermission(ctx, proposePrincipal, authz.PermissionPolicyPropose); err != nil {
 		t.Errorf("propose scope on propose = %v", err)
 	}
 	if _, err := svc.ListEvents(ctx, api.Principal{}, 0, 10); !errors.Is(err, api.ErrUnauthenticated) {

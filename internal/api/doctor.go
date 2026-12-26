@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 	"github.com/bulkhead-labs/merge-checkers/internal/doctor"
 )
 
@@ -47,7 +48,7 @@ type RunDoctorParams struct {
 // bytes; an oversized report fails closed with ErrInternal. Read-only: no
 // report caching, events or writes.
 func (s *Service) RunDoctor(ctx context.Context, p Principal, params RunDoctorParams) (apigen.DoctorReport, error) {
-	if err := authorize(p, ScopeRead); err != nil {
+	if err := authorize(p, authz.PermissionGateRead); err != nil {
 		return apigen.DoctorReport{}, err
 	}
 	if len(params.Branches) > MaxDoctorBranches {
@@ -69,7 +70,7 @@ func (s *Service) RunDoctor(ctx context.Context, p Principal, params RunDoctorPa
 		}
 		seenBranches[branch] = true
 	}
-	if err := s.CheckScope(ctx, p, ScopeRead); err != nil {
+	if err := s.RequirePermission(ctx, p, authz.PermissionGateRead); err != nil {
 		return apigen.DoctorReport{}, err
 	}
 	if s.doctorClient == nil || s.doctorTokens == nil {
