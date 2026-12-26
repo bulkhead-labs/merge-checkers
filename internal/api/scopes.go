@@ -322,6 +322,7 @@ var operationScopes = map[string]Operation{
 		BearerScope: ScopeRead,
 		Session:     true,
 		Implemented: true,
+		Permission:  authz.PermissionGateRead,
 	},
 	"ApproveProposal": {
 		ID:             "approveProposal",

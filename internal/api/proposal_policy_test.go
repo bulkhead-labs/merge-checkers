@@ -190,20 +190,30 @@ func TestS_195_4_PolicyDiffCapsuleOrderLimitsAndEscaping(t *testing.T) {
 	})
 
 	t.Run("Compare output is risk ordered", func(t *testing.T) {
-		base := engine.DefaultPolicy([]engine.Check{
-			{ID: "a", Mode: engine.ModeRequired, Weight: 1},
-			{ID: "b", Mode: engine.ModeRequired, Weight: 1},
-		})
-		base.Release.Approvers = []string{"per_" + strings.Repeat("a", 32)}
-		base.Thresholds[engine.ClassOrdinary] = engine.Thresholds{Hold: 2, Pass: 2}
-		base.Thresholds[engine.ClassSensitive] = engine.Thresholds{Hold: 2, Pass: 2}
-		base.Thresholds[engine.ClassPrivileged] = engine.Thresholds{Hold: 2, Pass: 2}
+		base := s195PolicyForEscaping(t, "Review.")
+		base.Checks = append(base.Checks, engine.Check{ID: "gate", Mode: engine.ModeRequired, Weight: 1})
+		base.Thresholds[engine.ClassOrdinary] = engine.Thresholds{Hold: 1, Pass: 2}
+		base.Thresholds[engine.ClassSensitive] = engine.Thresholds{Hold: 1, Pass: 2}
+		base.Thresholds[engine.ClassPrivileged] = engine.Thresholds{Hold: 1, Pass: 2}
 		base.Repos = []string{"acme/app"}
 		if err := engine.ValidatePolicy(base); err != nil {
 			t.Fatal(err)
 		}
-		next := base
-		next.Checks = []engine.Check{{ID: "a", Mode: engine.ModeRequired, Weight: 1}}
+		raw, err := json.Marshal(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var next engine.Policy
+		if err := json.Unmarshal(raw, &next); err != nil {
+			t.Fatal(err)
+		}
+		next.Checks = []engine.Check{next.Checks[0]}
+		next.Checks[0].LLM.Model = "m2"
+		next.Checks[0].LLM.TimeoutSeconds = 45
+		m2 := next.Models["m1"]
+		m2.BaseURL = "https://api.other.example/v1"
+		m2.KeyName = "other_key"
+		next.Models["m2"] = m2
 		next.Thresholds[engine.ClassOrdinary] = engine.Thresholds{Hold: 1, Pass: 1}
 		next.Thresholds[engine.ClassSensitive] = engine.Thresholds{Hold: 1, Pass: 1}
 		next.Thresholds[engine.ClassPrivileged] = engine.Thresholds{Hold: 1, Pass: 1}
@@ -211,6 +221,11 @@ func TestS_195_4_PolicyDiffCapsuleOrderLimitsAndEscaping(t *testing.T) {
 		next.Repos = []string{"acme/app", "acme/other"}
 		if err := engine.ValidatePolicy(next); err != nil {
 			t.Fatal(err)
+		}
+		// Guard against the shared-thresholds aliasing bug: next must be an
+		// independent copy, so changing next leaves base intact.
+		if base.Thresholds[engine.ClassOrdinary].Pass != 2 {
+			t.Fatalf("base thresholds mutated: %+v", base.Thresholds)
 		}
 		diff := policydiff.Compare(base, next)
 		if diff.Effect != policydiff.EffectLoosening {
@@ -235,12 +250,19 @@ func TestS_195_4_PolicyDiffCapsuleOrderLimitsAndEscaping(t *testing.T) {
 			}
 		}
 		last := -1
+		seen := map[int]bool{}
 		for _, c := range got {
 			r := rank(c.Effect, c.Egress)
 			if r < last {
 				t.Fatalf("changes not risk ordered: %+v", got)
 			}
+			seen[r] = true
 			last = r
+		}
+		for _, want := range []int{0, 1, 3, 4} {
+			if !seen[want] {
+				t.Errorf("ordering test missing rank %d in %+v", want, got)
+			}
 		}
 	})
 }

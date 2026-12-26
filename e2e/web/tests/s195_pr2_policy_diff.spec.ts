@@ -52,20 +52,20 @@ test("S-195-15 policy diff loosening shows callout and applies at once", async (
     await expect(page.getByTestId("proposal")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("proposal-diff")).toBeVisible();
     await expect(page.getByTestId("proposal-changes")).toContainText(
-      "Loosens the gate",
+      "May loosen the gate",
     );
     await expect(page.getByTestId("proposal-changes")).toContainText(
       "release.allow_synced_passkeys",
     );
     await expect(page.getByTestId("proposal-effect")).toContainText(
-      "Loosens the gate:",
+      "May loosen the gate:",
     );
     await expect(page.getByTestId("proposal-effect")).toContainText(
       "Applies as soon as enough admins approve.",
     );
     const callout = page.getByTestId("proposal-loosening-callout");
     await expect(callout).toBeVisible();
-    await expect(callout).toContainText("Loosens the gate:");
+    await expect(callout).toContainText("May loosen the gate:");
 
     // Riskiness never disables Approve and no extra acknowledgement exists.
     const approve = page.getByTestId("proposal-approve-button");

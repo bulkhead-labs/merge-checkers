@@ -293,7 +293,8 @@ Input (strict; only the fields for the chosen `action` are allowed):
   delay_seconds}` with `waits`/`delay_seconds` from signed
   `applies_at - created_at` (no waiting by default in PR 2); `policy_diff` is
   the same bounded plain-language diff the API returns (risk-ordered changes,
-  omitted counts, ASCII-escaped quoted values). A new proposal is `pending`,
+  omitted counts, ASCII-escaped quoted values including list elements and
+  every added/removed check's prompt, LLM settings and rule fields). A new proposal is `pending`,
   has no approvals and an unsatisfied quorum. If the JSON exceeds the output
   bound, the tool returns the bounded small fallback
   `{proposal_id, status, digest, display (≤2 KiB), approve_url, base_policy_hash, effect, truncated: true}`

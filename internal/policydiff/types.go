@@ -290,7 +290,7 @@ func listStr(items []string) string {
 		if i > 0 {
 			b.WriteString(", ")
 		}
-		b.WriteString(strconv.Quote(it))
+		b.WriteString(quoteStr(it))
 	}
 	b.WriteByte(']')
 	return b.String()

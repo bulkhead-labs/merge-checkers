@@ -106,12 +106,13 @@ func TestS_231_2_AccessMatrixMatchesTodayGoldenTable(t *testing.T) {
 		"CreateProposal":         {http.MethodPost, "/v1/proposals", "{}", map[string]string{"Content-Type": "application/json"}},
 		"ListProposals":          {http.MethodGet, "/v1/proposals", "", nil},
 		"GetProposal":            {http.MethodGet, "/v1/proposals/" + proposalID, "", nil},
+		"GetProposalPolicy":      {http.MethodGet, "/v1/proposals/" + proposalID + "/policy", "", nil},
 		"ApproveProposal":        {http.MethodPost, "/v1/proposals/" + proposalID + "/approve", "{}", map[string]string{"Content-Type": "application/json"}},
 	}
 
 	table := api.OperationScopes()
-	if len(table) != 26 || len(requests) != 26 {
-		t.Fatalf("operation table=%d requests=%d, want 26 each", len(table), len(requests))
+	if len(table) != 27 || len(requests) != 27 {
+		t.Fatalf("operation table=%d requests=%d, want 27 each", len(table), len(requests))
 	}
 
 	type creds struct {

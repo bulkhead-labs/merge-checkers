@@ -181,25 +181,57 @@ export function proposalDiffNeedsFullText(diff: ProposalPolicyDiff): boolean {
   );
 }
 
+function proposalTimingSentence(
+  effect: ProposalEffect,
+  appliesAt: string,
+  status: Proposal["status"],
+): string {
+  switch (status) {
+    case "applied":
+      return " This proposal was applied.";
+    case "expired":
+      return " This proposal expired and did not apply.";
+    case "superseded":
+      return " This proposal was superseded and did not apply.";
+    case "approved":
+      return ` Applies at ${formatTimestamp(appliesAt)}.`;
+    default:
+      return effect.waits && effect.delay_seconds > 0
+        ? ` Applies at ${formatTimestamp(appliesAt)} after enough admins approve.`
+        : " Applies as soon as enough admins approve.";
+  }
+}
+
 export function formatProposalEffectSentence(
   effect: ProposalEffect,
   totalChanges: number,
   appliesAt: string,
+  status: Proposal["status"] = "pending",
 ): string {
-  const count = `${totalChanges} ${totalChanges === 1 ? "change" : "changes"}`;
+  const count = `${totalChanges} ${totalChanges === 1 ? "change" : "changes"} in all`;
   let lead: string;
   if (effect.kind === "loosening") {
-    lead = `Loosens the gate: ${count}.`;
+    lead = `May loosen the gate: ${count}.`;
   } else if (effect.kind === "tightening") {
     lead = `Tightens the gate: ${count}.`;
   } else {
-    lead = `No gate effect: ${count}.`;
+    lead = `No proven gate effect: ${count}.`;
   }
-  const timing =
-    effect.waits && effect.delay_seconds > 0
-      ? ` Applies at ${formatTimestamp(appliesAt)} after enough admins approve.`
-      : " Applies as soon as enough admins approve.";
-  return lead + timing;
+  return lead + proposalTimingSentence(effect, appliesAt, status);
+}
+
+export function formatActionEffectSentence(
+  effect: ProposalEffect,
+  appliesAt: string,
+  status: Proposal["status"] = "pending",
+): string {
+  const lead =
+    effect.kind === "loosening"
+      ? "May loosen the gate."
+      : effect.kind === "tightening"
+        ? "Tightens the gate."
+        : "No proven gate effect.";
+  return lead + proposalTimingSentence(effect, appliesAt, status);
 }
 
 export interface ProposalChangeGroup {
@@ -210,7 +242,7 @@ export interface ProposalChangeGroup {
 
 export function groupProposalChanges(diff: ProposalPolicyDiff): ProposalChangeGroup[] {
   const groups: ProposalChangeGroup[] = [
-    { key: "loosens", label: "Loosens the gate", changes: [] },
+    { key: "loosens", label: "May loosen the gate", changes: [] },
     { key: "egress", label: "Sends code or keys somewhere new", changes: [] },
     { key: "tightens", label: "Tightens the gate", changes: [] },
     { key: "other", label: "Other changes", changes: [] },
@@ -235,8 +267,31 @@ export function proposalFullTextChanges(diff: ProposalPolicyDiff): PolicyDiffCha
   );
 }
 
+function policyRuleProtectedPaths(policy: PolicyDocument, path: string): string[] | undefined {
+  const match = /^checks\.([^.]+)\.rule\.protected_paths$/.exec(path);
+  if (!match) {
+    return undefined;
+  }
+  const check = policy.checks.find((item) => item.id === match[1]);
+  if (!check?.rule || check.rule.type !== "protected_paths") {
+    return undefined;
+  }
+  const classPaths = policy.class_paths ?? {};
+  const seen = new Set<string>();
+  for (const cls of check.rule.classes) {
+    for (const prefix of classPaths[cls] ?? []) {
+      seen.add(prefix);
+    }
+  }
+  return [...seen].sort();
+}
+
 /** Resolve a policydiff setting path (e.g. checks.review.llm.prompt) in a PolicyDocument. */
 export function policyValueAtPath(policy: PolicyDocument, path: string): unknown {
+  const protectedPaths = policyRuleProtectedPaths(policy, path);
+  if (protectedPaths !== undefined) {
+    return protectedPaths;
+  }
   let current: unknown = policy;
   for (const part of path.split(".")) {
     if (current === null || typeof current !== "object") {
@@ -262,6 +317,13 @@ export function policyValueAtPath(policy: PolicyDocument, path: string): unknown
     }
   }
   return current;
+}
+
+const HIDDEN_CHARACTERS =
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\u{e0000}-\u{e007f}]/u;
+
+export function textHasHiddenCharacters(value: string): boolean {
+  return HIDDEN_CHARACTERS.test(value);
 }
 
 export function formatPolicyFullValue(value: unknown): string | null {
@@ -419,6 +481,7 @@ function PolicyChangeDetails({
     proposal.effect,
     diff.total_changes,
     proposal.applies_at,
+    proposal.status,
   );
   const groups = groupProposalChanges(diff);
   const fullChanges = proposalFullTextChanges(diff);
@@ -427,6 +490,25 @@ function PolicyChangeDetails({
     policyState.kind === "loaded" && proposalPolicyMatches(proposal, policyState.policy)
       ? policyState.policy
       : null;
+  const viewedFullChanges = fullChanges.map((change, index) => {
+    if (!loadedPolicy) {
+      return { change, index, before: null, after: null, unresolved: false };
+    }
+    const before = formatPolicyFullValue(policyValueAtPath(loadedPolicy.base, change.path));
+    const after = formatPolicyFullValue(
+      policyValueAtPath(loadedPolicy.proposed, change.path),
+    );
+    return {
+      change,
+      index,
+      before,
+      after,
+      unresolved: before === null && after === null,
+    };
+  });
+  const hasUnresolvedFullChange = viewedFullChanges.some((view) => view.unresolved);
+  const showFullPolicies =
+    loadedPolicy !== null && (diff.omitted.loosening > 0 || hasUnresolvedFullChange);
   const omittedTotal = diff.omitted.loosening + diff.omitted.tightening + diff.omitted.neutral;
   const hasEgress = proposal.effect.egress || diff.changes.some((change) => change.egress);
   return (
@@ -515,28 +597,47 @@ function PolicyChangeDetails({
           ) : null}
           {loadedPolicy ? (
             <>
-              {fullChanges.map((change, index) => {
-                const before = formatPolicyFullValue(
-                  policyValueAtPath(loadedPolicy.base, change.path),
-                );
-                const after = formatPolicyFullValue(
-                  policyValueAtPath(loadedPolicy.proposed, change.path),
-                );
-                return (
-                  <div key={`${change.path}-${index}`} className="proposal-full-change">
-                    <h4>{change.summary}</h4>
-                    <p className="hint mono break-all">{change.path}</p>
-                    <TextBlock text={before ?? "(not set)"} label="Old value (full)" />
-                    <TextBlock text={after ?? "(not set)"} label="New value (full)" />
-                  </div>
-                );
-              })}
-              {diff.omitted.loosening > 0 ? (
+              {viewedFullChanges.map(({ change, index, before, after, unresolved }) => (
+                <div key={`${change.path}-${index}`} className="proposal-full-change">
+                  <h4>{change.summary}</h4>
+                  <p className="hint mono break-all">{change.path}</p>
+                  {unresolved ? (
+                    <p className="hint">
+                      This value is computed from other policy fields; the full old and new
+                      policies are shown below.
+                    </p>
+                  ) : (
+                    <>
+                      <TextBlock text={before ?? "(not set)"} label="Old value (full)" />
+                      {before !== null && textHasHiddenCharacters(before) ? (
+                        <p className="warning-banner" role="status">
+                          The old value contains hidden or direction-changing characters.
+                        </p>
+                      ) : null}
+                      <TextBlock text={after ?? "(not set)"} label="New value (full)" />
+                      {after !== null && textHasHiddenCharacters(after) ? (
+                        <p className="warning-banner" role="status">
+                          The new value contains hidden or direction-changing characters.
+                        </p>
+                      ) : null}
+                    </>
+                  )}
+                </div>
+              ))}
+              {showFullPolicies ? (
                 <>
-                  <p className="hint">
-                    Some changes did not fit in the summary; the full old and new policies are
-                    shown below.
-                  </p>
+                  {diff.omitted.loosening > 0 ? (
+                    <p className="hint">
+                      Some changes did not fit in the summary; the full old and new policies are
+                      shown below.
+                    </p>
+                  ) : null}
+                  {hasUnresolvedFullChange ? (
+                    <p className="hint">
+                      Some shortened values do not map to one policy field; the full old and new
+                      policies are shown below.
+                    </p>
+                  ) : null}
                   <TextBlock
                     text={JSON.stringify(loadedPolicy.base, null, 2)}
                     label="Full base policy (old)"
@@ -674,10 +775,16 @@ function LoadedProposal({
   const approveBlock = proposalApproveBlock(proposal, policyState);
   const loadedDiff = proposalPolicyDiffLoaded(proposal);
   const effectSentence = loadedDiff
-    ? formatProposalEffectSentence(proposal.effect, loadedDiff.total_changes, proposal.applies_at)
-    : "Loosens the gate.";
-  const showLooseningCallout =
-    actionType === "policy.change" && proposal.effect.kind === "loosening";
+    ? formatProposalEffectSentence(
+        proposal.effect,
+        loadedDiff.total_changes,
+        proposal.applies_at,
+        proposal.status,
+      )
+    : actionType === "policy.change"
+      ? "May loosen the gate."
+      : formatActionEffectSentence(proposal.effect, proposal.applies_at, proposal.status);
+  const showLooseningCallout = proposal.effect.kind === "loosening";
   const canCreateInvite =
     actionType === "key.enroll" &&
     proposal.status === "applied" &&

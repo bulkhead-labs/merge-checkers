@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/policydiff"
@@ -142,7 +143,7 @@ func proposalPolicyDiff(v proposals.Verified) (*apigen.ProposalPolicyDiff, error
 // actions, unknown ids and other-org ids are ErrNotFound; any tampered or
 // mismatched fact is ErrChainInvalid.
 func (s *Service) GetProposalPolicy(ctx context.Context, p Principal, proposalID string) (apigen.ProposalPolicy, error) {
-	if err := authorize(p, ScopeRead); err != nil {
+	if err := authorize(p, authz.PermissionGateRead); err != nil {
 		return apigen.ProposalPolicy{}, err
 	}
 	if err := facts.ValidateProposalID(proposalID); err != nil {
@@ -153,7 +154,7 @@ func (s *Service) GetProposalPolicy(ctx context.Context, p Principal, proposalID
 		return apigen.ProposalPolicy{}, fmt.Errorf("api: begin proposal policy read: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	if err := s.revalidate(ctx, tx, p, ScopeRead); err != nil {
+	if err := s.requirePermission(ctx, tx, p, authz.PermissionGateRead); err != nil {
 		return apigen.ProposalPolicy{}, err
 	}
 	v, err := proposals.LoadVerified(ctx, tx, p.Org, proposalID)

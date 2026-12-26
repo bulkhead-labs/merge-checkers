@@ -248,7 +248,7 @@ func walkLeaves(p engine.Policy) map[string]rawLeaf {
 					// so swapping values between checks and reordering them
 					// is still reported as an unknown-field difference.
 					if id, ok := structStringField(v.Index(i), "id"); ok && id != "" {
-						candidate := strconv.Quote(id)
+						candidate := quoteStr(id)
 						if !used[candidate] {
 							key = candidate
 						}
@@ -291,7 +291,7 @@ func walkLeaves(p engine.Policy) map[string]rawLeaf {
 
 func keyString(k reflect.Value) string {
 	if k.Kind() == reflect.String {
-		return strconv.Quote(k.String())
+		return quoteStr(k.String())
 	}
 	return k.String()
 }
@@ -299,7 +299,7 @@ func keyString(k reflect.Value) string {
 func encodeScalarValue(v reflect.Value) string {
 	switch v.Kind() {
 	case reflect.String:
-		return strconv.Quote(v.String())
+		return quoteStr(v.String())
 	case reflect.Bool:
 		return strconv.FormatBool(v.Bool())
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
