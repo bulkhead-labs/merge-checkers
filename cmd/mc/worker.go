@@ -98,6 +98,22 @@ func (k bundleKeySource) Key(name string) (models.Secret, error) {
 	return secret, nil
 }
 
+// workerQueueConfig returns the worker role's River client config. The worker
+// works only the checks queue and must never become River's leader: serve
+// owns periodic jobs, scheduled retries, stuck job rescue and cleanup, and
+// the worker has no workers for the other job kinds. Disabling leader
+// election also keeps the worker off the river_leader table and River's
+// maintenance deletes.
+func workerQueueConfig(workers *river.Workers) queue.Config {
+	return queue.Config{
+		Queues:                 map[string]river.QueueConfig{queue.QueueChecks: {MaxWorkers: 4}},
+		Workers:                workers,
+		JobTimeout:             checkrun.MaxModelJobTimeout,
+		RescueAfter:            checkrun.WorkerRescueAfter,
+		LeaderElectionDisabled: true,
+	}
+}
+
 func runWorkerRole(ctx context.Context, s settings.Settings, stdout io.Writer) error {
 	keySource, destroyKeys, err := workerKeySource(s)
 	if err != nil {
@@ -133,12 +149,7 @@ func runWorkerRole(ctx context.Context, s settings.Settings, stdout io.Writer) e
 	}
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &checkrun.Worker{Svc: svc})
-	client, err := queue.NewClient(pool, queue.Config{
-		Queues:      map[string]river.QueueConfig{queue.QueueChecks: {MaxWorkers: 4}},
-		Workers:     workers,
-		JobTimeout:  checkrun.MaxModelJobTimeout,
-		RescueAfter: checkrun.WorkerRescueAfter,
-	})
+	client, err := queue.NewClient(pool, workerQueueConfig(workers))
 	if err != nil {
 		return err
 	}

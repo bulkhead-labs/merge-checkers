@@ -22,6 +22,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/blob/pgblob"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/flow"
+	"github.com/bulkhead-labs/merge-checkers/internal/flow/checkrun"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
 	"github.com/bulkhead-labs/merge-checkers/internal/keys"
 	"github.com/bulkhead-labs/merge-checkers/internal/mcp"
@@ -232,6 +233,35 @@ func serveQueues() map[string]river.QueueConfig {
 	}
 }
 
+// serveWorkers returns serve's River worker registry. Besides the flow,
+// proposal and optional mirror workers, serve registers a rescue-only
+// check.run worker so serve's River leader rescuer knows the kind and its
+// WorkerRescueAfter timeout without serving the checks queue itself.
+func serveWorkers(flowSvc *flow.Service, sweeper *proposals.Sweeper, watcher *watch.Watcher, logger *slog.Logger) *river.Workers {
+	workers := river.NewWorkers()
+	river.AddWorker(workers, &flow.OpenWorker{Svc: flowSvc})
+	river.AddWorker(workers, &flow.CombineWorker{Svc: flowSvc})
+	river.AddWorker(workers, &flow.SettleWorker{Svc: flowSvc})
+	river.AddWorker(workers, &flow.SweepWorker{Svc: flowSvc})
+	river.AddWorker(workers, &proposals.SweepWorker{Svc: sweeper})
+	river.AddWorker(workers, &checkrun.RescueOnlyWorker{})
+	if watcher != nil {
+		river.AddWorker(workers, &watch.Worker{Watcher: watcher, Logger: logger})
+	}
+	return workers
+}
+
+// serveQueueConfig returns the serve role's River client config. Serve is
+// the only role that participates in leader election and owns periodic jobs,
+// retries, rescues and cleanup.
+func serveQueueConfig(workers *river.Workers, periodic []*river.PeriodicJob) queue.Config {
+	return queue.Config{
+		Queues:       serveQueues(),
+		Workers:      workers,
+		PeriodicJobs: periodic,
+	}
+}
+
 func proposalsSweepPeriodic() *river.PeriodicJob {
 	return river.NewPeriodicJob(
 		river.PeriodicInterval(time.Minute),
@@ -308,12 +338,6 @@ func runServeRole(ctx context.Context, s settings.Settings, stdout, stderr io.Wr
 	if err != nil {
 		return err
 	}
-	workers := river.NewWorkers()
-	river.AddWorker(workers, &flow.OpenWorker{Svc: flowSvc})
-	river.AddWorker(workers, &flow.CombineWorker{Svc: flowSvc})
-	river.AddWorker(workers, &flow.SettleWorker{Svc: flowSvc})
-	river.AddWorker(workers, &flow.SweepWorker{Svc: flowSvc})
-	river.AddWorker(workers, &proposals.SweepWorker{Svc: proposals.NewSweeper(pool)})
 	periodic := []*river.PeriodicJob{
 		river.NewPeriodicJob(
 			river.PeriodicInterval(time.Minute),
@@ -325,10 +349,11 @@ func runServeRole(ctx context.Context, s settings.Settings, stdout, stderr io.Wr
 	// Optional mirror watcher: invalid thresholds log and disable the watcher
 	// without failing serve; the watcher reads only Postgres as mc_app and
 	// never touches S3 or gate paths.
+	var watcher *watch.Watcher
 	alertCfg, alertErr := settings.LoadMirrorAlert(nil)
 	if alertErr != nil {
 		logger.Warn("mirror watcher disabled", "reason", alertErr.Error())
-	} else if watcher, werr := watch.New(watch.Options{
+	} else if w, werr := watch.New(watch.Options{
 		Pool:          pool,
 		Sender:        alertSender,
 		AlertFailures: alertCfg.Failures,
@@ -337,14 +362,11 @@ func runServeRole(ctx context.Context, s settings.Settings, stdout, stderr io.Wr
 	}); werr != nil {
 		logger.Warn("mirror watcher disabled", "reason", "invalid watcher settings")
 	} else {
-		river.AddWorker(workers, &watch.Worker{Watcher: watcher, Logger: logger})
+		watcher = w
 		periodic = append(periodic, watch.NewPeriodicJob())
 	}
-	serveQueue, err := queue.NewClient(pool, queue.Config{
-		Queues:       serveQueues(),
-		Workers:      workers,
-		PeriodicJobs: periodic,
-	})
+	workers := serveWorkers(flowSvc, proposals.NewSweeper(pool), watcher, logger)
+	serveQueue, err := queue.NewClient(pool, serveQueueConfig(workers, periodic))
 	if err != nil {
 		return err
 	}

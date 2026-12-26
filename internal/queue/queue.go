@@ -56,6 +56,13 @@ type Config struct {
 	FetchPollInterval time.Duration
 	JobTimeout        time.Duration
 	RescueAfter       time.Duration
+	// LeaderElectionDisabled stops this client from standing for River leader
+	// election and running maintenance services (periodic jobs, retries,
+	// stuck job rescue and cleanup). Roles that know only some job kinds, such
+	// as the worker role, set it so the intended leader (serve) always runs
+	// them regardless of startup order. River requires PeriodicJobs to be
+	// empty when this is true.
+	LeaderElectionDisabled bool
 }
 
 // Client is a thin wrapper around a River client on pgx.Tx.
@@ -86,13 +93,14 @@ func NewClient(pool *pgxpool.Pool, cfg Config) (*Client, error) {
 		rescueAfter = DefaultRescueAfter
 	}
 	rcfg := &river.Config{
-		Queues:               cfg.Queues,
-		Workers:              cfg.Workers,
-		PeriodicJobs:         cfg.PeriodicJobs,
-		RetryPolicy:          ExponentialRetryPolicy{BaseDelay: delay, MaxDelay: maxDelay},
-		Logger:               slog.New(slog.NewTextHandler(io.Discard, nil)),
-		JobTimeout:           jobTimeout,
-		RescueStuckJobsAfter: rescueAfter,
+		Queues:                 cfg.Queues,
+		Workers:                cfg.Workers,
+		PeriodicJobs:           cfg.PeriodicJobs,
+		RetryPolicy:            ExponentialRetryPolicy{BaseDelay: delay, MaxDelay: maxDelay},
+		Logger:                 slog.New(slog.NewTextHandler(io.Discard, nil)),
+		JobTimeout:             jobTimeout,
+		RescueStuckJobsAfter:   rescueAfter,
+		LeaderElectionDisabled: cfg.LeaderElectionDisabled,
 	}
 	if cfg.FetchPollInterval > 0 {
 		interval := cfg.FetchPollInterval
@@ -120,6 +128,15 @@ func NewClient(pool *pgxpool.Pool, cfg Config) (*Client, error) {
 // NewProducer returns an insert-only client for transactional enqueues.
 func NewProducer(pool *pgxpool.Pool) (*Client, error) {
 	return NewClient(pool, Config{})
+}
+
+// ID returns the client's River identifier, used for leader election and job
+// attempts.
+func (c *Client) ID() string {
+	if c == nil || c.rc == nil {
+		return ""
+	}
+	return c.rc.ID()
 }
 
 // Start starts working jobs.
