@@ -1,0 +1,168 @@
+{
+  "version": 1,
+  "changes": [
+    {
+      "path": "checks.review.llm.model",
+      "area": "checks",
+      "summary": "change model ref of check \"review\"",
+      "before": "\"m1\"",
+      "after": "\"m2\"",
+      "before_bytes": 4,
+      "after_bytes": 4,
+      "truncated": false,
+      "effect": "loosening",
+      "egress": true
+    },
+    {
+      "path": "models.m2",
+      "area": "models",
+      "summary": "add model endpoint \"m2\"",
+      "before": "",
+      "after": "provider=\"anthropic\" model=\"claude-x\" base_url=\"https://api.other.example/v1\" key_name=\"other_key\"",
+      "before_bytes": 0,
+      "after_bytes": 98,
+      "truncated": false,
+      "effect": "loosening",
+      "egress": true
+    },
+    {
+      "path": "checks.lint.mode",
+      "area": "checks",
+      "summary": "change mode of check \"lint\"",
+      "before": "required",
+      "after": "advisory",
+      "before_bytes": 8,
+      "after_bytes": 8,
+      "truncated": false,
+      "effect": "loosening",
+      "egress": false
+    },
+    {
+      "path": "checks.lint.weight",
+      "area": "checks",
+      "summary": "change weight of check \"lint\"",
+      "before": "1",
+      "after": "2",
+      "before_bytes": 1,
+      "after_bytes": 1,
+      "truncated": false,
+      "effect": "loosening",
+      "egress": false
+    },
+    {
+      "path": "checks.review.llm.prompt",
+      "area": "checks",
+      "summary": "change prompt of check \"review\"",
+      "before": "\"Review.\"",
+      "after": "\"Review carefully.\"",
+      "before_bytes": 9,
+      "after_bytes": 19,
+      "truncated": false,
+      "effect": "loosening",
+      "egress": false
+    },
+    {
+      "path": "class_paths",
+      "area": "class_paths",
+      "summary": "move \"auth\" from sensitive to privileged",
+      "before": "sensitive",
+      "after": "privileged",
+      "before_bytes": 9,
+      "after_bytes": 10,
+      "truncated": false,
+      "effect": "loosening",
+      "egress": false
+    },
+    {
+      "path": "governance.change_delay_seconds",
+      "area": "governance",
+      "summary": "change change delay (effective 3600s to 0s)",
+      "before": "3600",
+      "after": "0",
+      "before_bytes": 4,
+      "after_bytes": 1,
+      "truncated": false,
+      "effect": "loosening",
+      "egress": false
+    },
+    {
+      "path": "release.allow_initiators",
+      "area": "release",
+      "summary": "change allow_initiators",
+      "before": "false",
+      "after": "true",
+      "before_bytes": 5,
+      "after_bytes": 4,
+      "truncated": false,
+      "effect": "loosening",
+      "egress": false
+    },
+    {
+      "path": "release.request_ttl_seconds",
+      "area": "release",
+      "summary": "change release request TTL (effective 3600s to 7200s)",
+      "before": "0 (omitted/default 3600)",
+      "after": "7200",
+      "before_bytes": 24,
+      "after_bytes": 4,
+      "truncated": false,
+      "effect": "loosening",
+      "egress": false
+    },
+    {
+      "path": "thresholds.ordinary.pass",
+      "area": "weights",
+      "summary": "change ordinary pass threshold",
+      "before": "2",
+      "after": "1",
+      "before_bytes": 1,
+      "after_bytes": 1,
+      "truncated": false,
+      "effect": "loosening",
+      "egress": false
+    },
+    {
+      "path": "thresholds.privileged.pass",
+      "area": "weights",
+      "summary": "change privileged pass threshold",
+      "before": "2",
+      "after": "1",
+      "before_bytes": 1,
+      "after_bytes": 1,
+      "truncated": false,
+      "effect": "loosening",
+      "egress": false
+    },
+    {
+      "path": "thresholds.sensitive.pass",
+      "area": "weights",
+      "summary": "change sensitive pass threshold",
+      "before": "2",
+      "after": "1",
+      "before_bytes": 1,
+      "after_bytes": 1,
+      "truncated": false,
+      "effect": "loosening",
+      "egress": false
+    },
+    {
+      "path": "repos",
+      "area": "repos",
+      "summary": "add gated repo \"acme/other\"",
+      "before": "",
+      "after": "\"acme/other\"",
+      "before_bytes": 0,
+      "after_bytes": 12,
+      "truncated": false,
+      "effect": "tightening",
+      "egress": false
+    }
+  ],
+  "effect": "loosening",
+  "egress": true,
+  "counts": {
+    "loosening": 12,
+    "tightening": 1,
+    "neutral": 0
+  }
+}
