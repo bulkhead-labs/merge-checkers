@@ -150,7 +150,12 @@ func (f *Fake) updateRefsLocked(repo *Repo, rc refUpdateCtx, updates []RefUpdate
 		}
 		res.Output = out
 		res.Written = true
-		f.afterPush(repo, updates, rc.Actor)
+		// receive-pack exits 0 even when git refuses individual ref updates
+		// (deleting the current branch, a ref-name conflict). Re-read each
+		// requested ref under the repo lock and pass on only what took effect.
+		if applied := f.appliedRefUpdates(dir, updates); len(applied) > 0 {
+			f.afterPush(repo, applied, rc.Actor)
+		}
 		return res
 	}
 
@@ -173,6 +178,29 @@ func (f *Fake) updateRefsLocked(repo *Repo, rc refUpdateCtx, updates []RefUpdate
 		f.afterRefChange(repo, updates, rc.Actor)
 	}
 	return res
+}
+
+// appliedRefUpdates re-reads each requested update after receive-pack and
+// returns only the updates whose final ref value matches what was requested.
+// A no-op update (Old == New) is not a change and is skipped.
+func (f *Fake) appliedRefUpdates(dir string, updates []RefUpdate) []RefUpdate {
+	applied := make([]RefUpdate, 0, len(updates))
+	for _, u := range updates {
+		if strings.EqualFold(u.Old, u.New) {
+			continue
+		}
+		cur, err := f.git.revParseRef(dir, u.Ref, nil)
+		if isZeroSHA(u.New) {
+			if err != nil || cur == "" {
+				applied = append(applied, u)
+			}
+			continue
+		}
+		if err == nil && strings.EqualFold(cur, u.New) {
+			applied = append(applied, u)
+		}
+	}
+	return applied
 }
 
 func (f *Fake) advertiseGitRefs(repo *Repo, service string, extraEnv []string) ([]byte, error) {

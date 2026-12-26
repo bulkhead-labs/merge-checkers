@@ -405,6 +405,51 @@ func TestS205_ActivityAPIFiltersAndCursorPaging(t *testing.T) {
 		}
 	}
 
+	// Newest-first (desc, the default) paging with after cursors.
+	next = ""
+	seen = map[int64]bool{}
+	walked = nil
+	for step := 0; step < 20; step++ {
+		query := "per_page=2"
+		if next != "" {
+			query = next
+		}
+		raw, hdr, status := s205ActivityRaw(t, env, env.Token(t, "alice"), query)
+		if status != http.StatusOK {
+			t.Fatalf("desc page step %d status=%d", step, status)
+		}
+		for _, it := range raw {
+			id := int64(it["id"].(float64))
+			if seen[id] {
+				t.Fatalf("desc cursor paging returned duplicate id %d", id)
+			}
+			seen[id] = true
+			walked = append(walked, id)
+		}
+		if step == 0 {
+			if l := s205FindLink(hdr, "next"); l == "" || !strings.Contains(l, "after=") || !strings.Contains(l, "per_page=2") {
+				t.Fatalf("desc first page Link missing after cursor: %s", hdr.Get("Link"))
+			} else {
+				next = l[strings.Index(l, "?")+1:]
+			}
+		} else if l := s205FindLink(hdr, "next"); l != "" {
+			next = l[strings.Index(l, "?")+1:]
+		} else {
+			next = ""
+		}
+		if next == "" {
+			break
+		}
+	}
+	if len(walked) != 7 {
+		t.Fatalf("desc cursor walk collected %d ids (%v), want 7", len(walked), walked)
+	}
+	for i, id := range walked {
+		if id != all[i].GetID() {
+			t.Errorf("desc cursor walk[%d] = id %d, want %d", i, id, all[i].GetID())
+		}
+	}
+
 	// A middle page carries a prev cursor back to the previous page.
 	raw1, hdr1, _ := s205ActivityRaw(t, env, env.Token(t, "alice"), "per_page=2&direction=asc")
 	_ = raw1

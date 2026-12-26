@@ -476,10 +476,19 @@ func (f *Fake) afterRefChange(repo *Repo, updates []RefUpdate, actor *pushActor)
 	rk := repoKey(repo.Owner, repo.Name)
 	dir := f.store.repoDir(repo.Owner, repo.Name)
 
-	// Classify each branch ref change before taking the state lock.
+	// Classify each ref change before taking the state lock. Activity types
+	// are only recorded for branch refs; forced is reported for every ref,
+	// and moving an existing tag is always a forced update.
 	types := make([]string, len(updates))
+	forced := make([]bool, len(updates))
 	for i, u := range updates {
-		if !strings.HasPrefix(u.Ref, "refs/heads/") || strings.EqualFold(u.Old, u.New) {
+		if strings.EqualFold(u.Old, u.New) {
+			continue
+		}
+		if !strings.HasPrefix(u.Ref, "refs/heads/") {
+			if strings.HasPrefix(u.Ref, "refs/tags/") && !isZeroSHA(u.Old) && !isZeroSHA(u.New) {
+				forced[i] = true
+			}
 			continue
 		}
 		switch {
@@ -492,6 +501,7 @@ func (f *Fake) afterRefChange(repo *Repo, updates []RefUpdate, actor *pushActor)
 				types[i] = "push"
 			} else {
 				types[i] = "force_push"
+				forced[i] = true
 			}
 		}
 	}
@@ -521,7 +531,9 @@ func (f *Fake) afterRefChange(repo *Repo, updates []RefUpdate, actor *pushActor)
 				p.BaseSHA = u.New
 				p.UpdatedAt = now
 			}
-			if p.HeadRef == branch && p.HeadSHA != u.New && !isZeroSHA(u.New) {
+			// A fork's head branch lives in another repo; a same-named
+			// branch in the base repo is unrelated.
+			if p.HeadRepo == "" && p.HeadRef == branch && p.HeadSHA != u.New && !isZeroSHA(u.New) {
 				p.HeadSHA = u.New
 				p.UpdatedAt = now
 				cp := *p
@@ -549,7 +561,7 @@ func (f *Fake) afterRefChange(repo *Repo, updates []RefUpdate, actor *pushActor)
 			"after":      u.New,
 			"created":    isZeroSHA(u.Old) && !isZeroSHA(u.New),
 			"deleted":    !isZeroSHA(u.Old) && isZeroSHA(u.New),
-			"forced":     types[i] == "force_push",
+			"forced":     forced[i],
 			"repository": repoEventPayload(repo),
 			"sender":     ident.webhookUser(),
 			"pusher":     ident.pusherPayload(),

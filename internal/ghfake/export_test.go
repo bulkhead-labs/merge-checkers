@@ -1,5 +1,32 @@
 package ghfake
 
+import (
+	"fmt"
+	"time"
+)
+
+// SeedActivityForTest appends count synthetic push activities directly to a
+// repo's history and returns their ids in append order. It is only compiled
+// into test binaries and avoids thousands of real git pushes in paging and
+// retention tests.
+func (f *Fake) SeedActivityForTest(owner, name string, count int, ts time.Time) ([]int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	repo := f.repoByOwnerNameLocked(owner, name)
+	if repo == nil {
+		return nil, fmt.Errorf("ghfake: unknown repo %s/%s", owner, name)
+	}
+	rk := repoKey(repo.Owner, repo.Name)
+	ident := actorIdentity{Login: "seed", Type: "User", ID: 1}
+	ids := make([]int64, 0, count)
+	for i := 0; i < count; i++ {
+		f.appendActivityLocked(rk, fmt.Sprintf("%040x", i), fmt.Sprintf("%040x", i+1), "refs/heads/seed", "push", ident, ts)
+		list := f.store.state.Activities[rk]
+		ids = append(ids, list[len(list)-1].ID)
+	}
+	return ids, nil
+}
+
 // RouteInfoForTest is a read-only view of a route for the S-12-4/S-12-6 tests.
 type RouteInfoForTest struct {
 	Method      string
