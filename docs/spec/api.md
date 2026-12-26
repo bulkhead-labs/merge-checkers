@@ -155,6 +155,44 @@ There are exactly two token scopes:
   change a setting; those operations are session-only (and approvals also
   require a fresh WebAuthn assertion).
 
+### Permissions and built-in roles (#231 PR 1)
+
+`internal/authz` defines the fixed ten-permission list and the
+operation-to-permission registry: `gate.read`, `code.read`, `audit.read`,
+`release.request`, `policy.propose`, `settings.propose`, `people.propose`,
+`people.invite`, `backtest.read` and `backtest.run`. Every `/v1` operation,
+MCP tool and proposal action is registered with its permission (an operation
+can be `PermissionNone` only when it is public sign-in/enrollment, a
+self-service session operation or a key-signed approval). Each new feature
+adds its own permission; a test fails if an operation has no registered
+permission or a permission guards no operation, proposal action or MCP tool.
+
+The seven built-in roles (`admin`, `maintainer`, `member`, `host_manager`,
+`people_manager`, `backtest_runner`, `viewer`) and their permission sets are
+defined and golden-tested in `internal/authz`. **In PR 1 they are not
+enforced differently yet:** the only roles persisted today are `admin` and
+`member`, and any verified session keeps today's exact behavior (reads,
+proposal starts and `createReleaseRequest` work for both; session-only
+operations keep their existing separate checks). Until #231 PR 3,
+`backtest.read` is allowed for any signed-in person and `backtest.run` /
+`settings.propose` require an effective admin of the current policy, as #200
+specified. Tokens keep their `read`/`propose` scopes; `people.invite`,
+`settings.propose`, `backtest.read` and `backtest.run` are session-only and no
+bearer carries them. A missing permission is designed to return `403
+forbidden` for a session and `403 insufficient_scope` for a token once PR 3
+enforces roles.
+
+`Operation.Permission` records the registered permission, and
+`createProposal` chooses it from the action type (`policy.change` ->
+`policy.propose`, `person.add`/`key.enroll`/`key.revoke` -> `people.propose`,
+and reserved `settings.change` -> `settings.propose`). Sessions carry their
+verified roles from authentication (`Principal.Roles`); `authorize` and
+`revalidate` take a permission instead of a scope, and the single shared
+`api.Service.RequirePermission` (backed by the transaction-scoped
+`requirePermission`) authorizes and revalidates the caller's token or session
+and verified roles. MCP tools and future backtest/settings handlers call the
+same check.
+
 `api.LookupOperation(method, path)` matches operation templates segment by
 segment (`{name}` matches one non-empty segment) and returns the declared
 credentials, `x-mc-fresh-assertion` flag, whether a handler backs the
@@ -171,21 +209,24 @@ access is `403 forbidden`; cookie-authenticated writes also pass the CSRF and
 exact-Origin checks.
 
 Principals now carry a credential kind: `bearer` (org, token id, scope) or
-`session` (org, session id, person id, credential id, absolute expiry). A
-zero, incomplete or mixed principal is always `ErrUnauthenticated`; a bearer
-on a session-only service method is `ErrInsufficientScope`. The per-operation
-credential table lives in `internal/api/scopes.go` and is checked against
-`api/openapi.yaml` and the generated `ServerInterface` by tests. The service
-layer (`internal/api.Service`) is the single door future MCP tools call:
-`CheckScope`, the read methods, session methods, release-request methods and
-proposal methods each take a `Principal`, authorize it by kind and then
-revalidate its token or session (verified facts), so a token or session
-revoked mid-request is refused. Read and propose-start service methods accept
-a session; `GetSession`, `EndSession` and both approve methods are session-only
-and refuse bearers. Sign-in lives on a separate `api.SignInService`
-(`BeginSignIn`, `FinishSignIn`) so every `Service` method still takes a
-`Principal`; one-door tests cover both services and every exported service
-method.
+`session` (org, session id, person id, credential id, absolute expiry and the
+verified `Roles` loaded with the session). A zero, incomplete or mixed
+principal is always `ErrUnauthenticated`; a bearer on a session-only service
+method is `ErrInsufficientScope`. The per-operation credential table lives in
+`internal/api/scopes.go` with each operation's `authz.Permission` and is
+checked against `api/openapi.yaml`, the `internal/authz` registry and the
+generated `ServerInterface` by tests. The service layer
+(`internal/api.Service`) is the single door future MCP tools call:
+`RequirePermission` (the shared transaction-scoped `requirePermission`), the
+read methods, session methods, release-request methods and proposal methods
+each take a `Principal`, authorize it for the required permission by kind and
+then revalidate its token or session (verified facts and current roles), so a
+token or session revoked mid-request is refused. Read and propose-start
+service methods accept a session; `GetSession`, `EndSession`, `revokeKey`,
+`CreateEnrollInvite` and both approve methods are session-only and refuse
+bearers. Sign-in lives on a separate `api.SignInService` (`BeginSignIn`,
+`FinishSignIn`) so every `Service` method still takes a `Principal`; one-door
+tests cover both services and every exported service method.
 
 ### Credential table
 
@@ -193,34 +234,41 @@ method.
 `[{session: []}]`; `read` = `[{bearer: [read]}, {session: []}]`; `propose` =
 `[{bearer: [propose]}, {session: []}]`.
 
-| Operation ID | Method path | Credentials | Status |
-| --- | --- | --- | --- |
-| `streamEvents` | GET `/events` | read | backed |
-| `listPRs` | GET `/prs` | read | backed |
-| `getPR` | GET `/prs/{owner}/{repo}/{number}` | read | backed |
-| `getPRContent` | GET `/prs/{owner}/{repo}/{number}/content` | read | backed (#59) |
-| `getDecision` | GET `/decisions/{decision_id}` | read | backed |
-| `getPolicy` | GET `/policy` | read | backed (#125) |
-| `explainHold` | GET `/prs/{owner}/{repo}/{number}/explain` | read | backed (#164) |
-| `runDoctor` | GET `/doctor` | read | backed (#164) |
-| `beginSignIn` | POST `/auth/sign-in/begin` | none | backed (#55) |
-| `finishSignIn` | POST `/auth/sign-in/finish` | none | backed (#55) |
-| `getSession` | GET `/session` | session | backed (#55) |
-| `endSession` | DELETE `/session` | session | backed (#55) |
-| `beginEnrollGitHubLink` | POST `/enroll/github/start` | none (invite token in body) | backed (#54) |
-| `finishEnrollGitHubLink` | POST `/enroll/github/finish` | none (invite token in body) | backed (#54) |
-| `createEnrollInvite` | POST `/enroll/invites` | session | backed (#126 PR 1) |
-| `redeemEnrollInvite` | POST `/enroll/redeem` | none (invite token in body) | backed (#54) |
-| `finishEnroll` | POST `/enroll/register` | none (invite token in body) | backed (#54) |
-| `listKeys` | GET `/keys` | read | backed (#59) |
-| `revokeKey` | POST `/keys/{credential_id}/revoke` | session | backed (#126 PR 1) |
-| `createReleaseRequest` | POST `/release-requests` | propose | backed (#56) |
-| `getReleaseRequest` | GET `/release-requests/{request_id}` | read | backed (#56) |
-| `approveReleaseRequest` | POST `/release-requests/{request_id}/approve` | session + fresh assertion | backed (#56) |
-| `createProposal` | POST `/proposals` | propose | backed (#58) |
-| `listProposals` | GET `/proposals` | read | backed (#58) |
-| `getProposal` | GET `/proposals/{proposal_id}` | read | backed (#58) |
-| `approveProposal` | POST `/proposals/{proposal_id}/approve` | session + fresh assertion | backed (#58) |
+| Operation ID | Method path | Credentials | Permission | Status |
+| --- | --- | --- | --- | --- |
+| `streamEvents` | GET `/events` | read | `audit.read` | backed |
+| `listPRs` | GET `/prs` | read | `gate.read` | backed |
+| `getPR` | GET `/prs/{owner}/{repo}/{number}` | read | `gate.read` | backed |
+| `getPRContent` | GET `/prs/{owner}/{repo}/{number}/content` | read | `code.read` | backed (#59) |
+| `getDecision` | GET `/decisions/{decision_id}` | read | `gate.read` | backed |
+| `getPolicy` | GET `/policy` | read | `gate.read` | backed (#125) |
+| `explainHold` | GET `/prs/{owner}/{repo}/{number}/explain` | read | `gate.read` | backed (#164) |
+| `runDoctor` | GET `/doctor` | read | `gate.read` | backed (#164) |
+| `beginSignIn` | POST `/auth/sign-in/begin` | none | none (public) | backed (#55) |
+| `finishSignIn` | POST `/auth/sign-in/finish` | none | none (public) | backed (#55) |
+| `getSession` | GET `/session` | session | none (self) | backed (#55) |
+| `endSession` | DELETE `/session` | session | none (self) | backed (#55) |
+| `beginEnrollGitHubLink` | POST `/enroll/github/start` | none (invite token in body) | none (invite token) | backed (#54) |
+| `finishEnrollGitHubLink` | POST `/enroll/github/finish` | none (invite token in body) | none (invite token) | backed (#54) |
+| `createEnrollInvite` | POST `/enroll/invites` | session | `people.invite` | backed (#126 PR 1) |
+| `redeemEnrollInvite` | POST `/enroll/redeem` | none (invite token in body) | none (invite token) | backed (#54) |
+| `finishEnroll` | POST `/enroll/register` | none (invite token in body) | none (invite token) | backed (#54) |
+| `listKeys` | GET `/keys` | read | `gate.read` | backed (#59) |
+| `revokeKey` | POST `/keys/{credential_id}/revoke` | session | `people.propose` | backed (#126 PR 1) |
+| `createReleaseRequest` | POST `/release-requests` | propose | `release.request` | backed (#56) |
+| `getReleaseRequest` | GET `/release-requests/{request_id}` | read | `gate.read` | backed (#56) |
+| `approveReleaseRequest` | POST `/release-requests/{request_id}/approve` | session + fresh assertion | none (key-signed) | backed (#56) |
+| `createProposal` | POST `/proposals` | propose | per action (see below) | backed (#58) |
+| `listProposals` | GET `/proposals` | read | `gate.read` | backed (#58) |
+| `getProposal` | GET `/proposals/{proposal_id}` | read | `gate.read` | backed (#58) |
+| `approveProposal` | POST `/proposals/{proposal_id}/approve` | session + fresh assertion | none (key-signed) | backed (#58) |
+
+`createProposal` picks the permission from the action type: `policy.change` ->
+`policy.propose`, `person.add` / `key.enroll` / `key.revoke` ->
+`people.propose`, and reserved `settings.change` -> `settings.propose` (the
+action itself arrives with #200 PR 5). The `none (key-signed)` approval
+operations still require a browser session, a fresh WebAuthn assertion and
+the policy's key lists/admin quorum; a role never grants signing power.
 
 `approveReleaseRequest` and `approveProposal` carry
 `x-mc-fresh-assertion: true`; their body is only
@@ -242,8 +290,8 @@ string an agent can act on:
 | Code | HTTP status | Meaning |
 | --- | --- | --- |
 | `unauthenticated` | 401 | missing, malformed, unknown, expired or revoked bearer token; missing, unknown, expired, ended or revoked-credential session; failed sign-in assertion; malformed, unknown, expired or consumed enrollment invite token or challenge/cookie |
-| `insufficient_scope` | 403 | valid token whose scope does not allow the operation, or a valid bearer on an operation that does not declare `bearer` (including session-only operations) |
-| `forbidden` | 403 | authenticated caller or valid assertion refused: not an admin, wrong GitHub account or approved-person mismatch, backup-flag/AAGUID/initiator policy refusal, missing/failed fresh assertion, origin/CSRF mismatch, a session on an operation that does not declare `session` |
+| `insufficient_scope` | 403 | valid token whose scope does not allow the operation or required permission, or a valid bearer on an operation that does not declare `bearer` (including session-only operations) |
+| `forbidden` | 403 | authenticated caller or valid assertion refused: missing session permission (from #231 PR 3), not an admin, wrong GitHub account or approved-person mismatch, backup-flag/AAGUID/initiator policy refusal, missing/failed fresh assertion, origin/CSRF mismatch, a session on an operation that does not declare `session` |
 | `invalid_parameter` | 400 | malformed query, header, body or path parameter, including binder errors, both cookie and bearer, malformed/duplicate session cookie, malformed sign-in body/assertion fields, bad limits/patterns |
 | `invalid_cursor` | 400 | malformed or out-of-range cursor |
 | `not_found` | 404 | no such operation or resource (another org's resource is 404) |

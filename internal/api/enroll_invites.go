@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 	"github.com/bulkhead-labs/merge-checkers/internal/enroll"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/proposals"
@@ -62,7 +63,7 @@ func (s *Service) CreateEnrollInvite(ctx context.Context, p Principal, proposalI
 		return apigen.EnrollmentInvite{}, false, fmt.Errorf("api: begin enroll invite: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	if err := s.revalidate(ctx, tx, p, ""); err != nil {
+	if err := s.requirePermission(ctx, tx, p, authz.PermissionPeopleInvite); err != nil {
 		return apigen.EnrollmentInvite{}, false, err
 	}
 	if err := lockOrgHead(ctx, tx, p.Org); err != nil {

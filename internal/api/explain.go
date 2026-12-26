@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 	"github.com/bulkhead-labs/merge-checkers/internal/changeclass"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
@@ -129,7 +130,7 @@ func explainSummary(outcome apigen.ExplainHoldOutcome, d engine.Decision, requir
 // fails closed with ErrChainInvalid; unknown or other-org PRs without a
 // decision are ErrNotFound. The read is read-only (no events or writes).
 func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHoldParams) (apigen.ExplainHold, error) {
-	if err := authorize(p, ScopeRead); err != nil {
+	if err := authorize(p, authz.PermissionGateRead); err != nil {
 		return apigen.ExplainHold{}, err
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
@@ -138,7 +139,7 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	q := queries.New(tx)
-	if err := s.revalidate(ctx, tx, p, ScopeRead); err != nil {
+	if err := s.requirePermission(ctx, tx, p, authz.PermissionGateRead); err != nil {
 		return apigen.ExplainHold{}, err
 	}
 	if params.Number < 1 || !ownerPattern.MatchString(params.Owner) || !repoPattern.MatchString(params.Repo) {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 	"github.com/bulkhead-labs/merge-checkers/internal/blob"
 	"github.com/bulkhead-labs/merge-checkers/internal/blob/pgblob"
 	"github.com/bulkhead-labs/merge-checkers/internal/doctor"
@@ -217,7 +218,7 @@ func (s *Server) Auth(next http.Handler) http.Handler {
 				writeProblem(w, http.StatusInternalServerError, apigen.ProblemCodeInternal, "internal error")
 				return
 			}
-			if known && (!op.AllowsBearer() || !principal.Scope.Allows(op.BearerScope)) {
+			if known && (!op.AllowsBearer() || !api.ScopeAllowsPermission(principal.Scope, op.Permission)) {
 				writeProblem(w, http.StatusForbidden, apigen.ProblemCodeInsufficientScope, "token scope does not allow this operation")
 				return
 			}
@@ -349,30 +350,19 @@ func readSessionCookie(r *http.Request) (value string, present, malformed bool) 
 	return value, present, malformed
 }
 
-// RequireScope wraps a handler and refuses a principal whose scope does not
-// allow required. The real routes also check the same scope through
-// operationScopes and the service layer; tests use this on a synthetic
+// RequirePermission wraps a handler and refuses a principal that lacks the
+// given authz permission. The real routes also check the same permission
+// through operationScopes and the service layer; tests use this on a synthetic
 // propose route.
-func (s *Server) RequireScope(required api.Scope, next http.Handler) http.Handler {
+func (s *Server) RequirePermission(required authz.Permission, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, ok := PrincipalFromContext(r.Context())
 		if !ok {
 			unauthorized(w)
 			return
 		}
-		switch p.Kind {
-		case api.KindBearer:
-			if !p.Scope.Allows(required) {
-				writeProblem(w, http.StatusForbidden, apigen.ProblemCodeInsufficientScope, "token scope does not allow this operation")
-				return
-			}
-		case api.KindSession:
-			if !required.Valid() {
-				writeProblem(w, http.StatusForbidden, apigen.ProblemCodeInsufficientScope, "token scope does not allow this operation")
-				return
-			}
-		default:
-			unauthorized(w)
+		if err := s.service.RequirePermission(r.Context(), p, required); err != nil {
+			writeServiceError(w, err)
 			return
 		}
 		next.ServeHTTP(w, r)

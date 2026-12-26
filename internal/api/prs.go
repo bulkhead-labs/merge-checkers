@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
@@ -172,7 +173,7 @@ func decisionFromPageRow(r queries.ListLatestDecisionPerPRPageRow) queries.Decis
 // each PR's latest decision, newest first. It revalidates the caller's token
 // inside one REPEATABLE READ, READ ONLY transaction.
 func (s *Service) ListPRs(ctx context.Context, p Principal, params ListPRsParams) (apigen.PRList, error) {
-	if err := authorize(p, ScopeRead); err != nil {
+	if err := authorize(p, authz.PermissionGateRead); err != nil {
 		return apigen.PRList{}, err
 	}
 
@@ -182,7 +183,7 @@ func (s *Service) ListPRs(ctx context.Context, p Principal, params ListPRsParams
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	q := queries.New(tx)
-	if err := s.revalidate(ctx, tx, p, ScopeRead); err != nil {
+	if err := s.requirePermission(ctx, tx, p, authz.PermissionGateRead); err != nil {
 		return apigen.PRList{}, err
 	}
 	if params.Limit < 1 || params.Limit > maxPRLimit {
@@ -244,7 +245,7 @@ func (s *Service) ListPRs(ctx context.Context, p Principal, params ListPRsParams
 // newest 20 decision summaries. Owner must match the token's org
 // case-insensitively; any mismatch is ErrNotFound.
 func (s *Service) GetPR(ctx context.Context, p Principal, params GetPRParams) (apigen.PRDetail, error) {
-	if err := authorize(p, ScopeRead); err != nil {
+	if err := authorize(p, authz.PermissionGateRead); err != nil {
 		return apigen.PRDetail{}, err
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
@@ -253,7 +254,7 @@ func (s *Service) GetPR(ctx context.Context, p Principal, params GetPRParams) (a
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	q := queries.New(tx)
-	if err := s.revalidate(ctx, tx, p, ScopeRead); err != nil {
+	if err := s.requirePermission(ctx, tx, p, authz.PermissionGateRead); err != nil {
 		return apigen.PRDetail{}, err
 	}
 	if params.Number < 1 || !ownerPattern.MatchString(params.Owner) || !repoPattern.MatchString(params.Repo) {

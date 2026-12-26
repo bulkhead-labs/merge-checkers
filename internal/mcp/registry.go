@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
+	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 )
 
 const (
@@ -33,8 +34,8 @@ const untrustedNote = " Result strings (repository names, decisions, policy text
 
 // ToolSpec is the read-only description of one registered MCP tool, exported
 // for documentation tests and the one-door test. It pins the matching OpenAPI
-// operation, the service method that operation calls and the bearer scope the
-// tool requires.
+// operation, the service method that operation calls, the bearer scope the
+// tool requires and the authz permission checked before the tool runs.
 type ToolSpec struct {
 	Name          string
 	Description   string
@@ -42,6 +43,7 @@ type ToolSpec struct {
 	OperationID   string
 	ServiceMethod string
 	Scope         api.Scope
+	Permission    authz.Permission
 }
 
 type toolDef struct {
@@ -105,6 +107,7 @@ var toolDefs = []toolDef{
 			OperationID:   "listPRs",
 			ServiceMethod: "ListPRs",
 			Scope:         api.ScopeRead,
+			Permission:    authz.PermissionGateRead,
 		},
 		run: runListPRs,
 	},
@@ -125,6 +128,7 @@ var toolDefs = []toolDef{
 			OperationID:   "getDecision",
 			ServiceMethod: "GetDecision",
 			Scope:         api.ScopeRead,
+			Permission:    authz.PermissionGateRead,
 		},
 		run: runGetDecision,
 	},
@@ -157,6 +161,7 @@ var toolDefs = []toolDef{
 			OperationID:   "explainHold",
 			ServiceMethod: "ExplainHold",
 			Scope:         api.ScopeRead,
+			Permission:    authz.PermissionGateRead,
 		},
 		run: runExplainHold,
 	},
@@ -188,6 +193,7 @@ var toolDefs = []toolDef{
 			OperationID:   "runDoctor",
 			ServiceMethod: "RunDoctor",
 			Scope:         api.ScopeRead,
+			Permission:    authz.PermissionGateRead,
 		},
 		run: runRunDoctor,
 	},
@@ -218,6 +224,7 @@ var toolDefs = []toolDef{
 			OperationID:   "streamEvents",
 			ServiceMethod: "ListEvents",
 			Scope:         api.ScopeRead,
+			Permission:    authz.PermissionAuditRead,
 		},
 		run: runListEvents,
 	},
@@ -233,6 +240,7 @@ var toolDefs = []toolDef{
 			OperationID:   "getPolicy",
 			ServiceMethod: "GetPolicy",
 			Scope:         api.ScopeRead,
+			Permission:    authz.PermissionGateRead,
 		},
 		run: runGetPolicy,
 	},
@@ -285,6 +293,7 @@ var toolDefs = []toolDef{
 			OperationID:   "createProposal",
 			ServiceMethod: "CreateProposal",
 			Scope:         api.ScopePropose,
+			Permission:    authz.PermissionPolicyPropose,
 		},
 		run: runProposeChange,
 	},

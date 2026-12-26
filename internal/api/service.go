@@ -5,17 +5,20 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 	"github.com/bulkhead-labs/merge-checkers/internal/blob"
 	"github.com/bulkhead-labs/merge-checkers/internal/doctor"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
+	"github.com/bulkhead-labs/merge-checkers/internal/proposals"
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
@@ -90,13 +93,14 @@ func validatePrincipal(p Principal) error {
 	switch p.Kind {
 	case KindBearer:
 		if p.Org == "" || p.TokenID == "" || !p.Scope.Valid() ||
-			p.SessionID != "" || p.PersonID != "" || p.CredentialID != "" || !p.ExpiresAt.IsZero() {
+			p.SessionID != "" || p.PersonID != "" || p.CredentialID != "" || !p.ExpiresAt.IsZero() ||
+			len(p.Roles) != 0 {
 			return ErrUnauthenticated
 		}
 		return nil
 	case KindSession:
 		if p.Org == "" || p.SessionID == "" || p.PersonID == "" || p.CredentialID == "" || p.ExpiresAt.IsZero() ||
-			p.TokenID != "" || p.Scope != "" {
+			p.TokenID != "" || p.Scope != "" || len(p.Roles) == 0 {
 			return ErrUnauthenticated
 		}
 		if facts.ValidateSessionID(p.SessionID) != nil || facts.ValidatePersonID(p.PersonID) != nil {
@@ -105,28 +109,42 @@ func validatePrincipal(p Principal) error {
 		if _, err := facts.ValidateCredentialID(p.CredentialID); err != nil {
 			return ErrUnauthenticated
 		}
+		for _, role := range p.Roles {
+			if !authz.IsBuiltInRole(role) {
+				return ErrUnauthenticated
+			}
+		}
 		return nil
 	default:
 		return ErrUnauthenticated
 	}
 }
 
-// authorize admits a bearer with the required scope or a session principal for
-// read/propose-start service methods. Bearer principals keep the scope matrix.
-func authorize(p Principal, required Scope) error {
+// authorize admits a bearer whose token scope can carry perm or a session
+// principal for a permissioned read/propose-start service method. Bearer
+// principals keep the read/propose scope matrix; session role semantics are
+// rechecked against verified facts in revalidate. PermissionNone is admitted
+// only for session principals (session-only operations).
+func authorize(p Principal, perm authz.Permission) error {
 	if err := validatePrincipal(p); err != nil {
 		return err
 	}
+	if perm != authz.PermissionNone && !perm.Valid() {
+		return ErrInsufficientScope
+	}
 	switch p.Kind {
 	case KindBearer:
-		if !p.Scope.Allows(required) {
+		if perm == authz.PermissionNone || !ScopeAllowsPermission(p.Scope, perm) {
 			return ErrInsufficientScope
 		}
 		return nil
 	case KindSession:
-		if !required.Valid() {
-			return ErrInsufficientScope
-		}
+		// #231 PR 1 keeps today's session rights: any verified session may
+		// read, propose and request releases. The built-in role table in
+		// internal/authz is defined and golden-tested but enforced from PR 3;
+		// effective-admin permissions for #200 (backtest.run, settings.propose)
+		// are decided in revalidate where verified policy facts and roles are
+		// available.
 		return nil
 	default:
 		return ErrUnauthenticated
@@ -145,25 +163,83 @@ func authorizeSession(p Principal) error {
 	return nil
 }
 
-// CheckScope authorizes p for an operation requiring the given scope and
-// revalidates p's token or session against the database in a read-only
-// snapshot. It is the shared authorization gate for service methods and future
-// MCP tools.
-func (s *Service) CheckScope(ctx context.Context, p Principal, required Scope) error {
-	if err := authorize(p, required); err != nil {
+// RequirePermission authorizes p for perm and revalidates p's token or session
+// (with current verified roles) against the database in a read-only snapshot.
+// It is the shared authorization gate for service methods, MCP tools and future
+// backed backtest/settings callers (#200, #231).
+func (s *Service) RequirePermission(ctx context.Context, p Principal, perm authz.Permission) error {
+	if err := authorize(p, perm); err != nil {
 		return err
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return fmt.Errorf("api: begin scope read: %w", err)
+		return fmt.Errorf("api: begin permission read: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	return s.revalidate(ctx, tx, p, required)
+	return s.requirePermission(ctx, tx, p, perm)
 }
 
-func (s *Service) revalidate(ctx context.Context, tx pgx.Tx, p Principal, required Scope) error {
+// requirePermission is the single permission decision shared by API, MCP and
+// future backtest/settings callers (#200, #231): authorize the principal for
+// perm and revalidate its token or session and current roles inside tx.
+func (s *Service) requirePermission(ctx context.Context, tx pgx.Tx, p Principal, perm authz.Permission) error {
+	if err := authorize(p, perm); err != nil {
+		return err
+	}
+	return s.revalidate(ctx, tx, p, perm)
+}
+
+// sessionHasPermission applies the #231 PR 1 compatibility rules to a verified
+// session's current roles. Today roles are admin and member and both keep
+// today's rights for every existing operation (read, propose and
+// release.request). Until #231 PR 3, #200's backtest.read is allowed for any
+// signed-in person, while backtest.run and settings.propose require an
+// effective admin of the current policy. Roles from internal/authz are not yet
+// enforced for the existing operations.
+func (s *Service) sessionHasPermission(ctx context.Context, tx pgx.Tx, p Principal, roles []string, perm authz.Permission) (bool, error) {
+	if !perm.Valid() {
+		return false, nil
+	}
+	switch perm {
+	case authz.PermissionSettingsPropose, authz.PermissionBacktestRun:
+		policy, _, err := facts.LatestPolicy(ctx, tx, p.Org)
+		if err != nil {
+			switch {
+			case errors.Is(err, facts.ErrNotFound):
+				return false, nil
+			case errors.Is(err, facts.ErrInvalid):
+				return false, ErrChainInvalid
+			default:
+				return false, fmt.Errorf("api: load policy for admin permission: %w", err)
+			}
+		}
+		admins, _, err := proposals.EffectiveAdmins(ctx, tx, p.Org, policy, 0)
+		if err != nil {
+			if errors.Is(err, facts.ErrInvalid) || errors.Is(err, proposals.ErrInvalidAdmins) {
+				return false, ErrChainInvalid
+			}
+			return false, fmt.Errorf("api: resolve effective admins: %w", err)
+		}
+		return slices.Contains(admins, p.PersonID), nil
+	default:
+		if len(roles) == 0 {
+			return false, nil
+		}
+		for _, role := range roles {
+			if !authz.IsBuiltInRole(role) {
+				return false, nil
+			}
+		}
+		return true, nil
+	}
+}
+
+func (s *Service) revalidate(ctx context.Context, tx pgx.Tx, p Principal, perm authz.Permission) error {
 	switch p.Kind {
 	case KindBearer:
+		if perm == authz.PermissionNone {
+			return ErrInsufficientScope
+		}
 		q := queries.New(tx)
 		row, err := q.GetAPIToken(ctx, queries.GetAPITokenParams{OrgID: p.Org, TokenID: p.TokenID})
 		if err != nil {
@@ -179,17 +255,30 @@ func (s *Service) revalidate(ctx context.Context, tx pgx.Tx, p Principal, requir
 		if err != nil {
 			return ErrUnauthenticated
 		}
-		if !scope.Allows(required) {
+		if !ScopeAllowsPermission(scope, perm) {
 			return ErrInsufficientScope
 		}
 		return nil
 	case KindSession:
-		got, _, err := loadSessionState(ctx, tx, p.Org, p.SessionID, nil, s.now())
+		got, view, err := loadSessionState(ctx, tx, p.Org, p.SessionID, nil, s.now())
 		if err != nil {
 			return err
 		}
 		if got.PersonID != p.PersonID || got.CredentialID != p.CredentialID || !got.ExpiresAt.Equal(p.ExpiresAt) {
 			return ErrUnauthenticated
+		}
+		if perm == authz.PermissionNone {
+			return nil
+		}
+		// Decide from the freshly verified roles, not the Principal copy, so a
+		// role change is observed on the next request and mid-request writes
+		// re-check after revalidation. (#231 PR 3 adds the org-lock re-check.)
+		allowed, err := s.sessionHasPermission(ctx, tx, p, view.Person.Roles, perm)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return ErrForbidden
 		}
 		return nil
 	default:
@@ -202,7 +291,7 @@ func (s *Service) revalidate(ctx context.Context, tx pgx.Tx, p Principal, requir
 // invalid row returns ErrChainInvalid and no partial page. A cursor beyond the
 // org's head returns ErrInvalidCursor.
 func (s *Service) ListEvents(ctx context.Context, p Principal, after int64, limit int) (Page, error) {
-	if err := authorize(p, ScopeRead); err != nil {
+	if err := authorize(p, authz.PermissionAuditRead); err != nil {
 		return Page{}, err
 	}
 
@@ -213,7 +302,7 @@ func (s *Service) ListEvents(ctx context.Context, p Principal, after int64, limi
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	q := queries.New(tx)
 
-	if err := s.revalidate(ctx, tx, p, ScopeRead); err != nil {
+	if err := s.requirePermission(ctx, tx, p, authz.PermissionAuditRead); err != nil {
 		return Page{}, err
 	}
 	if after < 0 {
@@ -352,7 +441,7 @@ func (s *Service) EndSession(ctx context.Context, p Principal) error {
 		return fmt.Errorf("api: begin session end: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	if err := s.revalidate(ctx, tx, p, ""); err != nil {
+	if err := s.requirePermission(ctx, tx, p, authz.PermissionNone); err != nil {
 		return err
 	}
 	now := s.now().UTC()

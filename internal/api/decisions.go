@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
@@ -132,7 +133,7 @@ func (s *Service) buildDecision(ctx context.Context, tx pgx.Tx, q *queries.Queri
 // verified passes/reasons and verified settlement. Another org's decision is
 // ErrNotFound.
 func (s *Service) GetDecision(ctx context.Context, p Principal, decisionID string) (apigen.Decision, error) {
-	if err := authorize(p, ScopeRead); err != nil {
+	if err := authorize(p, authz.PermissionGateRead); err != nil {
 		return apigen.Decision{}, err
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
@@ -141,7 +142,7 @@ func (s *Service) GetDecision(ctx context.Context, p Principal, decisionID strin
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	q := queries.New(tx)
-	if err := s.revalidate(ctx, tx, p, ScopeRead); err != nil {
+	if err := s.requirePermission(ctx, tx, p, authz.PermissionGateRead); err != nil {
 		return apigen.Decision{}, err
 	}
 	if !decisionPattern.MatchString(decisionID) {

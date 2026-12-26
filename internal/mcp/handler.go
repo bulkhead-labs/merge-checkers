@@ -12,6 +12,7 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
+	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 )
 
 const (
@@ -47,7 +48,7 @@ type handler struct {
 
 // NewHandler returns the streamable HTTP handler for /mcp. It accepts bearer
 // API tokens only, revalidates them through api.Authenticator and
-// api.Service.CheckScope on every request and exposes only the registered
+// api.Service.RequirePermission on every request and exposes only the registered
 // read/propose tools.
 func NewHandler(opts Options) http.Handler {
 	h := &handler{service: opts.Service, auth: opts.Authenticator}
@@ -225,15 +226,16 @@ func (h *handler) checkOrigin(w http.ResponseWriter, r *http.Request, p api.Prin
 	return true
 }
 
-// requiredScopeForBody returns the scope a POST /mcp body requires. Protocol
-// methods (initialize, tools/list, ping, notifications) need read; a
-// tools/call for a propose-scope tool needs propose. Batch arrays are refused
-// so a scope check cannot be bypassed. ok=false means the request body must be
+// requiredPermissionForBody returns the authz permission a POST /mcp body
+// requires. Protocol methods (initialize, tools/list, ping, notifications)
+// need gate.read (read scope); a tools/call for a propose-scope tool needs the
+// tool's registered permission (propose scope). Batch arrays are refused so a
+// permission check cannot be bypassed. ok=false means the request body must be
 // refused before reaching the SDK.
-func requiredScopeForBody(body []byte) (api.Scope, bool) {
+func requiredPermissionForBody(body []byte) (authz.Permission, bool) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
-		return api.ScopeRead, true
+		return authz.PermissionGateRead, true
 	}
 	switch trimmed[0] {
 	case '[':
@@ -241,34 +243,35 @@ func requiredScopeForBody(body []byte) (api.Scope, bool) {
 	case '{':
 	default:
 		// Not JSON; let the SDK return its JSON-RPC parse error after auth.
-		return api.ScopeRead, true
+		return authz.PermissionGateRead, true
 	}
 	var envelope struct {
 		Method string          `json:"method"`
 		Params json.RawMessage `json:"params"`
 	}
 	if err := json.Unmarshal(trimmed, &envelope); err != nil {
-		return api.ScopeRead, true
+		return authz.PermissionGateRead, true
 	}
 	if envelope.Method != "tools/call" {
-		return api.ScopeRead, true
+		return authz.PermissionGateRead, true
 	}
 	var params struct {
 		Name string `json:"name"`
 	}
 	if err := json.Unmarshal(envelope.Params, &params); err != nil {
-		return api.ScopeRead, true
+		return authz.PermissionGateRead, true
 	}
 	def, ok := lookupTool(params.Name)
 	if !ok {
-		return api.ScopeRead, true
+		return authz.PermissionGateRead, true
 	}
-	return def.spec.Scope, true
+	return def.spec.Permission, true
 }
 
 // ServeHTTP authenticates and authorizes every /mcp request before it reaches
 // the SDK handler: bearer only, no session cookie, optional exact gate Origin,
-// bounded body, and api.Service.CheckScope revalidation for the request scope.
+// bounded body, and api.Service.RequirePermission revalidation for the request
+// permission.
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if hasSessionCookie(r) {
@@ -293,7 +296,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	scope := api.ScopeRead
+	permission := authz.PermissionGateRead
 	if r.Method == http.MethodPost {
 		if r.ContentLength > MaxRequestBodyBytes {
 			writeProblem(w, http.StatusRequestEntityTooLarge, problemCodeInvalidParameter, "request body is too large")
@@ -311,16 +314,16 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			r.Body = io.NopCloser(bytes.NewReader(body))
-			var scopeOK bool
-			scope, scopeOK = requiredScopeForBody(body)
-			if !scopeOK {
+			var permissionOK bool
+			permission, permissionOK = requiredPermissionForBody(body)
+			if !permissionOK {
 				writeProblem(w, http.StatusBadRequest, problemCodeInvalidParameter, "batch requests are not supported")
 				return
 			}
 		}
 	}
 
-	if err := h.service.CheckScope(r.Context(), p, scope); err != nil {
+	if err := h.service.RequirePermission(r.Context(), p, permission); err != nil {
 		writeAPIError(w, err)
 		return
 	}
@@ -426,7 +429,7 @@ func (h *handler) callTool(ctx context.Context, name string, raw json.RawMessage
 	if !ok {
 		return toolErrorResult(problemCodeInvalidParameter, "unknown tool"), nil
 	}
-	if err := h.service.CheckScope(ctx, p, def.spec.Scope); err != nil {
+	if err := h.service.RequirePermission(ctx, p, def.spec.Permission); err != nil {
 		return toolErrorFromErr(err), nil
 	}
 	out, err := def.run(ctx, h.service, p, raw)

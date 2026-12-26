@@ -59,8 +59,9 @@ no other dependency is added.
   `Cache-Control: no-store` and `WWW-Authenticate: Bearer`. The token format is
   strict-parsed before lookup and only its SHA-256 hash is stored.
 - The bearer is authenticated through `api.Authenticator.Authenticate` and
-  revalidated on every request through `api.Service.CheckScope` (the same
-  service layer and checks as `/v1`).
+  revalidated on every request through `api.Service.RequirePermission` using
+  the tool's registered `authz.Permission` (the same service layer, permission
+  registry and checks as `/v1`).
 - **Session cookies are rejected:** any `Cookie` header naming
   `__Host-mc_session` (with or without a valid bearer) returns
   `400 invalid_parameter` and is never treated as a credential. `/mcp` has no
@@ -71,14 +72,17 @@ no other dependency is added.
   multiple values, or an org with no verified gate origin is
   `403 forbidden`. A tampered `gate.rp_configured` fact fails closed
   `500 chain_invalid`.
-- **Scopes:** protocol methods (`initialize`, `tools/list`, `ping` and
-  notifications) and every read tool require the `read` scope. `tools/call`
-  for `propose_change` requires `propose` (which includes `read`); a valid
+- **Scopes and permissions:** protocol methods (`initialize`, `tools/list`,
+  `ping` and notifications) and every read tool require `gate.read` /
+  `audit.read` (the `read` scope). `tools/call` for `propose_change` requires
+  `policy.propose` (the `propose` scope, which includes `read`); a valid
   `read` token calling it is refused `403 application/problem+json` with
   `code: "insufficient_scope"` before the SDK handles the call. The tool
-  registry also checks the tool's scope through `api.Service.CheckScope`
-  before running, and the called service method revalidates the principal
-  again inside its transaction.
+  registry also checks the tool's permission through
+  `api.Service.RequirePermission` before running, and the called service
+  method revalidates the principal (and action-specific permission for
+  `createProposal`) again inside its transaction. Permissions are unchanged
+  in behavior for MCP in #231 PR 1; see [`api.md`](api.md#permissions-and-built-in-roles-231-pr-1).
 - Every tool output is bounded and contains no token; errors and logs never
   echo tokens, headers or raw input.
 
@@ -96,18 +100,20 @@ arguments are treated as `{}`.
 
 Tool input mappings:
 
-| Tool | OpenAPI operation | Service method | Scope |
-| --- | --- | --- | --- |
-| `list_prs` | `listPRs` (`GET /v1/prs`) | `api.Service.ListPRs` | read |
-| `get_decision` | `getDecision` (`GET /v1/decisions/{decision_id}`) | `api.Service.GetDecision` | read |
-| `list_events` | `streamEvents` JSON page (`GET /v1/events` with JSON) | `api.Service.ListEvents` | read |
-| `get_policy` | `getPolicy` (`GET /v1/policy`) | `api.Service.GetPolicy` | read |
-| `explain_hold` | `explainHold` (`GET /v1/prs/{owner}/{repo}/{number}/explain`) | `api.Service.ExplainHold` | read |
-| `run_doctor` | `runDoctor` (`GET /v1/doctor`) | `api.Service.RunDoctor` | read |
-| `propose_change` | `createProposal` (`POST /v1/proposals`) | `api.Service.CreateProposal` | propose |
+| Tool | OpenAPI operation | Service method | Scope | Permission |
+| --- | --- | --- | --- | --- |
+| `list_prs` | `listPRs` (`GET /v1/prs`) | `api.Service.ListPRs` | read | `gate.read` |
+| `get_decision` | `getDecision` (`GET /v1/decisions/{decision_id}`) | `api.Service.GetDecision` | read | `gate.read` |
+| `list_events` | `streamEvents` JSON page (`GET /v1/events` with JSON) | `api.Service.ListEvents` | read | `audit.read` |
+| `get_policy` | `getPolicy` (`GET /v1/policy`) | `api.Service.GetPolicy` | read | `gate.read` |
+| `explain_hold` | `explainHold` (`GET /v1/prs/{owner}/{repo}/{number}/explain`) | `api.Service.ExplainHold` | read | `gate.read` |
+| `run_doctor` | `runDoctor` (`GET /v1/doctor`) | `api.Service.RunDoctor` | read | `gate.read` |
+| `propose_change` | `createProposal` (`POST /v1/proposals`) | `api.Service.CreateProposal` | propose | `policy.propose` (per action in `createProposal`) |
 
-The one-door test reflects this registry against `api.OperationScopes()`,
-the exported `api.Service` methods and `api/openapi.yaml`, and checks that no
+`mcp.ToolSpec` carries both the scope and the registered `authz.Permission`
+for each tool. The one-door test reflects this registry against
+`api.OperationScopes()`, the exported `api.Service` methods, the
+`internal/authz` tool registry and `api/openapi.yaml`, and checks that no
 registered tool name exposes a release, approval, enrollment, revocation or
 settings surface.
 
@@ -433,9 +439,12 @@ pinned here and in `api.md`:
 ## Tests (S-160-2..6)
 
 - **One door:** `internal/api/httpapi/s160_test.go` reflects the MCP registry
-  against `api.OperationScopes()`, the `api.Service` method signatures and
-  `api/openapi.yaml`, pins the seven tools and scopes, checks every description
-  carries the untrusted-data note, and refuses privileged tool names.
+  against `api.OperationScopes()`, the `api.Service` method signatures,
+  `internal/authz` and `api/openapi.yaml`, pins the seven tools, scopes and
+  permissions, checks every description carries the untrusted-data note, and
+  refuses privileged tool names. `internal/api/httpapi/s231_test.go` proves
+  the full MCP bearer matrix (no token, cookie refused, read token on reads,
+  read token refused `propose_change`, propose token on all tools).
 - **Auth and transport:** `internal/mcp/s160_test.go` covers 401 for missing,
   malformed, unknown, expired and revoked tokens with `WWW-Authenticate:
   Bearer`; 400 for session cookies; 403 for non-gate and multiple `Origin`

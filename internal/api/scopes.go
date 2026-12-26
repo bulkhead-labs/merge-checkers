@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 )
 
 // Scope is an API token scope. There are exactly two: read, and propose,
@@ -48,8 +50,12 @@ func (s Scope) Allows(required Scope) bool {
 // per api/openapi.yaml's security declarations.
 //
 // BearerScope is non-empty exactly when the operation accepts a bearer token,
-// and names the token scope required. Session reports whether the browser
-// session cookie is accepted. An operation with neither is public (for
+// and names the token scope required. Permission is the fixed authz permission
+// the operation requires (authz.PermissionNone for public sign-in/enrollment,
+// self-service session operations and key-signed approvals); for createProposal
+// the action-specific permission is chosen in the service from the action
+// type, and the static Entry is policy.propose. Session reports whether the
+// browser session cookie is accepted. An operation with neither is public (for
 // example WebAuthn sign-in begin and enrollment invite redemption, which
 // authenticate with a one-time invite token in the body).
 type Operation struct {
@@ -57,6 +63,7 @@ type Operation struct {
 	Method         string
 	Path           string
 	BearerScope    Scope
+	Permission     authz.Permission
 	Session        bool
 	FreshAssertion bool
 	Implemented    bool
@@ -106,6 +113,7 @@ var operationScopes = map[string]Operation{
 		BearerScope: ScopeRead,
 		Session:     true,
 		Implemented: true,
+		Permission:  authz.PermissionAuditRead,
 	},
 	"ListPRs": {
 		ID:          "listPRs",
@@ -114,6 +122,7 @@ var operationScopes = map[string]Operation{
 		BearerScope: ScopeRead,
 		Session:     true,
 		Implemented: true,
+		Permission:  authz.PermissionGateRead,
 	},
 	"GetPR": {
 		ID:          "getPR",
@@ -122,6 +131,7 @@ var operationScopes = map[string]Operation{
 		BearerScope: ScopeRead,
 		Session:     true,
 		Implemented: true,
+		Permission:  authz.PermissionGateRead,
 	},
 	"GetPRContent": {
 		ID:          "getPRContent",
@@ -130,6 +140,7 @@ var operationScopes = map[string]Operation{
 		BearerScope: ScopeRead,
 		Session:     true,
 		Implemented: true,
+		Permission:  authz.PermissionCodeRead,
 	},
 	"GetDecision": {
 		ID:          "getDecision",
@@ -138,6 +149,7 @@ var operationScopes = map[string]Operation{
 		BearerScope: ScopeRead,
 		Session:     true,
 		Implemented: true,
+		Permission:  authz.PermissionGateRead,
 	},
 	"GetPolicy": {
 		ID:          "getPolicy",
@@ -146,6 +158,7 @@ var operationScopes = map[string]Operation{
 		BearerScope: ScopeRead,
 		Session:     true,
 		Implemented: true,
+		Permission:  authz.PermissionGateRead,
 	},
 	"ExplainHold": {
 		ID:          "explainHold",
@@ -154,6 +167,7 @@ var operationScopes = map[string]Operation{
 		BearerScope: ScopeRead,
 		Session:     true,
 		Implemented: true,
+		Permission:  authz.PermissionGateRead,
 	},
 	"RunDoctor": {
 		ID:          "runDoctor",
@@ -162,18 +176,21 @@ var operationScopes = map[string]Operation{
 		BearerScope: ScopeRead,
 		Session:     true,
 		Implemented: true,
+		Permission:  authz.PermissionGateRead,
 	},
 	"BeginSignIn": {
 		ID:          "beginSignIn",
 		Method:      http.MethodPost,
 		Path:        "/v1/auth/sign-in/begin",
 		Implemented: true,
+		Permission:  authz.PermissionNone,
 	},
 	"FinishSignIn": {
 		ID:          "finishSignIn",
 		Method:      http.MethodPost,
 		Path:        "/v1/auth/sign-in/finish",
 		Implemented: true,
+		Permission:  authz.PermissionNone,
 	},
 	"GetSession": {
 		ID:          "getSession",
@@ -181,6 +198,7 @@ var operationScopes = map[string]Operation{
 		Path:        "/v1/session",
 		Session:     true,
 		Implemented: true,
+		Permission:  authz.PermissionNone,
 	},
 	"EndSession": {
 		ID:          "endSession",
@@ -188,18 +206,21 @@ var operationScopes = map[string]Operation{
 		Path:        "/v1/session",
 		Session:     true,
 		Implemented: true,
+		Permission:  authz.PermissionNone,
 	},
 	"BeginEnrollGitHubLink": {
 		ID:          "beginEnrollGitHubLink",
 		Method:      http.MethodPost,
 		Path:        "/v1/enroll/github/start",
 		Implemented: true,
+		Permission:  authz.PermissionNone,
 	},
 	"FinishEnrollGitHubLink": {
 		ID:          "finishEnrollGitHubLink",
 		Method:      http.MethodPost,
 		Path:        "/v1/enroll/github/finish",
 		Implemented: true,
+		Permission:  authz.PermissionNone,
 	},
 	"CreateEnrollInvite": {
 		ID:          "createEnrollInvite",
@@ -207,18 +228,21 @@ var operationScopes = map[string]Operation{
 		Path:        "/v1/enroll/invites",
 		Session:     true,
 		Implemented: true,
+		Permission:  authz.PermissionPeopleInvite,
 	},
 	"RedeemEnrollInvite": {
 		ID:          "redeemEnrollInvite",
 		Method:      http.MethodPost,
 		Path:        "/v1/enroll/redeem",
 		Implemented: true,
+		Permission:  authz.PermissionNone,
 	},
 	"FinishEnroll": {
 		ID:          "finishEnroll",
 		Method:      http.MethodPost,
 		Path:        "/v1/enroll/register",
 		Implemented: true,
+		Permission:  authz.PermissionNone,
 	},
 	"ListKeys": {
 		ID:          "listKeys",
@@ -227,6 +251,7 @@ var operationScopes = map[string]Operation{
 		BearerScope: ScopeRead,
 		Session:     true,
 		Implemented: true,
+		Permission:  authz.PermissionGateRead,
 	},
 	"RevokeKey": {
 		ID:          "revokeKey",
@@ -234,6 +259,7 @@ var operationScopes = map[string]Operation{
 		Path:        "/v1/keys/{credential_id}/revoke",
 		Session:     true,
 		Implemented: true,
+		Permission:  authz.PermissionPeoplePropose,
 	},
 	"CreateReleaseRequest": {
 		ID:          "createReleaseRequest",
@@ -242,6 +268,7 @@ var operationScopes = map[string]Operation{
 		BearerScope: ScopePropose,
 		Session:     true,
 		Implemented: true,
+		Permission:  authz.PermissionReleaseRequest,
 	},
 	"GetReleaseRequest": {
 		ID:          "getReleaseRequest",
@@ -250,6 +277,7 @@ var operationScopes = map[string]Operation{
 		BearerScope: ScopeRead,
 		Session:     true,
 		Implemented: true,
+		Permission:  authz.PermissionGateRead,
 	},
 	"ApproveReleaseRequest": {
 		ID:             "approveReleaseRequest",
@@ -258,6 +286,7 @@ var operationScopes = map[string]Operation{
 		Session:        true,
 		FreshAssertion: true,
 		Implemented:    true,
+		Permission:     authz.PermissionNone,
 	},
 	"CreateProposal": {
 		ID:          "createProposal",
@@ -266,6 +295,7 @@ var operationScopes = map[string]Operation{
 		BearerScope: ScopePropose,
 		Session:     true,
 		Implemented: true,
+		Permission:  authz.PermissionPolicyPropose,
 	},
 	"ListProposals": {
 		ID:          "listProposals",
@@ -274,6 +304,7 @@ var operationScopes = map[string]Operation{
 		BearerScope: ScopeRead,
 		Session:     true,
 		Implemented: true,
+		Permission:  authz.PermissionGateRead,
 	},
 	"GetProposal": {
 		ID:          "getProposal",
@@ -282,6 +313,7 @@ var operationScopes = map[string]Operation{
 		BearerScope: ScopeRead,
 		Session:     true,
 		Implemented: true,
+		Permission:  authz.PermissionGateRead,
 	},
 	"ApproveProposal": {
 		ID:             "approveProposal",
@@ -290,6 +322,7 @@ var operationScopes = map[string]Operation{
 		Session:        true,
 		FreshAssertion: true,
 		Implemented:    true,
+		Permission:     authz.PermissionNone,
 	},
 }
 
@@ -338,6 +371,29 @@ func RequiredScope(method, path string) (Scope, bool) {
 		return "", false
 	}
 	return op.BearerScope, true
+}
+
+// PermissionScope returns the bearer token scope that may carry perm. Token
+// scopes keep today's meaning in #231 PR 1: read carries gate.read, code.read
+// and audit.read; propose carries release.request, policy.propose and
+// people.propose. Session-only permissions (people.invite, settings.propose,
+// backtest.read, backtest.run) return false, so no bearer token can carry them.
+func PermissionScope(perm authz.Permission) (Scope, bool) {
+	switch perm {
+	case authz.PermissionGateRead, authz.PermissionCodeRead, authz.PermissionAuditRead:
+		return ScopeRead, true
+	case authz.PermissionReleaseRequest, authz.PermissionPolicyPropose, authz.PermissionPeoplePropose:
+		return ScopePropose, true
+	default:
+		return "", false
+	}
+}
+
+// ScopeAllowsPermission reports whether a token with scope s may carry perm.
+// Unknown permissions and session-only permissions fail closed.
+func ScopeAllowsPermission(s Scope, perm authz.Permission) bool {
+	required, ok := PermissionScope(perm)
+	return ok && s.Allows(required)
 }
 
 // splitPath splits an absolute path into segments. Leading slash is required,

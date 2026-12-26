@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
+	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 	"github.com/bulkhead-labs/merge-checkers/internal/mcp"
 )
 
@@ -88,6 +89,12 @@ func TestS_160_2_MCPOneDoorRegistryMatchesOpenAPIServiceAndAuth(t *testing.T) {
 		}
 		if !spec.Scope.Valid() {
 			t.Errorf("%s scope %q is not one of read/propose", spec.Name, spec.Scope)
+		}
+		if spec.Permission != op.Permission || !spec.Permission.Valid() {
+			t.Errorf("%s permission = %q (operation %q), want %q", spec.Name, spec.Permission, op.Permission, op.Permission)
+		}
+		if registered, ok := authz.MCPToolPermission(spec.Name); !ok || registered != spec.Permission {
+			t.Errorf("%s authz tool permission = %q, %v; want %q", spec.Name, registered, ok, spec.Permission)
 		}
 		if spec.ServiceMethod != w.serviceMethod {
 			t.Errorf("%s ServiceMethod = %q, want %q", spec.Name, spec.ServiceMethod, w.serviceMethod)

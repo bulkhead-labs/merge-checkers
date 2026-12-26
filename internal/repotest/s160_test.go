@@ -183,7 +183,7 @@ func TestS_160_7_MCPDocsDependencyAndIsolation(t *testing.T) {
 		"github.com/modelcontextprotocol/go-sdk/mcp": true,
 	}
 	module := "github.com/bulkhead-labs/merge-checkers/"
-	for _, allowed := range []string{"internal/api", "internal/api/apigen", "internal/engine", "internal/proposals"} {
+	for _, allowed := range []string{"internal/api", "internal/api/apigen", "internal/authz", "internal/engine", "internal/proposals"} {
 		internalAllowed[module+allowed] = true
 	}
 	checkImports := func(rel string, allowed map[string]bool) {

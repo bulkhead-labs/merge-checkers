@@ -15,6 +15,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apitest"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/httpapi"
+	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 )
 
 func TestS_23_3_HTTPAuthCases(t *testing.T) {
@@ -159,7 +160,7 @@ func TestS_23_3_SyntheticProposeRouteMiddleware(t *testing.T) {
 	proposeToken := issueToken(t, ctx, app, "acme", api.ScopePropose, time.Hour)
 	s := httpapi.NewServer(app, httpapi.Options{})
 	mux := http.NewServeMux()
-	mux.Handle("/v1/propose", s.RequireScope(api.ScopePropose, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("/v1/propose", s.RequirePermission(authz.PermissionPolicyPropose, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("proposed"))
 	})))
