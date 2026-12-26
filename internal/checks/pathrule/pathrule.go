@@ -100,6 +100,36 @@ func Workflows() Rule {
 	return Rule{Check: CheckName, Protected: []string{".github/workflows"}}
 }
 
+// ValidateProtectedPrefix checks that one protected prefix is non-empty,
+// bounded, already normalized by the path matcher, root-anchored and without
+// dot or empty segments. New policies call this for every class_paths entry so
+// entries the matcher would reject are refused before they can turn every PR
+// privileged.
+func ValidateProtectedPrefix(p string) error {
+	q := strconv.QuoteToASCII(p)
+	if p == "" {
+		return ruleError("empty protected prefix")
+	}
+	if len(p) > MaxPathBytes {
+		return ruleError("protected prefix " + q + " exceeds maximum length")
+	}
+	if containsNUL(p) {
+		return ruleError("protected prefix " + q + " contains NUL")
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return ruleError("protected prefix " + q + " has an empty or dot segment")
+		}
+	}
+	if strings.HasPrefix(p, "/") {
+		return ruleError("protected prefix " + q + " is not root-anchored")
+	}
+	if normalizePath(p) != p {
+		return ruleError("protected prefix " + q + " is not normalized")
+	}
+	return nil
+}
+
 // Validate checks that the rule has a check name and non-empty, already
 // normalized, root-anchored protected prefixes without dot or empty segments.
 func (r Rule) Validate() error {
@@ -110,26 +140,8 @@ func (r Rule) Validate() error {
 		return ruleError("no protected prefixes")
 	}
 	for _, p := range r.Protected {
-		q := strconv.QuoteToASCII(p)
-		if p == "" {
-			return ruleError("empty protected prefix")
-		}
-		if len(p) > MaxPathBytes {
-			return ruleError("protected prefix " + q + " exceeds maximum length")
-		}
-		if containsNUL(p) {
-			return ruleError("protected prefix " + q + " contains NUL")
-		}
-		for _, seg := range strings.Split(p, "/") {
-			if seg == "" || seg == "." || seg == ".." {
-				return ruleError("protected prefix " + q + " has an empty or dot segment")
-			}
-		}
-		if strings.HasPrefix(p, "/") {
-			return ruleError("protected prefix " + q + " is not root-anchored")
-		}
-		if normalizePath(p) != p {
-			return ruleError("protected prefix " + q + " is not normalized")
+		if err := ValidateProtectedPrefix(p); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -162,7 +174,7 @@ func (r Rule) Evaluate(in Input) Result {
 	}
 	infos := make([]linkInfo, 0, len(in.Links))
 	for _, l := range in.Links {
-		la := analyzePath(l.Path)
+		la := analyzePath(l.Path, prefixes)
 		if len(la.reasons) > 0 {
 			findings = append(findings, Finding{
 				Check:   r.Check,
@@ -294,7 +306,7 @@ func evalEntry(check string, e Entry, prefixes, extras []string) []Finding {
 }
 
 func evalSide(check, raw, side, status string, prefixes, extras []string) []Finding {
-	a := analyzePath(raw)
+	a := analyzePath(raw, prefixes)
 	var out []Finding
 	if len(a.reasons) > 0 {
 		out = append(out, Finding{
@@ -367,17 +379,26 @@ func addReason(reasons []string, r string) []string {
 
 // analyzePath computes every normalized form of a raw path and lists why the
 // raw path looks irregular. Irregular paths are still normalized so a disguised
-// workflow path both denies and reports the irregularity.
-func analyzePath(raw string) pathAnalysis {
+// protected path both denies and reports the irregularity. protected holds the
+// rule's own protected prefixes for the oversized-path shortcut.
+func analyzePath(raw string, protected []string) pathAnalysis {
 	var reasons []string
 	if raw == "" {
 		return pathAnalysis{reasons: []string{"path is empty"}}
 	}
 	if len(raw) > MaxPathBytes {
-		// Do not normalize unbounded input, but a raw path plainly under the
-		// protected prefix still denies rather than only erroring.
-		if strings.HasPrefix(raw, ".github/workflows/") {
-			return pathAnalysis{normals: []string{".github/workflows"}, reasons: []string{"path exceeds 64 KiB"}}
+		// Do not normalize unbounded input, but a raw path plainly under one
+		// of the rule's protected prefixes still denies rather than only
+		// erroring.
+		var normals []string
+		for _, p := range protected {
+			if p != "" && strings.HasPrefix(raw, p+"/") {
+				normals = append(normals, p)
+			}
+		}
+		if len(normals) > 0 {
+			slices.Sort(normals)
+			return pathAnalysis{normals: normals, reasons: []string{"path exceeds 64 KiB"}}
 		}
 		return pathAnalysis{reasons: []string{"path exceeds 64 KiB"}}
 	}

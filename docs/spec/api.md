@@ -654,8 +654,10 @@ All four operations are backed (#58) and return `Cache-Control: no-store`.
 (`{type, policy: PolicyDocument}`), `person.add` (`{type, github_login,
 roles}`), `key.enroll` (`{type, person_id}`) and `key.revoke` (`{type,
 credential_id}`). `PolicyDocument` mirrors `engine.Policy` JSON
-(`checks` with `id/mode/weight/class_weights` and optional `kind` (`rule`/`llm`)
-and `llm` (`prompt`, `model`, `max_input_bytes`, `max_output_tokens`,
+(`checks` with `id/mode/weight/class_weights` and optional `kind` (`rule`/`llm`),
+`rule` (`{type: "protected_paths", classes: ["privileged"|"sensitive", ...]}`
+with sorted unique classes; a legacy `ci-workflow-edits` check may omit it) and
+`llm` (`prompt`, `model`, `max_input_bytes`, `max_output_tokens`,
 `max_cost_micros`, `timeout_seconds`, `rate_limit {runs, window_seconds}`,
 `spend_cap {micros, window_seconds}` and optional `fallback`), `thresholds` with
 `ordinary/sensitive/privileged`, `release` with
@@ -669,7 +671,14 @@ additive and omitted when empty so existing rule-only policy bytes and hashes
 remain identical; `ModelEndpoint.key_name` names a worker SOPS key, never the
 key value. `kind`/`llm`/`models` were added in #90 PR 2 with regenerated Go
 and TypeScript types and no new API operation, event type, migration or UI
-screen.
+screen. The optional check `rule` (`PolicyRuleCheck` in `api/openapi.yaml`,
+`omitempty` so existing policy bytes/hashes are unchanged) was added in #206:
+`engine.ValidatePolicy` validates its type/classes/path coverage and refuses a
+rule on an LLM check, while newly proposed policies also pass
+`checks.ValidateNewPolicy` (refusing path-matcher traps such as `deploy.` or
+`straße`, rule checks with no implementation and more than 256 class paths);
+stored policies with such paths still load unchanged and the current M1
+bootstrap policy remains a legacy `ci-workflow-edits` check without `rule`.
 `release.aaguids` entries are compared exactly and case-sensitively against
 the credential's 32-lowercase-hex AAGUID (`credential.enrolled.aaguid`);
 operators must write MDS3's hyphenated UUIDs in 32-lowercase-hex form, and
@@ -987,11 +996,13 @@ paths.
   and base URLs are rendered as plain text only. Its Edit link opens the
   protected `/policy/edit` structured editor (#125 PR 2), which covers the
   full policy document (checks with rule/LLM prompt and model refs, weights
-  and class weights; model endpoints with `key_name` only and never a key
+  and class weights, optional rule type/covered classes preserved across
+  unrelated edits; model endpoints with `key_name` only and never a key
   value; thresholds; class paths; gated repos; governance with raw person ids
   sorted/de-duplicated and omitted-vs-explicit-0 fields; release rules with
   raw approver person ids, allow flags, optional/nullable aaguids and optional
-  request TTL). Client-side validation mirrors `engine.ValidatePolicy` but the
+  request TTL). Client-side validation mirrors `engine.ValidatePolicy` and the
+  `checks.ValidateNewPolicy` rule/path-matcher traps but the
   server stays authoritative; optional fields are omitted when untouched/empty
   to preserve canonical bytes (`aaguids` null/omitted stays null, `[]` stays
   `[]`). Before submitting, the editor re-reads `getPolicy` and stops with a

@@ -2,6 +2,7 @@ package checks
 
 import (
 	"context"
+	"slices"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/checks/pathrule"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
@@ -102,36 +103,105 @@ type Runner interface {
 	Run(ctx context.Context, snapshot facts.PRSnapshot) (RunResult, error)
 }
 
-// Registry maps policy check ids to their runners.
+type runnerFactory func(check engine.Check, policy engine.Policy) (Runner, bool)
+
+// Registry maps policy rule types (and legacy check ids) to their runners.
+// A check with a rule resolves by rule type; a check without a rule resolves
+// by its check id so legacy policies and injected test runners keep working.
 type Registry struct {
-	runners map[string]Runner
+	byRule  map[string]runnerFactory
+	byCheck map[string]runnerFactory
 }
 
-// NewRegistry builds a registry over a copy of runners.
+// NewRegistry builds a registry over a copy of check-id runners. Custom
+// registries keyed by check id resolve rule checks without a rule.
 func NewRegistry(runners map[string]Runner) *Registry {
-	cp := make(map[string]Runner, len(runners))
+	cp := make(map[string]runnerFactory, len(runners))
 	for k, v := range runners {
 		if v != nil {
-			cp[k] = v
+			runner := v
+			cp[k] = func(engine.Check, engine.Policy) (Runner, bool) {
+				return runner, true
+			}
 		}
 	}
-	return &Registry{runners: cp}
+	return &Registry{byCheck: cp}
 }
 
-// DefaultRegistry is the M1 registry: ci-workflow-edits -> pathrule.Workflows().
+// DefaultRegistry registers rule runners by rule type and the legacy
+// ci-workflow-edits check id without a rule.
 func DefaultRegistry() *Registry {
-	return NewRegistry(map[string]Runner{
-		pathrule.CheckName: pathruleRunner{},
-	})
+	return &Registry{
+		byRule: map[string]runnerFactory{
+			engine.RuleTypeProtectedPaths: func(check engine.Check, policy engine.Policy) (Runner, bool) {
+				rule, ok := pathruleRuleForCheck(check, policy)
+				if !ok {
+					return nil, false
+				}
+				return pathruleRunner{rule: rule}, true
+			},
+		},
+		byCheck: map[string]runnerFactory{
+			pathrule.CheckName: func(check engine.Check, _ engine.Policy) (Runner, bool) {
+				return pathruleRunner{rule: pathrule.Rule{
+					Check:     check.ID,
+					Protected: append([]string(nil), pathrule.Workflows().Protected...),
+				}}, true
+			},
+		},
+	}
 }
 
-// Lookup returns the runner for checkID, if registered.
-func (r *Registry) Lookup(checkID string) (Runner, bool) {
+// Lookup returns the runner for check under policy, if registered. Rule
+// checks dispatch by rule type; checks without a rule dispatch by check id.
+func (r *Registry) Lookup(check engine.Check, policy engine.Policy) (Runner, bool) {
 	if r == nil {
 		return nil, false
 	}
-	run, ok := r.runners[checkID]
-	return run, ok
+	if check.Rule != nil {
+		factory, ok := r.byRule[check.Rule.Type]
+		if !ok {
+			return nil, false
+		}
+		return factory(check, policy)
+	}
+	factory, ok := r.byCheck[check.ID]
+	if !ok {
+		return nil, false
+	}
+	return factory(check, policy)
+}
+
+// Supports reports whether the registry can execute check.
+func (r *Registry) Supports(check engine.Check) bool {
+	if r == nil {
+		return false
+	}
+	if check.Rule != nil {
+		_, ok := r.byRule[check.Rule.Type]
+		return ok
+	}
+	_, ok := r.byCheck[check.ID]
+	return ok
+}
+
+func pathruleRuleForCheck(check engine.Check, policy engine.Policy) (pathrule.Rule, bool) {
+	if check.Rule == nil || check.Rule.Type != engine.RuleTypeProtectedPaths {
+		return pathrule.Rule{}, false
+	}
+	seen := map[string]struct{}{}
+	protected := make([]string, 0)
+	for _, class := range check.Rule.Classes {
+		for _, path := range policy.ClassPaths[class] {
+			if _, ok := seen[path]; ok {
+				continue
+			}
+			seen[path] = struct{}{}
+			protected = append(protected, path)
+		}
+	}
+	slices.Sort(protected)
+	return pathrule.Rule{Check: check.ID, Protected: protected}, true
 }
 
 // MapOutcome maps a rule outcome to a verdict kind, exhaustively. Any value
@@ -150,9 +220,11 @@ func MapOutcome(outcome pathrule.Outcome) (engine.VerdictKind, string) {
 	}
 }
 
-type pathruleRunner struct{}
+type pathruleRunner struct {
+	rule pathrule.Rule
+}
 
-func (pathruleRunner) Run(_ context.Context, snapshot facts.PRSnapshot) (RunResult, error) {
+func (r pathruleRunner) Run(_ context.Context, snapshot facts.PRSnapshot) (RunResult, error) {
 	in := pathrule.Input{
 		Entries:  make([]pathrule.Entry, 0, len(snapshot.Entries)),
 		Links:    make([]pathrule.Link, 0, len(snapshot.Links)),
@@ -168,7 +240,7 @@ func (pathruleRunner) Run(_ context.Context, snapshot facts.PRSnapshot) (RunResu
 	for _, l := range snapshot.Links {
 		in.Links = append(in.Links, pathrule.Link{Path: l.Path, Target: l.Target})
 	}
-	res := pathrule.Workflows().Evaluate(in)
+	res := r.rule.Evaluate(in)
 	raw, err := marshalResult(res)
 	if err != nil {
 		return RunResult{}, err

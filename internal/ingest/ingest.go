@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/blob"
+	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
@@ -248,24 +249,20 @@ func (s *Service) installation(ctx context.Context, owner, name string) (*gh.Ins
 	return s.github.InstallationClient(tok)
 }
 
-func (s *Service) latestPolicy(ctx context.Context) (policyHash string, classPaths map[string][]string, err error) {
+func (s *Service) latestPolicy(ctx context.Context) (policyHash string, policy engine.Policy, err error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return "", nil, fmt.Errorf("ingest: begin policy read: %w", err)
+		return "", engine.Policy{}, fmt.Errorf("ingest: begin policy read: %w", err)
 	}
 	defer tx.Rollback(context.Background())
 	policy, hash, err := facts.LatestPolicy(ctx, tx, s.org)
 	if err != nil {
 		if errors.Is(err, facts.ErrNotFound) {
-			return "", nil, nil
+			return "", engine.Policy{}, nil
 		}
-		return "", nil, err
+		return "", engine.Policy{}, err
 	}
-	out := map[string][]string{}
-	for class, paths := range policy.ClassPaths {
-		out[string(class)] = append([]string(nil), paths...)
-	}
-	return hash, out, nil
+	return hash, policy, nil
 }
 
 func (s *Service) latestInput(ctx context.Context, repo string, pr int64) (facts.PRInput, bool, error) {

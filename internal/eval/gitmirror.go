@@ -936,7 +936,7 @@ func buildReplayFacts(ctx context.Context, gm *gitMirror, rc ReplayCase, policy 
 	if err != nil {
 		return nil, err
 	}
-	prefixes := protectedPrefixes(policy.ClassPaths)
+	prefixes := protectedPrefixes(policy)
 	if prefixes == nil {
 		prefixes = []string{}
 	}

@@ -44,7 +44,13 @@ function fullPolicy(): PolicyDocument {
           fallback: true,
         },
       },
-      { id: "style", mode: "advisory", weight: 5, class_weights: { ordinary: 2 } },
+      {
+        id: "style",
+        mode: "advisory",
+        weight: 5,
+        class_weights: { ordinary: 2 },
+        rule: { type: "protected_paths", classes: ["sensitive"] },
+      },
     ],
     thresholds: {
       ordinary: { hold: 1, pass: 3 },
@@ -175,24 +181,24 @@ describe("S-125-3 policy form mapping round-trip and omission semantics", () => 
     expect(editedApprovers.policy!.release.approvers).toEqual([PERSON_A, PERSON_B]);
   });
 
-  it("preserves untouched whitespace class-path entries and trims edited ones", () => {
+  it("preserves untouched leading-whitespace class-path entries and trims edited ones", () => {
     const policy = minimalPolicy();
-    policy.class_paths = { sensitive: [" foo "], privileged: ["bar"] };
+    policy.class_paths = { sensitive: [" foo"], privileged: ["bar"] };
     const form = policyToForm(policy);
     expect(form.class_paths_loaded).toEqual({
-      sensitive: [" foo "],
+      sensitive: [" foo"],
       privileged: ["bar"],
     });
-    expect(form.class_paths).toEqual({ sensitive: " foo ", privileged: "bar" });
+    expect(form.class_paths).toEqual({ sensitive: " foo", privileged: "bar" });
 
     const untouched = validatePolicyForm(form);
     expect(untouched.issues).toEqual([]);
-    expect(untouched.policy!.class_paths).toEqual({ sensitive: [" foo "], privileged: ["bar"] });
+    expect(untouched.policy!.class_paths).toEqual({ sensitive: [" foo"], privileged: ["bar"] });
     expect(policyDocumentsEqual(untouched.policy!, policy)).toBe(true);
 
     const repeated = validatePolicyForm(policyToForm(untouched.policy!));
     expect(repeated.issues).toEqual([]);
-    expect(repeated.policy!.class_paths).toEqual({ sensitive: [" foo "], privileged: ["bar"] });
+    expect(repeated.policy!.class_paths).toEqual({ sensitive: [" foo"], privileged: ["bar"] });
 
     const edited = validatePolicyForm({
       ...form,
@@ -200,6 +206,15 @@ describe("S-125-3 policy form mapping round-trip and omission semantics", () => 
     });
     expect(edited.issues).toEqual([]);
     expect(edited.policy!.class_paths).toEqual({ sensitive: [PERSON_A], privileged: ["bar"] });
+  });
+
+  it("rejects class paths the path matcher refuses on new proposals", () => {
+    const policy = minimalPolicy();
+    policy.class_paths = { sensitive: [" foo "], privileged: ["deploy.", "straße"] };
+    const issues = validatePolicyForm(policyToForm(policy)).issues;
+    expect(issues.some((issue) => issue.path === "class_paths.sensitive" && issue.message.includes("not normalized"))).toBe(true);
+    expect(issues.some((issue) => issue.path === "class_paths.privileged" && issue.message.includes("deploy."))).toBe(true);
+    expect(issues.some((issue) => issue.path === "class_paths.privileged" && issue.message.includes("straße"))).toBe(true);
   });
 
   it("preserves aaguids [] vs null and allows editing to an array", () => {

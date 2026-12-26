@@ -209,6 +209,26 @@ describe("S-125-2 policy read view", () => {
     expect(html).not.toMatch(/\sstyle=/i);
   });
 
+  it("renders rule configuration on check cards", () => {
+    const view = policyView();
+    view.policy.checks[0] = {
+      ...view.policy.checks[0]!,
+      rule: { type: "protected_paths", classes: ["privileged", "sensitive"] },
+    };
+    const html = renderToStaticMarkup(
+      <PolicyScreen
+        view={{ kind: "loaded", view }}
+        proposals={[]}
+        proposalsLoading={false}
+        proposalsLoadingMore={false}
+        proposalsError={null}
+      />,
+    );
+    expect(html).toContain("Rule");
+    expect(html).toContain("protected_paths (privileged, sensitive)");
+    expect(html).toContain("None (legacy default)");
+  });
+
   it("shows effective defaults when governance and release fields are omitted", () => {
     const view = policyView();
     view.policy.checks = [view.policy.checks[0]!];

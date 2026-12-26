@@ -172,8 +172,10 @@ exactly these top-level fields:
 - `v` must be `1`. `policy` is strictly decoded into `engine.Policy` and must
   pass `engine.ValidatePolicy`; `config.policy_hash = engine.HashPolicy(policy)`.
 - Every policy check has exactly one runner entry and every runner names a
-  policy check. `rule` entries have exact fields `id`, `kind` and the id must
-  exist in `checks.DefaultRegistry()` (`ci-workflow-edits`). `llm`
+  policy check. `rule` entries have exact fields `id`, `kind` and the policy
+  check must be runnable by `checks.DefaultRegistry()` (a legacy
+  `ci-workflow-edits` check without `rule`, or a rule check whose `rule.type`
+  is registered, such as `protected_paths`; #206). `llm`
   entries have exact fields `id`, `kind`, `prompt`, `schema`, `model`; `schema`
   must be `verdict-v1`; `prompt` is a non-empty UTF-8, non-executable,
   non-symlink regular file (max 64 KiB) whose raw bytes hash to `prompt_hash`;
@@ -467,8 +469,13 @@ Runner retry and accounting rules:
 - `refusal` immediately becomes an `error` verdict with `refusal` (no retry).
 - Every attempt counts toward `model_calls`, tokens and (in real mode) cost;
   fake/fixture modes never read secrets, make network calls or set a nonzero
-  cost. Rule checks use `checks.DefaultRegistry()` and `checks.MapOutcome`;
-  rule outcomes and findings map to the same verdict shapes. Errors from rule
+  cost. Rule checks use `checks.DefaultRegistry()` (resolved by rule type or
+  legacy check id, with the policy's `rule`/`class_paths` read from the
+  configured policy) and `checks.MapOutcome`;
+  rule outcomes and findings map to the same verdict shapes. The manifest
+  `links_prefixes` and replay link walk use every policy `class_paths` entry
+  plus the legacy `.github/workflows` default when a legacy check is present
+  (#206). Errors from rule
   infrastructure become `runner_error`, panics `check_panic`; an error verdict
   always holds the decision but is never a catch.
 - In real mode eval calls the merged shared `internal/models.Adapter`

@@ -32,12 +32,17 @@ func TestRegistryOutcomeMappingExhaustive(t *testing.T) {
 
 func TestRegistryDefaultRunsPathrule(t *testing.T) {
 	reg := checks.DefaultRegistry()
-	runner, ok := reg.Lookup(pathrule.CheckName)
+	legacy := engine.Check{ID: pathrule.CheckName, Mode: engine.ModeRequired}
+	policy := checks.M1Policy([]string{"alice"}, nil)
+	runner, ok := reg.Lookup(legacy, policy)
 	if !ok {
 		t.Fatal("default registry missing ci-workflow-edits")
 	}
-	if _, ok := reg.Lookup("not-registered"); ok {
+	if _, ok := reg.Lookup(engine.Check{ID: "not-registered", Mode: engine.ModeRequired}, policy); ok {
 		t.Fatal("default registry has an unregistered check")
+	}
+	if _, ok := reg.Lookup(engine.Check{ID: "x", Mode: engine.ModeRequired, Rule: &engine.RuleCheck{Type: "unknown", Classes: []engine.ChangeClass{engine.ClassPrivileged}}}, policy); ok {
+		t.Fatal("default registry accepted an unknown rule type")
 	}
 	res, err := runner.Run(context.Background(), facts.PRSnapshot{
 		Repo: "app", PR: 1,

@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bulkhead-labs/merge-checkers/internal/checks/pathrule"
+	"github.com/bulkhead-labs/merge-checkers/internal/checks"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/jcs"
@@ -792,26 +792,8 @@ func EvalLimits() prinput.Limits {
 	}
 }
 
-func protectedPrefixes(classPaths map[engine.ChangeClass][]string) []string {
-	set := map[string]bool{}
-	for _, p := range pathrule.Workflows().Protected {
-		if p != "" {
-			set[p] = true
-		}
-	}
-	for _, paths := range classPaths {
-		for _, p := range paths {
-			if p != "" {
-				set[p] = true
-			}
-		}
-	}
-	out := make([]string, 0, len(set))
-	for p := range set {
-		out = append(out, p)
-	}
-	sort.Strings(out)
-	return out
+func protectedPrefixes(policy engine.Policy) []string {
+	return checks.ProtectedPrefixes(policy)
 }
 
 // BuildCaseInput builds the deterministic snapshot, manifest and blob map for
@@ -897,7 +879,7 @@ func BuildCaseInput(c Case, policy engine.Policy, policyHash string) (CaseInput,
 			}
 		}
 	}
-	prefixes := protectedPrefixes(policy.ClassPaths)
+	prefixes := protectedPrefixes(policy)
 	if prefixes == nil {
 		prefixes = []string{}
 	}
@@ -1086,7 +1068,7 @@ func buildReplayCaseInput(c Case, policy engine.Policy, policyHash string) (Case
 			return CaseInput{}, fmt.Errorf("replay case %q base file %q is not a base-side change path", c.ID, p)
 		}
 	}
-	prefixes := protectedPrefixes(policy.ClassPaths)
+	prefixes := protectedPrefixes(policy)
 	if prefixes == nil {
 		prefixes = []string{}
 	}

@@ -9,7 +9,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/checks"
 	"github.com/bulkhead-labs/merge-checkers/internal/checks/pathrule"
+	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
 )
@@ -379,28 +381,11 @@ func (w *linkWalker) walkAt(ctx context.Context, c linkWalkContext) error {
 	return nil
 }
 
-// protectedPrefixes returns the sorted union of the default workflow prefix
-// and every policy class_path prefix.
-func protectedPrefixes(classPaths map[string][]string) []string {
-	set := map[string]bool{}
-	for _, p := range pathrule.Workflows().Protected {
-		if p != "" {
-			set[p] = true
-		}
-	}
-	for _, paths := range classPaths {
-		for _, p := range paths {
-			if p != "" {
-				set[p] = true
-			}
-		}
-	}
-	out := make([]string, 0, len(set))
-	for p := range set {
-		out = append(out, p)
-	}
-	sort.Strings(out)
-	return out
+// protectedPrefixes returns the sorted union of every class_paths entry and
+// the legacy ci-workflow-edits default when the policy still carries that
+// legacy rule check without a rule.
+func protectedPrefixes(policy engine.Policy) []string {
+	return checks.ProtectedPrefixes(policy)
 }
 
 func (s *Service) walkLinks(ctx context.Context, fetcher *treeFetcher, ic *gh.InstallationClient, owner, name, baseTree, headTree string, prefixes []string) ([]facts.SnapshotLink, bool, bool, error) {

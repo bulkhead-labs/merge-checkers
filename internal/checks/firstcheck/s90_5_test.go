@@ -91,7 +91,8 @@ func TestS_90_5_ProductionPolicySeededOffline(t *testing.T) {
 		}),
 	})
 	registry := checks.DefaultRegistry()
-	ruleRunner, ok := registry.Lookup("ci-workflow-edits")
+	legacyCheck := engine.Check{ID: "ci-workflow-edits", Mode: engine.ModeRequired}
+	ruleRunner, ok := registry.Lookup(legacyCheck, policy)
 	if !ok {
 		t.Fatal("ci-workflow-edits rule runner missing")
 	}

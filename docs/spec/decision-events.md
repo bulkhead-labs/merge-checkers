@@ -45,9 +45,15 @@ boundary against a database writer.
   the org is the latest `policy.version` event. The policy document includes
   checks, thresholds, release rules, optional `class_paths` (sensitive and
   privileged root-anchored path prefixes), optional `repos` (the gated
-  repositories as `owner/name`) and the optional `governance` block (#54/#58);
-  all of it is covered by the policy hash, so any change is a new decision
-  key. Omitted governance keeps existing policy bytes and hashes unchanged.
+  repositories as `owner/name`), the optional `governance` block (#54/#58) and
+  each rule check's optional `rule` (`{type, classes}`; omitted for the legacy
+  `ci-workflow-edits` check and when absent so existing bytes and hashes stay
+  unchanged, #206); all of it is covered by the policy hash, so any change is
+  a new decision key. `engine.ValidatePolicy` validates the rule field for
+  stored policies, while strict new-policy traps (`checks.ValidateNewPolicy`:
+  path-matcher-invalid class paths, unregistered rule check ids, more than 256
+  class paths) are enforced only when a policy is proposed or first seeded,
+  so old stored policies still load with identical hash, class and verdicts.
 
 ### `pr.snapshot`
 

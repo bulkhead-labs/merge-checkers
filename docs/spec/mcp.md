@@ -272,7 +272,10 @@ Input (strict; only the fields for the chosen `action` are allowed):
   requires `credential_id`. Unknown or fields for another action are
   `invalid_parameter`.
 - The action is validated by the existing strict `createProposal` request
-  decoder and `engine.ValidatePolicy`, then passed to
+  decoder, `engine.ValidatePolicy` and (for `policy.change`) the strict
+  new-policy validation `checks.ValidateNewPolicy` (rule field, path-matcher
+  traps such as `deploy.`/`straße`, unregistered rule check ids and the
+  256 class-path cap; #206), then passed to
   `api.Service.CreateProposal` with the optional `idempotency_key` (equivalent
   to `Idempotency-Key`). It returns the existing open proposal for the same
   action or creates a new pending one, and **never approves or applies it**.

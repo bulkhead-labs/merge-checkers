@@ -539,6 +539,74 @@ function CheckEditor({
           />
         ))}
       </div>
+      {check.kind !== "llm" ? (
+        <fieldset className="check-card nested" aria-label={`Check ${index + 1} rule config`}>
+          <legend>Rule check</legend>
+          <SelectField
+            label="Rule type"
+            path={`${prefix}.rule.type`}
+            value={check.rule ? check.rule.type : "none"}
+            options={[
+              { value: "none", label: "none (legacy default)" },
+              { value: "protected_paths", label: "protected_paths" },
+            ]}
+            onChange={(value) =>
+              setCheck({
+                rule:
+                  value === "protected_paths"
+                    ? {
+                        type: "protected_paths",
+                        classes: check.rule?.classes ?? { sensitive: false, privileged: true },
+                      }
+                    : null,
+              })
+            }
+            testId={TEST_IDS.policyEditCheckRuleType}
+            issues={issues}
+            showErrors={showErrors}
+            disabled={busy}
+            hint="protected_paths protects every class_paths entry in the selected classes. A legacy ci-workflow-edits check without a rule keeps its original .github/workflows behavior."
+          />
+          {check.rule ? (
+            <>
+              <CheckboxField
+                label="Covers privileged class paths"
+                path={`${prefix}.rule.classes.privileged`}
+                checked={check.rule.classes.privileged}
+                onChange={(checked) =>
+                  setCheck({
+                    rule: {
+                      ...check.rule!,
+                      classes: { ...check.rule!.classes, privileged: checked },
+                    },
+                  })
+                }
+                testId={TEST_IDS.policyEditCheckRulePrivileged}
+                issues={issues}
+                showErrors={showErrors}
+                disabled={busy}
+              />
+              <CheckboxField
+                label="Covers sensitive class paths"
+                path={`${prefix}.rule.classes.sensitive`}
+                checked={check.rule.classes.sensitive}
+                onChange={(checked) =>
+                  setCheck({
+                    rule: {
+                      ...check.rule!,
+                      classes: { ...check.rule!.classes, sensitive: checked },
+                    },
+                  })
+                }
+                testId={TEST_IDS.policyEditCheckRuleSensitive}
+                issues={issues}
+                showErrors={showErrors}
+                disabled={busy}
+              />
+            </>
+          ) : null}
+        </fieldset>
+      ) : null}
       {check.kind === "llm" ? (
         <fieldset className="check-card nested" aria-label={`Check ${index + 1} model config`}>
           <legend>Model check (LLM)</legend>

@@ -35,11 +35,11 @@ func (s *Service) buildAttempt(ctx context.Context, initOwner, initName string, 
 		return nil, errors.New("ingest: pull response is missing head or base sha")
 	}
 
-	policyHash, classPaths, err := s.latestPolicy(ctx)
+	policyHash, policy, err := s.latestPolicy(ctx)
 	if err != nil {
 		return nil, err
 	}
-	prefixes := protectedPrefixes(classPaths)
+	prefixes := protectedPrefixes(policy)
 
 	entries, filesComplete, reasons, err := s.listFiles(ctx, ic, owner, name, pr, p.ChangedFiles)
 	if err != nil {

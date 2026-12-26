@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/checks"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/jcs"
@@ -109,7 +110,7 @@ func DecodeActionRequest(raw []byte) (ActionRequest, error) {
 		if err != nil {
 			return ActionRequest{}, err
 		}
-		if err := engine.ValidatePolicy(policy); err != nil {
+		if err := checks.ValidateNewPolicy(policy); err != nil {
 			return ActionRequest{}, err
 		}
 		out.Policy = &policy
