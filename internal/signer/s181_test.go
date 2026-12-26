@@ -45,10 +45,12 @@ func TestS_181_SettleIsIdempotentForCurrentFacts(t *testing.T) {
 
 func TestS_181_SettleRepostsWhenAnotherDecisionSettledSameHeadLater(t *testing.T) {
 	env := newTestEnv(t, nil)
-	p := basePolicy()
-	env.seedPolicy(p)
-	// Decision A: same head, base env.base, held (failure).
-	keyA, idA := decisionFor(p, "app", 1, env.head, env.base)
+	pA := basePolicy()
+	pB := basePolicy()
+	pB.Release.Approvers = []string{"alice", "bob"}
+	env.seedPolicy(pA)
+	// Decision A under policy A: same head, base env.base, held (failure).
+	keyA, idA := decisionFor(pA, "app", 1, env.head, env.base)
 	env.seedSnapshot(defaultSnapshot("app", 1, env.head, env.base))
 	env.seedVerdicts(idA, makeVerdict(idA, "review", engine.VerdictDeny, 100))
 	respA, apiErr := env.httpClient.Settle(context.Background(), settleReq(keyA, idA, 1))
@@ -58,9 +60,11 @@ func TestS_181_SettleRepostsWhenAnotherDecisionSettledSameHeadLater(t *testing.T
 	if respA.Conclusion != "failure" {
 		t.Fatalf("settle A conclusion = %q, want failure", respA.Conclusion)
 	}
-	// Decision B: same head, other base, approved (success) on the same head SHA.
+	// Policy B is applied. Decision B: same head, other base, approved
+	// (success) on the same head SHA under the other policy hash.
+	env.seedPolicy(pB)
 	baseB := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	keyB, idB := decisionFor(p, "app", 2, env.head, baseB)
+	keyB, idB := decisionFor(pB, "app", 2, env.head, baseB)
 	env.seedSnapshot(defaultSnapshot("app", 2, env.head, baseB))
 	env.seedVerdicts(idB, makeVerdict(idB, "review", engine.VerdictPass, 100))
 	respB, apiErr := env.httpClient.Settle(context.Background(), settleReq(keyB, idB, 2))
@@ -73,9 +77,10 @@ func TestS_181_SettleRepostsWhenAnotherDecisionSettledSameHeadLater(t *testing.T
 	if runs := env.runs(env.head, true); len(runs) != 2 {
 		t.Fatalf("check runs after A and B = %d, want 2", len(runs))
 	}
-	// A is settled again. A's own latest settlement matches, but B settled the
-	// same head after it, so the signer must post A's failure again instead of
-	// leaving GitHub showing B's success.
+	// Roll back to policy A. A's own latest settlement matches, but B settled
+	// the same head after it under a different policy hash, so the signer must
+	// post A's failure again instead of leaving GitHub showing B's success.
+	env.seedPolicy(pA)
 	respA2, apiErr := env.httpClient.Settle(context.Background(), settleReq(keyA, idA, 1))
 	if apiErr != nil {
 		t.Fatalf("second settle A: %v", apiErr)
@@ -92,6 +97,57 @@ func TestS_181_SettleRepostsWhenAnotherDecisionSettledSameHeadLater(t *testing.T
 	}
 	if got := s57EventCount(t, env, facts.TypeSignerSettled); got != 3 {
 		t.Errorf("signer.settled events = %d, want 3", got)
+	}
+}
+
+// TestS_194_SettleDoesNotRepostForSamePolicyOtherBaseSameHead covers B1: two
+// current decisions on one head under the same policy hash (two open PRs from
+// one branch to different bases) must not make the signer alternate the head's
+// check on every settle. The shared-head last-writer-wins weakness is tracked
+// in #187.
+func TestS_194_SettleDoesNotRepostForSamePolicyOtherBaseSameHead(t *testing.T) {
+	env := newTestEnv(t, nil)
+	p := basePolicy()
+	env.seedPolicy(p)
+	keyA, idA := decisionFor(p, "app", 1, env.head, env.base)
+	env.seedSnapshot(defaultSnapshot("app", 1, env.head, env.base))
+	env.seedVerdicts(idA, makeVerdict(idA, "review", engine.VerdictDeny, 100))
+	respA, apiErr := env.httpClient.Settle(context.Background(), settleReq(keyA, idA, 1))
+	if apiErr != nil || respA.Conclusion != "failure" {
+		t.Fatalf("settle A = %+v, %v; want failure", respA, apiErr)
+	}
+	baseB := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	keyB, idB := decisionFor(p, "app", 2, env.head, baseB)
+	env.seedSnapshot(defaultSnapshot("app", 2, env.head, baseB))
+	env.seedVerdicts(idB, makeVerdict(idB, "review", engine.VerdictPass, 100))
+	respB, apiErr := env.httpClient.Settle(context.Background(), settleReq(keyB, idB, 2))
+	if apiErr != nil || respB.Conclusion != "success" {
+		t.Fatalf("settle B = %+v, %v; want success", respB, apiErr)
+	}
+	if runs := env.runs(env.head, true); len(runs) != 2 {
+		t.Fatalf("check runs after A and B = %d, want 2", len(runs))
+	}
+	// Neither decision may re-post: same policy hash means the later
+	// settlement on the head is not a rollback.
+	respA2, apiErr := env.httpClient.Settle(context.Background(), settleReq(keyA, idA, 1))
+	if apiErr != nil {
+		t.Fatalf("second settle A: %v", apiErr)
+	}
+	if respA2.CheckRunID != respA.CheckRunID || respA2.Conclusion != "failure" {
+		t.Errorf("second settle A = %+v, want existing settlement %+v", respA2, respA)
+	}
+	respB2, apiErr := env.httpClient.Settle(context.Background(), settleReq(keyB, idB, 2))
+	if apiErr != nil {
+		t.Fatalf("second settle B: %v", apiErr)
+	}
+	if respB2.CheckRunID != respB.CheckRunID || respB2.Conclusion != "success" {
+		t.Errorf("second settle B = %+v, want existing settlement %+v", respB2, respB)
+	}
+	if runs := env.runs(env.head, true); len(runs) != 2 {
+		t.Errorf("check runs after repeated settles = %d, want 2", len(runs))
+	}
+	if got := s57EventCount(t, env, facts.TypeSignerSettled); got != 2 {
+		t.Errorf("signer.settled events = %d, want 2", got)
 	}
 }
 

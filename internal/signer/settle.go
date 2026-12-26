@@ -224,14 +224,18 @@ func (s *Service) failClosed(ctx context.Context, req SettleRequest, detail stri
 // existingCurrentSettlement reports whether the latest signer.settled for
 // decisionID already records exactly want and is at or after the latest
 // decision.recorded event, with no later signer.settled on the same org,
-// repository and head SHA under another decision. GitHub's check belongs to
-// the head SHA, not to one decision: if another decision settled the same head
-// after this one, posting this decision's conclusion again is required to keep
-// the GitHub check consistent with the decision that is current now. The check
-// is an idempotency guard only: a read failure is treated as no existing
-// settlement so the fail-closed settle path still runs. The signer holds its
-// per-head lock around Settle, so a single signer never races two posts for
-// the same head.
+// repository and head SHA under another decision with a different policy
+// hash. GitHub's check belongs to the head SHA, not to one decision: if a
+// reinstated policy's decision (a later policy.version with an older policy
+// hash, A->B->A) settled the same head after this one, posting this decision's
+// conclusion again is required to keep the GitHub check consistent with the
+// current decision. A later settlement under the same policy hash (two open
+// PRs sharing one head with different bases) is ignored so retries and
+// recovery do not alternate the head's check forever (shared-head weakness
+// tracked in #187). The check is an idempotency guard only: a read failure is
+// treated as no existing settlement so the fail-closed settle path still runs.
+// The signer holds its per-head lock around Settle, so a single signer never
+// races two posts for the same head.
 func (s *Service) existingCurrentSettlement(ctx context.Context, org, decisionID string, want facts.SettledFact) (facts.SettledFact, bool) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -268,8 +272,9 @@ func (s *Service) existingCurrentSettlement(ctx context.Context, org, decisionID
 			  AND ss.seq > $5::bigint
 			  AND (convert_from(ss.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'repo') = $6
 			  AND (convert_from(ss.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'head') = $7
+			  AND (convert_from(ss.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'policy_hash') IS DISTINCT FROM $8
 		)`, org, facts.TypeSignerSettled, facts.WriterSigner, decisionID, settledSeq,
-		want.Key.Repo, want.Key.Head).Scan(&laterOnHead)
+		want.Key.Repo, want.Key.Head, want.Key.PolicyHash).Scan(&laterOnHead)
 	if err != nil || laterOnHead {
 		return facts.SettledFact{}, false
 	}

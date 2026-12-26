@@ -66,7 +66,8 @@ func (w *SweepWorker) Work(ctx context.Context, _ *river.Job[SweepArgs]) error {
 //     before, and re-enqueues a missing decision.combine;
 //   - for current recorded decisions, re-enqueues settle when the latest
 //     decision.recorded has no latest signer.settled at or after it with the
-//     same passes; and
+//     same passes, or when a later signer.settled on the same head under a
+//     different policy hash exists (rollback); and
 //   - for current recorded decisions, re-enqueues decision.combine when a
 //     release.recorded event after the latest decision.recorded has no
 //     completed or pending combine.
@@ -119,11 +120,17 @@ WITH latest_policy AS (
     ORDER BY e.org_id, e.seq DESC
 ),
 latest_input AS (
-    SELECT DISTINCT ON (e.org_id, e.subject) e.org_id, e.subject, e.seq, e.body
+    SELECT DISTINCT ON (e.org_id, e.subject)
+           e.org_id, e.subject, e.seq, e.body,
+           (e.seq > lp.policy_seq OR EXISTS (
+               SELECT 1 FROM public.blobs b
+               WHERE b.org_id = e.org_id
+                 AND b.digest = decode(convert_from(e.body, 'UTF8')::jsonb -> 'payload' ->> 'input_hash', 'hex')
+                 AND position(convert_to('"policy_hash":"' || lp.policy_hash || '"', 'UTF8') IN b.data) > 0
+           )) AS input_for_current_policy
     FROM public.events e
     JOIN latest_policy lp ON lp.org_id = e.org_id
     WHERE e.type = 'pr.input'
-      AND e.seq > lp.policy_seq
       AND (e.org_id, e.subject) > ($1::text, $2::text)
     ORDER BY e.org_id, e.subject, e.seq DESC
 ),
@@ -141,7 +148,8 @@ SELECT li.org_id,
 FROM latest_input li
 JOIN latest_policy lp ON lp.org_id = li.org_id
 JOIN latest_snapshot ls ON ls.org_id = li.org_id AND ls.subject = li.subject
-WHERE (convert_from(li.body, 'UTF8')::jsonb -> 'payload' ->> 'repo') =
+WHERE li.input_for_current_policy
+  AND (convert_from(li.body, 'UTF8')::jsonb -> 'payload' ->> 'repo') =
       (convert_from(ls.body, 'UTF8')::jsonb -> 'payload' ->> 'repo')
   AND (convert_from(li.body, 'UTF8')::jsonb -> 'payload' ->> 'pr') =
       (convert_from(ls.body, 'UTF8')::jsonb -> 'payload' ->> 'pr')
@@ -222,8 +230,11 @@ func (s *Service) sweepMissingDecisionOpens(ctx context.Context) error {
 // recoverDecisionOpen re-checks one candidate under the org head lock before
 // enqueueing decision.open: the latest pr.input must still be built for the
 // current policy, the latest snapshot must match it, and no decision may exist
-// for the current key. Stale-policy inputs are left to the reconciler, which
-// knows which PRs are open and re-ingests them for a new policy.
+// for the current key. The candidate query selects the latest pr.input when
+// it is newer than the latest policy.version or when its manifest
+// policy_hash matches the current policy (an older input reinstated by a fast
+// A->B->A rollback); inputs built for another policy are left to the
+// reconciler, which knows which PRs are open and re-ingests them.
 func (s *Service) recoverDecisionOpen(ctx context.Context, c openRecoveryCandidate) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -607,6 +618,7 @@ WHERE d.recorded_seq IS NOT NULL
             ), 0)
             AND (convert_from(other.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'repo') = d.repo
             AND (convert_from(other.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'head') = d.head_sha
+            AND (convert_from(other.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'policy_hash') IS DISTINCT FROM d.policy_hash
       )
   )
   AND NOT EXISTS (
@@ -701,18 +713,20 @@ func (s *Service) sweepUnsettledDecision(ctx context.Context, org, decisionID st
 	if err != nil {
 		return err
 	}
-	if hasSettled {
-		// GitHub's check belongs to the head SHA: if another decision settled
-		// the same head after this decision's latest settlement, this current
-		// decision (for example one whose policy hash was reinstated by a
-		// rollback) must settle again so the check matches it.
-		later, err := hasLaterSettlementOnHeadTx(ctx, tx, row.OrgID, row.DecisionID, row.Repo, row.HeadSha)
-		if err != nil {
-			return err
-		}
-		if !later {
-			return tx.Commit(ctx)
-		}
+	// GitHub's check belongs to the head SHA: if another decision under a
+	// different policy hash settled the same head after this decision's
+	// latest settlement, this current decision (for example one whose policy
+	// hash was reinstated by a rollback) must settle again so the check
+	// matches it. Decisions under the same policy hash on one head (two open
+	// PRs from one branch to different bases) are deliberately not treated as
+	// later settlements: the shared-head check is last-writer-wins until #187,
+	// and re-posting for them would alternate the head's check forever.
+	later, err := hasLaterSettlementOnHeadTx(ctx, tx, row.OrgID, row.DecisionID, row.Repo, row.HeadSha, row.PolicyHash)
+	if err != nil {
+		return err
+	}
+	if hasSettled && !later {
+		return tx.Commit(ctx)
 	}
 	pending, err := hasPendingSettleTx(ctx, tx, row.OrgID, row.DecisionID, recorded.Passes)
 	if err != nil {
@@ -721,12 +735,18 @@ func (s *Service) sweepUnsettledDecision(ctx context.Context, org, decisionID st
 	if pending {
 		return tx.Commit(ctx)
 	}
-	canMatch, err := s.recordedPassesRecomputable(ctx, tx, row, recorded.Passes)
-	if err != nil {
-		return err
-	}
-	if !canMatch {
-		return tx.Commit(ctx)
+	if !later {
+		// Only skip a terminal no-op when the head's latest check belongs to
+		// this decision. A later settlement from another policy means the
+		// head may show that policy's (for example success) check while this
+		// decision recomputes held; settle once to post the held result.
+		canMatch, err := s.recordedPassesRecomputable(ctx, tx, row, recorded.Passes)
+		if err != nil {
+			return err
+		}
+		if !canMatch {
+			return tx.Commit(ctx)
+		}
 	}
 	if _, err := s.producer.InsertTx(ctx, tx, SettleArgs{
 		Org:        row.OrgID,
@@ -999,13 +1019,16 @@ func hasCurrentSettledTx(ctx context.Context, tx pgx.Tx, org, decisionID string,
 	return ok, nil
 }
 
-// hasLaterSettlementOnHeadTx reports whether another decision appended a
-// signer.settled event for the same org, repo and head SHA after this
-// decision's latest signer.settled. The signer's existingCurrentSettlement
-// guard refuses to suppress this decision in that case; recovery must enqueue
-// settle so the current decision is posted again when its policy hash is
-// reinstated.
-func hasLaterSettlementOnHeadTx(ctx context.Context, tx pgx.Tx, org, decisionID, repo, head string) (bool, error) {
+// hasLaterSettlementOnHeadTx reports whether another decision under a
+// different policy hash appended a signer.settled event for the same org,
+// repo and head SHA after this decision's latest signer.settled. The signer's
+// existingCurrentSettlement guard refuses to suppress this decision in that
+// case; recovery must enqueue settle so the current decision is posted again
+// when a policy hash is reinstated by rollback. A later settlement under the
+// same policy hash (two open PRs sharing one head with different bases) is
+// ignored so recovery and the signer guard converge instead of alternating
+// the shared head's check.
+func hasLaterSettlementOnHeadTx(ctx context.Context, tx pgx.Tx, org, decisionID, repo, head, policyHash string) (bool, error) {
 	var later bool
 	err := tx.QueryRow(ctx, `
 		SELECT EXISTS (
@@ -1024,7 +1047,8 @@ func hasLaterSettlementOnHeadTx(ctx context.Context, tx pgx.Tx, org, decisionID,
 			  ), 0)
 			  AND (convert_from(other.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'repo') = $5
 			  AND (convert_from(other.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'head') = $6
-		)`, org, facts.TypeSignerSettled, facts.WriterSigner, decisionID, repo, head).Scan(&later)
+			  AND (convert_from(other.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'policy_hash') IS DISTINCT FROM $7
+		)`, org, facts.TypeSignerSettled, facts.WriterSigner, decisionID, repo, head, policyHash).Scan(&later)
 	if err != nil {
 		return false, fmt.Errorf("flow: sweep check later settlement on head: %w", err)
 	}

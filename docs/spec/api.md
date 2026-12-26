@@ -807,9 +807,11 @@ paths.
 - Lists one item per `(repo, PR)` that has at least one decision, using each
   PR's **latest** decision: greatest effective order, the later of
   `opened_seq` and the newest `policy.version` seq for the decision's policy
-  hash, then `opened_seq` newest first. Reinstalling a historical policy hash
-  (A -> B -> A) therefore makes the existing decision under that hash the
-  latest one again. PRs with a
+  hash, then `opened_seq` newest first; pages are ordered by the selected
+  latest decision's `opened_seq` newest first (the cursor is its
+  `opened_seq`). Reinstalling a historical policy hash (A -> B -> A)
+  therefore makes the existing decision under that hash the latest one
+  again. PRs with a
   snapshot but no decision yet are not listed; they still resolve on the
   detail endpoint. GitHub's open/closed state is not recorded by ingest, so it
   is not exposed. The UI `/prs` screen lists these items newest first with
