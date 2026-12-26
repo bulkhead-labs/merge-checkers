@@ -62,8 +62,13 @@ requires it on every route, and policy-change waits poll verified applied
 policy state instead of sleeping. The run asserts `/v1/events`, ghfake and
 the database. It covers the M1 loop and the M2 browser flows (S-60: release
 with a key, new push holds again, backup-flag/AAGUID policies, two-person
-quorum, proposal approval). Browser tests in CI wait for M4; `make check`
-stays browser-free and only typechecks `e2e/web`.
+quorum, proposal approval). CI runs the same real-stack loop in
+`.github/workflows/e2e.yml` on path-filtered pull requests, pushes to `main`
+and manual dispatch with Node from `.nvmrc`, the cached Chromium revision 1260
+headless shell (`TMPDIR=/var/tmp`, 45-minute job cap), uploading only
+allowlisted, secret-scanned evidence under `.mc/e2e-artifacts/` for 14 days;
+nightly/live-model runs wait for M4/#153. `make check` stays browser-free and
+only typechecks `e2e/web`.
 
 `make e2e-mirror` is the optional, Docker-required full event-log mirror
 pipeline (pinned `pgsty/silo` MinIO-compatible object store + pinned
