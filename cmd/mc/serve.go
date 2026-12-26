@@ -35,6 +35,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/secrets/sopsage"
 	"github.com/bulkhead-labs/merge-checkers/internal/settings"
 	"github.com/bulkhead-labs/merge-checkers/internal/signer"
+	"github.com/bulkhead-labs/merge-checkers/internal/store"
 )
 
 // serveRootHandler composes /v1, the MCP endpoint and the UI through
@@ -272,7 +273,7 @@ func proposalsSweepPeriodic() *river.PeriodicJob {
 
 func runServeRole(ctx context.Context, s settings.Settings, stdout, stderr io.Writer) error {
 	logger := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	pool, err := openAppPool(ctx, s.DatabaseURL)
+	pool, err := openRolePool(ctx, s.DatabaseURL, store.RoleApp)
 	if err != nil {
 		return err
 	}

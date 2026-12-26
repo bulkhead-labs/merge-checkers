@@ -10,9 +10,10 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
 )
 
-// openAppPool connects as mc_app and refuses a superuser, a different session
-// user, or membership in mc_owner.
-func openAppPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+// openRolePool connects as role and refuses a superuser, a different session
+// user, or membership in mc_owner. Callers pass store.RoleApp for serve/CLI
+// tools and store.RoleWorker for the worker.
+func openRolePool(ctx context.Context, dsn, role string) (*pgxpool.Pool, error) {
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
@@ -34,9 +35,9 @@ func openAppPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 		pool.Close()
 		return nil, fmt.Errorf("inspect database role: %w", err)
 	}
-	if sessionUser != store.RoleApp {
+	if sessionUser != role {
 		pool.Close()
-		return nil, fmt.Errorf("database session_user is %q, want %s", sessionUser, store.RoleApp)
+		return nil, fmt.Errorf("database session_user is %q, want %s", sessionUser, role)
 	}
 	if superuser {
 		pool.Close()

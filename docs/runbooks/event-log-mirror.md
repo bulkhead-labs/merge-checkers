@@ -516,6 +516,13 @@ may be set. Without `--mirror`, `mc audit verify` behaves as before and works
 while the object store is down. `mc doctor --host` checks prerequisites
 read-only as in §4/§6. Output never contains event bodies or secrets.
 
+**`mc_worker` events (M2, #209):** the Parquet format version is unchanged,
+but the accepted writer roles now include `mc_worker` (worker
+`run.recorded`/`verdict.recorded` events). Upgrade the host's `mc` binary (and
+`mc audit verify --mirror`/`mc doctor --host` tooling) before deploying a
+worker that writes as `mc_worker`; an older verifier rejects a segment that
+contains an `mc_worker` row with `mirror_body_invalid`.
+
 ## 9. Local full e2e (`make e2e-mirror`)
 
 The required full MinIO-compatible + ClickHouse pipeline runs on demand

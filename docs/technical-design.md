@@ -20,11 +20,11 @@ and M7. PR history lives in the change log; the sections below keep specifics.
 | Area | Status | In v0.1 |
 | --- | --- | --- |
 | [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc` (roles serve, worker, signer, egress, mirror; CLI), React UI in `web/`, Postgres, OpenAPI-first contract; Playwright 1.66.1 harness in `e2e/web/` (Chromium revision 1260); mirror deployment and runbook; one-command local clickable UI playground `mc play` / `make play` with `internal/play` built (#123; `mc play` seeds a local ghfake world and drives the real UI); policy read view and editor support check `rule` configuration (#206). |
-| [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer and planned egress; the signer alone holds the App key and recomputes every decision; ingest, reconciler, flow and settler wired; initiators count ever-approved reviewers (#182); release verification; policy rollback A→B→A with same-hash re-sequencing (#194); stdlib SigV4 S3 client + loopback fake S3 test double built (#111); mirror format package built (#112); optional mirror exporter/role + migration 00019_event_mirror.sql/mc_mirror/mirror_state built (#113; verify/watcher/doctor #114 and deployment/e2e #115); durable retries and recovery sweep (#181). Known gaps: worker uses the `mc_app` DB role and egress is not built (#199, #151). |
-| [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org insert-only hash chain with triggers, same-transaction projections, blob store; migrations through `00021_policy_versions_seq.sql` (policy rollback A→B→A keys `policy_versions` by `(org_id, policy_hash, seq)`, #194) after `00020_enroll_invite_proposal.sql`; migration `00019_event_mirror.sql` lands `mirror_state` (`internal/mirror` implements the exporter (#113), `mc_mirror`); River queue schema. |
+| [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer and planned egress; the signer alone holds the App key and recomputes every decision; ingest, reconciler, flow and settler wired; initiators count ever-approved reviewers (#182); release verification; policy rollback A→B→A with same-hash re-sequencing (#194); stdlib SigV4 S3 client + loopback fake S3 test double built (#111); mirror format package built (#112); optional mirror exporter/role + migration 00019_event_mirror.sql/mc_mirror/mirror_state built (#113; verify/watcher/doctor #114 and deployment/e2e #115); durable retries and recovery sweep (#181); least-privilege worker DB role `mc_worker` restricted to run/verdict events and its DML (#209, #199 PR 3). Known gaps: egress is not built (#151), and Postgres roles have no per-service password yet so the worker restriction is application-level until #152 (D2). |
+| [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org insert-only hash chain with triggers, same-transaction projections, blob store; migrations through `00022_mc_worker.sql` (worker role grants, `mc_lock_decision`, and the trigger writer-to-event-type matrix, #209) after `00021_policy_versions_seq.sql` (policy rollback A→B→A keys `policy_versions` by `(org_id, policy_hash, seq)`, #194) and `00020_enroll_invite_proposal.sql`; migration `00019_event_mirror.sql` lands `mirror_state` (`internal/mirror` implements the exporter (#113), `mc_mirror`); River queue schema. |
 | [API and MCP](#api-and-mcp) | In progress | REST `/v1` (26 operations, 26 backed, no stubs), SSE + JSON events, bearer and session principals, CSRF and exact Origin, host-only `mc token`; optional check `rule` field in policy contracts (#206); MCP streamable HTTP `/mcp` server and `mc mcp` stdio bridge with core tools plus `explain_hold`/`run_doctor` (bearer-only, no release/approve/enroll/key/settings tool); keys never via token. |
 | [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own GitHub App, required `merge-checkers` check, ghfake with ingest/OAuth/manifest/ruleset reads, `mc doctor` org/repo/host with `--format markdown`, `json` or `agent`, `mc enforce` planner, `mc init github` manifest/SOPS/install flow; M5-B `mc enforce` planner built (#129, it forces `do_not_enforce_on_create: false` on its gate ruleset); M5-C `mc init github` built (#130); live test org run (#131) blocked on access.; #204 adds shared model-input/ingest-builder refactors, bounded merged-PR listing and ghfake merged-base/list-sort fixes (the fail-closed empty-diff rule also applies to live ingest; no other gate behavior change). |
-| [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, signer WebAuthn verifier shared with the app, discoverable sign-in with sessions and CSRF, bootstrap/enrollment with GitHub OAuth link, admin-quorum proposals and release requests with fresh assertions, single-use invite/revoke APIs, offline MDS3/AAGUID gate and browser key UI; key lifecycle quorum guard and `mc keys recover` planned (#198); pure `internal/policydiff` policy diff and loosening classifier package built (#203, #195 PR1; proposal API/UI diff and loosening-delay wiring follow in #195 PR2/PR3). |
+| [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, signer WebAuthn verifier shared with the app, discoverable sign-in with sessions and CSRF, bootstrap/enrollment with GitHub OAuth link, admin-quorum proposals and release requests with fresh assertions, single-use invite/revoke APIs, offline MDS3/AAGUID gate and browser key UI; key lifecycle quorum guard and `mc keys recover` planned (#198); pure `internal/policydiff` policy diff and loosening classifier package built (#203, #195 PR1; proposal API/UI diff and loosening-delay wiring follow in #195 PR2/PR3); M2 worker role `mc_worker` restricts the worker to run/verdict events and its DML (#209). |
 | [Models](#model-providers) | Done | OpenAI-compatible (open weights first) and Anthropic adapters, capability probe, scripted fake model, first LLM check runner with caps, rate limits and SOPS worker keys (#90); H2b (#208, #199 PR 2) adds sealed worker key-to-host binding (`<key_name>_hosts`), `Key(name, base_url)` key release with `model_host_not_allowed`, transport origin pinning and shared loader for worker/probe/eval |
 | [Evals](#evals) | Done | #71 complete: seeded corpus, replay over local mirrors, baselines/budgets, capped real mode, strict evidence validation (#101), committed 12/12 seeded evidence on two open-weight models; rule checks dispatch by rule type or legacy check id (#206); nightly scheduling waits for M4. |
 | [Secrets and boot](#secrets-and-boot) | In progress | SOPS file per service; M4-A keyslots (age, SSH, passphrase, TPM, YubiKey) with `mc secrets add-keyslot`, `edit` and `rotate`, init keyslot selection and hardening (#149, #161); sealed boot (`mc unseal`) and TPM unattended boot wait for M4-B (#150). |
@@ -276,7 +276,7 @@ posts a pass only for a decision it recomputes itself.
 | --- | --- | --- |
 | `postgres` | config, events, projections, encrypted runtime secrets | nothing |
 | `app` (`mc serve`) | API, UI, MCP, webhook receiver, doctor and watcher jobs | GitHub, with read-only tokens the signer mints |
-| `worker` | sealed model keys and, today, the `mc_app` database role (a narrower `mc_worker` role is planned, #199) | model endpoints directly today; through `egress` once built (#151) |
+| `worker` | sealed model keys and the least-privilege `mc_worker` database role (run/verdict events, blobs, runs/verdicts, queue DML; no sessions, tokens, people, credentials, invites, proposals, releases, River leader or job delete; #209, #199 PR 3) | model endpoints directly today; through `egress` once built (#151) |
 | `signer` | the GitHub App private key, nothing else | api.github.com only |
 | `mirror` (optional, #113) | prefix-scoped read+write S3 mirror credentials (`secrets/mirror.sops.yaml`: `GetObject` + required `ListBucket` + `PutObject`/`AbortMultipartUpload`/`ListMultipartUploadParts`, no Delete/retention changes); read-only DB access to events/event_heads and mirror_state | Postgres internally and only the configured S3 endpoint host:443 through `egress`; no inbound listener; no GitHub/model keys |
 | `egress` | per-worker/app/signer allowlists (planned M4-C, #151; not built yet) | the outside, for the others, once built |
@@ -284,8 +284,17 @@ posts a pass only for a decision it recomputes itself.
 
 **Not built yet (tracked in #151, #152, #199):** there is no `egress` service,
 compose stack or gVisor overlay in v0.1 yet. Until they land, services have
-direct network access, the worker holds the full `mc_app` database role, and
-no non-loopback deployment is supported.
+direct network access and no non-loopback deployment is supported. The worker
+connects as `mc_worker` (restricted to `run.recorded`/`verdict.recorded` and
+its DML), but database roles have no passwords yet; the accepted D2
+recommendation for #152 is to make Postgres accept each service only as its
+own role. Until then, M2 is an application-level restriction that limits
+worker mistakes and prepares the boundary, not a full security boundary
+against a compromised worker that can authenticate as `mc_app`. A hacked
+worker can still record a false pass for a check (the signer does not verify
+which process produced a verdict in v0.1), read the whole event log and
+add/change queue jobs; jobs carry only identifiers and serve recomputes from
+them, and checking that a policy was approved with keys stays v0.3.
 
 - **The optional off-host mirror** (`mc mirror`, design accepted in #72,
   exporter/role built in #113; verification, DB-only serve watcher and host
@@ -630,7 +639,11 @@ no non-loopback deployment is supported.
     and not rescued while legitimately running, and that serve ignores a
     running check for 3 minutes and rescues one stuck past 7.
   - **Grants and graphs:** `mc_signer` and `PUBLIC` get nothing on the River
-    tables; `mc_app` gets the DML River needs. The worker side
+    tables; `mc_app` gets the full DML River needs; `mc_worker` gets
+    `SELECT, INSERT, UPDATE` on `river_job` and `river_queue` plus `USAGE` on
+    `river_job_id_seq`, the `river_job_state` type and
+    `river_job_state_in_bitmask` only (no `river_leader`, delete, cleanup or
+    leader election, per #207/#209). The worker side
     (`internal/flow/checkrun` and its flow base) links no GitHub, signer,
     ingest or SOPS code; `mc worker` reads `MC_DATABASE_URL` plus the optional
     paired `MC_SECRETS_DIR`/`MC_AGE_IDENTITY_FILE` paths for worker SOPS keys.
@@ -722,7 +735,10 @@ people query are projections written in the same transaction.
   `mc_lock_head(org)` is a `SECURITY DEFINER` function that creates and locks
   the org's `event_heads` row so concurrent appends serialize per org, and a
   `BEFORE INSERT` trigger refuses a wrong seq, `prev_hash`, hash, forged
-  `writer` or mismatched columns and advances the head in the same transaction.
+  `writer`, an event type the session user may not append (writer-to-type
+  matrix in Roles and grants) or mismatched columns and advances the head in
+  the same transaction; `mc_lock_decision(org, decision_id)` is a
+  `SECURITY DEFINER` row lock on `decisions` for the worker.
   No role has UPDATE or DELETE on the log, and triggers refuse UPDATE, DELETE
   and TRUNCATE even for the owner and under `session_replication_role =
   replica` (`ENABLE ALWAYS`). `event_heads` refuses delete/truncate and
@@ -740,9 +756,10 @@ people query are projections written in the same transaction.
   #113; `mc audit verify --mirror`, DB-only watcher and host doctor built
   #114; deployment/runbook/compose/e2e built #115) adds a second off-host copy to S3-compatible WORM storage per
   [`docs/spec/event-log-mirror.md`](spec/event-log-mirror.md): optional
-  `mirror` role/process follows the log, validates every row, writes bounded
-  streamed Parquet+zstd segments (`mc-event-mirror-v1`, one row per event,
-  `body` exact canonical JCS BINARY) under write-once
+  `mirror` role/process follows the log, validates every row (writers
+  `mc_app`, `mc_worker` and `mc_signer`), writes bounded streamed Parquet+zstd
+  segments (`mc-event-mirror-v1`, one row per event, `body` exact canonical
+  JCS BINARY) under write-once
   `v1/orgs/<org_sha256>/...date=YYYY-MM-DD/seg-...` keys, then a canonical JCS
   manifest (`mc-event-mirror-manifest-v1`, the segment commit point) and anchor
   (`mc-event-mirror-anchor-v1`), and only then advances its checkpoint. Bucket
@@ -770,13 +787,37 @@ people query are projections written in the same transaction.
   deleted/replaced and verification reports missing/hash/head mismatches; the
   heartbeat chain head stays an independent off-host anchor.
 - **Roles and grants:** `mc_owner` owns the schema and runs goose; `mc_app` is
-  the app and worker; `mc_signer` reads everything and can only append events.
-  Runtime roles get `SELECT, INSERT` on `events`, `SELECT` on `event_heads`, a
-  read-only view `signer_facts` over events where `writer = 'mc_signer'`, and
-  `EXECUTE` on `mc_lock_head`; public gets nothing. `store.EnsureRoles` creates
-  the roles LOGIN without passwords and fails closed on privileged attributes
-  or membership in `mc_owner`. Signer-written facts need no projection table,
-  so the signer still writes nothing but events.
+  the app/serve and CLI role; `mc_worker` is the worker role (migration
+  `00022_mc_worker.sql`, #209); `mc_signer` reads everything and can only
+  append events; `mc_mirror` is the optional mirror reader/exporter role.
+  `store.EnsureRoles` creates all five roles LOGIN without passwords and fails
+  closed on privileged attributes, duplicate names or membership in another
+  role (including `mc_owner`); `PrepareDatabase` grants schema `USAGE` and
+  revokes `CREATE` for the runtime roles, and public gets nothing on the
+  event-log objects.
+  The `events_before_insert` trigger maps the database session user to the
+  event types it may append: `mc_worker` may append only `run.recorded` and
+  `verdict.recorded`; `mc_signer` may append only `signer.*`;
+  `mc_app` may append everything except `signer.*`; anyone else (including
+  the owner) may append nothing. `key.recovery_*` events (planned #198) are
+  therefore refused for the worker and allowed for `mc_app`. `mc_app` and
+  `mc_signer` get `SELECT, INSERT` on `events`, `SELECT` on `event_heads` and
+  `signer_facts`, and `EXECUTE` on `mc_lock_head`. `mc_worker` gets
+  `SELECT, INSERT` on `events`, `blobs`, `runs` and `verdicts`; `SELECT` on
+  `decisions`; `SELECT, INSERT, UPDATE` on `river_job` and `river_queue` plus
+  `USAGE` on `river_job_id_seq`, the `river_job_state` type and
+  `river_job_state_in_bitmask`; and `EXECUTE` on `mc_lock_head` and
+  `mc_lock_decision(org, decision_id)` (a `SECURITY DEFINER` row lock so the
+  worker can serialize with serve's combine/sweep without `UPDATE` on
+  `decisions`). It gets nothing on sessions, tokens, people, credentials,
+  invites, proposals, releases, `event_heads`, `policy_versions`,
+  `signer_facts`, `mirror_state` or `river_leader`. `mc_signer` has no write
+  grant on any projection table; signer-written facts are read through the
+  `signer_facts` view over `events`. The worker's verified fact loaders accept
+  `mc_worker` or `mc_app` for `run.recorded`/`verdict.recorded`; every other
+  app fact stays `mc_app` only. Parity with the existing application is not a
+  full security boundary until #152 restricts Postgres logins to each service's
+  own role (D2 recommendation).
 - **Mirror state and `mc_mirror` (migration `00019_event_mirror.sql` landed
   in #113; design accepted #72):**
   `mirror_state(org_id PRIMARY KEY, last_seq, last_hash, last_manifest_key,
@@ -823,12 +864,14 @@ people query are projections written in the same transaction.
   `e2e/mirror/` behind `mirrore2e`, `scripts/mirror-e2e.sh` and
   `make e2e-mirror`).
 - **Decision facts:** `policy.version`, `pr.snapshot`, `pr.input`,
-  `decision.opened`, `run.recorded`, `verdict.recorded`, `decision.recorded`,
-  `release.requested` and `release.recorded` are written by `mc_app`;
-  `signer.settled` is written by `mc_signer`. The signer reads only the
-  policy, snapshot, verdicts and releases; `release.requested` and the flow
-  facts are app-only and documented under "App-written facts the signer does
-  not read". `release.requested` projects into `release_requests` (migration
+  `decision.opened`, `decision.recorded`, `release.requested` and
+  `release.recorded` are written by `mc_app`; `run.recorded` and
+  `verdict.recorded` are written by `mc_worker` for normal checks (the serve
+  recovery sweep still records `run_lost` rows as `mc_app`; legacy `mc_app`
+  rows stay valid for both); `signer.settled` is written by `mc_signer`. The
+  signer reads only the policy, snapshot, verdicts and releases;
+  `release.requested` and the flow facts are app-only and documented under
+  "App-written facts the signer does not read". `release.requested` projects into `release_requests` (migration
   `00017_release_requests.sql`) in the same transaction and `events.Replay`
   rebuilds it byte for byte; `mc_signer` has SELECT only. The envelope, exact payload fields and
   writers are in
@@ -948,8 +991,10 @@ people query are projections written in the same transaction.
   outcome, error, provider, model, output digest, cost, tokens, latency, seq)
   and `verdicts(org_id, decision_id, check_id, kind, run_id, at, seq)` with
   unique `(org_id, decision_id, check_id)`. `mc_app` has SELECT/INSERT (plus
-  UPDATE on `decisions` only); `mc_signer` has SELECT on all four. Additive
-  migration `00014_decisions_pr_index.sql` adds
+  UPDATE on `decisions` only); `mc_signer` has SELECT on all four; `mc_worker`
+  has SELECT/INSERT on `runs` and `verdicts` and SELECT only on `decisions`
+  (locking through `mc_lock_decision`), with nothing on `policy_versions`.
+  Additive migration `00014_decisions_pr_index.sql` adds
   `decisions(org_id, repo, pr, opened_seq DESC)` for the PR read endpoints.
 
 | Entity | What it holds |
@@ -3302,10 +3347,11 @@ variables and print a ready line.
   model keys) is never inherited, and no secret goes in env or argv. On start
   the dev database is prepared and migrated (`store.EnsureRoles`,
   `PrepareDatabase`, goose as `mc_owner`), and each role gets its own DSN:
-  `signer` connects as `mc_signer`; `serve` and `worker` as `mc_app`; only
-  `signer` gets the signer secret paths and `MC_GITHUB_APP_ID`, while `serve`
-  gets only the app secret paths (`keys/app.agekey`, `secrets/app.sops.yaml`)
-  and `worker` gets only `MC_DATABASE_URL`.
+  `signer` connects as `mc_signer`, `serve` as `mc_app` and `worker` as
+  `mc_worker`; only `signer` gets the signer secret paths and
+  `MC_GITHUB_APP_ID`, while `serve` gets only the app secret paths
+  (`keys/app.agekey`, `secrets/app.sops.yaml`) and `worker` gets only
+  `MC_DATABASE_URL` (the `mc_worker` DSN) plus its worker secret paths.
 - **Dev signer key:** on first start with the signer role, `cmd/mc` generates
   an age identity (`keys/signer.agekey`, 0600) and an RSA App key in memory,
   seals the key with the SOPS sealer into `secrets/signer.sops.yaml`, registers
@@ -3681,7 +3727,7 @@ main-push `make race` runs take about 10-12 minutes (#227).
 | # | Milestone | Done when | Status |
 | --- | --- | --- | --- |
 | M1 | **Walking skeleton:** repo, `mc dev`, event log, engine, signer, ghfake core (repos, PRs, check runs, rulesets, an enforcing merge), one path rule | a PR touching `.github/workflows` is held on ghfake and its merge is refused | Done |
-| M2 | **Keys:** enrollment, sign-in, release, settings proposals approved with keys, virtual-authenticator tests | a held PR is released with a key for one commit, and a new push holds it again | Done |
+| M2 | **Keys:** enrollment, sign-in, release, settings proposals approved with keys, virtual-authenticator tests; worker DB role `mc_worker` restricted to `run.recorded`/`verdict.recorded` (#209) | a held PR is released with a key for one commit, and a new push holds it again | Done |
 | M3 | **Model checks:** both adapters, capability probe, fake model, the first check's prompt, weights and thresholds | the seeded set is held on two open-weight models; committed evidence `evals/reports/m3-seeded-2026-12-22.json` (`glm-5.3-flash` and `mimo-v2.6-flash`, 12/12 each, uncapped) | Done |
 | M4 | **Secrets and deploy:** SOPS keyslots (TPM, YubiKey, passphrase, SSH), sealed boot, compose with network rules and self-test, gVisor overlay, Actions runs | a fresh VM reaches advisory mode in 10 minutes, the self-test passes, and no secret is in plaintext (age key-file read path landed early in M1, #20) | In progress |
 | M5 | **Real GitHub:** `init` manifest flow, `enforce`, doctor probes, nightly contract run, parity score | the nightly run passes on the test org and reports parity | In progress |
@@ -3912,8 +3958,9 @@ the rest of M6 (alerts, M6-D..H #165-#169) stays Planned.
   follow-up issues:** `product.md` promises some controls that are not built
   yet and are tracked rather than silently assumed: H1b pusher capture and L2
   shared-head/PR initiators (#196), H2a policy proposal diff and loosening
-  timelock (#195), H2b model-key host binding, `mc_worker` DB role and event
-  time skew (#199), H4 configurable privileged paths / rule floor (#197), H5
+  timelock (#195), event time skew (L1, #199 PR 4; H2b key-host binding and
+  the `mc_worker` DB role landed in #208/#209), H4 configurable privileged
+  paths / rule floor (#197), H5
   key lifecycle quorum guard and `mc keys recover` (#198), M3 policy rollback
   A->B->A (#194), and M6-D..H alerts (#165-#169). M4-B/C/D/E are #150-#153 and
   live M5-D is #131. **Single signer replica (L3):** the settle lock is
@@ -4001,6 +4048,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 
 | Date | Change | Why |
 | --- | --- | --- |
+| 2026-12-26 | M2 PR 3: `mc_worker` DB role restricted to run/verdict events (#209, closes #209; refs #199, no closing keyword for #199): migration `db/migrations/00022_mc_worker.sql` (up/down) replaces `events_before_insert` with a writer-to-event-type matrix keyed on `session_user` (`mc_worker` may append only `run.recorded` and `verdict.recorded`; `mc_signer` only `signer.*`; `mc_app` everything except `signer.*`; anyone else including `mc_owner` and `PUBLIC` nothing, so future `key.recovery_*` events are refused for the worker and allowed for `mc_app`), adds `mc_lock_decision(org, decision_id)` (`SECURITY DEFINER` row lock on `decisions` returning whether the row exists/locked), and grants `mc_worker` `SELECT, INSERT` on `events`, `blobs`, `runs`, `verdicts`; `SELECT` on `decisions`; `SELECT, INSERT, UPDATE` on `river_job`, `river_queue`; `USAGE` on `river_job_id_seq`, `river_job_state`; `EXECUTE` on `river_job_state_in_bitmask`, `mc_lock_head`, `mc_lock_decision` only (no other table/function/sequence/type grants; down restores the old trigger and drops `mc_lock_decision`/worker grants); `internal/store` adds `RoleWorker`/`Roles.Worker` and five-role fail-closed `EnsureRolesNamed` attribute/distinct/membership checks (`mc_worker` LOGIN, no password) and `PrepareDatabase` schema usage/no-CREATE; `cmd/mc` `openAppPool` becomes `openRolePool(ctx, dsn, role)` and `mc worker` connects only as `mc_worker` (serve/bootstrap/play stay `mc_app`), `internal/devstack` gives the worker its own `mc_worker` DSN and `cmd/mc` mirror role check rejects membership in `mc_worker`; `internal/flow/checkrun` uses `mc_lock_decision` + `SELECT` instead of `GetDecisionByIDForUpdate`; `internal/facts` adds `WriterWorker` and `verifyRowAny` so `RunsForDecision` and `VerdictsForDecision` accept `mc_app` or `mc_worker` while every other app fact stays `mc_app` only; `internal/mirror` exporter and `internal/mirror/format` `validWriterRole` accept `mc_worker` (format version unchanged; older verifiers reject new segments, noted in the mirror runbook); docs `docs/technical-design.md` (Status/M2/architecture/Roles and grants/Decision facts/Flow projections/River grants/mc dev/D2 note that #152 must make Postgres accept each service only as its own role and M2 is application-level until then, hacked-worker limits, change log), `docs/spec/{event-log,decision-events,event-log-mirror}.md`, `docs/runbooks/event-log-mirror.md`; tests S-199-8 (role attributes/membership, full `mc_worker` grant/sequence/type/function matrix, `mc_lock_decision` invalid inputs/locking/mutual exclusion, denied DML), S-199-9 (every known event type against every writer including `key.recovery_*`, signer empty suffix, spoofed writer), S-199-10 (real flow with worker service/queue on `mc_worker` and writer assertions, mixed old `mc_app` + new `mc_worker` verdicts settle, serve `run_lost` as `mc_app`, `events.Replay` rebuilds projections from `mc_worker` events), S-199-11 (loaders refuse forged `mc_worker` policy/snapshot/release), S-199-12 (mirror export/verify/Parquet reader accept `mc_worker`), S-199-13 (`mc worker`/`openRolePool` refuse an `mc_app` DSN), migration 00022 up/down, existing wrong-role tests forged via owner with triggers disabled so loader/projector checks stay covered, e2e writer assertions, and grant-matrix/role tests updated for the fifth role; no new dependencies, bypass flags, secrets, API/OpenAPI/UI/event types or signer behavior changes; `mc-heavy make check` passed (tests 4165 passed, 0 skipped; Vitest 23 files / 188 tests) and `mc-heavy make build` passed; fresh Opus 5.6 high security review pending | #209 (#199 plan comment 8083372088 PR 3, approved M2 and D2): the worker connected as `mc_app` and could write any app fact; add the least-privilege `mc_worker` role that may append only `run.recorded`/`verdict.recorded` (refusing `key.recovery_*` and all other event types), update fact loaders and mirror in the same PR so the gate and mirror still work, and record D2 (#152 must restrict Postgres logins to each service's own role; until then M2 is an application-level restriction, not a full security boundary); labels `task`,`security`,`critical-design` need fresh Opus 5.6 high security review before merge |
 | 2026-12-26 | Main race timeout budget (#227, closes #227): `.github/workflows/ci.yml` raises the `make race` step cap from 10 to 18 minutes and the single `check` job cap from 20 to 30 minutes (the three `make check` step caps stay 10), with inline budget comments; `Makefile`, tests, randomized oracle iteration sizes and race coverage are unchanged. `internal/repotest` guards updated to the exact new caps and expected duration (`s34_test.go` race/job caps and docs row, `s97_test.go` job/step caps and docs row, `s9_4_test.go` job/race caps); `docs/technical-design.md` Where the work runs, test Postgres/race paragraph and change log plus `AGENTS.md` document the budget and expected 10-12 minute warm `make race` duration. Evidence: main run 51981721887 on fc6b855 had all 46 race packages finish (`ok`) at the 10:00.5 timeout boundary (policydiff 191.8s, cmd/mc 197.4s, flow 144.4s, mirror 78.2s, sopsage 55.3s, signer 44.5s, ghfake 37.4s, devstack 36.5s, repotest 35.1s, ingest 31.9s); `mc-heavy make check` passed (Go 3948 passed, 0 skipped; Vitest 23 files / 188 tests) and `mc-heavy make build` passed; local `make race` cannot run on the build VM (no C compiler, CI-only); fresh review pending. No product code, API/OpenAPI/UI/MCP/DB/event/signer/engine/Makefile/dependency changes, no bypass or secrets | Issue #227: after recent merges (#212/#213/#216/#217/#220) main-push `make race` grew past the 10-minute step cap and was killed with all packages passing; raising the step and job caps restores reliable main-push race coverage with about 8 minutes of headroom while keeping the test oracles and race detectors intact |
 | 2026-12-26 | Main CI red fixes (#224, closes #224): `internal/flow/open.go` replay of `decision.open` for an existing unrecorded decision now skips checks that already have a verdict or an existing pending/completed `check.run` job (plus regression `TestS_181_OpenReplayDoesNotReenqueueRecordedCheckRun`), so a queued ingest `decision.open` racing a completing recovered `check.run` no longer adds a third job after the pending-only unique slot is freed; `cmd/mc/mcp.go` local stdio server advertises `tools` without `list_changed` (static mirrored tool list, logging capability kept), eliminating the SDK's delayed `notifications/tools/list_changed` that raced clean stdin close and made `runMCP` exit 1 with a closed-pipe error (`cmd/mc/s160_test.go` asserts capabilities, waits past the 10 ms SDK debounce, checks exactly four stdout messages and no notification); `internal/ghfake` tests replace mutable shared `*time.Time` clocks with a mutex-guarded `testClock` (S205 time-period test and all mutable-clock tests) so advancing the injected clock races no HTTP handler (production time_period filtering unchanged); `docs/spec/mcp.md` bridge lifecycle/tests updated; `mc-heavy make check` passed (Go 3915 passed, 0 skipped) and `mc-heavy make build` passed; no new event types, tables, migrations, API/OpenAPI/UI/DB/signer/engine changes, no bypass/secrets/new deps | Issue #224 main-push CI `make race` failures (`TestS_181_MissingVerdictRecoveredBySweep` extra `check.run` job row from a replayed `decision.open` racing the recovered run, `TestS_160_3_MCMCPStdioBridgeInitializeListAndCall` closed-pipe exit from the SDK's delayed `notifications/tools/list_changed`, `TestS205_ActivityTimePeriodExcludesOldEntries` data race on the test clock) and PR #220 flow failure; labels `task`,`security` need fresh Opus 5.6 high review before merge |
 | 2026-12-26 | PR #213 review-round fixes for #194 (review 6512556887; blocking B3; non-blocking N5-N6): B3 `internal/flow/sweep.go` `listSettleRecoverySQL` now finds the other-policy `signer.settled` on the same org/repo/head SHA through `decisions o JOIN events other ON other.subject = o.decision_id` using the `decisions` unique index `(org_id, repo, head_sha, base_sha, policy_hash)` and the `events (org_id, type, subject)` index instead of a correlated `OR EXISTS` over the org's later `signer.settled` events with JSON parsing per decision (quadratic: 2,000 PRs took 4s and 4,000 timed out at 10s with no candidate), so settle recovery stays bounded and recovers lost settles and rollback check corrections at scale; `hasLaterSettlementOnHeadTx` and `internal/signer/settle.go` `existingCurrentSettlement` use the same indexed join; signer tests seed the `decisions` row their synthetic decisions need; new regression test `TestS_194_SettleRecoveryScalesWithManySettledDecisions` seeds 3,000 healthy settled decisions plus one real lost settle and proves recovery enqueues only that settle within a 2s sweep phase budget (verified to fail with the old query's budget exhaustion); N5 PR body updated (signer/OpenAPI description changes and current test counts); N6 assessed, not changed (a rollback onto a decision whose checks never finished can record `run_lost` immediately because the deadline counts from original `opened_at`, fails closed; extending/reinstating the run deadline is a sweep semantics change for a follow-up issue); no new event types/tables/migrations/API/DB/UI/OpenAPI/event/signer behavior changes beyond the indexed query shape, no new deps/bypass/secrets; `mc-heavy make check` passed (tests 3703 passed, 0 skipped) and `mc-heavy make build` passed | PR #213 fresh Opus 5.6 high re-review 6512556887 (REQUEST_CHANGES): B3 new `OR EXISTS` in `listSettleRecoverySQL` was quadratic and exhausted the 10s phase budget for orgs with a few thousand PRs under the current policy, stopping lost-settle recovery and rollback check correction; N5 stale PR body; N6 rollback onto an unfinished decision fails closed (follow-up) |

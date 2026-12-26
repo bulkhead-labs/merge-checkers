@@ -1251,6 +1251,9 @@ func verifyPlayEvents(t *testing.T, evs []apigen.EventRecord, state *play.State,
 			if payloadString(*run, "provider") != "openai-compatible" || payloadString(*run, "model") != "fake-model" {
 				t.Errorf("first-check run provider/model = %q/%q, want openai-compatible/fake-model", payloadString(*run, "provider"), payloadString(*run, "model"))
 			}
+			if run.Writer != "mc_worker" || verdict.Writer != "mc_worker" {
+				t.Errorf("first-check run/verdict writers = %q/%q, want mc_worker", run.Writer, verdict.Writer)
+			}
 		}
 	}
 

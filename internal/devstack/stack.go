@@ -316,6 +316,10 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 	if err != nil {
 		return err
 	}
+	workerDatabaseURL, err := store.DSNAs(databaseURL, store.RoleWorker)
+	if err != nil {
+		return err
+	}
 
 	alloc := newPortAllocator(stackDir)
 
@@ -452,17 +456,18 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 	var appURL string
 	for _, role := range roles {
 		s := settings.Settings{GitHubAPIURL: gh.ready.APIURL}
-		if role == "signer" {
+		switch role {
+		case "signer":
 			s.DatabaseURL = signerDatabaseURL
 			s.SecretsDir = filepath.Join(stackDir, secretsDirName)
 			s.AgeIdentityFile = filepath.Join(stackDir, keysDirName, "signer.agekey")
 			s.GitHubAppID = appID
-		} else {
-			s.DatabaseURL = appDatabaseURL
-		}
-		if role == "worker" {
+		case "worker":
+			s.DatabaseURL = workerDatabaseURL
 			s.SecretsDir = filepath.Join(stackDir, secretsDirName)
 			s.AgeIdentityFile = filepath.Join(stackDir, keysDirName, "worker.agekey")
+		default:
+			s.DatabaseURL = appDatabaseURL
 		}
 		if role == "serve" {
 			s.SecretsDir = filepath.Join(stackDir, secretsDirName)

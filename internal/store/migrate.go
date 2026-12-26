@@ -25,8 +25,8 @@ func PrepareDatabase(ctx context.Context, adminDSN string) error {
 
 	if _, err := conn.Exec(ctx, `
 		REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-		REVOKE CREATE ON SCHEMA public FROM mc_app, mc_signer, mc_mirror;
-		GRANT USAGE ON SCHEMA public TO mc_app, mc_signer, mc_mirror;
+		REVOKE CREATE ON SCHEMA public FROM mc_app, mc_signer, mc_mirror, mc_worker;
+		GRANT USAGE ON SCHEMA public TO mc_app, mc_signer, mc_mirror, mc_worker;
 		GRANT CREATE ON SCHEMA public TO mc_owner;
 	`); err != nil {
 		return fmt.Errorf("store: prepare public schema: %w", err)

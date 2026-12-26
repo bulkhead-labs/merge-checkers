@@ -59,6 +59,25 @@ func TestS_16_1_M1WorkflowPRHeldMergeRefusedCleanPRMerges(t *testing.T) {
 	requireSettledRecorded(t, sc.events, sc.ciDec, "held", "failure")
 	requireSettledRecorded(t, sc.events, sc.docsDec, "approved", "success")
 
+	// M2 (#209): the worker role writes run/verdict events as mc_worker; flow
+	// facts stay mc_app and settlement stays mc_signer.
+	for _, ev := range sc.events {
+		switch ev.Type {
+		case "run.recorded", "verdict.recorded":
+			if ev.Writer != "mc_worker" {
+				t.Errorf("%s seq %d writer = %q, want mc_worker", ev.Type, ev.Seq, ev.Writer)
+			}
+		case "decision.opened", "decision.recorded", "pr.input", "pr.snapshot":
+			if ev.Writer != "mc_app" {
+				t.Errorf("%s seq %d writer = %q, want mc_app", ev.Type, ev.Seq, ev.Writer)
+			}
+		case "signer.settled":
+			if ev.Writer != "mc_signer" {
+				t.Errorf("%s seq %d writer = %q, want mc_signer", ev.Type, ev.Seq, ev.Writer)
+			}
+		}
+	}
+
 	ciRuns := fx.waitCheckRun(t, sc.ciHead, func(runs []*github.CheckRun) bool {
 		for _, run := range runs {
 			if run.GetExternalID() == sc.ciDec && run.GetStatus() == "completed" && run.GetConclusion() == "failure" {

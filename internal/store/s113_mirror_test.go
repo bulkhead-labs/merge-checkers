@@ -238,6 +238,7 @@ func TestS_113_MirrorRoleAttributesAndFailClosedMembership(t *testing.T) {
 			roles := store.Roles{
 				Owner: name("bo" + tc.name), App: name("ba" + tc.name),
 				Signer: name("bs" + tc.name), Mirror: badMirror,
+				Worker: name("bw" + tc.name),
 			}
 			err := withAdminConn(ctx, t, pool, func(c *pgx.Conn) error {
 				return store.EnsureRolesNamed(ctx, c, roles)
@@ -265,7 +266,7 @@ func TestS_113_MirrorRoleAttributesAndFailClosedMembership(t *testing.T) {
 		if _, err := pool.Exec(ctx, "GRANT "+store.RoleOwner+" TO "+pgx.Identifier{mem}.Sanitize()); err != nil {
 			t.Fatalf("grant owner: %v", err)
 		}
-		roles := store.Roles{Owner: store.RoleOwner, App: name("moapp"), Signer: name("mosigner"), Mirror: mem}
+		roles := store.Roles{Owner: store.RoleOwner, App: name("moapp"), Signer: name("mosigner"), Mirror: mem, Worker: name("moworker")}
 		if err := withAdminConn(ctx, t, pool, func(c *pgx.Conn) error {
 			return store.EnsureRolesNamed(ctx, c, roles)
 		}); err == nil || !strings.Contains(err.Error(), "member of") {
@@ -280,7 +281,7 @@ func TestS_113_MirrorRoleAttributesAndFailClosedMembership(t *testing.T) {
 		if _, err := pool.Exec(ctx, "GRANT "+pgx.Identifier{appRole}.Sanitize()+" TO "+pgx.Identifier{mirrorRole}.Sanitize()); err != nil {
 			t.Fatalf("grant cross: %v", err)
 		}
-		roles := store.Roles{Owner: name("crossowner"), App: appRole, Signer: name("crosssigner"), Mirror: mirrorRole}
+		roles := store.Roles{Owner: name("crossowner"), App: appRole, Signer: name("crosssigner"), Mirror: mirrorRole, Worker: name("crossworker")}
 		if err := withAdminConn(ctx, t, pool, func(c *pgx.Conn) error {
 			return store.EnsureRolesNamed(ctx, c, roles)
 		}); err == nil || !strings.Contains(err.Error(), "member of") {
@@ -295,7 +296,7 @@ func TestS_113_MirrorRoleAttributesAndFailClosedMembership(t *testing.T) {
 		if _, err := pool.Exec(ctx, "GRANT "+pgx.Identifier{mirrorRole}.Sanitize()+" TO "+pgx.Identifier{appRole}.Sanitize()); err != nil {
 			t.Fatalf("grant cross: %v", err)
 		}
-		roles := store.Roles{Owner: name("crossowner2"), App: appRole, Signer: name("crosssigner2"), Mirror: mirrorRole}
+		roles := store.Roles{Owner: name("crossowner2"), App: appRole, Signer: name("crosssigner2"), Mirror: mirrorRole, Worker: name("crossworker2")}
 		if err := withAdminConn(ctx, t, pool, func(c *pgx.Conn) error {
 			return store.EnsureRolesNamed(ctx, c, roles)
 		}); err == nil || !strings.Contains(err.Error(), "member of") {
@@ -304,7 +305,7 @@ func TestS_113_MirrorRoleAttributesAndFailClosedMembership(t *testing.T) {
 	})
 
 	// Pairwise distinct name validation covers the mirror name.
-	dup := store.Roles{Owner: store.RoleOwner, App: store.RoleApp, Signer: store.RoleSigner, Mirror: store.RoleSigner}
+	dup := store.Roles{Owner: store.RoleOwner, App: store.RoleApp, Signer: store.RoleSigner, Mirror: store.RoleSigner, Worker: store.RoleWorker}
 	if err := withAdminConn(ctx, t, pool, func(c *pgx.Conn) error {
 		return store.EnsureRolesNamed(ctx, c, dup)
 	}); err == nil || !strings.Contains(err.Error(), "distinct") {
@@ -404,7 +405,7 @@ func TestS_113_MirrorPrivilegeMatrix(t *testing.T) {
 	if publicGrants != 0 {
 		t.Errorf("PUBLIC has %d privileges on mirror_state, want 0", publicGrants)
 	}
-	for _, role := range []string{store.RoleApp, store.RoleSigner, store.RoleMirror} {
+	for _, role := range []string{store.RoleApp, store.RoleSigner, store.RoleMirror, store.RoleWorker} {
 		var usage, create bool
 		if err := admin.QueryRow(ctx, `SELECT pg_catalog.has_schema_privilege($1::name, 'public', 'USAGE'), pg_catalog.has_schema_privilege($1::name, 'public', 'CREATE')`, role).Scan(&usage, &create); err != nil {
 			t.Fatal(err)

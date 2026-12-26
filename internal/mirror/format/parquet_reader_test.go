@@ -593,7 +593,7 @@ func TestS_72_1_ReaderRowFailures(t *testing.T) {
 		})
 	}
 
-	// Writer role outside mc_app/mc_signer is rejected.
+	// Writer role outside mc_app/mc_worker/mc_signer is rejected.
 	badWriterEv := makeEvent(t, vecOrg, 1, time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC), "fixture.added", "alice", "s1", "mc_other", map[string]any{}, [32]byte{})
 	badWriterRow := eventRow(t, badWriterEv, GenesisHashHex, hexHash(badWriterEv.Hash))
 	file := rawTwoRowFile(t, []parquet.Row{badWriterRow}, footerKV(vecOrg, vecSegID, 1, 1, GenesisHashHex, hexHash(badWriterEv.Hash)))

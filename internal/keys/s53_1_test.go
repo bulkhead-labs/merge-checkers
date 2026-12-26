@@ -14,6 +14,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/keys"
+	"github.com/bulkhead-labs/merge-checkers/internal/store/storetest"
 	"github.com/bulkhead-labs/merge-checkers/internal/webauthn/webauthntest"
 )
 
@@ -503,24 +504,19 @@ func TestS_53_1_RowChecksAndStrictDecode(t *testing.T) {
 		expectErrContains(t, err, "payload")
 		e2.restoreEvent(seq, orig.Body, orig.Hash)
 
-		// Wrong writer: a person.added appended as mc_signer.
+		// Wrong writer: the database refuses a person.added appended as
+		// mc_signer, so forge the row as the owner with triggers disabled to
+		// keep the loader check covered.
 		signerPerson := pid(77)
 		ctx, cancel := e2.ctx()
 		defer cancel()
-		tx, err := e2.signerPool.Begin(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := events.NewLog().Append(ctx, tx, testOrg, events.Draft{
+		if _, err := storetest.AppendForged(ctx, e2.adminPool, testOrg, facts.WriterSigner, events.Draft{
 			Type:    facts.TypePersonAdded,
 			Actor:   "init",
 			Subject: signerPerson,
 			Payload: facts.PersonAdded{PersonID: signerPerson, Roles: []string{facts.RoleMember}},
 		}); err != nil {
-			t.Fatalf("signer bare append: %v", err)
-		}
-		if err := tx.Commit(ctx); err != nil {
-			t.Fatal(err)
+			t.Fatalf("forge signer person.added: %v", err)
 		}
 		err = e2.readTx(func(ctx context.Context, tx pgx.Tx) error {
 			_, err := facts.LatestPersonAdded(ctx, tx, testOrg, signerPerson)
@@ -745,7 +741,10 @@ func TestS_53_1_SignerSelectOnly(t *testing.T) {
 	}
 
 	// Appending a key event as mc_signer is refused by the projector and
-	// rolls back.
+	// rolls back. The database insert trigger now refuses this first, so
+	// disable the event triggers for this check to keep the projector's writer
+	// guard covered.
+	e.disableEventTriggers()
 	beforeSeq := e.eventHeadSeq()
 	ctxS, cancelS := e.ctx()
 	defer cancelS()
@@ -766,6 +765,9 @@ func TestS_53_1_SignerSelectOnly(t *testing.T) {
 		t.Errorf("wrong writer error = %v", err)
 	}
 	_ = txS.Rollback(context.Background())
+	if _, err := e.adminPool.Exec(e.ctxOnly(), `ALTER TABLE public.events ENABLE TRIGGER ALL`); err != nil {
+		t.Fatalf("re-enable event triggers: %v", err)
+	}
 	if got := e.eventHeadSeq(); got != beforeSeq {
 		t.Errorf("head seq after signer rejection = %d, want %d", got, beforeSeq)
 	}

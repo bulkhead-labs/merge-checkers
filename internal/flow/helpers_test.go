@@ -71,6 +71,7 @@ type flowEnv struct {
 	t             *testing.T
 	db            *pgtest.DB
 	appPool       *pgxpool.Pool
+	workerPool    *pgxpool.Pool
 	signerPool    *pgxpool.Pool
 	adminPool     *pgxpool.Pool
 	fake          *ghfaketest.Env
@@ -192,6 +193,7 @@ func newEnv(t *testing.T, opts flowOptions) *flowEnv {
 	if err != nil {
 		t.Fatalf("signer.NewClient: %v", err)
 	}
+	workerPool := db.PoolAs(t, store.RoleWorker)
 	blobs, err := pgblob.New(appPool)
 	if err != nil {
 		t.Fatalf("pgblob.New: %v", err)
@@ -199,6 +201,14 @@ func newEnv(t *testing.T, opts flowOptions) *flowEnv {
 	producer, err := queue.NewProducer(appPool)
 	if err != nil {
 		t.Fatalf("queue.NewProducer: %v", err)
+	}
+	workerBlobs, err := pgblob.New(workerPool)
+	if err != nil {
+		t.Fatalf("pgblob.New(worker): %v", err)
+	}
+	workerProducer, err := queue.NewProducer(workerPool)
+	if err != nil {
+		t.Fatalf("queue.NewProducer(worker): %v", err)
 	}
 	flowLog := events.NewLog(append(flow.Projectors(), release.Projectors()...)...)
 	flowSvc, err := flow.NewService(flow.Options{
@@ -216,10 +226,10 @@ func newEnv(t *testing.T, opts flowOptions) *flowEnv {
 	}
 	checkLog := events.NewLog(flow.Projectors()...)
 	checkSvc, err := checkrun.NewService(checkrun.Options{
-		Pool:        appPool,
-		Producer:    producer,
+		Pool:        workerPool,
+		Producer:    workerProducer,
 		Log:         checkLog,
-		Blobs:       blobs,
+		Blobs:       workerBlobs,
 		Registry:    opts.registry,
 		ModelRunner: opts.modelRunner,
 		Clock:       opts.clock,
@@ -290,6 +300,7 @@ func newEnv(t *testing.T, opts flowOptions) *flowEnv {
 		t:             t,
 		db:            db,
 		appPool:       appPool,
+		workerPool:    workerPool,
 		signerPool:    signerPool,
 		adminPool:     db.Pool(t),
 		fake:          fake,
@@ -359,7 +370,7 @@ func (e *flowEnv) startQueues(clock func() time.Time) {
 	}
 	workerWorkers := river.NewWorkers()
 	river.AddWorker(workerWorkers, &checkrun.Worker{Svc: e.checkSvc})
-	workerQueue, err := queue.NewClient(e.appPool, queue.Config{
+	workerQueue, err := queue.NewClient(e.workerPool, queue.Config{
 		Queues:                 map[string]river.QueueConfig{queue.QueueChecks: {MaxWorkers: 2}},
 		Workers:                workerWorkers,
 		RetryDelay:             retryDelay,

@@ -41,7 +41,7 @@ func TestS_199_1_WorkerFirstStartupRunsPeriodicRecoverySweep(t *testing.T) {
 
 	workerWorkers := river.NewWorkers()
 	river.AddWorker(workerWorkers, &checkrun.Worker{Svc: e.checkSvc})
-	workerQueue, err := queue.NewClient(e.appPool, queue.Config{
+	workerQueue, err := queue.NewClient(e.workerPool, queue.Config{
 		Queues:                 map[string]river.QueueConfig{queue.QueueChecks: {MaxWorkers: 2}},
 		Workers:                workerWorkers,
 		RetryDelay:             20 * time.Millisecond,

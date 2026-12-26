@@ -208,18 +208,13 @@ func TestS_14_3_FactsStrictAndTamperChecks(t *testing.T) {
 		p := testPolicy()
 		s := testSnapshot()
 		req, _ := testRequest(p, s)
-		// Append policy.version as mc_signer.
+		// The database refuses a policy.version written by mc_signer, so forge
+		// the row as the owner with triggers disabled to keep the loader check
+		// covered.
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		tx, err := signerPool.Begin(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := events.NewLog().Append(ctx, tx, org, policyDraft(p)); err != nil {
-			t.Fatalf("signer append: %v", err)
-		}
-		if err := tx.Commit(ctx); err != nil {
-			t.Fatal(err)
+		if _, err := storetest.AppendForged(ctx, db.Pool(t), org, facts.WriterSigner, policyDraft(p)); err != nil {
+			t.Fatalf("forge signer policy: %v", err)
 		}
 		appendApp(t, appPool, snapshotDraft(s))
 		if _, err := load(t, signerPool, req); err == nil || !strings.Contains(err.Error(), "unexpected writer") {

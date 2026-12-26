@@ -15,6 +15,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/pgtest"
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
+	"github.com/bulkhead-labs/merge-checkers/internal/store/storetest"
 )
 
 func runDraft(decisionID, check, inputHash string, seq int) events.Draft {
@@ -136,24 +137,17 @@ func TestS_59_1_RunsForDecisionFailsClosed(t *testing.T) {
 		{
 			name: "wrong writer",
 			draft: func(decisionID, inputHash string) []events.Draft {
-				d := runDraft(decisionID, "ci-workflow-edits", inputHash, 1)
-				d.Actor = "signer"
-				return []events.Draft{d}
+				return []events.Draft{runDraft(decisionID, "ci-workflow-edits", inputHash, 1)}
 			},
 			tamper: func(t *testing.T, db *pgtest.DB, decisionID string) {
 				t.Helper()
-				// Events appended through the app pool carry mc_app; rewrite the
-				// writer column directly to simulate a non-app writer.
-				admin := db.Pool(t)
-				if _, err := admin.Exec(context.Background(), `ALTER TABLE public.events DISABLE TRIGGER ALL`); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := admin.Exec(context.Background(),
-					`UPDATE public.events SET writer = 'mc_signer' WHERE org_id = $1 AND type = $2 AND subject = $3`,
-					org, facts.TypeRunRecorded, decisionID); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := admin.Exec(context.Background(), `ALTER TABLE public.events ENABLE TRIGGER ALL`); err != nil {
+				// A run.recorded must be written by mc_app or mc_worker. Forge a
+				// consistent second run row written by mc_signer (which the DB
+				// trigger refuses) so the loader's writer check stays covered.
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				if _, err := storetest.AppendForged(ctx, db.Pool(t), org, facts.WriterSigner,
+					runDraft(decisionID, "ci-workflow-edits", strings.Repeat("e", 64), 1)); err != nil {
 					t.Fatal(err)
 				}
 			},

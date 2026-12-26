@@ -6,8 +6,9 @@ reads and recomputes the decision with `internal/engine`. This spec is the
 contract #15 (ingest), #22 (decision) and M2 (release verification) write and
 read; the envelope and hash chain are in [`event-log.md`](event-log.md).
 
-The four signer-read app-written fact types below are written by `mc_app` and
-read through an additive index on `events(org_id, type, subject)`
+The four signer-read app-written fact types below are written by `mc_app`
+(and `verdict.recorded` may also be written by `mc_worker`) and read through
+an additive index on `events(org_id, type, subject)`
 (`00002_events_subject_index.sql`). The signer reads only the rows it needs for
 one settle, in one `REPEATABLE READ, READ ONLY` transaction:
 
@@ -27,7 +28,8 @@ on any mismatch (never skips a row):
 3. the copied columns (`org_id`, `seq`, `at`, `type`, `actor`, `subject`,
    `writer`) equal the decoded body;
 4. `writer` is `mc_app` (`policy.version`, `pr.snapshot`, `verdict.recorded`,
-   `release.recorded`) or `mc_signer` (`signer.settled`);
+   `release.recorded`), `mc_worker` (`verdict.recorded` only), or `mc_signer`
+   (`signer.settled`);
 5. the payload has exactly the fields below, decoded with
    `DisallowUnknownFields` and no trailing data.
 
@@ -110,6 +112,8 @@ boundary against a database writer.
 ### `verdict.recorded`
 
 - Subject: the decision id, `engine.DecisionID(key)`.
+- Writer: `mc_worker` for normal check runs, or `mc_app` for legacy rows and
+  the serve recovery sweep's `run_lost` verdicts; the loaders accept both.
 - Payload: an `engine.Verdict`:
   `{"check": "...", "decision": "<decision id>", "kind": "pass|deny|grey|error", "at": 100, "run": "..."}`.
 - `at` is the log clock in Unix seconds, the same unit as
@@ -214,10 +218,14 @@ and `proposal.superseded`, #58) are app-written facts the signer does not
 read in v0.1; their payloads, verification and projections are specified in
 [`proposal-events.md`](proposal-events.md).
 
-The flow appends these facts through `mc_app`; the signer never loads them.
-They carry the projections (runs, decisions and verdicts) and the transactional
-outbox arguments. Every row follows the same row checks and strict envelope
-rules as the facts above.
+The flow appends these facts through `mc_app`, except that the worker writes
+`run.recorded` and `verdict.recorded` as `mc_worker`; the signer never loads
+`decision.opened`, `pr.input`, `decision.recorded` or the release facts, but
+it does load `run.recorded`/`verdict.recorded` through the same verified
+loaders (accepting both `mc_worker` and `mc_app` writers). They carry the
+projections (runs, decisions and verdicts) and the transactional outbox
+arguments. Every row follows the same row checks and strict envelope rules as
+the facts above.
 
 ### `decision.opened`
 
@@ -250,6 +258,8 @@ rules as the facts above.
 ### `run.recorded`
 
 - Subject: the decision id.
+- Writer: `mc_worker` for normal check runs, or `mc_app` for legacy rows and
+  the serve recovery sweep's `run_lost` records; the loaders accept both.
 - Payload:
 
 ```json

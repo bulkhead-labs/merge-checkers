@@ -41,7 +41,7 @@ map or optional columns in v1), with Parquet root schema name
 | `type` | `BYTE_ARRAY` | `STRING` (`UTF8`) | Verified envelope event type |
 | `actor` | `BYTE_ARRAY` | `STRING` (`UTF8`) | Verified envelope actor; may be empty |
 | `subject` | `BYTE_ARRAY` | `STRING` (`UTF8`) | Verified envelope subject; may be empty |
-| `writer` | `BYTE_ARRAY` | `STRING` (`UTF8`) | Database session role that wrote the event (`mc_app` or `mc_signer`) |
+| `writer` | `BYTE_ARRAY` | `STRING` (`UTF8`) | Database session role that wrote the event (`mc_app`, `mc_worker` or `mc_signer`) |
 | `prev_hash` | `BYTE_ARRAY` | `STRING` (`UTF8`) | 64 lowercase hex characters of the previous 32-byte hash |
 | `hash` | `BYTE_ARRAY` | `STRING` (`UTF8`) | 64 lowercase hex characters of `sha256(prev_hash || body)` |
 | `body` | `BYTE_ARRAY` | none (`BINARY`) | **Exact canonical JCS envelope bytes** from `events.body`, byte-for-byte; never decoded, re-marshaled or UTF-8-replaced on export |
@@ -112,6 +112,11 @@ Encoding and bounds:
 - `body` is valid UTF-8 canonical JCS JSON by the event-log envelope rules.
   Loaders may parse it for payload fields with JSON functions; no duplicate
   payload column is stored in Parquet.
+- `writer` accepts `mc_app`, `mc_worker` and `mc_signer`; any other writer
+  role is rejected. Adding `mc_worker` (M2, #209) does not change the format
+  version, but verifiers built before #209 reject a segment containing an
+  `mc_worker` row (`mirror_body_invalid`). Upgrade `mc`/`mc audit verify
+  --mirror` before deploying a worker that writes `mc_worker` events.
 - Hashes and `body` are preserved so the chain can be verified from the
   exported data alone: decode `prev_hash` from hex, check
   `hash == sha256(prev_hash_bytes || body)`, strictly decode/re-canonicalize
@@ -364,7 +369,10 @@ new role `mc_mirror` LOGIN without password):
   GitHub/OAuth secrets or `DELETE`).
 - `mc_app`: `SELECT` on `mirror_state` for the watcher/doctor; no mirror write
   access.
-- `mc_signer` and `PUBLIC`: nothing. No role gets `DELETE` on `mirror_state`.
+- `mc_signer`, `mc_worker` and `PUBLIC`: nothing on `mirror_state` and no
+  mirror write access. (`mc_worker`'s event/runs/verdicts/queue grants are
+  documented in [`event-log.md`](event-log.md) and the technical design.) No
+  role gets `DELETE` on `mirror_state`.
 
 ### Settings
 

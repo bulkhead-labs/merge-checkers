@@ -123,7 +123,7 @@ func issuePlayTokens(ctx context.Context, databaseURL string) (readToken, propos
 	if err != nil {
 		return "", "", fmt.Errorf("derive mc_app DSN: %w", err)
 	}
-	pool, err := openAppPool(ctx, appDSN)
+	pool, err := openRolePool(ctx, appDSN, store.RoleApp)
 	if err != nil {
 		return "", "", fmt.Errorf("open app database: %w", err)
 	}

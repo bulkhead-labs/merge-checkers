@@ -617,17 +617,26 @@ func (s *Service) record(ctx context.Context, args flow.CheckRunArgs, attempt in
 	}
 	defer tx.Rollback(context.Background())
 	q := queries.New(tx)
-	row, err := q.GetDecisionByIDForUpdate(ctx, queries.GetDecisionByIDForUpdateParams{
+	// The worker role has SELECT only on decisions; mc_lock_decision is a
+	// SECURITY DEFINER row lock that takes the same FOR UPDATE lock as serve's
+	// combine/sweep without granting UPDATE on the table.
+	var locked bool
+	if err := tx.QueryRow(ctx,
+		`SELECT public.mc_lock_decision($1::text, $2::text)`, args.Org, args.DecisionID,
+	).Scan(&locked); err != nil {
+		return fmt.Errorf("checkrun: lock decision: %w", err)
+	}
+	if !locked {
+		if err := callComplete(ctx, tx, complete); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
+	row, err := q.GetDecisionByID(ctx, queries.GetDecisionByIDParams{
 		OrgID: args.Org, DecisionID: args.DecisionID,
 	})
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			if err := callComplete(ctx, tx, complete); err != nil {
-				return err
-			}
-			return tx.Commit(ctx)
-		}
-		return fmt.Errorf("checkrun: lock decision: %w", err)
+		return fmt.Errorf("checkrun: load locked decision: %w", err)
 	}
 	if _, err := q.GetVerdict(ctx, queries.GetVerdictParams{
 		OrgID: args.Org, DecisionID: args.DecisionID, CheckID: args.Check,

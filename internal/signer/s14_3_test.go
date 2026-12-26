@@ -11,6 +11,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/store/storetest"
 )
 
 func asAPIError(t *testing.T, err error) *APIError {
@@ -184,30 +185,24 @@ func TestS_14_3_UnexpectedWriterFailsClosed(t *testing.T) {
 	env := newTestEnv(t, nil)
 	p := basePolicy()
 	ph := engine.HashPolicy(p)
-	// Seed policy.version as mc_signer instead of mc_app.
+	// The database refuses a policy.version written by mc_signer, so forge the
+	// row as the owner with triggers disabled to keep the signer's loader check
+	// covered.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	tx, err := env.signerPool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	log := events.NewLog()
-	if _, err := log.Append(ctx, tx, env.org, events.Draft{
+	if _, err := storetest.AppendForged(ctx, env.adminPool, env.org, facts.WriterSigner, events.Draft{
 		Type:    facts.TypePolicyVersion,
 		Actor:   "ingest",
 		Subject: ph,
 		Payload: facts.PolicyVersion{Policy: p},
 	}); err != nil {
-		t.Fatalf("signer append: %v", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
+		t.Fatalf("forge signer policy: %v", err)
 	}
 	k, id := decisionFor(p, "app", 1, env.head, env.base)
 	env.seedSnapshot(defaultSnapshot("app", 1, env.head, env.base))
 	env.seedVerdicts(id, makeVerdict(id, "review", engine.VerdictPass, 100))
 
-	_, err = env.httpClient.Settle(context.Background(), settleReq(k, id, 1))
+	_, err := env.httpClient.Settle(context.Background(), settleReq(k, id, 1))
 	if err == nil {
 		t.Fatal("settle succeeded with a signer-written policy")
 	}
