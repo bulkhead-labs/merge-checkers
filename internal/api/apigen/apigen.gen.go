@@ -1426,7 +1426,8 @@ type PolicyDocument struct {
 	// Governance Optional governance block per the M2 decisions (#46): admins,
 	// admin quorum and the configurable enrollment change delays. Omitted
 	// fields or zero values disable the delay / let implementation defaults
-	// and #58 tune them.
+	// and #58 tune them. The person who starts a change counts towards
+	// admin_quorum like any other effective admin.
 	Governance *PolicyGovernance `json:"governance,omitempty"`
 
 	// Models Optional model endpoints referenced by LLM checks; omitted when empty so existing policy hashes stay unchanged.
@@ -1443,8 +1444,10 @@ type PolicyDocument struct {
 // PolicyGovernance Optional governance block per the M2 decisions (#46): admins,
 // admin quorum and the configurable enrollment change delays. Omitted
 // fields or zero values disable the delay / let implementation defaults
-// and #58 tune them.
+// and #58 tune them. The person who starts a change counts towards
+// admin_quorum like any other effective admin.
 type PolicyGovernance struct {
+	// AdminQuorum Number of distinct effective admins needed to approve a proposal; 0 or omitted means all effective admins. The person who starts a change counts towards this number; set 2 to always need a second person.
 	AdminQuorum            *int      `json:"admin_quorum,omitempty"`
 	Admins                 *[]string `json:"admins,omitempty"`
 	ChangeDelaySeconds     *int      `json:"change_delay_seconds,omitempty"`
@@ -1525,10 +1528,12 @@ type PolicyReasoningOutput struct {
 // PolicyReleaseRule defines model for PolicyReleaseRule.
 type PolicyReleaseRule struct {
 	// Aaguids Optional credential AAGUID allowlist; stored policies may serialize an empty allowlist as null.
-	Aaguids             *[]string `json:"aaguids"`
-	AllowInitiators     bool      `json:"allow_initiators"`
-	AllowSyncedPasskeys bool      `json:"allow_synced_passkeys"`
-	Approvers           []string  `json:"approvers"`
+	Aaguids *[]string `json:"aaguids"`
+
+	// AllowInitiators Allow PR authors, pushers and approvers to release their own PR. Affects releases only, not proposal approvals.
+	AllowInitiators     bool     `json:"allow_initiators"`
+	AllowSyncedPasskeys bool     `json:"allow_synced_passkeys"`
+	Approvers           []string `json:"approvers"`
 
 	// RequestTtlSeconds Optional release request lifetime in seconds; omitted or zero uses the 3600 second default.
 	RequestTtlSeconds *int `json:"request_ttl_seconds,omitempty"`
@@ -2673,10 +2678,13 @@ type ClientInterface interface {
 	// (purpose proposal) and one proposal.approved atomically, and applies
 	// the change in the same transaction when admin quorum is met and
 	// applies_at has passed; otherwise applies_at is applied by the periodic
-	// sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
-	// is 409 conflict. The Idempotency-Key header is validated but approvals
-	// are not replayed: replaying the same assertion or nonce is 409
-	// conflict, and a different valid assertion records another approval
+	// sweep. The person who started the proposal counts like any other
+	// effective admin towards governance.admin_quorum; teams that want a
+	// second person set admin_quorum to 2. release.allow_initiators affects
+	// releases only. A stale base policy hash is 409 invalid_state; replaying
+	// a nonce is 409 conflict. The Idempotency-Key header is validated but
+	// approvals are not replayed: replaying the same assertion or nonce is
+	// 409 conflict, and a different valid assertion records another approval
 	// only while the proposal is still open. The request body is only the
 	// assertion; the action is never client-supplied. Session and fresh
 	// assertion only; no bearer token is accepted.
@@ -2693,10 +2701,13 @@ type ClientInterface interface {
 	// (purpose proposal) and one proposal.approved atomically, and applies
 	// the change in the same transaction when admin quorum is met and
 	// applies_at has passed; otherwise applies_at is applied by the periodic
-	// sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
-	// is 409 conflict. The Idempotency-Key header is validated but approvals
-	// are not replayed: replaying the same assertion or nonce is 409
-	// conflict, and a different valid assertion records another approval
+	// sweep. The person who started the proposal counts like any other
+	// effective admin towards governance.admin_quorum; teams that want a
+	// second person set admin_quorum to 2. release.allow_initiators affects
+	// releases only. A stale base policy hash is 409 invalid_state; replaying
+	// a nonce is 409 conflict. The Idempotency-Key header is validated but
+	// approvals are not replayed: replaying the same assertion or nonce is
+	// 409 conflict, and a different valid assertion records another approval
 	// only while the proposal is still open. The request body is only the
 	// assertion; the action is never client-supplied. Session and fresh
 	// assertion only; no bearer token is accepted.
@@ -3338,10 +3349,13 @@ func (c *Client) GetProposal(ctx context.Context, proposalId string, reqEditors 
 // (purpose proposal) and one proposal.approved atomically, and applies
 // the change in the same transaction when admin quorum is met and
 // applies_at has passed; otherwise applies_at is applied by the periodic
-// sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
-// is 409 conflict. The Idempotency-Key header is validated but approvals
-// are not replayed: replaying the same assertion or nonce is 409
-// conflict, and a different valid assertion records another approval
+// sweep. The person who started the proposal counts like any other
+// effective admin towards governance.admin_quorum; teams that want a
+// second person set admin_quorum to 2. release.allow_initiators affects
+// releases only. A stale base policy hash is 409 invalid_state; replaying
+// a nonce is 409 conflict. The Idempotency-Key header is validated but
+// approvals are not replayed: replaying the same assertion or nonce is
+// 409 conflict, and a different valid assertion records another approval
 // only while the proposal is still open. The request body is only the
 // assertion; the action is never client-supplied. Session and fresh
 // assertion only; no bearer token is accepted.
@@ -3368,10 +3382,13 @@ func (c *Client) ApproveProposalWithBody(ctx context.Context, proposalId string,
 // (purpose proposal) and one proposal.approved atomically, and applies
 // the change in the same transaction when admin quorum is met and
 // applies_at has passed; otherwise applies_at is applied by the periodic
-// sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
-// is 409 conflict. The Idempotency-Key header is validated but approvals
-// are not replayed: replaying the same assertion or nonce is 409
-// conflict, and a different valid assertion records another approval
+// sweep. The person who started the proposal counts like any other
+// effective admin towards governance.admin_quorum; teams that want a
+// second person set admin_quorum to 2. release.allow_initiators affects
+// releases only. A stale base policy hash is 409 invalid_state; replaying
+// a nonce is 409 conflict. The Idempotency-Key header is validated but
+// approvals are not replayed: replaying the same assertion or nonce is
+// 409 conflict, and a different valid assertion records another approval
 // only while the proposal is still open. The request body is only the
 // assertion; the action is never client-supplied. Session and fresh
 // assertion only; no bearer token is accepted.
@@ -5330,10 +5347,13 @@ type ClientWithResponsesInterface interface {
 	// (purpose proposal) and one proposal.approved atomically, and applies
 	// the change in the same transaction when admin quorum is met and
 	// applies_at has passed; otherwise applies_at is applied by the periodic
-	// sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
-	// is 409 conflict. The Idempotency-Key header is validated but approvals
-	// are not replayed: replaying the same assertion or nonce is 409
-	// conflict, and a different valid assertion records another approval
+	// sweep. The person who started the proposal counts like any other
+	// effective admin towards governance.admin_quorum; teams that want a
+	// second person set admin_quorum to 2. release.allow_initiators affects
+	// releases only. A stale base policy hash is 409 invalid_state; replaying
+	// a nonce is 409 conflict. The Idempotency-Key header is validated but
+	// approvals are not replayed: replaying the same assertion or nonce is
+	// 409 conflict, and a different valid assertion records another approval
 	// only while the proposal is still open. The request body is only the
 	// assertion; the action is never client-supplied. Session and fresh
 	// assertion only; no bearer token is accepted.
@@ -5350,10 +5370,13 @@ type ClientWithResponsesInterface interface {
 	// (purpose proposal) and one proposal.approved atomically, and applies
 	// the change in the same transaction when admin quorum is met and
 	// applies_at has passed; otherwise applies_at is applied by the periodic
-	// sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
-	// is 409 conflict. The Idempotency-Key header is validated but approvals
-	// are not replayed: replaying the same assertion or nonce is 409
-	// conflict, and a different valid assertion records another approval
+	// sweep. The person who started the proposal counts like any other
+	// effective admin towards governance.admin_quorum; teams that want a
+	// second person set admin_quorum to 2. release.allow_initiators affects
+	// releases only. A stale base policy hash is 409 invalid_state; replaying
+	// a nonce is 409 conflict. The Idempotency-Key header is validated but
+	// approvals are not replayed: replaying the same assertion or nonce is
+	// 409 conflict, and a different valid assertion records another approval
 	// only while the proposal is still open. The request body is only the
 	// assertion; the action is never client-supplied. Session and fresh
 	// assertion only; no bearer token is accepted.
@@ -7197,10 +7220,13 @@ func (c *ClientWithResponses) GetProposalWithResponse(ctx context.Context, propo
 // (purpose proposal) and one proposal.approved atomically, and applies
 // the change in the same transaction when admin quorum is met and
 // applies_at has passed; otherwise applies_at is applied by the periodic
-// sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
-// is 409 conflict. The Idempotency-Key header is validated but approvals
-// are not replayed: replaying the same assertion or nonce is 409
-// conflict, and a different valid assertion records another approval
+// sweep. The person who started the proposal counts like any other
+// effective admin towards governance.admin_quorum; teams that want a
+// second person set admin_quorum to 2. release.allow_initiators affects
+// releases only. A stale base policy hash is 409 invalid_state; replaying
+// a nonce is 409 conflict. The Idempotency-Key header is validated but
+// approvals are not replayed: replaying the same assertion or nonce is
+// 409 conflict, and a different valid assertion records another approval
 // only while the proposal is still open. The request body is only the
 // assertion; the action is never client-supplied. Session and fresh
 // assertion only; no bearer token is accepted.
@@ -7223,10 +7249,13 @@ func (c *ClientWithResponses) ApproveProposalWithBodyWithResponse(ctx context.Co
 // (purpose proposal) and one proposal.approved atomically, and applies
 // the change in the same transaction when admin quorum is met and
 // applies_at has passed; otherwise applies_at is applied by the periodic
-// sweep. A stale base policy hash is 409 invalid_state; replaying a nonce
-// is 409 conflict. The Idempotency-Key header is validated but approvals
-// are not replayed: replaying the same assertion or nonce is 409
-// conflict, and a different valid assertion records another approval
+// sweep. The person who started the proposal counts like any other
+// effective admin towards governance.admin_quorum; teams that want a
+// second person set admin_quorum to 2. release.allow_initiators affects
+// releases only. A stale base policy hash is 409 invalid_state; replaying
+// a nonce is 409 conflict. The Idempotency-Key header is validated but
+// approvals are not replayed: replaying the same assertion or nonce is
+// 409 conflict, and a different valid assertion records another approval
 // only while the proposal is still open. The request body is only the
 // assertion; the action is never client-supplied. Session and fresh
 // assertion only; no bearer token is accepted.

@@ -65,8 +65,10 @@ same seq range (so this also works during `events.Replay`). A projected policy's
 - Payload: `{"proposal_id", "action", "policy" (only for policy.change),
   "proposer_person_id", "idempotency_key" (optional)}`. `proposer_person_id`
   is the creating session's person id, or `""` when a `propose` bearer started
-  the proposal. `idempotency_key` is optional 1..128 bytes with no control
-  characters.
+  the proposal. A non-empty `proposer_person_id` is the proposal's starter and
+  counts like any other effective admin towards `governance.admin_quorum`; a
+  bearer-created proposal records no starter. `idempotency_key` is optional
+  1..128 bytes with no control characters.
 - `expires` must equal `created_at + DefaultProposalLifetime` (24 hours) and
   `applies_at` must equal `created_at + governance.change_delay_seconds` from
   the base policy; the writer, projector and verified loader all enforce this
@@ -167,16 +169,21 @@ same seq range (so this also works during `events.Replay`). A projected policy's
   `persons` projection rows) up to the proposal's `created_seq`, so tampered
   facts fail closed instead of granting admin authority and replay is
   deterministic. `governance.admin_quorum` greater than 0 sets the required
-  distinct people; nil/0 means all effective admins. A new `policy.change`
-  must have `governance.admins` that resolve to existing verified admin people
-  at create and apply; otherwise create is `409 invalid_state` and an already
+  distinct people; nil/0 means all effective admins. The person who started
+  the proposal counts towards this number like any other effective admin;
+  teams that want a second person set `admin_quorum` to 2. Eligibility uses
+  only facts fixed at proposal creation (effective admins, admin quorum and
+  base policy) plus the approval's credential facts and time, so replay stays
+  deterministic. `release.allow_initiators` affects releases only and does not
+  change proposal approval. A new `policy.change` must have
+  `governance.admins` that resolve to existing verified admin people at
+  create and apply; otherwise create is `409 invalid_state` and an already
   stored proposal is superseded with `reason: "precondition"`.
 - Refusals roll back without events: non-admin, failed assertion/wrong
   challenge, synced passkey (`backup_eligible` unless
   `release.allow_synced_passkeys`), AAGUID not in a non-empty
-  `release.aaguids`, credential not yet usable (`usable_after > signed_at`),
-  revoked credential (session revalidation is `401`), and the proposer
-  approving their own proposal unless `release.allow_initiators` is true.
+  `release.aaguids`, credential not yet usable (`usable_after > signed_at`)
+  and revoked credential (session revalidation is `401`).
 - A stale base on approval is `409 invalid_state` with no events. Approval on
   an applied, superseded, expired or already-approved proposal is
   `409 invalid_state`; replaying a used `(credential_id, nonce)` is

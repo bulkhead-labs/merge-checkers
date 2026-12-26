@@ -245,6 +245,13 @@ describe("S-125-3 policy editor screen", () => {
     expect(html).toContain(".github/workflows");
     expect(html).toContain("acme/app");
     expect(html).toContain("Create policy change proposal");
+    expect(html).toContain(
+      "The person who starts a change counts towards this number. Set 2 to always need a second person.",
+    );
+    expect(html).toContain("Allow PR authors, pushers and approvers to release their own PR");
+    expect(html).toMatch(/The person who starts a\s+change counts towards the admin quorum/);
+    expect(html).not.toContain("Allow initiators to approve their own proposal");
+    expect(html).not.toContain("another admin must approve");
     expect(html).not.toContain('value="m" aria'); // model ref is a value attribute, not a secret
     // Checkbox states are rendered from the loaded policy.
     expect(html).toMatch(/data-testid="policy-edit-release-allow-initiators"[^>]*checked=""/);

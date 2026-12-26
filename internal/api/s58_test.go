@@ -814,10 +814,12 @@ func TestS_58_3_ServiceQuorumAndPolicyRefusals(t *testing.T) {
 		t.Errorf("non-admin approve = %v, want ErrForbidden", err)
 	}
 
-	// Initiator refused by default, allowed with allow_initiators.
+	// The starter counts towards quorum by default; allow_initiators affects
+	// releases only.
 	envInitiator := newS58Env(t, s58Options{
 		policy: func(e *s58Env) engine.Policy {
 			return s58Policy([]string{e.admin.personID}, func(p *engine.Policy) {
+				p.Release.AllowInitiators = false
 				p.Governance = &engine.Governance{Admins: []string{e.admin.personID}, AdminQuorum: intPtrAPI(1)}
 			})
 		},
@@ -826,12 +828,9 @@ func TestS_58_3_ServiceQuorumAndPolicyRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	beforeI := envInitiator.countEvents()
-	if _, err := envInitiator.svc.ApproveProposal(envInitiator.ctx, envInitiator.sessionP, prI.ProposalId, s58SignWire(t, envInitiator.admin, prI.Digest, webauthntest.Mutate{}), ""); !errors.Is(err, api.ErrForbidden) {
-		t.Errorf("initiator approve = %v, want ErrForbidden", err)
-	}
-	if got := envInitiator.countEvents(); got != beforeI {
-		t.Errorf("initiator refusal appended events: %d -> %d", beforeI, got)
+	starterApproved, err := envInitiator.svc.ApproveProposal(envInitiator.ctx, envInitiator.sessionP, prI.ProposalId, s58SignWire(t, envInitiator.admin, prI.Digest, webauthntest.Mutate{}), "")
+	if err != nil || starterApproved.Status != apigen.ProposalStatusApplied {
+		t.Errorf("starter approve = %+v err=%v, want applied", starterApproved, err)
 	}
 	envInitAllow := newS58Env(t, s58Options{
 		policy: func(e *s58Env) engine.Policy {

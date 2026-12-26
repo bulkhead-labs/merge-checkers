@@ -216,7 +216,9 @@ boundary against a database writer.
 Proposal facts (`proposal.created`, `proposal.approved`, `proposal.applied`
 and `proposal.superseded`, #58) are app-written facts the signer does not
 read in v0.1; their payloads, verification and projections are specified in
-[`proposal-events.md`](proposal-events.md).
+[`proposal-events.md`](proposal-events.md). Proposal approval counts the
+starter like any other effective admin towards `governance.admin_quorum`;
+`release.allow_initiators` applies to releases only.
 
 The flow appends these facts through `mc_app`, except that the worker writes
 `run.recorded` as `mc_worker`; the signer never loads the facts in this

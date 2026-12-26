@@ -291,7 +291,7 @@ string an agent can act on:
 | --- | --- | --- |
 | `unauthenticated` | 401 | missing, malformed, unknown, expired or revoked bearer token; missing, unknown, expired, ended or revoked-credential session; failed sign-in assertion; malformed, unknown, expired or consumed enrollment invite token or challenge/cookie |
 | `insufficient_scope` | 403 | valid token whose scope does not allow the operation or required permission, or a valid bearer on an operation that does not declare `bearer` (including session-only operations) |
-| `forbidden` | 403 | authenticated caller or valid assertion refused: missing session permission (from #231 PR 3), not an admin, wrong GitHub account or approved-person mismatch, backup-flag/AAGUID/initiator policy refusal, missing/failed fresh assertion, origin/CSRF mismatch, a session on an operation that does not declare `session` |
+| `forbidden` | 403 | authenticated caller or valid assertion refused: missing session permission (from #231 PR 3), not an admin, wrong GitHub account or approved-person mismatch, backup-flag/AAGUID policy refusal, release initiator policy refusal, missing/failed fresh assertion, origin/CSRF mismatch, a session on an operation that does not declare `session` |
 | `invalid_parameter` | 400 | malformed query, header, body or path parameter, including binder errors, both cookie and bearer, malformed/duplicate session cookie, malformed sign-in body/assertion fields, bad limits/patterns |
 | `invalid_cursor` | 400 | malformed or out-of-range cursor |
 | `not_found` | 404 | no such operation or resource (another org's resource is 404) |
@@ -747,7 +747,13 @@ disables the delay; for proposal application, omitted or explicit 0
 proposal action type by that many seconds (`applies_at = created_at +
 change_delay_seconds`). `admin_quorum` 0/unset means all effective admins
 (`governance.admins` when set, otherwise verified people with the `admin`
-role, each of whom must hold that role).
+role, each of whom must hold that role). The person who starts a change counts
+towards `admin_quorum` like any other effective admin; teams that want a
+second person set it to 2. `release.allow_initiators` affects releases only
+(PR authors, pushers and approvers releasing their own PR) and does not change
+who may approve a proposal. Installations with several admins and
+`admin_quorum` 1 get looser for proposals after this change; set
+`admin_quorum` to 2 before upgrading to keep two people.
 
 `Proposal = {proposal_id, action, digest, display, base_policy_hash,
 applies_at, expires_at, created_at, status: pending|approved|applied|expired|superseded,
@@ -812,11 +818,12 @@ specified in [`proposal-events.md`](proposal-events.md).
   server-computed digest against the credential's verified facts and recorded
   through `keys.VerifyAndRecordAssertion` with purpose `proposal`, action =
   proposal id and nonce = proposal nonce. The approver must be an effective
-  admin of the base policy; the proposer is refused their own proposal unless
-  `release.allow_initiators`; synced passkeys, AAGUID allowlist,
-  `usable_after`, revoked credentials and failed assertions are refused
-  `403 forbidden` with rollback (a revoked session credential is
-  `401 unauthenticated`). A counter regression is recorded as
+  admin of the base policy; the person who started the proposal counts like
+  any other effective admin towards `governance.admin_quorum`, and a
+  bearer-created proposal has no starter. `release.allow_initiators` affects
+  releases only. Synced passkeys, AAGUID allowlist, `usable_after`, revoked
+  credentials and failed assertions are refused `403 forbidden` with rollback
+  (a revoked session credential is `401 unauthenticated`). A counter regression is recorded as
   `credential.counter_regression` and refused `403` without changing the
   counter, inserting a nonce or recording an approval. A stale base policy
   hash is `409 invalid_state` before recording anything. Replaying a used
