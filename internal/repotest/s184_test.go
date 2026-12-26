@@ -549,19 +549,23 @@ func TestS_184_3_WorkflowDocsAndInventory(t *testing.T) {
 		}
 	}
 	changeLog := sectionText(tech, "## Change log")
-	row184 := ""
+	changeLogRow := ""
 	for _, line := range strings.Split(changeLog, "\n") {
-		if strings.HasPrefix(line, "| 20") && strings.Contains(line, "e2e CI workflow built (#184") {
-			row184 = line
+		if strings.HasPrefix(line, "| 20") && strings.Contains(line, "#184") && strings.Contains(line, "e2e.yml") {
+			changeLogRow = line
 			break
 		}
 	}
-	if row184 == "" {
-		t.Error("technical-design.md Change log has no #184 row")
+	if changeLogRow == "" {
+		t.Error("technical-design.md Change log has no dated #184 e2e.yml row")
 	}
-	for _, want := range []string{"e2e.yml", "path-filtered", "1260", "allowlisted", "make e2e", "repotest"} {
-		if !strings.Contains(row184, want) {
-			t.Errorf("technical-design.md Change log #184 row missing %q", want)
+	// Check the #184 row's content without assuming it is the newest row, so
+	// future change-log entries added above it do not break this invariant.
+	if changeLogRow != "" {
+		for _, want := range []string{"e2e.yml", "path-filtered", "1260", "allowlisted", "make e2e", "repotest"} {
+			if !strings.Contains(changeLogRow, want) {
+				t.Errorf("technical-design.md Change log #184 row missing %q", want)
+			}
 		}
 	}
 

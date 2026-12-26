@@ -34,6 +34,20 @@ func (s *Store) Put(ctx context.Context, org string, data []byte) (blob.Digest, 
 	if s == nil || s.pool == nil {
 		return blob.Digest{}, errors.New("pgblob: nil store")
 	}
+	return put(ctx, queries.New(s.pool), org, data)
+}
+
+// PutTx stores data under its SHA-256 digest through tx. Callers already
+// holding a transaction (and possibly a row or head lock) use this so a blob
+// write never needs a second pool connection.
+func (s *Store) PutTx(ctx context.Context, tx pgx.Tx, org string, data []byte) (blob.Digest, error) {
+	if s == nil || tx == nil {
+		return blob.Digest{}, errors.New("pgblob: nil store or transaction")
+	}
+	return put(ctx, queries.New(tx), org, data)
+}
+
+func put(ctx context.Context, q *queries.Queries, org string, data []byte) (blob.Digest, error) {
 	if org == "" {
 		return blob.Digest{}, errors.New("pgblob: org is required")
 	}
@@ -41,7 +55,6 @@ func (s *Store) Put(ctx context.Context, org string, data []byte) (blob.Digest, 
 		return blob.Digest{}, fmt.Errorf("%w: %d bytes", blob.ErrTooLarge, len(data))
 	}
 	d := blob.DigestOf(data)
-	q := queries.New(s.pool)
 	if err := q.PutBlob(ctx, queries.PutBlobParams{
 		OrgID:  org,
 		Digest: d[:],
@@ -58,10 +71,23 @@ func (s *Store) Get(ctx context.Context, org string, digest blob.Digest) ([]byte
 	if s == nil || s.pool == nil {
 		return nil, errors.New("pgblob: nil store")
 	}
+	return get(ctx, queries.New(s.pool), org, digest)
+}
+
+// GetTx fetches the bytes for digest through tx and fails closed on a
+// mismatch. Callers already holding a transaction (and possibly a row or head
+// lock) use this so a blob read never needs a second pool connection.
+func (s *Store) GetTx(ctx context.Context, tx pgx.Tx, org string, digest blob.Digest) ([]byte, error) {
+	if s == nil || tx == nil {
+		return nil, errors.New("pgblob: nil store or transaction")
+	}
+	return get(ctx, queries.New(tx), org, digest)
+}
+
+func get(ctx context.Context, q *queries.Queries, org string, digest blob.Digest) ([]byte, error) {
 	if org == "" {
 		return nil, errors.New("pgblob: org is required")
 	}
-	q := queries.New(s.pool)
 	row, err := q.GetBlob(ctx, queries.GetBlobParams{OrgID: org, Digest: digest[:]})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

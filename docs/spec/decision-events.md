@@ -226,6 +226,10 @@ rules as the facts above.
   the event org. `checks` is the sorted list of policy check ids for this
   decision. One decision exists per `(org_id, repo, head_sha, base_sha,
   policy_hash)`, enforced by a unique database index.
+- `decision.open` appends this event only when the latest `pr.input` was built
+  for the current policy (the manifest blob's `policy_hash` matches the latest
+  `policy.version` subject). A stale-policy input records nothing and is left
+  to the reconciler to re-ingest for open PRs.
 
 ### `run.recorded`
 
@@ -419,6 +423,25 @@ On a load or recomputation failure the signer still posts a failure check run
 with title `Error` on a current key, and records `recompute_error` as the
 reason; with no recomputed decision, `class` is the empty string and `outcome`
 is `held`.
+
+A repeated settle for facts whose latest `signer.settled` already matches the
+recomputed key, class, outcome, passes, conclusion and reasons, is at or after
+the latest `decision.recorded`, and has no later `signer.settled` on the same
+org, repository and head SHA under another decision returns that existing
+settlement (including `check_run_id`) without posting another check run or
+appending another `signer.settled` event. This makes retries and the periodic
+recovery sweep idempotent; after a crash between the check-run post and this
+append, no matching `signer.settled` exists and the retry posts again, and a
+later settlement for another decision on the same head still allows this
+decision to re-post its fail-closed conclusion. If the append fails after a
+post succeeds (including the fail-closed failure post), the signer remembers
+that org, repository and head for the life of the process and skips this
+guard for that head until a post is recorded, so the next settle re-posts
+rather than leaving GitHub on the unrecorded post while the log shows an
+older settlement; a crash or another signer replica still fails closed to the
+guard. An expired or superseded release approval is omitted from the
+recomputed releases, so a repeated settle for that decision returns the
+existing held settlement without posting or appending again.
 
 ## Staleness
 

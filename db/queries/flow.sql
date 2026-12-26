@@ -45,19 +45,6 @@ SELECT org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
 FROM public.decisions
 WHERE org_id = $1 AND repo = $2 AND head_sha = $3 AND base_sha = $4 AND policy_hash = $5;
 
--- name: ListSweepCandidates :many
-SELECT d.org_id, d.decision_id, d.opened_seq, d.snapshot_seq, d.input_hash,
-       d.repo, d.pr, d.head_sha, d.base_sha, d.policy_hash
-FROM public.decisions d
-JOIN public.events e ON e.org_id = d.org_id AND e.seq = d.opened_seq
-WHERE d.recorded_seq IS NULL AND e.at <= $1
-ORDER BY d.org_id, d.decision_id;
-
--- name: ListVerdictChecks :many
-SELECT check_id
-FROM public.verdicts
-WHERE org_id = $1 AND decision_id = $2;
-
 -- name: GetVerdict :one
 SELECT org_id, decision_id, check_id, kind, run_id, at, seq
 FROM public.verdicts

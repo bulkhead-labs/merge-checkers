@@ -15,6 +15,15 @@ const (
 	KindRunsSweep       = "runs.sweep"
 )
 
+// DefaultFlowMaxAttempts is the attempt budget for critical flow jobs
+// (decision.open, decision.combine and settle). With the queue's bounded
+// exponential backoff (1s doubling to 5m) the 19 retry delays add up to about
+// 58.5 minutes (1+2+...+256s plus 10 x 300s), plus attempt time, before the
+// job is discarded; the periodic recovery sweep re-enqueues any discarded work
+// because uniqueness is over pending states only. check.run intentionally
+// keeps its one-infrastructure-retry budget.
+const DefaultFlowMaxAttempts = 20
+
 // DecisionOpenArgs opens a decision for the latest snapshot and policy of a
 // PR. Unique by args while pending.
 type DecisionOpenArgs struct {
@@ -28,7 +37,7 @@ func (DecisionOpenArgs) Kind() string { return KindDecisionOpen }
 func (DecisionOpenArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{
 		Queue:       queue.QueueDecide,
-		MaxAttempts: 5,
+		MaxAttempts: DefaultFlowMaxAttempts,
 		UniqueOpts: river.UniqueOpts{
 			ByArgs:  true,
 			ByState: queue.PendingStates(),
@@ -37,7 +46,10 @@ func (DecisionOpenArgs) InsertOpts() river.InsertOpts {
 }
 
 // CheckRunArgs asks the worker to run one check for one decision. There is
-// one run per (decision, check).
+// one verdict per (decision, check): the deterministic run id, the unique
+// verdict projection and the worker's completed-verdict check preserve that
+// even when a discarded job is re-enqueued while pending states prevent
+// duplicates. The check.run attempt budget stays 2 (one infrastructure retry).
 type CheckRunArgs struct {
 	Org        string `json:"org"`
 	DecisionID string `json:"decision_id"`
@@ -52,7 +64,7 @@ func (CheckRunArgs) InsertOpts() river.InsertOpts {
 		MaxAttempts: 2,
 		UniqueOpts: river.UniqueOpts{
 			ByArgs:  true,
-			ByState: queue.AllStates(),
+			ByState: queue.PendingStates(),
 		},
 	}
 }
@@ -73,7 +85,7 @@ func (DecisionCombineArgs) Kind() string { return KindDecisionCombine }
 func (DecisionCombineArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{
 		Queue:       queue.QueueDecide,
-		MaxAttempts: 5,
+		MaxAttempts: DefaultFlowMaxAttempts,
 		UniqueOpts: river.UniqueOpts{
 			ByArgs:  true,
 			ByState: queue.PendingStates(),
@@ -127,15 +139,15 @@ func (SettleArgs) Kind() string { return KindSettle }
 func (SettleArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{
 		Queue:       queue.QueueSettle,
-		MaxAttempts: 5,
+		MaxAttempts: DefaultFlowMaxAttempts,
 		UniqueOpts: river.UniqueOpts{
 			ByArgs:  true,
-			ByState: queue.AllStates(),
+			ByState: queue.PendingStates(),
 		},
 	}
 }
 
-// SweepArgs has no identifiers: the periodic sweep scans every org.
+// SweepArgs has no identifiers: the periodic recovery sweep scans every org.
 type SweepArgs struct{}
 
 func (SweepArgs) Kind() string { return KindRunsSweep }
@@ -144,5 +156,9 @@ func (SweepArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{
 		Queue:       queue.QueueDecide,
 		MaxAttempts: 3,
+		UniqueOpts: river.UniqueOpts{
+			ByArgs:  true,
+			ByState: queue.PendingStates(),
+		},
 	}
 }

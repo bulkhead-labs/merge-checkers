@@ -27,24 +27,26 @@ type Settler interface {
 
 // Options configures a flow Service.
 type Options struct {
-	Pool        *pgxpool.Pool
-	Producer    *queue.Client
-	Log         *events.Log
-	Blobs       blob.Store
-	Settler     Settler
-	Clock       func() time.Time
-	RunDeadline time.Duration
+	Pool              *pgxpool.Pool
+	Producer          *queue.Client
+	Log               *events.Log
+	Blobs             blob.Store
+	Settler           Settler
+	Clock             func() time.Time
+	RunDeadline       time.Duration
+	SweepPhaseTimeout time.Duration
 }
 
 // Service runs the flow steps on the serve side.
 type Service struct {
-	pool        *pgxpool.Pool
-	producer    *queue.Client
-	log         *events.Log
-	blobs       blob.Store
-	settler     Settler
-	clock       func() time.Time
-	runDeadline time.Duration
+	pool              *pgxpool.Pool
+	producer          *queue.Client
+	log               *events.Log
+	blobs             blob.Store
+	settler           Settler
+	clock             func() time.Time
+	runDeadline       time.Duration
+	sweepPhaseTimeout time.Duration
 }
 
 // NewService validates options and builds a Service.
@@ -66,14 +68,19 @@ func NewService(opts Options) (*Service, error) {
 	if deadline <= 0 {
 		deadline = DefaultRunDeadline
 	}
+	phaseTimeout := opts.SweepPhaseTimeout
+	if phaseTimeout <= 0 {
+		phaseTimeout = defaultSweepPhaseTimeout
+	}
 	return &Service{
-		pool:        opts.Pool,
-		producer:    opts.Producer,
-		log:         opts.Log,
-		blobs:       opts.Blobs,
-		settler:     opts.Settler,
-		clock:       clock,
-		runDeadline: deadline,
+		pool:              opts.Pool,
+		producer:          opts.Producer,
+		log:               opts.Log,
+		blobs:             opts.Blobs,
+		settler:           opts.Settler,
+		clock:             clock,
+		runDeadline:       deadline,
+		sweepPhaseTimeout: phaseTimeout,
 	}, nil
 }
 

@@ -9,9 +9,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/blob"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/prinput"
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
 )
 
@@ -43,6 +45,64 @@ func lockHead(ctx context.Context, tx pgx.Tx, org string) error {
 		return fmt.Errorf("flow: lock head: %w", err)
 	}
 	return nil
+}
+
+// txBlobStore is a blob.Store that can also read and write blobs through the
+// caller's transaction. Flow code calls these inside a transaction that holds
+// the org head lock or a decision row lock; taking a second pool connection
+// there can deadlock the pool when other jobs wait on the lock (for example
+// decision.open workers on a 4-connection pool).
+type txBlobStore interface {
+	GetTx(ctx context.Context, tx pgx.Tx, org string, digest blob.Digest) ([]byte, error)
+	PutTx(ctx context.Context, tx pgx.Tx, org string, data []byte) (blob.Digest, error)
+}
+
+// loadBlobTx reads a blob through tx. It refuses a store that cannot read
+// transactionally instead of taking a second connection under a lock.
+func (s *Service) loadBlobTx(ctx context.Context, tx pgx.Tx, org string, digest blob.Digest) ([]byte, error) {
+	store, ok := s.blobs.(txBlobStore)
+	if !ok {
+		return nil, errors.New("flow: blob store does not support transactional reads")
+	}
+	return store.GetTx(ctx, tx, org, digest)
+}
+
+// putBlobTx stores a blob through tx for the same reason as loadBlobTx.
+func (s *Service) putBlobTx(ctx context.Context, tx pgx.Tx, org string, data []byte) (blob.Digest, error) {
+	store, ok := s.blobs.(txBlobStore)
+	if !ok {
+		return blob.Digest{}, errors.New("flow: blob store does not support transactional writes")
+	}
+	return store.PutTx(ctx, tx, org, data)
+}
+
+// inputBuiltForPolicy reports whether the pr.input manifest blob for
+// inputHash was built for policyHash. The manifest is immutable and
+// content-addressed; it is read through the caller's transaction so no second
+// pool connection is taken while the caller holds the org head lock. A
+// missing or undecodable manifest is not treated as a policy mismatch here:
+// the decision still opens and check.run records its input_invalid verdict,
+// preserving the existing fail-closed path for bad input blobs.
+func (s *Service) inputBuiltForPolicy(ctx context.Context, tx pgx.Tx, org, inputHash, policyHash string) (bool, error) {
+	if s.blobs == nil {
+		return true, nil
+	}
+	digest, err := blob.ParseDigest(inputHash)
+	if err != nil {
+		return true, nil
+	}
+	raw, err := s.loadBlobTx(ctx, tx, org, digest)
+	if err != nil {
+		if errors.Is(err, blob.ErrNotFound) {
+			return true, nil
+		}
+		return false, fmt.Errorf("flow: load input manifest: %w", err)
+	}
+	manifest, err := prinput.DecodeManifest(raw)
+	if err != nil {
+		return true, nil
+	}
+	return manifest.PolicyHash == policyHash, nil
 }
 
 // Enqueuer is an events.Projector on pr.input that inserts the next
