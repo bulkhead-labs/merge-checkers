@@ -290,10 +290,16 @@ func (s *Service) FinishEnroll(ctx context.Context, in RegisterInput) (apigen.En
 	if link == nil {
 		return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: person has not linked GitHub", ErrForbidden)
 	}
-	if _, err := qw.GetCredential(ctx, queries.GetCredentialParams{OrgID: inv.OrgID, CredentialID: in.CredentialID}); err == nil {
-		return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: credential already enrolled", ErrConflict)
-	} else if !errors.Is(err, pgx.ErrNoRows) {
+	// Credential ids are install-wide: sign-in resolves a credential id to its
+	// single owning org and refuses ambiguity. Refuse enrolling an id that
+	// already exists in any org so one org cannot take over or disturb another
+	// org's sign-in credential set.
+	credOrgs, err := qw.ListCredentialOrgs(ctx, in.CredentialID)
+	if err != nil {
 		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: check credential: %w", err)
+	}
+	if len(credOrgs) > 0 {
+		return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: credential already enrolled", ErrConflict)
 	}
 	count, err := qw.CountCredentialsForOrg(ctx, inv.OrgID)
 	if err != nil {

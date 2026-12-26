@@ -15,19 +15,20 @@ import (
 )
 
 type httpContentOpts struct {
-	Org          string
-	Repo         string
-	PR           int64
-	Title        string
-	Body         string
-	DiffState    string
-	DiffData     []byte
-	Output       []byte
-	Outcome      engine.Outcome
-	VerdictKind  engine.VerdictKind
-	Policy       engine.Policy
-	PolicyHash   string
-	ManifestHook func(*prinput.Manifest)
+	Org                string
+	Repo               string
+	PR                 int64
+	Title              string
+	Body               string
+	DiffState          string
+	DiffData           []byte
+	Output             []byte
+	Outcome            engine.Outcome
+	VerdictKind        engine.VerdictKind
+	Policy             engine.Policy
+	PolicyHash         string
+	InitiatorsComplete bool
+	ManifestHook       func(*prinput.Manifest)
 }
 
 // seedHTTPPRContent seeds one PR decision with verified manifest, text, diff
@@ -133,6 +134,7 @@ func seedHTTPPRContent(t *testing.T, ctx context.Context, appPool, signerPool *p
 		Policy: opts.Policy, PolicyHash: opts.PolicyHash,
 		InputHash: manifestDigest.Hex(), OutputDigest: outputDigest.Hex(),
 		Outcome: opts.Outcome, VerdictKind: opts.VerdictKind, Recorded: true,
+		InitiatorsComplete: opts.InitiatorsComplete,
 	})
 	return decisionID, manifest
 }

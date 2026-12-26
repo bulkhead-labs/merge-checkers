@@ -53,6 +53,10 @@ type Options struct {
 	Curve          Curve
 	Format         string // FormatNone (default), FormatPacked (self) or packed with X5C
 	X5C            *X5C   // when Format is FormatPacked, emit full x5c attestation
+	// CredentialID, when non-empty, pins the credential id (1..1023 bytes)
+	// instead of a random 32-byte value. Test-only: lets separation tests
+	// attempt to enroll the same credential id in another org.
+	CredentialID []byte
 }
 
 // Authenticator is a software WebAuthn authenticator with one credential.
@@ -178,9 +182,16 @@ func New(opts Options) (*Authenticator, error) {
 	if a.coseKey, err = encodeCOSEKey(a.key.Public(), a.alg); err != nil {
 		return nil, err
 	}
-	a.credID = make([]byte, 32)
-	if _, err := rand.Read(a.credID); err != nil {
-		return nil, err
+	if len(opts.CredentialID) > 0 {
+		if len(opts.CredentialID) > 1023 {
+			return nil, errors.New("webauthntest: credential id must be 1..1023 bytes")
+		}
+		a.credID = append([]byte(nil), opts.CredentialID...)
+	} else {
+		a.credID = make([]byte, 32)
+		if _, err := rand.Read(a.credID); err != nil {
+			return nil, err
+		}
 	}
 	return a, nil
 }
