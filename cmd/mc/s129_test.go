@@ -152,7 +152,7 @@ func TestS_127_3_MainEnforceCLIExactCommandsAndRefusal(t *testing.T) {
 	if code != 1 || errOut != "" {
 		t.Fatalf("org enforce = code %d stderr %q stdout %s", code, errOut, out)
 	}
-	wantBody := fmt.Sprintf(`{"name":"merge-checkers","target":"branch","enforcement":"active","bypass_actors":[],"conditions":{"ref_name":{"include":["refs/heads/main"],"exclude":[]},"repository_name":{"include":["app"],"exclude":[]}},"rules":[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"merge-checkers","integration_id":%d}],"strict_required_status_checks_policy":false}}]}`, app.ID)
+	wantBody := fmt.Sprintf(`{"name":"merge-checkers","target":"branch","enforcement":"active","bypass_actors":[],"conditions":{"ref_name":{"include":["refs/heads/main"],"exclude":[]},"repository_name":{"include":["app"],"exclude":[]}},"rules":[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"merge-checkers","integration_id":%d}],"strict_required_status_checks_policy":false,"do_not_enforce_on_create":false}}]}`, app.ID)
 	wantCmd := "gh api --method POST '/orgs/acme/rulesets' --input - <<'JSON'\n" + wantBody + "\nJSON"
 	if !strings.Contains(out, wantCmd) {
 		t.Errorf("org command mismatch:\n%s", out)
@@ -175,7 +175,7 @@ func TestS_127_3_MainEnforceCLIExactCommandsAndRefusal(t *testing.T) {
 	if code != 1 || errOut != "" {
 		t.Fatalf("repo override = code %d stderr %q stdout %s", code, errOut, out)
 	}
-	repoBody := fmt.Sprintf(`{"name":"merge-checkers","target":"branch","enforcement":"active","bypass_actors":[],"conditions":{"ref_name":{"include":["refs/heads/main"],"exclude":[]}},"rules":[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"merge-checkers","integration_id":%d}],"strict_required_status_checks_policy":false}}]}`, app.ID)
+	repoBody := fmt.Sprintf(`{"name":"merge-checkers","target":"branch","enforcement":"active","bypass_actors":[],"conditions":{"ref_name":{"include":["refs/heads/main"],"exclude":[]}},"rules":[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"merge-checkers","integration_id":%d}],"strict_required_status_checks_policy":false,"do_not_enforce_on_create":false}}]}`, app.ID)
 	repoCmd := "gh api --method POST '/repos/acme/app/rulesets' --input - <<'JSON'\n" + repoBody + "\nJSON"
 	if !strings.Contains(out, repoCmd) {
 		t.Errorf("repo command mismatch:\n%s", out)
@@ -384,6 +384,7 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 				map[string]any{"type": "required_status_checks", "parameters": map[string]any{
 					"required_status_checks":               []any{map[string]any{"context": "other"}},
 					"strict_required_status_checks_policy": true,
+					"do_not_enforce_on_create":             true,
 				}},
 			},
 		}
@@ -412,6 +413,9 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 		}
 		if !strings.Contains(cmds[0].Body, `"allowed_merge_methods":["squash"]`) {
 			t.Errorf("PUT body lost unrelated pull_request rule: %s", cmds[0].Body)
+		}
+		if !strings.Contains(cmds[0].Body, `"do_not_enforce_on_create":false`) {
+			t.Errorf("PUT body did not force do_not_enforce_on_create false: %s", cmds[0].Body)
 		}
 		s129Apply(t, env, token, cmds[0])
 
@@ -458,6 +462,7 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 						Context       string `json:"context"`
 						IntegrationID *int64 `json:"integration_id"`
 					} `json:"required_status_checks"`
+					DoNotEnforceOnCreate *bool `json:"do_not_enforce_on_create"`
 				} `json:"parameters"`
 			}
 			if err := json.Unmarshal(raw, &r); err != nil {
@@ -466,6 +471,9 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 			ruleTypes = append(ruleTypes, r.Type)
 			switch r.Type {
 			case "required_status_checks":
+				if r.Parameters.DoNotEnforceOnCreate == nil || *r.Parameters.DoNotEnforceOnCreate {
+					t.Errorf("applied do_not_enforce_on_create = %v, want false", r.Parameters.DoNotEnforceOnCreate)
+				}
 				for _, c := range r.Parameters.Checks {
 					if c.Context == "merge-checkers" && c.IntegrationID != nil && *c.IntegrationID == app.ID {
 						sawPinned = true
@@ -947,6 +955,7 @@ func s129GateBody(appID int64, conditions map[string]any, bypass []any) map[stri
 			map[string]any{"type": "required_status_checks", "parameters": map[string]any{
 				"required_status_checks":               []any{map[string]any{"context": "merge-checkers", "integration_id": appID}},
 				"strict_required_status_checks_policy": false,
+				"do_not_enforce_on_create":             false,
 			}},
 		},
 	}

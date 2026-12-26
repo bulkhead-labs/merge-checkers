@@ -47,7 +47,7 @@ func TestS_127_3_PlannerExactOrgAndRepoCommands(t *testing.T) {
 		if len(plan.Commands) != 1 {
 			t.Fatalf("commands = %d, want 1", len(plan.Commands))
 		}
-		wantBody := `{"name":"merge-checkers","target":"branch","enforcement":"active","bypass_actors":[],"conditions":{"ref_name":{"include":["refs/heads/main"],"exclude":[]},"repository_name":{"include":["app"],"exclude":[]}},"rules":[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"merge-checkers","integration_id":12345}],"strict_required_status_checks_policy":false}}]}`
+		wantBody := `{"name":"merge-checkers","target":"branch","enforcement":"active","bypass_actors":[],"conditions":{"ref_name":{"include":["refs/heads/main"],"exclude":[]},"repository_name":{"include":["app"],"exclude":[]}},"rules":[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"merge-checkers","integration_id":12345}],"strict_required_status_checks_policy":false,"do_not_enforce_on_create":false}}]}`
 		wantCmd := "gh api --method POST '/orgs/acme/rulesets' --input - <<'JSON'\n" + wantBody + "\nJSON"
 		if got := plan.Commands[0].String(); got != wantCmd {
 			t.Errorf("command mismatch\n got: %s\nwant: %s", got, wantCmd)
@@ -91,7 +91,7 @@ func TestS_127_3_PlannerExactOrgAndRepoCommands(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		wantBody := `{"name":"merge-checkers","target":"branch","enforcement":"active","bypass_actors":[],"conditions":{"ref_name":{"include":["refs/heads/main","refs/heads/release/v1"],"exclude":[]}},"rules":[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"merge-checkers","integration_id":777}],"strict_required_status_checks_policy":false}}]}`
+		wantBody := `{"name":"merge-checkers","target":"branch","enforcement":"active","bypass_actors":[],"conditions":{"ref_name":{"include":["refs/heads/main","refs/heads/release/v1"],"exclude":[]}},"rules":[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"merge-checkers","integration_id":777}],"strict_required_status_checks_policy":false,"do_not_enforce_on_create":false}}]}`
 		wantCmd := "gh api --method POST '/repos/acme/pub/rulesets' --input - <<'JSON'\n" + wantBody + "\nJSON"
 		if got := plan.Commands[0].String(); got != wantCmd {
 			t.Errorf("command mismatch\n got: %s\nwant: %s", got, wantCmd)
@@ -144,6 +144,7 @@ func TestS_127_3_PlannerExactOrgAndRepoCommands(t *testing.T) {
 	})
 
 	t.Run("existing gate ruleset PUT preserves unrelated rules and other checks", func(t *testing.T) {
+		existingDoNotEnforce := true
 		existing := gh.Ruleset{
 			ID: 7, Name: "merge-checkers", Target: "branch", Enforcement: "active",
 			BypassActors: &[]gh.BypassActor{{ActorType: "OrganizationAdmin", BypassMode: "always"}},
@@ -153,8 +154,9 @@ func TestS_127_3_PlannerExactOrgAndRepoCommands(t *testing.T) {
 			Rules: []gh.Rule{
 				{Type: "pull_request", Raw: json.RawMessage(`{"type":"pull_request","parameters":{"dismiss_stale_reviews_on_push":false,"require_code_owner_review":false,"require_last_push_approval":false,"required_approving_review_count":0,"required_review_thread_resolution":false,"allowed_merge_methods":["squash"]}}`)},
 				{Type: "required_status_checks", RequiredChecks: &gh.RequiredStatusChecksParams{
-					Strict: true,
-					Checks: []gh.RequiredStatusCheck{{Context: "other"}},
+					Strict:               true,
+					DoNotEnforceOnCreate: &existingDoNotEnforce,
+					Checks:               []gh.RequiredStatusCheck{{Context: "other"}},
 				}},
 			},
 		}
@@ -227,7 +229,8 @@ func TestS_127_3_PlannerExactOrgAndRepoCommands(t *testing.T) {
 					Context       string `json:"context"`
 					IntegrationID *int64 `json:"integration_id"`
 				} `json:"required_status_checks"`
-				Strict bool `json:"strict_required_status_checks_policy"`
+				Strict               bool  `json:"strict_required_status_checks_policy"`
+				DoNotEnforceOnCreate *bool `json:"do_not_enforce_on_create"`
 			} `json:"parameters"`
 		}
 		if err := json.Unmarshal(body.Rules[2], &reqRule); err != nil {
@@ -235,6 +238,9 @@ func TestS_127_3_PlannerExactOrgAndRepoCommands(t *testing.T) {
 		}
 		if !reqRule.Parameters.Strict {
 			t.Error("strict_required_status_checks_policy was not preserved")
+		}
+		if reqRule.Parameters.DoNotEnforceOnCreate == nil || *reqRule.Parameters.DoNotEnforceOnCreate {
+			t.Errorf("do_not_enforce_on_create = %v, want forced false", reqRule.Parameters.DoNotEnforceOnCreate)
 		}
 		if len(reqRule.Parameters.Checks) != 2 || reqRule.Parameters.Checks[0].Context != "other" || reqRule.Parameters.Checks[1].Context != "merge-checkers" || reqRule.Parameters.Checks[1].IntegrationID == nil || *reqRule.Parameters.Checks[1].IntegrationID != 555 {
 			t.Errorf("required checks = %+v", reqRule.Parameters.Checks)
@@ -308,7 +314,7 @@ func TestS_127_3_PlannerExactOrgAndRepoCommands(t *testing.T) {
 			Rules: []gh.Rule{
 				{Type: "deletion", Raw: json.RawMessage(`{"type":"deletion"}`)},
 				{Type: "non_fast_forward", Raw: json.RawMessage(`{"type":"non_fast_forward"}`)},
-				{Type: "required_status_checks", Raw: json.RawMessage(`{"parameters":{"required_status_checks":[{"context":"merge-checkers","integration_id":321}],"strict_required_status_checks_policy":false},"type":"required_status_checks"}`)},
+				{Type: "required_status_checks", Raw: json.RawMessage(`{"parameters":{"required_status_checks":[{"context":"merge-checkers","integration_id":321}],"strict_required_status_checks_policy":false,"do_not_enforce_on_create":false},"type":"required_status_checks"}`)},
 			},
 		}
 		plan, err := enforce.Build(enforce.Request{
@@ -355,7 +361,7 @@ func TestS_127_3_PlannerExactOrgAndRepoCommands(t *testing.T) {
 			Rules: []gh.Rule{
 				{Type: "deletion", Raw: json.RawMessage(`{"type":"deletion"}`)},
 				{Type: "non_fast_forward", Raw: json.RawMessage(`{"type":"non_fast_forward"}`)},
-				{Type: "required_status_checks", Raw: json.RawMessage(`{"parameters":{"required_status_checks":[{"context":"merge-checkers","integration_id":321}],"strict_required_status_checks_policy":false},"type":"required_status_checks"}`)},
+				{Type: "required_status_checks", Raw: json.RawMessage(`{"parameters":{"required_status_checks":[{"context":"merge-checkers","integration_id":321}],"strict_required_status_checks_policy":false,"do_not_enforce_on_create":false},"type":"required_status_checks"}`)},
 			},
 		}
 		plan, err := enforce.Build(enforce.Request{

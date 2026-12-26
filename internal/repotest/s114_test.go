@@ -96,7 +96,7 @@ func TestS_114_7_MirrorVerifyWatcherDoctorDocsAndIsolation(t *testing.T) {
 		"alert_webhook_secret",
 		"Slice 4 is built in #114",
 		"slice 5 (#115) is built",
-		"M4 remains Planned",
+		"M4 is In progress",
 		"blocking check none",
 		"no new dependencies",
 		"fresh security review pass",

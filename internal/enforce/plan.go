@@ -806,7 +806,6 @@ func mergeRules(existing *gh.Ruleset, appID int64) ([]json.RawMessage, error) {
 	hasDeletion := false
 	hasNonFF := false
 	var strict bool
-	var doNotEnforce *bool
 	checks := []ruleCheck{}
 	other := []json.RawMessage{}
 
@@ -821,10 +820,6 @@ func mergeRules(existing *gh.Ruleset, appID int64) ([]json.RawMessage, error) {
 				if r.RequiredChecks != nil {
 					if r.RequiredChecks.Strict {
 						strict = true
-					}
-					if r.RequiredChecks.DoNotEnforceOnCreate != nil && doNotEnforce == nil {
-						v := *r.RequiredChecks.DoNotEnforceOnCreate
-						doNotEnforce = &v
 					}
 					for _, c := range r.RequiredChecks.Checks {
 						checks = append(checks, ruleCheck{Context: c.Context, IntegrationID: cloneInt64(c.IntegrationID)})
@@ -859,10 +854,14 @@ func mergeRules(existing *gh.Ruleset, appID int64) ([]json.RawMessage, error) {
 		id := appID
 		merged = append(merged, ruleCheck{Context: CheckContext, IntegrationID: &id})
 	}
+	// The gate's own required check must be enforced on newly created branches
+	// and commits; never carry an existing do_not_enforce_on_create=true (or
+	// omitted) value forward.
+	doNotEnforce := false
 	reqParams := &ruleParams{
 		RequiredStatusChecks: merged,
 		Strict:               strict,
-		DoNotEnforceOnCreate: doNotEnforce,
+		DoNotEnforceOnCreate: &doNotEnforce,
 	}
 	requiredRule, err := marshalRule(rulesetRule{Type: "required_status_checks", Parameters: reqParams})
 	if err != nil {
@@ -1046,6 +1045,8 @@ func ruleDriftDetails(existing gh.Ruleset, appID int64) []string {
 	hasDeletion, hasNonFF := false, false
 	pinned := false
 	hasMerge := false
+	hasDNE := false
+	dne := false
 	for _, r := range existing.Rules {
 		switch r.Type {
 		case "deletion":
@@ -1054,6 +1055,10 @@ func ruleDriftDetails(existing gh.Ruleset, appID int64) []string {
 			hasNonFF = true
 		case "required_status_checks":
 			if r.RequiredChecks != nil {
+				if r.RequiredChecks.DoNotEnforceOnCreate != nil {
+					hasDNE = true
+					dne = *r.RequiredChecks.DoNotEnforceOnCreate
+				}
 				for _, c := range r.RequiredChecks.Checks {
 					if c.Context == CheckContext {
 						hasMerge = true
@@ -1062,6 +1067,9 @@ func ruleDriftDetails(existing gh.Ruleset, appID int64) []string {
 						}
 					}
 				}
+			} else if v, present := ruleDoNotEnforceOnCreate(r); present {
+				hasDNE = true
+				dne = v
 			}
 		}
 	}
@@ -1070,6 +1078,13 @@ func ruleDriftDetails(existing gh.Ruleset, appID int64) []string {
 	} else if !pinned {
 		out = append(out, fmt.Sprintf("required check merge-checkers is not pinned to App integration id %d", appID))
 	}
+	if hasMerge && (!hasDNE || dne) {
+		if dne {
+			out = append(out, "do_not_enforce_on_create is true on the gate required_status_checks rule")
+		} else {
+			out = append(out, "do_not_enforce_on_create is not explicitly false on the gate required_status_checks rule")
+		}
+	}
 	if !hasDeletion {
 		out = append(out, "deletion rule is missing")
 	}
@@ -1077,6 +1092,21 @@ func ruleDriftDetails(existing gh.Ruleset, appID int64) []string {
 		out = append(out, "non_fast_forward rule is missing")
 	}
 	return out
+}
+
+func ruleDoNotEnforceOnCreate(r gh.Rule) (bool, bool) {
+	if len(r.Raw) == 0 {
+		return false, false
+	}
+	var p struct {
+		Parameters struct {
+			DoNotEnforceOnCreate *bool `json:"do_not_enforce_on_create"`
+		} `json:"parameters"`
+	}
+	if json.Unmarshal(r.Raw, &p) != nil || p.Parameters.DoNotEnforceOnCreate == nil {
+		return false, false
+	}
+	return *p.Parameters.DoNotEnforceOnCreate, true
 }
 
 func sameStringSet(a, b []string) bool {
