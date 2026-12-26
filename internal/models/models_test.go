@@ -3,6 +3,7 @@ package models
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -129,21 +130,52 @@ func TestCostMicros(t *testing.T) {
 	}
 }
 
-func TestNewOpenAICompatibleValidation(t *testing.T) {
-	if _, err := NewOpenAICompatible("http://example.com/v1", []byte("key")); err == nil {
+func newLegacyTestClient(t *testing.T, baseURL string, key []byte) *OpenAICompatible {
+	t.Helper()
+	c, err := NewOpenAIAdapter(baseURL, "model_api_key", KeySourceFunc(func(name, baseURL string) (Secret, error) {
+		if name != "model_api_key" {
+			return Secret{}, errors.New("unknown key")
+		}
+		return NewSecret(key), nil
+	}), AdapterOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+func TestNewOpenAIAdapterValidation(t *testing.T) {
+	if _, err := NewOpenAIAdapter("http://example.com/v1", "model_api_key", testFixedKeySource("key"), AdapterOptions{}); err == nil {
 		t.Error("invalid base URL accepted")
 	}
 	key := []byte("worker-model-key")
-	c, err := NewOpenAICompatible("http://127.0.0.1:1/v1", key)
+	c, err := NewOpenAIAdapter("http://127.0.0.1:1/v1", "model_api_key", testFixedKeySource(string(key)), AdapterOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = c.Close()
+	if _, err := NewOpenAIAdapter("http://127.0.0.1:1/v1", "Bad-Name", testFixedKeySource("key"), AdapterOptions{}); err == nil {
+		t.Error("bad key name accepted")
+	}
+	if _, err := NewOpenAIAdapter("http://127.0.0.1:1/v1", "model_api_key", nil, AdapterOptions{}); err == nil {
+		t.Error("nil key source accepted")
+	}
 	for _, bad := range [][]byte{nil, {}, []byte("has space"), []byte("line\nbreak"), []byte("nul\x00")} {
-		if _, err := NewOpenAICompatible("http://127.0.0.1:1/v1", bad); err == nil {
+		c := newLegacyTestClient(t, "http://127.0.0.1:1/v1", bad)
+		if _, err := c.Generate(context.Background(), Request{Model: "m1", Prompt: "p", MaxOutputTokens: 32}); err == nil {
 			t.Errorf("bad key %q accepted", bad)
 		}
 	}
+}
+
+func testFixedKeySource(key string) KeySource {
+	return KeySourceFunc(func(name, baseURL string) (Secret, error) {
+		if name != "model_api_key" || key == "" {
+			return Secret{}, errors.New("missing key")
+		}
+		return NewSecret([]byte(key)), nil
+	})
 }
 
 func encodeChat(w http.ResponseWriter, content, finishReason string, refusal *string, usage map[string]any) {
@@ -230,10 +262,7 @@ func TestOpenAICompatibleGenerate(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client, err := NewOpenAICompatible(srv.URL+"/v1", key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	client := newLegacyTestClient(t, srv.URL+"/v1", key)
 	defer client.Close()
 	req := Request{Model: "open-weight-v1", Prompt: "prompt text", MaxOutputTokens: 512}
 	res, err := client.Generate(context.Background(), req)
@@ -328,7 +357,7 @@ func TestOpenAICompatibleGenerate(t *testing.T) {
 		http.Redirect(w, r, other.URL+"/steal", http.StatusTemporaryRedirect)
 	}))
 	defer redirect.Close()
-	rc, err := NewOpenAICompatible(redirect.URL, key)
+	rc := newLegacyTestClient(t, redirect.URL, key)
 	if err != nil {
 		t.Fatal(err)
 	}

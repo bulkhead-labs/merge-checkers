@@ -45,9 +45,14 @@ func NewAnthropic(baseURL, keyName string, source KeySource, opts AdapterOptions
 	if err := ValidateKeyName(keyName); err != nil || source == nil {
 		return nil, &Error{Code: CodeModelConfigInvalid}
 	}
+	baseURL = strings.TrimRight(baseURL, "/")
+	client, err := newSafeHTTPClient(baseURL, nil)
+	if err != nil {
+		return nil, &Error{Code: CodeModelConfigInvalid}
+	}
 	return &Anthropic{
-		baseURL:   strings.TrimRight(baseURL, "/"),
-		client:    newSafeHTTPClient(nil),
+		baseURL:   baseURL,
+		client:    client,
 		keySource: source,
 		keyName:   keyName,
 		opts:      opts.normalized(),
@@ -159,7 +164,7 @@ func (a *Anthropic) Complete(ctx context.Context, req Request) (Response, error)
 	if err != nil {
 		return Response{}, err
 	}
-	secret, err := resolveSecret(a.keySource, a.keyName, nil)
+	secret, err := resolveSecret(a.keySource, a.keyName, a.baseURL)
 	if err != nil {
 		return Response{}, err
 	}
@@ -220,7 +225,7 @@ func classifyAnthropicError(parent context.Context, err error) attemptResult {
 	}
 	code, retryable := classifyTransportFailure(parent, err)
 	switch code {
-	case CodeResponseTooLarge, CodeInputTooLarge, CodeCanceled:
+	case CodeResponseTooLarge, CodeInputTooLarge, CodeCanceled, CodeModelConfigInvalid:
 		return attemptResult{
 			resp:    Response{Kind: KindProviderError},
 			failure: &attemptFailure{code: code, legacyCode: code, isError: true},

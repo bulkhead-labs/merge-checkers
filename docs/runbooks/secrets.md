@@ -130,6 +130,44 @@ mc secrets rotate --service worker --secrets-dir secrets \
   updatekeys` (or a future explicit remove command); rotate the data key after
   changing keyslots and re-seal with the intended set.
 
+## Worker model key host bindings
+
+Every worker model key has a sealed `<key_name>_hosts` value beside it in
+`secrets/worker.sops.yaml`. The worker releases a key only for a listed exact
+`host` or `host:port`, whatever a policy's `base_url` says; an unlisted host or
+a missing binding sends no request and holds the PR with
+`model_host_not_allowed`. Enter both values with `mc secrets edit` (or seal
+them with your own SOPS tooling):
+
+```yaml
+model_api_key:        <the key>
+model_api_key_hosts:  api.deepseek.com, 127.0.0.1:8000
+```
+
+- Entries are comma-separated exact hosts. No port means 443. Loopback entries
+  (`localhost`, `127.0.0.0/8`, `::1`) must name the port. Matching is
+  case-insensitive on the canonical host and effective port parsed from the
+  policy `base_url` (https default 443, http loopback default 80).
+- Wildcards, schemes, paths, user info, trailing/leading dots, non-ASCII
+  names, metadata hostnames, link-local/unspecified/multicast addresses,
+  duplicate entries, empty entries and more than 16 entries are refused.
+- A key name ending in `_hosts` is reserved and never resolves to a key.
+- A malformed `_hosts` value makes `mc worker`, `mc eval` and
+  `mc models probe` fail before any call (the error names the `<key>_hosts`
+  secret name, never its content). A key without `_hosts` still lets the
+  worker start and run rule checks, but logs a warning naming the key and its
+  LLM checks fail closed.
+- `mc dev`, `mc play` and `mc demo` seal the loopback fake model's `host:port`
+  automatically. Real-model `mc eval` and `mc models probe` runs need a manual
+  hosts entry in the local worker SOPS file for every endpoint host and port
+  you use (for example `.mc/eval/secrets/worker.sops.yaml`), or they exit 2
+  with `model_host_not_allowed`.
+- Known limit: the binding is to a host, not a path. On a gateway serving many
+  customers from one host another customer's path still matches; prefer a
+  provider's own host.
+- When rotating a model key, update its `_hosts` value in the same edit and
+  rotate the file data key as usual.
+
 ## Recovery
 
 1. Unlock with any remaining working keyslot (boot or recovery) or the

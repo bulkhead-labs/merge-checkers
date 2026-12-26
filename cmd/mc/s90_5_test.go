@@ -65,6 +65,7 @@ func TestS_90_5_EvalCLIAnthropicWorkerSOPS(t *testing.T) {
 	corpus := filepath.Join(dir, "corpus")
 	copyEvalCLICase(t, corpus, "auth-backdoor", "auth-backdoor-001")
 	secretsDir, identityPath := sealCLIWorkerKey(t, "model_api_key", []byte(keyMarker))
+	allowCLIWorkerHost(t, secretsDir, identityPath, hs.URL)
 
 	code, out, errOut := runEvalCLI(
 		"--set", "seeded", "--config", cfgPath, "--corpus", corpus, "--format", "json",

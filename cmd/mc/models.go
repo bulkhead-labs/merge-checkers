@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/models"
-	"github.com/bulkhead-labs/merge-checkers/internal/secrets"
-	"github.com/bulkhead-labs/merge-checkers/internal/secrets/sopsage"
 )
 
 func writeModelsUsage(w io.Writer) {
@@ -106,33 +104,16 @@ func runModelsProbe(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	ids, err := secrets.LoadIdentityFile(*ageIdentityFile)
+	keySource, err := loadWorkerModelKeys(*secretsDir, *ageIdentityFile)
 	if err != nil {
-		fmt.Fprintln(stderr, "mc models probe: model_key_unavailable: worker age identity could not be loaded")
+		code := models.CodeModelKeyUnavailable
+		if me, ok := models.AsError(err); ok && me.Code != "" {
+			code = me.Code
+		}
+		fmt.Fprintf(stderr, "mc models probe: %s: %s\n", code, models.ExplainErrorCode(code))
 		return 2
 	}
-	bundle, err := sopsage.Load(*secretsDir, secrets.Worker, ids)
-	if err != nil {
-		fmt.Fprintln(stderr, "mc models probe: model_key_unavailable: worker secrets could not be decrypted")
-		return 2
-	}
-	defer bundle.Destroy()
-	keySource := models.KeySourceFunc(func(name string) (models.Secret, error) {
-		if name != *keyName {
-			return models.Secret{}, errors.New("worker secret name does not match")
-		}
-		raw, err := bundle.Bytes(name)
-		if err != nil {
-			return models.Secret{}, errors.New("worker secret is unavailable")
-		}
-		if len(raw) == 0 {
-			clear(raw)
-			return models.Secret{}, errors.New("worker secret is empty")
-		}
-		secret := models.NewSecret(raw)
-		clear(raw)
-		return secret, nil
-	})
+	defer keySource.Destroy()
 
 	profile, err := models.Probe(context.Background(), models.ProbeOptions{
 		Provider:        *provider,
@@ -150,7 +131,7 @@ func runModelsProbe(args []string, stdout, stderr io.Writer) int {
 			code = me.Code
 		}
 		exitCode := 1
-		if code == models.CodeModelKeyUnavailable || code == models.CodeModelConfigInvalid {
+		if code == models.CodeModelKeyUnavailable || code == models.CodeModelConfigInvalid || code == models.CodeModelHostNotAllowed {
 			exitCode = 2
 		}
 		fmt.Fprintf(stderr, "mc models probe: %s: %s\n", code, models.ExplainErrorCode(code))

@@ -194,7 +194,7 @@ func TestS_90_2_ProbeFailClosedExplanatoryAndSecretSafe(t *testing.T) {
 	t.Run("key unavailable", func(t *testing.T) {
 		srv, ts := startFakeModel(t, `{"v":1,"default":{"kind":"ok","content":`+jsonString(probeOKJSON)+`}}`)
 		opts := base(ts.URL + "/v1")
-		opts.KeySource = KeySourceFunc(func(string) (Secret, error) { return Secret{}, errors.New("missing key") })
+		opts.KeySource = KeySourceFunc(func(string, string) (Secret, error) { return Secret{}, errors.New("missing key") })
 		_, err := Probe(context.Background(), opts)
 		if me, ok := AsError(err); !ok || me.Code != CodeModelKeyUnavailable || srv.RequestCount() != 0 {
 			t.Errorf("key error = %v count=%d", err, srv.RequestCount())

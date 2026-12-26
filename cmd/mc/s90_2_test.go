@@ -15,8 +15,38 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/models"
 	"github.com/bulkhead-labs/merge-checkers/internal/models/fakemodel"
+	"github.com/bulkhead-labs/merge-checkers/internal/secrets"
+	"github.com/bulkhead-labs/merge-checkers/internal/secrets/sopsage"
 	"github.com/bulkhead-labs/merge-checkers/internal/secrets/sopsage/sopsagetest"
 )
+
+// setCLIWorkerSecret merges one worker secret into an existing sealed file
+// using its current recipients and the test identity.
+func setCLIWorkerSecret(t *testing.T, secretsDir, identityPath, name string, value []byte) {
+	t.Helper()
+	recipients, err := sopsage.Recipients(secretsDir, secrets.Worker)
+	if err != nil {
+		t.Fatalf("worker recipients: %v", err)
+	}
+	ids, err := secrets.LoadIdentityFile(identityPath)
+	if err != nil {
+		t.Fatalf("worker identity: %v", err)
+	}
+	sealer := sopsage.Sealer{Dir: secretsDir, Recipients: recipients, Identities: ids}
+	if err := sealer.Set(secrets.Worker, name, value); err != nil {
+		t.Fatalf("seal worker secret %s: %v", name, err)
+	}
+}
+
+// allowCLIWorkerHost seals the loopback host:port host binding for rawURL.
+func allowCLIWorkerHost(t *testing.T, secretsDir, identityPath, rawURL string) {
+	t.Helper()
+	entry, err := models.HostEntryForURL(rawURL)
+	if err != nil {
+		t.Fatalf("HostEntryForURL(%q): %v", rawURL, err)
+	}
+	setCLIWorkerSecret(t, secretsDir, identityPath, secrets.WorkerModelAPIKeyHosts, []byte(entry))
+}
 
 func runModelsCLI(args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
@@ -72,6 +102,7 @@ func TestS_90_2_ProbeFailClosedExplanatoryAndSecretSafe(t *testing.T) {
 			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"{\"ok\":\"probe-v1\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":2}}`))
 		}))
 		defer ts.Close()
+		allowCLIWorkerHost(t, secretsDir, identityPath, ts.URL)
 		code, out, errOut := runModelsCLI(probeCLIArgs(ts.URL+"/v1", "openai-compatible", "probe-model", "model_api_key", secretsDir, identityPath)...)
 		if code != 0 || errOut != "" {
 			t.Fatalf("exit=%d stderr=%q stdout=%q", code, errOut, out)
@@ -200,6 +231,7 @@ func TestS_90_2_ProbeFailClosedExplanatoryAndSecretSafe(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				_, ts := startFakeForCLI(t, tc.script)
+				allowCLIWorkerHost(t, secretsDir, identityPath, ts.URL)
 				args := probeCLIArgs(ts.URL+"/v1", "openai-compatible", "probe-model", "model_api_key", secretsDir, identityPath, "--out", tc.outPath)
 				// Replace timeout flag value.
 				for i := 0; i+1 < len(args); i++ {
@@ -238,6 +270,7 @@ func TestS_90_2_ProbeFailClosedExplanatoryAndSecretSafe(t *testing.T) {
 		}
 		// The earlier successful out file test replaces the sentinel atomically.
 		_, tsOK := startFakeForCLI(t, `{"v":1,"default":{"kind":"ok","content":"{\"ok\":\"probe-v1\"}"}}`)
+		allowCLIWorkerHost(t, secretsDir, identityPath, tsOK.URL)
 		code, out, errOut := runModelsCLI(probeCLIArgs(tsOK.URL+"/v1", "openai-compatible", "probe-model", "model_api_key", secretsDir, identityPath, "--out", outPath)...)
 		if code != 0 || out != "" || errOut != "" {
 			t.Fatalf("success out exit=%d stdout=%q stderr=%q", code, out, errOut)
@@ -283,6 +316,7 @@ func TestS_90_2_ProbeCLIAndStoredProfile(t *testing.T) {
 
 	t.Run("anthropic probe and strict profile shape", func(t *testing.T) {
 		_, ts := startFakeForCLI(t, `{"v":1,"default":{"kind":"ok","content":"{\"ok\":\"probe-v1\"}","usage":{"prompt_tokens":3,"completion_tokens":1}}}`)
+		allowCLIWorkerHost(t, secretsDir, identityPath, ts.URL)
 		code, out, errOut := runModelsCLI(probeCLIArgs(ts.URL, "anthropic", "claude-test", "model_api_key", secretsDir, identityPath)...)
 		if code != 0 || errOut != "" {
 			t.Fatalf("anthropic probe exit=%d stderr=%q stdout=%q", code, errOut, out)
@@ -315,6 +349,7 @@ func TestS_90_2_ProbeCLIAndStoredProfile(t *testing.T) {
 
 	t.Run("out write errors exit 2", func(t *testing.T) {
 		_, ts := startFakeForCLI(t, `{"v":1,"default":{"kind":"ok","content":"{\"ok\":\"probe-v1\"}"}}`)
+		allowCLIWorkerHost(t, secretsDir, identityPath, ts.URL)
 		missingDir := filepath.Join(t.TempDir(), "does-not-exist", "profile.json")
 		code, out, errOut := runModelsCLI(probeCLIArgs(ts.URL+"/v1", "openai-compatible", "probe-model", "model_api_key", secretsDir, identityPath, "--out", missingDir)...)
 		if code != 2 || out != "" || !strings.Contains(errOut, "model_config_invalid") {

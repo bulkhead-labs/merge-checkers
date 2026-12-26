@@ -501,8 +501,11 @@ Runner retry and accounting rules:
   `timeout`, `missing_usage`, `invalid_usage`, `refusal`,
   `response_too_large`, `canceled`);
   newer seam failures map to their stable M3 code (`input_too_large`,
-  `input_invalid`, `model_key_unavailable`, `model_config_invalid`,
-  `model_error`) and never pass. Every response carrying usage (including
+  `input_invalid`, `model_key_unavailable`, `model_host_not_allowed`,
+  `model_config_invalid`, `model_error`) and never pass. Real-mode preflight
+  also checks every selected model's worker key host binding before the first
+  call: a missing/wrong/malformed binding or reserved `_hosts` key name exits
+  2 with no report and no model call. Every response carrying usage (including
   refusals and retryable failures) adds
   `cost_micros = ceil((prompt_tokens * input_micros_per_mtok +
   completion_tokens * output_micros_per_mtok) / 1_000_000)` using the shared

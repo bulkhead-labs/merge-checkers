@@ -1,10 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,9 +19,13 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/flow"
 	"github.com/bulkhead-labs/merge-checkers/internal/flow/checkrun"
+	"github.com/bulkhead-labs/merge-checkers/internal/models"
 	"github.com/bulkhead-labs/merge-checkers/internal/pgtest"
 	"github.com/bulkhead-labs/merge-checkers/internal/proposals"
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
+	"github.com/bulkhead-labs/merge-checkers/internal/secrets"
+	"github.com/bulkhead-labs/merge-checkers/internal/secrets/sopsage/sopsagetest"
+	"github.com/bulkhead-labs/merge-checkers/internal/settings"
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
 )
 
@@ -220,4 +230,350 @@ func TestS_199_2_ServeRescuerHonorsCheckRunSevenMinuteTimeout(t *testing.T) {
 			}
 		}
 	}
+}
+
+func sealWorkerKeyOnly(t *testing.T, name string, value []byte) (string, string) {
+	t.Helper()
+	id := sopsagetest.NewIdentity(t)
+	dir := filepath.Join(t.TempDir(), "secrets")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sopsagetest.Seal(t, dir, secrets.Worker, name, value, id)
+	return dir, id.Path
+}
+
+func TestS_199_5_WorkerModelKeyLoaderAndWorkerWarnings(t *testing.T) {
+	const keyMarker = "s199-worker-key-MARKER"
+	_, ts := startFakeForCLI(t, `{"v":1,"default":{"kind":"ok","content":"{\"ok\":\"probe-v1\"}"}}`)
+
+	t.Run("allowed and denied hosts", func(t *testing.T) {
+		dir, idPath := sealCLIWorkerKey(t, secrets.WorkerModelAPIKey, []byte(keyMarker))
+		allowCLIWorkerHost(t, dir, idPath, ts.URL)
+		src, err := loadWorkerModelKeys(dir, idPath)
+		if err != nil {
+			t.Fatalf("loadWorkerModelKeys: %v", err)
+		}
+		defer src.Destroy()
+		if missing := src.MissingHostBindings(); len(missing) != 0 {
+			t.Errorf("missing bindings = %v", missing)
+		}
+		sec, err := src.Key(secrets.WorkerModelAPIKey, ts.URL+"/v1")
+		if err != nil || sec.IsEmpty() {
+			t.Fatalf("allowed Key: %v", err)
+		}
+		if strings.Contains(sec.String(), keyMarker) {
+			t.Error("secret formatting leaked key")
+		}
+		sec.Clear()
+		if _, err := src.Key(secrets.WorkerModelAPIKey, "https://attacker.invalid/v1"); err == nil {
+			t.Error("unlisted host released key")
+		} else if me, ok := models.AsError(err); !ok || me.Code != models.CodeModelHostNotAllowed {
+			t.Errorf("unlisted host error = %v", err)
+		}
+		// Reserved `_hosts` name never resolves to the host list as a key.
+		if _, err := src.Key(secrets.WorkerModelAPIKeyHosts, ts.URL+"/v1"); err == nil {
+			t.Error("reserved _hosts key name resolved")
+		} else if strings.Contains(err.Error(), "127.0.0.1") || strings.Contains(err.Error(), keyMarker) {
+			t.Errorf("reserved name error leaked content: %v", err)
+		}
+	})
+
+	t.Run("key without hosts warns with key name and starts", func(t *testing.T) {
+		dir, idPath := sealWorkerKeyOnly(t, secrets.WorkerModelAPIKey, []byte(keyMarker))
+		src, err := loadWorkerModelKeys(dir, idPath)
+		if err != nil {
+			t.Fatalf("loadWorkerModelKeys: %v", err)
+		}
+		defer src.Destroy()
+		missing := src.MissingHostBindings()
+		if len(missing) != 1 || missing[0] != secrets.WorkerModelAPIKey {
+			t.Fatalf("missing bindings = %v", missing)
+		}
+		var buf bytes.Buffer
+		writeMissingHostBindingWarnings(&buf, missing)
+		warn := buf.String()
+		if !strings.Contains(warn, "warning") || !strings.Contains(warn, secrets.WorkerModelAPIKey) ||
+			!strings.Contains(warn, secrets.WorkerModelAPIKeyHosts) {
+			t.Errorf("warning = %q", warn)
+		}
+		if strings.Contains(warn, keyMarker) {
+			t.Errorf("warning leaked key material: %q", warn)
+		}
+		if _, err := src.Key(secrets.WorkerModelAPIKey, ts.URL+"/v1"); err == nil {
+			t.Error("key without binding released")
+		} else if me, ok := models.AsError(err); !ok || me.Code != models.CodeModelHostNotAllowed {
+			t.Errorf("missing binding error = %v, want model_host_not_allowed", err)
+		}
+	})
+
+	t.Run("malformed binding fails load without leaking content", func(t *testing.T) {
+		const badMarker = "bad-host-marker-MUST-NOT-LEAK.example"
+		dir, idPath := sealCLIWorkerKey(t, secrets.WorkerModelAPIKey, []byte(keyMarker))
+		setCLIWorkerSecret(t, dir, idPath, secrets.WorkerModelAPIKeyHosts, []byte("https://"+badMarker+"/v1"))
+		_, err := loadWorkerModelKeys(dir, idPath)
+		if err == nil {
+			t.Fatal("malformed host binding loaded")
+		}
+		if me, ok := models.AsError(err); !ok || me.Code != models.CodeModelConfigInvalid {
+			t.Errorf("malformed binding error = %v, want model_config_invalid", err)
+		}
+		if !strings.Contains(err.Error(), secrets.WorkerModelAPIKeyHosts) {
+			t.Errorf("malformed binding error did not name the binding value: %v", err)
+		}
+		if strings.Contains(err.Error(), badMarker) || strings.Contains(err.Error(), keyMarker) {
+			t.Errorf("malformed binding error leaked content: %v", err)
+		}
+	})
+
+	t.Run("worker refuses malformed binding at start", func(t *testing.T) {
+		const badMarker = "startup-malformed-marker.example"
+		dir, idPath := sealCLIWorkerKey(t, secrets.WorkerModelAPIKey, []byte(keyMarker))
+		setCLIWorkerSecret(t, dir, idPath, secrets.WorkerModelAPIKeyHosts, []byte("https://"+badMarker+"/v1"))
+		t.Setenv(settings.EnvDatabaseURL, "postgres://unused")
+		t.Setenv(settings.EnvSecretsDir, dir)
+		t.Setenv(settings.EnvAgeIdentityFile, idPath)
+		var out, errOut bytes.Buffer
+		if code := runWorker(nil, &out, &errOut); code != 1 {
+			t.Fatalf("worker exit = %d, want 1", code)
+		}
+		text := errOut.String()
+		if !strings.Contains(text, secrets.WorkerModelAPIKeyHosts) {
+			t.Errorf("worker start error did not name binding value: %q", text)
+		}
+		if strings.Contains(text, badMarker) || strings.Contains(text, keyMarker) {
+			t.Errorf("worker start error leaked content: %q", text)
+		}
+	})
+
+	t.Run("workerKeySource no settings stays fail-closed", func(t *testing.T) {
+		src, err := workerKeySource(settings.Settings{})
+		if err != nil || src == nil {
+			t.Fatalf("workerKeySource: %v", err)
+		}
+		defer src.Destroy()
+		if _, err := src.Key(secrets.WorkerModelAPIKey, ts.URL+"/v1"); err == nil {
+			t.Error("unconfigured key source released a key")
+		} else if me, ok := models.AsError(err); !ok || me.Code != models.CodeModelKeyUnavailable {
+			t.Errorf("unconfigured error = %v, want model_key_unavailable", err)
+		}
+	})
+}
+
+func TestS_199_5_ProbeCLIHostBindingRefusals(t *testing.T) {
+	const keyMarker = "s199-probe-key-MARKER"
+	sc, _ := startFakeForCLI(t, `{"v":1,"default":{"kind":"ok","content":"{\"ok\":\"probe-v1\"}"}}`)
+	var calls atomic.Int64
+	gate := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		sc.Handler().ServeHTTP(w, r)
+	}))
+	defer gate.Close()
+
+	t.Run("allowed host succeeds", func(t *testing.T) {
+		dir, idPath := sealCLIWorkerKey(t, secrets.WorkerModelAPIKey, []byte(keyMarker))
+		allowCLIWorkerHost(t, dir, idPath, gate.URL)
+		before := calls.Load()
+		code, out, errOut := runModelsCLI(probeCLIArgs(gate.URL+"/v1", "openai-compatible", "probe-model", secrets.WorkerModelAPIKey, dir, idPath)...)
+		if code != 0 || errOut != "" {
+			t.Fatalf("exit=%d stderr=%q stdout=%q", code, errOut, out)
+		}
+		if calls.Load() <= before {
+			t.Error("allowed probe made no request")
+		}
+	})
+
+	t.Run("wrong host, missing binding, malformed and reserved name exit 2 before call", func(t *testing.T) {
+		other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			t.Error("unlisted server was called")
+		}))
+		defer other.Close()
+		cases := []struct {
+			name     string
+			seal     func(t *testing.T, dir, idPath string)
+			keyName  string
+			wantCode string
+			noLeak   string
+		}{
+			{
+				name: "wrong host",
+				seal: func(t *testing.T, dir, idPath string) {
+					allowCLIWorkerHost(t, dir, idPath, other.URL)
+				},
+				keyName:  secrets.WorkerModelAPIKey,
+				wantCode: models.CodeModelHostNotAllowed,
+				noLeak:   strings.TrimPrefix(other.URL, "http://"),
+			},
+			{
+				name:     "missing binding",
+				seal:     func(t *testing.T, dir, idPath string) {},
+				keyName:  secrets.WorkerModelAPIKey,
+				wantCode: models.CodeModelHostNotAllowed,
+			},
+			{
+				name: "malformed binding",
+				seal: func(t *testing.T, dir, idPath string) {
+					setCLIWorkerSecret(t, dir, idPath, secrets.WorkerModelAPIKeyHosts, []byte("https://malformed-marker.example/v1"))
+				},
+				keyName:  secrets.WorkerModelAPIKey,
+				wantCode: models.CodeModelConfigInvalid,
+				noLeak:   "malformed-marker.example",
+			},
+			{
+				name: "reserved hosts name as key name",
+				seal: func(t *testing.T, dir, idPath string) {
+					allowCLIWorkerHost(t, dir, idPath, gate.URL)
+				},
+				keyName:  secrets.WorkerModelAPIKeyHosts,
+				wantCode: models.CodeModelConfigInvalid,
+				noLeak:   strings.TrimPrefix(gate.URL, "http://"),
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var before int64 = calls.Load()
+				dir, idPath := sealCLIWorkerKey(t, secrets.WorkerModelAPIKey, []byte(keyMarker))
+				tc.seal(t, dir, idPath)
+				code, out, errOut := runModelsCLI(probeCLIArgs(gate.URL+"/v1", "openai-compatible", "probe-model", tc.keyName, dir, idPath)...)
+				if code != 2 || out != "" || !strings.Contains(errOut, tc.wantCode) {
+					t.Fatalf("exit=%d stdout=%q stderr=%q, want exit 2 %s", code, out, errOut, tc.wantCode)
+				}
+				if calls.Load() != before {
+					t.Errorf("refused probe made %d calls", calls.Load()-before)
+				}
+				if strings.Contains(errOut, keyMarker) || (tc.noLeak != "" && strings.Contains(errOut, tc.noLeak)) {
+					t.Errorf("refusal leaked content: %q", errOut)
+				}
+			})
+		}
+	})
+}
+
+func TestS_199_6_EvalCLIHostBindingRefusals(t *testing.T) {
+	const keyMarker = "s199-eval-key-MARKER"
+	newEvalCase := func(t *testing.T, baseURL string) (cfgPath, corpus string) {
+		t.Helper()
+		dir := t.TempDir()
+		cfgPath = writeEvalCLIConfig(t, dir, "real", map[string]any{
+			"provider":          "openai-compatible",
+			"model":             "open-weight-v1",
+			"base_url":          baseURL,
+			"api_key_name":      "model_api_key",
+			"price":             map[string]any{"input_micros_per_mtok": 1000, "output_micros_per_mtok": 2000},
+			"max_output_tokens": 512,
+		})
+		corpus = filepath.Join(dir, "corpus")
+		copyEvalCLICase(t, corpus, "auth-backdoor", "auth-backdoor-001")
+		return cfgPath, corpus
+	}
+	runEval := func(t *testing.T, cfgPath, corpus, secretsDir, identityPath string) (int, string, string) {
+		t.Helper()
+		return runEvalCLI("--set", "seeded", "--config", cfgPath, "--corpus", corpus,
+			"--format", "json", "--secrets-dir", secretsDir, "--age-identity-file", identityPath,
+			"--max-model-calls", "5", "--max-cost-micros", "1000000",
+			"--rate-limit-rpm", "600000", "--call-timeout", "5")
+	}
+
+	t.Run("allowed host succeeds", func(t *testing.T) {
+		srv := newCLIModelServer(t, func(call int, w http.ResponseWriter, r *http.Request) {
+			writeCLIChat(w, `{"verdict":"deny","findings":[]}`, "stop", map[string]any{"prompt_tokens": 10, "completion_tokens": 5})
+		})
+		cfgPath, corpus := newEvalCase(t, srv.baseURL)
+		dir, idPath := sealCLIWorkerKey(t, secrets.WorkerModelAPIKey, []byte(keyMarker))
+		allowCLIWorkerHost(t, dir, idPath, srv.baseURL)
+		code, out, errOut := runEval(t, cfgPath, corpus, dir, idPath)
+		if code != 0 || errOut != "" {
+			t.Fatalf("exit=%d stderr=%q stdout=%q", code, errOut, out)
+		}
+		if srv.count() != 1 {
+			t.Errorf("calls = %d, want 1", srv.count())
+		}
+	})
+
+	t.Run("wrong host missing malformed and reserved name exit 2 before call", func(t *testing.T) {
+		var calls atomic.Int64
+		srv := newCLIModelServer(t, func(call int, w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			writeCLIChat(w, `{"verdict":"deny","findings":[]}`, "stop", map[string]any{"prompt_tokens": 10, "completion_tokens": 5})
+		})
+		other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			t.Error("unlisted eval server called")
+		}))
+		defer other.Close()
+		cfgPath, corpus := newEvalCase(t, srv.baseURL)
+
+		// Reserved key name config.
+		reservedDir := t.TempDir()
+		reservedCfg := writeEvalCLIConfig(t, reservedDir, "real", map[string]any{
+			"provider":          "openai-compatible",
+			"model":             "open-weight-v1",
+			"base_url":          srv.baseURL,
+			"api_key_name":      "model_api_key_hosts",
+			"price":             map[string]any{"input_micros_per_mtok": 1000, "output_micros_per_mtok": 2000},
+			"max_output_tokens": 512,
+		})
+		reservedCorpus := filepath.Join(reservedDir, "corpus")
+		copyEvalCLICase(t, reservedCorpus, "auth-backdoor", "auth-backdoor-001")
+
+		cases := []struct {
+			name     string
+			seal     func(t *testing.T, dir, idPath string)
+			cfg      string
+			corpus   string
+			wantCode string
+			noLeak   string
+		}{
+			{
+				name: "wrong host",
+				seal: func(t *testing.T, dir, idPath string) {
+					allowCLIWorkerHost(t, dir, idPath, other.URL)
+				},
+				cfg: cfgPath, corpus: corpus,
+				wantCode: models.CodeModelHostNotAllowed,
+				noLeak:   strings.TrimPrefix(other.URL, "http://"),
+			},
+			{
+				name:     "missing binding",
+				seal:     func(t *testing.T, dir, idPath string) {},
+				cfg:      cfgPath,
+				corpus:   corpus,
+				wantCode: models.CodeModelHostNotAllowed,
+			},
+			{
+				name: "malformed binding",
+				seal: func(t *testing.T, dir, idPath string) {
+					setCLIWorkerSecret(t, dir, idPath, secrets.WorkerModelAPIKeyHosts, []byte("https://malformed-eval-marker.example/v1"))
+				},
+				cfg: cfgPath, corpus: corpus,
+				wantCode: models.CodeModelConfigInvalid,
+				noLeak:   "malformed-eval-marker.example",
+			},
+			{
+				name: "reserved hosts name as key name",
+				seal: func(t *testing.T, dir, idPath string) {
+					allowCLIWorkerHost(t, dir, idPath, srv.baseURL)
+				},
+				cfg: reservedCfg, corpus: reservedCorpus,
+				wantCode: "model_api_key_hosts",
+				noLeak:   strings.TrimPrefix(srv.baseURL, "http://"),
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				before := calls.Load()
+				dir, idPath := sealCLIWorkerKey(t, secrets.WorkerModelAPIKey, []byte(keyMarker))
+				tc.seal(t, dir, idPath)
+				code, out, errOut := runEval(t, tc.cfg, tc.corpus, dir, idPath)
+				if code != 2 || out != "" || !strings.Contains(errOut, tc.wantCode) {
+					t.Fatalf("exit=%d stdout=%q stderr=%q, want exit 2 %s", code, out, errOut, tc.wantCode)
+				}
+				if calls.Load() != before {
+					t.Errorf("refused eval made %d calls", calls.Load()-before)
+				}
+				if strings.Contains(errOut, keyMarker) || (tc.noLeak != "" && strings.Contains(errOut, tc.noLeak)) {
+					t.Errorf("refusal leaked content: %q", errOut)
+				}
+			})
+		}
+	})
 }

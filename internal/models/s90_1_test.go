@@ -21,7 +21,7 @@ import (
 const testAdapterKey = "worker-model-key-123"
 
 func testKeySource(name string) KeySource {
-	return KeySourceFunc(func(got string) (Secret, error) {
+	return KeySourceFunc(func(got, baseURL string) (Secret, error) {
 		if got != name {
 			return Secret{}, errors.New("unknown key")
 		}
@@ -331,7 +331,7 @@ func TestS_90_1_OpenAICompatibleAdapter(t *testing.T) {
 			http.Error(w, "provider-body-secret-value", http.StatusInternalServerError)
 		}))
 		defer ts.Close()
-		a, err := NewOpenAIAdapter(ts.URL+"/v1", "model_api_key", KeySourceFunc(func(string) (Secret, error) {
+		a, err := NewOpenAIAdapter(ts.URL+"/v1", "model_api_key", KeySourceFunc(func(string, string) (Secret, error) {
 			return NewSecret([]byte(key)), nil
 		}), fastRetryOpts())
 		if err != nil {
@@ -359,7 +359,7 @@ func TestS_90_1_OpenAICompatibleAdapter(t *testing.T) {
 
 	t.Run("missing key fails closed without request", func(t *testing.T) {
 		srv, ts := startFakeModel(t, `{"v":1,"default":{"verdict":"deny"}}`)
-		a, err := NewOpenAIAdapter(ts.URL+"/v1", "model_api_key", KeySourceFunc(func(string) (Secret, error) {
+		a, err := NewOpenAIAdapter(ts.URL+"/v1", "model_api_key", KeySourceFunc(func(string, string) (Secret, error) {
 			return Secret{}, errors.New("missing key")
 		}), AdapterOptions{})
 		if err != nil {
@@ -384,11 +384,7 @@ func TestS_90_1_OpenAICompatibleAdapter(t *testing.T) {
 		}))
 		defer ts.Close()
 		a := newTestOpenAIAdapter(t, ts.URL+"/v1", fastRetryOpts())
-		legacy, err := NewOpenAICompatible(ts.URL+"/v1", []byte(testAdapterKey))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer legacy.Close()
+		legacy := newLegacyTestClient(t, ts.URL+"/v1", []byte(testAdapterKey))
 		req := Request{Model: "m1", Prompt: "p", MaxOutputTokens: 32}
 		genResp, err := legacy.Generate(context.Background(), req)
 		if err != nil {
@@ -415,11 +411,7 @@ func TestS_90_1_OpenAICompatibleAdapter(t *testing.T) {
 			_, _ = w.Write([]byte(`{"usage":{"prompt_tokens":3,"completion_tokens":1},"choices":[{"message":{"content":123},"finish_reason":"stop"}]}`))
 		}))
 		defer ts.Close()
-		legacy, err := NewOpenAICompatible(ts.URL+"/v1", []byte(testAdapterKey))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer legacy.Close()
+		legacy := newLegacyTestClient(t, ts.URL+"/v1", []byte(testAdapterKey))
 		resp, err := legacy.Generate(context.Background(), Request{Model: "m1", Prompt: "p", MaxOutputTokens: 32})
 		if err != nil || resp.Kind != KindProviderError || resp.Usage.PromptTokens != 3 {
 			t.Errorf("response = %+v err=%v", resp, err)
@@ -457,11 +449,7 @@ func TestS_90_1_OpenAICompatibleAdapter(t *testing.T) {
 					_, _ = w.Write([]byte(tc.body))
 				}))
 				defer ts.Close()
-				legacy, err := NewOpenAICompatible(ts.URL+"/v1", []byte(testAdapterKey))
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer legacy.Close()
+				legacy := newLegacyTestClient(t, ts.URL+"/v1", []byte(testAdapterKey))
 				genResp, err := legacy.Generate(context.Background(), Request{Model: "m1", Prompt: "p", MaxOutputTokens: 32})
 				if err != nil {
 					t.Fatalf("legacy Generate: %v", err)
@@ -506,11 +494,7 @@ func TestS_90_1_OpenAICompatibleAdapter(t *testing.T) {
 		if me, ok := AsError(err); !ok || me.Code != CodeInputTooLarge {
 			t.Fatalf("oversized prompt error = %v", err)
 		}
-		legacy, err := NewOpenAICompatible(ts.URL+"/v1", []byte(testAdapterKey))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer legacy.Close()
+		legacy := newLegacyTestClient(t, ts.URL+"/v1", []byte(testAdapterKey))
 		_, err = legacy.Generate(context.Background(), Request{Model: "m1", Prompt: strings.Repeat("a", MaxPromptBytes+1), MaxOutputTokens: 32})
 		if me, ok := AsError(err); !ok || me.Code != CodeInputTooLarge {
 			t.Fatalf("legacy oversized prompt error = %v", err)
@@ -567,7 +551,10 @@ func TestS_90_1_OpenAICompatibleTransportSafety(t *testing.T) {
 	}
 
 	// Transport config: no proxy env, TLS verification on, TLS >= 1.2, redirects rejected.
-	client := newSafeHTTPClient(nil)
+	client, clientErr := newSafeHTTPClient("https://api.example.com/v1", nil)
+	if clientErr != nil {
+		t.Fatal(clientErr)
+	}
 	safe, ok := client.Transport.(*safeRoundTripper)
 	if !ok {
 		t.Fatal("client transport is not safeRoundTripper")
@@ -857,7 +844,7 @@ func TestS_90_1_AnthropicAdapter(t *testing.T) {
 			_, _ = w.Write([]byte(`{"type":"error","error":{"type":"api_error","message":"provider-body-secret-anthropic"}}`))
 		}))
 		defer ts.Close()
-		a, err := NewAnthropic(ts.URL, "model_api_key", KeySourceFunc(func(string) (Secret, error) {
+		a, err := NewAnthropic(ts.URL, "model_api_key", KeySourceFunc(func(string, string) (Secret, error) {
 			return NewSecret([]byte(key)), nil
 		}), fastRetryOpts())
 		if err != nil {
@@ -885,7 +872,7 @@ func TestS_90_1_AnthropicAdapter(t *testing.T) {
 
 	t.Run("missing key and invalid tier", func(t *testing.T) {
 		srv, ts := startFakeModel(t, `{"v":1,"default":{"verdict":"deny"}}`)
-		a, err := NewAnthropic(ts.URL, "model_api_key", KeySourceFunc(func(string) (Secret, error) {
+		a, err := NewAnthropic(ts.URL, "model_api_key", KeySourceFunc(func(string, string) (Secret, error) {
 			return Secret{}, errors.New("missing")
 		}), AdapterOptions{})
 		if err != nil {

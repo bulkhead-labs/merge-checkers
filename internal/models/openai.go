@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 )
 
 // OpenAICompatible is the OpenAI-compatible chat-completions adapter. It sends
@@ -22,35 +23,17 @@ import (
 type OpenAICompatible struct {
 	baseURL string
 	client  *http.Client
-
-	apiKey []byte // legacy fixed key copy; cleared on Close
-	opts   AdapterOptions
+	opts    AdapterOptions
+	closed  atomic.Bool
 
 	keySource KeySource
 	keyName   string
 }
 
-// NewOpenAICompatible constructs the legacy #71 client for baseURL with
-// apiKey. The key is copied; the caller should clear its own copy and call
-// Close when done. baseURL must pass ValidateBaseURL and apiKey must be
-// non-empty visible printable ASCII. Errors never include the key.
-func NewOpenAICompatible(baseURL string, apiKey []byte) (*OpenAICompatible, error) {
-	if err := ValidateBaseURL(baseURL); err != nil {
-		return nil, &Error{Code: CodeInvalidBaseURL}
-	}
-	if !validateKeyBytes(apiKey) {
-		return nil, &Error{Code: CodeInvalidAPIKey}
-	}
-	return &OpenAICompatible{
-		baseURL: strings.TrimRight(baseURL, "/"),
-		client:  newSafeHTTPClient(nil),
-		apiKey:  append([]byte(nil), apiKey...),
-		opts:    AdapterOptions{}.normalized(),
-	}, nil
-}
-
 // NewOpenAIAdapter constructs the M3 adapter. Keys are resolved through
-// source using keyName; no key is stored in the adapter between calls.
+// source using keyName and baseURL; no key is stored in the adapter between
+// calls. The transport refuses any request whose scheme, host or port differs
+// from baseURL.
 func NewOpenAIAdapter(baseURL, keyName string, source KeySource, opts AdapterOptions) (*OpenAICompatible, error) {
 	if err := ValidateBaseURL(baseURL); err != nil {
 		return nil, &Error{Code: CodeModelConfigInvalid}
@@ -58,23 +41,26 @@ func NewOpenAIAdapter(baseURL, keyName string, source KeySource, opts AdapterOpt
 	if err := ValidateKeyName(keyName); err != nil || source == nil {
 		return nil, &Error{Code: CodeModelConfigInvalid}
 	}
+	baseURL = strings.TrimRight(baseURL, "/")
+	client, err := newSafeHTTPClient(baseURL, nil)
+	if err != nil {
+		return nil, &Error{Code: CodeModelConfigInvalid}
+	}
 	return &OpenAICompatible{
-		baseURL:   strings.TrimRight(baseURL, "/"),
-		client:    newSafeHTTPClient(nil),
+		baseURL:   baseURL,
+		client:    client,
 		opts:      opts.normalized(),
 		keySource: source,
 		keyName:   keyName,
 	}, nil
 }
 
-// Close clears any legacy in-memory key copy and closes idle connections. It
-// is safe to call more than once.
+// Close closes idle connections. It is safe to call more than once.
 func (c *OpenAICompatible) Close() error {
 	if c == nil {
 		return nil
 	}
-	clear(c.apiKey)
-	c.apiKey = nil
+	c.closed.Store(true)
 	if c.client != nil {
 		c.client.CloseIdleConnections()
 	}
@@ -473,7 +459,7 @@ func (c *OpenAICompatible) Generate(ctx context.Context, req Request) (Response,
 		}
 		return Response{}, &Error{Code: CodeCanceled}
 	}
-	if c == nil || len(c.apiKey) == 0 {
+	if c == nil || c.keySource == nil || c.closed.Load() {
 		return Response{}, &Error{Code: CodeInvalidAPIKey}
 	}
 	body, _, err := buildChatRequest(req, true)
@@ -485,7 +471,14 @@ func (c *OpenAICompatible) Generate(ctx context.Context, req Request) (Response,
 		return Response{}, &Error{Code: CodeInvalidRequest}
 	}
 	defer clear(body)
-	secret := NewSecret(c.apiKey)
+	secret, err := resolveSecret(c.keySource, c.keyName, c.baseURL)
+	if err != nil {
+		var me *Error
+		if errors.As(err, &me) && me.Code != "" {
+			return Response{}, me
+		}
+		return Response{}, &Error{Code: CodeModelKeyUnavailable}
+	}
 	defer secret.Clear()
 	result := c.doChatAttempt(ctx, req, secret, body, false)
 	if result.failure == nil {
@@ -534,6 +527,9 @@ func attemptFromResponse(resp Response, code string, retryable bool, status int)
 // 403/404, refusals, oversized responses, invalid usage or configuration
 // errors.
 func (c *OpenAICompatible) Complete(ctx context.Context, req Request) (Response, error) {
+	if c == nil || c.closed.Load() {
+		return Response{}, &Error{Code: CodeModelConfigInvalid}
+	}
 	body, tier, err := buildChatRequest(req, false)
 	if err != nil {
 		var me *Error
@@ -543,12 +539,7 @@ func (c *OpenAICompatible) Complete(ctx context.Context, req Request) (Response,
 		return Response{}, &Error{Code: CodeModelConfigInvalid}
 	}
 	defer clear(body)
-	var secret Secret
-	if c.keySource != nil {
-		secret, err = resolveSecret(c.keySource, c.keyName, nil)
-	} else {
-		secret, err = resolveSecret(nil, "", c.apiKey)
-	}
+	secret, err := resolveSecret(c.keySource, c.keyName, c.baseURL)
 	if err != nil {
 		var me *Error
 		if errors.As(err, &me) && me.Code != "" {

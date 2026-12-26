@@ -30,6 +30,10 @@ type ProvisionRequest struct {
 	// AppPort is the pre-allocated loopback port serve will listen on when the
 	// serve role runs, so the serve hook knows the localhost origin.
 	AppPort int
+	// ModelURL is the loopback URL of the dev fake model when the worker role
+	// runs. The worker secrets hook seals its host:port as the model key host
+	// binding.
+	ModelURL string
 }
 
 // AfterServeRequest is passed to the injected AfterServe hook once serve is
@@ -386,6 +390,10 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 		started = append(started, mc)
 		modelInfo = &ServiceInfo{URL: mc.ready.URL}
 	}
+	modelURL := ""
+	if modelInfo != nil {
+		modelURL = modelInfo.URL
+	}
 
 	var appID string
 	if hasRole(roles, "signer") {
@@ -397,6 +405,7 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 			StackDir:     stackDir,
 			GhfakeAPIURL: gh.ready.APIURL,
 			ControlToken: token,
+			ModelURL:     modelURL,
 		})
 		if err != nil {
 			token = ""
@@ -417,6 +426,7 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 			GhfakeAPIURL: gh.ready.APIURL,
 			ControlToken: token,
 			AppID:        appID,
+			ModelURL:     modelURL,
 		}); err != nil {
 			token = ""
 			return fmt.Errorf("provision worker secrets: %w", err)
@@ -430,6 +440,7 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 			ControlToken: token,
 			AppID:        appID,
 			AppPort:      appPort,
+			ModelURL:     modelURL,
 		}); err != nil {
 			token = ""
 			return fmt.Errorf("provision serve secrets: %w", err)

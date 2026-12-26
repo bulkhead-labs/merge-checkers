@@ -667,7 +667,7 @@ func TestS_148_A2_SecretsCommands(t *testing.T) {
 
 func TestS_148_A4_DevAgeKeyFilePathUnchanged(t *testing.T) {
 	stackDir := t.TempDir()
-	req := devstack.ProvisionRequest{StackDir: stackDir}
+	req := devstack.ProvisionRequest{StackDir: stackDir, ModelURL: "http://127.0.0.1:18080"}
 	if err := provisionDevWorkerSecret(context.Background(), req); err != nil {
 		t.Fatalf("provisionDevWorkerSecret: %v", err)
 	}
@@ -700,6 +700,13 @@ func TestS_148_A4_DevAgeKeyFilePathUnchanged(t *testing.T) {
 		if sopsage.ValidateKeyslotSet(recipients) == nil {
 			t.Errorf("dev %s single keyslot unexpectedly passed the init two-keyslot rule", tc.svc)
 		}
+	}
+	workerIDs, err := secrets.LoadIdentityFile(filepath.Join(stackDir, "keys", "worker.agekey"))
+	if err != nil {
+		t.Fatalf("dev worker identity: %v", err)
+	}
+	if got := s148LoadValue(t, secretsDir, secrets.Worker, secrets.WorkerModelAPIKeyHosts, workerIDs); got != "127.0.0.1:18080" {
+		t.Errorf("dev worker model key hosts = %q, want loopback host:port binding", got)
 	}
 	// The dev files keep only the age key files in keys/.
 	entries, err := os.ReadDir(filepath.Join(stackDir, "keys"))

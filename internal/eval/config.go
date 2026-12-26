@@ -162,6 +162,31 @@ func (c *Config) SelectedRealAPIKeyNames() []string {
 	return names
 }
 
+// SelectedRealModels returns the sorted selected real-model entries by model
+// name (deduplicated), for key/host binding preflight.
+func (c *Config) SelectedRealModels() []ModelConfig {
+	if c == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var modelsOut []ModelConfig
+	for _, ch := range c.Checks {
+		if ch.Kind != CheckKindLLM {
+			continue
+		}
+		mc, ok := c.Models[ch.ModelRef]
+		if !ok || !isRealModelProvider(mc.Provider) || mc.APIKeyName == "" {
+			continue
+		}
+		if !seen[mc.Name] {
+			seen[mc.Name] = true
+			modelsOut = append(modelsOut, mc)
+		}
+	}
+	sort.Slice(modelsOut, func(i, j int) bool { return modelsOut[i].Name < modelsOut[j].Name })
+	return modelsOut
+}
+
 // SelectedRealCheckCount returns how many selected LLM checks use a real
 // model provider.
 func (c *Config) SelectedRealCheckCount() int {

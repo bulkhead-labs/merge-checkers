@@ -10,8 +10,7 @@ import (
 	"time"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/eval"
-	"github.com/bulkhead-labs/merge-checkers/internal/secrets"
-	"github.com/bulkhead-labs/merge-checkers/internal/secrets/sopsage"
+	"github.com/bulkhead-labs/merge-checkers/internal/models"
 )
 
 func writeEvalUsage(w io.Writer) {
@@ -221,18 +220,22 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 
 	var opts eval.Options
 	if realMode {
-		keys, cleanup, err := loadEvalModelKeys(cfg, *secretsDir, *ageIdentityFile)
+		keySource, err := loadWorkerModelKeys(*secretsDir, *ageIdentityFile)
 		if err != nil {
-			fmt.Fprintf(stderr, "mc eval: %v\n", err)
+			code := "model_key_unavailable"
+			if me, ok := models.AsError(err); ok && me.Code != "" {
+				code = me.Code
+			}
+			fmt.Fprintf(stderr, "mc eval: %s: %s\n", code, models.ExplainErrorCode(code))
 			return 2
 		}
-		defer cleanup()
+		defer keySource.Destroy()
 		opts = eval.Options{
 			MaxModelCalls: *maxModelCalls,
 			MaxCostMicros: *maxCostMicros,
 			RateLimitRPM:  *rateLimitRPM,
 			CallTimeout:   time.Duration(*callTimeout) * time.Second,
-			APIKeys:       keys,
+			KeySource:     keySource,
 		}
 	}
 
@@ -323,51 +326,4 @@ func runEval(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	return 1
-}
-
-// loadEvalModelKeys reads the worker SOPS bundle through the sealed read path
-// and returns copies of the named model keys. The caller must call cleanup to
-// clear those copies; the bundle itself is destroyed before returning. No key
-// is written to env, argv, stdin, logs, errors or reports.
-func loadEvalModelKeys(cfg *eval.Config, secretsDir, identityFile string) (map[string][]byte, func(), error) {
-	ids, err := secrets.LoadIdentityFile(identityFile)
-	if err != nil {
-		return nil, nil, fmt.Errorf("load worker age identity: %w", err)
-	}
-	bundle, err := sopsage.Load(secretsDir, secrets.Worker, ids)
-	if err != nil {
-		return nil, nil, fmt.Errorf("load worker secrets: %w", err)
-	}
-	defer bundle.Destroy()
-	keys := map[string][]byte{}
-	cleanup := func() {
-		for _, v := range keys {
-			clear(v)
-		}
-		for k := range keys {
-			delete(keys, k)
-		}
-	}
-	names := cfg.SelectedRealAPIKeyNames()
-	if len(names) == 0 {
-		cleanup()
-		return nil, nil, errors.New("real-model mode selected no worker secrets")
-	}
-	for _, name := range names {
-		if _, ok := keys[name]; ok {
-			continue
-		}
-		raw, err := bundle.Bytes(name)
-		if err != nil {
-			cleanup()
-			return nil, nil, fmt.Errorf("read worker secret %q: %w", name, err)
-		}
-		if len(raw) == 0 {
-			clear(raw)
-			cleanup()
-			return nil, nil, fmt.Errorf("worker secret %q is empty", name)
-		}
-		keys[name] = raw
-	}
-	return keys, cleanup, nil
 }

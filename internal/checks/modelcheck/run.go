@@ -65,7 +65,7 @@ func NewRunner(opts Options) *Runner {
 	}
 	ks := opts.KeySource
 	if ks == nil {
-		ks = models.KeySourceFunc(func(string) (models.Secret, error) {
+		ks = models.KeySourceFunc(func(string, string) (models.Secret, error) {
 			return models.Secret{}, errors.New("worker model key source is unavailable")
 		})
 	}
@@ -124,7 +124,7 @@ func errorCodeFromModels(err error) string {
 
 func noRetryCode(code string) bool {
 	switch code {
-	case "model_key_unavailable", "model_config_invalid", "input_unreadable", "input_invalid",
+	case "model_key_unavailable", "model_host_not_allowed", "model_config_invalid", "input_unreadable", "input_invalid",
 		"input_too_large", "auth_failed", "refusal", "usage_missing", "invalid_usage",
 		"response_too_large", "canceled":
 		return true

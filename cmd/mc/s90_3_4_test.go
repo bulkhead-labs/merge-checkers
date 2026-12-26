@@ -48,29 +48,6 @@ func TestS_90_4_WorkerSecretsOnlyWorker(t *testing.T) {
 		const marker = "worker-sops-key-MARKER-42"
 		const decoy = "env-decoy-key-MUST-BE-IGNORED"
 		t.Setenv("OPENAI_API_KEY", decoy)
-		id := sopsagetest.NewIdentity(t)
-		dir := filepath.Join(t.TempDir(), "secrets")
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		sopsagetest.Seal(t, dir, secrets.Worker, secrets.WorkerModelAPIKey, []byte(marker), id)
-		src, destroy, err := workerKeySource(settings.Settings{SecretsDir: dir, AgeIdentityFile: id.Path})
-		if err != nil {
-			t.Fatalf("workerKeySource: %v", err)
-		}
-		defer destroy()
-		sec, err := src.Key(secrets.WorkerModelAPIKey)
-		if err != nil || sec.IsEmpty() {
-			t.Fatalf("Key: %v", err)
-		}
-		if strings.Contains(sec.String(), marker) || strings.Contains(sec.GoString(), marker) {
-			t.Error("secret formatting leaked key")
-		}
-		sec.Clear()
-		if _, err := src.Key("missing_key"); err == nil {
-			t.Error("missing worker key returned success")
-		}
-
 		sc, err := fakemodel.ParseScript([]byte(`{"v":1,"default":{"kind":"ok","verdict":"deny","findings":[]}}`))
 		if err != nil {
 			t.Fatal(err)
@@ -80,6 +57,39 @@ func TestS_90_4_WorkerSecretsOnlyWorker(t *testing.T) {
 			t.Fatal(err)
 		}
 		hs := newLoopbackServer(t, fsrv.Handler())
+		hostEntry, err := models.HostEntryForURL(hs.URL)
+		if err != nil {
+			t.Fatalf("HostEntryForURL: %v", err)
+		}
+		id := sopsagetest.NewIdentity(t)
+		dir := filepath.Join(t.TempDir(), "secrets")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		sopsagetest.Seal(t, dir, secrets.Worker, secrets.WorkerModelAPIKey, []byte(marker), id)
+		sopsagetest.Seal(t, dir, secrets.Worker, secrets.WorkerModelAPIKeyHosts, []byte(hostEntry), id)
+		src, err := workerKeySource(settings.Settings{SecretsDir: dir, AgeIdentityFile: id.Path})
+		if err != nil {
+			t.Fatalf("workerKeySource: %v", err)
+		}
+		defer src.Destroy()
+		sec, err := src.Key(secrets.WorkerModelAPIKey, hs.URL+"/v1")
+		if err != nil || sec.IsEmpty() {
+			t.Fatalf("Key: %v", err)
+		}
+		if strings.Contains(sec.String(), marker) || strings.Contains(sec.GoString(), marker) {
+			t.Error("secret formatting leaked key")
+		}
+		sec.Clear()
+		if _, err := src.Key(secrets.WorkerModelAPIKey, "https://attacker.invalid/v1"); err == nil {
+			t.Error("key released to an unlisted host")
+		} else if me, ok := models.AsError(err); !ok || me.Code != models.CodeModelHostNotAllowed {
+			t.Errorf("wrong host error = %v, want model_host_not_allowed", err)
+		}
+		if _, err := src.Key("missing_key", hs.URL+"/v1"); err == nil {
+			t.Error("missing worker key returned success")
+		}
+
 		adapter, err := models.NewOpenAIAdapter(hs.URL+"/v1", secrets.WorkerModelAPIKey, src, models.AdapterOptions{DisableRetry: true})
 		if err != nil {
 			t.Fatalf("NewOpenAIAdapter: %v", err)
@@ -102,11 +112,11 @@ func TestS_90_4_WorkerSecretsOnlyWorker(t *testing.T) {
 	})
 
 	t.Run("missing key source yields model_key_unavailable and no call", func(t *testing.T) {
-		src, destroy, err := workerKeySource(settings.Settings{})
+		src, err := workerKeySource(settings.Settings{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer destroy()
+		defer src.Destroy()
 		sc, _ := fakemodel.ParseScript([]byte(`{"v":1,"default":{"kind":"ok","verdict":"pass"}}`))
 		fsrv, _ := fakemodel.NewServer(sc)
 		hs := newLoopbackServer(t, fsrv.Handler())
@@ -136,7 +146,7 @@ func TestS_90_4_WorkerSecretsOnlyWorker(t *testing.T) {
 		}
 		sopsagetest.Seal(t, dir, secrets.Worker, secrets.WorkerModelAPIKey, []byte("some-key"), id)
 		other := sopsagetest.NewIdentity(t)
-		if _, _, err := workerKeySource(settings.Settings{SecretsDir: dir, AgeIdentityFile: other.Path}); err == nil {
+		if _, err := workerKeySource(settings.Settings{SecretsDir: dir, AgeIdentityFile: other.Path}); err == nil {
 			t.Error("wrong identity loaded worker secrets")
 		} else if strings.Contains(err.Error(), "some-key") {
 			t.Error("error leaked key material")
@@ -199,6 +209,18 @@ func TestS_90_3_MCDevFakeModelStack(t *testing.T) {
 		marker := string(key)
 		if bytes.Contains(raw, key) {
 			t.Error("sealed worker SOPS contains plaintext key")
+		}
+		hostsRaw, err := bundle.Bytes(secrets.WorkerModelAPIKeyHosts)
+		if err != nil {
+			t.Fatalf("worker model key host binding: %v", err)
+		}
+		defer clear(hostsRaw)
+		wantHosts, err := models.HostEntryForURL(sf.Model.URL)
+		if err != nil {
+			t.Fatalf("HostEntryForURL(model): %v", err)
+		}
+		if string(hostsRaw) != wantHosts {
+			t.Errorf("model key hosts = %q, want %q", hostsRaw, wantHosts)
 		}
 
 		records := s14RolePIDs(t, sf.StackDir)

@@ -198,6 +198,13 @@ read path, in `cmd/mc` only:
 
 - Put the key in the worker SOPS file (`worker.sops.yaml`) under the name in
   `api_key_name`, sealed to an age recipient whose identity file is mode 0600.
+- Also seal `<api_key_name>_hosts` beside it with the exact base URL host (or
+  `host:port`; no port means 443; loopback entries must name the port), for
+  example `model_api_key_hosts: api.deepseek.com` or
+  `model_api_key_hosts: 127.0.0.1:8000`. Real-model `mc eval` and
+  `mc models probe` need this manual entry and exit 2 with
+  `model_host_not_allowed` when the host is not listed (or the value is
+  malformed, `model_config_invalid`). See `docs/runbooks/secrets.md`.
 - Pass `--secrets-dir DIR` and `--age-identity-file FILE`. Both are required
   in real mode; `OPENAI_API_KEY` and any other environment variable are
   ignored, and plaintext key fields in the eval config are refused as unknown
@@ -220,8 +227,11 @@ mc eval --set seeded --config .mc/eval/real-config.json \
 ```
 
 - The preflight check refuses (exit 2) before any call if `cases x LLM checks` exceeds
-  `--max-model-calls`, if caps are not positive, or if a required worker key
-  is missing. The run never sends a request before all checks pass.
+  `--max-model-calls`, if caps are not positive, if a required worker key is
+  missing, or if its `_hosts` binding refuses the configured `base_url`
+  (`model_host_not_allowed`) or is malformed/the key name is reserved
+  (`model_config_invalid`). The run never sends a request before all checks
+  pass.
 - Every attempt, including the one infrastructure retry and one repair retry,
   counts toward `model_calls`, tokens, cost and the call cap. Cost is
   `ceil((prompt_tokens * input_micros_per_mtok + completion_tokens *
@@ -273,8 +283,9 @@ Operator rerun procedure (also used to produce the committed evidence):
 1. Probe each endpoint and record its tier/limits (`mc models probe` as in the
    capability-probe section above). Keep the key in a local worker SOPS file
    outside git (for example `.mc/eval/secrets/worker.sops.yaml`) sealed to a
-   local age identity (`.mc/eval/keys/worker.agekey`, mode 0600); never put
-   the key in env, argv, stdin, config, reports or commits.
+   local age identity (`.mc/eval/keys/worker.agekey`, mode 0600), with a
+   matching `<api_key_name>_hosts` entry for each endpoint host/port; never
+   put the key in env, argv, stdin, config, reports or commits.
 2. Create a local, gitignored `.mc/eval/first-check-real.json` (placeholder
    values only shown here; do not commit it) with two distinct open-weight
    model entries (each `provider: "openai-compatible"` or `"anthropic"`,
@@ -332,9 +343,12 @@ mc models probe --provider openai-compatible \
 ```
 
 - The key comes only from the worker SOPS bundle through the existing sealed
-  read path (`--secrets-dir` + `--age-identity-file`); there is no `--api-key`
-  flag, stdin or environment key path (`OPENAI_API_KEY`,
-  `ANTHROPIC_API_KEY` and other env vars are ignored). Missing/decrypt/key
+  read path (`--secrets-dir` + `--age-identity-file`) and its
+  `<key_name>_hosts` binding (`--base-url` host/port must be listed, or the
+  probe exits 2 with `model_host_not_allowed`; malformed binding exits 2 with
+  `model_config_invalid`); there is no `--api-key` flag, stdin or environment
+  key path (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and other env vars are
+  ignored). Missing/decrypt/key
   failures exit 2; probe failures exit 1; success exits 0. The bundle is
   destroyed after the probe.
 - Tier fallback is narrow: tier 1 (strict tiny JSON schema; Anthropic

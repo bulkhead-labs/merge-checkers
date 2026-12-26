@@ -36,6 +36,7 @@ type OutputRecord struct {
 
 var validOutputErrors = map[string]bool{
 	"model_key_unavailable":    true,
+	"model_host_not_allowed":   true,
 	"model_config_invalid":     true,
 	"input_unreadable":         true,
 	"input_invalid":            true,

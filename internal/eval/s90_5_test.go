@@ -58,7 +58,7 @@ func s905RealOptions() Options {
 		MaxCostMicros: 100000,
 		RateLimitRPM:  600000,
 		CallTimeout:   2 * time.Second,
-		APIKeys:       map[string][]byte{"model_api_key": []byte(s90_5TestKey)},
+		KeySource:     testEvalKeySource(s90_5TestKey),
 	}
 }
 

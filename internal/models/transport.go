@@ -41,6 +41,7 @@ var (
 	errResponseTooLarge   = errors.New("models: response too large")
 	errRedirectNotAllowed = errors.New("models: redirect not allowed")
 	errRequestTooLarge    = errors.New("models: request too large")
+	errBaseURLMismatch    = errors.New("models: request URL differs from base_url")
 )
 
 // AdapterOptions configures the M3 adapters. The zero value enables one
@@ -333,25 +334,80 @@ func newSafeHTTPTransport() *http.Transport {
 	}
 }
 
-func newSafeHTTPClient(rt http.RoundTripper) *http.Client {
+// urlOrigin is the exact scheme, canonical host and effective port of an
+// adapter's base_url. Every outgoing request must match it.
+type urlOrigin struct {
+	scheme string
+	host   string
+	port   string
+}
+
+func parseURLOrigin(rawURL string) (urlOrigin, error) {
+	if err := ValidateBaseURL(rawURL); err != nil {
+		return urlOrigin{}, err
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || u == nil || u.Scheme == "" || u.Host == "" {
+		return urlOrigin{}, errors.New("base_url is invalid")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host, ok := matchURLHost(u.Hostname())
+	if !ok {
+		return urlOrigin{}, errors.New("base_url host is invalid")
+	}
+	port, ok := urlPort(u, scheme)
+	if !ok {
+		return urlOrigin{}, errors.New("base_url port is invalid")
+	}
+	return urlOrigin{scheme: scheme, host: host, port: port}, nil
+}
+
+func (o urlOrigin) matches(u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host, ok := matchURLHost(u.Hostname())
+	if !ok {
+		return false
+	}
+	port, ok := urlPort(u, scheme)
+	if !ok {
+		return false
+	}
+	return o.scheme == scheme && o.host == host && o.port == port
+}
+
+// newSafeHTTPClient builds the shared safe HTTP client and pins it to the
+// exact scheme, host and port of baseURL. Every request to any other origin
+// is refused before any connection is opened.
+func newSafeHTTPClient(baseURL string, rt http.RoundTripper) (*http.Client, error) {
+	origin, err := parseURLOrigin(baseURL)
+	if err != nil {
+		return nil, err
+	}
 	if rt == nil {
 		rt = newSafeHTTPTransport()
 	}
 	return &http.Client{
-		Transport: &safeRoundTripper{rt: rt},
+		Transport: &safeRoundTripper{rt: rt, origin: origin},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
-	}
+	}, nil
 }
 
 type safeRoundTripper struct {
-	rt http.RoundTripper
+	rt     http.RoundTripper
+	origin urlOrigin
 }
 
 func (t *safeRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err := validateOutgoingURL(req.URL); err != nil {
 		return nil, fmt.Errorf("%w: %v", errRedirectNotAllowed, err)
+	}
+	if !t.origin.matches(req.URL) {
+		return nil, errBaseURLMismatch
 	}
 	if req.Body != nil && req.ContentLength > MaxRequestBytes {
 		return nil, errRequestTooLarge
@@ -443,6 +499,8 @@ func classifyTransportFailure(parent context.Context, err error) (string, bool) 
 		return CodeResponseTooLarge, false
 	case errors.Is(err, errRequestTooLarge):
 		return CodeInputTooLarge, false
+	case errors.Is(err, errBaseURLMismatch):
+		return CodeModelConfigInvalid, false
 	case errors.Is(err, errRedirectNotAllowed):
 		return CodeProviderFault, false
 	case errors.Is(err, context.Canceled):

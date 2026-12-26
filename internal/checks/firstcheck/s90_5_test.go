@@ -86,7 +86,7 @@ func TestS_90_5_ProductionPolicySeededOffline(t *testing.T) {
 	}
 
 	runner := modelcheck.NewRunner(modelcheck.Options{
-		KeySource: models.KeySourceFunc(func(string) (models.Secret, error) {
+		KeySource: models.KeySourceFunc(func(string, string) (models.Secret, error) {
 			return models.NewSecret([]byte("test-worker-key")), nil
 		}),
 	})

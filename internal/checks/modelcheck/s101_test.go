@@ -46,7 +46,7 @@ func TestS_101_ModelCheckInvalidUsageErrorRecord(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			t.Cleanup(hs.Close)
-			ks := models.KeySourceFunc(func(string) (models.Secret, error) {
+			ks := models.KeySourceFunc(func(string, string) (models.Secret, error) {
 				return models.NewSecret([]byte("test-worker-key")), nil
 			})
 			runner := modelcheck.NewRunner(modelcheck.Options{KeySource: ks})

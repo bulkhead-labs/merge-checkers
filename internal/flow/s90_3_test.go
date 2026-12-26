@@ -69,20 +69,23 @@ func newModelFlow(t *testing.T, script string, clock func() time.Time, runnerOpt
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	hostEntry, err := models.HostEntryForURL(hs.URL)
+	if err != nil {
+		t.Fatalf("HostEntryForURL: %v", err)
+	}
+	binding, err := models.ParseHostBinding(hostEntry)
+	if err != nil {
+		t.Fatalf("ParseHostBinding: %v", err)
+	}
 	sopsagetest.Seal(t, dir, secrets.Worker, secrets.WorkerModelAPIKey, []byte(flowModelKeyMarker), id)
+	sopsagetest.Seal(t, dir, secrets.Worker, secrets.WorkerModelAPIKeyHosts, []byte(hostEntry), id)
 	bundle := sopsagetest.Load(t, dir, secrets.Worker, id)
-	ks := models.KeySourceFunc(func(name string) (models.Secret, error) {
+	ks := models.NewHostBoundKeySource(func(name string) ([]byte, error) {
 		if name != secrets.WorkerModelAPIKey {
-			return models.Secret{}, fmt.Errorf("missing key %s", name)
+			return nil, fmt.Errorf("missing key %s", name)
 		}
-		raw, err := bundle.Bytes(name)
-		if err != nil {
-			return models.Secret{}, err
-		}
-		sec := models.NewSecret(raw)
-		clear(raw)
-		return sec, nil
-	})
+		return bundle.Bytes(name)
+	}, map[string]models.HostBinding{secrets.WorkerModelAPIKey: binding})
 	opts := modelcheck.Options{
 		KeySource: ks,
 		Sleep:     func(context.Context, time.Duration) error { return nil },
@@ -463,7 +466,7 @@ func TestS_90_3_FlowModelCheckDenyPassError(t *testing.T) {
 		hs := httptest.NewServer(srv.Handler())
 		t.Cleanup(hs.Close)
 		runner := modelcheck.NewRunner(modelcheck.Options{
-			KeySource: models.KeySourceFunc(func(string) (models.Secret, error) {
+			KeySource: models.KeySourceFunc(func(string, string) (models.Secret, error) {
 				return models.NewSecret([]byte(flowModelKeyMarker)), nil
 			}),
 		})
