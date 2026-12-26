@@ -1,10 +1,12 @@
 package repotest
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // S-235-8: A2 separation docs, status, newest-first change log, required
@@ -29,8 +31,10 @@ func TestS_235_8_SeparationDocsStatusChangeLogAndFiles(t *testing.T) {
 		"`internal/signer/s235_test.go`",
 		"e2e/stack/s235_test.go",
 		"tenant separation tests (#235) exercise every `db/queries` statement",
-		"separation tests (#235) prove all 26 operations",
+		"separation tests (#235) prove all 27 operations",
 		"including same org name and RP ID",
+		"`GetAPITokenByHash`",
+		"`GetEnrollInviteByTokenHash`",
 	} {
 		if !strings.Contains(tech, want) {
 			t.Errorf("docs/technical-design.md missing %q", want)
@@ -54,48 +58,8 @@ func TestS_235_8_SeparationDocsStatusChangeLogAndFiles(t *testing.T) {
 	if strings.Contains(changelog, "TESTCOUNT") {
 		t.Error("change log still has the test-count placeholder")
 	}
-	lines := strings.Split(changelog, "\n")
-	var rows []string
-	seenTable := false
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "| --- | --- | --- |") {
-			seenTable = true
-			continue
-		}
-		if seenTable && strings.HasPrefix(trimmed, "| ") {
-			rows = append(rows, trimmed)
-		}
-	}
-	if len(rows) == 0 {
-		t.Fatal("change log table has no rows")
-	}
-	rowIndex := -1
-	matches := 0
-	for i, r := range rows {
-		if strings.Contains(r, row) {
-			matches++
-			rowIndex = i
-		}
-	}
-	if matches != 1 || rowIndex < 0 {
-		t.Fatalf("change log #235 row occurrences = %d, want exactly 1", matches)
-	}
-	// Newest-first: every row above #235 must be same-day (no older row before
-	// it), and #235 must precede the older same-day rows (#202 and #209).
-	for i := 0; i < rowIndex; i++ {
-		if !strings.HasPrefix(rows[i], "| 2026-12-26 |") {
-			t.Errorf("change log row %d above #235 is not same-day newest-first: %.120s", i, rows[i])
-		}
-	}
-	if !strings.HasPrefix(rows[rowIndex], "| 2026-12-26 |") {
-		t.Errorf("change log #235 row has wrong date: %.120s", rows[rowIndex])
-	}
-	if idx209 := indexOfRowContaining(rows, "M2 PR 3: `mc_worker` DB role restricted to run/verdict events (#209"); idx209 >= 0 && rowIndex > idx209 {
-		t.Errorf("change log #235 row appears below #209 row")
-	}
-	if idx202 := indexOfRowContaining(rows, "Proposal starter counts towards admin quorum (#202"); idx202 >= 0 && idx202 < rowIndex {
-		t.Errorf("change log #202 row appears above #235 row")
+	if err := validateChangeLogOrder(changelog, row); err != nil {
+		t.Error(err)
 	}
 
 	root := repoRoot(t)
@@ -136,6 +100,8 @@ func TestS_235_8_SeparationDocsStatusChangeLogAndFiles(t *testing.T) {
 			"func TestS_235_3_HTTPWriteOperationsSeparated(",
 			"func TestS_235_4_HTTPSignInAndSessionSeparation(",
 			"func TestS_235_9_HTTPEnrollmentCrossOrg(",
+			"getProposalPolicy",
+			"/policy",
 		},
 		filepath.Join("e2e", "stack", "s235_test.go"): {
 			"func TestS_235_7_SeparateStacksCannotReachEachOther(",
@@ -162,6 +128,118 @@ func TestS_235_8_SeparationDocsStatusChangeLogAndFiles(t *testing.T) {
 				t.Errorf("%s missing required %q (removed test or coverage guard)", rel, needle)
 			}
 		}
+	}
+}
+
+// validateChangeLogOrder checks that the #235 row occurs once with its date,
+// that rows above it (newer) are dated on or after #235's date, that rows
+// below it are dated on or before #235's date, and that #235 precedes the
+// older same-day rows (#202 and #209). Dates are ISO YYYY-MM-DD, which compare
+// correctly as strings.
+func validateChangeLogOrder(changelog, marker string) error {
+	lines := strings.Split(changelog, "\n")
+	var rows []string
+	seenTable := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "| --- | --- | --- |") {
+			seenTable = true
+			continue
+		}
+		if seenTable && strings.HasPrefix(trimmed, "| ") {
+			rows = append(rows, trimmed)
+		}
+	}
+	if len(rows) == 0 {
+		return fmt.Errorf("change log table has no rows")
+	}
+	rowIndex := -1
+	matches := 0
+	for i, r := range rows {
+		if strings.Contains(r, marker) {
+			matches++
+			rowIndex = i
+		}
+	}
+	if matches != 1 || rowIndex < 0 {
+		return fmt.Errorf("change log #235 row occurrences = %d, want exactly 1", matches)
+	}
+	rowDate, err := changeLogRowDate(rows[rowIndex])
+	if err != nil {
+		return fmt.Errorf("change log #235 row has invalid date: %w", err)
+	}
+	if rowDate != "2026-12-26" {
+		return fmt.Errorf("change log #235 row has wrong date %s: %.120s", rowDate, rows[rowIndex])
+	}
+	for i := 0; i < rowIndex; i++ {
+		d, err := changeLogRowDate(rows[i])
+		if err != nil {
+			return fmt.Errorf("change log row %d above #235 has invalid date: %w", i, err)
+		}
+		if d < rowDate {
+			return fmt.Errorf("change log row %d above #235 is dated %s, older than #235 %s (not newest-first): %.120s", i, d, rowDate, rows[i])
+		}
+	}
+	for i := rowIndex + 1; i < len(rows); i++ {
+		d, err := changeLogRowDate(rows[i])
+		if err != nil {
+			return fmt.Errorf("change log row %d below #235 has invalid date: %w", i, err)
+		}
+		if d > rowDate {
+			return fmt.Errorf("change log row %d below #235 is dated %s, newer than #235 %s (not newest-first): %.120s", i, d, rowDate, rows[i])
+		}
+	}
+	if idx209 := indexOfRowContaining(rows, "M2 PR 3: `mc_worker` DB role restricted to run/verdict events (#209"); idx209 >= 0 && rowIndex > idx209 {
+		return fmt.Errorf("change log #235 row appears below #209 row")
+	}
+	if idx202 := indexOfRowContaining(rows, "Proposal starter counts towards admin quorum (#202"); idx202 >= 0 && idx202 < rowIndex {
+		return fmt.Errorf("change log #202 row appears above #235 row")
+	}
+	return nil
+}
+
+func changeLogRowDate(row string) (string, error) {
+	parts := strings.SplitN(row, "|", 3)
+	if len(parts) < 3 {
+		return "", fmt.Errorf("malformed row %.120s", row)
+	}
+	date := strings.TrimSpace(parts[1])
+	if _, err := time.Parse("2006-01-02", date); err != nil {
+		return "", fmt.Errorf("malformed date %q in row %.120s", date, row)
+	}
+	return date, nil
+}
+
+func TestS_235_8_ChangeLogOrderGuard(t *testing.T) {
+	const marker = "A2 separation tests for orgs and installs (#235, closes #235; refs #231, Access step A2)"
+	header := "## Change log\n\n| Date | Change | Why |\n| --- | --- | --- |\n"
+	row235 := "| 2026-12-26 | " + marker + " | why |\n"
+	row202 := "| 2026-12-26 | Proposal starter counts towards admin quorum (#202 item 1) | why |\n"
+	row209 := "| 2026-12-26 | M2 PR 3: `mc_worker` DB role restricted to run/verdict events (#209, closes #209) | why |\n"
+	later := "| 2026-12-27 | Some later PR (#999) | reason |\n"
+	older := "| 2026-12-25 | Some older PR (#100) | reason |\n"
+	cases := []struct {
+		name    string
+		rows    []string
+		wantErr bool
+	}{
+		{"later-dated row above accepted", []string{later, row235, row202, row209}, false},
+		{"multiple later-dated rows above accepted", []string{"| 2026-12-28 | Newest (#1000) | reason |\n", later, row235, row209, row202}, false},
+		{"older row above #235 rejected", []string{older, row235, row202, row209}, true},
+		{"later-dated row below #235 rejected", []string{row235, later, row202, row209}, true},
+		{"#202 row above #235 rejected", []string{row202, row235, row209}, true},
+		{"#209 row above #235 rejected", []string{row209, row235, row202}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateChangeLogOrder(header+strings.Join(tc.rows, ""), marker)
+			if tc.wantErr && err == nil {
+				t.Fatalf("validateChangeLogOrder = nil, want error")
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("validateChangeLogOrder = %v, want nil", err)
+			}
+		})
 	}
 }
 

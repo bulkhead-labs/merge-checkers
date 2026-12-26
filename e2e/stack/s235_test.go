@@ -874,8 +874,8 @@ func TestS_235_7_E23_SeparateStacksSessionInviteSignature(t *testing.T) {
 		resp, data := tc.target.request(t, http.MethodPost, "/v1/proposals/"+proposal.ProposalId+"/approve", "", body,
 			map[string]string{"Origin": tc.target.origin},
 			&http.Cookie{Name: api.SessionCookieName, Value: tc.target.sessionToken})
-		if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusUnauthorized {
-			t.Errorf("%s status=%d body=%s, want 401 or 403", tc.name, resp.StatusCode, data)
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s status=%d body=%s, want 403", tc.name, resp.StatusCode, data)
 		}
 		if got := tc.target.count(t, `SELECT count(*) FROM public.events WHERE org_id='local'`); got != before {
 			t.Errorf("%s appended events: %d -> %d", tc.name, before, got)
@@ -895,6 +895,122 @@ func TestS_235_7_E23_SeparateStacksSessionInviteSignature(t *testing.T) {
 		}
 		if got.Status != apigen.ProposalStatusPending {
 			t.Errorf("%s proposal status after refusal = %q, want pending", tc.name, got.Status)
+		}
+	}
+
+	// A foreign signature relabelled with the target's credential id passes the
+	// session credential-id check and reaches signature verification; it is
+	// refused with 403, appends nothing and leaves the proposal pending.
+	for _, tc := range []struct {
+		name   string
+		signer *s235LiveInstall
+		target *s235LiveInstall
+	}{
+		{"A signature relabelled as B credential approves B proposal", a, b},
+		{"B signature relabelled as A credential approves A proposal", b, a},
+	} {
+		proposal := aProp
+		if tc.target == b {
+			proposal = bProp
+		}
+		if tc.signer.credentialID == tc.target.credentialID {
+			t.Fatalf("%s and %s share a credential id", tc.signer.name, tc.target.name)
+		}
+		digest, err := base64.RawURLEncoding.DecodeString(proposal.Digest)
+		if err != nil || len(digest) != 32 {
+			t.Fatalf("%s proposal digest %q: %v", tc.name, proposal.Digest, err)
+		}
+		assertion, err := tc.signer.auth.GetAssertion("localhost", tc.target.origin, digest, webauthntest.Mutate{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire := s235WireAssertion(assertion)
+		wire.CredentialId = tc.target.credentialID
+		body, _ := json.Marshal(apigen.AssertionApprovalRequest{Assertion: wire})
+		before := tc.target.count(t, `SELECT count(*) FROM public.events WHERE org_id='local'`)
+		resp, data := tc.target.request(t, http.MethodPost, "/v1/proposals/"+proposal.ProposalId+"/approve", "", body,
+			map[string]string{"Origin": tc.target.origin},
+			&http.Cookie{Name: api.SessionCookieName, Value: tc.target.sessionToken})
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s status=%d body=%s, want 403", tc.name, resp.StatusCode, data)
+		}
+		if got := tc.target.count(t, `SELECT count(*) FROM public.events WHERE org_id='local'`); got != before {
+			t.Errorf("%s appended events: %d -> %d", tc.name, before, got)
+		}
+		for _, marker := range []string{tc.signer.personID, tc.signer.credentialID} {
+			if strings.Contains(string(data), marker) {
+				t.Errorf("%s leaked %q: %s", tc.name, marker, data)
+			}
+		}
+		resp, data = tc.target.request(t, http.MethodGet, "/v1/proposals/"+proposal.ProposalId, tc.target.readToken, nil, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s read proposal after relabelled refusal status=%d body=%s", tc.name, resp.StatusCode, data)
+		}
+		var got apigen.Proposal
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != apigen.ProposalStatusPending {
+			t.Errorf("%s proposal status after relabelled refusal = %q, want pending", tc.name, got.Status)
+		}
+	}
+
+	// Positive control: the target's own key asserts the same proposal digest
+	// with the same session and Origin, gets 200, and the proposal applies.
+	for _, tc := range []struct {
+		name     string
+		target   *s235LiveInstall
+		proposal apigen.Proposal
+	}{
+		{"A own key approves A proposal", a, aProp},
+		{"B own key approves B proposal", b, bProp},
+	} {
+		digest, err := base64.RawURLEncoding.DecodeString(tc.proposal.Digest)
+		if err != nil || len(digest) != 32 {
+			t.Fatalf("%s proposal digest %q: %v", tc.name, tc.proposal.Digest, err)
+		}
+		assertion, err := tc.target.auth.GetAssertion("localhost", tc.target.origin, digest, webauthntest.Mutate{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := json.Marshal(apigen.AssertionApprovalRequest{Assertion: s235WireAssertion(assertion)})
+		beforeApplied := tc.target.count(t, `SELECT count(*) FROM public.events WHERE org_id='local' AND type=$1 AND subject=$2`, facts.TypeProposalApplied, tc.proposal.ProposalId)
+		beforePersons := tc.target.count(t, `SELECT count(*) FROM public.persons WHERE org_id='local'`)
+		resp, data := tc.target.request(t, http.MethodPost, "/v1/proposals/"+tc.proposal.ProposalId+"/approve", "", body,
+			map[string]string{"Origin": tc.target.origin},
+			&http.Cookie{Name: api.SessionCookieName, Value: tc.target.sessionToken})
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s status=%d body=%s, want 200", tc.name, resp.StatusCode, data)
+		}
+		var got apigen.Proposal
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != apigen.ProposalStatusApplied {
+			t.Errorf("%s proposal status = %q, want applied", tc.name, got.Status)
+		}
+		if got.Quorum.RequiredPeople != 1 || got.Quorum.ApprovedPeople != 1 || !got.Quorum.Satisfied {
+			t.Errorf("%s quorum = %+v, want 1/1 satisfied", tc.name, got.Quorum)
+		}
+		if len(got.Approvals) != 1 || got.Approvals[0].PersonId != tc.target.personID || got.Approvals[0].CredentialId != tc.target.credentialID {
+			t.Errorf("%s approvals = %+v, want own person/credential", tc.name, got.Approvals)
+		}
+		if after := tc.target.count(t, `SELECT count(*) FROM public.events WHERE org_id='local' AND type=$1 AND subject=$2`, facts.TypeProposalApplied, tc.proposal.ProposalId); after != beforeApplied+1 {
+			t.Errorf("%s proposal.applied events %d -> %d, want +1", tc.name, beforeApplied, after)
+		}
+		if n := tc.target.count(t, `SELECT count(*) FROM public.persons WHERE org_id='local'`); n != beforePersons+1 {
+			t.Errorf("%s applied persons %d -> %d, want +1", tc.name, beforePersons, n)
+		}
+		resp, data = tc.target.request(t, http.MethodGet, "/v1/proposals/"+tc.proposal.ProposalId, tc.target.readToken, nil, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s read applied proposal status=%d body=%s", tc.name, resp.StatusCode, data)
+		}
+		var readBack apigen.Proposal
+		if err := json.Unmarshal(data, &readBack); err != nil {
+			t.Fatal(err)
+		}
+		if readBack.Status != apigen.ProposalStatusApplied {
+			t.Errorf("%s read-back proposal status = %q, want applied", tc.name, readBack.Status)
 		}
 	}
 }

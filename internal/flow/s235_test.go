@@ -250,6 +250,11 @@ func TestS_235_9_SweepHandWrittenSQLOrgScoped(t *testing.T) {
 	t.Run("unrecorded decision recovery", func(t *testing.T) {
 		e := newS235FlowEnv(t, s235FlowBase.Add(time.Hour))
 		p, hash := s235FlowPolicy()
+		pB := checks.M1Policy([]string{"per_" + strings.Repeat("0", 31) + "2"}, nil)
+		if err := engine.ValidatePolicy(pB); err != nil {
+			t.Fatalf("beta policy invalid: %v", err)
+		}
+		hashB := engine.HashPolicy(pB)
 		headA := strings.Repeat("1", 40)
 		baseA := strings.Repeat("2", 40)
 		headB := strings.Repeat("3", 40)
@@ -257,13 +262,17 @@ func TestS_235_9_SweepHandWrittenSQLOrgScoped(t *testing.T) {
 		inputA := strings.Repeat("a", 64)
 
 		e.appendApp("acme", policyDraft(p, hash), snapshotDraft(1, headA, baseA), inputDraft(1, headA, baseA, inputA))
-		// Beta has an extra event so its snapshot is newer and carries a
-		// different head under the same subject. It has no input, so no
+		// Beta has extra events so its policy and snapshot carry higher local
+		// sequence numbers than acme's under a different policy hash. Without
+		// the org predicate on the latest-policy lookup, beta's higher-seq
+		// policy would hide acme's unrecorded decision. It has no input, so no
 		// decision.open candidate is created for beta.
-		e.appendApp("beta", policyDraft(p, hash), events.Draft{
+		e.appendApp("beta", events.Draft{
 			Type: "fixture.added", Actor: "ingest", Subject: "beta-marker", Payload: map[string]any{"i": 1},
-		}, snapshotDraft(1, headB, baseB), events.Draft{
+		}, policyDraft(pB, hashB), events.Draft{
 			Type: "fixture.added", Actor: "ingest", Subject: "beta-marker", Payload: map[string]any{"i": 2},
+		}, snapshotDraft(1, headB, baseB), events.Draft{
+			Type: "fixture.added", Actor: "ingest", Subject: "beta-marker", Payload: map[string]any{"i": 3},
 		})
 		_, acmeID, opened := decisionOpenDraft("acme", 1, headA, baseA, hash, inputA, 2)
 		e.appendApp("acme", opened)
@@ -364,6 +373,67 @@ func TestS_235_9_SweepHandWrittenSQLOrgScoped(t *testing.T) {
 			if n := e.activeJobs(`kind=$1 AND args->>'org'=$2 AND args->>'decision_id'=$3 AND args->>'trigger' LIKE 'recover:release:%'`, flow.KindDecisionCombine, tc.org, tc.id); n != 1 {
 				t.Errorf("%s recovered release combine jobs = %d, want 1", tc.org, n)
 			}
+		}
+	})
+
+	t.Run("settle recovery with different policies per org", func(t *testing.T) {
+		e := newS235FlowEnv(t, s235FlowBase.Add(time.Hour))
+		pA, hashA := s235FlowPolicy()
+		pB := checks.M1Policy([]string{"per_" + strings.Repeat("0", 31) + "2"}, nil)
+		if err := engine.ValidatePolicy(pB); err != nil {
+			t.Fatalf("beta policy invalid: %v", err)
+		}
+		hashB := engine.HashPolicy(pB)
+		head := strings.Repeat("1", 40)
+		base := strings.Repeat("2", 40)
+		acmeInput := strings.Repeat("a", 64)
+		betaInput := strings.Repeat("b", 64)
+
+		// Acme records a decision with no signer.settled at all, so the sweep
+		// must recover it by enqueueing settle. Beta's policy.version is
+		// appended at a higher local sequence under a different policy hash:
+		// if the latest-policy subquery dropped its org predicate, beta's
+		// policy would hide acme's recovery candidate. Beta is already settled
+		// correctly and must queue nothing.
+		e.appendApp("acme", policyDraft(pA, hashA), snapshotDraft(1, head, base), inputDraft(1, head, base, acmeInput))
+		acmeKey, acmeID, acmeOpened := decisionOpenDraft("acme", 1, head, base, hashA, acmeInput, 2)
+		_ = acmeKey
+		e.appendApp("acme", acmeOpened, decisionRecordedDraft(acmeID))
+
+		e.appendApp("beta", events.Draft{
+			Type: "fixture.added", Actor: "tester", Subject: "beta-filler-1", Payload: map[string]any{"i": 1},
+		}, events.Draft{
+			Type: "fixture.added", Actor: "tester", Subject: "beta-filler-2", Payload: map[string]any{"i": 2},
+		}, policyDraft(pB, hashB), snapshotDraft(1, head, base), inputDraft(1, head, base, betaInput))
+		betaKey, betaID, betaOpened := decisionOpenDraft("beta", 1, head, base, hashB, betaInput, 4)
+		e.appendApp("beta", betaOpened, decisionRecordedDraft(betaID))
+		settledB := facts.SettledFact{
+			DecisionID: betaID, Key: betaKey, Class: engine.ClassOrdinary,
+			Outcome: engine.OutcomeHeld, Passes: false, Conclusion: "failure",
+			CheckRunID: 21, Reasons: []engine.Reason{},
+		}
+		e.appendSigner("beta", events.Draft{
+			Type: facts.TypeSignerSettled, Actor: "signer", Subject: betaID, Payload: settledB,
+		})
+
+		if err := e.svc.RunSweep(e.ctx); err != nil {
+			t.Fatalf("RunSweep: %v", err)
+		}
+		if n := e.activeJobs(`kind=$1 AND args->>'org'=$2 AND args->>'decision_id'=$3`, flow.KindSettle, "acme", acmeID); n != 1 {
+			t.Errorf("acme settle recovery jobs = %d, want 1", n)
+		}
+		if n := e.activeJobs(`kind=$1 AND args->>'org'=$2 AND args->>'decision_id'=$3 AND args->>'passes'='false'`, flow.KindSettle, "acme", acmeID); n != 1 {
+			t.Errorf("acme settle recovery jobs with passes=false = %d, want 1", n)
+		}
+		if n := e.activeJobs(`kind=$1 AND args->>'org'=$2`, flow.KindSettle, "beta"); n != 0 {
+			t.Errorf("beta settle jobs = %d, want 0", n)
+		}
+		// Repeated sweep is idempotent through pending settle uniqueness.
+		if err := e.svc.RunSweep(e.ctx); err != nil {
+			t.Fatalf("second RunSweep: %v", err)
+		}
+		if n := e.activeJobs(`kind=$1 AND args->>'org'=$2`, flow.KindSettle, "acme"); n != 1 {
+			t.Errorf("acme settle jobs after second sweep = %d, want 1", n)
 		}
 	})
 }

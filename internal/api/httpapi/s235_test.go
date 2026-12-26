@@ -274,8 +274,15 @@ func TestS_235_2_HTTPReadOperationsSeparated(t *testing.T) {
 	orgs := []s235HTTPOrg{e.acme, e.beta}
 	other := map[string]s235HTTPOrg{"acme": e.beta, "beta": e.acme}
 
-	// Create one key.enroll proposal per org through the real API first.
+	// Create one key.enroll proposal and one policy.change proposal per org
+	// through the real API first (the policy.change one exercises the
+	// getProposalPolicy read operation).
 	proposals := map[string]apigen.Proposal{}
+	type policyProposal struct {
+		view apigen.Proposal
+		hash string
+	}
+	policyProposals := map[string]policyProposal{}
 	for _, o := range orgs {
 		body, _ := json.Marshal(map[string]any{"action": map[string]any{"type": "key.enroll", "person_id": o.world.personID}})
 		resp, data := e.bearer(http.MethodPost, "/v1/proposals", o.proposeToken, body, nil)
@@ -283,6 +290,14 @@ func TestS_235_2_HTTPReadOperationsSeparated(t *testing.T) {
 			t.Fatalf("%s create proposal status=%d body=%s", o.org, resp.StatusCode, data)
 		}
 		proposals[o.org] = decodeS58Proposal(t, data)
+		next := o.policy
+		next.Repos = append(append([]string(nil), o.policy.Repos...), o.org+"/other")
+		body, _ = json.Marshal(map[string]any{"action": map[string]any{"type": "policy.change", "policy": next}})
+		resp, data = e.bearer(http.MethodPost, "/v1/proposals", o.proposeToken, body, nil)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("%s create policy.change proposal status=%d body=%s", o.org, resp.StatusCode, data)
+		}
+		policyProposals[o.org] = policyProposal{view: decodeS58Proposal(t, data), hash: engine.HashPolicy(next)}
 	}
 
 	for _, o := range orgs {
@@ -438,20 +453,50 @@ func TestS_235_2_HTTPReadOperationsSeparated(t *testing.T) {
 			if err := json.Unmarshal(data, &propList); err != nil {
 				t.Fatal(err)
 			}
-			if len(propList.Items) != 1 || propList.Items[0].ProposalId != proposals[o.org].ProposalId {
+			ownIDs := map[string]bool{}
+			for _, item := range propList.Items {
+				ownIDs[item.ProposalId] = true
+			}
+			if len(propList.Items) != 2 || !ownIDs[proposals[o.org].ProposalId] || !ownIDs[policyProposals[o.org].view.ProposalId] {
 				t.Errorf("proposal list = %+v", propList)
 			}
-			s235NoLeak(t, data, proposals[oo.org].ProposalId, oo.world.personID, oo.policyHash)
+			s235NoLeak(t, data, proposals[oo.org].ProposalId, policyProposals[oo.org].view.ProposalId, oo.world.personID, oo.policyHash, oo.org+"/other")
 			resp, data = e.bearer(http.MethodGet, "/v1/proposals/"+proposals[o.org].ProposalId, o.readToken, nil, nil)
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("get proposal status=%d body=%s", resp.StatusCode, data)
 			}
-			s235NoLeak(t, data, proposals[oo.org].ProposalId, oo.world.personID, oo.policyHash)
+			s235NoLeak(t, data, proposals[oo.org].ProposalId, policyProposals[oo.org].view.ProposalId, oo.world.personID, oo.policyHash, oo.org+"/other")
 			resp, crossBody = e.bearer(http.MethodGet, "/v1/proposals/"+proposals[oo.org].ProposalId, o.readToken, nil, nil)
 			respMissing, missingBody = e.bearer(http.MethodGet, "/v1/proposals/prp_"+strings.Repeat("0", 32), o.readToken, nil, nil)
 			s235ProblemEqual(t, http.StatusNotFound, missingBody, resp, crossBody)
 			s235ProblemEqual(t, http.StatusNotFound, missingBody, respMissing, missingBody)
-			s235NoLeak(t, crossBody, proposals[oo.org].ProposalId, oo.world.personID)
+			s235NoLeak(t, crossBody, proposals[oo.org].ProposalId, policyProposals[oo.org].view.ProposalId, oo.world.personID, oo.policyHash, oo.org+"/other")
+
+			// getProposalPolicy: own policy.change returns its base/proposed
+			// policies; the other org's proposal id is 404 like missing and
+			// leaks neither policy nor repo names.
+			policyPath := "/v1/proposals/" + policyProposals[o.org].view.ProposalId + "/policy"
+			resp, data = e.bearer(http.MethodGet, policyPath, o.readToken, nil, nil)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("get proposal policy status=%d body=%s", resp.StatusCode, data)
+			}
+			var pp apigen.ProposalPolicy
+			if err := json.Unmarshal(data, &pp); err != nil {
+				t.Fatal(err)
+			}
+			if pp.BasePolicyHash != o.policyHash || pp.PolicyHash != policyProposals[o.org].hash {
+				t.Errorf("proposal policy hashes = %s/%s, want %s/%s", pp.BasePolicyHash, pp.PolicyHash, o.policyHash, policyProposals[o.org].hash)
+			}
+			if pp.Proposed.Repos == nil || len(*pp.Proposed.Repos) != 2 || !strings.Contains(string(data), o.org+"/other") {
+				t.Errorf("proposal policy proposed repos = %v", pp.Proposed.Repos)
+			}
+			s235NoLeak(t, data, s235Forbidden(oo)...)
+			s235NoLeak(t, data, oo.org+"/other", policyProposals[oo.org].hash)
+			resp, crossBody = e.bearer(http.MethodGet, "/v1/proposals/"+policyProposals[oo.org].view.ProposalId+"/policy", o.readToken, nil, nil)
+			respMissing, missingBody = e.bearer(http.MethodGet, "/v1/proposals/prp_"+strings.Repeat("0", 32)+"/policy", o.readToken, nil, nil)
+			s235ProblemEqual(t, http.StatusNotFound, missingBody, resp, crossBody)
+			s235ProblemEqual(t, http.StatusNotFound, missingBody, respMissing, missingBody)
+			s235NoLeak(t, crossBody, policyProposals[oo.org].view.ProposalId, oo.org+"/other", oo.policyHash, policyProposals[oo.org].hash)
 
 			// Event JSON page: every row belongs to this org; no other payload
 			// or subject marker appears; head matches this org's head.
