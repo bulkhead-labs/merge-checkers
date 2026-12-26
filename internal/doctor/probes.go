@@ -671,7 +671,7 @@ func evaluateBranch(ctx context.Context, ic *gh.InstallationClient, targetRepo, 
 	if len(plainEntries) > 0 {
 		f6.Status = StatusFinding
 		f6.Evidence = fmt.Sprintf("legacy plain required status check merge-checkers is still required (%d entry/entries)", len(plainEntries))
-		f6.Fix = "run mc enforce for this repository/branch and apply the generated commands to drop the plain check from the old merge-checkers ruleset"
+		f6.Fix = "run mc enforce for every repository and branch the old merge-checkers ruleset covers and apply the generated commands to drop the plain check"
 	} else if hasGap {
 		f6.Status = StatusUnknown
 		f6.Evidence = gapEvidence

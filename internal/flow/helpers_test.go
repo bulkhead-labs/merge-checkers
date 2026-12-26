@@ -116,7 +116,7 @@ func (s flowSettler) Settle(ctx context.Context, req flow.SettleTarget) error {
 		return nil
 	}
 	var apiErr *signer.APIError
-	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusConflict) {
+	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusBadRequest || apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusConflict) {
 		return nil
 	}
 	return err

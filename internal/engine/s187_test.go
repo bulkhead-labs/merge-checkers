@@ -3,6 +3,8 @@ package engine
 import (
 	"strings"
 	"testing"
+
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 )
 
 // TestS1879_LegacyKeyNeverPasses verifies an old empty-base_ref decision key
@@ -95,4 +97,36 @@ func TestS1879_LegacyKeyNeverPasses(t *testing.T) {
 	}
 	dMain := Decide(p, []Verdict{vDeny, testsMain}, []Release{testRelease(actDev, testSig("alice", 101, actDev, 50))}, sMain)
 	requireNoReleaseCounted(t, dMain)
+}
+
+func TestS18710_UnencodableBaseRefIsHeldWithReason(t *testing.T) {
+	p := DefaultPolicy([]Check{{ID: "tests", Mode: ModeRequired}})
+	p.Release.Approvers = []string{"alice"}
+	policyHash := HashPolicy(p)
+	head, base := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	for _, baseRef := range []string{
+		"main",
+		strings.Repeat("a", 85),
+		strings.Repeat("A", 29),
+		"release/" + strings.Repeat("x", 78),
+		"feat/`x`<@y",
+	} {
+		key := Key{Org: "acme", Repo: "app", Head: head, Base: base, BaseRef: baseRef, PolicyHash: policyHash}
+		encodable := checkname.ContextFor(baseRef) != ""
+		if got := baseRefEncodable(baseRef); got != encodable {
+			t.Errorf("baseRefEncodable(%q) = %v, checkname.ContextFor = %v", baseRef, got, encodable)
+		}
+		id := DecisionID(key)
+		v := Verdict{Check: "tests", Decision: id, Kind: VerdictPass, At: 10, Run: "run"}
+		d := Decide(p, []Verdict{v}, nil, Subject{Key: key, PR: 1, Class: ClassOrdinary})
+		if encodable {
+			if !d.Valid || !d.Passes() {
+				t.Errorf("encodable base_ref %q decision = valid:%v passes:%v reasons:%v", baseRef, d.Valid, d.Passes(), d.Reasons)
+			}
+			continue
+		}
+		if d.Valid || d.Passes() || !hasReason(d.Reasons, "base_ref_unencodable") {
+			t.Errorf("unencodable base_ref %q decision = valid:%v passes:%v reasons:%v, want held base_ref_unencodable", baseRef, d.Valid, d.Passes(), reasonCodes(d.Reasons))
+		}
+	}
 }

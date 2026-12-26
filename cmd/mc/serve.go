@@ -217,7 +217,12 @@ func (s signerSettler) Settle(ctx context.Context, req flow.SettleTarget) error 
 		return nil
 	}
 	var apiErr *signer.APIError
-	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusConflict) {
+	// 400 invalid_request is terminal too: retrying a request the signer
+	// deterministically refuses (for example a base branch too long to encode
+	// as a check name) would just exhaust River attempts and loop through the
+	// recovery sweep. The decision already records base_ref_unencodable so the
+	// PR stays blocked with a visible reason.
+	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusBadRequest || apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusConflict) {
 		return nil
 	}
 	return err

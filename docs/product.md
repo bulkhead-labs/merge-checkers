@@ -226,8 +226,12 @@ optional (v0.4), and a change made in git still needs keys.
   `merge-checkers/<branch>` check, using org rulesets where the plan has them
   and per-repo rulesets otherwise; an old single `merge-checkers` ruleset is
   updated after the per-branch rulesets to drop the plain check while keeping
-  deletion and force-push protection. Run again, it re-reads GitHub and
-  reports what is still open, new repos included.
+  deletion and force-push protection, but only when every repository and
+  branch it covers has a per-branch ruleset. When any covered repository or
+  branch (or wildcard pattern) is not replaced, `mc enforce` keeps the plain
+  check, reports what is missing and exits open instead of dropping the gate.
+  Run again, it re-reads GitHub and reports what is still open, new repos
+  included.
 - **`mc doctor`** diagnoses the org, its teams and every repo and prints a
   report, in Markdown and JSON, with a fix for each finding, written so a team
   can hand it to its coding agents. Through the API and MCP an agent can run it

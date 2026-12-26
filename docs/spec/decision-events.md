@@ -110,7 +110,12 @@ boundary against a database writer.
   decodes as empty and is omitted from the canonical snapshot digest so old
   digests still verify. The reconciler re-ingests open PRs whose latest
   snapshot has empty `base_ref`, and `engine.Decide` rejects an empty
-  `base_ref` so old decisions never pass.
+  `base_ref` so old decisions never pass. A valid branch name that is too long
+  or encodes past the 100-byte check-name limit makes `engine.Decide` return a
+  held, invalid decision with reason `base_ref_unencodable`; flow records
+  `decision.recorded` without enqueueing settle, the recovery sweep skips it,
+  no check run is posted, and the PR stays blocked with that reason visible in
+  the decision/API/UI.
 - `initiators_complete` is a JSON boolean: `true` only when every commit page
   and every review page was read in full; `false` when the PR has more than
   250 commits or `MaxCommits`, a commit page was left over, or commit or review
@@ -518,7 +523,10 @@ request's `policy_hash` is not the latest `policy.version` subject, or its
 branch at the same SHA, or an old policy from putting `success` back on the
 same head SHA. A missing current policy or snapshot is `404 not_found` and
 posts nothing. A missing, malformed or over-long `base_ref` is
-`400 invalid_request` before any fact is read or check posted.
+`400 invalid_request` before any fact is read or check posted. The app's
+settle client treats `400 invalid_request` as terminal like `404`/`409`, so a
+deterministic refusal does not exhaust River retries or loop through the
+recovery sweep.
 
 ## Settle request and check run
 
@@ -548,6 +556,10 @@ decision satisfies `Decision.Passes()` and its id equals the request's
 `failure`, never `neutral`. Fixed titles are `Approved`, `Released`, `Held`,
 `Pending`, `Needs a person` and `Error`, followed by
 ` (base <7-char base SHA>)` so the gated commit is visible under the check
-name; the summary is plain lines `base_ref: ...`, `base_sha: ...` (full),
+name; the summary has lines `base_ref: <code span>`, `base_sha: ...` (full),
 `decision_id: ...` and `reason_codes: ...` (sorted, deduplicated or `none`).
+The `base_ref` value is wrapped in a Markdown code span whose backtick fence is
+longer than any backtick run in the branch name (with padding when it starts or
+ends with a backtick or space), so backticks, `<`, `@` and other punctuation in
+a branch name render literally and cannot inject links, mentions or HTML.
 #22 owns any richer wording.

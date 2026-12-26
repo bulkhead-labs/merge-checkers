@@ -190,3 +190,243 @@ func itoa(n int64) string {
 	}
 	return string(b[i:])
 }
+
+func s187FullLegacyRules(appID int64) []gh.Rule {
+	dnf := false
+	id := appID
+	return []gh.Rule{
+		{Type: "deletion", Raw: json.RawMessage(`{"type":"deletion"}`)},
+		{Type: "non_fast_forward", Raw: json.RawMessage(`{"type":"non_fast_forward"}`)},
+		{Type: "required_status_checks", RequiredChecks: &gh.RequiredStatusChecksParams{
+			Strict:               false,
+			DoNotEnforceOnCreate: &dnf,
+			Checks:               []gh.RequiredStatusCheck{{Context: "merge-checkers", IntegrationID: &id}},
+		}},
+	}
+}
+
+func s187OrgLegacy(id int64, repos, refs []string, rules []gh.Rule) gh.Ruleset {
+	empty := []gh.BypassActor{}
+	return gh.Ruleset{
+		ID: id, Name: "merge-checkers", Target: "branch", Enforcement: "active",
+		SourceType: "Organization", Source: "acme", BypassActors: &empty,
+		Conditions: gh.RulesetConditions{
+			RefName:        &gh.RefNameCondition{Include: refs},
+			RepositoryName: &gh.RepositoryNameCondition{Include: repos},
+		},
+		Rules: rules,
+	}
+}
+
+func s187RepoLegacy(id int64, refs []string, rules []gh.Rule) gh.Ruleset {
+	empty := []gh.BypassActor{}
+	return gh.Ruleset{
+		ID: id, Name: "merge-checkers", Target: "branch", Enforcement: "active",
+		BypassActors: &empty,
+		Conditions:   gh.RulesetConditions{RefName: &gh.RefNameCondition{Include: refs}},
+		Rules:        rules,
+	}
+}
+
+func s187Findings(plan enforce.Plan, id string) []enforce.Finding {
+	var out []enforce.Finding
+	for _, f := range plan.Findings {
+		if f.ID == id {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func TestS18710_EnforceLegacyUpgradeNeverDropsUncoveredPlainCheck(t *testing.T) {
+	const appID int64 = 555
+
+	t.Run("single-repo run leaves other repo covered by legacy ruleset uncovered", func(t *testing.T) {
+		existing := s187OrgLegacy(1, []string{"app", "web"}, []string{"~DEFAULT_BRANCH"}, s187FullLegacyRules(appID))
+		plan, err := enforce.Build(enforce.Request{
+			Org: "acme", Scope: enforce.ScopeOrg, AppID: appID,
+			Plan: enforce.PlanTeam, PlanKnown: true,
+			OrgRulesetsKnown: true, OrgRulesets: []gh.Ruleset{existing},
+			Repos: []enforce.RepoFacts{repoFacts("app", "main", true)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Commands) != 1 || plan.Commands[0].Method != "POST" {
+			t.Fatalf("commands = %+v, want only the per-branch POST (no plain-dropping legacy PUT)", plan.Commands)
+		}
+		findings := s187Findings(plan, enforce.FindingLegacyUncovered)
+		if len(findings) != 1 || !strings.Contains(findings[0].Evidence, "web@") {
+			t.Fatalf("MC-E-003 findings = %+v, want uncovered web", findings)
+		}
+		if !plan.HasOpen() {
+			t.Fatal("uncovered legacy upgrade must stay open")
+		}
+	})
+
+	t.Run("read error on a repo covered by legacy keeps the plain check", func(t *testing.T) {
+		existing := s187OrgLegacy(2, []string{"app", "web"}, []string{"~DEFAULT_BRANCH"}, s187FullLegacyRules(appID))
+		web := repoFacts("web", "main", true)
+		web.RulesetsKnown = false
+		web.RulesetsErr = "read refused (HTTP 403)"
+		plan, err := enforce.Build(enforce.Request{
+			Org: "acme", Scope: enforce.ScopeOrg, AppID: appID,
+			Plan: enforce.PlanTeam, PlanKnown: true,
+			OrgRulesetsKnown: true, OrgRulesets: []gh.Ruleset{existing},
+			Repos: []enforce.RepoFacts{repoFacts("app", "main", true), web},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, cmd := range plan.Commands {
+			if cmd.Method == "PUT" {
+				t.Fatalf("legacy PUT emitted despite read error on covered repo: %+v", cmd)
+			}
+		}
+		findings := s187Findings(plan, enforce.FindingLegacyUncovered)
+		if len(findings) != 1 || !strings.Contains(findings[0].Evidence, "web@") {
+			t.Fatalf("MC-E-003 findings = %+v, want uncovered web from read error", findings)
+		}
+	})
+
+	t.Run("wildcard ref pattern like release glob keeps the plain check", func(t *testing.T) {
+		existing := s187RepoLegacy(3, []string{"~DEFAULT_BRANCH", "refs/heads/release/*"}, s187FullLegacyRules(appID))
+		plan, err := enforce.Build(enforce.Request{
+			Org: "acme", Scope: enforce.ScopeRepo, AppID: appID,
+			Plan: enforce.PlanTeam, PlanKnown: true,
+			Repos: []enforce.RepoFacts{repoFacts("app", "main", true, existing)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Commands) != 1 || plan.Commands[0].Method != "POST" {
+			t.Fatalf("commands = %+v, want only per-branch main POST", plan.Commands)
+		}
+		findings := s187Findings(plan, enforce.FindingLegacyUncovered)
+		if len(findings) != 1 || !strings.Contains(findings[0].Evidence, "refs/heads/release/*") {
+			t.Fatalf("MC-E-003 findings = %+v, want release/* pattern", findings)
+		}
+	})
+
+	t.Run("uncovered legacy ruleset with drift keeps the plain check in its PUT", func(t *testing.T) {
+		id := appID
+		rules := []gh.Rule{
+			{Type: "deletion", Raw: json.RawMessage(`{"type":"deletion"}`)},
+			{Type: "required_status_checks", RequiredChecks: &gh.RequiredStatusChecksParams{
+				Strict:               false,
+				DoNotEnforceOnCreate: cloneBoolPtr(false),
+				Checks:               []gh.RequiredStatusCheck{{Context: "merge-checkers", IntegrationID: &id}},
+			}},
+		}
+		existing := s187OrgLegacy(4, []string{"app", "web"}, []string{"~DEFAULT_BRANCH"}, rules)
+		plan, err := enforce.Build(enforce.Request{
+			Org: "acme", Scope: enforce.ScopeOrg, AppID: appID,
+			Plan: enforce.PlanTeam, PlanKnown: true,
+			OrgRulesetsKnown: true, OrgRulesets: []gh.Ruleset{existing},
+			Repos: []enforce.RepoFacts{repoFacts("app", "main", true)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Commands) != 2 || plan.Commands[0].Method != "POST" || plan.Commands[1].Method != "PUT" {
+			t.Fatalf("commands = %+v, want per-branch POST then legacy PUT", plan.Commands)
+		}
+		legacyBody := string(plan.Commands[1].Body)
+		if !strings.Contains(legacyBody, `"context":"merge-checkers"`) || !strings.Contains(legacyBody, `"type":"non_fast_forward"`) {
+			t.Fatalf("uncovered legacy PUT must keep the plain check and add protection: %s", legacyBody)
+		}
+		if !strings.Contains(legacyBody, `"web"`) {
+			t.Fatalf("legacy PUT must preserve its repository include: %s", legacyBody)
+		}
+		if len(s187Findings(plan, enforce.FindingLegacyUncovered)) != 1 {
+			t.Fatalf("findings = %+v, want MC-E-003", plan.Findings)
+		}
+		notes := strings.Join(plan.Notes, "\n")
+		if !strings.Contains(notes, "run them only after every per-branch ruleset POST/PUT command has succeeded") {
+			t.Fatalf("notes = %q, want legacy PUT ordering warning", notes)
+		}
+	})
+
+	t.Run("all legacy-covered repos and branches covered allows dropping the plain check", func(t *testing.T) {
+		existing := s187OrgLegacy(5, []string{"app", "web"}, []string{"~DEFAULT_BRANCH"}, s187FullLegacyRules(appID))
+		plan, err := enforce.Build(enforce.Request{
+			Org: "acme", Scope: enforce.ScopeOrg, AppID: appID,
+			Plan: enforce.PlanTeam, PlanKnown: true,
+			OrgRulesetsKnown: true, OrgRulesets: []gh.Ruleset{existing},
+			Repos: []enforce.RepoFacts{repoFacts("app", "main", true), repoFacts("web", "main", true)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Commands) != 2 || plan.Commands[0].Method != "POST" || plan.Commands[1].Method != "PUT" {
+			t.Fatalf("commands = %+v, want POST main then legacy PUT", plan.Commands)
+		}
+		if strings.Contains(string(plan.Commands[1].Body), `"context":"merge-checkers"`) {
+			t.Fatalf("covered legacy PUT still requires plain check: %s", plan.Commands[1].Body)
+		}
+		if got := s187Findings(plan, enforce.FindingLegacyUncovered); len(got) != 0 {
+			t.Fatalf("unexpected MC-E-003 findings: %+v", got)
+		}
+	})
+
+	t.Run("tilde ALL repository include keeps the plain check", func(t *testing.T) {
+		existing := s187OrgLegacy(6, []string{"~ALL"}, []string{"~DEFAULT_BRANCH"}, s187FullLegacyRules(appID))
+		plan, err := enforce.Build(enforce.Request{
+			Org: "acme", Scope: enforce.ScopeOrg, AppID: appID,
+			Plan: enforce.PlanTeam, PlanKnown: true,
+			OrgRulesetsKnown: true, OrgRulesets: []gh.Ruleset{existing},
+			Repos: []enforce.RepoFacts{repoFacts("app", "main", true)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		findings := s187Findings(plan, enforce.FindingLegacyUncovered)
+		if len(findings) != 1 || !strings.Contains(findings[0].Evidence, "~ALL") {
+			t.Fatalf("MC-E-003 findings = %+v, want ~ALL pattern", findings)
+		}
+	})
+
+	t.Run("invalid exact ref branch name keeps the plain check", func(t *testing.T) {
+		existing := s187RepoLegacy(7, []string{"refs/heads/feature+x"}, s187FullLegacyRules(appID))
+		plan, err := enforce.Build(enforce.Request{
+			Org: "acme", Scope: enforce.ScopeRepo, AppID: appID,
+			Plan: enforce.PlanTeam, PlanKnown: true,
+			Repos: []enforce.RepoFacts{repoFacts("app", "main", true, existing)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		findings := s187Findings(plan, enforce.FindingLegacyUncovered)
+		if len(findings) != 1 || !strings.Contains(findings[0].Evidence, "feature+x") {
+			t.Fatalf("MC-E-003 findings = %+v, want feature+x pattern", findings)
+		}
+	})
+
+	t.Run("long branch in an unrelated ruleset is skipped and reported", func(t *testing.T) {
+		long := strings.Repeat("a", 90)
+		if checkname.ContextFor(long) != "" {
+			t.Fatal("test branch is not over the check-name limit")
+		}
+		other := gh.Ruleset{
+			ID: 8, Name: "unrelated", Target: "branch", Enforcement: "active",
+			Conditions: gh.RulesetConditions{RefName: &gh.RefNameCondition{Include: []string{"refs/heads/" + long}}},
+		}
+		plan, err := enforce.Build(enforce.Request{
+			Org: "acme", Scope: enforce.ScopeRepo, AppID: appID,
+			Plan: enforce.PlanTeam, PlanKnown: true,
+			Repos: []enforce.RepoFacts{repoFacts("app", "main", true, other)},
+		})
+		if err != nil {
+			t.Fatalf("unrelated long branch aborted the run: %v", err)
+		}
+		if len(plan.Commands) != 1 || plan.Commands[0].Method != "POST" || !strings.Contains(string(plan.Commands[0].Body), `"name":"merge-checkers/main"`) {
+			t.Fatalf("commands = %+v, want main POST", plan.Commands)
+		}
+		findings := s187Findings(plan, enforce.FindingBranchUnencodable)
+		if len(findings) != 1 || !strings.Contains(findings[0].Evidence, long) {
+			t.Fatalf("MC-E-004 findings = %+v, want long branch reported", findings)
+		}
+	})
+}
+
+func cloneBoolPtr(v bool) *bool { return &v }

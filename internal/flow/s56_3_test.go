@@ -741,7 +741,7 @@ func TestS_56_3_SettleArgsUniquenessDiscriminator(t *testing.T) {
 		t.Errorf("SettleTarget JSON carries passes: %s", rawTarget)
 	}
 
-	// The settle path posts only the seven identifiers: an eighth passes field
+	// The settle path posts only the eight identifiers; the app-only passes field
 	// is rejected by the signer HTTP decoder when sent directly.
 	e := newEnv(t, flowOptions{startQueues: false})
 	body, _ := json.Marshal(map[string]any{

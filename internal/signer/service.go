@@ -181,8 +181,32 @@ func reasonCodes(reasons []engine.Reason) string {
 	return strings.Join(out, ",")
 }
 
+// markdownCodeSpan wraps s in a code span whose fence is longer than any
+// backtick run in s, so branch names containing backticks, angle brackets,
+// '@' or other Markdown punctuation render as literal text in the check
+// summary and cannot inject links, mentions or HTML.
+func markdownCodeSpan(s string) string {
+	maxRun, run := 0, 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '`' {
+			run++
+			if run > maxRun {
+				maxRun = run
+			}
+			continue
+		}
+		run = 0
+	}
+	fence := strings.Repeat("`", maxRun+1)
+	pad := ""
+	if len(s) > 0 && (s[0] == '`' || s[len(s)-1] == '`' || s[0] == ' ' || s[len(s)-1] == ' ') {
+		pad = " "
+	}
+	return fence + pad + s + pad + fence
+}
+
 func checkSummary(decisionID, baseRef, baseSHA string, reasons []engine.Reason) string {
-	return "base_ref: " + baseRef + "\nbase_sha: " + baseSHA + "\ndecision_id: " + decisionID + "\nreason_codes: " + reasonCodes(reasons)
+	return "base_ref: " + markdownCodeSpan(baseRef) + "\nbase_sha: " + baseSHA + "\ndecision_id: " + decisionID + "\nreason_codes: " + reasonCodes(reasons)
 }
 
 func shortBaseSHA(base string) string {

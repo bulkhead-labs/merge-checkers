@@ -19,6 +19,9 @@ ALTER TABLE public.release_requests
     CHECK (octet_length(base_ref) <= 1024);
 
 -- +goose Down
+-- Down fails if two decisions differ only by base_ref: dropping base_ref
+-- would make them collide under the restored pre-#187 unique key. Resolve
+-- such duplicates before rolling back.
 ALTER TABLE public.release_requests
     DROP COLUMN base_ref;
 

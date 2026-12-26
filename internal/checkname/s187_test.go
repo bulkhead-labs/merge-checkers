@@ -72,7 +72,7 @@ func FuzzContextForCollisions(f *testing.F) {
 		if ca != "" && !utf8.ValidString(ca) {
 			t.Fatalf("ContextFor(%q) returned invalid UTF-8", a)
 		}
-		if ca != checkname.Prefix && ca != "" && ca == checkname.Prefix {
+		if ca == checkname.Prefix {
 			t.Fatalf("plain check name returned for %q", a)
 		}
 		if a != b && ca != "" && ca == cb {

@@ -12,6 +12,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/changeclass"
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
@@ -711,6 +712,12 @@ func (s *Service) sweepUnsettledDecision(ctx context.Context, org, decisionID st
 	if !row.RecordedSeq.Valid {
 		return tx.Commit(ctx)
 	}
+	// A base branch whose name cannot encode a per-base check name can never be
+	// posted by the signer; the decision records base_ref_unencodable and stays
+	// blocked. Do not re-enqueue settle for it on every sweep.
+	if checkname.ContextFor(row.BaseRef) == "" {
+		return tx.Commit(ctx)
+	}
 	current, err := decisionKeyCurrentTx(ctx, tx, row)
 	if err != nil {
 		return err
@@ -935,6 +942,12 @@ func (s *Service) sweepReleaseCombine(ctx context.Context, org, decisionID strin
 		return fmt.Errorf("sweep combine lock decision: %w", err)
 	}
 	if !row.RecordedSeq.Valid {
+		return tx.Commit(ctx)
+	}
+	// A base branch whose name cannot encode a per-base check name can never be
+	// posted by the signer; the decision records base_ref_unencodable and stays
+	// blocked. Do not re-enqueue settle for it on every sweep.
+	if checkname.ContextFor(row.BaseRef) == "" {
 		return tx.Commit(ctx)
 	}
 	current, err := decisionKeyCurrentTx(ctx, tx, row)

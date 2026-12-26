@@ -28,6 +28,9 @@ func Decide(p Policy, vs []Verdict, rs []Release, s Subject) Decision {
 		s.Key.PolicyHash != HashPolicy(p) {
 		return invalidDecision(s)
 	}
+	if !baseRefEncodable(s.Key.BaseRef) {
+		return invalidDecisionWithReason(s, "base_ref_unencodable")
+	}
 	for _, init := range s.Initiators {
 		if !inJCSRange(init) {
 			return invalidDecision(s)
@@ -183,6 +186,10 @@ func Decide(p Policy, vs []Verdict, rs []Release, s Subject) Decision {
 }
 
 func invalidDecision(s Subject) Decision {
+	return invalidDecisionWithReason(s, "invalid_input")
+}
+
+func invalidDecisionWithReason(s Subject, code string) Decision {
 	return Decision{
 		ID:         DecisionID(s.Key),
 		Key:        s.Key,
@@ -191,7 +198,7 @@ func invalidDecision(s Subject) Decision {
 		Valid:      false,
 		Complete:   false,
 		Verdicts:   make([]CheckResult, 0),
-		Reasons:    []Reason{{Code: "invalid_input"}},
+		Reasons:    []Reason{{Code: code}},
 		Releasable: false,
 		Released:   false,
 		Releases:   make([]ReleaseResult, 0),
@@ -228,6 +235,27 @@ func validBaseRef(baseRef string) bool {
 		}
 	}
 	return true
+}
+
+// baseRefEncodable mirrors checkname.ContextFor's check-name length check
+// without importing internal/checkname (the engine stays pure). keep it in
+// sync with checkname.ContextFor: a byte outside [a-z0-9._/-] encodes as %xx.
+func baseRefEncodable(baseRef string) bool {
+	const prefix = "merge-checkers/"
+	const maxLen = 100
+	n := len(prefix)
+	for i := 0; i < len(baseRef); i++ {
+		c := baseRef[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '/' || c == '-' {
+			n++
+		} else {
+			n += 3
+		}
+		if n > maxLen {
+			return false
+		}
+	}
+	return n <= maxLen
 }
 
 func isLowerHexLen(s string, allowed ...int) bool {

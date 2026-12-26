@@ -82,7 +82,7 @@ func TestS1877_SignerRefusesBadBaseRefAndNeverPostsPlainName(t *testing.T) {
 		t.Errorf("check title %q missing short base hash %s", run.GetOutput().GetTitle(), shortBaseSHA(env.base))
 	}
 	summary := run.GetOutput().GetSummary()
-	if !strings.Contains(summary, "base_ref: main") || !strings.Contains(summary, "base_sha: "+env.base) {
+	if !strings.Contains(summary, "base_ref: `main`") || !strings.Contains(summary, "base_sha: "+env.base) {
 		t.Errorf("check summary missing base info: %q", summary)
 	}
 }
@@ -171,4 +171,27 @@ func s187Release(t *testing.T, k engine.Key, id string, pr int64) engine.Release
 		Person: "alice", GitHubID: 999, Credential: "cred-alice", Digest: digest,
 		UserVerified: true, AAGUID: "aaguid-test", UsableAfter: 0, SignedAt: 200,
 	}}}
+}
+
+func TestS18710_CheckSummaryEscapesBaseRefMarkdown(t *testing.T) {
+	refs := []string{
+		"main",
+		"feat/`x`<@y&z",
+		"`leading",
+		"trailing`",
+	}
+	for _, ref := range refs {
+		got := checkSummary("abc123", ref, "deadbeef", nil)
+		line, _, _ := strings.Cut(got, "\n")
+		if !strings.HasPrefix(line, "base_ref: `") {
+			t.Errorf("base_ref summary line for %q = %q, want code span", ref, line)
+		}
+		// The raw branch must not appear outside a code-span fence.
+		if ref != "main" && !strings.Contains(line, "``"+ref+"``") && !strings.Contains(line, "`` "+ref+" ``") {
+			t.Errorf("base_ref summary line for %q = %q, want backtick-fenced code span", ref, line)
+		}
+		if strings.Contains(line, "\n") {
+			t.Errorf("base_ref summary injected a newline: %q", line)
+		}
+	}
 }

@@ -18,9 +18,9 @@ import (
 const DefaultRunDeadline = 10 * time.Minute
 
 // Settler is the app's seam to the signer's settle endpoint. It receives only
-// the seven signer identifiers; the app-only passes discriminator never
+// the eight signer identifiers; the app-only passes discriminator never
 // crosses this boundary. Implementations return nil for terminal responses
-// (200, 404, 409) and an error to retry.
+// (200, 400 invalid_request, 404, 409) and an error to retry.
 type Settler interface {
 	Settle(ctx context.Context, req SettleTarget) error
 }

@@ -368,3 +368,82 @@ func TestS1876_SecondPRSameHeadAndBaseMakesNoNewDecisionOrModelRun(t *testing.T)
 		t.Errorf("decision id %q is not 64 hex chars", id1)
 	}
 }
+
+func TestS18710_UnencodableBaseBranchStaysHeldWithReasonAndDoesNotLoopSettle(t *testing.T) {
+	e := newEnv(t, flowOptions{startQueues: true, noRuleset: true})
+	longBase := strings.Repeat("b", 90)
+	if checkname.ContextFor(longBase) != "" {
+		t.Fatal("test base branch is not over the check-name limit")
+	}
+	if out := e.fake.PushExisting(t, "alice", "acme", "app", "main", longBase, false); out.Rejected || out.Err != nil {
+		t.Fatalf("create long base branch: rejected=%v err=%v out=%s", out.Rejected, out.Err, out.Output)
+	}
+	head := e.fake.Push(t, "alice", "acme", "app", "feature-long", map[string]any{"docs/a.md": "a\n"}, "docs")
+	pr := e.fake.CreatePR(t, "alice", "acme", "app", "long base branch", "", "feature-long", longBase)
+
+	var id string
+	evs := e.waitEvents("long base decision recorded", func(evs []eventRow) bool {
+		for _, ev := range evs {
+			if ev.Type != facts.TypeDecisionOpened {
+				continue
+			}
+			key, _ := ev.Payload["key"].(map[string]any)
+			if key != nil && key["base_ref"] == longBase {
+				id = ev.Subject
+			}
+		}
+		if id == "" {
+			return false
+		}
+		for _, ev := range evs {
+			if ev.Type == facts.TypeDecisionRecorded && ev.Subject == id {
+				return true
+			}
+		}
+		return false
+	})
+	var found bool
+	for _, ev := range evs {
+		if ev.Type != facts.TypeDecisionRecorded || ev.Subject != id {
+			continue
+		}
+		if p, _ := ev.Payload["passes"].(bool); p {
+			t.Fatal("unencodable base_ref decision passed")
+		}
+		reasons, _ := ev.Payload["reasons"].([]any)
+		for _, r := range reasons {
+			if m, ok := r.(map[string]any); ok && m["code"] == "base_ref_unencodable" {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("decision.recorded reasons missing base_ref_unencodable: %+v", evs)
+	}
+	e.waitUntil("combine job completed", func() bool {
+		return e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2 AND state::text='completed'`, "decision.combine", id) > 0
+	})
+	settleJobs := func() int {
+		return e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2`, "settle", id)
+	}
+	if n := settleJobs(); n != 0 {
+		t.Fatalf("settle jobs for unencodable base_ref = %d, want 0", n)
+	}
+	e.s187StopQueues()
+	if err := e.flowSvc.RunSweep(context.Background()); err != nil {
+		t.Fatalf("recovery sweep: %v", err)
+	}
+	if n := settleJobs(); n != 0 {
+		t.Fatalf("recovery sweep enqueued %d settle job(s) for unencodable base_ref", n)
+	}
+	if n := e.count(`SELECT count(*) FROM public.events WHERE type=$1 AND subject=$2`, facts.TypeSignerSettled, id); n != 0 {
+		t.Fatalf("signer.settled events for unencodable base_ref = %d, want 0", n)
+	}
+	if runs := e.runs(head, true); len(runs) != 0 {
+		t.Fatalf("check runs for unencodable base_ref = %d, want 0", len(runs))
+	}
+	if got := len(e.decisionEventsByID(id)); got == 0 {
+		t.Fatal("missing decision events")
+	}
+	_ = pr
+}
