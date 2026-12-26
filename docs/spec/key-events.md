@@ -168,9 +168,10 @@ refused. The strict decoders are exported from `internal/facts`
 
 ## Roster and repo identity events
 
-#236 PR 1 adds these event types and their strict validators/decoders; no
-writer, proposal action or API operation creates `person.roles_set`,
-`person.removed` or `repo.identified` yet, and existing people keep their old
+#236 PR 1 adds these event types and their strict validators/decoders. Ingest
+and the reconciler write `repo.identified` before the PR snapshot; no proposal
+action, API operation or writer helper creates `person.roles_set`,
+`person.removed` or a v2 `person.added` yet, and existing people keep their old
 `persons.roles` values untouched. Migration `00023_roster_repo_ids.sql` adds
 the append-only projections.
 
@@ -234,15 +235,29 @@ authority = { permission, seq }   // seq = the actor's latest access event
 
 ### `repo.identified`
 
-- Written by ingest before the `pr.snapshot` when a repository is first seen
-  or the observed GitHub repo ID differs from the latest verified
-  `repo.identified` for its lowercased name; the reconciler checks the same
-  condition so old snapshots without repo ids get one on the next tick.
-  `Pull.BaseRepo.ID` carries GitHub's numeric repo ID (ghfake exposes it and
-  supports rename keeping the ID).
+- Written by ingest before the `pr.snapshot` unless the latest verified
+  `repo.identified` for the lowercased name names the observed GitHub repo ID
+  and the latest verified `repo.identified` for that ID names the lowercased
+  name (`facts.RepoIdentityCurrent`, using `LatestRepoIdentity` and
+  `LatestRepoIdentityByID`). The reconciler checks the same both-ways
+  condition so old snapshots without repo ids get one on the next tick and
+  rename round trips (`app` -> `web` -> `app`) write a fresh `app` event
+  instead of keeping the stale `web` name; a same-name collision with a new
+  repo ID also writes a new event. `Pull.BaseRepo.ID` carries GitHub's numeric
+  repo ID (ghfake exposes it and supports rename keeping the ID).
 - Projected into append-only `repo_identities(org_id, repo_id, name, seq, at)`
   with the same grants as `person_access` (`mc_app` SELECT/INSERT,
-  `mc_signer` SELECT, `mc_worker`/`PUBLIC` nothing).
+  `mc_signer` SELECT, `mc_worker`/`PUBLIC` nothing). The serve ingest
+  receiver and reconciler use `flow.LiveLog`, which registers
+  `keys.Projectors()` beside `flow.Projectors()` and the `pr.input` enqueuer;
+  `ingest.New` refuses a log with no projector for `repo.identified` rather
+  than writing an event with no projection row.
+- Upgrade/backfill: `repo.identified` is introduced by #236 PR 1, so no
+  released version wrote it and no pre-upgrade log needs backfill; an
+  upgraded installation writes the first identity for each repo on its next
+  ingest or reconcile tick. Any log written without the projector fails
+  `LoadRepoIndex` closed until its projection is rebuilt (for example by
+  recreating a development stack).
 - Name → current ID → grant lookup semantics: names compare
   case-insensitively. A repo's current identity is its latest
   `repo.identified`; `LookupID(name)` returns the latest ID observed for that
@@ -256,7 +271,7 @@ authority = { permission, seq }   // seq = the actor's latest access event
   `persons` and `person_access` rows; `facts.LoadRepoIndex(ctx, tx, org)`
   replays and cross-checks `repo_identities`. Any tampered row fails closed
   with `facts.ErrInvalid`. `facts.LoadRoster` replaces the old
-  `LoadPersonAddedFacts` path for effective admins and proposal verification.
+  `person.added`-only loader for effective admins and proposal verification.
 
 ## Projections and grants
 
@@ -291,7 +306,9 @@ Grants: `PUBLIC` gets nothing. `mc_app` gets `SELECT, INSERT` on `gate_rp`;
 Projectors (`internal/keys.Projectors()`) enforce the state rules during every
 append and during `events.Replay`, so invariants hold on both paths. They are
 registered on the live log in `mc serve` and `mc worker` beside
-`flow.Projectors()`; `mc signer` is unchanged.
+`flow.Projectors()`, and the serve ingest receiver/reconciler log
+(`flow.LiveLog`) registers them beside `flow.Projectors()` and the `pr.input`
+enqueuer; `mc signer` is unchanged.
 
 ## Verified loaders and signer reads
 

@@ -85,6 +85,19 @@ any projection table; signer-written facts are read through the
 only increase. `event_heads` carries the last sequence and hash so tail
 truncation is detectable.
 
+## Projections and batch finalizers
+
+Projectors registered on the log run in the same transaction as the append,
+after each verified event, and the same projector set rebuilds projections
+with `events.Replay`. A projector may also implement `events.BatchFinalizer`
+(`Finalize(ctx, tx, org, batch)`): it runs once after all the drafts of one
+`Append` call have been projected, receiving exactly that call's events, and
+once after the last event of a `Replay` with a nil batch. A failure rolls back
+the whole append or replay. Pairing rules checked there are therefore enforced
+per `Append` call, which is stricter than "same transaction" when a caller
+issues several `Append` calls inside one transaction. The v2 `person.added`
+followed by `person.roles_set` rule (`internal/keys`) uses this hook.
+
 ## Verification
 
 `mc audit verify [--org ORG] [--dsn CONNINFO]` reads one snapshot per org under

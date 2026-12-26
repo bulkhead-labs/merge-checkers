@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -834,94 +833,6 @@ func LatestProposalSuperseded(ctx context.Context, tx pgx.Tx, org, proposalID st
 		return ProposalSupersededEvent{}, fmt.Errorf("%w: facts: proposal.superseded seq %d proposal_id does not match subject", ErrInvalid, row.Seq)
 	}
 	return ProposalSupersededEvent{Seq: row.Seq, At: row.At.UTC(), Superseded: p}, nil
-}
-
-// PersonAddedFact is one verified person.added fact with its event position
-// and time.
-type PersonAddedFact struct {
-	PersonID string
-	Roles    []string
-	Seq      int64
-	At       time.Time
-}
-
-// LoadPersonAddedFacts loads and verifies every person.added event for org
-// with seq <= maxSeq (maxSeq 0 means every event) in log order. Every row is
-// checked for its hash, copied columns, mc_app writer, strict payload and
-// subject/person_id binding; duplicate person.added facts fail closed. The
-// persons projection is cross-checked against the facts in the same seq
-// range (rows added later are ignored, so this also works during Replay). Any
-// mismatch fails closed with ErrInvalid.
-func LoadPersonAddedFacts(ctx context.Context, tx pgx.Tx, org string, maxSeq int64) ([]PersonAddedFact, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
-		FROM public.events
-		WHERE org_id = $1 AND type = $2 AND ($3::bigint = 0 OR seq <= $3::bigint)
-		ORDER BY seq ASC`, org, TypePersonAdded, maxSeq)
-	if err != nil {
-		return nil, fmt.Errorf("facts: load person.added facts: %w", err)
-	}
-	defer rows.Close()
-	var out []PersonAddedFact
-	byPerson := map[string]PersonAddedFact{}
-	for rows.Next() {
-		var row queries.Event
-		if err := rows.Scan(
-			&row.OrgID, &row.Seq, &row.At, &row.Type, &row.Actor, &row.Subject,
-			&row.Writer, &row.Body, &row.PrevHash, &row.Hash,
-		); err != nil {
-			return nil, fmt.Errorf("facts: scan person.added fact: %w", err)
-		}
-		if err := verifyRow(row, org, TypePersonAdded, "", WriterApp); err != nil {
-			return nil, fmt.Errorf("facts: person.added seq %d: %w", row.Seq, err)
-		}
-		p, err := DecodePersonAdded(row.Body)
-		if err != nil {
-			return nil, fmt.Errorf("%w: facts: person.added seq %d payload: %v", ErrInvalid, row.Seq, err)
-		}
-		if row.Subject != p.PersonID {
-			return nil, fmt.Errorf("%w: facts: person.added seq %d subject does not match person_id", ErrInvalid, row.Seq)
-		}
-		if _, dup := byPerson[p.PersonID]; dup {
-			return nil, fmt.Errorf("%w: facts: duplicate person.added for %s", ErrInvalid, p.PersonID)
-		}
-		f := PersonAddedFact{
-			PersonID: p.PersonID,
-			Roles:    append([]string(nil), p.Roles...),
-			Seq:      row.Seq,
-			At:       row.At.UTC(),
-		}
-		byPerson[p.PersonID] = f
-		out = append(out, f)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("facts: read person.added facts: %w", err)
-	}
-
-	projRows, err := queries.New(tx).ListPersonsByOrg(ctx, org)
-	if err != nil {
-		return nil, fmt.Errorf("facts: list persons: %w", err)
-	}
-	matched := make(map[string]bool, len(byPerson))
-	for _, row := range projRows {
-		if maxSeq > 0 && row.AddedSeq > maxSeq {
-			continue
-		}
-		f, ok := byPerson[row.PersonID]
-		if !ok {
-			return nil, fmt.Errorf("%w: persons row %s has no person.added fact", ErrInvalid, row.PersonID)
-		}
-		if f.Seq != row.AddedSeq || !f.At.Equal(row.AddedAt.UTC()) || !slices.Equal(f.Roles, row.Roles) {
-			return nil, fmt.Errorf("%w: persons row %s does not match person.added fact", ErrInvalid, row.PersonID)
-		}
-		matched[row.PersonID] = true
-	}
-	for id := range byPerson {
-		if !matched[id] {
-			return nil, fmt.Errorf("%w: person.added %s has no persons projection row", ErrInvalid, id)
-		}
-	}
-	return out, nil
 }
 
 // PersonsWithRole loads the verified roster and returns sorted person ids

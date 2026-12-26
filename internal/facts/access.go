@@ -355,6 +355,9 @@ func parseAccess(raw any) (Access, error) {
 			if err != nil {
 				return Access{}, fmt.Errorf("grants[%d]: %w", i, err)
 			}
+			if endsAt < 1 || endsAt > MaxSafeInteger {
+				return Access{}, fmt.Errorf("grants[%d]: ends_at must be a positive integer within +/-2^53", i)
+			}
 		}
 		out.Grants = append(out.Grants, Grant{Role: role, AllRepos: all, Repos: refs, EndsAt: endsAt})
 	}

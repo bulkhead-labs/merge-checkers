@@ -9,8 +9,10 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/flow"
 	"github.com/bulkhead-labs/merge-checkers/internal/ingest"
 	"github.com/bulkhead-labs/merge-checkers/internal/keys"
+	"github.com/bulkhead-labs/merge-checkers/internal/queue"
 )
 
 func TestS_236_6_RepoIdentifiedIngestRenameAndReconciler(t *testing.T) {
@@ -32,20 +34,7 @@ func TestS_236_6_RepoIdentifiedIngestRenameAndReconciler(t *testing.T) {
 
 	// repo.identified comes before the first pr.snapshot and names the current
 	// GitHub repo ID and repo name.
-	read := func() (facts.RepoIdentified, bool, facts.RepoIndex, error) {
-		tx, err := env.appPool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer tx.Rollback(context.Background())
-		id, found, err := facts.LatestRepoIdentity(ctx, tx, "acme", "app")
-		if err != nil {
-			return facts.RepoIdentified{}, false, facts.RepoIndex{}, err
-		}
-		idx, err := facts.LoadRepoIndex(ctx, tx, "acme")
-		return id, found, idx, err
-	}
-	id, found, idx, err := read()
+	id, found, idx, err := readIdentity(ctx, env, "app")
 	if err != nil {
 		t.Fatalf("read repo identity: %v", err)
 	}
@@ -92,7 +81,7 @@ func TestS_236_6_RepoIdentifiedIngestRenameAndReconciler(t *testing.T) {
 	if err := env.svc.IngestPR(ctx, "acme/web", int64(pr.GetNumber())); err != nil {
 		t.Fatalf("IngestPR renamed: %v", err)
 	}
-	webID, found, idx, err := readWeb(ctx, env)
+	webID, found, idx, err := readIdentity(ctx, env, "web")
 	if err != nil {
 		t.Fatalf("read renamed identity: %v", err)
 	}
@@ -131,7 +120,7 @@ func TestS_236_6_RepoIdentifiedIngestRenameAndReconciler(t *testing.T) {
 	if err := rec.Tick(ctx); err != nil {
 		t.Fatalf("Reconciler.Tick: %v", err)
 	}
-	webID, found, _, err = readWeb(ctx, env)
+	webID, found, _, err = readIdentity(ctx, env, "web")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,6 +133,78 @@ func TestS_236_6_RepoIdentifiedIngestRenameAndReconciler(t *testing.T) {
 	}
 	if snapsAfter != snapsBefore {
 		t.Errorf("reconciler appended %d snapshots for unchanged PR facts, want 0", snapsAfter-snapsBefore)
+	}
+
+	// Rename round trip app -> web -> app: the old app event has the same ID,
+	// but the latest event for the ID names web, so ingest must write a fresh
+	// app identity and app resolves again while web stops resolving.
+	if _, err := env.fake.Fake.RenameRepo("acme", "web", "app"); err != nil {
+		t.Fatalf("RenameRepo back to app: %v", err)
+	}
+	beforeRoundTrip := countRepoIdentified(t, ctx, env)
+	if err := env.svc.IngestPR(ctx, "acme/app", int64(pr.GetNumber())); err != nil {
+		t.Fatalf("IngestPR renamed back: %v", err)
+	}
+	if got := countRepoIdentified(t, ctx, env); got != beforeRoundTrip+1 {
+		t.Errorf("repo.identified events after app->web->app ingest = %d, want %d", got, beforeRoundTrip+1)
+	}
+	appID, found, idx, err := readIdentity(ctx, env, "app")
+	if err != nil {
+		t.Fatalf("read identity after rename back: %v", err)
+	}
+	if !found || appID.ID != appRepo.ID || appID.Name != "app" {
+		t.Fatalf("identity after rename back = %+v (found %v), want id %d name app", appID, found, appRepo.ID)
+	}
+	if got, ok := idx.LookupID("app"); !ok || got != appRepo.ID {
+		t.Errorf("LookupID(app) = %d,%v; want %d,true after rename back", got, ok, appRepo.ID)
+	}
+	if _, ok := idx.LookupID("web"); ok {
+		t.Error("old repo name web still resolves after rename back to app")
+	}
+	if name, ok := idx.CurrentName(appRepo.ID); !ok || name != "app" {
+		t.Errorf("CurrentName(%d) = %q,%v; want app,true after rename back", appRepo.ID, name, ok)
+	}
+
+	// The reconciler must repair the same round trip: rename back to web
+	// without ingesting. The latest event for the name web is the old one
+	// with the same ID, but the latest event for the ID names app, so the
+	// reconciler writes a new web identity before considering the PR current.
+	if _, err := env.fake.Fake.RenameRepo("acme", "app", "web"); err != nil {
+		t.Fatalf("RenameRepo back to web: %v", err)
+	}
+	beforeReconcile := countRepoIdentified(t, ctx, env)
+	snapsBefore = snapsAfter
+	rec, err = ingest.NewReconciler(ingest.ReconcilerOptions{
+		Service: env.svc,
+		Repos:   []string{"acme/web"},
+	})
+	if err != nil {
+		t.Fatalf("NewReconciler round trip: %v", err)
+	}
+	if err := rec.Tick(ctx); err != nil {
+		t.Fatalf("Reconciler.Tick round trip: %v", err)
+	}
+	if got := countRepoIdentified(t, ctx, env); got != beforeReconcile+1 {
+		t.Errorf("reconciler repo.identified events after app->web rename = %d, want %d", got, beforeReconcile+1)
+	}
+	webID, found, idx, err = readIdentity(ctx, env, "web")
+	if err != nil {
+		t.Fatalf("read identity after reconciler round trip: %v", err)
+	}
+	if !found || webID.ID != appRepo.ID || webID.Name != "web" {
+		t.Fatalf("reconciler round-trip identity = %+v (found %v), want id %d name web", webID, found, appRepo.ID)
+	}
+	if _, ok := idx.LookupID("app"); ok {
+		t.Error("old repo name app still resolves after reconciler rename to web")
+	}
+	if got, ok := idx.LookupID("web"); !ok || got != appRepo.ID {
+		t.Errorf("LookupID(web) = %d,%v; want %d,true after reconciler rename", got, ok, appRepo.ID)
+	}
+	if err := env.adminPool.QueryRow(ctx, `SELECT count(*) FROM public.events WHERE org_id='acme' AND type=$1`, facts.TypePRSnapshot).Scan(&snapsAfter); err != nil {
+		t.Fatal(err)
+	}
+	if snapsAfter != snapsBefore {
+		t.Errorf("reconciler round trip appended %d snapshots for unchanged PR facts, want 0", snapsAfter-snapsBefore)
 	}
 
 	// A new repo reusing the old name gets a new ID; ghfake keeps the renamed
@@ -161,13 +222,94 @@ func TestS_236_6_RepoIdentifiedIngestRenameAndReconciler(t *testing.T) {
 	}
 }
 
-func readWeb(ctx context.Context, env *testEnv) (facts.RepoIdentified, bool, facts.RepoIndex, error) {
+// TestS_236_7_ServeLiveLogProjectsRepoIdentities exercises the production
+// serve ingest log (flow.LiveLog: flow projections, key projections and the
+// pr.input enqueuer) through ingest and LoadRepoIndex, and checks that
+// ingest.New refuses a log without a repo.identified projector so this wiring
+// cannot silently regress.
+func TestS_236_7_ServeLiveLogProjectsRepoIdentities(t *testing.T) {
+	env := newEnv(t, envOptions{})
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	env.appendPolicy(env.basePolicy())
+	env.fake.Push(t, "alice", "acme", "app", "main", map[string]any{"README.md": "base\n"}, "base")
+	env.fake.Push(t, "alice", "acme", "app", "feature", map[string]any{"feature.txt": "one\n"}, "feature")
+	pr := env.createPR("alice", "serve log wiring", "body", "feature", "main")
+
+	producer, err := queue.NewProducer(env.appPool)
+	if err != nil {
+		t.Fatalf("queue.NewProducer: %v", err)
+	}
+	liveLog := flow.LiveLog(producer)
+	svc, err := ingest.New(ingest.Options{
+		Org:    "acme",
+		Github: env.ghClient,
+		Tokens: ingest.SignerTokenSource{Client: env.signerHTTP},
+		Blobs:  env.blobs,
+		Pool:   env.appPool,
+		Log:    liveLog,
+	})
+	if err != nil {
+		t.Fatalf("ingest.New with serve LiveLog: %v", err)
+	}
+	if err := svc.IngestPR(ctx, "acme/app", int64(pr.GetNumber())); err != nil {
+		t.Fatalf("IngestPR with serve LiveLog: %v", err)
+	}
+	appRepo, err := env.fake.Fake.GetRepo("acme", "app")
+	if err != nil {
+		t.Fatalf("GetRepo: %v", err)
+	}
+	var projected int
+	if err := env.adminPool.QueryRow(ctx, `
+		SELECT count(*) FROM public.repo_identities
+		WHERE org_id = 'acme' AND repo_id = $1 AND name = 'app'`, appRepo.ID).Scan(&projected); err != nil {
+		t.Fatal(err)
+	}
+	if projected != 1 {
+		t.Errorf("repo_identities rows for app id %d = %d, want 1", appRepo.ID, projected)
+	}
+	tx, err := env.appPool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	idx, err := facts.LoadRepoIndex(ctx, tx, "acme")
+	if err != nil {
+		t.Fatalf("LoadRepoIndex with serve LiveLog: %v", err)
+	}
+	if got, ok := idx.LookupID("app"); !ok || got != appRepo.ID {
+		t.Errorf("LookupID(app) = %d,%v; want %d,true", got, ok, appRepo.ID)
+	}
+	// A log with flow projections but no key projector must be refused at
+	// construction rather than writing unprojected repo.identified events.
+	if _, err := ingest.New(ingest.Options{
+		Org:    "acme",
+		Github: env.ghClient,
+		Tokens: ingest.SignerTokenSource{Client: env.signerHTTP},
+		Blobs:  env.blobs,
+		Pool:   env.appPool,
+		Log:    events.NewLog(flow.Projectors()...),
+	}); err == nil {
+		t.Error("ingest.New accepted a log with no repo.identified projector")
+	}
+}
+
+func countRepoIdentified(t *testing.T, ctx context.Context, env *testEnv) int {
+	t.Helper()
+	var n int
+	if err := env.adminPool.QueryRow(ctx, `SELECT count(*) FROM public.events WHERE org_id='acme' AND type=$1`, facts.TypeRepoIdentified).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func readIdentity(ctx context.Context, env *testEnv, name string) (facts.RepoIdentified, bool, facts.RepoIndex, error) {
 	tx, err := env.appPool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return facts.RepoIdentified{}, false, facts.RepoIndex{}, err
 	}
 	defer tx.Rollback(context.Background())
-	id, found, err := facts.LatestRepoIdentity(ctx, tx, "acme", "web")
+	id, found, err := facts.LatestRepoIdentity(ctx, tx, "acme", name)
 	if err != nil {
 		return facts.RepoIdentified{}, false, facts.RepoIndex{}, err
 	}

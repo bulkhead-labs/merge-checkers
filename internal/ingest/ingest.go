@@ -105,6 +105,23 @@ func (l *lockSet) lock(key string) func() {
 	}
 }
 
+func logHasProjector(log *events.Log, typ string) bool {
+	if log == nil {
+		return false
+	}
+	for _, p := range log.Projectors {
+		if p == nil {
+			continue
+		}
+		for _, t := range p.Types() {
+			if t == typ {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // New constructs a Service.
 func New(opts Options) (*Service, error) {
 	if opts.Org == "" {
@@ -129,6 +146,9 @@ func New(opts Options) (*Service, error) {
 	log := opts.Log
 	if log == nil {
 		log = keys.NewLog()
+	}
+	if !logHasProjector(log, facts.TypeRepoIdentified) {
+		return nil, errors.New("ingest: event log has no projector for " + facts.TypeRepoIdentified)
 	}
 	limits := NormalizeLimits(Limits{
 		MaxFiles:     opts.MaxFiles,
@@ -354,15 +374,14 @@ func (s *Service) persist(ctx context.Context, res *BuildResult) error {
 	} else if !errors.Is(err, facts.ErrNotFound) {
 		return err
 	}
-	identityNeeded := true
 	if res.RepoID <= 0 {
 		return errors.New("ingest: missing base repo id")
 	}
-	if cur, found, err := facts.LatestRepoIdentity(ctx, tx, s.org, res.Name); err != nil {
+	identityCurrent, err := facts.RepoIdentityCurrent(ctx, tx, s.org, res.Name, res.RepoID)
+	if err != nil {
 		return fmt.Errorf("ingest: load repo identity: %w", err)
-	} else if found && cur.ID == res.RepoID {
-		identityNeeded = false
 	}
+	identityNeeded := !identityCurrent
 	if sameSnap && sameInput && !identityNeeded {
 		return nil
 	}
@@ -387,7 +406,8 @@ func (s *Service) persist(ctx context.Context, res *BuildResult) error {
 }
 
 // repoIdentityCurrent reports whether the latest verified repo.identified
-// event for name (case-insensitive) already names id.
+// event for name (case-insensitive) names id and the latest verified
+// repo.identified event for id names name (case-insensitive).
 func (s *Service) repoIdentityCurrent(ctx context.Context, name string, id int64) (bool, error) {
 	if id <= 0 {
 		return false, nil
@@ -397,11 +417,7 @@ func (s *Service) repoIdentityCurrent(ctx context.Context, name string, id int64
 		return false, fmt.Errorf("ingest: begin repo identity read: %w", err)
 	}
 	defer tx.Rollback(context.Background())
-	cur, found, err := facts.LatestRepoIdentity(ctx, tx, s.org, name)
-	if err != nil {
-		return false, err
-	}
-	return found && cur.ID == id, nil
+	return facts.RepoIdentityCurrent(ctx, tx, s.org, name, id)
 }
 
 // readLatestSnapshot reads the latest snapshot for reconcile comparisons.

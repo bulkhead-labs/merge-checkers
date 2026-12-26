@@ -550,3 +550,66 @@ func LatestRepoIdentity(ctx context.Context, tx pgx.Tx, org, name string) (RepoI
 	}
 	return p, true, nil
 }
+
+// LatestRepoIdentityByID loads and verifies the latest repo.identified event
+// for id. found is false when the org has no repo.identified event for id.
+func LatestRepoIdentityByID(ctx context.Context, tx pgx.Tx, org string, id int64) (RepoIdentified, bool, error) {
+	if id < 1 || id > MaxSafeInteger {
+		return RepoIdentified{}, false, nil
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+		FROM public.events
+		WHERE org_id = $1 AND type = $2
+		ORDER BY seq DESC`, org, TypeRepoIdentified)
+	if err != nil {
+		return RepoIdentified{}, false, fmt.Errorf("facts: load repo.identified by id: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var row queries.Event
+		if err := rows.Scan(
+			&row.OrgID, &row.Seq, &row.At, &row.Type, &row.Actor, &row.Subject,
+			&row.Writer, &row.Body, &row.PrevHash, &row.Hash,
+		); err != nil {
+			return RepoIdentified{}, false, fmt.Errorf("facts: scan repo.identified by id: %w", err)
+		}
+		if err := verifyRow(row, org, TypeRepoIdentified, "", WriterApp); err != nil {
+			return RepoIdentified{}, false, fmt.Errorf("facts: repo.identified seq %d: %w", row.Seq, err)
+		}
+		p, err := DecodeRepoIdentified(row.Body)
+		if err != nil {
+			return RepoIdentified{}, false, fmt.Errorf("%w: facts: repo.identified seq %d payload: %v", ErrInvalid, row.Seq, err)
+		}
+		if row.Subject != p.Name {
+			return RepoIdentified{}, false, fmt.Errorf("%w: facts: repo.identified seq %d subject does not match name", ErrInvalid, row.Seq)
+		}
+		if p.ID == id {
+			return p, true, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return RepoIdentified{}, false, fmt.Errorf("facts: read repo.identified by id: %w", err)
+	}
+	return RepoIdentified{}, false, nil
+}
+
+// RepoIdentityCurrent reports whether the latest verified repo.identified
+// event for name (case-insensitive) names id and the latest verified
+// repo.identified event for id names name (case-insensitive). Ingest and the
+// reconciler write a new identity event unless both hold, so an app -> web ->
+// app rename round trip writes a fresh app event and becomes current again.
+func RepoIdentityCurrent(ctx context.Context, tx pgx.Tx, org, name string, id int64) (bool, error) {
+	if id <= 0 {
+		return false, nil
+	}
+	byName, found, err := LatestRepoIdentity(ctx, tx, org, name)
+	if err != nil || !found || byName.ID != id {
+		return false, err
+	}
+	byID, found, err := LatestRepoIdentityByID(ctx, tx, org, id)
+	if err != nil || !found {
+		return false, err
+	}
+	return strings.EqualFold(byID.Name, name), nil
+}

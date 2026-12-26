@@ -655,6 +655,24 @@ func TestS_236_3_MalformedRosterEventRefused(t *testing.T) {
 			p.Access.Grants = []facts.Grant{{Role: facts.RoleViewer, AllRepos: true, EndsAt: -1}}
 			return p
 		}(),
+		"ends_at zero": map[string]any{
+			"person_id": ada, "previous_seq": 1,
+			"access": map[string]any{
+				"grants":   []any{map[string]any{"role": facts.RoleAdmin, "all_repos": true, "ends_at": 0}},
+				"switches": []any{},
+			},
+			"proposal_id": "prp_" + strings.Repeat("a", 32),
+			"authority":   map[string]any{"permission": facts.PermissionPeoplePropose, "seq": 1},
+		},
+		"ends_at negative json": map[string]any{
+			"person_id": ada, "previous_seq": 1,
+			"access": map[string]any{
+				"grants":   []any{map[string]any{"role": facts.RoleAdmin, "all_repos": true, "ends_at": -1}},
+				"switches": []any{},
+			},
+			"proposal_id": "prp_" + strings.Repeat("a", 32),
+			"authority":   map[string]any{"permission": facts.PermissionPeoplePropose, "seq": 1},
+		},
 		"bad authority seq": func() facts.PersonRolesSet {
 			p := valid
 			p.Authority.Seq = 0
@@ -672,6 +690,12 @@ func TestS_236_3_MalformedRosterEventRefused(t *testing.T) {
 				t.Errorf("DecodePersonRolesSet accepted %s", name)
 			}
 		})
+	}
+	if err := facts.ValidateAccess(facts.Access{
+		Grants:   []facts.Grant{{Role: facts.RoleAdmin, AllRepos: true, EndsAt: facts.MaxSafeInteger + 1}},
+		Switches: []facts.PermissionSwitch{},
+	}); err == nil {
+		t.Error("ValidateAccess accepted ends_at above max safe integer")
 	}
 
 	badRemoved := map[string]facts.PersonRemoved{
@@ -1027,6 +1051,42 @@ func TestS_236_4_LatestRepoIdentity(t *testing.T) {
 	defer tx.Rollback(context.Background())
 	if _, found, err := facts.LatestRepoIdentity(ctx, tx, "other", "app"); err != nil || found {
 		t.Errorf("other org LatestRepoIdentity = found %v err %v", found, err)
+	}
+	// Case-insensitive lookup by ID and the both-ways current check: the
+	// latest name for ID 7 is now app, so app is current and web is not.
+	appendRoster(t, app, org, log, events.Draft{
+		Type: facts.TypeRepoIdentified, Actor: "ingest", Subject: "web",
+		Payload: facts.RepoIdentified{ID: 7, Name: "web"},
+	})
+	tx2, err := app.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID, found, err := facts.LatestRepoIdentityByID(ctx, tx2, org, 7)
+	if err != nil || !found || byID.Name != "web" {
+		t.Fatalf("LatestRepoIdentityByID(7) = %+v,%v,%v", byID, found, err)
+	}
+	if current, err := facts.RepoIdentityCurrent(ctx, tx2, org, "app", 7); err != nil || current {
+		t.Errorf("RepoIdentityCurrent(app,7) = %v,%v; want false,nil after rename to web", current, err)
+	}
+	if current, err := facts.RepoIdentityCurrent(ctx, tx2, org, "web", 7); err != nil || !current {
+		t.Errorf("RepoIdentityCurrent(web,7) = %v,%v; want true,nil", current, err)
+	}
+	tx2.Rollback(context.Background())
+	appendRoster(t, app, org, log, events.Draft{
+		Type: facts.TypeRepoIdentified, Actor: "ingest", Subject: "app",
+		Payload: facts.RepoIdentified{ID: 7, Name: "app"},
+	})
+	tx3, err := app.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx3.Rollback(context.Background())
+	if current, err := facts.RepoIdentityCurrent(ctx, tx3, org, "app", 7); err != nil || !current {
+		t.Errorf("RepoIdentityCurrent(app,7) = %v,%v; want true,nil after rename back", current, err)
+	}
+	if current, err := facts.RepoIdentityCurrent(ctx, tx3, org, "web", 7); err != nil || current {
+		t.Errorf("RepoIdentityCurrent(web,7) = %v,%v; want false,nil after rename back", current, err)
 	}
 	// Verify data uses fixture helper not raw base64 assertion bytes; ensure
 	// no accidental nil slices in valid access canonical bytes.

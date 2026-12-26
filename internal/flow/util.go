@@ -13,6 +13,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/keys"
 	"github.com/bulkhead-labs/merge-checkers/internal/prinput"
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
 )
@@ -141,10 +142,14 @@ func (e *Enqueuer) Apply(ctx context.Context, tx pgx.Tx, ev events.Event) error 
 	return nil
 }
 
-// LiveLog returns the event log with flow projections and the pr.input
-// enqueuer for ingest.
+// LiveLog returns the live event log used by ingest (including the serve
+// ingest receiver and reconciler): flow projections, key/roster/repo-identity
+// projections and the pr.input enqueuer. Ingest writes repo.identified, so a
+// log without keys.Projectors() would leave repo_identities empty and fail
+// LoadRepoIndex closed.
 func LiveLog(producer *queue.Client) *events.Log {
-	ps := Projectors()
+	ps := append([]events.Projector{}, Projectors()...)
+	ps = append(ps, keys.Projectors()...)
 	ps = append(ps, NewEnqueuer(producer))
 	return events.NewLog(ps...)
 }
