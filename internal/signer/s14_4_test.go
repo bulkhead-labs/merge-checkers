@@ -85,6 +85,7 @@ func TestS_14_4_ImportGraph(t *testing.T) {
 	const module = "github.com/bulkhead-labs/merge-checkers/"
 	allowed := map[string]bool{
 		module + "internal/signer":          true,
+		module + "internal/checkname":       true,
 		module + "internal/engine":          true,
 		module + "internal/jcs":             true,
 		module + "internal/events":          true,

@@ -16,6 +16,7 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/audit"
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"github.com/bulkhead-labs/merge-checkers/internal/checks"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/flow"
@@ -212,7 +213,7 @@ func runSteps(ctx context.Context, opts Options, stack Stack, n *Narrator, secre
 	if err != nil {
 		return err
 	}
-	n.Detail("Created ruleset #%d: merge-checkers required and pinned to App %s on ~DEFAULT_BRANCH, empty bypass list.", rulesetID, stack.AppID)
+	n.Detail("Created ruleset #%d: %s required and pinned to App %s on refs/heads/main, empty bypass list.", rulesetID, checkname.ContextFor("main"), stack.AppID)
 
 	*currentStep = "workflow PR: push and open PR #1"
 	n.Step(5, "Workflow PR: alice adds .github/workflows/ci.yml on branch ci-edit")
@@ -414,30 +415,31 @@ func waitCheckRun(ctx context.Context, client *PersonClient, owner, repo, head, 
 		if err != nil {
 			return CheckRun{}, err
 		}
+		context := checkname.ContextFor("main")
 		for _, run := range runs {
-			if run.Name != "merge-checkers" {
+			if run.Name != context {
 				continue
 			}
 			conclusion := run.ConclusionValue()
 			if conclusion == "neutral" {
-				return CheckRun{}, fmt.Errorf("merge-checkers check run on %s posted neutral", ShortSHA(head))
+				return CheckRun{}, fmt.Errorf("%s check run on %s posted neutral", context, ShortSHA(head))
 			}
 			if run.Status != "completed" {
 				continue
 			}
 			if conclusion != wantConclusion {
-				return CheckRun{}, fmt.Errorf("merge-checkers check run on %s is completed/%s, want completed/%s", ShortSHA(head), conclusion, wantConclusion)
+				return CheckRun{}, fmt.Errorf("%s check run on %s is completed/%s, want completed/%s", context, ShortSHA(head), conclusion, wantConclusion)
 			}
 			if run.ExternalIDValue() != decisionID {
-				return CheckRun{}, fmt.Errorf("merge-checkers check run on %s has external_id %q, want %q", ShortSHA(head), run.ExternalIDValue(), decisionID)
+				return CheckRun{}, fmt.Errorf("%s check run on %s has external_id %q, want %q", context, ShortSHA(head), run.ExternalIDValue(), decisionID)
 			}
 			if run.HeadSHA != head {
-				return CheckRun{}, fmt.Errorf("merge-checkers check run head = %q, want %q", run.HeadSHA, head)
+				return CheckRun{}, fmt.Errorf("%s check run head = %q, want %q", context, run.HeadSHA, head)
 			}
 			return run, nil
 		}
 		if time.Now().After(deadline) {
-			return CheckRun{}, fmt.Errorf("timed out waiting for completed/%s merge-checkers check run on %s", wantConclusion, ShortSHA(head))
+			return CheckRun{}, fmt.Errorf("timed out waiting for completed/%s %s check run on %s", wantConclusion, checkname.ContextFor("main"), ShortSHA(head))
 		}
 		select {
 		case <-ctx.Done():

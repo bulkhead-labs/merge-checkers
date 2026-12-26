@@ -69,6 +69,7 @@ func (s *Service) combine(ctx context.Context, args DecisionCombineArgs, complet
 		Repo:       row.Repo,
 		Head:       row.HeadSha,
 		Base:       row.BaseSha,
+		BaseRef:    row.BaseRef,
 		PolicyHash: row.PolicyHash,
 	}
 	if engine.DecisionID(key) != row.DecisionID {
@@ -80,6 +81,7 @@ func (s *Service) combine(ctx context.Context, args DecisionCombineArgs, complet
 		PR:         row.Pr,
 		Head:       row.HeadSha,
 		Base:       row.BaseSha,
+		BaseRef:    row.BaseRef,
 		PolicyHash: row.PolicyHash,
 		DecisionID: row.DecisionID,
 	}
@@ -152,6 +154,7 @@ func (s *Service) combine(ctx context.Context, args DecisionCombineArgs, complet
 		PR:         row.Pr,
 		Head:       row.HeadSha,
 		Base:       row.BaseSha,
+		BaseRef:    row.BaseRef,
 		PolicyHash: row.PolicyHash,
 		DecisionID: row.DecisionID,
 		Passes:     passes,

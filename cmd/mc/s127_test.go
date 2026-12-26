@@ -141,14 +141,14 @@ func s127SetupCLI(t *testing.T, plan string, private bool) (*ghfaketest.Env, *gh
 
 func s127CreateRepoRuleset(t *testing.T, env *ghfaketest.Env, token string, appID int64, pinned bool, bypass []any) int64 {
 	t.Helper()
-	check := map[string]any{"context": "merge-checkers"}
+	check := map[string]any{"context": "merge-checkers/main"}
 	if pinned {
 		check["integration_id"] = appID
 	}
 	body := map[string]any{
-		"name": "merge-checkers", "target": "branch", "enforcement": "active",
+		"name": "merge-checkers/main", "target": "branch", "enforcement": "active",
 		"bypass_actors": bypass,
-		"conditions":    map[string]any{"ref_name": map[string]any{"include": []string{"~DEFAULT_BRANCH"}}},
+		"conditions":    map[string]any{"ref_name": map[string]any{"include": []string{"refs/heads/main"}}},
 		"rules": []any{
 			map[string]any{"type": "deletion"},
 			map[string]any{"type": "non_fast_forward"},
@@ -182,14 +182,14 @@ func s127CreateRepoRuleset(t *testing.T, env *ghfaketest.Env, token string, appI
 
 func s127UpdateRepoRuleset(t *testing.T, env *ghfaketest.Env, token string, appID, id int64, pinned bool, bypass []any) {
 	t.Helper()
-	check := map[string]any{"context": "merge-checkers"}
+	check := map[string]any{"context": "merge-checkers/main"}
 	if pinned {
 		check["integration_id"] = appID
 	}
 	body := map[string]any{
-		"name": "merge-checkers", "target": "branch", "enforcement": "active",
+		"name": "merge-checkers/main", "target": "branch", "enforcement": "active",
 		"bypass_actors": bypass,
-		"conditions":    map[string]any{"ref_name": map[string]any{"include": []string{"~DEFAULT_BRANCH"}}},
+		"conditions":    map[string]any{"ref_name": map[string]any{"include": []string{"refs/heads/main"}}},
 		"rules": []any{
 			map[string]any{"type": "deletion"},
 			map[string]any{"type": "non_fast_forward"},

@@ -22,9 +22,10 @@ const (
 	// MaxDoctorBranches is the largest number of branches one RunDoctor call
 	// may diagnose.
 	MaxDoctorBranches = 50
-	// MaxDoctorFindings is the closed probe ceiling for a report: five branch
-	// probes per branch plus MC-D-010, MC-D-011 and MC-D-012.
-	MaxDoctorFindings = MaxDoctorBranches*5 + 3
+	// MaxDoctorFindings is the closed probe ceiling for a report: seven branch
+	// probes per branch (001, 002, 003, 004, 005, 013, 014) plus MC-D-010,
+	// MC-D-011 and MC-D-012.
+	MaxDoctorFindings = MaxDoctorBranches*7 + 3
 	// MaxDoctorFieldBytes bounds each untrusted text field in a DoctorReport.
 	MaxDoctorFieldBytes = 512
 	// MaxDoctorReportBytes bounds the serialized DoctorReport body. A report

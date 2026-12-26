@@ -120,7 +120,7 @@ func newMCPTestWorld(t *testing.T) *mcpTestWorld {
 	)
 	sum := sha256.Sum256([]byte(fmt.Sprintf("acme/%s/%d/%s", repo, pr, head)))
 	inputHash := hex.EncodeToString(sum[:])
-	snapKey := engine.Key{Org: "acme", Repo: repo, Head: head, Base: base, PolicyHash: policyHash}
+	snapKey := engine.Key{Org: "acme", Repo: repo, Head: head, Base: base, PolicyHash: policyHash, BaseRef: "main"}
 	decisionID := engine.DecisionID(snapKey)
 	runID := facts.RunID(decisionID, check, inputHash)
 	evs := appendMCPEvents(t, ctx, app, "acme",
@@ -132,6 +132,7 @@ func newMCPTestWorld(t *testing.T) *mcpTestWorld {
 				Repo: repo, PR: pr, Head: head, Base: base,
 				Entries: []facts.SnapshotEntry{{Status: "modified", Path: "docs/readme.md"}},
 				Links:   []facts.SnapshotLink{}, Complete: true, Initiators: []int64{101},
+				BaseRef: "main",
 			},
 		},
 		events.Draft{
@@ -141,6 +142,7 @@ func newMCPTestWorld(t *testing.T) *mcpTestWorld {
 			Payload: facts.PRInput{
 				Repo: repo, PR: pr, Head: head, Base: base,
 				InputHash: inputHash, Complete: true, Readable: true, Reasons: []string{},
+				BaseRef: "main",
 			},
 		},
 	)

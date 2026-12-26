@@ -31,31 +31,31 @@ func structFieldTags(t reflect.Type) []string {
 
 func decisionForTest(t *testing.T, e *flowEnv, decisionID string) (signer.SettleRequest, engine.Key) {
 	t.Helper()
-	var org, repo, head, base, policyHash string
+	var org, repo, head, base, baseRef, policyHash string
 	var pr int64
 	if err := e.adminPool.QueryRow(context.Background(), `
-		SELECT org_id, repo, pr, head_sha, base_sha, policy_hash
+		SELECT org_id, repo, pr, head_sha, base_sha, base_ref, policy_hash
 		FROM public.decisions WHERE org_id='acme' AND decision_id=$1`, decisionID).
-		Scan(&org, &repo, &pr, &head, &base, &policyHash); err != nil {
+		Scan(&org, &repo, &pr, &head, &base, &baseRef, &policyHash); err != nil {
 		t.Fatalf("load decision row: %v", err)
 	}
-	key := engine.Key{Org: org, Repo: repo, Head: head, Base: base, PolicyHash: policyHash}
+	key := engine.Key{Org: org, Repo: repo, Head: head, Base: base, BaseRef: "main", PolicyHash: policyHash}
 	req := signer.SettleRequest{
-		Org: org, Repo: repo, PR: pr, Head: head, Base: base,
+		Org: org, Repo: repo, PR: pr, Head: head, Base: base, BaseRef: "main",
 		PolicyHash: policyHash, DecisionID: decisionID,
 	}
 	return req, key
 }
 
 func TestS_22_5_SettleIdentifiersOnly(t *testing.T) {
-	wantTags := []string{"org", "repo", "pr", "head", "base", "policy_hash", "decision_id"}
+	wantTags := []string{"org", "repo", "pr", "head", "base", "base_ref", "policy_hash", "decision_id"}
 	if got := structFieldTags(reflect.TypeOf(flow.SettleTarget{})); !reflect.DeepEqual(got, wantTags) {
 		t.Errorf("SettleTarget fields = %v, want exactly %v", got, wantTags)
 	}
 	if got := structFieldTags(reflect.TypeOf(signer.SettleRequest{})); !reflect.DeepEqual(got, wantTags) {
 		t.Errorf("SettleRequest fields = %v, want exactly %v", got, wantTags)
 	}
-	wantArgs := []string{"org", "repo", "pr", "head", "base", "policy_hash", "decision_id", "passes"}
+	wantArgs := []string{"org", "repo", "pr", "head", "base", "base_ref", "policy_hash", "decision_id", "passes"}
 	if got := structFieldTags(reflect.TypeOf(flow.SettleArgs{})); !reflect.DeepEqual(got, wantArgs) {
 		t.Errorf("SettleArgs fields = %v, want exactly %v", got, wantArgs)
 	}
@@ -180,7 +180,7 @@ func TestS_22_5_StaleRequestsPostNothing(t *testing.T) {
 	// hash stale too.
 	newHead := strings.Repeat("f", 40)
 	snap := facts.PRSnapshot{
-		Repo: "app", PR: int64(pr), Head: newHead, Base: e.baseSHA,
+		Repo: "app", PR: int64(pr), Head: newHead, Base: e.baseSHA, BaseRef: "main",
 		Entries:            []facts.SnapshotEntry{{Status: "added", Path: "docs/a.md"}},
 		Links:              []facts.SnapshotLink{},
 		Complete:           true,
@@ -200,9 +200,9 @@ func TestS_22_5_StaleRequestsPostNothing(t *testing.T) {
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	key := engine.Key{Org: "acme", Repo: "app", Head: head, Base: e.baseSHA, PolicyHash: newHash}
+	key := engine.Key{Org: "acme", Repo: "app", Head: head, Base: e.baseSHA, BaseRef: "main", PolicyHash: newHash}
 	moved := signer.SettleRequest{
-		Org: "acme", Repo: "app", PR: int64(pr), Head: head, Base: e.baseSHA,
+		Org: "acme", Repo: "app", PR: int64(pr), Head: head, Base: e.baseSHA, BaseRef: "main",
 		PolicyHash: newHash, DecisionID: engine.DecisionID(key),
 	}
 	_, err = e.signerClient.Settle(ctx, moved)

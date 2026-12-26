@@ -21,6 +21,8 @@ const (
 	ProbeAppInstallation   = "MC-D-010"
 	ProbePrivateFree       = "MC-D-011"
 	ProbeOrgRepoScope      = "MC-D-012"
+	ProbeLegacyCheck       = "MC-D-013"
+	ProbeBranchCheckScope  = "MC-D-014"
 )
 
 // Closed status, scope and severity values.

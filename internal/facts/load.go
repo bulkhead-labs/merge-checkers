@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/jcs"
@@ -103,7 +104,8 @@ func decodeSnapshotRow(row queries.Event, org, repo string, pr int64) (PRSnapsho
 	}
 	var snap PRSnapshot
 	required := []string{"repo", "pr", "head", "base", "entries", "links", "complete", "initiators", "initiators_complete"}
-	err := decodePayloadChecked(row.Body, required, &snap, func(obj map[string]any) error {
+	optional := []string{"base_ref"}
+	err := decodePayloadWithOptional(row.Body, required, optional, &snap, func(obj map[string]any) error {
 		// encoding/json decodes null into false for a bool, so require an
 		// actual JSON boolean for both completeness flags.
 		for _, field := range []string{"complete", "initiators_complete"} {
@@ -113,6 +115,12 @@ func decodeSnapshotRow(row queries.Event, org, repo string, pr int64) (PRSnapsho
 			}
 			if _, ok := v.(bool); !ok {
 				return fmt.Errorf("payload field %q must be a JSON boolean", field)
+			}
+		}
+		if v, ok := obj["base_ref"]; ok {
+			s, ok := v.(string)
+			if !ok || !checkname.ValidBaseRef(s) {
+				return fmt.Errorf("payload field %q must be a valid base_ref string", "base_ref")
 			}
 		}
 		return nil
@@ -143,15 +151,35 @@ func LatestInput(ctx context.Context, tx pgx.Tx, org, repo string, pr int64) (PR
 	if err := verifyRow(row, org, TypePRInput, subject, WriterApp); err != nil {
 		return PRInput{}, fmt.Errorf("facts: pr.input seq %d: %w", row.Seq, err)
 	}
-	var in PRInput
-	if err := decodePayload(row.Body, []string{"repo", "pr", "head", "base", "input_hash", "complete", "readable", "reasons"}, &in); err != nil {
+	in, err := DecodePRInput(row.Body)
+	if err != nil {
 		return PRInput{}, fmt.Errorf("%w: facts: pr.input seq %d payload: %v", ErrInvalid, row.Seq, err)
 	}
 	if in.Repo != repo || in.PR != pr {
 		return PRInput{}, fmt.Errorf("%w: facts: pr.input seq %d repo/pr does not match subject", ErrInvalid, row.Seq)
 	}
+	return in, nil
+}
+
+// DecodePRInput strictly decodes and validates a pr.input payload. base_ref is
+// optional on legacy pre-#187 rows and must be a valid base ref when present.
+func DecodePRInput(body []byte) (PRInput, error) {
+	var in PRInput
+	requiredInput := []string{"repo", "pr", "head", "base", "input_hash", "complete", "readable", "reasons"}
+	optionalInput := []string{"base_ref"}
+	if err := decodePayloadWithOptional(body, requiredInput, optionalInput, &in, func(obj map[string]any) error {
+		if v, ok := obj["base_ref"]; ok {
+			s, ok := v.(string)
+			if !ok || !checkname.ValidBaseRef(s) {
+				return fmt.Errorf("payload field %q must be a valid base_ref string", "base_ref")
+			}
+		}
+		return nil
+	}); err != nil {
+		return PRInput{}, err
+	}
 	if err := ValidatePRInput(in); err != nil {
-		return PRInput{}, fmt.Errorf("%w: facts: pr.input seq %d payload: %v", ErrInvalid, row.Seq, err)
+		return PRInput{}, err
 	}
 	return in, nil
 }
@@ -173,6 +201,9 @@ var validReasons = map[string]bool{
 // ValidatePRInput enforces the pr.input hash shape and sorted closed-enum
 // reason list.
 func ValidatePRInput(in PRInput) error {
+	if in.BaseRef != "" && !checkname.ValidBaseRef(in.BaseRef) {
+		return errors.New("base_ref is malformed")
+	}
 	if in.Reasons == nil {
 		return errors.New("reasons must be an array")
 	}
@@ -212,7 +243,7 @@ func LoadInput(ctx context.Context, tx pgx.Tx, org string, req Request) (Input, 
 	if err != nil {
 		return Input{}, err
 	}
-	if snap.Head != req.Head || snap.Base != req.Base {
+	if snap.Head != req.Head || snap.Base != req.Base || snap.BaseRef != req.BaseRef {
 		return Input{}, ErrStale
 	}
 
@@ -421,6 +452,7 @@ func LatestSettled(ctx context.Context, tx pgx.Tx, org, decisionID string) (Sett
 	if s.Key.Org != org || s.Key.Repo == "" ||
 		!(validLowerHex(s.Key.Head, 40) || validLowerHex(s.Key.Head, 64)) ||
 		!(validLowerHex(s.Key.Base, 40) || validLowerHex(s.Key.Base, 64)) ||
+		(s.Key.BaseRef != "" && !checkname.ValidBaseRef(s.Key.BaseRef)) ||
 		!validLowerHex(s.Key.PolicyHash, 64) || engine.DecisionID(s.Key) != decisionID {
 		return SettledFact{}, 0, fmt.Errorf("%w: facts: signer.settled seq %d key is malformed", ErrInvalid, row.Seq)
 	}
@@ -449,6 +481,58 @@ func DecodePayload(body []byte, required []string, out any) error {
 
 func decodePayload(body []byte, required []string, out any) error {
 	return decodePayloadChecked(body, required, out, nil)
+}
+
+func decodePayloadWithOptional(body []byte, required, optional []string, out any, check func(map[string]any) error) error {
+	return decodePayloadFields(body, required, optional, out, check)
+}
+
+func decodePayloadFields(body []byte, required, optional []string, out any, check func(map[string]any) error) error {
+	env, err := events.Decode(body)
+	if err != nil {
+		return err
+	}
+	obj, ok := env.Payload.(map[string]any)
+	if !ok {
+		return errors.New("payload is not an object")
+	}
+	allowed := make(map[string]bool, len(required)+len(optional))
+	for _, key := range required {
+		allowed[key] = true
+		if _, ok := obj[key]; !ok {
+			return fmt.Errorf("payload missing field %q", key)
+		}
+	}
+	for _, key := range optional {
+		allowed[key] = true
+	}
+	for key := range obj {
+		if !allowed[key] {
+			return fmt.Errorf("payload has unexpected field %q", key)
+		}
+	}
+	if check != nil {
+		if err := check(obj); err != nil {
+			return err
+		}
+	}
+	raw, err := jcs.Marshal(obj)
+	if err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(out); err != nil {
+		return err
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return errors.New("trailing JSON value after payload")
+		}
+		return err
+	}
+	return nil
 }
 
 func decodePayloadChecked(body []byte, required []string, out any, check func(map[string]any) error) error {
@@ -529,6 +613,7 @@ func validateDecisionOpened(d DecisionOpened) error {
 	if d.Key.Org == "" || d.Key.Repo == "" || len(d.Key.Org) > 255 || len(d.Key.Repo) > 255 ||
 		!(validLowerHex(d.Key.Head, 40) || validLowerHex(d.Key.Head, 64)) ||
 		!(validLowerHex(d.Key.Base, 40) || validLowerHex(d.Key.Base, 64)) ||
+		(d.Key.BaseRef != "" && !checkname.ValidBaseRef(d.Key.BaseRef)) ||
 		!validLowerHex(d.Key.PolicyHash, 64) {
 		return errors.New("decision key is malformed")
 	}

@@ -318,6 +318,7 @@ func TestS_59_1_GetPRContentMissingInputAndManifestMismatch(t *testing.T) {
 			Entries: []facts.SnapshotEntry{{Status: "modified", Path: "docs/readme.md"}},
 			Links:   []facts.SnapshotLink{}, Complete: true,
 			Initiators: []int64{101}, InitiatorsComplete: true,
+			BaseRef: "main",
 		},
 	})
 	if _, err := svc.GetPRContent(ctx, readP, api.GetPRParams{Owner: "acme", Repo: "app", Number: 9}); !errors.Is(err, api.ErrNotFound) {

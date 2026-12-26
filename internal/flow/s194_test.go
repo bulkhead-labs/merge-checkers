@@ -83,7 +83,7 @@ func settleDecision(t *testing.T, e *flowEnv, decisionID string) signer.SettleRe
 	t.Helper()
 	d := loadFlowDecision(t, e, decisionID)
 	resp, apiErr := e.signerClient.Settle(context.Background(), signer.SettleRequest{
-		Org: d.Org, Repo: d.Repo, PR: d.PR, Head: d.Head, Base: d.Base,
+		Org: d.Org, Repo: d.Repo, PR: d.PR, Head: d.Head, Base: d.Base, BaseRef: d.BaseRef,
 		PolicyHash: d.PolicyHash, DecisionID: d.ID,
 	})
 	if apiErr != nil {
@@ -612,7 +612,7 @@ func seedSyntheticSettledDecisions(t *testing.T, e *flowEnv, policyHash string, 
 			pr := int64(100000 + i)
 			head := fmt.Sprintf("%040x", i+1)
 			inputHash := fmt.Sprintf("%064d", i+1)
-			key := engine.Key{Org: e.org, Repo: e.repo, Head: head, Base: e.baseSHA, PolicyHash: policyHash}
+			key := engine.Key{Org: e.org, Repo: e.repo, Head: head, Base: e.baseSHA, BaseRef: "main", PolicyHash: policyHash}
 			decisionID := engine.DecisionID(key)
 			if decisionID == "" {
 				t.Fatalf("DecisionID for synthetic head %s", head)
@@ -622,7 +622,7 @@ func seedSyntheticSettledDecisions(t *testing.T, e *flowEnv, policyHash string, 
 					Type:    facts.TypePRSnapshot,
 					Actor:   "ingest",
 					Subject: fmt.Sprintf("%s#%d", e.repo, pr),
-					Payload: facts.PRSnapshot{Repo: e.repo, PR: pr, Head: head, Base: e.baseSHA},
+					Payload: facts.PRSnapshot{Repo: e.repo, PR: pr, Head: head, Base: e.baseSHA, BaseRef: "main"},
 				},
 				events.Draft{
 					Type:    facts.TypeDecisionRecorded,
@@ -674,7 +674,7 @@ func seedSyntheticSettledDecisions(t *testing.T, e *flowEnv, policyHash string, 
 				Payload: facts.SettledFact{
 					DecisionID: r.decisionID,
 					Key: engine.Key{
-						Org: e.org, Repo: e.repo, Head: r.head, Base: e.baseSHA,
+						Org: e.org, Repo: e.repo, Head: r.head, Base: e.baseSHA, BaseRef: "main",
 						PolicyHash: policyHash,
 					},
 					Class:      engine.ChangeClass("ordinary"),

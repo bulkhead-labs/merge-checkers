@@ -82,6 +82,7 @@ func seedSnapshotInput(t *testing.T, ctx context.Context, appPool *pgxpool.Pool,
 				Links:      []facts.SnapshotLink{},
 				Complete:   complete,
 				Initiators: []int64{101},
+				BaseRef:    "main",
 			},
 		},
 		events.Draft{
@@ -97,6 +98,7 @@ func seedSnapshotInput(t *testing.T, ctx context.Context, appPool *pgxpool.Pool,
 				Complete:  complete,
 				Readable:  true,
 				Reasons:   reasons,
+				BaseRef:   "main",
 			},
 		},
 	)
@@ -161,7 +163,7 @@ func seedDecision(t *testing.T, ctx context.Context, appPool, signerPool *pgxpoo
 	if opts.Class == "" {
 		opts.Class = engine.ClassOrdinary
 	}
-	key := engine.Key{Org: opts.Org, Repo: opts.Repo, Head: opts.Head, Base: opts.Base, PolicyHash: opts.PolicyHash}
+	key := engine.Key{Org: opts.Org, Repo: opts.Repo, Head: opts.Head, Base: opts.Base, PolicyHash: opts.PolicyHash, BaseRef: "main"}
 	decisionID = engine.DecisionID(key)
 	if decisionID == "" {
 		t.Fatal("DecisionID empty")
@@ -193,6 +195,7 @@ func seedDecision(t *testing.T, ctx context.Context, appPool, signerPool *pgxpoo
 				Links:      []facts.SnapshotLink{},
 				Complete:   complete,
 				Initiators: []int64{101},
+				BaseRef:    "main",
 			},
 		},
 		events.Draft{
@@ -208,6 +211,7 @@ func seedDecision(t *testing.T, ctx context.Context, appPool, signerPool *pgxpoo
 				Complete:  complete,
 				Readable:  !opts.NotReadable,
 				Reasons:   reasons,
+				BaseRef:   "main",
 			},
 		},
 	)
@@ -679,6 +683,7 @@ func TestS_36_2_PRDetailAndDecision(t *testing.T) {
 			Repo: "app", PR: 7, Head: strings.Repeat("6", 40), Base: base,
 			Entries: []facts.SnapshotEntry{{Status: "modified", Path: "docs/readme.md"}},
 			Links:   []facts.SnapshotLink{}, Complete: true, Initiators: []int64{101},
+			BaseRef: "main",
 		},
 	})
 	afterNewSnap, err := svc.GetPR(ctx, p, api.GetPRParams{Owner: "acme", Repo: "app", Number: 7})

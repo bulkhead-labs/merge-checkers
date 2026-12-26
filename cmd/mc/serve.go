@@ -209,6 +209,7 @@ func (s signerSettler) Settle(ctx context.Context, req flow.SettleTarget) error 
 		PR:         req.PR,
 		Head:       req.Head,
 		Base:       req.Base,
+		BaseRef:    req.BaseRef,
 		PolicyHash: req.PolicyHash,
 		DecisionID: req.DecisionID,
 	})

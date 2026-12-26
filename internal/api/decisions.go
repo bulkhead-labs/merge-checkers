@@ -113,6 +113,7 @@ func (s *Service) buildDecision(ctx context.Context, tx pgx.Tx, q *queries.Queri
 		Number:      row.Pr,
 		HeadSha:     row.HeadSha,
 		BaseSha:     row.BaseSha,
+		BaseRef:     row.BaseRef,
 		PolicyHash:  row.PolicyHash,
 		Class:       apigen.DecisionClass(row.Class),
 		Status:      status,

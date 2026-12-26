@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"io/fs"
 	"net/http"
 	"os"
@@ -308,13 +309,13 @@ func TestS_22_7_RealStackFlowWebhookAndSecrets(t *testing.T) {
 		if conclusion == "neutral" {
 			t.Errorf("stack check run posted neutral")
 		}
-		if r.Name == "merge-checkers" && r.Status == "completed" && conclusion == "success" &&
+		if r.Name == checkname.ContextFor("main") && r.Status == "completed" && conclusion == "success" &&
 			r.HeadSHA == headSHA && externalID == decisionID {
 			foundRun = true
 		}
 	}
 	if !foundRun {
-		t.Errorf("stack ghfake missing success merge-checkers run for %s (pr %d)", decisionID, pr.GetNumber())
+		t.Errorf("stack ghfake missing success per-base check run for %s (pr %d)", decisionID, pr.GetNumber())
 	}
 
 	// The webhook secret never appears in stack.json, logs, files or any

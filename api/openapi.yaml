@@ -1406,6 +1406,7 @@ components:
         - decision_id
         - head_sha
         - base_sha
+        - base_ref
         - policy_hash
         - class
         - status
@@ -1421,6 +1422,8 @@ components:
         head_sha:
           type: string
         base_sha:
+          type: string
+        base_ref:
           type: string
         policy_hash:
           type: string
@@ -1481,6 +1484,7 @@ components:
         - seq
         - head_sha
         - base_sha
+        - base_ref
         - complete
       properties:
         seq:
@@ -1490,6 +1494,8 @@ components:
         head_sha:
           type: string
         base_sha:
+          type: string
+        base_ref:
           type: string
         complete:
           type: boolean
@@ -1610,6 +1616,7 @@ components:
         - number
         - head_sha
         - base_sha
+        - base_ref
         - policy_hash
         - class
         - status
@@ -1636,6 +1643,8 @@ components:
         head_sha:
           type: string
         base_sha:
+          type: string
+        base_ref:
           type: string
         policy_hash:
           type: string
@@ -2385,6 +2394,7 @@ components:
         - pr
         - head
         - base
+        - base_ref
         - decision
         - policy_hash
         - nonce
@@ -2404,6 +2414,8 @@ components:
         head:
           type: string
         base:
+          type: string
+        base_ref:
           type: string
         decision:
           type: string

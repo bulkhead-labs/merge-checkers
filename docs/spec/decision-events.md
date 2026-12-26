@@ -76,6 +76,7 @@ boundary against a database writer.
   "pr": 1,
   "head": "<40-64 lowercase hex>",
   "base": "<40-64 lowercase hex>",
+  "base_ref": "main",
   "entries": [{"status": "modified", "path": "docs/readme.md", "previous_path": ""}],
   "links": [{"side": "head", "path": ".github/workflows/x.yml", "target": "../../scripts/x.yml"}],
   "complete": true,
@@ -98,14 +99,27 @@ boundary against a database writer.
   review counts because GitHub no longer reports its prior state. The signer
   never takes them from the request. The latest snapshot for `(repo, pr)` is
   current.
+- `base_ref` is the PR's base branch ref as returned by GitHub's PR API (the
+  base branch name, such as `main` or `release/1`), never from the webhook
+  payload. New snapshots require it and ingest refuses a missing or invalid
+  value. It is part of the decision key/id, the signed release action and the
+  per-base check name, and the reconciler compares it so a retarget between
+  branches at the same base SHA is noticed. It is optional only for legacy
+  pre-#187 snapshot rows: when present it must be a valid non-empty UTF-8
+  branch name (no control characters, at most 1024 bytes); when absent it
+  decodes as empty and is omitted from the canonical snapshot digest so old
+  digests still verify. The reconciler re-ingests open PRs whose latest
+  snapshot has empty `base_ref`, and `engine.Decide` rejects an empty
+  `base_ref` so old decisions never pass.
 - `initiators_complete` is a JSON boolean: `true` only when every commit page
   and every review page was read in full; `false` when the PR has more than
   250 commits or `MaxCommits`, a commit page was left over, or commit or review
   pagination stopped at the 100-page bound with more pages pending. The signer
   reads it from the snapshot (never from `pr.input`) and copies it into
-  `engine.Subject` through `facts.NewSubject`. The payload has exactly nine
-  fields; `complete` and `initiators_complete` must be JSON booleans, so a
-  missing, `null` or non-boolean value is rejected. Old snapshot rows without
+  `engine.Subject` through `facts.NewSubject`. The payload has exactly ten
+  fields (nine on legacy pre-#187 snapshots without `base_ref`); `complete`
+  and `initiators_complete` must be JSON booleans, so a missing, `null` or
+  non-boolean value is rejected. Old snapshot rows without
   `initiators_complete` fail closed, so pre-v0.1 dev stacks are recreated with
   `mc dev stop --remove`.
 
@@ -185,6 +199,7 @@ boundary against a database writer.
   "pr": 1,
   "head": "<40-64 lowercase hex>",
   "base": "<40-64 lowercase hex>",
+  "base_ref": "main",
   "input_hash": "<64 lowercase hex>",
   "complete": true,
   "readable": false,
@@ -192,6 +207,11 @@ boundary against a database writer.
 }
 ```
 
+- `base_ref` is the same base branch ref as the snapshot (`facts.LoadInput`
+  and `flow.open` require the latest snapshot and input to agree on head,
+  base and `base_ref`); it is optional only on legacy pre-#187 rows, must be a
+  valid branch name when present, and is omitted from the payload/digest when
+  empty so old rows verify.
 - `input_hash` is the SHA-256 digest of a canonical JCS manifest blob stored
   in `blobs`; the manifest carries the snapshot digest, diff/text/base-file
   blob refs, the walked policy hash and prefixes, every cap in effect, and the
@@ -240,7 +260,7 @@ row checks and strict envelope rules as the facts above.
 ```json
 {
   "decision_id": "<decision id>",
-  "key": {"org": "acme", "repo": "app", "head": "...", "base": "...", "policy_hash": "..."},
+  "key": {"org": "acme", "repo": "app", "head": "...", "base": "...", "base_ref": "main", "policy_hash": "..."},
   "pr": 1,
   "class": "ordinary|sensitive|privileged",
   "snapshot_seq": 12,
@@ -252,7 +272,12 @@ row checks and strict envelope rules as the facts above.
 - `decision_id` must equal `DecisionID(key)` and the subject; `key.org` equals
   the event org. `checks` is the sorted list of policy check ids for this
   decision. One decision exists per `(org_id, repo, head_sha, base_sha,
-  policy_hash)`, enforced by a unique database index.
+  base_ref, policy_hash)`, enforced by a unique database index
+  (`00024_base_ref.sql`). `DecisionID(key)` is
+  `sha256(JCS({org, repo, head, base, base_ref, policy_hash}))` with `base_ref`
+  omitted when empty so pre-#187 ids still verify; new decisions always carry
+  a non-empty `base_ref`, and `engine.Decide` rejects an empty one, so a
+  legacy decision never passes.
 - `decision.open` appends this event only when the latest `pr.input` was built
   for the current policy (the manifest blob's `policy_hash` matches the latest
   `policy.version` subject). A stale-policy input records nothing and is left
@@ -361,9 +386,13 @@ row checks and strict envelope rules as the facts above.
 - Payload: `{"release_request_id": "rrq_…", "action": <engine.ReleaseAction>}`.
 - Strict validation: `release_request_id` must equal the subject and match the
   id pattern; `action.action` is `release`; `action.org` equals the event org;
-  `action.repo`, `pr`, `head`, `base`, `decision`, `policy_hash`, `nonce` and
-  `expires` form a valid decision key with `action.decision ==
-  engine.DecisionID(key(action))`; the action digest can be canonicalized
+  `action.repo`, `pr`, `head`, `base`, `base_ref`, `decision`, `policy_hash`,
+  `nonce` and `expires` form a valid decision key with `action.decision ==
+  engine.DecisionID(key(action))`; `base_ref` is part of the signed action
+  (`sha256(JCS(action, org, repo, pr, head, base, base_ref, decision,
+  policy_hash, nonce, expires))`, omitted only when empty so pre-#187 action
+  digests still verify; new requests always set it); the action digest can be
+  canonicalized
   (`invalid_action` fails closed); `nonce` is 32 random bytes in canonical
   unpadded base64url (43 characters); `expires` is Unix seconds within
   `1..2^53` and strictly after the event time. The action expires at
@@ -372,7 +401,8 @@ row checks and strict envelope rules as the facts above.
   policy JSON when zero.
 - The `release.requested` projector inserts the `release_requests` projection
   row (`org_id`, `release_request_id`, `decision_id`, `repo`, `pr`, `head_sha`,
-  `base_sha`, `policy_hash`, `nonce`, `expires`, `created_seq`, `created_at`)
+  `base_sha`, `base_ref`, `policy_hash`, `nonce`, `expires`, `created_seq`,
+  `created_at`)
   in the same transaction, re-validating the payload and event time, so
   `events.Replay` rebuilds the table byte for byte. `mc_app` has SELECT/INSERT
   and `mc_signer` has SELECT only; there is no UPDATE or DELETE. The API view
@@ -440,7 +470,7 @@ the strict loaders. No API read writes events or projections.
 ```json
 {
   "decision_id": "<decision id>",
-  "key": {"org": "acme", "repo": "app", "head": "...", "base": "...", "policy_hash": "..."},
+  "key": {"org": "acme", "repo": "app", "head": "...", "base": "...", "base_ref": "main", "policy_hash": "..."},
   "class": "ordinary|sensitive|privileged",
   "outcome": "held|pending|approved",
   "passes": false,
@@ -456,26 +486,26 @@ reason; with no recomputed decision, `class` is the empty string and `outcome`
 is `held`.
 
 A repeated settle for facts whose latest `signer.settled` already matches the
-recomputed key, class, outcome, passes, conclusion and reasons, is at or after
-the latest `decision.recorded`, and has no later `signer.settled` on the same
-org, repository and head SHA under another decision with a different policy
-hash returns that existing settlement (including `check_run_id`) without
-posting another check run or appending another `signer.settled` event. This
-makes retries and the periodic recovery sweep idempotent; after a crash
-between the check-run post and this append, no matching `signer.settled`
-exists and the retry posts again, and a later settlement for another decision
-on the same head under a different policy hash (a reinstated historical
-policy after rollback) still allows this decision to re-post its fail-closed
-conclusion. A later settlement under the same policy hash (two open PRs from
-one branch to different bases sharing a head SHA) is ignored so the head's
-check does not alternate; the shared-head last-writer-wins weakness is tracked
-in #187. If the append fails after a
+recomputed key (including `base_ref`), class, outcome, passes, conclusion and
+reasons, is at or after the latest `decision.recorded`, and has no later
+`signer.settled` on the same org, repository, head SHA and `base_ref` under
+another decision with a different policy hash returns that existing settlement
+(including `check_run_id`) without posting another check run or appending
+another `signer.settled` event. This makes retries and the periodic recovery
+sweep idempotent; after a crash between the check-run post and this append,
+no matching `signer.settled` exists and the retry posts again, and a later
+settlement for another decision on the same head and `base_ref` under a
+different policy hash (a reinstated historical policy after rollback) still
+allows this decision to re-post its fail-closed conclusion. A later settlement
+for another `base_ref` posts a different per-base check name, so it neither
+blocks nor gets overwritten by this decision (#187 PR2 closed the shared-head
+bypass). If the append fails after a
 post succeeds (including the fail-closed failure post), the signer remembers
-that org, repository and head for the life of the process and skips this
-guard for that head until a post is recorded, so the next settle re-posts
-rather than leaving GitHub on the unrecorded post while the log shows an
-older settlement; a crash or another signer replica still fails closed to the
-guard. An expired or superseded release approval is omitted from the
+that org, repository, head and `base_ref` for the life of the process and
+skips this guard for that key until a post is recorded, so the next settle
+re-posts rather than leaving GitHub on the unrecorded post while the log shows
+an older settlement; a crash or another signer replica still fails closed to
+the guard. An expired or superseded release approval is omitted from the
 recomputed releases, so a repeated settle for that decision returns the
 existing held settlement without posting or appending again.
 
@@ -483,23 +513,41 @@ existing held settlement without posting or appending again.
 
 The signer refuses a settle with HTTP 409 `stale` and posts nothing when the
 request's `policy_hash` is not the latest `policy.version` subject, or its
-`head`/`base` differ from the latest `pr.snapshot` for `(repo, pr)`. This stops
-a replay for a moved base or an old policy from putting `success` back on the
+`head`/`base`/`base_ref` differ from the latest `pr.snapshot` for
+`(repo, pr)`. This stops a replay for a moved base, a retarget to another base
+branch at the same SHA, or an old policy from putting `success` back on the
 same head SHA. A missing current policy or snapshot is `404 not_found` and
-posts nothing.
+posts nothing. A missing, malformed or over-long `base_ref` is
+`400 invalid_request` before any fact is read or check posted.
 
 ## Settle request and check run
 
 The settle request carries identifiers only:
-`{"org":"acme","repo":"app","pr":1,"head":"...","base":"...","policy_hash":"...","decision_id":"..."}`.
-Unknown fields are rejected. Before loading any fact, the signer requires a
-well-formed key whose `engine.DecisionID(key)` equals `decision_id`.
+`{"org":"acme","repo":"app","pr":1,"head":"...","base":"...","base_ref":"main","policy_hash":"...","decision_id":"..."}`.
+`base_ref` is required (dropping it is a breaking wire change so a mixed
+app/signer pair fails closed). Unknown fields are rejected. Before loading any
+fact, the signer validates `base_ref` as a non-empty UTF-8 branch name (no
+control characters, at most 1024 bytes) and checks that
+`checkname.ContextFor(base_ref)` is non-empty (at most 100 bytes); otherwise it
+refuses with `400 invalid_request` and posts nothing. It then requires a
+well-formed key (including `base_ref`) whose `engine.DecisionID(key)` equals
+`decision_id`.
 
-The signer mints a fresh single-repository installation token with only
-`checks:write` (never returned) and posts the `merge-checkers` check run with
-`status: completed` and `external_id` equal to the decision id. Conclusion is
-`success` only when the recomputed decision satisfies `Decision.Passes()` and
-its id equals the request's `decision_id`; every other outcome or failure on a
-current key posts `failure`, never `neutral`. Fixed titles are `Approved`,
-`Released`, `Held`, `Pending`, `Needs a person` and `Error`; the summary carries
-the decision id and reason codes. #22 owns any richer wording.
+The signer derives the check name itself and never accepts one from the
+caller: `checkname.ContextFor(base_ref)` is `merge-checkers/` followed by the
+branch name with every byte outside `[a-z0-9._/-]` percent-encoded in
+lowercase hex (`Main` becomes `merge-checkers/%4dain`), so names stay distinct
+regardless of case folding and branch names cannot collide. The plain
+`merge-checkers` name is never posted; an empty or over-long result is refused
+and nothing is posted, so the merge stays blocked. The signer mints a fresh
+single-repository installation token with only `checks:write` (never returned)
+and posts that per-base check run with `status: completed` and `external_id`
+equal to the decision id. Conclusion is `success` only when the recomputed
+decision satisfies `Decision.Passes()` and its id equals the request's
+`decision_id`; every other outcome or failure on a current key posts
+`failure`, never `neutral`. Fixed titles are `Approved`, `Released`, `Held`,
+`Pending`, `Needs a person` and `Error`, followed by
+` (base <7-char base SHA>)` so the gated commit is visible under the check
+name; the summary is plain lines `base_ref: ...`, `base_sha: ...` (full),
+`decision_id: ...` and `reason_codes: ...` (sorted, deduplicated or `none`).
+#22 owns any richer wording.

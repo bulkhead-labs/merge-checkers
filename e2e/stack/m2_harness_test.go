@@ -34,6 +34,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apitest"
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"github.com/bulkhead-labs/merge-checkers/internal/devstack"
 	"github.com/bulkhead-labs/merge-checkers/internal/devstack/devstacktest"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
@@ -420,18 +421,18 @@ func (fx *m2Fixture) createRuleset() {
 	rule := github.RepositoryRulesetRules{
 		RequiredStatusChecks: &github.RequiredStatusChecksRuleParameters{
 			RequiredStatusChecks: []*github.RuleStatusCheck{
-				{Context: "merge-checkers", IntegrationID: github.Int64(fx.appID)},
+				{Context: checkname.ContextFor("main"), IntegrationID: github.Int64(fx.appID)},
 			},
 			StrictRequiredStatusChecksPolicy: false,
 		},
 	}
 	body := github.RepositoryRuleset{
-		Name:        "gate",
+		Name:        checkname.ContextFor("main"),
 		Target:      &target,
 		Enforcement: github.RulesetEnforcementActive,
 		Conditions: &github.RepositoryRulesetConditions{
 			RefName: &github.RepositoryRulesetRefConditionParameters{
-				Include: []string{"~DEFAULT_BRANCH"},
+				Include: []string{"refs/heads/main"},
 				Exclude: []string{},
 			},
 		},
@@ -650,12 +651,12 @@ func (fx *m2Fixture) waitCheckRunCtx(ctx context.Context, head, decisionID, want
 		if err == nil {
 			last = last[:0]
 			for _, run := range runs.CheckRuns {
-				if run.GetName() != "merge-checkers" {
+				if run.GetName() != checkname.ContextFor("main") {
 					continue
 				}
 				last = append(last, fmt.Sprintf("%s:%s:%s", run.GetExternalID(), run.GetStatus(), run.GetConclusion()))
 				if run.GetConclusion() == "neutral" {
-					return fmt.Errorf("merge-checkers check run on %s posted neutral", head)
+					return fmt.Errorf("%s check run on %s posted neutral", checkname.ContextFor("main"), head)
 				}
 				if run.GetExternalID() == decisionID && run.GetStatus() == "completed" &&
 					run.GetConclusion() == wantConclusion && run.GetHeadSHA() == head {
@@ -1748,11 +1749,11 @@ func (fx *m2Fixture) assertDecisionSettlement(evs []apigen.EventRecord, head, id
 	}
 	found := false
 	for _, run := range runs.CheckRuns {
-		if run.GetName() != "merge-checkers" {
+		if run.GetName() != checkname.ContextFor("main") {
 			continue
 		}
 		if run.GetConclusion() == "neutral" {
-			fx.t.Errorf("merge-checkers check run on %s posted neutral", head)
+			fx.t.Errorf("%s check run on %s posted neutral", checkname.ContextFor("main"), head)
 		}
 		if run.GetExternalID() != id {
 			continue
@@ -1768,7 +1769,7 @@ func (fx *m2Fixture) assertDecisionSettlement(evs []apigen.EventRecord, head, id
 		}
 	}
 	if !found {
-		fx.t.Errorf("ghfake has no completed/%s merge-checkers run with external_id %s on %s", wantConclusion, id, head)
+		fx.t.Errorf("ghfake has no completed/%s %s run with external_id %s on %s", wantConclusion, checkname.ContextFor("main"), id, head)
 	}
 	if wantConclusion == "success" && !wantPasses {
 		fx.t.Errorf("success check run with passes=false for decision %s", id)

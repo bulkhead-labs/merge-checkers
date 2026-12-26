@@ -24,7 +24,7 @@ func TestS_57_1_ValidReleaseFromHeldDecision(t *testing.T) {
 		t.Fatalf("conclusion = %q, want success (reasons %v)", resp.Conclusion, resp.Reasons)
 	}
 	run := b.env.latestRun(b.env.head)
-	if run.GetConclusion() != "success" || run.GetOutput().GetTitle() != "Released" {
+	if run.GetConclusion() != "success" || !titleMatches(run.GetOutput().GetTitle(), "Released") {
 		t.Errorf("check run = %q/%q, want success/Released", run.GetConclusion(), run.GetOutput().GetTitle())
 	}
 	settled := b.env.signerSettledFacts()
@@ -201,7 +201,7 @@ func TestS_57_1_OwnClockExpiry(t *testing.T) {
 		if apiErr != nil {
 			t.Fatalf("settle = %v, want expired action omitted without error", apiErr)
 		}
-		if resp.Conclusion != "failure" || b.env.latestRun(b.env.head).GetOutput().GetTitle() != "Held" {
+		if resp.Conclusion != "failure" || !titleMatches(b.env.latestRun(b.env.head).GetOutput().GetTitle(), "Held") {
 			t.Fatalf("settle conclusion=%q title=%q, want failure/Held", resp.Conclusion, b.env.latestRun(b.env.head).GetOutput().GetTitle())
 		}
 		b.env.assertNoSuccessEver(b.env.head)
@@ -220,7 +220,7 @@ func TestS_57_1_OwnClockExpiry(t *testing.T) {
 		if apiErr != nil {
 			t.Fatalf("settle: %v", apiErr)
 		}
-		if resp.Conclusion != "failure" || b.env.latestRun(b.env.head).GetOutput().GetTitle() != "Held" {
+		if resp.Conclusion != "failure" || !titleMatches(b.env.latestRun(b.env.head).GetOutput().GetTitle(), "Held") {
 			t.Fatalf("settle conclusion=%q title=%q, want failure/Held", resp.Conclusion, b.env.latestRun(b.env.head).GetOutput().GetTitle())
 		}
 		b.env.assertNoSuccessEver(b.env.head)
@@ -323,7 +323,7 @@ func TestS_57_1_IncompleteInitiatorsRefused(t *testing.T) {
 		if apiErr != nil {
 			t.Fatalf("settle: %v", apiErr)
 		}
-		if resp.Conclusion != "failure" || b.env.latestRun(b.env.head).GetOutput().GetTitle() != "Held" {
+		if resp.Conclusion != "failure" || !titleMatches(b.env.latestRun(b.env.head).GetOutput().GetTitle(), "Held") {
 			t.Fatalf("settle conclusion=%q title=%q, want failure/Held", resp.Conclusion, b.env.latestRun(b.env.head).GetOutput().GetTitle())
 		}
 		b.env.assertNoSuccessEver(b.env.head)

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -127,6 +128,7 @@ func defaultSnapshot(repo string, pr int64, head, base string) facts.PRSnapshot 
 		PR:                 pr,
 		Head:               head,
 		Base:               base,
+		BaseRef:            "main",
 		Entries:            []facts.SnapshotEntry{{Status: "modified", Path: "docs/readme.md"}},
 		Links:              []facts.SnapshotLink{},
 		Complete:           true,
@@ -200,11 +202,11 @@ func (e *testEnv) seedDecision(k engine.Key, decisionID string, pr int64) {
 	defer cancel()
 	if _, err := e.appPool.Exec(ctx, `
 		INSERT INTO public.decisions (
-			org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
+			org_id, decision_id, repo, pr, head_sha, base_sha, base_ref, policy_hash,
 			class, snapshot_seq, input_hash, opened_seq
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, 'ordinary', 1, $8, 1)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'ordinary', 1, $9, 1)
 		ON CONFLICT (org_id, decision_id) DO NOTHING`,
-		k.Org, decisionID, k.Repo, pr, k.Head, k.Base, k.PolicyHash,
+		k.Org, decisionID, k.Repo, pr, k.Head, k.Base, k.BaseRef, k.PolicyHash,
 		fmt.Sprintf("%064d", pr)); err != nil {
 		e.t.Fatalf("seed decision %s: %v", decisionID, err)
 	}
@@ -235,7 +237,7 @@ func (e *testEnv) seedRelease(decisionID string, rec facts.ReleaseRecord) {
 }
 
 func decisionFor(p engine.Policy, repo string, pr int64, head, base string) (engine.Key, string) {
-	k := engine.Key{Org: "acme", Repo: repo, Head: head, Base: base, PolicyHash: engine.HashPolicy(p)}
+	k := engine.Key{Org: "acme", Repo: repo, Head: head, Base: base, BaseRef: "main", PolicyHash: engine.HashPolicy(p)}
 	return k, engine.DecisionID(k)
 }
 
@@ -246,6 +248,7 @@ func settleReq(k engine.Key, id string, pr int64) SettleRequest {
 		PR:         pr,
 		Head:       k.Head,
 		Base:       k.Base,
+		BaseRef:    k.BaseRef,
 		PolicyHash: k.PolicyHash,
 		DecisionID: id,
 	}
@@ -353,4 +356,8 @@ func hasReasonCode(reasons []engine.Reason, code string) bool {
 		}
 	}
 	return false
+}
+
+func titleMatches(got, want string) bool {
+	return got == want || (strings.HasPrefix(got, want+" (base ") && strings.HasSuffix(got, ")"))
 }

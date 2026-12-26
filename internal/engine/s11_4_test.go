@@ -91,6 +91,7 @@ func TestS_11_4_EachSignedFieldBinds(t *testing.T) {
 		{"pr", "key_mismatch", func(a *ReleaseAction) { a.PR = 8 }},
 		{"head", "key_mismatch", func(a *ReleaseAction) { a.Head = strings.Repeat("1", 40) }},
 		{"base", "key_mismatch", func(a *ReleaseAction) { a.Base = strings.Repeat("2", 40) }},
+		{"base_ref", "key_mismatch", func(a *ReleaseAction) { a.BaseRef = "dev" }},
 		{"decision", "decision_mismatch", func(a *ReleaseAction) { a.Decision = strings.Repeat("0", 64) }},
 		{"policy_hash", "key_mismatch", func(a *ReleaseAction) { a.PolicyHash = strings.Repeat("0", 64) }},
 		{"nonce", "nonce_reused", func(a *ReleaseAction) { a.Nonce = "" }},

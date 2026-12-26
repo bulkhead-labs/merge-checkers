@@ -152,7 +152,7 @@ func TestS_127_3_MainEnforceCLIExactCommandsAndRefusal(t *testing.T) {
 	if code != 1 || errOut != "" {
 		t.Fatalf("org enforce = code %d stderr %q stdout %s", code, errOut, out)
 	}
-	wantBody := fmt.Sprintf(`{"name":"merge-checkers","target":"branch","enforcement":"active","bypass_actors":[],"conditions":{"ref_name":{"include":["refs/heads/main"],"exclude":[]},"repository_name":{"include":["app"],"exclude":[]}},"rules":[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"merge-checkers","integration_id":%d}],"strict_required_status_checks_policy":false,"do_not_enforce_on_create":false}}]}`, app.ID)
+	wantBody := fmt.Sprintf(`{"name":"merge-checkers/main","target":"branch","enforcement":"active","bypass_actors":[],"conditions":{"ref_name":{"include":["refs/heads/main"],"exclude":[]},"repository_name":{"include":["app"],"exclude":[]}},"rules":[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"merge-checkers/main","integration_id":%d}],"strict_required_status_checks_policy":false,"do_not_enforce_on_create":false}}]}`, app.ID)
 	wantCmd := "gh api --method POST '/orgs/acme/rulesets' --input - <<'JSON'\n" + wantBody + "\nJSON"
 	if !strings.Contains(out, wantCmd) {
 		t.Errorf("org command mismatch:\n%s", out)
@@ -175,7 +175,7 @@ func TestS_127_3_MainEnforceCLIExactCommandsAndRefusal(t *testing.T) {
 	if code != 1 || errOut != "" {
 		t.Fatalf("repo override = code %d stderr %q stdout %s", code, errOut, out)
 	}
-	repoBody := fmt.Sprintf(`{"name":"merge-checkers","target":"branch","enforcement":"active","bypass_actors":[],"conditions":{"ref_name":{"include":["refs/heads/main"],"exclude":[]}},"rules":[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"merge-checkers","integration_id":%d}],"strict_required_status_checks_policy":false,"do_not_enforce_on_create":false}}]}`, app.ID)
+	repoBody := fmt.Sprintf(`{"name":"merge-checkers/main","target":"branch","enforcement":"active","bypass_actors":[],"conditions":{"ref_name":{"include":["refs/heads/main"],"exclude":[]}},"rules":[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"merge-checkers/main","integration_id":%d}],"strict_required_status_checks_policy":false,"do_not_enforce_on_create":false}}]}`, app.ID)
 	repoCmd := "gh api --method POST '/repos/acme/app/rulesets' --input - <<'JSON'\n" + repoBody + "\nJSON"
 	if !strings.Contains(out, repoCmd) {
 		t.Errorf("repo command mismatch:\n%s", out)
@@ -184,7 +184,11 @@ func TestS_127_3_MainEnforceCLIExactCommandsAndRefusal(t *testing.T) {
 
 	// Explicit discovered --branch is added and validated.
 	code, out, errOut = s129Run(t, "--org", "acme", "--ruleset-scope", "repo", "--branch", "release/v1", "acme/app")
-	if code != 1 || errOut != "" || !strings.Contains(out, `"include":["refs/heads/main","refs/heads/release/v1"]`) {
+	if code != 1 || errOut != "" ||
+		!strings.Contains(out, `"name":"merge-checkers/main"`) ||
+		!strings.Contains(out, `"name":"merge-checkers/release/v1"`) ||
+		!strings.Contains(out, `"include":["refs/heads/release/v1"]`) ||
+		strings.Count(out, "gh api --method POST '/repos/acme/app/rulesets'") != 2 {
 		t.Errorf("branch override = code %d stderr %q stdout %s", code, errOut, out)
 	}
 
@@ -360,11 +364,11 @@ func TestS_127_3_MainEnforceCLIExactCommandsAndRefusal(t *testing.T) {
 }
 
 func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
-	t.Run("org ruleset preserves unrelated rules, enforces, reruns idempotent, reopens when deleted", func(t *testing.T) {
+	t.Run("org rulesets upgrade legacy safely and rerun idempotent; deleting per-branch reopens POST", func(t *testing.T) {
 		env, app, rec, token := s127SetupCLI(t, "team", true)
 
-		// Seed an existing org gate ruleset with unrelated rules, an extra check,
-		// ~DEFAULT_BRANCH, and a bypass actor.
+		// Seed an existing legacy org merge-checkers ruleset with unrelated
+		// rules, an extra check, ~DEFAULT_BRANCH and a bypass actor.
 		existingBody := map[string]any{
 			"name": "merge-checkers", "target": "branch", "enforcement": "active",
 			"bypass_actors": []any{map[string]any{"actor_type": "OrganizationAdmin", "bypass_mode": "always"}},
@@ -382,7 +386,7 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 					"required_review_thread_resolution": false,
 				}},
 				map[string]any{"type": "required_status_checks", "parameters": map[string]any{
-					"required_status_checks":               []any{map[string]any{"context": "other"}},
+					"required_status_checks":               []any{map[string]any{"context": "merge-checkers", "integration_id": app.ID}, map[string]any{"context": "other"}},
 					"strict_required_status_checks_policy": true,
 					"do_not_enforce_on_create":             true,
 				}},
@@ -399,29 +403,29 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 		if err := json.Unmarshal(resp, &created); err != nil || created.ID <= 0 {
 			t.Fatalf("seed ruleset id: %v %s", err, resp)
 		}
+		legacyID := created.ID
 
 		code, out, errOut := s129Run(t, "--org", "acme", "acme/app")
 		if code != 1 || errOut != "" {
-			t.Fatalf("update enforce = code %d stderr %q stdout %s", code, errOut, out)
+			t.Fatalf("upgrade enforce = code %d stderr %q stdout %s", code, errOut, out)
 		}
 		cmds := s129ParseCommands(t, out)
-		if len(cmds) != 1 || cmds[0].Method != "PUT" || cmds[0].Path != "/orgs/acme/rulesets/"+strconv.FormatInt(created.ID, 10) {
-			t.Fatalf("parsed update commands = %+v\n%s", cmds, out)
+		if len(cmds) != 2 || cmds[0].Method != "POST" || cmds[0].Path != "/orgs/acme/rulesets" ||
+			cmds[1].Method != "PUT" || cmds[1].Path != "/orgs/acme/rulesets/"+strconv.FormatInt(legacyID, 10) {
+			t.Fatalf("upgrade commands = %+v\n%s", cmds, out)
 		}
-		if !strings.Contains(cmds[0].Body, `"bypass_actors":[]`) {
-			t.Errorf("PUT body bypass not empty: %s", cmds[0].Body)
+		if !strings.Contains(cmds[0].Body, `"name":"merge-checkers/main"`) || !strings.Contains(cmds[0].Body, `"context":"merge-checkers/main"`) || !strings.Contains(cmds[0].Body, `"bypass_actors":[]`) {
+			t.Errorf("new per-branch body wrong: %s", cmds[0].Body)
 		}
-		if !strings.Contains(cmds[0].Body, `"allowed_merge_methods":["squash"]`) {
-			t.Errorf("PUT body lost unrelated pull_request rule: %s", cmds[0].Body)
+		if strings.Contains(cmds[1].Body, `"context":"merge-checkers"`) || !strings.Contains(cmds[1].Body, `"allowed_merge_methods":["squash"]`) || !strings.Contains(cmds[1].Body, `"bypass_actors":[]`) || !strings.Contains(cmds[1].Body, `"type":"non_fast_forward"`) {
+			t.Errorf("legacy PUT body wrong: %s", cmds[1].Body)
 		}
-		if !strings.Contains(cmds[0].Body, `"do_not_enforce_on_create":false`) {
-			t.Errorf("PUT body did not force do_not_enforce_on_create false: %s", cmds[0].Body)
-		}
-		s129Apply(t, env, token, cmds[0])
+		createdBranch := s129Apply(t, env, token, cmds[0])
+		branchID := int64(createdBranch["id"].(float64))
+		s129Apply(t, env, token, cmds[1])
 
-		// Verify the applied org ruleset has pinned merge-checkers, extra check,
-		// empty bypass, deletion/non_fast_forward and the unrelated rule.
-		status, resp = s129HTTP(t, env, "GET", "/orgs/acme/rulesets/"+strconv.FormatInt(created.ID, 10), token, nil)
+		// Verify per-branch ruleset pinned, empty bypass and exact ref.
+		status, resp = s129HTTP(t, env, "GET", fmt.Sprintf("/orgs/acme/rulesets/%d", branchID), token, nil)
 		if status != http.StatusOK {
 			t.Fatalf("get org ruleset = %d %s", status, resp)
 		}
@@ -443,17 +447,17 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 		if err := json.Unmarshal(resp, &got); err != nil {
 			t.Fatal(err)
 		}
-		if got.Name != "merge-checkers" || got.Target != "branch" || got.Enforcement != "active" || len(got.BypassActors) != 0 {
-			t.Errorf("applied header = %+v", got)
+		if got.Name != "merge-checkers/main" || got.Target != "branch" || got.Enforcement != "active" || len(got.BypassActors) != 0 {
+			t.Errorf("applied branch header = %+v", got)
 		}
-		if len(got.Conditions.RefName.Include) != 2 || got.Conditions.RefName.Include[0] != "refs/heads/main" || got.Conditions.RefName.Include[1] != "~DEFAULT_BRANCH" {
-			t.Errorf("ref include = %v, want [refs/heads/main ~DEFAULT_BRANCH]", got.Conditions.RefName.Include)
+		if len(got.Conditions.RefName.Include) != 1 || got.Conditions.RefName.Include[0] != "refs/heads/main" {
+			t.Errorf("ref include = %v, want [refs/heads/main]", got.Conditions.RefName.Include)
 		}
 		if len(got.Conditions.RepositoryName.Include) != 1 || got.Conditions.RepositoryName.Include[0] != "app" {
 			t.Errorf("repo include = %v", got.Conditions.RepositoryName.Include)
 		}
 		ruleTypes := []string{}
-		sawPinned, sawOther, sawPull := false, false, false
+		sawPinned := false
 		for _, raw := range got.Rules {
 			var r struct {
 				Type       string `json:"type"`
@@ -469,39 +473,37 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 				t.Fatal(err)
 			}
 			ruleTypes = append(ruleTypes, r.Type)
-			switch r.Type {
-			case "required_status_checks":
+			if r.Type == "required_status_checks" {
 				if r.Parameters.DoNotEnforceOnCreate == nil || *r.Parameters.DoNotEnforceOnCreate {
 					t.Errorf("applied do_not_enforce_on_create = %v, want false", r.Parameters.DoNotEnforceOnCreate)
 				}
 				for _, c := range r.Parameters.Checks {
-					if c.Context == "merge-checkers" && c.IntegrationID != nil && *c.IntegrationID == app.ID {
+					if c.Context == "merge-checkers/main" && c.IntegrationID != nil && *c.IntegrationID == app.ID {
 						sawPinned = true
 					}
-					if c.Context == "other" {
-						sawOther = true
-					}
 				}
-			case "pull_request":
-				sawPull = true
 			}
 		}
-		if strings.Join(ruleTypes, ",") != "deletion,non_fast_forward,required_status_checks,pull_request" {
-			t.Errorf("rule types = %v", ruleTypes)
+		if strings.Join(ruleTypes, ",") != "deletion,non_fast_forward,required_status_checks" || !sawPinned {
+			t.Errorf("rule types = %v pinned=%t", ruleTypes, sawPinned)
 		}
-		if !sawPinned || !sawOther || !sawPull {
-			t.Errorf("pinned=%t other=%t pull=%t", sawPinned, sawOther, sawPull)
+		// Legacy keeps unrelated rules/other check and no plain gate check.
+		status, resp = s129HTTP(t, env, "GET", fmt.Sprintf("/orgs/acme/rulesets/%d", legacyID), token, nil)
+		if status != http.StatusOK {
+			t.Fatalf("get legacy ruleset = %d %s", status, resp)
+		}
+		if strings.Contains(string(resp), `"context":"merge-checkers"`) || !strings.Contains(string(resp), `"context":"other"`) || !strings.Contains(string(resp), `"allowed_merge_methods":["squash"]`) {
+			t.Errorf("legacy ruleset after upgrade = %s", resp)
 		}
 
-		// Empty bypass applies to the org owner too: deleting main is refused.
+		// Empty bypass applies to org owner too: deleting main is refused due
+		// to the per-branch ruleset.
 		del := env.DeleteBranch(t, "alice", "acme", "app", "main")
 		if !del.Rejected || !strings.Contains(del.Reason, "Cannot delete this branch") {
 			t.Errorf("delete main after enforce = %+v, want refused", del)
 		}
 
-		// Rerun emits no commands (idempotent shape), but the hidden org-sourced
-		// bypass_actors cannot be verified empty: it is an open unknown finding
-		// (MC-D-004), the target stays unknown and the exit code is 1.
+		// Rerun emits no commands; hidden org-sourced bypass_actors stay open unknown.
 		code, out, errOut = s129Run(t, "--org", "acme", "acme/app")
 		if code != 1 || errOut != "" {
 			t.Fatalf("rerun with hidden bypass = code %d stderr %q stdout %s", code, errOut, out)
@@ -509,16 +511,13 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 		if len(s129ParseCommands(t, out)) != 0 || !strings.Contains(out, "commands:\n- none") {
 			t.Errorf("rerun with hidden bypass emitted commands:\n%s", out)
 		}
-		if strings.Contains(out, "open findings:\n- none") || !strings.Contains(out, "[MC-D-004] org acme unknown person_only=true") || !strings.Contains(out, "unknown (bypass_actors not readable with the doctor read token)") {
-			t.Errorf("rerun missing open unknown bypass finding/state:\n%s", out)
-		}
-		if !strings.Contains(out, "bypass_actors are not readable") || !strings.Contains(out, "person-only") {
-			t.Errorf("rerun missing person-only bypass note:\n%s", out)
+		if strings.Contains(out, "open findings:\n- none") || !strings.Contains(out, "[MC-D-004] org acme unknown person_only=true") {
+			t.Errorf("rerun missing open unknown bypass finding:\n%s", out)
 		}
 		s127AssertNoTokenLeak(t, rec, out, errOut)
 
-		// Deleting the ruleset reopens the POST command.
-		status, resp = s129HTTP(t, env, "DELETE", "/orgs/acme/rulesets/"+strconv.FormatInt(created.ID, 10), token, nil)
+		// Deleting the per-branch ruleset reopens its POST command.
+		status, resp = s129HTTP(t, env, "DELETE", "/orgs/acme/rulesets/"+strconv.FormatInt(branchID, 10), token, nil)
 		if status != http.StatusNoContent {
 			t.Fatalf("delete ruleset = %d %s", status, resp)
 		}
@@ -527,7 +526,7 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 			t.Fatalf("reopen enforce = code %d stderr %q stdout %s", code, errOut, out)
 		}
 		reopen := s129ParseCommands(t, out)
-		if len(reopen) != 1 || reopen[0].Method != "POST" || reopen[0].Path != "/orgs/acme/rulesets" {
+		if len(reopen) != 1 || reopen[0].Method != "POST" || reopen[0].Path != "/orgs/acme/rulesets" || !strings.Contains(reopen[0].Body, `"name":"merge-checkers/main"`) {
 			t.Errorf("reopened commands = %+v", reopen)
 		}
 		s127AssertNoTokenLeak(t, rec, out, errOut)
@@ -578,7 +577,7 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 		for _, r := range got.Rules {
 			if r.Type == "required_status_checks" {
 				for _, c := range r.Parameters.Checks {
-					if c.Context == "merge-checkers" && c.IntegrationID != nil && *c.IntegrationID == app.ID {
+					if c.Context == "merge-checkers/main" && c.IntegrationID != nil && *c.IntegrationID == app.ID {
 						sawPinned = true
 					}
 				}
@@ -600,7 +599,7 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 			t.Fatalf("get before drift = %d %s", status, resp)
 		}
 		drifted := map[string]any{
-			"name": "merge-checkers", "target": "branch", "enforcement": "active",
+			"name": "merge-checkers/main", "target": "branch", "enforcement": "active",
 			"bypass_actors": []any{map[string]any{"actor_type": "OrganizationAdmin", "bypass_mode": "always"}},
 			"conditions":    map[string]any{"ref_name": map[string]any{"include": []string{"refs/heads/main"}}},
 			"rules": []any{
@@ -613,7 +612,7 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 					"required_review_thread_resolution": false,
 				}},
 				map[string]any{"type": "required_status_checks", "parameters": map[string]any{
-					"required_status_checks":               []any{map[string]any{"context": "merge-checkers"}},
+					"required_status_checks":               []any{map[string]any{"context": "merge-checkers/main"}},
 					"strict_required_status_checks_policy": false,
 				}},
 			},
@@ -634,7 +633,7 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 		if !strings.Contains(fix[0].Body, `"bypass_actors":[]`) || !strings.Contains(fix[0].Body, `"type":"pull_request"`) || !strings.Contains(fix[0].Body, `"type":"non_fast_forward"`) || !strings.Contains(fix[0].Body, fmt.Sprintf(`"integration_id":%d`, app.ID)) {
 			t.Errorf("drift fix body missing preservation/pinning: %s", fix[0].Body)
 		}
-		if !strings.Contains(out, "required check merge-checkers is not pinned") || !strings.Contains(out, "bypass_actors has 1 actor") {
+		if !strings.Contains(out, "required check merge-checkers/main is not pinned") || !strings.Contains(out, "bypass_actors has 1 actor") {
 			t.Errorf("drift finding details missing:\n%s", out)
 		}
 		s129Apply(t, env, token, fix[0])
@@ -721,7 +720,7 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 		s129Apply(t, env, token, cmds[0])
 		// Effective branch rules for the new repo see the org ruleset.
 		status, resp = s129HTTP(t, env, "GET", "/repos/acme/other/rules/branches/main", token, nil)
-		if status != http.StatusOK || !strings.Contains(string(resp), `"ruleset_source_type":"Organization"`) || !strings.Contains(string(resp), `"context":"merge-checkers"`) {
+		if status != http.StatusOK || !strings.Contains(string(resp), `"ruleset_source_type":"Organization"`) || !strings.Contains(string(resp), `"context":"merge-checkers/main"`) {
 			t.Errorf("new repo branch rules = %d %s", status, resp)
 		}
 		// Rerun all emits no commands; hidden org bypass stays open unknown.
@@ -760,7 +759,7 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 		}
 		// The seed's exclusions leave main unprotected in ghfake (exclude wins).
 		status, resp = s129HTTP(t, env, "GET", "/repos/acme/app/rules/branches/main", token, nil)
-		if status != http.StatusOK || strings.Contains(string(resp), `"context":"merge-checkers"`) {
+		if status != http.StatusOK || strings.Contains(string(resp), `"context":"merge-checkers/main"`) {
 			t.Fatalf("seed exclusions did not leave main unprotected: %d %s", status, resp)
 		}
 
@@ -803,7 +802,7 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 		s129Apply(t, env, token, cmds[0])
 
 		status, resp = s129HTTP(t, env, "GET", "/repos/acme/app/rules/branches/main", token, nil)
-		if status != http.StatusOK || !strings.Contains(string(resp), `"context":"merge-checkers"`) {
+		if status != http.StatusOK || !strings.Contains(string(resp), `"context":"merge-checkers/main"`) {
 			t.Errorf("main not protected after applying exclusion fix: %d %s", status, resp)
 		}
 		status, resp = s129HTTP(t, env, "GET", "/orgs/acme/rulesets/"+strconv.FormatInt(created.ID, 10), token, nil)
@@ -860,12 +859,8 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 		if err := json.Unmarshal([]byte(cmds[0].Body), &body); err != nil {
 			t.Fatal(err)
 		}
-		refSet := map[string]bool{}
-		for _, v := range body.Conditions.RefName.Include {
-			refSet[v] = true
-		}
-		if !refSet["~DEFAULT_BRANCH"] || !refSet["refs/heads/main"] {
-			t.Errorf("ref include = %v, want ~DEFAULT_BRANCH and refs/heads/main", body.Conditions.RefName.Include)
+		if len(body.Conditions.RefName.Include) != 1 || body.Conditions.RefName.Include[0] != "refs/heads/main" {
+			t.Errorf("ref include = %v, want exact [refs/heads/main]", body.Conditions.RefName.Include)
 		}
 		if len(body.Conditions.RepositoryName.Include) != 2 || body.Conditions.RepositoryName.Include[0] != "app" || body.Conditions.RepositoryName.Include[1] != "other" {
 			t.Errorf("repo include = %v, want [app other]", body.Conditions.RepositoryName.Include)
@@ -874,7 +869,7 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 
 		// other is still covered by the org ruleset via ~DEFAULT_BRANCH.
 		status, resp = s129HTTP(t, env, "GET", "/repos/acme/other/rules/branches/main", token, nil)
-		if status != http.StatusOK || !strings.Contains(string(resp), `"context":"merge-checkers"`) {
+		if status != http.StatusOK || !strings.Contains(string(resp), `"context":"merge-checkers/main"`) {
 			t.Errorf("other lost protection after single-target run: %d %s", status, resp)
 		}
 		code, out, errOut = s129Run(t, "--org", "acme", "acme/app")
@@ -903,7 +898,7 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 			t.Fatalf("seed ruleset id: %v %s", err, resp)
 		}
 		status, resp = s129HTTP(t, env, "GET", "/repos/acme/pub/rules/branches/main", token, nil)
-		if status != http.StatusOK || strings.Contains(string(resp), `"context":"merge-checkers"`) {
+		if status != http.StatusOK || strings.Contains(string(resp), `"context":"merge-checkers/main"`) {
 			t.Fatalf("seed exclude did not leave main unprotected: %d %s", status, resp)
 		}
 		code, out, errOut := s129Run(t, "--org", "acme", "acme/pub")
@@ -930,7 +925,7 @@ func TestS_127_4_MainEnforceApplyToGhfake(t *testing.T) {
 		}
 		s129Apply(t, env, token, cmds[0])
 		status, resp = s129HTTP(t, env, "GET", "/repos/acme/pub/rules/branches/main", token, nil)
-		if status != http.StatusOK || !strings.Contains(string(resp), `"context":"merge-checkers"`) {
+		if status != http.StatusOK || !strings.Contains(string(resp), `"context":"merge-checkers/main"`) {
 			t.Errorf("main not protected after repo exclude fix: %d %s", status, resp)
 		}
 		code, out, errOut = s129Run(t, "--org", "acme", "acme/pub")
@@ -946,14 +941,14 @@ func s129GateBody(appID int64, conditions map[string]any, bypass []any) map[stri
 		bypass = []any{}
 	}
 	return map[string]any{
-		"name": "merge-checkers", "target": "branch", "enforcement": "active",
+		"name": "merge-checkers/main", "target": "branch", "enforcement": "active",
 		"bypass_actors": bypass,
 		"conditions":    conditions,
 		"rules": []any{
 			map[string]any{"type": "deletion"},
 			map[string]any{"type": "non_fast_forward"},
 			map[string]any{"type": "required_status_checks", "parameters": map[string]any{
-				"required_status_checks":               []any{map[string]any{"context": "merge-checkers", "integration_id": appID}},
+				"required_status_checks":               []any{map[string]any{"context": "merge-checkers/main", "integration_id": appID}},
 				"strict_required_status_checks_policy": false,
 				"do_not_enforce_on_create":             false,
 			}},

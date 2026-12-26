@@ -438,7 +438,7 @@ func refCountedReleaseExists(in Input) bool {
 			continue
 		}
 		if a.Org != s.Key.Org || a.Repo != s.Key.Repo || a.Head != s.Key.Head || a.Base != s.Key.Base ||
-			a.PolicyHash != s.Key.PolicyHash || s.PR <= 0 || a.PR != s.PR {
+			a.BaseRef != s.Key.BaseRef || a.PolicyHash != s.Key.PolicyHash || s.PR <= 0 || a.PR != s.PR {
 			continue
 		}
 		if a.Decision != id || a.Nonce == "" {

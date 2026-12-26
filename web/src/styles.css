@@ -415,3 +415,14 @@ fieldset.check-card.nested {
   margin-top: 1rem;
   padding: 0.75rem 1rem;
 }
+
+.check-context {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.check-context-base {
+  display: block;
+  font-size: 0.85em;
+}

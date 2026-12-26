@@ -174,7 +174,7 @@ func (s *Service) CreateReleaseRequest(ctx context.Context, p Principal, decisio
 		}
 		return apigen.ReleaseRequest{}, false, fmt.Errorf("api: load decision: %w", err)
 	}
-	key := engine.Key{Org: row.OrgID, Repo: row.Repo, Head: row.HeadSha, Base: row.BaseSha, PolicyHash: row.PolicyHash}
+	key := engine.Key{Org: row.OrgID, Repo: row.Repo, Head: row.HeadSha, Base: row.BaseSha, BaseRef: row.BaseRef, PolicyHash: row.PolicyHash}
 	if row.OrgID != p.Org || engine.DecisionID(key) != row.DecisionID {
 		return apigen.ReleaseRequest{}, false, ErrChainInvalid
 	}
@@ -187,6 +187,7 @@ func (s *Service) CreateReleaseRequest(ctx context.Context, p Principal, decisio
 		PR:         row.Pr,
 		Head:       row.HeadSha,
 		Base:       row.BaseSha,
+		BaseRef:    row.BaseRef,
 		PolicyHash: row.PolicyHash,
 		DecisionID: row.DecisionID,
 	})
@@ -242,6 +243,7 @@ func (s *Service) CreateReleaseRequest(ctx context.Context, p Principal, decisio
 			prevAction.PR == row.Pr &&
 			prevAction.Head == row.HeadSha &&
 			prevAction.Base == row.BaseSha &&
+			prevAction.BaseRef == row.BaseRef &&
 			prevAction.Decision == row.DecisionID &&
 			prevAction.PolicyHash == row.PolicyHash
 		if current && now.Unix() <= prevAction.Expires {
@@ -295,6 +297,7 @@ func (s *Service) CreateReleaseRequest(ctx context.Context, p Principal, decisio
 		PR:         row.Pr,
 		Head:       row.HeadSha,
 		Base:       row.BaseSha,
+		BaseRef:    row.BaseRef,
 		Decision:   row.DecisionID,
 		PolicyHash: row.PolicyHash,
 		Nonce:      nonce,
@@ -380,7 +383,7 @@ func (s *Service) loadReleaseRequestViewTx(ctx context.Context, tx pgx.Tx, org, 
 		return apigen.ReleaseRequest{}, fmt.Errorf("api: load latest decision: %w", err)
 	}
 	superseded := latestPolicyHash != action.PolicyHash ||
-		snap.Head != action.Head || snap.Base != action.Base ||
+		snap.Head != action.Head || snap.Base != action.Base || snap.BaseRef != action.BaseRef ||
 		latestDecision.DecisionID != action.Decision
 	verifyNow := now
 	if verifyNow.Unix() > action.Expires {
@@ -403,7 +406,7 @@ func (s *Service) loadReleaseRequestViewTx(ctx context.Context, tx pgx.Tx, org, 
 			return apigen.ReleaseRequest{}, fmt.Errorf("api: load request decision: %w", err)
 		}
 		if decRow.DecisionID != action.Decision || decRow.Repo != action.Repo || decRow.Pr != action.PR ||
-			decRow.HeadSha != action.Head || decRow.BaseSha != action.Base || decRow.PolicyHash != action.PolicyHash {
+			decRow.HeadSha != action.Head || decRow.BaseSha != action.Base || decRow.BaseRef != action.BaseRef || decRow.PolicyHash != action.PolicyHash {
 			return apigen.ReleaseRequest{}, ErrChainInvalid
 		}
 		opened, err := facts.DecisionOpenedAt(ctx, tx, org, decRow.OpenedSeq, action.Decision)
@@ -411,7 +414,7 @@ func (s *Service) loadReleaseRequestViewTx(ctx context.Context, tx pgx.Tx, org, 
 			return apigen.ReleaseRequest{}, ErrChainInvalid
 		}
 		if opened.DecisionID != action.Decision || opened.Key.Org != action.Org || opened.Key.Repo != action.Repo ||
-			opened.Key.Head != action.Head || opened.Key.Base != action.Base || opened.Key.PolicyHash != action.PolicyHash ||
+			opened.Key.Head != action.Head || opened.Key.Base != action.Base || opened.Key.BaseRef != action.BaseRef || opened.Key.PolicyHash != action.PolicyHash ||
 			opened.PR != action.PR || opened.SnapshotSeq != decRow.SnapshotSeq {
 			return apigen.ReleaseRequest{}, ErrChainInvalid
 		}
@@ -423,7 +426,7 @@ func (s *Service) loadReleaseRequestViewTx(ctx context.Context, tx pgx.Tx, org, 
 			return apigen.ReleaseRequest{}, ErrChainInvalid
 		}
 		if historicalSnap.Repo != action.Repo || historicalSnap.PR != action.PR ||
-			historicalSnap.Head != action.Head || historicalSnap.Base != action.Base {
+			historicalSnap.Head != action.Head || historicalSnap.Base != action.Base || historicalSnap.BaseRef != action.BaseRef {
 			return apigen.ReleaseRequest{}, ErrChainInvalid
 		}
 		verdicts, err := facts.VerdictsForDecision(ctx, tx, org, action.Decision)
@@ -463,6 +466,7 @@ func (s *Service) loadReleaseRequestViewTx(ctx context.Context, tx pgx.Tx, org, 
 		PR:         action.PR,
 		Head:       action.Head,
 		Base:       action.Base,
+		BaseRef:    action.BaseRef,
 		PolicyHash: action.PolicyHash,
 		DecisionID: action.Decision,
 	})
@@ -509,7 +513,7 @@ func loadVerifiedReleaseRequest(ctx context.Context, tx pgx.Tx, org, requestID s
 	}
 	if p.ReleaseRequestID != row.ReleaseRequestID || p.Action.Org != org ||
 		p.Action.Decision != row.DecisionID || p.Action.Repo != row.Repo || p.Action.PR != row.Pr ||
-		p.Action.Head != row.HeadSha || p.Action.Base != row.BaseSha || p.Action.PolicyHash != row.PolicyHash ||
+		p.Action.Head != row.HeadSha || p.Action.Base != row.BaseSha || p.Action.BaseRef != row.BaseRef || p.Action.PolicyHash != row.PolicyHash ||
 		p.Action.Nonce != row.Nonce || p.Action.Expires != row.Expires || !row.CreatedAt.Equal(eventAt) {
 		return queries.ReleaseRequest{}, engine.ReleaseAction{}, time.Time{}, ErrChainInvalid
 	}
@@ -538,6 +542,7 @@ func buildReleaseRequestView(in releaseViewInput) (apigen.ReleaseRequest, error)
 		Repo:       in.action.Repo,
 		Head:       in.action.Head,
 		Base:       in.action.Base,
+		BaseRef:    in.action.BaseRef,
 		PolicyHash: in.action.PolicyHash,
 	}
 	class := changeclass.Classify(in.policy, in.snapshot)
@@ -589,6 +594,7 @@ func buildReleaseRequestView(in releaseViewInput) (apigen.ReleaseRequest, error)
 			Pr:         in.action.PR,
 			Head:       in.action.Head,
 			Base:       in.action.Base,
+			BaseRef:    in.action.BaseRef,
 			Decision:   in.action.Decision,
 			PolicyHash: in.action.PolicyHash,
 			Nonce:      in.action.Nonce,
@@ -753,9 +759,9 @@ func (s *Service) ApproveReleaseRequest(ctx context.Context, p Principal, reques
 		}
 		return apigen.ReleaseRequest{}, fmt.Errorf("api: load release decision: %w", err)
 	}
-	key := engine.Key{Org: action.Org, Repo: action.Repo, Head: action.Head, Base: action.Base, PolicyHash: action.PolicyHash}
+	key := engine.Key{Org: action.Org, Repo: action.Repo, Head: action.Head, Base: action.Base, BaseRef: action.BaseRef, PolicyHash: action.PolicyHash}
 	if decRow.DecisionID != action.Decision || decRow.Repo != action.Repo || decRow.Pr != action.PR ||
-		decRow.HeadSha != action.Head || decRow.BaseSha != action.Base || decRow.PolicyHash != action.PolicyHash ||
+		decRow.HeadSha != action.Head || decRow.BaseSha != action.Base || decRow.BaseRef != action.BaseRef || decRow.PolicyHash != action.PolicyHash ||
 		engine.DecisionID(key) != action.Decision {
 		return apigen.ReleaseRequest{}, ErrChainInvalid
 	}
@@ -779,6 +785,7 @@ func (s *Service) ApproveReleaseRequest(ctx context.Context, p Principal, reques
 		PR:         action.PR,
 		Head:       action.Head,
 		Base:       action.Base,
+		BaseRef:    action.BaseRef,
 		PolicyHash: action.PolicyHash,
 		DecisionID: action.Decision,
 	})

@@ -3,6 +3,7 @@ package flow_test
 import (
 	"context"
 	"errors"
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"net/http"
 	"strings"
 	"testing"
@@ -107,7 +108,7 @@ func TestS_22_6_CheckRunMapping(t *testing.T) {
 			e.waitEvents("snapshot logged", func(evs []eventRow) bool {
 				return hasEvent(evs, facts.TypePRSnapshot)
 			})
-			key := engine.Key{Org: "acme", Repo: "app", Head: head, Base: e.baseSHA, PolicyHash: hash}
+			key := engine.Key{Org: "acme", Repo: "app", Head: head, Base: e.baseSHA, BaseRef: "main", PolicyHash: hash}
 			decisionID := engine.DecisionID(key)
 			ctx := context.Background()
 			if len(tc.verdicts) > 0 {
@@ -151,7 +152,7 @@ func TestS_22_6_CheckRunMapping(t *testing.T) {
 				}
 			}
 			req := signer.SettleRequest{
-				Org: "acme", Repo: "app", PR: int64(pr), Head: head, Base: e.baseSHA,
+				Org: "acme", Repo: "app", PR: int64(pr), Head: head, Base: e.baseSHA, BaseRef: "main",
 				PolicyHash: hash, DecisionID: decisionID,
 			}
 			resp, err := e.signerClient.Settle(ctx, req)
@@ -171,9 +172,9 @@ func TestS_22_6_CheckRunMapping(t *testing.T) {
 				if run.GetConclusion() == "neutral" {
 					t.Errorf("check run posted neutral")
 				}
-				if run.GetName() == "merge-checkers" && run.GetExternalID() == decisionID {
+				if run.GetName() == checkname.ContextFor("main") && run.GetExternalID() == decisionID {
 					if run.GetStatus() == "completed" && run.GetConclusion() == tc.wantConcl &&
-						run.GetOutput().GetTitle() == tc.wantTitle {
+						titleMatches(run.GetOutput().GetTitle(), tc.wantTitle) {
 						matched = true
 					}
 				}

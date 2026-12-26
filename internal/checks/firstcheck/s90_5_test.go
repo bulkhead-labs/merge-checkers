@@ -112,6 +112,7 @@ func TestS_90_5_ProductionPolicySeededOffline(t *testing.T) {
 			Repo:       decisionRepo,
 			Head:       in.Snapshot.Head,
 			Base:       in.Snapshot.Base,
+			BaseRef:    "main",
 			PolicyHash: policyHash,
 		}
 		decisionID := engine.DecisionID(key)

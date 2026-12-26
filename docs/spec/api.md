@@ -677,8 +677,11 @@ base64url) are `400 invalid_parameter`.
 
 All three operations are backed (#56) and return `Cache-Control: no-store`.
 `ReleaseAction` mirrors `engine.ReleaseAction` exactly: `action` (`release`),
-`org`, `repo`, `pr`, `head`, `base`, `decision`, `policy_hash`, `nonce`,
-`expires`. `ReleaseRequest = {release_request_id, action, digest, display,
+`org`, `repo`, `pr`, `head`, `base`, `base_ref`, `decision`, `policy_hash`,
+`nonce`, `expires`. `base_ref` is the gated base branch and is part of the
+signed action digest; legacy pre-#187 actions may carry an empty string so
+old digests still verify, while new requests always set it. `ReleaseRequest =
+{release_request_id, action, digest, display,
 approve_url, created_at, expires_at, status: open|released|expired|superseded,
 approvals:[Approval], quorum: QuorumState}`.
 `Approval = {person_id, credential_id, signed_at, seq}` where `signed_at` is
@@ -693,19 +696,21 @@ for that exact action.
   `{decision_id}` only (`^[0-9a-f]{64}$`), strict JSON and optional
   `Idempotency-Key` (1..128 bytes); bad body/key is `400 invalid_parameter`.
   An unknown or other-org decision is `404 not_found`. A stale decision
-  (newer policy, head or base), an unrecorded/deciding decision, a decision
-  that is not releasable or already passes, or an existing request whose
-  quorum is satisfied is `409 invalid_state`. While an existing request for
-  the decision is current and unexpired (`now <= expires`), a new call returns
-  it `200` (same id/action/nonce/expires, no new event), so approvals for
-  different requests can never add up; otherwise a fresh request is created
+  (newer policy, head, base or base ref), an unrecorded/deciding decision, a
+  decision that is not releasable or already passes, or an existing request
+  whose quorum is satisfied is `409 invalid_state`. While an existing request
+  for the decision is current and unexpired (`now <= expires`), a new call
+  returns it `200` (same id/action/nonce/expires and same `base_ref`, no new
+  event), so approvals for different requests can never add up; otherwise a
+  fresh request is created
   `201` with `expires = event.at Unix seconds + policy release request TTL`.
   The policy clock is the optional `release.request_ttl_seconds` (1..604800,
   default 3600 when omitted or zero; omitted when zero so policy hashes stay
   unchanged). The server renders `display` from a fixed multiline template
-  over the exact action fields, quoting every string value with
-  `strconv.Quote` and rendering `expires` as RFC3339 UTC; it states that the
-  release is for one commit only and a new push holds again. `digest` is
+  over the exact action fields, including `base_ref: "<branch>"` when set,
+  quoting every string value with `strconv.Quote` and rendering `expires` as
+  RFC3339 UTC; it states that the release is for one commit only and a new
+  push holds again. `digest` is
   unpadded base64url of the 32-byte action digest and `approve_url` is
   `/release-requests/{release_request_id}`. Replaying an `Idempotency-Key`
   with the same body returns the same resource `200` without new events; the
@@ -715,8 +720,9 @@ for that exact action.
   `404 not_found`; a projection row that disagrees with the verified
   `release.requested` event at created_seq, or any verified fact that fails
   verification, is `500 chain_invalid`. `status` is `superseded` when the
-  latest verified policy hash, latest snapshot head/base, or latest decision
-  for `(repo, pr)` differs from the action; otherwise `released` when the
+  latest verified policy hash, latest snapshot head/base/base_ref, or latest
+  decision for `(repo, pr)` differs from the action (including its
+  `base_ref`); otherwise `released` when the
   engine counts a release for the exact action; otherwise `expired` when
   `now > expires`; otherwise `open`. `approvals` lists verified
   `release.recorded` records whose action equals the request action, ordered
@@ -1004,10 +1010,14 @@ paths.
   name, case-insensitive), `status` (`deciding|held|pending|approved`).
 - Body: `{"items":[PRSummary], "next_cursor": string|null}` with
   `PRSummary = {owner, repo, number, decision: DecisionSummary}` and
-  `DecisionSummary = {decision_id, head_sha, base_sha, policy_hash, class,
-  status, complete, valid, opened_seq, recorded_seq|null, verdicts:[{check,
-  kind}]}`. `status` is `deciding` while `outcome` is NULL, otherwise the
-  outcome.
+  `DecisionSummary = {decision_id, head_sha, base_sha, base_ref, policy_hash,
+  class, status, complete, valid, opened_seq, recorded_seq|null,
+  verdicts:[{check, kind}]}`. `status` is `deciding` while `outcome` is NULL,
+  otherwise the outcome. The latest decision is selected per `(repo, pr)`
+  across all its base branches (the effective order above), and `base_ref` is
+  the decision key's base branch. UI note: the `/prs` screen shows each row's
+  base branch, the per-base GitHub check name `merge-checkers/<branch>` and
+  the short gated base commit SHA under it in smaller text.
 - **Cursor format:** opaque `base64url_nopad("prs.v1." + <decimal opened_seq>)`.
   Keyset: `opened_seq < cursor`. Strict parse requires canonical base64url,
   exact prefix, decimal with no leading zeros, and range 1..2^63-1; anything
@@ -1021,7 +1031,7 @@ paths.
 - `{owner}` must equal the token's org case-insensitively; a mismatch returns
   `404 not_found`, which does not reveal whether another org exists. The repo
   is case-insensitive.
-- Body: `{owner, repo, number, snapshot: {seq, head_sha, base_sha,
+- Body: `{owner, repo, number, snapshot: {seq, head_sha, base_sha, base_ref,
   complete}|null, input: {input_hash, readable, reasons}|null, current: bool,
   decision: Decision|null, history: [DecisionSummary], history_truncated:
   bool}`.
@@ -1032,9 +1042,12 @@ paths.
   `decision.recorded` and `signer.settled` facts. `history` holds the newest
   20 decisions (effective order, newest first) and `history_truncated` is
   true when older ones exist.
-- `current` is true only when the latest decision's head/base equal the latest
-  verified snapshot's and its `policy_hash` equals the latest
-  `policy.version`.
+- `current` is true only when the latest decision's head/base/base_ref equal
+  the latest verified snapshot's and its `policy_hash` equals the latest
+  `policy.version`. UI note: the PR detail screen shows the base branch, the
+  per-base GitHub check name `merge-checkers/<branch>` and the short base
+  commit SHA under it in smaller text, and the release confirmation shows the
+  same context plus the signed action's `base_ref`.
 - Returns `404 not_found` when the PR has neither a snapshot nor a decision.
   A verified row that fails verification is `500 chain_invalid`.
 
@@ -1122,8 +1135,8 @@ paths.
   verdict and class weight; `pending_checks` lists checks with no verdict.
   `requires_person` is true when the decision is valid, complete, releasable
   and not passing; `release.allowed` additionally requires the decision to be
-  current (latest policy hash and snapshot head/base match) and recorded, so a
-  stale decision cannot be released. `approve_url` is the sanitized
+  current (latest policy hash and snapshot head/base/base_ref match) and
+  recorded, so a stale or retargeted decision cannot be released. `approve_url` is the sanitized
   `/release-requests/{id}` path only when a current open release request
   exists for the decision. `summary` is static text built from outcome,
   weights/thresholds, the release rule and counts, plus verified release facts
@@ -1153,7 +1166,7 @@ paths.
   per repository (never an admin token and no signer purpose/permission
   change). Bounded read gaps report `unknown`, never a false `ok`. Report
   output is bounded: `target`, `evidence`, `expected` and `fix` are
-  sanitized and capped at 512 bytes each, at most 253 findings (five branch
+  sanitized and capped at 512 bytes each, at most 353 findings (seven branch
   probes for 50 branches plus the three org/repo probes) are accepted, and the
   serialized report is capped at 1 MiB; a report over any bound fails closed
   `500 internal` with no partial body instead of returning an unbounded

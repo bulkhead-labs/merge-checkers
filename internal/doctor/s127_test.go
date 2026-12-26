@@ -142,14 +142,14 @@ func (e *doctorTestEnv) api(t *testing.T, method, path, token string, body any) 
 }
 
 func repoRulesetBody(appID int64, pinned bool, bypass []any) map[string]any {
-	check := map[string]any{"context": "merge-checkers"}
+	check := map[string]any{"context": "merge-checkers/main"}
 	if pinned {
 		check["integration_id"] = appID
 	}
 	return map[string]any{
-		"name": "merge-checkers", "target": "branch", "enforcement": "active",
+		"name": "merge-checkers/main", "target": "branch", "enforcement": "active",
 		"bypass_actors": bypass,
-		"conditions":    map[string]any{"ref_name": map[string]any{"include": []string{"~DEFAULT_BRANCH"}}},
+		"conditions":    map[string]any{"ref_name": map[string]any{"include": []string{"refs/heads/main"}}},
 		"rules": []any{
 			map[string]any{"type": "deletion"},
 			map[string]any{"type": "non_fast_forward"},
@@ -248,13 +248,13 @@ func TestS_127_1_DoctorReportProbes(t *testing.T) {
 		if rep.Schema != doctor.ReportSchema {
 			t.Errorf("schema = %q", rep.Schema)
 		}
-		if len(rep.Findings) != 8 {
+		if len(rep.Findings) != 10 {
 			t.Fatalf("findings = %d: %+v", len(rep.Findings), rep.Findings)
 		}
 		if rep.HasNonOK() {
 			t.Errorf("healthy report has non-ok findings: %+v", rep.Findings)
 		}
-		wantIDs := []string{"MC-D-001", "MC-D-002", "MC-D-003", "MC-D-004", "MC-D-005", "MC-D-010", "MC-D-011", "MC-D-012"}
+		wantIDs := []string{"MC-D-001", "MC-D-002", "MC-D-003", "MC-D-004", "MC-D-005", "MC-D-010", "MC-D-011", "MC-D-012", "MC-D-013", "MC-D-014"}
 		for i, id := range wantIDs {
 			if rep.Findings[i].ID != id {
 				t.Errorf("finding[%d] id = %q, want %q", i, rep.Findings[i].ID, id)
@@ -275,7 +275,7 @@ func TestS_127_1_DoctorReportProbes(t *testing.T) {
 		if !strings.Contains(js, `"schema":"mc-doctor-report-v1"`) || !strings.Contains(js, `"person_only":false`) {
 			t.Errorf("json fields = %s", js)
 		}
-		if !strings.Contains(md, "# Merge Checkers doctor report") || !strings.Contains(md, "MC-D-001") || !strings.Contains(md, "Summary: 8 ok, 0 finding, 0 unknown") {
+		if !strings.Contains(md, "# Merge Checkers doctor report") || !strings.Contains(md, "MC-D-001") || !strings.Contains(md, "Summary: 10 ok, 0 finding, 0 unknown") {
 			t.Errorf("markdown = %s", md)
 		}
 		assertNoTokenLeak(t, e.tokens, js, md, js2, md2)
@@ -320,7 +320,7 @@ func TestS_127_1_DoctorReportProbes(t *testing.T) {
 		if f.Status != doctor.StatusFinding || !strings.Contains(f.Evidence, "not installed") {
 			t.Errorf("MC-D-010 = %+v", f)
 		}
-		for _, id := range []string{"MC-D-001", "MC-D-002", "MC-D-003", "MC-D-004", "MC-D-005", "MC-D-011", "MC-D-012"} {
+		for _, id := range []string{"MC-D-001", "MC-D-002", "MC-D-003", "MC-D-004", "MC-D-005", "MC-D-011", "MC-D-012", "MC-D-013", "MC-D-014"} {
 			if got := reportFinding(t, rep, id); got.Status != doctor.StatusUnknown {
 				t.Errorf("%s = %+v, want unknown", id, got)
 			}
@@ -338,7 +338,7 @@ func TestS_127_1_DoctorReportProbes(t *testing.T) {
 		if f.Status != doctor.StatusFinding || !strings.Contains(f.Evidence, "suspended") {
 			t.Errorf("MC-D-010 = %+v", f)
 		}
-		for _, id := range []string{"MC-D-001", "MC-D-002", "MC-D-003", "MC-D-004", "MC-D-005", "MC-D-011", "MC-D-012"} {
+		for _, id := range []string{"MC-D-001", "MC-D-002", "MC-D-003", "MC-D-004", "MC-D-005", "MC-D-011", "MC-D-012", "MC-D-013", "MC-D-014"} {
 			if got := reportFinding(t, rep, id); got.Status == doctor.StatusOK {
 				t.Errorf("%s = ok after suspended installation: %+v", id, got)
 			}
@@ -365,7 +365,7 @@ func TestS_127_1_DoctorReportProbes(t *testing.T) {
 			t.Fatal(err)
 		}
 		rep, js, md := runDoc(t, client, e.tokens, e.repo, []string{"main"}, e.app.ID)
-		for _, id := range []string{"MC-D-001", "MC-D-002", "MC-D-003", "MC-D-004", "MC-D-005", "MC-D-012"} {
+		for _, id := range []string{"MC-D-001", "MC-D-002", "MC-D-003", "MC-D-004", "MC-D-005", "MC-D-012", "MC-D-013", "MC-D-014"} {
 			f := reportFinding(t, rep, id)
 			if f.Status != doctor.StatusUnknown {
 				t.Errorf("%s = %+v, want unknown on 403", id, f)
@@ -391,14 +391,14 @@ func TestS_127_2_DoctorPlanScopeAndOrgReadGaps(t *testing.T) {
 			"name": "org-gate", "target": "branch", "enforcement": "active",
 			"bypass_actors": []any{},
 			"conditions": map[string]any{
-				"ref_name":        map[string]any{"include": []string{"~DEFAULT_BRANCH"}},
+				"ref_name":        map[string]any{"include": []string{"refs/heads/main"}},
 				"repository_name": map[string]any{"include": []string{"~ALL"}},
 			},
 			"rules": []any{
 				map[string]any{"type": "deletion"},
 				map[string]any{"type": "non_fast_forward"},
 				map[string]any{"type": "required_status_checks", "parameters": map[string]any{
-					"required_status_checks":               []any{map[string]any{"context": "merge-checkers", "integration_id": e.app.ID}},
+					"required_status_checks":               []any{map[string]any{"context": "merge-checkers/main", "integration_id": e.app.ID}},
 					"strict_required_status_checks_policy": false,
 				}},
 			},
@@ -446,7 +446,7 @@ func TestS_127_2_DoctorPlanScopeAndOrgReadGaps(t *testing.T) {
 		if !strings.Contains(f11.Fix, "Upgrade to Team") {
 			t.Errorf("MC-D-011 fix = %q", f11.Fix)
 		}
-		for _, id := range []string{"MC-D-001", "MC-D-002", "MC-D-003", "MC-D-004", "MC-D-005", "MC-D-012"} {
+		for _, id := range []string{"MC-D-001", "MC-D-002", "MC-D-003", "MC-D-004", "MC-D-005", "MC-D-012", "MC-D-013", "MC-D-014"} {
 			if f := reportFinding(t, rep, id); f.Status != doctor.StatusUnknown {
 				t.Errorf("%s = %+v, want unknown on private Free repo", id, f)
 			}

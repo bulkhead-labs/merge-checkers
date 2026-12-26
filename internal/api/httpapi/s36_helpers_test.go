@@ -116,7 +116,7 @@ func seedHTTPDecision(t *testing.T, ctx context.Context, appPool, signerPool *pg
 		sum := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d/%s", opts.Org, opts.Repo, opts.PR, opts.Head)))
 		inputHash = hex.EncodeToString(sum[:])
 	}
-	key := engine.Key{Org: opts.Org, Repo: opts.Repo, Head: opts.Head, Base: opts.Base, PolicyHash: opts.PolicyHash}
+	key := engine.Key{Org: opts.Org, Repo: opts.Repo, Head: opts.Head, Base: opts.Base, PolicyHash: opts.PolicyHash, BaseRef: "main"}
 	decisionID = engine.DecisionID(key)
 
 	tx, err := appPool.Begin(ctx)
@@ -137,6 +137,7 @@ func seedHTTPDecision(t *testing.T, ctx context.Context, appPool, signerPool *pg
 				Complete:           true,
 				Initiators:         opts.Initiators,
 				InitiatorsComplete: opts.InitiatorsComplete,
+				BaseRef:            "main",
 			},
 		},
 		events.Draft{
@@ -146,6 +147,7 @@ func seedHTTPDecision(t *testing.T, ctx context.Context, appPool, signerPool *pg
 			Payload: facts.PRInput{
 				Repo: opts.Repo, PR: opts.PR, Head: opts.Head, Base: opts.Base,
 				InputHash: inputHash, Complete: true, Readable: true, Reasons: []string{},
+				BaseRef: "main",
 			},
 		},
 	)

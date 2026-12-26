@@ -79,6 +79,7 @@ type PRSnapshot struct {
 	PR                 int64           `json:"pr"`
 	Head               string          `json:"head"`
 	Base               string          `json:"base"`
+	BaseRef            string          `json:"base_ref,omitempty"`
 	Entries            []SnapshotEntry `json:"entries"`
 	Links              []SnapshotLink  `json:"links"`
 	Complete           bool            `json:"complete"`
@@ -121,6 +122,7 @@ type PRInput struct {
 	PR        int64    `json:"pr"`
 	Head      string   `json:"head"`
 	Base      string   `json:"base"`
+	BaseRef   string   `json:"base_ref,omitempty"`
 	InputHash string   `json:"input_hash"`
 	Complete  bool     `json:"complete"`
 	Readable  bool     `json:"readable"`
@@ -253,6 +255,7 @@ type Request struct {
 	PR         int64
 	Head       string
 	Base       string
+	BaseRef    string
 	PolicyHash string
 	DecisionID string
 }

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"github.com/bulkhead-labs/merge-checkers/internal/github"
 	"github.com/bulkhead-labs/merge-checkers/internal/secrets/appkey"
 )
@@ -474,17 +475,18 @@ func (c *PersonClient) MergePR(ctx context.Context, owner, repo string, number i
 	return status, sha, strings.TrimSpace(string(data)), nil
 }
 
-// CreateRuleset creates the required-check ruleset the way mc enforce will
-// write it: merge-checkers required and pinned to appID on ~DEFAULT_BRANCH
-// with an empty bypass list.
+// CreateRuleset creates the required-check ruleset the way mc enforce writes
+// it: the per-base merge-checkers/main check pinned to appID on the exact
+// refs/heads/main ref with an empty bypass list.
 func (c *PersonClient) CreateRuleset(ctx context.Context, owner, repo string, appID int64) (int64, error) {
+	context := checkname.ContextFor("main")
 	body := map[string]any{
-		"name":        "gate",
+		"name":        context,
 		"target":      "branch",
 		"enforcement": "active",
 		"conditions": map[string]any{
 			"ref_name": map[string]any{
-				"include": []string{"~DEFAULT_BRANCH"},
+				"include": []string{"refs/heads/main"},
 				"exclude": []string{},
 			},
 		},
@@ -495,7 +497,7 @@ func (c *PersonClient) CreateRuleset(ctx context.Context, owner, repo string, ap
 				"parameters": map[string]any{
 					"required_status_checks": []any{
 						map[string]any{
-							"context":        "merge-checkers",
+							"context":        context,
 							"integration_id": appID,
 						},
 					},

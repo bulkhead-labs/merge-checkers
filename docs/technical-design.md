@@ -20,16 +20,16 @@ and M7. PR history lives in the change log; the sections below keep specifics.
 | Area | Status | In v0.1 |
 | --- | --- | --- |
 | [Stack and repo layout](#stack-and-repo-layout) | In progress | Go binary `mc` (roles serve, worker, signer, egress, mirror; CLI), React UI in `web/`, Postgres, OpenAPI-first contract; Playwright 1.66.1 harness in `e2e/web/` (Chromium revision 1260); mirror deployment and runbook; one-command local clickable UI playground `mc play` / `make play` with `internal/play` built (#123; `mc play` seeds a local ghfake world and drives the real UI); policy read view and editor support check `rule` configuration (#206). |
-| [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer and planned egress; the signer alone holds the App key and recomputes every decision; ingest, reconciler, flow and settler wired; initiators count ever-approved reviewers (#182); release verification; policy rollback A→B→A with same-hash re-sequencing (#194); stdlib SigV4 S3 client + loopback fake S3 test double built (#111); mirror format package built (#112); optional mirror exporter/role + migration 00019_event_mirror.sql/mc_mirror/mirror_state built (#113; verify/watcher/doctor #114 and deployment/e2e #115); durable retries and recovery sweep (#181); least-privilege worker DB role `mc_worker` restricted to run/verdict events and its DML (#209, #199 PR 3). Known gaps: egress is not built (#151), and Postgres roles have no per-service password yet so the worker restriction is application-level until #152 (D2). |
-| [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org insert-only hash chain with triggers, same-transaction projections, blob store; migrations through `00023_roster_repo_ids.sql` (append-only `person_access` and `repo_identities` projections, `persons.removed_seq/removed_at`, v2 `person.added` row shape and widened proposals checks, #236 PR 1) after `00022_mc_worker.sql` (worker role grants, `mc_lock_decision`, and the trigger writer-to-event-type matrix, #209), `00021_policy_versions_seq.sql` (policy rollback A→B→A keys `policy_versions` by `(org_id, policy_hash, seq)`, #194) and `00020_enroll_invite_proposal.sql`; migration `00019_event_mirror.sql` lands `mirror_state` (`internal/mirror` implements the exporter (#113), `mc_mirror`); River queue schema. |
-| [API and MCP](#api-and-mcp) | In progress | REST `/v1` (27 operations, 27 backed, no stubs), SSE + JSON events, bearer and session principals, CSRF and exact Origin, host-only `mc token`; optional check `rule` field in policy contracts (#206); permission registry `internal/authz` with fixed ten-permission list and seven built-in roles defined/golden-tested but not yet enforced, today's behavior preserved (#231 PR 1); proposal `effect`/`policy_diff` and read-only `getProposalPolicy` for the approval screen (#195 PR2, no waiting by default); MCP streamable HTTP `/mcp` server and `mc mcp` stdio bridge with core tools plus `explain_hold`/`run_doctor` (bearer-only, no release/approve/enroll/key/settings tool); keys never via token. |
-| [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own GitHub App, required `merge-checkers` check, ghfake with ingest/OAuth/manifest/ruleset reads, `mc doctor` org/repo/host with `--format markdown`, `json` or `agent`, `mc enforce` planner, `mc init github` manifest/SOPS/install flow; M5-B `mc enforce` planner built (#129, it forces `do_not_enforce_on_create: false` on its gate ruleset); M5-C `mc init github` built (#130); live test org run (#131) blocked on access.; #204 adds shared model-input/ingest-builder refactors, bounded merged-PR listing and ghfake merged-base/list-sort fixes (the fail-closed empty-diff rule also applies to live ingest; no other gate behavior change); #236 PR 1 parses `Pull.BaseRepo.ID` and writes `repo.identified` before the PR snapshot from ingest/reconciler, with ghfake repo IDs and a control rename that keeps the ID. |
+| [Architecture](#architecture-and-trust-boundaries) | In progress | app, worker, signer and planned egress; the signer alone holds the App key and recomputes every decision; ingest, reconciler, flow and settler wired; per-base GitHub check binding (`merge-checkers/<branch>`, `base_ref` in decision key and signed release) closes the shared-head bypass (#187 PR2); initiators count ever-approved reviewers (#182); release verification; policy rollback A→B→A with same-hash re-sequencing (#194); stdlib SigV4 S3 client + loopback fake S3 test double built (#111); mirror format package built (#112); optional mirror exporter/role + migration 00019_event_mirror.sql/mc_mirror/mirror_state built (#113; verify/watcher/doctor #114 and deployment/e2e #115); durable retries and recovery sweep (#181); least-privilege worker DB role `mc_worker` restricted to run/verdict events and its DML (#209, #199 PR 3). Known gaps: egress is not built (#151), and Postgres roles have no per-service password yet so the worker restriction is application-level until #152 (D2). |
+| [Data model and the event log](#data-model-and-the-event-log) | In progress | per-org insert-only hash chain with triggers, same-transaction projections, blob store; migrations through `00024_base_ref.sql` (`base_ref` on `decisions` and `release_requests`, included in the decision unique key; #187 PR2) after `00023_roster_repo_ids.sql` (append-only `person_access` and `repo_identities` projections, `persons.removed_seq/removed_at`, v2 `person.added` row shape and widened proposals checks, #236 PR 1) after `00022_mc_worker.sql` (worker role grants, `mc_lock_decision`, and the trigger writer-to-event-type matrix, #209), `00021_policy_versions_seq.sql` (policy rollback A→B→A keys `policy_versions` by `(org_id, policy_hash, seq)`, #194) and `00020_enroll_invite_proposal.sql`; migration `00019_event_mirror.sql` lands `mirror_state` (`internal/mirror` implements the exporter (#113), `mc_mirror`); River queue schema. |
+| [API and MCP](#api-and-mcp) | In progress | REST `/v1` (27 operations, 27 backed, no stubs), SSE + JSON events, bearer and session principals, CSRF and exact Origin, host-only `mc token`; `base_ref` on decision/snapshot/release-action objects and the UI shows the base branch, per-base check name and short base hash (#187 PR2); optional check `rule` field in policy contracts (#206); permission registry `internal/authz` with fixed ten-permission list and seven built-in roles defined/golden-tested but not yet enforced, today's behavior preserved (#231 PR 1); proposal `effect`/`policy_diff` and read-only `getProposalPolicy` for the approval screen (#195 PR2, no waiting by default); MCP streamable HTTP `/mcp` server and `mc mcp` stdio bridge with core tools plus `explain_hold`/`run_doctor` (bearer-only, no release/approve/enroll/key/settings tool); keys never via token. |
+| [GitHub, ghfake and doctor](#github-ghfake-and-doctor) | In progress | own GitHub App, per-base required `merge-checkers/<branch>` check, one exact-ref check ruleset per protected branch, ghfake with ingest/OAuth/manifest/ruleset reads, `mc doctor` org/repo/host with `--format markdown`, `json` or `agent` (including MC-D-013 old plain name and MC-D-014 multi-branch/mismatched check), `mc enforce` planner (safe legacy ruleset upgrade order: drops the plain check only when every covered repo/branch has a per-branch ruleset, otherwise keeps it with `MC-E-003`; unencodable branch names are per-repo `MC-E-004` findings), `mc init github` manifest/SOPS/install flow; M5-B `mc enforce` planner built (#129, it forces `do_not_enforce_on_create: false` on its gate ruleset); M5-C `mc init github` built (#130); live test org run (#131) blocked on access; #187 PR2 adds the shared per-base check binding and enforce/doctor updates; #204 adds shared model-input/ingest-builder refactors, bounded merged-PR listing and ghfake merged-base/list-sort fixes (the fail-closed empty-diff rule also applies to live ingest; no other gate behavior change); #236 PR 1 parses `Pull.BaseRepo.ID` and writes `repo.identified` before the PR snapshot from ingest/reconciler, with ghfake repo IDs and a control rename that keeps the ID. |
 | [Keys](#keys-webauthn-with-passkeys-and-hardware-keys) | In progress | passkeys or hardware keys by policy, signer WebAuthn verifier shared with the app, discoverable sign-in with sessions and CSRF, bootstrap/enrollment with GitHub OAuth link, admin-quorum proposals and release requests with fresh assertions, single-use invite/revoke APIs, offline MDS3/AAGUID gate and browser key UI; a proposal's starter counts towards the admin quorum like any other effective admin and `release.allow_initiators` affects releases only (#202 item 1); one-round adding by default: an applied `person.add` with signed `first_key: true` authorizes one first-key invite using the signed login, while `governance.person_add_rounds: 2` keeps a separate `key.enroll` round, and unlinked `key.enroll` invites use the applied `person.add` login (#201 PR 1); key lifecycle quorum guard and `mc keys recover` planned (#198); pure `internal/policydiff` policy diff and loosening classifier built (#203, #195 PR1) and consumed by the proposal `effect`/`policy_diff` API and approval screen (#195 PR2; the optional waiting-period wiring remains #195 PR3); M2 worker role `mc_worker` restricts the worker to run/verdict events and its DML (#209); #236 PR 1 adds roster/repo-identity event validators, projections and `LoadRoster`/`LoadRepoIndex` replay with the recorded pre-A3 E24 fixture (no role-changing writer or behavior yet). |
 | [Models](#model-providers) | Done | OpenAI-compatible (open weights first) and Anthropic adapters, capability probe, scripted fake model, first LLM check runner with caps, rate limits and SOPS worker keys (#90); H2b (#208, #199 PR 2) adds sealed worker key-to-host binding (`<key_name>_hosts`), `Key(name, base_url)` key release with `model_host_not_allowed`, transport origin pinning and shared loader for worker/probe/eval |
 | [Evals](#evals) | Done | #71 complete: seeded corpus, replay over local mirrors, baselines/budgets, capped real mode, strict evidence validation (#101), committed 12/12 seeded evidence on two open-weight models; rule checks dispatch by rule type or legacy check id (#206); nightly scheduling waits for M4. |
 | [Secrets and boot](#secrets-and-boot) | In progress | SOPS file per service; M4-A keyslots (age, SSH, passphrase, TPM, YubiKey) with `mc secrets add-keyslot`, `edit` and `rotate`, init keyslot selection and hardening (#149, #161); sealed boot (`mc unseal`) and TPM unattended boot wait for M4-B (#150). |
 | [Deployment](#deployment) | In progress | deployment/runbook, IAM policy templates and pinned compose mirror profiles built (#115); full self-host compose, egress-proxy self-test and optional gVisor still planned (M4-C/D, #151/#152). |
-| [Build pipeline](#build-pipeline-and-the-iteration-loop) | In progress | dedicated build VM, worktree per task, offline loops; `mc demo`; `mc play` / `make play` one-command local UI playground built (#123); `make e2e` M1/M2/S-123 locally and in path-filtered `.github/workflows/e2e.yml` (#184, cached Chromium 1260, allowlisted `.mc/e2e-artifacts/` evidence, 45-minute cap); `web-check` and `web-e2e-check` in `make check`; nightly/live-model/compose runs wait for M4/#153. |
+| [Build pipeline](#build-pipeline-and-the-iteration-loop) | In progress | dedicated build VM, worktree per task, offline loops; `mc demo`; `mc play` / `make play` one-command local UI playground built (#123); `make e2e` M1/M2/S-123 and S-187-11 locally and in path-filtered `.github/workflows/e2e.yml` (#184, cached Chromium 1260, allowlisted `.mc/e2e-artifacts/` evidence, 45-minute cap); `web-check` and `web-e2e-check` in `make check`; nightly/live-model/compose runs wait for M4/#153. |
 
 Status values: Planned, In progress, Done, Deviated (with a change-log row).
 
@@ -57,6 +57,7 @@ borrow its ideas for large diffs.
 
 ```
 cmd/mc/              one binary: all roles and the CLI
+internal/checkname/  ContextFor(baseRef): the one per-base GitHub check-name encoder shared by signer, enforce, doctor and tests (percent-encodes bytes outside [a-z0-9._/-], max 100-byte context, empty/over-long refused)
 internal/engine/     Decide(): pure function, shared by app and signer
 internal/policydiff/ pure policy diff and loosening classifier (#203, #195 PR1; consumed by the proposal API/UI in #195 PR2): deterministic bounded change records (path/area/summary/before/after/before_bytes/after_bytes/truncated/effect/egress), conservative verdict-set comparison for checks/weights/thresholds/modes, models and destination egress, release, governance (admins/quorum/delays), repos, class_paths (symmetrical pathrule prefix matching, privileged always wins over sensitive, one segment-keyed trie of both policies' class_paths deriving node and generic-descendant transitions closed under component-wise max for multi-file PRs, invalid stored class_paths treated as privileged for every PR, literal `**/name` prefixes compared conservatively) and H4 rule coverage (engine.Check.Rule read directly; per-check protected-path coverage from the rule classes' class_paths compared with loss as loosening, legacy ci-workflow-edits fallback to `.github/workflows`), unknown-field fail-closed keyed by check id with a reflection rule test, Version 1 for proposal API/UI/alerts/delay; imports only engine, pathrule and stdlib, no I/O/clock/randomness
 internal/authz/     pure fixed permission list, built-in role table (seven roles, golden-tested) and operation/action/MCP-tool permission registry (#231 PR 1); no I/O, clock or randomness
@@ -78,7 +79,7 @@ internal/mirror/format/  built (#112): deterministic `mc-event-mirror-v1` Parque
 internal/mirror/       exporter built (#113): optional mirror role's verified keyset reads, bounded streaming single-PUT/multipart Parquet segments, conditional write-once manifest/anchor commit, crash reconciliation, advisory-lock runner and mirror_state checkpoint; verify + watch built (#114): `internal/mirror/verify` read-only checker and `internal/mirror/watch` DB-only 30s River watcher; deployment/runbook/compose/e2e slices built (#115)
 internal/alerts/       narrow stdlib HMAC-SHA256 signed mirror.lag webhook sender (interim until M6; URL policy, no redirect/env proxy, TLS1.2+, 10s timeout, 4KiB drain cap, name/secret clearing) built (#114)
 internal/github/       explicit-base GitHub read layer (#128): org/repo/installation, repo/org rulesets incl. `includes_parents`, effective branch rules, branch protection and admin-token-path plan read; no redirects, response caps, sorted bounded pagination with Link loop guard, token clearing; ingest/tree/blob/compare/review reads unchanged; #130 adds App manifest types/build/validate and origin validation, strict unauthenticated `POST /app-manifests/{code}/conversions` with redacted secret carrier, `GetAuthenticatedApp`, org repo listing and admin org ruleset inventory; #204 adds bounded `ListMergedPulls` (merged PRs into the default branch, newest merge first, 10-page cap with `Partial`, limit up to 500) and merged metadata on `Pull`
-internal/doctor/       `mc doctor --host` mc-doctor-host-v1 findings (CONFIG/EGRESS/REACHABLE/BUCKET, sorted by id, read-only S3) built (#114); `mc doctor` org/repo core report `mc-doctor-report-v1` (closed probes MC-D-001..005, MC-D-010..012, JSON + Markdown, signer doctor-purpose token per repo, unknown on read gaps, no admin token) built (#128); `--format agent` (`RenderAgent`, deterministic read-only `mc-doctor-report-v1` preamble, one-line plain-text sections, #162) built; full web/API/MCP surface stays M6
+internal/doctor/       `mc doctor --host` mc-doctor-host-v1 findings (CONFIG/EGRESS/REACHABLE/BUCKET, sorted by id, read-only S3) built (#114); `mc doctor` org/repo core report `mc-doctor-report-v1` (closed probes MC-D-001..005, MC-D-010..014 including per-branch checks, old plain name and multi-branch/mismatched ruleset findings, JSON + Markdown, signer doctor-purpose token per repo, unknown on read gaps, no admin token) built (#128, updated #187 PR2); `--format agent` (`RenderAgent`, deterministic read-only `mc-doctor-report-v1` preamble, one-line plain-text sections, #162) built; full web/API/MCP surface stays M6
 internal/enforce/      pure `mc enforce` planner (#129): facts in, deterministic `gh api` POST/PUT ruleset commands, findings and person-only findings out; no I/O, no tokens, no admin path, no evaluation enforcement
 internal/mcp/          streamable HTTP `/mcp` handler + tool registry + bearer-only auth/Origin middleware + bounded small/detail formatters built (#163): core tools `list_prs`, `get_decision`, `list_events` (JSON page, never SSE), `get_policy`, `propose_change` map one-to-one to API operations/service methods; M6-C adds `explain_hold` and `run_doctor` (#164) mapped to additive `explainHold`/`runDoctor`; MCP error codes, 1 MiB output bound; `mc mcp` env-only stdio bridge; specs in `docs/spec/mcp.md`
 deploy/compose/compose.mirror.yaml  optional standalone mirror overlay (#115): profile `mirror-e2e` (pinned Silo MinIO-compatible store + pinned ClickHouse, internal-only network, no published ports, per-run certs/SOPS/config, memory/cap limits) and profile `mirror` (optional production wiring example: pinned `${MC_IMAGE}`, non-root/read-only/cap_drop/no-new-privileges/no ports, non-secret env, mounts only mirror.sops.yaml + age identity + CA bundle); never default compose/`mc dev`/`make check`/`make e2e`
@@ -339,7 +340,8 @@ lists built on `ListVerdictsWithRuns`.
   permissions match the request (only an added `metadata:read` is allowed; any
   broader permission, write or checks permission fails).
   `settle(decision)` carries identifiers only (`org`, `repo`, `pr`, `head`,
-  `base`, `policy_hash`, `decision_id`) and rejects unknown fields. It loads
+  `base`, `base_ref`, `policy_hash`, `decision_id`) and rejects unknown fields;
+  `base_ref` is required and must equal the latest snapshot's `base_ref`. It loads
   the current policy, latest snapshot, verdicts and releases in one
   `REPEATABLE READ, READ ONLY` transaction, checks every loaded row's hash,
   copied columns, writer and strict payload (`docs/spec/decision-events.md`),
@@ -360,15 +362,20 @@ lists built on `ListVerdictsWithRuns`.
   poisons other actions for the same decision. The signer never reads an
   `engine.Signature` from an event or request, stays SELECT-only and writes no
   nonce rows; verifier failures fail closed as `recompute_error`. A
-  request whose policy hash, head or base is not current is stale: 409 and
-  nothing posted. It posts `merge-checkers` with its own single-repo
+  request whose policy hash, head, base or base branch is not current is
+  stale: 409 and nothing posted; a missing/invalid/over-long `base_ref` is
+  refused 400 before posting. It posts the per-base check
+  `checkname.ContextFor(base_ref)` (`merge-checkers/<encoded branch>`; the
+  plain `merge-checkers` name is never posted) with its own single-repo
   `checks:write` token (never returned), `status: completed` and `external_id`
   equal to the decision id. Conclusion is `success` only if
   `Decide(...).Passes()` and the decision id matches; held, pending,
   needs-person, invalid, load and recomputation failures on a current key all
   post `failure`, never `neutral`, with fixed minimal titles (`Approved`,
-  `Released`, `Held`, `Pending`, `Needs a person`, `Error`) and a summary with
-  the decision id and reason codes. After posting it appends a
+  `Released`, `Held`, `Pending`, `Needs a person`, `Error`) followed by
+  ` (base <7-char base SHA>)` and a summary with `base_ref`, full `base_sha`,
+  the decision id and reason codes, so the gated base branch and commit are
+  visible in the check output. After posting it appends a
   `signer.settled` fact as `mc_signer`. Its database role reads everything and
   can only append events. **One signer replica only (L3):** the per-head settle
   lock is in-process (`internal/signer`), so v0.1 supports a single signer
@@ -390,9 +397,10 @@ lists built on `ListVerdictsWithRuns`.
 - **Enrollment bootstrap and key enrollment:** `internal/enroll` is the one host bootstrap and enrollment core. `mc init keys --org ORG --github-login LOGIN --rp-id HOST --origin URL` connects as `mc_app` only (same no-password/role checks as `mc token`), records `gate.rp_configured` once (same RP with no people/credentials resumes; a different RP or any existing person/credential refuses), adds the first admin person (`person.added`) and prints one one-time invite URL on stdout as `<origin>/enroll#token=<token>`; the token is 32 random bytes (43 base64url chars), only its SHA-256 hash is stored, it expires after 15 minutes, lives only in the URL fragment and never appears in a path, query, error, log, `stack.json` or child log. `mc dev` calls the same `Bootstrap` with org `local`, `rp_id=localhost` and origin `http://localhost:<app port>`, and is a no-op on a fully initialized stack while partial state fails closed. Transient `enroll_invites` and `enroll_challenges` tables (migration `00016_enrollment.sql`) are a named non-projection exception; `mc_app` has SELECT/INSERT/UPDATE, no role gets DELETE and `mc_signer` gets nothing. GitHub link uses the App's OAuth client (web URL `MC_GITHUB_WEB_URL`, client id/secret in `app.sops.yaml`) with random state, PKCE S256, no scopes, exact `<origin>/enroll/github/callback`, a sealed `__Host-mc_oauth` cookie (AES-256-GCM key derived from the client secret; Secure, HttpOnly, SameSite=Lax, Path=/, no Domain; carries state, verifier, invite hash and expiry), `GET /user` through `internal/github`, and the OAuth token is never stored and is discarded after use. An unlinked person must match the invite's approved GitHub login case-insensitively; for a proposal-bound invite the expected login is re-derived from the verified signed proposal and must equal the invite row (a changed row is `500 chain_invalid` and links nothing); an already-linked person must match its stored GitHub id exactly. A successful finish also sets the sealed `__Host-mc_enroll` browser sign-in proof cookie (AES-256-GCM with a separate label-derived key; Secure, HttpOnly, SameSite=Lax, Path=/, no Domain; carries the invite token hash, org, person id, linked GitHub id and an expiry capped by the invite), which `Redeem` and `FinishEnroll` require and re-check (including again under the org lock) against the current link; proof refusals clear it, each successful finish rotates it and successful registration clears it, so the invite link alone or another browser cannot register the linked person's key. Known gap: approvals bind the GitHub login, not the GitHub id, so a renamed account's old login could be linked by whoever takes it; tracked as a follow-up. Wrong GitHub account is `403 forbidden` with a fixed message that never names the expected login; expired, used and unknown links share one `401 unauthenticated` message and cancelled/timed-out/failed GitHub sign-in or missing/invalid proof another. Registration uses go-webauthn in the app (ES256/P-256 only, discoverable credential, UV required, exclusions = the person's active credential ids; creation options request `attestation: direct` only when the verified policy has a non-empty AAGUID allowlist and `none` otherwise), consumes the invite and challenge atomically, writes `credential.enrolled`, and for the bootstrap invite seeds the first policy (`checks.M1Policy` with the first person id as approver, `governance.admins=[person]`, `admin_quorum=1`, default 24h delay) in the same transaction. When the verified policy has a non-empty `release.aaguids` allowlist, enrollment also runs the offline MDS3 gate before writing: unlisted AAGUIDs are refused; allowlisted AAGUIDs known in the MDS3 bundle require an acceptable status and a verified direct packed x5c attestation against the entry's `attestationRootCertificates`; explicitly allowlisted AAGUIDs absent from a valid bundle pass per #46 decision 9; missing/tampered/expired metadata fails closed; all refusals are `403 forbidden`, write no events and leave the invite and challenge unconsumed ([`docs/spec/mds3-attestation.md`](spec/mds3-attestation.md)). The first credential in an org has `usable_after =` enrollment time; every later credential gets `usable_after =` enrollment time plus the current verified policy's `governance.enrollment_delay_seconds` (omitted = 24h default, explicit 0 disables). Later invites require one valid UV assertion from an active, usable credential of that person or distinct admin people meeting the admin quorum (`governance.admins` when set, otherwise people with the `admin` role; quorum 0/unset = all effective admins); the action is `{action:"key.enroll", org, person_id, nonce, expires}` hashed with JCS SHA-256, no counter/nonce logic is duplicated, and `internal/keys.VerifyAndRecordAssertion` is the shared verification/counter recorder (single-use nonce, accepted `credential.asserted`, recorded `credential.counter_regression` without auto-revoke). `createEnrollInvite` is backed (#126 PR 1, widened by #201 PR 1): session-only for a verified, applied `key.enroll` proposal (caller target person or a current effective admin who is also an effective admin of the base policy; login is the linked login, or for an unlinked target the login approved by their applied `person.add`) or an applied `person.add` proposal with signed `first_key: true` (caller current effective admin who is also a base-policy effective admin, current policy still `governance.person_add_rounds` 1, person never enrolled a key including revoked ones, login is the signed login or linked login if already linked; failed admin checks are `403 forbidden`, a `person.add` without `first_key` and other failed conditions are `409 invalid_state`), one proposal mints exactly one invite (nullable `enroll_invites.proposal_id` and unique partial index from migration `00020_enroll_invite_proposal.sql`; repeat/concurrent `409 invalid_state`), optional `Idempotency-Key` validated but not replayed, no assertions or extra events, and the shared `enroll.MintInviteTx` helper keeps the 32-byte token, SHA-256 hash, `#token=` fragment and 15-minute TTL. Every proposal-bound invite is re-verified with `proposals.LoadVerified` when the link is used; `finishEnroll` for a `person.add` invite re-checks under the org lock that the person never enrolled a key (`409 conflict`, including revoked keys). `revokeKey` is session-only around the shared proposal-creation core (`key.revoke`, `201` new / `200` existing open, no bearer or direct revoke); revocation still applies only through the #58 admin-quorum fresh-assertion approval and atomic apply appending `credential.revoked`. The host lost-keys recovery CLI is planned for v0.1 and tracked in #198; the quorum-reachability guard for revokes and policy changes is also tracked there. First-policy seeding and `policy.change` proposals validate newly written policies with `checks.ValidateNewPolicy` (rule and path-matcher traps), while stored policies keep loading through `engine.ValidatePolicy` alone; the seeded `M1Policy` stays a legacy `ci-workflow-edits` check without `rule`, so bootstrap bytes, hashes and verdicts are unchanged (#206).
 - **The reconciler** (`internal/ingest.Reconciler`) polls open PRs per gated
   repo with `If-None-Match`/ETag caching (a 304 does not count against the
-  rate limit). It re-ingests a PR whose latest snapshot head/base moved, whose
-  manifest policy hash differs from the current policy, or whose last ingest
-  failed. A per-owner rate gate updates from every response's rate headers,
+  rate limit). It re-ingests a PR whose latest snapshot head/base/base_ref
+  moved (including a retarget between branches at the same SHA, or a
+  pre-#187 snapshot with empty `base_ref`), whose manifest policy hash differs
+  from the current policy, or whose last ingest failed. A per-owner rate gate updates from every response's rate headers,
   pauses below a remaining floor until Reset (clamped to 1 h), and honours a
   403/429 or `Retry-After`; 5xx and network failures back off exponentially
   with jitter (1 s to 5 min) per repo. #22 runs it in `mc serve`.
@@ -403,8 +411,10 @@ lists built on `ListVerdictsWithRuns`.
   `ingest`, cached until 5 minutes before expiry, never logged). One pass
   reads the PR and files, merge base and diff, base files at the merge base,
   protected-path symlinks, initiators and PR text (one untrusted blob), then
-  re-reads the PR and restarts up to three times if head, base or
-  `changed_files` moved. Only API truth is used. `internal/ingest.Builder`
+  re-reads the PR and restarts up to three times if head, base, `base_ref` or
+  `changed_files` moved. Only API truth is used; `base_ref` is the base
+  branch ref read from GitHub's PR API, never the webhook payload, and is
+  stored on both `pr.snapshot` and `pr.input`. `internal/ingest.Builder`
   (build.go) is the shared no-write builder for this pass and backtest import;
   an empty diff with non-zero `changed_files` is recorded as `diff_unavailable`
   and the input is unreadable rather than readable "no changes". This
@@ -449,10 +459,10 @@ lists built on `ListVerdictsWithRuns`.
     pending work still coalesces.
   - **`decision.open`** locks the org head, loads the latest policy, snapshot
     and `pr.input` with the strict `facts` loaders, computes the key, decision
-    id and change class, and appends `decision.opened` once; its projector
-    inserts the `decisions` row and the unique index
-    `(org_id, repo, head_sha, base_sha, policy_hash)` refuses a second
-    decision for the key. Before opening a new decision it also verifies that
+    id (including the snapshot `base_ref`) and change class, and appends
+    `decision.opened` once; its projector inserts the `decisions` row and the
+    unique index `(org_id, repo, head_sha, base_sha, base_ref, policy_hash)`
+    refuses a second decision for the key. Before opening a new decision it also verifies that
     the manifest blob for the latest `pr.input` was built for the current
     policy, reading the blob through the same open transaction (never a second
     pool connection while holding the org head lock, so a burst of opens on a
@@ -497,7 +507,7 @@ lists built on `ListVerdictsWithRuns`.
     settleable (complete, or held), and later only when a release flips
     `Passes()` from false to true (outcome is unchanged; a previous pass never
     flips back to false and fails closed). Equal `Passes()` is a no-op; a stale
-    decision (newer policy, head or base) is a no-op. It enqueues `settle` only
+    decision (newer policy, head, base or base_ref) is a no-op. It enqueues `settle` only
     on the first record or on that flip, with an app-only `passes` discriminator
     in `SettleArgs` (unique by args over pending River states, so the held
     `passes:false` and released `passes:true` jobs coexist, repeat combine
@@ -507,32 +517,35 @@ lists built on `ListVerdictsWithRuns`.
     the approval. Recording `decision.recorded` and enqueueing `settle` happen
     in the same transaction; `decisions.recorded_seq` advances to the newest
     record.
-  - **`settle`** sends the signer only the seven `SettleTarget` identifiers from
-    the decision row (the `passes` discriminator and combine trigger never
-    cross that boundary); 200, 404 and 409 are terminal, while network errors
-    and 5xx retry with the bounded exponential schedule up to 20 attempts.
+  - **`settle`** sends the signer only the eight `SettleTarget` identifiers
+    from the decision row (including `base_ref`; the `passes` discriminator
+    and combine trigger never cross that boundary); 200, 404 and 409 are
+    terminal, while network errors and 5xx retry with the bounded exponential
+    schedule up to 20 attempts.
     The signer reloads verified facts, recomputes with the shared release
     verifier and maps approved/released to `success` and everything else to
     `failure`, never `neutral`; if its latest `signer.settled` for the
     decision already matches the recomputed
     key/class/outcome/passes/conclusion/reasons, is at or after the latest
     `decision.recorded`, and no later `signer.settled` exists on the same org,
-    repository and head SHA under another decision with a different policy
-    hash, it returns that settlement (including `check_run_id`) without
-    posting a duplicate check run or appending a duplicate event. Duplicate
+    repository, head SHA and `base_ref` under another decision with a
+    different policy hash, it returns that settlement (including
+    `check_run_id`) without posting a duplicate check run or appending a
+    duplicate event. Duplicate
     retries and recovery re-enqueues therefore converge on one current check
     post and event, a signer that fails after posting but before recording its
     fact is still retried, and another decision under a different policy hash
     (for example one made current by a rollback) that settled the same head
-    later cannot make this decision skip a required re-post. A later
-    settlement under the same policy hash (two open PRs from one branch to
-    different bases sharing a head) is ignored so the check does not
-    alternate; the shared-head last-writer-wins weakness is tracked in #187. When a check run
+    later cannot make this decision skip a required re-post. Idempotency is
+    narrowed to `(org, repo, head, base_ref)`: a later settlement for another
+    `base_ref` posts a different per-base check name and neither blocks nor
+    replaces this decision (#187 PR2). When a check run
     is posted but recording its `signer.settled` fails (including the
-    fail-closed path), the signer remembers that org/repo/head for the life
-    of the process and skips the idempotency guard for that head until a post
-    is recorded, so the next settle re-posts instead of leaving GitHub on the
-    unrecorded failure while the log still shows an older success. A signer
+    fail-closed path), the signer remembers that org/repo/head/base_ref for
+    the life of the process and skips the idempotency guard for that key
+    until a post is recorded, so the next settle re-posts instead of leaving
+    GitHub on the unrecorded failure while the log still shows an older
+    success. A signer
     process crash between that post and the failed append, or a retry served
     by another signer replica (not supported in v0.1: only one signer replica
     is allowed until a DB advisory lock replaces the in-process lock), still
@@ -554,9 +567,9 @@ lists built on `ListVerdictsWithRuns`.
     uniqueness. Blob reads and writes under a transaction (manifest checks in
     `decision.open` and open recovery, and the `run_lost` output blob in the
     sweep) go through that same transaction. The sweep only selects
-    decisions whose policy, head and base are still current (matching
-    `facts.LoadInput`) and re-checks that under the row lock, so superseded
-    decisions are skipped and repeated sweeps add no jobs for them:
+    decisions whose policy, head, base and base_ref are still current
+    (matching `facts.LoadInput`) and re-checks that under the row lock, so
+    superseded decisions are skipped and repeated sweeps add no jobs for them:
     - a latest `pr.input`/`pr.snapshot` pair gets `decision.open`
       re-enqueued only when the input was built for the current policy (its
       manifest `policy_hash` matches the current policy and it is either newer
@@ -574,19 +587,21 @@ lists built on `ListVerdictsWithRuns`.
     - a current recorded decision whose latest `signer.settled` at or after
       the latest `decision.recorded` is missing, has the other `passes`
       value, or is followed by a later `signer.settled` on the same org,
-      repo and head SHA under another decision with a different policy hash
-      gets `settle` re-enqueued so the shared head's check matches the current
+      repo, head SHA and base_ref under another decision with a different
+      policy hash
+      gets `settle` re-enqueued so the per-base check matches the current
       decision (for example when reinstalling a historical policy hash makes
       its existing decision current again); the cross-policy later-settlement
-      lookup joins `decisions` on `(org_id, repo, head_sha)` (the decisions
-      unique index) and finds `signer.settled` events by subject instead of
-      scanning and parsing the org's settle events, so recovery stays bounded
-      as the org accumulates thousands of settled decisions; `hasLaterSettlementOnHeadTx`
-      and the signer's `existingCurrentSettlement` guard use the same join; a
-      later settlement under the same
-      policy hash (two open PRs sharing one head with different bases) is not
-      a rollback trigger, so repeated sweeps stay quiet there (shared-head
-      weakness #187). When no such cross-policy later settlement exists, the
+      lookup joins `decisions` on `(org_id, repo, head_sha, base_ref)` (the
+      decisions unique index) and finds `signer.settled` events by subject
+      instead of scanning and parsing the org's settle events, so recovery
+      stays bounded as the org accumulates thousands of settled decisions;
+      `hasLaterSettlementOnHeadTx` and the signer's
+      `existingCurrentSettlement` guard use the same join; a later settlement
+      under the same policy hash or for another `base_ref` is not a rollback
+      trigger, so repeated sweeps stay quiet there (#187 PR2 posts each base
+      branch under its own check name). When no such cross-policy later
+      settlement exists, the
       sweep still skips the decision if recomputing from the current facts
       shows the recorded `passes` can no longer be produced (for example the
       release approvals that flipped it to pass have all expired or been
@@ -869,7 +884,7 @@ people query are projections written in the same transaction.
   images, `deploy/mirror/policies/`, `docs/runbooks/event-log-mirror.md`,
   `e2e/mirror/` behind `mirrore2e`, `scripts/mirror-e2e.sh` and
   `make e2e-mirror`).
-- **Decision facts:** `policy.version`, `pr.snapshot`, `pr.input`,
+- **Decision facts:** `pr.snapshot` and `pr.input` carry `base_ref` (omitted on legacy pre-#187 rows); the decision key and signed release action carry `base_ref` (omitted when empty on legacy events so old ids/digests verify, while `engine.Decide` rejects empty `base_ref` so old decisions never pass). `policy.version`, `pr.snapshot`, `pr.input`,
   `decision.opened`, `decision.recorded`, `release.requested` and
   `release.recorded` are written by `mc_app`; `run.recorded` and
   `verdict.recorded` are written by `mc_worker` for normal checks (the serve
@@ -914,7 +929,7 @@ people query are projections written in the same transaction.
   `mc signer` is unchanged.
 - **Roster and repo identity events (migration `00023_roster_repo_ids.sql`, #236 PR 1, spec [`docs/spec/key-events.md`](spec/key-events.md)):** `person.roles_set`, `person.removed`, `repo.identified` and the v2 `person.added` form (`access_version: 2`, no roles, must be followed by `person.roles_set` in the same transaction) are app-written facts with strict validators/decoders in `internal/facts`. Append-only `person_access(org_id, person_id, seq, previous_seq, proposal_id, authority_permission, authority_seq, access bytea, at)` and `repo_identities(org_id, repo_id, name, seq, at)` are rebuildable projections written by `internal/keys` projectors in the same transaction and on `events.Replay`; `mc_app` has SELECT/INSERT only, `mc_signer` SELECT only and `mc_worker`/`PUBLIC` nothing. `persons` keeps old `roles` untouched, stores empty roles for a v2 person, and gains `removed_seq`/`removed_at` with GitHub id/login unique indexes ignoring removed people; `proposals` checks admit the reserved `person.set_roles`/`person.remove` actions and `authority_changed`/`stale_access` reasons ahead of PR 3 (loaders still accept only the old actions/reasons). `facts.LoadRoster(ctx, tx, org, maxSeq)` replays person events up to a position and cross-checks `persons`/`person_access`; `facts.LoadRepoIndex` replays/cross-checks `repo_identities`; `facts.LatestRepoIdentity` and `LatestRepoIdentityByID` read the latest verified name and ID facts. A tampered projection row fails closed. `repo.identified` is written by ingest/reconciler before the PR snapshot unless the latest verified event for the lowercased name names the ID and the latest verified event for the ID names the lowercased name (`facts.RepoIdentityCurrent`/`LatestRepoIdentityByID`; `Pull.BaseRepo.ID`), so `app`->`web`->`app` writes a fresh `app` event and a new repo reusing the old name gets a new ID; the serve ingest log (`flow.LiveLog`) registers `keys.Projectors()` and `ingest.New` refuses a log with no `repo.identified` projector, and no backfill is needed because no released version wrote the event. A name resolves case-insensitively to the current ID only while that ID's latest name still matches (rename keeps the ID and releases the old name), and an unknown ID matches only "all repos". Proposals may name only already identified repos without a GitHub call. No writer or proposal/API surface creates role events yet; migration Down restores the old shape and refuses if any new roster/repo event or v2 `person.added` exists. The recorded pre-A3 E24 fixture (`internal/facts/testdata/e24/pre_a3_log.json`, S-236-1) proves old logs replay with identical hashes, action digests, decisions and releases.
 - **Transient enrollment state (migrations `00016_enrollment.sql` and `00020_enroll_invite_proposal.sql`):** `enroll_invites(org_id, invite_id, token_hash UNIQUE, kind bootstrap|enroll, person_id, approved_github_login, expires_at, created_at, redeemed_at, consumed_at, created_by, proposal_id)` and `enroll_challenges(org_id, challenge_id, invite_id, challenge 32 bytes, expires_at, created_at, consumed_at)` are a named non-projection exception, like `blobs`: they are rebuildable operational state, consumed with UPDATE and never deleted. `proposal_id` is nullable, allowed only for `kind = 'enroll'` (`^prp_[0-9a-f]{32}$`), and covered by unique partial index `(org_id, proposal_id) WHERE proposal_id IS NOT NULL`, so one applied `key.enroll` or `person.add` (with `first_key: true`) proposal authorizes exactly one invite; bootstrap and assertion-authorized invites keep it NULL. `mc_app` has SELECT/INSERT/UPDATE only, no role gets DELETE and `mc_signer` gets nothing (grants unchanged by 00020). Only the SHA-256 invite token hash is stored; the plaintext token exists only in the URL fragment and request body.
-- **Release requests and transient idempotency (migration `00017_release_requests.sql`):** `release_requests(org_id, release_request_id, decision_id, repo, pr, head_sha, base_sha, policy_hash, nonce, expires, created_seq, created_at)` is the rebuildable projection of the app-only `release.requested` fact, written in the same transaction and rebuilt byte for byte by `events.Replay`; `mc_app` has SELECT/INSERT and `mc_signer` has SELECT only. `api_idempotency(org_id, operation, idempotency_key, request_hash, resource_id, created_at)` is a named non-projection operational exception, like `blobs` and enrollment invites: it records optional `Idempotency-Key` replays and conflicts for release request create/approve, `mc_app` has SELECT/INSERT only, no role gets UPDATE or DELETE, and `mc_signer` gets nothing.
+- **Release requests and transient idempotency (migrations `00017_release_requests.sql` and `00024_base_ref.sql`):** `release_requests(org_id, release_request_id, decision_id, repo, pr, head_sha, base_sha, base_ref, policy_hash, nonce, expires, created_seq, created_at)` is the rebuildable projection of the app-only `release.requested` fact, written in the same transaction and rebuilt byte for byte by `events.Replay`; `mc_app` has SELECT/INSERT and `mc_signer` has SELECT only. `api_idempotency(org_id, operation, idempotency_key, request_hash, resource_id, created_at)` is a named non-projection operational exception, like `blobs` and enrollment invites: it records optional `Idempotency-Key` replays and conflicts for release request create/approve, `mc_app` has SELECT/INSERT only, no role gets UPDATE or DELETE, and `mc_signer` gets nothing.
 - **Proposal facts and projections (migration `00018_proposals.sql`, spec
   [`docs/spec/proposal-events.md`](spec/proposal-events.md)):**
   `proposal.created`, `proposal.approved`, `proposal.applied` and
@@ -997,8 +1012,10 @@ people query are projections written in the same transaction.
   `org_id`; every job's args carry the org. River's schema is committed as
   goose migrations (`00006`–`00013`) and checked by a drift test.
 - **"Never rerolls" is in the schema:** a unique index on
-  `decisions(org_id, repo, head_sha, base_sha, policy_hash)`. The decision id
-  is `sha256(JCS({org, repo, head, base, policy_hash}))` and the policy hash
+  `decisions(org_id, repo, head_sha, base_sha, base_ref, policy_hash)`
+  (migration `00024_base_ref.sql`; pre-#187 rows keep `base_ref = ''`). The
+  decision id is `sha256(JCS({org, repo, head, base, base_ref, policy_hash}))`
+  with `base_ref` omitted when empty so old ids verify, and the policy hash
   is `sha256(JCS(policy))`, both computed by `engine`; the index columns are
   the decision id's inputs. `runs`, `verdicts` and `decision.recorded` are
   likewise unique per decision/check.
@@ -1006,8 +1023,8 @@ people query are projections written in the same transaction.
   from events): `policy_versions(org_id, policy_hash, seq, body)` primary key
   `(org_id, policy_hash, seq)` from migration `00021_policy_versions_seq.sql`
   so a reinstalled historical policy hash (A→B→A) keeps one row per event seq;
-  `decisions` (key columns, class, snapshot_seq, input_hash, opened_seq,
-  outcome, complete, valid, recorded_seq), `runs` (input hash, check, attempts,
+  `decisions` (key columns including `base_ref`, class, snapshot_seq,
+  input_hash, opened_seq, outcome, complete, valid, recorded_seq), `runs` (input hash, check, attempts,
   outcome, error, provider, model, output digest, cost, tokens, latency, seq)
   and `verdicts(org_id, decision_id, check_id, kind, run_id, at, seq)` with
   unique `(org_id, decision_id, check_id)`. `mc_app` has SELECT/INSERT (plus
@@ -1026,7 +1043,7 @@ people query are projections written in the same transaction.
 | proposal | a settings change, its approvals (key signatures) and the time it applies |
 | run | one check on one input: input hash, check, attempts, outcome, error, provider/model (empty for rules), raw output blob digest, cost, tokens, latency |
 | verdict | pass, deny, grey or error, with findings tied to diff lines |
-| decision | the combined outcome for (org, repo, head, base, policy), unique per key; recorded once when complete or held |
+| decision | the combined outcome for (org, repo, head, base, base branch, policy), unique per key; recorded once when complete or held |
 | release | key signatures releasing one decision for one commit |
 | alert_endpoint, delivery | where alerts go and each signed delivery |
 | secret | a runtime secret, encrypted to the one service that uses it |
@@ -1181,6 +1198,13 @@ and agents can do everything except the act that needs a key.
   `chain_invalid`. Every service method takes a `Principal`; tests check
   per-operation scopes against the spec and generated interface and reflect
   every exported service method.
+- **Per-base fields and UI (#187 PR2):** `DecisionSummary`, `Decision`,
+  `PRSnapshotSummary` and `ReleaseAction` add required `base_ref`; the
+  release display text and signed action include `base_ref`; superseded and
+  current checks compare `base_ref`. PRs, Holds, PR detail and release
+  confirmation show the base branch, the per-base GitHub check name
+  `merge-checkers/<branch>` and the short base commit hash under it in smaller
+  text; MCP `list_prs`/`get_decision` small outputs include `base_ref`.
 - **Built in #36 (spec in [`docs/spec/api.md`](spec/api.md)):** host-only
   `mc token create|revoke|list` issues, revokes and lists scoped tokens
   through the real event log and `api.TokenProjector`, connecting directly to
@@ -1671,8 +1695,9 @@ and agents can do everything except the act that needs a key.
 
 ## GitHub, ghfake and doctor
 
-Each team gets its own GitHub App and one required check; daily development
-runs against `ghfake`, a local fake of GitHub, and real GitHub every night.
+Each team gets its own GitHub App and one required check per protected branch
+(`merge-checkers/<branch>`); daily development runs against `ghfake`, a local
+fake of GitHub, and real GitHub every night.
 
 ### The GitHub App
 
@@ -1738,11 +1763,22 @@ runs against `ghfake`, a local fake of GitHub, and real GitHub every night.
   required, pinned to the App, empty bypass list), and advisory again if that
   ruleset is deleted. `mc enforce` generates the exact `gh api` commands and
   holds no admin token.
-- **The check** has a stable name, `merge-checkers`; `mc enforce` writes the
-  commands that make it required in a ruleset pinned to the App's integration
-  id, with an empty bypass list.
-- **Ruleset scope follows the plan.** `mc enforce` writes the commands for an
-  org ruleset where the plan has them (Team, Enterprise) and for per-repo
+- **The check** is per base branch: `checkname.ContextFor(base_ref)` is
+  `merge-checkers/` plus the branch name with every byte outside
+  `[a-z0-9._/-]` percent-encoded in lowercase hex (`merge-checkers/main`,
+  `merge-checkers/%4dain` for `Main`), at most 100 bytes, refusing an empty or
+  over-long name. The signer posts this name (never the old plain
+  `merge-checkers`) with the fixed title plus ` (base <7-char base SHA>)` and
+  a summary carrying `base_ref`, full `base_sha`, decision id and reason codes,
+  so a pass for one base branch can never satisfy another branch's required
+  check on a shared head SHA. `mc enforce` writes one check ruleset per
+  protected branch with exact `refs/heads/<branch>` refs requiring that
+  branch's own check, pinned to the App's integration id, with an empty bypass
+  list; after the per-branch rulesets it upgrades an old plain
+  `merge-checkers` ruleset to drop the plain gate check while keeping
+  deletion/non_fast_forward and unrelated rules.
+- **Ruleset scope follows the plan.** `mc enforce` writes the commands for
+  org rulesets where the plan has them (Team, Enterprise) and for per-repo
   rulesets otherwise. A private repo in an org on the Free plan has no
   rulesets, so it can't be gated; `mc init` lists such repos up front. Plan
   limits are in [`product.md`](product.md#github-setup). `mc doctor` reads
@@ -1760,30 +1796,41 @@ runs against `ghfake`, a local fake of GitHub, and real GitHub every night.
   '/orgs/{org}/rulesets...' --input - <<'JSON'` commands whose JSON comes
   from `encoding/json` with validated and quoted path segments (`.`/`..` and
   bad owner/repo/branch rejected, plus a shell-safe quoted heredoc and no
-  tokens in output). The fixed ruleset name and required check are both
-  `merge-checkers`; `integration_id` is the App id from `MC_GITHUB_APP_ID`
-  (or the non-secret init hint `app_id`), `bypass_actors` is `[]`,
-  `enforcement` is `active` (Enterprise `evaluate` is never generated),
-  `target` is `branch`, and every body adds `deletion` and
-  `non_fast_forward`. Protected branches are the repository default branch,
-  concrete `refs/heads/...` branches discovered from existing rulesets and
-  explicit `--branch` values. An org ruleset targets explicit repository
-  names in `conditions.repository_name.include` (existing targets are kept
-  as a union on update); a repo ruleset uses `conditions.ref_name` only. An
-  existing gate ruleset is rewritten with a full-body `PUT` that preserves
-  unrelated rules, other required checks and existing conditions include
-  patterns (`~DEFAULT_BRANCH` is preserved so other targeted repositories
-  with different default branches stay covered; `internal/github.Rule.Raw`
-  keeps the original rule JSON). The gate's own `required_status_checks` rule
-  always writes `do_not_enforce_on_create: false` (L4): an existing `true` or
-  omitted value is drift and is overwritten to `false`, while unrelated rules
-  keep their original JSON. Existing `ref_name.exclude`,
-  `repository_name.exclude` and `repository_name.protected` are never
-  carried forward: an exclusion can defeat an include (for example excluding
+  tokens in output). Each protected branch gets one ruleset whose name and
+  required check are both `checkname.ContextFor(branch)`, with
+  `conditions.ref_name.include` exactly `["refs/heads/<branch>"]` and
+  `exclude: []` (no wildcard, no `~DEFAULT_BRANCH`; renaming the default
+  branch shows up as a doctor finding for the new branch);
+  `integration_id` is the App id from `MC_GITHUB_APP_ID` (or the non-secret
+  init hint `app_id`), `bypass_actors` is `[]`, `enforcement` is `active`
+  (Enterprise `evaluate` is never generated), `target` is `branch`, and every
+  body adds `deletion` and `non_fast_forward`. Protected branches are the
+  repository default branch, concrete `refs/heads/...` branches discovered
+  from existing rulesets and explicit `--branch` values. In org scope,
+  repositories are grouped by branch name and each branch's org ruleset
+  targets those explicit repository names in `conditions.repository_name.include`
+  (existing targets are kept as a union on update); a repo ruleset uses
+  `conditions.ref_name` only. An existing per-branch ruleset is rewritten with
+  a full-body `PUT` that preserves unrelated rules and other required checks,
+  drops any old plain/per-branch gate contexts (a ruleset may only require its
+  own branch's check), and writes exact refs; `internal/github.Rule.Raw` keeps
+  unrelated rule JSON. The gate's own `required_status_checks` rule always
+  writes `do_not_enforce_on_create: false` (L4): an existing `true` or omitted
+  value is drift and is overwritten to `false`, while unrelated rules keep
+  their original JSON. Existing `ref_name.exclude`,
+  `repository_name.exclude` and `repository_name.protected` are never carried
+  forward: an exclusion can defeat an include (for example excluding
   `refs/heads/main` or `refs/heads/*`) and a protected flag can drop
   unprotected target repositories, so they are dropped and the drift is
-  reported for a `PUT` that closes the hole. A missing gate ruleset is
-  created with `POST`, so deleting it reopens the command. Scope is
+  reported for a `PUT` that closes the hole. A missing per-branch ruleset is
+  created with `POST`, so deleting it reopens the command. After every
+  per-branch ruleset command, an existing legacy plain `merge-checkers`
+  ruleset is updated last with a `PUT` that drops all gate checks while
+  keeping `deletion`, `non_fast_forward`, unrelated rules/checks and its
+  condition include patterns (`~DEFAULT_BRANCH` is preserved so other targeted
+  repositories with different default branches stay covered), so there is no
+  window where a branch's old required check is gone before its replacement
+  exists. Scope is
   `--ruleset-scope` override, else the non-secret init hint, else the
   observed org plan (`team`/`enterprise` -> org, `free` -> repo), else
   per-repo fallback. The optional `--hint FILE` (bounded 64 KiB, strict
@@ -2129,8 +2176,10 @@ disk.
   `expected`, `fix` and `person_only`. `RenderMarkdown` renders a summary and
   one section per finding from the same report. Closed M5-A probe set:
   `MC-D-001` protection present (active ruleset rules or branch protection),
-  `MC-D-002` required `merge-checkers` check, `MC-D-003` check pinned to the
-  App integration id (`MC_GITHUB_APP_ID`), `MC-D-004` bypass list empty
+  `MC-D-002` required per-branch `merge-checkers/<encoded branch>` check
+  (`checkname.ContextFor(branch)`; branches too long to encode are a finding),
+  `MC-D-003` check pinned to the App integration id (`MC_GITHUB_APP_ID`),
+  `MC-D-004` bypass list empty
   (person-only; non-empty ruleset bypass actors, branch-protection bypass
   allowances or disabled admin enforcement), `MC-D-005` force pushes and
   deletion blocked (`non_fast_forward` + `deletion` or branch protection),
@@ -2138,10 +2187,14 @@ disk.
   expected read permissions (mint failures: missing installation and
   suspended/refused are findings; signer unreachable is unknown),
   `MC-D-011` private repo on the Free plan ungatable (person-only: upgrade to
-  Team; public Free is gatable), and `MC-D-012` org/repo scope/read gaps
+  Team; public Free is gatable), `MC-D-012` org/repo scope/read gaps
   (unknown when org plan, applicable rulesets, or org-sourced
-  `bypass_actors` are unreadable with the read token). A read gap (403/401/
-  timeout/malformed/oversized) makes affected probes `unknown`, never `ok`;
+  `bypass_actors` are unreadable with the read token), `MC-D-013` legacy plain
+  `merge-checkers` check is still required (finding; run `mc enforce` to drop
+  it), and `MC-D-014` a ruleset covering multiple branches or requiring another
+  branch's per-base check (finding; one exact-ref ruleset per branch is
+  required). A read gap (403/401/timeout/malformed/oversized) makes affected
+  probes `unknown`, never `ok`;
   definite violations seen in readable data stay findings. Evidence is built
   from fixed text, status codes, counts and validated names, never response
   bodies, raw URLs or tokens; the read token is cleared after use.
@@ -3620,10 +3673,10 @@ prints plain text with numbered steps, no colour and no JSON.
     code; `cmd/mc` passes the stack details and the `devstack.Stop` cleanup
     callback.
   - Alice creates the ruleset through ghfake REST in the shape `mc enforce`
-    will apply (check `merge-checkers` required and pinned to the dev App id
-    on `~DEFAULT_BRANCH`, empty bypass list); the narration says it stands in
-    for `mc enforce` (M5). Pushes use system `git` over ghfake smart HTTP with
-    the same allowlisted child environment as the e2e fixture.
+    will apply (check `merge-checkers/main` required and pinned to the dev App
+    id on exact `refs/heads/main`, empty bypass list); the narration says it
+    stands in for `mc enforce` (M5). Pushes use system `git` over ghfake smart
+    HTTP with the same allowlisted child environment as the e2e fixture.
   - The policy is seeded through `policystore.SeedFirst` as `mc_app` with
     `checks.M1Policy([]string{"alice"}, []string{"acme/app"})` and actor
     `demo` (what `mc init` will do in M5).
@@ -3641,9 +3694,10 @@ prints plain text with numbered steps, no colour and no JSON.
   3. Workflow PR: push `.github/workflows/ci.yml` on `ci-edit` and open PR #1.
      Wait for `pr.input` → `decision.opened` → `run.recorded`/verdict
      `ci-workflow-edits: deny` → `decision.recorded: held` →
-     `signer.settled: failure`. The `merge-checkers` check run must be
+     `signer.settled: failure`. The `merge-checkers/main` check run must be
      completed/`failure` (never `neutral`) with `external_id` equal to the
-     decision id; merging must return 405 and `main` must stay unchanged.
+     decision id and its title carrying ` (base <7-char base SHA>)`; merging
+     must return 405 and `main` must stay unchanged.
   4. Clean PR: push a README-only change on `docs-edit` and open PR #2. It must
      be `approved` → `signer.settled: success`, post a completed/`success`
      check run with the decision id, and merge with 200; `main` must equal the
@@ -3705,8 +3759,8 @@ output.
   creates ghfake org `local`, users `alice` (owner) and `bob` (write), private
   repo `local/app`, the dev App installation and a `checks:read` observer App;
   bob pushes an initial `README.md` to `main`; alice creates the required
-  `merge-checkers` ruleset pinned to the dev App id with an empty bypass list
-  (same shape `mc enforce` emits). The generalized `internal/demo` world/git
+  `merge-checkers/main` ruleset for exact `refs/heads/main` pinned to the dev
+  App id with an empty bypass list (same shape `mc enforce` emits). The generalized `internal/demo` world/git
   helpers support org/repo/users/owner/roles and per-user REST/git clients while
   keeping `mc demo` defaults (`acme`/`app`/`alice`), flags and S-45 golden
   unchanged. `cmd/mc` issues host-only read and propose tokens for org `local`
@@ -4030,18 +4084,23 @@ routes and `mc doctor` core report land first in M5: `internal/github` reads
 with the explicit-base rules above, `internal/ghfake` plan-aware org/repo
 rulesets/branch reads and pinned OpenAPI slice (`repos/get-branch-rules`
 added), and `mc doctor --org ...` emitting `mc-doctor-report-v1` with probes
-`MC-D-001`..`MC-D-005` and `MC-D-010`..`MC-D-012` from the signer
+`MC-D-001`..`MC-D-005` and `MC-D-010`..`MC-D-014` from the signer
 doctor-purpose read token per repository (no admin token, no new App
-permission, no signer widening). **M5-B built in #129:** the pure
+permission, no signer widening; #187 PR2 adds per-branch check checks,
+MC-D-013 old plain check and MC-D-014 multi-branch/mismatched ruleset).
+**M5-B built in #129:** the pure
 `internal/enforce` planner and read-only `mc enforce --org ORG
 [--ruleset-scope org|repo] [--hint FILE] [--branch B]... <OWNER/REPO|all>`
 CLI emit deterministic person-run `gh api` ruleset commands (org ruleset with
-explicit target repos on Team/Enterprise, repo rulesets otherwise; pinned
-`merge-checkers` check, empty bypass, active enforcement, deletion and
-non_fast_forward, unrelated rules and includes preserved on PUT while
-condition exclusions/`repository_name.protected` are dropped and
-`~DEFAULT_BRANCH` is kept, hidden org `bypass_actors` reported as an open
-unknown `MC-D-004` instead of a false ok, Free+private person-only refusal)
+explicit target repos on Team/Enterprise, repo rulesets otherwise; per-branch
+ruleset and required check `merge-checkers/<branch>` with exact
+`refs/heads/<branch>`; legacy plain `merge-checkers` ruleset upgraded last to
+drop the plain check and keep deletion/non_fast_forward and `~DEFAULT_BRANCH`
+condition includes; empty bypass, active enforcement, deletion and
+non_fast_forward, unrelated rules preserved on PUT while condition
+exclusions/`repository_name.protected` are dropped, hidden org
+`bypass_actors` reported as an open unknown `MC-D-004` instead of a false ok,
+Free+private person-only refusal)
 using the existing doctor-purpose read token and a non-secret init hint for
 scope/repo inventory (the read token cannot list org repositories, so `all`
 requires the hint). **M5-C built in #130:** `mc init github` manifest/sealing/install
@@ -4237,6 +4296,7 @@ Newest first. Every departure from this plan gets a row with the reason.
 | 2026-12-26 | A3 PR 1: roster and repo IDs (#236, refs #236, no closing keyword for #236): first commit records the pre-A3 E24 fixture `internal/facts/testdata/e24/pre_a3_log.json` (49 events with invented people, held/released/revoked-key/applied-proposal cases and recorded event hashes, proposal action digests, decisions and release verification results; S-236-1 loads it, verifies the chain byte for byte, replays all projectors into empty tables and rechecks every recorded value with `proposals.LoadVerified`, `facts.LoadInput`, `release.Verify` and `engine.Decide`); new facts/validators/decoders for `person.roles_set`, `person.removed`, `repo.identified` and the v2 `person.added` form (`access_version: 2`, no roles) with closed A3 role/permission sets, org vs repo scope, sorted unique grants/switches, bounded 100-repo refs, optional `ends_at`, proposal/authority shapes and strict raw JSON types; migration `00023_roster_repo_ids.sql` (append-only `person_access` and `repo_identities` with `mc_app` SELECT/INSERT, `mc_signer` SELECT, `mc_worker`/PUBLIC nothing; `persons` gains `removed_seq/removed_at`, empty-roles v2 shape and GitHub id/login unique indexes ignoring removed people; `proposals` CHECKs widened for reserved `person.set_roles`/`person.remove` and `authority_changed`/`stale_access`; Down refuses if any new roster/repo event or v2 `person.added` exists); `internal/keys` projectors record `person_access`, `repo_identities` and removal columns, and an optional `events.BatchFinalizer` refuses a v2 `person.added` without `person.roles_set` in the same append/replay; `facts.LoadRoster` replays/cross-checks person events up to any seq (`previous_seq` chain, no duplicate add/remove, removal stops access) and `facts.LoadRepoIndex`/`LatestRepoIdentity` verify repo identities (case-insensitive name->current ID; rename keeps ID and stops old name resolving; reused old name gets new ID; unknown IDs match only all-repos grants); `EffectiveAdmins`/proposal verification/`PersonsWithRole` use `LoadRoster` with old logs unchanged; `Pull.BaseRepo`/`HeadRepo` gain numeric `ID`, ingest and reconciler write `repo.identified` before `pr.snapshot` when first seen or the ID changes (same ID/name ingests append no duplicate), ghfake exposes repo/PR IDs and `RenameRepo`/control rename; `.github/workflows/e2e.yml` path filters add the A3 packages (and `internal/repotest/s184_test.go` follows); tests S-236-1 (E24 fixture), S-236-2 (LoadRoster replay per position across role changes/removal/end dates), S-236-3 (malformed payloads, wrong previous_seq, unsorted/duplicate grants/switches, ends_at zero/negative, v2 add without roles_set), S-236-4 (person_access/repo_identities/persons tamper fail closed and DB role grants, name/ID lookups), S-236-5 (migration up/down/up and Down refusal), S-236-6 (ingest identity order/dedup/rename/app->web->app round-trip/reconciler histories, ghfake rename/ID/reused-name, Pull repo ID parsing), S-236-7 (production flow.LiveLog fills repo_identities and LoadRepoIndex succeeds; ingest.New refuses a log without a repo.identified projector; real-stack S-22-7 also asserts repo_identities/LoadRepoIndex); docs `docs/spec/{key-events,proposal-events,decision-events}.md` and this file (Status, Data model, GitHub/ghfake, change log); no behavior change, no role-event writer/proposal/API/OpenAPI/UI/MCP change, no new dependencies, bypass or secrets; `mc-heavy make check` passed (Go 4270 passed, 0 skipped; Vitest 23 files / 188 tests) and `mc-heavy make build` passed (bin/mc built); fresh review pending; review 6517408691 fix round (B1, B2; N1-N5): serve ingest log uses flow.LiveLog with keys.Projectors() (B1) and ingest.New refuses a log with no repo.identified projector; ingest/reconciler use facts.RepoIdentityCurrent (latest event for the name and latest event for the ID) so app->web->app and same-name reuse write fresh identities (B2); ends_at 0/negative rejected on decode (N1); key-events doc updated (N2); dead LoadPersonAddedFacts/PersonAddedFact removed (N3); change-log row ordered above #202 (N4); events.BatchFinalizer documented in event-log spec (N5); no backfill needed because no released version wrote repo.identified; mc-heavy make check passed (Go 4273 passed, 0 skipped; Vitest 23 files / 188 tests) and mc-heavy make build passed; security re-review 6517736169 approved 913bca9 with no blocking findings; rebased onto main f5564e7 (#234/#195 PR2) with change-log rows newest first (#234/#195, A3, #238/#246, #247/#250, #202, #231), migration 00023 and code/tests unchanged from 42f4338; targeted tests in events/facts/ingest/cmd/mc/repotest passed, `mc-heavy make check` passed (Go 4352 passed, 0 skipped; Vitest 23 files / 205 tests; drift checks clean) and `mc-heavy make build` passed | #236 A3 plan (comment 8102959842) PR 1: record pre-A3 logs first so later role events/releases keep verifying unchanged, land the event types, migration, `LoadRoster` and repo IDs used by the next A3 PRs without changing behavior or letting anything create role events yet; labels `task`,`security`,`critical-design`,`ux` require a fresh Opus 5.6 high review |
 | 2026-12-26 | A5 PR 1 realistic ghfake and required manifest `url` fix (#238; refs #238, no closing keyword): `internal/ghfake` App user-to-server (`ghu_`) logins on check-run routes now follow GitHub's rule (App permission + person's repo access + active App installation covering the repo; a check created or updated this way belongs to that App), so a writer's gate-App login can post `merge-checkers: success` and a held PR merges in tests (S-238-1), while read-only, classic-user-token, uninstalled, suspended or under-permission logins are refused and every other route stays refused for App user logins (documented fake-stricter difference; S-238-2 covers metadata:read logins refused on every mutating route for reader/writer/admin/owner); manifests require `url` (stored and returned as the App's `external_url`), accept omitted webhook, events and callbacks (no hook config and a null `webhook_secret` when there is no webhook, empty events stay `[]` instead of the old default list), and reject invalid URLs; the account picker remembers the browser's signed-in user in an HttpOnly session cookie and skips the picker unless `prompt=select_account`; new `GET /orgs/{org}/installations` (`orgs/list-app-installations`, organization administration read for installation tokens and org owner only for user tokens, Link-paged with suspended installations included) and `POST /login/device/code` (`device_flow_disabled` by default, JSON/form success when a fake-only control `PUT /_ghfake/v1/apps/{id}/device-flow` enables it per App, non-secret flag persisted) with the pinned OpenAPI slice regenerated from the same commit (new sha256 `da661bde00ffe522c1e3d55d5b86ae1910fe7920e017a0a9f16f529236612aec`); `internal/github` `Manifest` gains required `url` set to the gate origin and validated on that origin so `mc init github` sends GitHub's required field; docs/technical-design ghfake and manifest sections plus testdata README pin updated; tests S-238-1/S-238-2/S-238-3 in `internal/ghfake/s238_test.go` plus manifest expectations in `internal/github/s130_test.go`, `cmd/mc/s130_test.go`, `internal/ghfake/s130_test.go` and `s12_6_test.go`; rebased onto main 2cb0fc8 (#250); review 6517208933 approved the code and its non-blocking fixes are included: user tokens must be an org owner for the org installation list (members and org admins refused; S-238-3 and S-12-4), the App-level user-login permission check has a direct test via test-only `SetAppPermissionsForTest` with an installation wider than its App (S-238-1), the stale `ghu_` comment is corrected, and change-log order is fixed; no production bypass, API/OpenAPI product/UI/DB/event/signer/migration change or new deps; `TMPDIR=/var/tmp mc-heavy make check` passed after the rebase and review fixes (Go 4287 passed, 0 skipped; Vitest 23 files / 188 tests; drift checks clean) and `TMPDIR=/var/tmp mc-heavy make build` passed; review 6517208933 approved the code and this rebase/fix round awaits fresh review | #238 A5 PR 1 plan ([comment](https://github.com/bulkhead-labs/merge-checkers/issues/238#issuecomment-8102943200) PR 1 section; agreed role design [comment](https://github.com/bulkhead-labs/merge-checkers/issues/231#issuecomment-8102741649)): make the fake realistic enough that E5 proves something, fix the required manifest `url` before #131, and add the fake routes/controls PR 2/3 and E6 rely on; labels `task`,`security` require a fresh security review pass |
 | 2026-12-26 | Fix M2 e2e read-before-render flake in UI helpers (#247, closes #247; refs #246): test-only change to `e2e/web/tests/support/ui.ts`; `waitForActionRow` waits with the bounded 15s expect timeout for the screen's `table.action-fields tbody tr` action row to render and asserts its exact `action` label and expected value (`release` for release requests, `proposal.action.action` for proposals) before non-retrying `evaluateAll` reads; `readActionTable` uses it, `readFieldRows` waits for `.field-list .field-row` rows to be visible, `approvalPeople` waits for the expected `approvals-table` row count before `allInnerTexts`, `openReleaseRequest` waits for the loaded action row, `startRelease` waits for display text and expected quorum text before reading, `approveReleaseWaiting`/`approveReleaseSuccess`/`approveReleaseRefusal` wait for the expected quorum text, and `assertProposalFields` waits for the action row, digest, display and action JSON; no sleeps, skips, test retries or weakened assertions, and no product/UI/API/DB/event/signer changes; `TMPDIR=/var/tmp mc-heavy go test -tags e2e ./e2e/stack -run '^TestS_60_2_BackupFlagPoliciesAndAAGUIDAllowlist$' -count=10 -timeout 20m` passed (10/10, 212s), sibling browser tests `TestS_60_1_BrowserReleaseAndNewPushHolds`, `TestS_60_3_TwoPersonQuorumAndInitiatorRule`, `TestS_60_4_PolicyProposalApprovalBrowser` and `TestS_125_4_PolicyEditorBrowser` passed `-count=3` (12/12, 188s), `mc-heavy make check` passed (Go 4238 passed, 0 skipped; Vitest 23 files / 188 tests), and `mc-heavy make build` passed | #247: PR #246 head cc59233 e2e run 52010741909 failed `TestS_60_2_BackupFlagPoliciesAndAAGUIDAllowlist` with `release signed field action` because the `release-request` container test id renders while loading and `evaluateAll` returned no rows before the action table rendered; sibling table/field-row/approval reads in `ui.ts` had the same race |
+| 2026-12-26 | Shared-head check bypass fix, PR 2 for #187 (refs #187, no closing keyword for #187; labels task, security, critical-design, ux; D1-D5 accepted): new `internal/checkname` with `ContextFor(baseRef)` (`merge-checkers/<branch>`, bytes outside `[a-z0-9._/-]` percent-encoded lowercase hex, max 100 bytes, empty/invalid/over-long refused) and `ValidBaseRef`; `base_ref` added to `engine.Key`/`DecisionID`/`Subject`/`ReleaseAction` (omitempty only so legacy ids/digests verify; `engine.Decide` rejects empty `base_ref` so old decisions never pass), `facts.PRSnapshot`/`PRInput` (legacy strict decode optional and ingest always writes API truth), `facts.Request`, `flow.SettleTarget`/`SettleArgs`, signer `SettleRequest` (required), API `DecisionSummary`/`Decision`/`PRSnapshotSummary`/`ReleaseAction`, and MCP small `list_prs`/`get_decision` outputs; migration `00024_base_ref.sql` (renumbered from 00022 after #209 and to 00024 ahead of #249's 00023_roster_repo_ids.sql) adds `base_ref` to `decisions` and `release_requests` with `CHECK (octet_length(base_ref) <= 1024)`, replaces the decisions unique key with `(org_id, repo, head_sha, base_sha, base_ref, policy_hash)` and restores the old key on down; ingest reads `base_ref` from GitHub's PR API on all reads, re-reads compare it, the reconciler re-ingests old snapshots with empty `base_ref` and retargets at the same SHA; flow opens/sweeps/release-combines key by `base_ref`; signer posts `checkname.ContextFor(base_ref)` (never plain `merge-checkers`), refuses missing/invalid/over-encoded `base_ref` 400, stale snapshot mismatch 409, titles `<fixed> (base <7-char base SHA>)`, summary `base_ref`/full `base_sha`/`decision_id`/`reason_codes`, and narrows lock/idempotency/later-settlement checks to `(org, repo, head, base_ref)`; release display text includes `base_ref`; `mc enforce` creates one exact-ref per-branch ruleset named/requiring `ContextFor(branch)` (`refs/heads/<branch>`, empty bypass, pinned App id, deletion/non_fast_forward, unrelated rules/checks preserved, other gate contexts dropped), groups org ruleset repositories by branch, and upgrades legacy `merge-checkers` rulesets last to drop plain/all gate checks while keeping deletion/non_fast_forward and condition includes; `mc doctor` requires only `ContextFor(branch)` for `MC-D-002/003` and adds `MC-D-013` (legacy plain `merge-checkers` still required) and `MC-D-014` (multi-branch ruleset or another branch's check), with API/OpenAPI doctor finding ceiling raised to 353 (`MaxDoctorBranches*7+3`); web adds `web/src/lib/checkname.ts`/`CheckContext` and shows base branch, per-base check name and short base SHA on PRs, Holds, PR detail and release confirmation; `internal/play`/`internal/demo`/`internal/eval`/`e2e/stack`/`e2e/mirror` callers use per-base names and `base_ref`; docs product/technical-design/specs api/decision-events/mcp/README and repotest fixtures updated; tests S-187-1..11 (flow A/B held+approved same head, approved-then-closed, same-SHA retarget back/forth, both branches protected, release per base, no reroll second PR, signer refusals, checkname encoding+fuzz collision, legacy replay/engine/migration/reconciler, enforce upgrade order+ghfake bypass, doctor MC-D-013/014, real-stack S-187-11); no bypass/env flag/skip, no new deps, no live enforce changes (D5); `mc-heavy make check` passed (Go 4265 passed, 0 skipped; Vitest 25 files / 192 tests), `mc-heavy make build` passed, `go vet -tags e2e ./e2e/...` passed, targeted real-stack `go test -tags e2e ./e2e/stack -run TestS18711` passed (12.2s); full `make e2e` not run locally (CI/heavy) | #187 plan comment 8081621922 PR 2 and Abdul decisions D1-D5 (comment 8101713858): close the shared-head bypass where success for a second PR at the same head SHA satisfied the single required check for a held PR; per-base exact-ref check binding plus `base_ref` in the decision key and signed release, with safe legacy ruleset upgrade and no compatibility flag |
 | 2026-12-26 | Proposal starter counts towards admin quorum (#202 item 1; refs #202, no closing keyword for #202; sections: [Status](#status), [API and MCP](#api-and-mcp), [Keys](#keys-webauthn-with-passkeys-and-hardware-keys)): `internal/api/proposals.go` and `internal/proposals/verify.go` delete the proposal-starter refusal, and new pure `internal/proposals/approver.go` `CheckApprover(v, enrolled, at)` shares the remaining approver rules (effective admin, synced passkey, AAGUID allowlist, usable time) so live approval maps any error to `403 forbidden` and stored-approval verification maps it to `chain_invalid`; `governance.admin_quorum` is the number of distinct people needed and the starter counts by default (set 2 to always need a second person); `release.allow_initiators` now affects releases only and the release initiator rule is unchanged (PR authors, pushers and approvers still cannot release their own PR by default); `proposer_person_id` stays recorded for the audit trail and bearer-created proposals have no starter; approval eligibility uses only facts fixed at proposal creation plus the approval's credential facts and time, so replay stays deterministic and every approval that verified before still verifies (older binaries reject a log containing a starter approval, so upgrade app and worker together); no migration, new event, API shape, policy bytes or signer change; UI copy in `PolicyEdit.tsx` and `Proposal.tsx`, OpenAPI descriptions and generated Go/TypeScript types, `docs/spec/{api,decision-events,proposal-events}.md`, `docs/product.md` Governance, tests `S-202-1..10` (service and HTTP all four action types, quorum 2, omitted quorum, non-admin starter 403 with no events, delayed sweep verification, existing proposals verify and replay rebuilds identical tables, token-created proposal, release initiator unchanged, `CheckApprover` table with exact time boundaries, browser `S-125-4` with `allow_initiators` false), existing s58/s125 expectations updated, e2e s125 spec/stack use `allow_initiators: false`; `mc-heavy make check` passed (Go 4238 passed, 0 skipped; Vitest 23 files / 188 tests), browser e2e `TestS_125_4_PolicyEditorBrowser` passed, and `mc-heavy make build` passed; fresh Opus 5.6 high security review pending. Upgrade effect: installations with several admins and `admin_quorum` 1 get looser for proposals because the starter alone can approve a browser-started change; set `admin_quorum` to 2 before upgrading to keep two people | #202 item 1 (Abdul's answer in #231 and the authoritative #202 plan): a solo admin could not approve their own browser-started proposal; make the starter count like any other effective admin by default and keep the release initiator rule unchanged; labels `task`,`security`,`ux` (fresh security review pass required) |
 | 2026-12-26 | Permission registry with today's exact behavior (#231 PR 1; refs #231, #200, no closing keyword for #231): new pure `internal/authz` with the fixed ten-permission list (`gate.read`, `code.read`, `audit.read`, `release.request`, `policy.propose`, `settings.propose`, `people.propose`, `people.invite`, `backtest.read`, `backtest.run`; `PermissionNone` only for pinned public sign-in/enrollment, self-service session and key-signed approval operations), the seven built-in role definitions (`admin`, `maintainer`, `member`, `host_manager`, `people_manager`, `backtest_runner`, `viewer`) as a golden-tested table (defined and validated now, not enforced differently until PR 3) and the operation/action/MCP-tool registry (all 26 `/v1` operations plus reserved `#200` `createBacktest`/`listBacktests`/`getBacktest`/`listBacktestCases`/`getBacktestCase`/`confirmBacktest`/`cancelBacktest`, seven MCP tools and proposal actions; every operation has a registered permission or pinned none and every permission guards something); `api.Operation` gains `Permission`, `createProposal` selects the permission from the action type (`policy.change`->`policy.propose`, `person.add`/`key.enroll`/`key.revoke`->`people.propose`, reserved `settings.change`->`settings.propose`), `Principal` carries session `Roles` from verified facts, `authorize`/`revalidate` take a permission instead of a scope, and one shared `api.Service.RequirePermission` (transaction-scoped `requirePermission`) serves API, MCP and future `#200` backtest/settings callers; PR 1 preserves today's exact behavior (admin and member sessions read/propose/release-request as before, tokens keep `read`/`propose`, MCP unchanged; until PR 3 `backtest.read` is any signed-in person and `backtest.run`/`settings.propose` require an effective admin of the current policy as #200 plans, and tokens never carry `people.invite`/`settings.propose`/backtest permissions); MCP tool specs carry their permission and `/mcp` checks and revalidates through `RequirePermission`; tests `S_231-1` (`internal/authz/authz_test.go` fixed list/registry/role golden table, `internal/api/s231_test.go` operation-table/registry cross-check and legacy effective-admin semantics) and `S_231-2` (`internal/api/httpapi/s231_test.go` full operation × admin/member role × no-credential/read-token/propose-token/session/both-credentials HTTP matrix plus action-type `createProposal` and all seven MCP bearer tools, exact parity with today's behavior); docs `docs/spec/api.md` (permissions section, credential/permission table), `docs/spec/mcp.md` (permissions/scopes, tool table) and this file (Status, layout, API and MCP, change log); no event types, migration, `api/openapi.yaml`/generated types, UI, signer/engine, dependency or bypass changes; fresh Opus 5.6 high security review pending | #231 PR 1 from the accepted roles-and-permissions plan (issue comment 8101871155): internal refactor that lands the permission registry and shared check before #231 PR 3 enforces roles and before #200 PR 2/5 add backtests and settings, keeping today's exact behavior and labels `task`,`security` |
 | 2026-12-26 | M2 PR 3: `mc_worker` DB role restricted to run/verdict events (#209, closes #209; refs #199, no closing keyword for #199): migration `db/migrations/00022_mc_worker.sql` (up/down) replaces `events_before_insert` with a writer-to-event-type matrix keyed on `session_user` (`mc_worker` may append only `run.recorded` and `verdict.recorded`; `mc_signer` only `signer.*`; `mc_app` everything except `signer.*`; anyone else including `mc_owner` and `PUBLIC` nothing, so future `key.recovery_*` events are refused for the worker and allowed for `mc_app`), adds `mc_lock_decision(org, decision_id)` (`SECURITY DEFINER` row lock on `decisions` returning whether the row exists/locked), and grants `mc_worker` `SELECT, INSERT` on `events`, `blobs`, `runs`, `verdicts`; `SELECT` on `decisions`; `SELECT, INSERT, UPDATE` on `river_job`, `river_queue`; `USAGE` on `river_job_id_seq`, `river_job_state`; `EXECUTE` on `river_job_state_in_bitmask`, `mc_lock_head`, `mc_lock_decision` only (no other table/function/sequence/type grants; down restores the old trigger and drops `mc_lock_decision`/worker grants); `internal/store` adds `RoleWorker`/`Roles.Worker` and five-role fail-closed `EnsureRolesNamed` attribute/distinct/membership checks (`mc_worker` LOGIN, no password) and `PrepareDatabase` schema usage/no-CREATE; `cmd/mc` `openAppPool` becomes `openRolePool(ctx, dsn, role)` and `mc worker` connects only as `mc_worker` (serve/bootstrap/play stay `mc_app`), `internal/devstack` gives the worker its own `mc_worker` DSN and `cmd/mc` mirror role check rejects membership in `mc_worker`; `internal/flow/checkrun` uses `mc_lock_decision` + `SELECT` instead of `GetDecisionByIDForUpdate`; `internal/facts` adds `WriterWorker` and `verifyRowAny` so `RunsForDecision` and `VerdictsForDecision` accept `mc_app` or `mc_worker` while every other app fact stays `mc_app` only; `internal/mirror` exporter and `internal/mirror/format` `validWriterRole` accept `mc_worker` (format version unchanged; older verifiers reject new segments, noted in the mirror runbook); docs `docs/technical-design.md` (Status/M2/architecture/Roles and grants/Decision facts/Flow projections/River grants/mc dev/D2 note that #152 must make Postgres accept each service only as its own role and M2 is application-level until then, hacked-worker limits, change log), `docs/spec/{event-log,decision-events,event-log-mirror}.md`, `docs/runbooks/event-log-mirror.md`; tests S-199-8 (role attributes/membership, full `mc_worker` grant/sequence/type/function matrix, `mc_lock_decision` invalid inputs/locking/mutual exclusion, denied DML), S-199-9 (every known event type against every writer including `key.recovery_*`, signer empty suffix, spoofed writer), S-199-10 (real flow with worker service/queue on `mc_worker` and writer assertions, mixed old `mc_app` + new `mc_worker` verdicts settle, serve `run_lost` as `mc_app`, `events.Replay` rebuilds projections from `mc_worker` events), S-199-11 (loaders refuse forged `mc_worker` policy/snapshot/release), S-199-12 (mirror export/verify/Parquet reader accept `mc_worker`), S-199-13 (`mc worker`/`openRolePool` refuse an `mc_app` DSN and runtime-role membership), migration 00022 up/down, existing wrong-role tests forged via owner with triggers disabled so loader/projector checks stay covered, e2e writer assertions, and grant-matrix/role tests updated for the fifth role; no new dependencies, bypass flags, secrets, API/OpenAPI/UI/event types or signer behavior changes; review 6516730137 fixes (B1, N1-N4): `docs/spec/decision-events.md` now says the signer never loads the app-only facts and that `verdict.recorded` is signer-read and may be written by either role, `docs/technical-design.md` adds the direct `runs`/`verdicts` projection-insert limit to hacked-worker limits and fixes the shared-fact-loader/#152 wording, `cmd/mc` `openRolePool` refuses membership in any other runtime role with S-199-13 coverage, and `storetest.AppendForged` restores the ENABLE ALWAYS triggers individually; `mc-heavy make check` passed (tests 4169 passed, 0 skipped; Vitest 23 files / 188 tests) and `mc-heavy make build` passed; fresh Opus 5.6 high security re-review pending | #209 (#199 plan comment 8083372088 PR 3, approved M2 and D2): the worker connected as `mc_app` and could write any app fact; add the least-privilege `mc_worker` role that may append only `run.recorded`/`verdict.recorded` (refusing `key.recovery_*` and all other event types), update fact loaders and mirror in the same PR so the gate and mirror still work, and record D2 (#152 must restrict Postgres logins to each service's own role; until then M2 is an application-level restriction, not a full security boundary); labels `task`,`security`,`critical-design` need fresh Opus 5.6 high security review before merge |

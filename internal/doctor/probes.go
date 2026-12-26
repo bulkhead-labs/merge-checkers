@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
 )
 
@@ -87,13 +88,15 @@ func ValidBranch(branch string) bool {
 
 var (
 	expectedProtectionPresent = "an active ruleset or branch protection applies to the branch"
-	expectedRequiredCheck     = "the required status check context merge-checkers is configured"
-	expectedCheckPinned       = "the merge-checkers required check is pinned to the App integration id"
+	expectedRequiredCheck     = "the required per-branch status check context merge-checkers/<encoded branch> is configured"
+	expectedCheckPinned       = "the per-branch merge-checkers/<encoded branch> required check is pinned to the App integration id"
 	expectedBypassEmpty       = "the bypass list is empty (no bypass actors and admins are enforced)"
 	expectedForceDeletion     = "force pushes and branch deletion are blocked (non_fast_forward and deletion rules, or branch protection)"
 	expectedAppInstallation   = "the App is installed on the repository, not suspended, and a read-only doctor token can be minted"
 	expectedPrivateFree       = "the repository can be gated (public repository or Team/Enterprise plan)"
 	expectedOrgRepoScope      = "org plan and applicable ruleset fields are readable with the doctor read token"
+	expectedLegacyCheck       = "the legacy plain merge-checkers check is not required"
+	expectedBranchCheckScope  = "each ruleset covers one branch and requires that branch's own merge-checkers/<branch> check"
 )
 
 // Run builds the deterministic mc-doctor-report-v1 report for req.
@@ -145,6 +148,8 @@ func Run(ctx context.Context, req Request) (Report, error) {
 		add(ReportFinding{ID: ProbeCheckPinned, Scope: ScopeRepo, Target: branchTarget, Severity: SeverityHigh, Status: StatusUnknown, Evidence: evidence, Expected: expectedCheckPinned, Fix: "fix the doctor read token or GitHub read access and re-run mc doctor"})
 		add(ReportFinding{ID: ProbeBypassEmpty, Scope: ScopeRepo, Target: branchTarget, Severity: SeverityHigh, Status: StatusUnknown, Evidence: evidence, Expected: expectedBypassEmpty, Fix: "fix the doctor read token or GitHub read access and re-run mc doctor"})
 		add(ReportFinding{ID: ProbeForceAndDeletion, Scope: ScopeRepo, Target: branchTarget, Severity: SeverityMedium, Status: StatusUnknown, Evidence: evidence, Expected: expectedForceDeletion, Fix: "fix the doctor read token or GitHub read access and re-run mc doctor"})
+		add(ReportFinding{ID: ProbeLegacyCheck, Scope: ScopeRepo, Target: branchTarget, Severity: SeverityHigh, Status: StatusUnknown, Evidence: evidence, Expected: expectedLegacyCheck, Fix: "fix the doctor read token or GitHub read access and re-run mc doctor"})
+		add(ReportFinding{ID: ProbeBranchCheckScope, Scope: ScopeRepo, Target: branchTarget, Severity: SeverityHigh, Status: StatusUnknown, Evidence: evidence, Expected: expectedBranchCheckScope, Fix: "fix the doctor read token or GitHub read access and re-run mc doctor"})
 	}
 
 	// MC-D-010: mint the existing signer doctor-purpose token for this repo.
@@ -391,6 +396,7 @@ func evaluateScope(org, plan string, planKnown bool, orgErr, repoErr error, rule
 
 type requiredEntry struct {
 	source      string // "ruleset", "branch rules", "branch protection"
+	context     string
 	integration *int64
 }
 
@@ -467,7 +473,7 @@ func evaluateBranch(ctx context.Context, ic *gh.InstallationClient, targetRepo, 
 	out = append(out, f1)
 
 	// Required check entries from effective branch rules, rulesets, and branch protection.
-	var entries []requiredEntry
+	entries := []requiredEntry{}
 	if rulesErr == nil {
 		entries = append(entries, requiredFromRules(branchRules, "branch rules")...)
 	}
@@ -476,30 +482,38 @@ func evaluateBranch(ctx context.Context, ic *gh.InstallationClient, targetRepo, 
 	}
 	if protection != nil && protection.RequiredStatusChecks != nil {
 		for _, c := range protection.RequiredStatusChecks.Checks {
-			if c.Context == "merge-checkers" {
-				entries = append(entries, requiredEntry{source: "branch protection", integration: c.IntegrationID})
-			}
+			entries = append(entries, requiredEntry{source: "branch protection", context: c.Context, integration: c.IntegrationID})
 		}
 	}
+	requiredContext := checkname.ContextFor(branch)
 	mergeEntries := make([]requiredEntry, 0, len(entries))
+	plainEntries := make([]requiredEntry, 0)
 	for _, e := range entries {
 		if e.source == "" {
 			continue
 		}
-		// requiredFromRules only returns merge-checkers entries.
-		mergeEntries = append(mergeEntries, e)
+		if requiredContext != "" && e.context == requiredContext {
+			mergeEntries = append(mergeEntries, e)
+		}
+		if e.context == "merge-checkers" {
+			plainEntries = append(plainEntries, e)
+		}
 	}
 
-	// MC-D-002 required merge-checkers check.
+	// MC-D-002 required per-branch merge-checkers/<branch> check.
 	f2 := ReportFinding{ID: ProbeRequiredCheck, Scope: ScopeRepo, Target: target, Severity: SeverityHigh, Expected: expectedRequiredCheck}
-	if len(mergeEntries) == 0 {
+	if requiredContext == "" {
+		f2.Status = StatusFinding
+		f2.Evidence = "branch name cannot be encoded within the check context length limit"
+		f2.Fix = "rename the branch to a shorter name and run mc enforce for this repository/branch"
+	} else if len(mergeEntries) == 0 {
 		if hasGap {
 			f2.Status = StatusUnknown
 			f2.Evidence = gapEvidence
 			f2.Fix = "fix the read gap and re-run mc doctor"
 		} else {
 			f2.Status = StatusFinding
-			f2.Evidence = "required status check merge-checkers is not configured"
+			f2.Evidence = "required status check " + requiredContext + " is not configured"
 			f2.Fix = "run mc enforce for this repository/branch and apply the generated gh api commands"
 		}
 	} else if hasGap {
@@ -508,17 +522,21 @@ func evaluateBranch(ctx context.Context, ic *gh.InstallationClient, targetRepo, 
 		f2.Fix = "fix the read gap and re-run mc doctor"
 	} else {
 		f2.Status = StatusOK
-		f2.Evidence = fmt.Sprintf("required status check merge-checkers is configured (%d entry/entries)", len(mergeEntries))
+		f2.Evidence = fmt.Sprintf("required status check %s is configured (%d entry/entries)", requiredContext, len(mergeEntries))
 	}
 	out = append(out, f2)
 
 	// MC-D-003 pinned to App integration id. An unpinned entry seen in a
 	// readable source is a definite finding even with a read gap.
 	f3 := ReportFinding{ID: ProbeCheckPinned, Scope: ScopeRepo, Target: target, Severity: SeverityHigh, Expected: expectedCheckPinned}
-	if len(mergeEntries) == 0 {
+	if requiredContext == "" {
 		f3.Status = StatusUnknown
-		f3.Evidence = "not checked: merge-checkers is not required"
-		f3.Fix = "configure the required merge-checkers check first"
+		f3.Evidence = "not checked: branch check context cannot be encoded"
+		f3.Fix = "rename the branch to a shorter name and re-run mc doctor"
+	} else if len(mergeEntries) == 0 {
+		f3.Status = StatusUnknown
+		f3.Evidence = "not checked: " + requiredContext + " is not required"
+		f3.Fix = "configure the required " + requiredContext + " check first"
 	} else if appID <= 0 {
 		f3.Status = StatusUnknown
 		f3.Evidence = "not checked: App integration id is unavailable (set MC_GITHUB_APP_ID)"
@@ -535,7 +553,7 @@ func evaluateBranch(ctx context.Context, ic *gh.InstallationClient, targetRepo, 
 		if !allPinned {
 			sort.Strings(unpinnedSources)
 			f3.Status = StatusFinding
-			f3.Evidence = fmt.Sprintf("merge-checkers is not pinned to App integration id %d (%s)", appID, strings.Join(uniqueStrings(unpinnedSources), ", "))
+			f3.Evidence = fmt.Sprintf("%s is not pinned to App integration id %d (%s)", requiredContext, appID, strings.Join(uniqueStrings(unpinnedSources), ", "))
 			f3.Fix = "run mc enforce to generate the ruleset command pinned to the App integration id"
 		} else if hasGap {
 			f3.Status = StatusUnknown
@@ -543,7 +561,7 @@ func evaluateBranch(ctx context.Context, ic *gh.InstallationClient, targetRepo, 
 			f3.Fix = "fix the read gap and re-run mc doctor"
 		} else {
 			f3.Status = StatusOK
-			f3.Evidence = fmt.Sprintf("merge-checkers is pinned to App integration id %d", appID)
+			f3.Evidence = fmt.Sprintf("%s is pinned to App integration id %d", requiredContext, appID)
 		}
 	}
 	out = append(out, f3)
@@ -647,6 +665,59 @@ func evaluateBranch(ctx context.Context, ic *gh.InstallationClient, targetRepo, 
 		f5.Fix = "run mc enforce to generate the ruleset command with non_fast_forward and deletion rules"
 	}
 	out = append(out, f5)
+
+	// MC-D-013 old plain merge-checkers name is still required.
+	f6 := ReportFinding{ID: ProbeLegacyCheck, Scope: ScopeRepo, Target: target, Severity: SeverityHigh, Expected: expectedLegacyCheck}
+	if len(plainEntries) > 0 {
+		f6.Status = StatusFinding
+		f6.Evidence = fmt.Sprintf("legacy plain required status check merge-checkers is still required (%d entry/entries)", len(plainEntries))
+		f6.Fix = "run mc enforce for this repository/branch and apply the generated commands to drop the plain check from the old merge-checkers ruleset"
+	} else if hasGap {
+		f6.Status = StatusUnknown
+		f6.Evidence = gapEvidence
+		f6.Fix = "fix the read gap and re-run mc doctor"
+	} else {
+		f6.Status = StatusOK
+		f6.Evidence = "legacy plain merge-checkers check is not required"
+	}
+	out = append(out, f6)
+
+	// MC-D-014 a ruleset covers more than one branch but requires one branch's
+	// per-base check name (or requires another branch's check by mismatch).
+	f7 := ReportFinding{ID: ProbeBranchCheckScope, Scope: ScopeRepo, Target: target, Severity: SeverityHigh, Expected: expectedBranchCheckScope}
+	violations := []string{}
+	for _, rs := range matching {
+		contexts := rulesetGateContexts(rs)
+		if len(contexts) == 0 {
+			continue
+		}
+		multi := rulesetCoversMultipleBranches(rs)
+		for _, c := range contexts {
+			if !strings.HasPrefix(c, checkname.Prefix+"/") {
+				continue
+			}
+			if (multi && requiredContext != "" && c == requiredContext) || (requiredContext != "" && c != requiredContext) {
+				violations = append(violations, fmt.Sprintf("ruleset %s requires %s for branch %s", rs.Name, c, branch))
+			}
+		}
+	}
+	if len(violations) > 0 {
+		f7.Status = StatusFinding
+		f7.Evidence = strings.Join(uniqueStrings(violations), "; ")
+		f7.Fix = "run mc enforce for this repository/branch and apply the generated commands (one ruleset per branch with exact refs and that branch's own check)"
+	} else if hasGap || rulesetsErr != nil {
+		f7.Status = StatusUnknown
+		if hasGap {
+			f7.Evidence = gapEvidence
+		} else {
+			f7.Evidence = "applicable rulesets unavailable (" + readGapReason(rulesetsErr) + ")"
+		}
+		f7.Fix = "fix the read gap and re-run mc doctor"
+	} else {
+		f7.Status = StatusOK
+		f7.Evidence = "no ruleset requires another branch's check"
+	}
+	out = append(out, f7)
 	return out
 }
 
@@ -657,17 +728,46 @@ func requiredFromRules(rules []gh.Rule, source string) []requiredEntry {
 			continue
 		}
 		for _, c := range r.RequiredChecks.Checks {
-			if c.Context == "merge-checkers" {
-				var id *int64
-				if c.IntegrationID != nil {
-					v := *c.IntegrationID
-					id = &v
-				}
-				out = append(out, requiredEntry{source: source, integration: id})
+			var id *int64
+			if c.IntegrationID != nil {
+				v := *c.IntegrationID
+				id = &v
+			}
+			out = append(out, requiredEntry{source: source, context: c.Context, integration: id})
+		}
+	}
+	return out
+}
+
+func rulesetGateContexts(rs gh.Ruleset) []string {
+	out := []string{}
+	for _, r := range rs.Rules {
+		if r.Type != "required_status_checks" || r.RequiredChecks == nil {
+			continue
+		}
+		for _, c := range r.RequiredChecks.Checks {
+			if c.Context == "merge-checkers" || strings.HasPrefix(c.Context, checkname.Prefix+"/") {
+				out = append(out, c.Context)
 			}
 		}
 	}
 	return out
+}
+
+func rulesetCoversMultipleBranches(rs gh.Ruleset) bool {
+	if rs.Conditions.RefName == nil {
+		return false
+	}
+	multi := false
+	count := 0
+	for _, p := range rs.Conditions.RefName.Include {
+		if strings.ContainsAny(p, "*?") || p == "~ALL" {
+			multi = true
+			break
+		}
+		count++
+	}
+	return multi || count > 1
 }
 
 func uniqueStrings(in []string) []string {

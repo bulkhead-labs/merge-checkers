@@ -206,10 +206,28 @@ func validKey(k Key) bool {
 	if !utf8.ValidString(k.Org) || !utf8.ValidString(k.Repo) {
 		return false
 	}
+	if len(k.Org) > 255 || len(k.Repo) > 255 {
+		return false
+	}
 	if !isLowerHexLen(k.Head, 40, 64) || !isLowerHexLen(k.Base, 40, 64) {
 		return false
 	}
+	if !validBaseRef(k.BaseRef) {
+		return false
+	}
 	return isLowerHexLen(k.PolicyHash, 64)
+}
+
+func validBaseRef(baseRef string) bool {
+	if baseRef == "" || len(baseRef) > 1024 || !utf8.ValidString(baseRef) {
+		return false
+	}
+	for _, r := range baseRef {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func isLowerHexLen(s string, allowed ...int) bool {

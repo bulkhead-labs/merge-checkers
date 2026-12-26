@@ -150,6 +150,7 @@ func TestS_59_1_HTTPGetPRContentVerifiedAccessAndFailures(t *testing.T) {
 			Entries: []facts.SnapshotEntry{{Status: "modified", Path: "docs/readme.md"}},
 			Links:   []facts.SnapshotLink{}, Complete: true,
 			Initiators: []int64{101}, InitiatorsComplete: true,
+			BaseRef: "main",
 		},
 	})
 	resp, data = doReq(t, ctx, srv.URL, reqOpts{method: http.MethodGet, path: "/v1/prs/acme/app/5/content", headers: map[string]string{"Authorization": "Bearer " + readToken}})

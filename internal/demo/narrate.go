@@ -2,6 +2,7 @@ package demo
 
 import (
 	"fmt"
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"io"
 	"sort"
 	"strings"
@@ -129,9 +130,9 @@ func trailDetail(ev apigen.EventRecord) string {
 	}
 }
 
-// CheckRun prints the merge-checkers check run conclusion and external id.
+// CheckRun prints the per-base merge-checkers check run conclusion and external id.
 func (n *Narrator) CheckRun(head, status, conclusion, externalID string) {
-	n.Detail("Check run merge-checkers for head %s: %s/%s external_id=%s", ShortSHA(head), status, conclusion, externalID)
+	n.Detail("Check run %s for head %s: %s/%s external_id=%s", checkname.ContextFor("main"), ShortSHA(head), status, conclusion, externalID)
 }
 
 // MergeRefused prints a refused merge and the unchanged main commit.

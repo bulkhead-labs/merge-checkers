@@ -30,6 +30,7 @@ func makeRelease(t *testing.T, k engine.Key, id string) engine.Release {
 		PR:         1,
 		Head:       k.Head,
 		Base:       k.Base,
+		BaseRef:    k.BaseRef,
 		Decision:   id,
 		PolicyHash: k.PolicyHash,
 		Nonce:      "nonce-1",
@@ -101,7 +102,7 @@ func TestS_49_2_SignerUsesSnapshotInitiatorsComplete(t *testing.T) {
 		t.Fatalf("complete snapshot conclusion = %q, want success (reasons %v)", resp.Conclusion, resp.Reasons)
 	}
 	run := env.latestRun(env.head)
-	if run.GetConclusion() != "success" || run.GetOutput().GetTitle() != "Released" {
+	if run.GetConclusion() != "success" || !titleMatches(run.GetOutput().GetTitle(), "Released") {
 		t.Errorf("complete snapshot check run = %s/%s, want success/Released", run.GetConclusion(), run.GetOutput().GetTitle())
 	}
 	settled := env.signerSettledFacts()
@@ -123,7 +124,7 @@ func TestS_49_2_SignerUsesSnapshotInitiatorsComplete(t *testing.T) {
 		t.Fatalf("incomplete snapshot conclusion = %q, want failure (reasons %v)", resp.Conclusion, resp.Reasons)
 	}
 	run = env.latestRun(env.head)
-	if run.GetConclusion() != "failure" || run.GetOutput().GetTitle() != "Held" {
+	if run.GetConclusion() != "failure" || !titleMatches(run.GetOutput().GetTitle(), "Held") {
 		t.Errorf("incomplete snapshot check run = %s/%s, want failure/Held", run.GetConclusion(), run.GetOutput().GetTitle())
 	}
 	settled = env.signerSettledFacts()
@@ -139,6 +140,7 @@ func TestS_49_2_NewSubjectCopiesInitiatorsAndComplete(t *testing.T) {
 		Repo:       "app",
 		Head:       strings.Repeat("a", 40),
 		Base:       strings.Repeat("b", 40),
+		BaseRef:    "main",
 		PolicyHash: strings.Repeat("c", 64),
 	}
 	for _, complete := range []bool{true, false} {

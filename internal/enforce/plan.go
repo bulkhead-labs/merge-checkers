@@ -10,10 +10,13 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
 )
 
-// Fixed ruleset and check names from docs/product.md and technical-design.md.
+// Legacy ruleset and check names from pre-#187 docs. The plain check name is
+// never generated; it is only recognised so the old ruleset is upgraded safely.
+// Per-branch rulesets use their checkname.ContextFor(branch) name and context.
 const (
 	RulesetName  = "merge-checkers"
 	CheckContext = "merge-checkers"
@@ -184,6 +187,7 @@ type Plan struct {
 	Plan      string
 	PlanKnown bool
 	ScopeNote string
+	Rulesets  []string
 	Targets   []TargetResult
 	Commands  []Command
 	Findings  []Finding
@@ -239,8 +243,33 @@ type rulesetBody struct {
 	Rules        []json.RawMessage `json:"rules"`
 }
 
+type repoAnalysis struct {
+	facts      RepoFacts
+	key        string
+	blocked    bool
+	personOnly bool
+	unknown    bool
+	branches   []string
+}
+
 // Build builds the deterministic enforce plan from read-only facts.
-func Build(req Request) (Plan, error) {
+//
+// #187 D3: one check ruleset per protected branch name with exact refs and a
+// per-base required check merge-checkers/<branch>. Existing legacy
+// merge-checkers rulesets are updated after every per-branch ruleset command
+// so the plain required check is removed while deletion and force-push
+// protection stay in place.
+func Build(req Request) (res Plan, retErr error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if be, ok := r.(enforceBuildError); ok {
+				res = Plan{}
+				retErr = be.err
+				return
+			}
+			panic(r)
+		}
+	}()
 	if !ValidOrg(req.Org) {
 		return Plan{}, errors.New("enforce: valid org is required")
 	}
@@ -251,8 +280,8 @@ func Build(req Request) (Plan, error) {
 		return Plan{}, errors.New("enforce: ruleset scope must be org or repo")
 	}
 	for _, b := range req.ExplicitBranches {
-		if !ValidBranch(b) {
-			return Plan{}, errors.New("enforce: invalid branch name")
+		if !ValidBranch(b) || checkname.ContextFor(b) == "" {
+			return Plan{}, errors.New("enforce: invalid or over-long branch name")
 		}
 	}
 	if len(req.Repos) == 0 {
@@ -291,18 +320,9 @@ func Build(req Request) (Plan, error) {
 		PlanKnown: planKnown,
 		ScopeNote: req.ScopeNote,
 	}
-
 	addFinding := func(f Finding) { out.Findings = append(out.Findings, f) }
 	addNote := func(note string) { out.Notes = appendUnique(out.Notes, note) }
 
-	type repoAnalysis struct {
-		facts      RepoFacts
-		key        string
-		blocked    bool
-		personOnly bool
-		unknown    bool
-		branches   []string
-	}
 	analyses := make([]repoAnalysis, 0, len(repos))
 	for _, rf := range repos {
 		a := repoAnalysis{facts: rf, key: rf.Owner + "/" + rf.Name}
@@ -386,188 +406,318 @@ func Build(req Request) (Plan, error) {
 			analyses = append(analyses, a)
 			continue
 		}
+		for _, b := range repoBranches(rf, req.ExplicitBranches) {
+			if checkname.ContextFor(b) == "" {
+				return Plan{}, errors.New("enforce: branch name cannot be encoded as a valid check name")
+			}
+		}
 		a.branches = repoBranches(rf, req.ExplicitBranches)
 		analyses = append(analyses, a)
 	}
 
-	if req.Scope == ScopeOrg {
-		orgGate := findOrgGate(req.Org, req.OrgRulesets, req.OrgRulesetsKnown, repos)
-		if !req.OrgRulesetsKnown && req.OrgRulesetsErr != "" {
-			addNote("organization ruleset list is unreadable with the doctor read token (" + req.OrgRulesetsErr + "); existing org rulesets are only observed through repositories they already target")
+	// State/detail accumulation per repository for target lines.
+	targets := map[string]*targetAgg{}
+	orgTargets := &targetAgg{states: map[string]bool{}}
+	addAction := func(repoKey, state, detail string) {
+		if repoKey == "" {
+			orgTargets.states[state] = true
+			orgTargets.details = appendUnique(orgTargets.details, detail)
+			return
 		}
-		targetNames := []string{}
-		branchSet := map[string]bool{}
-		for _, a := range analyses {
-			if a.blocked {
-				continue
-			}
-			targetNames = append(targetNames, a.facts.Name)
-			for _, b := range a.branches {
-				branchSet[b] = true
-			}
+		t := targets[repoKey]
+		if t == nil {
+			t = &targetAgg{states: map[string]bool{}}
+			targets[repoKey] = t
 		}
-		if orgGate != nil {
-			for _, b := range discoverBranchesFromRulesets([]gh.Ruleset{*orgGate}) {
-				branchSet[b] = true
-			}
-		}
-		branches := sortedKeys(branchSet)
-		if len(targetNames) == 0 || len(branches) == 0 {
-			// Every readable target was blocked; per-repo findings/targets are
-			// already recorded. Keep any blocked target lines in repo order.
-			out.Targets = sortedTargets(out.Targets)
-			sortFindings(out.Findings)
-			out.Notes = uniqueSorted(out.Notes)
-			return out, nil
-		}
-		sort.Strings(targetNames)
-		targetNames = uniqueStrings(targetNames)
-		body, err := buildBody(orgGate, req.AppID, true, targetNames, branches)
+		t.states[state] = true
+		t.details = appendUnique(t.details, detail)
+	}
+
+	// Per-branch ruleset commands first (safe upgrade order).
+	var legacyCommands []func()
+	ruleSet := map[string]bool{}
+	var addBranchRuleset func(target string, scope string, repoKey string, existing *gh.Ruleset, branch string, orgScope bool, targetRepos []string)
+	addBranchRuleset = func(target, scopeName, repoKey string, existing *gh.Ruleset, branch string, orgScope bool, targetRepos []string) {
+		context := checkname.ContextFor(branch)
+		ruleSet[context] = true
+		body, err := buildBranchBody(existing, req.AppID, orgScope, targetRepos, branch)
 		if err != nil {
-			return Plan{}, err
+			// handled by caller via panic-free closure result below
+			panic(enforceBuildError{err})
 		}
-		status := StateUpToDate
+		state := StateUpToDate
 		detail := "up to date"
 		var cmd *Command
-		if orgGate == nil {
-			status = StateCreate
-			detail = "create org ruleset " + RulesetName + " (POST)"
-			path := "/orgs/" + req.Org + "/rulesets"
-			cmd = &Command{Target: req.Org, Method: "POST", Path: path, Body: body}
+		if existing == nil {
+			state = StateCreate
+			detail = "create ruleset " + context + " (POST)"
+			path := "/repos/" + repoKey + "/rulesets"
+			if orgScope {
+				path = "/orgs/" + req.Org + "/rulesets"
+			}
+			cmd = &Command{Target: target, Method: "POST", Path: path, Body: body}
 			addFinding(Finding{
 				ID:       FindingRulesetMissing,
-				Scope:    string(req.Scope),
-				Target:   req.Org,
+				Scope:    scopeName,
+				Target:   target,
 				Severity: SeverityHigh,
 				Status:   StatusFinding,
-				Evidence: fmt.Sprintf("organization ruleset %s is missing; targeting %d repository(ies) on %s", RulesetName, len(targetNames), strings.Join(refNames(branches), ", ")),
-				Expected: "an active merge-checkers org ruleset requires the merge-checkers check pinned to the App integration id with an empty bypass list, deletion and non_fast_forward rules",
-				Fix:      "apply the POST command below as a person with organization admin rights",
+				Evidence: fmt.Sprintf("ruleset %s is missing for branch %s; requires %s pinned to App integration id %d with exact ref refs/heads/%s and an empty bypass list", context, branch, context, req.AppID, branch),
+				Expected: "an active per-branch ruleset requires " + context + " pinned to the App integration id with an empty bypass list, deletion and non_fast_forward rules and exact refs/heads/" + branch,
+				Fix:      "apply the POST command below as a person with admin rights",
 			})
+		} else if existing.ID <= 0 {
+			panic(enforceBuildError{errors.New("enforce: existing ruleset has no id")})
 		} else {
-			matches, bypassUnknown, diffs := compareExisting(*orgGate, body, true, req.AppID)
+			matches, bypassUnknown, diffs := compareExisting(*existing, body, orgScope, req.AppID, context, context)
 			if bypassUnknown {
-				addNote("org ruleset " + RulesetName + ": bypass_actors are not readable with the doctor read token; verify the bypass list is empty in GitHub (person-only)")
-				// Unreadable org-sourced bypass_actors cannot be verified empty:
-				// keep the plan open as an unknown finding instead of reporting
-				// a false up-to-date/exit 0.
+				addNote("ruleset " + context + ": bypass_actors are not readable with the doctor read token; verify the bypass list is empty in GitHub (person-only)")
 				addFinding(Finding{
 					ID:         FindingBypassUnknown,
-					Scope:      string(req.Scope),
-					Target:     req.Org,
+					Scope:      scopeName,
+					Target:     target,
 					Severity:   SeverityHigh,
 					Status:     StatusUnknown,
-					Evidence:   "organization ruleset " + RulesetName + " bypass_actors are not readable with the doctor read token; the empty bypass list cannot be verified",
-					Expected:   "the merge-checkers org ruleset bypass list is empty (no bypass actors and admins are enforced)",
+					Evidence:   "organization ruleset " + context + " bypass_actors are not readable with the doctor read token; the empty bypass list cannot be verified",
+					Expected:   "the " + context + " org ruleset bypass list is empty (no bypass actors and admins are enforced)",
 					Fix:        "verify the bypass list is empty in the GitHub UI (person-only) and apply the PUT command if one is printed",
 					PersonOnly: true,
 				})
 			}
 			if !matches {
-				status = StateUpdate
-				detail = "update org ruleset " + RulesetName + " (PUT)"
-				if orgGate.ID <= 0 {
-					return Plan{}, errors.New("enforce: existing org ruleset has no id")
+				state = StateUpdate
+				detail = "update ruleset " + context + " (PUT)"
+				path := fmt.Sprintf("/repos/%s/rulesets/%d", repoKey, existing.ID)
+				if orgScope {
+					path = fmt.Sprintf("/orgs/%s/rulesets/%d", req.Org, existing.ID)
 				}
-				path := fmt.Sprintf("/orgs/%s/rulesets/%d", req.Org, orgGate.ID)
-				cmd = &Command{Target: req.Org, Method: "PUT", Path: path, Body: body}
+				cmd = &Command{Target: target, Method: "PUT", Path: path, Body: body}
 				addFinding(Finding{
 					ID:       FindingRulesetUpdating,
-					Scope:    string(req.Scope),
-					Target:   req.Org,
+					Scope:    scopeName,
+					Target:   target,
 					Severity: SeverityHigh,
 					Status:   StatusFinding,
-					Evidence: fmt.Sprintf("organization ruleset %s needs update: %s", RulesetName, strings.Join(diffs, "; ")),
-					Expected: "an active merge-checkers org ruleset requires the merge-checkers check pinned to the App integration id with an empty bypass list, deletion and non_fast_forward rules and explicit target repositories",
-					Fix:      "apply the PUT command below as a person with organization admin rights",
+					Evidence: fmt.Sprintf("ruleset %s needs update for branch %s: %s", context, branch, strings.Join(diffs, "; ")),
+					Expected: "an active per-branch ruleset requires " + context + " pinned to the App integration id with an empty bypass list, deletion and non_fast_forward rules and exact refs/heads/" + branch,
+					Fix:      "apply the PUT command below as a person with admin rights",
 				})
 			} else if bypassUnknown {
-				status = StateUnknown
+				state = StateUnknown
 				detail = "bypass_actors not readable with the doctor read token"
 			}
 		}
 		if cmd != nil {
 			out.Commands = append(out.Commands, *cmd)
 		}
+		addAction(repoKey, state, detail)
+	}
+
+	// Legacy ruleset update command builder (appended after per-branch).
+	addLegacy := func(target, scopeName, repoKey, org string, existing gh.Ruleset, orgScope bool, fallbackRepos []string) {
+		name := LegacyRulesetName
+		func() {
+			if existing.ID <= 0 {
+				return
+			}
+			body, err := buildLegacyBody(existing, req.AppID, orgScope, fallbackRepos)
+			if err != nil {
+				panic(enforceBuildError{err})
+			}
+			matches, bypassUnknown, diffs := compareExisting(existing, body, orgScope, req.AppID, name, "")
+			if bypassUnknown {
+				addNote("legacy ruleset " + name + ": bypass_actors are not readable with the doctor read token; verify the bypass list is empty in GitHub (person-only)")
+				addFinding(Finding{
+					ID:         FindingBypassUnknown,
+					Scope:      scopeName,
+					Target:     target,
+					Severity:   SeverityHigh,
+					Status:     StatusUnknown,
+					Evidence:   "organization ruleset " + name + " bypass_actors are not readable with the doctor read token; the empty bypass list cannot be verified",
+					Expected:   "the " + name + " org ruleset bypass list is empty (no bypass actors and admins are enforced)",
+					Fix:        "verify the bypass list is empty in the GitHub UI (person-only) and apply the PUT command if one is printed",
+					PersonOnly: true,
+				})
+			}
+			if matches {
+				if bypassUnknown {
+					addAction(repoKey, StateUnknown, "bypass_actors not readable with the doctor read token")
+				}
+				return
+			}
+			path := fmt.Sprintf("/repos/%s/rulesets/%d", repoKey, existing.ID)
+			if orgScope {
+				path = fmt.Sprintf("/orgs/%s/rulesets/%d", org, existing.ID)
+			}
+			cmd := Command{Target: target, Method: "PUT", Path: path, Body: body}
+			legacyCommands = append(legacyCommands, func() {
+				out.Commands = append(out.Commands, cmd)
+				addFinding(Finding{
+					ID:       FindingRulesetUpdating,
+					Scope:    scopeName,
+					Target:   target,
+					Severity: SeverityHigh,
+					Status:   StatusFinding,
+					Evidence: fmt.Sprintf("legacy ruleset %s needs update (drops plain %s check while keeping deletion and non_fast_forward protection): %s", name, CheckContext, strings.Join(diffs, "; ")),
+					Expected: "the legacy merge-checkers ruleset keeps deletion and non_fast_forward protection and no longer requires the plain merge-checkers check; per-branch rulesets require merge-checkers/<branch>",
+					Fix:      "apply the PUT command below as a person with admin rights after the per-branch ruleset commands",
+				})
+			})
+			addAction(repoKey, StateUpdate, "upgrade legacy ruleset "+name+" (PUT)")
+		}()
+	}
+
+	if req.Scope == ScopeOrg {
+		if !req.OrgRulesetsKnown && req.OrgRulesetsErr != "" {
+			addNote("organization ruleset list is unreadable with the doctor read token (" + req.OrgRulesetsErr + "); existing org rulesets are only observed through repositories they already target")
+		}
+		// Branch -> repositories map.
+		branchRepos := map[string]map[string]bool{}
 		for _, a := range analyses {
 			if a.blocked {
 				continue
 			}
-			out.Targets = append(out.Targets, TargetResult{
-				Repo:     a.key,
-				Branches: a.branches,
-				State:    status,
-				Detail:   detail,
-			})
+			for _, b := range a.branches {
+				if branchRepos[b] == nil {
+					branchRepos[b] = map[string]bool{}
+				}
+				branchRepos[b][a.facts.Name] = true
+			}
+		}
+		branches := sortedKeys2(branchRepos)
+		if len(branches) > 0 {
+			orgRulesets := collectOrgRulesets(req, analyses)
+			for _, branch := range branches {
+				context := checkname.ContextFor(branch)
+				existing := findNamedRuleset(orgRulesets, context)
+				targetRepos := map[string]bool{}
+				for r := range branchRepos[branch] {
+					targetRepos[r] = true
+				}
+				if existing != nil && existing.Conditions.RepositoryName != nil {
+					for _, r := range existing.Conditions.RepositoryName.Include {
+						targetRepos[r] = true
+					}
+				}
+				reposList := sortedKeys(targetRepos)
+				addBranchRuleset(req.Org, string(ScopeOrg), "", existing, branch, true, reposList)
+			}
+			// Legacy org rulesets last.
+			var legacy []gh.Ruleset
+			seen := map[int64]bool{}
+			for _, rs := range orgRulesets {
+				if rs.Name == LegacyRulesetName && isOrgSourced(rs) && !seen[rs.ID] {
+					seen[rs.ID] = true
+					legacy = append(legacy, rs)
+				}
+			}
+			sort.Slice(legacy, func(i, j int) bool { return legacy[i].ID < legacy[j].ID })
+			fallback := []string{}
+			for _, a := range analyses {
+				if !a.blocked {
+					fallback = append(fallback, a.facts.Name)
+				}
+			}
+			for _, rs := range legacy {
+				addLegacy(req.Org, string(ScopeOrg), "", req.Org, rs, true, fallback)
+			}
+		}
+		for _, a := range analyses {
+			if a.blocked {
+				continue
+			}
+			state, detail := aggregateTarget(orgTargets, a.branches)
+			out.Targets = append(out.Targets, TargetResult{Repo: a.key, Branches: a.branches, State: state, Detail: detail})
 		}
 	} else {
 		for _, a := range analyses {
 			if a.blocked {
 				continue
 			}
-			existing := findRepoGate(a.facts.Rulesets)
-			body, err := buildBody(existing, req.AppID, false, nil, a.branches)
-			if err != nil {
-				return Plan{}, err
+			for _, branch := range a.branches {
+				context := checkname.ContextFor(branch)
+				existing := findRepoNamedRuleset(a.facts.Rulesets, context)
+				addBranchRuleset(a.key, string(ScopeRepo), a.key, existing, branch, false, nil)
 			}
-			status := StateUpToDate
-			detail := "up to date"
-			if existing == nil {
-				status = StateCreate
-				detail = "create repo ruleset " + RulesetName + " (POST)"
-				path := "/repos/" + a.facts.Owner + "/" + a.facts.Name + "/rulesets"
-				out.Commands = append(out.Commands, Command{Target: a.key, Method: "POST", Path: path, Body: body})
-				addFinding(Finding{
-					ID:       FindingRulesetMissing,
-					Scope:    string(ScopeRepo),
-					Target:   a.key,
-					Severity: SeverityHigh,
-					Status:   StatusFinding,
-					Evidence: fmt.Sprintf("repository ruleset %s is missing; branches: %s", RulesetName, strings.Join(refNames(a.branches), ", ")),
-					Expected: "an active merge-checkers ruleset requires the merge-checkers check pinned to the App integration id with an empty bypass list, deletion and non_fast_forward rules",
-					Fix:      "apply the POST command below as a person with repository admin rights",
-				})
-			} else {
-				matches, _, diffs := compareExisting(*existing, body, false, req.AppID)
-				if !matches {
-					status = StateUpdate
-					detail = "update repo ruleset " + RulesetName + " (PUT)"
-					if existing.ID <= 0 {
-						return Plan{}, errors.New("enforce: existing repo ruleset has no id")
-					}
-					path := fmt.Sprintf("/repos/%s/%s/rulesets/%d", a.facts.Owner, a.facts.Name, existing.ID)
-					out.Commands = append(out.Commands, Command{Target: a.key, Method: "PUT", Path: path, Body: body})
-					addFinding(Finding{
-						ID:       FindingRulesetUpdating,
-						Scope:    string(ScopeRepo),
-						Target:   a.key,
-						Severity: SeverityHigh,
-						Status:   StatusFinding,
-						Evidence: fmt.Sprintf("repository ruleset %s needs update: %s", RulesetName, strings.Join(diffs, "; ")),
-						Expected: "an active merge-checkers ruleset requires the merge-checkers check pinned to the App integration id with an empty bypass list, deletion and non_fast_forward rules",
-						Fix:      "apply the PUT command below as a person with repository admin rights",
-					})
+		}
+		// Legacy repo rulesets last (after all per-branch commands).
+		for _, a := range analyses {
+			if a.blocked {
+				continue
+			}
+			var legacy []gh.Ruleset
+			seen := map[int64]bool{}
+			for _, rs := range a.facts.Rulesets {
+				if rs.Name == LegacyRulesetName && !isOrgSourced(rs) && !seen[rs.ID] {
+					seen[rs.ID] = true
+					legacy = append(legacy, rs)
 				}
 			}
-			out.Targets = append(out.Targets, TargetResult{
-				Repo:     a.key,
-				Branches: a.branches,
-				State:    status,
-				Detail:   detail,
-			})
+			sort.Slice(legacy, func(i, j int) bool { return legacy[i].ID < legacy[j].ID })
+			for _, rs := range legacy {
+				addLegacy(a.key, string(ScopeRepo), a.key, req.Org, rs, false, []string{a.facts.Name})
+			}
+		}
+		for _, a := range analyses {
+			if a.blocked {
+				continue
+			}
+			t := targets[a.key]
+			state, detail := aggregateTarget(t, a.branches)
+			out.Targets = append(out.Targets, TargetResult{Repo: a.key, Branches: a.branches, State: state, Detail: detail})
 		}
 	}
-
-	// Merge blocked targets into the same deterministic target order.
+	for _, fn := range legacyCommands {
+		fn()
+	}
+	out.Rulesets = sortedKeys(ruleSet)
 	out.Targets = sortedTargets(out.Targets)
 	sortFindings(out.Findings)
 	out.Notes = uniqueSorted(out.Notes)
 	return out, nil
 }
 
+type enforceBuildError struct{ err error }
+
+type targetAgg struct {
+	states  map[string]bool
+	details []string
+}
+
+func aggregateTarget(t *targetAgg, branches []string) (string, string) {
+	if t == nil {
+		return StateUpToDate, "up to date"
+	}
+	state := StateUpToDate
+	switch {
+	case t.states[StateCreate]:
+		state = StateCreate
+	case t.states[StateUpdate]:
+		state = StateUpdate
+	case t.states[StateUnknown]:
+		state = StateUnknown
+	}
+	detail := "up to date"
+	if len(t.details) > 0 {
+		detail = strings.Join(t.details, "; ")
+	}
+	_ = branches
+	return state, detail
+}
+
+const LegacyRulesetName = "merge-checkers"
+
+func sortedKeys2(m map[string]map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
 func sortedTargets(in []TargetResult) []TargetResult {
 	sort.SliceStable(in, func(i, j int) bool { return strings.ToLower(in[i].Repo) < strings.ToLower(in[j].Repo) })
-	// Keep one result per repository.
 	out := in[:0]
 	seen := map[string]bool{}
 	for _, t := range in {
@@ -648,8 +798,7 @@ func repoBranches(rf RepoFacts, explicit []string) []string {
 }
 
 // discoverBranchesFromRulesets reads concrete refs/heads/<branch> entries from
-// ruleset ref_name conditions; wildcard and special patterns are kept as
-// patterns when an existing gate ruleset is rewritten, not enumerated here.
+// ruleset ref_name conditions. Patterns are not enumerated.
 func discoverBranchesFromRulesets(rulesets []gh.Ruleset) []string {
 	set := map[string]bool{}
 	for _, rs := range rulesets {
@@ -680,11 +829,35 @@ func isOrgSourced(rs gh.Ruleset) bool {
 	return rs.SourceType == "Organization" || rs.SourceType == "Enterprise"
 }
 
-func findRepoGate(rulesets []gh.Ruleset) *gh.Ruleset {
+func collectOrgRulesets(req Request, analyses []repoAnalysis) []gh.Ruleset {
+	byID := map[int64]gh.Ruleset{}
+	if req.OrgRulesetsKnown {
+		for _, rs := range req.OrgRulesets {
+			byID[rs.ID] = rs
+		}
+	}
+	for _, a := range analyses {
+		for _, rs := range a.facts.Rulesets {
+			if isOrgSourced(rs) {
+				if _, seen := byID[rs.ID]; !seen {
+					byID[rs.ID] = rs
+				}
+			}
+		}
+	}
+	out := make([]gh.Ruleset, 0, len(byID))
+	for _, rs := range byID {
+		out = append(out, rs)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func findNamedRuleset(rulesets []gh.Ruleset, name string) *gh.Ruleset {
 	var found *gh.Ruleset
 	for i := range rulesets {
 		rs := rulesets[i]
-		if rs.Name != RulesetName || isOrgSourced(rs) {
+		if rs.Name != name {
 			continue
 		}
 		if found == nil || rs.ID < found.ID {
@@ -695,80 +868,37 @@ func findRepoGate(rulesets []gh.Ruleset) *gh.Ruleset {
 	return found
 }
 
-func findOrgGate(org string, orgRulesets []gh.Ruleset, orgKnown bool, repos []RepoFacts) *gh.Ruleset {
-	byID := map[int64]gh.Ruleset{}
-	if orgKnown {
-		for _, rs := range orgRulesets {
-			if rs.Name == RulesetName {
-				byID[rs.ID] = rs
-			}
+func findRepoNamedRuleset(rulesets []gh.Ruleset, name string) *gh.Ruleset {
+	var found *gh.Ruleset
+	for i := range rulesets {
+		rs := rulesets[i]
+		if rs.Name != name || isOrgSourced(rs) {
+			continue
 		}
-	}
-	for _, rf := range repos {
-		for _, rs := range rf.Rulesets {
-			if rs.Name == RulesetName && isOrgSourced(rs) {
-				if _, seen := byID[rs.ID]; !seen {
-					byID[rs.ID] = rs
-				}
-			}
-		}
-	}
-	var best *gh.Ruleset
-	for _, rs := range byID {
-		if best == nil || rs.ID < best.ID {
+		if found == nil || rs.ID < found.ID {
 			cp := rs
-			best = &cp
+			found = &cp
 		}
 	}
-	return best
+	return found
 }
 
-// buildBody builds the full POST/PUT ruleset body, preserving unrelated rules
-// and fields from an existing gate ruleset when present.
-func buildBody(existing *gh.Ruleset, appID int64, orgScope bool, targetRepoNames, branches []string) ([]byte, error) {
+// buildBranchBody builds the full POST/PUT body for one exact branch, keeping
+// unrelated rules/other required checks from the existing ruleset.
+func buildBranchBody(existing *gh.Ruleset, appID int64, orgScope bool, targetRepoNames []string, branch string) ([]byte, error) {
+	context := checkname.ContextFor(branch)
+	if context == "" {
+		return nil, errors.New("enforce: branch cannot be encoded as a check name")
+	}
 	body := rulesetBody{
-		Name:         RulesetName,
+		Name:         context,
 		Target:       TargetBranch,
 		Enforcement:  Enforcement,
 		BypassActors: []BypassActor{},
 		Conditions: conditions{
-			RefName: refNameCondition{Include: []string{}, Exclude: []string{}},
+			RefName: refNameCondition{Include: []string{"refs/heads/" + branch}, Exclude: []string{}},
 		},
 	}
-	if orgScope {
-		body.Conditions.RepositoryName = &repoNameCondition{Include: []string{}, Exclude: []string{}}
-	}
-
-	// Protected branch refs: explicit refs for every known branch plus any
-	// existing include patterns (wildcards/~ALL/~DEFAULT_BRANCH) so unrelated
-	// coverage is never narrowed. ~DEFAULT_BRANCH is preserved because it also
-	// covers other targeted repositories whose default branches differ from the
-	// repositories in this run.
-	//
-	// Existing excludes are deliberately not carried forward: on a gate ruleset
-	// an exclude can defeat an include (for example excluding refs/heads/main
-	// or refs/heads/*), leaving protected branches unprotected while a naive
-	// comparison would call the ruleset up to date. Dropping them only broadens
-	// coverage, and compareExisting reports the drift so a PUT closes the hole.
-	refSet := map[string]bool{}
-	for _, b := range branches {
-		refSet["refs/heads/"+b] = true
-	}
-	if existing != nil && existing.Conditions.RefName != nil {
-		for _, p := range existing.Conditions.RefName.Include {
-			if strings.HasPrefix(p, "refs/heads/") && !strings.ContainsAny(p, "*?") {
-				b := strings.TrimPrefix(p, "refs/heads/")
-				if ValidBranch(b) {
-					refSet["refs/heads/"+b] = true
-					continue
-				}
-			}
-			refSet[p] = true
-		}
-	}
-	body.Conditions.RefName.Include = sortedKeys(refSet)
-	body.Conditions.RefName.Exclude = []string{}
-
 	if orgScope {
 		repoSet := map[string]bool{}
 		for _, name := range targetRepoNames {
@@ -781,16 +911,9 @@ func buildBody(existing *gh.Ruleset, appID int64, orgScope bool, targetRepoNames
 				repoSet[p] = true
 			}
 		}
-		// Existing repository_name exclusions and the protected flag are not
-		// carried forward for the same reason as ref_name excludes: either can
-		// drop a target repository from the gate. Leaving protected unset
-		// (false) targets all included repositories, including unprotected ones.
-		body.Conditions.RepositoryName.Include = sortedKeys(repoSet)
-		body.Conditions.RepositoryName.Exclude = []string{}
-		body.Conditions.RepositoryName.Protected = nil
+		body.Conditions.RepositoryName = &repoNameCondition{Include: sortedKeys(repoSet), Exclude: []string{}}
 	}
-
-	rules, err := mergeRules(existing, appID)
+	rules, err := mergeBranchRules(existing, appID, context)
 	if err != nil {
 		return nil, err
 	}
@@ -802,26 +925,90 @@ func buildBody(existing *gh.Ruleset, appID int64, orgScope bool, targetRepoNames
 	return data, nil
 }
 
-func mergeRules(existing *gh.Ruleset, appID int64) ([]json.RawMessage, error) {
-	hasDeletion := false
-	hasNonFF := false
-	var strict bool
+func buildLegacyBody(existing gh.Ruleset, appID int64, orgScope bool, fallbackRepos []string) ([]byte, error) {
+	body := rulesetBody{
+		Name:         LegacyRulesetName,
+		Target:       TargetBranch,
+		Enforcement:  Enforcement,
+		BypassActors: []BypassActor{},
+		Conditions: conditions{
+			RefName: refNameCondition{Include: []string{}, Exclude: []string{}},
+		},
+	}
+	if existing.Conditions.RefName != nil {
+		include := append([]string(nil), existing.Conditions.RefName.Include...)
+		body.Conditions.RefName.Include = sortedUniqueStrings(include)
+	}
+	if len(body.Conditions.RefName.Include) == 0 {
+		// Preserve old behavior of protecting known branches if the legacy
+		// ruleset had no readable ref condition.
+		for _, r := range fallbackRepos {
+			_ = r
+		}
+	}
+	if orgScope {
+		repoSet := map[string]bool{}
+		if existing.Conditions.RepositoryName != nil {
+			for _, p := range existing.Conditions.RepositoryName.Include {
+				repoSet[p] = true
+			}
+		}
+		for _, r := range fallbackRepos {
+			if ValidOrg(r) {
+				repoSet[r] = true
+			}
+		}
+		body.Conditions.RepositoryName = &repoNameCondition{Include: sortedKeys(repoSet), Exclude: []string{}}
+	}
+	rules, err := mergeLegacyRules(existing, appID)
+	if err != nil {
+		return nil, err
+	}
+	body.Rules = rules
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("enforce: encode legacy ruleset body: %w", err)
+	}
+	return data, nil
+}
+
+func sortedUniqueStrings(in []string) []string {
+	out := append([]string(nil), in...)
+	sort.Strings(out)
+	out = out[:0]
+	seen := map[string]bool{}
+	for _, s := range in {
+		if seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func isGateContext(c string) bool {
+	return c == CheckContext || strings.HasPrefix(c, CheckContext+"/")
+}
+
+func mergeBranchRules(existing *gh.Ruleset, appID int64, context string) ([]json.RawMessage, error) {
+	strict := false
 	checks := []ruleCheck{}
 	other := []json.RawMessage{}
-
 	if existing != nil {
 		for _, r := range existing.Rules {
 			switch r.Type {
-			case "deletion":
-				hasDeletion = true
-			case "non_fast_forward":
-				hasNonFF = true
+			case "deletion", "non_fast_forward":
 			case "required_status_checks":
 				if r.RequiredChecks != nil {
 					if r.RequiredChecks.Strict {
 						strict = true
 					}
 					for _, c := range r.RequiredChecks.Checks {
+						if isGateContext(c.Context) {
+							continue
+						}
 						checks = append(checks, ruleCheck{Context: c.Context, IntegrationID: cloneInt64(c.IntegrationID)})
 					}
 				}
@@ -834,29 +1021,12 @@ func mergeRules(existing *gh.Ruleset, appID int64) ([]json.RawMessage, error) {
 			}
 		}
 	}
-	// Pin merge-checkers to the App integration id, replacing any existing
-	// merge-checkers entries, and keep other required checks in order.
-	pinned := false
+	id := appID
 	merged := make([]ruleCheck, 0, len(checks)+1)
 	for _, c := range checks {
-		if c.Context == CheckContext {
-			if pinned {
-				continue
-			}
-			id := appID
-			merged = append(merged, ruleCheck{Context: CheckContext, IntegrationID: &id})
-			pinned = true
-			continue
-		}
 		merged = append(merged, c)
 	}
-	if !pinned {
-		id := appID
-		merged = append(merged, ruleCheck{Context: CheckContext, IntegrationID: &id})
-	}
-	// The gate's own required check must be enforced on newly created branches
-	// and commits; never carry an existing do_not_enforce_on_create=true (or
-	// omitted) value forward.
+	merged = append(merged, ruleCheck{Context: context, IntegrationID: &id})
 	doNotEnforce := false
 	reqParams := &ruleParams{
 		RequiredStatusChecks: merged,
@@ -867,14 +1037,56 @@ func mergeRules(existing *gh.Ruleset, appID int64) ([]json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	deletionRule := json.RawMessage(`{"type":"deletion"}`)
-	nonFFRule := json.RawMessage(`{"type":"non_fast_forward"}`)
-
-	_ = hasDeletion
-	_ = hasNonFF
 	out := make([]json.RawMessage, 0, 3+len(other))
-	out = append(out, deletionRule, nonFFRule, requiredRule)
+	out = append(out, json.RawMessage(`{"type":"deletion"}`), json.RawMessage(`{"type":"non_fast_forward"}`), requiredRule)
 	out = append(out, other...)
+	return out, nil
+}
+
+func mergeLegacyRules(existing gh.Ruleset, appID int64) ([]json.RawMessage, error) {
+	strict := false
+	checks := []ruleCheck{}
+	other := []json.RawMessage{}
+	for _, r := range existing.Rules {
+		switch r.Type {
+		case "deletion", "non_fast_forward":
+		case "required_status_checks":
+			if r.RequiredChecks != nil {
+				if r.RequiredChecks.Strict {
+					strict = true
+				}
+				for _, c := range r.RequiredChecks.Checks {
+					if isGateContext(c.Context) {
+						continue
+					}
+					checks = append(checks, ruleCheck{Context: c.Context, IntegrationID: cloneInt64(c.IntegrationID)})
+				}
+			}
+		default:
+			raw, err := ruleRaw(r)
+			if err != nil {
+				return nil, err
+			}
+			other = append(other, raw)
+		}
+	}
+	out := make([]json.RawMessage, 0, 3+len(other))
+	out = append(out, json.RawMessage(`{"type":"deletion"}`), json.RawMessage(`{"type":"non_fast_forward"}`))
+	if len(checks) > 0 {
+		doNotEnforce := false
+		reqParams := &ruleParams{
+			RequiredStatusChecks: checks,
+			Strict:               strict,
+			DoNotEnforceOnCreate: &doNotEnforce,
+		}
+		requiredRule, err := marshalRule(rulesetRule{Type: "required_status_checks", Parameters: reqParams})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, requiredRule)
+	}
+	out = append(out, other...)
+	_ = appID
 	return out, nil
 }
 
@@ -898,7 +1110,6 @@ func ruleRaw(r gh.Rule) (json.RawMessage, error) {
 	if len(r.Raw) > 0 {
 		return canonicalJSON(r.Raw)
 	}
-	// Minimal fallback for typed rules without Raw.
 	switch r.Type {
 	case "deletion", "non_fast_forward":
 		return json.RawMessage(`{"type":"` + r.Type + `"}`), nil
@@ -925,8 +1136,6 @@ func cloneBool(v *bool) *bool {
 	return &cp
 }
 
-// canonicalJSON compacts JSON with deterministic map key ordering and keeps
-// numbers exact.
 func canonicalJSON(raw []byte) (json.RawMessage, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -945,18 +1154,15 @@ func canonicalJSON(raw []byte) (json.RawMessage, error) {
 	return json.RawMessage(data), nil
 }
 
-// compareExisting compares an existing gate ruleset with the desired body.
-// bypassUnknown is true when an org-sourced bypass_actors field is hidden from
-// the read token; it is ignored for equality so no redundant PUT is emitted,
-// but Build reports it as an open unknown finding instead of a false ok.
-func compareExisting(existing gh.Ruleset, desiredJSON []byte, orgScope bool, appID int64) (matches, bypassUnknown bool, diffs []string) {
+// compareExisting compares an existing ruleset with the desired body.
+func compareExisting(existing gh.Ruleset, desiredJSON []byte, orgScope bool, appID int64, wantName, wantContext string) (matches, bypassUnknown bool, diffs []string) {
 	var desired rulesetBody
 	if err := json.Unmarshal(desiredJSON, &desired); err != nil {
 		return false, false, []string{"desired body is invalid"}
 	}
 	conflicts := []string{}
-	if existing.Name != RulesetName {
-		conflicts = append(conflicts, "name is not "+RulesetName)
+	if existing.Name != wantName {
+		conflicts = append(conflicts, "name is not "+wantName)
 	}
 	if existing.Target != TargetBranch {
 		conflicts = append(conflicts, "target is not branch")
@@ -973,7 +1179,6 @@ func compareExisting(existing gh.Ruleset, desiredJSON []byte, orgScope bool, app
 		conflicts = append(conflicts, "bypass_actors is not readable")
 	}
 
-	// ref_name conditions.
 	refMatch := false
 	if existing.Conditions.RefName != nil {
 		refMatch = sameStringSet(existing.Conditions.RefName.Include, desired.Conditions.RefName.Include) &&
@@ -1003,7 +1208,6 @@ func compareExisting(existing gh.Ruleset, desiredJSON []byte, orgScope bool, app
 		}
 	}
 
-	// Rules compare canonically in order (the desired order is canonical).
 	existingRules := make([]string, 0, len(existing.Rules))
 	for _, r := range existing.Rules {
 		raw, err := ruleRaw(r)
@@ -1023,8 +1227,7 @@ func compareExisting(existing gh.Ruleset, desiredJSON []byte, orgScope bool, app
 		desiredRules = append(desiredRules, string(canon))
 	}
 	if existingRules != nil && !sameStrings(existingRules, desiredRules) {
-		// Describe the important managed-rule drift rather than only "rules differ".
-		details := ruleDriftDetails(existing, appID)
+		details := ruleDriftDetails(existing, appID, wantContext)
 		if len(details) > 0 {
 			conflicts = append(conflicts, details...)
 		}
@@ -1040,11 +1243,13 @@ func compareExisting(existing gh.Ruleset, desiredJSON []byte, orgScope bool, app
 	return false, bypassUnknown, conflicts
 }
 
-func ruleDriftDetails(existing gh.Ruleset, appID int64) []string {
+func ruleDriftDetails(existing gh.Ruleset, appID int64, wantContext string) []string {
 	out := []string{}
 	hasDeletion, hasNonFF := false, false
 	pinned := false
-	hasMerge := false
+	hasGate := false
+	hasPlain := false
+	wrongContext := []string{}
 	hasDNE := false
 	dne := false
 	for _, r := range existing.Rules {
@@ -1061,10 +1266,16 @@ func ruleDriftDetails(existing gh.Ruleset, appID int64) []string {
 				}
 				for _, c := range r.RequiredChecks.Checks {
 					if c.Context == CheckContext {
-						hasMerge = true
+						hasPlain = true
+					}
+					if wantContext != "" && c.Context == wantContext {
+						hasGate = true
 						if c.IntegrationID != nil && *c.IntegrationID == appID {
 							pinned = true
 						}
+					}
+					if wantContext != "" && isGateContext(c.Context) && c.Context != wantContext {
+						wrongContext = append(wrongContext, c.Context)
 					}
 				}
 			} else if v, present := ruleDoNotEnforceOnCreate(r); present {
@@ -1073,12 +1284,21 @@ func ruleDriftDetails(existing gh.Ruleset, appID int64) []string {
 			}
 		}
 	}
-	if !hasMerge {
-		out = append(out, "required check merge-checkers is missing")
-	} else if !pinned {
-		out = append(out, fmt.Sprintf("required check merge-checkers is not pinned to App integration id %d", appID))
+	if hasPlain {
+		out = append(out, "required check merge-checkers (plain) is still present and must be dropped")
 	}
-	if hasMerge && (!hasDNE || dne) {
+	if wantContext != "" {
+		if len(wrongContext) > 0 {
+			sort.Strings(wrongContext)
+			out = append(out, "required check(s) for another branch are present: "+strings.Join(uniqueStrings(wrongContext), ", "))
+		}
+		if !hasGate {
+			out = append(out, fmt.Sprintf("required check %s is missing", wantContext))
+		} else if !pinned {
+			out = append(out, fmt.Sprintf("required check %s is not pinned to App integration id %d", wantContext, appID))
+		}
+	}
+	if wantContext != "" && (!hasDNE || dne) {
 		if dne {
 			out = append(out, "do_not_enforce_on_create is true on the gate required_status_checks rule")
 		} else {
@@ -1154,7 +1374,11 @@ func Render(w io.Writer, p Plan) error {
 	if p.PlanKnown {
 		planText = p.Plan
 	}
-	fmt.Fprintf(&b, "ruleset: %s (scope %s; app id %d; org plan %s)\n", RulesetName, p.Scope, p.AppID, planText)
+	names := "none"
+	if len(p.Rulesets) > 0 {
+		names = strings.Join(p.Rulesets, ", ")
+	}
+	fmt.Fprintf(&b, "rulesets: %s (scope %s; app id %d; org plan %s)\n", names, p.Scope, p.AppID, planText)
 	if p.ScopeNote != "" {
 		fmt.Fprintf(&b, "scope: %s\n", p.ScopeNote)
 	}

@@ -439,6 +439,7 @@ export async function startRelease(
     pr: String(pr.pr),
     head: pr.head,
     base: pr.base,
+    base_ref: "main",
     decision: pr.decision_id,
     policy_hash: pr.policy_hash,
   };
@@ -470,6 +471,7 @@ export async function startRelease(
   expect(display).toContain(`pr: ${pr.pr}`);
   expect(display).toContain(`head: "${pr.head}"`);
   expect(display).toContain(`base: "${pr.base}"`);
+  expect(display).toContain('base_ref: "main"');
   expect(display).toContain(`decision: "${pr.decision_id}"`);
   expect(display).toContain(`policy_hash: "${pr.policy_hash}"`);
   expect(display).toContain(`nonce: "${fields["nonce"]}"`);

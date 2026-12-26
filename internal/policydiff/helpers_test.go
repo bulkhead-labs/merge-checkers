@@ -171,7 +171,7 @@ func hasChangeWhere(d Diff, match func(Change) bool) bool {
 
 func subjectForClass(p engine.Policy, class engine.ChangeClass) engine.Subject {
 	key := engine.Key{
-		Org: testOrg, Repo: testRepo, Head: testHead, Base: testBase,
+		Org: testOrg, Repo: testRepo, Head: testHead, Base: testBase, BaseRef: "main",
 		PolicyHash: engine.HashPolicy(p),
 	}
 	return engine.Subject{Key: key, PR: 1, Class: class, InitiatorsComplete: true}
@@ -197,7 +197,7 @@ func releaseActionFor(p engine.Policy) engine.ReleaseAction {
 	s := subjectForClass(p, engine.ClassOrdinary)
 	return engine.ReleaseAction{
 		Action: "release", Org: testOrg, Repo: testRepo, PR: 1,
-		Head: testHead, Base: testBase,
+		Head: testHead, Base: testBase, BaseRef: "main",
 		Decision: engine.DecisionID(s.Key), PolicyHash: engine.HashPolicy(p),
 		Nonce: "nonce-1", Expires: 1000,
 	}

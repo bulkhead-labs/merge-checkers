@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"sort"
 	"strings"
 	"sync"
@@ -699,7 +700,7 @@ func TestS_181_ReleaseFlipAcross30sSignerOutage(t *testing.T) {
 	}
 	runs := e.waitRun("released success check", head, func(runs []*gogithub.CheckRun) bool {
 		for _, r := range runs {
-			if r.GetName() == "merge-checkers" && r.GetConclusion() == "success" && r.GetOutput().GetTitle() == "Released" {
+			if r.GetName() == checkname.ContextFor("main") && r.GetConclusion() == "success" && titleMatches(r.GetOutput().GetTitle(), "Released") {
 				return true
 			}
 		}
@@ -707,7 +708,7 @@ func TestS_181_ReleaseFlipAcross30sSignerOutage(t *testing.T) {
 	})
 	var failures, successes int
 	for _, r := range runs {
-		if r.GetName() != "merge-checkers" {
+		if r.GetName() != checkname.ContextFor("main") {
 			continue
 		}
 		switch r.GetConclusion() {
@@ -946,7 +947,7 @@ func TestS_181_SweepDoesNotOpenMergedPRAfterPolicyChange(t *testing.T) {
 	e.waitEvents("settled", func(evs []eventRow) bool { return hasEvent(evs, facts.TypeSignerSettled) })
 	e.waitRun("success check", head, func(runs []*gogithub.CheckRun) bool {
 		for _, r := range runs {
-			if r.GetName() == "merge-checkers" && r.GetConclusion() == "success" {
+			if r.GetName() == checkname.ContextFor("main") && r.GetConclusion() == "success" {
 				return true
 			}
 		}
@@ -1265,7 +1266,7 @@ func TestS_181_ExpiredReleaseDoesNotReenqueueSettle(t *testing.T) {
 	}
 	d := loadFlowDecision(t, e, decisionID)
 	settleReq := signer.SettleRequest{
-		Org: d.Org, Repo: d.Repo, PR: d.PR, Head: d.Head, Base: d.Base,
+		Org: d.Org, Repo: d.Repo, PR: d.PR, Head: d.Head, Base: d.Base, BaseRef: d.BaseRef,
 		PolicyHash: d.PolicyHash, DecisionID: d.ID,
 	}
 	if _, err := e.signerClient.Settle(ctx, settleReq); err != nil {

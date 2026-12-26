@@ -20,6 +20,7 @@ func engineAction(a apigen.ReleaseAction) engine.ReleaseAction {
 	return engine.ReleaseAction{
 		Action: string(a.Action), Org: a.Org, Repo: a.Repo, PR: a.Pr, Head: a.Head,
 		Base: a.Base, Decision: a.Decision, PolicyHash: a.PolicyHash, Nonce: a.Nonce, Expires: a.Expires,
+		BaseRef: "main",
 	}
 }
 
@@ -42,6 +43,7 @@ func TestS_56_1_CreateGetReleaseRequest(t *testing.T) {
 		Base:     strings.Repeat("b", 40),
 		Decision: e.decisionID, PolicyHash: e.policyHash,
 		Nonce: view.Action.Nonce, Expires: e.clock.Now().Unix() + 3600,
+		BaseRef: "main",
 	}
 	if raw, err := facts.DecodeCanonicalBase64URL(wantAction.Nonce, 32, 32); err != nil || len(raw) != 32 {
 		t.Errorf("nonce %q is not canonical 32-byte base64url: %v", wantAction.Nonce, err)
@@ -265,6 +267,7 @@ func TestS_56_1_CreateGetReleaseRequest(t *testing.T) {
 			Repo: "app", PR: 4, Head: strings.Repeat("f", 40), Base: strings.Repeat("b", 40),
 			Entries: []facts.SnapshotEntry{{Status: "modified", Path: "docs/readme.md"}},
 			Links:   []facts.SnapshotLink{}, Complete: true, Initiators: []int64{101}, InitiatorsComplete: true,
+			BaseRef: "main",
 		},
 	})
 	resp, data = doReq(t, e.ctx, e.baseURL, reqOpts{

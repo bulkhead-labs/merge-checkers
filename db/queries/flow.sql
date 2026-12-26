@@ -4,9 +4,9 @@ VALUES ($1, $2, $3, $4);
 
 -- name: InsertDecision :exec
 INSERT INTO public.decisions (
-    org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
+    org_id, decision_id, repo, pr, head_sha, base_sha, base_ref, policy_hash,
     class, snapshot_seq, input_hash, opened_seq
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
 
 -- name: MarkDecisionRecorded :execrows
 UPDATE public.decisions
@@ -28,22 +28,22 @@ INSERT INTO public.verdicts (
 
 -- name: GetDecisionByID :one
 SELECT org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
-       class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq
+       class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq, base_ref
 FROM public.decisions
 WHERE org_id = $1 AND decision_id = $2;
 
 -- name: GetDecisionByIDForUpdate :one
 SELECT org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
-       class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq
+       class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq, base_ref
 FROM public.decisions
 WHERE org_id = $1 AND decision_id = $2
 FOR UPDATE;
 
 -- name: GetDecisionByKey :one
 SELECT org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
-       class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq
+       class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq, base_ref
 FROM public.decisions
-WHERE org_id = $1 AND repo = $2 AND head_sha = $3 AND base_sha = $4 AND policy_hash = $5;
+WHERE org_id = $1 AND repo = $2 AND head_sha = $3 AND base_sha = $4 AND base_ref = $5 AND policy_hash = $6;
 
 -- name: GetVerdict :one
 SELECT org_id, decision_id, check_id, kind, run_id, at, seq
@@ -61,7 +61,7 @@ WITH latest AS (
     SELECT DISTINCT ON (d.repo, d.pr)
         d.org_id, d.decision_id, d.repo, d.pr, d.head_sha, d.base_sha, d.policy_hash,
         d.class, d.snapshot_seq, d.input_hash, d.opened_seq, d.outcome, d.complete,
-        d.valid, d.recorded_seq
+        d.valid, d.recorded_seq, d.base_ref
     FROM public.decisions d
     WHERE d.org_id = $1
     ORDER BY d.repo, d.pr,
@@ -74,7 +74,7 @@ WITH latest AS (
         d.decision_id DESC
 )
 SELECT org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
-       class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq
+       class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq, base_ref
 FROM latest
 WHERE ($2::bigint = 0 OR opened_seq < $2::bigint)
   AND ($3::text = '' OR lower(repo) = lower($3::text))
@@ -85,7 +85,7 @@ LIMIT $5::int;
 -- name: ListDecisionsForPR :many
 SELECT d.org_id, d.decision_id, d.repo, d.pr, d.head_sha, d.base_sha, d.policy_hash,
        d.class, d.snapshot_seq, d.input_hash, d.opened_seq, d.outcome, d.complete,
-       d.valid, d.recorded_seq
+       d.valid, d.recorded_seq, d.base_ref
 FROM public.decisions d
 WHERE d.org_id = $1 AND lower(d.repo) = lower($2::text) AND d.pr = $3::bigint
 ORDER BY GREATEST(d.opened_seq, COALESCE((
@@ -104,7 +104,7 @@ LIMIT $4::int;
 -- current again without re-opening the same decision key.
 SELECT d.org_id, d.decision_id, d.repo, d.pr, d.head_sha, d.base_sha, d.policy_hash,
        d.class, d.snapshot_seq, d.input_hash, d.opened_seq, d.outcome, d.complete,
-       d.valid, d.recorded_seq
+       d.valid, d.recorded_seq, d.base_ref
 FROM public.decisions d
 WHERE d.org_id = $1 AND lower(d.repo) = lower($2::text) AND d.pr = $3::bigint
 ORDER BY GREATEST(d.opened_seq, COALESCE((

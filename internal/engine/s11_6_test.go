@@ -105,8 +105,8 @@ func TestS_11_6_ReleaseDigestVector(t *testing.T) {
 	}
 	const (
 		wantPolicyHash = "21b8b9dd0c99865573e63845febb06a0c03425ef933dcb1737f3e8138fa165aa"
-		wantDecisionID = "131b69947c646f2d08e662653e788d45327ef0cc57c12a44bc269d339eb252ac"
-		wantDigest     = "a2c1eb2cd2e0567d896a69715ca0de80e04c72f82d9c6a9e2788d716c2e90724"
+		wantDecisionID = "c4cff0291651f47fa1d576011f4beb9eedca0d54facb630e5cda8cbb40d0411d"
+		wantDigest     = "bd661352f0b198606869425cce3515a19e48426e1bb34e0f06761a9c0319d0e3"
 	)
 	hash := engine.HashPolicy(p)
 	if hash != wantPolicyHash {
@@ -117,6 +117,7 @@ func TestS_11_6_ReleaseDigestVector(t *testing.T) {
 		Repo:       "app",
 		Head:       strings.Repeat("a", 40),
 		Base:       strings.Repeat("b", 40),
+		BaseRef:    "main",
 		PolicyHash: wantPolicyHash,
 	}
 	if id := engine.DecisionID(key); id != wantDecisionID {
@@ -129,6 +130,7 @@ func TestS_11_6_ReleaseDigestVector(t *testing.T) {
 		PR:         7,
 		Head:       strings.Repeat("a", 40),
 		Base:       strings.Repeat("b", 40),
+		BaseRef:    "main",
 		Decision:   wantDecisionID,
 		PolicyHash: wantPolicyHash,
 		Nonce:      "nonce-1",
@@ -183,6 +185,7 @@ func TestS_11_6_DecisionPassesRequiresDecide(t *testing.T) {
 		Repo:       "app",
 		Head:       strings.Repeat("a", 40),
 		Base:       strings.Repeat("b", 40),
+		BaseRef:    "main",
 		PolicyHash: engine.HashPolicy(pEdit),
 	}
 	sEdit := engine.Subject{Key: keyEdit, PR: 7, Class: engine.ClassOrdinary}
@@ -205,6 +208,7 @@ func TestS_11_6_DecisionPassesRequiresDecide(t *testing.T) {
 		Repo:       "app",
 		Head:       strings.Repeat("a", 40),
 		Base:       strings.Repeat("b", 40),
+		BaseRef:    "main",
 		PolicyHash: engine.HashPolicy(p),
 	}
 	s := engine.Subject{Key: key, PR: 7, Class: engine.ClassOrdinary}
@@ -243,6 +247,7 @@ func TestS_11_6_EngineImportableByAppAndSigner(t *testing.T) {
 		Repo:       "app",
 		Head:       strings.Repeat("a", 40),
 		Base:       strings.Repeat("b", 40),
+		BaseRef:    "main",
 		PolicyHash: engine.HashPolicy(p),
 	}
 	d := engine.Decide(p, nil, nil, engine.Subject{Key: key, PR: 1, Class: engine.ClassOrdinary})

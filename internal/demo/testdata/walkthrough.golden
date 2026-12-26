@@ -15,7 +15,7 @@ First run downloads Postgres (~15 MB) to ~/.cache/mc/postgres; later runs are of
    Tailing the event log with that token; a late curl with after=0 replays everything from seq 1.
 4. Push the base commit and create the required-check ruleset as alice (stands in for mc enforce in M5)
    main starts at 0000000000000000000000000000000000000000
-   Created ruleset #1: merge-checkers required and pinned to App 1 on ~DEFAULT_BRANCH, empty bypass list.
+   Created ruleset #1: merge-checkers/main required and pinned to App 1 on refs/heads/main, empty bypass list.
 5. Workflow PR: alice adds .github/workflows/ci.yml on branch ci-edit
    Pushed 1111111111111111111111111111111111111111 and opened PR #1 "workflow change".
    Decision aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa is held; the signer posted failure.
@@ -27,7 +27,7 @@ First run downloads Postgres (~15 MB) to ~/.cache/mc/postgres; later runs are of
      seq 7   verdict.recorded   check=ci-workflow-edits kind=deny
      seq 8   decision.recorded  outcome=held passes=false
      seq 9   signer.settled     conclusion=failure check_run=101
-   Check run merge-checkers for head 111111111111: completed/failure external_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+   Check run merge-checkers/main for head 111111111111: completed/failure external_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
    Merge PR #1 refused: HTTP 405; main stays 0000000000000000000000000000000000000000
 6. Clean PR: alice edits README.md only on branch docs-edit
    Pushed 2222222222222222222222222222222222222222 and opened PR #2 "docs change".
@@ -40,7 +40,7 @@ First run downloads Postgres (~15 MB) to ~/.cache/mc/postgres; later runs are of
      seq 14  verdict.recorded   check=ci-workflow-edits kind=pass
      seq 15  decision.recorded  outcome=approved passes=true
      seq 16  signer.settled     conclusion=success check_run=102
-   Check run merge-checkers for head 222222222222: completed/success external_id=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+   Check run merge-checkers/main for head 222222222222: completed/success external_id=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
    Merge PR #2 succeeded: HTTP 200; main is now 3333333333333333333333333333333333333333
 7. Verify the event log with mc audit verify and summarize
    mc audit verify: ok org="acme" events=16 head=9999999999999999999999999999999999999999999999999999999999999999

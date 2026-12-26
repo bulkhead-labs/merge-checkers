@@ -176,7 +176,7 @@ func TestS_22_4_ErrorNeverPasses(t *testing.T) {
 		head := e.fake.Push(t, "alice", "acme", "app", "incomplete-snap", map[string]any{"docs/a.md": "a\n"}, "head")
 		snap := facts.PRSnapshot{
 			Repo: "app", PR: 1,
-			Head: head, Base: e.baseSHA,
+			Head: head, Base: e.baseSHA, BaseRef: "main",
 			Entries:            []facts.SnapshotEntry{{Status: "added", Path: "docs/a.md"}},
 			Links:              []facts.SnapshotLink{},
 			Complete:           false,
@@ -184,7 +184,7 @@ func TestS_22_4_ErrorNeverPasses(t *testing.T) {
 			InitiatorsComplete: true,
 		}
 		in := facts.PRInput{
-			Repo: "app", PR: 1, Head: snap.Head, Base: snap.Base,
+			Repo: "app", PR: 1, Head: snap.Head, Base: snap.Base, BaseRef: "main",
 			InputHash: strings.Repeat("a", 64), Complete: false, Readable: false,
 			Reasons: []string{facts.ReasonFilesTruncated},
 		}

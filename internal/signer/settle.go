@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/changeclass"
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
@@ -24,6 +25,7 @@ type SettleRequest struct {
 	PR         int64  `json:"pr"`
 	Head       string `json:"head"`
 	Base       string `json:"base"`
+	BaseRef    string `json:"base_ref"`
 	PolicyHash string `json:"policy_hash"`
 	DecisionID string `json:"decision_id"`
 }
@@ -71,11 +73,18 @@ func validateSettleRequest(req SettleRequest) *APIError {
 		!validLowerHex(req.PolicyHash, 64) || !validLowerHex(req.DecisionID, 64) {
 		return newAPIError(400, "invalid_request", "head, base, policy_hash or decision_id is malformed")
 	}
+	if !checkname.ValidBaseRef(req.BaseRef) {
+		return newAPIError(400, "invalid_request", "base_ref is required and must be a valid branch name")
+	}
+	if checkname.ContextFor(req.BaseRef) == "" {
+		return newAPIError(400, "invalid_request", "base_ref cannot be encoded as a valid check name")
+	}
 	key := engine.Key{
 		Org:        req.Org,
 		Repo:       req.Repo,
 		Head:       req.Head,
 		Base:       req.Base,
+		BaseRef:    req.BaseRef,
 		PolicyHash: req.PolicyHash,
 	}
 	if got := engine.DecisionID(key); got == "" || got != req.DecisionID {
@@ -85,15 +94,15 @@ func validateSettleRequest(req SettleRequest) *APIError {
 }
 
 // Settle reloads the facts for req, recomputes the decision with engine.Decide,
-// posts merge-checkers and records signer.settled. It never trusts an outcome
-// from the request and never posts success unless the recomputed decision
-// passes and its id matches.
+// posts the per-base merge-checkers/<branch> check and records signer.settled.
+// It never trusts an outcome from the request and never posts success unless
+// the recomputed decision passes and its id matches.
 func (s *Service) Settle(ctx context.Context, req SettleRequest) (SettleResponse, *APIError) {
 	if apiErr := validateSettleRequest(req); apiErr != nil {
 		return SettleResponse{}, apiErr
 	}
 
-	lockKey := req.Org + "\x00" + req.Repo + "\x00" + req.Head
+	lockKey := req.Org + "\x00" + req.Repo + "\x00" + req.Head + "\x00" + req.BaseRef
 	unlock := s.locks.lock(lockKey)
 	defer unlock()
 
@@ -107,6 +116,7 @@ func (s *Service) Settle(ctx context.Context, req SettleRequest) (SettleResponse
 		PR:         req.PR,
 		Head:       req.Head,
 		Base:       req.Base,
+		BaseRef:    req.BaseRef,
 		PolicyHash: req.PolicyHash,
 		DecisionID: req.DecisionID,
 	})
@@ -133,10 +143,12 @@ func (s *Service) Settle(ctx context.Context, req SettleRequest) (SettleResponse
 		Repo:       req.Repo,
 		Head:       req.Head,
 		Base:       req.Base,
+		BaseRef:    req.BaseRef,
 		PolicyHash: req.PolicyHash,
 	}, req.PR, class, in.Snapshot)
 	d := engine.Decide(in.Policy, in.Verdicts, releases, subject)
 	conclusion, title := conclusionFor(d, req.DecisionID)
+	title = checkTitle(title, req.Base)
 	passes := d.Passes() && d.ID == req.DecisionID
 	desired := facts.SettledFact{
 		DecisionID: req.DecisionID,
@@ -152,7 +164,7 @@ func (s *Service) Settle(ctx context.Context, req SettleRequest) (SettleResponse
 	// decision.recorded. Return that settlement instead of posting a duplicate
 	// GitHub check run or appending a duplicate signer.settled event, unless
 	// this process posted a check run on the head and failed to record it.
-	if !s.hasUnrecordedPost(req.Org, req.Repo, req.Head) {
+	if !s.hasUnrecordedPost(req.Org, req.Repo, req.Head, req.BaseRef) {
 		if existing, ok := s.existingCurrentSettlement(ctx, req.Org, req.DecisionID, desired); ok {
 			return SettleResponse{
 				DecisionID: req.DecisionID,
@@ -162,17 +174,17 @@ func (s *Service) Settle(ctx context.Context, req SettleRequest) (SettleResponse
 			}, nil
 		}
 	}
-	run, err := s.postCheckRun(ctx, req, conclusion, title, checkSummary(req.DecisionID, d.Reasons))
+	run, err := s.postCheckRun(ctx, req, conclusion, title, checkSummary(req.DecisionID, req.BaseRef, req.Base, d.Reasons))
 	if err != nil {
 		return SettleResponse{}, mapGitHubError("post check run", err)
 	}
-	s.markUnrecordedPost(req.Org, req.Repo, req.Head)
+	s.markUnrecordedPost(req.Org, req.Repo, req.Head, req.BaseRef)
 	settled := desired
 	settled.CheckRunID = run.ID
 	if err := s.appendSettled(ctx, req.Org, settled); err != nil {
 		return SettleResponse{}, newAPIError(500, "recompute_error", "recording signer.settled failed")
 	}
-	s.clearUnrecordedPost(req.Org, req.Repo, req.Head)
+	s.clearUnrecordedPost(req.Org, req.Repo, req.Head, req.BaseRef)
 	return SettleResponse{
 		DecisionID: req.DecisionID,
 		Conclusion: conclusion,
@@ -192,6 +204,7 @@ func (s *Service) failClosed(ctx context.Context, req SettleRequest, detail stri
 			Repo:       req.Repo,
 			Head:       req.Head,
 			Base:       req.Base,
+			BaseRef:    req.BaseRef,
 			PolicyHash: req.PolicyHash,
 		},
 		Outcome:    engine.OutcomeHeld,
@@ -199,16 +212,16 @@ func (s *Service) failClosed(ctx context.Context, req SettleRequest, detail stri
 		Conclusion: "failure",
 		Reasons:    reasons,
 	}
-	if !s.hasUnrecordedPost(req.Org, req.Repo, req.Head) {
+	if !s.hasUnrecordedPost(req.Org, req.Repo, req.Head, req.BaseRef) {
 		if _, ok := s.existingCurrentSettlement(ctx, req.Org, req.DecisionID, desired); ok {
 			return newAPIError(500, "recompute_error", detail)
 		}
 	}
-	run, err := s.postCheckRun(ctx, req, "failure", "Error", checkSummary(req.DecisionID, reasons))
+	run, err := s.postCheckRun(ctx, req, "failure", checkTitle("Error", req.Base), checkSummary(req.DecisionID, req.BaseRef, req.Base, reasons))
 	if err != nil {
 		return mapGitHubError("post check run", err)
 	}
-	s.markUnrecordedPost(req.Org, req.Repo, req.Head)
+	s.markUnrecordedPost(req.Org, req.Repo, req.Head, req.BaseRef)
 	settled := desired
 	settled.CheckRunID = run.ID
 	// Recording the settled fact is best effort when loading failed; the
@@ -216,7 +229,7 @@ func (s *Service) failClosed(ctx context.Context, req SettleRequest, detail stri
 	// recording fails the head stays marked unrecorded so the next settle
 	// re-posts instead of trusting an older settlement.
 	if err := s.appendSettled(ctx, req.Org, settled); err == nil {
-		s.clearUnrecordedPost(req.Org, req.Repo, req.Head)
+		s.clearUnrecordedPost(req.Org, req.Repo, req.Head, req.BaseRef)
 	}
 	return newAPIError(500, "recompute_error", detail)
 }
@@ -224,18 +237,17 @@ func (s *Service) failClosed(ctx context.Context, req SettleRequest, detail stri
 // existingCurrentSettlement reports whether the latest signer.settled for
 // decisionID already records exactly want and is at or after the latest
 // decision.recorded event, with no later signer.settled on the same org,
-// repository and head SHA under another decision with a different policy
-// hash. GitHub's check belongs to the head SHA, not to one decision: if a
-// reinstated policy's decision (a later policy.version with an older policy
-// hash, A->B->A) settled the same head after this one, posting this decision's
-// conclusion again is required to keep the GitHub check consistent with the
-// current decision. A later settlement under the same policy hash (two open
-// PRs sharing one head with different bases) is ignored so retries and
-// recovery do not alternate the head's check forever (shared-head weakness
-// tracked in #187). The check is an idempotency guard only: a read failure is
+// repository, head SHA and base_ref under another decision with a different
+// policy hash. GitHub's check belongs to the head SHA and per-base check name:
+// if a reinstated policy's decision (a later policy.version with an older
+// policy hash, A->B->A) settled the same head and base_ref after this one,
+// posting this decision's conclusion again is required to keep that check
+// consistent with the current decision. A later settlement for a different
+// base_ref posts a different per-base check name, so it does not require a
+// re-post (#187). The check is an idempotency guard only: a read failure is
 // treated as no existing settlement so the fail-closed settle path still runs.
-// The signer holds its per-head lock around Settle, so a single signer never
-// races two posts for the same head.
+// The signer holds its per-(head, base_ref) lock around Settle, so a single
+// signer never races two posts for the same check.
 func (s *Service) existingCurrentSettlement(ctx context.Context, org, decisionID string, want facts.SettledFact) (facts.SettledFact, bool) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -273,10 +285,11 @@ func (s *Service) existingCurrentSettlement(ctx context.Context, org, decisionID
 			  AND o.decision_id <> $4
 			  AND o.repo = $6
 			  AND o.head_sha = $7
+			  AND o.base_ref = $9
 			  AND o.policy_hash IS DISTINCT FROM $8
 			  AND ss.seq > $5::bigint
 		)`, org, facts.TypeSignerSettled, facts.WriterSigner, decisionID, settledSeq,
-		want.Key.Repo, want.Key.Head, want.Key.PolicyHash).Scan(&laterOnHead)
+		want.Key.Repo, want.Key.Head, want.Key.PolicyHash, want.Key.BaseRef).Scan(&laterOnHead)
 	if err != nil || laterOnHead {
 		return facts.SettledFact{}, false
 	}
@@ -298,8 +311,13 @@ func sameSettledFact(a, b facts.SettledFact) bool {
 }
 
 // postCheckRun mints a repo-scoped token with only checks:write and creates
-// the merge-checkers check run on req.Head. The token is never returned.
+// the per-base merge-checkers/<branch> check run on req.Head. The plain
+// merge-checkers name is never posted. The token is never returned.
 func (s *Service) postCheckRun(ctx context.Context, req SettleRequest, conclusion, title, summary string) (checkRunResult, error) {
+	checkContext := checkname.ContextFor(req.BaseRef)
+	if checkContext == "" {
+		return checkRunResult{}, errors.New("signer: base_ref cannot be encoded as a check name")
+	}
 	inst, err := s.app.RepoInstallation(ctx, req.Org, req.Repo)
 	if err != nil {
 		return checkRunResult{}, err
@@ -319,7 +337,7 @@ func (s *Service) postCheckRun(ctx context.Context, req SettleRequest, conclusio
 	status := "completed"
 	externalID := req.DecisionID
 	run, err := ic.CreateCheckRun(ctx, req.Org, req.Repo, gogithub.CreateCheckRunOptions{
-		Name:       CheckName,
+		Name:       checkContext,
 		HeadSHA:    req.Head,
 		ExternalID: &externalID,
 		Status:     &status,

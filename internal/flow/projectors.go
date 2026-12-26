@@ -104,6 +104,7 @@ func (decisionOpenedProjector) Apply(ctx context.Context, tx pgx.Tx, ev events.E
 		Pr:          d.PR,
 		HeadSha:     d.Key.Head,
 		BaseSha:     d.Key.Base,
+		BaseRef:     d.Key.BaseRef,
 		PolicyHash:  d.Key.PolicyHash,
 		Class:       string(d.Class),
 		SnapshotSeq: d.SnapshotSeq,

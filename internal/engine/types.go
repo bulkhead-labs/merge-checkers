@@ -14,12 +14,16 @@ func validClass(c ChangeClass) bool {
 	return c == ClassOrdinary || c == ClassSensitive || c == ClassPrivileged
 }
 
-// Key is the decision key: one decision per (org, repo, head, base, policy).
+// Key is the decision key: one decision per (org, repo, head, base, base_ref,
+// policy). BaseRef is omitted when empty so pre-#187 decision ids still
+// canonicalize and verify; Decide refuses an empty BaseRef so an old decision
+// can never pass.
 type Key struct {
 	Org        string `json:"org"`
 	Repo       string `json:"repo"`
 	Head       string `json:"head"`
 	Base       string `json:"base"`
+	BaseRef    string `json:"base_ref,omitempty"`
 	PolicyHash string `json:"policy_hash"`
 }
 

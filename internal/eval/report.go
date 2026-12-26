@@ -510,6 +510,7 @@ func evaluate(ctx context.Context, cfg *Config, inputCases []Case, set, setHash 
 			Repo:       decisionRepo,
 			Head:       in.Snapshot.Head,
 			Base:       in.Snapshot.Base,
+			BaseRef:    "main",
 			PolicyHash: cfg.PolicyHash,
 		}
 		decisionID := engine.DecisionID(key)

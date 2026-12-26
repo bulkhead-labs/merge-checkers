@@ -943,6 +943,7 @@ type CredentialSummaryStatus string
 
 // Decision defines model for Decision.
 type Decision struct {
+	BaseRef     string            `json:"base_ref"`
 	BaseSha     string            `json:"base_sha"`
 	Class       DecisionClass     `json:"class"`
 	Complete    bool              `json:"complete"`
@@ -989,6 +990,7 @@ type DecisionRunOutcome string
 
 // DecisionSummary defines model for DecisionSummary.
 type DecisionSummary struct {
+	BaseRef     string                `json:"base_ref"`
 	BaseSha     string                `json:"base_sha"`
 	Class       DecisionSummaryClass  `json:"class"`
 	Complete    bool                  `json:"complete"`
@@ -1337,6 +1339,7 @@ type PRList struct {
 
 // PRSnapshotSummary defines model for PRSnapshotSummary.
 type PRSnapshotSummary struct {
+	BaseRef  string `json:"base_ref"`
 	BaseSha  string `json:"base_sha"`
 	Complete bool   `json:"complete"`
 	HeadSha  string `json:"head_sha"`
@@ -1831,6 +1834,7 @@ type Reason struct {
 type ReleaseAction struct {
 	Action     ReleaseActionAction `json:"action"`
 	Base       string              `json:"base"`
+	BaseRef    string              `json:"base_ref"`
 	Decision   string              `json:"decision"`
 	Expires    int64               `json:"expires"`
 	Head       string              `json:"head"`

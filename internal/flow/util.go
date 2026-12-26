@@ -123,11 +123,8 @@ func (e *Enqueuer) Types() []string { return []string{facts.TypePRInput} }
 
 // Apply inserts decision.open for the ingested PR inside tx.
 func (e *Enqueuer) Apply(ctx context.Context, tx pgx.Tx, ev events.Event) error {
-	var in facts.PRInput
-	if err := facts.DecodePayload(ev.Body, []string{"repo", "pr", "head", "base", "input_hash", "complete", "readable", "reasons"}, &in); err != nil {
-		return fmt.Errorf("pr.input payload: %w", err)
-	}
-	if err := facts.ValidatePRInput(in); err != nil {
+	in, err := facts.DecodePRInput(ev.Body)
+	if err != nil {
 		return fmt.Errorf("pr.input payload: %w", err)
 	}
 	if want := fmt.Sprintf("%s#%d", in.Repo, in.PR); ev.Subject != want {

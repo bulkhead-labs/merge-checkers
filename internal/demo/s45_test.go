@@ -79,7 +79,7 @@ func TestS_45_1_WalkthroughGolden(t *testing.T) {
 	n.Detail("Tailing the event log with that token; a late curl with after=0 replays everything from seq 1.")
 	n.Step(4, "Push the base commit and create the required-check ruleset as alice (stands in for mc enforce in M5)")
 	n.Detail("main starts at %s", base)
-	n.Detail("Created ruleset #%d: merge-checkers required and pinned to App %s on ~DEFAULT_BRANCH, empty bypass list.", 1, "1")
+	n.Detail("Created ruleset #%d: merge-checkers/main required and pinned to App %s on refs/heads/main, empty bypass list.", 1, "1")
 	n.Step(5, "Workflow PR: alice adds .github/workflows/ci.yml on branch ci-edit")
 	n.Detail("Pushed %s and opened PR #%d %q.", ciHead, 1, "workflow change")
 	n.Detail("Decision %s is held; the signer posted failure.", ciDecision)

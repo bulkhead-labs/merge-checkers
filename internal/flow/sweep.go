@@ -157,6 +157,9 @@ WHERE li.input_for_current_policy
       (convert_from(ls.body, 'UTF8')::jsonb -> 'payload' ->> 'head')
   AND (convert_from(li.body, 'UTF8')::jsonb -> 'payload' ->> 'base') =
       (convert_from(ls.body, 'UTF8')::jsonb -> 'payload' ->> 'base')
+  AND COALESCE(convert_from(li.body, 'UTF8')::jsonb -> 'payload' ->> 'base_ref', '') <> ''
+  AND (convert_from(li.body, 'UTF8')::jsonb -> 'payload' ->> 'base_ref') =
+      (convert_from(ls.body, 'UTF8')::jsonb -> 'payload' ->> 'base_ref')
   AND NOT EXISTS (
       SELECT 1 FROM public.decisions d
       WHERE d.org_id = li.org_id
@@ -164,6 +167,7 @@ WHERE li.input_for_current_policy
         AND d.pr = ((convert_from(li.body, 'UTF8')::jsonb -> 'payload' ->> 'pr')::bigint)
         AND d.head_sha = (convert_from(li.body, 'UTF8')::jsonb -> 'payload' ->> 'head')
         AND d.base_sha = (convert_from(li.body, 'UTF8')::jsonb -> 'payload' ->> 'base')
+        AND d.base_ref = (convert_from(li.body, 'UTF8')::jsonb -> 'payload' ->> 'base_ref')
         AND d.policy_hash = lp.policy_hash
   )
   AND NOT EXISTS (
@@ -268,7 +272,7 @@ func (s *Service) recoverDecisionOpen(ctx context.Context, c openRecoveryCandida
 	if snap.Repo != c.Repo || in.Repo != c.Repo || snap.PR != c.PR || in.PR != c.PR {
 		return tx.Commit(ctx)
 	}
-	if snap.Head != in.Head || snap.Base != in.Base {
+	if snap.Head != in.Head || snap.Base != in.Base || snap.BaseRef != in.BaseRef {
 		return tx.Commit(ctx)
 	}
 	built, err := s.inputBuiltForPolicy(ctx, tx, c.Org, in.InputHash, policyHash)
@@ -283,6 +287,7 @@ func (s *Service) recoverDecisionOpen(ctx context.Context, c openRecoveryCandida
 		Repo:       c.Repo,
 		Head:       snap.Head,
 		Base:       snap.Base,
+		BaseRef:    snap.BaseRef,
 		PolicyHash: policyHash,
 	}
 	if engine.DecisionID(key) == "" {
@@ -293,6 +298,7 @@ func (s *Service) recoverDecisionOpen(ctx context.Context, c openRecoveryCandida
 		Repo:       c.Repo,
 		HeadSha:    snap.Head,
 		BaseSha:    snap.Base,
+		BaseRef:    snap.BaseRef,
 		PolicyHash: policyHash,
 	}); err == nil {
 		return tx.Commit(ctx)
@@ -307,7 +313,7 @@ func (s *Service) recoverDecisionOpen(ctx context.Context, c openRecoveryCandida
 
 const listOpenDecisionRecoverySQL = `
 SELECT d.org_id, d.decision_id, d.opened_seq, d.snapshot_seq, d.input_hash,
-       d.repo, d.pr, d.head_sha, d.base_sha, d.policy_hash,
+       d.repo, d.pr, d.head_sha, d.base_sha, d.base_ref, d.policy_hash,
        e.at AS opened_at
 FROM public.decisions d
 JOIN public.events e ON e.org_id = d.org_id AND e.seq = d.opened_seq
@@ -325,7 +331,9 @@ WHERE d.recorded_seq IS NULL
                         AND s2.subject = d.repo || '#' || d.pr::text)
         AND (convert_from(se.body, 'UTF8')::jsonb -> 'payload' ->> 'head') = d.head_sha
         AND (convert_from(se.body, 'UTF8')::jsonb -> 'payload' ->> 'base') = d.base_sha
+        AND COALESCE(convert_from(se.body, 'UTF8')::jsonb -> 'payload' ->> 'base_ref', '') = d.base_ref
   )
+  AND d.base_ref <> ''
   AND (d.org_id, d.decision_id) > ($1::text, $2::text)
 ORDER BY d.org_id, d.decision_id
 LIMIT $3::int`
@@ -340,6 +348,7 @@ type openDecisionCandidate struct {
 	Pr          int64
 	HeadSha     string
 	BaseSha     string
+	BaseRef     string
 	PolicyHash  string
 	OpenedAt    time.Time
 }
@@ -359,7 +368,7 @@ func (s *Service) sweepUnrecordedDecisions(ctx context.Context, cutoff, now time
 		for rows.Next() {
 			var c openDecisionCandidate
 			if err := rows.Scan(&c.OrgID, &c.DecisionID, &c.OpenedSeq, &c.SnapshotSeq, &c.InputHash,
-				&c.Repo, &c.Pr, &c.HeadSha, &c.BaseSha, &c.PolicyHash, &c.OpenedAt); err != nil {
+				&c.Repo, &c.Pr, &c.HeadSha, &c.BaseSha, &c.BaseRef, &c.PolicyHash, &c.OpenedAt); err != nil {
 				rows.Close()
 				return fmt.Errorf("scan unrecorded decision candidate: %w", err)
 			}
@@ -591,7 +600,9 @@ WHERE d.recorded_seq IS NOT NULL
                         AND s2.subject = d.repo || '#' || d.pr::text)
         AND (convert_from(se.body, 'UTF8')::jsonb -> 'payload' ->> 'head') = d.head_sha
         AND (convert_from(se.body, 'UTF8')::jsonb -> 'payload' ->> 'base') = d.base_sha
+        AND COALESCE(convert_from(se.body, 'UTF8')::jsonb -> 'payload' ->> 'base_ref', '') = d.base_ref
   )
+  AND d.base_ref <> ''
   AND (d.org_id, d.decision_id) > ($1::text, $2::text)
   AND (
       (SELECT (convert_from(ss.body, 'UTF8')::jsonb -> 'payload' ->> 'passes')::boolean
@@ -612,6 +623,7 @@ WHERE d.recorded_seq IS NOT NULL
           WHERE o.org_id = d.org_id
             AND o.repo = d.repo
             AND o.head_sha = d.head_sha
+            AND o.base_ref = d.base_ref
             AND o.policy_hash <> d.policy_hash
             AND other.seq > COALESCE((
                 SELECT max(ss.seq) FROM public.events ss
@@ -714,15 +726,14 @@ func (s *Service) sweepUnsettledDecision(ctx context.Context, org, decisionID st
 	if err != nil {
 		return err
 	}
-	// GitHub's check belongs to the head SHA: if another decision under a
-	// different policy hash settled the same head after this decision's
-	// latest settlement, this current decision (for example one whose policy
-	// hash was reinstated by a rollback) must settle again so the check
-	// matches it. Decisions under the same policy hash on one head (two open
-	// PRs from one branch to different bases) are deliberately not treated as
-	// later settlements: the shared-head check is last-writer-wins until #187,
-	// and re-posting for them would alternate the head's check forever.
-	later, err := hasLaterSettlementOnHeadTx(ctx, tx, row.OrgID, row.DecisionID, row.Repo, row.HeadSha, row.PolicyHash)
+	// GitHub's check belongs to the head SHA and base branch check name: if
+	// another decision under a different policy hash settled the same head and
+	// base_ref after this decision's latest settlement, this current decision
+	// (for example one whose policy hash was reinstated by a rollback) must
+	// settle again so the check matches it. Decisions under the same policy
+	// hash are not treated as later settlements, and decisions for another
+	// base_ref post a different per-base check name (#187).
+	later, err := hasLaterSettlementOnHeadTx(ctx, tx, row.OrgID, row.DecisionID, row.Repo, row.HeadSha, row.BaseRef, row.PolicyHash)
 	if err != nil {
 		return err
 	}
@@ -755,6 +766,7 @@ func (s *Service) sweepUnsettledDecision(ctx context.Context, org, decisionID st
 		PR:         row.Pr,
 		Head:       row.HeadSha,
 		Base:       row.BaseSha,
+		BaseRef:    row.BaseRef,
 		PolicyHash: row.PolicyHash,
 		DecisionID: row.DecisionID,
 		Passes:     recorded.Passes,
@@ -779,6 +791,7 @@ func (s *Service) recordedPassesRecomputable(ctx context.Context, tx pgx.Tx, row
 		PR:         row.Pr,
 		Head:       row.HeadSha,
 		Base:       row.BaseSha,
+		BaseRef:    row.BaseRef,
 		PolicyHash: row.PolicyHash,
 		DecisionID: row.DecisionID,
 	}
@@ -798,6 +811,7 @@ func (s *Service) recordedPassesRecomputable(ctx context.Context, tx pgx.Tx, row
 		Repo:       row.Repo,
 		Head:       row.HeadSha,
 		Base:       row.BaseSha,
+		BaseRef:    row.BaseRef,
 		PolicyHash: row.PolicyHash,
 	}
 	class := changeclass.Classify(in.Policy, in.Snapshot)
@@ -828,7 +842,9 @@ WHERE d.recorded_seq IS NOT NULL
                         AND s2.subject = d.repo || '#' || d.pr::text)
         AND (convert_from(se.body, 'UTF8')::jsonb -> 'payload' ->> 'head') = d.head_sha
         AND (convert_from(se.body, 'UTF8')::jsonb -> 'payload' ->> 'base') = d.base_sha
+        AND COALESCE(convert_from(se.body, 'UTF8')::jsonb -> 'payload' ->> 'base_ref', '') = d.base_ref
   )
+  AND d.base_ref <> ''
   AND (d.org_id, d.decision_id) > ($1::text, $2::text)
   AND EXISTS (
       SELECT 1 FROM public.events r
@@ -992,7 +1008,7 @@ func decisionKeyCurrentTx(ctx context.Context, tx pgx.Tx, row queries.Decision) 
 		}
 		return false, fmt.Errorf("flow: sweep load current snapshot: %w", err)
 	}
-	return snap.Head == row.HeadSha && snap.Base == row.BaseSha, nil
+	return snap.Head == row.HeadSha && snap.Base == row.BaseSha && snap.BaseRef == row.BaseRef, nil
 }
 
 // hasCurrentSettledTx reports whether the latest signer.settled for the
@@ -1029,7 +1045,7 @@ func hasCurrentSettledTx(ctx context.Context, tx pgx.Tx, org, decisionID string,
 // same policy hash (two open PRs sharing one head with different bases) is
 // ignored so recovery and the signer guard converge instead of alternating
 // the shared head's check.
-func hasLaterSettlementOnHeadTx(ctx context.Context, tx pgx.Tx, org, decisionID, repo, head, policyHash string) (bool, error) {
+func hasLaterSettlementOnHeadTx(ctx context.Context, tx pgx.Tx, org, decisionID, repo, head, baseRef, policyHash string) (bool, error) {
 	var later bool
 	err := tx.QueryRow(ctx, `
 		SELECT EXISTS (
@@ -1043,7 +1059,8 @@ func hasLaterSettlementOnHeadTx(ctx context.Context, tx pgx.Tx, org, decisionID,
 			  AND o.decision_id <> $4
 			  AND o.repo = $5
 			  AND o.head_sha = $6
-			  AND o.policy_hash IS DISTINCT FROM $7
+			  AND o.base_ref = $7
+			  AND o.policy_hash IS DISTINCT FROM $8
 			  AND other.seq > COALESCE((
 			      SELECT max(ss.seq) FROM public.events ss
 			      WHERE ss.org_id = $1
@@ -1051,7 +1068,7 @@ func hasLaterSettlementOnHeadTx(ctx context.Context, tx pgx.Tx, org, decisionID,
 			        AND ss.subject = $4
 			        AND ss.writer = $3
 			  ), 0)
-		)`, org, facts.TypeSignerSettled, facts.WriterSigner, decisionID, repo, head, policyHash).Scan(&later)
+		)`, org, facts.TypeSignerSettled, facts.WriterSigner, decisionID, repo, head, baseRef, policyHash).Scan(&later)
 	if err != nil {
 		return false, fmt.Errorf("flow: sweep check later settlement on head: %w", err)
 	}

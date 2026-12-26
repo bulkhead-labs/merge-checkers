@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/blob"
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
@@ -134,9 +135,12 @@ func (b *Builder) Build(ctx context.Context, ic *gh.InstallationClient, initOwne
 	if p.BaseRepo.ID <= 0 {
 		return nil, errors.New("ingest: pull response is missing base repo id")
 	}
-	head, base := p.Head.SHA, p.Base.SHA
+	head, base, baseRef := p.Head.SHA, p.Base.SHA, p.Base.Ref
 	if head == "" || base == "" {
 		return nil, errors.New("ingest: pull response is missing head or base sha")
+	}
+	if !checkname.ValidBaseRef(baseRef) {
+		return nil, errors.New("ingest: pull response is missing or invalid base ref")
 	}
 
 	policyHash, policy, err := b.Policy(ctx)
@@ -335,6 +339,7 @@ func (b *Builder) Build(ctx context.Context, ic *gh.InstallationClient, initOwne
 		PR:                 pr,
 		Head:               head,
 		Base:               base,
+		BaseRef:            baseRef,
 		Entries:            entries,
 		Links:              links,
 		Complete:           complete,
@@ -380,6 +385,7 @@ func (b *Builder) Build(ctx context.Context, ic *gh.InstallationClient, initOwne
 		PR:        pr,
 		Head:      head,
 		Base:      base,
+		BaseRef:   baseRef,
 		InputHash: inputHash,
 		Complete:  complete,
 		Readable:  readable,

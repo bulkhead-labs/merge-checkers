@@ -122,6 +122,7 @@ func (s *Service) GetPRContent(ctx context.Context, p Principal, params GetPRPar
 			Repo:       latestDecision.Repo,
 			Head:       latestDecision.HeadSha,
 			Base:       latestDecision.BaseSha,
+			BaseRef:    latestDecision.BaseRef,
 			PolicyHash: latestDecision.PolicyHash,
 		}
 		if engine.DecisionID(key) != latestDecision.DecisionID {
@@ -137,6 +138,7 @@ func (s *Service) GetPRContent(ctx context.Context, p Principal, params GetPRPar
 		if opened.DecisionID != latestDecision.DecisionID ||
 			opened.Key.Org != key.Org || opened.Key.Repo != key.Repo ||
 			opened.Key.Head != key.Head || opened.Key.Base != key.Base ||
+			opened.Key.BaseRef != key.BaseRef ||
 			opened.Key.PolicyHash != key.PolicyHash ||
 			opened.PR != latestDecision.Pr || opened.SnapshotSeq != latestDecision.SnapshotSeq ||
 			opened.InputHash != latestDecision.InputHash {

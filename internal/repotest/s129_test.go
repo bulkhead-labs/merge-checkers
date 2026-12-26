@@ -42,7 +42,8 @@ func TestS_129_DocsAndIsolation(t *testing.T) {
 	allowedEnforceImports := map[string]bool{
 		"bytes": true, "encoding/json": true, "errors": true, "fmt": true,
 		"io": true, "regexp": true, "sort": true, "strings": true,
-		module + "internal/github": true,
+		module + "internal/checkname": true,
+		module + "internal/github":    true,
 	}
 	fset := token.NewFileSet()
 	entries, err := os.ReadDir(filepath.Join(root, "internal", "enforce"))
