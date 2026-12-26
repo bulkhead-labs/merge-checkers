@@ -92,8 +92,8 @@ func TestS_58_3_HTTPQuorumTwoKeysOnePersonAndRefusals(t *testing.T) {
 		t.Error("non-admin refusal appended events")
 	}
 
-	// Initiator rule: a session-created proposal cannot be approved by that
-	// person unless allow_initiators is set.
+	// The starter counts towards quorum by default; allow_initiators affects
+	// releases only.
 	createAsSession := func(t *testing.T, e *s58HEnv, cookie []*http.Cookie) apigen.Proposal {
 		t.Helper()
 		body, _ := json.Marshal(map[string]any{"action": map[string]any{"type": "key.enroll", "person_id": e.admin.personID}})
@@ -114,16 +114,13 @@ func TestS_58_3_HTTPQuorumTwoKeysOnePersonAndRefusals(t *testing.T) {
 	})
 	initCookie := envInit.signIn(envInit.admin)
 	prInit := createAsSession(t, envInit, initCookie)
-	beforeInit := envInit.countEvents()
 	resp, data = envInit.approve(t, initCookie, prInit.ProposalId, s58AssertionBody(t, envInit.admin, prInit.Digest, webauthntest.Mutate{}), nil)
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("initiator status=%d body=%s, want 403", resp.StatusCode, data)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("starter approval status=%d body=%s, want 200", resp.StatusCode, data)
 	}
-	if p := decodeProblemBody(t, resp, data); p.Code != apigen.ProblemCodeForbidden {
-		t.Errorf("initiator problem = %+v", p)
-	}
-	if envInit.countEvents() != beforeInit {
-		t.Error("initiator refusal appended events")
+	if got := decodeS58Proposal(t, data); got.Status != apigen.ProposalStatusApplied ||
+		got.Quorum != (apigen.QuorumState{RequiredPeople: 1, ApprovedPeople: 1, Satisfied: true}) {
+		t.Fatalf("starter approval = %+v", got)
 	}
 	envInitAllow := newS58H(t, s58HOptions{
 		policy: func(e *s58HEnv) engine.Policy {

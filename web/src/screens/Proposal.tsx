@@ -379,6 +379,7 @@ function LoadedProposal({
           </strong>{" "}
           people approved · {proposal.quorum.satisfied ? "satisfied" : "not yet satisfied"}
         </div>
+        <p className="hint">If you started this change, your approval counts.</p>
         {proposal.approvals.length === 0 ? (
           <p className="status-text">No approvals recorded yet.</p>
         ) : (

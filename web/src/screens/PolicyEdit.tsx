@@ -1352,6 +1352,7 @@ export function PolicyEditScreen({
                   showErrors={showErrors}
                   disabled={busy}
                   placeholder="Use default (0 — all effective admins)"
+                  hint="The person who starts a change counts towards this number. Set 2 to always need a second person."
                   inputMode="numeric"
                 />
                 <TextField
@@ -1446,7 +1447,7 @@ export function PolicyEditScreen({
               />
               <div className="form-grid">
                 <CheckboxField
-                  label="Allow initiators to approve their own proposal"
+                  label="Allow PR authors, pushers and approvers to release their own PR"
                   path="release.allow_initiators"
                   checked={form.release.allow_initiators}
                   onChange={(checked) =>
@@ -1503,10 +1504,9 @@ export function PolicyEditScreen({
               </button>
               <p className="hint">
                 Submitting creates a policy.change proposal for admin-quorum approval with fresh
-                keys (plus any change delay); it does not apply the policy. A proposal created from
-                this browser session records you as the proposer, so unless the current policy sets
-                release.allow_initiators, another admin must approve it. The server validates the
-                policy again and stays authoritative.
+                keys (plus any change delay); it does not apply the policy. The person who starts a
+                change counts towards the admin quorum, so the quorum decides how many people must
+                sign. The server validates the policy again and stays authoritative.
               </p>
             </div>
           </form>

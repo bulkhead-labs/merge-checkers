@@ -654,19 +654,7 @@ func (s *Service) ApproveProposal(ctx context.Context, p Principal, proposalID s
 	if state.Revoked || state.Enrolled.PersonID != p.PersonID {
 		return apigen.Proposal{}, ErrForbidden
 	}
-	if !slices.Contains(v.Admins, p.PersonID) {
-		return apigen.Proposal{}, ErrForbidden
-	}
-	if v.Created.ProposerPersonID != "" && v.Created.ProposerPersonID == p.PersonID && !v.BasePolicy.Release.AllowInitiators {
-		return apigen.Proposal{}, ErrForbidden
-	}
-	if state.Enrolled.BackupEligible && !v.BasePolicy.Release.AllowSyncedPasskeys {
-		return apigen.Proposal{}, ErrForbidden
-	}
-	if len(v.BasePolicy.Release.AAGUIDs) > 0 && !slices.Contains(v.BasePolicy.Release.AAGUIDs, state.Enrolled.AAGUID) {
-		return apigen.Proposal{}, ErrForbidden
-	}
-	if state.Enrolled.UsableAfter > now.Unix() {
+	if err := proposals.CheckApprover(v, state.Enrolled, now); err != nil {
 		return apigen.Proposal{}, ErrForbidden
 	}
 	rp, err := facts.LatestRP(ctx, tx, p.Org)

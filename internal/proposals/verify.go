@@ -415,20 +415,8 @@ func verifyStoredApproval(ctx context.Context, tx pgx.Tx, org, proposalID string
 	if !res.UserVerified {
 		return VerifiedApproval{}, invalidf("approval is not user verified")
 	}
-	if res.BackupEligible && !v.BasePolicy.Release.AllowSyncedPasskeys {
-		return VerifiedApproval{}, invalidf("approval uses a synced passkey not allowed by policy")
-	}
-	if len(v.BasePolicy.Release.AAGUIDs) > 0 && !slices.Contains(v.BasePolicy.Release.AAGUIDs, enrolled.AAGUID) {
-		return VerifiedApproval{}, invalidf("approval AAGUID is not allowed by policy")
-	}
-	if enrolled.UsableAfter > ev.At.Unix() {
-		return VerifiedApproval{}, invalidf("approval credential was not usable yet")
-	}
-	if !slices.Contains(v.Admins, p.PersonID) {
-		return VerifiedApproval{}, invalidf("approval person is not an admin")
-	}
-	if v.Created.ProposerPersonID != "" && v.Created.ProposerPersonID == p.PersonID && !v.BasePolicy.Release.AllowInitiators {
-		return VerifiedApproval{}, invalidf("proposal initiator cannot approve their own proposal")
+	if err := CheckApprover(v, enrolled, ev.At); err != nil {
+		return VerifiedApproval{}, invalidf("%v", err)
 	}
 	return VerifiedApproval{
 		PersonID: p.PersonID, CredentialID: p.CredentialID,

@@ -184,6 +184,7 @@ describe("S-59-1 proposal approval screen", () => {
       expect(html).toContain("2027-01-16T08:00:00Z");
       expect(html).toContain("1 / 2");
       expect(html).toContain("not yet satisfied");
+      expect(html).toContain("If you started this change, your approval counts.");
       expect(html).toContain(PERSON_ID);
       expect(html).toContain("(You)");
       expect(html).toContain("CredentialIdOne");

@@ -173,7 +173,8 @@ is released often.
 The team decides who the admins are, how many keys a release takes, how many
 admins sign a governance change, how long a new key waits and how long a
 loosening waits. Those settings form one governance record. (v0.3 for the
-signed form.)
+signed form.) The person who starts a change counts toward the admin quorum
+like any other admin; a team that wants a second person sets the quorum to 2.
 
 - Each version is signed with the keys of the admin quorum the previous version
   named; the signer checks the chain before trusting it.

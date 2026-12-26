@@ -86,8 +86,8 @@ func TestS_125_4_PolicyEditorBrowser(t *testing.T) {
 	if got := uiCreated.Policy.Repos; len(got) != 2 || got[0] != "local/app" || got[1] != "local/staging" {
 		t.Errorf("UI proposal repos = %v, want [local/app local/staging]", got)
 	}
-	if !uiCreated.Policy.Release.AllowInitiators {
-		t.Errorf("UI proposal release.allow_initiators = false, want true preserved from base")
+	if uiCreated.Policy.Release.AllowInitiators {
+		t.Errorf("UI proposal release.allow_initiators = true, want false preserved from base")
 	}
 
 	digestBytes, err := uiCreated.Action.Digest()

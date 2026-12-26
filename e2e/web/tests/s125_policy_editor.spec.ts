@@ -12,10 +12,12 @@ import {
 
 test.setTimeout(150_000);
 
-// S-125-4: the real browser policy editor roundtrip: verified /policy view ->
-// Edit -> client validation -> submit policy.change -> land on the existing
-// proposal approval page -> approve with a fresh virtual-authenticator
-// assertion -> updated /policy view with the new hash and edited repos.
+// S-125-4 / S-202-10: the real browser policy editor roundtrip: verified
+// /policy view -> Edit -> client validation -> submit policy.change -> land on
+// the existing proposal approval page -> approve with a fresh
+// virtual-authenticator assertion -> updated /policy view with the new hash
+// and edited repos. The base policy keeps allow_initiators false (the default)
+// so the starter's own approval proves the new quorum rule in the browser.
 test("S-125-4 policy editor to proposal approval roundtrip in the browser", async ({
   browser,
 }) => {
@@ -27,15 +29,16 @@ test("S-125-4 policy editor to proposal approval roundtrip in the browser", asyn
     await enrollKey(alice, boot.invite_url, "alice", "Hardware or device key");
     await signIn(alice, "alice");
 
-    // Install a base policy that allows initiators and applies without delay,
-    // so the browser-created session proposal can be approved by alice.
+    // Install a base policy with allow_initiators false and no delay: the
+    // browser-created session proposal is still approved by alice because the
+    // starter counts towards admin_quorum.
     const baseProposal = await createProposal({
       type: "policy.change",
       repos: ["local/app"],
       approvers_logins: ["alice"],
       required: 1,
       allow_synced_passkeys: false,
-      allow_initiators: true,
+      allow_initiators: false,
       aaguids: [],
       enrollment_delay_seconds: 0,
       change_delay_seconds: 0,
