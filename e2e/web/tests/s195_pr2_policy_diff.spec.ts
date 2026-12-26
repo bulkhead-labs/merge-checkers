@@ -77,6 +77,64 @@ test("S-195-15 policy diff loosening shows callout and applies at once", async (
       timeout: 15_000,
     });
     await expect(page.getByTestId("proposal-quorum")).toContainText("satisfied");
+
+    // A padded proposal drops changes past the 200-change cap. Any dropped
+    // change must require and show the full old/new policies before Approve,
+    // and an added rule check's class weight is visible, even while the
+    // proposal itself is tightening/neutral rather than loosening.
+    const padded = await createProposal({
+      type: "policy.change",
+      pad_advisory_checks: 70,
+    });
+    expect(padded.action.action).toBe("policy.change");
+    expect(padded.policy_diff?.changes.length ?? 0).toBeLessThanOrEqual(200);
+    expect(padded.policy_diff?.total_changes ?? 0).toBeGreaterThan(200);
+    const omitted = padded.policy_diff?.omitted;
+    expect(
+      (omitted?.loosening ?? 0) + (omitted?.tightening ?? 0) + (omitted?.neutral ?? 0),
+    ).toBeGreaterThan(0);
+    expect(
+      padded.policy_diff!.changes.some(
+        (change) =>
+          change.path === "checks.pad-000.class_weights.privileged" &&
+          change.after === "977",
+      ),
+    ).toBe(true);
+
+    let failPolicy = true;
+    await page.route("**/v1/proposals/*/policy", async (route) => {
+      if (failPolicy) {
+        await route.abort();
+      } else {
+        await route.continue();
+      }
+    });
+    try {
+      await page.goto(appOrigin() + padded.approve_url, {
+        waitUntil: "domcontentloaded",
+      });
+      await expect(page.getByTestId("proposal")).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId("proposal-full-text")).toBeVisible();
+      await expect(page.getByTestId("proposal-approve-blocked")).toBeVisible();
+      const blockedApprove = page.getByTestId("proposal-approve-button");
+      await expect(blockedApprove).toBeDisabled();
+      await expect(page.getByTestId("proposal-retry-button")).toBeVisible();
+
+      failPolicy = false;
+      await page.getByTestId("proposal-retry-button").click();
+      await expect(page.getByTestId("proposal-approve-button")).toBeEnabled({
+        timeout: 15_000,
+      });
+      await expect(page.getByTestId("proposal-retry-button")).toHaveCount(0);
+      await expect(page.getByText("Full base policy (old)")).toBeVisible();
+      await expect(page.getByText("Full proposed policy (new)")).toBeVisible();
+      await expect(page.getByTestId("proposal-changes")).toContainText(
+        "checks.pad-000.class_weights.privileged",
+      );
+      await expect(page.getByTestId("proposal-changes")).toContainText("977");
+    } finally {
+      await page.unroute("**/v1/proposals/*/policy");
+    }
   } finally {
     await alice.close();
   }

@@ -780,11 +780,13 @@ tightening, neutral, then path. Values are bounded quoted plain text with
 control, HTML, direction and non-ASCII lookalike characters ASCII-escaped,
 including every element of list values (URLs, prompts, approvers, admins,
 AAGUIDs, class paths and protected paths cannot visually disguise their
-destination or markup). Every added or removed check emits its prompt, model
-ref, LLM settings and rule type/classes as their own `checks.<id>.llm.*` and
-`checks.<id>.rule.*` paths alongside the compact add/remove record, and a
-check gaining or losing an `llm` block emits every LLM field, so a prompt
-cannot hide behind a new check or block change.
+destination or markup). Every added or removed check emits its per-class
+weights (`checks.<id>.class_weights.<class>`), prompt, model ref, LLM settings
+and rule type/classes as their own `checks.<id>.class_weights.*`,
+`checks.<id>.llm.*` and `checks.<id>.rule.*` paths alongside the compact
+add/remove record, and a check gaining or losing an `llm` block emits every
+LLM field, so class weights, a prompt or a rule cannot hide behind a new check
+or block change.
 At most 200 changes and 64 KiB of encoded changes JSON are returned; the
 lowest-risk tail is dropped first so loosening is dropped last, `total_changes`
 is the pre-limit count and every dropped change is counted in `omitted` by
@@ -862,15 +864,17 @@ specified in [`proposal-events.md`](proposal-events.md).
   old and new full prompts or shortened values from this operation (derived
   `checks.<id>.rule.protected_paths` values are resolved from the rule's
   classes and `class_paths`; a shortened value whose path resolves on neither
-  side falls back to showing both full policies rather than "(not set)";
-  values with hidden or direction-changing characters carry a warning), then
-  the unchanged exact signed action fields, display text and digest, and
-  finally quorum with a red loosening callout directly above Approve (also for
-  a `person.add` admin grant that loosens the gate). Approve is never disabled
-  because a change is risky: it is disabled only while the text to approve is
-  missing (the diff failed to load, or a changed prompt, shortened value or
-  omitted loosening change needs the full policy text and it has not loaded),
-  with a Retry button. The `/policy` proposals table adds an Effect column,
+  side falls back to showing both full policies rather than "(not set)"; rule
+  changes show both full policies too; values and full policies with hidden or
+  direction-changing characters carry a warning), then the unchanged exact
+  signed action fields, display text and digest, and finally quorum with a red
+  loosening callout directly above Approve (also for a `person.add` admin
+  grant that loosens the gate). Approve is never disabled because a change is
+  risky: it is disabled only while the text to approve is missing (the diff
+  failed to load, or a changed prompt or rule check, a shortened value, or any
+  change omitted by the 200-change/64 KiB diff cap needs the full policy text
+  and it has not loaded), with a Retry button. The `/policy` proposals table
+  adds an Effect column,
   and `formatChangeDelay(undefined)` stays "Default (0s / no delay)".
 - `POST /v1/proposals/{proposal_id}/approve` (`approveProposal`, session +
   fresh assertion) — body `AssertionApprovalRequest` only (strict JSON,

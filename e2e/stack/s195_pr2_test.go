@@ -18,22 +18,31 @@ func TestS_195_15_PolicyDiffLooseningBrowser(t *testing.T) {
 	fx.requireNoInviteMaterialInLogs()
 	evs := fx.waitEvents("loosening policy applied at once", 10*time.Second, func(evs []apigen.EventRecord) bool {
 		return len(eventsOfType(evs, facts.TypeProposalApplied)) == 1 &&
-			len(eventsOfType(evs, facts.TypePolicyVersion)) == 2
+			len(eventsOfType(evs, facts.TypePolicyVersion)) == 2 &&
+			len(eventsOfType(evs, facts.TypeProposalCreated)) == 2
 	})
 	createdEvs := eventsOfType(evs, facts.TypeProposalCreated)
-	if len(createdEvs) != 1 {
-		t.Fatalf("proposal.created events = %d, want 1", len(createdEvs))
+	if len(createdEvs) != 2 {
+		t.Fatalf("proposal.created events = %d, want 2 (one applied, one padded pending)", len(createdEvs))
 	}
-	created := decodeEventPayload[facts.ProposalCreated](t, createdEvs[0])
-	if created.Action.Action != "policy.change" {
-		t.Fatalf("proposal action = %q, want policy.change", created.Action.Action)
+	var created facts.ProposalCreated
+	var createdEv apigen.EventRecord
+	for _, ev := range createdEvs {
+		c := decodeEventPayload[facts.ProposalCreated](t, ev)
+		if c.Action.Action != "policy.change" {
+			t.Fatalf("proposal action = %q, want policy.change", c.Action.Action)
+		}
+		if c.Policy != nil && c.Policy.Release.AllowSyncedPasskeys {
+			created = c
+			createdEv = ev
+		}
 	}
 	if created.Policy == nil || !created.Policy.Release.AllowSyncedPasskeys {
-		t.Errorf("proposal policy = %+v, want allow_synced_passkeys loosening", created.Policy)
+		t.Errorf("no loosening proposal with allow_synced_passkeys found; created=%+v", created)
 	}
 	// No default waiting period: applies_at equals created_at and the
 	// approval applied it in the same transaction without a delay sweep.
-	createdAt := eventAtUnix(t, createdEvs[0])
+	createdAt := eventAtUnix(t, createdEv)
 	if created.Action.AppliesAt != createdAt {
 		t.Errorf("loosening applies_at = %d, created_at = %d; want no wait", created.Action.AppliesAt, createdAt)
 	}

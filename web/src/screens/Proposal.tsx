@@ -171,13 +171,32 @@ export function proposalPolicyMatches(proposal: Proposal, policy: ProposalPolicy
   );
 }
 
-/** Full policy text is needed for changed prompts, shortened values, or any omitted loosening change. */
+export function proposalDiffOmittedTotal(diff: ProposalPolicyDiff): number {
+  return diff.omitted.loosening + diff.omitted.tightening + diff.omitted.neutral;
+}
+
+function policyChangePathIsRule(path: string): boolean {
+  return /^checks\.[^.]+\.rule(?:\.|$)/.test(path);
+}
+
+/** A changed prompt, rule config, or shortened value needs its full text shown. */
+export function policyDiffChangeNeedsFullText(change: PolicyDiffChange): boolean {
+  return (
+    change.path.endsWith(".llm.prompt") ||
+    policyChangePathIsRule(change.path) ||
+    policyDiffChangeIsShortened(change)
+  );
+}
+
+/**
+ * Full policy text is needed for changed prompts, rule checks (whose effective
+ * protected paths depend on class_paths), shortened values, or ANY change
+ * dropped by the diff cap (loosening, tightening or neutral).
+ */
 export function proposalDiffNeedsFullText(diff: ProposalPolicyDiff): boolean {
   return (
-    diff.omitted.loosening > 0 ||
-    diff.changes.some(
-      (change) => change.path.endsWith(".llm.prompt") || policyDiffChangeIsShortened(change),
-    )
+    proposalDiffOmittedTotal(diff) > 0 ||
+    diff.changes.some((change) => policyDiffChangeNeedsFullText(change))
   );
 }
 
@@ -262,9 +281,7 @@ export function groupProposalChanges(diff: ProposalPolicyDiff): ProposalChangeGr
 }
 
 export function proposalFullTextChanges(diff: ProposalPolicyDiff): PolicyDiffChange[] {
-  return diff.changes.filter(
-    (change) => change.path.endsWith(".llm.prompt") || policyDiffChangeIsShortened(change),
-  );
+  return diff.changes.filter((change) => policyDiffChangeNeedsFullText(change));
 }
 
 function policyRuleProtectedPaths(policy: PolicyDocument, path: string): string[] | undefined {
@@ -320,7 +337,7 @@ export function policyValueAtPath(policy: PolicyDocument, path: string): unknown
 }
 
 const HIDDEN_CHARACTERS =
-  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\u{e0000}-\u{e007f}]/u;
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\u3164\ufeff\ufe00-\ufe0f\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/u;
 
 export function textHasHiddenCharacters(value: string): boolean {
   return HIDDEN_CHARACTERS.test(value);
@@ -346,8 +363,8 @@ export function formatPolicyFullValue(value: unknown): string | null {
 /**
  * Why Approve is disabled, or null when the text to approve is present.
  * Riskiness never disables Approve; only a missing diff or missing full policy
- * text needed for a changed prompt, shortened value, or omitted loosening
- * change does.
+ * text needed for a changed prompt or rule check, a shortened value, or any
+ * change omitted by the diff cap does.
  */
 export function proposalApproveBlock(
   proposal: Proposal,
@@ -507,9 +524,12 @@ function PolicyChangeDetails({
     };
   });
   const hasUnresolvedFullChange = viewedFullChanges.some((view) => view.unresolved);
+  const omittedTotal = proposalDiffOmittedTotal(diff);
+  const hasRuleChange = diff.changes.some((change) => policyChangePathIsRule(change.path));
   const showFullPolicies =
-    loadedPolicy !== null && (diff.omitted.loosening > 0 || hasUnresolvedFullChange);
-  const omittedTotal = diff.omitted.loosening + diff.omitted.tightening + diff.omitted.neutral;
+    loadedPolicy !== null && (omittedTotal > 0 || hasUnresolvedFullChange || hasRuleChange);
+  const basePolicyText = loadedPolicy ? JSON.stringify(loadedPolicy.base, null, 2) : "";
+  const proposedPolicyText = loadedPolicy ? JSON.stringify(loadedPolicy.proposed, null, 2) : "";
   const hasEgress = proposal.effect.egress || diff.changes.some((change) => change.egress);
   return (
     <>
@@ -626,10 +646,16 @@ function PolicyChangeDetails({
               ))}
               {showFullPolicies ? (
                 <>
-                  {diff.omitted.loosening > 0 ? (
+                  {omittedTotal > 0 ? (
                     <p className="hint">
                       Some changes did not fit in the summary; the full old and new policies are
                       shown below.
+                    </p>
+                  ) : null}
+                  {hasRuleChange ? (
+                    <p className="hint">
+                      Rule changes depend on class paths and other policy fields; the full old and
+                      new policies are shown below.
                     </p>
                   ) : null}
                   {hasUnresolvedFullChange ? (
@@ -638,14 +664,18 @@ function PolicyChangeDetails({
                       policies are shown below.
                     </p>
                   ) : null}
-                  <TextBlock
-                    text={JSON.stringify(loadedPolicy.base, null, 2)}
-                    label="Full base policy (old)"
-                  />
-                  <TextBlock
-                    text={JSON.stringify(loadedPolicy.proposed, null, 2)}
-                    label="Full proposed policy (new)"
-                  />
+                  <TextBlock text={basePolicyText} label="Full base policy (old)" />
+                  {textHasHiddenCharacters(basePolicyText) ? (
+                    <p className="warning-banner" role="status">
+                      The full old policy contains hidden or direction-changing characters.
+                    </p>
+                  ) : null}
+                  <TextBlock text={proposedPolicyText} label="Full proposed policy (new)" />
+                  {textHasHiddenCharacters(proposedPolicyText) ? (
+                    <p className="warning-banner" role="status">
+                      The full new policy contains hidden or direction-changing characters.
+                    </p>
+                  ) : null}
                 </>
               ) : null}
             </>

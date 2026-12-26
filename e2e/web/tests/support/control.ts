@@ -44,6 +44,7 @@ export interface PolicyChangeProposalBody {
   change_delay_seconds?: number;
   governance_admins?: string[];
   governance_admin_quorum?: number;
+  pad_advisory_checks?: number;
 }
 
 export interface PersonAddProposalBody {
