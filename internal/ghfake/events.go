@@ -1,5 +1,7 @@
 package ghfake
 
+import "strings"
+
 // Event is an internal fake event emitted when state changes the way a GitHub
 // webhook would report it. #13 turns these into HMAC-signed webhooks.
 type Event struct {
@@ -26,16 +28,34 @@ func repoEventPayload(repo *Repo) map[string]any {
 	}
 }
 
-func senderPayload(login string) map[string]any {
-	if login == "" {
-		return nil
+// prEventPayload builds a pull_request webhook payload. The sender defaults to
+// the PR author (correct for "opened"); callers override it with the acting
+// GitHub account for closed, edited and synchronize events.
+func (f *Fake) prEventPayload(p *PullRequest, repo *Repo) map[string]any {
+	headRepo := repo
+	if p.HeadRepo != "" {
+		if owner, name, ok := strings.Cut(p.HeadRepo, "/"); ok {
+			f.mu.Lock()
+			if fork := f.repoByOwnerNameLocked(owner, name); fork != nil {
+				c := *fork
+				headRepo = &c
+			}
+			f.mu.Unlock()
+		}
 	}
-	return map[string]any{"login": login}
-}
-
-func prEventPayload(p *PullRequest, repo *Repo) map[string]any {
-	head := map[string]any{"ref": p.HeadRef, "sha": p.HeadSHA}
-	base := map[string]any{"ref": p.BaseRef, "sha": p.BaseSHA}
+	head := map[string]any{
+		"label": headRepo.Owner + ":" + p.HeadRef,
+		"ref":   p.HeadRef,
+		"sha":   p.HeadSHA,
+		"repo":  repoEventPayload(headRepo),
+	}
+	base := map[string]any{
+		"label": repo.Owner + ":" + p.BaseRef,
+		"ref":   p.BaseRef,
+		"sha":   p.BaseSHA,
+		"repo":  repoEventPayload(repo),
+	}
+	user := f.webhookUserPayload(p.User)
 	return map[string]any{
 		"action": pStateAction(p),
 		"number": p.Number,
@@ -47,11 +67,11 @@ func prEventPayload(p *PullRequest, repo *Repo) map[string]any {
 			"body":   p.Body,
 			"head":   head,
 			"base":   base,
-			"user":   map[string]any{"login": p.User},
+			"user":   user,
 			"merged": p.Merged,
 		},
 		"repository": repoEventPayload(repo),
-		"sender":     senderPayload(p.User),
+		"sender":     user,
 	}
 }
 

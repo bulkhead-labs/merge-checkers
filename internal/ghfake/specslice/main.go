@@ -30,6 +30,7 @@ var operations = []string{
 	"repos/list-for-org",
 	"repos/create-in-org",
 	"repos/get",
+	"repos/list-activities",
 	"users/get-authenticated",
 	"repos/get-branch",
 	"git/get-ref",

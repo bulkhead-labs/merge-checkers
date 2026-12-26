@@ -92,6 +92,7 @@ func (f *Fake) handleMergePull(rc *reqCtx) *apiError {
 
 	now := f.nowFunc()
 	sender := actorLogin(rc)
+	ident := f.identityForLogin(sender)
 	mergeCommit, buildErr := f.buildMergeCommit(repo, p, dir, baseTip, headTip, method, commitTitle, commitMessage, now)
 	if buildErr != nil {
 		unlock()
@@ -117,6 +118,10 @@ func (f *Fake) handleMergePull(rc *reqCtx) *apiError {
 	}
 
 	mergedAt := f.nowFunc()
+	type syncEvent struct {
+		pr PullRequest
+	}
+	var syncs []syncEvent
 	f.mu.Lock()
 	storedPR := f.store.state.PullRequests[prKey(rk, num)]
 	if storedPR == nil {
@@ -124,6 +129,7 @@ func (f *Fake) handleMergePull(rc *reqCtx) *apiError {
 		unlock()
 		return newAPIError(http.StatusInternalServerError, "Internal error")
 	}
+	baseBranch := storedPR.BaseRef
 	storedPR.State = "closed"
 	storedPR.Merged = true
 	storedPR.MergedAt = &mergedAt
@@ -140,6 +146,34 @@ func (f *Fake) handleMergePull(rc *reqCtx) *apiError {
 		storedRepo.PushedAt = &mergedAt
 		storedRepo.UpdatedAt = mergedAt
 	}
+	// The merge moved baseBranch. Refresh other open PRs that use it as
+	// their base SHA, and PRs whose head lives in this repo on that branch
+	// (for example dev -> main while feat -> dev merges); fork heads are
+	// unrelated to a base-repo branch of the same name.
+	for _, other := range f.store.state.PullRequests {
+		if other.Repo != rk || other.State != "open" || other.Number == num {
+			continue
+		}
+		changed := false
+		if other.BaseRef == baseBranch && other.BaseSHA != mergeCommit {
+			other.BaseSHA = mergeCommit
+			changed = true
+		}
+		if other.HeadRepo == "" && other.HeadRef == baseBranch && other.HeadSHA != mergeCommit {
+			other.HeadSHA = mergeCommit
+			changed = true
+			otherCopy := *other
+			if other.Body != nil {
+				b := *other.Body
+				otherCopy.Body = &b
+			}
+			syncs = append(syncs, syncEvent{pr: otherCopy})
+		}
+		if changed {
+			other.UpdatedAt = mergedAt
+		}
+	}
+	f.appendActivityLocked(rk, baseTip, mergeCommit, baseRef, "pr_merge", ident, mergedAt)
 	if err := f.persistLocked(); err != nil {
 		f.mu.Unlock()
 		unlock()
@@ -157,13 +191,23 @@ func (f *Fake) handleMergePull(rc *reqCtx) *apiError {
 		"ref":        baseRef,
 		"before":     baseTip,
 		"after":      mergeCommit,
+		"created":    false,
+		"deleted":    false,
+		"forced":     false,
 		"repository": repoEventPayload(repo),
-		"sender":     senderPayload(sender),
+		"sender":     ident.webhookUser(),
+		"pusher":     ident.pusherPayload(),
 	}
 	f.emit(Event{Type: "push", Repo: rk, Payload: pushPayload})
-	closedPayload := prEventPayload(&cp, repo)
+	for _, s := range syncs {
+		payload := f.prEventPayload(&s.pr, repo)
+		payload["action"] = "synchronize"
+		payload["sender"] = ident.webhookUser()
+		f.emit(Event{Type: "pull_request", Action: "synchronize", Repo: rk, Payload: payload})
+	}
+	closedPayload := f.prEventPayload(&cp, repo)
 	closedPayload["action"] = "closed"
-	closedPayload["sender"] = senderPayload(sender)
+	closedPayload["sender"] = ident.webhookUser()
 	f.emit(Event{Type: "pull_request", Action: "closed", Repo: rk, Payload: closedPayload})
 	writeJSON(rc.w, http.StatusOK, map[string]any{
 		"sha":     mergeCommit,

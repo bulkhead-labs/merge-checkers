@@ -499,6 +499,20 @@ func (e *Env) Push(t *testing.T, login, owner, name, branch string, files map[st
 	})
 }
 
+// PushAsAuthor pushes as login but commits with authorName/authorEmail as
+// both author and committer, simulating a forged commit identity.
+func (e *Env) PushAsAuthor(t *testing.T, login, authorName, authorEmail, owner, name, branch string, files map[string]any, message string) string {
+	t.Helper()
+	work, _, env, _, _ := e.prepareWorkTree(t, login, owner, name, branch, mutateFiles(t, files), false, "", true)
+	runGit(t, work, env, "config", "user.name", authorName)
+	runGit(t, work, env, "config", "user.email", authorEmail)
+	runGit(t, work, env, "add", "-A")
+	runGit(t, work, env, "commit", "-q", "-m", message)
+	sha := strings.TrimSpace(runGit(t, work, env, "rev-parse", "HEAD"))
+	runGit(t, work, env, "push", "-q", "origin", "HEAD:refs/heads/"+branch)
+	return sha
+}
+
 // PushWith is Push with a callback to perform arbitrary file operations.
 func (e *Env) PushWith(t *testing.T, login, owner, name, branch, message string, mutate func(dir string)) string {
 	t.Helper()
@@ -870,6 +884,40 @@ func (e *Env) CreateRepoHook(t *testing.T, login, owner, name string, events []s
 		Config: cfg,
 	}); err != nil {
 		t.Fatalf("CreateHook: %v", err)
+	}
+}
+
+// SetNextRefActor stages the actor identity for the next successful ref change
+// (see ghfake.Fake.SetNextRefActor). An empty login means an unknown actor.
+func (e *Env) SetNextRefActor(t *testing.T, login, typ string) {
+	t.Helper()
+	if err := e.Fake.SetNextRefActor(login, typ); err != nil {
+		t.Fatalf("SetNextRefActor: %v", err)
+	}
+}
+
+// SetActivityLag hides the newest n activity entries from the activity API
+// until cleared with 0.
+func (e *Env) SetActivityLag(t *testing.T, owner, name string, n int) {
+	t.Helper()
+	if err := e.Fake.SetActivityLag(owner, name, n); err != nil {
+		t.Fatalf("SetActivityLag: %v", err)
+	}
+}
+
+// DeleteActivity removes one recorded activity entry, creating a history gap.
+func (e *Env) DeleteActivity(t *testing.T, owner, name string, id int64) {
+	t.Helper()
+	if err := e.Fake.DeleteActivity(owner, name, id); err != nil {
+		t.Fatalf("DeleteActivity: %v", err)
+	}
+}
+
+// SetPullHeadRepo marks a PR's head as coming from another (fork) repo.
+func (e *Env) SetPullHeadRepo(t *testing.T, owner, name string, number int, headOwner, headName string) {
+	t.Helper()
+	if err := e.Fake.SetPullHeadRepo(owner, name, number, headOwner, headName); err != nil {
+		t.Fatalf("SetPullHeadRepo: %v", err)
 	}
 }
 

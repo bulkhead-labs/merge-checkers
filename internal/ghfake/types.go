@@ -343,10 +343,24 @@ func (f *Fake) prJSON(p *PullRequest, repo *Repo, base string, simple bool) map[
 	prAPI := apiRepo + "/pulls/" + fmt.Sprintf("%d", p.Number)
 	prHTML := htmlRepo + "/pull/" + fmt.Sprintf("%d", p.Number)
 	user := f.userMap(base, p.User)
-	headRepo := f.repoJSON(repo, "repository", base)
+	headOwner := repo.Owner
+	headRepoSource := repo
+	if p.HeadRepo != "" {
+		if owner, name, ok := strings.Cut(p.HeadRepo, "/"); ok {
+			f.mu.Lock()
+			fork := f.repoByOwnerNameLocked(owner, name)
+			if fork != nil {
+				c := *fork
+				headRepoSource = &c
+				headOwner = c.Owner
+			}
+			f.mu.Unlock()
+		}
+	}
+	headRepo := f.repoJSON(headRepoSource, "repository", base)
 	baseRepo := f.repoJSON(repo, "repository", base)
 	head := map[string]any{
-		"label": repo.Owner + ":" + p.HeadRef,
+		"label": headOwner + ":" + p.HeadRef,
 		"ref":   p.HeadRef,
 		"sha":   p.HeadSHA,
 		"user":  user,

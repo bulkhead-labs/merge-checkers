@@ -174,10 +174,10 @@ func (f *Fake) handleCreatePullReview(rc *reqCtx) *apiError {
 			"title":  p.Title,
 			"head":   map[string]any{"ref": p.HeadRef, "sha": p.HeadSHA},
 			"base":   map[string]any{"ref": p.BaseRef, "sha": p.BaseSHA},
-			"user":   map[string]any{"login": p.User},
+			"user":   f.webhookUserPayload(p.User),
 		},
 		"repository": repoEventPayload(repo),
-		"sender":     senderPayload(user),
+		"sender":     f.webhookUserPayload(user),
 	}
 	f.emit(Event{Type: "pull_request_review", Action: "submitted", Repo: rk, Payload: payload})
 	writeJSON(rc.w, http.StatusOK, f.reviewJSON(&cp, repo, rc.base))

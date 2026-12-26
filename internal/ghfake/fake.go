@@ -47,6 +47,9 @@ type Fake struct {
 	appSecrets  map[int64]string
 	wh          *webhookWorker
 
+	nextRefActor *refActorOverride
+	activityLags map[string]int
+
 	oauthMu      sync.Mutex
 	oauthPending map[string]*oauthPendingRequest
 	oauthCodes   map[string]*oauthAuthCode
@@ -100,6 +103,7 @@ func Open(cfg Config) (*Fake, error) {
 		repoLocks:       map[string]*sync.Mutex{},
 		hookSecrets:     map[int64]string{},
 		appSecrets:      map[int64]string{},
+		activityLags:    map[string]int{},
 		oauthPending:    map[string]*oauthPendingRequest{},
 		oauthCodes:      map[string]*oauthAuthCode{},
 		manifestPending: map[string]*manifestPending{},

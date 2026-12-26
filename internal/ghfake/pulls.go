@@ -175,7 +175,7 @@ func (f *Fake) handleCreatePull(rc *reqCtx) *apiError {
 	}
 	cp := *p
 	f.mu.Unlock()
-	payload := prEventPayload(&cp, repo)
+	payload := f.prEventPayload(&cp, repo)
 	payload["action"] = "opened"
 	f.emit(Event{Type: "pull_request", Action: "opened", Repo: rk, Payload: payload})
 	writeJSON(rc.w, http.StatusCreated, f.prJSON(&cp, repo, rc.base, false))
@@ -489,7 +489,7 @@ func (f *Fake) handleUpdatePull(rc *reqCtx) *apiError {
 	f.mu.Unlock()
 	unlock()
 	if baseChanged {
-		payload := prEventPayload(&cp, repo)
+		payload := f.prEventPayload(&cp, repo)
 		payload["action"] = "edited"
 		payload["changes"] = map[string]any{
 			"base": map[string]any{
@@ -497,12 +497,13 @@ func (f *Fake) handleUpdatePull(rc *reqCtx) *apiError {
 				"sha": map[string]any{"from": oldBaseSHA},
 			},
 		}
-		payload["sender"] = senderPayload(actorLogin(rc))
+		payload["sender"] = f.webhookUserPayload(actorLogin(rc))
 		f.emit(Event{Type: "pull_request", Action: "edited", Repo: rk, Payload: payload})
 	}
 	if emittedClosed {
-		payload := prEventPayload(&cp, repo)
+		payload := f.prEventPayload(&cp, repo)
 		payload["action"] = "closed"
+		payload["sender"] = f.webhookUserPayload(actorLogin(rc))
 		f.emit(Event{Type: "pull_request", Action: "closed", Repo: rk, Payload: payload})
 	}
 	writeJSON(rc.w, http.StatusOK, f.prJSON(&cp, repo, rc.base, false))
