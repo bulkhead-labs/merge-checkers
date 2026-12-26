@@ -12,9 +12,12 @@ import (
 	gogithub "github.com/google/go-github/v93/github"
 	"github.com/riverqueue/river"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/blob"
+	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/flow"
 	"github.com/bulkhead-labs/merge-checkers/internal/flow/checkrun"
+	"github.com/bulkhead-labs/merge-checkers/internal/prinput"
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
 	"github.com/bulkhead-labs/merge-checkers/internal/release"
 )
@@ -594,7 +597,18 @@ func TestS_181_ReleaseFlipAcross30sSignerOutage(t *testing.T) {
 	}
 
 	start := time.Now()
-	time.Sleep(11 * time.Second)
+	time.Sleep(5 * time.Second)
+	// The recovery sweep also runs during the outage and must not duplicate the
+	// still-pending settle job or disturb its retry schedule.
+	if err := e.flowSvc.RunSweep(context.Background()); err != nil {
+		t.Fatalf("RunSweep during outage: %v", err)
+	}
+	if n := activeJobs(t, e, flow.KindSettle, `args->>'decision_id'=$1 AND args->>'passes'='true'`, decisionID); n != 1 {
+		t.Errorf("active settle jobs after mid-outage sweep = %d, want 1", n)
+	}
+	if remaining := 11*time.Second - time.Since(start); remaining > 0 {
+		time.Sleep(remaining)
+	}
 	var attempt int
 	var state string
 	if err := e.adminPool.QueryRow(context.Background(), `
@@ -676,5 +690,426 @@ func TestS_181_ReleaseFlipAcross30sSignerOutage(t *testing.T) {
 	}
 	if _, _, err := e.merge("alice", pr); err != nil {
 		t.Fatalf("merge after recovered release refused: %v", err)
+	}
+}
+
+func decisionIDForPR(t *testing.T, e *flowEnv, pr int) string {
+	t.Helper()
+	var id string
+	if err := e.adminPool.QueryRow(context.Background(), `
+		SELECT decision_id FROM public.decisions
+		WHERE org_id = $1 AND repo = $2 AND pr = $3
+		ORDER BY opened_seq DESC LIMIT 1`, e.org, e.repo, pr).Scan(&id); err != nil {
+		t.Fatalf("decision for PR %d: %v", pr, err)
+	}
+	return id
+}
+
+// TestS_181_SupersededDecisionsAreNotReenqueued proves that repeated sweeps do
+// not grow jobs for decisions whose policy, head or base is no longer current.
+func TestS_181_SupersededDecisionsAreNotReenqueued(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("superseded unrecorded decision with all verdicts", func(t *testing.T) {
+		e := newEnv(t, flowOptions{startQueues: false, noRuleset: true})
+		pr, _, _ := e.createPR(map[string]any{"docs/a.md": "a\n"}, "superseded unrecorded")
+		e.waitEvents("pr input", func(evs []eventRow) bool { return hasEvent(evs, facts.TypePRInput) })
+		if err := e.flowSvc.Open(ctx, flow.DecisionOpenArgs{Org: e.org, Repo: e.repo, PR: int64(pr)}); err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		decisionID := decisionIDForPR(t, e, pr)
+		stop := startChecksOnly(t, e, 20*time.Millisecond)
+		e.waitUntil("combine job after verdict", func() bool {
+			return e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2`,
+				flow.KindDecisionCombine, decisionID) == 1
+		})
+		stop()
+		var combineID int64
+		if err := e.adminPool.QueryRow(ctx, `SELECT id FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2`,
+			flow.KindDecisionCombine, decisionID).Scan(&combineID); err != nil {
+			t.Fatal(err)
+		}
+		// Supersede the decision by appending a new policy, then let combine
+		// observe stale facts (it records nothing and completes).
+		e.appendPolicy(policyWithApprovers("alice", "bob"))
+		if err := e.flowSvc.Combine(ctx, flow.DecisionCombineArgs{Org: e.org, DecisionID: decisionID}); err != nil {
+			t.Fatalf("Combine stale: %v", err)
+		}
+		if n := e.count(`SELECT count(*) FROM public.events WHERE type=$1 AND subject=$2`, facts.TypeDecisionRecorded, decisionID); n != 0 {
+			t.Fatalf("stale decision.recorded = %d, want 0", n)
+		}
+		discardRiverJob(t, e, combineID)
+		before := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2`, flow.KindDecisionCombine, decisionID)
+		for i := 0; i < 5; i++ {
+			if err := e.flowSvc.RunSweep(ctx); err != nil {
+				t.Fatalf("sweep %d: %v", i+1, err)
+			}
+		}
+		if got := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2`, flow.KindDecisionCombine, decisionID); got != before {
+			t.Errorf("combine job rows after 5 sweeps = %d, want %d (no jobs for superseded decision)", got, before)
+		}
+		if got := activeJobs(t, e, flow.KindDecisionCombine, `args->>'decision_id'=$1`, decisionID); got != 0 {
+			t.Errorf("active combine jobs for superseded decision = %d, want 0", got)
+		}
+	})
+
+	t.Run("superseded unrecorded decision missing check", func(t *testing.T) {
+		e := newEnv(t, flowOptions{startQueues: false, noRuleset: true})
+		pr, _, _ := e.createPR(map[string]any{"docs/a.md": "a\n"}, "superseded missing check")
+		e.waitEvents("pr input", func(evs []eventRow) bool { return hasEvent(evs, facts.TypePRInput) })
+		if err := e.flowSvc.Open(ctx, flow.DecisionOpenArgs{Org: e.org, Repo: e.repo, PR: int64(pr)}); err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		decisionID := decisionIDForPR(t, e, pr)
+		var checkID int64
+		if err := e.adminPool.QueryRow(ctx, `SELECT id FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2 LIMIT 1`,
+			flow.KindCheckRun, decisionID).Scan(&checkID); err != nil {
+			t.Fatal(err)
+		}
+		discardRiverJob(t, e, checkID)
+		e.appendPolicy(policyWithApprovers("alice", "bob"))
+		before := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2`, flow.KindCheckRun, decisionID)
+		for i := 0; i < 5; i++ {
+			if err := e.flowSvc.RunSweep(ctx); err != nil {
+				t.Fatalf("sweep %d: %v", i+1, err)
+			}
+		}
+		if got := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2`, flow.KindCheckRun, decisionID); got != before {
+			t.Errorf("check.run job rows after 5 sweeps = %d, want %d (no jobs for superseded decision)", got, before)
+		}
+	})
+
+	t.Run("superseded recorded unsettled decision", func(t *testing.T) {
+		e := newEnv(t, flowOptions{startQueues: false, noRuleset: true})
+		pr, _, _ := e.createPR(map[string]any{"docs/a.md": "a\n"}, "superseded recorded")
+		e.waitEvents("pr input", func(evs []eventRow) bool { return hasEvent(evs, facts.TypePRInput) })
+		if err := e.flowSvc.Open(ctx, flow.DecisionOpenArgs{Org: e.org, Repo: e.repo, PR: int64(pr)}); err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		decisionID := decisionIDForPR(t, e, pr)
+		stop := startChecksOnly(t, e, 20*time.Millisecond)
+		e.waitUntil("verdict recorded", func() bool {
+			return e.count(`SELECT count(*) FROM public.events WHERE type=$1 AND subject=$2`, facts.TypeVerdictRecorded, decisionID) > 0
+		})
+		stop()
+		if err := e.flowSvc.Combine(ctx, flow.DecisionCombineArgs{Org: e.org, DecisionID: decisionID}); err != nil {
+			t.Fatalf("Combine: %v", err)
+		}
+		if n := e.count(`SELECT count(*) FROM public.events WHERE type=$1 AND subject=$2`, facts.TypeDecisionRecorded, decisionID); n != 1 {
+			t.Fatalf("decision.recorded = %d, want 1", n)
+		}
+		var settleID int64
+		if err := e.adminPool.QueryRow(ctx, `SELECT id FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2`,
+			flow.KindSettle, decisionID).Scan(&settleID); err != nil {
+			t.Fatal(err)
+		}
+		discardRiverJob(t, e, settleID)
+		// Supersede the recorded decision with a new policy. The signer would
+		// answer 409 for it and never append signer.settled; sweeps must leave
+		// it alone rather than enqueue settle every minute forever.
+		e.appendPolicy(policyWithApprovers("alice", "bob"))
+		before := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2`, flow.KindSettle, decisionID)
+		for i := 0; i < 5; i++ {
+			if err := e.flowSvc.RunSweep(ctx); err != nil {
+				t.Fatalf("sweep %d: %v", i+1, err)
+			}
+		}
+		if got := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2`, flow.KindSettle, decisionID); got != before {
+			t.Errorf("settle job rows after 5 sweeps = %d, want %d (no jobs for superseded decision)", got, before)
+		}
+		if got := activeJobs(t, e, flow.KindSettle, `args->>'decision_id'=$1`, decisionID); got != 0 {
+			t.Errorf("active settle jobs for superseded decision = %d, want 0", got)
+		}
+	})
+}
+
+// TestS_181_SupersededDecisionsDoNotStarveLiveRecovery mixes a superseded
+// recorded decision with a current one whose settle job was lost. Sweeps must
+// recover the live settle while adding nothing for the superseded decision.
+func TestS_181_SupersededDecisionsDoNotStarveLiveRecovery(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, flowOptions{startQueues: false, noRuleset: true})
+
+	recordDecision := func(pr int, title string) string {
+		t.Helper()
+		e.waitEvents("pr input for "+title, func(evs []eventRow) bool {
+			for _, ev := range evs {
+				if ev.Type == facts.TypePRInput {
+					if payload, ok := ev.Payload["pr"].(float64); ok && int(payload) == pr {
+						return true
+					}
+				}
+			}
+			return false
+		})
+		if err := e.flowSvc.Open(ctx, flow.DecisionOpenArgs{Org: e.org, Repo: e.repo, PR: int64(pr)}); err != nil {
+			t.Fatalf("Open %s: %v", title, err)
+		}
+		decisionID := decisionIDForPR(t, e, pr)
+		stop := startChecksOnly(t, e, 20*time.Millisecond)
+		e.waitUntil("verdict for "+title, func() bool {
+			return e.count(`SELECT count(*) FROM public.events WHERE type=$1 AND subject=$2`, facts.TypeVerdictRecorded, decisionID) > 0
+		})
+		stop()
+		if err := e.flowSvc.Combine(ctx, flow.DecisionCombineArgs{Org: e.org, DecisionID: decisionID}); err != nil {
+			t.Fatalf("Combine %s: %v", title, err)
+		}
+		var settleID int64
+		if err := e.adminPool.QueryRow(ctx, `SELECT id FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2`,
+			flow.KindSettle, decisionID).Scan(&settleID); err != nil {
+			t.Fatalf("settle job for %s: %v", title, err)
+		}
+		discardRiverJob(t, e, settleID)
+		return decisionID
+	}
+
+	pr1, _, _ := e.createPR(map[string]any{"docs/a.md": "a\n"}, "superseded starve")
+	staleID := recordDecision(pr1, "stale")
+	e.appendPolicy(policyWithApprovers("alice", "bob"))
+
+	pr2, _, _ := e.createPR(map[string]any{"docs/b.md": "b\n"}, "live starve")
+	liveID := recordDecision(pr2, "live")
+
+	staleBefore := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2`, flow.KindSettle, staleID)
+	liveBefore := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2`, flow.KindSettle, liveID)
+	for i := 0; i < 5; i++ {
+		if err := e.flowSvc.RunSweep(ctx); err != nil {
+			t.Fatalf("sweep %d: %v", i+1, err)
+		}
+	}
+	if got := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2`, flow.KindSettle, staleID); got != staleBefore {
+		t.Errorf("stale settle job rows after sweeps = %d, want %d", got, staleBefore)
+	}
+	if got := activeJobs(t, e, flow.KindSettle, `args->>'decision_id'=$1`, liveID); got != 1 {
+		t.Errorf("live active settle jobs after sweeps = %d, want 1 (recovered once)", got)
+	}
+	if got := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2`, flow.KindSettle, liveID); got != liveBefore+1 {
+		t.Errorf("live settle job rows after 5 sweeps = %d, want %d (one recovery enqueue)", got, liveBefore+1)
+	}
+}
+
+// TestS_181_SweepDoesNotOpenMergedPRAfterPolicyChange covers B2: after a PR is
+// merged and a new policy is appended, sweeps must not reopen the PR or post
+// new checks/events.
+func TestS_181_SweepDoesNotOpenMergedPRAfterPolicyChange(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, flowOptions{startQueues: true})
+	pr, head, _ := e.createPR(map[string]any{"docs/a.md": "a\n"}, "merged policy change")
+	e.waitEvents("settled", func(evs []eventRow) bool { return hasEvent(evs, facts.TypeSignerSettled) })
+	e.waitRun("success check", head, func(runs []*gogithub.CheckRun) bool {
+		for _, r := range runs {
+			if r.GetName() == "merge-checkers" && r.GetConclusion() == "success" {
+				return true
+			}
+		}
+		return false
+	})
+	if _, _, err := e.merge("alice", pr); err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+	if n := e.count(`SELECT count(*) FROM public.decisions WHERE repo=$1 AND pr=$2`, e.repo, pr); n != 1 {
+		t.Fatalf("decisions after merge = %d, want 1", n)
+	}
+	decisionsBefore := e.count(`SELECT count(*) FROM public.decisions`)
+	openedBefore := e.count(`SELECT count(*) FROM public.events WHERE type=$1`, facts.TypeDecisionOpened)
+	runsRecordedBefore := e.count(`SELECT count(*) FROM public.events WHERE type=$1`, facts.TypeRunRecorded)
+	settledBefore := e.count(`SELECT count(*) FROM public.events WHERE type=$1`, facts.TypeSignerSettled)
+	checkRunsBefore := len(e.runs(head, true))
+	openJobsBefore := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1`, flow.KindDecisionOpen)
+	checkJobsBefore := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1`, flow.KindCheckRun)
+
+	e.appendPolicy(policyWithApprovers("alice", "bob"))
+	for i := 0; i < 3; i++ {
+		if err := e.flowSvc.RunSweep(ctx); err != nil {
+			t.Fatalf("sweep %d: %v", i+1, err)
+		}
+	}
+	// Give any wrongly enqueued recovery job time to run before asserting.
+	time.Sleep(500 * time.Millisecond)
+	if got := e.count(`SELECT count(*) FROM public.decisions`); got != decisionsBefore {
+		t.Errorf("decisions after policy change + sweeps = %d, want %d", got, decisionsBefore)
+	}
+	if got := e.count(`SELECT count(*) FROM public.events WHERE type=$1`, facts.TypeDecisionOpened); got != openedBefore {
+		t.Errorf("decision.opened events after sweeps = %d, want %d", got, openedBefore)
+	}
+	if got := e.count(`SELECT count(*) FROM public.events WHERE type=$1`, facts.TypeRunRecorded); got != runsRecordedBefore {
+		t.Errorf("run.recorded events after sweeps = %d, want %d", got, runsRecordedBefore)
+	}
+	if got := e.count(`SELECT count(*) FROM public.events WHERE type=$1`, facts.TypeSignerSettled); got != settledBefore {
+		t.Errorf("signer.settled events after sweeps = %d, want %d", got, settledBefore)
+	}
+	if got := len(e.runs(head, true)); got != checkRunsBefore || got != 1 {
+		t.Errorf("check runs after sweeps = %d, want 1", got)
+	}
+	if got := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1`, flow.KindDecisionOpen); got != openJobsBefore {
+		t.Errorf("decision.open job rows after sweeps = %d, want %d (sweep must not enqueue)", got, openJobsBefore)
+	}
+	if got := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1`, flow.KindCheckRun); got != checkJobsBefore {
+		t.Errorf("check.run job rows after sweeps = %d, want %d", got, checkJobsBefore)
+	}
+}
+
+// TestS_181_SweepSkipsStalePolicyInputUntilReconciler covers B2 on an open PR:
+// sweeps and decision.open must not act on a pr.input built for an old policy;
+// after the reconciler re-ingests for the new policy the decision opens with
+// the new input hash, policy hash and one check run.
+func TestS_181_SweepSkipsStalePolicyInputUntilReconciler(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, flowOptions{startQueues: false, noRuleset: true})
+	pr, head, _ := e.createPR(map[string]any{"docs/a.md": "a\n"}, "open stale policy input")
+	e.waitEvents("pr input", func(evs []eventRow) bool { return hasEvent(evs, facts.TypePRInput) })
+	var openID int64
+	if err := e.adminPool.QueryRow(ctx, `SELECT id FROM public.river_job WHERE kind=$1 AND (args->>'pr')::bigint=$2`,
+		flow.KindDecisionOpen, pr).Scan(&openID); err != nil {
+		t.Fatalf("decision.open job: %v", err)
+	}
+	discardRiverJob(t, e, openID)
+	openJobsBefore := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1`, flow.KindDecisionOpen)
+
+	newHash := e.appendPolicy(policyWithApprovers("alice", "bob"))
+	for i := 0; i < 3; i++ {
+		if err := e.flowSvc.RunSweep(ctx); err != nil {
+			t.Fatalf("sweep %d: %v", i+1, err)
+		}
+	}
+	// A direct decision.open on the stale-policy input must also record nothing.
+	if err := e.flowSvc.Open(ctx, flow.DecisionOpenArgs{Org: e.org, Repo: e.repo, PR: int64(pr)}); err != nil {
+		t.Fatalf("Open on stale input: %v", err)
+	}
+	if got := e.count(`SELECT count(*) FROM public.decisions`); got != 0 {
+		t.Errorf("decisions after stale-policy sweeps/open = %d, want 0", got)
+	}
+	if got := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1`, flow.KindDecisionOpen); got != openJobsBefore {
+		t.Errorf("decision.open job rows after stale-policy sweeps = %d, want %d", got, openJobsBefore)
+	}
+	if got := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1`, flow.KindCheckRun); got != 0 {
+		t.Errorf("check.run job rows after stale-policy sweeps = %d, want 0", got)
+	}
+	if got := len(e.runs(head, true)); got != 0 {
+		t.Errorf("check runs after stale-policy sweeps = %d, want 0", got)
+	}
+
+	// Reconciler re-ingests the open PR for the new policy, which appends a new
+	// pr.input and enqueues decision.open; the sweep recovers it if discarded.
+	if err := e.ingestSvc.IngestPR(ctx, "acme/app", int64(pr)); err != nil {
+		t.Fatalf("re-ingest after policy change: %v", err)
+	}
+	var inputHash string
+	if err := e.adminPool.QueryRow(ctx, `
+		SELECT (convert_from(body, 'UTF8')::jsonb -> 'payload' ->> 'input_hash')
+		FROM public.events WHERE org_id=$1 AND type=$2 AND subject=$3 ORDER BY seq DESC LIMIT 1`,
+		e.org, facts.TypePRInput, fmt.Sprintf("%s#%d", e.repo, pr)).Scan(&inputHash); err != nil {
+		t.Fatalf("latest input hash: %v", err)
+	}
+	if inputHash == "" {
+		t.Fatal("latest input hash is empty")
+	}
+	var openJobAfterIngest int64
+	if err := e.adminPool.QueryRow(ctx, `
+		SELECT id FROM public.river_job WHERE kind=$1 AND (args->>'pr')::bigint=$2 ORDER BY id DESC LIMIT 1`,
+		flow.KindDecisionOpen, pr).Scan(&openJobAfterIngest); err != nil {
+		t.Fatalf("decision.open after ingest: %v", err)
+	}
+	discardRiverJob(t, e, openJobAfterIngest)
+	if err := e.flowSvc.RunSweep(ctx); err != nil {
+		t.Fatalf("recovery sweep after reconcile: %v", err)
+	}
+	if got := activeJobs(t, e, flow.KindDecisionOpen, `(args->>'pr')::bigint=$1`, pr); got != 1 {
+		t.Fatalf("active decision.open jobs after reconcile sweep = %d, want 1", got)
+	}
+	e.startQueues(time.Now)
+	evs := e.waitEvents("decision opened and settled after reconcile", func(evs []eventRow) bool {
+		return hasEvent(evs, facts.TypeDecisionOpened) && hasEvent(evs, facts.TypeDecisionRecorded) && hasEvent(evs, facts.TypeSignerSettled)
+	})
+	opened := findEvent(evs, facts.TypeDecisionOpened)
+	if opened == nil {
+		t.Fatal("missing decision.opened")
+	}
+	key := opened.Payload["key"].(map[string]any)
+	if key["policy_hash"] != newHash {
+		t.Errorf("decision policy_hash = %v, want %s", key["policy_hash"], newHash)
+	}
+	if opened.Payload["input_hash"] != inputHash {
+		t.Errorf("decision input_hash = %v, want %s (input built for new policy)", opened.Payload["input_hash"], inputHash)
+	}
+	// The manifest for the new input hash carries the new policy hash.
+	d, err := blob.ParseDigest(inputHash)
+	if err != nil {
+		t.Fatalf("parse input hash: %v", err)
+	}
+	raw, err := e.blobs.Get(ctx, e.org, d)
+	if err != nil {
+		t.Fatalf("load manifest: %v", err)
+	}
+	manifest, err := prinput.DecodeManifest(raw)
+	if err != nil {
+		t.Fatalf("decode manifest: %v", err)
+	}
+	if manifest.PolicyHash != newHash {
+		t.Errorf("manifest policy_hash = %s, want %s", manifest.PolicyHash, newHash)
+	}
+	if n := e.count(`SELECT count(*) FROM public.decisions WHERE repo=$1 AND pr=$2`, e.repo, pr); n != 1 {
+		t.Errorf("decisions after reconcile = %d, want 1", n)
+	}
+	if runs := e.runs(head, true); len(runs) != 1 || runs[0].GetConclusion() != "success" {
+		t.Errorf("check runs = %d (%v), want 1 success", len(runs), firstConclusion(runs))
+	}
+}
+
+// TestS_181_SettleRecoveryUsesLatestSettlement covers N1: an earlier matching
+// settlement must not hide a later settlement with the other passes value.
+func TestS_181_SettleRecoveryUsesLatestSettlement(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, flowOptions{startQueues: false, noRuleset: true})
+	pr, _, _ := e.createPR(map[string]any{"docs/a.md": "a\n"}, "latest settlement")
+	e.waitEvents("pr input", func(evs []eventRow) bool { return hasEvent(evs, facts.TypePRInput) })
+	if err := e.flowSvc.Open(ctx, flow.DecisionOpenArgs{Org: e.org, Repo: e.repo, PR: int64(pr)}); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	decisionID := decisionIDForPR(t, e, pr)
+	stop := startChecksOnly(t, e, 20*time.Millisecond)
+	e.waitUntil("verdict recorded", func() bool {
+		return e.count(`SELECT count(*) FROM public.events WHERE type=$1 AND subject=$2`, facts.TypeVerdictRecorded, decisionID) > 0
+	})
+	stop()
+	if err := e.flowSvc.Combine(ctx, flow.DecisionCombineArgs{Org: e.org, DecisionID: decisionID}); err != nil {
+		t.Fatalf("Combine: %v", err)
+	}
+	var settleID int64
+	if err := e.adminPool.QueryRow(ctx, `SELECT id FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2`,
+		flow.KindSettle, decisionID).Scan(&settleID); err != nil {
+		t.Fatal(err)
+	}
+	discardRiverJob(t, e, settleID)
+
+	// Append an earlier matching (passes=true) settlement and a later
+	// fail-closed (passes=false) settlement written by the signer role.
+	tx, err := e.signerPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := events.NewLog().Append(ctx, tx, e.org,
+		events.Draft{Type: facts.TypeSignerSettled, Actor: "signer", Subject: decisionID,
+			Payload: map[string]any{"decision_id": decisionID, "passes": true, "conclusion": "success"}},
+		events.Draft{Type: facts.TypeSignerSettled, Actor: "signer", Subject: decisionID,
+			Payload: map[string]any{"decision_id": decisionID, "passes": false, "conclusion": "failure"}},
+	); err != nil {
+		t.Fatalf("append settlements: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.flowSvc.RunSweep(ctx); err != nil {
+		t.Fatalf("RunSweep: %v", err)
+	}
+	if got := activeJobs(t, e, flow.KindSettle, `args->>'decision_id'=$1 AND args->>'passes'='true'`, decisionID); got != 1 {
+		t.Errorf("active settle jobs after sweep with latest settlement mismatch = %d, want 1", got)
+	}
+	if err := e.flowSvc.RunSweep(ctx); err != nil {
+		t.Fatalf("second RunSweep: %v", err)
+	}
+	if got := activeJobs(t, e, flow.KindSettle, `args->>'decision_id'=$1 AND args->>'passes'='true'`, decisionID); got != 1 {
+		t.Errorf("active settle jobs after repeated sweep = %d, want 1", got)
 	}
 }

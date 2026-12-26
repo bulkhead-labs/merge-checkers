@@ -9,9 +9,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/blob"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/prinput"
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
 )
 
@@ -43,6 +45,34 @@ func lockHead(ctx context.Context, tx pgx.Tx, org string) error {
 		return fmt.Errorf("flow: lock head: %w", err)
 	}
 	return nil
+}
+
+// inputBuiltForPolicy reports whether the pr.input manifest blob for
+// inputHash was built for policyHash. The manifest is immutable and
+// content-addressed, so it can be read without the event transaction. A
+// missing or undecodable manifest is not treated as a policy mismatch here:
+// the decision still opens and check.run records its input_invalid verdict,
+// preserving the existing fail-closed path for bad input blobs.
+func (s *Service) inputBuiltForPolicy(ctx context.Context, org, inputHash, policyHash string) (bool, error) {
+	if s.blobs == nil {
+		return true, nil
+	}
+	digest, err := blob.ParseDigest(inputHash)
+	if err != nil {
+		return true, nil
+	}
+	raw, err := s.blobs.Get(ctx, org, digest)
+	if err != nil {
+		if errors.Is(err, blob.ErrNotFound) {
+			return true, nil
+		}
+		return false, fmt.Errorf("flow: load input manifest: %w", err)
+	}
+	manifest, err := prinput.DecodeManifest(raw)
+	if err != nil {
+		return true, nil
+	}
+	return manifest.PolicyHash == policyHash, nil
 }
 
 // Enqueuer is an events.Projector on pr.input that inserts the next

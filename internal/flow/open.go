@@ -130,6 +130,20 @@ func (s *Service) open(ctx context.Context, args DecisionOpenArgs, complete comp
 
 	class := changeclass.Classify(policy, snap)
 	checks := policyCheckIDs(policy)
+	built, err := s.inputBuiltForPolicy(ctx, args.Org, in.InputHash, policyHash)
+	if err != nil {
+		return err
+	}
+	if !built {
+		// The latest pr.input predates the current policy; opening now would
+		// pin an input built for an older policy (old class_paths/links). The
+		// reconciler re-ingests open PRs for the new policy and triggers a
+		// fresh decision.open.
+		if err := callComplete(ctx, tx, complete); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
 	payload := facts.DecisionOpened{
 		DecisionID:  decisionID,
 		Key:         key,

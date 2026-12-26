@@ -27,6 +27,7 @@ const (
 
 // DefaultRetryDelay is the base delay of the bounded exponential retry
 // schedule for a failed job (1s, 2s, 4s, ... up to DefaultMaxRetryDelay).
+// Delays are measured from the failed attempt's completion, not its start.
 const DefaultRetryDelay = time.Second
 
 // DefaultMaxRetryDelay bounds the exponential retry delay at five minutes.

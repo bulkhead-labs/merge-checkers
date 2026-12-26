@@ -28,6 +28,13 @@ var liveCheckStates = []string{"available", "pending", "retryable", "running", "
 // decision does not stop or starve later rows or orgs.
 const sweepBatchSize = 100
 
+// sweepPhaseTimeout bounds each recovery phase independently. The sweep job
+// has a one-minute River timeout; without a per-phase budget a slow or large
+// early phase could consume the whole call and the settle and release phases
+// would never run. Work not reached within a phase budget is picked up by the
+// next periodic sweep.
+const sweepPhaseTimeout = 10 * time.Second
+
 // SweepWorker is the periodic runs.sweep worker. Despite the historical kind
 // name it is the flow recovery sweep: it records run_lost verdicts after the
 // run deadline and re-enqueues missing decision.open, check.run,
@@ -46,56 +53,70 @@ func (w *SweepWorker) Work(ctx context.Context, _ *river.Job[SweepArgs]) error {
 }
 
 // RunSweep is the periodic flow recovery sweep. It:
-//   - re-enqueues decision.open for the latest pr.input/snapshot pair when no
-//     decision exists for the current policy and no open job is pending;
-//   - for decisions without decision.recorded, re-enqueues missing check.run
-//     jobs before RunDeadline, records run_lost error verdicts past the
-//     deadline as before, and re-enqueues a missing decision.combine;
-//   - for recorded decisions, re-enqueues settle when the latest
-//     decision.recorded has no signer.settled at or after it with the same
-//     passes; and
-//   - re-enqueues decision.combine when a release.recorded event after the
-//     latest decision.recorded has no completed or pending combine.
+//   - re-enqueues decision.open for the latest pr.input/snapshot pair only
+//     when that input was built for the current policy, no decision exists for
+//     the current policy and no open job is pending;
+//   - for current unrecorded decisions, re-enqueues missing check.run jobs
+//     before RunDeadline, records run_lost error verdicts past the deadline as
+//     before, and re-enqueues a missing decision.combine;
+//   - for current recorded decisions, re-enqueues settle when the latest
+//     decision.recorded has no latest signer.settled at or after it with the
+//     same passes; and
+//   - for current recorded decisions, re-enqueues decision.combine when a
+//     release.recorded event after the latest decision.recorded has no
+//     completed or pending combine.
 //
-// Every enqueue is idempotent through pending-state River uniqueness, and
-// each decision row is locked and re-checked inside its transaction. Errors
-// are joined so one failing row never starves the rest.
+// Superseded decisions (whose policy, head or base is no longer current for
+// the PR) and stale-policy inputs are never selected or acted on, so repeated
+// sweeps do not grow jobs for old decisions. Every enqueue is idempotent
+// through pending-state River uniqueness, each decision row is locked and
+// re-checked inside its transaction, and each phase has its own time budget.
+// Errors are joined so one failing row never starves the rest.
 func (s *Service) RunSweep(ctx context.Context) error {
 	now := s.clock().UTC()
 	cutoff := now.Add(-s.runDeadline)
 	var errs []error
-	if err := s.sweepMissingDecisionOpens(ctx); err != nil {
-		errs = append(errs, fmt.Errorf("flow: recovery sweep decision.open: %w", err))
+	phase := func(name string, fn func(context.Context) error) {
+		pctx, cancel := context.WithTimeout(ctx, sweepPhaseTimeout)
+		defer cancel()
+		err := fn(pctx)
+		if err == nil {
+			return
+		}
+		if ctx.Err() == nil && pctx.Err() != nil {
+			// This phase spent its budget. Later phases still run, and the next
+			// sweep resumes the remaining work.
+			return
+		}
+		errs = append(errs, fmt.Errorf("flow: recovery sweep %s: %w", name, err))
 	}
-	if err := s.sweepUnrecordedDecisions(ctx, cutoff, now); err != nil {
-		errs = append(errs, fmt.Errorf("flow: recovery sweep unrecorded: %w", err))
-	}
-	if err := s.sweepUnsettledDecisions(ctx); err != nil {
-		errs = append(errs, fmt.Errorf("flow: recovery sweep settle: %w", err))
-	}
-	if err := s.sweepReleaseCombines(ctx); err != nil {
-		errs = append(errs, fmt.Errorf("flow: recovery sweep combine: %w", err))
-	}
+	phase("decision.open", s.sweepMissingDecisionOpens)
+	phase("unrecorded", func(ctx context.Context) error {
+		return s.sweepUnrecordedDecisions(ctx, cutoff, now)
+	})
+	phase("settle", s.sweepUnsettledDecisions)
+	phase("combine", s.sweepReleaseCombines)
 	return errors.Join(errs...)
 }
 
 const listOpenRecoverySQL = `
 WITH latest_policy AS (
-    SELECT DISTINCT ON (e.org_id) e.org_id, e.subject AS policy_hash
+    SELECT DISTINCT ON (e.org_id) e.org_id, e.subject AS policy_hash, e.seq AS policy_seq
     FROM public.events e
     WHERE e.type = 'policy.version'
-      AND e.org_id >= $1::text
     ORDER BY e.org_id, e.seq DESC
 ),
 latest_input AS (
-    SELECT DISTINCT ON (e.org_id, e.subject) e.org_id, e.subject, e.body
+    SELECT DISTINCT ON (e.org_id, e.subject) e.org_id, e.subject, e.seq, e.body
     FROM public.events e
+    JOIN latest_policy lp ON lp.org_id = e.org_id
     WHERE e.type = 'pr.input'
+      AND e.seq > lp.policy_seq
       AND (e.org_id, e.subject) > ($1::text, $2::text)
     ORDER BY e.org_id, e.subject, e.seq DESC
 ),
 latest_snapshot AS (
-    SELECT DISTINCT ON (e.org_id, e.subject) e.org_id, e.subject, e.body
+    SELECT DISTINCT ON (e.org_id, e.subject) e.org_id, e.subject, e.seq, e.body
     FROM public.events e
     WHERE e.type = 'pr.snapshot'
       AND (e.org_id, e.subject) > ($1::text, $2::text)
@@ -136,23 +157,27 @@ WHERE (convert_from(li.body, 'UTF8')::jsonb -> 'payload' ->> 'repo') =
 ORDER BY li.org_id, li.subject
 LIMIT $3::int`
 
+type openRecoveryCandidate struct {
+	Org, Subject, Repo string
+	PR                 int64
+}
+
 func (s *Service) sweepMissingDecisionOpens(ctx context.Context) error {
 	cursorOrg, cursorSubject := "", ""
 	var errs []error
 	for {
+		if ctx.Err() != nil {
+			return nil
+		}
 		rows, err := s.pool.Query(ctx, listOpenRecoverySQL,
 			cursorOrg, cursorSubject, sweepBatchSize, liveCheckStates, KindDecisionOpen)
 		if err != nil {
 			return fmt.Errorf("list open recovery candidates: %w", err)
 		}
-		type cand struct {
-			org, subject, repo string
-			pr                 int64
-		}
-		var batch []cand
+		var batch []openRecoveryCandidate
 		for rows.Next() {
-			var c cand
-			if err := rows.Scan(&c.org, &c.subject, &c.repo, &c.pr); err != nil {
+			var c openRecoveryCandidate
+			if err := rows.Scan(&c.Org, &c.Subject, &c.Repo, &c.PR); err != nil {
 				rows.Close()
 				return fmt.Errorf("scan open recovery candidate: %w", err)
 			}
@@ -167,9 +192,12 @@ func (s *Service) sweepMissingDecisionOpens(ctx context.Context) error {
 			break
 		}
 		for _, c := range batch {
-			cursorOrg, cursorSubject = c.org, c.subject
-			if _, err := s.producer.Insert(ctx, DecisionOpenArgs{Org: c.org, Repo: c.repo, PR: c.pr}, nil); err != nil {
-				errs = append(errs, fmt.Errorf("flow: recovery enqueue decision.open %s %s#%d: %w", c.org, c.repo, c.pr, err))
+			cursorOrg, cursorSubject = c.Org, c.Subject
+			if ctx.Err() != nil {
+				return nil
+			}
+			if err := s.recoverDecisionOpen(ctx, c); err != nil {
+				errs = append(errs, fmt.Errorf("flow: recovery enqueue decision.open %s %s#%d: %w", c.Org, c.Repo, c.PR, err))
 			}
 		}
 		if len(batch) < sweepBatchSize {
@@ -179,6 +207,81 @@ func (s *Service) sweepMissingDecisionOpens(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// recoverDecisionOpen re-checks one candidate under the org head lock before
+// enqueueing decision.open: the latest pr.input must still be built for the
+// current policy, the latest snapshot must match it, and no decision may exist
+// for the current key. Stale-policy inputs are left to the reconciler, which
+// knows which PRs are open and re-ingests them for a new policy.
+func (s *Service) recoverDecisionOpen(ctx context.Context, c openRecoveryCandidate) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("sweep open begin: %w", err)
+	}
+	defer tx.Rollback(context.Background())
+	if err := lockHead(ctx, tx, c.Org); err != nil {
+		return err
+	}
+	_, policyHash, err := facts.LatestPolicy(ctx, tx, c.Org)
+	if err != nil {
+		if errors.Is(err, facts.ErrNotFound) {
+			return tx.Commit(ctx)
+		}
+		return err
+	}
+	snap, err := facts.LatestSnapshot(ctx, tx, c.Org, c.Repo, c.PR)
+	if err != nil {
+		if errors.Is(err, facts.ErrNotFound) {
+			return tx.Commit(ctx)
+		}
+		return err
+	}
+	in, err := facts.LatestInput(ctx, tx, c.Org, c.Repo, c.PR)
+	if err != nil {
+		if errors.Is(err, facts.ErrNotFound) {
+			return tx.Commit(ctx)
+		}
+		return err
+	}
+	if snap.Repo != c.Repo || in.Repo != c.Repo || snap.PR != c.PR || in.PR != c.PR {
+		return tx.Commit(ctx)
+	}
+	if snap.Head != in.Head || snap.Base != in.Base {
+		return tx.Commit(ctx)
+	}
+	built, err := s.inputBuiltForPolicy(ctx, c.Org, in.InputHash, policyHash)
+	if err != nil {
+		return err
+	}
+	if !built {
+		return tx.Commit(ctx)
+	}
+	key := engine.Key{
+		Org:        c.Org,
+		Repo:       c.Repo,
+		Head:       snap.Head,
+		Base:       snap.Base,
+		PolicyHash: policyHash,
+	}
+	if engine.DecisionID(key) == "" {
+		return errors.New("flow: sweep decision key cannot be hashed")
+	}
+	if _, err := queries.New(tx).GetDecisionByKey(ctx, queries.GetDecisionByKeyParams{
+		OrgID:      c.Org,
+		Repo:       c.Repo,
+		HeadSha:    snap.Head,
+		BaseSha:    snap.Base,
+		PolicyHash: policyHash,
+	}); err == nil {
+		return tx.Commit(ctx)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("flow: sweep lookup decision: %w", err)
+	}
+	if _, err := s.producer.InsertTx(ctx, tx, DecisionOpenArgs{Org: c.Org, Repo: c.Repo, PR: c.PR}, nil); err != nil {
+		return fmt.Errorf("flow: sweep enqueue decision.open: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
 const listOpenDecisionRecoverySQL = `
 SELECT d.org_id, d.decision_id, d.opened_seq, d.snapshot_seq, d.input_hash,
        d.repo, d.pr, d.head_sha, d.base_sha, d.policy_hash,
@@ -186,6 +289,20 @@ SELECT d.org_id, d.decision_id, d.opened_seq, d.snapshot_seq, d.input_hash,
 FROM public.decisions d
 JOIN public.events e ON e.org_id = d.org_id AND e.seq = d.opened_seq
 WHERE d.recorded_seq IS NULL
+  AND (SELECT pe.subject FROM public.events pe
+       WHERE pe.org_id = d.org_id AND pe.type = 'policy.version'
+       ORDER BY pe.seq DESC LIMIT 1) = d.policy_hash
+  AND EXISTS (
+      SELECT 1 FROM public.events se
+      WHERE se.org_id = d.org_id
+        AND se.type = 'pr.snapshot'
+        AND se.subject = d.repo || '#' || d.pr::text
+        AND se.seq = (SELECT max(s2.seq) FROM public.events s2
+                      WHERE s2.org_id = d.org_id AND s2.type = 'pr.snapshot'
+                        AND s2.subject = d.repo || '#' || d.pr::text)
+        AND (convert_from(se.body, 'UTF8')::jsonb -> 'payload' ->> 'head') = d.head_sha
+        AND (convert_from(se.body, 'UTF8')::jsonb -> 'payload' ->> 'base') = d.base_sha
+  )
   AND (d.org_id, d.decision_id) > ($1::text, $2::text)
 ORDER BY d.org_id, d.decision_id
 LIMIT $3::int`
@@ -208,6 +325,9 @@ func (s *Service) sweepUnrecordedDecisions(ctx context.Context, cutoff, now time
 	cursorOrg, cursorDecision := "", ""
 	var errs []error
 	for {
+		if ctx.Err() != nil {
+			return nil
+		}
 		rows, err := s.pool.Query(ctx, listOpenDecisionRecoverySQL, cursorOrg, cursorDecision, sweepBatchSize)
 		if err != nil {
 			return fmt.Errorf("list unrecorded decision candidates: %w", err)
@@ -232,6 +352,9 @@ func (s *Service) sweepUnrecordedDecisions(ctx context.Context, cutoff, now time
 		}
 		for _, c := range batch {
 			cursorOrg, cursorDecision = c.OrgID, c.DecisionID
+			if ctx.Err() != nil {
+				return nil
+			}
 			if err := s.sweepUnrecordedDecision(ctx, c, cutoff, now); err != nil {
 				errs = append(errs, fmt.Errorf("flow: recovery sweep decision %s/%s: %w", c.OrgID, c.DecisionID, err))
 			}
@@ -262,6 +385,13 @@ func (s *Service) sweepUnrecordedDecision(ctx context.Context, cand openDecision
 		return fmt.Errorf("sweep lock decision: %w", err)
 	}
 	if row.RecordedSeq.Valid {
+		return tx.Commit(ctx)
+	}
+	current, err := decisionKeyCurrentTx(ctx, tx, row)
+	if err != nil {
+		return err
+	}
+	if !current {
 		return tx.Commit(ctx)
 	}
 	opened, err := facts.DecisionOpenedAt(ctx, tx, row.OrgID, row.OpenedSeq, row.DecisionID)
@@ -425,17 +555,30 @@ FROM public.decisions d
 JOIN public.events dr ON dr.org_id = d.org_id AND dr.seq = d.recorded_seq
 WHERE d.recorded_seq IS NOT NULL
   AND dr.type = 'decision.recorded'
-  AND (d.org_id, d.decision_id) > ($1::text, $2::text)
-  AND NOT EXISTS (
-      SELECT 1 FROM public.events ss
-      WHERE ss.org_id = d.org_id
-        AND ss.type = 'signer.settled'
-        AND ss.subject = d.decision_id
-        AND ss.writer = 'mc_signer'
-        AND ss.seq >= d.recorded_seq
-        AND (convert_from(ss.body, 'UTF8')::jsonb -> 'payload' ->> 'passes')::boolean =
-            (convert_from(dr.body, 'UTF8')::jsonb -> 'payload' ->> 'passes')::boolean
+  AND (SELECT pe.subject FROM public.events pe
+       WHERE pe.org_id = d.org_id AND pe.type = 'policy.version'
+       ORDER BY pe.seq DESC LIMIT 1) = d.policy_hash
+  AND EXISTS (
+      SELECT 1 FROM public.events se
+      WHERE se.org_id = d.org_id
+        AND se.type = 'pr.snapshot'
+        AND se.subject = d.repo || '#' || d.pr::text
+        AND se.seq = (SELECT max(s2.seq) FROM public.events s2
+                      WHERE s2.org_id = d.org_id AND s2.type = 'pr.snapshot'
+                        AND s2.subject = d.repo || '#' || d.pr::text)
+        AND (convert_from(se.body, 'UTF8')::jsonb -> 'payload' ->> 'head') = d.head_sha
+        AND (convert_from(se.body, 'UTF8')::jsonb -> 'payload' ->> 'base') = d.base_sha
   )
+  AND (d.org_id, d.decision_id) > ($1::text, $2::text)
+  AND (SELECT (convert_from(ss.body, 'UTF8')::jsonb -> 'payload' ->> 'passes')::boolean
+       FROM public.events ss
+       WHERE ss.org_id = d.org_id
+         AND ss.type = 'signer.settled'
+         AND ss.subject = d.decision_id
+         AND ss.writer = 'mc_signer'
+         AND ss.seq >= d.recorded_seq
+       ORDER BY ss.seq DESC LIMIT 1) IS DISTINCT FROM
+      (convert_from(dr.body, 'UTF8')::jsonb -> 'payload' ->> 'passes')::boolean
   AND NOT EXISTS (
       SELECT 1 FROM public.river_job j
       WHERE j.kind = $5::text
@@ -451,6 +594,9 @@ func (s *Service) sweepUnsettledDecisions(ctx context.Context) error {
 	cursorOrg, cursorDecision := "", ""
 	var errs []error
 	for {
+		if ctx.Err() != nil {
+			return nil
+		}
 		rows, err := s.pool.Query(ctx, listSettleRecoverySQL,
 			cursorOrg, cursorDecision, sweepBatchSize, liveCheckStates, KindSettle)
 		if err != nil {
@@ -476,6 +622,9 @@ func (s *Service) sweepUnsettledDecisions(ctx context.Context) error {
 		}
 		for _, c := range batch {
 			cursorOrg, cursorDecision = c.org, c.decision
+			if ctx.Err() != nil {
+				return nil
+			}
 			if err := s.sweepUnsettledDecision(ctx, c.org, c.decision); err != nil {
 				errs = append(errs, fmt.Errorf("flow: recovery sweep settle %s/%s: %w", c.org, c.decision, err))
 			}
@@ -505,6 +654,13 @@ func (s *Service) sweepUnsettledDecision(ctx context.Context, org, decisionID st
 		return fmt.Errorf("sweep settle lock decision: %w", err)
 	}
 	if !row.RecordedSeq.Valid {
+		return tx.Commit(ctx)
+	}
+	current, err := decisionKeyCurrentTx(ctx, tx, row)
+	if err != nil {
+		return err
+	}
+	if !current {
 		return tx.Commit(ctx)
 	}
 	recorded, err := facts.LoadDecisionRecorded(ctx, tx, row.OrgID, row.DecisionID, row.RecordedSeq.Int64)
@@ -540,10 +696,29 @@ func (s *Service) sweepUnsettledDecision(ctx context.Context, org, decisionID st
 	return tx.Commit(ctx)
 }
 
+// listReleaseCombineSQL finds current recorded decisions with a release.recorded
+// event after decision.recorded that has no completed combine job. Completed
+// River jobs are pruned after River's completed-job retention period (24h by
+// default); a release that verifies but never flips the decision can therefore
+// be recombined at most about once per retention period, which is bounded.
 const listReleaseCombineSQL = `
 SELECT d.org_id, d.decision_id
 FROM public.decisions d
 WHERE d.recorded_seq IS NOT NULL
+  AND (SELECT pe.subject FROM public.events pe
+       WHERE pe.org_id = d.org_id AND pe.type = 'policy.version'
+       ORDER BY pe.seq DESC LIMIT 1) = d.policy_hash
+  AND EXISTS (
+      SELECT 1 FROM public.events se
+      WHERE se.org_id = d.org_id
+        AND se.type = 'pr.snapshot'
+        AND se.subject = d.repo || '#' || d.pr::text
+        AND se.seq = (SELECT max(s2.seq) FROM public.events s2
+                      WHERE s2.org_id = d.org_id AND s2.type = 'pr.snapshot'
+                        AND s2.subject = d.repo || '#' || d.pr::text)
+        AND (convert_from(se.body, 'UTF8')::jsonb -> 'payload' ->> 'head') = d.head_sha
+        AND (convert_from(se.body, 'UTF8')::jsonb -> 'payload' ->> 'base') = d.base_sha
+  )
   AND (d.org_id, d.decision_id) > ($1::text, $2::text)
   AND EXISTS (
       SELECT 1 FROM public.events r
@@ -574,6 +749,9 @@ func (s *Service) sweepReleaseCombines(ctx context.Context) error {
 	cursorOrg, cursorDecision := "", ""
 	var errs []error
 	for {
+		if ctx.Err() != nil {
+			return nil
+		}
 		rows, err := s.pool.Query(ctx, listReleaseCombineSQL,
 			cursorOrg, cursorDecision, sweepBatchSize, liveCheckStates, KindDecisionCombine)
 		if err != nil {
@@ -599,6 +777,9 @@ func (s *Service) sweepReleaseCombines(ctx context.Context) error {
 		}
 		for _, c := range batch {
 			cursorOrg, cursorDecision = c.org, c.decision
+			if ctx.Err() != nil {
+				return nil
+			}
 			if err := s.sweepReleaseCombine(ctx, c.org, c.decision); err != nil {
 				errs = append(errs, fmt.Errorf("flow: recovery sweep combine %s/%s: %w", c.org, c.decision, err))
 			}
@@ -628,6 +809,13 @@ func (s *Service) sweepReleaseCombine(ctx context.Context, org, decisionID strin
 		return fmt.Errorf("sweep combine lock decision: %w", err)
 	}
 	if !row.RecordedSeq.Valid {
+		return tx.Commit(ctx)
+	}
+	current, err := decisionKeyCurrentTx(ctx, tx, row)
+	if err != nil {
+		return err
+	}
+	if !current {
 		return tx.Commit(ctx)
 	}
 	pending, err := hasPendingCombineTx(ctx, tx, row.OrgID, row.DecisionID)
@@ -672,19 +860,50 @@ func (s *Service) sweepReleaseCombine(ctx context.Context, org, decisionID strin
 	return tx.Commit(ctx)
 }
 
+// decisionKeyCurrentTx reports whether the decision's policy, head and base
+// are still the latest facts for its org and PR, matching facts.LoadInput. A
+// superseded decision is skipped by every recovery phase so repeated sweeps
+// never re-enqueue work that combine or the signer would only reject as stale.
+func decisionKeyCurrentTx(ctx context.Context, tx pgx.Tx, row queries.Decision) (bool, error) {
+	_, policyHash, err := facts.LatestPolicy(ctx, tx, row.OrgID)
+	if err != nil {
+		if errors.Is(err, facts.ErrNotFound) {
+			return false, nil
+		}
+		return false, fmt.Errorf("flow: sweep load current policy: %w", err)
+	}
+	if policyHash != row.PolicyHash {
+		return false, nil
+	}
+	snap, err := facts.LatestSnapshot(ctx, tx, row.OrgID, row.Repo, row.Pr)
+	if err != nil {
+		if errors.Is(err, facts.ErrNotFound) {
+			return false, nil
+		}
+		return false, fmt.Errorf("flow: sweep load current snapshot: %w", err)
+	}
+	return snap.Head == row.HeadSha && snap.Base == row.BaseSha, nil
+}
+
+// hasCurrentSettledTx reports whether the latest signer.settled for the
+// decision at or after recordedSeq has the recorded passes value. A later
+// settlement with the other passes value means the current GitHub check is not
+// the one the recorded decision calls for, so settle must be recovered.
 func hasCurrentSettledTx(ctx context.Context, tx pgx.Tx, org, decisionID string, recordedSeq int64, passes bool) (bool, error) {
 	var ok bool
 	err := tx.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1
-			FROM public.events
-			WHERE org_id = $1
-			  AND type = $2
-			  AND subject = $3
-			  AND writer = $4
-			  AND seq >= $5::bigint
-			  AND (convert_from(body, 'UTF8')::jsonb -> 'payload' ->> 'passes')::boolean = $6::boolean
-		)`, org, facts.TypeSignerSettled, decisionID, facts.WriterSigner, recordedSeq, passes).Scan(&ok)
+		SELECT COALESCE(
+			(SELECT (convert_from(ss.body, 'UTF8')::jsonb -> 'payload' ->> 'passes')::boolean
+			 FROM public.events ss
+			 WHERE ss.org_id = $1
+			   AND ss.type = $2
+			   AND ss.subject = $3
+			   AND ss.writer = $4
+			   AND ss.seq >= $5::bigint
+			 ORDER BY ss.seq DESC
+			 LIMIT 1),
+			NOT $6::boolean
+		) = $6::boolean`, org, facts.TypeSignerSettled, decisionID, facts.WriterSigner, recordedSeq, passes).Scan(&ok)
 	if err != nil {
 		return false, fmt.Errorf("flow: sweep check settled: %w", err)
 	}

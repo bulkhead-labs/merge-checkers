@@ -211,10 +211,15 @@ func (s *Service) failClosed(ctx context.Context, req SettleRequest, detail stri
 
 // existingCurrentSettlement reports whether the latest signer.settled for
 // decisionID already records exactly want and is at or after the latest
-// decision.recorded event. The check is an idempotency guard only: a read
-// failure is treated as no existing settlement so the fail-closed settle path
-// still runs. The signer holds its per-head lock around Settle, so a single
-// signer never races two posts for the same head.
+// decision.recorded event, with no later signer.settled on the same org,
+// repository and head SHA under another decision. GitHub's check belongs to
+// the head SHA, not to one decision: if another decision settled the same head
+// after this one, posting this decision's conclusion again is required to keep
+// the GitHub check consistent with the decision that is current now. The check
+// is an idempotency guard only: a read failure is treated as no existing
+// settlement so the fail-closed settle path still runs. The signer holds its
+// per-head lock around Settle, so a single signer never races two posts for
+// the same head.
 func (s *Service) existingCurrentSettlement(ctx context.Context, org, decisionID string, want facts.SettledFact) (facts.SettledFact, bool) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -237,6 +242,23 @@ func (s *Service) existingCurrentSettlement(ctx context.Context, org, decisionID
 		return facts.SettledFact{}, false
 	}
 	if !sameSettledFact(existing, want) {
+		return facts.SettledFact{}, false
+	}
+	var laterOnHead bool
+	err = tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM public.events ss
+			WHERE ss.org_id = $1
+			  AND ss.type = $2
+			  AND ss.writer = $3
+			  AND ss.subject <> $4
+			  AND ss.seq > $5::bigint
+			  AND (convert_from(ss.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'repo') = $6
+			  AND (convert_from(ss.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'head') = $7
+		)`, org, facts.TypeSignerSettled, facts.WriterSigner, decisionID, settledSeq,
+		want.Key.Repo, want.Key.Head).Scan(&laterOnHead)
+	if err != nil || laterOnHead {
 		return facts.SettledFact{}, false
 	}
 	return existing, true

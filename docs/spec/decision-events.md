@@ -226,6 +226,10 @@ rules as the facts above.
   the event org. `checks` is the sorted list of policy check ids for this
   decision. One decision exists per `(org_id, repo, head_sha, base_sha,
   policy_hash)`, enforced by a unique database index.
+- `decision.open` appends this event only when the latest `pr.input` was built
+  for the current policy (the manifest blob's `policy_hash` matches the latest
+  `policy.version` subject). A stale-policy input records nothing and is left
+  to the reconciler to re-ingest for open PRs.
 
 ### `run.recorded`
 
@@ -421,12 +425,15 @@ reason; with no recomputed decision, `class` is the empty string and `outcome`
 is `held`.
 
 A repeated settle for facts whose latest `signer.settled` already matches the
-recomputed key, class, outcome, passes, conclusion and reasons and is at or
-after the latest `decision.recorded` returns that existing settlement
-(including `check_run_id`) without posting another check run or appending
-another `signer.settled` event. This makes retries and the periodic recovery
-sweep idempotent; after a crash between the check-run post and this append, no
-matching `signer.settled` exists and the retry posts again.
+recomputed key, class, outcome, passes, conclusion and reasons, is at or after
+the latest `decision.recorded`, and has no later `signer.settled` on the same
+org, repository and head SHA under another decision returns that existing
+settlement (including `check_run_id`) without posting another check run or
+appending another `signer.settled` event. This makes retries and the periodic
+recovery sweep idempotent; after a crash between the check-run post and this
+append, no matching `signer.settled` exists and the retry posts again, and a
+later settlement for another decision on the same head still allows this
+decision to re-post its fail-closed conclusion.
 
 ## Staleness
 
