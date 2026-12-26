@@ -165,6 +165,7 @@ type App struct {
 	ID                int64             `json:"id"`
 	Slug              string            `json:"slug"`
 	Name              string            `json:"name"`
+	ExternalURL       string            `json:"external_url,omitempty"`
 	ClientID          string            `json:"client_id"`
 	ClientSecretHash  string            `json:"client_secret_hash,omitempty"`
 	CallbackURLs      []string          `json:"callback_urls,omitempty"`

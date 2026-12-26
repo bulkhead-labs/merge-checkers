@@ -27,6 +27,21 @@ func (f *Fake) SeedActivityForTest(owner, name string, count int, ts time.Time) 
 	return ids, nil
 }
 
+// SetAppPermissionsForTest replaces an App's declared permissions in the
+// running fake. Install refuses permissions that exceed the App's, so tests
+// use this to construct an installation whose grants are wider than its App's
+// and cover the App-level permission check on user logins independently.
+func (f *Fake) SetAppPermissionsForTest(appID int64, permissions map[string]string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	app := f.store.state.Apps[appID]
+	if app == nil {
+		return fmt.Errorf("ghfake: unknown app %d", appID)
+	}
+	app.Permissions = copyPermissions(permissions)
+	return f.persistLocked()
+}
+
 // RouteInfoForTest is a read-only view of a route for the S-12-4/S-12-6 tests.
 type RouteInfoForTest struct {
 	Method      string

@@ -783,6 +783,11 @@ func (f *Fake) authorize(rc *reqCtx) *apiError {
 			if !roleAtLeast(orgRole, r.Level) {
 				return refusalPermission(r.Permission, r.Level)
 			}
+			// GitHub requires an organization owner for the org App
+			// installation list; lower org roles (including admin) are refused.
+			if r.OperationID == "orgs/list-app-installations" && orgRole != "owner" {
+				return refusalPermission(r.Permission, r.Level)
+			}
 		case authAppJWT:
 			// org exists; App permission checked above.
 		}

@@ -249,6 +249,30 @@ func TestS_238_1_UserCheckRunRequiresAppInstallationAndPermission(t *testing.T) 
 			t.Errorf("X-Accepted-GitHub-Permissions = %q, want checks=write", got)
 		}
 	})
+
+	t.Run("app itself lacks checks write even when installation allows", func(t *testing.T) {
+		env, shas := newEnv(t)
+		app := env.NewApp(t, ghfaketest.DesignPermissions())
+		// Installed with checks:write, then the App's own permissions are
+		// lowered to metadata only, so the installation and the person's repo
+		// access allow the check run but the App's own grant does not. This
+		// independently covers the App-level permission check on user logins.
+		env.InstallApp(t, app, "acme", nil, nil)
+		clientID, secret := env.EnableOAuth(t, app, []string{cb})
+		token := oauthSignInAndToken(t, env, clientID, secret, cb, "bob")
+		if err := env.Fake.SetAppPermissionsForTest(app.ID, map[string]string{"metadata": "read"}); err != nil {
+			t.Fatalf("SetAppPermissionsForTest: %v", err)
+		}
+		res := doAPI(t, env, "POST", "/repos/acme/r1/check-runs", token, nil,
+			s238CheckRunBody("merge-checkers", shas[0], "completed", "success"))
+		mustStatus(t, res, http.StatusForbidden)
+		if got := res.Header.Get("X-Accepted-GitHub-Permissions"); got != "checks=write" {
+			t.Errorf("X-Accepted-GitHub-Permissions = %q, want checks=write", got)
+		}
+		if !strings.Contains(string(res.Body), "Resource not accessible by integration") {
+			t.Errorf("app permission refusal body = %s", res.Body)
+		}
+	})
 }
 
 func TestS_238_2_MetadataReadAppLoginRefusedOnMutatingRoutes(t *testing.T) {
@@ -390,13 +414,15 @@ func TestS_238_3_ManifestURLRequiredAndOptionalSections(t *testing.T) {
 	var conv struct {
 		ID           int64             `json:"id"`
 		Slug         string            `json:"slug"`
+		ExternalURL  string            `json:"external_url"`
 		ClientSecret string            `json:"client_secret"`
 		PEM          string            `json:"pem"`
 		Permissions  map[string]string `json:"permissions"`
 		Events       []string          `json:"events"`
 	}
 	decodeJSON(t, res.Body, &conv)
-	if conv.ID <= 0 || conv.Slug == "" || conv.ClientSecret == "" || conv.PEM == "" {
+	if conv.ID <= 0 || conv.Slug == "" || conv.ExternalURL != "https://gate.example.com" ||
+		conv.ClientSecret == "" || conv.PEM == "" {
 		t.Fatalf("minimal conversion response = %+v", conv)
 	}
 	if conv.Permissions["metadata"] != "read" || len(conv.Events) != 0 {
@@ -445,12 +471,13 @@ func TestS_238_3_ManifestURLRequiredAndOptionalSections(t *testing.T) {
 		t.Fatalf("GET /app minimal status = %d; body=%s", res.Status, res.Body)
 	}
 	var appResp struct {
+		ExternalURL string            `json:"external_url"`
 		Events      []string          `json:"events"`
 		Permissions map[string]string `json:"permissions"`
 	}
 	decodeJSON(t, res.Body, &appResp)
-	if len(appResp.Events) != 0 || appResp.Permissions["metadata"] != "read" {
-		t.Errorf("GET /app minimal = %+v, want no events and metadata:read", appResp)
+	if appResp.ExternalURL != "https://gate.example.com" || len(appResp.Events) != 0 || appResp.Permissions["metadata"] != "read" {
+		t.Errorf("GET /app minimal = %+v, want external_url https://gate.example.com, no events and metadata:read", appResp)
 	}
 	res = doAPI(t, env, "GET", "/app/hook/config", jwt, nil, nil)
 	if res.Status != http.StatusOK {
@@ -784,6 +811,9 @@ func TestS_238_3_OrgInstallationsListPermissionsAndPaging(t *testing.T) {
 	env.User(t, "alice")
 	env.SetOrgRole(t, "alice", "acme", "owner")
 	env.User(t, "bob")
+	env.SetOrgRole(t, "bob", "acme", "read")
+	env.User(t, "admin")
+	env.SetOrgRole(t, "admin", "acme", "admin")
 	env.User(t, "outsider")
 	env.CreateRepo(t, "acme", "r1", true)
 	env.CreateRepo(t, "other", "r2", true)
@@ -890,6 +920,15 @@ func TestS_238_3_OrgInstallationsListPermissionsAndPaging(t *testing.T) {
 		t.Errorf("other org installations = %+v, want only %d", all, otherInst.ID)
 	}
 
+	// User tokens must belong to an org owner for this endpoint: plain members
+	// and org admins are refused, while the owner's token above succeeded.
+	for _, login := range []string{"bob", "admin"} {
+		res = doAPI(t, env, "GET", "/orgs/acme/installations", env.Token(t, login), nil, nil)
+		mustStatus(t, res, http.StatusForbidden)
+		if got := res.Header.Get("X-Accepted-GitHub-Permissions"); got != "organization_administration=read" {
+			t.Errorf("%s mistaken org role refusal header = %q, want organization_administration=read", login, got)
+		}
+	}
 	// Non-members get 404; App JWTs are refused as on other installation routes.
 	res = doAPI(t, env, "GET", "/orgs/acme/installations", env.Token(t, "outsider"), nil, nil)
 	mustStatus(t, res, http.StatusNotFound)

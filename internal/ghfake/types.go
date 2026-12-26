@@ -490,7 +490,7 @@ func (f *Fake) integrationJSON(app *App, base string) map[string]any {
 		"owner":               simpleUserWithBase(base, "ghfake", 1, "User"),
 		"name":                app.Name,
 		"description":         nil,
-		"external_url":        "",
+		"external_url":        app.ExternalURL,
 		"html_url":            base + "/apps/" + escPath(app.Slug),
 		"created_at":          formatTime(app.CreatedAt),
 		"updated_at":          formatTime(app.UpdatedAt),

@@ -481,6 +481,7 @@ func (f *Fake) handleCreateFromManifest(rc *reqCtx) *apiError {
 		ID:               id,
 		Slug:             slug,
 		Name:             pending.Manifest.Name,
+		ExternalURL:      pending.Manifest.URL,
 		ClientID:         clientID,
 		ClientSecretHash: hashToken(clientSecret),
 		CallbackURLs:     append([]string{}, pending.Manifest.CallbackURLs...),
