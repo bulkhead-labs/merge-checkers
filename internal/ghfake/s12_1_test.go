@@ -130,15 +130,15 @@ func TestS_12_1_PermissionAppLacksIsRefused(t *testing.T) {
 }
 
 func TestS_12_1_BadCredentialsAre401(t *testing.T) {
-	clock := testNow
-	env := startEnvAt(t, &clock)
+	clock := newTestClock(testNow)
+	env := startEnvAt(t, clock)
 	env.CreateOrg(t, "acme")
 	env.CreateRepo(t, "acme", "r1", true)
 	app := env.NewApp(t, ghfaketest.DesignPermissions())
 	inst := env.InstallApp(t, app, "acme", nil, nil)
 
 	// Mint a valid token at the fixed clock.
-	res := doAPI(t, env, "POST", "/app/installations/"+itoa(inst.ID)+"/access_tokens", ghfaketest.AppJWT(app, clock), nil, nil)
+	res := doAPI(t, env, "POST", "/app/installations/"+itoa(inst.ID)+"/access_tokens", ghfaketest.AppJWT(app, clock.Now()), nil, nil)
 	mustStatus(t, res, http.StatusCreated)
 	var tokBody struct {
 		Token string `json:"token"`
@@ -150,13 +150,13 @@ func TestS_12_1_BadCredentialsAre401(t *testing.T) {
 	}
 
 	// A valid JWT and token work first.
-	mustStatus(t, doAPI(t, env, "GET", "/app", ghfaketest.AppJWT(app, clock), nil, nil), http.StatusOK)
+	mustStatus(t, doAPI(t, env, "GET", "/app", ghfaketest.AppJWT(app, clock.Now()), nil, nil), http.StatusOK)
 	mustStatus(t, doAPI(t, env, "GET", "/repos/acme/r1", validToken, nil, nil), http.StatusOK)
 
 	otherApp := env.NewApp(t, ghfaketest.DesignPermissions())
 
 	noneHeader := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
-	nonePayload := base64.RawURLEncoding.EncodeToString([]byte(`{"iss":"` + itoa(app.ID) + `","iat":` + itoa(clock.Unix()-30) + `,"exp":` + itoa(clock.Unix()+540) + `}`))
+	nonePayload := base64.RawURLEncoding.EncodeToString([]byte(`{"iss":"` + itoa(app.ID) + `","iat":` + itoa(clock.Now().Unix()-30) + `,"exp":` + itoa(clock.Now().Unix()+540) + `}`))
 	noneJWT := noneHeader + "." + nonePayload + "."
 
 	cases := []struct {
@@ -168,22 +168,22 @@ func TestS_12_1_BadCredentialsAre401(t *testing.T) {
 		{"malformed_jwt", "Bearer not.a.jwt"},
 		{"alg_none", "Bearer " + noneJWT},
 		{"alg_hs256", "Bearer " + ghfaketest.SignJWT(app, map[string]any{"alg": "HS256", "typ": "JWT"}, map[string]any{
-			"iss": itoa(app.ID), "iat": clock.Unix() - 30, "exp": clock.Unix() + 300,
+			"iss": itoa(app.ID), "iat": clock.Now().Unix() - 30, "exp": clock.Now().Unix() + 300,
 		})},
 		{"bad_signature", "Bearer " + ghfaketest.SignJWT(otherApp, map[string]any{"alg": "RS256", "typ": "JWT"}, map[string]any{
-			"iss": itoa(app.ID), "iat": clock.Unix() - 30, "exp": clock.Unix() + 300,
+			"iss": itoa(app.ID), "iat": clock.Now().Unix() - 30, "exp": clock.Now().Unix() + 300,
 		})},
 		{"unknown_iss", "Bearer " + ghfaketest.SignJWT(app, map[string]any{"alg": "RS256", "typ": "JWT"}, map[string]any{
-			"iss": "999999999", "iat": clock.Unix() - 30, "exp": clock.Unix() + 300,
+			"iss": "999999999", "iat": clock.Now().Unix() - 30, "exp": clock.Now().Unix() + 300,
 		})},
 		{"exp_over_10_min", "Bearer " + ghfaketest.SignJWT(app, map[string]any{"alg": "RS256", "typ": "JWT"}, map[string]any{
-			"iss": itoa(app.ID), "iat": clock.Unix() - 30, "exp": clock.Unix() + 601,
+			"iss": itoa(app.ID), "iat": clock.Now().Unix() - 30, "exp": clock.Now().Unix() + 601,
 		})},
 		{"iat_in_future", "Bearer " + ghfaketest.SignJWT(app, map[string]any{"alg": "RS256", "typ": "JWT"}, map[string]any{
-			"iss": itoa(app.ID), "iat": clock.Unix() + 61, "exp": clock.Unix() + 300,
+			"iss": itoa(app.ID), "iat": clock.Now().Unix() + 61, "exp": clock.Now().Unix() + 300,
 		})},
 		{"expired", "Bearer " + ghfaketest.SignJWT(app, map[string]any{"alg": "RS256", "typ": "JWT"}, map[string]any{
-			"iss": itoa(app.ID), "iat": clock.Unix() - 30, "exp": clock.Unix() - 5,
+			"iss": itoa(app.ID), "iat": clock.Now().Unix() - 30, "exp": clock.Now().Unix() - 5,
 		})},
 		{"unknown_installation_token", "Bearer ghs_doesnotexistdoesnotexistdoesnotexist"},
 		{"unknown_user_token", "Bearer ghp_doesnotexistdoesnotexistdoesnotexist"},
@@ -207,7 +207,7 @@ func TestS_12_1_BadCredentialsAre401(t *testing.T) {
 	}
 
 	// Installation token past expiry (injected clock).
-	clock = clock.Add(61 * time.Minute)
+	clock.Advance(61 * time.Minute)
 	res = doAPI(t, env, "GET", "/repos/acme/r1", validToken, nil, nil)
 	if res.Status != http.StatusUnauthorized {
 		t.Fatalf("expired installation token status = %d, want 401; body: %s", res.Status, res.Body)
@@ -215,13 +215,13 @@ func TestS_12_1_BadCredentialsAre401(t *testing.T) {
 
 	// Suspended installation is 403 for both its token and new token requests.
 	t.Run("suspended_installation", func(t *testing.T) {
-		clock2 := testNow
-		env2 := startEnvAt(t, &clock2)
+		clock2 := newTestClock(testNow)
+		env2 := startEnvAt(t, clock2)
 		env2.CreateOrg(t, "acme")
 		env2.CreateRepo(t, "acme", "r1", true)
 		app2 := env2.NewApp(t, ghfaketest.DesignPermissions())
 		inst2 := env2.InstallApp(t, app2, "acme", nil, nil)
-		res := doAPI(t, env2, "POST", "/app/installations/"+itoa(inst2.ID)+"/access_tokens", ghfaketest.AppJWT(app2, clock2), nil, nil)
+		res := doAPI(t, env2, "POST", "/app/installations/"+itoa(inst2.ID)+"/access_tokens", ghfaketest.AppJWT(app2, clock2.Now()), nil, nil)
 		mustStatus(t, res, http.StatusCreated)
 		var body struct {
 			Token string `json:"token"`
@@ -233,7 +233,7 @@ func TestS_12_1_BadCredentialsAre401(t *testing.T) {
 		if got := doAPI(t, env2, "GET", "/repos/acme/r1", body.Token, nil, nil).Status; got != http.StatusForbidden {
 			t.Errorf("suspended token request status = %d, want 403", got)
 		}
-		if got := doAPI(t, env2, "POST", "/app/installations/"+itoa(inst2.ID)+"/access_tokens", ghfaketest.AppJWT(app2, clock2), nil, nil).Status; got != http.StatusForbidden {
+		if got := doAPI(t, env2, "POST", "/app/installations/"+itoa(inst2.ID)+"/access_tokens", ghfaketest.AppJWT(app2, clock2.Now()), nil, nil).Status; got != http.StatusForbidden {
 			t.Errorf("suspended access_tokens status = %d, want 403", got)
 		}
 	})

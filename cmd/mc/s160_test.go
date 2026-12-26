@@ -396,6 +396,13 @@ func TestS_160_3_MCMCPStdioBridgeInitializeListAndCall(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	outcome := runBridge(t, ctx, func(ctx context.Context, sess *sdkmcp.ClientSession) {
+		init := sess.InitializeResult()
+		if init == nil || init.Capabilities == nil || init.Capabilities.Tools == nil {
+			t.Fatalf("bridge initialize capabilities = %+v, want tools capability", init)
+		}
+		if init.Capabilities.Tools.ListChanged {
+			t.Error("bridge tools capability advertises listChanged=true, want false (static tool list)")
+		}
 		tools, err := sess.ListTools(ctx, nil)
 		if err != nil {
 			t.Fatalf("bridge ListTools: %v", err)
@@ -454,9 +461,18 @@ func TestS_160_3_MCMCPStdioBridgeInitializeListAndCall(t *testing.T) {
 		if !errRes.IsError {
 			t.Errorf("bridge propose error result was not preserved")
 		}
+		// The MCP SDK debounces tools/list_changed notifications by 10ms.
+		// Outlive that timer to prove the bridge sends none before closing.
+		time.Sleep(30 * time.Millisecond)
 	})
 	if outcome.code != 0 {
 		t.Fatalf("bridge exit = %d, stderr=%q", outcome.code, outcome.stderr)
+	}
+	if strings.Contains(outcome.stdout, "notifications/tools/list_changed") {
+		t.Errorf("bridge stdout contained a spurious tools/list_changed notification")
+	}
+	if got := strings.Count(outcome.stdout, "\n"); got != 4 {
+		t.Errorf("bridge stdout messages = %d, want 4 responses (initialize, tools/list, two tools/call)", got)
 	}
 	if outcome.stderr != "" {
 		t.Errorf("bridge stderr = %q, want empty", outcome.stderr)

@@ -386,7 +386,10 @@ the app's `/mcp` streamable HTTP endpoint and mirrors the remote tools:
   (initialize handshake with standalone SSE disabled), lists the remote tools
   (bounded to 10 pages), registers each remote tool with its name, description
   and input schema on a local MCP server named `merge-checkers` version
-  `0.1.0`, and serves stdio until stdin closes. A `tools/call` is forwarded to
+  `0.1.0`, and serves stdio until stdin closes. The local server advertises
+  `tools` without `list_changed` because its mirrored tool list is fixed at
+  startup (it sends no `notifications/tools/list_changed`), and keeps the
+  default `logging` capability. A `tools/call` is forwarded to
   the remote endpoint with the caller's arguments and timeout; the remote
   result (including `isError` tool errors) is returned unchanged. A transport
   failure during a call returns the static tool error
@@ -453,11 +456,13 @@ pinned here and in `api.md`:
   leaves the policy hash unchanged (never approves or applies), replays
   idempotently and maps invalid inputs/targets to stable codes.
 - **Bridge:** `cmd/mc/s160_test.go` drives `mc mcp` over in-memory stdio
-  against a loopback fake MCP endpoint with a fake token: initialize,
-  `tools/list`, `tools/call` (result and tool error pass through), env proxy
-  ignored, token absent from stderr/stdout/argv, redirects refused, static
-  sanitized failures, URL/token config validation and `/mcp` root mount ahead
-  of the UI. No real network or real MCP server is used in tests.
+  against a loopback fake MCP endpoint with a fake token: initialize with
+  `tools.listChanged=false`, `tools/list`, `tools/call` (result and tool error
+  pass through), no `notifications/tools/list_changed` (verified past the
+  SDK's 10 ms debounce), clean exit 0 after stdin closes, env proxy ignored,
+  token absent from stderr/stdout/argv, redirects refused, static sanitized
+  failures, URL/token config validation and `/mcp` root mount ahead of the UI.
+  No real network or real MCP server is used in tests.
 - **M6-C (`explain_hold`/`run_doctor`):** one-door registry/scope tests cover
   all seven tools; `internal/api/s160_test.go` covers verified
   `ExplainHold` fields, stale decisions, unknown/other-org/bad parameters and

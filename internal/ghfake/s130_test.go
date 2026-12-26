@@ -260,12 +260,12 @@ func TestS_127_5_GhfakeManifestRegistrationAndConversion(t *testing.T) {
 }
 
 func TestS_127_7_GhfakeManifestCodeExpiry(t *testing.T) {
-	clock := time.Now()
-	env := startEnvAt(t, &clock)
+	clock := newTestClock(time.Now())
+	env := startEnvAt(t, clock)
 	env.CreateOrg(t, "acme")
 
 	code, _ := s130ManifestCode(t, env, s130ManifestForm(), s130ManifestState)
-	clock = clock.Add(11 * time.Minute)
+	clock.Advance(11 * time.Minute)
 	res := doAPI(t, env, "POST", "/app-manifests/"+url.PathEscape(code)+"/conversions", "", nil, nil)
 	if res.Status != http.StatusNotFound {
 		t.Errorf("expired manifest code conversion = %d, want 404; body=%s", res.Status, res.Body)

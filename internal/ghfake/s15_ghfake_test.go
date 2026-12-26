@@ -139,8 +139,8 @@ func TestS_15_1_GhfakeTreesBlobsReviews(t *testing.T) {
 }
 
 func TestS_15_3_GhfakeRateLimitRefusal(t *testing.T) {
-	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
-	env := startEnvAt(t, &now)
+	now := newTestClock(time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC))
+	env := startEnvAt(t, now)
 	env.CreateOrg(t, "acme")
 	env.User(t, "alice")
 	env.SetOrgRole(t, "alice", "acme", "owner")
@@ -149,7 +149,7 @@ func TestS_15_3_GhfakeRateLimitRefusal(t *testing.T) {
 	token := env.Token(t, "alice")
 
 	// A 304 still costs nothing.
-	reset := now.Add(time.Hour)
+	reset := now.Now().Add(time.Hour)
 	env.Fake.SetRateLimit(token, 10, 2, reset)
 	res1 := doAPI(t, env, "GET", "/repos/acme/r1", token, nil, nil)
 	mustStatus(t, res1, http.StatusOK)
@@ -180,7 +180,7 @@ func TestS_15_3_GhfakeRateLimitRefusal(t *testing.T) {
 	}
 	assertErrorShape(t, res3, http.StatusForbidden)
 	// After Reset the bucket refills.
-	now = reset.Add(time.Second)
+	now.Set(reset.Add(time.Second))
 	env.Fake.SetRateLimit(token, 10, 0, reset) // reset still in the past; peek rolls the window
 	res4 := doAPI(t, env, "GET", "/repos/acme/r1", token, nil, nil)
 	mustStatus(t, res4, http.StatusOK)
