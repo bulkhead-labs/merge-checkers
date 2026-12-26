@@ -64,6 +64,29 @@ func knownTemplateSet() map[string]bool {
 	}
 }
 
+// forwardRuleTemplates are the H4 rule field templates (#197 plan, comment
+// 8083158024) the classifier registers ahead of the engine shape. They are
+// treated as known so compareRules handles them (and a future engine Check.Rule
+// does not fall into the unknown-field loosening path), while the reflection
+// test keeps them matched to the planned RuleCheck shape. Fields beyond these
+// still fail closed as unknown.
+func forwardRuleTemplates() map[string]bool {
+	return map[string]bool{
+		"checks.*.rule":                true,
+		"checks.*.rule.type":           true,
+		"checks.*.rule.classes":        true,
+		"checks.*.rule.agent_accounts": true,
+	}
+}
+
+func registeredTemplateSet() map[string]bool {
+	out := knownTemplateSet()
+	for tpl := range forwardRuleTemplates() {
+		out[tpl] = true
+	}
+	return out
+}
+
 type rawLeaf struct {
 	path     string
 	template string
@@ -101,6 +124,13 @@ func joinTpl(prefix, name string) string {
 
 // policyTemplates returns every leaf field template of engine.Policy.
 func policyTemplates() []string {
+	return templatesForType(reflect.TypeOf(engine.Policy{}), "")
+}
+
+// templatesForType returns every leaf field template for a policy-shaped type
+// (or a planned shape used by tests). rootTpl is the template prefix for the
+// root value; it is empty for engine.Policy and "checks.*" for one check.
+func templatesForType(root reflect.Type, rootTpl string) []string {
 	seen := map[string]bool{}
 	var walkType func(t reflect.Type, tpl string)
 	walkType = func(t reflect.Type, tpl string) {
@@ -142,7 +172,7 @@ func policyTemplates() []string {
 			seen[tpl] = true
 		}
 	}
-	walkType(reflect.TypeOf(engine.Policy{}), "")
+	walkType(root, rootTpl)
 	out := make([]string, 0, len(seen))
 	for t := range seen {
 		out = append(out, t)
@@ -304,7 +334,7 @@ func encodeMapValue(v reflect.Value) string {
 // compareUnknownFields compares fields without an explicit rule and fails
 // closed: any difference becomes a loosening change.
 func compareUnknownFields(base, next engine.Policy) []Change {
-	return compareUnknownFieldsWith(base, next, knownTemplateSet())
+	return compareUnknownFieldsWith(base, next, registeredTemplateSet())
 }
 
 func compareUnknownFieldsWith(base, next engine.Policy, known map[string]bool) []Change {

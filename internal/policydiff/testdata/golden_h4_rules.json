@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "changes": [
+    {
+      "path": "checks.added-nonlegacy.rule",
+      "area": "checks",
+      "summary": "add rule config to check \"added-nonlegacy\"",
+      "before": "",
+      "after": "type=\"protected_paths\" classes=[\"sensitive\"]",
+      "effect": "loosening",
+      "egress": false
+    },
+    {
+      "path": "checks.agent-check.rule.classes",
+      "area": "checks",
+      "summary": "remove rule classes of check \"agent-check\": [\"privileged\"]",
+      "before": "[\"sensitive\", \"privileged\"]",
+      "after": "[\"sensitive\"]",
+      "effect": "loosening",
+      "egress": false
+    },
+    {
+      "path": "checks.removed-rule.rule",
+      "area": "checks",
+      "summary": "remove rule config from check \"removed-rule\"",
+      "before": "type=\"protected_paths\" classes=[\"sensitive\"]",
+      "after": "",
+      "effect": "loosening",
+      "egress": false
+    },
+    {
+      "path": "checks.type-change.rule.agent_accounts",
+      "area": "checks",
+      "summary": "remove rule agent accounts of check \"type-change\": [100]",
+      "before": "[100]",
+      "after": "[]",
+      "effect": "loosening",
+      "egress": false
+    },
+    {
+      "path": "checks.type-change.rule.type",
+      "area": "checks",
+      "summary": "change rule type of check \"type-change\"",
+      "before": "\"bot_author\"",
+      "after": "\"protected_paths\"",
+      "effect": "loosening",
+      "egress": false
+    },
+    {
+      "path": "checks.agent-check.rule.agent_accounts",
+      "area": "checks",
+      "summary": "add rule agent accounts to check \"agent-check\": [300]",
+      "before": "[100]",
+      "after": "[100, 300]",
+      "effect": "tightening",
+      "egress": false
+    },
+    {
+      "path": "checks.ci-workflow-edits.rule",
+      "area": "checks",
+      "summary": "legacy ci-workflow-edits check \"ci-workflow-edits\" gains protected_paths rule covering .github/workflows",
+      "before": "legacy protected paths: [\".github/workflows\"]",
+      "after": "type=\"protected_paths\" classes=[\"sensitive\"]",
+      "effect": "tightening",
+      "egress": false
+    }
+  ],
+  "effect": "loosening",
+  "egress": false,
+  "counts": {
+    "loosening": 5,
+    "tightening": 2,
+    "neutral": 0
+  }
+}

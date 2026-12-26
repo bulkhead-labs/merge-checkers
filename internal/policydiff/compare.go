@@ -956,21 +956,21 @@ func matchPathPrefix(path, prefix string) bool {
 	return path == prefix || strings.HasPrefix(path, prefix+"/")
 }
 
+// effectiveClassPath returns the class a path gets under p. Per #197 H4,
+// privileged always wins over sensitive regardless of prefix depth: with
+// `src` privileged and `src/docs` sensitive, `src/docs/a.md` is privileged.
 func effectiveClassPath(p engine.Policy, path string) engine.ChangeClass {
-	bestLen := -1
-	best := engine.ClassOrdinary
-	for _, class := range []engine.ChangeClass{engine.ClassSensitive, engine.ClassPrivileged} {
-		for _, prefix := range p.ClassPaths[class] {
-			if !matchPathPrefix(path, prefix) {
-				continue
-			}
-			if len(prefix) > bestLen || (len(prefix) == bestLen && classRank(class) > classRank(best)) {
-				bestLen = len(prefix)
-				best = class
-			}
+	for _, prefix := range p.ClassPaths[engine.ClassPrivileged] {
+		if matchPathPrefix(path, prefix) {
+			return engine.ClassPrivileged
 		}
 	}
-	return best
+	for _, prefix := range p.ClassPaths[engine.ClassSensitive] {
+		if matchPathPrefix(path, prefix) {
+			return engine.ClassSensitive
+		}
+	}
+	return engine.ClassOrdinary
 }
 
 func prefixListed(p engine.Policy, prefix string) bool {

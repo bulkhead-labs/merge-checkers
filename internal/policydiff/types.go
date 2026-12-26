@@ -82,6 +82,7 @@ func Compare(base, next engine.Policy) Diff {
 	changes = append(changes, compareGovernance(base, next)...)
 	changes = append(changes, compareRepos(base, next)...)
 	changes = append(changes, compareClassPaths(base, next)...)
+	changes = append(changes, compareRules(base, next)...)
 	changes = append(changes, compareUnknownFields(base, next)...)
 
 	// Invariant: a destination used by an LLM check in next but not in base is
