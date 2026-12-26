@@ -19,7 +19,7 @@ import (
 var errTreeTruncated = errors.New("ingest: tree truncated")
 
 type treeFetcher struct {
-	svc       *Service
+	b         *Builder
 	ic        *gh.InstallationClient
 	owner     string
 	name      string
@@ -27,9 +27,9 @@ type treeFetcher struct {
 	truncated map[string]bool
 }
 
-func newTreeFetcher(svc *Service, ic *gh.InstallationClient, owner, name string) *treeFetcher {
+func newTreeFetcher(b *Builder, ic *gh.InstallationClient, owner, name string) *treeFetcher {
 	return &treeFetcher{
-		svc:       svc,
+		b:         b,
 		ic:        ic,
 		owner:     owner,
 		name:      name,
@@ -47,7 +47,7 @@ func (f *treeFetcher) get(ctx context.Context, sha string, recursive bool) ([]gh
 		return nil, errTreeTruncated
 	}
 	res, err := f.ic.GetTree(ctx, f.owner, f.name, sha, recursive)
-	f.svc.observe(f.owner, res.Rate)
+	f.b.observe(f.owner, res.Rate)
 	if err != nil {
 		if errors.Is(err, gh.ErrResponseTooLarge) {
 			f.truncated[key] = true
@@ -114,7 +114,7 @@ type linkBudget struct {
 }
 
 type linkWalker struct {
-	svc      *Service
+	b        *Builder
 	ic       *gh.InstallationClient
 	owner    string
 	name     string
@@ -157,7 +157,7 @@ func resolveSymlinkPath(linkPath, target string) (string, bool) {
 
 func (w *linkWalker) readTarget(ctx context.Context, sha string) (string, error) {
 	res, err := w.ic.GetBlob(ctx, w.owner, w.name, sha)
-	w.svc.observe(w.owner, res.Rate)
+	w.b.observe(w.owner, res.Rate)
 	if err != nil {
 		if errors.Is(err, gh.ErrResponseTooLarge) {
 			w.trunc = true
@@ -388,8 +388,8 @@ func protectedPrefixes(policy engine.Policy) []string {
 	return checks.ProtectedPrefixes(policy)
 }
 
-func (s *Service) walkLinks(ctx context.Context, fetcher *treeFetcher, ic *gh.InstallationClient, owner, name, baseTree, headTree string, prefixes []string) ([]facts.SnapshotLink, bool, bool, error) {
-	budget := &linkBudget{max: s.limits.MaxLinks}
+func (b *Builder) walkLinks(ctx context.Context, fetcher *treeFetcher, ic *gh.InstallationClient, owner, name, baseTree, headTree string, prefixes []string) ([]facts.SnapshotLink, bool, bool, error) {
+	budget := &linkBudget{max: b.Limits.MaxLinks}
 	var all []facts.SnapshotLink
 	truncated := false
 	looped := false
@@ -402,7 +402,7 @@ func (s *Service) walkLinks(ctx context.Context, fetcher *treeFetcher, ic *gh.In
 			continue
 		}
 		w := &linkWalker{
-			svc:      s,
+			b:        b,
 			ic:       ic,
 			owner:    owner,
 			name:     name,
@@ -410,7 +410,7 @@ func (s *Service) walkLinks(ctx context.Context, fetcher *treeFetcher, ic *gh.In
 			rootTree: side.tree,
 			side:     side.name,
 			budget:   budget,
-			maxHops:  s.limits.MaxLinkHops,
+			maxHops:  b.Limits.MaxLinkHops,
 		}
 		for _, prefix := range prefixes {
 			if budget.count >= budget.max {

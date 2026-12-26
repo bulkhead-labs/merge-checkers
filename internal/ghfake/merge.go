@@ -130,7 +130,8 @@ func (f *Fake) handleMergePull(rc *reqCtx) *apiError {
 	storedPR.ClosedAt = &mergedAt
 	storedPR.MergedBy = sender
 	storedPR.MergeCommitSHA = mergeCommit
-	storedPR.BaseSHA = mergeCommit
+	// Real GitHub keeps the PR's earlier base SHA after a merge instead of
+	// pointing it at the merge commit; backtests compare base...head by SHA.
 	storedPR.UpdatedAt = mergedAt
 	if storedRepo := f.store.state.Repos[rk]; storedRepo != nil {
 		storedRepo.PushedAt = &mergedAt

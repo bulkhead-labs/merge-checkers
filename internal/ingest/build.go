@@ -6,24 +6,124 @@ import (
 	"fmt"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/blob"
+	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
 	"github.com/bulkhead-labs/merge-checkers/internal/jcs"
 	"github.com/bulkhead-labs/merge-checkers/internal/prinput"
 )
 
-func (s *Service) buildAttempt(ctx context.Context, initOwner, initName string, pr int64) (*attemptResult, error) {
-	ic, err := s.installation(ctx, initOwner, initName)
-	if err != nil {
-		return nil, err
+// NormalizeLimits applies the documented ingest defaults and the GitHub
+// response cap. Zero caps take their default values.
+func NormalizeLimits(limits Limits) Limits {
+	if limits.MaxFiles <= 0 {
+		limits.MaxFiles = 3000
 	}
+	if limits.MaxDiffBytes <= 0 {
+		limits.MaxDiffBytes = 1 << 20
+	}
+	if limits.MaxDiffBytes > gh.MaxResponseBytes {
+		limits.MaxDiffBytes = gh.MaxResponseBytes
+	}
+	if limits.MaxFileBytes <= 0 {
+		limits.MaxFileBytes = 1 << 20
+	}
+	if limits.MaxBaseFiles <= 0 {
+		limits.MaxBaseFiles = 300
+	}
+	if limits.MaxBaseBytes <= 0 {
+		limits.MaxBaseBytes = 8 << 20
+	}
+	if limits.MaxLinks <= 0 {
+		limits.MaxLinks = 10000
+	}
+	if limits.MaxLinkHops <= 0 {
+		limits.MaxLinkHops = 40
+	}
+	if limits.MaxCommits <= 0 {
+		limits.MaxCommits = 250
+	}
+	return limits
+}
+
+// Builder builds one PR's snapshot, manifest and pending blobs from GitHub API
+// truth without database or event writes. Live ingest and the backtest
+// importer share it so both build identical PR input.
+type Builder struct {
+	// Limits bounds the snapshot; zero caps take NormalizeLimits defaults.
+	Limits Limits
+	// Observe receives every response's rate headers when set.
+	Observe func(owner string, rate gh.Rate)
+	// Policy supplies the policy hash recorded in the manifest and the
+	// verified policy used for protected-path symlink walking.
+	Policy func(ctx context.Context) (policyHash string, policy engine.Policy, err error)
+	// Reuse, when set, may return previously built diff/files for an identical
+	// head, base, merge base and changed-file list. Live ingest uses its
+	// latest-input cache here; backtest import may leave it nil.
+	Reuse func(ctx context.Context, repo string, pr int64, head, base, mergeBase string, entries []facts.SnapshotEntry) (DiffRef, []FileRef, bool, error)
+	// AllowClosed permits building closed/merged PRs (backtest import). Live
+	// ingest leaves it false so closed PRs remain a no-op.
+	AllowClosed bool
+}
+
+// BuildResult is one PR's built snapshot, input manifest and pending blobs.
+// The caller decides whether and where to store Pending and append facts.
+type BuildResult struct {
+	Owner      string
+	Name       string
+	PR         int64
+	Head       string
+	Base       string
+	Changed    int
+	Snapshot   facts.PRSnapshot
+	Input      facts.PRInput
+	Manifest   Manifest
+	ManifestJS []byte
+	Pending    map[string][]byte
+}
+
+func (b *Builder) observe(owner string, rate gh.Rate) {
+	if b != nil && b.Observe != nil {
+		b.Observe(owner, rate)
+	}
+}
+
+// emptyDiffWithChangedFiles reports whether GitHub returned an empty diff for
+// a PR that reports changed files. An empty diff cannot account for those
+// changes (for example a merged PR whose base moved), so it is treated as
+// unavailable and the input as unreadable rather than "no changes".
+func emptyDiffWithChangedFiles(state string, diffBytes int64, changedFiles int) bool {
+	return state == DiffStateOK && changedFiles > 0 && diffBytes == 0
+}
+
+// Build reads pull request, changed files, diff, base files, protected-path
+// symlinks, initiators and PR text from GitHub and returns the canonical
+// snapshot, manifest and blobs. It writes nothing.
+func (b *Builder) Build(ctx context.Context, ic *gh.InstallationClient, initOwner, initName string, pr int64) (*BuildResult, error) {
+	if b == nil {
+		return nil, errors.New("ingest: builder is required")
+	}
+	if ic == nil {
+		return nil, errors.New("ingest: installation client is required")
+	}
+	if b.Policy == nil {
+		return nil, errors.New("ingest: policy source is required")
+	}
+	if pr <= 0 {
+		return nil, errors.New("ingest: pull number must be positive")
+	}
+	limits := NormalizeLimits(b.Limits)
+	lb := *b
+	lb.Limits = limits
+	b = &lb
+
 	pullRes, err := ic.GetPull(ctx, initOwner, initName, pr)
-	s.observe(initOwner, pullRes.Rate)
+	b.observe(initOwner, pullRes.Rate)
 	if err != nil {
 		return nil, fmt.Errorf("ingest: get pull: %w", err)
 	}
 	p := pullRes.Pull
-	if p.State != "open" {
+	if p.State != "open" && !b.AllowClosed {
 		return nil, nil
 	}
 	owner, name := p.BaseRepo.Owner, p.BaseRepo.Name
@@ -35,13 +135,13 @@ func (s *Service) buildAttempt(ctx context.Context, initOwner, initName string, 
 		return nil, errors.New("ingest: pull response is missing head or base sha")
 	}
 
-	policyHash, policy, err := s.latestPolicy(ctx)
+	policyHash, policy, err := b.Policy(ctx)
 	if err != nil {
 		return nil, err
 	}
 	prefixes := protectedPrefixes(policy)
 
-	entries, filesComplete, reasons, err := s.listFiles(ctx, ic, owner, name, pr, p.ChangedFiles)
+	entries, filesComplete, reasons, err := b.listFiles(ctx, ic, owner, name, pr, p.ChangedFiles)
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +149,7 @@ func (s *Service) buildAttempt(ctx context.Context, initOwner, initName string, 
 	mergeBase, mergeTree := "", ""
 	mergeUnavailable := false
 	meta, metaErr := ic.CompareMeta(ctx, owner, name, base, head)
-	s.observe(owner, meta.Rate)
+	b.observe(owner, meta.Rate)
 	if metaErr != nil {
 		if isRetryableAPIError(metaErr) {
 			return nil, fmt.Errorf("ingest: compare meta: %w", metaErr)
@@ -63,7 +163,7 @@ func (s *Service) buildAttempt(ctx context.Context, initOwner, initName string, 
 			mergeUnavailable = true
 			reasons = append(reasons, facts.ReasonMergeBaseUnavailable)
 		} else if mergeTree == "" {
-			tree, ok, treeErr := s.commitTree(ctx, ic, owner, name, mergeBase)
+			tree, ok, treeErr := b.commitTree(ctx, ic, owner, name, mergeBase)
 			if treeErr != nil {
 				return nil, treeErr
 			}
@@ -76,13 +176,13 @@ func (s *Service) buildAttempt(ctx context.Context, initOwner, initName string, 
 		}
 	}
 
-	fetcher := newTreeFetcher(s, ic, owner, name)
+	fetcher := newTreeFetcher(b, ic, owner, name)
 	pending := map[string][]byte{}
 	var diffRef DiffRef
 	var files []FileRef
 	reused := false
-	if !mergeUnavailable && mergeBase != "" {
-		oldDiff, oldFiles, ok, err := s.loadReuse(ctx, name, pr, head, base, mergeBase, entries)
+	if !mergeUnavailable && mergeBase != "" && b.Reuse != nil {
+		oldDiff, oldFiles, ok, err := b.Reuse(ctx, name, pr, head, base, mergeBase, entries)
 		if err != nil {
 			return nil, err
 		}
@@ -100,9 +200,14 @@ func (s *Service) buildAttempt(ctx context.Context, initOwner, initName string, 
 		}
 		diffRef = DiffRef{State: DiffStateUnavailable}
 	} else if !reused {
-		state, data, reason, err := s.fetchDiff(ctx, ic, owner, name, base, head)
+		state, data, reason, err := b.fetchDiff(ctx, ic, owner, name, base, head)
 		if err != nil {
 			return nil, fmt.Errorf("ingest: compare diff: %w", err)
+		}
+		if emptyDiffWithChangedFiles(state, int64(len(data)), p.ChangedFiles) {
+			state = DiffStateUnavailable
+			data = nil
+			reason = facts.ReasonDiffUnavailable
 		}
 		diffRef = DiffRef{State: state}
 		if reason != "" {
@@ -115,7 +220,7 @@ func (s *Service) buildAttempt(ctx context.Context, initOwner, initName string, 
 			diffRef.Bytes = int64(len(data))
 			pending[hexDigest] = data
 		}
-		fetched, filePending, err := s.fetchBaseFiles(ctx, ic, fetcher, owner, name, mergeTree, entries)
+		fetched, filePending, err := b.fetchBaseFiles(ctx, ic, fetcher, owner, name, mergeTree, entries)
 		if err != nil {
 			return nil, fmt.Errorf("ingest: base files: %w", err)
 		}
@@ -124,6 +229,9 @@ func (s *Service) buildAttempt(ctx context.Context, initOwner, initName string, 
 			pending[k] = v
 		}
 	} else {
+		if emptyDiffWithChangedFiles(diffRef.State, diffRef.Bytes, p.ChangedFiles) {
+			diffRef = DiffRef{State: DiffStateUnavailable}
+		}
 		switch diffRef.State {
 		case DiffStateOK:
 		case DiffStateBinary:
@@ -146,7 +254,7 @@ func (s *Service) buildAttempt(ctx context.Context, initOwner, initName string, 
 	}
 
 	// Symlinks under protected prefixes in the base and head trees.
-	baseTree, baseOK, err := s.commitTree(ctx, ic, owner, name, base)
+	baseTree, baseOK, err := b.commitTree(ctx, ic, owner, name, base)
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +262,7 @@ func (s *Service) buildAttempt(ctx context.Context, initOwner, initName string, 
 		baseTree = meta.BaseTreeSHA
 		baseOK = true
 	}
-	headTree, headOK, err := s.commitTree(ctx, ic, owner, name, head)
+	headTree, headOK, err := b.commitTree(ctx, ic, owner, name, head)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +276,7 @@ func (s *Service) buildAttempt(ctx context.Context, initOwner, initName string, 
 	var links []facts.SnapshotLink
 	linkLoop := false
 	if baseTree != "" && headTree != "" {
-		walked, trunc, loop, err := s.walkLinks(ctx, fetcher, ic, owner, name, baseTree, headTree, prefixes)
+		walked, trunc, loop, err := b.walkLinks(ctx, fetcher, ic, owner, name, baseTree, headTree, prefixes)
 		if err != nil {
 			return nil, fmt.Errorf("ingest: link walk: %w", err)
 		}
@@ -185,7 +293,7 @@ func (s *Service) buildAttempt(ctx context.Context, initOwner, initName string, 
 		reasons = append(reasons, facts.ReasonLinkLoop)
 	}
 
-	initiators, initiatorsComplete, err := s.fetchInitiators(ctx, ic, owner, name, p)
+	initiators, initiatorsComplete, err := b.fetchInitiators(ctx, ic, owner, name, p)
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +358,7 @@ func (s *Service) buildAttempt(ctx context.Context, initOwner, initName string, 
 		Text:          TextRef{Blob: textDigest, Untrusted: true},
 		Files:         files,
 		LinksPrefixes: prefixes,
-		Limits:        s.limits,
+		Limits:        b.Limits,
 		Complete:      complete,
 		Readable:      readable,
 		Reasons:       reasons,
@@ -276,19 +384,33 @@ func (s *Service) buildAttempt(ctx context.Context, initOwner, initName string, 
 	if err := facts.ValidatePRInput(input); err != nil {
 		return nil, fmt.Errorf("ingest: invalid pr.input: %w", err)
 	}
-	return &attemptResult{
-		owner:      owner,
-		name:       name,
-		pr:         pr,
-		head:       head,
-		base:       base,
-		changed:    p.ChangedFiles,
-		snapshot:   snap,
-		input:      input,
-		manifest:   manifest,
-		manifestJS: manifestJS,
-		pending:    pending,
+	return &BuildResult{
+		Owner:      owner,
+		Name:       name,
+		PR:         pr,
+		Head:       head,
+		Base:       base,
+		Changed:    p.ChangedFiles,
+		Snapshot:   snap,
+		Input:      input,
+		Manifest:   manifest,
+		ManifestJS: manifestJS,
+		Pending:    pending,
 	}, nil
+}
+
+func (s *Service) buildAttempt(ctx context.Context, initOwner, initName string, pr int64) (*BuildResult, error) {
+	ic, err := s.installation(ctx, initOwner, initName)
+	if err != nil {
+		return nil, err
+	}
+	b := &Builder{
+		Limits:  s.limits,
+		Observe: s.observe,
+		Policy:  s.latestPolicy,
+		Reuse:   s.loadReuse,
+	}
+	return b.Build(ctx, ic, initOwner, initName, pr)
 }
 
 func reasonsContain(reasons []string, want string) bool {
@@ -310,12 +432,12 @@ func sortFileRefs(files []FileRef) []FileRef {
 	return out
 }
 
-func (s *Service) commitTree(ctx context.Context, ic *gh.InstallationClient, owner, name, sha string) (string, bool, error) {
+func (b *Builder) commitTree(ctx context.Context, ic *gh.InstallationClient, owner, name, sha string) (string, bool, error) {
 	if sha == "" {
 		return "", false, nil
 	}
 	res, err := ic.GetCommit(ctx, owner, name, sha)
-	s.observe(owner, res.Rate)
+	b.observe(owner, res.Rate)
 	if err != nil {
 		if isRetryableAPIError(err) {
 			return "", false, fmt.Errorf("ingest: get commit %s: %w", sha, err)

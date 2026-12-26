@@ -46,7 +46,7 @@ func expectedBasePaths(entries []facts.SnapshotEntry) []baseSpec {
 	return out
 }
 
-func (s *Service) listFiles(ctx context.Context, ic *gh.InstallationClient, owner, name string, pr int64, changed int) (entries []facts.SnapshotEntry, complete bool, reasons []string, err error) {
+func (b *Builder) listFiles(ctx context.Context, ic *gh.InstallationClient, owner, name string, pr int64, changed int) (entries []facts.SnapshotEntry, complete bool, reasons []string, err error) {
 	complete = true
 	truncated := false
 	page := 1
@@ -55,7 +55,7 @@ func (s *Service) listFiles(ctx context.Context, ic *gh.InstallationClient, owne
 		var listErr error
 		for _, perPage := range []int{100, 10, 1} {
 			pageRes, listErr = ic.ListPullFiles(ctx, owner, name, pr, perPage, page)
-			s.observe(owner, pageRes.Rate)
+			b.observe(owner, pageRes.Rate)
 			if listErr == nil {
 				break
 			}
@@ -101,7 +101,7 @@ func (s *Service) listFiles(ctx context.Context, ic *gh.InstallationClient, owne
 		complete = false
 		reasons = append(reasons, facts.ReasonFilesTruncated)
 	}
-	if len(entries) != changed || changed > s.limits.MaxFiles {
+	if len(entries) != changed || changed > b.Limits.MaxFiles {
 		complete = false
 		reasons = append(reasons, facts.ReasonFilesTruncated)
 	}

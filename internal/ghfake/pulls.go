@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const maxPullFiles = 3000
@@ -25,16 +26,28 @@ func (f *Fake) pullByNumber(repoKeyName string, number int) *PullRequest {
 	return &c
 }
 
+// effectiveBaseSHA returns the base commit a PR's diff is computed against.
+// Open and closed-unmerged PRs follow the current base branch tip; a merged
+// PR keeps its earlier base SHA, like real GitHub, so its diff stays non-empty
+// after the merge commit moves the base branch.
+func (f *Fake) effectiveBaseSHA(dir string, p *PullRequest) string {
+	if p.Merged {
+		return p.BaseSHA
+	}
+	baseSHA := p.BaseSHA
+	if cur, err := f.git.resolveBranch(dir, p.BaseRef); err == nil && cur != "" {
+		baseSHA = cur
+	}
+	return baseSHA
+}
+
 func prDiffInfo(f *Fake, repo *Repo, p *PullRequest) (mergeBase, headSHA string, files []*DiffFile, err error) {
 	dir := f.store.repoDir(repo.Owner, repo.Name)
 	headSHA, err = f.git.resolveCommit(dir, p.HeadSHA)
 	if err != nil {
 		return "", "", nil, err
 	}
-	baseSHA := p.BaseSHA
-	if cur, err := f.git.resolveBranch(dir, p.BaseRef); err == nil && cur != "" {
-		baseSHA = cur
-	}
+	baseSHA := f.effectiveBaseSHA(dir, p)
 	mergeBase, err = f.git.mergeBase(dir, baseSHA, headSHA)
 	if err != nil {
 		return "", "", nil, err
@@ -191,6 +204,26 @@ func (f *Fake) handleListPulls(rc *reqCtx) *apiError {
 		headFilter = headFilter[idx+1:]
 	}
 	baseFilter := q.Get("base")
+	sortBy := q.Get("sort")
+	if sortBy == "" {
+		sortBy = "created"
+	}
+	if sortBy != "created" && sortBy != "updated" && sortBy != "popularity" && sortBy != "long-running" {
+		return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "sort", Code: "invalid"})
+	}
+	direction := q.Get("direction")
+	if direction == "" {
+		if sortBy == "created" {
+			direction = "desc"
+		} else {
+			direction = "asc"
+		}
+	}
+	if direction != "asc" && direction != "desc" {
+		return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "direction", Code: "invalid"})
+	}
+	now := f.nowFunc()
+	monthAgo := now.Add(-30 * 24 * time.Hour)
 	rk := repoKey(repo.Owner, repo.Name)
 	f.mu.Lock()
 	var list []*PullRequest
@@ -207,6 +240,13 @@ func (f *Fake) handleListPulls(rc *reqCtx) *apiError {
 		if baseFilter != "" && p.BaseRef != baseFilter {
 			continue
 		}
+		if sortBy == "long-running" {
+			// GitHub's long-running sort keeps PRs open for more than a month
+			// with activity in the past month.
+			if p.State != "open" || !p.CreatedAt.Before(monthAgo) || p.UpdatedAt.Before(monthAgo) {
+				continue
+			}
+		}
 		c := *p
 		if p.Body != nil {
 			b := *p.Body
@@ -215,7 +255,30 @@ func (f *Fake) handleListPulls(rc *reqCtx) *apiError {
 		list = append(list, &c)
 	}
 	f.mu.Unlock()
-	sort.Slice(list, func(i, j int) bool { return list[i].Number < list[j].Number })
+	sort.Slice(list, func(i, j int) bool {
+		var before, after bool
+		switch sortBy {
+		case "created", "long-running":
+			before = list[i].CreatedAt.Before(list[j].CreatedAt)
+			after = list[i].CreatedAt.After(list[j].CreatedAt)
+		case "updated":
+			before = list[i].UpdatedAt.Before(list[j].UpdatedAt)
+			after = list[i].UpdatedAt.After(list[j].UpdatedAt)
+		case "popularity":
+			// ghfake does not model issue comments, so popularity ties and
+			// falls through to the number tie-break.
+		}
+		if before != after {
+			if direction == "desc" {
+				return after
+			}
+			return before
+		}
+		if direction == "desc" {
+			return list[i].Number > list[j].Number
+		}
+		return list[i].Number < list[j].Number
+	})
 	total := len(list)
 	start, end := pageBounds(total, pp)
 	out := make([]any, 0, end-start)

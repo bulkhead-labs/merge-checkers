@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -22,20 +25,26 @@ type RepoRef struct {
 	Name  string
 }
 
-// Pull is the subset of a GitHub pull request ingest needs.
+// Pull is the subset of a GitHub pull request ingest and backtest need.
 type Pull struct {
-	Number       int64
-	State        string
-	Title        string
-	Body         string
-	UserID       int64
-	UserLogin    string
-	Head         Ref
-	Base         Ref
-	BaseRepo     RepoRef
-	HeadRepo     RepoRef
-	ChangedFiles int
-	Commits      int
+	Number         int64
+	State          string
+	Title          string
+	Body           string
+	UserID         int64
+	UserLogin      string
+	Head           Ref
+	Base           Ref
+	BaseRepo       RepoRef
+	HeadRepo       RepoRef
+	ChangedFiles   int
+	Commits        int
+	Draft          bool
+	Merged         bool
+	MergedAt       *time.Time
+	MergeCommitSHA string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 // PullResult is GetPull's result with the parsed rate state.
@@ -61,15 +70,69 @@ type rawRef struct {
 }
 
 type rawPull struct {
-	Number       int64   `json:"number"`
-	State        string  `json:"state"`
-	Title        string  `json:"title"`
-	Body         *string `json:"body"`
-	User         rawUser `json:"user"`
-	Head         rawRef  `json:"head"`
-	Base         rawRef  `json:"base"`
-	ChangedFiles int     `json:"changed_files"`
-	Commits      int     `json:"commits"`
+	Number         int64   `json:"number"`
+	State          string  `json:"state"`
+	Title          string  `json:"title"`
+	Body           *string `json:"body"`
+	User           rawUser `json:"user"`
+	Head           rawRef  `json:"head"`
+	Base           rawRef  `json:"base"`
+	ChangedFiles   int     `json:"changed_files"`
+	Commits        int     `json:"commits"`
+	Draft          bool    `json:"draft"`
+	Merged         bool    `json:"merged"`
+	MergedAt       *string `json:"merged_at"`
+	MergeCommitSHA *string `json:"merge_commit_sha"`
+	CreatedAt      string  `json:"created_at"`
+	UpdatedAt      string  `json:"updated_at"`
+}
+
+func parsePullTime(s string) time.Time {
+	if s == "" {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
+func pullFromRaw(raw rawPull) Pull {
+	body := ""
+	if raw.Body != nil {
+		body = *raw.Body
+	}
+	var mergedAt *time.Time
+	if raw.MergedAt != nil && *raw.MergedAt != "" {
+		if t, err := time.Parse(time.RFC3339, *raw.MergedAt); err == nil {
+			mergedAt = &t
+		}
+	}
+	mergeCommit := ""
+	if raw.MergeCommitSHA != nil {
+		mergeCommit = *raw.MergeCommitSHA
+	}
+	return Pull{
+		Number:         raw.Number,
+		State:          raw.State,
+		Title:          raw.Title,
+		Body:           body,
+		UserID:         raw.User.ID,
+		UserLogin:      raw.User.Login,
+		Head:           Ref{SHA: raw.Head.SHA, Ref: raw.Head.Ref},
+		Base:           Ref{SHA: raw.Base.SHA, Ref: raw.Base.Ref},
+		BaseRepo:       RepoRef{Owner: raw.Base.Repo.Owner.Login, Name: raw.Base.Repo.Name},
+		HeadRepo:       RepoRef{Owner: raw.Head.Repo.Owner.Login, Name: raw.Head.Repo.Name},
+		ChangedFiles:   raw.ChangedFiles,
+		Commits:        raw.Commits,
+		Draft:          raw.Draft,
+		Merged:         raw.Merged || mergedAt != nil,
+		MergedAt:       mergedAt,
+		MergeCommitSHA: mergeCommit,
+		CreatedAt:      parsePullTime(raw.CreatedAt),
+		UpdatedAt:      parsePullTime(raw.UpdatedAt),
+	}
 }
 
 func (c *InstallationClient) GetPull(ctx context.Context, owner, repo string, number int64) (PullResult, error) {
@@ -85,25 +148,7 @@ func (c *InstallationClient) GetPull(ctx context.Context, owner, repo string, nu
 	if err := json.Unmarshal(resp.Body, &raw); err != nil {
 		return PullResult{Rate: resp.Rate}, fmt.Errorf("github: decode pull: %w", err)
 	}
-	body := ""
-	if raw.Body != nil {
-		body = *raw.Body
-	}
-	p := Pull{
-		Number:       raw.Number,
-		State:        raw.State,
-		Title:        raw.Title,
-		Body:         body,
-		UserID:       raw.User.ID,
-		UserLogin:    raw.User.Login,
-		Head:         Ref{SHA: raw.Head.SHA, Ref: raw.Head.Ref},
-		Base:         Ref{SHA: raw.Base.SHA, Ref: raw.Base.Ref},
-		BaseRepo:     RepoRef{Owner: raw.Base.Repo.Owner.Login, Name: raw.Base.Repo.Name},
-		HeadRepo:     RepoRef{Owner: raw.Head.Repo.Owner.Login, Name: raw.Head.Repo.Name},
-		ChangedFiles: raw.ChangedFiles,
-		Commits:      raw.Commits,
-	}
-	return PullResult{Pull: p, Rate: resp.Rate}, nil
+	return PullResult{Pull: pullFromRaw(raw), Rate: resp.Rate}, nil
 }
 
 // PullFile is one entry of the PR files list, with paths exactly as decoded.
@@ -333,30 +378,177 @@ func (c *InstallationClient) ListOpenPulls(ctx context.Context, owner, repo, eta
 			return OpenPullsResult{ETag: firstETag, Rate: lastRate}, fmt.Errorf("github: decode open pulls: %w", err)
 		}
 		for _, rp := range raw {
-			body := ""
-			if rp.Body != nil {
-				body = *rp.Body
-			}
-			all = append(all, Pull{
-				Number:       rp.Number,
-				State:        rp.State,
-				Title:        rp.Title,
-				Body:         body,
-				UserID:       rp.User.ID,
-				UserLogin:    rp.User.Login,
-				Head:         Ref{SHA: rp.Head.SHA, Ref: rp.Head.Ref},
-				Base:         Ref{SHA: rp.Base.SHA, Ref: rp.Base.Ref},
-				BaseRepo:     RepoRef{Owner: rp.Base.Repo.Owner.Login, Name: rp.Base.Repo.Name},
-				HeadRepo:     RepoRef{Owner: rp.Head.Repo.Owner.Login, Name: rp.Head.Repo.Name},
-				ChangedFiles: rp.ChangedFiles,
-				Commits:      rp.Commits,
-			})
+			all = append(all, pullFromRaw(rp))
 		}
 		if !hasNextLink(resp.Header.Get("Link")) {
 			break
 		}
 	}
 	return OpenPullsResult{Pulls: all, ETag: firstETag, Rate: lastRate}, nil
+}
+
+// MergedPulls limits and pagination bounds for ListMergedPulls.
+const (
+	// MaxMergedPulls is the largest ListMergedPulls limit accepted.
+	MaxMergedPulls = 500
+	// MergedPullsMaxPages bounds how many closed-PR pages a listing scans.
+	MergedPullsMaxPages = 10
+	mergedPullsPerPage  = 100
+)
+
+// MergedPullsResult is a bounded list of merged PRs into one base branch.
+// Partial is true when the page bound stopped the scan before the list was
+// proven complete (some newer merged PRs could be on a later page).
+type MergedPullsResult struct {
+	Pulls   []Pull
+	Partial bool
+	Rate    Rate
+}
+
+func decodeListedPull(data []byte) (Pull, error) {
+	var raw rawPull
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return Pull{}, fmt.Errorf("github: decode pull: %w", err)
+	}
+	if raw.Number <= 0 {
+		return Pull{}, errors.New("github: listed pull has no number")
+	}
+	updated := parsePullTime(raw.UpdatedAt)
+	if raw.UpdatedAt == "" || updated.IsZero() {
+		return Pull{}, fmt.Errorf("github: listed pull #%d has invalid updated_at", raw.Number)
+	}
+	p := pullFromRaw(raw)
+	p.UpdatedAt = updated
+	if p.Merged {
+		if raw.MergedAt == nil || *raw.MergedAt == "" {
+			return Pull{}, fmt.Errorf("github: merged pull #%d has no merged_at", p.Number)
+		}
+		mergedAt := parsePullTime(*raw.MergedAt)
+		if mergedAt.IsZero() {
+			return Pull{}, fmt.Errorf("github: merged pull #%d has invalid merged_at", p.Number)
+		}
+		p.MergedAt = &mergedAt
+		if p.Base.Ref == "" || p.Base.SHA == "" || p.Head.SHA == "" {
+			return Pull{}, fmt.Errorf("github: merged pull #%d is missing base ref, base sha or head sha", p.Number)
+		}
+	}
+	return p, nil
+}
+
+func sortMergedPulls(pulls []Pull) {
+	sort.Slice(pulls, func(i, j int) bool {
+		mi, mj := pulls[i].MergedAt, pulls[j].MergedAt
+		if (mi == nil) != (mj == nil) {
+			return mi != nil
+		}
+		if mi != nil && !mi.Equal(*mj) {
+			return mi.After(*mj)
+		}
+		return pulls[i].Number > pulls[j].Number
+	})
+}
+
+func resolveNextOnBase(base *url.URL, current, next string) (string, error) {
+	curURL, err := url.Parse(current)
+	if err != nil {
+		return "", errors.New("github: pagination next link leaves the configured API base")
+	}
+	parsedNext, err := url.Parse(next)
+	if err != nil {
+		return "", errors.New("github: pagination next link leaves the configured API base")
+	}
+	resolved := curURL.ResolveReference(parsedNext)
+	if resolved.Scheme != base.Scheme || resolved.Host != base.Host || resolved.User != nil || resolved.Fragment != "" ||
+		!strings.HasPrefix(resolved.EscapedPath(), base.EscapedPath()) {
+		return "", errors.New("github: pagination next link leaves the configured API base")
+	}
+	return resolved.String(), nil
+}
+
+// ListMergedPulls reads up to limit most recently merged pull requests into
+// defaultBranch, newest merge first. It scans closed PRs sorted by updated_at
+// descending, follows same-base Link rel=next pages only (no redirects), and
+// stops once no later page can contain a newer merge or after
+// MergedPullsMaxPages pages (Partial is then true when more pages remain).
+// Callers clear the installation token with Clear when done.
+func (c *InstallationClient) ListMergedPulls(ctx context.Context, owner, repo, defaultBranch string, limit int) (MergedPullsResult, error) {
+	if owner == "" || repo == "" || defaultBranch == "" {
+		return MergedPullsResult{}, errors.New("github: owner, repo and default branch are required")
+	}
+	if limit <= 0 || limit > MaxMergedPulls {
+		return MergedPullsResult{}, fmt.Errorf("github: limit must be between 1 and %d", MaxMergedPulls)
+	}
+	if c == nil || c.client == nil || len(c.token) == 0 {
+		return MergedPullsResult{}, errors.New("github: nil installation client")
+	}
+	base, err := url.Parse(c.client.baseURL)
+	if err != nil {
+		return MergedPullsResult{}, errors.New("github: bad base URL")
+	}
+	path := fmt.Sprintf("repos/%s/%s/pulls", queryEscape(owner), queryEscape(repo))
+	current := fmt.Sprintf("%s%s?direction=desc&per_page=%d&sort=updated&state=closed", c.client.baseURL, path, mergedPullsPerPage)
+	visited := map[string]bool{}
+	var candidates []Pull
+	var lastRate Rate
+	partial := false
+	for page := 0; page < MergedPullsMaxPages; page++ {
+		if visited[current] {
+			return MergedPullsResult{Rate: lastRate}, errors.New("github: pagination loop detected")
+		}
+		visited[current] = true
+		resp, err := c.client.doRawURL(ctx, c.token, http.MethodGet, current, nil, "")
+		if err != nil {
+			return MergedPullsResult{Rate: respRate(resp)}, err
+		}
+		lastRate = resp.Rate
+		var raws []json.RawMessage
+		if err := json.Unmarshal(resp.Body, &raws); err != nil {
+			return MergedPullsResult{Rate: lastRate}, fmt.Errorf("github: decode pulls: %w", err)
+		}
+		var oldestUpdated time.Time
+		saw := false
+		for _, raw := range raws {
+			p, err := decodeListedPull(raw)
+			if err != nil {
+				return MergedPullsResult{Rate: lastRate}, err
+			}
+			if !saw || p.UpdatedAt.Before(oldestUpdated) {
+				oldestUpdated = p.UpdatedAt
+				saw = true
+			}
+			if p.Merged && p.Base.Ref == defaultBranch {
+				candidates = append(candidates, p)
+			}
+		}
+		sortMergedPulls(candidates)
+		if len(candidates) >= limit && saw {
+			cutoff := candidates[limit-1].MergedAt
+			if cutoff != nil && oldestUpdated.Before(*cutoff) {
+				break
+			}
+		}
+		next, ok := nextLinkURL(resp.Header.Get("Link"))
+		if !ok {
+			break
+		}
+		resolved, err := resolveNextOnBase(base, current, next)
+		if err != nil {
+			return MergedPullsResult{Rate: lastRate}, err
+		}
+		if page == MergedPullsMaxPages-1 {
+			partial = true
+			break
+		}
+		current = resolved
+	}
+	sortMergedPulls(candidates)
+	if len(candidates) > limit {
+		candidates = candidates[:limit]
+	}
+	if candidates == nil {
+		candidates = []Pull{}
+	}
+	return MergedPullsResult{Pulls: candidates, Partial: partial, Rate: lastRate}, nil
 }
 
 func respRate(resp *rawResponse) Rate {
