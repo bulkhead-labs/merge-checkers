@@ -18,7 +18,7 @@ func containsNUL(data []byte) bool {
 	return bytes.IndexByte(data[:n], 0) >= 0
 }
 
-func (s *Service) fetchBaseFiles(ctx context.Context, ic *gh.InstallationClient, fetcher *treeFetcher, owner, name, mergeTree string, entries []facts.SnapshotEntry) ([]FileRef, map[string][]byte, error) {
+func (b *Builder) fetchBaseFiles(ctx context.Context, ic *gh.InstallationClient, fetcher *treeFetcher, owner, name, mergeTree string, entries []facts.SnapshotEntry) ([]FileRef, map[string][]byte, error) {
 	specs := expectedBasePaths(entries)
 	files := make([]FileRef, 0, len(specs))
 	pending := map[string][]byte{}
@@ -48,18 +48,18 @@ func (s *Service) fetchBaseFiles(ctx context.Context, ic *gh.InstallationClient,
 			files = append(files, ref)
 			continue
 		}
-		if int64(e.Size) > s.limits.MaxFileBytes {
+		if int64(e.Size) > b.Limits.MaxFileBytes {
 			ref.State = FileStateTooLarge
 			files = append(files, ref)
 			continue
 		}
-		if fetchedFiles >= s.limits.MaxBaseFiles || fetchedBytes+int64(e.Size) > s.limits.MaxBaseBytes {
+		if fetchedFiles >= b.Limits.MaxBaseFiles || fetchedBytes+int64(e.Size) > b.Limits.MaxBaseBytes {
 			ref.State = FileStateBudget
 			files = append(files, ref)
 			continue
 		}
 		res, err := ic.GetBlob(ctx, owner, name, e.SHA)
-		s.observe(owner, res.Rate)
+		b.observe(owner, res.Rate)
 		if err != nil {
 			if isRetryableAPIError(err) {
 				return nil, nil, err
@@ -72,7 +72,7 @@ func (s *Service) fetchBaseFiles(ctx context.Context, ic *gh.InstallationClient,
 			files = append(files, ref)
 			continue
 		}
-		if int64(len(res.Data)) > s.limits.MaxFileBytes {
+		if int64(len(res.Data)) > b.Limits.MaxFileBytes {
 			ref.State = FileStateTooLarge
 			files = append(files, ref)
 			continue

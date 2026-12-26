@@ -548,25 +548,33 @@ func paginate[T any](ctx context.Context, c *Client, token []byte, path string, 
 		if !ok {
 			return out, lastRate, nil
 		}
-		curURL, err := url.Parse(current)
+		resolved, err := resolveNextOnBase(base, current, next)
 		if err != nil {
-			return nil, lastRate, errors.New("github: pagination next link leaves the configured API base")
+			return nil, lastRate, err
 		}
-		parsedNext, err := url.Parse(next)
-		if err != nil {
-			return nil, lastRate, errors.New("github: pagination next link leaves the configured API base")
-		}
-		resolved := curURL.ResolveReference(parsedNext)
-		if resolved.Scheme != base.Scheme || resolved.Host != base.Host || resolved.User != nil || resolved.Fragment != "" {
-			return nil, lastRate, errors.New("github: pagination next link leaves the configured API base")
-		}
-		nextPath := resolved.EscapedPath()
-		if !strings.HasPrefix(nextPath, base.EscapedPath()) {
-			return nil, lastRate, errors.New("github: pagination next link leaves the configured API base")
-		}
-		current = resolved.String()
+		current = resolved
 	}
 	return nil, lastRate, fmt.Errorf("github: pagination exceeded %d pages", maxReadPages)
+}
+
+// resolveNextOnBase resolves a Link rel=next URL against the current request
+// and refuses anything that leaves the configured API scheme, host or base
+// path (no userinfo or fragment).
+func resolveNextOnBase(base *url.URL, current, next string) (string, error) {
+	curURL, err := url.Parse(current)
+	if err != nil {
+		return "", errors.New("github: pagination next link leaves the configured API base")
+	}
+	parsedNext, err := url.Parse(next)
+	if err != nil {
+		return "", errors.New("github: pagination next link leaves the configured API base")
+	}
+	resolved := curURL.ResolveReference(parsedNext)
+	if resolved.Scheme != base.Scheme || resolved.Host != base.Host || resolved.User != nil || resolved.Fragment != "" ||
+		!strings.HasPrefix(resolved.EscapedPath(), base.EscapedPath()) {
+		return "", errors.New("github: pagination next link leaves the configured API base")
+	}
+	return resolved.String(), nil
 }
 
 // ListRepoRulesets reads GET /repos/{owner}/{repo}/rulesets. With

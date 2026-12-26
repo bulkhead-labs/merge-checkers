@@ -5,14 +5,10 @@ package checkrun
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,13 +17,13 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/blob"
 	"github.com/bulkhead-labs/merge-checkers/internal/checks"
+	"github.com/bulkhead-labs/merge-checkers/internal/checks/modelinput"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/flow"
 	"github.com/bulkhead-labs/merge-checkers/internal/jcs"
 	"github.com/bulkhead-labs/merge-checkers/internal/llmcheck"
-	"github.com/bulkhead-labs/merge-checkers/internal/prinput"
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
@@ -334,138 +330,6 @@ func ceilCost(inputTokens, outputTokens int64, price engine.TokenPrice) (int64, 
 	return cost, true
 }
 
-func inputRawBytes(in checks.ModelInput) int64 {
-	n := int64(len(in.Check.Prompt)) + int64(len(in.Title)) + int64(len(in.Body)) + int64(len(in.Diff))
-	for _, f := range in.BaseFiles {
-		n += int64(len(f.Path)) + int64(len(f.Content))
-	}
-	return n
-}
-
-func sanitizeUTF8(s string) string {
-	if utf8.ValidString(s) {
-		return s
-	}
-	return strings.ToValidUTF8(s, "\uFFFD")
-}
-
-type blobLoadError struct{ code string }
-
-func (e *blobLoadError) Error() string { return e.code }
-
-func loadBlobCode(ctx context.Context, blobs blob.Store, org, hexDigest, code string) ([]byte, error) {
-	d, err := blob.ParseDigest(hexDigest)
-	if err != nil {
-		return nil, &blobLoadError{code: "input_invalid"}
-	}
-	data, err := blobs.Get(ctx, org, d)
-	if err != nil {
-		if errors.Is(err, blob.ErrNotFound) || errors.Is(err, blob.ErrDigestMismatch) || errors.Is(err, blob.ErrTooLarge) {
-			return nil, &blobLoadError{code: code}
-		}
-		return nil, err
-	}
-	return data, nil
-}
-
-// loadModelInput verifies the decision's input manifest and blobs against the
-// decision and snapshot, then builds sanitized ModelInput. It returns a
-// *blobLoadError for fail-closed input errors (error verdict, no model call)
-// and a plain error for DB/blob infrastructure faults (River retry).
-func (s *Service) loadModelInput(ctx context.Context, dec *queries.Decision, snap facts.PRSnapshot, cfg engine.Check, endpoint engine.ModelEndpoint) (checks.ModelInput, error) {
-	rawManifest, err := loadBlobCode(ctx, s.blobs, dec.OrgID, dec.InputHash, "input_invalid")
-	if err != nil {
-		return checks.ModelInput{}, err
-	}
-	manifest, err := prinput.DecodeManifest(rawManifest)
-	if err != nil {
-		return checks.ModelInput{}, &blobLoadError{code: "input_invalid"}
-	}
-	snapRaw, err := jcs.Marshal(snap)
-	if err != nil {
-		return checks.ModelInput{}, err
-	}
-	snapSum := sha256.Sum256(snapRaw)
-	snapDigest := hex.EncodeToString(snapSum[:])
-	if manifest.V != prinput.ManifestV || manifest.Repo != dec.Repo || manifest.PR != dec.Pr ||
-		manifest.Head != dec.HeadSha || manifest.Base != dec.BaseSha || manifest.Snapshot != snapDigest {
-		return checks.ModelInput{}, &blobLoadError{code: "input_invalid"}
-	}
-	if !manifest.Readable || !manifest.Complete || !snap.Complete || manifest.Diff.State != prinput.DiffStateOK {
-		return checks.ModelInput{}, &blobLoadError{code: "input_unreadable"}
-	}
-	textRaw, err := loadBlobCode(ctx, s.blobs, dec.OrgID, manifest.Text.Blob, "input_unreadable")
-	if err != nil {
-		return checks.ModelInput{}, err
-	}
-	text, err := prinput.DecodeText(textRaw)
-	if err != nil {
-		return checks.ModelInput{}, &blobLoadError{code: "input_unreadable"}
-	}
-	if manifest.Diff.Blob == nil {
-		return checks.ModelInput{}, &blobLoadError{code: "input_unreadable"}
-	}
-	diffRaw, err := loadBlobCode(ctx, s.blobs, dec.OrgID, *manifest.Diff.Blob, "input_unreadable")
-	if err != nil {
-		return checks.ModelInput{}, err
-	}
-	if int64(len(diffRaw)) != manifest.Diff.Bytes {
-		return checks.ModelInput{}, &blobLoadError{code: "input_unreadable"}
-	}
-	baseFiles := make([]checks.BaseFile, 0, len(manifest.Files))
-	for _, f := range manifest.Files {
-		if f.State != prinput.FileStateOK {
-			continue
-		}
-		if f.Blob == nil {
-			return checks.ModelInput{}, &blobLoadError{code: "input_unreadable"}
-		}
-		content, err := loadBlobCode(ctx, s.blobs, dec.OrgID, *f.Blob, "input_unreadable")
-		if err != nil {
-			return checks.ModelInput{}, err
-		}
-		if int64(len(content)) != f.Bytes {
-			return checks.ModelInput{}, &blobLoadError{code: "input_unreadable"}
-		}
-		baseFiles = append(baseFiles, checks.BaseFile{Path: f.Path, Content: sanitizeUTF8(string(content))})
-	}
-	in := checks.ModelInput{
-		CheckID:    cfg.ID,
-		Check:      *cfg.LLM,
-		ModelRef:   cfg.LLM.Model,
-		Model:      endpoint,
-		DecisionID: dec.DecisionID,
-		Repo:       dec.Repo,
-		PR:         dec.Pr,
-		Head:       dec.HeadSha,
-		Base:       dec.BaseSha,
-		InputHash:  dec.InputHash,
-		Title:      sanitizeUTF8(text.Title),
-		Body:       sanitizeUTF8(text.Body),
-		Diff:       sanitizeUTF8(string(diffRaw)),
-		BaseFiles:  baseFiles,
-	}
-	if inputRawBytes(in) > cfg.LLM.MaxInputBytes {
-		return checks.ModelInput{}, &blobLoadError{code: "input_too_large"}
-	}
-	payload, err := llmcheck.BuildUntrustedPayload(func() []llmcheck.BaseFile {
-		out := make([]llmcheck.BaseFile, 0, len(baseFiles))
-		for _, f := range baseFiles {
-			out = append(out, llmcheck.BaseFile{Path: f.Path, Content: f.Content})
-		}
-		return out
-	}(), in.Diff, in.Title, in.Body)
-	if err != nil {
-		return checks.ModelInput{}, &blobLoadError{code: "input_invalid"}
-	}
-	if int64(len(cfg.LLM.Prompt))+int64(len(payload)) > cfg.LLM.MaxInputBytes {
-		return checks.ModelInput{}, &blobLoadError{code: "input_too_large"}
-	}
-	// Keep the payload size available to the worst-case cost precheck by
-	// storing it in a sentinel base file? No: compute it again in the caller.
-	return in, nil
-}
-
 func (s *Service) recordLLMError(ctx context.Context, args flow.CheckRunArgs, attempt int, start time.Time, complete completeFunc, code, provider, model string, tier int) error {
 	raw := llmErrorOutput(provider, model, tier, code)
 	latency := s.latency(start)
@@ -587,26 +451,30 @@ func (s *Service) runLLM(ctx context.Context, args flow.CheckRunArgs, attempt in
 	}
 	provider, model := endpoint.Provider, endpoint.Model
 
-	in, err := s.loadModelInput(ctx, dec, snap, cfg, endpoint)
+	in, err := modelinput.Load(ctx, s.blobs, modelinput.Request{
+		Org:        dec.OrgID,
+		Repo:       dec.Repo,
+		PR:         dec.Pr,
+		Head:       dec.HeadSha,
+		Base:       dec.BaseSha,
+		DecisionID: dec.DecisionID,
+		InputHash:  dec.InputHash,
+		Snapshot:   snap,
+		Check:      cfg,
+		Endpoint:   endpoint,
+	})
 	if err != nil {
-		var ble *blobLoadError
-		if errors.As(err, &ble) {
-			return fail(ble.code)
+		var mErr *modelinput.Error
+		if errors.As(err, &mErr) {
+			return fail(mErr.Code)
 		}
 		latency := s.latency(start)
 		return s.fault(ctx, args, attempt, complete, err, latency)
 	}
-	payload, err := llmcheck.BuildUntrustedPayload(func() []llmcheck.BaseFile {
-		out := make([]llmcheck.BaseFile, 0, len(in.BaseFiles))
-		for _, f := range in.BaseFiles {
-			out = append(out, llmcheck.BaseFile{Path: f.Path, Content: f.Content})
-		}
-		return out
-	}(), in.Diff, in.Title, in.Body)
+	inputBytes, err := modelinput.RequestBytes(in)
 	if err != nil {
 		return fail("input_invalid")
 	}
-	inputBytes := int64(len(llmCfg.Prompt)) + int64(len(payload))
 	if inputBytes > llmCfg.MaxInputBytes {
 		return fail("input_too_large")
 	}

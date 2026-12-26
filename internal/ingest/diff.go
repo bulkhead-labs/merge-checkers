@@ -56,9 +56,9 @@ func isRetryableAPIError(err error) bool {
 	return false
 }
 
-func (s *Service) fetchDiff(ctx context.Context, ic *gh.InstallationClient, owner, name, base, head string) (state string, data []byte, reason string, err error) {
+func (b *Builder) fetchDiff(ctx context.Context, ic *gh.InstallationClient, owner, name, base, head string) (state string, data []byte, reason string, err error) {
 	res, descErr := ic.CompareDiff(ctx, owner, name, base, head)
-	s.observe(owner, res.Rate)
+	b.observe(owner, res.Rate)
 	if descErr != nil {
 		if isRetryableAPIError(descErr) {
 			return "", nil, "", descErr
@@ -68,7 +68,7 @@ func (s *Service) fetchDiff(ctx context.Context, ic *gh.InstallationClient, owne
 		}
 		return DiffStateUnavailable, nil, facts.ReasonDiffUnavailable, nil
 	}
-	if int64(len(res.Data)) > s.limits.MaxDiffBytes {
+	if int64(len(res.Data)) > b.Limits.MaxDiffBytes {
 		return DiffStateTooLarge, nil, facts.ReasonDiffTooLarge, nil
 	}
 	if hasBinaryDiffMarker(res.Data) {

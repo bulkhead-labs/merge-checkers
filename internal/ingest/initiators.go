@@ -17,7 +17,7 @@ const initiatorPageLimit = 100
 // read in full. complete is false when the PR has more than MaxCommits or 250
 // commits, a commit page is left over, or commit or review pagination stops at
 // initiatorPageLimit with more pages pending.
-func (s *Service) fetchInitiators(ctx context.Context, ic *gh.InstallationClient, owner, name string, pr gh.Pull) ([]int64, bool, error) {
+func (b *Builder) fetchInitiators(ctx context.Context, ic *gh.InstallationClient, owner, name string, pr gh.Pull) ([]int64, bool, error) {
 	set := map[int64]bool{}
 	if pr.UserID > 0 {
 		set[pr.UserID] = true
@@ -26,13 +26,13 @@ func (s *Service) fetchInitiators(ctx context.Context, ic *gh.InstallationClient
 
 	// Commits: fetch up to MaxCommits; more than the cap marks the list
 	// incomplete.
-	if pr.Commits > s.limits.MaxCommits || pr.Commits > 250 {
+	if pr.Commits > b.Limits.MaxCommits || pr.Commits > 250 {
 		complete = false
 	}
 	collected := 0
 	for page := 1; page <= initiatorPageLimit; page++ {
 		res, err := ic.ListPullCommits(ctx, owner, name, pr.Number, 100, page)
-		s.observe(owner, res.Rate)
+		b.observe(owner, res.Rate)
 		if err != nil {
 			if isRetryableAPIError(err) {
 				return nil, false, err
@@ -41,7 +41,7 @@ func (s *Service) fetchInitiators(ctx context.Context, ic *gh.InstallationClient
 		}
 		capped := false
 		for _, c := range res.Commits {
-			if collected >= s.limits.MaxCommits {
+			if collected >= b.Limits.MaxCommits {
 				complete = false
 				capped = true
 				break
@@ -54,7 +54,7 @@ func (s *Service) fetchInitiators(ctx context.Context, ic *gh.InstallationClient
 			}
 			collected++
 		}
-		if capped || collected >= s.limits.MaxCommits {
+		if capped || collected >= b.Limits.MaxCommits {
 			if res.NextPage {
 				complete = false
 			}
@@ -76,7 +76,7 @@ func (s *Service) fetchInitiators(ctx context.Context, ic *gh.InstallationClient
 	// people from releasing, never fewer.
 	for page := 1; page <= initiatorPageLimit; page++ {
 		res, err := ic.ListReviews(ctx, owner, name, pr.Number, 100, page)
-		s.observe(owner, res.Rate)
+		b.observe(owner, res.Rate)
 		if err != nil {
 			if isRetryableAPIError(err) {
 				return nil, false, err

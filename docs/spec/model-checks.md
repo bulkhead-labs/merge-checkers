@@ -410,7 +410,7 @@ files or config; `mc models probe` has no `--api-key` flag.
 | --- | --- | --- |
 | `model_key_unavailable` | key missing/empty/malformed or SOPS decrypt failure | 2 |
 | `model_config_invalid` | bad flags, URL, model id, key name, schema, tier or limits | 2 |
-| `input_unreadable` | model input unreadable (reserved for check runner, PR 2) | 1 |
+| `input_unreadable` | model input unreadable (no model call; error verdict) | 1 |
 | `input_invalid` | invalid UTF-8 input content | 1 |
 | `input_too_large` | prompt/request size cap exceeded | 1 |
 | `rate_limited` | local rate limit (PR 2) | 1 |
@@ -748,7 +748,9 @@ rule checks. A missing runner records `model_runner_unavailable` (never pass);
 an invalid/missing policy check config records `model_config_invalid`; a
 panic is `check_panic`.
 
-Input loading in `checkrun` (before any model call):
+Input loading (before any model call, in shared `internal/checks/modelinput`
+since #204; `checkrun` and the backtest importer use the same loader with
+identical verification and sanitization):
 
 - Load the decision's policy by hash via verified `facts.PolicyByHash`.
 - Load the input manifest blob by `decision.InputHash` from `blobs`, strictly

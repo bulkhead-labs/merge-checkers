@@ -378,10 +378,7 @@ func (f *Fake) prJSON(p *PullRequest, repo *Repo, base string, simple bool) map[
 	// the repository when available.
 	additions, deletions, changedFiles, commitCount := 0, 0, 0, 0
 	repoDir := f.store.repoDir(repo.Owner, repo.Name)
-	baseSHA := p.BaseSHA
-	if cur, err := f.git.resolveBranch(repoDir, p.BaseRef); err == nil && cur != "" {
-		baseSHA = cur
-	}
+	baseSHA := f.effectiveBaseSHA(repoDir, p)
 	if mergeBase, err := f.git.mergeBase(repoDir, baseSHA, p.HeadSHA); err == nil {
 		if files, err := f.git.diffEntries(repoDir, mergeBase, p.HeadSHA); err == nil {
 			changedFiles = len(files)

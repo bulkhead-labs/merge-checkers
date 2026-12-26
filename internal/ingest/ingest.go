@@ -129,7 +129,7 @@ func New(opts Options) (*Service, error) {
 	if log == nil {
 		log = events.NewLog()
 	}
-	limits := Limits{
+	limits := NormalizeLimits(Limits{
 		MaxFiles:     opts.MaxFiles,
 		MaxDiffBytes: opts.MaxDiffBytes,
 		MaxFileBytes: opts.MaxFileBytes,
@@ -138,34 +138,7 @@ func New(opts Options) (*Service, error) {
 		MaxLinks:     opts.MaxLinks,
 		MaxLinkHops:  opts.MaxLinkHops,
 		MaxCommits:   opts.MaxCommits,
-	}
-	if limits.MaxFiles <= 0 {
-		limits.MaxFiles = 3000
-	}
-	if limits.MaxDiffBytes <= 0 {
-		limits.MaxDiffBytes = 1 << 20
-	}
-	if limits.MaxDiffBytes > gh.MaxResponseBytes {
-		limits.MaxDiffBytes = gh.MaxResponseBytes
-	}
-	if limits.MaxFileBytes <= 0 {
-		limits.MaxFileBytes = 1 << 20
-	}
-	if limits.MaxBaseFiles <= 0 {
-		limits.MaxBaseFiles = 300
-	}
-	if limits.MaxBaseBytes <= 0 {
-		limits.MaxBaseBytes = 8 << 20
-	}
-	if limits.MaxLinks <= 0 {
-		limits.MaxLinks = 10000
-	}
-	if limits.MaxLinkHops <= 0 {
-		limits.MaxLinkHops = 40
-	}
-	if limits.MaxCommits <= 0 {
-		limits.MaxCommits = 250
-	}
+	})
 	s := &Service{
 		org:        opts.Org,
 		github:     opts.Github,
@@ -281,20 +254,6 @@ func (s *Service) latestInput(ctx context.Context, repo string, pr int64) (facts
 	return in, true, nil
 }
 
-type attemptResult struct {
-	owner      string
-	name       string
-	pr         int64
-	head       string
-	base       string
-	changed    int
-	snapshot   facts.PRSnapshot
-	input      facts.PRInput
-	manifest   Manifest
-	manifestJS []byte
-	pending    map[string][]byte
-}
-
 // IngestPR ingests one PR from API truth. Passes are serialized per PR in
 // process. A closed or merged PR is a no-op.
 func (s *Service) IngestPR(ctx context.Context, repo string, pr int64) error {
@@ -316,21 +275,21 @@ func (s *Service) IngestPR(ctx context.Context, repo string, pr int64) error {
 		if res == nil {
 			return nil
 		}
-		ic, err := s.installation(ctx, res.owner, res.name)
+		ic, err := s.installation(ctx, res.Owner, res.Name)
 		if err != nil {
 			return err
 		}
-		fresh, err := ic.GetPull(ctx, res.owner, res.name, pr)
-		s.observe(res.owner, fresh.Rate)
+		fresh, err := ic.GetPull(ctx, res.Owner, res.Name, pr)
+		s.observe(res.Owner, fresh.Rate)
 		if err != nil {
 			return fmt.Errorf("ingest: re-read pull: %w", err)
 		}
 		if fresh.Pull.State != "open" {
 			return nil
 		}
-		if fresh.Pull.Head.SHA != res.snapshot.Head ||
-			fresh.Pull.Base.SHA != res.snapshot.Base ||
-			fresh.Pull.ChangedFiles != res.changed {
+		if fresh.Pull.Head.SHA != res.Snapshot.Head ||
+			fresh.Pull.Base.SHA != res.Snapshot.Base ||
+			fresh.Pull.ChangedFiles != res.Changed {
 			continue
 		}
 		return s.persist(ctx, res)
@@ -338,9 +297,9 @@ func (s *Service) IngestPR(ctx context.Context, repo string, pr int64) error {
 	return fmt.Errorf("%w: head, base or file count moved during ingest", ErrRetryable)
 }
 
-func (s *Service) persist(ctx context.Context, res *attemptResult) error {
-	digests := make([]string, 0, len(res.pending))
-	for k := range res.pending {
+func (s *Service) persist(ctx context.Context, res *BuildResult) error {
+	digests := make([]string, 0, len(res.Pending))
+	for k := range res.Pending {
 		digests = append(digests, k)
 	}
 	sort.Strings(digests)
@@ -349,17 +308,17 @@ func (s *Service) persist(ctx context.Context, res *attemptResult) error {
 		if err != nil {
 			return err
 		}
-		if got, err := s.blobs.Put(ctx, s.org, res.pending[hexDigest]); err != nil {
+		if got, err := s.blobs.Put(ctx, s.org, res.Pending[hexDigest]); err != nil {
 			return fmt.Errorf("ingest: store blob %s: %w", hexDigest, err)
 		} else if got != d {
 			return errors.New("ingest: blob digest changed while storing")
 		}
 	}
-	manifestDigest, err := s.blobs.Put(ctx, s.org, res.manifestJS)
+	manifestDigest, err := s.blobs.Put(ctx, s.org, res.ManifestJS)
 	if err != nil {
 		return fmt.Errorf("ingest: store manifest: %w", err)
 	}
-	if manifestDigest.Hex() != res.input.InputHash {
+	if manifestDigest.Hex() != res.Input.InputHash {
 		return errors.New("ingest: manifest digest does not match input hash")
 	}
 
@@ -378,17 +337,17 @@ func (s *Service) persist(ctx context.Context, res *attemptResult) error {
 		return fmt.Errorf("ingest: lock head: %w", err)
 	}
 	sameSnap := false
-	if prev, err := facts.LatestSnapshot(ctx, tx, s.org, res.snapshot.Repo, res.snapshot.PR); err == nil {
+	if prev, err := facts.LatestSnapshot(ctx, tx, s.org, res.Snapshot.Repo, res.Snapshot.PR); err == nil {
 		a, e1 := jcs.Marshal(prev)
-		b, e2 := jcs.Marshal(res.snapshot)
+		b, e2 := jcs.Marshal(res.Snapshot)
 		sameSnap = e1 == nil && e2 == nil && bytes.Equal(a, b)
 	} else if !errors.Is(err, facts.ErrNotFound) {
 		return err
 	}
 	sameInput := false
-	if prev, err := facts.LatestInput(ctx, tx, s.org, res.input.Repo, res.input.PR); err == nil {
+	if prev, err := facts.LatestInput(ctx, tx, s.org, res.Input.Repo, res.Input.PR); err == nil {
 		a, e1 := jcs.Marshal(prev)
-		b, e2 := jcs.Marshal(res.input)
+		b, e2 := jcs.Marshal(res.Input)
 		sameInput = e1 == nil && e2 == nil && bytes.Equal(a, b)
 	} else if !errors.Is(err, facts.ErrNotFound) {
 		return err
@@ -397,8 +356,8 @@ func (s *Service) persist(ctx context.Context, res *attemptResult) error {
 		return nil
 	}
 	if _, err := s.log.Append(ctx, tx, s.org,
-		snapshotDraft(res.snapshot),
-		inputDraft(res.input),
+		snapshotDraft(res.Snapshot),
+		inputDraft(res.Input),
 	); err != nil {
 		return fmt.Errorf("ingest: append facts: %w", err)
 	}
