@@ -106,5 +106,8 @@ func (l *Log) Append(ctx context.Context, tx pgx.Tx, org string, drafts ...Draft
 		headSeq = seq
 		prev = hash
 	}
+	if err := finalizeProjectors(ctx, tx, org, l.Projectors, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }

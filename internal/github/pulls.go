@@ -20,6 +20,7 @@ type Ref struct {
 
 // RepoRef is the repository identity returned inside a PR response.
 type RepoRef struct {
+	ID    int64
 	Owner string
 	Name  string
 }
@@ -58,6 +59,7 @@ type rawUser struct {
 }
 
 type rawRepo struct {
+	ID    int64   `json:"id"`
 	Name  string  `json:"name"`
 	Owner rawUser `json:"owner"`
 }
@@ -121,8 +123,8 @@ func pullFromRaw(raw rawPull) Pull {
 		UserLogin:      raw.User.Login,
 		Head:           Ref{SHA: raw.Head.SHA, Ref: raw.Head.Ref},
 		Base:           Ref{SHA: raw.Base.SHA, Ref: raw.Base.Ref},
-		BaseRepo:       RepoRef{Owner: raw.Base.Repo.Owner.Login, Name: raw.Base.Repo.Name},
-		HeadRepo:       RepoRef{Owner: raw.Head.Repo.Owner.Login, Name: raw.Head.Repo.Name},
+		BaseRepo:       RepoRef{ID: raw.Base.Repo.ID, Owner: raw.Base.Repo.Owner.Login, Name: raw.Base.Repo.Name},
+		HeadRepo:       RepoRef{ID: raw.Head.Repo.ID, Owner: raw.Head.Repo.Owner.Login, Name: raw.Head.Repo.Name},
 		ChangedFiles:   raw.ChangedFiles,
 		Commits:        raw.Commits,
 		Draft:          raw.Draft,

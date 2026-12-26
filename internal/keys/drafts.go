@@ -37,6 +37,19 @@ func DraftPersonAdded(actor, personID string, roles []string) (events.Draft, err
 	}, nil
 }
 
+// DraftRepoIdentified builds a repo.identified draft with subject name.
+func DraftRepoIdentified(actor string, p facts.RepoIdentified) (events.Draft, error) {
+	if err := facts.ValidateRepoIdentified(p); err != nil {
+		return events.Draft{}, err
+	}
+	return events.Draft{
+		Type:    facts.TypeRepoIdentified,
+		Actor:   actor,
+		Subject: p.Name,
+		Payload: p,
+	}, nil
+}
+
 // DraftPersonGitHubLinked builds a person.github_linked draft with subject
 // person_id.
 func DraftPersonGitHubLinked(actor, personID, login string, githubID int64) (events.Draft, error) {

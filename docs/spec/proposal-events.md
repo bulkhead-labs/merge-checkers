@@ -50,14 +50,15 @@ trailing data), subject/payload binding, org, and policy hash bindings. A
 the full new policy to validate and match `policy_hash` for `policy.change`),
 and requires the signed clock to equal the server rule: `expires = created_at +
 DefaultProposalLifetime` (24 hours) and `applies_at = created_at +
-base governance.change_delay_seconds`. Every `person.added` fact considered by
-the loader (at or before the proposal's `created_seq`, and all facts for an
-applied `person.add` effect) is verified for its hash, copied columns,
-`mc_app` writer, strict payload, subject/person_id binding and duplicate
-person ids, and cross-checked against the `persons` projection rows in the
-same seq range (so this also works during `events.Replay`). A projected policy's
-`governance.admins` must resolve to verified admin people. Any mismatch is
-`facts.ErrInvalid` and the caller fails closed as `500 chain_invalid`.
+base governance.change_delay_seconds`. Every person fact considered by the
+loader through `facts.LoadRoster` (at or before the proposal's `created_seq`,
+and all facts for an applied `person.add` effect) is verified for its hash,
+copied columns, `mc_app` writer, strict payload, subject/person_id binding and
+sequence rules, and cross-checked against the `persons` and `person_access`
+projection rows in the same seq range (so this also works during
+`events.Replay`). A projected policy's `governance.admins` must resolve to
+verified admin people. Any mismatch is `facts.ErrInvalid` and the caller fails
+closed as `500 chain_invalid`.
 
 ## `proposal.created`
 
@@ -164,18 +165,20 @@ same seq range (so this also works during `events.Replay`). A projected policy's
   regression recorded and refused).
 - A person must be an effective admin of the base policy: `governance.admins`
   when non-empty (each must hold the `admin` role), otherwise every person
-  whose verified `person.added` roles include `admin`. Effective admins are
-  computed from verified `person.added` facts (and their cross-checked
-  `persons` projection rows) up to the proposal's `created_seq`, so tampered
-  facts fail closed instead of granting admin authority and replay is
-  deterministic. `governance.admin_quorum` greater than 0 sets the required
-  distinct people; nil/0 means all effective admins. The person who started
-  the proposal counts towards this number like any other effective admin;
-  teams that want a second person set `admin_quorum` to 2. Eligibility uses
-  only facts fixed at proposal creation (effective admins, admin quorum and
-  base policy) plus the approval's credential facts and time, so replay stays
-  deterministic. `release.allow_initiators` affects releases only and does not
-  change proposal approval. A new `policy.change` must have
+  whose verified roster roles include `admin`. Effective admins are computed
+  from `facts.LoadRoster` (replaying verified `person.added`,
+  `person.roles_set` and `person.removed` facts and cross-checking the
+  `persons` and `person_access` projection rows) up to the proposal's
+  `created_seq`, so tampered facts fail closed instead of granting admin
+  authority and replay is deterministic; old logs without roster events give
+  the same admins as before. `governance.admin_quorum` greater than 0 sets the
+  required distinct people; nil/0 means all effective admins. The person who
+  started the proposal counts towards this number like any other effective
+  admin; teams that want a second person set `admin_quorum` to 2. Eligibility
+  uses only facts fixed at proposal creation (effective admins, admin quorum
+  and base policy) plus the approval's credential facts and time, so replay
+  stays deterministic. `release.allow_initiators` affects releases only and
+  does not change proposal approval. A new `policy.change` must have
   `governance.admins` that resolve to existing verified admin people at
   create and apply; otherwise create is `409 invalid_state` and an already
   stored proposal is superseded with `reason: "precondition"`.
@@ -211,7 +214,13 @@ Migration `00018_proposals.sql` adds:
   with status `pending|approved|applied|superseded` (`expired` is derived from
   the clock in API views) and indexes `(org_id, created_seq DESC)`,
   `(org_id, status, applies_at)`, unique
-  `(org_id, idempotency_key) WHERE idempotency_key IS NOT NULL`.
+  `(org_id, idempotency_key) WHERE idempotency_key IS NOT NULL`. Migration
+  `00023_roster_repo_ids.sql` (#236 PR 1) widens the `action_type` CHECK to
+  admit `person.set_roles` and `person.remove` and the `superseded_reason`
+  CHECK to admit `authority_changed` and `stale_access` ahead of A3 PR 3;
+  PR 1's proposal action decoder/loader still accepts only the four existing
+  actions and the two existing reasons, and its Down refuses to downgrade
+  once any new roster/repo event (or v2 `person.added`) exists.
 - `proposal_approvals(org_id, proposal_id, person_id, credential_id, digest,
   signed_at, seq)` with primary key `(org_id, proposal_id, seq)`, unique
   `(org_id, proposal_id, credential_id)` and a foreign key to `proposals`.

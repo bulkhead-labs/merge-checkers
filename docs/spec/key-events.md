@@ -8,9 +8,13 @@ verified loaders, projectors and projections added by #53. #54 (enrollment),
 #55 (sign-in and browser sessions), #56 (release/proposal flows) and #57
 (signer verifier) build on these facts.
 
-All nine event types are written by `mc_app`. `actor` is informational (`init`
-for the keys stage, `app` for browser/API actions); every row check enforces
-`writer = mc_app`, not a particular actor.
+All key and roster event types are written by `mc_app`. `actor` is
+informational (`init` for the keys stage, `app` for browser/API actions,
+`ingest` for `repo.identified`); every row check enforces `writer = mc_app`,
+not a particular actor. The roster and repo identity events added by #236 PR 1
+(`person.roles_set`, `person.removed`, `repo.identified` and the v2
+`person.added` form) are specified under "Roster and repo identity events"
+below; the original nine key event types keep their exact payloads.
 
 ## Row checks
 
@@ -36,14 +40,15 @@ refused. The strict decoders are exported from `internal/facts`
 (`DecodeGateRPConfigured`, `DecodePersonAdded`, `DecodePersonGitHubLinked`,
 `DecodeCredentialEnrolled`, `DecodeCredentialRevoked`,
 `DecodeCredentialAsserted`, `DecodeCredentialCounterRegression`,
-`DecodeSessionStarted`, `DecodeSessionEnded`) alongside the loaders.
+`DecodeSessionStarted`, `DecodeSessionEnded`, `DecodePersonRolesSet`,
+`DecodePersonRemoved`, `DecodeRepoIdentified`) alongside the loaders.
 
 ## Event model
 
 | Event | Subject | Exact payload |
 | --- | --- | --- |
 | `gate.rp_configured` | `rp_id` | `{"rp_id":"gate.example.com","origin":"https://gate.example.com"}` |
-| `person.added` | `person_id` (`per_` + 32 lower hex) | `{"person_id":"per_…","roles":["admin"]}` |
+| `person.added` | `person_id` (`per_` + 32 lower hex) | old form `{"person_id":"per_…","roles":["admin"]}`; v2 form `{"person_id":"per_…","access_version":2}` with no `roles`, followed by `person.roles_set` in the same transaction |
 | `person.github_linked` | `person_id` | `{"person_id":"per_…","github_login":"alice","github_id":12345}` |
 | `credential.enrolled` | `credential_id` (canonical unpadded base64url of 1..1023 bytes) | `{"credential_id":"…","person_id":"per_…","alg":-7,"public_key":"<canonical unpadded base64url SPKI DER>","aaguid":"<32 lower hex>","backup_eligible":false,"usable_after":1766200000}` |
 | `credential.revoked` | `credential_id` | `{"credential_id":"…"}` |
@@ -161,6 +166,113 @@ refused. The strict decoders are exported from `internal/facts`
   must not be revoked. An ended, expired or revoked-credential session is
   unauthenticated; any unverified key fact fails closed.
 
+## Roster and repo identity events
+
+#236 PR 1 adds these event types and their strict validators/decoders. Ingest
+and the reconciler write `repo.identified` before the PR snapshot; no proposal
+action, API operation or writer helper creates `person.roles_set`,
+`person.removed` or a v2 `person.added` yet, and existing people keep their old
+`persons.roles` values untouched. Migration `00023_roster_repo_ids.sql` adds
+the append-only projections.
+
+```text
+access    = { grants: [{ role, all_repos | repos:[{id,name}], ends_at? }],
+              switches: [{ permission, on, all_repos | repos }] }
+authority = { permission, seq }   // seq = the actor's latest access event
+```
+
+- The closed role set is `viewer`, `member`, `signer`, `repo_manager`,
+  `backtest_runner` (repo scope), `host_manager`, `auditor`, `admin` (org
+  scope). Org-scoped grants must be `all_repos`; repo-scoped grants are either
+  `all_repos` or a picked `repos` list of 1..100 sorted unique `{id,name}`
+  entries. `ends_at`, when present, is positive Unix seconds within `+/-2^53`;
+  grants stop at that exact second (`at >= ends_at` is expired).
+- Grants are sorted by role and unique per role. Switches use one of
+  #233's ten permissions plus `org.read`; the four role-only permissions
+  (`release.sign`, `people.approve`, `settings.approve`, `policy.approve`)
+  cannot be switched. Switching on `policy.propose` requires `org.read`
+  (granted by an org-scoped role or an `org.read` switch that is on).
+  Switches are sorted by `(permission, scope)` and must not duplicate the same
+  permission and scope; `off` beats `on` when both match during evaluation.
+- `authority.permission` is one of the A3 permissions and `authority.seq` is
+  positive.
+
+| Event | Subject | Exact payload |
+| --- | --- | --- |
+| `person.roles_set` | `person_id` | `{"person_id":"per_…","previous_seq":N,"access":<access>,"proposal_id":"prp_…","authority":<authority>}` |
+| `person.removed` | `person_id` | `{"person_id":"per_…","previous_seq":N,"revoked_credential_ids":["…"],"proposal_id":"prp_…","authority":<authority>}` |
+| `repo.identified` | repo name | `{"id":123,"name":"app"}` |
+
+### `person.roles_set`
+
+- Replaces the person's full access set. `previous_seq` is the seq of the
+  person's latest access event (`person.added` for the old form, or the latest
+  `person.roles_set`), or `0` for the first `person.roles_set` after a v2
+  `person.added`. Any other `previous_seq`, an unknown person, a removed
+  person or a duplicate/unsorted grant/switch/ref fails closed.
+- Projected into `person_access(org_id, person_id, seq, previous_seq,
+  proposal_id, authority_permission, authority_seq, access bytea, at)` with
+  the canonical JCS `access` bytes. The table is append-only: `mc_app` gets
+  `SELECT, INSERT`; `mc_signer` gets `SELECT`; `mc_worker` and `PUBLIC` get
+  nothing; no role gets `UPDATE` or `DELETE`.
+- `person.removed` marks `persons.removed_seq` / `removed_at` (both null or
+  both set); `revoked_credential_ids` is a sorted, unique array (possibly
+  empty) of canonical credential ids. Its `previous_seq` must match the
+  latest access event seq and be positive. PR 1 validates the shape and
+  ordering only; the same-transaction `credential.revoked` pairing and key
+  revocation land with A3 PR 4.
+- The old `person.added` two-field form stays valid and keeps `persons.roles`.
+  The v2 form has `access_version: 2` and no `roles`; its projector inserts an
+  empty `roles` array, and the event log's batch finalizer refuses the
+  transaction unless a `person.roles_set` row for that person exists in the
+  same append/replay (the new form must be followed by `person.roles_set` in
+  the same transaction). `persons.roles` is never edited afterwards; existing
+  rows keep their original legacy roles, so all old loaders and E24 fixtures
+  verify unchanged.
+- `persons` gains `removed_seq` and `removed_at`; the unique indexes on GitHub
+  id and lower(login) ignore removed people so someone can be added again
+  under a new person id.
+
+### `repo.identified`
+
+- Written by ingest before the `pr.snapshot` unless the latest verified
+  `repo.identified` for the lowercased name names the observed GitHub repo ID
+  and the latest verified `repo.identified` for that ID names the lowercased
+  name (`facts.RepoIdentityCurrent`, using `LatestRepoIdentity` and
+  `LatestRepoIdentityByID`). The reconciler checks the same both-ways
+  condition so old snapshots without repo ids get one on the next tick and
+  rename round trips (`app` -> `web` -> `app`) write a fresh `app` event
+  instead of keeping the stale `web` name; a same-name collision with a new
+  repo ID also writes a new event. `Pull.BaseRepo.ID` carries GitHub's numeric
+  repo ID (ghfake exposes it and supports rename keeping the ID).
+- Projected into append-only `repo_identities(org_id, repo_id, name, seq, at)`
+  with the same grants as `person_access` (`mc_app` SELECT/INSERT,
+  `mc_signer` SELECT, `mc_worker`/`PUBLIC` nothing). The serve ingest
+  receiver and reconciler use `flow.LiveLog`, which registers
+  `keys.Projectors()` beside `flow.Projectors()` and the `pr.input` enqueuer;
+  `ingest.New` refuses a log with no projector for `repo.identified` rather
+  than writing an event with no projection row.
+- Upgrade/backfill: `repo.identified` is introduced by #236 PR 1, so no
+  released version wrote it and no pre-upgrade log needs backfill; an
+  upgraded installation writes the first identity for each repo on its next
+  ingest or reconcile tick. Any log written without the projector fails
+  `LoadRepoIndex` closed until its projection is rebuilt (for example by
+  recreating a development stack).
+- Name → current ID → grant lookup semantics: names compare
+  case-insensitively. A repo's current identity is its latest
+  `repo.identified`; `LookupID(name)` returns the latest ID observed for that
+  name only while that ID's latest name still equals it. A rename keeps the
+  ID (the old name stops resolving) and a new repo reusing an old name gets a
+  new ID, so picked-list grants (keyed by ID) do not carry over. An unknown
+  name or ID matches only an "all repos" grant. A future proposal may name
+  only already identified repos; no GitHub call is made to check them.
+- `facts.LoadRoster(ctx, tx, org, maxSeq)` replays `person.added`,
+  `person.roles_set` and `person.removed` up to `maxSeq` and cross-checks the
+  `persons` and `person_access` rows; `facts.LoadRepoIndex(ctx, tx, org)`
+  replays and cross-checks `repo_identities`. Any tampered row fails closed
+  with `facts.ErrInvalid`. `facts.LoadRoster` replaces the old
+  `person.added`-only loader for effective admins and proposal verification.
+
 ## Projections and grants
 
 Migration `00015_keys_projections.sql` adds five ordinary, rebuildable
@@ -194,7 +306,9 @@ Grants: `PUBLIC` gets nothing. `mc_app` gets `SELECT, INSERT` on `gate_rp`;
 Projectors (`internal/keys.Projectors()`) enforce the state rules during every
 append and during `events.Replay`, so invariants hold on both paths. They are
 registered on the live log in `mc serve` and `mc worker` beside
-`flow.Projectors()`; `mc signer` is unchanged.
+`flow.Projectors()`, and the serve ingest receiver/reconciler log
+(`flow.LiveLog`) registers them beside `flow.Projectors()` and the `pr.input`
+enqueuer; `mc signer` is unchanged.
 
 ## Verified loaders and signer reads
 

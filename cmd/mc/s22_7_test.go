@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/go-github/v93/github"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/checks"
@@ -239,6 +240,30 @@ func TestS_22_7_RealStackFlowWebhookAndSecrets(t *testing.T) {
 		}
 		return true
 	})
+	if hasType(evs, facts.TypeRepoIdentified) == nil {
+		t.Error("real stack ingested PR without repo.identified")
+	}
+	var repoIdentityRows int
+	if err := adminPool.QueryRow(ctx, `
+		SELECT count(*) FROM public.repo_identities
+		WHERE org_id = 'acme' AND name = 'app'`).Scan(&repoIdentityRows); err != nil {
+		t.Fatalf("query stack repo_identities: %v", err)
+	}
+	if repoIdentityRows != 1 {
+		t.Errorf("real stack repo_identities rows for app = %d, want 1 (serve ingest log must include keys.Projectors)", repoIdentityRows)
+	}
+	identityTx, err := appPool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatalf("begin stack repo identity read: %v", err)
+	}
+	idx, err := facts.LoadRepoIndex(ctx, identityTx, "acme")
+	identityTx.Rollback(context.Background())
+	if err != nil {
+		t.Fatalf("LoadRepoIndex on real stack: %v", err)
+	}
+	if _, ok := idx.LookupID("app"); !ok {
+		t.Error("real stack repo index does not resolve app after serving ingest")
+	}
 	verdict := hasType(evs, facts.TypeVerdictRecorded)
 	if verdict["kind"] != "pass" {
 		t.Errorf("stack verdict kind = %v, want pass", verdict["kind"])

@@ -71,6 +71,7 @@ type Builder struct {
 type BuildResult struct {
 	Owner      string
 	Name       string
+	RepoID     int64
 	PR         int64
 	Head       string
 	Base       string
@@ -129,6 +130,9 @@ func (b *Builder) Build(ctx context.Context, ic *gh.InstallationClient, initOwne
 	owner, name := p.BaseRepo.Owner, p.BaseRepo.Name
 	if owner == "" || name == "" {
 		owner, name = initOwner, initName
+	}
+	if p.BaseRepo.ID <= 0 {
+		return nil, errors.New("ingest: pull response is missing base repo id")
 	}
 	head, base := p.Head.SHA, p.Base.SHA
 	if head == "" || base == "" {
@@ -387,6 +391,7 @@ func (b *Builder) Build(ctx context.Context, ic *gh.InstallationClient, initOwne
 	return &BuildResult{
 		Owner:      owner,
 		Name:       name,
+		RepoID:     p.BaseRepo.ID,
 		PR:         pr,
 		Head:       head,
 		Base:       base,

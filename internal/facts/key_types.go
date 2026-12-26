@@ -45,9 +45,13 @@ type GateRPConfigured struct {
 }
 
 // PersonAdded is the payload of person.added. Subject is the person_id.
+// AccessVersion 0 is the old two-field form with sorted legacy roles;
+// AccessVersion 2 is the new form with no roles, which must be followed by
+// person.roles_set in the same transaction.
 type PersonAdded struct {
-	PersonID string   `json:"person_id"`
-	Roles    []string `json:"roles"`
+	PersonID      string   `json:"person_id"`
+	Roles         []string `json:"roles,omitempty"`
+	AccessVersion int64    `json:"access_version,omitempty"`
 }
 
 // PersonGitHubLinked is the payload of person.github_linked. Subject is the

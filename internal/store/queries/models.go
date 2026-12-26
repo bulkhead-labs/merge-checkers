@@ -207,6 +207,20 @@ type Person struct {
 	AddedAt     time.Time
 	LinkedSeq   pgtype.Int8
 	LinkedAt    pgtype.Timestamptz
+	RemovedSeq  pgtype.Int8
+	RemovedAt   pgtype.Timestamptz
+}
+
+type PersonAccess struct {
+	OrgID               string
+	PersonID            string
+	Seq                 int64
+	PreviousSeq         int64
+	ProposalID          string
+	AuthorityPermission string
+	AuthoritySeq        int64
+	Access              []byte
+	At                  time.Time
 }
 
 type PolicyVersion struct {
@@ -263,6 +277,14 @@ type ReleaseRequest struct {
 	Expires          int64
 	CreatedSeq       int64
 	CreatedAt        time.Time
+}
+
+type RepoIdentity struct {
+	OrgID  string
+	RepoID int64
+	Name   string
+	Seq    int64
+	At     time.Time
 }
 
 type RiverJob struct {

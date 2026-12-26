@@ -933,3 +933,13 @@ func (e *Env) UpdateAppHookConfig(t *testing.T, app *App, url, secret string) {
 		t.Fatalf("UpdateHookConfig: %v", err)
 	}
 }
+
+// RenameRepo renames a repository while keeping its numeric ID.
+func (e *Env) RenameRepo(t *testing.T, owner, name, newName string) *ghfake.Repo {
+	t.Helper()
+	repo, err := e.Fake.RenameRepo(owner, name, newName)
+	if err != nil {
+		t.Fatalf("RenameRepo: %v", err)
+	}
+	return repo
+}

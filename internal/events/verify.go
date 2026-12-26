@@ -145,6 +145,9 @@ func Replay(ctx context.Context, tx pgx.Tx, org string, projectors ...Projector)
 	if !rep.OK() {
 		return fmt.Errorf("events: replay org failed at seq %d: %s", rep.FirstBad, rep.Reason)
 	}
+	if err := finalizeProjectors(ctx, tx, org, projectors, nil); err != nil {
+		return err
+	}
 	return nil
 }
 

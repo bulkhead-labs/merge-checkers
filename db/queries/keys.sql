@@ -23,24 +23,24 @@ INSERT INTO public.persons (org_id, person_id, roles, added_seq, added_at)
 VALUES ($1, $2, $3, $4, $5);
 
 -- name: GetPerson :one
-SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at
+SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at, removed_seq, removed_at
 FROM public.persons
 WHERE org_id = $1 AND person_id = $2;
 
 -- name: LinkPersonGitHub :execrows
 UPDATE public.persons
 SET github_login = $3, github_id = $4, linked_seq = $5, linked_at = $6
-WHERE org_id = $1 AND person_id = $2 AND linked_seq IS NULL;
+WHERE org_id = $1 AND person_id = $2 AND linked_seq IS NULL AND removed_seq IS NULL;
 
 -- name: GetPersonByGitHubID :one
-SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at
+SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at, removed_seq, removed_at
 FROM public.persons
-WHERE org_id = $1 AND github_id = $2;
+WHERE org_id = $1 AND github_id = $2 AND removed_seq IS NULL;
 
 -- name: GetPersonByGitHubLogin :one
-SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at
+SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at, removed_seq, removed_at
 FROM public.persons
-WHERE org_id = $1 AND lower(github_login) = lower($2::text);
+WHERE org_id = $1 AND lower(github_login) = lower($2::text) AND removed_seq IS NULL;
 
 -- name: InsertCredential :exec
 INSERT INTO public.credentials (
@@ -122,7 +122,35 @@ FROM public.persons
 WHERE org_id = $1;
 
 -- name: ListPersonsByOrg :many
-SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at
+SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at, removed_seq, removed_at
 FROM public.persons
 WHERE org_id = $1
 ORDER BY person_id;
+
+-- name: MarkPersonRemoved :execrows
+UPDATE public.persons
+SET removed_seq = $3, removed_at = $4
+WHERE org_id = $1 AND person_id = $2 AND removed_seq IS NULL;
+
+-- name: InsertPersonAccess :exec
+INSERT INTO public.person_access (
+    org_id, person_id, seq, previous_seq, proposal_id,
+    authority_permission, authority_seq, access, at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
+
+-- name: ListPersonAccessForOrg :many
+SELECT org_id, person_id, seq, previous_seq, proposal_id,
+       authority_permission, authority_seq, access, at
+FROM public.person_access
+WHERE org_id = $1
+ORDER BY person_id, seq;
+
+-- name: InsertRepoIdentity :exec
+INSERT INTO public.repo_identities (org_id, repo_id, name, seq, at)
+VALUES ($1, $2, $3, $4, $5);
+
+-- name: ListRepoIdentitiesForOrg :many
+SELECT org_id, repo_id, name, seq, at
+FROM public.repo_identities
+WHERE org_id = $1
+ORDER BY seq, repo_id;

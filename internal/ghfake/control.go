@@ -708,6 +708,29 @@ func (f *Fake) handleControlHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusCreated, repo)
+	case r.Method == http.MethodPost && strings.HasPrefix(path, "/repos/") && strings.HasSuffix(path, "/rename"):
+		raw := strings.TrimSuffix(strings.TrimPrefix(path, "/repos/"), "/rename")
+		parts := strings.Split(raw, "/")
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+			writeControlError(w, http.StatusBadRequest, "repo must be owner/name")
+			return
+		}
+		var body struct {
+			Name string `json:"name"`
+		}
+		if !decodeControlBody(w, r, &body) {
+			return
+		}
+		repo, err := f.RenameRepo(parts[0], parts[1], body.Name)
+		if err != nil {
+			status := http.StatusUnprocessableEntity
+			if strings.Contains(err.Error(), "unknown repo") {
+				status = http.StatusNotFound
+			}
+			writeControlError(w, status, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, repo)
 	case r.Method == http.MethodPut && strings.HasPrefix(path, "/apps/") && strings.HasSuffix(path, "/oauth"):
 		idStr := strings.TrimSuffix(strings.TrimPrefix(path, "/apps/"), "/oauth")
 		idStr = strings.Trim(idStr, "/")
