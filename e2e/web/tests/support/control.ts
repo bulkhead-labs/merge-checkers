@@ -82,6 +82,34 @@ export interface QuorumState {
   satisfied: boolean;
 }
 
+export interface ProposalEffect {
+  kind: "loosening" | "tightening" | "neutral";
+  egress: boolean;
+  waits: boolean;
+  delay_seconds: number;
+}
+
+export interface PolicyDiffChange {
+  path: string;
+  area: string;
+  effect: "loosening" | "tightening" | "neutral";
+  egress: boolean;
+  summary: string;
+  before: string;
+  after: string;
+  before_bytes: number;
+  after_bytes: number;
+  truncated: boolean;
+}
+
+export interface ProposalPolicyDiff {
+  base_policy_hash: string;
+  policy_hash: string;
+  changes: PolicyDiffChange[];
+  total_changes: number;
+  omitted: { loosening: number; tightening: number; neutral: number };
+}
+
 export interface ProposalResponse {
   proposal_id: string;
   action: ProposalAction;
@@ -95,6 +123,8 @@ export interface ProposalResponse {
   approvals: Approval[];
   quorum: QuorumState;
   approve_url: string;
+  effect: ProposalEffect;
+  policy_diff?: ProposalPolicyDiff;
 }
 
 export interface PRInfo {

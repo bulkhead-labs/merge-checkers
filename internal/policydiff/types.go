@@ -260,8 +260,16 @@ func effectOfInt(oldV, newV int64, looserWhenGreater bool) Effect {
 	return EffectTightening
 }
 
+// quoteStr renders an untrusted value as a defensive quoted plain-text
+// string: control and lookalike non-ASCII characters are ASCII-escaped so
+// direction controls and homograph hosts are visible, and HTML metacharacters
+// are escaped so the value cannot be mistaken for markup.
 func quoteStr(s string) string {
-	return strconv.Quote(s)
+	q := strconv.QuoteToASCII(s)
+	q = strings.ReplaceAll(q, "<", `\u003c`)
+	q = strings.ReplaceAll(q, ">", `\u003e`)
+	q = strings.ReplaceAll(q, "&", `\u0026`)
+	return q
 }
 
 func intStr(n int64) string {

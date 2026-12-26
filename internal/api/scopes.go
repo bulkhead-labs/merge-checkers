@@ -315,6 +315,14 @@ var operationScopes = map[string]Operation{
 		Implemented: true,
 		Permission:  authz.PermissionGateRead,
 	},
+	"GetProposalPolicy": {
+		ID:          "getProposalPolicy",
+		Method:      http.MethodGet,
+		Path:        "/v1/proposals/{proposal_id}/policy",
+		BearerScope: ScopeRead,
+		Session:     true,
+		Implemented: true,
+	},
 	"ApproveProposal": {
 		ID:             "approveProposal",
 		Method:         http.MethodPost,

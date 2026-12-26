@@ -120,6 +120,25 @@ func (s *Server) GetProposal(w http.ResponseWriter, r *http.Request, proposalID 
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// GetProposalPolicy serves GET /v1/proposals/{proposal_id}/policy.
+func (s *Server) GetProposalPolicy(w http.ResponseWriter, r *http.Request, proposalID string) {
+	p, ok := PrincipalFromContext(r.Context())
+	if !ok {
+		unauthorized(w)
+		return
+	}
+	if !proposalIDPattern.MatchString(proposalID) {
+		invalidParameter(w)
+		return
+	}
+	resp, err := s.service.GetProposalPolicy(r.Context(), p, proposalID)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 // ApproveProposal serves POST /v1/proposals/{proposal_id}/approve.
 func (s *Server) ApproveProposal(w http.ResponseWriter, r *http.Request, proposalID string, params apigen.ApproveProposalParams) {
 	p, ok := PrincipalFromContext(r.Context())

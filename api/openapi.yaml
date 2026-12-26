@@ -1079,6 +1079,49 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /proposals/{proposal_id}/policy:
+    get:
+      operationId: getProposalPolicy
+      summary: Get the full base and proposed policies for a policy.change proposal
+      description: |
+        Returns the verified full base and proposed policy documents tied to a
+        policy.change proposal, by their hashes, for the approval screen's full
+        prompt and shortened-value text. The policies are compared with the
+        signed base_policy_hash and policy_hash, never with the latest policy,
+        so an applied proposal always shows the same old and new policy. Only
+        policy.change proposals have a proposed policy: other proposal actions,
+        unknown ids and other-org ids are 404 not_found. A tampered or mismatched
+        fact is 500 chain_invalid.
+      security:
+        - bearer: [read]
+        - session: []
+      parameters:
+        - name: proposal_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^prp_[0-9a-f]{32}$'
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - invalid_parameter
+        - not_found
+        - chain_invalid
+        - internal
+      responses:
+        '200':
+          description: The proposal's verified base and proposed policies.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProposalPolicy'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /proposals/{proposal_id}/approve:
     post:
       operationId: approveProposal
@@ -2970,6 +3013,155 @@ components:
       properties:
         action:
           $ref: '#/components/schemas/ProposalActionRequest'
+    PolicyEffect:
+      type: string
+      description: Conservative direction of a policy change or proposal action.
+      enum: [loosening, tightening, neutral]
+    ProposalEffect:
+      type: object
+      description: |
+        Server-computed effect of a proposal action against its signed base
+        policy. waits and delay_seconds come from the signed applies_at minus
+        created_at, not from a live classification, so they stay truthful for
+        stored proposals. There is no waiting by default.
+      required:
+        - kind
+        - egress
+        - waits
+        - delay_seconds
+      properties:
+        kind:
+          $ref: '#/components/schemas/PolicyEffect'
+        egress:
+          type: boolean
+          description: True when code or a model key moves to a new destination.
+        waits:
+          type: boolean
+          description: True when delay_seconds is greater than zero.
+        delay_seconds:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+          description: Signed applies_at minus created_at in whole seconds (never negative).
+    PolicyDiffChange:
+      type: object
+      description: One bounded plain-language policy difference, riskiest first.
+      required:
+        - path
+        - area
+        - effect
+        - egress
+        - summary
+        - before
+        - after
+        - before_bytes
+        - after_bytes
+        - truncated
+      properties:
+        path:
+          type: string
+          maxLength: 256
+          description: Setting path, for example checks.review.llm.prompt.
+        area:
+          type: string
+          description: Policy area such as checks, weights, models, release, governance, repos or class_paths.
+        effect:
+          $ref: '#/components/schemas/PolicyEffect'
+        egress:
+          type: boolean
+        summary:
+          type: string
+          maxLength: 512
+          description: Plain-language summary; untrusted values are quoted and ASCII-escaped.
+        before:
+          type: string
+          maxLength: 1024
+          description: Bounded quoted plain-text old value; truncated when truncated is true.
+        after:
+          type: string
+          maxLength: 1024
+          description: Bounded quoted plain-text new value; truncated when truncated is true.
+        before_bytes:
+          type: integer
+          minimum: 0
+          description: Untruncated byte length of the sanitized old value.
+        after_bytes:
+          type: integer
+          minimum: 0
+          description: Untruncated byte length of the sanitized new value.
+        truncated:
+          type: boolean
+          description: True when before or after was shortened to the 1 KiB value bound.
+    PolicyDiffOmitted:
+      type: object
+      description: Count of changes omitted by the policy diff size limits, by effect.
+      required:
+        - loosening
+        - tightening
+        - neutral
+      properties:
+        loosening:
+          type: integer
+          minimum: 0
+        tightening:
+          type: integer
+          minimum: 0
+        neutral:
+          type: integer
+          minimum: 0
+    ProposalPolicyDiff:
+      type: object
+      description: |
+        Bounded plain-language diff of a policy.change proposal against its
+        signed base policy. Changes are ordered loosening with egress,
+        loosening, other egress, tightening, neutral, then path. At most 200
+        changes and 64 KiB of encoded changes are returned; lower-risk changes
+        are dropped first so loosening is dropped last and every dropped change
+        is counted in omitted.
+      required:
+        - base_policy_hash
+        - policy_hash
+        - changes
+        - total_changes
+        - omitted
+      properties:
+        base_policy_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        policy_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        changes:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/PolicyDiffChange'
+        total_changes:
+          type: integer
+          minimum: 0
+          description: Total changes before size limits were applied.
+        omitted:
+          $ref: '#/components/schemas/PolicyDiffOmitted'
+    ProposalPolicy:
+      type: object
+      description: Verified full base and proposed policies tied to a policy.change proposal.
+      required:
+        - base_policy_hash
+        - policy_hash
+        - base
+        - proposed
+      properties:
+        base_policy_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        policy_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        base:
+          $ref: '#/components/schemas/PolicyDocument'
+        proposed:
+          $ref: '#/components/schemas/PolicyDocument'
     Proposal:
       type: object
       description: A settings or key change proposal awaiting approvals and its delay.
@@ -2986,6 +3178,7 @@ components:
         - approvals
         - quorum
         - approve_url
+        - effect
       properties:
         proposal_id:
           type: string
@@ -3022,6 +3215,11 @@ components:
         approve_url:
           type: string
           description: UI approval route; absolute or origin-relative.
+        effect:
+          $ref: '#/components/schemas/ProposalEffect'
+        policy_diff:
+          $ref: '#/components/schemas/ProposalPolicyDiff'
+          description: Present only for policy.change proposals; omitted for other actions.
     ProposalSummary:
       type: object
       required:
@@ -3036,6 +3234,7 @@ components:
         - status
         - quorum
         - approve_url
+        - effect
       properties:
         proposal_id:
           type: string
@@ -3065,6 +3264,8 @@ components:
           $ref: '#/components/schemas/QuorumState'
         approve_url:
           type: string
+        effect:
+          $ref: '#/components/schemas/ProposalEffect'
     ProposalList:
       type: object
       required:

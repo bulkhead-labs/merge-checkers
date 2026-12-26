@@ -31,6 +31,7 @@ func TestS_47_4_CredentialTableRefusesScopedTokensOnPrivilegedOperations(t *test
 		"GetReleaseRequest":    api.ScopeRead,
 		"ListProposals":        api.ScopeRead,
 		"GetProposal":          api.ScopeRead,
+		"GetProposalPolicy":    api.ScopeRead,
 		"CreateReleaseRequest": api.ScopePropose,
 		"CreateProposal":       api.ScopePropose,
 	}
@@ -62,7 +63,7 @@ func TestS_47_4_CredentialTableRefusesScopedTokensOnPrivilegedOperations(t *test
 			t.Errorf("%s must be either public or accept session: %+v", name, op)
 		}
 	}
-	if len(wantBearer) != 14 {
-		t.Fatalf("expected 14 bearer operations, test table has %d", len(wantBearer))
+	if len(wantBearer) != 15 {
+		t.Fatalf("expected 15 bearer operations, test table has %d", len(wantBearer))
 	}
 }

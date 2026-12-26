@@ -485,6 +485,27 @@ func (e PolicyCheckMode) Valid() bool {
 	}
 }
 
+// Defines values for PolicyEffect.
+const (
+	Loosening  PolicyEffect = "loosening"
+	Neutral    PolicyEffect = "neutral"
+	Tightening PolicyEffect = "tightening"
+)
+
+// Valid indicates whether the value is a known member of the PolicyEffect enum.
+func (e PolicyEffect) Valid() bool {
+	switch e {
+	case Loosening:
+		return true
+	case Neutral:
+		return true
+	case Tightening:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PolicyModelEndpointProvider.
 const (
 	Anthropic        PolicyModelEndpointProvider = "anthropic"
@@ -1418,6 +1439,44 @@ type PolicyCheckKind string
 // PolicyCheckMode defines model for PolicyCheck.Mode.
 type PolicyCheckMode string
 
+// PolicyDiffChange One bounded plain-language policy difference, riskiest first.
+type PolicyDiffChange struct {
+	// After Bounded quoted plain-text new value; truncated when truncated is true.
+	After string `json:"after"`
+
+	// AfterBytes Untruncated byte length of the sanitized new value.
+	AfterBytes int `json:"after_bytes"`
+
+	// Area Policy area such as checks, weights, models, release, governance, repos or class_paths.
+	Area string `json:"area"`
+
+	// Before Bounded quoted plain-text old value; truncated when truncated is true.
+	Before string `json:"before"`
+
+	// BeforeBytes Untruncated byte length of the sanitized old value.
+	BeforeBytes int `json:"before_bytes"`
+
+	// Effect Conservative direction of a policy change or proposal action.
+	Effect PolicyEffect `json:"effect"`
+	Egress bool         `json:"egress"`
+
+	// Path Setting path, for example checks.review.llm.prompt.
+	Path string `json:"path"`
+
+	// Summary Plain-language summary; untrusted values are quoted and ASCII-escaped.
+	Summary string `json:"summary"`
+
+	// Truncated True when before or after was shortened to the 1 KiB value bound.
+	Truncated bool `json:"truncated"`
+}
+
+// PolicyDiffOmitted Count of changes omitted by the policy diff size limits, by effect.
+type PolicyDiffOmitted struct {
+	Loosening  int `json:"loosening"`
+	Neutral    int `json:"neutral"`
+	Tightening int `json:"tightening"`
+}
+
 // PolicyDocument Mirrors engine.Policy JSON plus the optional governance block.
 type PolicyDocument struct {
 	Checks     []PolicyCheck        `json:"checks"`
@@ -1440,6 +1499,9 @@ type PolicyDocument struct {
 		Sensitive  PolicyThresholds `json:"sensitive"`
 	} `json:"thresholds"`
 }
+
+// PolicyEffect Conservative direction of a policy change or proposal action.
+type PolicyEffect string
 
 // PolicyGovernance Optional governance block per the M2 decisions (#46): admins,
 // admin quorum and the configurable enrollment change delays. Omitted
@@ -1605,11 +1667,20 @@ type Proposal struct {
 	Digest string `json:"digest"`
 
 	// Display Server-rendered defensive display text of the exact change.
-	Display    string         `json:"display"`
-	ExpiresAt  time.Time      `json:"expires_at"`
-	ProposalId string         `json:"proposal_id"`
-	Quorum     QuorumState    `json:"quorum"`
-	Status     ProposalStatus `json:"status"`
+	Display string `json:"display"`
+
+	// Effect Server-computed effect of a proposal action against its signed base
+	// policy. waits and delay_seconds come from the signed applies_at minus
+	// created_at, not from a live classification, so they stay truthful for
+	// stored proposals. There is no waiting by default.
+	Effect    ProposalEffect `json:"effect"`
+	ExpiresAt time.Time      `json:"expires_at"`
+
+	// PolicyDiff Present only for policy.change proposals; omitted for other actions.
+	PolicyDiff *ProposalPolicyDiff `json:"policy_diff,omitempty"`
+	ProposalId string              `json:"proposal_id"`
+	Quorum     QuorumState         `json:"quorum"`
+	Status     ProposalStatus      `json:"status"`
 }
 
 // ProposalStatus defines model for Proposal.Status.
@@ -1625,26 +1696,79 @@ type ProposalActionRequest struct {
 	union json.RawMessage
 }
 
+// ProposalEffect Server-computed effect of a proposal action against its signed base
+// policy. waits and delay_seconds come from the signed applies_at minus
+// created_at, not from a live classification, so they stay truthful for
+// stored proposals. There is no waiting by default.
+type ProposalEffect struct {
+	// DelaySeconds Signed applies_at minus created_at in whole seconds (never negative).
+	DelaySeconds int64 `json:"delay_seconds"`
+
+	// Egress True when code or a model key moves to a new destination.
+	Egress bool `json:"egress"`
+
+	// Kind Conservative direction of a policy change or proposal action.
+	Kind PolicyEffect `json:"kind"`
+
+	// Waits True when delay_seconds is greater than zero.
+	Waits bool `json:"waits"`
+}
+
 // ProposalList defines model for ProposalList.
 type ProposalList struct {
 	Items      []ProposalSummary `json:"items"`
 	NextCursor *string           `json:"next_cursor"`
 }
 
+// ProposalPolicy Verified full base and proposed policies tied to a policy.change proposal.
+type ProposalPolicy struct {
+	// Base Mirrors engine.Policy JSON plus the optional governance block.
+	Base           PolicyDocument `json:"base"`
+	BasePolicyHash string         `json:"base_policy_hash"`
+	PolicyHash     string         `json:"policy_hash"`
+
+	// Proposed Mirrors engine.Policy JSON plus the optional governance block.
+	Proposed PolicyDocument `json:"proposed"`
+}
+
+// ProposalPolicyDiff Bounded plain-language diff of a policy.change proposal against its
+// signed base policy. Changes are ordered loosening with egress,
+// loosening, other egress, tightening, neutral, then path. At most 200
+// changes and 64 KiB of encoded changes are returned; lower-risk changes
+// are dropped first so loosening is dropped last and every dropped change
+// is counted in omitted.
+type ProposalPolicyDiff struct {
+	BasePolicyHash string             `json:"base_policy_hash"`
+	Changes        []PolicyDiffChange `json:"changes"`
+
+	// Omitted Count of changes omitted by the policy diff size limits, by effect.
+	Omitted    PolicyDiffOmitted `json:"omitted"`
+	PolicyHash string            `json:"policy_hash"`
+
+	// TotalChanges Total changes before size limits were applied.
+	TotalChanges int `json:"total_changes"`
+}
+
 // ProposalSummary defines model for ProposalSummary.
 type ProposalSummary struct {
 	// Action Discriminated union of signed proposal actions by `action`; what approvals sign and what proposal responses return.
-	Action         ProposalAction        `json:"action"`
-	AppliesAt      time.Time             `json:"applies_at"`
-	ApproveUrl     string                `json:"approve_url"`
-	BasePolicyHash string                `json:"base_policy_hash"`
-	CreatedAt      time.Time             `json:"created_at"`
-	Digest         string                `json:"digest"`
-	Display        string                `json:"display"`
-	ExpiresAt      time.Time             `json:"expires_at"`
-	ProposalId     string                `json:"proposal_id"`
-	Quorum         QuorumState           `json:"quorum"`
-	Status         ProposalSummaryStatus `json:"status"`
+	Action         ProposalAction `json:"action"`
+	AppliesAt      time.Time      `json:"applies_at"`
+	ApproveUrl     string         `json:"approve_url"`
+	BasePolicyHash string         `json:"base_policy_hash"`
+	CreatedAt      time.Time      `json:"created_at"`
+	Digest         string         `json:"digest"`
+	Display        string         `json:"display"`
+
+	// Effect Server-computed effect of a proposal action against its signed base
+	// policy. waits and delay_seconds come from the signed applies_at minus
+	// created_at, not from a live classification, so they stay truthful for
+	// stored proposals. There is no waiting by default.
+	Effect     ProposalEffect        `json:"effect"`
+	ExpiresAt  time.Time             `json:"expires_at"`
+	ProposalId string                `json:"proposal_id"`
+	Quorum     QuorumState           `json:"quorum"`
+	Status     ProposalSummaryStatus `json:"status"`
 }
 
 // ProposalSummaryStatus defines model for ProposalSummary.Status.
@@ -2717,6 +2841,20 @@ type ClientInterface interface {
 	// Corresponds with POST /proposals/{proposal_id}/approve (the `ApproveProposal` operationId).
 	ApproveProposal(ctx context.Context, proposalId string, params *ApproveProposalParams, body ApproveProposalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetProposalPolicy Get the full base and proposed policies for a policy.change proposal
+	//
+	// Returns the verified full base and proposed policy documents tied to a
+	// policy.change proposal, by their hashes, for the approval screen's full
+	// prompt and shortened-value text. The policies are compared with the
+	// signed base_policy_hash and policy_hash, never with the latest policy,
+	// so an applied proposal always shows the same old and new policy. Only
+	// policy.change proposals have a proposed policy: other proposal actions,
+	// unknown ids and other-org ids are 404 not_found. A tampered or mismatched
+	// fact is 500 chain_invalid.
+	//
+	// Corresponds with GET /proposals/{proposal_id}/policy (the `GetProposalPolicy` operationId).
+	GetProposalPolicy(ctx context.Context, proposalId string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListPRs List PRs that have at least one decision
 	//
 	// One item per (repo, PR) with at least one decision, using each PR's
@@ -3398,6 +3536,30 @@ func (c *Client) ApproveProposalWithBody(ctx context.Context, proposalId string,
 // Corresponds with POST /proposals/{proposal_id}/approve (the `ApproveProposal` operationId).
 func (c *Client) ApproveProposal(ctx context.Context, proposalId string, params *ApproveProposalParams, body ApproveProposalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewApproveProposalRequest(c.Server, proposalId, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetProposalPolicy Get the full base and proposed policies for a policy.change proposal
+//
+// Returns the verified full base and proposed policy documents tied to a
+// policy.change proposal, by their hashes, for the approval screen's full
+// prompt and shortened-value text. The policies are compared with the
+// signed base_policy_hash and policy_hash, never with the latest policy,
+// so an applied proposal always shows the same old and new policy. Only
+// policy.change proposals have a proposed policy: other proposal actions,
+// unknown ids and other-org ids are 404 not_found. A tampered or mismatched
+// fact is 500 chain_invalid.
+//
+// Corresponds with GET /proposals/{proposal_id}/policy (the `GetProposalPolicy` operationId).
+func (c *Client) GetProposalPolicy(ctx context.Context, proposalId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetProposalPolicyRequest(c.Server, proposalId)
 	if err != nil {
 		return nil, err
 	}
@@ -4522,6 +4684,40 @@ func NewApproveProposalRequestWithBody(server string, proposalId string, params 
 	return req, nil
 }
 
+// NewGetProposalPolicyRequest constructs an http.Request for the GetProposalPolicy method
+func NewGetProposalPolicyRequest(server string, proposalId string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "proposal_id", proposalId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/proposals/" + pathParam0 + "/policy"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListPRsRequest constructs an http.Request for the ListPRs method
 func NewListPRsRequest(server string, params *ListPRsParams) (*http.Request, error) {
 	var err error
@@ -5385,6 +5581,22 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /proposals/{proposal_id}/approve (the `ApproveProposal` operationId).
 	ApproveProposalWithResponse(ctx context.Context, proposalId string, params *ApproveProposalParams, body ApproveProposalJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveProposalResponse, error)
+
+	// GetProposalPolicyWithResponse Get the full base and proposed policies for a policy.change proposal
+	//
+	// Returns the verified full base and proposed policy documents tied to a
+	// policy.change proposal, by their hashes, for the approval screen's full
+	// prompt and shortened-value text. The policies are compared with the
+	// signed base_policy_hash and policy_hash, never with the latest policy,
+	// so an applied proposal always shows the same old and new policy. Only
+	// policy.change proposals have a proposed policy: other proposal actions,
+	// unknown ids and other-org ids are 404 not_found. A tampered or mismatched
+	// fact is 500 chain_invalid.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /proposals/{proposal_id}/policy (the `GetProposalPolicy` operationId).
+	GetProposalPolicyWithResponse(ctx context.Context, proposalId string, reqEditors ...RequestEditorFn) (*GetProposalPolicyResponse, error)
 
 	// ListPRsWithResponse List PRs that have at least one decision
 	//
@@ -6350,6 +6562,54 @@ func (r ApproveProposalResponse) ContentType() string {
 	return ""
 }
 
+type GetProposalPolicyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ProposalPolicy
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetProposalPolicyResponse) GetJSON200() *ProposalPolicy {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetProposalPolicyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetProposalPolicyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetProposalPolicyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetProposalPolicyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetProposalPolicyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListPRsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -7271,6 +7531,28 @@ func (c *ClientWithResponses) ApproveProposalWithResponse(ctx context.Context, p
 	return ParseApproveProposalResponse(rsp)
 }
 
+// GetProposalPolicyWithResponse Get the full base and proposed policies for a policy.change proposal
+//
+// Returns the verified full base and proposed policy documents tied to a
+// policy.change proposal, by their hashes, for the approval screen's full
+// prompt and shortened-value text. The policies are compared with the
+// signed base_policy_hash and policy_hash, never with the latest policy,
+// so an applied proposal always shows the same old and new policy. Only
+// policy.change proposals have a proposed policy: other proposal actions,
+// unknown ids and other-org ids are 404 not_found. A tampered or mismatched
+// fact is 500 chain_invalid.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /proposals/{proposal_id}/policy (the `GetProposalPolicy` operationId).
+func (c *ClientWithResponses) GetProposalPolicyWithResponse(ctx context.Context, proposalId string, reqEditors ...RequestEditorFn) (*GetProposalPolicyResponse, error) {
+	rsp, err := c.GetProposalPolicy(ctx, proposalId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetProposalPolicyResponse(rsp)
+}
+
 // ListPRsWithResponse List PRs that have at least one decision
 //
 // One item per (repo, PR) with at least one decision, using each PR's
@@ -8048,6 +8330,39 @@ func ParseApproveProposalResponse(rsp *http.Response) (*ApproveProposalResponse,
 	return response, nil
 }
 
+// ParseGetProposalPolicyResponse parses an HTTP response from a GetProposalPolicyWithResponse call
+func ParseGetProposalPolicyResponse(rsp *http.Response) (*GetProposalPolicyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetProposalPolicyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ProposalPolicy
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListPRsResponse parses an HTTP response from a ListPRsWithResponse call
 func ParseListPRsResponse(rsp *http.Response) (*ListPRsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -8401,6 +8716,9 @@ type ServerInterface interface {
 	// ApproveProposal Approve a proposal with a fresh WebAuthn assertion
 	// (POST /proposals/{proposal_id}/approve)
 	ApproveProposal(w http.ResponseWriter, r *http.Request, proposalId string, params ApproveProposalParams)
+	// GetProposalPolicy Get the full base and proposed policies for a policy.change proposal
+	// (GET /proposals/{proposal_id}/policy)
+	GetProposalPolicy(w http.ResponseWriter, r *http.Request, proposalId string)
 	// ListPRs List PRs that have at least one decision
 	// (GET /prs)
 	ListPRs(w http.ResponseWriter, r *http.Request, params ListPRsParams)
@@ -9119,6 +9437,32 @@ func (siw *ServerInterfaceWrapper) ApproveProposal(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// GetProposalPolicy operation middleware
+func (siw *ServerInterfaceWrapper) GetProposalPolicy(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "proposal_id" -------------
+	var proposalId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "proposal_id", r.PathValue("proposal_id"), &proposalId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "proposal_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProposalPolicy(w, r, proposalId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListPRs operation middleware
 func (siw *ServerInterfaceWrapper) ListPRs(w http.ResponseWriter, r *http.Request) {
 
@@ -9654,6 +9998,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/proposals", wrapper.ListProposals)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/proposals", wrapper.CreateProposal)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/proposals/{proposal_id}", wrapper.GetProposal)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/proposals/{proposal_id}/policy", wrapper.GetProposalPolicy)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/proposals/{proposal_id}/approve", wrapper.ApproveProposal)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/policy", wrapper.GetPolicy)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/doctor", wrapper.RunDoctor)

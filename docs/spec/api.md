@@ -2,18 +2,19 @@
 
 The REST API is served under `/v1`, defined first in `api/openapi.yaml`
 (OpenAPI 3.1) and generated with oapi-codegen v2.9.0. This document covers the
-full `/v1` contract (26 operations). All 26 are backed (#55, #54, #56,
-#58, #59, #125, #126 PR 1, #164): the eight read operations `streamEvents`
-(the SSE stream and its JSON page form), `listPRs`, `getPR`, `getPRContent`,
-`getDecision`, `getPolicy`, `explainHold` and `runDoctor`; discoverable WebAuthn
+full `/v1` contract (27 operations). All 27 are backed (#55, #54, #56,
+#58, #59, #125, #126 PR 1, #164, #195 PR2): the nine read operations
+`streamEvents` (the SSE stream and its JSON page form), `listPRs`, `getPR`,
+`getPRContent`, `getDecision`, `getPolicy`, `getProposalPolicy`, `explainHold`
+and `runDoctor`; discoverable WebAuthn
 sign-in (`beginSignIn`, `finishSignIn`) and browser sessions (`getSession`,
 `endSession`); the four public enrollment operations (`beginEnrollGitHubLink`,
 `finishEnrollGitHubLink`, `redeemEnrollInvite`, `finishEnroll`) plus
 session-only `createEnrollInvite`; `listKeys` and `revokeKey`; the three
 release-request operations (`createReleaseRequest`,
-`getReleaseRequest`, `approveReleaseRequest`); and the four proposal
+`getReleaseRequest`, `approveReleaseRequest`); and the five proposal
 operations (`createProposal`, `listProposals`, `getProposal`,
-`approveProposal`). No operation returns `501 not_implemented`. Token issuance is host-only
+`getProposalPolicy`, `approveProposal`). No operation returns `501 not_implemented`. Token issuance is host-only
 through `mc token`; there is no HTTP, MCP or UI token path.
 
 The MCP endpoint at `/mcp` is specified in [`mcp.md`](mcp.md). M6-B added no
@@ -261,6 +262,7 @@ tests cover both services and every exported service method.
 | `createProposal` | POST `/proposals` | propose | per action (see below) | backed (#58) |
 | `listProposals` | GET `/proposals` | read | `gate.read` | backed (#58) |
 | `getProposal` | GET `/proposals/{proposal_id}` | read | `gate.read` | backed (#58) |
+| `getProposalPolicy` | GET `/proposals/{proposal_id}/policy` | read | `gate.read` | backed (#195 PR2) |
 | `approveProposal` | POST `/proposals/{proposal_id}/approve` | session + fresh assertion | none (key-signed) | backed (#58) |
 
 `createProposal` picks the permission from the action type: `policy.change` ->
@@ -395,7 +397,8 @@ negotiated.
 ## M2 operations
 
 Sign-in and session (#55), the four public enrollment operations (#54), the
-three release-request operations (#56), the four proposal operations (#58),
+three release-request operations (#56), the four #58 proposal operations plus
+`getProposalPolicy` (#195 PR2),
 `listKeys`/`getPRContent` (#59), `getPolicy` (#125), key invite creation and
 revocation (#126 PR 1), and the read-only `explainHold`/`runDoctor` (#164) are
 backed; no stubs remain. Every non-GET operation
@@ -757,8 +760,31 @@ who may approve a proposal. Installations with several admins and
 
 `Proposal = {proposal_id, action, digest, display, base_policy_hash,
 applies_at, expires_at, created_at, status: pending|approved|applied|expired|superseded,
-approvals:[Approval], quorum: QuorumState, approve_url}`; `ProposalSummary`
-carries the same list fields without `approvals`. The response `action` is the
+approvals:[Approval], quorum: QuorumState, approve_url, effect, policy_diff?}`;
+`ProposalSummary` carries the same list fields without `approvals` and
+without `policy_diff`. `effect` (required on both) is
+`{kind: loosening|tightening|neutral, egress, waits, delay_seconds}` computed
+by `internal/policydiff.Classify` against the signed base policy; `waits` and
+`delay_seconds` come only from the signed `applies_at - created_at` in whole
+seconds (never from a live classification or `Result.Waits`), so stored
+proposals stay truthful after later rule changes. There is no waiting by
+default in PR 2: changes apply as soon as quorum is met unless the base
+policy's existing `change_delay_seconds` is positive, and a positive delay
+still delays every action type until #195 PR3 adds opt-in categories.
+`policy_diff` is present only on `Proposal` for `policy.change` and is
+`{base_policy_hash, policy_hash, changes[], total_changes, omitted:
+{loosening, tightening, neutral}}`. Each change is
+`{path, area, effect, egress, summary, before, after, before_bytes,
+after_bytes, truncated}` ordered loosening+egress, loosening, other egress,
+tightening, neutral, then path. Values are bounded quoted plain text with
+control, HTML, direction and non-ASCII lookalike characters ASCII-escaped
+(URLs and prompts cannot visually disguise their destination or markup).
+At most 200 changes and 64 KiB of encoded changes JSON are returned; the
+lowest-risk tail is dropped first so loosening is dropped last, `total_changes`
+is the pre-limit count and every dropped change is counted in `omitted` by
+effect. The diff is computed from the signed base and proposed policies, never
+the latest policy, so an applied proposal shows the same diff forever.
+The response `action` is the
 exact signed action object (`ProposalAction` in `api/openapi.yaml`, a
 discriminated union on `action`): `{action, org, base_policy_hash, applies_at,
 nonce, expires}` plus the action type fields (`policy_hash` for
@@ -810,6 +836,30 @@ specified in [`proposal-events.md`](proposal-events.md).
   order. `display` is recomputed from the stored action as defensive plain
   text (quoted, control characters escaped, `<`/`>`/`&` escaped, capped,
   UTF-8); digest is recomputed from the stored action.
+- `GET /v1/proposals/{proposal_id}/policy` (`getProposalPolicy`, read) —
+  returns the verified full `{base_policy_hash, policy_hash, base:
+  PolicyDocument, proposed: PolicyDocument}` tied to a `policy.change`
+  proposal, for the approval screen's full prompt and shortened-value text
+  and for #200. It loads and verifies the proposal facts in one repeatable
+  read-only transaction, compares both documents with the signed
+  `base_policy_hash`/`policy_hash` (never the latest policy), and fails
+  closed `500 chain_invalid` on any tampered or mismatched fact. Only
+  `policy.change` has a proposed policy: other actions, unknown ids and
+  other-org ids are `404 not_found`; malformed ids are `400`, missing or
+  revoked credentials follow the shared gate (`401`/`403`). Responses are
+  `Cache-Control: no-store`. The UI approval screen at `/proposals/{id}`
+  renders "What changes" (a plain-language effect sentence such as "Loosens
+  the gate: 2 changes. Applies as soon as enough admins approve.", group
+  headings for loosens, sends code or keys somewhere new, tightens and other
+  changes, and the omitted count), "Full text" with old and new full prompts
+  or shortened values from this operation, then the unchanged exact signed
+  action fields, display text and digest, and finally quorum with a red
+  loosening callout directly above Approve. Approve is never disabled because
+  a change is risky: it is disabled only while the text to approve is missing
+  (the diff failed to load, or a changed prompt, shortened value or omitted
+  loosening change needs the full policy text and it has not loaded), with a
+  Retry button. The `/policy` proposals table adds an Effect column, and
+  `formatChangeDelay(undefined)` stays "Default (0s / no delay)".
 - `POST /v1/proposals/{proposal_id}/approve` (`approveProposal`, session +
   fresh assertion) — body `AssertionApprovalRequest` only (strict JSON,
   canonical base64url; malformed is `400 invalid_parameter`); session cookie
@@ -1080,7 +1130,9 @@ paths.
   reload prompt without overwriting edits, 400/422 server rejection and
   500/network failures without leaking secrets. The operation count at that PR
   was 24 operations / 24 backed / 0 stubs; it is now 26 operations / 26
-  backed / 0 stubs after #164 added `explainHold` and `runDoctor`.
+  backed / 0 stubs after #164 added `explainHold` and `runDoctor`, and it is
+  now 27 operations / 27 backed / 0 stubs after #195 PR2 added
+  `getProposalPolicy`.
 - The UI `/posture` view also reads `getPolicy` for policy-derived posture
   (gated repositories, checks and model/vendor mapping, thresholds, class
   paths, raw release/governance values, sorted model cards) and explicitly

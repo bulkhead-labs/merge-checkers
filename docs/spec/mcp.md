@@ -288,10 +288,16 @@ Input (strict; only the fields for the chosen `action` are allowed):
 - Output: the full `Proposal` schema from `api/openapi.yaml`
   (`proposal_id`, `action`, `digest`, `display`, `base_policy_hash`,
   `applies_at`, `expires_at`, `created_at`, `status`, `approvals`, `quorum`,
-  `approve_url`). A new proposal is `pending`, has no approvals and an
-  unsatisfied quorum. If the JSON exceeds the output bound, the tool returns
-  the bounded small fallback
-  `{proposal_id, status, digest, display (≤2 KiB), approve_url, base_policy_hash, truncated: true}`.
+  `approve_url`, `effect`, and `policy_diff` only for `policy.change`).
+  `effect` is `{kind: loosening|tightening|neutral, egress, waits,
+  delay_seconds}` with `waits`/`delay_seconds` from signed
+  `applies_at - created_at` (no waiting by default in PR 2); `policy_diff` is
+  the same bounded plain-language diff the API returns (risk-ordered changes,
+  omitted counts, ASCII-escaped quoted values). A new proposal is `pending`,
+  has no approvals and an unsatisfied quorum. If the JSON exceeds the output
+  bound, the tool returns the bounded small fallback
+  `{proposal_id, status, digest, display (≤2 KiB), approve_url, base_policy_hash, effect, truncated: true}`
+  (never `policy_diff`).
 - Service error mapping: a read-only token is refused `insufficient_scope`;
   an unknown action target is `not_found`; an invalid state (for example a
   same-as-current policy hash or a stale/closed resource) is `invalid_state`;
@@ -360,7 +366,7 @@ formatters keep results within the bound without producing invalid JSON:
 - `run_doctor`: keeps the longest fitting prefix of `findings` (binary
   search) with `"truncated": true` and the summary unchanged.
 - `propose_change`: falls back to the bounded proposal summary with
-  `"truncated": true`.
+  `"truncated": true`, keeping `effect` and omitting `policy_diff`.
 - A final check in the tool dispatcher refuses any result over the bound with
   the static `internal` tool error instead of emitting an oversized payload.
 

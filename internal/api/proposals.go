@@ -100,10 +100,14 @@ func proposalActionFromEngine(a engine.ProposalAction) (apigen.ProposalAction, e
 	return out, nil
 }
 
-func proposalView(v proposals.Verified, now time.Time) (apigen.Proposal, error) {
+func proposalViewCore(v proposals.Verified, now time.Time) (apigen.Proposal, error) {
 	action, err := proposalActionFromEngine(v.Action)
 	if err != nil {
 		return apigen.Proposal{}, ErrChainInvalid
+	}
+	effect, err := proposalEffect(v)
+	if err != nil {
+		return apigen.Proposal{}, err
 	}
 	status := apigen.ProposalStatusPending
 	switch {
@@ -154,7 +158,22 @@ func proposalView(v proposals.Verified, now time.Time) (apigen.Proposal, error) 
 			Satisfied:      v.ApprovedPeople >= v.QuorumRequired,
 		},
 		ApproveUrl: proposals.ApproveURL(v.Row.ProposalID),
+		Effect:     effect,
 	}, nil
+}
+
+// proposalView adds the policy.change policy_diff to the core response.
+func proposalView(v proposals.Verified, now time.Time) (apigen.Proposal, error) {
+	view, err := proposalViewCore(v, now)
+	if err != nil {
+		return apigen.Proposal{}, err
+	}
+	diff, err := proposalPolicyDiff(v)
+	if err != nil {
+		return apigen.Proposal{}, err
+	}
+	view.PolicyDiff = diff
+	return view, nil
 }
 
 func proposalSummaryFromView(view apigen.Proposal) apigen.ProposalSummary {
@@ -170,6 +189,7 @@ func proposalSummaryFromView(view apigen.Proposal) apigen.ProposalSummary {
 		Status:         apigen.ProposalSummaryStatus(view.Status),
 		Quorum:         view.Quorum,
 		ApproveUrl:     view.ApproveUrl,
+		Effect:         view.Effect,
 	}
 }
 
@@ -559,7 +579,7 @@ func (s *Service) ListProposals(ctx context.Context, p Principal, params ListPro
 		if lerr != nil {
 			return apigen.ProposalList{}, mapProposalLoadError(lerr)
 		}
-		view, verr := proposalView(v, now)
+		view, verr := proposalViewCore(v, now)
 		if verr != nil {
 			return apigen.ProposalList{}, verr
 		}

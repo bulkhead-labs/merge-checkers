@@ -439,6 +439,7 @@ function ProposalsSection({
                 <tr>
                   <th scope="col">Proposal</th>
                   <th scope="col">Action</th>
+                  <th scope="col">Effect</th>
                   <th scope="col">Status</th>
                   <th scope="col">Created (UTC)</th>
                   <th scope="col">Applies at (UTC)</th>
@@ -453,6 +454,10 @@ function ProposalsSection({
                       </Link>
                     </td>
                     <td className="mono">{proposal.action.action}</td>
+                    <td>
+                      {proposal.effect.kind}
+                      {proposal.effect.egress ? " (egress)" : ""}
+                    </td>
                     <td>
                       <StatusBadge status={proposal.status} />
                     </td>

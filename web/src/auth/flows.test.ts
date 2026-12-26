@@ -30,6 +30,7 @@ import {
   loadPRDetailContent,
   loadPRsPage,
   loadProposal,
+  loadProposalPolicy,
   loadReleaseRequest,
   loadSession,
   loadStoredInviteToken,
@@ -557,6 +558,42 @@ describe("S-125-2 policy read flows", () => {
   });
 });
 
+describe("S-195-10 proposal policy data flow", () => {
+  it("loads getProposalPolicy for the proposal id and maps errors", async () => {
+    const id = "prp_" + "a".repeat(32);
+    const policy = {
+      base_policy_hash: "b".repeat(64),
+      policy_hash: "c".repeat(64),
+      base: { checks: [], thresholds: {}, release: { required: 1, approvers: [] } },
+      proposed: { checks: [], thresholds: {}, release: { required: 1, approvers: [] } },
+    };
+    const urls: string[] = [];
+    const client = new ApiClient({
+      fetch: (async (url: string) => {
+        urls.push(url);
+        return jsonResponse(policy);
+      }) as unknown as typeof fetch,
+    });
+    expect(await loadProposalPolicy(id, { client })).toEqual(policy);
+    expect(urls).toEqual([`/v1/proposals/${id}/policy`]);
+
+    for (const [status, code] of [
+      [401, "unauthenticated"],
+      [404, "not_found"],
+      [500, "chain_invalid"],
+    ] as const) {
+      const failing = new ApiClient({
+        fetch: (async () => problemResponse(status, code, "nope")) as unknown as typeof fetch,
+      });
+      await expect(loadProposalPolicy(id, { client: failing })).rejects.toMatchObject({
+        name: "FlowError",
+        status,
+        code,
+      });
+    }
+  });
+});
+
 describe("S-59-1 release screens data flows", () => {
   it("loads held PRs with status=held and cursor pagination", async () => {
     const calls: string[] = [];
@@ -846,6 +883,7 @@ function proposalFixture(overrides: Partial<Proposal> = {}): Proposal {
     approvals: [],
     quorum: { required_people: 1, approved_people: 0, satisfied: false },
     approve_url: `/proposals/${id}`,
+    effect: { kind: "neutral", egress: false, waits: false, delay_seconds: 0 },
     ...overrides,
   };
 }
@@ -1161,6 +1199,7 @@ describe("S-126-3 key invite and revoke UI flows", () => {
       approvals: [],
       quorum: { required_people: 1, approved_people: 0, satisfied: false },
       approve_url: `/proposals/${PROPOSAL_ID}`,
+      effect: { kind: "neutral", egress: false, waits: false, delay_seconds: 0 },
       ...overrides,
     };
   }
@@ -1351,6 +1390,7 @@ describe("S-125-3 policy change proposal flow", () => {
       approvals: [],
       quorum: { required_people: 1, approved_people: 0, satisfied: false },
       approve_url: `/proposals/${"prp_" + "c".repeat(32)}`,
+      effect: { kind: "loosening", egress: false, waits: false, delay_seconds: 0 },
       ...overrides,
     };
   }
