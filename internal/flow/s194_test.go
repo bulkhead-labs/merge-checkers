@@ -6,9 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/bulkhead-labs/merge-checkers/internal/checks"
 	"github.com/bulkhead-labs/merge-checkers/internal/checks/pathrule"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
+	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/flow"
 	"github.com/bulkhead-labs/merge-checkers/internal/release"
@@ -523,5 +526,200 @@ func TestS_194_FastPolicyRollbackRecoversDecisionOpen(t *testing.T) {
 	}
 	if d.Head != head {
 		t.Errorf("decision head = %s, want %s", d.Head, head)
+	}
+}
+
+// TestS_194_SettleRecoveryScalesWithManySettledDecisions covers B3 from review
+// 6512556887: settle recovery must stay bounded when an org has thousands of
+// healthy settled decisions under the current policy. Each seed row needs only
+// the events the recovery query and row re-check read (latest pr.snapshot,
+// decision.recorded and matching signer.settled), so a lost settle at the end
+// must still be recovered inside a small settle phase budget. The old
+// correlated event scan over the org's signer.settled JSON exceeded the budget
+// and returned no candidate; the decisions-index lookup recovers the lost
+// decision quickly.
+func TestS_194_SettleRecoveryScalesWithManySettledDecisions(t *testing.T) {
+	ctx := context.Background()
+	const seededPRs = 3000
+	e := newEnv(t, flowOptions{startQueues: false, noRuleset: true, sweepPhaseTimeout: 2 * time.Second})
+
+	// One real lost settle: a docs PR is approved and recorded, but its settle
+	// job is discarded before the signer ever settles it.
+	pr, _, _ := e.createPR(map[string]any{"docs/a.md": "a\n"}, "lost settle at scale")
+	e.waitEvents("pr input", func(evs []eventRow) bool { return hasEvent(evs, facts.TypePRInput) })
+	if err := e.flowSvc.Open(ctx, flow.DecisionOpenArgs{Org: e.org, Repo: e.repo, PR: int64(pr)}); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	lostDecision := decisionIDForPR(t, e, pr)
+	checksAndCombine(t, e, lostDecision)
+	if !recordedPasses(t, e, lostDecision) {
+		t.Fatal("lost decision recorded held, want approved for a docs PR")
+	}
+	if got := discardPendingSettles(t, e, lostDecision); got == 0 {
+		t.Fatal("expected the approved decision's settle job to discard")
+	}
+	if got := settledCount(t, e, lostDecision); got != 0 {
+		t.Fatalf("signer.settled for lost decision = %d, want 0", got)
+	}
+
+	var policyHash string
+	if err := e.adminPool.QueryRow(ctx, `
+		SELECT subject FROM public.events
+		WHERE org_id = $1 AND type = $2
+		ORDER BY seq DESC LIMIT 1`, e.org, facts.TypePolicyVersion).Scan(&policyHash); err != nil {
+		t.Fatalf("current policy hash: %v", err)
+	}
+	seedSyntheticSettledDecisions(t, e, policyHash, seededPRs)
+
+	if err := e.flowSvc.RunSweep(ctx); err != nil {
+		t.Fatalf("RunSweep over %d settled decisions: %v", seededPRs, err)
+	}
+	if got := activeJobs(t, e, flow.KindSettle, `args->>'decision_id'=$1 AND args->>'passes'='true'`, lostDecision); got != 1 {
+		t.Fatalf("active settle jobs for lost decision = %d, want 1", got)
+	}
+	if got := activeJobs(t, e, flow.KindSettle, ""); got != 1 {
+		t.Fatalf("total active settle jobs after sweep = %d, want 1 (only the lost decision)", got)
+	}
+}
+
+// seedSyntheticSettledDecisions appends healthy, already-settled decisions
+// (pr.snapshot, decision.recorded, matching signer.settled and a decisions row)
+// for seededPRs distinct high-numbered PRs under policyHash. It uses the real
+// event log writer so each signer.settled has writer mc_signer and each app
+// event has writer mc_app, and the decisions unique index is populated exactly
+// as a normal flow would.
+func seedSyntheticSettledDecisions(t *testing.T, e *flowEnv, policyHash string, count int) {
+	t.Helper()
+	ctx := context.Background()
+	const batch = 500
+	type seeded struct {
+		pr          int64
+		head        string
+		decisionID  string
+		inputHash   string
+		snapshotSeq int64
+		recordedSeq int64
+	}
+	recs := make([]seeded, 0, count)
+	for start := 0; start < count; start += batch {
+		end := start + batch
+		if end > count {
+			end = count
+		}
+		drafts := make([]events.Draft, 0, (end-start)*2)
+		meta := make([]seeded, 0, end-start)
+		for i := start; i < end; i++ {
+			pr := int64(100000 + i)
+			head := fmt.Sprintf("%040x", i+1)
+			inputHash := fmt.Sprintf("%064d", i+1)
+			key := engine.Key{Org: e.org, Repo: e.repo, Head: head, Base: e.baseSHA, PolicyHash: policyHash}
+			decisionID := engine.DecisionID(key)
+			if decisionID == "" {
+				t.Fatalf("DecisionID for synthetic head %s", head)
+			}
+			drafts = append(drafts,
+				events.Draft{
+					Type:    facts.TypePRSnapshot,
+					Actor:   "ingest",
+					Subject: fmt.Sprintf("%s#%d", e.repo, pr),
+					Payload: facts.PRSnapshot{Repo: e.repo, PR: pr, Head: head, Base: e.baseSHA},
+				},
+				events.Draft{
+					Type:    facts.TypeDecisionRecorded,
+					Actor:   "worker",
+					Subject: decisionID,
+					Payload: facts.DecisionRecorded{
+						DecisionID: decisionID,
+						Class:      engine.ChangeClass("ordinary"),
+						Outcome:    engine.OutcomeHeld,
+						Valid:      true,
+						Complete:   true,
+						Passes:     false,
+						Reasons:    []engine.Reason{},
+					},
+				},
+			)
+			meta = append(meta, seeded{pr: pr, head: head, decisionID: decisionID, inputHash: inputHash})
+		}
+		tx, err := e.appPool.Begin(ctx)
+		if err != nil {
+			t.Fatalf("begin synthetic app events: %v", err)
+		}
+		evs, err := events.NewLog().Append(ctx, tx, e.org, drafts...)
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatalf("append synthetic app events: %v", err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatalf("commit synthetic app events: %v", err)
+		}
+		for j := range meta {
+			meta[j].snapshotSeq = evs[j*2].Seq
+			meta[j].recordedSeq = evs[j*2+1].Seq
+		}
+		recs = append(recs, meta...)
+	}
+
+	for start := 0; start < len(recs); start += batch {
+		end := start + batch
+		if end > len(recs) {
+			end = len(recs)
+		}
+		drafts := make([]events.Draft, 0, end-start)
+		for _, r := range recs[start:end] {
+			drafts = append(drafts, events.Draft{
+				Type:    facts.TypeSignerSettled,
+				Actor:   "signer",
+				Subject: r.decisionID,
+				Payload: facts.SettledFact{
+					DecisionID: r.decisionID,
+					Key: engine.Key{
+						Org: e.org, Repo: e.repo, Head: r.head, Base: e.baseSHA,
+						PolicyHash: policyHash,
+					},
+					Class:      engine.ChangeClass("ordinary"),
+					Outcome:    engine.OutcomeHeld,
+					Passes:     false,
+					Conclusion: "failure",
+					Reasons:    []engine.Reason{},
+				},
+			})
+		}
+		tx, err := e.signerPool.Begin(ctx)
+		if err != nil {
+			t.Fatalf("begin synthetic signer events: %v", err)
+		}
+		if _, err := events.NewLog().Append(ctx, tx, e.org, drafts...); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatalf("append synthetic signer events: %v", err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatalf("commit synthetic signer events: %v", err)
+		}
+	}
+
+	rows := make([][]any, 0, len(recs))
+	for _, r := range recs {
+		rows = append(rows, []any{
+			e.org, r.decisionID, e.repo, r.pr, r.head, e.baseSHA, policyHash,
+			"ordinary", r.snapshotSeq, r.inputHash, r.snapshotSeq, "held",
+			true, true, r.recordedSeq,
+		})
+	}
+	if _, err := e.adminPool.CopyFrom(ctx, pgx.Identifier{"public", "decisions"}, []string{
+		"org_id", "decision_id", "repo", "pr", "head_sha", "base_sha", "policy_hash",
+		"class", "snapshot_seq", "input_hash", "opened_seq", "outcome",
+		"complete", "valid", "recorded_seq",
+	}, pgx.CopyFromRows(rows)); err != nil {
+		t.Fatalf("insert synthetic decisions: %v", err)
+	}
+	// Keep planner statistics in line with the seeded rows, as autovacuum would
+	// on an org that grew through the normal flow; otherwise the planner
+	// underestimates decisions and may choose a join order that hides the
+	// index lookup this test guards.
+	for _, stmt := range []string{`ANALYZE public.decisions`, `ANALYZE public.events`} {
+		if _, err := e.adminPool.Exec(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
 	}
 }

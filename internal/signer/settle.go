@@ -264,15 +264,17 @@ func (s *Service) existingCurrentSettlement(ctx context.Context, org, decisionID
 	err = tx.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1
-			FROM public.events ss
-			WHERE ss.org_id = $1
+			FROM public.decisions o
+			JOIN public.events ss ON ss.org_id = o.org_id
 			  AND ss.type = $2
+			  AND ss.subject = o.decision_id
 			  AND ss.writer = $3
-			  AND ss.subject <> $4
+			WHERE o.org_id = $1
+			  AND o.decision_id <> $4
+			  AND o.repo = $6
+			  AND o.head_sha = $7
+			  AND o.policy_hash IS DISTINCT FROM $8
 			  AND ss.seq > $5::bigint
-			  AND (convert_from(ss.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'repo') = $6
-			  AND (convert_from(ss.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'head') = $7
-			  AND (convert_from(ss.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'policy_hash') IS DISTINCT FROM $8
 		)`, org, facts.TypeSignerSettled, facts.WriterSigner, decisionID, settledSeq,
 		want.Key.Repo, want.Key.Head, want.Key.PolicyHash).Scan(&laterOnHead)
 	if err != nil || laterOnHead {

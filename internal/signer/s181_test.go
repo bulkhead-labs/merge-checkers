@@ -51,6 +51,7 @@ func TestS_181_SettleRepostsWhenAnotherDecisionSettledSameHeadLater(t *testing.T
 	env.seedPolicy(pA)
 	// Decision A under policy A: same head, base env.base, held (failure).
 	keyA, idA := decisionFor(pA, "app", 1, env.head, env.base)
+	env.seedDecision(keyA, idA, 1)
 	env.seedSnapshot(defaultSnapshot("app", 1, env.head, env.base))
 	env.seedVerdicts(idA, makeVerdict(idA, "review", engine.VerdictDeny, 100))
 	respA, apiErr := env.httpClient.Settle(context.Background(), settleReq(keyA, idA, 1))
@@ -65,6 +66,7 @@ func TestS_181_SettleRepostsWhenAnotherDecisionSettledSameHeadLater(t *testing.T
 	env.seedPolicy(pB)
 	baseB := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	keyB, idB := decisionFor(pB, "app", 2, env.head, baseB)
+	env.seedDecision(keyB, idB, 2)
 	env.seedSnapshot(defaultSnapshot("app", 2, env.head, baseB))
 	env.seedVerdicts(idB, makeVerdict(idB, "review", engine.VerdictPass, 100))
 	respB, apiErr := env.httpClient.Settle(context.Background(), settleReq(keyB, idB, 2))
@@ -110,6 +112,7 @@ func TestS_194_SettleDoesNotRepostForSamePolicyOtherBaseSameHead(t *testing.T) {
 	p := basePolicy()
 	env.seedPolicy(p)
 	keyA, idA := decisionFor(p, "app", 1, env.head, env.base)
+	env.seedDecision(keyA, idA, 1)
 	env.seedSnapshot(defaultSnapshot("app", 1, env.head, env.base))
 	env.seedVerdicts(idA, makeVerdict(idA, "review", engine.VerdictDeny, 100))
 	respA, apiErr := env.httpClient.Settle(context.Background(), settleReq(keyA, idA, 1))
@@ -118,6 +121,7 @@ func TestS_194_SettleDoesNotRepostForSamePolicyOtherBaseSameHead(t *testing.T) {
 	}
 	baseB := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	keyB, idB := decisionFor(p, "app", 2, env.head, baseB)
+	env.seedDecision(keyB, idB, 2)
 	env.seedSnapshot(defaultSnapshot("app", 2, env.head, baseB))
 	env.seedVerdicts(idB, makeVerdict(idB, "review", engine.VerdictPass, 100))
 	respB, apiErr := env.httpClient.Settle(context.Background(), settleReq(keyB, idB, 2))

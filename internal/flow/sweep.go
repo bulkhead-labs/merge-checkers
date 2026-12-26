@@ -604,11 +604,15 @@ WHERE d.recorded_seq IS NOT NULL
        ORDER BY ss.seq DESC LIMIT 1) IS DISTINCT FROM
       (convert_from(dr.body, 'UTF8')::jsonb -> 'payload' ->> 'passes')::boolean
       OR EXISTS (
-          SELECT 1 FROM public.events other
-          WHERE other.org_id = d.org_id
+          SELECT 1 FROM public.decisions o
+          JOIN public.events other ON other.org_id = o.org_id
             AND other.type = 'signer.settled'
+            AND other.subject = o.decision_id
             AND other.writer = 'mc_signer'
-            AND other.subject <> d.decision_id
+          WHERE o.org_id = d.org_id
+            AND o.repo = d.repo
+            AND o.head_sha = d.head_sha
+            AND o.policy_hash <> d.policy_hash
             AND other.seq > COALESCE((
                 SELECT max(ss.seq) FROM public.events ss
                 WHERE ss.org_id = d.org_id
@@ -616,9 +620,6 @@ WHERE d.recorded_seq IS NOT NULL
                   AND ss.subject = d.decision_id
                   AND ss.writer = 'mc_signer'
             ), 0)
-            AND (convert_from(other.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'repo') = d.repo
-            AND (convert_from(other.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'head') = d.head_sha
-            AND (convert_from(other.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'policy_hash') IS DISTINCT FROM d.policy_hash
       )
   )
   AND NOT EXISTS (
@@ -1033,11 +1034,16 @@ func hasLaterSettlementOnHeadTx(ctx context.Context, tx pgx.Tx, org, decisionID,
 	err := tx.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1
-			FROM public.events other
-			WHERE other.org_id = $1
+			FROM public.decisions o
+			JOIN public.events other ON other.org_id = o.org_id
 			  AND other.type = $2
+			  AND other.subject = o.decision_id
 			  AND other.writer = $3
-			  AND other.subject <> $4
+			WHERE o.org_id = $1
+			  AND o.decision_id <> $4
+			  AND o.repo = $5
+			  AND o.head_sha = $6
+			  AND o.policy_hash IS DISTINCT FROM $7
 			  AND other.seq > COALESCE((
 			      SELECT max(ss.seq) FROM public.events ss
 			      WHERE ss.org_id = $1
@@ -1045,9 +1051,6 @@ func hasLaterSettlementOnHeadTx(ctx context.Context, tx pgx.Tx, org, decisionID,
 			        AND ss.subject = $4
 			        AND ss.writer = $3
 			  ), 0)
-			  AND (convert_from(other.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'repo') = $5
-			  AND (convert_from(other.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'head') = $6
-			  AND (convert_from(other.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'policy_hash') IS DISTINCT FROM $7
 		)`, org, facts.TypeSignerSettled, facts.WriterSigner, decisionID, repo, head, policyHash).Scan(&later)
 	if err != nil {
 		return false, fmt.Errorf("flow: sweep check later settlement on head: %w", err)

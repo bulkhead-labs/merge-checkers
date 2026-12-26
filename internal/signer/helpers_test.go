@@ -190,6 +190,26 @@ func (e *testEnv) seedSnapshot(s facts.PRSnapshot) {
 	})
 }
 
+// seedDecision inserts the decisions projection row a normal flow would have
+// for this key. The signer's cross-policy head guard joins decisions to find
+// other decisions on the same head, so tests that settle seeded decisions on a
+// shared head need their decisions rows present.
+func (e *testEnv) seedDecision(k engine.Key, decisionID string, pr int64) {
+	e.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, err := e.appPool.Exec(ctx, `
+		INSERT INTO public.decisions (
+			org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
+			class, snapshot_seq, input_hash, opened_seq
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, 'ordinary', 1, $8, 1)
+		ON CONFLICT (org_id, decision_id) DO NOTHING`,
+		k.Org, decisionID, k.Repo, pr, k.Head, k.Base, k.PolicyHash,
+		fmt.Sprintf("%064d", pr)); err != nil {
+		e.t.Fatalf("seed decision %s: %v", decisionID, err)
+	}
+}
+
 func (e *testEnv) seedVerdicts(decisionID string, vs ...engine.Verdict) {
 	e.t.Helper()
 	drafts := make([]events.Draft, 0, len(vs))
