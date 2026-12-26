@@ -503,6 +503,39 @@ func (e PolicyModelEndpointProvider) Valid() bool {
 	}
 }
 
+// Defines values for PolicyRuleCheckClasses.
+const (
+	PolicyRuleCheckClassesPrivileged PolicyRuleCheckClasses = "privileged"
+	PolicyRuleCheckClassesSensitive  PolicyRuleCheckClasses = "sensitive"
+)
+
+// Valid indicates whether the value is a known member of the PolicyRuleCheckClasses enum.
+func (e PolicyRuleCheckClasses) Valid() bool {
+	switch e {
+	case PolicyRuleCheckClassesPrivileged:
+		return true
+	case PolicyRuleCheckClassesSensitive:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PolicyRuleCheckType.
+const (
+	ProtectedPaths PolicyRuleCheckType = "protected_paths"
+)
+
+// Valid indicates whether the value is a known member of the PolicyRuleCheckType enum.
+func (e PolicyRuleCheckType) Valid() bool {
+	switch e {
+	case ProtectedPaths:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProblemCode.
 const (
 	ProblemCodeChainInvalid      ProblemCode = "chain_invalid"
@@ -1371,9 +1404,12 @@ type PolicyCheck struct {
 	Kind *PolicyCheckKind `json:"kind,omitempty"`
 
 	// Llm Model-check configuration attached to a PolicyCheck with kind llm.
-	Llm    *PolicyLLMCheck `json:"llm,omitempty"`
-	Mode   PolicyCheckMode `json:"mode"`
-	Weight int             `json:"weight"`
+	Llm  *PolicyLLMCheck `json:"llm,omitempty"`
+	Mode PolicyCheckMode `json:"mode"`
+
+	// Rule Configuration of a rule check (engine.RuleCheck). Omitted for a legacy ci-workflow-edits check without a rule.
+	Rule   *PolicyRuleCheck `json:"rule,omitempty"`
+	Weight int              `json:"weight"`
 }
 
 // PolicyCheckKind Check kind; omitted or rule is a rule check, llm is a model check.
@@ -1498,6 +1534,21 @@ type PolicyReleaseRule struct {
 	RequestTtlSeconds *int `json:"request_ttl_seconds,omitempty"`
 	Required          int  `json:"required"`
 }
+
+// PolicyRuleCheck Configuration of a rule check (engine.RuleCheck). Omitted for a legacy ci-workflow-edits check without a rule.
+type PolicyRuleCheck struct {
+	// Classes Sorted unique change classes whose class_paths entries this rule protects.
+	Classes []PolicyRuleCheckClasses `json:"classes"`
+
+	// Type Rule type; protected_paths protects every class_paths entry in the selected classes.
+	Type PolicyRuleCheckType `json:"type"`
+}
+
+// PolicyRuleCheckClasses defines model for PolicyRuleCheck.Classes.
+type PolicyRuleCheckClasses string
+
+// PolicyRuleCheckType Rule type; protected_paths protects every class_paths entry in the selected classes.
+type PolicyRuleCheckType string
 
 // PolicySpendCap Rolling per-(org, check) spend cap in micros for a model check.
 type PolicySpendCap struct {

@@ -253,6 +253,21 @@ describe("S-125-3 policy editor screen", () => {
     expect(html).not.toContain("<script");
   });
 
+  it("renders rule type and class coverage fields for rule checks", () => {
+    const base = policy();
+    base.checks[0] = {
+      ...base.checks[0]!,
+      rule: { type: "protected_paths", classes: ["privileged"] },
+    };
+    const html = renderedLoaded({ form: policyToForm(base) });
+    expect(html).toContain(`data-testid="${TEST_IDS.policyEditCheckRuleType}"`);
+    expect(html).toContain(`data-testid="${TEST_IDS.policyEditCheckRulePrivileged}"`);
+    expect(html).toContain(`data-testid="${TEST_IDS.policyEditCheckRuleSensitive}"`);
+    expect(html).toContain('value="protected_paths"');
+    expect(html).toMatch(/data-testid="policy-edit-check-rule-privileged"[^>]*checked=""/);
+    expect(html).not.toMatch(/data-testid="policy-edit-check-rule-sensitive"[^>]*checked=""/);
+  });
+
   it("hides LLM fields for rule checks and shows them for llm checks", () => {
     const form = policyToForm(policy());
     const ruleForm: PolicyFormState = {

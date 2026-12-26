@@ -1,0 +1,117 @@
+{
+  "v": 1,
+  "cases": [
+    {
+      "name": "legacy ci-workflow-edits without rule",
+      "id": "ci-workflow-edits",
+      "rule": null,
+      "class_paths": {"privileged": [".github/workflows"]},
+      "valid": true
+    },
+    {
+      "name": "protected_paths privileged",
+      "id": "deploy-paths",
+      "rule": {"type": "protected_paths", "classes": ["privileged"]},
+      "class_paths": {"privileged": ["deploy"]},
+      "valid": true
+    },
+    {
+      "name": "protected_paths both classes sorted",
+      "id": "deploy-paths",
+      "rule": {"type": "protected_paths", "classes": ["privileged", "sensitive"]},
+      "class_paths": {"privileged": ["deploy"], "sensitive": ["auth"]},
+      "valid": true
+    },
+    {
+      "name": "protected_paths both classes one non-empty",
+      "id": "deploy-paths",
+      "rule": {"type": "protected_paths", "classes": ["privileged", "sensitive"]},
+      "class_paths": {"privileged": ["deploy"]},
+      "valid": true
+    },
+    {
+      "name": "legacy check gains protected_paths",
+      "id": "ci-workflow-edits",
+      "rule": {"type": "protected_paths", "classes": ["privileged"]},
+      "class_paths": {"privileged": [".github/workflows"]},
+      "valid": true
+    },
+    {
+      "name": "protected_paths selected class has no paths",
+      "id": "auth-paths",
+      "rule": {"type": "protected_paths", "classes": ["sensitive"]},
+      "class_paths": {"privileged": ["deploy"]},
+      "valid": false
+    },
+    {
+      "name": "protected_paths unsorted classes",
+      "id": "all-paths",
+      "rule": {"type": "protected_paths", "classes": ["sensitive", "privileged"]},
+      "class_paths": {"privileged": ["deploy"], "sensitive": ["auth"]},
+      "valid": false
+    },
+    {
+      "name": "protected_paths duplicate classes",
+      "id": "all-paths",
+      "rule": {"type": "protected_paths", "classes": ["privileged", "privileged"]},
+      "class_paths": {"privileged": ["deploy"]},
+      "valid": false
+    },
+    {
+      "name": "protected_paths ordinary class",
+      "id": "all-paths",
+      "rule": {"type": "protected_paths", "classes": ["ordinary"]},
+      "class_paths": {"privileged": ["deploy"]},
+      "valid": false
+    },
+    {
+      "name": "protected_paths empty classes",
+      "id": "all-paths",
+      "rule": {"type": "protected_paths", "classes": []},
+      "class_paths": {"privileged": ["deploy"]},
+      "valid": false
+    },
+    {
+      "name": "unknown rule type bot_author",
+      "id": "bot-paths",
+      "rule": {"type": "bot_author", "classes": ["privileged"]},
+      "class_paths": {"privileged": ["deploy"]},
+      "valid": false
+    },
+    {
+      "name": "unknown rule type empty",
+      "id": "deploy-paths",
+      "rule": {"type": "", "classes": ["privileged"]},
+      "class_paths": {"privileged": ["deploy"]},
+      "valid": false
+    },
+    {
+      "name": "rule check with unknown id",
+      "id": "custom-rule",
+      "rule": null,
+      "class_paths": {"privileged": ["deploy"]},
+      "valid": false
+    },
+    {
+      "name": "class path trailing dot rejected by matcher",
+      "id": "ci-workflow-edits",
+      "rule": null,
+      "class_paths": {"privileged": ["deploy."]},
+      "valid": false
+    },
+    {
+      "name": "class path sharp s rejected by matcher",
+      "id": "ci-workflow-edits",
+      "rule": null,
+      "class_paths": {"privileged": ["straße"]},
+      "valid": false
+    },
+    {
+      "name": "class path uppercase rejected",
+      "id": "ci-workflow-edits",
+      "rule": null,
+      "class_paths": {"privileged": ["CODEOWNERS"]},
+      "valid": false
+    }
+  ]
+}

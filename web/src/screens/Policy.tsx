@@ -116,6 +116,13 @@ export interface PolicyScreenProps {
   onLoadMore?: () => void;
 }
 
+function formatRule(rule: PolicyCheck["rule"]): string {
+  if (!rule) {
+    return "None (legacy default)";
+  }
+  return `${rule.type} (${rule.classes.join(", ")})`;
+}
+
 function CheckCard({ check }: { check: PolicyCheck }) {
   const kind = check.kind ?? "rule";
   return (
@@ -133,6 +140,7 @@ function CheckCard({ check }: { check: PolicyCheck }) {
           { label: "Weight", value: String(check.weight) },
           { label: "Class weights", value: formatClassWeights(check) },
           { label: "Kind", value: kind },
+          { label: "Rule", value: formatRule(check.rule) },
         ]}
       />
       {check.llm ? (

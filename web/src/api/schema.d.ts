@@ -1058,7 +1058,18 @@ export interface components {
              * @enum {string}
              */
             kind?: "rule" | "llm";
+            rule?: components["schemas"]["PolicyRuleCheck"];
             llm?: components["schemas"]["PolicyLLMCheck"];
+        };
+        /** @description Configuration of a rule check (engine.RuleCheck). Omitted for a legacy ci-workflow-edits check without a rule. */
+        PolicyRuleCheck: {
+            /**
+             * @description Rule type; protected_paths protects every class_paths entry in the selected classes.
+             * @enum {string}
+             */
+            type: "protected_paths";
+            /** @description Sorted unique change classes whose class_paths entries this rule protects. */
+            classes: ("sensitive" | "privileged")[];
         };
         /** @description Rolling per-(repo, PR, check) run limit for a model check. */
         PolicyRateLimit: {

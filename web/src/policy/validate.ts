@@ -48,6 +48,11 @@ export const MAX_PRICE_MICROS = 1_000_000_000;
 export const MAX_CONTEXT_TOKENS = 10_000_000;
 export const MAX_OUTPUT_TOKENS_LIMIT = 1_000_000;
 
+export const MAX_CLASS_PATHS = 256;
+export const LEGACY_RULE_CHECK_ID = "ci-workflow-edits";
+export const PROTECTED_PATHS_RULE_TYPE = "protected_paths";
+export const MAX_PROTECTED_PREFIX_BYTES = 64 * 1024;
+
 const CLASSES = ["ordinary", "sensitive", "privileged"] as const;
 type PolicyClass = (typeof CLASSES)[number];
 
@@ -82,6 +87,230 @@ function lessThan(a: string, b: string): boolean {
 
 function sortStrings(values: string[]): string[] {
   return [...values].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+const SLASH_LIKE = new Set([
+  "\\",
+  "/",
+  "\uFF0F",
+  "\u2215",
+  "\u2044",
+  "\u29F8",
+  "\uFE68",
+  "\uFF3C",
+]);
+
+function replaceSlashes(value: string): string {
+  let out = "";
+  for (const ch of value) {
+    out += SLASH_LIKE.has(ch) ? "/" : ch;
+  }
+  return out;
+}
+
+function isIgnorableCodePoint(cp: number): boolean {
+  if (cp < 0x20 || (cp >= 0x7f && cp <= 0x9f)) {
+    return true;
+  }
+  // Most format characters (Unicode Cf) are ignorable; cover the explicit
+  // ranges the server removes as well.
+  if (
+    cp === 0x00ad ||
+    cp === 0x034f ||
+    cp === 0x115f ||
+    cp === 0x1160 ||
+    cp === 0x17b4 ||
+    cp === 0x17b5 ||
+    cp === 0x3164 ||
+    cp === 0xffa0 ||
+    (cp >= 0x180b && cp <= 0x180f) ||
+    (cp >= 0x200b && cp <= 0x200f) ||
+    (cp >= 0x202a && cp <= 0x202e) ||
+    (cp >= 0x2060 && cp <= 0x206f) ||
+    (cp >= 0xfe00 && cp <= 0xfe0f) ||
+    (cp >= 0xfff0 && cp <= 0xfff8) ||
+    (cp >= 0x1bca0 && cp <= 0x1bca3) ||
+    (cp >= 0x1d173 && cp <= 0x1d17a) ||
+    cp === 0xfeff ||
+    (cp >= 0xe0000 && cp <= 0xe0fff)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function removeIgnorables(value: string): string {
+  let out = "";
+  for (const ch of value) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (!isIgnorableCodePoint(cp)) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function foldCase(value: string): string {
+  // Go uses golang.org/x/text/cases.Fold; the upper-then-lower round trip
+  // covers the common full-fold cases such as ß -> ss.
+  return value.toUpperCase().toLowerCase();
+}
+
+function trimWinSegment(seg: string): string {
+  if (seg === "." || seg === "..") {
+    return seg;
+  }
+  let t = seg.replace(/[ ]+$/u, "");
+  if (t === "." || t === "..") {
+    return t;
+  }
+  return t.replace(/[. ]+$/u, "");
+}
+
+/** Mirrors pathrule.normalizePath: folded, root-anchored matching form. */
+export function normalizeProtectedPath(value: string): string {
+  let s = replaceSlashes(value);
+  s = s.normalize("NFKC");
+  s = replaceSlashes(s);
+  s = foldCase(s);
+  s = removeIgnorables(s);
+  const segs = s.split("/").map(trimWinSegment);
+  const stack: string[] = [];
+  for (const seg of segs) {
+    if (seg === "" || seg === ".") {
+      continue;
+    }
+    if (seg === "..") {
+      stack.pop();
+      continue;
+    }
+    stack.push(seg);
+  }
+  return stack.join("/");
+}
+
+/** Mirrors pathrule.ValidateProtectedPrefix. Returns null when valid. */
+export function validateProtectedPrefix(prefix: string): string | null {
+  const quoted = JSON.stringify(prefix);
+  if (prefix === "") {
+    return "empty protected prefix";
+  }
+  if (utf8Bytes(prefix) > MAX_PROTECTED_PREFIX_BYTES) {
+    return `protected prefix ${quoted} exceeds maximum length`;
+  }
+  if (prefix.includes("\0")) {
+    return `protected prefix ${quoted} contains NUL`;
+  }
+  for (const seg of prefix.split("/")) {
+    if (seg === "" || seg === "." || seg === "..") {
+      return `protected prefix ${quoted} has an empty or dot segment`;
+    }
+  }
+  if (prefix.startsWith("/")) {
+    return `protected prefix ${quoted} is not root-anchored`;
+  }
+  if (normalizeProtectedPath(prefix) !== prefix) {
+    return `protected prefix ${quoted} is not normalized`;
+  }
+  return null;
+}
+
+function validateRuleCheck(
+  check: PolicyDocument["checks"][number],
+  policy: PolicyDocument,
+  prefix: string,
+  issues: PolicyIssue[],
+): void {
+  const rule = check.rule;
+  if (!rule) {
+    return;
+  }
+  const rulePath = `${prefix}.rule`;
+  if (rule.type !== PROTECTED_PATHS_RULE_TYPE) {
+    issues.push({
+      path: `${rulePath}.type`,
+      message: `check "${check.id}" has unknown rule type "${String(rule.type)}"`,
+    });
+    return;
+  }
+  const classes = rule.classes;
+  if (!Array.isArray(classes) || classes.length === 0) {
+    issues.push({
+      path: `${rulePath}.classes`,
+      message: `check "${check.id}" rule has no classes`,
+    });
+    return;
+  }
+  for (let i = 0; i < classes.length; i += 1) {
+    const cls = classes[i];
+    if (cls !== "sensitive" && cls !== "privileged") {
+      issues.push({
+        path: `${rulePath}.classes`,
+        message: `check "${check.id}" rule has unknown or invalid class "${String(cls)}"`,
+      });
+      return;
+    }
+    const prev = classes[i - 1];
+    if (i > 0 && prev !== undefined && !lessThan(prev, cls)) {
+      issues.push({
+        path: `${rulePath}.classes`,
+        message: `check "${check.id}" rule classes must be sorted and unique`,
+      });
+      return;
+    }
+  }
+  const hasPaths = classes.some((cls) => (policy.class_paths?.[cls]?.length ?? 0) > 0);
+  if (!hasPaths) {
+    issues.push({
+      path: `${rulePath}.classes`,
+      message: `check "${check.id}" rule has no class_paths in its classes`,
+    });
+  }
+}
+
+/** Mirrors checks.ValidateNewPolicy for the policy editor's client checks. */
+export function validateNewPolicyDocument(policy: PolicyDocument): PolicyIssue[] {
+  const issues = validatePolicyDocument(policy);
+  for (let i = 0; i < policy.checks.length; i += 1) {
+    const check = policy.checks[i];
+    if (!check) {
+      continue;
+    }
+    const kind = check.kind ?? "rule";
+    if (kind === "llm") {
+      continue;
+    }
+    const runnable =
+      check.rule !== undefined
+        ? check.rule.type === PROTECTED_PATHS_RULE_TYPE
+        : check.id === LEGACY_RULE_CHECK_ID;
+    if (!runnable) {
+      issues.push({
+        path: `checks[${i}]`,
+        message: `rule check "${check.id}" has no implementation`,
+      });
+    }
+  }
+  let total = 0;
+  for (const cls of ["sensitive", "privileged"] as const) {
+    for (const prefix of policy.class_paths?.[cls] ?? []) {
+      total += 1;
+      const error = validateProtectedPrefix(prefix);
+      if (error) {
+        issues.push({
+          path: `class_paths.${cls}`,
+          message: `${cls} class path is rejected by the path matcher: ${error}`,
+        });
+      }
+    }
+  }
+  if (total > MAX_CLASS_PATHS) {
+    issues.push({
+      path: "class_paths",
+      message: `policy has ${total} class paths, more than ${MAX_CLASS_PATHS}`,
+    });
+  }
+  return issues;
 }
 
 function isURLSpaceOrControl(r: number): boolean {
@@ -573,8 +802,15 @@ function validateClassPaths(
         issues.push({ path, message: `${raw} class path is not root-anchored` });
         continue;
       }
-      if (prefix.includes("\\") || prefix.includes("%") || prefix.toLowerCase() !== prefix) {
+      if (prefix.includes("\\") || prefix.includes("%")) {
         issues.push({ path, message: `${raw} class path is not normalized` });
+        continue;
+      }
+      if (prefix.toLowerCase() !== prefix) {
+        issues.push({
+          path,
+          message: `${raw} class path is not normalized; write paths in lowercase (matching ignores case)`,
+        });
         continue;
       }
       const segments = prefix.split("/");
@@ -813,9 +1049,16 @@ export function validatePolicyDocument(policy: PolicyDocument): PolicyIssue[] {
           message: `rule check "${check.id}" must not have llm config`,
         });
       }
+      validateRuleCheck(check, policy, prefix, issues);
       return;
     }
     if (kind === "llm") {
+      if (check.rule !== undefined) {
+        issues.push({
+          path: `${prefix}.rule`,
+          message: `llm check "${check.id}" must not have rule config`,
+        });
+      }
       if (!check.llm) {
         issues.push({
           path: `${prefix}.llm`,

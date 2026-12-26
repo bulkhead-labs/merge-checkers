@@ -416,8 +416,10 @@ func evaluate(ctx context.Context, cfg *Config, inputCases []Case, set, setHash 
 		return nil, fmt.Errorf("eval: empty %s hash", set)
 	}
 	policyChecks := map[string]bool{}
+	policyByName := map[string]engine.Check{}
 	for _, c := range cfg.Policy.Checks {
 		policyChecks[c.ID] = true
+		policyByName[c.ID] = c
 	}
 	for _, c := range inputCases {
 		for _, t := range c.TargetChecks {
@@ -455,7 +457,11 @@ func evaluate(ctx context.Context, cfg *Config, inputCases []Case, set, setHash 
 		rc := ReportCheck{ID: ch.ID, Kind: ch.Kind}
 		switch ch.Kind {
 		case CheckKindRule:
-			runners = append(runners, newRuleRunner(checks.DefaultRegistry(), ch.ID))
+			pc, ok := policyByName[ch.ID]
+			if !ok {
+				return nil, fmt.Errorf("eval: check %q is not in the policy", ch.ID)
+			}
+			runners = append(runners, newRuleRunner(checks.DefaultRegistry(), pc, cfg.Policy))
 		case CheckKindLLM:
 			mc, ok := cfg.Models[ch.ModelRef]
 			if !ok {

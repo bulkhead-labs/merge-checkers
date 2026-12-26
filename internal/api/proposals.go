@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/checks"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/keys"
@@ -177,7 +178,7 @@ func normalizeProposalInput(in proposals.ActionRequest) (proposals.ActionRequest
 		if in.Policy == nil {
 			return proposals.ActionRequest{}, ErrInvalidParameter
 		}
-		if err := engine.ValidatePolicy(*in.Policy); err != nil {
+		if err := checks.ValidateNewPolicy(*in.Policy); err != nil {
 			return proposals.ActionRequest{}, ErrInvalidParameter
 		}
 		cp := *in.Policy

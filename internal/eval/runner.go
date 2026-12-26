@@ -48,11 +48,12 @@ type CheckRunner interface {
 
 type ruleRunner struct {
 	registry *checks.Registry
-	checkID  string
+	check    engine.Check
+	policy   engine.Policy
 }
 
-func newRuleRunner(registry *checks.Registry, checkID string) *ruleRunner {
-	return &ruleRunner{registry: registry, checkID: checkID}
+func newRuleRunner(registry *checks.Registry, check engine.Check, policy engine.Policy) *ruleRunner {
+	return &ruleRunner{registry: registry, check: check, policy: policy}
 }
 
 func (r *ruleRunner) evalCheckRunner() {}
@@ -73,9 +74,9 @@ func (r *ruleRunner) Run(ctx context.Context, in CheckInput) (CheckResult, error
 	if r.registry == nil {
 		return CheckResult{}, errors.New("eval: nil rule registry")
 	}
-	runner, ok := r.registry.Lookup(r.checkID)
+	runner, ok := r.registry.Lookup(r.check, r.policy)
 	if !ok {
-		return CheckResult{}, fmt.Errorf("eval: rule check %q has no implementation", r.checkID)
+		return CheckResult{}, fmt.Errorf("eval: rule check %q has no implementation", r.check.ID)
 	}
 	res, infra, panicked := runRuleSafely(ctx, runner, in.Snapshot)
 	if panicked {

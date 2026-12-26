@@ -498,7 +498,7 @@ func (s *Service) run(ctx context.Context, args flow.CheckRunArgs, attempt int, 
 	var kind engine.VerdictKind
 	var code string
 	var raw []byte
-	runner, ok := s.registry.Lookup(args.Check)
+	runner, ok := s.registry.Lookup(*cfg, policy)
 	switch {
 	case !ok:
 		kind = engine.VerdictError

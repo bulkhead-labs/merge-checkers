@@ -58,6 +58,20 @@ const (
 	ModeAdvisory
 )
 
+// Rule types known to the engine and check registry. Unknown rule types are
+// refused at validation time and fail closed at check-run time.
+const (
+	RuleTypeProtectedPaths = "protected_paths"
+)
+
+// RuleCheck configures a rule check. Type names the rule implementation;
+// protected_paths protects every path listed in Policy.ClassPaths for the
+// chosen (sorted, unique) sensitive and/or privileged classes.
+type RuleCheck struct {
+	Type    string        `json:"type"`
+	Classes []ChangeClass `json:"classes"`
+}
+
 // Check is one named judgment in a policy.
 type Check struct {
 	ID           string              `json:"id"`
@@ -67,6 +81,10 @@ type Check struct {
 	// Kind is "" or "rule" for a rule check and "llm" for a model check. It is
 	// omitted when empty so existing policy bytes and hashes stay identical.
 	Kind CheckKind `json:"kind,omitempty"`
+	// Rule holds the rule-check configuration. It is optional and omitted when
+	// nil so existing policy bytes and hashes stay identical; a legacy
+	// ci-workflow-edits check without Rule keeps its original behavior.
+	Rule *RuleCheck `json:"rule,omitempty"`
 	// LLM holds the model-check configuration only when Kind == "llm"; it is
 	// omitted when nil so existing policy bytes and hashes stay identical.
 	LLM *LLMCheck `json:"llm,omitempty"`
@@ -232,6 +250,9 @@ func ValidatePolicy(p Policy) error {
 				}
 			}
 		}
+		if err := validateRuleCheck(p, c); err != nil {
+			return err
+		}
 		if c.Mode == ModeRequired {
 			requiredCount++
 		}
@@ -304,6 +325,37 @@ func ValidatePolicy(p Policy) error {
 		return err
 	}
 	return nil
+}
+
+// validateRuleCheck checks the optional rule field on one check. Legacy rule
+// checks without Rule stay valid; a rule on an LLM check is refused.
+func validateRuleCheck(p Policy, c Check) error {
+	if c.Rule == nil {
+		return nil
+	}
+	if c.Kind == CheckKindLLM {
+		return fmt.Errorf("engine: llm check %q must not have rule config", c.ID)
+	}
+	if c.Rule.Type != RuleTypeProtectedPaths {
+		return fmt.Errorf("engine: check %q has unknown rule type %q", c.ID, c.Rule.Type)
+	}
+	if len(c.Rule.Classes) == 0 {
+		return fmt.Errorf("engine: check %q rule has no classes", c.ID)
+	}
+	for i, class := range c.Rule.Classes {
+		if class != ClassSensitive && class != ClassPrivileged {
+			return fmt.Errorf("engine: check %q rule has unknown or invalid class %q", c.ID, class)
+		}
+		if i > 0 && !(c.Rule.Classes[i-1] < class) {
+			return fmt.Errorf("engine: check %q rule classes must be sorted and unique", c.ID)
+		}
+	}
+	for _, class := range c.Rule.Classes {
+		if len(p.ClassPaths[class]) > 0 {
+			return nil
+		}
+	}
+	return fmt.Errorf("engine: check %q rule has no class_paths in its classes", c.ID)
 }
 
 func validateGovernance(g *Governance) error {
@@ -420,8 +472,11 @@ func validateClassPaths(cp map[ChangeClass][]string) error {
 			if strings.HasPrefix(prefix, "/") {
 				return fmt.Errorf("engine: %s class path is not root-anchored", class)
 			}
-			if strings.ContainsAny(prefix, "\\%") || strings.ToLower(prefix) != prefix {
+			if strings.ContainsAny(prefix, "\\%") {
 				return fmt.Errorf("engine: %s class path is not normalized", class)
+			}
+			if strings.ToLower(prefix) != prefix {
+				return fmt.Errorf("engine: %s class path is not normalized; write paths in lowercase (matching ignores case)", class)
 			}
 			for _, seg := range strings.Split(prefix, "/") {
 				if seg == "" || seg == "." || seg == ".." {

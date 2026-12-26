@@ -5,9 +5,10 @@ import type {
   PolicyLLMCheck,
   PolicyModelEndpoint,
   PolicyReleaseRule,
+  PolicyRuleCheck,
   PolicyThresholds,
 } from "../api/client";
-import { validatePolicyDocument, type PolicyIssue } from "./validate";
+import { validateNewPolicyDocument, type PolicyIssue } from "./validate";
 
 /**
  * Structured form state for the /policy/edit screen, plus a pure mapping to
@@ -38,6 +39,11 @@ export interface PolicyFormLLM {
   fallback: boolean;
 }
 
+export interface PolicyFormRule {
+  type: "protected_paths";
+  classes: { sensitive: boolean; privileged: boolean };
+}
+
 export interface PolicyFormCheck {
   id: string;
   mode: "required" | "advisory";
@@ -46,6 +52,8 @@ export interface PolicyFormCheck {
   kind: "rule" | "llm";
   /** True when the loaded check had an explicit kind (including "rule"). */
   kind_explicit?: boolean;
+  /** Optional rule-check configuration; null means no rule (legacy default). */
+  rule: PolicyFormRule | null;
   llm: PolicyFormLLM;
 }
 
@@ -133,7 +141,21 @@ export function newCheckForm(): PolicyFormCheck {
     class_weights: { ordinary: "", sensitive: "", privileged: "" },
     kind: "rule",
     kind_explicit: false,
+    rule: null,
     llm: emptyLLMForm(),
+  };
+}
+
+function ruleToForm(rule: PolicyRuleCheck | undefined): PolicyFormRule | null {
+  if (!rule) {
+    return null;
+  }
+  return {
+    type: rule.type,
+    classes: {
+      sensitive: rule.classes.includes("sensitive"),
+      privileged: rule.classes.includes("privileged"),
+    },
   };
 }
 
@@ -193,6 +215,7 @@ export function policyToForm(policy: PolicyDocument): PolicyFormState {
       },
       kind: check.kind === "llm" ? "llm" : "rule",
       kind_explicit: check.kind !== undefined,
+      rule: ruleToForm(check.rule),
       llm: llmToForm(check.llm),
     };
   });
@@ -416,6 +439,16 @@ function buildCheck(
   if (check.kind_explicit) {
     rule.kind = "rule";
   }
+  if (check.rule) {
+    const classes: Array<"sensitive" | "privileged"> = [];
+    if (check.rule.classes.privileged) {
+      classes.push("privileged");
+    }
+    if (check.rule.classes.sensitive) {
+      classes.push("sensitive");
+    }
+    rule.rule = { type: check.rule.type, classes };
+  }
   return rule;
 }
 
@@ -617,7 +650,7 @@ function buildRelease(form: PolicyFormState, issues: PolicyIssue[]): PolicyRelea
  * Parses the form into a PolicyDocument and validates it with the engine
  * mirror. Parse errors (not a whole number, required blank) are returned
  * together with duplicate model refs before any semantic validation; when
- * there are no parse errors the semantic issues from validatePolicyDocument
+ * there are no parse errors the semantic issues from validateNewPolicyDocument
  * are returned with the candidate policy.
  */
 export function validatePolicyForm(form: PolicyFormState): PolicyFormValidation {
@@ -639,7 +672,7 @@ export function validatePolicyForm(form: PolicyFormState): PolicyFormValidation 
   if (issues.length > 0) {
     return { policy: null, issues };
   }
-  return { policy, issues: validatePolicyDocument(policy) };
+  return { policy, issues: validateNewPolicyDocument(policy) };
 }
 
 function stableValue(value: unknown): string {

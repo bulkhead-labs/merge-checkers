@@ -2412,8 +2412,27 @@ components:
           type: string
           enum: [rule, llm]
           description: Check kind; omitted or rule is a rule check, llm is a model check.
+        rule:
+          $ref: '#/components/schemas/PolicyRuleCheck'
         llm:
           $ref: '#/components/schemas/PolicyLLMCheck'
+    PolicyRuleCheck:
+      type: object
+      description: Configuration of a rule check (engine.RuleCheck). Omitted for a legacy ci-workflow-edits check without a rule.
+      required:
+        - type
+        - classes
+      properties:
+        type:
+          type: string
+          enum: [protected_paths]
+          description: Rule type; protected_paths protects every class_paths entry in the selected classes.
+        classes:
+          type: array
+          items:
+            type: string
+            enum: [sensitive, privileged]
+          description: Sorted unique change classes whose class_paths entries this rule protects.
     PolicyRateLimit:
       type: object
       description: Rolling per-(repo, PR, check) run limit for a model check.

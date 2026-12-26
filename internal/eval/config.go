@@ -420,8 +420,10 @@ func LoadConfig(path string) (*Config, error) {
 
 	// Validate every policy check has exactly one runner and vice versa.
 	policyIDs := map[string]bool{}
+	policyByName := map[string]engine.Check{}
 	for _, pc := range policy.Checks {
 		policyIDs[pc.ID] = true
+		policyByName[pc.ID] = pc
 	}
 	for _, pc := range policy.Checks {
 		if !seenChecks[pc.ID] {
@@ -434,8 +436,9 @@ func LoadConfig(path string) (*Config, error) {
 		}
 		switch ch.Kind {
 		case CheckKindRule:
-			if _, ok := checks.DefaultRegistry().Lookup(ch.ID); !ok {
-				return nil, fmt.Errorf("eval config: rule check %q is not in checks.DefaultRegistry()", ch.ID)
+			pc, ok := policyByName[ch.ID]
+			if !ok || pc.Kind == engine.CheckKindLLM || !checks.DefaultRegistry().Supports(pc) {
+				return nil, fmt.Errorf("eval config: rule check %q is not runnable (need legacy ci-workflow-edits or a registered rule type)", ch.ID)
 			}
 		case CheckKindLLM:
 			model, ok := models[ch.ModelRef]

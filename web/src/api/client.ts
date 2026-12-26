@@ -39,6 +39,7 @@ export type QuorumState = components["schemas"]["QuorumState"];
 export type PolicyView = components["schemas"]["PolicyView"];
 export type PolicyDocument = components["schemas"]["PolicyDocument"];
 export type PolicyCheck = components["schemas"]["PolicyCheck"];
+export type PolicyRuleCheck = components["schemas"]["PolicyRuleCheck"];
 export type PolicyLLMCheck = components["schemas"]["PolicyLLMCheck"];
 export type PolicyModelEndpoint = components["schemas"]["PolicyModelEndpoint"];
 export type PolicyThresholds = components["schemas"]["PolicyThresholds"];

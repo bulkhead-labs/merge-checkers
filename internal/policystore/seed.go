@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/checks"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
@@ -68,7 +69,7 @@ func SeedFirstTx(ctx context.Context, tx pgx.Tx, log *events.Log, seed Seed) (st
 	if seed.Actor == "" {
 		return "", errors.New("policystore: actor is required")
 	}
-	if err := engine.ValidatePolicy(seed.Policy); err != nil {
+	if err := checks.ValidateNewPolicy(seed.Policy); err != nil {
 		return "", fmt.Errorf("policystore: invalid policy: %w", err)
 	}
 	hash := engine.HashPolicy(seed.Policy)

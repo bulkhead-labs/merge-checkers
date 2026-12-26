@@ -49,6 +49,7 @@ type Check struct {
     Weight       int                 `json:"weight"`
     ClassWeights map[ChangeClass]int `json:"class_weights"`
     Kind         CheckKind           `json:"kind,omitempty"`
+    Rule         *RuleCheck          `json:"rule,omitempty"` // #206: rule type + sorted classes
     LLM          *LLMCheck           `json:"llm,omitempty"`
 }
 
@@ -120,6 +121,14 @@ allowlist (no network packages). It validates:
   `Fallback` is refused for `openai-compatible`.
 - Existing check/weight/threshold validation is unchanged; thresholds are
   computed over all required checks including LLM checks.
+- `Check.Rule` (#206): optional and omitted when nil; known type
+  (`protected_paths`), non-empty sorted unique `sensitive`/`privileged`
+  classes and at least one `class_paths` entry in the chosen classes; refused
+  on an LLM check. New proposals/seeding additionally run
+  `checks.ValidateNewPolicy` (path-matcher traps, runnable rule checks, 256
+  class-path cap) while stored policies keep loading through `ValidatePolicy`.
+  Rule checks dispatch by rule type; a legacy `ci-workflow-edits` check
+  without `rule` keeps its original `.github/workflows` behavior.
 
 The same optional shapes are mirrored additively in `api/openapi.yaml`
 (`PolicyCheck.kind`/`llm`, `PolicyDocument.models`, plus
