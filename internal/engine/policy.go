@@ -198,6 +198,12 @@ func weightFor(c Check, class ChangeClass) int {
 	return c.Weight
 }
 
+// EffectiveWeight returns the weight Decide counts for c in class: the
+// class-specific weight when set, otherwise c.Weight.
+func EffectiveWeight(c Check, class ChangeClass) int {
+	return weightFor(c, class)
+}
+
 func totalRequiredWeight(p Policy, class ChangeClass) int {
 	total := 0
 	for _, c := range p.Checks {
