@@ -2,7 +2,11 @@ package ghfake_test
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -100,6 +104,98 @@ func TestS204_MergedPRKeepsBaseSHAAndDiff(t *testing.T) {
 	if listed.GetBase().GetRef() != "main" || listed.GetBase().GetSHA() != advancedMain ||
 		listed.GetHead().GetSHA() != featureSHA || listed.GetMergedAt().IsZero() {
 		t.Errorf("listed merged PR = base %s@%s head %s merged_at %v", listed.GetBase().GetRef(), listed.GetBase().GetSHA(), listed.GetHead().GetSHA(), listed.GetMergedAt())
+	}
+}
+
+func TestS204_MergedPRUsesMergeTimeBaseDiff(t *testing.T) {
+	env := startEnv(t)
+	env.CreateOrg(t, "acme")
+	env.User(t, "alice")
+	env.SetOrgRole(t, "alice", "acme", "owner")
+	env.CreateRepo(t, "acme", "r2", true)
+	env.Push(t, "alice", "acme", "r2", "main", map[string]any{"README.md": "base\n"}, "base")
+	env.Push(t, "alice", "acme", "r2", "a", map[string]any{"a.txt": "a\n"}, "a")
+	env.Push(t, "alice", "acme", "r2", "b", map[string]any{"b.txt": "b\n", "b2.txt": "b2\n"}, "b")
+
+	prA := env.CreatePR(t, "alice", "acme", "r2", "a", "body", "a", "main")
+	prB := env.CreatePR(t, "alice", "acme", "r2", "b", "body", "b", "main")
+	client := env.Client(t, env.Token(t, "alice"))
+	ctx := context.Background()
+
+	// Merge A through the API: this moves main without refreshing open PR B's
+	// stored base SHA (only a push to main refreshes it).
+	mergeA, _, err := env.Merge(t, "alice", "acme", "r2", prA)
+	if err != nil {
+		t.Fatalf("merge A: %v", err)
+	}
+	mainTip := mergeA.GetSHA()
+	if mainTip == "" {
+		t.Fatal("merge A returned no sha")
+	}
+
+	// Bring main into B's branch and push, so B's diff against main is only
+	// B's own files both before and at merge.
+	work := t.TempDir()
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+env.Token(t, "alice")))
+	gitEnv := append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "HOME="+home)
+	runGit := func(args ...string) string {
+		t.Helper()
+		full := append([]string{"-c", "http.extraHeader=Authorization: " + gitAuth}, args...)
+		cmd := exec.Command("git", full...)
+		cmd.Dir = work
+		cmd.Env = gitEnv
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init", "-q", "-b", "b")
+	runGit("config", "user.name", "alice")
+	runGit("config", "user.email", "alice@ghfake.local")
+	runGit("remote", "add", "origin", env.URL+"/acme/r2.git")
+	runGit("fetch", "-q", "origin", "main:refs/remotes/origin/main")
+	runGit("fetch", "-q", "origin", "b:refs/remotes/origin/b")
+	runGit("reset", "--hard", "-q", "origin/b")
+	runGit("merge", "--no-edit", "origin/main")
+	runGit("push", "-q", "origin", "HEAD:refs/heads/b")
+
+	fileNames := func(number int) []string {
+		t.Helper()
+		files, _, err := client.PullRequests.ListFiles(ctx, "acme", "r2", number, &github.ListOptions{PerPage: 100})
+		if err != nil {
+			t.Fatalf("list PR %d files: %v", number, err)
+		}
+		out := make([]string, 0, len(files))
+		for _, f := range files {
+			out = append(out, f.GetFilename())
+		}
+		return out
+	}
+	wantFiles := []string{"b.txt", "b2.txt"}
+	if got := fileNames(prB); len(got) != len(wantFiles) || got[0] != wantFiles[0] || got[1] != wantFiles[1] {
+		t.Fatalf("open PR B files = %v, want %v", got, wantFiles)
+	}
+
+	if _, _, err := env.Merge(t, "alice", "acme", "r2", prB); err != nil {
+		t.Fatalf("merge B: %v", err)
+	}
+	gotPR, _, err := client.PullRequests.Get(ctx, "acme", "r2", prB)
+	if err != nil {
+		t.Fatalf("get merged PR B: %v", err)
+	}
+	if gotPR.GetMerged() == false || gotPR.GetState() != "closed" {
+		t.Fatalf("PR B merged=%v state=%q, want closed merged", gotPR.GetMerged(), gotPR.GetState())
+	}
+	if gotPR.GetBase().GetSHA() != mainTip {
+		t.Errorf("merged PR B base.sha = %s, want merge-time main tip %s", gotPR.GetBase().GetSHA(), mainTip)
+	}
+	if got := fileNames(prB); len(got) != len(wantFiles) || got[0] != wantFiles[0] || got[1] != wantFiles[1] {
+		t.Errorf("merged PR B files = %v, want %v (merge-time diff, not A's files)", got, wantFiles)
 	}
 }
 

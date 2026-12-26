@@ -130,8 +130,11 @@ func (f *Fake) handleMergePull(rc *reqCtx) *apiError {
 	storedPR.ClosedAt = &mergedAt
 	storedPR.MergedBy = sender
 	storedPR.MergeCommitSHA = mergeCommit
-	// Real GitHub keeps the PR's earlier base SHA after a merge instead of
-	// pointing it at the merge commit; backtests compare base...head by SHA.
+	// Real GitHub keeps the PR's base SHA at the base tip it merged against
+	// rather than pointing it at the merge commit; backtests compare
+	// base...head by SHA, so refresh a stale base SHA (for example after a
+	// base merge without an open-PR push refresh) to keep the merge-time diff.
+	storedPR.BaseSHA = baseTip
 	storedPR.UpdatedAt = mergedAt
 	if storedRepo := f.store.state.Repos[rk]; storedRepo != nil {
 		storedRepo.PushedAt = &mergedAt

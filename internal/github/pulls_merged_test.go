@@ -27,7 +27,6 @@ func listedPull(number int, baseRef, baseSHA, headSHA string, merged bool, merge
 		"base":       map[string]any{"ref": baseRef, "sha": baseSHA, "repo": map[string]any{"name": "app", "owner": map[string]any{"login": "acme"}}},
 		"created_at": "2026-12-01T00:00:00Z",
 		"updated_at": updatedAt,
-		"merged":     merged,
 		"merged_at":  nil,
 	}
 	if merged {
@@ -230,18 +229,55 @@ func TestS204_ListMergedPullsFailClosed(t *testing.T) {
 		}
 	})
 
-	t.Run("merged pull without merged_at", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			item := listedPull(1, "main", "b", "h", true, "", "2026-12-25T12:00:00Z")
-			writePullsPage(t, w, []map[string]any{item}, "")
-		}))
-		defer srv.Close()
-		client, _ := gh.New(srv.URL, nil)
-		ic, _ := client.InstallationClient("tok")
-		if _, err := ic.ListMergedPulls(ctx, "acme", "app", "main", 1); err == nil || !strings.Contains(err.Error(), "merged_at") {
-			t.Errorf("missing merged_at err = %v", err)
-		}
-	})
+	for _, tc := range []struct {
+		name string
+		item map[string]any
+	}{
+		{
+			name: "empty merged_at without merged field",
+			item: func() map[string]any {
+				item := listedPull(1, "main", "b", "h", false, "", "2026-12-25T12:00:00Z")
+				item["merged_at"] = ""
+				return item
+			}(),
+		},
+		{
+			name: "malformed merged_at without merged field",
+			item: func() map[string]any {
+				item := listedPull(1, "main", "b", "h", false, "", "2026-12-25T12:00:00Z")
+				item["merged_at"] = "not-a-time"
+				return item
+			}(),
+		},
+		{
+			name: "merged field without merged_at",
+			item: func() map[string]any {
+				item := listedPull(1, "main", "b", "h", false, "", "2026-12-25T12:00:00Z")
+				item["merged_at"] = nil
+				item["merged"] = true
+				return item
+			}(),
+		},
+		{
+			name: "merged pull missing base/head sha",
+			item: func() map[string]any {
+				item := listedPull(1, "main", "", "h", true, "2026-12-25T12:00:00Z", "2026-12-25T12:00:00Z")
+				return item
+			}(),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				writePullsPage(t, w, []map[string]any{tc.item}, "")
+			}))
+			defer srv.Close()
+			client, _ := gh.New(srv.URL, nil)
+			ic, _ := client.InstallationClient("tok")
+			if _, err := ic.ListMergedPulls(ctx, "acme", "app", "main", 1); err == nil {
+				t.Error("malformed listed pull succeeded, want fail-closed error")
+			}
+		})
+	}
 
 	t.Run("foreign next link refused", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -292,6 +328,98 @@ func TestS204_ListMergedPullsFailClosed(t *testing.T) {
 			t.Error("redirected listing succeeded")
 		}
 	})
+}
+
+func TestS204_ListMergedPullsDedupesOverlappingPages(t *testing.T) {
+	var requests atomic.Int32
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		switch r.URL.Query().Get("page") {
+		case "":
+			writePullsPage(t, w, []map[string]any{
+				listedPull(5, "main", "b5", "h5", true, "2026-12-20T12:00:00Z", "2026-12-25T12:00:00Z"),
+				listedPull(4, "main", "b4", "h4", true, "2026-12-19T12:00:00Z", "2026-12-24T12:00:00Z"),
+			}, srv.URL+"/repos/acme/app/pulls?direction=desc&per_page=100&sort=updated&state=closed&page=2")
+		case "2":
+			// PR 4 shifted onto page 2 after a PR was updated between reads.
+			writePullsPage(t, w, []map[string]any{
+				listedPull(4, "main", "b4", "h4", true, "2026-12-19T12:00:00Z", "2026-12-24T12:00:00Z"),
+				listedPull(3, "main", "b3", "h3", true, "2026-12-18T12:00:00Z", "2026-12-23T12:00:00Z"),
+			}, "")
+		default:
+			t.Fatalf("unexpected page")
+		}
+	}))
+	defer srv.Close()
+
+	client, _ := gh.New(srv.URL, nil)
+	ic, _ := client.InstallationClient("tok")
+	res, err := ic.ListMergedPulls(context.Background(), "acme", "app", "main", 3)
+	if err != nil {
+		t.Fatalf("ListMergedPulls: %v", err)
+	}
+	if got := requests.Load(); got != 2 {
+		t.Errorf("requests = %d, want 2", got)
+	}
+	if len(res.Pulls) != 3 || res.Pulls[0].Number != 5 || res.Pulls[1].Number != 4 || res.Pulls[2].Number != 3 {
+		t.Fatalf("pulls = %v, want [5 4 3] with one entry per PR", pullNumbers(res.Pulls))
+	}
+	if !res.Partial {
+		t.Error("Partial = false, want true after a repeated PR number proved the list shifted")
+	}
+}
+
+func TestS204_ListMergedPullsCountsUniqueForCutoff(t *testing.T) {
+	var requests atomic.Int32
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		switch r.URL.Query().Get("page") {
+		case "":
+			writePullsPage(t, w, []map[string]any{
+				listedPull(5, "main", "b5", "h5", true, "2026-12-20T12:00:00Z", "2026-12-25T12:00:00Z"),
+			}, srv.URL+"/repos/acme/app/pulls?direction=desc&per_page=100&sort=updated&state=closed&page=2")
+		case "2":
+			// The duplicate of PR 5 must not count as the second unique PR for
+			// the cutoff; otherwise the scan would stop here and miss PR 6.
+			writePullsPage(t, w, []map[string]any{
+				listedPull(5, "main", "b5", "h5", true, "2026-12-20T12:00:00Z", "2026-12-21T00:00:00Z"),
+				listedPull(4, "main", "b4", "h4", true, "2026-12-18T12:00:00Z", "2026-12-19T02:00:00Z"),
+			}, srv.URL+"/repos/acme/app/pulls?direction=desc&per_page=100&sort=updated&state=closed&page=3")
+		case "3":
+			writePullsPage(t, w, []map[string]any{
+				listedPull(6, "main", "b6", "h6", true, "2026-12-19T00:30:00Z", "2026-12-19T01:00:00Z"),
+			}, "")
+		default:
+			t.Fatalf("unexpected page")
+		}
+	}))
+	defer srv.Close()
+
+	client, _ := gh.New(srv.URL, nil)
+	ic, _ := client.InstallationClient("tok")
+	res, err := ic.ListMergedPulls(context.Background(), "acme", "app", "main", 2)
+	if err != nil {
+		t.Fatalf("ListMergedPulls: %v", err)
+	}
+	if got := requests.Load(); got != 3 {
+		t.Errorf("requests = %d, want 3 (unique cutoff must fetch page 3)", got)
+	}
+	if len(res.Pulls) != 2 || res.Pulls[0].Number != 5 || res.Pulls[1].Number != 6 {
+		t.Fatalf("pulls = %v, want [5 6]", pullNumbers(res.Pulls))
+	}
+	if !res.Partial {
+		t.Error("Partial = false, want true after a repeated PR number")
+	}
+}
+
+func pullNumbers(pulls []gh.Pull) []int64 {
+	out := make([]int64, 0, len(pulls))
+	for _, p := range pulls {
+		out = append(out, p.Number)
+	}
+	return out
 }
 
 func TestS204_ListMergedPullsAgainstGhfake(t *testing.T) {

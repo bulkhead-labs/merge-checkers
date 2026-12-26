@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -397,8 +396,10 @@ const (
 )
 
 // MergedPullsResult is a bounded list of merged PRs into one base branch.
-// Partial is true when the page bound stopped the scan before the list was
-// proven complete (some newer merged PRs could be on a later page).
+// Partial is true when the scan could not prove the list complete: the page
+// bound stopped it with a next page remaining, or a PR number repeated while
+// paging (the list shifted between page reads), so an entry may have been
+// missed.
 type MergedPullsResult struct {
 	Pulls   []Pull
 	Partial bool
@@ -419,15 +420,25 @@ func decodeListedPull(data []byte) (Pull, error) {
 	}
 	p := pullFromRaw(raw)
 	p.UpdatedAt = updated
-	if p.Merged {
-		if raw.MergedAt == nil || *raw.MergedAt == "" {
-			return Pull{}, fmt.Errorf("github: merged pull #%d has no merged_at", p.Number)
+	// The list response has no merged field, so any non-null merged_at is a
+	// merged claim: an empty or malformed value must fail closed instead of
+	// silently turning the PR into an unmerged row.
+	p.Merged = false
+	p.MergedAt = nil
+	if raw.MergedAt != nil {
+		if *raw.MergedAt == "" {
+			return Pull{}, fmt.Errorf("github: merged pull #%d has invalid merged_at", p.Number)
 		}
 		mergedAt := parsePullTime(*raw.MergedAt)
 		if mergedAt.IsZero() {
 			return Pull{}, fmt.Errorf("github: merged pull #%d has invalid merged_at", p.Number)
 		}
+		p.Merged = true
 		p.MergedAt = &mergedAt
+	} else if raw.Merged {
+		return Pull{}, fmt.Errorf("github: merged pull #%d has no merged_at", p.Number)
+	}
+	if p.Merged {
 		if p.Base.Ref == "" || p.Base.SHA == "" || p.Head.SHA == "" {
 			return Pull{}, fmt.Errorf("github: merged pull #%d is missing base ref, base sha or head sha", p.Number)
 		}
@@ -446,23 +457,6 @@ func sortMergedPulls(pulls []Pull) {
 		}
 		return pulls[i].Number > pulls[j].Number
 	})
-}
-
-func resolveNextOnBase(base *url.URL, current, next string) (string, error) {
-	curURL, err := url.Parse(current)
-	if err != nil {
-		return "", errors.New("github: pagination next link leaves the configured API base")
-	}
-	parsedNext, err := url.Parse(next)
-	if err != nil {
-		return "", errors.New("github: pagination next link leaves the configured API base")
-	}
-	resolved := curURL.ResolveReference(parsedNext)
-	if resolved.Scheme != base.Scheme || resolved.Host != base.Host || resolved.User != nil || resolved.Fragment != "" ||
-		!strings.HasPrefix(resolved.EscapedPath(), base.EscapedPath()) {
-		return "", errors.New("github: pagination next link leaves the configured API base")
-	}
-	return resolved.String(), nil
 }
 
 // ListMergedPulls reads up to limit most recently merged pull requests into
@@ -488,7 +482,8 @@ func (c *InstallationClient) ListMergedPulls(ctx context.Context, owner, repo, d
 	path := fmt.Sprintf("repos/%s/%s/pulls", queryEscape(owner), queryEscape(repo))
 	current := fmt.Sprintf("%s%s?direction=desc&per_page=%d&sort=updated&state=closed", c.client.baseURL, path, mergedPullsPerPage)
 	visited := map[string]bool{}
-	var candidates []Pull
+	seen := map[int64]bool{}
+	candidatesByNumber := map[int64]Pull{}
 	var lastRate Rate
 	partial := false
 	for page := 0; page < MergedPullsMaxPages; page++ {
@@ -516,11 +511,18 @@ func (c *InstallationClient) ListMergedPulls(ctx context.Context, owner, repo, d
 				oldestUpdated = p.UpdatedAt
 				saw = true
 			}
+			if seen[p.Number] {
+				// Offset pagination shifted between page reads; keep one row
+				// per PR and tell the caller the scan may have missed one.
+				partial = true
+				continue
+			}
+			seen[p.Number] = true
 			if p.Merged && p.Base.Ref == defaultBranch {
-				candidates = append(candidates, p)
+				candidatesByNumber[p.Number] = p
 			}
 		}
-		sortMergedPulls(candidates)
+		candidates := uniqueMergedPulls(candidatesByNumber)
 		if len(candidates) >= limit && saw {
 			cutoff := candidates[limit-1].MergedAt
 			if cutoff != nil && oldestUpdated.Before(*cutoff) {
@@ -541,7 +543,7 @@ func (c *InstallationClient) ListMergedPulls(ctx context.Context, owner, repo, d
 		}
 		current = resolved
 	}
-	sortMergedPulls(candidates)
+	candidates := uniqueMergedPulls(candidatesByNumber)
 	if len(candidates) > limit {
 		candidates = candidates[:limit]
 	}
@@ -549,6 +551,18 @@ func (c *InstallationClient) ListMergedPulls(ctx context.Context, owner, repo, d
 		candidates = []Pull{}
 	}
 	return MergedPullsResult{Pulls: candidates, Partial: partial, Rate: lastRate}, nil
+}
+
+func uniqueMergedPulls(byNumber map[int64]Pull) []Pull {
+	if len(byNumber) == 0 {
+		return nil
+	}
+	out := make([]Pull, 0, len(byNumber))
+	for _, p := range byNumber {
+		out = append(out, p)
+	}
+	sortMergedPulls(out)
+	return out
 }
 
 func respRate(resp *rawResponse) Rate {
