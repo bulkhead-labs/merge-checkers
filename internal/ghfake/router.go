@@ -100,6 +100,7 @@ func routeTable() []*Route {
 
 			// Orgs, users and repos.
 			{Method: "GET", Pattern: "/orgs/{org}", OperationID: "orgs/get", Auth: authSpecInstUser, OrgScoped: true, Permission: "members", Level: "read"},
+			{Method: "GET", Pattern: "/orgs/{org}/installations", OperationID: "orgs/list-app-installations", Auth: authSpecInstUser, OrgScoped: true, Permission: "organization_administration", Level: "read"},
 			{Method: "GET", Pattern: "/orgs/{org}/repos", OperationID: "repos/list-for-org", Auth: authSpecInstUser, OrgScoped: true, Permission: "metadata", Level: "read"},
 			{Method: "POST", Pattern: "/orgs/{org}/repos", OperationID: "repos/create-in-org", Auth: authSpecUser, OrgScoped: true, Permission: "administration", Level: "admin"},
 			{Method: "GET", Pattern: "/repos/{owner}/{repo}", OperationID: "repos/get", Auth: authSpecInstUser, RepoScoped: true, Permission: "metadata", Level: "read"},
@@ -232,6 +233,8 @@ func handlerFor(op string) func(*reqCtx) *apiError {
 			return rc.f.handleCreateFromManifest(rc)
 		case "orgs/get":
 			return rc.f.handleGetOrg(rc)
+		case "orgs/list-app-installations":
+			return rc.f.handleListOrgInstallations(rc)
 		case "repos/list-for-org":
 			return rc.f.handleListOrgRepos(rc)
 		case "repos/create-in-org":
@@ -421,6 +424,8 @@ func (f *Fake) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		f.handleOAuthAuthorize(w, r)
 	case path == "/login/oauth/access_token":
 		f.handleOAuthAccessToken(w, r)
+	case path == "/login/device/code":
+		f.handleOAuthDeviceCode(w, r)
 	case isManifestNewPath(path):
 		f.handleManifestNew(w, r)
 	case isAppInstallNewPath(path):
@@ -576,8 +581,12 @@ func (f *Fake) consumeRate(key string, skip bool) (int, int, time.Time) {
 func (f *Fake) authorize(rc *reqCtx) *apiError {
 	r := rc.route
 	a := rc.auth
-	// App user-to-server tokens prove identity only; they work on GET /user.
-	if a.Kind == authUser && a.UserOAuth && r.OperationID != "users/get-authenticated" {
+	// App user-to-server tokens work on GET /user and on check-run routes under
+	// GitHub's rule: the App's permission, the person's own repo access and an
+	// active installation covering the repo must all allow it. Every other route
+	// stays refused; the fake is stricter than GitHub there (#238).
+	userCheckRoute := a.Kind == authUser && a.UserOAuth && r.Auth == authSpecInstall && strings.HasPrefix(r.OperationID, "checks/")
+	if a.Kind == authUser && a.UserOAuth && r.OperationID != "users/get-authenticated" && !userCheckRoute {
 		return refusalNotAccessible
 	}
 	if r.Auth == authSpecAppBasic {
@@ -604,9 +613,12 @@ func (f *Fake) authorize(rc *reqCtx) *apiError {
 		}
 		if a.Kind == authUser {
 			if strings.HasPrefix(r.OperationID, "checks/") {
-				return refusalUserCheckRun
+				if !userCheckRoute {
+					return refusalUserCheckRun
+				}
+			} else {
+				return refusalNotAccessible
 			}
-			return refusalNotAccessible
 		}
 	case authSpecUser:
 		if a.Kind != authUser {
@@ -619,6 +631,11 @@ func (f *Fake) authorize(rc *reqCtx) *apiError {
 		if a.Kind == authAppJWT {
 			return refusalJWTOntInstalled
 		}
+	}
+
+	// App user-to-server check-run routes also need the App's own permission.
+	if userCheckRoute && !permissionAtLeast(a.AppPermissions, r.Permission, r.Level) {
+		return refusalPermission(r.Permission, r.Level)
 	}
 
 	// Permission check for App JWT routes against the App's own grants.
@@ -672,6 +689,26 @@ func (f *Fake) authorize(rc *reqCtx) *apiError {
 				installationCoversRepoLocked(instCopy, repoCopy) &&
 				tokenCoversRepoLocked(f.store.state, &tokenCopy, repoCopy)
 		}
+		var (
+			userInstFound     bool
+			userInstSuspended bool
+			userInstPerms     map[string]string
+		)
+		if userCheckRoute && repoCopy != nil {
+			for _, inst := range f.store.state.Installations {
+				if inst.AppID != a.AppID || lower(inst.Account) != lower(repoCopy.Owner) ||
+					!installationCoversRepoLocked(inst, repoCopy) {
+					continue
+				}
+				if inst.Suspended {
+					userInstSuspended = true
+					continue
+				}
+				userInstFound = true
+				userInstPerms = copyPermissions(inst.Permissions)
+				break
+			}
+		}
 		f.mu.Unlock()
 
 		if repoCopy == nil {
@@ -691,6 +728,17 @@ func (f *Fake) authorize(rc *reqCtx) *apiError {
 			}
 			if !roleAtLeast(role, r.Level) {
 				return refusalPermission(r.Permission, r.Level)
+			}
+			if userCheckRoute {
+				if !userInstFound {
+					if userInstSuspended {
+						return refusalInstallSuspended
+					}
+					return refusalNotFound
+				}
+				if !permissionAtLeast(userInstPerms, r.Permission, r.Level) {
+					return refusalPermission(r.Permission, r.Level)
+				}
 			}
 		case authAppJWT:
 			// Repo existence and App permission already checked.
@@ -733,6 +781,11 @@ func (f *Fake) authorize(rc *reqCtx) *apiError {
 				return refusalNotFound
 			}
 			if !roleAtLeast(orgRole, r.Level) {
+				return refusalPermission(r.Permission, r.Level)
+			}
+			// GitHub requires an organization owner for the org App
+			// installation list; lower org roles (including admin) are refused.
+			if r.OperationID == "orgs/list-app-installations" && orgRole != "owner" {
 				return refusalPermission(r.Permission, r.Level)
 			}
 		case authAppJWT:

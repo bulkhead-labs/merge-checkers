@@ -216,6 +216,7 @@ func exerciseImplementedRoutes(t *testing.T) {
 		if route.OperationID == "apps/create-from-manifest" {
 			manifestJSON, _ := json.Marshal(map[string]any{
 				"name": "Merge Checkers",
+				"url":  "http://127.0.0.1:1",
 				"hook_attributes": map[string]any{
 					"url": "http://127.0.0.1:1/webhooks/github", "active": true,
 				},

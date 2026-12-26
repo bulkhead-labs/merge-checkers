@@ -47,6 +47,40 @@ func (f *Fake) handleListInstallations(rc *reqCtx) *apiError {
 	return nil
 }
 
+func (f *Fake) handleListOrgInstallations(rc *reqCtx) *apiError {
+	pp, apiErr := parsePageParams(rc.r)
+	if apiErr != nil {
+		return apiErr
+	}
+	org := rc.params["org"]
+	type pair struct {
+		inst *Installation
+		app  *App
+	}
+	f.mu.Lock()
+	var list []pair
+	for _, inst := range f.store.state.Installations {
+		if lower(inst.Account) != lower(org) {
+			continue
+		}
+		list = append(list, pair{inst: copyInstallation(inst), app: copyApp(f.store.state.Apps[inst.AppID])})
+	}
+	f.mu.Unlock()
+	sort.Slice(list, func(i, j int) bool { return list[i].inst.ID < list[j].inst.ID })
+	total := len(list)
+	start, end := pageBounds(total, pp)
+	out := make([]any, 0, end-start)
+	for _, p := range list[start:end] {
+		out = append(out, f.installationJSON(p.inst, p.app, rc.base))
+	}
+	setLinkHeader(rc.w, rc.r, total, pp)
+	writeJSON(rc.w, http.StatusOK, map[string]any{
+		"total_count":   total,
+		"installations": out,
+	})
+	return nil
+}
+
 func (f *Fake) handleGetInstallation(rc *reqCtx) *apiError {
 	id, err := strconv.ParseInt(rc.params["installation_id"], 10, 64)
 	if err != nil {

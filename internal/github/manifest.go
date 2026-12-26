@@ -84,9 +84,11 @@ type ManifestHook struct {
 }
 
 // Manifest is the GitHub App manifest posted to the GitHub manifest form. It
-// carries no secrets.
+// carries no secrets. URL is GitHub's required App homepage URL (the gate's
+// origin).
 type Manifest struct {
 	Name                  string            `json:"name"`
+	URL                   string            `json:"url"`
 	HookAttributes        ManifestHook      `json:"hook_attributes"`
 	RedirectURL           string            `json:"redirect_url"`
 	CallbackURLs          []string          `json:"callback_urls"`
@@ -110,6 +112,7 @@ func BuildManifest(org, origin, redirectURL string) (Manifest, error) {
 	}
 	m := Manifest{
 		Name: ManifestName,
+		URL:  origin,
 		HookAttributes: ManifestHook{
 			URL:    origin + ManifestHookPath,
 			Active: true,
@@ -129,10 +132,14 @@ func BuildManifest(org, origin, redirectURL string) (Manifest, error) {
 
 // ValidateManifest checks that m is exactly the product manifest shape:
 // closed permissions and M1 events, public and request_oauth_on_install
-// false, a webhook URL, one OAuth callback and a loopback redirect URL.
+// false, the required url set to the gate origin, a webhook URL, one OAuth
+// callback and a loopback redirect URL.
 func ValidateManifest(m Manifest) error {
 	if strings.TrimSpace(m.Name) == "" || len(m.Name) > 100 || hasControlChar(m.Name) {
 		return errors.New("github: manifest name is invalid")
+	}
+	if err := validateHTTPURL(m.URL, ""); err != nil {
+		return errors.New("github: manifest url is invalid")
 	}
 	if !m.HookAttributes.Active {
 		return errors.New("github: manifest webhook must be active")
@@ -149,8 +156,12 @@ func ValidateManifest(m Manifest) error {
 	if err := validateHTTPURL(m.CallbackURLs[0], ManifestCallbackPath); err != nil {
 		return errors.New("github: manifest callback URL is invalid")
 	}
+	urlParsed, _ := url.Parse(m.URL)
 	hookURL, _ := url.Parse(m.HookAttributes.URL)
 	callbackURL, _ := url.Parse(m.CallbackURLs[0])
+	if urlParsed.Scheme != callbackURL.Scheme || urlParsed.Host != callbackURL.Host {
+		return errors.New("github: manifest url must be on the gate origin")
+	}
 	if hookURL.Scheme != callbackURL.Scheme || hookURL.Host != callbackURL.Host {
 		return errors.New("github: manifest callback URL must be on the gate origin")
 	}

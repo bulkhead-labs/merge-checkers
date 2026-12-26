@@ -333,6 +333,17 @@ func TestS_12_4_EveryRouteEnforcesAuth(t *testing.T) {
 					if res.Status == http.StatusUnauthorized || res.Status == http.StatusForbidden || res.Status == http.StatusNotFound {
 						t.Fatalf("owner user token status = %d, want past auth; body=%s", res.Status, res.Body)
 					}
+				} else if route.OperationID == "orgs/list-app-installations" {
+					// GitHub requires an org owner for this route, so the
+					// read-role token is refused and the owner token passes.
+					res := routeRequest(t, env, route, "r1", bobToken, inst.ID, checkRunID)
+					if res.Status != http.StatusForbidden {
+						t.Fatalf("read-role user token on owner-only route status = %d, want 403; body=%s", res.Status, res.Body)
+					}
+					res = routeRequest(t, env, route, "r1", aliceToken, inst.ID, checkRunID)
+					if res.Status == http.StatusUnauthorized || res.Status == http.StatusForbidden || res.Status == http.StatusNotFound {
+						t.Fatalf("owner user token on owner-only route status = %d, want past auth; body=%s", res.Status, res.Body)
+					}
 				} else if route.Permission != "" {
 					res := routeRequest(t, env, route, "r1", bobToken, inst.ID, checkRunID)
 					if route.Level == "read" {

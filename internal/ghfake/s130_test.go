@@ -21,6 +21,7 @@ const s130ManifestState = "state-abcdef0123456789"
 func s130ManifestForm() map[string]any {
 	return map[string]any{
 		"name": "Merge Checkers",
+		"url":  "http://127.0.0.1:43210",
 		"hook_attributes": map[string]any{
 			"url": "http://127.0.0.1:43210/webhooks/github", "active": true,
 		},

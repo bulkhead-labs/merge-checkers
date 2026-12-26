@@ -481,10 +481,7 @@ func mergeCommitSHA(p *PullRequest) any {
 }
 
 func (f *Fake) integrationJSON(app *App, base string) map[string]any {
-	events := app.Events
-	if len(events) == 0 {
-		events = []string{"push", "pull_request", "pull_request_review", "check_run", "repository_ruleset"}
-	}
+	events := append([]string{}, app.Events...)
 	perms := copyPermissions(app.Permissions)
 	return map[string]any{
 		"id":                  app.ID,
@@ -493,7 +490,7 @@ func (f *Fake) integrationJSON(app *App, base string) map[string]any {
 		"owner":               simpleUserWithBase(base, "ghfake", 1, "User"),
 		"name":                app.Name,
 		"description":         nil,
-		"external_url":        "",
+		"external_url":        app.ExternalURL,
 		"html_url":            base + "/apps/" + escPath(app.Slug),
 		"created_at":          formatTime(app.CreatedAt),
 		"updated_at":          formatTime(app.UpdatedAt),
@@ -514,9 +511,9 @@ func (f *Fake) installationJSON(inst *Installation, app *App, base string) map[s
 	}
 	f.mu.Unlock()
 	account := simpleUserWithBase(base, inst.Account, accountID, inst.AccountType)
-	events := []string{"push", "pull_request", "pull_request_review", "check_run", "repository_ruleset"}
-	if app != nil && len(app.Events) > 0 {
-		events = append([]string(nil), app.Events...)
+	events := []string{}
+	if app != nil {
+		events = append([]string{}, app.Events...)
 	}
 	slug := ""
 	appID := inst.AppID

@@ -18,8 +18,16 @@ func copyApp(a *App) *App {
 	}
 	c := *a
 	c.Permissions = copyPermissions(a.Permissions)
-	c.Events = append([]string(nil), a.Events...)
-	c.CallbackURLs = append([]string(nil), a.CallbackURLs...)
+	if a.Events != nil {
+		c.Events = append([]string{}, a.Events...)
+	} else {
+		c.Events = nil
+	}
+	if a.CallbackURLs != nil {
+		c.CallbackURLs = append([]string{}, a.CallbackURLs...)
+	} else {
+		c.CallbackURLs = nil
+	}
 	c.ClientSecretHash = ""
 	return &c
 }
@@ -510,6 +518,25 @@ func (f *Fake) ConfigureOAuth(appID int64, callbackURLs []string) (string, strin
 	return app.ClientID, secret, nil
 }
 
+// SetAppDeviceFlow switches an App's OAuth device flow setting on or off. It
+// is persisted in state.json (not secret) so restarts keep the setting.
+func (f *Fake) SetAppDeviceFlow(appID int64, enabled bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	app := f.store.state.Apps[appID]
+	if app == nil {
+		return fmt.Errorf("ghfake: unknown app %d", appID)
+	}
+	old, oldUpdated := app.DeviceFlowEnabled, app.UpdatedAt
+	app.DeviceFlowEnabled = enabled
+	app.UpdatedAt = f.nowFunc()
+	if err := f.persistLocked(); err != nil {
+		app.DeviceFlowEnabled, app.UpdatedAt = old, oldUpdated
+		return err
+	}
+	return nil
+}
+
 // ---- HTTP control surface ----
 
 func (f *Fake) handleControlHTTP(w http.ResponseWriter, r *http.Request) {
@@ -708,6 +735,29 @@ func (f *Fake) handleControlHTTP(w http.ResponseWriter, r *http.Request) {
 			"client_id":     clientID,
 			"client_secret": clientSecret,
 		})
+	case r.Method == http.MethodPut && strings.HasPrefix(path, "/apps/") && strings.HasSuffix(path, "/device-flow"):
+		idStr := strings.TrimSuffix(strings.TrimPrefix(path, "/apps/"), "/device-flow")
+		idStr = strings.Trim(idStr, "/")
+		var id int64
+		if _, err := fmt.Sscanf(idStr, "%d", &id); err != nil || id <= 0 {
+			writeControlError(w, http.StatusBadRequest, "invalid app id")
+			return
+		}
+		var body struct {
+			Enabled bool `json:"enabled"`
+		}
+		if !decodeControlBody(w, r, &body) {
+			return
+		}
+		if err := f.SetAppDeviceFlow(id, body.Enabled); err != nil {
+			status := http.StatusUnprocessableEntity
+			if strings.Contains(err.Error(), "unknown app") {
+				status = http.StatusNotFound
+			}
+			writeControlError(w, status, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"app_id": id, "device_flow_enabled": body.Enabled})
 	case r.Method == http.MethodPatch && strings.HasPrefix(path, "/apps/") && strings.HasSuffix(path, "/hook-config"):
 		idStr := strings.TrimSuffix(strings.TrimPrefix(path, "/apps/"), "/hook-config")
 		idStr = strings.Trim(idStr, "/")

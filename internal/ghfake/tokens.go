@@ -203,7 +203,9 @@ func (f *Fake) issueUserTokenLocked(login string) (string, error) {
 }
 
 // issueOAuthUserTokenLocked issues a GitHub App user-to-server token for login.
-// Only the token hash is stored; the token carries identity only ("ghu_").
+// Only the token hash is stored; the "ghu_" token carries the App and user
+// identity and is limited to GET /user and check-run routes under the App
+// permission, repo access and installation rule (#238).
 func (f *Fake) issueOAuthUserTokenLocked(appID int64, login string) (string, error) {
 	user := f.userLocked(login)
 	if user == nil {

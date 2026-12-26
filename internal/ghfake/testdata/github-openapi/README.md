@@ -7,9 +7,10 @@ the git ref create/update/delete and App webhook config operations added by
 #13, the git tree/blob operations added by #15, and the App token revocation
 operation (`apps/delete-token`) added by #50, `repos/get-branch-rules` added by
 #128, the App manifest conversion operation (`apps/create-from-manifest`,
-unauthenticated) added by #130 and the repository activity route
-(`repos/list-activities`) added by #205. It is committed so `make check` never
-needs the network.
+unauthenticated) added by #130, the repository activity route
+(`repos/list-activities`) added by #205, and the organization App installation
+listing route (`orgs/list-app-installations`) added by #238. It is committed so
+`make check` never needs the network.
 
 ## Provenance
 
@@ -18,8 +19,10 @@ needs the network.
 - Source commit: `d8b85842374ccd9fcb57bcaddae461ed98274794` (2026-12-18).
 - Source file sha256: `483e5c5275b0c0481c6ff739ecca8688eba4201b2d7f657c1ffe0bd01a6c8215`.
 - Source URL: <https://raw.githubusercontent.com/github/rest-api-description/d8b85842374ccd9fcb57bcaddae461ed98274794/descriptions-next/api.github.com/api.github.com.json>.
-- Slice sha256: `ff4ec0bf020843e11b4e71e4a8b2fbcd899fba13c797ab9a2021fb2790b663ee`
-  (after #205 added `repos/list-activities`; the previous #130 slice sha256 was
+- Slice sha256: `da661bde00ffe522c1e3d55d5b86ae1910fe7920e017a0a9f16f529236612aec`
+  (after #238 added `orgs/list-app-installations`; the previous #205 slice
+  sha256 was `ff4ec0bf020843e11b4e71e4a8b2fbcd899fba13c797ab9a2021fb2790b663ee`;
+  the earlier #130 slice sha256 was
   `146fbdb7b683cf79123a2f78a637bdacf08225f75bdd476928855571ee62fd85`; the
   earlier #128 slice sha256 was `35d81819d08c8f2fc2abc68c398166cb2192933db728ff7079e4102d86bdce46`).
 

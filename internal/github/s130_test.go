@@ -38,6 +38,9 @@ func TestS_130_ManifestExactShapeAndOrigin(t *testing.T) {
 	if m.Name != gh.ManifestName {
 		t.Errorf("name = %q", m.Name)
 	}
+	if m.URL != "https://gate.example.com" {
+		t.Errorf("url = %q, want https://gate.example.com", m.URL)
+	}
 	if m.HookAttributes.URL != "https://gate.example.com/webhooks/github" || !m.HookAttributes.Active {
 		t.Errorf("hook = %+v", m.HookAttributes)
 	}
@@ -75,12 +78,12 @@ func TestS_130_ManifestExactShapeAndOrigin(t *testing.T) {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"name", "hook_attributes", "redirect_url", "callback_urls", "public", "request_oauth_on_install", "default_permissions", "default_events"} {
+	for _, key := range []string{"name", "url", "hook_attributes", "redirect_url", "callback_urls", "public", "request_oauth_on_install", "default_permissions", "default_events"} {
 		if _, ok := raw[key]; !ok {
 			t.Errorf("manifest JSON missing %s", key)
 		}
 	}
-	if len(raw) != 8 {
+	if len(raw) != 9 {
 		t.Errorf("manifest JSON has extra fields: %s", data)
 	}
 
@@ -106,6 +109,9 @@ func TestS_130_ManifestExactShapeAndOrigin(t *testing.T) {
 		{"non-loopback-redirect", func(x *gh.Manifest) { x.RedirectURL = "http://example.com/manifest/callback" }},
 		{"https-redirect", func(x *gh.Manifest) { x.RedirectURL = "https://127.0.0.1:4567/manifest/callback" }},
 		{"empty-name", func(x *gh.Manifest) { x.Name = "" }},
+		{"missing-url", func(x *gh.Manifest) { x.URL = "" }},
+		{"bad-url", func(x *gh.Manifest) { x.URL = "ftp://gate.example.com" }},
+		{"url-other-host", func(x *gh.Manifest) { x.URL = "https://other.example.com" }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

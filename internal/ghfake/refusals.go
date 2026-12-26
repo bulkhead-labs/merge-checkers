@@ -91,6 +91,7 @@ const (
 	oauthErrorRedirectURIMismatch        = "redirect_uri_mismatch"
 	oauthErrorBadVerificationCode        = "bad_verification_code"
 	oauthErrorAccessDenied               = "access_denied"
+	oauthErrorDeviceFlowDisabled         = "device_flow_disabled"
 )
 
 func oauthErrorDescription(code string) string {
@@ -103,6 +104,8 @@ func oauthErrorDescription(code string) string {
 		return "The code passed is incorrect or expired."
 	case oauthErrorAccessDenied:
 		return "The user has denied your application access."
+	case oauthErrorDeviceFlowDisabled:
+		return "Device flow is disabled for this application."
 	default:
 		return "There was a problem with the request."
 	}
@@ -116,6 +119,8 @@ func oauthErrorURI(code string) string {
 		return "https://docs.github.com/apps/managing-oauth-apps/troubleshooting-oauth-app-access-token-request-errors/#redirect-uri-mismatch"
 	case oauthErrorBadVerificationCode:
 		return "https://docs.github.com/apps/managing-oauth-apps/troubleshooting-oauth-app-access-token-request-errors/#bad-verification-code"
+	case oauthErrorDeviceFlowDisabled:
+		return "https://docs.github.com/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps/#device-flow"
 	default:
 		return ""
 	}
