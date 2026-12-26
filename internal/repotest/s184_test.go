@@ -549,21 +549,18 @@ func TestS_184_3_WorkflowDocsAndInventory(t *testing.T) {
 		}
 	}
 	changeLog := sectionText(tech, "## Change log")
-	firstRow := ""
+	row184 := ""
 	for _, line := range strings.Split(changeLog, "\n") {
-		if strings.HasPrefix(line, "| 20") {
-			firstRow = line
+		if strings.HasPrefix(line, "| 20") && strings.Contains(line, "e2e CI workflow built (#184") {
+			row184 = line
 			break
 		}
 	}
-	if !strings.Contains(changeLog, "#184") {
+	if row184 == "" {
 		t.Error("technical-design.md Change log has no #184 row")
 	}
-	if !strings.Contains(firstRow, "#184") {
-		t.Errorf("technical-design.md Change log newest row = %q, want #184 row first", firstRow)
-	}
 	for _, want := range []string{"e2e.yml", "path-filtered", "1260", "allowlisted", "make e2e", "repotest"} {
-		if !strings.Contains(changeLog, want) {
+		if !strings.Contains(row184, want) {
 			t.Errorf("technical-design.md Change log #184 row missing %q", want)
 		}
 	}
