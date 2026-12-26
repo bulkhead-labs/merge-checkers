@@ -103,6 +103,7 @@ func routeTable() []*Route {
 			{Method: "GET", Pattern: "/orgs/{org}/repos", OperationID: "repos/list-for-org", Auth: authSpecInstUser, OrgScoped: true, Permission: "metadata", Level: "read"},
 			{Method: "POST", Pattern: "/orgs/{org}/repos", OperationID: "repos/create-in-org", Auth: authSpecUser, OrgScoped: true, Permission: "administration", Level: "admin"},
 			{Method: "GET", Pattern: "/repos/{owner}/{repo}", OperationID: "repos/get", Auth: authSpecInstUser, RepoScoped: true, Permission: "metadata", Level: "read"},
+			{Method: "GET", Pattern: "/repos/{owner}/{repo}/activity", OperationID: "repos/list-activities", Auth: authSpecInstUser, RepoScoped: true, Permission: "contents", Level: "read"},
 			{Method: "GET", Pattern: "/user", OperationID: "users/get-authenticated", Auth: authSpecUser},
 
 			// Git data.
@@ -237,6 +238,8 @@ func handlerFor(op string) func(*reqCtx) *apiError {
 			return rc.f.handleCreateRepo(rc)
 		case "repos/get":
 			return rc.f.handleGetRepo(rc)
+		case "repos/list-activities":
+			return rc.f.handleListActivities(rc)
 		case "users/get-authenticated":
 			return rc.f.handleGetUser(rc)
 		case "repos/get-branch":

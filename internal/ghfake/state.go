@@ -33,6 +33,7 @@ type State struct {
 	BranchProtections map[string]*BranchProtection `json:"branch_protections,omitempty"`
 	Hooks             map[int64]*Hook              `json:"hooks"`
 	AppHookConfig     map[int64]*AppHookConfig     `json:"app_hook_config"`
+	Activities        map[string][]*Activity       `json:"activities,omitempty"`
 }
 
 // Ruleset is a repository ruleset stored by ghfake. Only rules ghfake can
@@ -213,6 +214,7 @@ type PullRequest struct {
 	HeadSHA        string     `json:"head_sha"`
 	BaseRef        string     `json:"base_ref"`
 	BaseSHA        string     `json:"base_sha"`
+	HeadRepo       string     `json:"head_repo,omitempty"` // "owner/name" when the head lives in another repo (fork)
 	Draft          bool       `json:"draft,omitempty"`
 	Merged         bool       `json:"merged"`
 	MergedAt       *time.Time `json:"merged_at,omitempty"`
@@ -297,6 +299,7 @@ func newState() *State {
 		BranchProtections: map[string]*BranchProtection{},
 		Hooks:             map[int64]*Hook{},
 		AppHookConfig:     map[int64]*AppHookConfig{},
+		Activities:        map[string][]*Activity{},
 	}
 }
 
@@ -351,6 +354,9 @@ func (s *State) ensureMaps() {
 	}
 	if s.AppHookConfig == nil {
 		s.AppHookConfig = map[int64]*AppHookConfig{}
+	}
+	if s.Activities == nil {
+		s.Activities = map[string][]*Activity{}
 	}
 }
 

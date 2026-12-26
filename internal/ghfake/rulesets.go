@@ -292,7 +292,7 @@ func (f *Fake) emitRulesetEvent(action string, rs *Ruleset, repo *Repo, sender s
 			"enforcement": rs.Enforcement,
 		},
 		"repository": repoEventPayload(repo),
-		"sender":     senderPayload(sender),
+		"sender":     f.webhookUserPayload(sender),
 	}
 	f.emit(Event{Type: "repository_ruleset", Action: action, Repo: repoKey(repo.Owner, repo.Name), Payload: payload})
 }

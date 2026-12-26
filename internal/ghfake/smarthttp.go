@@ -452,26 +452,64 @@ func buildReceiveReport(updates []RefUpdate, refusals []PushRefusal, caps string
 	return payload
 }
 
+// afterPush is the git receive-pack path into afterRefChange.
 func (f *Fake) afterPush(repo *Repo, updates []RefUpdate, actor *pushActor) {
+	f.afterRefChange(repo, updates, actor)
+}
+
+// afterRefChange runs after any successful ref write (git receive-pack or
+// REST ref create/update/delete). It records repository activity for branch
+// changes, updates open PR head/base SHAs, and emits push and
+// pull_request.synchronize webhook events with the real pusher as sender.
+func (f *Fake) afterRefChange(repo *Repo, updates []RefUpdate, actor *pushActor) {
+	changed := false
+	for _, u := range updates {
+		if !strings.EqualFold(u.Old, u.New) {
+			changed = true
+			break
+		}
+	}
+	if !changed {
+		return
+	}
 	now := f.nowFunc()
 	rk := repoKey(repo.Owner, repo.Name)
-	sender := actor.Login
-	if sender == "" {
-		sender = "ghfake[bot]"
+	dir := f.store.repoDir(repo.Owner, repo.Name)
+
+	// Classify each branch ref change before taking the state lock.
+	types := make([]string, len(updates))
+	for i, u := range updates {
+		if !strings.HasPrefix(u.Ref, "refs/heads/") || strings.EqualFold(u.Old, u.New) {
+			continue
+		}
+		switch {
+		case isZeroSHA(u.Old):
+			types[i] = "branch_creation"
+		case isZeroSHA(u.New):
+			types[i] = "branch_deletion"
+		default:
+			if ok, err := f.git.isAncestor(dir, nil, u.Old, u.New); err == nil && ok {
+				types[i] = "push"
+			} else {
+				types[i] = "force_push"
+			}
+		}
 	}
+
 	type syncEvent struct {
 		pr  PullRequest
 		ref string
 	}
 	var syncs []syncEvent
 	f.mu.Lock()
+	ident := f.consumeRefIdentityLocked(actor)
 	storedRepo := f.store.state.Repos[rk]
 	if storedRepo != nil {
 		storedRepo.PushedAt = &now
 		storedRepo.UpdatedAt = now
 	}
-	for _, u := range updates {
-		if !strings.HasPrefix(u.Ref, "refs/heads/") {
+	for i, u := range updates {
+		if strings.EqualFold(u.Old, u.New) || !strings.HasPrefix(u.Ref, "refs/heads/") {
 			continue
 		}
 		branch := strings.TrimPrefix(u.Ref, "refs/heads/")
@@ -479,11 +517,11 @@ func (f *Fake) afterPush(repo *Repo, updates []RefUpdate, actor *pushActor) {
 			if p.Repo != rk || p.State != "open" {
 				continue
 			}
-			if p.BaseRef == branch && p.BaseSHA != u.New {
+			if p.BaseRef == branch && p.BaseSHA != u.New && !isZeroSHA(u.New) {
 				p.BaseSHA = u.New
 				p.UpdatedAt = now
 			}
-			if p.HeadRef == branch && p.HeadSHA != u.New {
+			if p.HeadRef == branch && p.HeadSHA != u.New && !isZeroSHA(u.New) {
 				p.HeadSHA = u.New
 				p.UpdatedAt = now
 				cp := *p
@@ -494,22 +532,34 @@ func (f *Fake) afterPush(repo *Repo, updates []RefUpdate, actor *pushActor) {
 				syncs = append(syncs, syncEvent{pr: cp, ref: u.Ref})
 			}
 		}
+		if types[i] != "" {
+			f.appendActivityLocked(rk, u.Old, u.New, u.Ref, types[i], ident, now)
+		}
 	}
 	_ = f.persistLocked()
 	f.mu.Unlock()
-	for _, u := range updates {
+
+	for i, u := range updates {
+		if strings.EqualFold(u.Old, u.New) {
+			continue
+		}
 		payload := map[string]any{
 			"ref":        u.Ref,
 			"before":     u.Old,
 			"after":      u.New,
+			"created":    isZeroSHA(u.Old) && !isZeroSHA(u.New),
+			"deleted":    !isZeroSHA(u.Old) && isZeroSHA(u.New),
+			"forced":     types[i] == "force_push",
 			"repository": repoEventPayload(repo),
-			"sender":     senderPayload(sender),
+			"sender":     ident.webhookUser(),
+			"pusher":     ident.pusherPayload(),
 		}
 		f.emit(Event{Type: "push", Repo: rk, Payload: payload})
 	}
 	for _, s := range syncs {
-		payload := prEventPayload(&s.pr, repo)
+		payload := f.prEventPayload(&s.pr, repo)
 		payload["action"] = "synchronize"
+		payload["sender"] = ident.webhookUser()
 		f.emit(Event{Type: "pull_request", Action: "synchronize", Repo: rk, Payload: payload})
 	}
 }

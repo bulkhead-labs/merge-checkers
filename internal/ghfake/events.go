@@ -26,16 +26,13 @@ func repoEventPayload(repo *Repo) map[string]any {
 	}
 }
 
-func senderPayload(login string) map[string]any {
-	if login == "" {
-		return nil
-	}
-	return map[string]any{"login": login}
-}
-
-func prEventPayload(p *PullRequest, repo *Repo) map[string]any {
+// prEventPayload builds a pull_request webhook payload. The sender defaults to
+// the PR author (correct for "opened"); callers override it with the acting
+// GitHub account for closed, edited and synchronize events.
+func (f *Fake) prEventPayload(p *PullRequest, repo *Repo) map[string]any {
 	head := map[string]any{"ref": p.HeadRef, "sha": p.HeadSHA}
 	base := map[string]any{"ref": p.BaseRef, "sha": p.BaseSHA}
+	user := f.webhookUserPayload(p.User)
 	return map[string]any{
 		"action": pStateAction(p),
 		"number": p.Number,
@@ -47,11 +44,11 @@ func prEventPayload(p *PullRequest, repo *Repo) map[string]any {
 			"body":   p.Body,
 			"head":   head,
 			"base":   base,
-			"user":   map[string]any{"login": p.User},
+			"user":   user,
 			"merged": p.Merged,
 		},
 		"repository": repoEventPayload(repo),
-		"sender":     senderPayload(p.User),
+		"sender":     user,
 	}
 }
 

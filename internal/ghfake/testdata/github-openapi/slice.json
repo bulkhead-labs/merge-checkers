@@ -17,6 +17,39 @@
      "sha_pinning_required": true
     }
    },
+   "activity-items": {
+    "value": [
+     {
+      "after": "827efc6d56897b048c772eb4087f854f46256132",
+      "before": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+      "id": 1296269,
+      "node_id": "MDEwOlJlcG9zaXRvcnkxMjk2MjY5",
+      "push_type": "normal",
+      "pushed_at": "2011-01-26T19:06:43Z",
+      "pusher": {
+       "avatar_url": "https://github.com/images/error/octocat_happy.gif",
+       "events_url": "https://api.github.com/users/octocat/events{/privacy}",
+       "followers_url": "https://api.github.com/users/octocat/followers",
+       "following_url": "https://api.github.com/users/octocat/following{/other_user}",
+       "gists_url": "https://api.github.com/users/octocat/gists{/gist_id}",
+       "gravatar_id": "",
+       "html_url": "https://github.com/octocat",
+       "id": 1,
+       "login": "octocat",
+       "node_id": "MDQ6VXNlcjE=",
+       "organizations_url": "https://api.github.com/users/octocat/orgs",
+       "received_events_url": "https://api.github.com/users/octocat/received_events",
+       "repos_url": "https://api.github.com/users/octocat/repos",
+       "site_admin": false,
+       "starred_url": "https://api.github.com/users/octocat/starred{/owner}{/repo}",
+       "subscriptions_url": "https://api.github.com/users/octocat/subscriptions",
+       "type": "User",
+       "url": "https://api.github.com/users/octocat"
+      },
+      "ref": "refs/heads/main"
+     }
+    ]
+   },
    "base-installation": {
     "value": {
      "access_tokens_url": "https://api.github.com/app/installations/1/access_tokens",
@@ -5826,6 +5859,20 @@
      "type": "integer"
     }
    },
+   "direction": {
+    "description": "The direction to sort the results by.",
+    "in": "query",
+    "name": "direction",
+    "required": false,
+    "schema": {
+     "default": "desc",
+     "enum": [
+      "asc",
+      "desc"
+     ],
+     "type": "string"
+    }
+   },
    "federated-client-id": {
     "description": "The client ID of the GitHub App. Required when authenticating with a federated credential instead of a JWT.",
     "examples": {
@@ -5899,6 +5946,24 @@
     "schema": {
      "default": 1,
      "type": "integer"
+    }
+   },
+   "pagination-after": {
+    "description": "A cursor, as given in the [Link header](https://docs.github.com/rest/guides/using-pagination-in-the-rest-api#using-link-headers). If specified, the query only searches for results after this cursor. For more information, see \"[Using pagination in the REST API](https://docs.github.com/rest/using-the-rest-api/using-pagination-in-the-rest-api).\"",
+    "in": "query",
+    "name": "after",
+    "required": false,
+    "schema": {
+     "type": "string"
+    }
+   },
+   "pagination-before": {
+    "description": "A cursor, as given in the [Link header](https://docs.github.com/rest/guides/using-pagination-in-the-rest-api#using-link-headers). If specified, the query only searches for results before this cursor. For more information, see \"[Using pagination in the REST API](https://docs.github.com/rest/using-the-rest-api/using-pagination-in-the-rest-api).\"",
+    "in": "query",
+    "name": "before",
+    "required": false,
+    "schema": {
+     "type": "string"
     }
    },
    "per-page": {
@@ -6226,6 +6291,89 @@
     "required": [
      "enabled"
     ],
+    "type": "object"
+   },
+   "activity": {
+    "description": "Activity",
+    "properties": {
+     "activity_type": {
+      "description": "The type of the activity that was performed.",
+      "enum": [
+       "push",
+       "force_push",
+       "branch_deletion",
+       "branch_creation",
+       "pr_merge",
+       "merge_queue_merge"
+      ],
+      "examples": [
+       "force_push"
+      ],
+      "type": "string"
+     },
+     "actor": {
+      "anyOf": [
+       {
+        "type": "null"
+       },
+       {
+        "$ref": "#/components/schemas/simple-user"
+       }
+      ]
+     },
+     "after": {
+      "description": "The SHA of the commit after the activity.",
+      "examples": [
+       "827efc6d56897b048c772eb4087f854f46256132"
+      ],
+      "type": "string"
+     },
+     "before": {
+      "description": "The SHA of the commit before the activity.",
+      "examples": [
+       "6dcb09b5b57875f334f61aebed695e2e4193db5e"
+      ],
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       1296269
+      ],
+      "type": "integer"
+     },
+     "node_id": {
+      "examples": [
+       "MDEwOlJlcG9zaXRvcnkxMjk2MjY5"
+      ],
+      "type": "string"
+     },
+     "ref": {
+      "description": "The full Git reference, formatted as `refs/heads/\u003cbranch name\u003e`.",
+      "examples": [
+       "refs/heads/main"
+      ],
+      "type": "string"
+     },
+     "timestamp": {
+      "description": "The time when the activity occurred.",
+      "examples": [
+       "2011-01-26T19:06:43Z"
+      ],
+      "format": "date-time",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "node_id",
+     "before",
+     "after",
+     "ref",
+     "timestamp",
+     "activity_type",
+     "actor"
+    ],
+    "title": "Activity",
     "type": "object"
    },
    "allowed-actions": {
@@ -21766,6 +21914,125 @@
      "enabledForGitHubApps": true,
      "githubCloudOnly": false,
      "subcategory": "permissions"
+    }
+   }
+  },
+  "/repos/{owner}/{repo}/activity": {
+   "get": {
+    "description": "Lists a detailed history of changes to a repository, such as pushes, merges, force pushes, and branch changes, and associates these changes with commits and users.\n\nFor more information about viewing repository activity,\nsee \"[Viewing activity and data for your repository](https://docs.github.com/repositories/viewing-activity-and-data-for-your-repository).\"",
+    "externalDocs": {
+     "description": "API method documentation",
+     "url": "https://docs.github.com/rest/repos/repos#list-repository-activities"
+    },
+    "operationId": "repos/list-activities",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/owner"
+     },
+     {
+      "$ref": "#/components/parameters/repo"
+     },
+     {
+      "$ref": "#/components/parameters/direction"
+     },
+     {
+      "$ref": "#/components/parameters/per-page"
+     },
+     {
+      "$ref": "#/components/parameters/pagination-before"
+     },
+     {
+      "$ref": "#/components/parameters/pagination-after"
+     },
+     {
+      "description": "The Git reference for the activities you want to list.\n\nThe `ref` for a branch can be formatted either as `refs/heads/BRANCH_NAME` or `BRANCH_NAME`, where `BRANCH_NAME` is the name of your branch.",
+      "in": "query",
+      "name": "ref",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "The GitHub username to use to filter by the actor who performed the activity.",
+      "in": "query",
+      "name": "actor",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "The time period to filter by.\n\nFor example, `day` will filter for activity that occurred in the past 24 hours, and `week` will filter for activity that occurred in the past 7 days (168 hours).",
+      "in": "query",
+      "name": "time_period",
+      "required": false,
+      "schema": {
+       "enum": [
+        "day",
+        "week",
+        "month",
+        "quarter",
+        "year"
+       ],
+       "type": "string"
+      }
+     },
+     {
+      "description": "The activity type to filter by.\n\nFor example, you can choose to filter by \"force_push\", to see all force pushes to the repository.",
+      "in": "query",
+      "name": "activity_type",
+      "required": false,
+      "schema": {
+       "enum": [
+        "push",
+        "force_push",
+        "branch_creation",
+        "branch_deletion",
+        "pr_merge",
+        "merge_queue_merge"
+       ],
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "examples": {
+         "default": {
+          "$ref": "#/components/examples/activity-items"
+         }
+        },
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/activity"
+         },
+         "type": "array"
+        }
+       }
+      },
+      "description": "Response",
+      "headers": {
+       "Link": {
+        "$ref": "#/components/headers/link"
+       }
+      }
+     },
+     "422": {
+      "$ref": "#/components/responses/validation_failed_simple"
+     }
+    },
+    "summary": "List repository activities",
+    "tags": [
+     "repos"
+    ],
+    "x-github": {
+     "category": "repos",
+     "enabledForGitHubApps": true,
+     "githubCloudOnly": false,
+     "subcategory": "repos"
     }
    }
   },

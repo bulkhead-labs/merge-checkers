@@ -92,6 +92,7 @@ func (f *Fake) handleMergePull(rc *reqCtx) *apiError {
 
 	now := f.nowFunc()
 	sender := actorLogin(rc)
+	ident := f.identityForLogin(sender)
 	mergeCommit, buildErr := f.buildMergeCommit(repo, p, dir, baseTip, headTip, method, commitTitle, commitMessage, now)
 	if buildErr != nil {
 		unlock()
@@ -136,6 +137,7 @@ func (f *Fake) handleMergePull(rc *reqCtx) *apiError {
 		storedRepo.PushedAt = &mergedAt
 		storedRepo.UpdatedAt = mergedAt
 	}
+	f.appendActivityLocked(rk, baseTip, mergeCommit, baseRef, "pr_merge", ident, mergedAt)
 	if err := f.persistLocked(); err != nil {
 		f.mu.Unlock()
 		unlock()
@@ -153,13 +155,17 @@ func (f *Fake) handleMergePull(rc *reqCtx) *apiError {
 		"ref":        baseRef,
 		"before":     baseTip,
 		"after":      mergeCommit,
+		"created":    false,
+		"deleted":    false,
+		"forced":     false,
 		"repository": repoEventPayload(repo),
-		"sender":     senderPayload(sender),
+		"sender":     ident.webhookUser(),
+		"pusher":     ident.pusherPayload(),
 	}
 	f.emit(Event{Type: "push", Repo: rk, Payload: pushPayload})
-	closedPayload := prEventPayload(&cp, repo)
+	closedPayload := f.prEventPayload(&cp, repo)
 	closedPayload["action"] = "closed"
-	closedPayload["sender"] = senderPayload(sender)
+	closedPayload["sender"] = ident.webhookUser()
 	f.emit(Event{Type: "pull_request", Action: "closed", Repo: rk, Payload: closedPayload})
 	writeJSON(rc.w, http.StatusOK, map[string]any{
 		"sha":     mergeCommit,

@@ -169,6 +169,9 @@ func (f *Fake) updateRefsLocked(repo *Repo, rc refUpdateCtx, updates []RefUpdate
 		return res
 	}
 	res.Written = true
+	if rc.Path == "api" {
+		f.afterRefChange(repo, updates, rc.Actor)
+	}
 	return res
 }
 
