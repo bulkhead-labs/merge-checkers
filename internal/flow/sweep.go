@@ -582,7 +582,8 @@ WHERE d.recorded_seq IS NOT NULL
         AND (convert_from(se.body, 'UTF8')::jsonb -> 'payload' ->> 'base') = d.base_sha
   )
   AND (d.org_id, d.decision_id) > ($1::text, $2::text)
-  AND (SELECT (convert_from(ss.body, 'UTF8')::jsonb -> 'payload' ->> 'passes')::boolean
+  AND (
+      (SELECT (convert_from(ss.body, 'UTF8')::jsonb -> 'payload' ->> 'passes')::boolean
        FROM public.events ss
        WHERE ss.org_id = d.org_id
          AND ss.type = 'signer.settled'
@@ -591,6 +592,23 @@ WHERE d.recorded_seq IS NOT NULL
          AND ss.seq >= d.recorded_seq
        ORDER BY ss.seq DESC LIMIT 1) IS DISTINCT FROM
       (convert_from(dr.body, 'UTF8')::jsonb -> 'payload' ->> 'passes')::boolean
+      OR EXISTS (
+          SELECT 1 FROM public.events other
+          WHERE other.org_id = d.org_id
+            AND other.type = 'signer.settled'
+            AND other.writer = 'mc_signer'
+            AND other.subject <> d.decision_id
+            AND other.seq > COALESCE((
+                SELECT max(ss.seq) FROM public.events ss
+                WHERE ss.org_id = d.org_id
+                  AND ss.type = 'signer.settled'
+                  AND ss.subject = d.decision_id
+                  AND ss.writer = 'mc_signer'
+            ), 0)
+            AND (convert_from(other.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'repo') = d.repo
+            AND (convert_from(other.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'head') = d.head_sha
+      )
+  )
   AND NOT EXISTS (
       SELECT 1 FROM public.river_job j
       WHERE j.kind = $5::text
@@ -684,7 +702,17 @@ func (s *Service) sweepUnsettledDecision(ctx context.Context, org, decisionID st
 		return err
 	}
 	if hasSettled {
-		return tx.Commit(ctx)
+		// GitHub's check belongs to the head SHA: if another decision settled
+		// the same head after this decision's latest settlement, this current
+		// decision (for example one whose policy hash was reinstated by a
+		// rollback) must settle again so the check matches it.
+		later, err := hasLaterSettlementOnHeadTx(ctx, tx, row.OrgID, row.DecisionID, row.Repo, row.HeadSha)
+		if err != nil {
+			return err
+		}
+		if !later {
+			return tx.Commit(ctx)
+		}
 	}
 	pending, err := hasPendingSettleTx(ctx, tx, row.OrgID, row.DecisionID, recorded.Passes)
 	if err != nil {
@@ -969,6 +997,38 @@ func hasCurrentSettledTx(ctx context.Context, tx pgx.Tx, org, decisionID string,
 		return false, fmt.Errorf("flow: sweep check settled: %w", err)
 	}
 	return ok, nil
+}
+
+// hasLaterSettlementOnHeadTx reports whether another decision appended a
+// signer.settled event for the same org, repo and head SHA after this
+// decision's latest signer.settled. The signer's existingCurrentSettlement
+// guard refuses to suppress this decision in that case; recovery must enqueue
+// settle so the current decision is posted again when its policy hash is
+// reinstated.
+func hasLaterSettlementOnHeadTx(ctx context.Context, tx pgx.Tx, org, decisionID, repo, head string) (bool, error) {
+	var later bool
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM public.events other
+			WHERE other.org_id = $1
+			  AND other.type = $2
+			  AND other.writer = $3
+			  AND other.subject <> $4
+			  AND other.seq > COALESCE((
+			      SELECT max(ss.seq) FROM public.events ss
+			      WHERE ss.org_id = $1
+			        AND ss.type = $2
+			        AND ss.subject = $4
+			        AND ss.writer = $3
+			  ), 0)
+			  AND (convert_from(other.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'repo') = $5
+			  AND (convert_from(other.body, 'UTF8')::jsonb -> 'payload' -> 'key' ->> 'head') = $6
+		)`, org, facts.TypeSignerSettled, facts.WriterSigner, decisionID, repo, head).Scan(&later)
+	if err != nil {
+		return false, fmt.Errorf("flow: sweep check later settlement on head: %w", err)
+	}
+	return later, nil
 }
 
 func hasPendingCombineTx(ctx context.Context, tx pgx.Tx, org, decisionID string) (bool, error) {

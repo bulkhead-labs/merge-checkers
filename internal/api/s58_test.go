@@ -583,17 +583,30 @@ func TestS_58_1_ServiceRejectsPolicyReuseAndNonAdminGovernance(t *testing.T) {
 	if _, _, err := env.svc.CreateProposal(env.ctx, env.proposeP, proposals.ActionRequest{Type: "policy.change", Policy: &invalidGov}, ""); !errors.Is(err, api.ErrInvalidState) {
 		t.Errorf("non-admin governance create = %v, want ErrInvalidState", err)
 	}
-	// A previously used policy hash (A -> B -> A) is refused at create rather
-	// than accepted and left to collide at apply.
 	policyB := env.policy
 	policyB.Release.Approvers = []string{"alice", "bob"}
-	s58SeedPolicy(t, env.ctx, env.appPool, "acme", policyB)
-	before := env.countEvents()
-	if _, _, err := env.svc.CreateProposal(env.ctx, env.proposeP, proposals.ActionRequest{Type: "policy.change", Policy: &env.policy}, ""); !errors.Is(err, api.ErrInvalidState) {
-		t.Errorf("historical policy reuse create = %v, want ErrInvalidState", err)
+	hashB := s58SeedPolicy(t, env.ctx, env.appPool, "acme", policyB)
+	// Re-proposing the current policy stays a no-op refusal.
+	beforeCurrent := env.countEvents()
+	if _, _, err := env.svc.CreateProposal(env.ctx, env.proposeP, proposals.ActionRequest{Type: "policy.change", Policy: &policyB}, ""); !errors.Is(err, api.ErrInvalidState) {
+		t.Errorf("current policy reuse create = %v, want ErrInvalidState", err)
 	}
-	if got := env.countEvents(); got != before {
-		t.Errorf("rejected policy reuse appended %d events", got-before)
+	if got := env.countEvents(); got != beforeCurrent {
+		t.Errorf("rejected current policy reuse appended %d events", got-beforeCurrent)
+	}
+	// Re-proposing a historical policy hash (A -> B -> A) is allowed: the
+	// reinstall appends a new policy.version event with the same hash.
+	before := env.countEvents()
+	historical, created, err := env.svc.CreateProposal(env.ctx, env.proposeP, proposals.ActionRequest{Type: "policy.change", Policy: &env.policy}, "")
+	if err != nil || !created {
+		t.Fatalf("historical policy reuse create = %+v created=%v err=%v", historical, created, err)
+	}
+	if historical.BasePolicyHash != hashB || historical.Status != apigen.ProposalStatusPending ||
+		proposalActionMap(t, historical.Action)["policy_hash"] != env.baseHash {
+		t.Errorf("historical policy proposal = %+v action=%v", historical, proposalActionMap(t, historical.Action))
+	}
+	if got := env.countEvents(); got != before+1 {
+		t.Errorf("historical policy proposal appended %d events, want 1", got-before)
 	}
 }
 

@@ -42,7 +42,15 @@ boundary against a database writer.
 - Subject: the policy hash, `engine.HashPolicy(policy)`.
 - Payload: `{"policy": <engine.Policy>}`.
 - `engine.HashPolicy(policy)` must equal the subject. The current policy for
-  the org is the latest `policy.version` event. The policy document includes
+  the org is the latest `policy.version` event (highest `seq`). A historical
+  policy hash may be reinstalled (A -> B -> A): the same subject may appear
+  again at a new `seq`, and the policy is unchanged because its bytes are
+  named by the hash. Decisions and releases remain keyed by the policy hash,
+  so when an older hash becomes current again its existing decision is the
+  current one again (latest-decision reads rank by the later of
+  `opened_seq` and the newest `policy.version` seq for the decision's policy
+  hash); `policy_versions` keeps one row per `(org_id, policy_hash, seq)`.
+  The policy document includes
   checks, thresholds, release rules, optional `class_paths` (sensitive and
   privileged root-anchored path prefixes), optional `repos` (the gated
   repositories as `owner/name`), the optional `governance` block (#54/#58) and
