@@ -340,6 +340,48 @@ func TestS_181_MissingVerdictRecoveredBySweep(t *testing.T) {
 	}
 }
 
+func TestS_181_OpenReplayDoesNotReenqueueRecordedCheckRun(t *testing.T) {
+	e := newEnv(t, flowOptions{startQueues: false, noRuleset: true})
+	pr, head, _ := e.createPR(map[string]any{"docs/a.md": "a\n"}, "open replay after verdict")
+	e.waitEvents("pr input", func(evs []eventRow) bool { return hasEvent(evs, facts.TypePRInput) })
+	args := flow.DecisionOpenArgs{Org: "acme", Repo: "app", PR: int64(pr)}
+	if err := e.flowSvc.Open(context.Background(), args); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	opened := findEvent(e.events(), facts.TypeDecisionOpened)
+	if opened == nil {
+		t.Fatal("missing decision.opened")
+	}
+	decisionID := opened.Subject
+	stop := startChecksOnly(t, e, 20*time.Millisecond)
+	e.waitEvents("verdict recorded", func(evs []eventRow) bool {
+		return hasEvent(evs, facts.TypeRunRecorded) && hasEvent(evs, facts.TypeVerdictRecorded)
+	})
+	stop()
+	// The decision is still unrecorded because combine has not run; a replayed
+	// decision.open must not enqueue a redundant check.run for the recorded
+	// check whose job row is already completed.
+	if n := e.count(`SELECT count(*) FROM public.events WHERE type=$1 AND subject=$2`, facts.TypeDecisionRecorded, decisionID); n != 0 {
+		t.Fatalf("decision.recorded before replay = %d, want 0", n)
+	}
+	beforeJobs := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2`, flow.KindCheckRun, decisionID)
+	beforeRuns := len(e.runs(head, true))
+	for i := 0; i < 2; i++ {
+		if err := e.flowSvc.Open(context.Background(), args); err != nil {
+			t.Fatalf("replay Open %d: %v", i+1, err)
+		}
+	}
+	if got := e.count(`SELECT count(*) FROM public.river_job WHERE kind=$1 AND args->>'decision_id'=$2`, flow.KindCheckRun, decisionID); got != beforeJobs {
+		t.Errorf("check.run job rows after replay Open = %d, want %d (no job for recorded check)", got, beforeJobs)
+	}
+	if got := len(e.runs(head, true)); got != beforeRuns {
+		t.Errorf("check runs after replay Open = %d, want %d", got, beforeRuns)
+	}
+	if n := e.count(`SELECT count(*) FROM public.events WHERE type=$1 AND subject=$2`, facts.TypeRunRecorded, decisionID); n != 1 {
+		t.Errorf("run.recorded events after replay Open = %d, want 1", n)
+	}
+}
+
 func TestS_181_LostCombineAndSettleRecovery(t *testing.T) {
 	t.Run("lost combine after verdicts", func(t *testing.T) {
 		e := newEnv(t, flowOptions{startQueues: false, noRuleset: true})

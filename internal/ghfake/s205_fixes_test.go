@@ -538,8 +538,8 @@ func TestS205_ActivityPagingDefaultsAndRetention(t *testing.T) {
 }
 
 func TestS205_ActivityTimePeriodExcludesOldEntries(t *testing.T) {
-	clock := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
-	env := startEnvAt(t, &clock)
+	clock := newTestClock(time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC))
+	env := startEnvAt(t, clock)
 	env.CreateOrg(t, "acme")
 	env.User(t, "alice")
 	env.SetOrgRole(t, "alice", "acme", "owner")
@@ -548,7 +548,7 @@ func TestS205_ActivityTimePeriodExcludesOldEntries(t *testing.T) {
 	ctx := context.Background()
 
 	env.Push(t, "alice", "acme", "r1", "main", map[string]any{"README.md": "old\n"}, "old")
-	clock = clock.Add(48 * time.Hour)
+	clock.Advance(48 * time.Hour)
 	newSHA := env.Push(t, "alice", "acme", "r1", "main", map[string]any{"README.md": "new\n"}, "new")
 
 	day, _, err := client.Repositories.ListRepositoryActivities(ctx, "acme", "r1", &github.ListRepositoryActivityOptions{TimePeriod: "day", PerPage: 100})

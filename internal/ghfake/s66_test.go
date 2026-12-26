@@ -18,8 +18,8 @@ import (
 // ahead, and an older iat is fine while exp holds.
 func TestS_66_1_AppJWTTimeWindow(t *testing.T) {
 	base := testNow
-	clock := base
-	env := startEnvAt(t, &clock)
+	clock := newTestClock(base)
+	env := startEnvAt(t, clock)
 	app := env.NewApp(t, ghfaketest.DesignPermissions())
 	keyPEM := pem.EncodeToMemory(&pem.Block{
 		Type:  "RSA PRIVATE KEY",
@@ -52,21 +52,21 @@ func TestS_66_1_AppJWTTimeWindow(t *testing.T) {
 	}
 
 	t.Run("signed_and_verified_across_second_boundary", func(t *testing.T) {
-		clock = base
+		clock.Set(base)
 		token := signAt(base.Add(999 * time.Millisecond))
-		clock = base.Add(1001 * time.Millisecond)
+		clock.Set(base.Add(1001 * time.Millisecond))
 		check(t, http.StatusOK, token)
 	})
 
 	t.Run("verified_eight_minutes_after_signing", func(t *testing.T) {
-		clock = base
+		clock.Set(base)
 		token := signAt(base)
-		clock = base.Add(8 * time.Minute)
+		clock.Set(base.Add(8 * time.Minute))
 		check(t, http.StatusOK, token)
 	})
 
 	t.Run("github_documented_shape", func(t *testing.T) {
-		clock = base
+		clock.Set(base)
 		token := ghfaketest.SignJWT(app, header, claims(base.Unix()-60, base.Unix()+600))
 		check(t, http.StatusOK, token)
 	})
@@ -83,7 +83,7 @@ func TestS_66_1_AppJWTTimeWindow(t *testing.T) {
 	}
 	for _, tc := range rejected {
 		t.Run(tc.name, func(t *testing.T) {
-			clock = base
+			clock.Set(base)
 			token := ghfaketest.SignJWT(app, header, tc.claims)
 			check(t, http.StatusUnauthorized, token)
 		})

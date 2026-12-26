@@ -106,10 +106,37 @@ func (s *Service) open(ctx context.Context, args DecisionOpenArgs, complete comp
 	existing, err := q.GetDecisionByID(ctx, queries.GetDecisionByIDParams{OrgID: args.Org, DecisionID: decisionID})
 	switch {
 	case err == nil:
-		// The decision is fixed for its key. Re-insert missing run jobs
-		// (unique by args); the decision id itself never changes.
+		// The decision is fixed for its key. Re-insert only missing run jobs;
+		// the decision id itself never changes. Skip checks that already have
+		// a verdict or an existing check.run job (pending or completed), so a
+		// replayed decision.open racing a completing check.run cannot enqueue
+		// a redundant third job after the pending-only unique slot frees up.
 		if !existing.RecordedSeq.Valid {
 			for _, checkID := range policyCheckIDs(policy) {
+				if _, err := q.GetVerdict(ctx, queries.GetVerdictParams{
+					OrgID: args.Org, DecisionID: decisionID, CheckID: checkID,
+				}); err == nil {
+					continue
+				} else if !errors.Is(err, pgx.ErrNoRows) {
+					return fmt.Errorf("flow: lookup verdict: %w", err)
+				}
+				var present bool
+				if err := tx.QueryRow(ctx, `
+					SELECT EXISTS (
+						SELECT 1 FROM public.river_job
+						WHERE kind = $1
+						  AND args->>'org' = $2
+						  AND args->>'decision_id' = $3
+						  AND args->>'check' = $4
+						  AND state::text = ANY($5::text[])
+					)`, KindCheckRun, args.Org, decisionID, checkID,
+					[]string{"available", "pending", "retryable", "running", "scheduled", "completed"},
+				).Scan(&present); err != nil {
+					return fmt.Errorf("flow: lookup check.run job: %w", err)
+				}
+				if present {
+					continue
+				}
 				if _, err := s.producer.InsertTx(ctx, tx, CheckRunArgs{
 					Org:        args.Org,
 					DecisionID: decisionID,

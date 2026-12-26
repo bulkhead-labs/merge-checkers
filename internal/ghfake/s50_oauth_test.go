@@ -439,8 +439,7 @@ func TestS_50_1_OAuthSignInFlow(t *testing.T) {
 
 func TestS_50_2_OAuthRefusals(t *testing.T) {
 	base := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
-	now := base
-	clock := &now
+	clock := newTestClock(base)
 	env := startEnvAt(t, clock)
 	env.CreateOrg(t, "acme")
 	env.User(t, "alice")
@@ -551,9 +550,9 @@ func TestS_50_2_OAuthRefusals(t *testing.T) {
 
 		t.Run("expired pending id", func(t *testing.T) {
 			pending := newPendingID(t, env, clientID, cb, "state-exp")
-			*clock = base.Add(10*time.Minute + time.Second)
+			clock.Set(base.Add(10*time.Minute + time.Second))
 			res := postPicker(t, env, url.Values{"pending_id": {pending}, "login": {"alice"}})
-			*clock = base
+			clock.Set(base)
 			expectPickerBad(t, res)
 		})
 
@@ -639,9 +638,9 @@ func TestS_50_2_OAuthRefusals(t *testing.T) {
 		})
 		t.Run("expired code", func(t *testing.T) {
 			code, verifier := issueOAuthCode(t, env, clientID, cb, "alice")
-			*clock = base.Add(10*time.Minute + time.Second)
+			clock.Set(base.Add(10*time.Minute + time.Second))
 			exchangeExpectOAuthError(t, env, clientID, secret, cb, code, verifier, "bad_verification_code")
-			*clock = base
+			clock.Set(base)
 		})
 		t.Run("code from another App", func(t *testing.T) {
 			appB := env.NewApp(t, ghfaketest.DesignPermissions())
@@ -728,9 +727,9 @@ func TestS_50_2_OAuthRefusals(t *testing.T) {
 		}))
 
 		// Token expires after 8 hours.
-		*clock = base.Add(8*time.Hour + time.Second)
+		clock.Set(base.Add(8*time.Hour + time.Second))
 		expired := get(t, ghuToken)
-		*clock = base
+		clock.Set(base)
 		if expired.Status != http.StatusUnauthorized {
 			t.Fatalf("expired ghu_ token status = %d, want 401; body=%s", expired.Status, expired.Body)
 		}

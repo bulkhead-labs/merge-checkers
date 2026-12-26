@@ -200,8 +200,8 @@ func TestS204_MergedPRUsesMergeTimeBaseDiff(t *testing.T) {
 }
 
 func TestS204_ListPullsSortAndDirection(t *testing.T) {
-	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
-	env := startEnvAt(t, &now)
+	now := newTestClock(time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC))
+	env := startEnvAt(t, now)
 	env.CreateOrg(t, "acme")
 	env.User(t, "alice")
 	env.SetOrgRole(t, "alice", "acme", "owner")
@@ -209,16 +209,16 @@ func TestS204_ListPullsSortAndDirection(t *testing.T) {
 	env.Push(t, "alice", "acme", "r1", "main", map[string]any{"README.md": "base\n"}, "base")
 	for i, branch := range []string{"one", "two", "three"} {
 		env.Push(t, "alice", "acme", "r1", branch, map[string]any{branch + ".txt": branch + "\n"}, branch)
-		now = now.Add(time.Minute + time.Duration(i)*time.Minute)
+		now.Advance(time.Minute + time.Duration(i)*time.Minute)
 	}
-	now = now.Add(time.Minute)
+	now.Advance(time.Minute)
 	pr1 := env.CreatePR(t, "alice", "acme", "r1", "first", "body", "one", "main")
-	now = now.Add(time.Minute)
+	now.Advance(time.Minute)
 	pr2 := env.CreatePR(t, "alice", "acme", "r1", "second", "body", "two", "main")
-	now = now.Add(time.Minute)
+	now.Advance(time.Minute)
 	pr3 := env.CreatePR(t, "alice", "acme", "r1", "third", "body", "three", "main")
 	// Touch PR 1 so updated order differs from created order.
-	now = now.Add(time.Minute)
+	now.Advance(time.Minute)
 	client := env.Client(t, env.Token(t, "alice"))
 	if _, _, err := client.PullRequests.Edit(context.Background(), "acme", "r1", pr1, &github.PullRequest{Title: github.String("first edited")}); err != nil {
 		t.Fatalf("edit PR1: %v", err)
