@@ -205,6 +205,10 @@ func compareChecks(base, next engine.Policy) []Change {
 			out = append(out, change(path, "checks",
 				fmt.Sprintf("remove check %s", quoteStr(id)),
 				checkSummary(bc), "", EffectLoosening, false))
+			// Never hide configuration behind a compact add/remove record: an
+			// added or removed prompt, LLM setting or rule must be visible to
+			// approvers and API/MCP readers in full.
+			out = append(out, removedCheckFields(id, bc, EffectLoosening)...)
 		case !okB && okN:
 			eff := worstClassEffect(ce)
 			egress := false
@@ -215,10 +219,149 @@ func compareChecks(base, next engine.Policy) []Change {
 			out = append(out, change(path, "checks",
 				fmt.Sprintf("add check %s", quoteStr(id)),
 				"", checkSummary(nc), eff, egress))
+			out = append(out, addedCheckFields(id, nc, eff)...)
 		case okB && okN:
 			out = append(out, compareOneCheck(base, next, id, bc, nc, ce, newDest)...)
 		}
 	}
+	return out
+}
+
+func addedCheckFields(id string, c engine.Check, eff Effect) []Change {
+	var out []Change
+	out = append(out, addedCheckClassWeights(id, c, eff)...)
+	if c.LLM != nil {
+		out = append(out, addedLLMChanges(id, c.LLM, eff)...)
+	}
+	if c.Rule != nil {
+		rv := ruleViewOf(c)
+		path := "checks." + id + ".rule"
+		out = append(out,
+			change(path+".type", "checks",
+				fmt.Sprintf("set rule type of check %s", quoteStr(id)),
+				"", quoteStr(rv.typeVal), eff, false),
+			change(path+".classes", "checks",
+				fmt.Sprintf("set rule classes of check %s", quoteStr(id)),
+				"", listStr(rv.classes), eff, false))
+	}
+	return out
+}
+
+func removedCheckFields(id string, c engine.Check, eff Effect) []Change {
+	var out []Change
+	out = append(out, removedCheckClassWeights(id, c, eff)...)
+	if c.LLM != nil {
+		out = append(out, removedLLMChanges(id, c.LLM, eff)...)
+	}
+	if c.Rule != nil {
+		rv := ruleViewOf(c)
+		path := "checks." + id + ".rule"
+		out = append(out,
+			change(path+".type", "checks",
+				fmt.Sprintf("remove rule type of check %s", quoteStr(id)),
+				quoteStr(rv.typeVal), "", eff, false),
+			change(path+".classes", "checks",
+				fmt.Sprintf("remove rule classes of check %s", quoteStr(id)),
+				listStr(rv.classes), "", eff, false))
+	}
+	return out
+}
+
+// addedCheckClassWeights and removedCheckClassWeights expose every per-class
+// weight on a newly added or removed check: the engine counts a check's class
+// weight for that class, not only its base Weight, so hiding it could hide a
+// privileged check behind a summary that only says weight=1.
+func addedCheckClassWeights(id string, c engine.Check, eff Effect) []Change {
+	return checkClassWeightChanges(id, c, true, eff)
+}
+
+func removedCheckClassWeights(id string, c engine.Check, eff Effect) []Change {
+	return checkClassWeightChanges(id, c, false, eff)
+}
+
+func checkClassWeightChanges(id string, c engine.Check, add bool, eff Effect) []Change {
+	if len(c.ClassWeights) == 0 {
+		return nil
+	}
+	var out []Change
+	emit := func(class engine.ChangeClass, weight int, effect Effect, unknown bool) {
+		path := "checks." + id + ".class_weights." + string(class)
+		label := fmt.Sprintf("%s class weight", class)
+		if unknown {
+			label = fmt.Sprintf("unknown class weight %s", quoteStr(string(class)))
+		}
+		before, after := "", intStr(int64(weight))
+		summary := fmt.Sprintf("set %s of check %s", label, quoteStr(id))
+		if !add {
+			summary = fmt.Sprintf("remove %s of check %s", label, quoteStr(id))
+			before, after = intStr(int64(weight)), ""
+		}
+		out = append(out, change(path, "checks", summary, before, after, effect, false))
+	}
+	for _, class := range changeClasses() {
+		if weight, ok := c.ClassWeights[class]; ok {
+			emit(class, weight, eff, false)
+		}
+	}
+	var extra []engine.ChangeClass
+	for class := range c.ClassWeights {
+		if !validClass(class) {
+			extra = append(extra, class)
+		}
+	}
+	sort.Slice(extra, func(i, j int) bool { return string(extra[i]) < string(extra[j]) })
+	for _, class := range extra {
+		weight, ok := c.ClassWeights[class]
+		if !ok {
+			continue
+		}
+		// Unknown class keys fail closed regardless of the check's effect.
+		emit(class, weight, EffectLoosening, true)
+	}
+	return out
+}
+
+func addedLLMChanges(id string, l *engine.LLMCheck, eff Effect) []Change {
+	path := "checks." + id + ".llm"
+	var out []Change
+	add := func(field, label, after string) {
+		out = append(out, change(path+"."+field, "checks",
+			fmt.Sprintf("set %s of check %s", label, quoteStr(id)),
+			"", after, eff, false))
+	}
+	add("prompt", "prompt", quoteStr(l.Prompt))
+	add("model", "model ref", quoteStr(l.Model))
+	add("max_input_bytes", "max input bytes", intStr(l.MaxInputBytes))
+	add("max_output_tokens", "max output tokens", intStr(int64(l.MaxOutputTokens)))
+	add("max_cost_micros", "max cost micros", intStr(l.MaxCostMicros))
+	add("timeout_seconds", "timeout seconds", intStr(int64(l.TimeoutSeconds)))
+	add("rate_limit.runs", "rate limit runs", intStr(int64(l.RateLimit.Runs)))
+	add("rate_limit.window_seconds", "rate limit window", intStr(int64(l.RateLimit.WindowSeconds)))
+	add("spend_cap.micros", "spend cap micros", intStr(l.SpendCap.Micros))
+	add("spend_cap.window_seconds", "spend cap window", intStr(int64(l.SpendCap.WindowSeconds)))
+	add("fallback", "fallback", boolStr(l.Fallback))
+	return out
+}
+
+func removedLLMChanges(id string, l *engine.LLMCheck, eff Effect) []Change {
+	path := "checks." + id + ".llm"
+	var out []Change
+	rem := func(field, label, before string) {
+		out = append(out, change(path+"."+field, "checks",
+			fmt.Sprintf("remove %s of check %s", label, quoteStr(id)),
+			before, "", eff, false))
+	}
+	rem("prompt", "prompt", quoteStr(l.Prompt))
+	rem("model", "model ref", quoteStr(l.Model))
+	rem("max_input_bytes", "max input bytes", intStr(l.MaxInputBytes))
+	rem("max_output_tokens", "max output tokens", intStr(int64(l.MaxOutputTokens)))
+	rem("max_cost_micros", "max cost micros", intStr(l.MaxCostMicros))
+	rem("timeout_seconds", "timeout seconds", intStr(int64(l.TimeoutSeconds)))
+	rem("rate_limit.runs", "rate limit runs", intStr(int64(l.RateLimit.Runs)))
+	rem("rate_limit.window_seconds", "rate limit window", intStr(int64(l.RateLimit.WindowSeconds)))
+	rem("spend_cap.micros", "spend cap micros", intStr(l.SpendCap.Micros))
+	rem("spend_cap.window_seconds", "spend cap window", intStr(int64(l.SpendCap.WindowSeconds)))
+	rem("fallback", "fallback", boolStr(l.Fallback))
 	return out
 }
 
@@ -336,12 +479,19 @@ func compareCheckLLM(next engine.Policy, id string, bc, nc engine.Check, newDest
 	}
 	if (bc.LLM == nil) != (nc.LLM == nil) {
 		before, after := "null", "present"
+		var out []Change
 		if bc.LLM != nil {
 			before, after = "present", "null"
 		}
-		return []Change{change(path, "checks",
+		out = append(out, change(path, "checks",
 			fmt.Sprintf("change llm config of check %s", quoteStr(id)),
-			before, after, EffectLoosening, false)}
+			before, after, EffectLoosening, false))
+		if nc.LLM != nil {
+			out = append(out, addedLLMChanges(id, nc.LLM, EffectLoosening)...)
+		} else {
+			out = append(out, removedLLMChanges(id, bc.LLM, EffectLoosening)...)
+		}
+		return out
 	}
 	b, n := bc.LLM, nc.LLM
 	var out []Change

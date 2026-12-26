@@ -13,6 +13,7 @@ import {
   type PRDetail,
   type PRSummary,
   type Proposal,
+  type ProposalPolicy,
   type ProposalSummary,
   type ReleaseRequest,
   type Session,
@@ -575,6 +576,20 @@ export async function loadProposal(
     });
   } catch (error) {
     throw toFlowError(error, "Could not load this proposal.");
+  }
+}
+
+/** Loads the verified full base and proposed policies for a policy.change proposal. */
+export async function loadProposalPolicy(
+  proposalId: string,
+  deps: { client: ApiClient },
+): Promise<ProposalPolicy> {
+  try {
+    return await deps.client.get("/proposals/{proposal_id}/policy", {
+      params: { proposal_id: proposalId },
+    });
+  } catch (error) {
+    throw toFlowError(error, "Could not load the full policy text for this proposal.");
   }
 }
 

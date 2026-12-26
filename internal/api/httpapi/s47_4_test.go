@@ -93,12 +93,13 @@ func TestS_47_4_NoScopedTokenCanReleaseApproveEnrollOrChangeSettings(t *testing.
 		"CreateProposal":         {http.MethodPost, "/v1/proposals"},
 		"ListProposals":          {http.MethodGet, "/v1/proposals"},
 		"GetProposal":            {http.MethodGet, "/v1/proposals/" + proposalID},
+		"GetProposalPolicy":      {http.MethodGet, "/v1/proposals/" + proposalID + "/policy"},
 		"ApproveProposal":        {http.MethodPost, "/v1/proposals/" + proposalID + "/approve"},
 	}
 
 	table := api.OperationScopes()
-	if len(table) != 26 || len(requests) != 26 {
-		t.Fatalf("credential table=%d, request table=%d, want 26", len(table), len(requests))
+	if len(table) != 27 || len(requests) != 27 {
+		t.Fatalf("credential table=%d, request table=%d, want 27", len(table), len(requests))
 	}
 	for name, op := range table {
 		req, ok := requests[name]
@@ -121,7 +122,7 @@ func TestS_47_4_NoScopedTokenCanReleaseApproveEnrollOrChangeSettings(t *testing.
 					switch op.ID {
 					case "createReleaseRequest", "createProposal":
 						return http.StatusBadRequest
-					case "getReleaseRequest", "getProposal":
+					case "getReleaseRequest", "getProposal", "getProposalPolicy":
 						return http.StatusNotFound
 					case "runDoctor":
 						return http.StatusInternalServerError

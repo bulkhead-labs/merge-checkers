@@ -267,7 +267,7 @@ repo public instead is the person's own choice, and it can't be undone.
 | PR detail | Each check's reasoning, evidence tied to diff lines, the model, the cost, the policy version |
 | Holds | Held PRs, release history with who and why, merge freeze (v0.2) |
 | Release confirmation | Exact signed action fields, digest, display text, quorum, approvals; sign with a fresh assertion |
-| Proposal approval | Exact signed action fields, digest, display text, quorum, approvals and delay; sign with a fresh assertion |
+| Proposal approval | What changes in plain language (loosening and new-destination callouts, full old and new prompts, rule fields, class weights and shortened values, including newly added checks, and full old/new policies whenever rule changes or any omitted change need them), then the exact signed action fields, digest, display text, quorum, approvals and delay; sign with a fresh assertion. The diff informs and never blocks approval; nothing waits by default |
 | Policy | Checks, prompts, models, weights, change classes, clocks; edits become key-approved proposals |
 | Posture | What is gated and what isn't, which vendors each check runs on, drift |
 | Audit | The event log, with its hash chain checked |

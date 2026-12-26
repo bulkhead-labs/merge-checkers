@@ -193,6 +193,7 @@ func TestS_55_2_SessionReadsStartsPrivilegedRefusalAndBothCredentials(t *testing
 			"CreateProposal":         {http.MethodPost, "/v1/proposals"},
 			"ListProposals":          {http.MethodGet, "/v1/proposals"},
 			"GetProposal":            {http.MethodGet, "/v1/proposals/" + proposalID},
+			"GetProposalPolicy":      {http.MethodGet, "/v1/proposals/" + proposalID + "/policy"},
 			"ApproveProposal":        {http.MethodPost, "/v1/proposals/" + proposalID + "/approve"},
 		}
 		if len(requests) != len(table) {

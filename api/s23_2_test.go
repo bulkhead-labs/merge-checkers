@@ -76,6 +76,7 @@ func TestS_23_2_OnlyTheDesignNamedEventStreamExists(t *testing.T) {
 		"createProposal":         {"post", "/proposals"},
 		"listProposals":          {"get", "/proposals"},
 		"getProposal":            {"get", "/proposals/{proposal_id}"},
+		"getProposalPolicy":      {"get", "/proposals/{proposal_id}/policy"},
 		"approveProposal":        {"post", "/proposals/{proposal_id}/approve"},
 	}
 	if len(ops) != len(want) {

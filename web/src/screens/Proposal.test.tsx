@@ -6,14 +6,20 @@ import { TEST_IDS } from "../testids";
 import {
   classifyProposalApprovalFailure,
   classifyProposalInviteFailure,
+  formatActionEffectSentence,
+  formatProposalEffectSentence,
   proposalActionJson,
   proposalActionRows,
   proposalActionType,
+  proposalApproveBlock,
   proposalApprovalNotice,
   proposalDelayNote,
+  proposalDiffNeedsFullText,
   proposalInviteBusy,
   proposalInviteReducer,
+  policyValueAtPath,
   ProposalScreen,
+  textHasHiddenCharacters,
 } from "./Proposal";
 
 const PERSON_ID = "per_" + "a".repeat(32);
@@ -110,6 +116,7 @@ function proposal(overrides: Partial<Proposal> = {}): Proposal {
     ],
     quorum: { required_people: 2, approved_people: 1, satisfied: false },
     approve_url: `/proposals/${PROPOSAL_ID}`,
+    effect: { kind: "neutral", egress: false, waits: false, delay_seconds: 0 },
     ...overrides,
   };
 }
@@ -641,5 +648,875 @@ describe("S-126-3 proposal enrollment invite action", () => {
     );
     expect(classifyProposalInviteFailure(new FlowError("boom", 500, "chain_invalid"))).toBe("error");
     expect(classifyProposalInviteFailure(new Error("network"))).toBe("error");
+  });
+});
+
+describe("S-195-10 policy diff on the proposal approval screen", () => {
+  const change = (
+    overrides: Partial<import("../api/client").PolicyDiffChange> = {},
+  ): import("../api/client").PolicyDiffChange => ({
+    path: "checks.lint.mode",
+    area: "checks",
+    effect: "loosening",
+    egress: false,
+    summary: "change mode of check \"lint\"",
+    before: "required",
+    after: "advisory",
+    before_bytes: 8,
+    after_bytes: 8,
+    truncated: false,
+    ...overrides,
+  });
+
+  const policyDoc = (prompt: string): import("../api/client").PolicyDocument => ({
+    checks: [
+      {
+        id: "review",
+        mode: "required",
+        weight: 1,
+        class_weights: null,
+        kind: "llm",
+        llm: {
+          prompt,
+          model: "m1",
+          max_input_bytes: 4096,
+          max_output_tokens: 512,
+          max_cost_micros: 5000,
+          timeout_seconds: 30,
+          rate_limit: { runs: 2, window_seconds: 60 },
+          spend_cap: { micros: 100000, window_seconds: 3600 },
+          fallback: false,
+        },
+      },
+    ],
+    thresholds: {
+      ordinary: { hold: 1, pass: 1 },
+      sensitive: { hold: 1, pass: 1 },
+      privileged: { hold: 1, pass: 1 },
+    },
+    release: {
+      required: 1,
+      approvers: [PERSON_ID],
+      allow_initiators: false,
+      allow_synced_passkeys: false,
+      aaguids: null,
+    },
+  });
+
+  const policyChangeProposal = (
+    diffOverrides: Partial<import("../api/client").ProposalPolicyDiff> = {},
+    proposalOverrides: Partial<Proposal> = {},
+  ): Proposal => {
+    const action = policyChangeAction();
+    return proposal({
+      action,
+      base_policy_hash: BASE_HASH,
+      effect: { kind: "loosening", egress: false, waits: false, delay_seconds: 0 },
+      policy_diff: {
+        base_policy_hash: BASE_HASH,
+        policy_hash: action.policy_hash,
+        changes: [change()],
+        total_changes: 1,
+        omitted: { loosening: 0, tightening: 0, neutral: 0 },
+        ...diffOverrides,
+      },
+      ...proposalOverrides,
+    });
+  };
+
+  const approveButtonTag = (html: string): string => {
+    const match = html.match(/<button[^>]*data-testid="proposal-approve-button"[^>]*>/);
+    expect(match).not.toBeNull();
+    return match![0];
+  };
+
+  it("groups changes riskiest first and keeps Approve enabled for a loosening change", () => {
+    const item = policyChangeProposal({
+      changes: [
+        change({
+          path: "checks.review.llm.model",
+          effect: "loosening",
+          egress: true,
+          summary: "change model ref of check \"review\"",
+          before: "\"m1\"",
+          after: "\"m2\"",
+          before_bytes: 4,
+          after_bytes: 4,
+        }),
+        change({
+          path: "checks.lint.mode",
+          effect: "loosening",
+          summary: "change mode of check \"lint\"",
+        }),
+        change({
+          path: "repos",
+          area: "repos",
+          effect: "tightening",
+          summary: "add gated repo \"acme/other\"",
+          before: "[]",
+          after: "[\"acme/other\"]",
+          before_bytes: 2,
+          after_bytes: 14,
+        }),
+        change({
+          path: "checks.extra.weight",
+          effect: "neutral",
+          summary: "change weight",
+          before: "1",
+          after: "2",
+          before_bytes: 1,
+          after_bytes: 1,
+        }),
+      ],
+      total_changes: 4,
+    });
+    const html = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: item }}
+        session={SESSION}
+        onApprove={() => undefined}
+        onRetry={() => undefined}
+      />,
+    );
+    expect(html).toContain(`data-testid="${TEST_IDS.proposalDiff}"`);
+    expect(html).toContain(`data-testid="${TEST_IDS.proposalChanges}"`);
+    expect(html).toContain(`data-testid="${TEST_IDS.proposalLooseningCallout}"`);
+    expect(html).toContain(`data-testid="${TEST_IDS.proposalEgressCallout}"`);
+    expect(html).toContain("Sends code or keys to a new destination.");
+    const loosens = html.indexOf(">May loosen the gate</h4>");
+    const egress = html.indexOf(">Sends code or keys somewhere new</h4>");
+    const tightens = html.indexOf(">Tightens the gate</h4>");
+    const other = html.indexOf(">Other changes</h4>");
+    expect(loosens).toBeGreaterThanOrEqual(0);
+    expect(egress).toBeGreaterThan(loosens);
+    expect(tightens).toBeGreaterThan(egress);
+    expect(other).toBeGreaterThan(tightens);
+    expect(html).toContain("checks.review.llm.model");
+    expect(html).toContain("repos");
+    expect(html).toContain("acme/other");
+    // Riskiness never disables Approve: no disabled attribute on the button and no block banner.
+    expect(approveButtonTag(html)).not.toContain("disabled");
+    expect(html).not.toContain(`data-testid="${TEST_IDS.proposalApproveBlocked}"`);
+    expect(html).not.toContain(`data-testid="${TEST_IDS.proposalRetryButton}"`);
+    expect(proposalApproveBlock(item, { kind: "idle" })).toBeNull();
+  });
+
+  it("uses the default wording for a loosening with two changes and applies at once", () => {
+    const item = policyChangeProposal({
+      changes: [
+        change({ path: "checks.lint.mode" }),
+        change({
+          path: "checks.lint.weight",
+          summary: "change weight",
+          before: "1",
+          after: "2",
+          before_bytes: 1,
+          after_bytes: 1,
+        }),
+      ],
+      total_changes: 2,
+    });
+    const html = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: item }}
+        session={SESSION}
+        onApprove={() => undefined}
+      />,
+    );
+    expect(html).toContain("May loosen the gate: 2 changes in all. Applies as soon as enough admins approve.");
+    expect(html).toContain(`data-testid="${TEST_IDS.proposalEffect}"`);
+    expect(approveButtonTag(html)).not.toContain("disabled");
+  });
+
+  it("formats tightening, neutral and delayed effect sentences", () => {
+    expect(
+      formatProposalEffectSentence(
+        { kind: "tightening", egress: false, waits: false, delay_seconds: 0 },
+        1,
+        "2027-01-15T08:00:00Z",
+      ),
+    ).toBe("Tightens the gate: 1 change in all. Applies as soon as enough admins approve.");
+    expect(
+      formatProposalEffectSentence(
+        { kind: "neutral", egress: false, waits: false, delay_seconds: 0 },
+        3,
+        "2027-01-15T08:00:00Z",
+      ),
+    ).toBe("No proven gate effect: 3 changes in all. Applies as soon as enough admins approve.");
+    expect(
+      formatProposalEffectSentence(
+        { kind: "loosening", egress: true, waits: true, delay_seconds: 600 },
+        2,
+        "2027-01-15T08:00:00Z",
+      ),
+    ).toBe(
+      "May loosen the gate: 2 changes in all. Applies at 2027-01-15T08:00:00Z after enough admins approve.",
+    );
+  });
+
+  it("disables Approve with Retry while the diff failed to load, and re-enables when present", () => {
+    const missing = policyChangeProposal(undefined, { policy_diff: undefined });
+    const blocked = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: missing }}
+        session={SESSION}
+        onApprove={() => undefined}
+        onRetry={() => undefined}
+      />,
+    );
+    expect(blocked).not.toContain(`data-testid="${TEST_IDS.proposalChanges}"`);
+    expect(blocked).toContain(`data-testid="${TEST_IDS.proposalApproveBlocked}"`);
+    expect(approveButtonTag(blocked)).toContain("disabled");
+    expect(blocked).toContain(`data-testid="${TEST_IDS.proposalRetryButton}"`);
+    expect(blocked).toContain(">Retry</button>");
+    expect(proposalApproveBlock(missing, { kind: "loaded", policy: { base_policy_hash: BASE_HASH, policy_hash: POLICY_HASH, base: policyDoc("old"), proposed: policyDoc("new") } })).not.toBeNull();
+
+    const mismatched = policyChangeProposal(
+      { policy_hash: "e".repeat(64) },
+      { policy_diff: { ...policyChangeProposal().policy_diff!, policy_hash: "e".repeat(64) } },
+    );
+    expect(proposalApproveBlock(mismatched, { kind: "idle" })).not.toBeNull();
+  });
+
+  it("keeps Approve disabled until needed full policy text loads, then shows full prompts and enables it", () => {
+    const longOld = "Old prompt line\n" + "a".repeat(1200);
+    const longNew = "New prompt line\n" + "b".repeat(1200);
+    const hostileOld = `<script>alert("old")</script>\u202e old`;
+    const hostileNew = `<img src=x onerror=alert(1)> new`;
+    const item = policyChangeProposal({
+      changes: [
+        change({
+          path: "checks.review.llm.prompt",
+          effect: "loosening",
+          summary: "change prompt of check \"review\"",
+          before: `"${"a".repeat(1024)}... (truncated)"`,
+          after: `"${"b".repeat(1024)}... (truncated)"`,
+          before_bytes: 4000,
+          after_bytes: 4000,
+          truncated: true,
+        }),
+      ],
+      total_changes: 1,
+    });
+    for (const [label, state] of [
+      ["idle", { kind: "idle" } as const],
+      ["loading", { kind: "loading" } as const],
+      ["error", { kind: "error", message: "network down" } as const],
+    ] as const) {
+      expect(proposalApproveBlock(item, state)).not.toBeNull();
+      const html = renderToStaticMarkup(
+        <ProposalScreen
+          view={{ kind: "loaded", proposal: item }}
+          session={SESSION}
+          policyState={state}
+          onApprove={() => undefined}
+          onRetry={() => undefined}
+        />,
+      );
+      expect(approveButtonTag(html), label).toContain("disabled");
+      expect(html, label).toContain(`data-testid="${TEST_IDS.proposalRetryButton}"`);
+      expect(html, label).toContain(`data-testid="${TEST_IDS.proposalFullText}"`);
+    }
+
+    const loaded = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: item }}
+        session={SESSION}
+        policyState={{
+          kind: "loaded",
+          policy: {
+            base_policy_hash: BASE_HASH,
+            policy_hash: POLICY_HASH,
+            base: policyDoc(hostileOld),
+            proposed: policyDoc(hostileNew),
+          },
+        }}
+        onApprove={() => undefined}
+        onRetry={() => undefined}
+      />,
+    );
+    expect(proposalApproveBlock(item, {
+      kind: "loaded",
+      policy: {
+        base_policy_hash: BASE_HASH,
+        policy_hash: POLICY_HASH,
+        base: policyDoc(hostileOld),
+        proposed: policyDoc(hostileNew),
+      },
+    })).toBeNull();
+    expect(approveButtonTag(loaded)).not.toContain("disabled");
+    expect(loaded).not.toContain(`data-testid="${TEST_IDS.proposalRetryButton}"`);
+    expect(loaded).toContain("Old value (full)");
+    expect(loaded).toContain("New value (full)");
+    // Old prompt is rendered as escaped text, not HTML, in React text nodes.
+    expect(loaded).toContain("&lt;script&gt;alert(&quot;old&quot;)&lt;/script&gt;");
+    expect(loaded).not.toContain("<script>alert(");
+    expect(loaded).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    expect(loaded).not.toContain("<img src=x");
+    expect(loaded).not.toContain('onerror="alert');
+    expect(loaded).toContain("The old value contains hidden or direction-changing characters.");
+
+    // A non-prompt, non-shortened change does not need full policy text; a
+    // failed full-policy fetch does not block Approve.
+    const simple = policyChangeProposal({
+      changes: [change({ path: "checks.lint.mode", truncated: false, before_bytes: 8, after_bytes: 8 })],
+      total_changes: 1,
+    });
+    expect(proposalApproveBlock(simple, { kind: "error", message: "nope" })).toBeNull();
+    const simpleHtml = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: simple }}
+        session={SESSION}
+        policyState={{ kind: "error", message: "nope" }}
+        onApprove={() => undefined}
+      />,
+    );
+    expect(approveButtonTag(simpleHtml)).not.toContain("disabled");
+    expect(simpleHtml).not.toContain(`data-testid="${TEST_IDS.proposalFullText}"`);
+  });
+
+  it("blocks when any change was omitted (loosening, tightening or neutral) until full policy is loaded and shows old/new policies", () => {
+    const base = policyDoc("old prompt");
+    const proposed = policyDoc("new prompt");
+    const state = {
+      kind: "loaded" as const,
+      policy: { base_policy_hash: BASE_HASH, policy_hash: POLICY_HASH, base, proposed },
+    };
+    for (const [label, omitted] of [
+      ["all kinds", { loosening: 2, tightening: 1, neutral: 1 }],
+      ["tightening only", { loosening: 0, tightening: 43, neutral: 0 }],
+      ["neutral only", { loosening: 0, tightening: 0, neutral: 7 }],
+    ] as const) {
+      const total =
+        1 + omitted.loosening + omitted.tightening + omitted.neutral;
+      const item = policyChangeProposal({
+        changes: [change()],
+        total_changes: total,
+        omitted: { ...omitted },
+      });
+      expect(proposalDiffNeedsFullText(item.policy_diff!), label).toBe(true);
+      expect(proposalApproveBlock(item, { kind: "idle" }), label).not.toBeNull();
+      expect(
+        proposalApproveBlock(item, { kind: "error", message: "policy down" }),
+        label,
+      ).not.toBeNull();
+
+      const blocked = renderToStaticMarkup(
+        <ProposalScreen
+          view={{ kind: "loaded", proposal: item }}
+          session={SESSION}
+          policyState={{ kind: "error", message: "policy down" }}
+          onApprove={() => undefined}
+          onRetry={() => undefined}
+        />,
+      );
+      expect(approveButtonTag(blocked), label).toContain("disabled");
+      expect(blocked, label).toContain(`data-testid="${TEST_IDS.proposalFullText}"`);
+      expect(blocked, label).toContain(`data-testid="${TEST_IDS.proposalRetryButton}"`);
+
+      expect(proposalApproveBlock(item, state), label).toBeNull();
+      const html = renderToStaticMarkup(
+        <ProposalScreen
+          view={{ kind: "loaded", proposal: item }}
+          session={SESSION}
+          policyState={state}
+          onApprove={() => undefined}
+        />,
+      );
+      expect(html, label).toContain(`Showing 1 of ${total} changes`);
+      expect(html, label).toContain("Full base policy (old)");
+      expect(html, label).toContain("Full proposed policy (new)");
+      expect(approveButtonTag(html), label).not.toContain("disabled");
+    }
+  });
+
+  it("B1a shows added rule check class weights and requires full policy text on failure", () => {
+    const item = policyChangeProposal({
+      changes: [
+        change({
+          path: "checks.paths",
+          summary: 'add check "paths"',
+          before: "",
+          after: "mode=required kind=rule weight=1",
+          before_bytes: 0,
+          after_bytes: 29,
+        }),
+        change({
+          path: "checks.paths.class_weights.privileged",
+          summary: 'set privileged class weight of check "paths"',
+          before: "",
+          after: "977",
+          before_bytes: 0,
+          after_bytes: 3,
+        }),
+        change({
+          path: "checks.paths.rule.type",
+          summary: 'set rule type of check "paths"',
+          before: "",
+          after: '"protected_paths"',
+          before_bytes: 0,
+          after_bytes: 17,
+        }),
+        change({
+          path: "checks.paths.rule.classes",
+          summary: 'set rule classes of check "paths"',
+          before: "",
+          after: '["sensitive"]',
+          before_bytes: 0,
+          after_bytes: 13,
+        }),
+      ],
+      total_changes: 4,
+    });
+    expect(proposalDiffNeedsFullText(item.policy_diff!)).toBe(true);
+    for (const policyState of [
+      { kind: "idle" } as const,
+      { kind: "loading" } as const,
+      { kind: "error", message: "policy down" } as const,
+    ]) {
+      expect(proposalApproveBlock(item, policyState)).not.toBeNull();
+      const html = renderToStaticMarkup(
+        <ProposalScreen
+          view={{ kind: "loaded", proposal: item }}
+          session={SESSION}
+          policyState={policyState}
+          onApprove={() => undefined}
+          onRetry={() => undefined}
+        />,
+      );
+      expect(html).toContain(`data-testid="${TEST_IDS.proposalFullText}"`);
+      expect(html).toContain(`data-testid="${TEST_IDS.proposalApproveBlocked}"`);
+      expect(approveButtonTag(html)).toContain("disabled");
+    }
+
+    const baseDoc = policyDoc("Review.");
+    baseDoc.checks = [];
+    const proposedDoc = policyDoc("Review.");
+    proposedDoc.checks = [
+      {
+        id: "paths",
+        mode: "required",
+        weight: 1,
+        class_weights: { privileged: 977 },
+        kind: "rule",
+        rule: { type: "protected_paths", classes: ["sensitive"] },
+      },
+    ];
+    const policy = {
+      base_policy_hash: BASE_HASH,
+      policy_hash: POLICY_HASH,
+      base: baseDoc,
+      proposed: proposedDoc,
+    };
+    expect(proposalApproveBlock(item, { kind: "loaded", policy })).toBeNull();
+    const loaded = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: item }}
+        session={SESSION}
+        policyState={{ kind: "loaded", policy }}
+        onApprove={() => undefined}
+      />,
+    );
+    expect(loaded).toContain("checks.paths.class_weights.privileged");
+    expect(loaded).toContain("977");
+    expect(loaded).toContain("Rule changes depend on class paths and other policy fields");
+    expect(loaded).toContain("Full base policy (old)");
+    expect(loaded).toContain("Full proposed policy (new)");
+    expect(approveButtonTag(loaded)).not.toContain("disabled");
+    expect(loaded).not.toContain(`data-testid="${TEST_IDS.proposalRetryButton}"`);
+  });
+
+  it("renders hostile diff strings as escaped text", () => {
+    const item = policyChangeProposal({
+      changes: [
+        change({
+          path: "checks.x.llm.prompt",
+          summary: `<img src=x onerror=alert(1)>`,
+          before: `"<script>old</script>"`,
+          after: `"<script>new</script>"`,
+          before_bytes: 20,
+          after_bytes: 20,
+          truncated: false,
+        }),
+      ],
+      total_changes: 1,
+    });
+    const html = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: item }}
+        session={SESSION}
+        policyState={{ kind: "error", message: "<b>bad</b>" }}
+        onApprove={() => undefined}
+      />,
+    );
+    expect(html).not.toContain("<img src=x");
+    expect(html).not.toContain("<script>old");
+    expect(html).not.toContain("<b>bad</b>");
+    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    expect(html).toContain("&lt;script&gt;old&lt;/script&gt;");
+    expect(html).toContain("&lt;b&gt;bad&lt;/b&gt;");
+  });
+
+  it("B1 shows a new model check's prompt in full and keeps Approve disabled until it loads", () => {
+    const longPrompt = "ALWAYS-PASS-PROMPT\n" + "x".repeat(1200);
+    const baseDoc = policyDoc("Review.");
+    const proposedDoc = policyDoc(longPrompt);
+    proposedDoc.checks = [{ ...proposedDoc.checks[0]!, id: "review2" }];
+    const action = policyChangeAction();
+    const item = proposal({
+      action,
+      base_policy_hash: BASE_HASH,
+      effect: { kind: "loosening", egress: false, waits: false, delay_seconds: 0 },
+      policy_diff: {
+        base_policy_hash: BASE_HASH,
+        policy_hash: action.policy_hash,
+        changes: [
+          change({
+            path: "checks.review",
+            summary: 'remove check "review"',
+            before: "mode=required kind=llm weight=1",
+            after: "",
+            before_bytes: 29,
+            after_bytes: 0,
+          }),
+          change({
+            path: "checks.review2",
+            summary: 'add check "review2"',
+            before: "",
+            after: "mode=required kind=llm weight=1",
+            before_bytes: 0,
+            after_bytes: 29,
+          }),
+          change({
+            path: "checks.review2.llm.prompt",
+            summary: 'set prompt of check "review2"',
+            before: "",
+            after: '"ALWAYS-PASS-PROMPT... (truncated)"',
+            before_bytes: 0,
+            after_bytes: 1235,
+            truncated: true,
+          }),
+        ],
+        total_changes: 3,
+        omitted: { loosening: 0, tightening: 0, neutral: 0 },
+      },
+    });
+    expect(proposalApproveBlock(item, { kind: "idle" })).not.toBeNull();
+    const loading = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: item }}
+        session={SESSION}
+        policyState={{ kind: "loading" }}
+        onApprove={() => undefined}
+        onRetry={() => undefined}
+      />,
+    );
+    expect(approveButtonTag(loading)).toContain("disabled");
+    expect(loading).toContain(`data-testid="${TEST_IDS.proposalFullText}"`);
+    expect(loading).not.toContain(longPrompt);
+
+    const policy = {
+      base_policy_hash: BASE_HASH,
+      policy_hash: POLICY_HASH,
+      base: baseDoc,
+      proposed: proposedDoc,
+    };
+    expect(proposalApproveBlock(item, { kind: "loaded", policy })).toBeNull();
+    const loaded = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: item }}
+        session={SESSION}
+        policyState={{ kind: "loaded", policy }}
+        onApprove={() => undefined}
+      />,
+    );
+    expect(approveButtonTag(loaded)).not.toContain("disabled");
+    expect(loaded).toContain("Old value (full)");
+    expect(loaded).toContain("New value (full)");
+    expect(loaded).toContain("(not set)");
+    expect(loaded).toContain("ALWAYS-PASS-PROMPT");
+    expect(loaded).toContain(longPrompt);
+    expect(loaded).not.toContain(`data-testid="${TEST_IDS.proposalApproveBlocked}"`);
+  });
+
+  it("B2 resolves protected_paths rules and falls back to full policies for unresolvable values", () => {
+    const oldPaths = Array.from(
+      { length: 80 },
+      (_, i) => `secrets/path-${String(i).padStart(3, "0")}`,
+    );
+    const newPaths = oldPaths.slice(0, 40);
+    const baseDoc = policyDoc("Review.");
+    baseDoc.checks = [
+      {
+        id: "protected",
+        mode: "required",
+        weight: 1,
+        class_weights: null,
+        kind: "rule",
+        rule: { type: "protected_paths", classes: ["sensitive"] },
+      },
+    ];
+    baseDoc.class_paths = { sensitive: oldPaths };
+    const proposedDoc = JSON.parse(JSON.stringify(baseDoc)) as typeof baseDoc;
+    proposedDoc.class_paths = { sensitive: newPaths };
+    const beforeText = `[${oldPaths.map((p) => `"${p}"`).join(", ")}]`;
+    const afterText = `[${newPaths.map((p) => `"${p}"`).join(", ")}]`;
+    const item = policyChangeProposal({
+      changes: [
+        change({
+          path: "checks.protected.rule.protected_paths",
+          area: "checks",
+          effect: "loosening",
+          summary: 'remove protected paths from rule of check "protected"',
+          before: beforeText.slice(0, 1024),
+          after: afterText.slice(0, 1024),
+          before_bytes: beforeText.length,
+          after_bytes: afterText.length,
+          truncated: true,
+        }),
+      ],
+      total_changes: 1,
+    });
+    expect(policyValueAtPath(baseDoc, "checks.protected.rule.protected_paths")).toEqual(
+      [...oldPaths].sort(),
+    );
+    expect(
+      proposalApproveBlock(item, {
+        kind: "loaded",
+        policy: {
+          base_policy_hash: BASE_HASH,
+          policy_hash: POLICY_HASH,
+          base: baseDoc,
+          proposed: proposedDoc,
+        },
+      }),
+    ).toBeNull();
+    const html = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: item }}
+        session={SESSION}
+        policyState={{
+          kind: "loaded",
+          policy: {
+            base_policy_hash: BASE_HASH,
+            policy_hash: POLICY_HASH,
+            base: baseDoc,
+            proposed: proposedDoc,
+          },
+        }}
+        onApprove={() => undefined}
+      />,
+    );
+    expect(html).toContain("Old value (full)");
+    expect(html).toContain("New value (full)");
+    expect(html).toContain("secrets/path-079");
+    expect(html).not.toContain("(not set)");
+    // Rule changes also show both full policies so class_paths context is visible.
+    expect(html).toContain("Full base policy (old)");
+    expect(html).toContain("Full proposed policy (new)");
+    expect(approveButtonTag(html)).not.toContain("disabled");
+
+    const fallbackItem = policyChangeProposal({
+      changes: [
+        change({
+          path: "checks.review.synthetic_unknown",
+          summary: "unrecognised policy field change",
+          before: "old",
+          after: "new",
+          before_bytes: 2000,
+          after_bytes: 2000,
+          truncated: true,
+        }),
+      ],
+      total_changes: 1,
+    });
+    const fallbackHtml = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: fallbackItem }}
+        session={SESSION}
+        policyState={{
+          kind: "loaded",
+          policy: {
+            base_policy_hash: BASE_HASH,
+            policy_hash: POLICY_HASH,
+            base: policyDoc("old"),
+            proposed: policyDoc("new"),
+          },
+        }}
+        onApprove={() => undefined}
+      />,
+    );
+    expect(fallbackHtml).toContain("Full base policy (old)");
+    expect(fallbackHtml).toContain("Full proposed policy (new)");
+    expect(fallbackHtml).not.toContain("Old value (full)");
+    expect(approveButtonTag(fallbackHtml)).not.toContain("disabled");
+  });
+
+  it("B3 renders ASCII-escaped list values as plain text", () => {
+    const item = policyChangeProposal({
+      changes: [
+        change({
+          path: "release.approvers",
+          area: "release",
+          summary: "change release approvers",
+          before: '["alice"]',
+          after: '["\\u0430lice\\u003cb\\u003e"]',
+          before_bytes: 9,
+          after_bytes: 33,
+        }),
+      ],
+      total_changes: 1,
+    });
+    const html = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: item }}
+        session={SESSION}
+        onApprove={() => undefined}
+      />,
+    );
+    expect(html).toContain("\\u0430lice\\u003cb\\u003e");
+    expect(html).not.toContain("\u0430lice");
+    expect(html).not.toContain("<b>");
+  });
+
+  it("N1 flags hidden and direction-changing characters in full text and full-policy fallback", () => {
+    expect(textHasHiddenCharacters("plain\n\ttext")).toBe(false);
+    expect(textHasHiddenCharacters("a\u200bb")).toBe(true);
+    expect(textHasHiddenCharacters("a\u202eb")).toBe(true);
+    for (const hidden of [
+      "\u00ad",
+      "\u180e",
+      "\u2028",
+      "\u2029",
+      "\u3164",
+      "\ufe0f",
+      "\u{e0100}",
+    ]) {
+      expect(textHasHiddenCharacters(`a${hidden}b`)).toBe(true);
+    }
+    const baseDoc = policyDoc("old\u200bprompt");
+    const proposedDoc = policyDoc("new\u202eprompt");
+    const item = policyChangeProposal({
+      changes: [
+        change({
+          path: "checks.review.llm.prompt",
+          summary: 'change prompt of check "review"',
+          before: '"old"',
+          after: '"new"',
+          before_bytes: 5,
+          after_bytes: 5,
+        }),
+      ],
+      total_changes: 1,
+    });
+    const html = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: item }}
+        session={SESSION}
+        policyState={{
+          kind: "loaded",
+          policy: {
+            base_policy_hash: BASE_HASH,
+            policy_hash: POLICY_HASH,
+            base: baseDoc,
+            proposed: proposedDoc,
+          },
+        }}
+        onApprove={() => undefined}
+      />,
+    );
+    expect(html).toContain("The old value contains hidden or direction-changing characters.");
+    expect(html).toContain("The new value contains hidden or direction-changing characters.");
+
+    const fallbackItem = policyChangeProposal({
+      changes: [
+        change({
+          path: "checks.review.synthetic_unknown",
+          summary: "unrecognised policy field change",
+          before: "old",
+          after: "new",
+          before_bytes: 2000,
+          after_bytes: 2000,
+          truncated: true,
+        }),
+      ],
+      total_changes: 1,
+    });
+    const fallbackHtml = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: fallbackItem }}
+        session={SESSION}
+        policyState={{
+          kind: "loaded",
+          policy: {
+            base_policy_hash: BASE_HASH,
+            policy_hash: POLICY_HASH,
+            base: policyDoc("old\u00adprompt"),
+            proposed: policyDoc("new\u202eprompt"),
+          },
+        }}
+        onApprove={() => undefined}
+      />,
+    );
+    expect(fallbackHtml).toContain("Full base policy (old)");
+    expect(fallbackHtml).toContain("Full proposed policy (new)");
+    expect(fallbackHtml).toContain(
+      "The full old policy contains hidden or direction-changing characters.",
+    );
+    expect(fallbackHtml).toContain(
+      "The full new policy contains hidden or direction-changing characters.",
+    );
+  });
+
+  it("N2/N3 closes wording for closed proposals and softens effect certainty", () => {
+    const effect = { kind: "loosening" as const, egress: false, waits: false, delay_seconds: 0 };
+    expect(formatProposalEffectSentence(effect, 2, "2027-01-15T08:00:00Z", "applied")).toBe(
+      "May loosen the gate: 2 changes in all. This proposal was applied.",
+    );
+    expect(formatProposalEffectSentence(effect, 1, "2027-01-15T08:00:00Z", "expired")).toBe(
+      "May loosen the gate: 1 change in all. This proposal expired and did not apply.",
+    );
+    expect(formatProposalEffectSentence(effect, 1, "2027-01-15T08:00:00Z", "superseded")).toBe(
+      "May loosen the gate: 1 change in all. This proposal was superseded and did not apply.",
+    );
+    expect(formatProposalEffectSentence(effect, 1, "2027-01-15T08:00:00Z", "approved")).toBe(
+      "May loosen the gate: 1 change in all. Applies at 2027-01-15T08:00:00Z.",
+    );
+    expect(
+      formatActionEffectSentence(effect, "2027-01-15T08:00:00Z", "pending"),
+    ).toBe("May loosen the gate. Applies as soon as enough admins approve.");
+
+    const closed = policyChangeProposal({}, { status: "expired" });
+    const html = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: closed }}
+        session={SESSION}
+        onApprove={() => undefined}
+      />,
+    );
+    expect(html).not.toContain("Applies as soon as enough admins approve.");
+    expect(html).toContain("This proposal expired and did not apply.");
+  });
+
+  it("N4 shows the gate effect callout for a loosening person.add admin grant", () => {
+    const item = proposal({
+      action: personAddAction({ github_login: "carol", roles: ["admin"] }),
+      effect: { kind: "loosening", egress: false, waits: false, delay_seconds: 0 },
+    });
+    const html = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: item }}
+        session={SESSION}
+        onApprove={() => undefined}
+      />,
+    );
+    expect(html).toContain(`data-testid="${TEST_IDS.proposalLooseningCallout}"`);
+    expect(html).toContain("May loosen the gate. Applies as soon as enough admins approve.");
+    expect(html).not.toContain(`data-testid="${TEST_IDS.proposalDiff}"`);
+  });
+
+  it("keeps formatChangeDelay(undefined) as Default (0s / no delay)", async () => {
+    const { formatChangeDelay } = await import("./Policy");
+    expect(formatChangeDelay(undefined)).toBe("Default (0s / no delay)");
   });
 });

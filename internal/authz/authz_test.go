@@ -128,6 +128,7 @@ func TestS_231_1_FixedPermissionListAndRegistry(t *testing.T) {
 		"getReleaseRequest":    PermissionGateRead,
 		"listProposals":        PermissionGateRead,
 		"getProposal":          PermissionGateRead,
+		"getProposalPolicy":    PermissionGateRead,
 		"createReleaseRequest": PermissionReleaseRequest,
 		"createProposal":       PermissionPolicyPropose,
 		"revokeKey":            PermissionPeoplePropose,

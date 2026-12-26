@@ -21,8 +21,8 @@ import (
 func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 	iface := reflect.TypeOf((*apigen.ServerInterface)(nil)).Elem()
 	table := api.OperationScopes()
-	if iface.NumMethod() != 26 || len(table) != 26 {
-		t.Fatalf("ServerInterface=%d table=%d, want 26", iface.NumMethod(), len(table))
+	if iface.NumMethod() != 27 || len(table) != 27 {
+		t.Fatalf("ServerInterface=%d table=%d, want 27", iface.NumMethod(), len(table))
 	}
 	for i := 0; i < iface.NumMethod(); i++ {
 		name := iface.Method(i).Name
@@ -38,14 +38,14 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 		"CreateEnrollInvite": true, "RedeemEnrollInvite": true, "FinishEnroll": true, "ListKeys": true,
 		"RevokeKey":            true,
 		"CreateReleaseRequest": true, "GetReleaseRequest": true, "ApproveReleaseRequest": true,
-		"CreateProposal": true, "ListProposals": true, "GetProposal": true, "ApproveProposal": true,
+		"CreateProposal": true, "ListProposals": true, "GetProposal": true, "GetProposalPolicy": true, "ApproveProposal": true,
 	}
 	implemented, stubs := 0, 0
 	wantBearer := map[string]api.Scope{
 		"StreamEvents": api.ScopeRead, "ListPRs": api.ScopeRead, "GetPR": api.ScopeRead, "GetPRContent": api.ScopeRead,
 		"GetDecision": api.ScopeRead, "GetPolicy": api.ScopeRead, "ExplainHold": api.ScopeRead, "RunDoctor": api.ScopeRead,
 		"ListKeys": api.ScopeRead, "GetReleaseRequest": api.ScopeRead,
-		"ListProposals": api.ScopeRead, "GetProposal": api.ScopeRead,
+		"ListProposals": api.ScopeRead, "GetProposal": api.ScopeRead, "GetProposalPolicy": api.ScopeRead,
 		"CreateReleaseRequest": api.ScopePropose, "CreateProposal": api.ScopePropose,
 	}
 	fresh := map[string]bool{"ApproveReleaseRequest": true, "ApproveProposal": true}
@@ -100,11 +100,11 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 			t.Errorf("%s must be public or accept session: %+v", name, op)
 		}
 	}
-	if implemented != 26 || stubs != 0 {
-		t.Errorf("implemented=%d stubs=%d, want 26 and 0", implemented, stubs)
+	if implemented != 27 || stubs != 0 {
+		t.Errorf("implemented=%d stubs=%d, want 27 and 0", implemented, stubs)
 	}
-	if len(wantBearer) != 14 || len(fresh) != 2 || publicOps != 6 || sessionOnly != 6 || readOrPropose != 14 {
-		t.Errorf("bearer=%d fresh=%d public=%d sessionOnly=%d readOrPropose=%d, want 14/2/6/6/14",
+	if len(wantBearer) != 15 || len(fresh) != 2 || publicOps != 6 || sessionOnly != 6 || readOrPropose != 15 {
+		t.Errorf("bearer=%d fresh=%d public=%d sessionOnly=%d readOrPropose=%d, want 15/2/6/6/15",
 			len(wantBearer), len(fresh), publicOps, sessionOnly, readOrPropose)
 	}
 
@@ -120,8 +120,8 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 			specByID[op.OperationID] = op
 		}
 	}
-	if len(specByID) != 26 {
-		t.Fatalf("spec operations = %d, want 26", len(specByID))
+	if len(specByID) != 27 {
+		t.Fatalf("spec operations = %d, want 27", len(specByID))
 	}
 	for _, op := range table {
 		spec, ok := specByID[op.ID]
@@ -219,6 +219,13 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 		t.Fatalf("CreateProposal seed: %v", err)
 	}
 	proposalID := prop.ProposalId
+	policyChange := policy
+	policyChange.Release.AllowInitiators = !policyChange.Release.AllowInitiators
+	policyProp, _, err := svc.CreateProposal(ctx, proposeP, proposals.ActionRequest{Type: "policy.change", Policy: &policyChange}, "")
+	if err != nil {
+		t.Fatalf("CreateProposal policy.change seed: %v", err)
+	}
+	policyProposalID := policyProp.ProposalId
 	entries := map[string]struct {
 		read        func(context.Context, api.Principal) error
 		sessionOnly bool
@@ -334,6 +341,12 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 		"GetProposal": {
 			read: func(ctx context.Context, p api.Principal) error {
 				_, err := svc.GetProposal(ctx, p, proposalID)
+				return err
+			},
+		},
+		"GetProposalPolicy": {
+			read: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.GetProposalPolicy(ctx, p, policyProposalID)
 				return err
 			},
 		},
@@ -463,6 +476,10 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 		},
 		"GetProposal": func(ctx context.Context, p api.Principal) error {
 			_, err := svc.GetProposal(ctx, p, proposalID)
+			return err
+		},
+		"GetProposalPolicy": func(ctx context.Context, p api.Principal) error {
+			_, err := svc.GetProposalPolicy(ctx, p, policyProposalID)
 			return err
 		},
 	} {

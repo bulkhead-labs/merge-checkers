@@ -94,6 +94,7 @@ func TestS_36_3_EveryOperationRequiresDeclaredCredential(t *testing.T) {
 		"CreateProposal":         {http.MethodPost, "/v1/proposals", ""},
 		"ListProposals":          {http.MethodGet, "/v1/proposals", ""},
 		"GetProposal":            {http.MethodGet, "/v1/proposals/" + proposalID, ""},
+		"GetProposalPolicy":      {http.MethodGet, "/v1/proposals/" + proposalID + "/policy", ""},
 		"ApproveProposal":        {http.MethodPost, "/v1/proposals/" + proposalID + "/approve", ""},
 	}
 
@@ -129,7 +130,7 @@ func TestS_36_3_EveryOperationRequiresDeclaredCredential(t *testing.T) {
 			switch op.ID {
 			case "createReleaseRequest", "createProposal":
 				return http.StatusBadRequest
-			case "getReleaseRequest", "getProposal":
+			case "getReleaseRequest", "getProposal", "getProposalPolicy":
 				return http.StatusNotFound
 			case "runDoctor":
 				return http.StatusInternalServerError

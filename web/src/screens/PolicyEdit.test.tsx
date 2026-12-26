@@ -113,6 +113,7 @@ function proposal(overrides: Partial<Proposal> = {}): Proposal {
     approvals: [],
     quorum: { required_people: 1, approved_people: 0, satisfied: false },
     approve_url: `/proposals/${PROPOSAL_ID}`,
+    effect: { kind: "loosening", egress: false, waits: false, delay_seconds: 0 },
     ...overrides,
   };
 }

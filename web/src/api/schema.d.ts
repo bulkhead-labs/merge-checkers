@@ -504,6 +504,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/proposals/{proposal_id}/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the full base and proposed policies for a policy.change proposal
+         * @description Returns the verified full base and proposed policy documents tied to a
+         *     policy.change proposal, by their hashes, for the approval screen's full
+         *     prompt and shortened-value text. The policies are compared with the
+         *     signed base_policy_hash and policy_hash, never with the latest policy,
+         *     so an applied proposal always shows the same old and new policy. Only
+         *     policy.change proposals have a proposed policy: other proposal actions,
+         *     unknown ids and other-org ids are 404 not_found. A tampered or mismatched
+         *     fact is 500 chain_invalid.
+         */
+        get: operations["getProposalPolicy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/proposals/{proposal_id}/approve": {
         parameters: {
             query?: never;
@@ -1295,6 +1322,79 @@ export interface components {
         CreateProposalRequest: {
             action: components["schemas"]["ProposalActionRequest"];
         };
+        /**
+         * @description Conservative direction of a policy change or proposal action.
+         * @enum {string}
+         */
+        PolicyEffect: "loosening" | "tightening" | "neutral";
+        /**
+         * @description Server-computed effect of a proposal action against its signed base
+         *     policy. waits and delay_seconds come from the signed applies_at minus
+         *     created_at, not from a live classification, so they stay truthful for
+         *     stored proposals. There is no waiting by default.
+         */
+        ProposalEffect: {
+            kind: components["schemas"]["PolicyEffect"];
+            /** @description True when code or a model key moves to a new destination. */
+            egress: boolean;
+            /** @description True when delay_seconds is greater than zero. */
+            waits: boolean;
+            /**
+             * Format: int64
+             * @description Signed applies_at minus created_at in whole seconds (never negative).
+             */
+            delay_seconds: number;
+        };
+        /** @description One bounded plain-language policy difference, riskiest first. */
+        PolicyDiffChange: {
+            /** @description Setting path, for example checks.review.llm.prompt. */
+            path: string;
+            /** @description Policy area such as checks, weights, models, release, governance, repos or class_paths. */
+            area: string;
+            effect: components["schemas"]["PolicyEffect"];
+            egress: boolean;
+            /** @description Plain-language summary; untrusted values are quoted and ASCII-escaped. */
+            summary: string;
+            /** @description Bounded quoted plain-text old value; truncated when truncated is true. */
+            before: string;
+            /** @description Bounded quoted plain-text new value; truncated when truncated is true. */
+            after: string;
+            /** @description Untruncated byte length of the sanitized old value. */
+            before_bytes: number;
+            /** @description Untruncated byte length of the sanitized new value. */
+            after_bytes: number;
+            /** @description True when before or after was shortened to the 1 KiB value bound. */
+            truncated: boolean;
+        };
+        /** @description Count of changes omitted by the policy diff size limits, by effect. */
+        PolicyDiffOmitted: {
+            loosening: number;
+            tightening: number;
+            neutral: number;
+        };
+        /**
+         * @description Bounded plain-language diff of a policy.change proposal against its
+         *     signed base policy. Changes are ordered loosening with egress,
+         *     loosening, other egress, tightening, neutral, then path. At most 200
+         *     changes and 64 KiB of encoded changes are returned; lower-risk changes
+         *     are dropped first so loosening is dropped last and every dropped change
+         *     is counted in omitted.
+         */
+        ProposalPolicyDiff: {
+            base_policy_hash: string;
+            policy_hash: string;
+            changes: components["schemas"]["PolicyDiffChange"][];
+            /** @description Total changes before size limits were applied. */
+            total_changes: number;
+            omitted: components["schemas"]["PolicyDiffOmitted"];
+        };
+        /** @description Verified full base and proposed policies tied to a policy.change proposal. */
+        ProposalPolicy: {
+            base_policy_hash: string;
+            policy_hash: string;
+            base: components["schemas"]["PolicyDocument"];
+            proposed: components["schemas"]["PolicyDocument"];
+        };
         /** @description A settings or key change proposal awaiting approvals and its delay. */
         Proposal: {
             proposal_id: string;
@@ -1316,6 +1416,9 @@ export interface components {
             quorum: components["schemas"]["QuorumState"];
             /** @description UI approval route; absolute or origin-relative. */
             approve_url: string;
+            effect: components["schemas"]["ProposalEffect"];
+            /** @description Present only for policy.change proposals; omitted for other actions. */
+            policy_diff?: components["schemas"]["ProposalPolicyDiff"];
         };
         ProposalSummary: {
             proposal_id: string;
@@ -1333,6 +1436,7 @@ export interface components {
             status: "pending" | "approved" | "applied" | "expired" | "superseded";
             quorum: components["schemas"]["QuorumState"];
             approve_url: string;
+            effect: components["schemas"]["ProposalEffect"];
         };
         ProposalList: {
             items: components["schemas"]["ProposalSummary"][];
@@ -2161,6 +2265,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getProposalPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The proposal's verified base and proposed policies. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalPolicy"];
                 };
             };
             /** @description A problem+json error response. */

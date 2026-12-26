@@ -116,6 +116,7 @@ function proposalSummary(overrides: Partial<ProposalSummary> = {}): ProposalSumm
     status: "pending",
     quorum: { required_people: 1, approved_people: 0, satisfied: false },
     approve_url: `/proposals/${PROPOSAL_ID}`,
+    effect: { kind: "tightening", egress: false, waits: false, delay_seconds: 0 },
     ...overrides,
   };
 }
@@ -201,7 +202,9 @@ describe("S-125-2 policy read view", () => {
     // Proposals link to the existing /proposals/{id} approval page.
     expect(html).toContain(`href="/proposals/${PROPOSAL_ID}"`);
     expect(html).toContain(`href="/proposals/${PROPOSAL_ID_2}"`);
+    expect(html).toContain("<th scope=\"col\">Effect</th>");
     expect(html).toContain("policy.change");
+    expect(html).toContain("tightening");
     expect(html).toContain("pending");
     expect(html).toContain("applied");
     expect(html).toContain("Load more");
@@ -390,5 +393,26 @@ describe("S-125-2 policy read view", () => {
     expect(formatRequestTtl(undefined)).toBe("Default (3600s / 1h)");
     expect(formatRequestTtl(0)).toBe("Default (3600s / 1h)");
     expect(formatRequestTtl(120)).toBe("120s");
+  });
+});
+
+
+describe("S-195-10 policy proposals effect column", () => {
+  it("renders effect kind and egress in the proposals table", () => {
+    const html = renderToStaticMarkup(
+      <PolicyScreen
+        view={{ kind: "loaded", view: policyView() }}
+        proposals={[
+          proposalSummary({
+            effect: { kind: "loosening", egress: true, waits: false, delay_seconds: 0 },
+          }),
+        ]}
+        proposalsLoading={false}
+        proposalsLoadingMore={false}
+        proposalsError={null}
+      />,
+    );
+    expect(html).toContain("<th scope=\"col\">Effect</th>");
+    expect(html).toContain("loosening (egress)");
   });
 });

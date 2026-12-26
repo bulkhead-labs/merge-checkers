@@ -1040,6 +1040,7 @@ type m2PolicyProposalRequest struct {
 	ChangeDelaySeconds     *int      `json:"change_delay_seconds"`
 	GovernanceAdmins       *[]string `json:"governance_admins"`
 	GovernanceAdminQuorum  *int      `json:"governance_admin_quorum"`
+	PadAdvisoryChecks      int       `json:"pad_advisory_checks"`
 	GitHubLogin            string    `json:"github_login"`
 	Roles                  []string  `json:"roles"`
 }
@@ -1143,6 +1144,25 @@ func (c *m2Controller) handleProposals(w http.ResponseWriter, r *http.Request) {
 		if req.GovernanceAdminQuorum != nil {
 			v := *req.GovernanceAdminQuorum
 			policy.Governance.AdminQuorum = &v
+		}
+		if req.PadAdvisoryChecks > 0 {
+			if req.PadAdvisoryChecks > 100 {
+				c.writeErr(w, http.StatusBadRequest, fmt.Errorf("pad_advisory_checks out of range"))
+				return
+			}
+			for i := 0; i < req.PadAdvisoryChecks; i++ {
+				policy.Checks = append(policy.Checks, engine.Check{
+					ID:           fmt.Sprintf("pad-%03d", i),
+					Mode:         engine.ModeAdvisory,
+					Weight:       1,
+					ClassWeights: map[engine.ChangeClass]int{engine.ClassPrivileged: 977},
+					Kind:         engine.CheckKindRule,
+					Rule: &engine.RuleCheck{
+						Type:    engine.RuleTypeProtectedPaths,
+						Classes: []engine.ChangeClass{engine.ClassPrivileged},
+					},
+				})
+			}
 		}
 		if err := engine.ValidatePolicy(policy); err != nil {
 			c.writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid policy: %w", err))

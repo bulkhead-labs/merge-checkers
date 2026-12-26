@@ -82,6 +82,13 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 		t.Fatalf("CreateProposal seed: %v", err)
 	}
 	proposalID := prop.ProposalId
+	policyChange := s195ClonePolicy(t, policy)
+	policyChange.Release.AllowInitiators = !policyChange.Release.AllowInitiators
+	policyProp, _, err := svc.CreateProposal(ctx, proposeP, proposals.ActionRequest{Type: "policy.change", Policy: &policyChange}, "")
+	if err != nil {
+		t.Fatalf("CreateProposal policy.change seed: %v", err)
+	}
+	policyProposalID := policyProp.ProposalId
 	entries := map[string]struct {
 		call        func(context.Context, api.Principal) error
 		sessionOnly bool
@@ -200,6 +207,12 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 				return err
 			},
 		},
+		"GetProposalPolicy": {
+			call: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.GetProposalPolicy(ctx, p, policyProposalID)
+				return err
+			},
+		},
 		"ApproveProposal": {
 			sessionOnly: true,
 			sessionErr:  api.ErrInvalidParameter,
@@ -305,7 +318,7 @@ func TestS_36_3_StaticReadOnlySurface(t *testing.T) {
 
 	forbidden := regexp.MustCompile(`(?i)(token|setting)`)
 	rt := reflect.TypeOf(&api.Service{})
-	if rt.NumMethod() != 21 {
+	if rt.NumMethod() != 22 {
 		t.Errorf("Service has %d exported methods, want reads/sessions/keys/policy plus release requests, proposals, enrollment invites, explain_hold and run_doctor", rt.NumMethod())
 	}
 	for i := 0; i < rt.NumMethod(); i++ {
@@ -335,6 +348,7 @@ func TestS_36_3_StaticReadOnlySurface(t *testing.T) {
 		"GetReleaseRequest":    api.ScopeRead,
 		"ListProposals":        api.ScopeRead,
 		"GetProposal":          api.ScopeRead,
+		"GetProposalPolicy":    api.ScopeRead,
 		"CreateReleaseRequest": api.ScopePropose,
 		"CreateProposal":       api.ScopePropose,
 	}

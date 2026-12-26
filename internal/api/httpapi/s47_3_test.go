@@ -110,13 +110,14 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 		"CreateProposal":         {http.MethodPost, "/v1/proposals", ""},
 		"ListProposals":          {http.MethodGet, "/v1/proposals", ""},
 		"GetProposal":            {http.MethodGet, "/v1/proposals/" + proposalID, ""},
+		"GetProposalPolicy":      {http.MethodGet, "/v1/proposals/" + proposalID + "/policy", ""},
 		"ApproveProposal":        {http.MethodPost, "/v1/proposals/" + proposalID + "/approve", ""},
 	}
 
 	iface := reflect.TypeOf((*apigen.ServerInterface)(nil)).Elem()
 	table := api.OperationScopes()
-	if iface.NumMethod() != 26 || len(table) != 26 || len(requests) != 26 {
-		t.Fatalf("ServerInterface=%d, credential table=%d, request table=%d; want 26 each", iface.NumMethod(), len(table), len(requests))
+	if iface.NumMethod() != 27 || len(table) != 27 || len(requests) != 27 {
+		t.Fatalf("ServerInterface=%d, credential table=%d, request table=%d; want 27 each", iface.NumMethod(), len(table), len(requests))
 	}
 	for i := 0; i < iface.NumMethod(); i++ {
 		name := iface.Method(i).Name
@@ -229,7 +230,7 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 					return
 				}
 				sresp.Body.Close()
-			case op.ID == "getReleaseRequest" || op.ID == "getProposal":
+			case op.ID == "getReleaseRequest" || op.ID == "getProposal" || op.ID == "getProposalPolicy":
 				checkProblem(t, do(req.method, req.path, readToken, ""), http.StatusNotFound, apigen.ProblemCodeNotFound)
 				checkProblem(t, do(req.method, req.path, proposeToken, ""), http.StatusNotFound, apigen.ProblemCodeNotFound)
 				sresp := doSession(req.method, req.path, req.accept)

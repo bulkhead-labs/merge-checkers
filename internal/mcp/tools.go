@@ -526,13 +526,14 @@ func runGetPolicy(ctx context.Context, svc *api.Service, p api.Principal, raw js
 // ---- propose_change ----
 
 type proposalSmall struct {
-	ProposalID     string `json:"proposal_id"`
-	Status         string `json:"status"`
-	Digest         string `json:"digest"`
-	Display        string `json:"display"`
-	ApproveURL     string `json:"approve_url"`
-	BasePolicyHash string `json:"base_policy_hash"`
-	Truncated      bool   `json:"truncated,omitempty"`
+	ProposalID     string                `json:"proposal_id"`
+	Status         string                `json:"status"`
+	Digest         string                `json:"digest"`
+	Display        string                `json:"display"`
+	ApproveURL     string                `json:"approve_url"`
+	BasePolicyHash string                `json:"base_policy_hash"`
+	Effect         apigen.ProposalEffect `json:"effect"`
+	Truncated      bool                  `json:"truncated,omitempty"`
 }
 
 func capDisplay(display string) string {
@@ -556,6 +557,7 @@ func proposalSmallFrom(prop apigen.Proposal, truncated bool) proposalSmall {
 		Display:        capDisplay(prop.Display),
 		ApproveURL:     prop.ApproveUrl,
 		BasePolicyHash: prop.BasePolicyHash,
+		Effect:         prop.Effect,
 		Truncated:      truncated,
 	}
 }

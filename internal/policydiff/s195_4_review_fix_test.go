@@ -2,7 +2,9 @@ package policydiff
 
 import (
 	"context"
+	"fmt"
 	"math/rand/v2"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -438,4 +440,174 @@ func fixedRuleClassPolicyPair(r *rand.Rand, th map[engine.ChangeClass]engine.Thr
 	classesA, classesB := pick(), pick()
 	return buildRuleClassPolicy(baseCP, th, classesA, classesB),
 		buildRuleClassPolicy(nextCP, th, classesA, classesB)
+}
+
+// PR #234 review 6516990196 blocking fixes B1-B3 and ordering/escaping
+// regression coverage.
+func TestS_195_1_PR2ReviewNewCheckAndLLMBlockFields(t *testing.T) {
+	t.Run("added model check emits prompt model and settings", func(t *testing.T) {
+		base := llmBasePolicy(t, engine.ModeRequired)
+		next := clonePolicy(t, base)
+		next.Checks = []engine.Check{llmCheck("review2", engine.ModeRequired, "m1", "ALWAYS-PASS-PROMPT")}
+		next = validPolicy(t, next)
+		diff := Compare(base, next)
+		want := map[string]string{
+			"checks.review2.llm.prompt":                    `"ALWAYS-PASS-PROMPT"`,
+			"checks.review2.llm.model":                     `"m1"`,
+			"checks.review2.llm.max_input_bytes":           "100",
+			"checks.review2.llm.max_output_tokens":         "50",
+			"checks.review2.llm.max_cost_micros":           "1000",
+			"checks.review2.llm.timeout_seconds":           "30",
+			"checks.review2.llm.rate_limit.runs":           "2",
+			"checks.review2.llm.rate_limit.window_seconds": "60",
+			"checks.review2.llm.spend_cap.micros":          "10000",
+			"checks.review2.llm.spend_cap.window_seconds":  "3600",
+			"checks.review2.llm.fallback":                  "false",
+		}
+		for path, after := range want {
+			got, ok := findChange(diff, path, EffectLoosening)
+			if !ok {
+				t.Fatalf("missing added check field %s in %+v", path, diff.Changes)
+			}
+			if got.After != after {
+				t.Errorf("%s after = %q, want %q", path, got.After, after)
+			}
+		}
+		// Removing the old check also exposes its old prompt.
+		oldPrompt, ok := findChange(diff, "checks.review.llm.prompt", EffectLoosening)
+		if !ok || oldPrompt.Before != `"Review this PR."` {
+			t.Fatalf("removed check prompt not exposed: %+v (ok=%v)", oldPrompt, ok)
+		}
+	})
+
+	t.Run("check gaining llm block emits prompt model and settings", func(t *testing.T) {
+		base := llmBasePolicy(t, engine.ModeRequired)
+		base.Checks = []engine.Check{{ID: "review", Mode: engine.ModeRequired, Weight: 1}}
+		base = validPolicy(t, base)
+		next := clonePolicy(t, base)
+		next.Checks = []engine.Check{llmCheck("review", engine.ModeRequired, "m1", "NEW-PROMPT")}
+		next = validPolicy(t, next)
+		diff := Compare(base, next)
+		for path, after := range map[string]string{
+			"checks.review.llm.prompt":   `"NEW-PROMPT"`,
+			"checks.review.llm.model":    `"m1"`,
+			"checks.review.llm.fallback": "false",
+		} {
+			got, ok := findChange(diff, path, EffectLoosening)
+			if !ok {
+				t.Fatalf("missing gained llm field %s in %+v", path, diff.Changes)
+			}
+			if got.After != after {
+				t.Errorf("%s after = %q, want %q", path, got.After, after)
+			}
+		}
+	})
+
+	t.Run("added rule check emits rule type and classes", func(t *testing.T) {
+		th := defaultThresholds(1, 1)
+		base := protectedRulePolicy(t,
+			[]engine.Check{{ID: "review", Mode: engine.ModeRequired, Weight: 1}},
+			map[engine.ChangeClass][]string{engine.ClassSensitive: {"secrets"}}, th)
+		next := protectedRulePolicy(t,
+			[]engine.Check{
+				{ID: "review", Mode: engine.ModeRequired, Weight: 1},
+				protectedRuleCheck("protected2", engine.ClassSensitive),
+			},
+			map[engine.ChangeClass][]string{engine.ClassSensitive: {"secrets"}}, th)
+		diff := Compare(base, next)
+		typ, ok := findChange(diff, "checks.protected2.rule.type", EffectLoosening)
+		if !ok || typ.After != `"protected_paths"` {
+			t.Fatalf("added rule type = %+v ok=%v", typ, ok)
+		}
+		cls, ok := findChange(diff, "checks.protected2.rule.classes", EffectLoosening)
+		if !ok || cls.After != `["sensitive"]` {
+			t.Fatalf("added rule classes = %+v ok=%v", cls, ok)
+		}
+	})
+}
+
+func TestS_195_1_PR2ReviewProtectedPathsShortened(t *testing.T) {
+	oldPaths := make([]string, 80)
+	newPaths := make([]string, 40)
+	for i := range oldPaths {
+		oldPaths[i] = fmt.Sprintf("internal/protected/directory/path-entry-%03d", i)
+	}
+	copy(newPaths, oldPaths[:40])
+	th := defaultThresholds(1, 1)
+	base := protectedRulePolicy(t,
+		[]engine.Check{protectedRuleCheck("protected", engine.ClassSensitive)},
+		map[engine.ChangeClass][]string{engine.ClassSensitive: oldPaths}, th)
+	next := protectedRulePolicy(t,
+		[]engine.Check{protectedRuleCheck("protected", engine.ClassSensitive)},
+		map[engine.ChangeClass][]string{engine.ClassSensitive: newPaths}, th)
+	diff := Compare(base, next)
+	c, ok := findChange(diff, "checks.protected.rule.protected_paths", EffectLoosening)
+	if !ok {
+		t.Fatalf("missing protected_paths loosening in %+v", diff.Changes)
+	}
+	if !c.Truncated || c.BeforeBytes <= MaxValueBytes || c.AfterBytes <= MaxValueBytes {
+		t.Fatalf("long protected_paths record not truncated as expected: %+v", c)
+	}
+	if !strings.Contains(c.After, "path-entry-000") {
+		t.Fatalf("protected_paths after lacks path data: %q", c.After)
+	}
+}
+
+func TestS_195_1_PR2ReviewListEscaping(t *testing.T) {
+	base := basePolicy()
+	base.Thresholds = defaultThresholds(1, 1)
+	base = validPolicy(t, base)
+	next := clonePolicy(t, base)
+	next.Release.Approvers = []string{"\u0430lice<b>&"}
+	next.Release.Required = 1
+	next = validPolicy(t, next)
+	diff := Compare(base, next)
+	c, ok := findChange(diff, "release.approvers", EffectLoosening)
+	if !ok {
+		t.Fatalf("missing release.approvers change in %+v", diff.Changes)
+	}
+	for _, want := range []string{`\u0430lice`, `\u003cb\u003e`, `\u0026`} {
+		if !strings.Contains(c.After, want) {
+			t.Fatalf("approvers after %q missing ASCII escape %q", c.After, want)
+		}
+	}
+	// Class paths go through listStr in summaries as well.
+	next2 := clonePolicy(t, base)
+	next2.ClassPaths = map[engine.ChangeClass][]string{
+		engine.ClassSensitive: {"\u0430uth<b>"},
+	}
+	next2 = validPolicy(t, next2)
+	diff2 := Compare(base, next2)
+	found := false
+	for _, ch := range diff2.Changes {
+		if strings.Contains(ch.Summary, `\u0430uth\u003cb\u003e`) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("class_paths summary lacks escaped lookalike/list value: %+v", diff2.Changes)
+	}
+	for _, d := range []Diff{diff, diff2} {
+		for _, ch := range d.Changes {
+			for _, s := range []string{ch.Path, ch.Area, ch.Summary, ch.Before, ch.After} {
+				for _, r := range s {
+					if r < 0x20 || r == 0x7f || r > 0x7e {
+						t.Fatalf("raw non-printable/non-ASCII char U+%04X in %+v", r, ch)
+					}
+				}
+				if strings.ContainsAny(s, "<>&") {
+					t.Fatalf("raw HTML metacharacter in %q", s)
+				}
+			}
+		}
+	}
+	if got := listStr([]string{"\u0430lice<b>&"}); got != `["\u0430lice\u003cb\u003e\u0026"]` {
+		t.Fatalf("listStr = %q", got)
+	}
+	if got := encodeScalarValue(reflect.ValueOf("\u0430<x>")); got != `"\u0430\u003cx\u003e"` {
+		t.Fatalf("encodeScalarValue = %q", got)
+	}
+	if got := keyString(reflect.ValueOf("\u0430")); got != `"\u0430"` {
+		t.Fatalf("keyString = %q", got)
+	}
 }

@@ -22,6 +22,7 @@ var operationPermissions = map[string]Permission{
 	"getReleaseRequest": PermissionGateRead,
 	"listProposals":     PermissionGateRead,
 	"getProposal":       PermissionGateRead,
+	"getProposalPolicy": PermissionGateRead,
 
 	// Current /v1 propose-start operations.
 	"createReleaseRequest": PermissionReleaseRequest,
