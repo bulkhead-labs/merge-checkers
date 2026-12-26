@@ -355,20 +355,40 @@ func (f *Fake) handleUpdatePull(rc *reqCtx) *apiError {
 	}
 	oldBaseRef, oldBaseSHA := p.BaseRef, p.BaseSHA
 	baseChanged := false
-	if baseSet && (base != oldBaseRef || baseSHA != oldBaseSHA) {
-		for _, other := range f.store.state.PullRequests {
-			if other == p || other.Repo != rk || other.State != "open" || other.Merged {
-				continue
+	if baseSet {
+		if base != oldBaseRef {
+			for _, other := range f.store.state.PullRequests {
+				if other == p || other.Repo != rk || other.State != "open" || other.Merged {
+					continue
+				}
+				if other.HeadRef == p.HeadRef && other.BaseRef == base {
+					f.mu.Unlock()
+					unlock()
+					return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "base", Code: "custom"})
+				}
 			}
-			if other.HeadRef == p.HeadRef && other.BaseRef == base {
+			// Match PR creation: the head must share history with the new
+			// base and have at least one commit beyond it.
+			mergeBase, err := f.git.mergeBase(dir, baseSHA, p.HeadSHA)
+			if err != nil {
 				f.mu.Unlock()
 				unlock()
-				return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "base", Code: "custom"})
+				return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "head", Code: "custom"})
 			}
+			commits, err := f.git.revListRange(dir, mergeBase, p.HeadSHA)
+			if err != nil || len(commits) == 0 {
+				f.mu.Unlock()
+				unlock()
+				return validationError("Validation Failed", apiErrorItem{Resource: "PullRequest", Field: "head", Code: "custom"})
+			}
+			p.BaseRef = base
+			p.BaseSHA = baseSHA
+			baseChanged = true
+		} else if p.BaseSHA != baseSHA {
+			// Same base ref: refresh a stale base SHA without emitting an
+			// edited event (the base ref did not change).
+			p.BaseSHA = baseSHA
 		}
-		p.BaseRef = base
-		p.BaseSHA = baseSHA
-		baseChanged = true
 	}
 	wasClosed := p.State == "closed"
 	if titleSet {

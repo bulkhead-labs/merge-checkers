@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"strings"
 	"sync"
 	"testing"
 
@@ -13,12 +12,47 @@ import (
 	"github.com/google/go-github/v93/github"
 )
 
+type s189EventLog struct {
+	mu     sync.Mutex
+	events []ghfake.Event
+}
+
+func (l *s189EventLog) add(ev ghfake.Event) {
+	l.mu.Lock()
+	l.events = append(l.events, ev)
+	l.mu.Unlock()
+}
+
+func (l *s189EventLog) snapshot() []ghfake.Event {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]ghfake.Event(nil), l.events...)
+}
+
+func (l *s189EventLog) edited() []ghfake.Event {
+	var out []ghfake.Event
+	for _, ev := range l.snapshot() {
+		if ev.Type == "pull_request" && ev.Action == "edited" {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+func watchS189Events(env *ghfaketest.Env) (*s189EventLog, func()) {
+	log := &s189EventLog{}
+	unsub := env.Fake.Subscribe(log.add)
+	return log, unsub
+}
+
 func TestS189_PatchBaseBranchAndEditedWebhook(t *testing.T) {
 	env := startEnv(t)
 	env.CreateOrg(t, "acme")
 	env.User(t, "alice")
+	env.User(t, "bob")
 	env.SetOrgRole(t, "alice", "acme", "owner")
 	env.CreateRepo(t, "acme", "r1", true)
+	env.SetRepoRole(t, "bob", "acme", "r1", "write")
 	mainSHA := env.Push(t, "alice", "acme", "r1", "main", map[string]any{
 		"README.md": "main\n",
 		"base.txt":  "base\n",
@@ -28,7 +62,12 @@ func TestS189_PatchBaseBranchAndEditedWebhook(t *testing.T) {
 	if pushDev.Err != nil || pushDev.Rejected {
 		t.Fatalf("create dev at main sha: err=%v rejected=%v", pushDev.Err, pushDev.Rejected)
 	}
-	env.Push(t, "alice", "acme", "r1", "feature", map[string]any{
+	// feature has two commits: the first one will later be included in dev so
+	// the second retarget's file/commit diff proves the new base is used.
+	f1SHA := env.Push(t, "alice", "acme", "r1", "feature", map[string]any{
+		"shared.txt": "shared\n",
+	}, "feature shared")
+	f2SHA := env.Push(t, "alice", "acme", "r1", "feature", map[string]any{
 		"README.md":   "feature\n",
 		"feature.txt": "feature\n",
 	}, "feature")
@@ -50,18 +89,12 @@ func TestS189_PatchBaseBranchAndEditedWebhook(t *testing.T) {
 	flush(t, env)
 	recv.Reset()
 
-	var mu sync.Mutex
-	var events []ghfake.Event
-	unsub := env.Fake.Subscribe(func(ev ghfake.Event) {
-		mu.Lock()
-		events = append(events, ev)
-		mu.Unlock()
-	})
+	events, unsub := watchS189Events(env)
 	defer unsub()
 
-	// Retarget dev -> main; both branches point at the same commit, so only the
-	// base ref name changes.
-	res := doAPI(t, env, "PATCH", "/repos/acme/r1/pulls/1", env.Token(t, "alice"), nil, map[string]any{"base": "main"})
+	// Retarget dev -> main as bob (not the PR author); both branches point at
+	// the same commit, so only the base ref name changes.
+	res := doAPI(t, env, "PATCH", "/repos/acme/r1/pulls/1", env.Token(t, "bob"), nil, map[string]any{"base": "main"})
 	mustStatus(t, res, http.StatusOK)
 	var updated map[string]any
 	if err := json.Unmarshal(res.Body, &updated); err != nil {
@@ -80,15 +113,7 @@ func TestS189_PatchBaseBranchAndEditedWebhook(t *testing.T) {
 		t.Errorf("GET PR base = %s@%s, want main@%s", got.GetBase().GetRef(), got.GetBase().GetSHA(), mainSHA)
 	}
 
-	mu.Lock()
-	var edited []ghfake.Event
-	for _, ev := range events {
-		if ev.Type == "pull_request" && ev.Action == "edited" {
-			edited = append(edited, ev)
-		}
-	}
-	events = nil
-	mu.Unlock()
+	edited := events.edited()
 	if len(edited) != 1 {
 		t.Fatalf("pull_request edited events = %d (%+v), want 1", len(edited), edited)
 	}
@@ -101,6 +126,10 @@ func TestS189_PatchBaseBranchAndEditedWebhook(t *testing.T) {
 	if basePayload["ref"] != "main" || basePayload["sha"] != mainSHA {
 		t.Errorf("event pull_request.base = %+v, want main@%s", basePayload, mainSHA)
 	}
+	userPayload, _ := prPayload["user"].(map[string]any)
+	if userPayload["login"] != "alice" {
+		t.Errorf("event pull_request.user = %+v, want alice (PR author)", prPayload["user"])
+	}
 	changes, _ := payload["changes"].(map[string]any)
 	baseChanges, _ := changes["base"].(map[string]any)
 	refChanges, _ := baseChanges["ref"].(map[string]any)
@@ -109,8 +138,8 @@ func TestS189_PatchBaseBranchAndEditedWebhook(t *testing.T) {
 		t.Errorf("event changes.base = %+v, want from dev@%s", baseChanges, mainSHA)
 	}
 	sender, _ := payload["sender"].(map[string]any)
-	if sender["login"] != "alice" {
-		t.Errorf("event sender = %+v, want alice", payload["sender"])
+	if sender["login"] != "bob" {
+		t.Errorf("event sender = %+v, want bob (actor, not PR author)", payload["sender"])
 	}
 
 	flush(t, env)
@@ -140,6 +169,10 @@ func TestS189_PatchBaseBranchAndEditedWebhook(t *testing.T) {
 	if wbase["ref"] != "main" || wbase["sha"] != mainSHA {
 		t.Errorf("webhook pull_request.base = %+v, want main@%s", wbase, mainSHA)
 	}
+	wsender, _ := body["sender"].(map[string]any)
+	if wsender["login"] != "bob" {
+		t.Errorf("webhook sender = %+v, want bob", body["sender"])
+	}
 	wchanges, _ := body["changes"].(map[string]any)
 	wbaseChanges, _ := wchanges["base"].(map[string]any)
 	wref, _ := wbaseChanges["ref"].(map[string]any)
@@ -148,19 +181,21 @@ func TestS189_PatchBaseBranchAndEditedWebhook(t *testing.T) {
 		t.Errorf("webhook changes.base = %+v, want from dev@%s", wbaseChanges, mainSHA)
 	}
 
-	// Moving dev ahead of main and reading the PR after retargeting shows the
-	// new base ref and sha, and files are computed against the new base.
-	devSHA := env.Push(t, "alice", "acme", "r1", "dev", map[string]any{
-		"dev.txt": "dev only\n",
-	}, "advance dev")
+	// Move dev to include feature's first commit only; the prune to dev must
+	// leave shared.txt out of the PR diff and leave one commit.
+	if _, _, err := client.Git.UpdateRef(ctx, "acme", "r1", "heads/dev", github.UpdateRef{
+		SHA: f1SHA, Force: github.Bool(false),
+	}); err != nil {
+		t.Fatalf("move dev to feature first commit: %v", err)
+	}
 	res = doAPI(t, env, "PATCH", "/repos/acme/r1/pulls/1", env.Token(t, "alice"), nil, map[string]any{"base": "dev"})
 	mustStatus(t, res, http.StatusOK)
 	got, _, err = client.PullRequests.Get(ctx, "acme", "r1", 1)
 	if err != nil {
 		t.Fatalf("get PR after second retarget: %v", err)
 	}
-	if got.GetBase().GetRef() != "dev" || got.GetBase().GetSHA() != devSHA {
-		t.Errorf("GET PR base = %s@%s, want dev@%s", got.GetBase().GetRef(), got.GetBase().GetSHA(), devSHA)
+	if got.GetBase().GetRef() != "dev" || got.GetBase().GetSHA() != f1SHA {
+		t.Errorf("GET PR base = %s@%s, want dev@%s", got.GetBase().GetRef(), got.GetBase().GetSHA(), f1SHA)
 	}
 	files, _, err := client.PullRequests.ListFiles(ctx, "acme", "r1", 1, &github.ListOptions{PerPage: 100})
 	if err != nil {
@@ -170,8 +205,8 @@ func TestS189_PatchBaseBranchAndEditedWebhook(t *testing.T) {
 	for _, f := range files {
 		byName[f.GetFilename()] = f
 	}
-	if f := byName["dev.txt"]; f != nil {
-		t.Errorf("dev.txt file = %+v, want absent (base-only change)", f)
+	if f := byName["shared.txt"]; f != nil {
+		t.Errorf("shared.txt file = %+v, want absent (already in new base)", f)
 	}
 	if f := byName["feature.txt"]; f == nil || f.GetStatus() != "added" {
 		t.Errorf("feature.txt file = %+v, want added", f)
@@ -179,6 +214,21 @@ func TestS189_PatchBaseBranchAndEditedWebhook(t *testing.T) {
 	if f := byName["README.md"]; f == nil || f.GetStatus() != "modified" {
 		t.Errorf("README.md file = %+v, want modified", f)
 	}
+	commits, _, err := client.PullRequests.ListCommits(ctx, "acme", "r1", 1, &github.ListOptions{PerPage: 100})
+	if err != nil {
+		t.Fatalf("list commits: %v", err)
+	}
+	if len(commits) != 1 || commits[0].GetSHA() != f2SHA {
+		t.Errorf("PR commits = %v, want only %s", commitSHAs(commits), f2SHA)
+	}
+}
+
+func commitSHAs(commits []*github.RepositoryCommit) []string {
+	out := make([]string, 0, len(commits))
+	for _, c := range commits {
+		out = append(out, c.GetSHA())
+	}
+	return out
 }
 
 func TestS189_BaseChangeValidationAndExistingEdits(t *testing.T) {
@@ -199,6 +249,8 @@ func TestS189_BaseChangeValidationAndExistingEdits(t *testing.T) {
 		t.Fatalf("create PR: %v", err)
 	}
 	num := pr.GetNumber()
+	events, unsub := watchS189Events(env)
+	defer unsub()
 
 	invalidBodies := []struct {
 		name string
@@ -207,6 +259,7 @@ func TestS189_BaseChangeValidationAndExistingEdits(t *testing.T) {
 	}{
 		{"empty_base", map[string]any{"base": ""}, http.StatusUnprocessableEntity},
 		{"missing_base_branch", map[string]any{"base": "nope"}, http.StatusUnprocessableEntity},
+		{"missing_base_branch_with_title", map[string]any{"base": "nope", "title": "should not apply"}, http.StatusUnprocessableEntity},
 		{"invalid_base_name", map[string]any{"base": "bad..name"}, http.StatusUnprocessableEntity},
 		{"wrong_base_type", map[string]any{"base": 42}, http.StatusUnprocessableEntity},
 		{"null_base", map[string]any{"base": nil}, http.StatusUnprocessableEntity},
@@ -215,9 +268,13 @@ func TestS189_BaseChangeValidationAndExistingEdits(t *testing.T) {
 	}
 	for _, tc := range invalidBodies {
 		t.Run(tc.name, func(t *testing.T) {
+			before := len(events.snapshot())
 			res := doAPI(t, env, "PATCH", "/repos/acme/r1/pulls/1", env.Token(t, "alice"), nil, tc.body)
 			if res.Status != tc.want {
 				t.Errorf("status = %d, want %d; body=%s", res.Status, tc.want, res.Body)
+			}
+			if after := events.snapshot(); len(after) != before {
+				t.Errorf("rejected PATCH emitted events: %+v", after[before:])
 			}
 		})
 	}
@@ -228,6 +285,9 @@ func TestS189_BaseChangeValidationAndExistingEdits(t *testing.T) {
 	if got.GetBase().GetRef() != "main" {
 		t.Errorf("base after rejected PATCHes = %q, want main", got.GetBase().GetRef())
 	}
+	if got.GetTitle() != "feature" {
+		t.Errorf("title after rejected PATCHes = %q, want feature", got.GetTitle())
+	}
 
 	// Retargeting to a base that already has an open PR for the same head is
 	// refused like creating a duplicate PR.
@@ -236,21 +296,23 @@ func TestS189_BaseChangeValidationAndExistingEdits(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create second PR into dev: %v", err)
 	}
-	res := doAPI(t, env, "PATCH", "/repos/acme/r1/pulls/1", env.Token(t, "alice"), nil, map[string]any{"base": "dev"})
+	before := len(events.snapshot())
+	res := doAPI(t, env, "PATCH", "/repos/acme/r1/pulls/1", env.Token(t, "alice"), nil, map[string]any{"base": "dev", "title": "duplicate title"})
 	if res.Status != http.StatusUnprocessableEntity {
 		t.Errorf("duplicate head/base retarget status = %d, want 422; body=%s", res.Status, res.Body)
 	}
+	if after := events.snapshot(); len(after) != before {
+		t.Errorf("rejected duplicate retarget emitted events: %+v", after[before:])
+	}
+	got, _, err = client.PullRequests.Get(ctx, "acme", "r1", num)
+	if err != nil {
+		t.Fatalf("get PR after duplicate retarget: %v", err)
+	}
+	if got.GetTitle() != "feature" || got.GetBase().GetRef() != "main" {
+		t.Errorf("rejected duplicate retarget changed PR: title %q base %q", got.GetTitle(), got.GetBase().GetRef())
+	}
 
 	// Existing title/body/state edit semantics remain intact.
-	var events []ghfake.Event
-	var mu sync.Mutex
-	env.Fake.Subscribe(func(ev ghfake.Event) {
-		if ev.Type == "pull_request" {
-			mu.Lock()
-			events = append(events, ev)
-			mu.Unlock()
-		}
-	})
 	editBody := "new body"
 	edited, _, err := client.PullRequests.Edit(ctx, "acme", "r1", num, &github.PullRequest{
 		Title: github.String("new title"),
@@ -266,39 +328,164 @@ func TestS189_BaseChangeValidationAndExistingEdits(t *testing.T) {
 	if _, _, err := client.PullRequests.Edit(ctx, "acme", "r1", num, &github.PullRequest{State: &closedState}); err != nil {
 		t.Fatalf("close PR: %v", err)
 	}
-	mu.Lock()
 	sawClosed := false
-	for _, ev := range events {
-		if ev.Action == "closed" {
+	for _, ev := range events.snapshot() {
+		if ev.Type == "pull_request" && ev.Action == "closed" {
 			sawClosed = true
 		}
 	}
-	mu.Unlock()
 	if !sawClosed {
 		t.Error("closing PR did not emit pull_request closed")
 	}
-	// A closed PR cannot be retargeted.
-	res = doAPI(t, env, "PATCH", "/repos/acme/r1/pulls/1", env.Token(t, "alice"), nil, map[string]any{"base": "dev"})
+	// staging is a valid, non-duplicate target: only the closed guard refuses
+	// retargeting PR 1 to it.
+	pushStaging := env.PushExisting(t, "alice", "acme", "r1", "main", "staging", false)
+	if pushStaging.Err != nil || pushStaging.Rejected {
+		t.Fatalf("create staging branch: err=%v rejected=%v", pushStaging.Err, pushStaging.Rejected)
+	}
+	before = len(events.snapshot())
+	res = doAPI(t, env, "PATCH", "/repos/acme/r1/pulls/1", env.Token(t, "alice"), nil, map[string]any{"base": "staging", "title": "closed title"})
 	if res.Status != http.StatusUnprocessableEntity {
 		t.Errorf("retarget closed PR status = %d, want 422; body=%s", res.Status, res.Body)
 	}
+	if after := events.snapshot(); len(after) != before {
+		t.Errorf("rejected closed-PR retarget emitted events: %+v", after[before:])
+	}
+	got, _, err = client.PullRequests.Get(ctx, "acme", "r1", num)
+	if err != nil {
+		t.Fatalf("get closed PR: %v", err)
+	}
+	if got.GetBase().GetRef() != "main" || got.GetTitle() != "new title" {
+		t.Errorf("rejected closed-PR retarget changed PR: base %q title %q", got.GetBase().GetRef(), got.GetTitle())
+	}
+
 	openState := "open"
 	if _, _, err := client.PullRequests.Edit(ctx, "acme", "r1", num, &github.PullRequest{State: &openState}); err != nil {
 		t.Fatalf("reopen PR: %v", err)
 	}
 	// Retargeting back to the same base is a no-op with no new edited event.
-	before := len(func() []ghfake.Event {
-		mu.Lock()
-		defer mu.Unlock()
-		return append([]ghfake.Event(nil), events...)
-	}())
+	before = len(events.snapshot())
 	res = doAPI(t, env, "PATCH", "/repos/acme/r1/pulls/1", env.Token(t, "alice"), nil, map[string]any{"base": "main"})
 	mustStatus(t, res, http.StatusOK)
-	mu.Lock()
-	after := append([]ghfake.Event(nil), events...)
-	mu.Unlock()
-	if len(after) != before {
+	if after := events.snapshot(); len(after) != before {
 		t.Errorf("same-base PATCH emitted events: %+v", after[before:])
+	}
+}
+
+func TestS189_BaseChangeRejectsBasesCreateRefuses(t *testing.T) {
+	env := startEnv(t)
+	env.CreateOrg(t, "acme")
+	env.User(t, "alice")
+	env.SetOrgRole(t, "alice", "acme", "owner")
+	env.CreateRepo(t, "acme", "r1", true)
+	env.Push(t, "alice", "acme", "r1", "main", map[string]any{"README.md": "main\n"}, "main")
+	env.Push(t, "alice", "acme", "r1", "feature", map[string]any{"README.md": "feature\n", "feature.txt": "feature\n"}, "feature")
+	featureCopy := env.PushExisting(t, "alice", "acme", "r1", "feature", "featurecopy", false)
+	if featureCopy.Err != nil || featureCopy.Rejected {
+		t.Fatalf("create featurecopy at feature sha: err=%v rejected=%v", featureCopy.Err, featureCopy.Rejected)
+	}
+	orphan := env.PushNewRoot(t, "alice", "acme", "r1", "orphan", map[string]any{"orphan.txt": "orphan\n"}, "orphan")
+	if orphan.Err != nil || orphan.Rejected {
+		t.Fatalf("create unrelated orphan branch: err=%v rejected=%v", orphan.Err, orphan.Rejected)
+	}
+
+	client := env.Client(t, env.Token(t, "alice"))
+	ctx := context.Background()
+	pr, _, err := client.PullRequests.Create(ctx, "acme", "r1", github.CreatePullRequest{
+		Title: github.String("feature"), Head: "feature", Base: "main",
+	})
+	if err != nil {
+		t.Fatalf("create PR: %v", err)
+	}
+	events, unsub := watchS189Events(env)
+	defer unsub()
+
+	for _, base := range []string{"feature", "featurecopy", "orphan"} {
+		t.Run(base, func(t *testing.T) {
+			before := len(events.snapshot())
+			res := doAPI(t, env, "PATCH", "/repos/acme/r1/pulls/1", env.Token(t, "alice"), nil, map[string]any{
+				"base": base, "title": "should not apply",
+			})
+			if res.Status != http.StatusUnprocessableEntity {
+				t.Errorf("PATCH base %q status = %d, want 422; body=%s", base, res.Status, res.Body)
+			}
+			if after := events.snapshot(); len(after) != before {
+				t.Errorf("rejected PATCH base %q emitted events: %+v", base, after[before:])
+			}
+			got, _, err := client.PullRequests.Get(ctx, "acme", "r1", pr.GetNumber())
+			if err != nil {
+				t.Fatalf("get PR: %v", err)
+			}
+			if got.GetBase().GetRef() != "main" || got.GetTitle() != "feature" {
+				t.Errorf("rejected PATCH base %q changed PR: base %q title %q", base, got.GetBase().GetRef(), got.GetTitle())
+			}
+			if _, _, err := client.PullRequests.ListFiles(ctx, "acme", "r1", pr.GetNumber(), &github.ListOptions{PerPage: 100}); err != nil {
+				t.Errorf("list files after rejected PATCH base %q: %v", base, err)
+			}
+			if _, _, err := client.PullRequests.ListCommits(ctx, "acme", "r1", pr.GetNumber(), &github.ListOptions{PerPage: 100}); err != nil {
+				t.Errorf("list commits after rejected PATCH base %q: %v", base, err)
+			}
+		})
+	}
+}
+
+func TestS189_SameBasePatchRefreshesStaleSHAWithoutEvent(t *testing.T) {
+	env := startEnv(t)
+	env.CreateOrg(t, "acme")
+	env.User(t, "alice")
+	env.SetOrgRole(t, "alice", "acme", "owner")
+	env.CreateRepo(t, "acme", "r1", true)
+	mainSHA := env.Push(t, "alice", "acme", "r1", "main", map[string]any{"README.md": "main\n"}, "main")
+	env.Push(t, "alice", "acme", "r1", "feature", map[string]any{"README.md": "feature\n", "feature.txt": "feature\n"}, "feature")
+
+	client := env.Client(t, env.Token(t, "alice"))
+	ctx := context.Background()
+	pr, _, err := client.PullRequests.Create(ctx, "acme", "r1", github.CreatePullRequest{
+		Title: github.String("feature"), Head: "feature", Base: "main",
+	})
+	if err != nil {
+		t.Fatalf("create PR: %v", err)
+	}
+	events, unsub := watchS189Events(env)
+	defer unsub()
+
+	closedState := "closed"
+	if _, _, err := client.PullRequests.Edit(ctx, "acme", "r1", pr.GetNumber(), &github.PullRequest{State: &closedState}); err != nil {
+		t.Fatalf("close PR: %v", err)
+	}
+	// Push to main while the PR is closed: afterPush only refreshes open PRs,
+	// so the stored base SHA goes stale.
+	newMainSHA := env.Push(t, "alice", "acme", "r1", "main", map[string]any{"main2.txt": "main2\n"}, "advance main")
+	if newMainSHA == mainSHA {
+		t.Fatal("push to main did not create a new commit")
+	}
+	got, _, err := client.PullRequests.Get(ctx, "acme", "r1", pr.GetNumber())
+	if err != nil {
+		t.Fatalf("get closed PR: %v", err)
+	}
+	if got.GetBase().GetRef() != "main" || got.GetBase().GetSHA() != mainSHA {
+		t.Fatalf("closed PR base = %s@%s, want stale main@%s", got.GetBase().GetRef(), got.GetBase().GetSHA(), mainSHA)
+	}
+	openState := "open"
+	if _, _, err := client.PullRequests.Edit(ctx, "acme", "r1", pr.GetNumber(), &github.PullRequest{State: &openState}); err != nil {
+		t.Fatalf("reopen PR: %v", err)
+	}
+
+	before := len(events.snapshot())
+	res := doAPI(t, env, "PATCH", "/repos/acme/r1/pulls/1", env.Token(t, "alice"), nil, map[string]any{"base": "main"})
+	mustStatus(t, res, http.StatusOK)
+	if after := events.snapshot(); len(after) != before {
+		t.Errorf("same-base PATCH after reopen emitted events: %+v", after[before:])
+	}
+	if edited := events.edited(); len(edited) != 0 {
+		t.Errorf("same-base PATCH emitted pull_request.edited: %+v", edited)
+	}
+	got, _, err = client.PullRequests.Get(ctx, "acme", "r1", pr.GetNumber())
+	if err != nil {
+		t.Fatalf("get reopened PR: %v", err)
+	}
+	if got.GetBase().GetRef() != "main" || got.GetBase().GetSHA() != newMainSHA {
+		t.Errorf("reopened PR base after same-base PATCH = %s@%s, want main@%s", got.GetBase().GetRef(), got.GetBase().GetSHA(), newMainSHA)
 	}
 }
 
@@ -325,6 +512,8 @@ func TestS189_BaseChangeMergeUsesNewBase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create PR: %v", err)
 	}
+	events, unsub := watchS189Events(env)
+	defer unsub()
 	// Without a passing check, main is protected and the merge is refused.
 	if _, _, err := env.Merge(t, "alice", "acme", "r1", pr.GetNumber()); err == nil {
 		t.Fatal("merge into protected main succeeded without check")
@@ -352,6 +541,22 @@ func TestS189_BaseChangeMergeUsesNewBase(t *testing.T) {
 	if ref := bareRef(t, env, "acme", "r1", "refs/heads/dev"); ref != mergeRes.GetSHA() {
 		t.Errorf("dev = %s, want merge commit %s", ref, mergeRes.GetSHA())
 	}
-}
 
-var _ = strings.TrimSpace
+	// A merged PR cannot be retargeted either; main is a valid non-duplicate
+	// target for the merged PR's head.
+	before := len(events.snapshot())
+	res = doAPI(t, env, "PATCH", "/repos/acme/r1/pulls/1", env.Token(t, "alice"), nil, map[string]any{"base": "main", "title": "merged title"})
+	if res.Status != http.StatusUnprocessableEntity {
+		t.Errorf("retarget merged PR status = %d, want 422; body=%s", res.Status, res.Body)
+	}
+	if after := events.snapshot(); len(after) != before {
+		t.Errorf("rejected merged-PR retarget emitted events: %+v", after[before:])
+	}
+	got, _, err = client.PullRequests.Get(ctx, "acme", "r1", pr.GetNumber())
+	if err != nil {
+		t.Fatalf("get merged PR after rejected retarget: %v", err)
+	}
+	if !got.GetMerged() || got.GetBase().GetRef() != "dev" || got.GetTitle() != "feature" {
+		t.Errorf("rejected merged-PR retarget changed PR: merged %v base %q title %q", got.GetMerged(), got.GetBase().GetRef(), got.GetTitle())
+	}
+}
