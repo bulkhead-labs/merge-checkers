@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"sort"
 )
 
 // Bundle holds decrypted values for one service in memory. Its formatting and
@@ -31,6 +32,20 @@ func (b *Bundle) Service() Service {
 		return ""
 	}
 	return b.service
+}
+
+// Names returns the sorted secret names in the bundle. It never returns
+// values.
+func (b *Bundle) Names() []string {
+	if b == nil || b.values == nil {
+		return nil
+	}
+	names := make([]string, 0, len(b.values))
+	for k := range b.values {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // Bytes returns a copy of the named value.

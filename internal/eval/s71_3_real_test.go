@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -99,6 +100,15 @@ func writeChatCompletion(w http.ResponseWriter, content, finishReason string, re
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
+func testEvalKeySource(key string) models.KeySource {
+	return models.KeySourceFunc(func(name, baseURL string) (models.Secret, error) {
+		if name != "model_api_key" {
+			return models.Secret{}, errors.New("worker secret is unavailable")
+		}
+		return models.NewSecret([]byte(key)), nil
+	})
+}
+
 func realConfigPath(t *testing.T, dir, baseURL string, price models.Price) string {
 	t.Helper()
 	cfg := baseConfigMap(t, dir)
@@ -187,7 +197,7 @@ func TestS_71_3_RealModeCapped(t *testing.T) {
 			MaxCostMicros: 1_000_000,
 			RateLimitRPM:  600000,
 			CallTimeout:   2 * time.Second,
-			APIKeys:       map[string][]byte{"model_api_key": []byte(testKey)},
+			KeySource:     testEvalKeySource(testKey),
 		}
 		rep, err := EvaluateWithOptions(context.Background(), cfg, corpus, opts)
 		if err != nil {
@@ -333,7 +343,7 @@ func TestS_71_3_RealModeCapped(t *testing.T) {
 			MaxCostMicros: 1_000_000,
 			RateLimitRPM:  600000,
 			CallTimeout:   40 * time.Millisecond,
-			APIKeys:       map[string][]byte{"model_api_key": []byte(testKey)},
+			KeySource:     testEvalKeySource(testKey),
 		})
 		if err != nil {
 			t.Fatalf("EvaluateWithOptions: %v", err)
@@ -415,7 +425,7 @@ func TestS_71_3_RealModeCapped(t *testing.T) {
 			MaxCostMicros: 1_000_000,
 			RateLimitRPM:  600000,
 			CallTimeout:   2 * time.Second,
-			APIKeys:       map[string][]byte{"model_api_key": []byte(testKey)},
+			KeySource:     testEvalKeySource(testKey),
 		}
 		// Preflight refuses when one call per case exceeds the call cap.
 		low := opts
@@ -429,7 +439,7 @@ func TestS_71_3_RealModeCapped(t *testing.T) {
 		}
 		if _, err := EvaluateWithOptions(context.Background(), cfg, corpus, Options{
 			MaxModelCalls: 0, MaxCostMicros: 100, RateLimitRPM: 1, CallTimeout: time.Second,
-			APIKeys: opts.APIKeys,
+			KeySource: opts.KeySource,
 		}); err == nil {
 			t.Error("zero call cap accepted")
 		}
@@ -486,7 +496,7 @@ func TestS_71_3_RealModeCapped(t *testing.T) {
 			MaxCostMicros: 4000,
 			RateLimitRPM:  600000,
 			CallTimeout:   2 * time.Second,
-			APIKeys:       map[string][]byte{"model_api_key": []byte(testKey)},
+			KeySource:     testEvalKeySource(testKey),
 		}
 		rep, err := EvaluateWithOptions(context.Background(), cfg, two, opts)
 		if err != nil {
@@ -551,7 +561,7 @@ func TestS_71_3_RealModeCapped(t *testing.T) {
 			MaxCostMicros: 1_000_000,
 			RateLimitRPM:  60, // one request per second
 			CallTimeout:   2 * time.Second,
-			APIKeys:       map[string][]byte{"model_api_key": []byte(testKey)},
+			KeySource:     testEvalKeySource(testKey),
 			Clock:         func() time.Time { return now },
 			Sleep: func(ctx context.Context, d time.Duration) error {
 				sleeps = append(sleeps, d)
@@ -584,13 +594,13 @@ func TestS_71_3_RealModeCapped(t *testing.T) {
 			MaxCostMicros: 1,
 			RateLimitRPM:  1,
 			CallTimeout:   time.Second,
-			APIKeys:       map[string][]byte{"model_api_key": []byte(testKey)},
+			KeySource:     testEvalKeySource(testKey),
 		}
 		bad := []Options{
-			{MaxModelCalls: 1, MaxCostMicros: 0, RateLimitRPM: 1, CallTimeout: time.Second, APIKeys: base.APIKeys},
-			{MaxModelCalls: 1, MaxCostMicros: 1, RateLimitRPM: 0, CallTimeout: time.Second, APIKeys: base.APIKeys},
-			{MaxModelCalls: 1, MaxCostMicros: 1, RateLimitRPM: 1, CallTimeout: 0, APIKeys: base.APIKeys},
-			{MaxModelCalls: 1, MaxCostMicros: 1, RateLimitRPM: 1, CallTimeout: time.Second, APIKeys: map[string][]byte{"model_api_key": {}}},
+			{MaxModelCalls: 1, MaxCostMicros: 0, RateLimitRPM: 1, CallTimeout: time.Second, KeySource: base.KeySource},
+			{MaxModelCalls: 1, MaxCostMicros: 1, RateLimitRPM: 0, CallTimeout: time.Second, KeySource: base.KeySource},
+			{MaxModelCalls: 1, MaxCostMicros: 1, RateLimitRPM: 1, CallTimeout: 0, KeySource: base.KeySource},
+			{MaxModelCalls: 1, MaxCostMicros: 1, RateLimitRPM: 1, CallTimeout: time.Second, KeySource: testEvalKeySource("")},
 		}
 		for i, o := range bad {
 			if _, err := EvaluateWithOptions(context.Background(), cfg, corpus, o); err == nil {
@@ -636,8 +646,8 @@ func TestS_71_3_RealModeConfigStrictness(t *testing.T) {
 	if !cfg.UsesRealModel() || cfg.SelectedRealCheckCount() != 1 {
 		t.Errorf("UsesRealModel=%v realChecks=%d", cfg.UsesRealModel(), cfg.SelectedRealCheckCount())
 	}
-	if names := cfg.SelectedRealAPIKeyNames(); len(names) != 1 || names[0] != "model_api_key" {
-		t.Errorf("key names = %v", names)
+	if realModels := cfg.SelectedRealModels(); len(realModels) != 1 || realModels[0].APIKeyName != "model_api_key" {
+		t.Errorf("real models = %+v", realModels)
 	}
 	mc := cfg.Models["real"]
 	if mc.BaseURL != "https://model.example.invalid/v1" || mc.APIKeyName != "model_api_key" ||

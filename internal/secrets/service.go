@@ -25,6 +25,11 @@ const GitHubWebhookSecret = "github_webhook_secret"
 // worker's secrets file. Policies reference key names, never values.
 const WorkerModelAPIKey = "model_api_key"
 
+// WorkerModelAPIKeyHosts is the sealed comma-separated exact host[:port]
+// allowlist beside WorkerModelAPIKey. A worker key is released only to a
+// listed host; policy key names ending in _hosts are reserved.
+const WorkerModelAPIKeyHosts = WorkerModelAPIKey + "_hosts"
+
 // S3 static SigV4 credential key names in the mirror service's secrets file.
 // mirror.sops.yaml holds the prefix-scoped read+write identity; the separate
 // mirror-read.sops.yaml read-only identity is host-side only (mc audit verify

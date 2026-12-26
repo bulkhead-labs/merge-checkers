@@ -299,6 +299,8 @@ func ExplainErrorCode(code string) string {
 	switch code {
 	case CodeModelKeyUnavailable:
 		return "worker model key is missing or invalid"
+	case CodeModelHostNotAllowed:
+		return "worker model key is not allowed for this host"
 	case CodeModelConfigInvalid:
 		return "model configuration or flags are invalid"
 	case CodeInputUnreadable:

@@ -24,20 +24,21 @@ const (
 // Options configures capped real-model evaluation. Offline fake/fixture runs
 // ignore it and need no caps or keys. When any selected check uses a real
 // model (openai-compatible or anthropic), MaxModelCalls, MaxCostMicros,
-// RateLimitRPM and CallTimeout must all be positive and APIKeys must hold the
-// worker SOPS key named by each model's api_key_name.
+// RateLimitRPM and CallTimeout must all be positive and KeySource must be
+// able to release each model's api_key_name for its exact base_url host (the
+// worker key-to-host binding).
 //
-// APIKeys carries raw key bytes copied by cmd/mc from the worker SOPS bundle;
-// eval copies them into internal/models clients and never puts them in a
-// report, error or log. The caller clears its own copies after the run.
-// Clock and Sleep are test hooks for the rate limiter; nil uses the wall
-// clock and a context-aware timer.
+// KeySource is built by cmd/mc from the worker SOPS bundle in production and
+// enforces host binding, secret redaction and clearing; eval only requests a
+// key for the configured base_url and never puts key material in a report,
+// error or log. Clock and Sleep are test hooks for the rate limiter; nil uses
+// the wall clock and a context-aware timer.
 type Options struct {
 	MaxModelCalls int64
 	MaxCostMicros int64
 	RateLimitRPM  int64
 	CallTimeout   time.Duration
-	APIKeys       map[string][]byte
+	KeySource     models.KeySource
 	Clock         func() time.Time
 	Sleep         func(context.Context, time.Duration) error
 }
@@ -151,10 +152,26 @@ func validateRealPreflight(cfg *Config, cases int, opts Options) (*runState, err
 		return nil, fmt.Errorf("eval: real-mode preflight needs at least %d model calls (%d cases x %d LLM checks), over --max-model-calls %d",
 			int64(cases)*int64(llmChecks), cases, llmChecks, opts.MaxModelCalls)
 	}
-	for _, name := range cfg.SelectedRealAPIKeyNames() {
-		key := opts.APIKeys[name]
-		if len(key) == 0 {
-			return nil, fmt.Errorf("eval: real mode requires worker secret %q", name)
+	if opts.KeySource == nil {
+		return nil, fmt.Errorf("eval: real mode requires a worker model key source")
+	}
+	for _, mc := range cfg.SelectedRealModels() {
+		secret, err := opts.KeySource.Key(mc.APIKeyName, mc.BaseURL)
+		if err != nil {
+			if me, ok := models.AsError(err); ok {
+				switch me.Code {
+				case models.CodeModelHostNotAllowed:
+					return nil, fmt.Errorf("eval: worker secret %q is not allowed for model %q host (model_host_not_allowed)", mc.APIKeyName, mc.Name)
+				case models.CodeModelConfigInvalid:
+					return nil, fmt.Errorf("eval: worker secret %q has an invalid host binding or configuration (model_config_invalid)", mc.APIKeyName)
+				}
+			}
+			return nil, fmt.Errorf("eval: real mode requires worker secret %q", mc.APIKeyName)
+		}
+		empty := secret.IsEmpty()
+		secret.Clear()
+		if empty {
+			return nil, fmt.Errorf("eval: real mode requires worker secret %q", mc.APIKeyName)
 		}
 	}
 	return newRunState(opts), nil
@@ -208,20 +225,6 @@ func (s *runState) addCost(cost int64) bool {
 	return true
 }
 
-// evalKeySource adapts eval's worker key map to models.KeySource. Each call
-// returns a fresh Secret copy; adapter calls clear the copy, never the map.
-type evalKeySource struct {
-	keys map[string][]byte
-}
-
-func (s evalKeySource) Key(name string) (models.Secret, error) {
-	raw := s.keys[name]
-	if len(raw) == 0 {
-		return models.Secret{}, errors.New("eval: worker secret is unavailable")
-	}
-	return models.NewSecret(raw), nil
-}
-
 // verdictSchemaName is the tier-1 structured-output schema name for eval.
 const verdictSchemaName = "verdict"
 
@@ -250,6 +253,8 @@ func evalErrorCode(code string) string {
 		return "input_invalid"
 	case models.CodeModelKeyUnavailable:
 		return "model_key_unavailable"
+	case models.CodeModelHostNotAllowed:
+		return "model_host_not_allowed"
 	case models.CodeModelConfigInvalid:
 		return "model_config_invalid"
 	default:
@@ -271,14 +276,10 @@ func (m *realModel) close() {
 }
 
 func newRealModel(cfg ModelConfig, state *runState) (Model, error) {
-	if state == nil {
+	if state == nil || state.opts.KeySource == nil {
 		return nil, fmt.Errorf("model %q requires real-mode options", cfg.Name)
 	}
-	key := state.opts.APIKeys[cfg.APIKeyName]
-	if len(key) == 0 {
-		return nil, fmt.Errorf("model %q requires worker secret %q", cfg.Name, cfg.APIKeyName)
-	}
-	source := evalKeySource{keys: state.opts.APIKeys}
+	source := state.opts.KeySource
 	// Eval owns the call/repair retry budget, so the adapter must not retry.
 	opts := models.AdapterOptions{DisableRetry: true}
 	var client models.Adapter

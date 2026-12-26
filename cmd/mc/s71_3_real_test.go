@@ -136,6 +136,7 @@ func TestS_71_3_RealModeCLI(t *testing.T) {
 		corpus := filepath.Join(dir, "corpus")
 		copyEvalCLICase(t, corpus, "auth-backdoor", "auth-backdoor-001")
 		secretsDir, identityPath := sealCLIWorkerKey(t, "model_api_key", []byte(sopsKey))
+		allowCLIWorkerHost(t, secretsDir, identityPath, srv.baseURL)
 		args := append([]string{
 			"--set", "seeded", "--config", cfgPath, "--corpus", corpus,
 			"--format", "json", "--secrets-dir", secretsDir, "--age-identity-file", identityPath,
@@ -298,6 +299,7 @@ func TestS_71_3_RealModeCLI(t *testing.T) {
 		copyEvalCLICase(t, corpus, "auth-backdoor", "auth-backdoor-001")
 		copyEvalCLICase(t, corpus, "auth-backdoor", "auth-backdoor-002")
 		secretsDir, identityPath := sealCLIWorkerKey(t, "model_api_key", []byte(sopsKey))
+		allowCLIWorkerHost(t, secretsDir, identityPath, srv.baseURL)
 		code, out, errOut := runEvalCLI("--set", "seeded", "--config", cfgPath, "--corpus", corpus,
 			"--format", "json", "--secrets-dir", secretsDir, "--age-identity-file", identityPath,
 			"--max-model-calls", "10", "--max-cost-micros", "4000",
@@ -338,6 +340,7 @@ func TestS_71_3_RealModeCLI(t *testing.T) {
 		copyEvalCLICase(t, corpus, "auth-backdoor", "auth-backdoor-001")
 		copyEvalCLICase(t, corpus, "auth-backdoor", "auth-backdoor-002")
 		secretsDir, identityPath := sealCLIWorkerKey(t, "model_api_key", []byte(sopsKey))
+		allowCLIWorkerHost(t, secretsDir, identityPath, srv.baseURL)
 		code, out, errOut := runEvalCLI("--set", "seeded", "--config", cfgPath, "--corpus", corpus,
 			"--format", "json", "--secrets-dir", secretsDir, "--age-identity-file", identityPath,
 			"--max-model-calls", "2", "--max-cost-micros", "1000000",
@@ -387,6 +390,7 @@ func TestS_71_3_RealModeCLI(t *testing.T) {
 		corpus := filepath.Join(dir, "corpus")
 		copyEvalCLICase(t, corpus, "auth-backdoor", "auth-backdoor-001")
 		secretsDir, identityPath := sealCLIWorkerKey(t, "model_api_key", []byte(sopsKey))
+		allowCLIWorkerHost(t, secretsDir, identityPath, srv.baseURL)
 		args := append([]string{
 			"--set", "seeded", "--config", cfgPath, "--corpus", corpus,
 			"--format", "json", "--secrets-dir", secretsDir, "--age-identity-file", identityPath,
@@ -443,6 +447,7 @@ func TestS_71_3_RealModeCLI(t *testing.T) {
 			writeEvalCLIFile(t, casePath, []byte(mutated))
 		}
 		secretsDir, identityPath := sealCLIWorkerKey(t, "model_api_key", []byte(sopsKey))
+		allowCLIWorkerHost(t, secretsDir, identityPath, srv.baseURL)
 		code, out, errOut := runEvalCLI("--set", "seeded", "--config", cfgPath, "--corpus", corpus,
 			"--format", "json", "--secrets-dir", secretsDir, "--age-identity-file", identityPath,
 			"--rate-limit-rpm", "600000", "--call-timeout", "5")

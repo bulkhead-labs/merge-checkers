@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -20,12 +19,9 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/flow"
 	"github.com/bulkhead-labs/merge-checkers/internal/flow/checkrun"
 	"github.com/bulkhead-labs/merge-checkers/internal/keys"
-	"github.com/bulkhead-labs/merge-checkers/internal/models"
 	"github.com/bulkhead-labs/merge-checkers/internal/proposals"
 	"github.com/bulkhead-labs/merge-checkers/internal/queue"
 	"github.com/bulkhead-labs/merge-checkers/internal/release"
-	"github.com/bulkhead-labs/merge-checkers/internal/secrets"
-	"github.com/bulkhead-labs/merge-checkers/internal/secrets/sopsage"
 	"github.com/bulkhead-labs/merge-checkers/internal/settings"
 )
 
@@ -45,7 +41,7 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := runWorkerRole(ctx, s, stdout); err != nil {
+	if err := runWorkerRole(ctx, s, stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "mc worker: %v\n", err)
 		return 1
 	}
@@ -53,49 +49,18 @@ func runWorker(args []string, stdout, stderr io.Writer) int {
 }
 
 // workerKeySource returns the worker model key source. With both secrets
-// settings, cmd/mc loads the sealed worker SOPS bundle through the existing
-// age key-file path and keeps it in memory for the worker's lifetime; keys
+// settings, cmd/mc loads the sealed worker SOPS bundle through the shared
+// host-bound loader and keeps it in memory for the worker's lifetime; keys
 // are copied into Secret and cleared per call, never logged or put in
-// policy/events/blobs/errors. With neither setting, the worker still starts
-// for rule-only policies with a fail-closed source that yields
+// policy/events/blobs/errors. A malformed host binding fails start before any
+// database connection. With neither setting, the worker still starts for
+// rule-only policies with a fail-closed source that yields
 // model_key_unavailable for every LLM check.
-func workerKeySource(s settings.Settings) (models.KeySource, func(), error) {
+func workerKeySource(s settings.Settings) (*workerModelKeySource, error) {
 	if s.SecretsDir == "" && s.AgeIdentityFile == "" {
-		return models.KeySourceFunc(func(string) (models.Secret, error) {
-			return models.Secret{}, errors.New("worker model key source is not configured")
-		}), func() {}, nil
+		return &workerModelKeySource{}, nil
 	}
-	ids, err := secrets.LoadIdentityFile(s.AgeIdentityFile)
-	if err != nil {
-		return nil, nil, errors.New("load worker age identity failed")
-	}
-	bundle, err := sopsage.Load(s.SecretsDir, secrets.Worker, ids)
-	if err != nil {
-		return nil, nil, errors.New("load worker secrets failed")
-	}
-	source := bundleKeySource{bundle: bundle}
-	return source, bundle.Destroy, nil
-}
-
-type bundleKeySource struct {
-	bundle *secrets.Bundle
-}
-
-func (k bundleKeySource) Key(name string) (models.Secret, error) {
-	if k.bundle == nil {
-		return models.Secret{}, errors.New("worker secrets are unavailable")
-	}
-	raw, err := k.bundle.Bytes(name)
-	if err != nil {
-		return models.Secret{}, errors.New("worker secret is unavailable")
-	}
-	if len(raw) == 0 {
-		clear(raw)
-		return models.Secret{}, errors.New("worker secret is empty")
-	}
-	secret := models.NewSecret(raw)
-	clear(raw)
-	return secret, nil
+	return loadWorkerModelKeys(s.SecretsDir, s.AgeIdentityFile)
 }
 
 // workerQueueConfig returns the worker role's River client config. The worker
@@ -114,12 +79,13 @@ func workerQueueConfig(workers *river.Workers) queue.Config {
 	}
 }
 
-func runWorkerRole(ctx context.Context, s settings.Settings, stdout io.Writer) error {
-	keySource, destroyKeys, err := workerKeySource(s)
+func runWorkerRole(ctx context.Context, s settings.Settings, stdout, stderr io.Writer) error {
+	keySource, err := workerKeySource(s)
 	if err != nil {
 		return err
 	}
-	defer destroyKeys()
+	defer keySource.Destroy()
+	writeMissingHostBindingWarnings(stderr, keySource.MissingHostBindings())
 
 	pool, err := openAppPool(ctx, s.DatabaseURL)
 	if err != nil {

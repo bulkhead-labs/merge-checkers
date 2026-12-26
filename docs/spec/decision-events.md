@@ -288,7 +288,7 @@ rules as the facts above.
   reasoning text, verdict or null, error code, provider/model/capability tier
   and attempts; see [`docs/spec/model-checks.md`](model-checks.md)). LLM
   `error` codes are the closed set `model_key_unavailable`,
-  `model_config_invalid`, `input_unreadable`, `input_invalid`,
+  `model_host_not_allowed`, `model_config_invalid`, `input_unreadable`, `input_invalid`,
   `input_too_large`, `rate_limited`, `spend_cap_exceeded`, `model_timeout`,
   `provider_fault`, `auth_failed`, `refusal`, `invalid_output`,
   `usage_missing`, `invalid_usage`, `response_too_large`,

@@ -137,14 +137,14 @@ func (c *Config) UsesRealModel() bool {
 	return false
 }
 
-// SelectedRealAPIKeyNames returns the sorted unique api_key_name values
-// required by selected real-model checks.
-func (c *Config) SelectedRealAPIKeyNames() []string {
+// SelectedRealModels returns the sorted selected real-model entries by model
+// name (deduplicated), for key/host binding preflight.
+func (c *Config) SelectedRealModels() []ModelConfig {
 	if c == nil {
 		return nil
 	}
 	seen := map[string]bool{}
-	var names []string
+	var modelsOut []ModelConfig
 	for _, ch := range c.Checks {
 		if ch.Kind != CheckKindLLM {
 			continue
@@ -153,13 +153,13 @@ func (c *Config) SelectedRealAPIKeyNames() []string {
 		if !ok || !isRealModelProvider(mc.Provider) || mc.APIKeyName == "" {
 			continue
 		}
-		if !seen[mc.APIKeyName] {
-			seen[mc.APIKeyName] = true
-			names = append(names, mc.APIKeyName)
+		if !seen[mc.Name] {
+			seen[mc.Name] = true
+			modelsOut = append(modelsOut, mc)
 		}
 	}
-	sort.Strings(names)
-	return names
+	sort.Slice(modelsOut, func(i, j int) bool { return modelsOut[i].Name < modelsOut[j].Name })
+	return modelsOut
 }
 
 // SelectedRealCheckCount returns how many selected LLM checks use a real

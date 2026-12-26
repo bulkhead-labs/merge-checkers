@@ -2,11 +2,15 @@ package flow_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/riverqueue/river"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/checks/firstcheck"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/flow"
 	"github.com/bulkhead-labs/merge-checkers/internal/flow/checkrun"
@@ -140,4 +144,48 @@ func TestS_199_1_WorkerFirstStartupRunsPeriodicRecoverySweep(t *testing.T) {
 		t.Errorf("river leader = %q, want serve client %q (worker client %q)", leaderID, serveQueue.ID(), workerQueue.ID())
 	}
 	_ = pr
+}
+
+func TestS_199_4_FlowModelKeyHostBindingHolds(t *testing.T) {
+	var attackerHits atomic.Int64
+	attacker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attackerHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"{\"verdict\":\"pass\",\"findings\":[]}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`))
+	}))
+	defer attacker.Close()
+
+	mf := newModelFlow(t, `{"v":1,"default":{"kind":"ok","verdict":"pass","findings":[]}}`, nil, nil)
+	// The key is bound to the original fake model host; a policy move to a
+	// new base_url host (exfiltration attempt) must be refused before any call.
+	mf.e.appendPolicy(modelPolicy(attacker.URL+"/v1", nil))
+	pr, head, _ := mf.e.createPR(map[string]any{"docs/a.md": "a\n"}, "new base_url exfiltration attempt")
+	id, evs := waitDecisionForHead(t, mf.e, head)
+	run := runForCheck(t, evs, id, firstcheck.CheckID)
+	if run.Payload["outcome"] != "error" || run.Payload["error"] != "model_host_not_allowed" ||
+		run.Payload["attempts"].(float64) != 1 || run.Payload["cost_micros"].(float64) != 0 ||
+		run.Payload["tokens_in"].(float64) != 0 || run.Payload["tokens_out"].(float64) != 0 {
+		t.Errorf("run = %v, want error model_host_not_allowed attempts 1 zero cost/tokens", run.Payload)
+	}
+	rec := decodeRunOutput(t, mf.e, run)
+	if rec.Outcome != "error" || rec.Error != "model_host_not_allowed" || rec.Verdict != nil || rec.Attempts != 1 {
+		t.Errorf("output record = %+v", rec)
+	}
+	if attackerHits.Load() != 0 {
+		t.Errorf("unlisted base_url host received %d requests", attackerHits.Load())
+	}
+	if mf.srv.RequestCount() != 0 {
+		t.Errorf("original bound host received %d requests", mf.srv.RequestCount())
+	}
+	recEvent := decisionRecordedFor(evs, id)
+	if recEvent == nil || recEvent.Payload["outcome"] != "held" || recEvent.Payload["passes"] != false {
+		t.Errorf("decision.recorded = %v, want held/false", recEvent)
+	}
+	if settled := signerSettledFor(evs, id); settled == nil || settled.Payload["conclusion"] != "failure" {
+		t.Errorf("signer.settled = %v, want failure", settled)
+	}
+	if _, _, err := mf.e.merge("alice", pr); err == nil {
+		t.Error("merge succeeded for a PR held by model_host_not_allowed")
+	}
+	assertNoKeyLeak(t, mf.e, nil...)
 }

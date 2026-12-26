@@ -24,6 +24,7 @@ const (
 
 	// M3 model-check codes.
 	CodeModelKeyUnavailable    = "model_key_unavailable"
+	CodeModelHostNotAllowed    = "model_host_not_allowed"
 	CodeModelConfigInvalid     = "model_config_invalid"
 	CodeInputUnreadable        = "input_unreadable"
 	CodeInputInvalid           = "input_invalid"

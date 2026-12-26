@@ -72,11 +72,7 @@ func TestS_101_OpenAICompatibleUsageClassification(t *testing.T) {
 				resp.Attempts[0].Usage != (Usage{}) || calls.Load() != 1 {
 				t.Errorf("Complete response = %+v calls=%d, want one zero-usage %s attempt", resp, calls.Load(), tc.wantComplete)
 			}
-			legacy, err := NewOpenAICompatible(ts.URL+"/v1", []byte(testAdapterKey))
-			if err != nil {
-				t.Fatalf("NewOpenAICompatible: %v", err)
-			}
-			defer legacy.Close()
+			legacy := newLegacyTestClient(t, ts.URL+"/v1", []byte(testAdapterKey))
 			genResp, genErr := legacy.Generate(context.Background(), Request{Model: "m1", Prompt: "p", MaxOutputTokens: 64})
 			gme, ok := AsError(genErr)
 			if !ok || gme.Code != tc.wantLegacy {

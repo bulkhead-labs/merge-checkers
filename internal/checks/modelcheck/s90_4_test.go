@@ -37,7 +37,7 @@ func newHarness(t *testing.T, script string) *harness {
 
 func newTestRunner(t *testing.T, hs *harness) *modelcheck.Runner {
 	t.Helper()
-	ks := models.KeySourceFunc(func(name string) (models.Secret, error) {
+	ks := models.KeySourceFunc(func(name, baseURL string) (models.Secret, error) {
 		return models.NewSecret([]byte("test-worker-key")), nil
 	})
 	return modelcheck.NewRunner(modelcheck.Options{
@@ -96,7 +96,7 @@ func decodeRecord(t *testing.T, raw []byte) llmcheck.OutputRecord {
 func TestS_90_4_PromptInjectionEnvelopeAndOutputRecord(t *testing.T) {
 	h := newHarness(t, `{"v":1,"default":{"kind":"ok","verdict":"deny","findings":[]}}`)
 	runner := modelcheck.NewRunner(modelcheck.Options{
-		KeySource: models.KeySourceFunc(func(string) (models.Secret, error) {
+		KeySource: models.KeySourceFunc(func(string, string) (models.Secret, error) {
 			return models.NewSecret([]byte("test-worker-key")), nil
 		}),
 	})

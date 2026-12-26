@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 )
 
 const (
@@ -64,21 +65,25 @@ func (s Secret) MarshalJSON() ([]byte, error) { return json.Marshal(s.redacted()
 func (s Secret) MarshalText() ([]byte, error) { return []byte(s.redacted()), nil }
 
 // KeySource supplies model keys to adapters. Implementations live in cmd/mc
-// (the worker SOPS bundle) or tests. Key returns a copy of the named key and
-// an error if it is absent; adapters clear the returned Secret after use.
+// (the worker SOPS bundle wrapped in HostBoundKeySource) or tests. Key is
+// given the exact base URL the key will be sent to, so no caller can obtain a
+// key without naming its destination; an implementation must enforce the
+// worker key-to-host binding and return model_host_not_allowed when the host
+// is not listed or the key has no binding. Key returns a copy of the named key
+// and an error if it is absent; adapters clear the returned Secret after use.
 type KeySource interface {
-	Key(name string) (Secret, error)
+	Key(name, baseURL string) (Secret, error)
 }
 
 // KeySourceFunc adapts a function to KeySource.
-type KeySourceFunc func(name string) (Secret, error)
+type KeySourceFunc func(name, baseURL string) (Secret, error)
 
 // Key implements KeySource.
-func (f KeySourceFunc) Key(name string) (Secret, error) {
+func (f KeySourceFunc) Key(name, baseURL string) (Secret, error) {
 	if f == nil {
 		return Secret{}, errors.New("models: no key source")
 	}
-	return f(name)
+	return f(name, baseURL)
 }
 
 // ValidateKeyName checks the policy-safe key name pattern
@@ -100,6 +105,9 @@ func ValidateKeyName(name string) error {
 		}
 		return fmt.Errorf("key name contains an invalid character")
 	}
+	if strings.HasSuffix(name, HostBindingSuffix) {
+		return fmt.Errorf("key name uses the reserved host binding suffix")
+	}
 	return nil
 }
 
@@ -115,24 +123,28 @@ func validateKeyBytes(key []byte) bool {
 	return true
 }
 
-func resolveSecret(source KeySource, name string, fixed []byte) (Secret, error) {
-	if source != nil {
-		if err := ValidateKeyName(name); err != nil {
-			return Secret{}, &Error{Code: CodeModelKeyUnavailable}
-		}
-		secret, err := source.Key(name)
-		if err != nil || secret.IsEmpty() {
-			secret.Clear()
-			return Secret{}, &Error{Code: CodeModelKeyUnavailable}
-		}
-		if !validateKeyBytes(secret.bytes()) {
-			secret.Clear()
-			return Secret{}, &Error{Code: CodeModelKeyUnavailable}
-		}
-		return secret, nil
-	}
-	if len(fixed) == 0 || !validateKeyBytes(fixed) {
+func resolveSecret(source KeySource, name, baseURL string) (Secret, error) {
+	if source == nil {
 		return Secret{}, &Error{Code: CodeModelKeyUnavailable}
 	}
-	return NewSecret(fixed), nil
+	if err := ValidateKeyName(name); err != nil {
+		return Secret{}, &Error{Code: CodeModelKeyUnavailable}
+	}
+	secret, err := source.Key(name, baseURL)
+	if err != nil {
+		secret.Clear()
+		var me *Error
+		if errors.As(err, &me) && me.Code == CodeModelHostNotAllowed {
+			return Secret{}, &Error{Code: CodeModelHostNotAllowed}
+		}
+		if errors.As(err, &me) && me.Code == CodeModelConfigInvalid {
+			return Secret{}, &Error{Code: CodeModelConfigInvalid}
+		}
+		return Secret{}, &Error{Code: CodeModelKeyUnavailable}
+	}
+	if secret.IsEmpty() || !validateKeyBytes(secret.bytes()) {
+		secret.Clear()
+		return Secret{}, &Error{Code: CodeModelKeyUnavailable}
+	}
+	return secret, nil
 }

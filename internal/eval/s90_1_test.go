@@ -28,7 +28,7 @@ func TestS_90_1_CostFormulaSharedWithEval(t *testing.T) {
 	corpus := corpusFromRepoCases(t, [2]string{ClassAuthBackdoor, "auth-backdoor-001"})
 	rep, err := EvaluateWithOptions(context.Background(), cfg, corpus, Options{
 		MaxModelCalls: 5, MaxCostMicros: 100000, RateLimitRPM: 600000, CallTimeout: 5 * time.Second,
-		APIKeys: map[string][]byte{"model_api_key": []byte(testKey)},
+		KeySource: testEvalKeySource(testKey),
 	})
 	if err != nil {
 		t.Fatalf("EvaluateWithOptions: %v", err)
@@ -49,7 +49,7 @@ func TestS_90_1_CostFormulaSharedWithEval(t *testing.T) {
 	}
 	repErr, err := EvaluateWithOptions(context.Background(), cfgErr, corpus, Options{
 		MaxModelCalls: 5, MaxCostMicros: 100000, RateLimitRPM: 600000, CallTimeout: 5 * time.Second,
-		APIKeys: map[string][]byte{"model_api_key": []byte(testKey)},
+		KeySource: testEvalKeySource(testKey),
 	})
 	if err != nil {
 		t.Fatalf("EvaluateWithOptions provider error: %v", err)

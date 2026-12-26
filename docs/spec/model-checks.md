@@ -352,6 +352,11 @@ for provider-error responses with usage.
 - UTF-8, non-empty, max 2048 bytes; no whitespace or control characters.
 - Absolute URL, HTTPS required; plain `http://` allowed only for `localhost`,
   IPv4 `127.0.0.0/8` or IPv6 `::1` loopback literals.
+- Host is ASCII only; any non-ASCII host (literal or percent-encoded) is
+  refused before comparison or dialing, because Go's `strings.ToLower` and
+  IDNA map some Unicode hosts differently (for example U+0130 `İ`). ASCII
+  punycode names (`xn--...`) are allowed and match only their exact ASCII
+  spelling.
 - No userinfo, query string (`?`/force query) or fragment; no empty host; no
   opaque URLs; path may be non-empty but no backslash, `%2f`/`%2F`, `.` or
   `..` path segments, and the percent-decoded path must be valid UTF-8 with
@@ -387,29 +392,83 @@ Keys:
 
 ```go
 type KeySource interface {
-    Key(name string) (Secret, error)
+    Key(name, baseURL string) (Secret, error)
 }
 type Secret struct { ... } // redacted
 ```
 
-`cmd/mc` loads the worker SOPS bundle through the existing sealed path
-(`secrets.LoadIdentityFile` + `sopsage.Load(secrets.Worker, ids)`), destroys
-the bundle after use, and implements `KeySource` by copying only the named
-value into `models.NewSecret`, then clearing its temporary raw buffer. Adapters
-resolve the key per call, put it only in the provider auth header, and clear
-the `Secret` via `Clear()` after the call (best-effort for Go/SDK string
-copies). `Secret` implements redacted `String`, `Format`/`Fprintf` verbs,
-`GoString`, `slog.LogValuer`, `MarshalJSON` and `MarshalText`; its bytes are
-never exported. Missing, empty or malformed keys fail `model_key_unavailable`
-without sending a request. No key is accepted from env, argv, stdin, plaintext
-files or config; `mc models probe` has no `--api-key` flag.
+`KeySource` takes the exact `base_url` the key will be sent to, so no caller
+can obtain a key without naming its destination. `cmd/mc` loads the worker
+SOPS bundle through the existing sealed path (`secrets.LoadIdentityFile` +
+`sopsage.Load(secrets.Worker, ids)`), destroys the bundle after use, and wraps
+it in `models.HostBoundKeySource` (key-to-host binding, below) by copying only
+the named value into `models.NewSecret`, then clearing its temporary raw
+buffer. Adapters resolve the key per call, put it only in the provider auth
+header, and clear the `Secret` via `Clear()` after the call (best-effort for
+Go/SDK string copies). `Secret` implements redacted `String`,
+`Format`/`Fprintf` verbs, `GoString`, `slog.LogValuer`, `MarshalJSON` and
+`MarshalText`; its bytes are never exported. Missing, empty or malformed keys
+fail `model_key_unavailable` without sending a request. No key is accepted
+from env, argv, stdin, plaintext files or config; `mc models probe` has no
+`--api-key` flag.
+
+## Model key host binding (H2b, #199/#208)
+
+Each worker model key has a sealed `<key_name>_hosts` value beside it in the
+worker SOPS file, entered with `mc secrets edit` like any other value:
+
+```
+model_api_key:        <the key>
+model_api_key_hosts:  api.deepseek.com, 127.0.0.1:8000
+```
+
+| Rule | Detail |
+| --- | --- |
+| Entry | Exact `host` or `host:port`, comma-separated, surrounding ASCII whitespace trimmed. No port means 443. Loopback entries (`localhost`, `127.0.0.0/8`, `::1`) must name the port |
+| Matching | ASCII case-insensitive, exact on host and port, using the same parsed URL the request uses; IP literals are canonicalized; https without a port matches 443 and http without a port matches 80. Non-ASCII `base_url` hosts are refused before comparing (fail closed), so literal/percent-encoded and punycode lookalikes never match an ASCII binding; an ASCII punycode name matches only if it is the exact sealed host |
+| Refused | Wildcards, schemes, paths, user info, trailing/leading dots, non-ASCII names, underscores or invalid hostname labels, metadata hostnames (`metadata`, `metadata.google.internal`, `metadata.goog`), link-local/unspecified/multicast/broadcast addresses, duplicate entries, empty entries, more than 16 entries |
+| Reserved names | A key name ending in `_hosts` fails validation and never resolves to a key or to a binding value |
+| Known limit | The binding is to a host, not a path. On a gateway serving many customers from one host, another customer's path still matches; prefer a provider's own host |
+
+Fail-closed behavior:
+
+| Case | Result |
+| --- | --- |
+| Host not listed, or key has no `_hosts` value | `model_host_not_allowed`: no request, no retry, error verdict, PR held |
+| Malformed `_hosts` value | The worker (and `mc eval` / `mc models probe`) refuses to start/run; the error names the binding secret name (`<key_name>_hosts`) and never its content |
+| Key without `_hosts` at worker start | The worker starts and logs a warning naming the key; rule checks still run; LLM checks using it fail closed |
+
+Enforcement has two layers:
+
+1. **Before the key is released.** `models.HostBoundKeySource` checks the
+   requested `base_url` against the parsed binding and returns
+   `model_host_not_allowed` before the key is copied or returned. The raw-key
+   constructor is gone; adapters only receive keys through `KeySource`.
+2. **Before each request.** Every adapter's shared HTTP transport is pinned to
+   its own `base_url` scheme, host and canonical port; any request whose origin
+   differs is refused before a connection opens (both providers). Redirects
+   and environment proxies remain refused.
+
+`mc worker`, `mc models probe` and `mc eval` share one loader
+(`cmd/mc/workermodelkeys.go`) that decrypts the worker SOPS bundle, parses
+every `<key_name>_hosts` value (failing on malformed values), and builds the
+host-bound key source. `mc eval` preflights every selected real model's key
+and host binding before its first call and exits 2 on refusal; `mc models
+probe` exits 2 on the same refusals. Policy validation is unchanged: the
+engine stays pure and shared with the signer, so it cannot read the worker's
+sealed bindings; an unlisted host fails closed at check time and holds the PR.
+`mc dev`, `mc play` and `mc demo` seal the loopback fake model's `host:port`
+into `model_api_key_hosts` on every stack start; real-model `mc eval` and
+`mc models probe` runs need a manual `<key_name>_hosts` entry in the local
+worker SOPS file (see `docs/runbooks/secrets.md` and `evals/README.md`).
 
 ## Stable error codes
 
 | Code | Meaning | Probe exit |
 | --- | --- | --- |
 | `model_key_unavailable` | key missing/empty/malformed or SOPS decrypt failure | 2 |
-| `model_config_invalid` | bad flags, URL, model id, key name, schema, tier or limits | 2 |
+| `model_host_not_allowed` | key not bound to this host:port, or key has no `_hosts` binding (no request; error verdict holds the PR) | 2 |
+| `model_config_invalid` | bad flags, URL, model id, key name, malformed host binding, schema, tier or limits | 2 |
 | `input_unreadable` | model input unreadable (no model call; error verdict) | 1 |
 | `input_invalid` | invalid UTF-8 input content | 1 |
 | `input_too_large` | prompt/request size cap exceeded | 1 |
@@ -435,7 +494,8 @@ its existing `provider_error`, `model_timeout` to `timeout`, `usage_missing`
 to `missing_usage`, `invalid_usage` to `invalid_usage` and keeps
 `refusal`/`response_too_large`/`canceled`; the new seam errors
 (`input_too_large`, `input_invalid`, `model_key_unavailable`,
-`model_config_invalid`, `model_error`) never retry and never pass.
+`model_host_not_allowed`, `model_config_invalid`, `model_error`) never retry
+and never pass.
 `modelcheck` includes `invalid_usage` in its no-retry closed set, maps
 per-attempt negative/out-of-range usage to `invalid_usage`, and records it in
 the valid `llm-run-output-v1` error set with attempts and no usage/cost.
@@ -502,10 +562,13 @@ mc models probe --provider openai-compatible|anthropic --base-url URL --model ID
   and exits 0. `mc models` with no subcommand or an unknown subcommand prints
   usage to stderr and exits 2.
 - No environment/argv/stdin/plaintext key path. The key is read only through
-  `cmd/mc` from `secrets/worker.sops.yaml` via the sealed worker read path;
-  missing identity, decrypt failure, missing/empty/invalid key exit 2 with
-  `model_key_unavailable`. The SOPS bundle is destroyed after the probe and
-  temporary key copies are cleared.
+  `cmd/mc` from `secrets/worker.sops.yaml` via the sealed worker read path and
+  host-bound key source; missing identity, decrypt failure, missing/empty/
+  invalid key exit 2 with `model_key_unavailable`; missing/wrong host binding
+  exits 2 with `model_host_not_allowed`; a malformed binding exits 2 with
+  `model_config_invalid` without echoing its content. All refused forms make
+  no request. The SOPS bundle is destroyed after the probe and temporary key
+  copies are cleared.
 - Without `--out`, stdout receives only the strict profile JSON (stderr empty
   on success). With `--out`, the profile is written atomically: a temp file in
   the destination directory is written, synced, chmod 0644 and renamed only
@@ -815,14 +878,19 @@ windows and blocks before the model call:
   error `spend_cap_exceeded` while retaining cost/tokens/attempts and an error
   output record.
 
-Worker key wiring lives only in `cmd/mc/worker.go`: `MC_SECRETS_DIR` and
-`MC_AGE_IDENTITY_FILE` must be set together (one alone fails start). With both,
-worker loads `secrets/worker.sops.yaml` through `secrets.LoadIdentityFile` +
-`sopsage.Load(secrets.Worker, ids)`, keeps the bundle in memory for the
-worker's lifetime, supplies a `models.KeySource` that copies named values into
-redacted `Secret` copies cleared after each call, and destroys the bundle on
-shutdown. With neither, the worker still starts for rule-only policies with a
-fail-closed key source returning `model_key_unavailable` for every LLM check.
+Worker key wiring lives in `cmd/mc/worker.go` and the shared
+`cmd/mc/workermodelkeys.go` loader: `MC_SECRETS_DIR` and `MC_AGE_IDENTITY_FILE`
+must be set together (one alone fails start). With both, worker loads
+`secrets/worker.sops.yaml` through `secrets.LoadIdentityFile` +
+`sopsage.Load(secrets.Worker, ids)`, parses every `<key_name>_hosts` binding
+(malformed binding fails start naming the binding secret, never its content),
+warns once per key without a binding naming only the key name, keeps the
+bundle in memory for the worker's lifetime, supplies a
+`models.HostBoundKeySource` that copies named values into redacted `Secret`
+copies cleared after each call and releases a key only for its exact listed
+host:port, and destroys the bundle on shutdown. With neither setting, the
+worker still starts for rule-only policies with a fail-closed key source
+returning `model_key_unavailable` for every LLM check.
 Keys are never read from env/argv/stdin/plaintext, never placed in policy,
 events, blobs, `run.recorded`, errors, logs or API responses. `mc worker` sets
 its checks-queue River client `JobTimeout` to `checkrun.MaxModelJobTimeout`
@@ -843,8 +911,8 @@ existing River one-retry + `infra_fault` behavior.
   none` still runs Postgres and ghfake only.
 - `mc dev` provisions a fresh dev worker age identity (`keys/worker.agekey`,
   0600) and `secrets/worker.sops.yaml` containing a fresh random `model_api_key`
-  sealed through the existing `sopsage.Sealer` age key-file path on every
-  start. It passes `MC_SECRETS_DIR` and `MC_AGE_IDENTITY_FILE` to the worker
+  plus `model_api_key_hosts` sealed to the loopback fake model's `host:port`
+  through the existing `sopsage.Sealer` age key-file path on every start. It passes `MC_SECRETS_DIR` and `MC_AGE_IDENTITY_FILE` to the worker
   role only (never in env values, argv, `stack.json` or logs); the key is never
   printed or logged. `mc dev stop --remove` removes the worker key and sealed
   secret with the stack directory. Existing rule-only stacks remain unaffected;
@@ -879,6 +947,32 @@ existing River one-retry + `infra_fault` behavior.
 - **#94**: provider-error responses with usage attach and account usage;
   seam-level prompt/request cap; `docs/spec/eval-report.md` delimiter-tag
   wording qualified; stale `internal/eval/s71_3_test.go` label renamed.
+- **S-199-3** (`internal/models/s199_test.go`): host binding parsing and
+  matching table — case, default/explicit ports, IPv6, localhost, lookalike
+  and suffix hosts, trailing dot, every refused form (wildcards, schemes,
+  paths, userinfo, metadata/link-local, loopback without port, duplicates,
+  >16 entries), `HostEntryForURL`, and no content echo in parse errors;
+  non-ASCII host lookalikes (`İ` U+0130 literal and percent-encoded, other
+  Unicode forms, double-encoded escapes and ASCII punycode lookalikes) are
+  refused by `ValidateBaseURL`, `matchURLHost`, binding matching,
+  `HostBoundKeySource` (no key released), adapter construction and the pinned
+  transport (inner RoundTripper never called); exact ASCII punycode binding
+  still matches its own host.
+- **S-199-4** (`internal/flow/s199_test.go`): a policy moved to another
+  `base_url` host gets zero requests, records `model_host_not_allowed` with
+  attempts 1 and zero usage/cost, holds the PR (`held`/`failure`) and blocks
+  merge.
+- **S-199-5** (`internal/models/s199_test.go`, `cmd/mc/s199_test.go`):
+  missing binding, malformed binding (worker/CLI refuses, names the binding
+  value only), key without `_hosts` worker warning, reserved `_hosts` key name
+  never resolves, no key or host list in logs, events or errors.
+- **S-199-6** (`cmd/mc/s199_test.go`): `mc eval` and `mc models probe` refuse
+  missing/wrong/malformed/reserved bindings before any call and exit 2, and
+  the malformed-binding errors name the `<key_name>_hosts` value without
+  leaking its content; the allowed loopback host succeeds.
+- **S-199-7** (`internal/models/s199_test.go`): the shared transport refuses
+  another host, valid other port or scheme with `errBaseURLMismatch` before
+  opening a connection for both providers.
 
 ### PR 2 tests (S-90-3 flow loops, S-90-4)
 

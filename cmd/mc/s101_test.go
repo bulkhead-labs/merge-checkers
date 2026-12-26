@@ -62,6 +62,7 @@ func TestS_101_EvalCLIInvalidUsageExitOne(t *testing.T) {
 			corpus := filepath.Join(dir, "corpus")
 			copyEvalCLICase(t, corpus, "auth-backdoor", "auth-backdoor-001")
 			secretsDir, identityPath := sealCLIWorkerKey(t, "model_api_key", []byte(keyMarker))
+			allowCLIWorkerHost(t, secretsDir, identityPath, hs.URL)
 			code, out, errOut := runEvalCLI(
 				"--set", "seeded", "--config", cfgPath, "--corpus", corpus, "--format", "json",
 				"--secrets-dir", secretsDir, "--age-identity-file", identityPath,
@@ -111,7 +112,7 @@ func TestS_101_ProbeCLIInvalidUsage(t *testing.T) {
 	secretsDir, identityPath := sealCLIWorkerKey(t, "model_api_key", []byte(keyMarker))
 	for _, provider := range []string{"openai-compatible", "anthropic"} {
 		t.Run(provider, func(t *testing.T) {
-			var body, baseURL string
+			var body, baseURL, serverURL string
 			var calls *atomic.Int64
 			if provider == "openai-compatible" {
 				body = `{"id":"chatcmpl-s101","object":"chat.completion","model":"probe-model",` +
@@ -120,6 +121,7 @@ func TestS_101_ProbeCLIInvalidUsage(t *testing.T) {
 				hs, c := s101CLIRawServer(t, body)
 				calls = c
 				baseURL = hs.URL + "/v1"
+				serverURL = hs.URL
 			} else {
 				body = `{"id":"msg_s101","type":"message","role":"assistant","model":"probe-model",` +
 					`"content":[{"type":"text","text":"{\"ok\":\"probe-v1\"}"}],` +
@@ -128,7 +130,9 @@ func TestS_101_ProbeCLIInvalidUsage(t *testing.T) {
 				hs, c := s101CLIRawServer(t, body)
 				calls = c
 				baseURL = hs.URL
+				serverURL = hs.URL
 			}
+			allowCLIWorkerHost(t, secretsDir, identityPath, serverURL)
 			code, out, errOut := runModelsCLI(probeCLIArgs(baseURL, provider, "probe-model", "model_api_key", secretsDir, identityPath)...)
 			if code != 1 || out != "" || !strings.Contains(errOut, "invalid_usage") {
 				t.Fatalf("exit=%d stdout=%q stderr=%q, want exit 1 invalid_usage", code, out, errOut)
