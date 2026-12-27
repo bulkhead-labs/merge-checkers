@@ -140,20 +140,12 @@ func TestS_268_3_DocsDescribeDraftFirstPRsAndRunnerNote(t *testing.T) {
 		}
 	}
 
+	// The design doc states the current design and keeps no change-log rows
+	// for new work (AGENTS.md rule 5).
 	changeLog := sectionText(tech, "## Change log")
-	row := ""
 	for _, line := range strings.Split(changeLog, "\n") {
 		if strings.HasPrefix(line, "| 20") && strings.Contains(line, "#268") {
-			row = line
-			break
-		}
-	}
-	if row == "" {
-		t.Fatal("technical-design.md Change log has no #268 row")
-	}
-	for _, want := range []string{"#268", "#229", "draft", "ready_for_review", "cancel-in-progress", "github.run_id", "pending", "repotest"} {
-		if !strings.Contains(row, want) {
-			t.Errorf("technical-design.md #268 Change log row missing %q", want)
+			t.Errorf("technical-design.md Change log has a #268 row; document the change in place instead")
 		}
 	}
 }
