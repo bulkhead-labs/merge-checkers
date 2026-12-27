@@ -1,0 +1,67 @@
+import type { ExplainHold, PRDetail } from "../api/client";
+import { releasedLine, releasePanelState } from "../lib/prwords";
+import { TEST_IDS } from "../testids";
+import { Link } from "./Link";
+import { ProblemBanner } from "./ProblemBanner";
+
+export interface ReleasePanelProps {
+  detail: PRDetail;
+  explain: ExplainHold | null;
+  names?: Record<string, string> | null;
+  busy?: boolean;
+  error?: string | null;
+  notice?: string | null;
+  onStartRelease?: () => void;
+}
+
+/** The release panel on the PR page: state in words, then the one action. */
+export function ReleasePanel({
+  detail,
+  explain,
+  names = null,
+  busy = false,
+  error = null,
+  notice = null,
+  onStartRelease,
+}: ReleasePanelProps) {
+  const state = releasePanelState(detail, explain);
+  const released = state.state === "released";
+  return (
+    <aside
+      className="release-panel"
+      data-testid={TEST_IDS.releasePanel}
+      data-state={state.state}
+      aria-label="Release"
+    >
+      <h3 className="release-panel-title">Release</h3>
+      {state.keysLink ? (
+        <p className="release-panel-text">
+          Your key is too new to release yet. See <Link to="/keys">My keys</Link> for when it&apos;s
+          ready.
+        </p>
+      ) : (
+        <p className="release-panel-text">{state.text}</p>
+      )}
+      {released ? (
+        <p className="release-panel-released">{releasedLine(explain?.summary, names)}</p>
+      ) : null}
+      {notice ? (
+        <p className="hint release-panel-notice" role="status">
+          {notice}
+        </p>
+      ) : null}
+      <ProblemBanner message={error} />
+      {state.button ? (
+        <button
+          type="button"
+          className={state.button.variant === "primary" ? "button button-primary" : "button button-secondary"}
+          data-testid={TEST_IDS.releaseStartButton}
+          onClick={onStartRelease}
+          disabled={busy}
+        >
+          {busy ? "Starting release…" : state.button.label}
+        </button>
+      ) : null}
+    </aside>
+  );
+}

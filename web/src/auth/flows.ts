@@ -9,6 +9,7 @@ import {
   type EnrollRegisterResponse,
   type EnrollmentInvite,
   type EventRecord,
+  type ExplainHold,
   type PolicyDocument,
   type PolicyView,
   type PRContent,
@@ -580,6 +581,37 @@ export async function loadPolicyProposals(
     return { items: page.items, nextCursor: page.next_cursor ?? null };
   } catch (error) {
     throw toFlowError(error, "Could not load policy proposals.");
+  }
+}
+
+/** Loads the derived hold explanation and viewer hint for a pull request. */
+export async function loadExplain(
+  client: ApiClient,
+  params: { owner: string; repo: string; number: number },
+): Promise<ExplainHold> {
+  try {
+    return await client.get("/prs/{owner}/{repo}/{number}/explain", {
+      params: { owner: params.owner, repo: params.repo, number: params.number },
+    });
+  } catch (error) {
+    throw toFlowError(error, "Could not explain this pull request.");
+  }
+}
+
+/** Loads person id -> GitHub login for the org; failures yield an empty map. */
+export async function loadPeopleNames(client: ApiClient): Promise<Record<string, string>> {
+  try {
+    const list = await client.get("/people");
+    const items = Array.isArray(list.items) ? list.items : [];
+    const names: Record<string, string> = {};
+    for (const person of items) {
+      if (person && typeof person.person_id === "string" && typeof person.github_login === "string" && person.github_login !== "") {
+        names[person.person_id] = person.github_login;
+      }
+    }
+    return names;
+  } catch (error) {
+    throw toFlowError(error, "Could not load people.");
   }
 }
 

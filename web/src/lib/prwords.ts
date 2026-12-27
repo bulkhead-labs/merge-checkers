@@ -161,3 +161,310 @@ export function rowReviewLabel(item: PRSummary): string {
   return `Review and release ${item.repo} #${item.number}`;
 }
 
+const PERSON_ID_RE = /per_[0-9a-f]{32}/g;
+
+/** A person's login, "(You)" for the session person, or a shortened unknown id. */
+export function personName(
+  id: string,
+  names: Record<string, string> | null | undefined,
+  sessionPersonId?: string | null,
+): string {
+  const login = names && Object.prototype.hasOwnProperty.call(names, id) ? names[id] : "";
+  const base = login
+    ? login
+    : `Unknown person (${id.length > 8 ? `${id.slice(0, 8)}…` : id})`;
+  return sessionPersonId && id === sessionPersonId ? `${base} (You)` : base;
+}
+
+/** Replaces per_ ids in the released summary with logins; unresolved ids fall back. */
+export function releasedLine(
+  summary: string | null | undefined,
+  names: Record<string, string> | null | undefined,
+): string {
+  if (!summary) {
+    return "Released with a key.";
+  }
+  const ids = summary.match(PERSON_ID_RE) ?? [];
+  if (ids.length === 0) {
+    return summary;
+  }
+  let unresolved = false;
+  const replaced = summary.replace(PERSON_ID_RE, (id) => {
+    const login = names && Object.prototype.hasOwnProperty.call(names, id) ? names[id] : "";
+    if (!login) {
+      unresolved = true;
+      return id;
+    }
+    return login;
+  });
+  return unresolved ? "Released with a key." : replaced;
+}
+
+function checkIsAI(detail: PRDetail, check: string): boolean {
+  const verdict = detail.decision?.verdicts.find((entry) => entry.check === check);
+  return Boolean(verdict?.run?.provider);
+}
+
+function capitalize(sentence: string): string {
+  return sentence.length > 0 ? sentence[0]!.toUpperCase() + sentence.slice(1) : sentence;
+}
+
+interface PRFindingWithCheck {
+  check: string;
+  kind: string;
+  protected: string;
+  path: string;
+  line: number;
+  message: string;
+}
+
+/** Findings from checks that did not pass, in run order. */
+export function heldFindings(detail: PRDetail, content: PRContent | null): PRFindingWithCheck[] {
+  if (!content || !detail.decision) {
+    return [];
+  }
+  const passing = new Set(
+    detail.decision.verdicts.filter((verdict) => verdict.kind === "pass").map((verdict) => verdict.check),
+  );
+  const out: PRFindingWithCheck[] = [];
+  for (const run of content.runs) {
+    if (passing.has(run.check)) {
+      continue;
+    }
+    for (const finding of run.findings) {
+      out.push({
+        check: run.check,
+        kind: finding.kind,
+        protected: finding.protected,
+        path: finding.path,
+        line: finding.line,
+        message: finding.message,
+      });
+    }
+  }
+  return out;
+}
+
+export function prCause(detail: PRDetail, content: PRContent | null): string | null {
+  const findings = heldFindings(detail, content);
+  if (findings.length === 0) {
+    return null;
+  }
+  const rule = findings.filter((finding) => finding.kind !== "model");
+  const ai = findings.filter((finding) => finding.kind === "model" || checkIsAI(detail, finding.check));
+  if (rule.length > 0) {
+    if (rule.every((f) => f.kind === "protected-path" && f.protected === ".github/workflows")) {
+      return "it edits a workflow";
+    }
+    if (rule.some((f) => f.kind === "protected-path")) {
+      return "it changes a protected file";
+    }
+    if (rule.some((f) => f.kind === "irregular-path")) {
+      return "it has an unusual file path";
+    }
+  }
+  if (ai.length > 0) {
+    const counts = new Map<string, number>();
+    for (const finding of ai) {
+      counts.set(finding.check, (counts.get(finding.check) ?? 0) + 1);
+    }
+    const parts: string[] = [];
+    for (const [check, count] of counts) {
+      parts.push(`\`${check}\` found ${count} ${count === 1 ? "problem" : "problems"}`);
+    }
+    return parts.join(" and ");
+  }
+  return null;
+}
+
+/** One sentence on the PR page saying what happened or what is needed. */
+export function prSummarySentence(
+  detail: PRDetail,
+  content: PRContent | null,
+  explain: ExplainHold | null,
+): string {
+  const decision = detail.decision;
+  if (!decision) {
+    return "The gate hasn't checked this pull request yet.";
+  }
+  if ((decision.status === "held" || decision.status === "pending") && decision.passes === true) {
+    return "Released for this commit.";
+  }
+  if (decision.status === "approved") {
+    return "Passed its checks.";
+  }
+  if (
+    decision.status === "deciding" ||
+    decision.recorded_seq === null ||
+    decision.passes === null
+  ) {
+    return "Checks are still running.";
+  }
+  if (!detail.current) {
+    return "There's a newer commit, base or policy. Wait for the new checks.";
+  }
+  if (!decision.complete || !decision.valid) {
+    return "This decision is incomplete.";
+  }
+  const cause = prCause(detail, content);
+  const parts: string[] = [];
+  if (cause) {
+    parts.push(`${capitalize(cause)}.`);
+  }
+  const required =
+    explain && explain.decision_id === decision.decision_id
+      ? explain.release?.required_approvals
+      : undefined;
+  if (typeof required === "number" && required > 0) {
+    parts.push(`Needs ${required} ${required === 1 ? "person" : "people"} to release it.`);
+  } else {
+    parts.push("A person with a key can release it.");
+  }
+  return parts.join(" ");
+}
+
+export type ReleasePanelStateName =
+  | "none"
+  | "released"
+  | "approved"
+  | "deciding"
+  | "stale"
+  | "invalid"
+  | "can_sign"
+  | "already_signed"
+  | "key_waiting"
+  | "key_type_refused"
+  | "not_on_release_list"
+  | "worked_on_pr"
+  | "authors_unknown"
+  | "unknown";
+
+export interface ReleasePanelState {
+  state: ReleasePanelStateName;
+  text: string;
+  button: { label: string; variant: "primary" | "secondary" } | null;
+  keysLink?: boolean;
+  githubPending?: boolean;
+}
+
+/** Panel state for the PR page; first match wins. */
+export function releasePanelState(
+  detail: PRDetail,
+  explain: ExplainHold | null,
+): ReleasePanelState {
+  const decision = detail.decision;
+  if (!decision) {
+    return {
+      state: "none",
+      text: "The gate hasn't checked this pull request yet.",
+      button: null,
+    };
+  }
+  if ((decision.status === "held" || decision.status === "pending") && decision.passes === true) {
+    const githubPending = decision.settlement?.conclusion !== "success";
+    return {
+      state: "released",
+      text:
+        "Released for this commit." +
+        (githubPending ? " GitHub hasn't been updated yet." : ""),
+      button: null,
+      githubPending,
+    };
+  }
+  if (decision.status === "approved") {
+    return {
+      state: "approved",
+      text: "Passed its checks. Nothing to release.",
+      button: null,
+    };
+  }
+  if (decision.recorded_seq === null || decision.status === "deciding") {
+    return { state: "deciding", text: "Checks are still running.", button: null };
+  }
+  if (!detail.current) {
+    return {
+      state: "stale",
+      text: "There's a newer commit, base or policy. Wait for the new checks.",
+      button: null,
+    };
+  }
+  if (!decision.complete || !decision.valid) {
+    return {
+      state: "invalid",
+      text: "This decision is incomplete, so it can't be released.",
+      button: null,
+    };
+  }
+  const scoped = explain && explain.decision_id === decision.decision_id ? explain : null;
+  const viewer = scoped?.viewer;
+  switch (viewer) {
+    case "can_sign":
+      return {
+        state: "can_sign",
+        text: "You can release it.",
+        button: { label: "Review and release", variant: "primary" },
+      };
+    case "already_signed":
+      return {
+        state: "already_signed",
+        text: "You've signed. Waiting for someone else.",
+        button: { label: "Open the request", variant: "secondary" },
+      };
+    case "key_waiting":
+      return {
+        state: "key_waiting",
+        text: "Your key is too new to release yet. See My keys for when it's ready.",
+        button: { label: "Open a request for someone else", variant: "secondary" },
+        keysLink: true,
+      };
+    case "key_type_refused":
+      return {
+        state: "key_type_refused",
+        text: "The policy doesn't accept your type of key.",
+        button: { label: "Open a request for someone else", variant: "secondary" },
+      };
+    case "not_on_release_list":
+      return {
+        state: "not_on_release_list",
+        text: "You're not on the list of people who can release.",
+        button: { label: "Open a request for someone else", variant: "secondary" },
+      };
+    case "worked_on_pr":
+      return {
+        state: "worked_on_pr",
+        text: "You worked on this pull request, so someone else has to release it.",
+        button: { label: "Open a request for someone else", variant: "secondary" },
+      };
+    case "authors_unknown":
+      return {
+        state: "authors_unknown",
+        text: "The gate can't tell who worked on this, so nobody can release it. Push a new commit.",
+        button: null,
+      };
+    default:
+      return {
+        state: "unknown",
+        text: "A person with a key can release it.",
+        button: { label: "Review and release", variant: "primary" },
+      };
+  }
+}
+
+export function prBadgeStatus(detail: PRDetail): string {
+  const decision = detail.decision;
+  if (!decision) {
+    return "unknown";
+  }
+  if ((decision.status === "held" || decision.status === "pending") && decision.passes === true) {
+    return "released";
+  }
+  if (decision.status === "deciding" || decision.recorded_seq === null) {
+    return "deciding";
+  }
+  return decision.status || "unknown";
+}
+
+/** One check card: AI when the verdict's run carries a provider, else a rule. */
+export function checkKindLabel(detail: PRDetail, check: string): "AI check" | "Rule check" {
+  return checkIsAI(detail, check) ? "AI check" : "Rule check";
+}

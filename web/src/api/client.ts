@@ -57,6 +57,10 @@ export type PolicyReleaseRule = components["schemas"]["PolicyReleaseRule"];
 export type PolicyGovernance = components["schemas"]["PolicyGovernance"];
 export type EventRecord = components["schemas"]["EventRecord"];
 export type EventsPage = components["schemas"]["EventsPage"];
+export type ExplainHold = components["schemas"]["ExplainHold"];
+export type ExplainHoldViewer = components["schemas"]["ExplainHoldViewer"];
+export type PersonList = components["schemas"]["PersonList"];
+export type PersonEntry = components["schemas"]["PersonEntry"];
 
 export class ProblemError extends Error {
   readonly status: number;
