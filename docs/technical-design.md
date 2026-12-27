@@ -2427,8 +2427,8 @@ disk.
   `summary` with no untrusted prose and, for browser sessions only, `viewer`:
   whether this person could sign a release now, or why not. `viewer` and
   `approveReleaseRequest` share one code path (`loadReleaseContext` and
-  `signerRefusals` in `internal/api/release.go`), so the hint cannot disagree
-  with the approval, which never reads it; detail adds the verified decision's
+  `signerRefusals` in `internal/api/release.go`), so the hint uses the same
+  checks as the approval, which never reads it and still decides; detail adds the verified decision's
   decoded path-rule findings (bounded). Unknown/other-org PRs are 404 and any
   tampered fact fails closed `chain_invalid`. The MCP tools `explain_hold`
   and `run_doctor` call the same `api.Service` methods and keep the same
@@ -2442,8 +2442,12 @@ disk.
   findings prefix by binary search, and reports released held/pending
   decisions in `explainHold`/`explain_hold` with a `Released:` summary
   (releaser person id(s) and signing time) plus `passes: true`,
-  `requires_person: false` and `release.allowed: false`, from the last
-  approval on and also after the release request expires. The M6 done criterion scenario
+  `requires_person: false` and `release.allowed: false`. A recorded release
+  stays released after its request expires. Until `decision.combine` records
+  the pass, `explainHold` reports released only if combine would record it:
+  both call `release.DecideLatest`, which judges the latest policy, snapshot,
+  verdicts and releases. Otherwise it returns the normal held or stale view.
+  The M6 done criterion scenario
   (S-160-6) drives seed ghfake + pgtest with an MCP read+propose token:
   `run_doctor` finds an agent-fixable finding and a `person_only` finding,
   `propose_change` creates a pending `policy.change` proposal with

@@ -246,6 +246,44 @@ func (q *Queries) LatestEventByTypeSubject(ctx context.Context, arg LatestEventB
 	return i, err
 }
 
+const latestEventByTypeSubjectBefore = `-- name: LatestEventByTypeSubjectBefore :one
+SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+FROM public.events
+WHERE org_id = $1 AND type = $2 AND subject = $3 AND seq < $4
+ORDER BY seq DESC
+LIMIT 1
+`
+
+type LatestEventByTypeSubjectBeforeParams struct {
+	OrgID   string
+	Type    string
+	Subject string
+	Seq     int64
+}
+
+func (q *Queries) LatestEventByTypeSubjectBefore(ctx context.Context, arg LatestEventByTypeSubjectBeforeParams) (Event, error) {
+	row := q.db.QueryRow(ctx, latestEventByTypeSubjectBefore,
+		arg.OrgID,
+		arg.Type,
+		arg.Subject,
+		arg.Seq,
+	)
+	var i Event
+	err := row.Scan(
+		&i.OrgID,
+		&i.Seq,
+		&i.At,
+		&i.Type,
+		&i.Actor,
+		&i.Subject,
+		&i.Writer,
+		&i.Body,
+		&i.PrevHash,
+		&i.Hash,
+	)
+	return i, err
+}
+
 const latestEventByTypeSubjectFold = `-- name: LatestEventByTypeSubjectFold :one
 SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
 FROM public.events

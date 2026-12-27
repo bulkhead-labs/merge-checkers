@@ -903,22 +903,230 @@ func TestS_256_8_ExplainReleasedPR(t *testing.T) {
 	e.clock.Advance(2 * time.Hour)
 	checkReleased("after the request expired")
 
-	mustFail := func(when string, pr int64) {
-		t.Helper()
-		if _, err := e.svc.ExplainHold(e.ctx, e.readP, api.ExplainHoldParams{Owner: "acme", Repo: "app", Number: pr}); !errors.Is(err, api.ErrChainInvalid) {
-			t.Errorf("%s = %v, want ErrChainInvalid", when, err)
-		}
-	}
 	// A record that claims a pass nobody signed, or an approval that does not
 	// pass, still fails closed.
 	unsigned := e.seed(2, decisionSeed{InitiatorsComplete: true})
 	e.request(unsigned)
 	e.record(unsigned, engine.OutcomeHeld, true)
-	mustFail("recorded pass without a release", 2)
+	e.checkTampered("recorded pass without a release", 2)
 	approved := e.seed(3, decisionSeed{Outcome: engine.OutcomeApproved, VerdictKind: engine.VerdictPass})
 	e.record(approved, engine.OutcomeApproved, false)
-	mustFail("approved but recorded as not passing", 3)
+	e.checkTampered("approved but recorded as not passing", 3)
 
 	e.tamper("events", `UPDATE public.events SET body = body || ' ' WHERE org_id='acme' AND type=$1 AND subject=$2`, facts.TypeReleaseRecorded, id)
-	mustFail("altered release.recorded", 1)
+	e.checkTampered("altered release.recorded", 1)
+
+	// explainHold must say what decision.combine records: until the recorded
+	// decision passes, "released" depends on the latest snapshot, policy and
+	// time, and a recorded decision is judged by the facts it was made with.
+	cases := []struct {
+		name string
+		opts s256Opts
+		run  func(t *testing.T, e *s256Env)
+	}{
+		{"new snapshot makes the signer an author before combine", s256Opts{}, func(t *testing.T, e *s256Env) {
+			id := e.seedSigned(1)
+			e.snapshot(1, func(s *facts.PRSnapshot) { s.Initiators = append(s.Initiators, s256Alice) })
+			for _, when := range []string{"before combine", "after combine"} {
+				out := e.checkUnreleased(when, 1, true)
+				if out.Release.ApproveUrl == nil {
+					t.Errorf("%s: approve_url missing for an open request", when)
+				}
+				e.combine(id)
+				if got := e.numbers("needs_release"); !slices.Equal(got, []int64{1}) {
+					t.Errorf("%s: needs_release = %v, want [1]", when, got)
+				}
+			}
+		}},
+		{"new snapshot with an incomplete author list before combine", s256Opts{}, func(t *testing.T, e *s256Env) {
+			id := e.seedSigned(1)
+			e.snapshot(1, func(s *facts.PRSnapshot) { s.InitiatorsComplete = false })
+			e.checkUnreleased("before combine", 1, true)
+			e.combine(id)
+			e.checkUnreleased("after combine", 1, true)
+		}},
+		{"new policy version before combine", s256Opts{}, func(t *testing.T, e *s256Env) {
+			id := e.seedSigned(1)
+			e.newPolicy()
+			for _, when := range []string{"before combine", "after combine"} {
+				if out := e.checkUnreleased(when, 1, false); !strings.Contains(out.Summary, "stale") {
+					t.Errorf("%s: summary = %q, want stale", when, out.Summary)
+				}
+				e.combine(id)
+			}
+			// Stale or not, an altered approval still fails closed.
+			e.tamper("events", `UPDATE public.events SET body = body || ' ' WHERE org_id='acme' AND type=$1 AND subject=$2`, facts.TypeReleaseRecorded, id)
+			e.checkTampered("altered release.recorded on a stale decision", 1)
+		}},
+		{"new head before combine", s256Opts{}, func(t *testing.T, e *s256Env) {
+			id := e.seedSigned(1)
+			e.snapshot(1, func(s *facts.PRSnapshot) { s.Head = strings.Repeat("e", 40) })
+			e.checkUnreleased("before combine", 1, false)
+			e.combine(id)
+			e.checkUnreleased("after combine", 1, false)
+		}},
+		{"request expires before combine", s256Opts{}, func(t *testing.T, e *s256Env) {
+			id := e.seedSigned(1)
+			e.clock.Advance(2 * time.Hour)
+			e.checkUnreleased("before combine", 1, true)
+			e.combine(id)
+			e.checkUnreleased("after combine", 1, true)
+			e.request(id)
+		}},
+		{"new snapshot makes the signer an author after combine", s256Opts{}, func(t *testing.T, e *s256Env) {
+			id := e.seedSigned(1)
+			e.combine(id)
+			e.snapshot(1, func(s *facts.PRSnapshot) { s.Initiators = append(s.Initiators, s256Alice) })
+			e.checkReleased("after combine", 1)
+			e.clock.Advance(2 * time.Hour)
+			e.checkReleased("after the request expired", 1)
+		}},
+		{"author list completed after the decision opened", s256Opts{}, func(t *testing.T, e *s256Env) {
+			id := e.seed(1, decisionSeed{})
+			e.snapshot(1, func(*facts.PRSnapshot) {})
+			if _, err := e.approve(e.aliceP, e.alice, e.request(id)); err != nil {
+				t.Fatal(err)
+			}
+			e.checkReleased("before combine", 1)
+			e.combine(id)
+			e.checkReleased("after combine", 1)
+			e.newPolicy()
+			e.checkReleased("after a new policy", 1)
+		}},
+		{"change class differs from when the decision opened", s256Opts{}, func(t *testing.T, e *s256Env) {
+			id := e.seed(1, decisionSeed{SkipRecorded: true, VerdictKind: engine.VerdictDeny})
+			e.snapshot(1, func(s *facts.PRSnapshot) { s.Complete = false })
+			e.combine(id)
+			e.checkUnreleased("recorded as privileged", 1, true)
+			e.snapshot(1, func(*facts.PRSnapshot) {})
+			e.checkUnreleased("ordinary again", 1, true)
+			if _, err := e.approve(e.aliceP, e.alice, e.request(id)); err != nil {
+				t.Fatal(err)
+			}
+			e.checkReleased("before combine", 1)
+			e.combine(id)
+			e.checkReleased("after combine", 1)
+		}},
+		{"verdict recorded after an early hold", s256Opts{policy: s256TwoChecks}, func(t *testing.T, e *s256Env) {
+			id := e.seed(1, decisionSeed{InitiatorsComplete: true, SkipRecorded: true, VerdictKind: engine.VerdictDeny})
+			e.combine(id)
+			if out := e.explain(e.aliceP, 1); out.Passes || out.RequiresPerson || out.Release.Allowed || !slices.Equal(out.PendingChecks, []string{"second"}) {
+				t.Errorf("held early = %+v", out)
+			}
+			e.verdict(id, "second", engine.VerdictPass)
+			e.combine(id)
+			e.checkUnreleased("all verdicts in", 1, true)
+			if _, err := e.approve(e.aliceP, e.alice, e.request(id)); err != nil {
+				t.Fatal(err)
+			}
+			e.checkReleased("before combine", 1)
+			e.combine(id)
+			e.checkReleased("after combine", 1)
+		}},
+		{"new snapshot passes without a release", s256Opts{policy: s256TwoChecks}, func(t *testing.T, e *s256Env) {
+			id := e.seed(1, decisionSeed{SkipRecorded: true, VerdictKind: engine.VerdictPass})
+			e.verdict(id, "second", engine.VerdictGrey)
+			e.snapshot(1, func(s *facts.PRSnapshot) { s.Complete = false })
+			e.combine(id)
+			e.snapshot(1, func(*facts.PRSnapshot) {})
+			if _, _, err := e.svc.CreateReleaseRequest(e.ctx, e.proposeP, id, ""); !errors.Is(err, api.ErrInvalidState) {
+				t.Fatalf("CreateReleaseRequest = %v, want ErrInvalidState", err)
+			}
+			e.checkUnreleased("pending under the old class", 1, false)
+		}},
+		{"undecided PR passes only if combine would record it", s256Opts{}, func(t *testing.T, e *s256Env) {
+			id := e.seed(1, decisionSeed{SkipRecorded: true, VerdictKind: engine.VerdictPass})
+			if out := e.explain(e.readP, 1); out.Outcome != apigen.ExplainHoldOutcomeDeciding || !out.Passes {
+				t.Errorf("before combine = %+v", out)
+			}
+			e.newPolicy()
+			e.combine(id)
+			if out := e.explain(e.readP, 1); out.Outcome != apigen.ExplainHoldOutcomeDeciding || out.Passes {
+				t.Errorf("stale = %+v", out)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) { tc.run(t, newS256Env(t, tc.opts)) })
+	}
+}
+
+// s256TwoChecks adds a second required check and lets an ordinary change pass
+// with one of the two.
+func s256TwoChecks(p *engine.Policy, _, _ string) {
+	p.Checks = append(p.Checks, engine.Check{ID: "second", Mode: engine.ModeRequired, Weight: 1})
+	p.Thresholds = map[engine.ChangeClass]engine.Thresholds{
+		engine.ClassOrdinary:   {Hold: 1, Pass: 1},
+		engine.ClassSensitive:  {Hold: 1, Pass: 2},
+		engine.ClassPrivileged: {Hold: 1, Pass: 2},
+	}
+}
+
+// seedSigned seeds a held decision that alice has approved but combine has not
+// seen yet.
+func (e *s256Env) seedSigned(pr int64) string {
+	e.t.Helper()
+	id := e.seed(pr, decisionSeed{InitiatorsComplete: true})
+	if _, err := e.approve(e.aliceP, e.alice, e.request(id)); err != nil {
+		e.t.Fatal(err)
+	}
+	e.checkReleased("signed", pr)
+	return id
+}
+
+// snapshot appends a new complete snapshot of pr's seeded head, changed by mod.
+func (e *s256Env) snapshot(pr int64, mod func(*facts.PRSnapshot)) {
+	e.t.Helper()
+	snap := facts.PRSnapshot{
+		Repo: "app", PR: pr, Head: fmt.Sprintf("%040x", pr), Base: strings.Repeat("b", 40), BaseRef: "main",
+		Entries: []facts.SnapshotEntry{{Status: "modified", Path: "docs/readme.md"}}, Links: []facts.SnapshotLink{},
+		Complete: true, Initiators: []int64{101}, InitiatorsComplete: true,
+	}
+	mod(&snap)
+	appendAPIApp(e.t, e.ctx, e.app, "acme", events.Draft{
+		Type: facts.TypePRSnapshot, Actor: "ingest", Subject: fmt.Sprintf("app#%d", pr), Payload: snap,
+	})
+}
+
+func (e *s256Env) newPolicy() {
+	e.t.Helper()
+	p := e.policy
+	p.Repos = []string{"acme/app", "acme/other"}
+	appendAPIApp(e.t, e.ctx, e.app, "acme", events.Draft{
+		Type: facts.TypePolicyVersion, Actor: "init", Subject: engine.HashPolicy(p), Payload: facts.PolicyVersion{Policy: p},
+	})
+}
+
+func (e *s256Env) verdict(decisionID, check string, kind engine.VerdictKind) {
+	e.t.Helper()
+	appendAPIApp(e.t, e.ctx, e.app, "acme", events.Draft{
+		Type: facts.TypeVerdictRecorded, Actor: "worker", Subject: decisionID,
+		Payload: engine.Verdict{Check: check, Decision: decisionID, Kind: kind, At: 100, Run: strings.Repeat("c", 64)},
+	})
+}
+
+func (e *s256Env) checkReleased(when string, pr int64) {
+	e.t.Helper()
+	out := e.explain(e.aliceP, pr)
+	if !out.Passes || out.RequiresPerson || out.Release.Allowed || out.Release.ApproveUrl != nil || out.Viewer != nil ||
+		!strings.HasPrefix(out.Summary, "Released:") {
+		e.t.Errorf("%s = %+v, want released", when, out)
+	}
+}
+
+func (e *s256Env) checkUnreleased(when string, pr int64, allowed bool) apigen.ExplainHold {
+	e.t.Helper()
+	out := e.explain(e.aliceP, pr)
+	if out.Passes || !out.RequiresPerson || out.Release.Allowed != allowed || strings.HasPrefix(out.Summary, "Released") ||
+		!allowed && (out.Viewer != nil || out.Release.ApproveUrl != nil) {
+		e.t.Errorf("%s = %+v, want not released with release.allowed %v", when, out, allowed)
+	}
+	return out
+}
+
+func (e *s256Env) checkTampered(when string, pr int64) {
+	e.t.Helper()
+	if _, err := e.svc.ExplainHold(e.ctx, e.readP, api.ExplainHoldParams{Owner: "acme", Repo: "app", Number: pr}); !errors.Is(err, api.ErrChainInvalid) {
+		e.t.Errorf("%s = %v, want ErrChainInvalid", when, err)
+	}
 }

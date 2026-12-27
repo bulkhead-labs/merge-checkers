@@ -1236,26 +1236,34 @@ paths.
   `decision.opened` fact and decision id; the decision's policy is loaded by
   hash and the snapshot at its `snapshot_seq`; verified `verdict.recorded` and
   `release.recorded` facts are recomputed through `changeclass` and
-  `engine.Decide`; the latest policy hash and snapshot determine whether the
-  decision is current. `reasons` lists each present policy check's effective
+  `engine.Decide`. A recorded decision must match a recomputation from the
+  snapshot, verdicts and releases the log held when it was recorded; any
+  difference is `chain_invalid`. What `decision.combine` would record now is
+  computed by the function combine itself uses (`release.DecideLatest`), from
+  the latest policy, snapshot, verdicts and releases; it decides whether the
+  decision is current and can be released. `reasons` lists each present policy check's effective
   verdict and class weight; `pending_checks` lists checks with no verdict.
-  `requires_person` is true when the decision is valid, complete, releasable
-  and not passing; `release.allowed` additionally requires the decision to be
-  current (latest policy hash and snapshot head/base/base_ref match) and
-  recorded, so a stale or retargeted decision cannot be released. `approve_url` is the sanitized
-  `/release-requests/{id}` path only when a current open release request
-  exists for the decision. `summary` is static text built from outcome,
+  `requires_person` is true when the decision is recorded, valid, complete,
+  releasable and not passing; `release.allowed` additionally requires the
+  decision to be current (latest policy hash and snapshot head/base/base_ref
+  match) and still releasable and not passing on the latest snapshot, so a
+  stale or retargeted decision cannot be released. `approve_url` is the
+  sanitized `/release-requests/{id}` path only when `release.allowed` is true
+  and an open release request exists for the decision. While the decision is
+  `deciding`, `passes` is true only if combine would record a pass now. `summary` is static text built from outcome,
   weights/thresholds, the release rule and counts, plus verified release facts
   (person id(s) and signing time) when the decision was released; it never
   echoes untrusted PR titles/bodies, prompts or event prose. A released
   held/pending decision keeps its held/pending `outcome`, reports `passes:
   true`, `requires_person: false`, `release.allowed: false` and a `summary`
-  starting `Released:`. That holds from the moment the last approval is
-  recorded (before `decision.combine` records it), after the release request
-  expires, and when a newer policy makes the decision stale: a recorded
-  release is verified as of its newest `release.recorded` time. Any other
-  difference between the recorded decision and the recomputed one is
-  `chain_invalid`.
+  starting `Released:`. Once `decision.recorded` passes, that holds after the
+  release request expires, when a newer policy makes the decision stale and
+  when a later snapshot changes who worked on the PR: the recorded release is
+  verified as of its newest `release.recorded` time. Between the last approval
+  and `decision.combine`, it holds only while combine would record the pass.
+  If the policy or snapshot changes first so that the approval no longer
+  counts, or the request expires first, the PR gets the normal held or stale
+  view instead.
 - `viewer` tells a signed-in person whether they could sign a release now. It
   is a hint: `approveReleaseRequest` runs the same checks through the same
   code and still decides. It is **omitted, never null**, for bearer tokens
@@ -1266,7 +1274,7 @@ paths.
 
   | `viewer` | When | Approving |
   | --- | --- | --- |
-  | `already_signed` | they have a verified approval on the current open request | same key `409 conflict`; another of their keys `200`, but they still count once |
+  | `already_signed` | they have a verified approval on the current open request | same key `409 conflict`; another of their keys `200`, but they still count once, or `403` if approval now refuses them, for example because they have since counted as having worked on the PR |
   | `authors_unknown` | the policy excludes people who worked on the PR and the gate cannot list them all | `403` for everyone |
   | `not_on_release_list` | they are not in `release.approvers` | `403` |
   | `worked_on_pr` | they worked on the PR and the policy excludes that | `403` |

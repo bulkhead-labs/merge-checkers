@@ -714,7 +714,7 @@ type releaseContext struct {
 // and it is not already released. ErrInvalidState means approval refuses the
 // action for everyone; ErrChainInvalid means a stored fact failed
 // verification. ApproveReleaseRequest and the explainHold viewer hint both
-// use it, so the hint and the approval cannot disagree.
+// use it, so the hint uses the same checks as the approval.
 func loadReleaseContext(ctx context.Context, tx pgx.Tx, org string, action engine.ReleaseAction, now time.Time) (releaseContext, error) {
 	q := queries.New(tx)
 	decRow, err := q.GetDecisionByID(ctx, queries.GetDecisionByIDParams{OrgID: org, DecisionID: action.Decision})
