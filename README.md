@@ -8,7 +8,7 @@ in GitHub. Self-hosted, with your own models.
 **Status:** pre-v0.1, private. It will be open-sourced at the end of v0.1.
 
 - [`docs/product.md`](docs/product.md): what it does and why
-- [`docs/technical-design.md`](docs/technical-design.md): how it is built, and progress
+- [`docs/design/README.md`](docs/design/README.md): how it is built, and progress
 - [`docs/process.md`](docs/process.md): how work gets done here
 - [`docs/spec/eval-report.md`](docs/spec/eval-report.md): eval corpus, replay, config, baseline and report schemas
 - [`docs/runbooks/event-log-mirror.md`](docs/runbooks/event-log-mirror.md): optional off-host event-log mirror deployment, bucket/IAM init, SOPS+age, egress, ClickHouse loading and the local `make e2e-mirror` pipeline

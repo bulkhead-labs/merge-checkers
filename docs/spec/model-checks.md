@@ -1072,8 +1072,7 @@ existing River one-retry + `infra_fault` behavior.
   after the first-check prompt iteration are committed as
   `evals/reports/m3-seeded-2026-12-22.json` (`glm-5.3-flash` and
   `mimo-v2.6-flash`, both 12/12 caught/held, 0 missed/errors, uncapped;
-  report SHA-256s and costs are recorded in the evidence and
-  technical-design change log), validated by `LoadEvidence(path, ref)`
+  report SHA-256s and costs are recorded in the evidence), validated by `LoadEvidence(path, ref)`
   against the committed corpus/prompt reference; M3 is Done and #90 closes.
   Full reports stay in `.mc/eval/` and the sealed worker key never leaves
   local `.mc/eval/`. The exact operator rerun procedure (SOPS key setup,

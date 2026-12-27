@@ -1,9 +1,9 @@
 Closes #
 
 ## Design
-Sections of `docs/technical-design.md` this relates to:
+Files in `docs/design/` this relates to:
 
-- [ ] `docs/technical-design.md` updated in place (design or status; no change-log rows), or no change needed because:
+- [ ] `docs/design/` updated in place (design or status; no change-log rows), or no change needed because:
 
 ## Plan
 Link to the plan comment on the issue:

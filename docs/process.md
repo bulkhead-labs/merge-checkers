@@ -13,7 +13,7 @@ Open it from the task template. It holds:
 - **Goal:** one or two sentences.
 - **Acceptance scenarios** in Given / When / Then. Each scenario gets an id
   (`S-<issue>-<n>`), and the test that proves it carries the same id.
-- **Design references:** the sections of `technical-design.md` and
+- **Design references:** the sections of `docs/design/` and
   `product.md` it touches.
 - **Blocking check:** anything outside the milestone brief, or on the
   always-stop list (see `AGENTS.md` rule 3).
@@ -56,7 +56,7 @@ the implementer's reasoning. It checks:
   failure paths?
 - **Tests:** does each scenario have a test with its id, and does the test
   fail without the change?
-- **Design:** does it match `technical-design.md`, and does the PR update the
+- **Design:** does it match `docs/design/`, and does the PR update the
   doc where it should?
 - **No bypass:** nothing skips keys, signatures, checks or encryption.
 - **Nothing sensitive:** no secrets, business material or internal
@@ -94,7 +94,7 @@ has no successful `check` and stays blocked; merge only when the
 conclusion `success`, never a skipped, missing, pending, cancelled or red run.
 A PR labelled `needs-abdul` waits for Abdul. The branch is deleted on merge.
 Afterwards, close the issue if the PR didn't, and update the status tables in
-`technical-design.md` if the PR didn't.
+`docs/design/` if the PR didn't.
 
 ## Labels
 
@@ -122,5 +122,5 @@ there, not by renaming these.
 
 - The scenarios pass, with their ids, in `make check` / `make e2e`.
 - The review passed, with any security pass it needed.
-- `technical-design.md` describes the product as it now is, with no history.
+- `docs/design/` describes the product as it now is, with no history.
 - The issue is closed.

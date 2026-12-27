@@ -353,7 +353,7 @@ only Postgres as `mc_app` and needs no S3 credentials.
 ## 6. Egress and network rules
 
 The compose overlay comments map directly to the
-[technical design Network rules](../technical-design.md#network-rules):
+[mirror Network and containers](../design/mirror.md#network-and-containers):
 
 | Network / service | Rule |
 | --- | --- |

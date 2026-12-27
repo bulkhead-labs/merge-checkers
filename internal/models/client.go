@@ -17,7 +17,7 @@ const (
 	KindProviderError = "provider_error"
 )
 
-// Structured output tiers from docs/technical-design.md.
+// Structured output tiers from docs/design/models.md.
 const (
 	StructuredTierJSONSchema = 1 // server-enforced JSON schema
 	StructuredTierJSONObject = 2 // JSON mode validated by the caller

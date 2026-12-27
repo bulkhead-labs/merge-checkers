@@ -327,7 +327,7 @@ Operator rerun procedure (also used to produce the committed evidence):
    provider responses/findings or PR text may appear anywhere; unknown fields
    are refused by the strict validator and tests reject secret-like values.
    Run `go test ./internal/eval` (S-90-5 evidence test) before opening the PR
-   that adds the evidence and updates M3 status/change-log.
+   that adds the evidence and updates `docs/design/evals.md`.
 
 ## Capability probe: `mc models probe`
 
