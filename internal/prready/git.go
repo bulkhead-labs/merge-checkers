@@ -44,20 +44,42 @@ func (r *runner) localBranch() string {
 }
 
 func (r *runner) gitStatus() ([]string, error) {
-	out, errOut, code, err := r.git("status", "--porcelain")
+	out, errOut, code, err := r.git("status", "--porcelain", "-z")
 	if err != nil {
 		return nil, fmt.Errorf("run git status: %w", err)
 	}
 	if code != 0 {
 		return nil, fmt.Errorf("git status failed (exit %d): %s", code, strings.TrimSpace(errOut))
 	}
+	return parseStatusPorcelainZ(out), nil
+}
+
+// parseStatusPorcelainZ parses `git status --porcelain -z`: records are
+// NUL-terminated, paths are unquoted, and a rename or copy record is followed
+// by a separate NUL-terminated original path.
+func parseStatusPorcelainZ(out string) []string {
+	fields := strings.Split(out, "\x00")
 	var lines []string
-	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
-		if line != "" {
-			lines = append(lines, line)
+	for i := 0; i < len(fields); i++ {
+		rec := fields[i]
+		if rec == "" {
+			continue
 		}
+		if len(rec) < 3 || rec[2] != ' ' {
+			lines = append(lines, rec)
+			continue
+		}
+		xy := rec[:2]
+		path := rec[3:]
+		if (xy[0] == 'R' || xy[0] == 'C' || xy[1] == 'R' || xy[1] == 'C') && i+1 < len(fields) {
+			orig := fields[i+1]
+			i++
+			lines = append(lines, xy+" "+orig+" -> "+path)
+			continue
+		}
+		lines = append(lines, xy+" "+path)
 	}
-	return lines, nil
+	return lines
 }
 
 func (r *runner) fetchBase(baseRef string) (string, error) {
@@ -139,7 +161,7 @@ func (r *runner) checkGitVersion() error {
 // result with a nil error means the merge is clean; any exit other than 0 or 1
 // is an error.
 func (r *runner) mergeTreeConflicts() ([]string, error) {
-	out, errOut, code, err := r.git("merge-tree", "--write-tree", "--name-only", "HEAD", "FETCH_HEAD")
+	out, errOut, code, err := r.git("merge-tree", "--write-tree", "--name-only", "-z", "HEAD", "FETCH_HEAD")
 	if err != nil {
 		return nil, fmt.Errorf("run git merge-tree: %w", err)
 	}
@@ -158,22 +180,21 @@ func (r *runner) mergeTreeConflicts() ([]string, error) {
 }
 
 func parseMergeTreeConflicts(out string) []string {
-	lines := strings.Split(out, "\n")
+	fields := strings.Split(out, "\x00")
 	var files []string
-	// Line 0 is the written tree OID; conflicted paths follow until a blank
-	// line (the informational conflict messages start after it).
-	for i := 1; i < len(lines); i++ {
-		line := strings.TrimSpace(lines[i])
-		if line == "" {
+	// Field 0 is the written tree OID; NUL-terminated conflicted paths follow
+	// until the empty field that precedes the informational conflict messages.
+	for i := 1; i < len(fields); i++ {
+		if fields[i] == "" {
 			break
 		}
-		files = append(files, line)
+		files = append(files, fields[i])
 	}
 	return files
 }
 
 func (r *runner) changedFiles(base string) ([]string, error) {
-	out, errOut, code, err := r.git("diff", "--name-only", "--no-renames", base+"..HEAD")
+	out, errOut, code, err := r.git("diff", "--name-only", "--no-renames", "-z", base+"..HEAD")
 	if err != nil {
 		return nil, fmt.Errorf("run git diff: %w", err)
 	}
@@ -181,9 +202,9 @@ func (r *runner) changedFiles(base string) ([]string, error) {
 		return nil, fmt.Errorf("git diff failed (exit %d): %s", code, strings.TrimSpace(errOut))
 	}
 	var files []string
-	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
-		if line != "" {
-			files = append(files, line)
+	for _, path := range strings.Split(out, "\x00") {
+		if path != "" {
+			files = append(files, path)
 		}
 	}
 	return files, nil

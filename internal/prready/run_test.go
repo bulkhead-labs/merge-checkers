@@ -291,6 +291,31 @@ func TestS_278_1_DirtyTreeStopsBeforeChecks(t *testing.T) {
 	requireNoBlock(t, stdout)
 }
 
+func TestS_278_1_DirtyTreeNamesUnquotedPaths(t *testing.T) {
+	f := newFixture(t)
+	f.setGH(f.defaultView(f.head()))
+	writeFileT(t, f.dir, "scratch ü.txt", "scratch\n")
+	writeFileT(t, f.dir, `scratch "quoted".txt`, "scratch\n")
+	writeFileT(t, f.dir, `scratch back\slash.txt`, "scratch\n")
+
+	stdout, stderr, err := f.run(nil)
+	if err == nil {
+		t.Fatal("Run succeeded on a dirty tree")
+	}
+	for _, want := range []string{"scratch ü.txt", `scratch "quoted".txt`, `scratch back\slash.txt`} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr missing unquoted path %q:\n%s", want, stderr)
+		}
+	}
+	if strings.Contains(stderr, `\303`) {
+		t.Errorf("stderr contains C-quoted git path:\n%s", stderr)
+	}
+	if calls := f.makeCalls(); len(calls) != 0 {
+		t.Errorf("make calls = %v, want none on a dirty tree", calls)
+	}
+	requireNoBlock(t, stdout)
+}
+
 func TestS_278_1_LocalHeadNotPRHead(t *testing.T) {
 	f := newFixture(t)
 	localSHA := f.commitFiles(map[string]string{"docs/guide.md": "changed\n"}, "Change guide")
@@ -376,6 +401,48 @@ func TestS_278_2_ConflictWithOriginMainStopsBeforeChecks(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "shared.txt") {
 		t.Errorf("stderr missing conflicting file shared.txt:\n%s", stderr)
+	}
+	if calls := f.makeCalls(); len(calls) != 0 {
+		t.Errorf("make calls = %v, want none on a conflict", calls)
+	}
+	requireNoBlock(t, stdout)
+}
+
+func TestS_278_2_ConflictNamesUnquotedPaths(t *testing.T) {
+	f := newFixture(t)
+	paths := []string{"src/ünï.txt", `src/q"uote.txt`, `src/back\slash.txt`}
+	base := map[string]string{}
+	for _, p := range paths {
+		base[p] = "line1\nbase\nline3\n"
+	}
+	feature := map[string]string{}
+	mainChange := map[string]string{}
+	for _, p := range paths {
+		feature[p] = "line1\nfeature\nline3\n"
+		mainChange[p] = "line1\nmain\nline3\n"
+	}
+	gitCmd(t, f.dir, "checkout", "-q", "main")
+	f.commitFiles(base, "Add conflicting candidates")
+	gitCmd(t, f.dir, "push", "-q", "origin", "main")
+	gitCmd(t, f.dir, "checkout", "-q", "-B", "feature", "main")
+	featureSHA := f.commitFiles(feature, "Change on feature")
+	gitCmd(t, f.dir, "checkout", "-q", "main")
+	f.commitFiles(mainChange, "Change on main")
+	gitCmd(t, f.dir, "push", "-q", "origin", "main")
+	gitCmd(t, f.dir, "checkout", "-q", "feature")
+	f.setGH(f.defaultView(featureSHA))
+
+	stdout, stderr, err := f.run(nil)
+	if err == nil {
+		t.Fatal("Run succeeded with a conflict against origin/main")
+	}
+	for _, want := range paths {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr missing unquoted conflicting path %q:\n%s", want, stderr)
+		}
+	}
+	if strings.Contains(stderr, `\303`) {
+		t.Errorf("stderr contains C-quoted git path:\n%s", stderr)
 	}
 	if calls := f.makeCalls(); len(calls) != 0 {
 		t.Errorf("make calls = %v, want none on a conflict", calls)
@@ -524,6 +591,54 @@ func TestS_278_4_ScriptedE2EDecision(t *testing.T) {
 		}
 		if !strings.Contains(stdout, "- make e2e: skipped — no changed path matches .github/workflows/e2e.yml paths (0 passed, 0 skipped)\n") {
 			t.Errorf("stdout missing skipped e2e line:\n%s", stdout)
+		}
+	})
+
+	t.Run("non-ASCII path runs e2e", func(t *testing.T) {
+		f := newFixture(t)
+		sha := f.commitFiles(map[string]string{"web/src/ünï/f.ts": "export default 3;\n"}, "Change unicode path")
+		f.setGH(f.defaultView(sha))
+		stdout, stderr, err := f.run(nil)
+		if err != nil {
+			t.Fatalf("Run failed: %v\n%s", err, stderr)
+		}
+		if calls := f.makeCalls(); !equalStrings(calls, []string{"check", "build", "e2e"}) {
+			t.Errorf("make calls = %v, want [check build e2e]", calls)
+		}
+		for _, want := range []string{"web/src/ünï/f.ts", "web/**"} {
+			if !strings.Contains(stderr, want) {
+				t.Errorf("stderr missing %q:\n%s", want, stderr)
+			}
+		}
+		if strings.Contains(stderr, `\303`) {
+			t.Errorf("stderr contains C-quoted git path:\n%s", stderr)
+		}
+		if !strings.Contains(stdout, "- make e2e: passed (7 passed, 0 skipped)\n") {
+			t.Errorf("stdout missing passed e2e line:\n%s", stdout)
+		}
+	})
+
+	t.Run("quoted path runs e2e", func(t *testing.T) {
+		f := newFixture(t)
+		sha := f.commitFiles(map[string]string{
+			`web/src/q"uote.ts`:     "export default 4;\n",
+			`web/src/back\slash.ts`: "export default 5;\n",
+		}, "Change quoted paths")
+		f.setGH(f.defaultView(sha))
+		stdout, stderr, err := f.run(nil)
+		if err != nil {
+			t.Fatalf("Run failed: %v\n%s", err, stderr)
+		}
+		if calls := f.makeCalls(); !equalStrings(calls, []string{"check", "build", "e2e"}) {
+			t.Errorf("make calls = %v, want [check build e2e]", calls)
+		}
+		for _, want := range []string{`web/src/q"uote.ts`, `web/src/back\slash.ts`, "web/**"} {
+			if !strings.Contains(stderr, want) {
+				t.Errorf("stderr missing %q:\n%s", want, stderr)
+			}
+		}
+		if !strings.Contains(stdout, "- make e2e: passed (7 passed, 0 skipped)\n") {
+			t.Errorf("stdout missing passed e2e line:\n%s", stdout)
 		}
 	})
 

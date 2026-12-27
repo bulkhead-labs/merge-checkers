@@ -16,6 +16,7 @@ var negationWords = map[string]bool{
 	"never":      true,
 	"no":         true,
 	"nor":        true,
+	"nothing":    true,
 	"without":    true,
 	"avoid":      true,
 	"avoids":     true,
@@ -39,8 +40,8 @@ type ClosingHit struct {
 
 // NegatedClosingKeywords returns every closing keyword followed by an issue
 // reference in text that is preceded by a negation word in the same sentence.
-// A soft line wrap carries the negation across one newline; a sentence end, a
-// blank line or a new list item stops it.
+// A soft line wrap carries the negation across lines; a sentence end, a
+// semicolon, a blank line or a new list item stops it.
 func NegatedClosingKeywords(source, text string) []ClosingHit {
 	var hits []ClosingHit
 	for _, m := range closingKeywordRE.FindAllStringSubmatchIndex(text, -1) {
@@ -64,11 +65,12 @@ func precededByNegation(text string, keywordStart int) bool {
 	lineStart := strings.LastIndexByte(text[:keywordStart], '\n') + 1
 	prefix := text[lineStart:keywordStart]
 	context := afterLastSentence(prefix)
-	if strings.TrimSpace(prefix) == "" {
-		// The keyword starts its line: a soft wrap can put the negation on the
-		// previous line. Stop at a blank line or a sentence end. A list item
-		// line (for example "- closes #5") has a non-blank prefix, so it never
-		// reaches this branch.
+	if !isListItemPrefix(prefix) {
+		// A soft wrap can put the negation on an earlier line, even when the
+		// keyword is not first on its line. Stop at a blank line, a sentence
+		// end or a semicolon. A list item line (for example "- closes #5")
+		// starts its own statement, so it never carries a negation from
+		// earlier lines.
 		curStart := lineStart
 		for curStart > 0 && len(context) < 160 {
 			prevEnd := curStart - 1 // the newline before curStart
@@ -80,8 +82,8 @@ func precededByNegation(text string, keywordStart int) bool {
 			tail := afterLastSentence(prevLine)
 			context = tail + " " + context
 			if tail != prevLine {
-				// A sentence ended inside the previous line; nothing before it
-				// applies to the keyword.
+				// A sentence or semicolon ended inside the previous line;
+				// nothing before it applies to the keyword.
 				break
 			}
 			curStart = prevStart
@@ -94,10 +96,32 @@ func precededByNegation(text string, keywordStart int) bool {
 	return hasNegationWord(collapsed)
 }
 
+// isListItemPrefix reports whether the text before the keyword on its line
+// starts with a Markdown list marker.
+func isListItemPrefix(prefix string) bool {
+	p := strings.TrimLeft(prefix, " \t")
+	if p == "" {
+		return false
+	}
+	if p[0] == '-' || p[0] == '*' || p[0] == '+' {
+		return len(p) == 1 || p[1] == ' ' || p[1] == '\t'
+	}
+	i := 0
+	for i < len(p) && p[i] >= '0' && p[i] <= '9' {
+		i++
+	}
+	if i == 0 || i >= len(p) || (p[i] != '.' && p[i] != ')') {
+		return false
+	}
+	return i+1 == len(p) || p[i+1] == ' ' || p[i+1] == '\t'
+}
+
 func afterLastSentence(s string) string {
 	last := -1
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
+		case ';':
+			last = i
 		case '.', '!', '?':
 			if i+1 == len(s) || isSpace(s[i+1]) {
 				last = i
@@ -117,7 +141,7 @@ func endsWithSentence(line string) bool {
 		return false
 	}
 	switch s[len(s)-1] {
-	case '.', '!', '?':
+	case '.', '!', '?', ';':
 		return true
 	}
 	return false
@@ -129,23 +153,33 @@ func isSpace(b byte) bool {
 
 func hasNegationWord(s string) bool {
 	s = strings.ReplaceAll(s, "’", "'")
+	var words []string
 	var word strings.Builder
-	flush := func() bool {
+	flush := func() {
 		if word.Len() == 0 {
-			return false
+			return
 		}
-		w := strings.ToLower(word.String())
+		words = append(words, strings.ToLower(word.String()))
 		word.Reset()
-		return negationWords[w] || strings.HasSuffix(w, "n't")
 	}
 	for _, r := range s {
 		if unicode.IsLetter(r) || r == '\'' {
 			word.WriteRune(r)
 			continue
 		}
-		if flush() {
+		flush()
+	}
+	flush()
+	for i, w := range words {
+		if negationWords[w] || strings.HasSuffix(w, "n't") {
 			return true
 		}
+		if i+1 < len(words) {
+			next := words[i+1]
+			if (w == "rather" && next == "than") || ((w == "fail" || w == "fails") && next == "to") {
+				return true
+			}
+		}
 	}
-	return flush()
+	return false
 }
