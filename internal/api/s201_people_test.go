@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
@@ -543,36 +545,118 @@ func TestS_201_24_ListPeopleLatestOpenInviteExpiry(t *testing.T) {
 	}
 }
 
-func TestS_201_26_ListPeopleScalesLinearly(t *testing.T) {
+// s201QueryTracer counts database queries and rows returned while enabled.
+type s201QueryTracer struct {
+	mu      sync.Mutex
+	on      bool
+	queries int
+	rows    int64
+}
+
+func (tr *s201QueryTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	return ctx
+}
+
+func (tr *s201QueryTracer) TraceQueryEnd(_ context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if !tr.on {
+		return
+	}
+	tr.queries++
+	tr.rows += data.CommandTag.RowsAffected()
+}
+
+func (tr *s201QueryTracer) start() {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	tr.on = true
+	tr.queries = 0
+	tr.rows = 0
+}
+
+func (tr *s201QueryTracer) stop() (int, int64) {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	tr.on = false
+	return tr.queries, tr.rows
+}
+
+func TestS_201_26_ListPeopleVerificationWorkGrowsLinearly(t *testing.T) {
 	env := newS58Env(t, s58Options{})
 	// The fixture runs a full proposal lifecycle (create, sign, approve, apply)
-	// for each of the 120 people. Every transaction re-verifies the growing
-	// event log (fail-closed fact loaders), so this setup is quadratic in the
-	// number of people and takes ~14s locally and over 30s on a slower CI
-	// runner, past testDB's 30s context. Give only the fixture room to finish;
-	// the ListPeople budget below is the cost under test.
+	// for each waiting person. Every transaction re-verifies the growing event
+	// log (fail-closed fact loaders), so setup cost is quadratic in the number
+	// of people. Keep both fixture sizes small and use a deadline only as a
+	// safety net: the guard below counts deterministic database rows read by
+	// one ListPeople call, never wall-clock time, so it is race-detector safe.
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	t.Cleanup(cancel)
 	env.ctx = ctx
-	const count = 120
-	for i := 0; i < count; i++ {
-		pr := s201CreatePersonAdd(t, env, fmt.Sprintf("waiting%03d", i), "member")
-		approved := s201Approve(t, env, pr)
-		if approved.Status != apigen.ProposalStatusApplied {
-			t.Fatalf("person.add %d status = %s, want applied", i, approved.Status)
+
+	tracer := &s201QueryTracer{}
+	cfg := env.appPool.Config()
+	cfg.ConnConfig.Tracer = tracer
+	tracedPool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("traced pool: %v", err)
+	}
+	t.Cleanup(tracedPool.Close)
+	svc := api.NewServiceWithClock(tracedPool, env.clock.Now)
+
+	const small, large = 8, 24
+	// A waiting person's approved login lives in its applied person.add
+	// proposal. ListPeople must load and verify applied person.add proposals
+	// once per request; doing it per waiting person re-reads every applied
+	// proposal and roster fact once per person, so rows read grow quadratically
+	// with the number of waiting people. Measure one ListPeople call at two
+	// sizes and require rows read per waiting person not to grow.
+	measure := func(waiting int) (queries int, rows int64) {
+		t.Helper()
+		// Warm the pooled connection and statement cache outside the count.
+		if _, err := svc.ListPeople(ctx, env.readP); err != nil {
+			t.Fatalf("warm ListPeople with %d waiting people: %v", waiting, err)
+		}
+		tracer.start()
+		list, err := svc.ListPeople(ctx, env.readP)
+		queries, rows = tracer.stop()
+		if err != nil {
+			t.Fatalf("ListPeople with %d waiting people: %v", waiting, err)
+		}
+		if len(list.Items) != waiting+1 {
+			t.Fatalf("%d waiting people ListPeople items = %d, want %d", waiting, len(list.Items), waiting+1)
+		}
+		t.Logf("%d waiting people: %d queries, %d rows (%.1f rows/waiting person)",
+			waiting, queries, rows, float64(rows)/float64(waiting))
+		return queries, rows
+	}
+
+	addWaiting := func(from, to int) {
+		t.Helper()
+		for i := from; i < to; i++ {
+			pr := s201CreatePersonAdd(t, env, fmt.Sprintf("waiting%03d", i), "member")
+			approved := s201Approve(t, env, pr)
+			if approved.Status != apigen.ProposalStatusApplied {
+				t.Fatalf("person.add %d status = %s, want applied", i, approved.Status)
+			}
 		}
 	}
-	start := time.Now()
-	list, err := env.svc.ListPeople(env.ctx, env.readP)
-	elapsed := time.Since(start)
-	if err != nil {
-		t.Fatalf("ListPeople: %v", err)
+
+	addWaiting(0, small)
+	qSmall, rSmall := measure(small)
+	addWaiting(small, large)
+	qLarge, rLarge := measure(large)
+
+	if rSmall <= 0 || rLarge <= 0 {
+		t.Fatalf("ListPeople rows read = %d and %d, want positive", rSmall, rLarge)
 	}
-	if len(list.Items) != count+1 {
-		t.Fatalf("ListPeople items = %d, want %d", len(list.Items), count+1)
-	}
-	t.Logf("%d waiting people: ListPeople=%s", count, elapsed)
-	if elapsed > 2*time.Second {
-		t.Fatalf("%d waiting people ListPeople took %s, want under 2s", count, elapsed)
+	// rows(N) is c0 + c1*N when each waiting person costs a fixed number of
+	// rows (c0 and c1 >= 0), so rows per waiting person can only stay level or
+	// fall with N. Per-person verification makes c1 grow with N and fails here.
+	if rLarge*int64(small) > rSmall*int64(large) {
+		t.Fatalf("ListPeople rows read per waiting person grew from %.1f at %d people to %.1f at %d people (rows %d -> %d, queries %d -> %d); applied person.add proposals must be verified once per request, not once per waiting person",
+			float64(rSmall)/float64(small), small,
+			float64(rLarge)/float64(large), large,
+			rSmall, rLarge, qSmall, qLarge)
 	}
 }
