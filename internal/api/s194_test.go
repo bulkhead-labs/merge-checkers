@@ -29,7 +29,7 @@ func TestS_194_A_B_A_ReappliesPolicyKeepsLatestDecisionAndRevivesRelease(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := api.NewServiceWithOptions(env.appPool, api.Options{Now: env.clock.Now, Producer: producer})
+	svc := api.NewServiceWithOptions(env.appPool, api.Options{Now: env.clock.Now, Producer: producer, Blobs: testBlobs(t, env.appPool)})
 
 	head := strings.Repeat("a", 40)
 	base := strings.Repeat("b", 40)

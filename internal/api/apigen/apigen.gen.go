@@ -290,6 +290,39 @@ func (e ExplainHoldReleaseInitiatorRule) Valid() bool {
 	}
 }
 
+// Defines values for ExplainHoldViewer.
+const (
+	AlreadySigned    ExplainHoldViewer = "already_signed"
+	AuthorsUnknown   ExplainHoldViewer = "authors_unknown"
+	CanSign          ExplainHoldViewer = "can_sign"
+	KeyTypeRefused   ExplainHoldViewer = "key_type_refused"
+	KeyWaiting       ExplainHoldViewer = "key_waiting"
+	NotOnReleaseList ExplainHoldViewer = "not_on_release_list"
+	WorkedOnPr       ExplainHoldViewer = "worked_on_pr"
+)
+
+// Valid indicates whether the value is a known member of the ExplainHoldViewer enum.
+func (e ExplainHoldViewer) Valid() bool {
+	switch e {
+	case AlreadySigned:
+		return true
+	case AuthorsUnknown:
+		return true
+	case CanSign:
+		return true
+	case KeyTypeRefused:
+		return true
+	case KeyWaiting:
+		return true
+	case NotOnReleaseList:
+		return true
+	case WorkedOnPr:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for KeyEnrollActionAction.
 const (
 	KeyEnrollActionActionKeyEnroll KeyEnrollActionAction = "key.enroll"
@@ -913,10 +946,11 @@ func (e ListProposalsParamsStatus) Valid() bool {
 
 // Defines values for ListPRsParamsStatus.
 const (
-	ListPRsParamsStatusApproved ListPRsParamsStatus = "approved"
-	ListPRsParamsStatusDeciding ListPRsParamsStatus = "deciding"
-	ListPRsParamsStatusHeld     ListPRsParamsStatus = "held"
-	ListPRsParamsStatusPending  ListPRsParamsStatus = "pending"
+	ListPRsParamsStatusApproved     ListPRsParamsStatus = "approved"
+	ListPRsParamsStatusDeciding     ListPRsParamsStatus = "deciding"
+	ListPRsParamsStatusHeld         ListPRsParamsStatus = "held"
+	ListPRsParamsStatusNeedsRelease ListPRsParamsStatus = "needs_release"
+	ListPRsParamsStatusPending      ListPRsParamsStatus = "pending"
 )
 
 // Valid indicates whether the value is a known member of the ListPRsParamsStatus enum.
@@ -927,6 +961,8 @@ func (e ListPRsParamsStatus) Valid() bool {
 	case ListPRsParamsStatusDeciding:
 		return true
 	case ListPRsParamsStatusHeld:
+		return true
+	case ListPRsParamsStatusNeedsRelease:
 		return true
 	case ListPRsParamsStatusPending:
 		return true
@@ -1250,6 +1286,23 @@ type ExplainHold struct {
 	Repo           string             `json:"repo"`
 	RequiresPerson bool               `json:"requires_person"`
 	Summary        string             `json:"summary"`
+
+	// Viewer Whether the signed-in person could sign a release of this decision
+	// now. A hint only: approveReleaseRequest makes the same checks and
+	// still decides. Omitted (never null) for bearer tokens, when
+	// `release.allowed` is false, and when approval would refuse for a
+	// reason not listed here. The first match wins:
+	// `already_signed` - they already signed the current open request;
+	// `authors_unknown` - the gate cannot list everyone who worked on the
+	// PR, so nobody can release it;
+	// `not_on_release_list` - the policy does not list them as an approver;
+	// `worked_on_pr` - they worked on the PR and the policy excludes that;
+	// `can_sign` - at least one of their keys would be accepted;
+	// `key_waiting` - no key works yet and at least one only has to wait
+	// for its `usable_after`;
+	// `key_type_refused` - the policy refuses the type of every key they
+	// have.
+	Viewer *ExplainHoldViewer `json:"viewer,omitempty"`
 }
 
 // ExplainHoldOutcome defines model for ExplainHold.Outcome.
@@ -1277,6 +1330,23 @@ type ExplainHoldRelease struct {
 
 // ExplainHoldReleaseInitiatorRule defines model for ExplainHoldRelease.InitiatorRule.
 type ExplainHoldReleaseInitiatorRule string
+
+// ExplainHoldViewer Whether the signed-in person could sign a release of this decision
+// now. A hint only: approveReleaseRequest makes the same checks and
+// still decides. Omitted (never null) for bearer tokens, when
+// `release.allowed` is false, and when approval would refuse for a
+// reason not listed here. The first match wins:
+// `already_signed` - they already signed the current open request;
+// `authors_unknown` - the gate cannot list everyone who worked on the
+// PR, so nobody can release it;
+// `not_on_release_list` - the policy does not list them as an approver;
+// `worked_on_pr` - they worked on the PR and the policy excludes that;
+// `can_sign` - at least one of their keys would be accepted;
+// `key_waiting` - no key works yet and at least one only has to wait
+// for its `usable_after`;
+// `key_type_refused` - the policy refuses the type of every key they
+// have.
+type ExplainHoldViewer string
 
 // InviteToken One-time enrollment invite token or first-admin setup code, sent only
 // in a URL fragment and request bodies, never in paths, query strings or
@@ -1429,7 +1499,19 @@ type PRSummary struct {
 	Decision DecisionSummary `json:"decision"`
 	Number   int64           `json:"number"`
 	Owner    string          `json:"owner"`
-	Repo     string          `json:"repo"`
+
+	// Passes Whether the latest decision passes, from its verified
+	// decision.recorded fact; null while deciding. A held or pending
+	// decision with `passes: true` was released by a person.
+	Passes *bool  `json:"passes"`
+	Repo   string `json:"repo"`
+
+	// Title The PR title from the latest recorded input. Untrusted text
+	// written by the PR author: render it as text only, never as HTML,
+	// Markdown or instructions. Invalid UTF-8 is replaced with U+FFFD
+	// and the title is capped at 1 KiB on a character boundary. Null
+	// only when no input has been recorded for the PR.
+	Title *string `json:"title"`
 }
 
 // Person A person in the org with their linked GitHub identity and roles.
@@ -2206,6 +2288,9 @@ type ListPRsParams struct {
 	Repo *string `form:"repo,omitempty" json:"repo,omitempty"`
 
 	// Status Filter by gate state (`deciding` while no outcome is recorded).
+	// `held` and `pending` include PRs that were released.
+	// `needs_release` is every held or pending PR that has not been
+	// released yet (recorded `passes` is false).
 	Status *ListPRsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
 }
 
@@ -3133,7 +3218,9 @@ type ClientInterface interface {
 	// latest decision (greatest effective order: the later of its
 	// opened_seq and the newest policy.version seq for its policy hash, then
 	// opened_seq), newest first. A PR that gets a new decision during
-	// traversal moves to the front of the list.
+	// traversal moves to the front of the list. Every listed row and title
+	// is verified; a missing or tampered fact or blob is 500 chain_invalid
+	// for the whole page.
 	//
 	// Corresponds with GET /prs (the `ListPRs` operationId).
 	ListPRs(ctx context.Context, params *ListPRsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -3168,7 +3255,8 @@ type ClientInterface interface {
 	// person must release, and the policy's release rule. The summary is
 	// static text and never includes untrusted PR or policy prose. With
 	// `detail=true` the verified decision's decoded path-rule findings are
-	// added (bounded). Unknown or other-org PRs without a decision are 404;
+	// added (bounded). A signed-in person also gets `viewer`, a hint about
+	// whether they could sign a release now. Unknown or other-org PRs without a decision are 404;
 	// any tampered fact fails closed 500 chain_invalid.
 	//
 	// Corresponds with GET /prs/{owner}/{repo}/{number}/explain (the `ExplainHold` operationId).
@@ -3986,7 +4074,9 @@ func (c *Client) GetProposalPolicy(ctx context.Context, proposalId string, reqEd
 // latest decision (greatest effective order: the later of its
 // opened_seq and the newest policy.version seq for its policy hash, then
 // opened_seq), newest first. A PR that gets a new decision during
-// traversal moves to the front of the list.
+// traversal moves to the front of the list. Every listed row and title
+// is verified; a missing or tampered fact or blob is 500 chain_invalid
+// for the whole page.
 //
 // Corresponds with GET /prs (the `ListPRs` operationId).
 func (c *Client) ListPRs(ctx context.Context, params *ListPRsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -4051,7 +4141,8 @@ func (c *Client) GetPRContent(ctx context.Context, owner string, repo string, nu
 // person must release, and the policy's release rule. The summary is
 // static text and never includes untrusted PR or policy prose. With
 // `detail=true` the verified decision's decoded path-rule findings are
-// added (bounded). Unknown or other-org PRs without a decision are 404;
+// added (bounded). A signed-in person also gets `viewer`, a hint about
+// whether they could sign a release now. Unknown or other-org PRs without a decision are 404;
 // any tampered fact fails closed 500 chain_invalid.
 //
 // Corresponds with GET /prs/{owner}/{repo}/{number}/explain (the `ExplainHold` operationId).
@@ -6243,7 +6334,9 @@ type ClientWithResponsesInterface interface {
 	// latest decision (greatest effective order: the later of its
 	// opened_seq and the newest policy.version seq for its policy hash, then
 	// opened_seq), newest first. A PR that gets a new decision during
-	// traversal moves to the front of the list.
+	// traversal moves to the front of the list. Every listed row and title
+	// is verified; a missing or tampered fact or blob is 500 chain_invalid
+	// for the whole page.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -6284,7 +6377,8 @@ type ClientWithResponsesInterface interface {
 	// person must release, and the policy's release rule. The summary is
 	// static text and never includes untrusted PR or policy prose. With
 	// `detail=true` the verified decision's decoded path-rule findings are
-	// added (bounded). Unknown or other-org PRs without a decision are 404;
+	// added (bounded). A signed-in person also gets `viewer`, a hint about
+	// whether they could sign a release now. Unknown or other-org PRs without a decision are 404;
 	// any tampered fact fails closed 500 chain_invalid.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -8472,7 +8566,9 @@ func (c *ClientWithResponses) GetProposalPolicyWithResponse(ctx context.Context,
 // latest decision (greatest effective order: the later of its
 // opened_seq and the newest policy.version seq for its policy hash, then
 // opened_seq), newest first. A PR that gets a new decision during
-// traversal moves to the front of the list.
+// traversal moves to the front of the list. Every listed row and title
+// is verified; a missing or tampered fact or blob is 500 chain_invalid
+// for the whole page.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -8531,7 +8627,8 @@ func (c *ClientWithResponses) GetPRContentWithResponse(ctx context.Context, owne
 // person must release, and the policy's release rule. The summary is
 // static text and never includes untrusted PR or policy prose. With
 // `detail=true` the verified decision's decoded path-rule findings are
-// added (bounded). Unknown or other-org PRs without a decision are 404;
+// added (bounded). A signed-in person also gets `viewer`, a hint about
+// whether they could sign a release now. Unknown or other-org PRs without a decision are 404;
 // any tampered fact fails closed 500 chain_invalid.
 //
 // Returns a wrapper object for the known response body format(s).

@@ -282,26 +282,9 @@ func (s *Service) CreateReleaseRequest(ctx context.Context, p Principal, decisio
 	if err != nil {
 		return apigen.ReleaseRequest{}, false, err
 	}
-	nonce, err := release.NewNonce()
+	action, err := newReleaseAction(row, in.Policy, now)
 	if err != nil {
 		return apigen.ReleaseRequest{}, false, err
-	}
-	expires := release.ExpiresAt(in.Policy, now)
-	if expires < 1 || expires > facts.MaxSafeInteger {
-		return apigen.ReleaseRequest{}, false, ErrInternal
-	}
-	action := engine.ReleaseAction{
-		Action:     "release",
-		Org:        row.OrgID,
-		Repo:       row.Repo,
-		PR:         row.Pr,
-		Head:       row.HeadSha,
-		Base:       row.BaseSha,
-		BaseRef:    row.BaseRef,
-		Decision:   row.DecisionID,
-		PolicyHash: row.PolicyHash,
-		Nonce:      nonce,
-		Expires:    expires,
 	}
 	payload := facts.ReleaseRequested{ReleaseRequestID: requestID, Action: action}
 	relWriter := release.NewWriter(release.NewLog())
@@ -329,6 +312,32 @@ func (s *Service) CreateReleaseRequest(ctx context.Context, p Principal, decisio
 		return apigen.ReleaseRequest{}, false, fmt.Errorf("api: commit release request: %w", err)
 	}
 	return view, true, nil
+}
+
+// newReleaseAction builds the action a new release request for row signs: the
+// decision's exact key, a fresh nonce and the policy's request expiry.
+func newReleaseAction(row queries.Decision, policy engine.Policy, now time.Time) (engine.ReleaseAction, error) {
+	nonce, err := release.NewNonce()
+	if err != nil {
+		return engine.ReleaseAction{}, err
+	}
+	expires := release.ExpiresAt(policy, now)
+	if expires < 1 || expires > facts.MaxSafeInteger {
+		return engine.ReleaseAction{}, ErrInternal
+	}
+	return engine.ReleaseAction{
+		Action:     "release",
+		Org:        row.OrgID,
+		Repo:       row.Repo,
+		PR:         row.Pr,
+		Head:       row.HeadSha,
+		Base:       row.BaseSha,
+		BaseRef:    row.BaseRef,
+		Decision:   row.DecisionID,
+		PolicyHash: row.PolicyHash,
+		Nonce:      nonce,
+		Expires:    expires,
+	}, nil
 }
 
 // GetReleaseRequest returns a release request with its derived status,
@@ -691,6 +700,127 @@ func mergeCandidateRelease(existing []engine.Release, action engine.ReleaseActio
 	return merged
 }
 
+// releaseContext is the verified state one release action is judged against.
+type releaseContext struct {
+	policy   engine.Policy
+	verdicts []engine.Verdict
+	verified release.Verified
+	subject  engine.Subject
+}
+
+// loadReleaseContext runs every check that does not depend on who signs:
+// the action still names the PR's latest, recorded, releasable and not yet
+// passing decision under the current policy and snapshot, it has not expired
+// and it is not already released. ErrInvalidState means approval refuses the
+// action for everyone; ErrChainInvalid means a stored fact failed
+// verification. ApproveReleaseRequest and the explainHold viewer hint both
+// use it, so the hint and the approval cannot disagree.
+func loadReleaseContext(ctx context.Context, tx pgx.Tx, org string, action engine.ReleaseAction, now time.Time) (releaseContext, error) {
+	q := queries.New(tx)
+	decRow, err := q.GetDecisionByID(ctx, queries.GetDecisionByIDParams{OrgID: org, DecisionID: action.Decision})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return releaseContext{}, ErrInvalidState
+		}
+		return releaseContext{}, fmt.Errorf("api: load release decision: %w", err)
+	}
+	key := engine.Key{Org: action.Org, Repo: action.Repo, Head: action.Head, Base: action.Base, BaseRef: action.BaseRef, PolicyHash: action.PolicyHash}
+	if decRow.DecisionID != action.Decision || decRow.Repo != action.Repo || decRow.Pr != action.PR ||
+		decRow.HeadSha != action.Head || decRow.BaseSha != action.Base || decRow.BaseRef != action.BaseRef || decRow.PolicyHash != action.PolicyHash ||
+		engine.DecisionID(key) != action.Decision {
+		return releaseContext{}, ErrChainInvalid
+	}
+	latest, err := q.GetLatestDecisionForPR(ctx, queries.GetLatestDecisionForPRParams{
+		OrgID:   org,
+		Column2: action.Repo,
+		Column3: action.PR,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return releaseContext{}, ErrInvalidState
+		}
+		return releaseContext{}, fmt.Errorf("api: load latest decision: %w", err)
+	}
+	if latest.DecisionID != action.Decision {
+		return releaseContext{}, ErrInvalidState
+	}
+	in, err := facts.LoadInput(ctx, tx, org, facts.Request{
+		Org:        action.Org,
+		Repo:       action.Repo,
+		PR:         action.PR,
+		Head:       action.Head,
+		Base:       action.Base,
+		BaseRef:    action.BaseRef,
+		PolicyHash: action.PolicyHash,
+		DecisionID: action.Decision,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, facts.ErrStale):
+			return releaseContext{}, ErrInvalidState
+		case errors.Is(err, facts.ErrNotFound):
+			return releaseContext{}, ErrChainInvalid
+		case errors.Is(err, facts.ErrInvalid):
+			return releaseContext{}, ErrChainInvalid
+		default:
+			return releaseContext{}, fmt.Errorf("api: load approval facts: %w", err)
+		}
+	}
+	if !decRow.RecordedSeq.Valid {
+		return releaseContext{}, ErrInvalidState
+	}
+	recorded, err := facts.LoadDecisionRecorded(ctx, tx, org, action.Decision, decRow.RecordedSeq.Int64)
+	if err != nil {
+		if errors.Is(err, facts.ErrInvalid) || errors.Is(err, facts.ErrNotFound) {
+			return releaseContext{}, ErrChainInvalid
+		}
+		return releaseContext{}, fmt.Errorf("api: load decision.recorded: %w", err)
+	}
+	if recorded.Passes {
+		return releaseContext{}, ErrInvalidState
+	}
+	if now.Unix() > action.Expires {
+		return releaseContext{}, ErrInvalidState
+	}
+	verified, err := release.Verify(ctx, tx, org, action.Decision, in.Releases, now)
+	if err != nil {
+		return releaseContext{}, ErrChainInvalid
+	}
+	class := changeclass.Classify(in.Policy, in.Snapshot)
+	subject := facts.NewSubject(key, action.PR, class, in.Snapshot)
+	d := engine.Decide(in.Policy, in.Verdicts, verified.Releases, subject)
+	if !d.Valid || !d.Releasable || d.Passes() {
+		return releaseContext{}, ErrInvalidState
+	}
+	if res, ok := releaseResultForAction(action, d); ok && res.Counted {
+		return releaseContext{}, ErrInvalidState
+	}
+	return releaseContext{policy: in.Policy, verdicts: in.Verdicts, verified: verified, subject: subject}, nil
+}
+
+// signerRefusals asks the engine whether adding sig to action would be
+// accepted. It returns every reason except too_few_people, which only means
+// more people must sign. ok is false when the engine gives no usable result
+// for the action. A signature is acceptable only when ok is true and no
+// reason comes back.
+func signerRefusals(rc releaseContext, action engine.ReleaseAction, sig engine.Signature) (reasons []engine.Reason, ok bool) {
+	merged := mergeCandidateRelease(rc.verified.Releases, action, sig)
+	d := engine.Decide(rc.policy, rc.verdicts, merged, rc.subject)
+	if !d.Valid || !d.Releasable {
+		return nil, false
+	}
+	result, ok := releaseResultForAction(action, d)
+	if !ok {
+		return nil, false
+	}
+	for _, r := range result.Reasons {
+		if r.Code != "too_few_people" {
+			reasons = append(reasons, r)
+		}
+	}
+	return reasons, true
+}
+
 // ApproveReleaseRequest verifies a fresh WebAuthn assertion over the stored
 // action digest, appends one credential.asserted and one release.recorded in
 // one transaction, enqueues decision.combine and returns the updated request.
@@ -752,83 +882,9 @@ func (s *Service) ApproveReleaseRequest(ctx context.Context, p Principal, reques
 	if used {
 		return apigen.ReleaseRequest{}, ErrConflict
 	}
-	decRow, err := q.GetDecisionByID(ctx, queries.GetDecisionByIDParams{OrgID: p.Org, DecisionID: action.Decision})
+	rc, err := loadReleaseContext(ctx, tx, p.Org, action, now)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return apigen.ReleaseRequest{}, ErrInvalidState
-		}
-		return apigen.ReleaseRequest{}, fmt.Errorf("api: load release decision: %w", err)
-	}
-	key := engine.Key{Org: action.Org, Repo: action.Repo, Head: action.Head, Base: action.Base, BaseRef: action.BaseRef, PolicyHash: action.PolicyHash}
-	if decRow.DecisionID != action.Decision || decRow.Repo != action.Repo || decRow.Pr != action.PR ||
-		decRow.HeadSha != action.Head || decRow.BaseSha != action.Base || decRow.BaseRef != action.BaseRef || decRow.PolicyHash != action.PolicyHash ||
-		engine.DecisionID(key) != action.Decision {
-		return apigen.ReleaseRequest{}, ErrChainInvalid
-	}
-	latest, err := q.GetLatestDecisionForPR(ctx, queries.GetLatestDecisionForPRParams{
-		OrgID:   p.Org,
-		Column2: action.Repo,
-		Column3: action.PR,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return apigen.ReleaseRequest{}, ErrInvalidState
-		}
-		return apigen.ReleaseRequest{}, fmt.Errorf("api: load latest decision: %w", err)
-	}
-	if latest.DecisionID != action.Decision {
-		return apigen.ReleaseRequest{}, ErrInvalidState
-	}
-	in, err := facts.LoadInput(ctx, tx, p.Org, facts.Request{
-		Org:        action.Org,
-		Repo:       action.Repo,
-		PR:         action.PR,
-		Head:       action.Head,
-		Base:       action.Base,
-		BaseRef:    action.BaseRef,
-		PolicyHash: action.PolicyHash,
-		DecisionID: action.Decision,
-	})
-	if err != nil {
-		switch {
-		case errors.Is(err, facts.ErrStale):
-			return apigen.ReleaseRequest{}, ErrInvalidState
-		case errors.Is(err, facts.ErrNotFound):
-			return apigen.ReleaseRequest{}, ErrChainInvalid
-		case errors.Is(err, facts.ErrInvalid):
-			return apigen.ReleaseRequest{}, ErrChainInvalid
-		default:
-			return apigen.ReleaseRequest{}, fmt.Errorf("api: load approval facts: %w", err)
-		}
-	}
-	if !decRow.RecordedSeq.Valid {
-		return apigen.ReleaseRequest{}, ErrInvalidState
-	}
-	recorded, err := facts.LoadDecisionRecorded(ctx, tx, p.Org, action.Decision, decRow.RecordedSeq.Int64)
-	if err != nil {
-		if errors.Is(err, facts.ErrInvalid) || errors.Is(err, facts.ErrNotFound) {
-			return apigen.ReleaseRequest{}, ErrChainInvalid
-		}
-		return apigen.ReleaseRequest{}, fmt.Errorf("api: load decision.recorded: %w", err)
-	}
-	if recorded.Passes {
-		return apigen.ReleaseRequest{}, ErrInvalidState
-	}
-	if now.Unix() > action.Expires {
-		return apigen.ReleaseRequest{}, ErrInvalidState
-	}
-	verified, err := release.Verify(ctx, tx, p.Org, action.Decision, in.Releases, now)
-	if err != nil {
-		return apigen.ReleaseRequest{}, ErrChainInvalid
-	}
-	class := changeclass.Classify(in.Policy, in.Snapshot)
-	subject := facts.NewSubject(key, action.PR, class, in.Snapshot)
-	d := engine.Decide(in.Policy, in.Verdicts, verified.Releases, subject)
-	if !d.Valid || !d.Releasable || d.Passes() {
-		return apigen.ReleaseRequest{}, ErrInvalidState
-	}
-	if res, ok := releaseResultForAction(action, d); ok && res.Counted {
-		return apigen.ReleaseRequest{}, ErrInvalidState
+		return apigen.ReleaseRequest{}, err
 	}
 
 	rp, err := facts.LatestRP(ctx, tx, p.Org)
@@ -929,19 +985,8 @@ func (s *Service) ApproveReleaseRequest(ctx context.Context, p Principal, reques
 		UsableAfter:    state.Enrolled.UsableAfter,
 		SignedAt:       now.Unix(),
 	}
-	merged := mergeCandidateRelease(verified.Releases, action, candidate)
-	d2 := engine.Decide(in.Policy, in.Verdicts, merged, subject)
-	if !d2.Valid || !d2.Releasable {
+	if reasons, ok := signerRefusals(rc, action, candidate); !ok || len(reasons) > 0 {
 		return apigen.ReleaseRequest{}, ErrForbidden
-	}
-	result, ok := releaseResultForAction(action, d2)
-	if !ok {
-		return apigen.ReleaseRequest{}, ErrForbidden
-	}
-	for _, r := range result.Reasons {
-		if r.Code != "too_few_people" {
-			return apigen.ReleaseRequest{}, ErrForbidden
-		}
 	}
 	signedAt := time.Unix(now.Unix(), 0).UTC()
 	relWriter := release.NewWriter(release.NewLog())

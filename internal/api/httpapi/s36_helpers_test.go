@@ -2,8 +2,6 @@ package httpapi_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"strings"
 	"testing"
@@ -11,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
+	"github.com/bulkhead-labs/merge-checkers/internal/api/apitest"
 	"github.com/bulkhead-labs/merge-checkers/internal/checks"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
@@ -79,6 +78,7 @@ type httpDecisionOpts struct {
 	InitiatorsComplete bool
 	InputHash          string
 	OutputDigest       string
+	Title              string
 }
 
 func seedHTTPDecision(t *testing.T, ctx context.Context, appPool, signerPool *pgxpool.Pool, opts httpDecisionOpts) (decisionID string) {
@@ -113,8 +113,17 @@ func seedHTTPDecision(t *testing.T, ctx context.Context, appPool, signerPool *pg
 	}
 	inputHash := opts.InputHash
 	if inputHash == "" {
-		sum := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d/%s", opts.Org, opts.Repo, opts.PR, opts.Head)))
-		inputHash = hex.EncodeToString(sum[:])
+		title := opts.Title
+		if title == "" {
+			title = fmt.Sprintf("PR %d", opts.PR)
+		}
+		hash, err := apitest.PutPRInput(ctx, appPool, opts.Org, facts.PRInput{
+			Repo: opts.Repo, PR: opts.PR, Head: opts.Head, Base: opts.Base, Complete: true, Readable: true,
+		}, title, "Body.")
+		if err != nil {
+			t.Fatalf("PutPRInput: %v", err)
+		}
+		inputHash = hash
 	}
 	key := engine.Key{Org: opts.Org, Repo: opts.Repo, Head: opts.Head, Base: opts.Base, PolicyHash: opts.PolicyHash, BaseRef: "main"}
 	decisionID = engine.DecisionID(key)

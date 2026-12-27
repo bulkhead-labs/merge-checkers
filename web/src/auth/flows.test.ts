@@ -622,6 +622,8 @@ describe("S-59-1 release screens data flows", () => {
               owner: "acme",
               repo: "app",
               number: 7,
+              title: "Edit CI",
+              passes: false,
               decision: {
                 decision_id: "d".repeat(64),
                 head_sha: "1".repeat(40),
@@ -1070,6 +1072,8 @@ describe("S-124-1 PRs list data flow", () => {
               owner: "acme",
               repo: "app",
               number: 7,
+              title: "Edit CI",
+              passes: true,
               decision: {
                 decision_id: "d".repeat(64),
                 head_sha: "1".repeat(40),
