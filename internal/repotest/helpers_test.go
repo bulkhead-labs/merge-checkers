@@ -5,12 +5,89 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"go.yaml.in/yaml/v3"
 )
 
-const ciRaceGuard = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+const (
+	ciRaceGuard              = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+	workflowDraftGuard       = "github.event.pull_request.draft != true"
+	workflowCancelInProgress = "${{ github.event_name == 'pull_request' }}"
+	// PR runs share a group per PR so they supersede each other. Non-PR runs
+	// fall back to github.run_id so every push to main has its own group: with
+	// cancel-in-progress false GitHub still keeps only one pending run per
+	// group and cancels a queued run when another enters the same group (#229).
+	workflowConcurrencyGroup = "${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}"
+	// GitHub reports a job skipped by a job-level `if:` as success, which would
+	// satisfy a required status check on an untested head. Draft runs therefore
+	// report under a different job name, and only non-draft runs report `check`
+	// or `e2e` (#271 review B1, #268).
+	workflowDraftCheckSkippedName = "check-draft-skipped"
+	workflowDraftE2ESkippedName   = "e2e-draft-skipped"
+	workflowCheckJobName          = "${{ github.event.pull_request.draft == true && 'check-draft-skipped' || 'check' }}"
+	workflowE2EJobName            = "${{ github.event.pull_request.draft == true && 'e2e-draft-skipped' || 'e2e' }}"
+)
+
+var workflowPRTypes = []string{"opened", "synchronize", "reopened", "ready_for_review"}
+
+func requirePRTypes(t *testing.T, config map[string]any, path string) {
+	t.Helper()
+	raw, ok := config["types"]
+	if !ok {
+		t.Errorf("%s missing types %v", path, workflowPRTypes)
+		return
+	}
+	got := stringList(t, raw, path+".types")
+	if !ciLinesEqual(got, workflowPRTypes) {
+		t.Errorf("%s.types = %v, want %v", path, got, workflowPRTypes)
+	}
+}
+
+func requireDraftGuard(t *testing.T, job map[string]any, path string) {
+	t.Helper()
+	guard, ok := job["if"].(string)
+	if !ok || guard != workflowDraftGuard {
+		t.Errorf("%s.if = %v, want %q", path, job["if"], workflowDraftGuard)
+	}
+}
+
+// requireDraftSafeJobName pins a job's `name` expression so a draft run skipped
+// by requireDraftGuard never reports under the live context name. A draft's
+// skipped job is not green: GitHub reports skipped jobs as success, which would
+// satisfy a required check on an untested head (#271 review B1).
+func requireDraftSafeJobName(t *testing.T, job map[string]any, path, want, skippedName, liveName string) {
+	t.Helper()
+	if skippedName == liveName {
+		t.Fatalf("test bug: %s skipped draft name %q equals live name", path, skippedName)
+	}
+	if !strings.Contains(want, "'"+skippedName+"'") || !strings.Contains(want, "'"+liveName+"'") {
+		t.Fatalf("test bug: %s name expression %q lacks %q or %q", path, want, skippedName, liveName)
+	}
+	if !strings.Contains(want, "github.event.pull_request.draft == true") {
+		t.Fatalf("test bug: %s name expression %q does not switch on a draft PR", path, want)
+	}
+	name, ok := job["name"].(string)
+	if !ok || name != want {
+		t.Errorf("%s.name = %v, want %q so a skipped draft run reports %q and only a real run reports %q", path, job["name"], want, skippedName, liveName)
+	}
+}
+
+func requireWorkflowConcurrency(t *testing.T, concurrency map[string]any, path string) {
+	t.Helper()
+	group, ok := concurrency["group"].(string)
+	if !ok {
+		t.Fatalf("%s.group = %v, want a string", path, concurrency["group"])
+	}
+	if group != workflowConcurrencyGroup {
+		t.Errorf("%s.group = %q, want %q (PR runs per PR; push/dispatch runs per run so a later merge never replaces a pending run)", path, group, workflowConcurrencyGroup)
+	}
+	cancel, ok := concurrency["cancel-in-progress"].(string)
+	if !ok || cancel != workflowCancelInProgress {
+		t.Errorf("%s.cancel-in-progress = %v, want %q", path, concurrency["cancel-in-progress"], workflowCancelInProgress)
+	}
+}
 
 func repoRoot(t *testing.T) string {
 	t.Helper()

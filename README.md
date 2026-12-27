@@ -32,6 +32,12 @@ make play                 # builds the UI and bin/mc, then runs the mc play play
 make check
 ```
 
+Open PRs as drafts and push freely while local `make check` and `make build`
+pass: draft pushes do not run CI. Mark a PR ready (`gh pr ready`) once it is
+final to trigger one full CI run on that head; merge only when the `check` run
+(and `e2e`, where it applies) on that head has conclusion `success`. A skipped
+draft run never reports `check` and is not green.
+
 `make web` builds the Vite app and copies it into `internal/webui/assets/`.
 `make check` includes `web-check`, which checks the committed openapi-typescript
 types against `api/openapi.yaml` (`make web-api-gen` regenerates them), runs
@@ -64,7 +70,8 @@ policy state instead of sleeping. The run asserts `/v1/events`, ghfake and
 the database. It covers the M1 loop and the M2 browser flows (S-60: release
 with a key, new push holds again, backup-flag/AAGUID policies, two-person
 quorum, proposal approval). CI runs the same real-stack loop in
-`.github/workflows/e2e.yml` on path-filtered pull requests, pushes to `main`
+`.github/workflows/e2e.yml` on path-filtered non-draft pull requests (CI runs
+when the PR is marked ready for review and on later pushes while it is ready), pushes to `main`
 and manual dispatch with Node from `.nvmrc`, the cached Chromium revision 1260
 headless shell (`TMPDIR=/var/tmp`, 45-minute job cap), uploading only
 allowlisted, secret-scanned evidence under `.mc/e2e-artifacts/` for 14 days;

@@ -24,7 +24,7 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
      tests, which design sections change, and whether a blocking condition
      (rule 3) applies.
    - **Implement:** a fresh agent, given the issue, the plan and the docs,
-     writes the code and the tests and opens the PR.
+     writes the code and the tests and opens the PR as a **draft**.
    - **Review:** a different fresh agent, given the issue, the diff and the
      docs but not the implementer's reasoning, reviews it.
    - **Iterate:** each fix round uses a fresh implementer, then a fresh
@@ -54,10 +54,20 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
    Label the PR or issue `needs-abdul` (plus `critical-design`, `ux` or
    `blocker`), say plainly what needs deciding and your recommendation, and
    do not merge. Work on something else meanwhile.
-4. **Otherwise agents merge their own PRs** (squash, branch deleted) once CI
-   is green and the review passes. Until CI exists, `make check` must pass
-   locally; before `make check` exists, the review alone gates. This rule
-   changes when Merge Checkers gates this repo.
+4. **Otherwise agents open draft PRs and merge their own PRs** (squash,
+   branch deleted). Builders open PRs as **drafts** and push freely while local
+   `make check` and `make build` pass: draft pushes do not run CI, and a
+   reviewer can start on the draft once full local checks pass on that exact
+   commit. Mark the PR ready (`gh pr ready`) once the code is final, local
+   `make check` passes and review is ready; that triggers one full CI run on
+   that head. Return the PR to draft (`gh pr ready --undo`) for a fix round
+   after it was ready, and mark it ready again once the fix is final, local
+   checks pass and the next review is ready. Merge only once CI is green on
+   that head and the review passes: a skipped, missing, pending, cancelled or
+   red run is not green, so merge only when the `check` run (and `e2e` where
+   its path filter matches) on the exact head has conclusion `success`. Until
+   CI exists, `make check` must pass locally; before `make check` exists, the
+   review alone gates. This rule changes when Merge Checkers gates this repo.
 5. **The technical design is part of every PR.** Each PR links the sections
    of `docs/technical-design.md` it relates to. In the same PR, update the
    doc when the work changes the design, finishes something on the status
@@ -83,14 +93,42 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   `scripts/install-make.sh` if `make` is missing.
 - `make check`: formatting, `go vet`, OpenAPI validation, sqlc drift, oapi-codegen drift,
   `web-check`, `web-e2e-check` (`tsc --noEmit` only, no browser) and tests
-  (failing on any skipped test); must pass before every PR (rule 4). CI runs
-  the same `make check` prerequisites in Makefile order as three bounded
+  (failing on any skipped test); must pass before marking a PR ready (rule 4).
+  CI runs the same `make check` prerequisites in Makefile order as three bounded
   steps in the single `check` job (`make fmt-check vet`; `make openapi
   sqlc-check api-check web-check web-e2e-check`; `make test`) with explicit
   `actions/cache/restore`/`save` for `~/go/pkg/mod` then `~/.cache/go-build`
   keyed on OS, arch, Go version and `go.mod`/`go.sum` with a prefix
   restore-key and a main-only bootstrap restore of the old setup-go cache;
   local `make check` is unchanged.
+- **Draft-first PRs skip CI until ready (#268):** `check` and path-filtered
+  `e2e` workflows trigger on `pull_request` `types: [opened, synchronize,
+  reopened, ready_for_review]` and both jobs carry `if:
+  github.event.pull_request.draft != true`, so pushes to a draft spend no
+  Actions minutes. A skipped run is not green: GitHub reports a skipped draft
+  job as success, which would satisfy the required `check` context on an
+  untested head, so the jobs carry a conditional name
+  (`${{ github.event.pull_request.draft == true && 'check-draft-skipped' || 'check' }}`
+  for `check`, and the same with `e2e-draft-skipped` / `e2e` for `e2e`):
+  GitHub does not evaluate the conditional name for a skipped job, so a draft
+  run reports a different name and never `check` or `e2e`; only a real
+  non-draft run, a push to `main` or a manual run reports `check` or `e2e`.
+  Mark ready with
+  `gh pr ready` only when the code is final, local `make check`/`make build`
+  pass and review is ready, which runs CI once on that head; return to draft
+  with `gh pr ready --undo` for fix rounds; merge only when the `check` run
+  (and `e2e` where its path filter matches) on the exact head has conclusion
+  `success`. `cancel-in-progress` is
+  `${{ github.event_name == 'pull_request' }}` and the concurrency group is
+  `${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}`:
+  PR runs supersede each other per PR, while every `main` push or manual run
+  gets its own group, so a later merge never cancels or replaces a pending
+  earlier push's `check`/`make race` or `e2e` (#229).
+- **Cheaper runners (evaluate later):** public open-source repos get free
+  standard GitHub-hosted runners at launch, so cheaper private-phase vendors
+  (Blacksmith and similar) matter only if private-phase Actions spend remains;
+  no vendor is adopted yet, and nothing is self-hosted on the shared 8 GiB
+  build VM.
 - Tests that need Postgres use `pgtest`, the pinned socket-only harness in
   `internal/pgtest` and `internal/pgcluster` (no root, no Docker). Opt in per
   package:
@@ -173,10 +211,11 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   browser UI and virtual authenticator for enrollment,
   sign-in, Holds/PR detail, release confirmation and proposal approval. It
   needs Node and the cached Chromium revision 1260 locally. CI runs the same
-  loop in `.github/workflows/e2e.yml` on path-filtered `pull_request`s, pushes
-  to `main` and `workflow_dispatch` (Node from `.nvmrc`, Go from `go.mod`,
-  cached Chromium revision 1260 headless shell, `TMPDIR=/var/tmp`, 45-minute
-  job cap, `contents: read`, pinned action SHAs) and uploads only allowlisted,
+  loop in `.github/workflows/e2e.yml` on path-filtered non-draft `pull_request`s
+  (CI runs when marked ready for review), pushes to `main` and
+  `workflow_dispatch` (Node from `.nvmrc`, Go from `go.mod`, cached Chromium
+  revision 1260 headless shell, `TMPDIR=/var/tmp`, 45-minute job cap,
+  `contents: read`, pinned action SHAs) and uploads only allowlisted,
   secret-scanned `.mc/e2e-artifacts/` evidence for 14 days; `make check` stays
   fast and browser-free, and nightly/live-model/compose e2e runs wait for
   M4/#153. `e2e/` is behind `//go:build e2e`: `make check` only vets it
