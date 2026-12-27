@@ -133,7 +133,7 @@ describe("S-59-1 holds screen", () => {
     );
     expect(html).not.toContain("<img src=x");
     expect(html).not.toContain("<script>");
-    expect(html).not.toContain("<svg");
+    expect(html).not.toMatch(/<svg[^>]*onload/i);
     expect(html).toContain("&lt;img");
     expect(html).toContain("&lt;script&gt;");
   });

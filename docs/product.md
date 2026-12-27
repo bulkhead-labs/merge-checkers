@@ -296,7 +296,9 @@ repo public instead is the person's own choice, and it can't be undone.
 | Posture | What is gated and what isn't, which vendors each check runs on, drift |
 | Audit | The event log, with its hash chain checked |
 
-The UI sits behind a VPN or tailnet by default.
+The UI follows the operating system's light/dark setting, uses the Bulkhead
+brand typography and colours, and shows a Local label when opened on
+`localhost`. It sits behind a VPN or tailnet by default.
 
 ## Alerts
 

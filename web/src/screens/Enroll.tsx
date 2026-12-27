@@ -20,8 +20,13 @@ import {
   type StorageLike,
 } from "../auth/flows";
 import type { WebAuthnClient } from "../auth/webauthn";
+import { Button } from "../components/Button";
+import { Callout } from "../components/Callout";
+import { Card } from "../components/Card";
 import { Link } from "../components/Link";
+import { PageHeader } from "../components/PageHeader";
 import { ProblemBanner } from "../components/ProblemBanner";
+import { Stepper } from "../components/Stepper";
 import { replaceUrlSilently } from "../routes";
 import { TEST_IDS } from "../testids";
 import { backupKind, formatTimestamp } from "./Keys";
@@ -73,42 +78,53 @@ export function EnrollScreen({
   if (view.kind === "invalid") {
     return (
       <section className="screen enroll-screen" aria-labelledby="enroll-title">
-        <h2 id="enroll-title">Enroll a key</h2>
-        <div className="problem-banner" role="alert" data-testid={TEST_IDS.enrollInvalid}>
+        <PageHeader id="enroll-title" title="Enroll a key" />
+        <Callout tone="bad" testId={TEST_IDS.enrollInvalid}>
           {view.message ?? INVALID_MESSAGE}
-        </div>
+        </Callout>
       </section>
     );
   }
   if (view.kind === "callback-loading") {
     return (
       <section className="screen enroll-screen" aria-labelledby="enroll-title">
-        <h2 id="enroll-title">Enroll a key</h2>
-        <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
-          Linking your GitHub account…
-        </p>
+        <PageHeader id="enroll-title" title="Enroll a key" />
+        <Card className="enroll-card">
+          <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+            Linking your GitHub account…
+          </p>
+        </Card>
       </section>
     );
   }
   if (view.kind === "github") {
     return (
       <section className="screen enroll-screen" aria-labelledby="enroll-title">
-        <h2 id="enroll-title">Enroll a key</h2>
-        <p>Two steps: link your GitHub account, then create a passkey or hardware key for this gate.</p>
-        <ol className="step-list">
-          <li>Link your GitHub account.</li>
-          <li>Create your key.</li>
-        </ol>
-        <ProblemBanner message={view.error} />
-        <button
-          type="button"
-          className="button-primary"
-          data-testid={TEST_IDS.enrollGitHubButton}
-          onClick={onStartGitHub}
-          disabled={Boolean(view.busy)}
-        >
-          {view.busy ? (view.busyLabel ?? "Opening GitHub…") : "Continue with GitHub"}
-        </button>
+        <PageHeader
+          id="enroll-title"
+          title="Enroll a key"
+          description="Two steps: link your GitHub account, then create a passkey or hardware key for this gate."
+        />
+        <Card className="enroll-card">
+          <Stepper
+            steps={[
+              { label: "Link your GitHub account.", state: "current" },
+              { label: "Create your key.", state: "upcoming" },
+            ]}
+          />
+          <ProblemBanner message={view.error} />
+          <div className="enroll-actions">
+            <Button
+              type="button"
+              variant="primary"
+              data-testid={TEST_IDS.enrollGitHubButton}
+              onClick={onStartGitHub}
+              disabled={Boolean(view.busy)}
+            >
+              {view.busy ? (view.busyLabel ?? "Opening GitHub…") : "Continue with GitHub"}
+            </Button>
+          </div>
+        </Card>
       </section>
     );
   }
@@ -116,38 +132,48 @@ export function EnrollScreen({
     const login = view.person?.github_login || view.person?.person_id || "";
     return (
       <section className="screen enroll-screen" aria-labelledby="enroll-title">
-        <h2 id="enroll-title">Create your key</h2>
-        {login ? (
-          <p>
-            GitHub account linked: <strong>{login}</strong>
-          </p>
-        ) : null}
-        <p>Create a passkey or hardware key. It will be a discoverable credential with user verification required.</p>
-        <ProblemBanner message={view.error} />
-        {view.redeem ? (
-          <button
-            type="button"
-            className="button-primary"
-            data-testid={TEST_IDS.enrollCreateKeyButton}
-            onClick={onCreateKey}
-            disabled={Boolean(view.busy)}
-          >
-            {view.busy ? "Waiting for your authenticator…" : "Create key"}
-          </button>
-        ) : view.redeemLoading ? (
-          <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
-            Preparing key registration…
-          </p>
-        ) : (
-          <div>
-            <ProblemBanner message={view.redeemError} />
-            {onRetryRedeem ? (
-              <button type="button" className="button-secondary" onClick={onRetryRedeem}>
-                Try again
-              </button>
-            ) : null}
-          </div>
-        )}
+        <PageHeader id="enroll-title" title="Create your key" />
+        <Card className="enroll-card">
+          <Stepper
+            steps={[
+              { label: "Link your GitHub account.", state: "done" },
+              { label: "Create your key.", state: "current" },
+            ]}
+          />
+          {login ? (
+            <p className="enroll-identity">
+              GitHub account linked: <strong>{login}</strong>
+            </p>
+          ) : null}
+          <p>Create a passkey or hardware key. It will be a discoverable credential with user verification required.</p>
+          <ProblemBanner message={view.error} />
+          {view.redeem ? (
+            <div className="enroll-actions">
+              <Button
+                type="button"
+                variant="primary"
+                data-testid={TEST_IDS.enrollCreateKeyButton}
+                onClick={onCreateKey}
+                disabled={Boolean(view.busy)}
+              >
+                {view.busy ? "Waiting for your authenticator…" : "Create key"}
+              </Button>
+            </div>
+          ) : view.redeemLoading ? (
+            <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+              Preparing key registration…
+            </p>
+          ) : (
+            <div>
+              <ProblemBanner message={view.redeemError} />
+              {onRetryRedeem ? (
+                <Button type="button" variant="secondary" onClick={onRetryRedeem}>
+                  Try again
+                </Button>
+              ) : null}
+            </div>
+          )}
+        </Card>
       </section>
     );
   }
@@ -157,8 +183,8 @@ export function EnrollScreen({
   const delayed = !Number.isNaN(usableAfterMs) && !Number.isNaN(enrolledAtMs) && usableAfterMs > enrolledAtMs;
   return (
     <section className="screen enroll-screen" aria-labelledby="enroll-title">
-      <h2 id="enroll-title">Key enrolled</h2>
-      <div className="success-panel" data-testid={TEST_IDS.enrollSuccess}>
+      <PageHeader id="enroll-title" title="Key enrolled" />
+      <Card tone="good" className="success-panel" testId={TEST_IDS.enrollSuccess}>
         <p>
           <strong>{result.person.github_login || result.person.person_id}</strong> now has a key for this gate.
         </p>
@@ -197,7 +223,7 @@ export function EnrollScreen({
             ? "Later keys wait out the team's enrollment delay before they can release. This key can act after the usable-after time above."
             : "This key is usable immediately; it is not subject to an enrollment delay."}
         </p>
-      </div>
+      </Card>
       <p>
         <Link to="/sign-in" data-testid={TEST_IDS.enrollSignInLink}>
           Sign in with your new key

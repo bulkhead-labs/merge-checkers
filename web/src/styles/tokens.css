@@ -1,0 +1,64 @@
+:root {
+  color-scheme: light dark;
+
+  --color-bg: #ECEFF2;
+  --color-surface: #FFFFFF;
+  --color-text: #111417;
+  --color-muted: #535B63;
+  --color-accent: #EC5A20;
+  --color-accent-ink: #111417;
+  --color-accent-text: #B23C0C;
+  --color-good: #1E7A46;
+  --color-warning: #8A5A00;
+  --color-bad: #B4235A;
+  --color-divider: #C9D0D6;
+  --color-input-border: #76808A;
+  --color-sunken: #F5F7F8;
+  --color-hover: #E3E7EB;
+  --chip-tint: 9%;
+
+  --font-brand: "Big Shoulders Stencil Display", "Big Shoulders Stencil", "Arial Narrow", sans-serif;
+  --font-heading: "Big Shoulders Display", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --motion-control: 120ms cubic-bezier(.2,.7,.2,1);
+  --motion-panel: 200ms cubic-bezier(.2,.7,.2,1);
+
+  --radius-xs: 4px;
+  --radius-sm: 5px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --rail-width: 208px;
+
+  --shadow-overlay: 0 18px 48px rgba(17, 20, 23, 0.24);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-bg: #15191D;
+    --color-surface: #1E2328;
+    --color-text: #E8EBEE;
+    --color-muted: #9AA3AB;
+    --color-accent: #FF6B35;
+    --color-accent-ink: #111417;
+    --color-accent-text: #FF8A5C;
+    --color-good: #4CC07E;
+    --color-warning: #FF9F43;
+    --color-bad: #F06A8A;
+    --color-divider: #2E353C;
+    --color-input-border: #75808A;
+    --color-sunken: #191D22;
+    --color-hover: #272D33;
+    --chip-tint: 12%;
+
+    --shadow-overlay: 0 18px 48px rgba(0, 0, 0, 0.6);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-control: 0ms linear;
+    --motion-panel: 0ms linear;
+  }
+}

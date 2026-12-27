@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { TEST_IDS } from "../testids";
+import { Callout } from "./Callout";
 
 export interface ProblemBannerProps {
   message: string | null | undefined;
@@ -16,8 +17,8 @@ export function ProblemBanner({
     return null;
   }
   return (
-    <div className="problem-banner" role={role} data-testid={testId}>
+    <Callout tone="bad" role={role} className="problem-banner" testId={testId}>
       {message}
-    </div>
+    </Callout>
   );
 }

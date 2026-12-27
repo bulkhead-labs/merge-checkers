@@ -1,0 +1,396 @@
+.screen {
+  max-width: 64rem;
+  min-width: 0;
+}
+
+.sign-in-screen {
+  display: flex;
+  justify-content: center;
+  padding-top: clamp(1rem, 8vh, 4rem);
+}
+
+.sign-in-card {
+  width: min(34rem, 100%);
+  padding: clamp(1.4rem, 4vw, 2.25rem);
+}
+
+.sign-in-headline {
+  margin: 0 0 10px;
+  font-family: var(--font-brand);
+  font-size: clamp(2.7rem, 8vw, 4rem);
+  font-weight: 800;
+  line-height: 0.95;
+  letter-spacing: 0.01em;
+}
+
+.sign-in-lede {
+  max-width: 32rem;
+  color: var(--color-muted);
+  font-size: 1.05rem;
+}
+
+.sign-in-card .button-primary {
+  min-width: 13rem;
+}
+
+.enroll-screen {
+  max-width: 46rem;
+}
+
+.enroll-card {
+  margin-top: 1rem;
+}
+
+.enroll-identity {
+  padding: 10px 12px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md);
+  background: var(--color-sunken);
+}
+
+.enroll-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 0.9rem;
+}
+
+.step-list {
+  margin: 1rem 0;
+  padding-left: 1.25rem;
+}
+
+.success-panel {
+  margin: 1rem 0;
+}
+
+.invite-panel {
+  margin: 1rem 0;
+  padding: 16px 18px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+.invite-panel .text-block {
+  user-select: all;
+}
+
+.table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 1rem 0;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.data-table th,
+.data-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--color-divider);
+  text-align: left;
+  vertical-align: top;
+}
+
+.data-table th {
+  color: var(--color-muted);
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.data-table tbody tr:last-child td,
+.data-table tbody tr:last-child th {
+  border-bottom: 0;
+}
+
+.field-list {
+  display: grid;
+  gap: 0.4rem;
+  margin: 1rem 0;
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: minmax(8rem, max-content) 1fr;
+  gap: 0.75rem;
+}
+
+.field-row dt {
+  color: var(--color-muted);
+  font-weight: 700;
+}
+
+.field-row dd {
+  min-width: 0;
+  margin: 0;
+}
+
+.field-label {
+  margin-bottom: 0.25rem;
+  font-weight: 700;
+}
+
+.text-block-wrap {
+  margin: 0.75rem 0;
+}
+
+.text-block {
+  max-width: 100%;
+  margin: 0.5rem 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-sm);
+  background: var(--color-sunken);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.detail-section {
+  margin: 1.75rem 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-divider);
+}
+
+.detail-section h3 {
+  margin: 0 0 10px;
+  font-size: 1.0625rem;
+  font-weight: 700;
+}
+
+.detail-section h4,
+.detail-section h5 {
+  margin: 0.85rem 0 0.35rem;
+}
+
+.summary-grid {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.check-card,
+.quorum-panel {
+  margin: 1rem 0;
+  padding: 14px 18px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  transition:
+    border-color var(--motion-panel),
+    background-color var(--motion-panel);
+}
+
+.check-card-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.check-card-heading h4 {
+  margin: 0;
+}
+
+.badge-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.load-more {
+  margin: 1rem 0;
+}
+
+.plain-list {
+  margin: 0.5rem 0;
+  padding-left: 1.25rem;
+}
+
+.findings-table {
+  margin-top: 0.5rem;
+}
+
+.raw-output {
+  margin: 0.75rem 0;
+}
+
+.raw-output summary,
+.row-details summary,
+.event-payload summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.action-fields th[scope="row"] {
+  white-space: nowrap;
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.release-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  margin: 0.75rem 0;
+}
+
+.diff-block {
+  max-height: 32rem;
+}
+
+.action-json {
+  max-height: 24rem;
+  overflow: auto;
+}
+
+.chain-status {
+  margin: 0.75rem 0;
+}
+
+.audit-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 1rem 0;
+}
+
+.row-details,
+.event-payload {
+  margin-top: 0.35rem;
+}
+
+.row-details summary,
+.event-payload summary {
+  font-size: 0.85rem;
+}
+
+.screen-actions a.button-secondary {
+  display: inline-flex;
+  text-decoration: none;
+  color: var(--color-text);
+}
+
+.form-field {
+  margin: 0.75rem 0;
+}
+
+.form-field input[type="text"],
+.form-field input[type="url"],
+.form-field input[type="number"],
+.form-field select,
+.form-field textarea,
+.form-field > input:not([type]) {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-input-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 1rem;
+  transition:
+    border-color var(--motion-control),
+    background-color var(--motion-control);
+}
+
+.form-field input:focus-visible,
+.form-field select:focus-visible,
+.form-field textarea:focus-visible {
+  outline: 2px solid var(--color-accent-text);
+  outline-offset: 2px;
+}
+
+.form-field textarea {
+  resize: vertical;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0 1rem;
+}
+
+.form-checkbox {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.form-checkbox .hint,
+.form-checkbox .field-errors {
+  flex-basis: 100%;
+}
+
+.form-actions {
+  margin: 1.5rem 0;
+}
+
+.field-errors {
+  margin: 0.25rem 0 0;
+}
+
+.field-error {
+  margin: 0.15rem 0;
+  color: var(--color-bad);
+  font-weight: 700;
+}
+
+fieldset.check-card {
+  min-width: 0;
+}
+
+fieldset.check-card.nested {
+  margin-top: 1rem;
+  padding: 12px 16px;
+}
+
+.proposal-change,
+.proposal-change-group,
+.proposal-full-change {
+  margin: 0.75rem 0;
+}
+
+.proposal-change-values {
+  margin: 0.35rem 0;
+}
+
+.run-output {
+  margin-top: 0.5rem;
+}
+
+.problem-banner p:last-child,
+.warning-banner p:last-child {
+  margin-bottom: 0;
+}
+
+@media (max-width: 720px) {
+  .field-row {
+    grid-template-columns: 1fr;
+    gap: 0.1rem;
+  }
+
+  .table-wrap {
+    border-radius: var(--radius-md);
+  }
+}
