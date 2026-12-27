@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
@@ -257,8 +259,59 @@ func TestS_201_12_FirstKeyWriterRejectsTwoRoundBase(t *testing.T) {
 	}
 }
 
-func TestS_201_20_LoginChecksDoNotReverifyEveryPersonAdd(t *testing.T) {
+// s289QueryTracer counts database queries and rows returned while enabled.
+type s289QueryTracer struct {
+	mu      sync.Mutex
+	on      bool
+	queries int
+	rows    int64
+}
+
+func (tr *s289QueryTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	return ctx
+}
+
+func (tr *s289QueryTracer) TraceQueryEnd(_ context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if !tr.on {
+		return
+	}
+	tr.queries++
+	tr.rows += data.CommandTag.RowsAffected()
+}
+
+func (tr *s289QueryTracer) start() {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	tr.on = true
+	tr.queries = 0
+	tr.rows = 0
+}
+
+func (tr *s289QueryTracer) stop() (int, int64) {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	tr.on = false
+	return tr.queries, tr.rows
+}
+
+type s289CheckCounts struct {
+	waitingQ, waitingRows   int64
+	newQ, newRows           int64
+	approvedQ, approvedRows int64
+}
+
+func TestS_289_1_S_201_20_LoginChecksDoNotReverifyEveryPersonAdd(t *testing.T) {
 	e := newTestEnv(t)
+	// The fixture runs a full proposal lifecycle (create, sign, approve, apply)
+	// per person and every transaction re-verifies the growing log, so setup is
+	// quadratic in the number of people. The deadline is only a safety net for
+	// setup; the guard below counts deterministic database rows read by each
+	// login check, never wall-clock time, so it is race-detector safe.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	t.Cleanup(cancel)
+	e.ctx = ctx
 	people := e.seedWorld(personSpec{Roles: []string{facts.RoleAdmin}, Login: "alice"})
 	alice := people[0]
 	basePolicy := makePolicy(func(p *engine.Policy) {
@@ -267,65 +320,189 @@ func TestS_201_20_LoginChecksDoNotReverifyEveryPersonAdd(t *testing.T) {
 	baseHash := e.seedPolicy(basePolicy)
 	now := e.clock.Now().UTC().Truncate(time.Microsecond)
 
-	const count = 60
-	proposalIDs := make([]string, 0, count)
-	logins := make([]string, 0, count)
-	for i := 0; i < count; i++ {
-		login := fmt.Sprintf("user%02d", i)
-		action := testProposalAction("person.add", e.org, baseHash, "", now)
-		action.GitHubLogin = login
-		action.Roles = []string{facts.RoleMember}
-		action.FirstKey = true
-		id, payload := e.appendCreated(action, nil, "", "", now)
-		action = payload.Action
-		wire, sc := signProposalAction(t, alice.Creds[0], action, webauthntest.Mutate{})
-		e.appendApproval(alice.Creds[0], id, action, wire, sc, now)
-		proposalIDs = append(proposalIDs, id)
-		logins = append(logins, login)
+	tracer := &s289QueryTracer{}
+	cfg := e.appPool.Config()
+	cfg.ConnConfig.Tracer = tracer
+	// One connection keeps statement preparation warm between the warm-up run
+	// and the measured run.
+	cfg.MaxConns = 1
+	tracedPool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("traced pool: %v", err)
 	}
-	if err := proposals.NewSweeperWithClock(e.appPool, e.clock.Now).RunSweep(e.ctx); err != nil {
-		t.Fatalf("sweep: %v", err)
-	}
-	// Link the first 59 people so only one waiting approved login remains.
-	personIDs := make([]string, count)
-	for i, id := range proposalIDs {
-		v, err := e.load(id)
-		if err != nil {
-			t.Fatalf("load applied %s: %v", id, err)
-		}
-		if v.Applied == nil || v.Applied.Applied.PersonID == "" {
-			t.Fatalf("proposal %s not applied: %+v", id, v.Row)
-		}
-		personIDs[i] = v.Applied.Applied.PersonID
-	}
-	e.tx(func(ctx context.Context, tx pgx.Tx) error {
-		kw := keys.NewWriter(proposals.NewFullLog(now))
-		for i := 0; i < count-1; i++ {
-			if _, err := kw.LinkGitHub(ctx, tx, e.org, "init", personIDs[i], logins[i], int64(1000+i)); err != nil {
-				return fmt.Errorf("link person %d: %w", i, err)
-			}
-		}
-		return nil
-	})
+	t.Cleanup(tracedPool.Close)
 
-	start := time.Now()
-	if taken, err := e.loginTaken(logins[count-1]); err != nil || !taken {
-		t.Fatalf("LoginTaken(waiting last login) = %v, %v; want true", taken, err)
+	const small, large = 20, 60
+	proposalIDs := make([]string, large)
+	logins := make([]string, large)
+	personIDs := make([]string, large)
+
+	add := func(from, to int) {
+		t.Helper()
+		for i := from; i < to; i++ {
+			login := fmt.Sprintf("user%02d", i)
+			action := testProposalAction("person.add", e.org, baseHash, "", now)
+			action.GitHubLogin = login
+			action.Roles = []string{facts.RoleMember}
+			action.FirstKey = true
+			id, payload := e.appendCreated(action, nil, "", "", now)
+			action = payload.Action
+			wire, sc := signProposalAction(t, alice.Creds[0], action, webauthntest.Mutate{})
+			e.appendApproval(alice.Creds[0], id, action, wire, sc, now)
+			proposalIDs[i] = id
+			logins[i] = login
+		}
+		if err := proposals.NewSweeperWithClock(e.appPool, e.clock.Now).RunSweep(e.ctx); err != nil {
+			t.Fatalf("sweep: %v", err)
+		}
+		for i := from; i < to; i++ {
+			v, err := e.load(proposalIDs[i])
+			if err != nil {
+				t.Fatalf("load applied %s: %v", proposalIDs[i], err)
+			}
+			if v.Applied == nil || v.Applied.Applied.PersonID == "" {
+				t.Fatalf("proposal %s not applied: %+v", proposalIDs[i], v.Row)
+			}
+			personIDs[i] = v.Applied.Applied.PersonID
+		}
 	}
-	waitingElapsed := time.Since(start)
-	start = time.Now()
-	if taken, err := e.loginTaken("brand-new-login"); err != nil || taken {
-		t.Fatalf("LoginTaken(new login) = %v, %v; want false", taken, err)
+	link := func(from, to int) {
+		t.Helper()
+		e.tx(func(ctx context.Context, tx pgx.Tx) error {
+			kw := keys.NewWriter(proposals.NewFullLog(now))
+			for i := from; i < to; i++ {
+				if _, err := kw.LinkGitHub(ctx, tx, e.org, "init", personIDs[i], logins[i], int64(1000+i)); err != nil {
+					return fmt.Errorf("link person %d: %w", i, err)
+				}
+			}
+			return nil
+		})
 	}
-	newElapsed := time.Since(start)
-	start = time.Now()
-	if login, err := e.approvedLogin(personIDs[count-1]); err != nil || login != logins[count-1] {
-		t.Fatalf("ApprovedLogin(last) = %q, %v; want %q", login, err, logins[count-1])
+
+	readTx := func(fn func(context.Context, pgx.Tx) error) error {
+		tx, err := tracedPool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			return fmt.Errorf("begin read tx: %w", err)
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		return fn(ctx, tx)
 	}
-	approvedElapsed := time.Since(start)
-	t.Logf("60 people: LoginTaken(waiting)=%s LoginTaken(new)=%s ApprovedLogin=%s", waitingElapsed, newElapsed, approvedElapsed)
-	if total := waitingElapsed + newElapsed + approvedElapsed; total > time.Second {
-		t.Fatalf("login checks took %s for 60 people, want under 1s", total)
+	runLoginTaken := func(login string) (bool, error) {
+		var taken bool
+		err := readTx(func(ctx context.Context, tx pgx.Tx) error {
+			var err error
+			taken, err = proposals.LoginTaken(ctx, tx, e.org, login)
+			return err
+		})
+		return taken, err
+	}
+	runApprovedLogin := func(personID string) (string, error) {
+		var login string
+		err := readTx(func(ctx context.Context, tx pgx.Tx) error {
+			var err error
+			login, err = proposals.ApprovedLogin(ctx, tx, e.org, personID)
+			return err
+		})
+		return login, err
+	}
+
+	// A waiting person's approved login lives in its applied person.add
+	// proposal. LoginTaken must load applied proposals once and re-verify only
+	// the one matching login; ApprovedLogin must re-verify only the matched
+	// person's proposal. Re-verifying every past person.add re-reads every
+	// proposal and roster fact once per applied person, so rows read grow
+	// quadratically. Measure each of the three checks separately at 20 and 60
+	// applied person.add proposals and require rows read per applied person not
+	// to grow for any of them.
+	measure := func(applied, waitingIndex int) s289CheckCounts {
+		t.Helper()
+		waitingLogin := logins[waitingIndex]
+		waitingPerson := personIDs[waitingIndex]
+		// Warm the pooled connection and statement cache outside the count.
+		if taken, err := runLoginTaken(waitingLogin); err != nil || !taken {
+			t.Fatalf("warm LoginTaken(%s) = %v, %v; want true", waitingLogin, taken, err)
+		}
+		if taken, err := runLoginTaken("brand-new-login"); err != nil || taken {
+			t.Fatalf("warm LoginTaken(brand-new-login) = %v, %v; want false", taken, err)
+		}
+		if login, err := runApprovedLogin(waitingPerson); err != nil || login != waitingLogin {
+			t.Fatalf("warm ApprovedLogin(%s) = %q, %v; want %q", waitingPerson, login, err, waitingLogin)
+		}
+
+		var c s289CheckCounts
+		tracer.start()
+		taken, err := runLoginTaken(waitingLogin)
+		q, rows := tracer.stop()
+		c.waitingQ, c.waitingRows = int64(q), rows
+		if err != nil || !taken {
+			t.Fatalf("N=%d LoginTaken(%s) = %v, %v; want true", applied, waitingLogin, taken, err)
+		}
+		tracer.start()
+		taken, err = runLoginTaken("brand-new-login")
+		q, rows = tracer.stop()
+		c.newQ, c.newRows = int64(q), rows
+		if err != nil || taken {
+			t.Fatalf("N=%d LoginTaken(brand-new-login) = %v, %v; want false", applied, taken, err)
+		}
+		tracer.start()
+		login, err := runApprovedLogin(waitingPerson)
+		q, rows = tracer.stop()
+		c.approvedQ, c.approvedRows = int64(q), rows
+		if err != nil || login != waitingLogin {
+			t.Fatalf("N=%d ApprovedLogin(%s) = %q, %v; want %q", applied, waitingPerson, login, err, waitingLogin)
+		}
+		t.Logf("%d applied person.add: LoginTaken(waiting) %d queries, %d rows (%.1f rows/person); LoginTaken(new) %d queries, %d rows (%.1f rows/person); ApprovedLogin %d queries, %d rows (%.1f rows/person)",
+			applied,
+			c.waitingQ, c.waitingRows, float64(c.waitingRows)/float64(applied),
+			c.newQ, c.newRows, float64(c.newRows)/float64(applied),
+			c.approvedQ, c.approvedRows, float64(c.approvedRows)/float64(applied))
+		return c
+	}
+
+	// Stage 1: apply 20 person.add proposals, link all but the last, measure.
+	add(0, small)
+	link(0, small-1)
+	c20 := measure(small, small-1)
+
+	// Stage 2: apply 40 more person.add proposals under the same unchanged base
+	// policy, link everything but the very last person, measure at 60 applied.
+	add(small, large)
+	link(small-1, large-1)
+	var applied int
+	if err := e.ownerPool.QueryRow(ctx,
+		`SELECT count(*) FROM public.proposals WHERE org_id=$1 AND action_type='person.add' AND status='applied'`,
+		e.org).Scan(&applied); err != nil {
+		t.Fatal(err)
+	}
+	if applied != large {
+		t.Fatalf("applied person.add proposals = %d, want %d", applied, large)
+	}
+	c60 := measure(large, large-1)
+
+	for _, check := range []struct {
+		name                 string
+		smallRows, largeRows int64
+		smallQ, largeQ       int64
+	}{
+		{"LoginTaken(waiting login)", c20.waitingRows, c60.waitingRows, c20.waitingQ, c60.waitingQ},
+		{"LoginTaken(new login)", c20.newRows, c60.newRows, c20.newQ, c60.newQ},
+		{"ApprovedLogin", c20.approvedRows, c60.approvedRows, c20.approvedQ, c60.approvedQ},
+	} {
+		if check.smallRows <= 0 || check.largeRows <= 0 {
+			t.Fatalf("%s rows read = %d at %d applied and %d at %d applied, want positive",
+				check.name, check.smallRows, small, check.largeRows, large)
+		}
+		// rows(N) is c0 + c1*N when each check costs a fixed number of rows
+		// plus one per applied person (c0 and c1 >= 0), so rows per applied
+		// person can only stay level or fall with N. Re-verifying every past
+		// person.add makes c1 grow with N and fails here.
+		if check.largeRows*int64(small) > check.smallRows*int64(large) {
+			t.Fatalf("%s rows read per applied person grew from %.1f at %d applied person.add proposals to %.1f at %d (rows %d -> %d, queries %d -> %d); login checks must verify at most the one matching applied person.add, not every past one",
+				check.name,
+				float64(check.smallRows)/float64(small), small,
+				float64(check.largeRows)/float64(large), large,
+				check.smallRows, check.largeRows, check.smallQ, check.largeQ)
+		}
 	}
 }
 
