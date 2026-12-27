@@ -31,12 +31,12 @@ func TestS_60_2_BackupFlagPoliciesAndAAGUIDAllowlist(t *testing.T) {
 	evs := fx.events()
 	aliceID := fx.personIDByLogin(t, "alice")
 
-	// Four policy versions: bootstrap seed, setup (enrollment delay 0), the
-	// passkeys-allowed + virtual authenticator AAGUID allowlist policy, and
-	// the wrong-AAGUID policy.
+	// Five policy versions: bootstrap seed, setup (synced passkeys allowed,
+	// enrollment delay 0), hardware-only, the passkeys-allowed + virtual
+	// authenticator AAGUID allowlist policy, and the wrong-AAGUID policy.
 	policies := eventsOfType(evs, facts.TypePolicyVersion)
-	if len(policies) != 4 {
-		t.Fatalf("policy.version events = %d, want 4; events=%v", len(policies), eventTypes(evs))
+	if len(policies) != 5 {
+		t.Fatalf("policy.version events = %d, want 5; events=%v", len(policies), eventTypes(evs))
 	}
 	var policyPayloads []facts.PolicyVersion
 	for _, ev := range policies {
@@ -52,18 +52,21 @@ func TestS_60_2_BackupFlagPoliciesAndAAGUIDAllowlist(t *testing.T) {
 	if got := policyPayloads[1].Policy.EnrollmentDelay(); got != 0 {
 		t.Errorf("setup policy enrollment delay = %d, want 0", got)
 	}
-	if policyPayloads[1].Policy.Release.AllowSyncedPasskeys || len(policyPayloads[1].Policy.Release.AAGUIDs) != 0 {
-		t.Errorf("setup policy release = %+v, want hardware-only with empty allowlist", policyPayloads[1].Policy.Release)
+	if !policyPayloads[1].Policy.Release.AllowSyncedPasskeys || len(policyPayloads[1].Policy.Release.AAGUIDs) != 0 {
+		t.Errorf("setup policy release = %+v, want synced passkeys allowed with empty allowlist", policyPayloads[1].Policy.Release)
 	}
-	if !policyPayloads[2].Policy.Release.AllowSyncedPasskeys ||
-		len(policyPayloads[2].Policy.Release.AAGUIDs) != 1 ||
-		policyPayloads[2].Policy.Release.AAGUIDs[0] != m2FakeAAGUID {
-		t.Errorf("policy 2 release = %+v, want synced passkeys allowed with fixed AAGUID", policyPayloads[2].Policy.Release)
+	if policyPayloads[2].Policy.Release.AllowSyncedPasskeys || len(policyPayloads[2].Policy.Release.AAGUIDs) != 0 {
+		t.Errorf("policy 1 release = %+v, want hardware-only with empty allowlist", policyPayloads[2].Policy.Release)
 	}
 	if !policyPayloads[3].Policy.Release.AllowSyncedPasskeys ||
 		len(policyPayloads[3].Policy.Release.AAGUIDs) != 1 ||
-		policyPayloads[3].Policy.Release.AAGUIDs[0] != m2WrongAAGUID {
-		t.Errorf("policy 3 release = %+v, want synced passkeys allowed with wrong AAGUID", policyPayloads[3].Policy.Release)
+		policyPayloads[3].Policy.Release.AAGUIDs[0] != m2FakeAAGUID {
+		t.Errorf("policy 2 release = %+v, want synced passkeys allowed with fixed AAGUID", policyPayloads[3].Policy.Release)
+	}
+	if !policyPayloads[4].Policy.Release.AllowSyncedPasskeys ||
+		len(policyPayloads[4].Policy.Release.AAGUIDs) != 1 ||
+		policyPayloads[4].Policy.Release.AAGUIDs[0] != m2WrongAAGUID {
+		t.Errorf("policy 3 release = %+v, want synced passkeys allowed with wrong AAGUID", policyPayloads[4].Policy.Release)
 	}
 	seenHashes := map[string]bool{}
 	for i, ev := range policies {
@@ -72,9 +75,9 @@ func TestS_60_2_BackupFlagPoliciesAndAAGUIDAllowlist(t *testing.T) {
 		}
 		seenHashes[ev.Subject] = true
 	}
-	setupHash := policies[1].Subject
-	policy2Hash := policies[2].Subject
-	policy3Hash := policies[3].Subject
+	policy1Hash := policies[2].Subject
+	policy2Hash := policies[3].Subject
+	policy3Hash := policies[4].Subject
 
 	// Two credentials for alice: the hardware key (backup-eligible false) and
 	// the synced passkey (backup-eligible true), both with the virtual
@@ -118,7 +121,7 @@ func TestS_60_2_BackupFlagPoliciesAndAAGUIDAllowlist(t *testing.T) {
 	if len(opens) != 3 {
 		t.Fatalf("decision.opened for %s = %d, want 3; events=%v", m2Repo, len(opens), eventTypes(evs))
 	}
-	wantHashes := []string{setupHash, policy2Hash, policy3Hash}
+	wantHashes := []string{policy1Hash, policy2Hash, policy3Hash}
 	heads := make([]string, 3)
 	bases := make([]string, 3)
 	ids := make([]string, 3)

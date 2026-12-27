@@ -3,6 +3,7 @@ import { test, expect } from "playwright/test";
 import { createProposal, getBootstrapInvite } from "./support/control";
 import {
   appOrigin,
+  approveProposal,
   enrollKey,
   newHuman,
   preflightUI,
@@ -13,7 +14,8 @@ test.setTimeout(120_000);
 
 // S-195-15: a loosening policy change shows its diff and red callout on the
 // approval screen, keeps Approve enabled (no default waiting period), and
-// applies at once when quorum is met.
+// applies at once when quorum is met. New installs already allow synced
+// passkeys, so the test first signs a hardware-only policy and then loosens it.
 test("S-195-15 policy diff loosening shows callout and applies at once", async ({
   browser,
 }) => {
@@ -23,6 +25,20 @@ test("S-195-15 policy diff loosening shows callout and applies at once", async (
     const boot = await getBootstrapInvite();
     await enrollKey(alice, boot.invite_url, "alice", "Hardware or device key");
     await signIn(alice, "alice");
+
+    const hardwareOnly = await createProposal({
+      type: "policy.change",
+      allow_synced_passkeys: false,
+    });
+    expect(hardwareOnly.effect.kind).toBe("tightening");
+    expect(
+      hardwareOnly.policy_diff!.changes.some(
+        (change) =>
+          change.path === "release.allow_synced_passkeys" &&
+          change.effect === "tightening",
+      ),
+    ).toBe(true);
+    await approveProposal(alice, hardwareOnly);
 
     const proposal = await createProposal({
       type: "policy.change",

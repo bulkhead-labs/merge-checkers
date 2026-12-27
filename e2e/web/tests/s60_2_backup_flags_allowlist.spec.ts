@@ -42,12 +42,14 @@ test("S-60-2 backup-flag policies and AAGUID allowlist", async ({ browser }) => 
     await enrollKey(hardware, boot.invite_url, "alice", "Hardware or device key");
     await signIn(hardware, "alice");
 
+    // Setup keeps synced passkeys allowed: a synced passkey can only be
+    // enrolled while the current policy accepts it.
     const setupPolicy = await createProposal({
       type: "policy.change",
       repos: ["local/app"],
       approvers_logins: ["alice"],
       required: 1,
-      allow_synced_passkeys: false,
+      allow_synced_passkeys: true,
       aaguids: [],
       enrollment_delay_seconds: 0,
     });
@@ -62,9 +64,20 @@ test("S-60-2 backup-flag policies and AAGUID allowlist", async ({ browser }) => 
     await enrollKey(passkey, inviteURL, "alice", "Synced passkey");
     await signIn(passkey, "alice");
 
-    // Policy 1: hardware-only (the setup policy has allow_synced_passkeys
-    // false and no AAGUID allowlist). The passkey signs but is refused; the
-    // hardware key then releases the same request.
+    // Policy 1: hardware-only (allow_synced_passkeys false and no AAGUID
+    // allowlist), signed after the passkey was enrolled. The passkey signs but
+    // is refused; the hardware key then releases the same request.
+    const policy1 = await createProposal({
+      type: "policy.change",
+      repos: ["local/app"],
+      approvers_logins: ["alice"],
+      required: 1,
+      allow_synced_passkeys: false,
+      aaguids: [],
+      enrollment_delay_seconds: 0,
+    });
+    await approveProposal(hardware, policy1);
+
     const pr1 = await pushPR({
       branch: "s60-2-ci-1",
       files: { ".github/workflows/ci.yml": "name: ci-1\non: [push]\njobs: {}\n" },

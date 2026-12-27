@@ -8,8 +8,6 @@ import { Link } from "./Link";
 export const INVITE_BUSY_SHELL_MESSAGE =
   "Enrollment invite creation is in progress. Navigation and sign out are locked until it finishes so the one-time invite URL is not lost.";
 
-type SessionWithOrg = Session & { org?: string };
-
 export interface AppShellProps {
   session: Session | null;
   children: ReactNode;
@@ -50,7 +48,7 @@ export function AppShell({
 }: AppShellProps) {
   const login = session?.person.github_login || session?.person.person_id || "";
   const initial = login.trim().slice(0, 1).toUpperCase() || "?";
-  const org = (session as SessionWithOrg | null)?.org ?? "";
+  const org = session?.org ?? "";
   const host =
     hostname ?? (typeof window !== "undefined" ? window.location.hostname : "");
   const local = isLocalHostname(host);

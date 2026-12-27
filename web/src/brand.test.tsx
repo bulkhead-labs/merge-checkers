@@ -352,6 +352,7 @@ describe("S-257-2 self-hosted fonts and licenses", () => {
 });
 
 const SESSION = {
+  org: "acme",
   person: {
     person_id: "per_" + "a".repeat(32),
     github_login: "alice",
@@ -384,11 +385,11 @@ describe("S-257-3 shell", () => {
     expect(html).not.toMatch(/\sstyle=/i);
   });
 
-  it("shows the Local label only on localhost and renders the org when the session has one", () => {
+  it("shows the Local label only on localhost and renders the session org", () => {
     expect(isLocalHostname("localhost")).toBe(true);
     expect(isLocalHostname("gate.example.com")).toBe(false);
     const local = renderToStaticMarkup(
-      <AppShell session={{ ...SESSION, org: "acme" } as typeof SESSION} hostname="localhost">
+      <AppShell session={SESSION} hostname="localhost">
         <p>content</p>
       </AppShell>,
     );
