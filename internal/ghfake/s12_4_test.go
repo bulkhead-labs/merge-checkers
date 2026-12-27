@@ -27,6 +27,7 @@ func allPermissions() map[string]string {
 		"members":                     "write",
 		"administration":              "write",
 		"organization_administration": "write",
+		"organization_rulesets":       "write",
 		"repository_hooks":            "write",
 		"organization_hooks":          "write",
 		"merge_queues":                "write",

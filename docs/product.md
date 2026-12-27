@@ -244,8 +244,11 @@ Advisory *mode* (the org's state before enforce) is unrelated to an advisory
 *check* (an LLM check that doesn't hold a PR).
 
 App permissions: checks write; pull requests write; contents read; members
-read; administration read; organization administration read; merge queues
-read if merge-queue events need it. Nothing else.
+read; administration read; organization administration read; organization
+rulesets read; merge queues read if merge-queue events need it. Nothing else.
+Existing installations must approve the updated organization rulesets read
+permission (see the GitHub App permissions runbook) before org-scope
+`mc enforce` can read organization rulesets.
 
 Plan limits, checked against GitHub's docs on 2026-12-18:
 

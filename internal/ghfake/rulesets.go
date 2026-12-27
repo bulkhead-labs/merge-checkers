@@ -156,7 +156,8 @@ func (f *Fake) canSeeOrgRulesetBypass(rc *reqCtx, org string) bool {
 		return roleAtLeast(role, "admin")
 	}
 	if rc.auth.Kind == authInstallation {
-		return permissionAtLeast(rc.auth.Permissions, "organization_administration", "write")
+		return permissionAtLeast(rc.auth.Permissions, "organization_administration", "write") ||
+			permissionAtLeast(rc.auth.Permissions, "organization_rulesets", "write")
 	}
 	return false
 }
@@ -274,7 +275,9 @@ func (f *Fake) rulesetJSON(rs *Ruleset, repo *Repo, base string, includeBypass b
 			"exclude": append([]string{}, rs.Conditions.RefName.Exclude...),
 		}
 	}
-	if rs.Conditions.RepositoryName != nil {
+	// GitHub's repository ruleset route omits repository_name for
+	// organization-sourced rulesets; only the org route carries it.
+	if rs.Conditions.RepositoryName != nil && !(repo != nil && rs.Org != "") {
 		rn := map[string]any{
 			"include": append([]string{}, rs.Conditions.RepositoryName.Include...),
 			"exclude": append([]string{}, rs.Conditions.RepositoryName.Exclude...),

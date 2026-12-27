@@ -45,6 +45,7 @@ func s127FakeSigner(t *testing.T, env *ghfaketest.Env, app *ghfaketest.App, rec 
 		"members":                     "read",
 		"administration":              "read",
 		"organization_administration": "read",
+		"organization_rulesets":       "read",
 	}
 	workspace, err := gh.New(env.APIURL, nil)
 	if err != nil {
@@ -107,7 +108,7 @@ func s127FakeSigner(t *testing.T, env *ghfaketest.Env, app *ghfaketest.App, rec 
 		_ = json.NewEncoder(w).Encode(signer.MintResponse{
 			Token:       tok.GetToken(),
 			ExpiresAt:   expires,
-			Permissions: gh.PermissionMap(tok.GetPermissions()),
+			Permissions: tok.GetPermissions(),
 			Repository:  req.Repo,
 		})
 	})

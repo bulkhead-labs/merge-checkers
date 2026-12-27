@@ -252,6 +252,7 @@ type repoAnalysis struct {
 	personOnly bool
 	unknown    bool
 	branches   []string
+	readGaps   []string
 }
 
 // Build builds the deterministic enforce plan from read-only facts.
@@ -400,6 +401,25 @@ func Build(req Request) (Plan, error) {
 			analyses = append(analyses, a)
 			continue
 		}
+		for _, rs := range rf.Rulesets {
+			if problem := rulesetReadProblem(rs); problem != "" {
+				if req.Scope == ScopeOrg && isOrgSourced(rs) && req.OrgRulesetsKnown {
+					continue
+				}
+				label := rulesetLabel(rs)
+				a.readGaps = append(a.readGaps, label+" is not fully readable: "+problem)
+				addFinding(Finding{
+					ID:       FindingReadGap,
+					Scope:    string(ScopeRepo),
+					Target:   a.key,
+					Severity: SeverityLow,
+					Status:   StatusUnknown,
+					Evidence: label + " is not fully readable (" + problem + "); its branches and rules cannot be verified",
+					Expected: "every applicable ruleset detail is readable with modelled conditions and rules",
+					Fix:      "fix the ruleset read gap and re-run mc enforce",
+				})
+			}
+		}
 		allBranches := repoBranches(rf, req.ExplicitBranches)
 		var unencodable []string
 		for _, b := range allBranches {
@@ -424,6 +444,39 @@ func Build(req Request) (Plan, error) {
 		analyses = append(analyses, a)
 	}
 
+	orgReadGapDetails := []string{}
+	if req.Scope == ScopeOrg && req.OrgRulesetsKnown {
+		for _, rs := range req.OrgRulesets {
+			if problem := rulesetReadProblem(rs); problem != "" {
+				label := rulesetLabel(rs)
+				orgReadGapDetails = append(orgReadGapDetails, label+" is not fully readable: "+problem)
+				addFinding(Finding{
+					ID:       FindingReadGap,
+					Scope:    string(ScopeOrg),
+					Target:   req.Org,
+					Severity: SeverityLow,
+					Status:   StatusUnknown,
+					Evidence: "organization " + label + " is not fully readable (" + problem + "); its repositories and rules cannot be verified",
+					Expected: "every organization ruleset detail is readable with modelled conditions and rules",
+					Fix:      "fix the organization ruleset read gap and re-run mc enforce",
+				})
+			}
+		}
+	}
+	if req.Scope == ScopeOrg && !req.OrgRulesetsKnown && req.OrgRulesetsErr != "" {
+		orgReadGapDetails = append(orgReadGapDetails, "organization ruleset list unreadable ("+req.OrgRulesetsErr+")")
+		addFinding(Finding{
+			ID:       FindingReadGap,
+			Scope:    string(ScopeOrg),
+			Target:   req.Org,
+			Severity: SeverityLow,
+			Status:   StatusUnknown,
+			Evidence: "organization ruleset list unavailable (" + req.OrgRulesetsErr + "); organization rulesets cannot be verified from the list",
+			Expected: "the organization ruleset list is readable with the doctor read token",
+			Fix:      "fix the organization ruleset read permission or read gap and re-run mc enforce",
+		})
+	}
+
 	// State/detail accumulation per repository for target lines.
 	targets := map[string]*targetAgg{}
 	orgTargets := &targetAgg{states: map[string]bool{}}
@@ -440,6 +493,14 @@ func Build(req Request) (Plan, error) {
 		}
 		t.states[state] = true
 		t.details = appendUnique(t.details, detail)
+	}
+	for _, a := range analyses {
+		if len(a.readGaps) > 0 {
+			addAction(a.key, StateUnknown, "ruleset read gap: "+strings.Join(a.readGaps, "; "))
+		}
+	}
+	if len(orgReadGapDetails) > 0 {
+		addAction("", StateUnknown, "organization ruleset read gap: "+strings.Join(orgReadGapDetails, "; "))
 	}
 
 	// Coverage records which (repo, branch) pairs will have a valid per-branch
@@ -569,7 +630,7 @@ func Build(req Request) (Plan, error) {
 	}
 
 	// Legacy ruleset update command builder (appended after per-branch).
-	addLegacy := func(target, scopeName, repoKey, org string, existing gh.Ruleset, orgScope bool, fallbackRepos []string) error {
+	addLegacy := func(target, scopeName, repoKey, org string, existing gh.Ruleset, orgScope bool) error {
 		name := RulesetName
 		if existing.ID <= 0 {
 			return nil
@@ -589,9 +650,10 @@ func Build(req Request) (Plan, error) {
 			addAction(repoKey, StateUnknown, "legacy ruleset details unavailable or conditions not fully modelled; plain check kept (no PUT)")
 			return nil
 		}
-		dropGate := false
+		hadGate := legacyHasGateCheck(existing)
+		dropGate := true
 		var uncovered []string
-		if legacyHasGateCheck(existing) {
+		if hadGate {
 			repoName := ""
 			if !orgScope {
 				_, repoName, _ = strings.Cut(repoKey, "/")
@@ -599,7 +661,7 @@ func Build(req Request) (Plan, error) {
 			uncovered = legacyUncovered(existing, orgScope, repoName, covered, repoDefaults)
 			dropGate = len(uncovered) == 0
 		}
-		body, err := buildLegacyBody(existing, orgScope, fallbackRepos, dropGate)
+		body, err := buildLegacyBody(existing, orgScope, dropGate)
 		if err != nil {
 			return err
 		}
@@ -648,7 +710,7 @@ func Build(req Request) (Plan, error) {
 		legacyCommands = append(legacyCommands, func() {
 			out.Commands = append(out.Commands, cmd)
 			addNote("legacy ruleset " + name + " PUT commands are printed last: run them only after every per-branch ruleset POST/PUT command has succeeded; if a per-branch command fails, stop before applying any legacy PUT")
-			if dropGate {
+			if hadGate && dropGate {
 				addFinding(Finding{
 					ID:       FindingRulesetUpdating,
 					Scope:    scopeName,
@@ -658,6 +720,17 @@ func Build(req Request) (Plan, error) {
 					Evidence: fmt.Sprintf("legacy ruleset %s needs update (drops plain %s check while keeping deletion and non_fast_forward protection): %s", name, CheckContext, strings.Join(diffs, "; ")),
 					Expected: "the legacy merge-checkers ruleset keeps deletion and non_fast_forward protection and no longer requires the plain merge-checkers check; per-branch rulesets require merge-checkers/<branch>",
 					Fix:      "apply the PUT command below as a person with admin rights only after every per-branch ruleset command above has succeeded; stop if any per-branch command fails",
+				})
+			} else if !hadGate {
+				addFinding(Finding{
+					ID:       FindingRulesetUpdating,
+					Scope:    scopeName,
+					Target:   target,
+					Severity: SeverityHigh,
+					Status:   StatusFinding,
+					Evidence: fmt.Sprintf("legacy ruleset %s needs update (keeps deletion and non_fast_forward protection and no longer requires the plain %s check): %s", name, CheckContext, strings.Join(diffs, "; ")),
+					Expected: "the legacy merge-checkers ruleset keeps deletion and non_fast_forward protection and no longer requires the plain merge-checkers check; per-branch rulesets require merge-checkers/<branch>",
+					Fix:      "apply the PUT command below as a person with admin rights",
 				})
 			} else {
 				addFinding(Finding{
@@ -723,14 +796,8 @@ func Build(req Request) (Plan, error) {
 				}
 			}
 			sort.Slice(legacy, func(i, j int) bool { return legacy[i].ID < legacy[j].ID })
-			fallback := []string{}
-			for _, a := range analyses {
-				if !a.blocked {
-					fallback = append(fallback, a.facts.Name)
-				}
-			}
 			for _, rs := range legacy {
-				if err := addLegacy(req.Org, string(ScopeOrg), "", req.Org, rs, true, fallback); err != nil {
+				if err := addLegacy(req.Org, string(ScopeOrg), "", req.Org, rs, true); err != nil {
 					return Plan{}, err
 				}
 			}
@@ -770,7 +837,7 @@ func Build(req Request) (Plan, error) {
 			}
 			sort.Slice(legacy, func(i, j int) bool { return legacy[i].ID < legacy[j].ID })
 			for _, rs := range legacy {
-				if err := addLegacy(a.key, string(ScopeRepo), a.key, req.Org, rs, false, []string{a.facts.Name}); err != nil {
+				if err := addLegacy(a.key, string(ScopeRepo), a.key, req.Org, rs, false); err != nil {
 					return Plan{}, err
 				}
 			}
@@ -1061,6 +1128,13 @@ func rulesetReadProblem(rs gh.Ruleset) string {
 // rewritten with only the fields modelled here. An absent/empty ref_name or
 // repository_name include would otherwise be narrowed to this run's branches
 // or repositories.
+func rulesetLabel(rs gh.Ruleset) string {
+	if rs.Name != "" {
+		return fmt.Sprintf("ruleset %d (%s)", rs.ID, rs.Name)
+	}
+	return fmt.Sprintf("ruleset %d", rs.ID)
+}
+
 func legacyConditionProblem(existing gh.Ruleset, orgScope bool) string {
 	if problem := rulesetReadProblem(existing); problem != "" {
 		return problem
@@ -1195,7 +1269,7 @@ func quoteList(in []string) string {
 	return strings.Join(out, ", ")
 }
 
-func buildLegacyBody(existing gh.Ruleset, orgScope bool, fallbackRepos []string, dropGate bool) ([]byte, error) {
+func buildLegacyBody(existing gh.Ruleset, orgScope bool, dropGate bool) ([]byte, error) {
 	body := rulesetBody{
 		Name:         RulesetName,
 		Target:       TargetBranch,
@@ -1214,12 +1288,6 @@ func buildLegacyBody(existing gh.Ruleset, orgScope bool, fallbackRepos []string,
 		if existing.Conditions.RepositoryName != nil {
 			for _, p := range existing.Conditions.RepositoryName.Include {
 				repoSet[p] = true
-			}
-		} else {
-			for _, r := range fallbackRepos {
-				if ValidOrg(r) {
-					repoSet[r] = true
-				}
 			}
 		}
 		body.Conditions.RepositoryName = &repoNameCondition{Include: sortedKeys(repoSet), Exclude: []string{}}

@@ -87,9 +87,32 @@ func TestS_14_6_AppAndInstallationAgainstGhfake(t *testing.T) {
 	if tok.GetToken() == "" {
 		t.Fatal("installation token empty")
 	}
-	perms := gh.PermissionMap(tok.GetPermissions())
+	perms := tok.GetPermissions()
 	if perms["contents"] != "read" || len(tok.GetRepositories()) != 1 || tok.GetRepositories()[0].GetName() != "app" {
 		t.Errorf("token perms=%v repos=%v", perms, tok.GetRepositories())
+	}
+	// Permissions go-github's typed struct does not model (organization_rulesets)
+	// survive raw encoding and decoding, as do /app and installation permission reads.
+	orgRulesetsTok, err := appClient.CreateInstallationToken(ctx, inst.ID, map[string]string{"organization_rulesets": "read"}, []string{"app"})
+	if err != nil {
+		t.Fatalf("org rulesets token: %v", err)
+	}
+	if got := orgRulesetsTok.GetPermissions()["organization_rulesets"]; got != "read" {
+		t.Errorf("org_rulesets token permission = %q, want read; perms=%v", got, orgRulesetsTok.GetPermissions())
+	}
+	appInfo, err := appClient.GetAuthenticatedApp(ctx)
+	if err != nil {
+		t.Fatalf("GetAuthenticatedApp: %v", err)
+	}
+	if got := appInfo.Permissions["organization_rulesets"]; got != "read" {
+		t.Errorf("authenticated app organization_rulesets = %q, want read; perms=%v", got, appInfo.Permissions)
+	}
+	instPerms, err := appClient.InstallationPermissions(ctx, inst.ID)
+	if err != nil {
+		t.Fatalf("InstallationPermissions: %v", err)
+	}
+	if got := instPerms["organization_rulesets"]; got != "read" {
+		t.Errorf("installation organization_rulesets = %q, want read; perms=%v", got, instPerms)
 	}
 
 	ic, err := client.InstallationClient(tok.GetToken())

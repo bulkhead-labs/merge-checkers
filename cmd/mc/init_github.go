@@ -115,6 +115,7 @@ var initDoctorPermissionSet = map[string]string{
 	"members":                     "read",
 	"administration":              "read",
 	"organization_administration": "read",
+	"organization_rulesets":       "read",
 }
 
 func runInitGithub(args []string, stdout, stderr io.Writer) int {
@@ -467,7 +468,10 @@ func runInitGithub(args []string, stdout, stderr io.Writer) int {
 			owner, name, _ := strings.Cut(full, "/")
 			discovered, derr := discoverInitBranches(ctx, tokens, inst.GetID(), owner, name, branchList)
 			if derr != nil {
-				discovered = branchList
+				fmt.Fprintf(stderr, "advisory_review: %s branch discovery incomplete: %v (mc doctor reports the read gap)\n", full, derr)
+				if len(discovered) == 0 {
+					discovered = append([]string(nil), branchList...)
+				}
 			}
 			report, err := doctor.Run(ctx, doctor.Request{
 				Org:      orgVal,
@@ -983,7 +987,11 @@ func verifyInitInstallation(ctx context.Context, appClient *gh.AppClient, conv *
 	if selection != "all" && selection != "selected" {
 		return errors.New("the App installation has an unknown repository selection")
 	}
-	if err := checkInitProductPermissions(gh.PermissionMap(inst.GetPermissions())); err != nil {
+	instPerms, err := appClient.InstallationPermissions(ctx, inst.GetID())
+	if err != nil {
+		return errors.New("could not read the App installation permissions from GitHub")
+	}
+	if err := checkInitProductPermissions(instPerms); err != nil {
 		return err
 	}
 	if err := checkInitProductEvents(inst.GetEvents()); err != nil {
@@ -1068,11 +1076,11 @@ func (s initDoctorTokens) MintDoctorToken(ctx context.Context, repo string) (doc
 		return doctor.Token{}, &doctor.TokenError{Kind: doctor.TokenRefused, Detail: "GitHub refused the doctor read token"}
 	}
 	value := tok.GetToken()
-	tok.Token = nil
+	tok.Token = ""
 	if value == "" {
 		return doctor.Token{}, &doctor.TokenError{Kind: doctor.TokenRefused, Detail: "GitHub returned an empty doctor read token"}
 	}
-	return doctor.Token{Value: value, Permissions: gh.PermissionMap(tok.GetPermissions()), Repository: repo}, nil
+	return doctor.Token{Value: value, Permissions: tok.GetPermissions(), Repository: repo}, nil
 }
 
 func (s initDoctorTokens) readClient(ctx context.Context, installationID int64) (*gh.InstallationClient, func(), error) {
@@ -1081,7 +1089,7 @@ func (s initDoctorTokens) readClient(ctx context.Context, installationID int64) 
 		return nil, nil, err
 	}
 	value := tok.GetToken()
-	tok.Token = nil
+	tok.Token = ""
 	if value == "" {
 		return nil, nil, errors.New("empty temporary installation token")
 	}
@@ -1101,6 +1109,14 @@ func discoverInitBranches(ctx context.Context, tokens initDoctorTokens, installa
 	}
 	defer cleanup()
 	branches := map[string]bool{}
+	sorted := func() []string {
+		out := make([]string, 0, len(branches))
+		for b := range branches {
+			out = append(out, b)
+		}
+		sort.Strings(out)
+		return out
+	}
 	for _, b := range explicit {
 		if doctor.ValidBranch(b) {
 			branches[b] = true
@@ -1109,48 +1125,43 @@ func discoverInitBranches(ctx context.Context, tokens initDoctorTokens, installa
 	if info, err := ic.GetRepo(ctx, owner, name); err == nil && info.DefaultBranch != "" && doctor.ValidBranch(info.DefaultBranch) {
 		branches[info.DefaultBranch] = true
 	}
-	if rulesets, _, err := ic.ListRepoRulesets(ctx, owner, name, true); err == nil {
-		for _, rs := range rulesets {
-			if !rs.FullyRead() && rs.ID > 0 {
-				if rs.SourceType == "Organization" || rs.SourceType == "Enterprise" {
-					detailOrg := rs.Source
-					if detailOrg == "" {
-						detailOrg = owner
-					}
-					detail, _, detailErr := ic.GetOrgRuleset(ctx, detailOrg, rs.ID)
-					if detailErr != nil {
-						continue
-					}
-					rs = detail
-				} else {
-					detail, _, detailErr := ic.GetRepoRuleset(ctx, owner, name, rs.ID, false)
-					if detailErr != nil {
-						continue
-					}
-					rs = detail
-				}
+	rulesets, _, err := ic.ListRepoRulesets(ctx, owner, name, true)
+	if err != nil {
+		return sorted(), errors.New("could not list applicable rulesets")
+	}
+	for _, rs := range rulesets {
+		if rs.Target != "" && rs.Target != "branch" {
+			continue
+		}
+		if !rs.FullyRead() {
+			if rs.ID <= 0 {
+				return sorted(), errors.New("a ruleset summary has no id")
 			}
-			if rs.Conditions.RefName == nil {
+			includesParents := rs.SourceType == "Organization" || rs.SourceType == "Enterprise"
+			detail, _, detailErr := ic.GetRepoRuleset(ctx, owner, name, rs.ID, includesParents)
+			if detailErr != nil {
+				return sorted(), errors.New("could not read a ruleset detail")
+			}
+			if !detail.FullyRead() {
+				return sorted(), errors.New("a ruleset detail is incomplete or uses an unmodelled condition")
+			}
+			rs = detail
+		}
+		if rs.Conditions.RefName == nil {
+			continue
+		}
+		for _, pattern := range rs.Conditions.RefName.Include {
+			if !strings.HasPrefix(pattern, "refs/heads/") {
 				continue
 			}
-			for _, pattern := range rs.Conditions.RefName.Include {
-				if !strings.HasPrefix(pattern, "refs/heads/") {
-					continue
-				}
-				b := strings.TrimPrefix(pattern, "refs/heads/")
-				if strings.ContainsAny(b, "*?[]") || !doctor.ValidBranch(b) {
-					continue
-				}
-				branches[b] = true
+			b := strings.TrimPrefix(pattern, "refs/heads/")
+			if strings.ContainsAny(b, "*?[]") || !doctor.ValidBranch(b) {
+				continue
 			}
+			branches[b] = true
 		}
 	}
-	out := make([]string, 0, len(branches))
-	for b := range branches {
-		out = append(out, b)
-	}
-	sort.Strings(out)
-	return out, nil
+	return sorted(), nil
 }
 
 func validateInitHint(hint initGithubHint, org string) error {

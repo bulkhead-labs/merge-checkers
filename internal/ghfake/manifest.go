@@ -59,6 +59,7 @@ var knownManifestPermissions = map[string]bool{
 	"members":                     true,
 	"administration":              true,
 	"organization_administration": true,
+	"organization_rulesets":       true,
 	"merge_queues":                true,
 	"metadata":                    true,
 	"repository_hooks":            true,

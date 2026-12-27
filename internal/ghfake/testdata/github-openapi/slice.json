@@ -6645,6 +6645,14 @@
       ],
       "type": "string"
      },
+     "organization_rulesets": {
+      "description": "The level of permission to grant the access token to view and manage organization rulesets.",
+      "enum": [
+       "read",
+       "write"
+      ],
+      "type": "string"
+     },
      "organization_announcement_banners": {
       "description": "The level of permission to grant the access token to view and manage announcement banners for an organization.",
       "enum": [

@@ -56,6 +56,7 @@ func TestS_130_ManifestExactShapeAndOrigin(t *testing.T) {
 	wantPerms := map[string]string{
 		"checks": "write", "pull_requests": "write", "contents": "read",
 		"members": "read", "administration": "read", "organization_administration": "read",
+		"organization_rulesets": "read",
 	}
 	if len(m.DefaultPermissions) != len(wantPerms) {
 		t.Fatalf("permissions = %v", m.DefaultPermissions)
@@ -188,6 +189,7 @@ func TestS_130_ConvertAppManifestStrictAndRedacted(t *testing.T) {
 			"permissions": map[string]string{
 				"checks": "write", "pull_requests": "write", "contents": "read",
 				"members": "read", "administration": "read", "organization_administration": "read",
+				"organization_rulesets": "read",
 			},
 			"events":  []string{"push", "pull_request", "pull_request_review", "check_run", "repository_ruleset"},
 			"node_id": "A_1", "owner": map[string]any{"login": "ghfake"}, "created_at": "2026-12-23T00:00:00Z",
@@ -238,7 +240,7 @@ func TestS_130_ConvertAppManifestStrictAndRedacted(t *testing.T) {
 	if string(conv.PEM.Bytes()) != string(pemBytes) {
 		t.Error("PEM did not decode")
 	}
-	if len(conv.Permissions) != 6 || conv.Permissions["checks"] != "write" || len(conv.Events) != 5 {
+	if len(conv.Permissions) != 7 || conv.Permissions["checks"] != "write" || len(conv.Events) != 5 {
 		t.Errorf("permissions/events = %v %v", conv.Permissions, conv.Events)
 	}
 

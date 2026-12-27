@@ -36,6 +36,7 @@ type ghfakeDoctorTokens struct {
 	env    *ghfaketest.Env
 	app    *ghfaketest.App
 	tokens []string
+	perms  map[string]string
 }
 
 var doctorTokenPerms = map[string]string{
@@ -44,6 +45,7 @@ var doctorTokenPerms = map[string]string{
 	"members":                     "read",
 	"administration":              "read",
 	"organization_administration": "read",
+	"organization_rulesets":       "read",
 }
 
 func (g *ghfakeDoctorTokens) MintDoctorToken(ctx context.Context, repo string) (doctor.Token, error) {
@@ -63,7 +65,11 @@ func (g *ghfakeDoctorTokens) MintDoctorToken(ctx context.Context, repo string) (
 		}
 		return doctor.Token{}, &doctor.TokenError{Kind: doctor.TokenUnavailable}
 	}
-	tok, err := appClient.CreateInstallationToken(ctx, inst.GetID(), doctorTokenPerms, []string{name})
+	perms := g.perms
+	if perms == nil {
+		perms = doctorTokenPerms
+	}
+	tok, err := appClient.CreateInstallationToken(ctx, inst.GetID(), perms, []string{name})
 	if err != nil {
 		if gh.IsNotFound(err) {
 			return doctor.Token{}, &doctor.TokenError{Kind: doctor.TokenRefused, Detail: "not installed"}
@@ -71,7 +77,7 @@ func (g *ghfakeDoctorTokens) MintDoctorToken(ctx context.Context, repo string) (
 		return doctor.Token{}, &doctor.TokenError{Kind: doctor.TokenRefused, Detail: "refused"}
 	}
 	g.tokens = append(g.tokens, tok.GetToken())
-	return doctor.Token{Value: tok.GetToken(), Permissions: gh.PermissionMap(tok.GetPermissions()), Repository: repo}, nil
+	return doctor.Token{Value: tok.GetToken(), Permissions: tok.GetPermissions(), Repository: repo}, nil
 }
 
 type doctorTestEnv struct {

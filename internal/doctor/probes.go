@@ -63,8 +63,8 @@ type Request struct {
 var (
 	orgSegmentPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
 	branchNamePattern  = regexp.MustCompile(`^[A-Za-z0-9/._-]{1,255}$`)
-	doctorReadPermSet  = []string{"contents", "pull_requests", "members", "administration", "organization_administration"}
-	doctorAllowedPerms = map[string]bool{"contents": true, "pull_requests": true, "members": true, "administration": true, "organization_administration": true, "metadata": true}
+	doctorReadPermSet  = []string{"contents", "pull_requests", "members", "administration", "organization_administration", "organization_rulesets"}
+	doctorAllowedPerms = map[string]bool{"contents": true, "pull_requests": true, "members": true, "administration": true, "organization_administration": true, "organization_rulesets": true, "metadata": true}
 )
 
 // ValidOrg reports whether org is a safe organization login segment.
@@ -216,6 +216,7 @@ func Run(ctx context.Context, req Request) (Report, error) {
 
 	var rulesets []gh.Ruleset
 	var rulesetsErr error
+	var rulesetGaps []string
 	if repoErr == nil {
 		list, _, listErr := installation.ListRepoRulesets(ctx, owner, name, true)
 		if listErr != nil {
@@ -223,27 +224,28 @@ func Run(ctx context.Context, req Request) (Report, error) {
 		} else {
 			rulesets = make([]gh.Ruleset, 0, len(list))
 			for _, rs := range list {
-				var detail gh.Ruleset
-				var detailErr error
-				if rs.SourceType == "Organization" || rs.SourceType == "Enterprise" {
-					detailOrg := rs.Source
-					if detailOrg == "" {
-						detailOrg = req.Org
-					}
-					detail, _, detailErr = installation.GetOrgRuleset(ctx, detailOrg, rs.ID)
-				} else {
-					detail, _, detailErr = installation.GetRepoRuleset(ctx, owner, name, rs.ID, false)
+				// GitHub returns empty conditions for repository/tag/push
+				// rulesets; they do not apply to branches and must not count
+				// as an incomplete branch ruleset.
+				if rs.Target != "" && rs.Target != "branch" {
+					continue
 				}
+				// Read every branch ruleset detail through the repo route
+				// (includes_parents=true for org-sourced rulesets): it accepts
+				// metadata/administration read, unlike the org route which
+				// needs organization_rulesets read or org-admin write.
+				includesParents := rs.SourceType == "Organization" || rs.SourceType == "Enterprise"
+				detail, _, detailErr := installation.GetRepoRuleset(ctx, owner, name, rs.ID, includesParents)
 				if detailErr == nil && !detail.FullyRead() {
 					detailErr = errRulesetDetailIncomplete
 				}
 				if detailErr != nil {
-					rulesets = nil
-					rulesetsErr = detailErr
-					break
+					rulesetGaps = append(rulesetGaps, fmt.Sprintf("ruleset %d (%q) is unreadable or incomplete (%s)", rs.ID, rs.Name, readGapReason(detailErr)))
+					continue
 				}
 				rulesets = append(rulesets, detail)
 			}
+			sort.Strings(rulesetGaps)
 		}
 	}
 
@@ -264,13 +266,13 @@ func Run(ctx context.Context, req Request) (Report, error) {
 		}
 	} else {
 		for _, branch := range branches {
-			branchFindings := evaluateBranch(ctx, installation, targetRepo, owner, name, branch, repoInfo, plan, planKnown, req.AppID, rulesets, rulesetsErr)
+			branchFindings := evaluateBranch(ctx, installation, targetRepo, owner, name, branch, repoInfo, plan, planKnown, req.AppID, rulesets, rulesetsErr, rulesetGaps)
 			findings = append(findings, branchFindings...)
 		}
 	}
 
 	// MC-D-012: org/repo scope and org-sourced read gaps.
-	add(evaluateScope(req.Org, plan, planKnown, orgErr, repoErr, rulesets, rulesetsErr))
+	add(evaluateScope(req.Org, plan, planKnown, orgErr, repoErr, rulesets, rulesetsErr, rulesetGaps))
 
 	SortFindings(findings)
 	return Report{Schema: ReportSchema, Findings: findings}, nil
@@ -330,7 +332,7 @@ func evaluateAppToken(targetRepo string, perms map[string]string) ReportFinding 
 	if len(missing) > 0 {
 		f.Status = StatusFinding
 		f.Evidence = "the App installation is missing required read permissions: " + strings.Join(missing, ", ")
-		f.Fix = "grant the product App permissions (read) and reinstall/approve the installation, then re-run mc doctor"
+		f.Fix = "grant the product App permissions (read), approve the updated Organization rulesets permission for existing installations, then re-run mc doctor"
 		return f
 	}
 	f.Status = StatusOK
@@ -378,7 +380,7 @@ func evaluatePrivateFree(targetRepo string, repo gh.RepoInfo, repoErr error, pla
 	return f
 }
 
-func evaluateScope(org, plan string, planKnown bool, orgErr, repoErr error, rulesets []gh.Ruleset, rulesetsErr error) ReportFinding {
+func evaluateScope(org, plan string, planKnown bool, orgErr, repoErr error, rulesets []gh.Ruleset, rulesetsErr error, rulesetGaps []string) ReportFinding {
 	f := ReportFinding{ID: ProbeOrgRepoScope, Scope: ScopeOrg, Target: org, Severity: SeverityLow, Expected: expectedOrgRepoScope}
 	hidden := 0
 	repoCount, orgCount := 0, 0
@@ -401,6 +403,10 @@ func evaluateScope(org, plan string, planKnown bool, orgErr, repoErr error, rule
 		f.Status = StatusUnknown
 		f.Evidence = "applicable rulesets unavailable (" + readGapReason(rulesetsErr) + ")"
 		f.Fix = "confirm the ruleset read permission and org plan, then re-run mc doctor"
+	case len(rulesetGaps) > 0:
+		f.Status = StatusUnknown
+		f.Evidence = "ruleset read gap: " + strings.Join(rulesetGaps, "; ")
+		f.Fix = "fix the ruleset read gap or review the ruleset in the GitHub UI, then re-run mc doctor"
 	case !planKnown:
 		f.Status = StatusUnknown
 		if orgErr != nil {
@@ -427,18 +433,22 @@ type requiredEntry struct {
 	integration *int64
 }
 
-func evaluateBranch(ctx context.Context, ic *gh.InstallationClient, targetRepo, owner, name, branch string, repoInfo gh.RepoInfo, plan string, planKnown bool, appID int64, rulesets []gh.Ruleset, rulesetsErr error) []ReportFinding {
+func evaluateBranch(ctx context.Context, ic *gh.InstallationClient, targetRepo, owner, name, branch string, repoInfo gh.RepoInfo, plan string, planKnown bool, appID int64, rulesets []gh.Ruleset, rulesetsErr error, rulesetGaps []string) []ReportFinding {
 	target := targetRepo + "@" + branch
-	out := make([]ReportFinding, 0, 5)
-	baseGap := ""
+	out := make([]ReportFinding, 0, 7)
 	planPrivateFree := planKnown && plan == "free" && repoInfo.Private
+
+	rulesetGapParts := []string{}
 	if rulesetsErr != nil {
 		if planPrivateFree && gh.IsForbidden(rulesetsErr) {
-			baseGap = "rulesets are unavailable for a private repository on the Free plan"
+			rulesetGapParts = append(rulesetGapParts, "rulesets are unavailable for a private repository on the Free plan")
 		} else {
-			baseGap = "applicable rulesets unavailable (" + readGapReason(rulesetsErr) + ")"
+			rulesetGapParts = append(rulesetGapParts, "applicable rulesets unavailable ("+readGapReason(rulesetsErr)+")")
 		}
 	}
+	rulesetGapParts = append(rulesetGapParts, rulesetGaps...)
+	hasRulesetGap := len(rulesetGapParts) > 0
+	rulesetGapEvidence := "not checked: " + strings.Join(rulesetGapParts, "; ")
 
 	branchRules, _, rulesErr := ic.GetBranchRules(ctx, owner, name, branch)
 	bp, _, protErr := ic.GetBranchProtection(ctx, owner, name, branch)
@@ -450,9 +460,6 @@ func evaluateBranch(ctx context.Context, ic *gh.InstallationClient, targetRepo, 
 		protErr = nil
 	}
 	gapParts := []string{}
-	if baseGap != "" {
-		gapParts = append(gapParts, baseGap)
-	}
 	if rulesErr != nil {
 		if planPrivateFree && gh.IsForbidden(rulesErr) {
 			gapParts = append(gapParts, "branch rules are unavailable for a private repository on the Free plan")
@@ -504,9 +511,7 @@ func evaluateBranch(ctx context.Context, ic *gh.InstallationClient, targetRepo, 
 	if rulesErr == nil {
 		entries = append(entries, requiredFromRules(branchRules, "branch rules")...)
 	}
-	if rulesetsErr == nil {
-		entries = append(entries, requiredFromRules(rulesFromRulesets, "ruleset")...)
-	}
+	entries = append(entries, requiredFromRules(rulesFromRulesets, "ruleset")...)
 	if protection != nil && protection.RequiredStatusChecks != nil {
 		for _, c := range protection.RequiredStatusChecks.Checks {
 			entries = append(entries, requiredEntry{source: "branch protection", context: c.Context, integration: c.IntegrationID})
@@ -616,7 +621,7 @@ func evaluateBranch(ctx context.Context, ic *gh.InstallationClient, targetRepo, 
 			bpBypass = true
 		}
 	}
-	hiddenBypass := hidden > 0 || bpEnforceUnknown || (rulesetsErr != nil && len(matching) == 0)
+	hiddenBypass := hidden > 0 || bpEnforceUnknown || hasRulesetGap || protErr != nil
 	if bypassCount > 0 || bpBypass {
 		f4.Status = StatusFinding
 		f4.PersonOnly = true
@@ -629,7 +634,7 @@ func evaluateBranch(ctx context.Context, ic *gh.InstallationClient, targetRepo, 
 		}
 		f4.Evidence = "bypass list is not empty: " + strings.Join(parts, "; ")
 		f4.Fix = "remove bypass actors and admin bypass in GitHub (person-only; agents never change bypass lists)"
-	} else if hiddenBypass || hasGap || rulesetsErr != nil || protErr != nil {
+	} else if hiddenBypass {
 		f4.Status = StatusUnknown
 		switch {
 		case hidden > 0:
@@ -638,11 +643,11 @@ func evaluateBranch(ctx context.Context, ic *gh.InstallationClient, targetRepo, 
 		case bpEnforceUnknown:
 			f4.Evidence = "branch protection admin enforcement is unreadable"
 			f4.Fix = "review branch protection in the GitHub UI and re-run mc doctor"
-		case hasGap:
-			f4.Evidence = gapEvidence
+		case hasRulesetGap:
+			f4.Evidence = rulesetGapEvidence
 			f4.Fix = "fix the read gap and re-run mc doctor"
 		default:
-			f4.Evidence = "applicable rulesets unavailable (" + readGapReason(rulesetsErr) + ")"
+			f4.Evidence = "branch protection unavailable (" + readGapReason(protErr) + ")"
 			f4.Fix = "fix the read gap and re-run mc doctor"
 		}
 	} else {
@@ -732,13 +737,9 @@ func evaluateBranch(ctx context.Context, ic *gh.InstallationClient, targetRepo, 
 		f7.Status = StatusFinding
 		f7.Evidence = strings.Join(uniqueStrings(violations), "; ")
 		f7.Fix = "run mc enforce for this repository/branch and apply the generated commands (one ruleset per branch with exact refs and that branch's own check)"
-	} else if hasGap || rulesetsErr != nil {
+	} else if hasRulesetGap {
 		f7.Status = StatusUnknown
-		if hasGap {
-			f7.Evidence = gapEvidence
-		} else {
-			f7.Evidence = "applicable rulesets unavailable (" + readGapReason(rulesetsErr) + ")"
-		}
+		f7.Evidence = rulesetGapEvidence
 		f7.Fix = "fix the read gap and re-run mc doctor"
 	} else {
 		f7.Status = StatusOK

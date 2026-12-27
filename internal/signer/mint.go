@@ -41,6 +41,7 @@ var mintReadTable = map[string]map[string]string{
 		"members":                     "read",
 		"administration":              "read",
 		"organization_administration": "read",
+		"organization_rulesets":       "read",
 	},
 }
 
@@ -105,11 +106,11 @@ func clonePermissions(in map[string]string) map[string]string {
 // verifyToken checks the returned permission map and repository scope against
 // the request. Only metadata:read may be added. With allowChecksWrite false no
 // checks permission and no write anywhere are accepted.
-func verifyToken(tok *gogithub.InstallationToken, requested map[string]string, repoName string, allowChecksWrite bool) (map[string]string, error) {
+func verifyToken(tok *gh.InstallationToken, requested map[string]string, repoName string, allowChecksWrite bool) (map[string]string, error) {
 	if tok == nil || tok.GetToken() == "" {
 		return nil, errors.New("installation token response has no token")
 	}
-	returned := gh.PermissionMap(tok.GetPermissions())
+	returned := tok.GetPermissions()
 	if len(returned) == 0 {
 		return nil, errors.New("installation token response has no permissions")
 	}

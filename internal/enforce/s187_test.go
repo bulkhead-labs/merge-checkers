@@ -568,4 +568,136 @@ func TestS18710_EnforceLegacyUpgradeNeverDropsUncoveredPlainCheck(t *testing.T) 
 	})
 }
 
+func s187UpgradedLegacy(id int64, refs []string) gh.Ruleset {
+	return gh.Ruleset{
+		ID: id, Name: "merge-checkers", Target: "branch", Enforcement: "active",
+		BypassActors: &[]gh.BypassActor{},
+		Conditions:   gh.RulesetConditions{RefName: &gh.RefNameCondition{Include: refs}},
+		Rules: []gh.Rule{
+			{Type: "deletion", Raw: json.RawMessage(`{"type":"deletion"}`)},
+			{Type: "non_fast_forward", Raw: json.RawMessage(`{"type":"non_fast_forward"}`)},
+		},
+	}
+}
+
+func s187HealthyBranchRuleset(id int64, branch string, appID int64) gh.Ruleset {
+	dnf := false
+	idp := appID
+	return gh.Ruleset{
+		ID: id, Name: checkname.ContextFor(branch), Target: "branch", Enforcement: "active",
+		BypassActors: &[]gh.BypassActor{},
+		Conditions: gh.RulesetConditions{
+			RefName:        &gh.RefNameCondition{Include: []string{"refs/heads/" + branch}},
+			RepositoryName: &gh.RepositoryNameCondition{Include: []string{"app"}},
+		},
+		Rules: []gh.Rule{
+			{Type: "deletion", Raw: json.RawMessage(`{"type":"deletion"}`)},
+			{Type: "non_fast_forward", Raw: json.RawMessage(`{"type":"non_fast_forward"}`)},
+			{Type: "required_status_checks", RequiredChecks: &gh.RequiredStatusChecksParams{
+				Strict:               false,
+				DoNotEnforceOnCreate: &dnf,
+				Checks:               []gh.RequiredStatusCheck{{Context: checkname.ContextFor(branch), IntegrationID: &idp}},
+			}},
+		},
+	}
+}
+
+func TestS18710_EnforceAlreadyUpgradedLegacyIsClean(t *testing.T) {
+	const appID int64 = 556
+	t.Run("repo scope", func(t *testing.T) {
+		legacy := s187UpgradedLegacy(10, []string{"~DEFAULT_BRANCH"})
+		branch := s187HealthyBranchRuleset(11, "main", appID)
+		branch.Conditions.RepositoryName = nil
+		plan, err := enforce.Build(enforce.Request{
+			Org: "acme", Scope: enforce.ScopeRepo, AppID: appID,
+			Plan: enforce.PlanTeam, PlanKnown: true,
+			Repos: []enforce.RepoFacts{repoFacts("app", "main", true, legacy, branch)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Commands) != 0 || len(plan.Findings) != 0 || plan.HasOpen() {
+			t.Fatalf("fully upgraded legacy must be clean: commands=%+v findings=%+v", plan.Commands, plan.Findings)
+		}
+		if len(plan.Targets) != 1 || plan.Targets[0].State != enforce.StateUpToDate {
+			t.Errorf("targets = %+v, want up-to-date", plan.Targets)
+		}
+	})
+	t.Run("org scope", func(t *testing.T) {
+		legacy := s187UpgradedLegacy(12, []string{"~DEFAULT_BRANCH"})
+		legacy.SourceType = "Organization"
+		legacy.Source = "acme"
+		legacy.Conditions.RepositoryName = &gh.RepositoryNameCondition{Include: []string{"app"}}
+		emptyBypass := []gh.BypassActor{}
+		legacy.BypassActors = &emptyBypass // readable empty bypass
+		branch := s187HealthyBranchRuleset(13, "main", appID)
+		branch.SourceType = "Organization"
+		branch.Source = "acme"
+		plan, err := enforce.Build(enforce.Request{
+			Org: "acme", Scope: enforce.ScopeOrg, AppID: appID,
+			Plan: enforce.PlanTeam, PlanKnown: true,
+			OrgRulesetsKnown: true, OrgRulesets: []gh.Ruleset{legacy, branch},
+			Repos: []enforce.RepoFacts{repoFacts("app", "main", true, branch)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Commands) != 0 || len(plan.Findings) != 0 || plan.HasOpen() {
+			t.Fatalf("fully upgraded org legacy must be clean: commands=%+v findings=%+v", plan.Commands, plan.Findings)
+		}
+		if len(plan.Targets) != 1 || plan.Targets[0].State != enforce.StateUpToDate {
+			t.Errorf("targets = %+v, want up-to-date", plan.Targets)
+		}
+	})
+	t.Run("already upgraded legacy with drift still reports update but no MC-E-003", func(t *testing.T) {
+		legacy := s187UpgradedLegacy(14, []string{"~DEFAULT_BRANCH"})
+		legacy.Rules = []gh.Rule{{Type: "deletion", Raw: json.RawMessage(`{"type":"deletion"}`)}}
+		branch := s187HealthyBranchRuleset(15, "main", appID)
+		branch.Conditions.RepositoryName = nil
+		plan, err := enforce.Build(enforce.Request{
+			Org: "acme", Scope: enforce.ScopeRepo, AppID: appID,
+			Plan: enforce.PlanTeam, PlanKnown: true,
+			Repos: []enforce.RepoFacts{repoFacts("app", "main", true, legacy, branch)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Commands) != 1 || plan.Commands[0].Method != "PUT" {
+			t.Fatalf("commands = %+v, want legacy PUT", plan.Commands)
+		}
+		if got := s187Findings(plan, enforce.FindingLegacyUncovered); len(got) != 0 {
+			t.Errorf("unexpected MC-E-003 for already upgraded legacy: %+v", got)
+		}
+	})
+	t.Run("read gap on any named ruleset raises MC-D-012 even when default branch is healthy", func(t *testing.T) {
+		main := s187HealthyBranchRuleset(20, "main", appID)
+		main.Conditions.RepositoryName = nil
+		missingDetail := gh.Ruleset{
+			ID: 21, Name: checkname.ContextFor("release"), Target: "branch", Enforcement: "active",
+			ReadGap: "detail read failed (HTTP 403)",
+		}
+		plan, err := enforce.Build(enforce.Request{
+			Org: "acme", Scope: enforce.ScopeRepo, AppID: appID,
+			Plan: enforce.PlanTeam, PlanKnown: true,
+			Repos: []enforce.RepoFacts{repoFacts("app", "main", true, main, missingDetail)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Commands) != 0 {
+			t.Fatalf("commands = %+v, want none", plan.Commands)
+		}
+		findings := s187Findings(plan, enforce.FindingReadGap)
+		if len(findings) != 1 || !strings.Contains(findings[0].Evidence, "detail read failed") || !strings.Contains(findings[0].Evidence, checkname.ContextFor("release")) {
+			t.Fatalf("MC-D-012 findings = %+v, want read gap naming merge-checkers/release", findings)
+		}
+		if !plan.HasOpen() {
+			t.Fatal("read gap must keep the plan open")
+		}
+		if len(plan.Targets) != 1 || plan.Targets[0].State != enforce.StateUnknown {
+			t.Errorf("targets = %+v, want unknown read gap", plan.Targets)
+		}
+	})
+}
+
 func cloneBoolPtr(v bool) *bool { return &v }
