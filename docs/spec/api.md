@@ -699,7 +699,9 @@ base64url) are `400 invalid_parameter`.
   while awaiting link, and null once linked or when the person was added
   without a proposal. `open_invite_expires_at` is the latest expiry of the
   person's open (unconsumed and unexpired at read time) enrollment invite,
-  else null; the token, URL and hash are never returned. Key counts stay out
+  else null; the token, URL and hash are never returned. For the first admin
+  that invite is the current setup code: only its expiry is shown, never the
+  code, its link or the login it is bound to. Key counts stay out
   (`listKeys` owns key health). Every person projection row and roster/link
   fact is cross-checked, applied `person.add` facts and proposal rows are
   loaded once per request, and every waiting person's applied `person.add` is

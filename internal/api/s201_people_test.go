@@ -660,3 +660,82 @@ func TestS_201_26_ListPeopleVerificationWorkGrowsLinearly(t *testing.T) {
 			rSmall, rLarge, qSmall, qLarge)
 	}
 }
+
+// TestS_201_28_ListPeopleWithRealSetupCode covers the first admin created by
+// enroll.Bootstrap (#259 V6a): ListPeople shows only the expiry of the current
+// setup code, never the code, its link, hash, invite id or the GitHub login
+// the code is bound to, and a rerun's closed code no longer counts as open.
+func TestS_201_28_ListPeopleWithRealSetupCode(t *testing.T) {
+	_, admin, app, ctx := testDB(t)
+	clock := newTestClock(time.Now().UTC().Truncate(time.Second))
+	svc := api.NewServiceWithClock(app, clock.Now)
+	bootstrap := func(login string, ttl time.Duration) enroll.BootstrapResult {
+		t.Helper()
+		res, err := enroll.Bootstrap(ctx, app, enroll.BootstrapOptions{
+			Org: "acme", Actor: "init", GitHubLogin: login,
+			RPID: "gate.example.test", Origin: "https://gate.example.test",
+			Now: clock.Now, InviteTTL: ttl,
+		})
+		if err != nil {
+			t.Fatalf("Bootstrap %s: %v", login, err)
+		}
+		return res
+	}
+	// The first code outlives its replacement, so max(expires_at) would pick
+	// it if the rerun left it open.
+	first := bootstrap("setuplogin-one", 15*time.Minute)
+	second := bootstrap("setuplogin-two", 5*time.Minute)
+	if first.PersonID != second.PersonID || !first.ExpiresAt.After(second.ExpiresAt) {
+		t.Fatalf("bootstrap rerun = %s/%s expiries %s/%s, want one person and a shorter second code",
+			first.PersonID, second.PersonID, first.ExpiresAt, second.ExpiresAt)
+	}
+	_, readP := issueAndAuth(t, ctx, app, "acme", api.ScopeRead)
+
+	secrets := []string{"setuplogin-one", "setuplogin-two", "create-organization"}
+	for _, res := range []enroll.BootstrapResult{first, second} {
+		code, ok := enroll.NormalizeSetupCode(res.Code)
+		if !ok {
+			t.Fatal("bootstrap returned a malformed setup code")
+		}
+		var hash []byte
+		if err := admin.QueryRow(ctx,
+			`SELECT token_hash FROM public.enroll_invites WHERE org_id = 'acme' AND invite_id = $1`,
+			res.InviteID).Scan(&hash); err != nil {
+			t.Fatal(err)
+		}
+		secrets = append(secrets, code, res.Code, res.InviteURL, res.InviteID, hex.EncodeToString(hash))
+	}
+
+	check := func(name string, wantExpiry *time.Time) {
+		t.Helper()
+		list, err := svc.ListPeople(ctx, readP)
+		if err != nil {
+			t.Fatalf("%s ListPeople: %v", name, err)
+		}
+		if len(list.Items) != 1 {
+			t.Fatalf("%s people = %d, want 1", name, len(list.Items))
+		}
+		got := list.Items[0]
+		if got.PersonId != second.PersonID || got.GithubLogin != "" || got.GithubId != nil ||
+			got.LinkStatus != apigen.AwaitingLink || got.LinkedAt != nil || got.AddedByProposalId != nil ||
+			len(got.Roles) != 1 || got.Roles[0] != facts.RoleAdmin {
+			t.Errorf("%s first admin = %+v", name, got)
+		}
+		if (got.OpenInviteExpiresAt == nil) != (wantExpiry == nil) ||
+			(wantExpiry != nil && !got.OpenInviteExpiresAt.Equal(*wantExpiry)) {
+			t.Errorf("%s open_invite_expires_at = %v, want %v", name, got.OpenInviteExpiresAt, wantExpiry)
+		}
+		raw, err := json.Marshal(list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, secret := range secrets {
+			if strings.Contains(string(raw), secret) {
+				t.Errorf("%s ListPeople body leaks setup material #%d", name, i)
+			}
+		}
+	}
+	check("open code", &second.ExpiresAt)
+	clock.Advance(6 * time.Minute)
+	check("expired code", nil)
+}
