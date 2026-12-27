@@ -135,7 +135,7 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       await expect(holds).toContainText("#1", { timeout: 15_000 });
       await expect(holds).toContainText("Workflow edit one");
       await expect(holds).toContainText("held");
-      await expect(holds).toContainText("Check `ci-workflow-edits` objected.");
+      await expect(holds).toContainText("Rule `ci-workflow-edits` objected.");
       await expect(
         page.locator('[data-testid="holds-table"] a[aria-label="Review and release app #1"]'),
       ).toBeVisible();
