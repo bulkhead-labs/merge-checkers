@@ -8,6 +8,9 @@
 2. Open the gate. On an unclaimed gate it shows **Create organization**.
    Type the code, or open the link, which fills it in and removes the fragment
    from the address bar. Confirm "This gate will protect **acme** on GitHub".
+   On a gate that already has a key it says "This gate is already set up."
+   instead, and a used setup link does not suggest running `mc init keys`
+   again.
 3. Choose **Continue with GitHub** and sign in as the named GitHub account.
    A different account is refused without naming the expected login; the code
    stays usable.

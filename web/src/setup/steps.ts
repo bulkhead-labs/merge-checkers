@@ -42,18 +42,21 @@ export function setupSteps(signals: SetupStepSignals): SetupStepItem[] {
   return SETUP_STEP_LABELS.map((label, index) => ({ label, state: states[index] ?? "upcoming" }));
 }
 
-/** First gated repo listed by the policy, or null when the policy lists none. */
-export function firstGatedRepo(policy: { repos?: string[] } | null | undefined): string | null {
-  if (!policy?.repos) {
-    return null;
-  }
-  for (const repo of policy.repos) {
+/** Gated repos listed by the policy, trimmed and without blank entries. */
+export function gatedRepoList(policy: { repos?: string[] } | null | undefined): string[] {
+  const out: string[] = [];
+  for (const repo of policy?.repos ?? []) {
     const trimmed = repo.trim();
     if (trimmed !== "") {
-      return trimmed;
+      out.push(trimmed);
     }
   }
-  return null;
+  return out;
+}
+
+/** First gated repo listed by the policy, or null when the policy lists none. */
+export function firstGatedRepo(policy: { repos?: string[] } | null | undefined): string | null {
+  return gatedRepoList(policy)[0] ?? null;
 }
 
 export function isAdminSession(session: Session): boolean {

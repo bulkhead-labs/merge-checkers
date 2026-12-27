@@ -100,10 +100,13 @@ and the policy editor error summary stacks.
 (`/release-requests/{request_id}`) routes, and proposal approval
 (`/proposals/{proposal_id}`, the `approve_url` the API returns). Signed-out
 visits to `/`, `/sign-in` or a protected route ask `getSetupStatus` and show
-Create organization when setup is still required, otherwise sign-in; signed-in
-`/` and sign-in with no explicit `returnTo` send an admin whose policy lists no
-repo to `/setup` and everyone else to `/holds` (an explicit `returnTo` wins),
-and unknown routes show a plain not-found. `web/src/api/client.ts` is a typed
+Create organization when setup is still required, otherwise sign-in; a
+session-check failure on `/` shows the retryable session error instead of
+staying on "Redirecting…"; `/create-organization` also asks `getSetupStatus`
+while signed in so a claimed gate shows "This gate is already set up." rather
+than the code form; signed-in `/` and sign-in with no explicit `returnTo` send
+an admin whose policy lists no repo to `/setup` and everyone else to `/holds`
+(an explicit `returnTo` wins), and unknown routes show a plain not-found. `web/src/api/client.ts` is a typed
 `get`/`post`/`delete` client over the generated OpenAPI paths (same-origin
 cookie credentials, JSON 200/201 and 204 void responses, optional
 `Idempotency-Key`, `application/problem+json` to `ProblemError`); UI code
@@ -122,7 +125,9 @@ frame-ancestors 'none'`. Invite tokens and setup codes are read only from the UR
 validated (43 base64url characters, or a 20-character setup code), kept in memory and `sessionStorage`
 across the OAuth redirect, removed from the address bar and never rendered
 (any `#code=` or `#token=` fragment is stripped on load and `hashchange`, valid
-or not (N5), and one shared redaction helper hides codes with or without
+or not, on both `/create-organization` and `/enroll` (N5); a later `hashchange`
+on `/enroll` starts a valid new invite or shows the invalid-link state; and one
+shared redaction helper hides codes with or without
 dashes in any case (N7));
 redirected GitHub authorize URLs must be http(s), and API `approve_url`s
 resolve only to same-origin known UI paths with the
@@ -231,7 +236,11 @@ stays browser-free.
   the expected login), GitHub-down, already-set-up and malformed/invalid code
   copies are distinct, and a used/expired setup code tells the first admin to
   run `mc init keys` again (N6; ordinary invites keep "Ask an admin for a new
-  link."); after the key the Continue button signs in with it and lands on
+  link."); on an already claimed gate (from `getSetupStatus` false, signed in
+  or out) any used or invalid code shows "This gate is already set up." instead
+  of the rerun command, and opening `/create-organization` leaves an ordinary
+  43-character invite stored in the tab untouched; after the key the Continue
+  button signs in with it and lands on
   `/setup`; synced-key refusal shows "This key type isn't accepted" and keeps
   the invite usable. `/setup` (protected, person menu link for admins) renders
   the one five-step list (`setup/steps.ts`: Create your organization · Sign in
@@ -246,18 +255,33 @@ stays browser-free.
   **24 hours** and the working-alone checkbox (off by default), always writes
   `0` or `86400` explicitly, and submits through `submitPolicyChange` (which
   re-reads the policy; a moved policy shows "The rules changed while you were
-  here. Check them again."); a `policy.change` already open on the same base
+  here. Check them again." at page level, even when the reloaded policy now
+  lists a repo); a repo check result is discarded when the repo input changed
+  while it was running; a `policy.change` already open on the same base
   offers Continue instead; non-admins see a read-only note. `policy/setup.ts`
   `buildStarterPolicy` changes only `repos` (never adding the same repo twice,
   ignoring case), `governance.enrollment_delay_seconds` and
   `release.allow_initiators`; `matchStarterChange` returns the choices only
-  when rebuilding from base equals the proposed policy exactly. Step 5 shows
-  `mc enforce --org ORG OWNER/REPO`, explains it only prints `gh api` commands
-  for a GitHub admin, and Check again re-runs doctor: amber "Not enforcing yet:
-  holds warn but don't block" until MC-D-002 and MC-D-003 are ok, "Couldn't
-  check" for unknown, and the MC-D-011 fix when a private Free repo can't be
-  enforced. The approval page shows the same plain summary above the sign
-  button only when `matchStarterChange` matches, and once applied
+  when rebuilding from base equals the proposed policy exactly and the base is
+  still the starter policy for the signed-in reader: no repos, one required
+  workflow check on the privileged workflow paths, `release.required` 1 with
+  the reader as the only approver, synced keys and every key type allowed, and
+  the reader as the only governance admin with no change delay and one
+  approval round to add someone. Only then do Setup and the approval page show
+  the plain starter summary (and the applied "Next: require the check on
+  GitHub" link); otherwise Setup uses neutral wait and own-PR copy and shows
+  no friendly summary, and the approval page shows only the exact diff and
+  fields. Step 5 shows `mc enforce --org ORG OWNER/REPO` for the first gated
+  repo, explains it only prints `gh api` commands for a GitHub admin, and
+  Check again re-runs doctor: amber "Not enforcing yet: holds warn but don't
+  block" until MC-D-002 and MC-D-003 are ok, "Couldn't check" for unknown, and
+  the MC-D-011 fix when a private Free repo can't be enforced. When the policy
+  lists more than one gated repo, Setup warns that only the first is checked
+  here and does not mark step 5 done, so another repo is never implied to be
+  enforced. Open change, repo, enforce, stale-rules and "Couldn't check" states
+  render in component tests. Enroll keeps "Join ORG" through the GitHub
+  callback route. The approval page shows the same plain summary above the
+  sign button only when `matchStarterChange` matches, and once applied
   "Next: require the check on GitHub" -> `/setup`; key labels are shared in
   `components/KeyType.tsx` (Synced passkey / Hardware or device key, plus
   Approved key model when allowlisted).
@@ -433,7 +457,7 @@ stays browser-free.
 
 ## Not built yet
 
-- Tabs on Pull requests (#258), the People screen (#276), the Overview screen (#259) and the dedicated setup screens (#274).
+- Tabs on Pull requests (#258), the People screen (#276) and the Overview screen (#259).
 - Plainer Policy, Posture and Audit screens, and an accessibility pass (#261).
 - Drift, host doctor and jurisdiction facts on the Posture screen (#127).
 - Showing price, limits and capability of added or removed models in the policy diff (#254).

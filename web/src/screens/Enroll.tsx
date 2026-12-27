@@ -6,6 +6,7 @@ import type {
   PersonSummary,
 } from "../api/client";
 import {
+  classifyEnrollmentFragment,
   clearInviteToken,
   defaultStorage,
   finishGitHubLink,
@@ -20,6 +21,7 @@ import {
   startGitHubLink,
   storeInviteToken,
   toFlowError,
+  watchEnrollmentHash,
   type StorageLike,
 } from "../auth/flows";
 import type { WebAuthnClient } from "../auth/webauthn";
@@ -288,6 +290,32 @@ export interface EnrollPageProps {
   navigateExternal?: (url: string) => void;
 }
 
+export type EnrollFragmentPlan =
+  | { kind: "none" }
+  | { kind: "invalid" }
+  | { kind: "token"; token: string };
+
+/** What a later hashchange means on an existing enrollment page. */
+export function enrollFragmentPlan(rawHash: string): EnrollFragmentPlan {
+  const fragment = classifyEnrollmentFragment(rawHash);
+  switch (fragment.kind) {
+    case "none":
+      return { kind: "none" };
+    case "invite-token":
+      return { kind: "token", token: fragment.token };
+    default:
+      return { kind: "invalid" };
+  }
+}
+
+/** Ordinary invites keep their "Join ORG" heading through the GitHub redirect. */
+export function shouldInspectJoinOrg(
+  route: EnrollPageProps["route"],
+  token: string | null,
+): boolean {
+  return route !== "create-organization" && token !== null && !isSetupCodeInvite(token);
+}
+
 function initialPageState(
   route: "enroll" | "enroll-callback" | "create-organization",
   hash: string,
@@ -364,14 +392,39 @@ export function EnrollPage({
     replace("/enroll");
   }, [route, hash, storage, replace]);
 
-  // Ordinary invites say "Join <org>" on the Enroll screen. Best effort: a
-  // failed inspect never blocks the existing enrollment flow.
+  // Strip every enrollment fragment on later hash changes too (N5): pasting a
+  // new invite link into a tab already on /enroll cleans the address bar and
+  // starts the new invite (or shows the invalid-link state).
   useEffect(() => {
     if (route !== "enroll") {
       return;
     }
+    return watchEnrollmentHash((nextHash) => {
+      const plan = enrollFragmentPlan(nextHash);
+      if (plan.kind === "none") {
+        return;
+      }
+      replace("/enroll");
+      setJoinOrg(null);
+      if (plan.kind === "token") {
+        storeInviteToken(plan.token, storage);
+        setState({ token: plan.token, stage: { kind: "github", error: null, busy: false } });
+        return;
+      }
+      clearInviteToken(storage);
+      setState({ token: null, stage: { kind: "invalid" } });
+    });
+  }, [route, replace, storage]);
+
+  // Ordinary invites say "Join <org>" on the Enroll screen, including after
+  // the GitHub redirect back to the callback route. Best effort: a failed
+  // inspect never blocks the existing enrollment flow.
+  useEffect(() => {
+    if (!shouldInspectJoinOrg(route, state.token)) {
+      return;
+    }
     const currentToken = state.token;
-    if (!currentToken || isSetupCodeInvite(currentToken)) {
+    if (!currentToken) {
       return;
     }
     let cancelled = false;

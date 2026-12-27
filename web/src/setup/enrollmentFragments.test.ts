@@ -16,6 +16,10 @@ describe("N5 enrollment fragments are always stripped", () => {
       kind: "setup-code",
       code: "ABCDEFGHJKMNPQRSTVWX",
     });
+    expect(classifyEnrollmentFragment(`#token=${TOKEN}`)).toEqual({
+      kind: "invite-token",
+      token: TOKEN,
+    });
     for (const hash of [
       "#code=",
       "#code=short",
@@ -23,11 +27,13 @@ describe("N5 enrollment fragments are always stripped", () => {
       "#code=ABCD-EFGH-JKMN-PQRS-TVWX-extra",
       "#token=",
       "#token=short",
-      `#token=${TOKEN}`,
       "#token=not a token",
     ]) {
       const fragment = classifyEnrollmentFragment(hash);
-      expect(fragment.kind, hash).not.toBe("none");
+      expect(fragment.kind, hash).toBe("invalid");
+    }
+    for (const hash of [`#token=${TOKEN}`, "#token=short"]) {
+      const fragment = classifyEnrollmentFragment(hash);
       if (fragment.kind !== "none") {
         expect(JSON.stringify(fragment)).not.toContain(hash.slice(1));
       }

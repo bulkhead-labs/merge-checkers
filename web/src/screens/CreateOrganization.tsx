@@ -70,7 +70,7 @@ export const CREATE_ORG_COPY = {
   checkFailed: "Couldn't check this code. Try again.",
 } as const;
 
-type Stage =
+export type CreateOrgStage =
   | { kind: "claimed" }
   | { kind: "code"; error: string | null; busy: boolean }
   | { kind: "confirm"; error: string | null; busy: boolean }
@@ -91,6 +91,47 @@ type Stage =
       error: string | null;
       signingBusy: boolean;
     };
+
+export type CreateOrgBootPlan =
+  | { kind: "claimed" }
+  | { kind: "code" }
+  | { kind: "inspect"; token: string }
+  | { kind: "redeem"; token: string };
+
+/**
+ * Initial Create organization state from storage and setup status. A claimed
+ * gate always shows "This gate is already set up."; an ordinary 43-character
+ * invite stored in the tab is left alone (neither inspected nor cleared).
+ */
+export function createOrgBootPlan(
+  stored: string | null,
+  gateClaimed: boolean,
+  githubDone: boolean,
+): CreateOrgBootPlan {
+  if (gateClaimed) {
+    return { kind: "claimed" };
+  }
+  if (stored && isSetupCodeInvite(stored)) {
+    return githubDone ? { kind: "redeem", token: stored } : { kind: "inspect", token: stored };
+  }
+  return { kind: "code" };
+}
+
+/** An invalid setup code on a claimed gate shows the already-set-up state. */
+export function invalidSetupStage(gateClaimed: boolean, message: string): CreateOrgStage {
+  if (gateClaimed) {
+    return { kind: "claimed" };
+  }
+  return { kind: "code", error: message, busy: false };
+}
+
+/**
+ * Only a stale setup code is cleared when a claimed gate is opened; an
+ * ordinary 43-character invite stored in the tab is left alone.
+ */
+export function clearsStaleSetupCode(stored: string | null, gateClaimed: boolean): boolean {
+  return gateClaimed && stored !== null && isSetupCodeInvite(stored);
+}
 
 export interface CreateOrganizationPageProps {
   client: ApiClient;
@@ -137,7 +178,7 @@ export function CreateOrganizationPage({
   const goExternal = navigateExternal ?? navigateExternalUrl;
   const go = navigateProp ?? internalNavigate;
 
-  const [stage, setStage] = useState<Stage>(() =>
+  const [stage, setStage] = useState<CreateOrgStage>(() =>
     gateClaimed ? { kind: "claimed" } : { kind: "code", error: null, busy: false },
   );
   const [codeInput, setCodeInput] = useState("");
@@ -148,11 +189,23 @@ export function CreateOrganizationPage({
   );
   const tokenRef = useRef<string | null>(null);
   tokenRef.current = token;
+  const gateClaimedRef = useRef(gateClaimed);
+  gateClaimedRef.current = gateClaimed;
   const startedRef = useRef(false);
   const deps = { client, webauthn, storage };
 
   const clearInvalid = useCallback(
     (message: string) => {
+      const currentToken = tokenRef.current;
+      if (gateClaimedRef.current) {
+        if (clearsStaleSetupCode(currentToken, gateClaimedRef.current)) {
+          clearEnrollmentState(storage);
+        }
+        setToken(null);
+        setOrg(null);
+        setStage({ kind: "claimed" });
+        return;
+      }
       clearEnrollmentState(storage);
       setToken(null);
       setOrg(null);
@@ -253,6 +306,10 @@ export function CreateOrganizationPage({
           clearInvalid(CREATE_ORG_COPY.invalidCode);
           return;
         }
+        if (gateClaimedRef.current) {
+          clearInvalid(CREATE_ORG_COPY.checkFailed);
+          return;
+        }
         setStage({ kind: "code", error: CREATE_ORG_COPY.checkFailed, busy: false });
       }
     },
@@ -322,7 +379,7 @@ export function CreateOrganizationPage({
         return false;
       }
       replace(pathname);
-      if (fragment.kind === "invalid") {
+      if (fragment.kind === "invalid" || fragment.kind === "invite-token") {
         clearInvalid(CREATE_ORG_COPY.malformedLink);
         return true;
       }
@@ -365,23 +422,26 @@ export function CreateOrganizationPage({
       void runCallback(stored, cb);
       return;
     }
-    if (stored) {
-      setToken(stored);
-      if (isSetupCodeInvite(stored) && loadGitHubDone(storage)) {
-        setStage({ kind: "callback-loading" });
-        void runRedeem(stored, null);
-        return;
-      }
-      if (isSetupCodeInvite(stored) || stored.length === 43) {
-        void inspectCode(stored, { typed: false });
-        return;
-      }
+    const plan = createOrgBootPlan(stored, gateClaimed, loadGitHubDone(storage));
+    if (plan.kind === "redeem") {
+      setToken(plan.token);
+      setStage({ kind: "callback-loading" });
+      void runRedeem(plan.token, null);
+      return;
     }
-    setStage(
-      gateClaimed
-        ? { kind: "claimed" }
-        : { kind: "code", error: null, busy: false },
-    );
+    if (plan.kind === "inspect") {
+      setToken(plan.token);
+      void inspectCode(plan.token, { typed: false });
+      return;
+    }
+    if (plan.kind === "claimed") {
+      if (clearsStaleSetupCode(stored, gateClaimed)) {
+        clearEnrollmentState(storage);
+      }
+      setStage({ kind: "claimed" });
+      return;
+    }
+    setStage({ kind: "code", error: null, busy: false });
   }, [
     callbackMode,
     gateClaimed,
@@ -403,8 +463,9 @@ export function CreateOrganizationPage({
     });
   }, [handleFragment]);
 
-  // A claimed gate with no code shows "This gate is already set up." even if
-  // the setup status arrived after mount.
+  // A claimed gate with no code in progress shows "This gate is already set
+  // up." even if the setup status arrived after mount, including after a
+  // used/invalid code error.
   useEffect(() => {
     if (!gateClaimed) {
       return;
@@ -413,7 +474,7 @@ export function CreateOrganizationPage({
       return;
     }
     setStage((prev) => {
-      if (prev.kind !== "code" || prev.busy || prev.error !== null) {
+      if (prev.kind !== "code" || prev.busy) {
         return prev;
       }
       return { kind: "claimed" };
@@ -428,10 +489,12 @@ export function CreateOrganizationPage({
     const raw = codeInput;
     setCodeInput("");
     if (!normalizeSetupCode(raw)) {
-      setStage({ kind: "code", error: CREATE_ORG_COPY.malformedCode, busy: false });
+      setStage(invalidSetupStage(gateClaimedRef.current, CREATE_ORG_COPY.malformedCode));
       return;
     }
-    clearEnrollmentState(storage);
+    if (!gateClaimedRef.current) {
+      clearEnrollmentState(storage);
+    }
     setToken(null);
     void inspectCode(raw, { typed: true });
   };

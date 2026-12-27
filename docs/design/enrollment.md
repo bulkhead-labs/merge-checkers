@@ -15,7 +15,13 @@ A key should be tied to the right person before it can sign anything, starting w
   screen accepts the code from the fragment or a typed entry, strips every
   `#code=`/`#token=` fragment from the address bar, confirms the org through
   `inspectEnrollInvite`, and `/create-organization`, `/enroll` and other
-  invites share one enrollment path (`invite_token` accepts either form). Setup codes are 20 characters in five groups (100 random bits),
+  invites share one enrollment path (`invite_token` accepts either form).
+  `/enroll` also strips every `#code=`/`#token=` fragment on later `hashchange`
+  events, starting a valid new invite or showing the invalid-link state, and
+  keeps "Join ORG" through the GitHub callback route. On an already claimed
+  gate (setup status false) a used or invalid setup code shows "This gate is
+  already set up." instead of the rerun command, and opening
+  `/create-organization` leaves an ordinary stored invite untouched. Setup codes are 20 characters in five groups (100 random bits),
   hashed with SHA-256 of the normalized code at rest, expire after 15 minutes,
   are single-use, bound to the named GitHub login, and never appear outside
   the URL fragment/request body or in logs/events/errors/state; challenge rows
@@ -160,7 +166,6 @@ A key should be tied to the right person before it can sign anything, starting w
 - `mc keys recover` for lost keys and the quorum guard (#198).
 - The browser asking for direct attestation when the server does, so an AAGUID allowlist works with models in the FIDO metadata (#281).
 - A person adding their own later key with a key they already have (#201).
-- The dedicated setup screens (#274).
 - Approvals that bind the numeric GitHub id (#263).
 - A certification-level rule for key models, and attestation formats other than packed (after v0.1).
 - A reminder that the operator's FIDO metadata file is about to expire. Today expired metadata refuses enrollment when an allowlist is set.

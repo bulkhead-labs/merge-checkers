@@ -813,7 +813,11 @@ function LoadedProposal({
   const approveBlock = proposalApproveBlock(proposal, policyState);
   const starterChoices =
     policyState.kind === "loaded" && proposalPolicyMatches(proposal, policyState.policy)
-      ? matchStarterChange(policyState.policy.base, policyState.policy.proposed)
+      ? matchStarterChange(
+          policyState.policy.base,
+          policyState.policy.proposed,
+          session.person.person_id,
+        )
       : null;
   const loadedDiff = proposalPolicyDiffLoaded(proposal);
   const effectSentence = loadedDiff

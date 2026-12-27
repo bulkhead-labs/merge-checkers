@@ -217,7 +217,14 @@ optional (v0.4), and a change made in git still needs keys.
   person, one person to release, **No wait** or **24 hours** for later keys,
   and an optional working-alone release setting), and then run the printed
   `mc enforce` command and check again so the check is required and pinned to
-  the App. Running the server command again before the first key closes older
+  the App. Setup and the approval page show that plain starter summary only
+  when the current rules really are the starter rules and the reader is that
+  one approver; otherwise Setup uses neutral wording and no plain summary is
+  shown, and the approval page shows only the exact diff and fields. Step 5
+  checks the first gated repo only: with more repos listed it says the others
+  are not checked here and does not mark the step done. Used or invalid setup
+  codes on an already set-up gate say so instead of suggesting `mc init keys`
+  again. Running the server command again before the first key closes older
   codes and issues a new one; a different org (including a case-only or
   whitespace variant) is refused. The App's private key stays on the server.
   How to start again if the org was mistyped on a gate that never had a key is
@@ -306,17 +313,17 @@ repo public instead is the person's own choice, and it can't be undone.
 
 | Screen | What it shows |
 | --- | --- |
-| Create organization | First-run setup code: confirm the org, sign in with GitHub, create the first key; the setup link fills the code from the fragment and is removed from the address bar |
-| Setup | One checklist everywhere: connect a repo and sign the starter rules (workflow edits need a person, one person to release, new-key wait choice, optional working-alone opt-out), and require the check on GitHub |
+| Create organization | First-run setup code: confirm the org, sign in with GitHub, create the first key; the setup link fills the code from the fragment and is removed from the address bar; an already set-up gate says so |
+| Setup | One checklist everywhere: connect a repo and sign the starter rules (workflow edits need a person, one person to release, new-key wait choice, optional working-alone opt-out; plain summary only when the current rules are the starter rules for the reader), and require the check on GitHub for the first gated repo, naming any other repos it does not check |
 | Overview (V6c) | Needs you (pull requests to release and changes to approve), setup progress, gate health and recent activity in words |
 | Sign-in | Discoverable passkey or hardware-key sign-in; no password or API token in the browser |
-| Enroll | One-time invite: link GitHub, create a key, enrollment-delay note; "Join acme" for ordinary invites, and a clear refusal when a synced key isn't accepted |
+| Enroll | One-time invite: link GitHub, create a key, enrollment-delay note; "Join acme" for ordinary invites (also after the GitHub redirect), and a clear refusal when a synced key isn't accepted |
 | My keys | Your enrolled keys with status, key type, algorithm, AAGUID, sign count, enrolled, usable-after and revoked times |
 | PRs | Every open PR with its decision and each check's verdict |
 | PR detail | Each check's reasoning, evidence tied to diff lines, the model, the cost, the policy version |
 | Holds | Held PRs, release history with who and why, merge freeze (v0.2) |
 | Release confirmation | Exact signed action fields, digest, display text, quorum, approvals; sign with a fresh assertion |
-| Proposal approval | What changes in plain language (loosening and new-destination callouts, full old and new prompts, rule fields, class weights and shortened values, including newly added checks, and full old/new policies whenever rule changes or any omitted change need them), then the exact signed action fields, digest, display text, quorum, approvals and delay; sign with a fresh assertion. The diff informs and never blocks approval; nothing waits by default |
+| Proposal approval | What changes in plain language (loosening and new-destination callouts, full old and new prompts, rule fields, class weights and shortened values, including newly added checks, and full old/new policies whenever rule changes or any omitted change need them), the plain starter summary only for an exact starter change signed by its one approver, then the exact signed action fields, digest, display text, quorum, approvals and delay; sign with a fresh assertion. The diff informs and never blocks approval; nothing waits by default |
 | Policy | Checks, prompts, models, weights, change classes, clocks; edits become key-approved proposals |
 | Posture | What is gated and what isn't, which vendors each check runs on, drift |
 | Audit | The event log, with its hash chain checked |

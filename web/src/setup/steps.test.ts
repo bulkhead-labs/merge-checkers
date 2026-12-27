@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { SETUP_STEP_LABELS, firstGatedRepo, setupStepStates, setupSteps } from "./steps";
+import {
+  SETUP_STEP_LABELS,
+  firstGatedRepo,
+  gatedRepoList,
+  setupStepStates,
+  setupSteps,
+} from "./steps";
 
 describe("setup steps", () => {
   it("uses the same five labels everywhere", () => {
@@ -43,8 +49,12 @@ describe("setup steps", () => {
     ]);
   });
 
-  it("returns the first gated repo", () => {
+  it("returns the first gated repo and the full trimmed list", () => {
     expect(firstGatedRepo({ repos: ["local/Storefront", "local/app"] })).toBe("local/Storefront");
+    expect(gatedRepoList({ repos: [" local/Storefront ", " ", "local/app"] })).toEqual([
+      "local/Storefront",
+      "local/app",
+    ]);
     expect(firstGatedRepo({ repos: [] })).toBeNull();
     expect(firstGatedRepo({})).toBeNull();
     expect(setupSteps({ signedIn: true, hasRepo: true, checkDone: true })).toHaveLength(5);

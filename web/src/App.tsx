@@ -43,6 +43,43 @@ export function shellLocked(inviteBusy: boolean): boolean {
   return inviteBusy;
 }
 
+/**
+ * Whether the public setup status must be fetched for this route. The
+ * create-organization screen needs it even while signed in so an already
+ * claimed gate shows "This gate is already set up." instead of the code form.
+ */
+export function needsSetupStatus(
+  routeKind: AppRoute["kind"],
+  protectedRoute: boolean,
+  signedIn: boolean,
+): boolean {
+  if (routeKind === "create-organization") {
+    return true;
+  }
+  if (signedIn) {
+    return false;
+  }
+  return routeKind === "home" || routeKind === "sign-in" || protectedRoute;
+}
+
+/** What the home route shows for the session/setup state. */
+export function homeRouteKind(
+  sessionStatus: "loading" | "ready" | "error",
+  hasSession: boolean,
+  setupGate: boolean,
+): "session-error" | "create-organization" | "sign-in" | "redirecting" {
+  if (sessionStatus === "error") {
+    return "session-error";
+  }
+  if (setupGate) {
+    return "create-organization";
+  }
+  if (sessionStatus === "ready" && !hasSession) {
+    return "sign-in";
+  }
+  return "redirecting";
+}
+
 /** Signed-in landing without an explicit returnTo: admins with no repo go to Setup. */
 export async function postSignInTarget(session: Session, client: ApiClient): Promise<string> {
   if (!isAdminSession(session)) {
@@ -154,11 +191,34 @@ function routeContent(ctx: RouteContext) {
       />
     );
   }
+  const sessionNotice =
+    sessionStatus === "error" ? (
+      <section className="screen" data-testid={TEST_IDS.sessionError}>
+        <h2>Could not check your session</h2>
+        <ProblemBanner message={bootError} />
+        <button
+          type="button"
+          className="button-secondary"
+          data-testid={TEST_IDS.sessionRetryButton}
+          onClick={onRetrySession}
+        >
+          Try again
+        </button>
+      </section>
+    ) : sessionStatus === "loading" ? (
+      <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+        Checking your session…
+      </p>
+    ) : null;
   if (route.kind === "home") {
-    if (setupGate) {
+    const home = homeRouteKind(sessionStatus, Boolean(session), setupGate);
+    if (home === "session-error") {
+      return sessionNotice;
+    }
+    if (home === "create-organization") {
       return createOrgPage(false);
     }
-    if (sessionStatus === "ready" && !session) {
+    if (home === "sign-in") {
       return <SignInScreen busy={signInBusy} error={signInError} onSignIn={onSignIn} />;
     }
     return (
@@ -197,25 +257,6 @@ function routeContent(ctx: RouteContext) {
       />
     );
   }
-  const sessionNotice =
-    sessionStatus === "error" ? (
-      <section className="screen" data-testid={TEST_IDS.sessionError}>
-        <h2>Could not check your session</h2>
-        <ProblemBanner message={bootError} />
-        <button
-          type="button"
-          className="button-secondary"
-          data-testid={TEST_IDS.sessionRetryButton}
-          onClick={onRetrySession}
-        >
-          Try again
-        </button>
-      </section>
-    ) : sessionStatus === "loading" ? (
-      <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
-        Checking your session…
-      </p>
-    ) : null;
   if (route.kind === "sign-in") {
     if (sessionNotice) {
       return sessionNotice;
@@ -422,19 +463,21 @@ export default function App(props: AppProps) {
     return () => window.removeEventListener("popstate", onPop);
   }, [props.initialPath]);
 
-  // Signed-out gates ask the server whether the gate still needs setup.
+  // Gates ask the server whether the gate still needs setup. The
+  // create-organization screen also asks while signed in so it can show the
+  // already-set-up state instead of the code form.
   useEffect(() => {
     if (props.initialSession !== undefined) {
       return;
     }
-    if (sessionStatus !== "ready" || session) {
+    if (sessionStatus !== "ready") {
       return;
     }
-    const needsStatus =
-      routeKind === "home" ||
-      routeKind === "sign-in" ||
-      routeKind === "create-organization" ||
-      isProtectedRoute(parseRoute(pathname));
+    const needsStatus = needsSetupStatus(
+      routeKind,
+      isProtectedRoute(parseRoute(pathname)),
+      Boolean(session),
+    );
     if (!needsStatus) {
       return;
     }

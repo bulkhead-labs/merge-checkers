@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   ApiClient,
   DoctorFinding,
@@ -22,6 +22,8 @@ import { StarterSummary } from "../components/StarterSummary";
 import { Stepper } from "../components/Stepper";
 import {
   buildStarterPolicy,
+  isStarterBasePolicy,
+  matchStarterChange,
   normalizeRepoInput,
   STARTER_WAIT_24H,
   STARTER_WAIT_NONE,
@@ -35,7 +37,7 @@ import {
   type EnforceDoctorState,
   type RepoDoctorResult,
 } from "../setup/doctor";
-import { firstGatedRepo, isAdminSession, setupSteps } from "../setup/steps";
+import { firstGatedRepo, gatedRepoList, isAdminSession, setupSteps } from "../setup/steps";
 import { proposalPath, resolveApproveUrl } from "../routes";
 import { TEST_IDS } from "../testids";
 
@@ -48,22 +50,24 @@ export const SETUP_COPY = {
   readOnly: "Only admins can connect a repo and sign the starter rules. Ask an admin to finish setup.",
   cannotEnforce: "This repository can't be enforced with this GitHub plan.",
   done: "The check is required on GitHub and pinned to this App.",
+  customRules:
+    "The current policy has custom rules, so no plain-language summary is shown here. The approval page shows the exact changes.",
 } as const;
 
-type PolicyState =
+export type PolicyState =
   | { kind: "loading" }
   | { kind: "empty" }
   | { kind: "error"; message: string }
   | { kind: "loaded"; view: PolicyView };
 
-type RepoCheckState =
+export type RepoCheckState =
   | { kind: "idle" }
   | { kind: "checking" }
   | { kind: "invalid"; message: string }
   | { kind: "unavailable"; message: string }
   | { kind: "done"; repo: string; result: RepoDoctorResult };
 
-type EnforceState =
+export type EnforceState =
   | { kind: "idle" }
   | { kind: "checking" }
   | { kind: "error"; message: string }
@@ -83,6 +87,40 @@ function isGithubDown(error: unknown): boolean {
     return error.status === undefined || error.status === 0 || error.status >= 500;
   }
   return true;
+}
+
+/**
+ * Runs doctor for one repo name. Returns null when the caller superseded this
+ * check (the repo input changed while it was running), so a stale result can
+ * never re-enable Continue for a repo that will not be signed.
+ */
+export async function checkRepo(
+  client: ApiClient,
+  repo: string,
+  options: { isCurrent: () => boolean; onUnauthorized: () => void },
+): Promise<RepoCheckState | null> {
+  try {
+    const report = await runDoctorFlow(client, repo);
+    if (!options.isCurrent()) {
+      return null;
+    }
+    return { kind: "done", repo, result: evaluateRepoDoctor(report, repo) };
+  } catch (error) {
+    if (error instanceof FlowError && error.status === 401) {
+      options.onUnauthorized();
+      return null;
+    }
+    if (!options.isCurrent()) {
+      return null;
+    }
+    if (error instanceof FlowError && error.status === 400) {
+      return { kind: "invalid", message: SETUP_COPY.repoNotReadable };
+    }
+    return {
+      kind: "unavailable",
+      message: isGithubDown(error) ? SETUP_COPY.githubDown : errorMessage(error),
+    };
+  }
 }
 
 function FindingList({ findings }: { findings: DoctorFinding[] }) {
@@ -107,6 +145,450 @@ function FindingList({ findings }: { findings: DoctorFinding[] }) {
   );
 }
 
+export interface SetupScreenProps {
+  session: Session;
+  policyState: PolicyState;
+  openChange: ProposalSummary | null;
+  repoInput: string;
+  repoCheck: RepoCheckState;
+  continueStep: boolean;
+  waitChoice: StarterWait;
+  ownPRs: boolean;
+  submitBusy: boolean;
+  submitError: string | null;
+  staleNotice: string | null;
+  enforce: EnforceState;
+  onRepoInputChange?: (value: string) => void;
+  onCheckRepo?: () => void;
+  onContinue?: () => void;
+  onWaitChange?: (wait: StarterWait) => void;
+  onOwnPRsChange?: (value: boolean) => void;
+  onReviewSign?: () => void;
+  onOpenChange?: () => void;
+  onCheckEnforce?: (repo: string) => void;
+}
+
+/**
+ * Presentational Setup screen. SetupPage owns the async work and state; tests
+ * render this directly for the repo, enforce and stale-rules states.
+ */
+export function SetupScreen({
+  session,
+  policyState,
+  openChange,
+  repoInput,
+  repoCheck,
+  continueStep,
+  waitChoice,
+  ownPRs,
+  submitBusy,
+  submitError,
+  staleNotice,
+  enforce,
+  onRepoInputChange,
+  onCheckRepo,
+  onContinue,
+  onWaitChange,
+  onOwnPRsChange,
+  onReviewSign,
+  onOpenChange,
+  onCheckEnforce,
+}: SetupScreenProps) {
+  const admin = isAdminSession(session);
+  const policy = policyState.kind === "loaded" ? policyState.view : null;
+  const gatedRepos = gatedRepoList(policy?.policy);
+  const gatedRepo = gatedRepos[0] ?? null;
+  const otherGatedRepos = gatedRepos.slice(1);
+  const checkDone = enforce.kind === "done" && enforce.state.kind === "done";
+  const openChangePath = openChange
+    ? resolveApproveUrl(openChange.approve_url, proposalPath(openChange.proposal_id))
+    : null;
+
+  const choices = {
+    repo: repoCheck.kind === "done" ? repoCheck.repo : "",
+    wait: waitChoice,
+    ownPRs,
+  };
+  const starterBase = policy
+    ? isStarterBasePolicy(policy.policy, session.person.person_id)
+    : false;
+  const starterChoices =
+    policy && starterBase
+      ? matchStarterChange(
+          policy.policy,
+          buildStarterPolicy(policy.policy, choices),
+          session.person.person_id,
+        )
+      : null;
+
+  const steps = setupSteps({
+    signedIn: true,
+    hasRepo: gatedRepo !== null,
+    // Step 5 only checks the first gated repo; never mark it done while the
+    // policy lists other repos whose check is not checked here.
+    checkDone: checkDone && otherGatedRepos.length === 0,
+  });
+
+  const findings =
+    repoCheck.kind === "done"
+      ? findingsForRepo(
+          { schema: "mc-doctor-report-v1", findings: repoCheck.result.findings },
+          repoCheck.repo,
+        ).filter((finding) => finding.status !== "ok")
+      : [];
+
+  return (
+    <section className="screen setup-screen" data-testid={TEST_IDS.setup} aria-labelledby="setup-title">
+      <header className="page-header">
+        <div className="page-header-text">
+          <h2 id="setup-title">Set up your gate</h2>
+          <p>Five steps to protect your organization&apos;s pull requests.</p>
+        </div>
+      </header>
+      <div data-testid={TEST_IDS.setupSteps}>
+        <Stepper steps={steps} />
+      </div>
+
+      {staleNotice ? (
+        <Callout tone="warning" role="status" testId={TEST_IDS.setupStale}>
+          {staleNotice}
+        </Callout>
+      ) : null}
+
+      {policyState.kind === "loading" ? (
+        <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+          Loading the current policy…
+        </p>
+      ) : null}
+      {policyState.kind === "error" ? <ProblemBanner message={policyState.message} /> : null}
+      {policyState.kind === "empty" ? (
+        <Card>
+          <p>No policy is configured yet.</p>
+        </Card>
+      ) : null}
+
+      {policyState.kind === "loaded" && gatedRepo === null ? (
+        <>
+          {!admin ? (
+            <Callout tone="info">{SETUP_COPY.readOnly}</Callout>
+          ) : (
+            <>
+              <Card title="Connect a repo">
+                <p>
+                  Type a repository in <strong>{session.org}</strong>. We&apos;ll check that the
+                  Merge Checkers App can read it.
+                </p>
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    onCheckRepo?.();
+                  }}
+                >
+                  <div className="form-field setup-repo-field">
+                    <label htmlFor="setup-repo" className="field-label">
+                      Repository
+                    </label>
+                    <div className="setup-repo-row">
+                      <span className="setup-repo-org">{session.org}/</span>
+                      <input
+                        id="setup-repo"
+                        type="text"
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder="storefront"
+                        data-testid={TEST_IDS.setupRepoInput}
+                        value={repoInput}
+                        onChange={(event) => onRepoInputChange?.(event.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <div className="enroll-actions">
+                    <Button
+                      type="submit"
+                      variant="secondary"
+                      data-testid={TEST_IDS.setupRepoCheckButton}
+                      disabled={repoCheck.kind === "checking"}
+                    >
+                      {repoCheck.kind === "checking" ? "Checking…" : "Check repo"}
+                    </Button>
+                  </div>
+                </form>
+
+                {repoCheck.kind === "invalid" ? (
+                  <ProblemBanner message={repoCheck.message} />
+                ) : null}
+                {repoCheck.kind === "unavailable" ? (
+                  <>
+                    <ProblemBanner message={repoCheck.message} />
+                    <p
+                      className="warning-banner"
+                      role="status"
+                      data-testid={TEST_IDS.setupRepoUnknown}
+                    >
+                      {SETUP_COPY.couldntCheck}
+                    </p>
+                  </>
+                ) : null}
+                {repoCheck.kind === "done" ? (
+                  <div data-testid={TEST_IDS.setupRepoResults}>
+                    {repoCheck.result.status === "ok" ? (
+                      <Callout tone="good">
+                        The App can read <strong>{repoCheck.repo}</strong>.
+                      </Callout>
+                    ) : null}
+                    {repoCheck.result.status === "not-readable" ? (
+                      <Callout tone="bad" title={SETUP_COPY.repoNotReadable}>
+                        {repoCheck.result.appFinding?.evidence ?? ""}
+                      </Callout>
+                    ) : null}
+                    {repoCheck.result.status === "couldnt-check" ? (
+                      <p
+                        className="warning-banner"
+                        role="status"
+                        data-testid={TEST_IDS.setupRepoUnknown}
+                      >
+                        {SETUP_COPY.couldntCheck}
+                      </p>
+                    ) : null}
+                    <FindingList findings={findings} />
+                  </div>
+                ) : null}
+
+                <div className="form-actions">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    data-testid={TEST_IDS.setupContinueButton}
+                    onClick={() => onContinue?.()}
+                    disabled={
+                      repoCheck.kind !== "done" || !repoCheck.result.canContinue
+                    }
+                  >
+                    Continue
+                  </Button>
+                </div>
+              </Card>
+
+              {continueStep && repoCheck.kind === "done" && repoCheck.result.canContinue ? (
+                <Card
+                  title={
+                    starterBase ? "Choose how the starter rules work" : "Choose how the new rules work"
+                  }
+                >
+                  <ProblemBanner message={submitError} />
+                  <fieldset className="choice-group">
+                    <legend>
+                      How long should new keys wait before they can release or approve changes?
+                    </legend>
+                    <p>
+                      Your first key works now. This applies to every key added later, including
+                      your own second key.
+                    </p>
+                    <div className="choice-card">
+                      <label className="choice-label">
+                        <input
+                          type="radio"
+                          name="setup-wait"
+                          value="none"
+                          data-testid={TEST_IDS.setupWaitNone}
+                          checked={waitChoice === STARTER_WAIT_NONE}
+                          onChange={() => onWaitChange?.(STARTER_WAIT_NONE)}
+                        />
+                        <span>
+                          <strong>No wait.</strong>{" "}
+                          {starterBase
+                            ? "New keys work right away, so a teammate can start today. If someone gets a bad key approved, it also works right away."
+                            : "Keys added later work as soon as they are enrolled."}
+                        </span>
+                      </label>
+                    </div>
+                    <div className="choice-card">
+                      <label className="choice-label">
+                        <input
+                          type="radio"
+                          name="setup-wait"
+                          value="24h"
+                          data-testid={TEST_IDS.setupWait24h}
+                          checked={waitChoice === STARTER_WAIT_24H}
+                          onChange={() => onWaitChange?.(STARTER_WAIT_24H)}
+                        />
+                        <span>
+                          <strong>24 hours.</strong>{" "}
+                          {starterBase
+                            ? "You get a day to notice and revoke a key nobody expected. New teammates can sign in but can't release or approve until the next day."
+                            : "Keys added later can sign in, but they can't approve or release until 24 hours after they are enrolled."}
+                        </span>
+                      </label>
+                    </div>
+                    <p className="hint">
+                      Changing this later affects only keys added after the change.
+                    </p>
+                  </fieldset>
+
+                  <div className="choice-card">
+                    <label className="choice-label">
+                      <input
+                        type="checkbox"
+                        data-testid={TEST_IDS.setupOwnPRs}
+                        checked={ownPRs}
+                        onChange={(event) => onOwnPRsChange?.(event.target.checked)}
+                      />
+                      <span>
+                        <strong>
+                          {starterBase
+                            ? "I work alone: let me release my own pull requests."
+                            : "Allow people to release their own pull requests."}
+                        </strong>
+                      </span>
+                    </label>
+                    <p className="hint">
+                      {starterBase ? (
+                        <>
+                          By default nobody can release a pull request they wrote. If you&apos;re
+                          the only person here, your own workflow edits will stay held until someone
+                          else joins. Turning this on means your key alone can release your own
+                          code.
+                        </>
+                      ) : (
+                        <>
+                          By default nobody can release a pull request they wrote. Turning this on
+                          allows PR authors, pushers and approvers to sign for their own pull
+                          requests; the policy&apos;s release rules still decide how many people
+                          must sign and who can.
+                        </>
+                      )}
+                    </p>
+                  </div>
+
+                  {starterChoices ? (
+                    <StarterSummary choices={starterChoices} testId={TEST_IDS.setupSummary} />
+                  ) : (
+                    <Callout tone="info">{SETUP_COPY.customRules}</Callout>
+                  )}
+
+                  {openChange ? (
+                    <Callout tone="info" title="A rules change is already open">
+                      <p>Continue the open change instead of making a second one.</p>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        data-testid={TEST_IDS.setupOpenChange}
+                        onClick={() => onOpenChange?.()}
+                        disabled={openChangePath === null}
+                      >
+                        Continue the open rules change
+                      </Button>
+                    </Callout>
+                  ) : null}
+
+                  <div className="form-actions">
+                    <Button
+                      type="button"
+                      variant="primary"
+                      data-testid={TEST_IDS.setupReviewSignButton}
+                      onClick={() => onReviewSign?.()}
+                      disabled={submitBusy || openChange !== null}
+                    >
+                      {submitBusy ? "Submitting…" : "Review and sign"}
+                    </Button>
+                  </div>
+                </Card>
+              ) : null}
+            </>
+          )}
+        </>
+      ) : null}
+
+      {policyState.kind === "loaded" && gatedRepo !== null ? (
+        <>
+          <Card title="Require the check on GitHub">
+            <p>
+              Connected repo: <strong>{gatedRepo}</strong>
+            </p>
+            {otherGatedRepos.length > 0 ? (
+              <Callout
+                tone="warning"
+                testId={TEST_IDS.setupEnforceScope}
+                title="Only the first gated repo is checked here"
+              >
+                <p>
+                  The policy also gates <strong>{otherGatedRepos.join(", ")}</strong>. This screen
+                  does not check whether the check is required and pinned on those repositories, so
+                  it does not show them as enforced.
+                </p>
+              </Callout>
+            ) : null}
+            <CopyField
+              label="Command to run on the server"
+              value={`mc enforce --org ${session.org} ${gatedRepo}`}
+              inputTestId={TEST_IDS.setupEnforceCommand}
+            />
+            <p className="hint">
+              Run this on the server. It only prints <code>gh api</code> commands, which a GitHub
+              admin then runs.
+            </p>
+            {admin ? (
+              <div className="enroll-actions">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  data-testid={TEST_IDS.setupEnforceCheckButton}
+                  onClick={() => onCheckEnforce?.(gatedRepo)}
+                  disabled={enforce.kind === "checking"}
+                >
+                  {enforce.kind === "checking" ? "Checking…" : "Check again"}
+                </Button>
+              </div>
+            ) : (
+              <Callout tone="info">{SETUP_COPY.readOnly}</Callout>
+            )}
+            <div data-testid={TEST_IDS.setupEnforceStatus}>
+              {enforce.kind === "checking" ? (
+                <p className="status-text" role="status">
+                  Checking GitHub…
+                </p>
+              ) : null}
+              {enforce.kind === "error" ? (
+                <>
+                  <Callout tone="warning">{SETUP_COPY.couldntCheck}</Callout>
+                  <ProblemBanner message={enforce.message} />
+                </>
+              ) : null}
+              {enforce.kind === "done" ? (
+                <>
+                  {enforce.state.kind === "done" ? (
+                    <Callout tone="good">{`${SETUP_COPY.done} (${gatedRepo})`}</Callout>
+                  ) : null}
+                  {enforce.state.kind === "not-enforcing" ? (
+                    <>
+                      <Callout tone="warning">{SETUP_COPY.notEnforcing}</Callout>
+                      <FindingList findings={enforce.state.findings} />
+                    </>
+                  ) : null}
+                  {enforce.state.kind === "couldnt-check" ? (
+                    <>
+                      <Callout tone="warning">{SETUP_COPY.couldntCheck}</Callout>
+                      <FindingList findings={enforce.state.findings} />
+                    </>
+                  ) : null}
+                  {enforce.state.kind === "cannot-enforce" ? (
+                    <Callout tone="bad" title={SETUP_COPY.cannotEnforce}>
+                      <p>{enforce.state.finding.evidence}</p>
+                      {enforce.state.finding.fix ? (
+                        <p>Fix: {enforce.state.finding.fix}</p>
+                      ) : null}
+                    </Callout>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+          </Card>
+        </>
+      ) : null}
+    </section>
+  );
+}
+
 export function SetupPage({
   client,
   session,
@@ -126,10 +608,7 @@ export function SetupPage({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [staleNotice, setStaleNotice] = useState<string | null>(null);
   const [enforce, setEnforce] = useState<EnforceState>({ kind: "idle" });
-
-  const policy = policyState.kind === "loaded" ? policyState.view : null;
-  const gatedRepo = firstGatedRepo(policy?.policy);
-  const checkDone = enforce.kind === "done" && enforce.state.kind === "done";
+  const repoCheckSeq = useRef(0);
 
   const checkEnforce = useCallback(
     async (repo: string) => {
@@ -204,11 +683,20 @@ export function SetupPage({
     void load();
   }, [load]);
 
+  const onRepoInputChange = (value: string) => {
+    repoCheckSeq.current += 1;
+    setRepoInput(value);
+    setRepoCheck({ kind: "idle" });
+    setContinueStep(false);
+  };
+
   const onCheckRepo = async () => {
-    if (!policy) {
+    if (policyState.kind !== "loaded") {
       return;
     }
     const repo = normalizeRepoInput(session.org, repoInput);
+    const seq = repoCheckSeq.current + 1;
+    repoCheckSeq.current = seq;
     setContinueStep(false);
     setSubmitError(null);
     if (!repo) {
@@ -216,26 +704,17 @@ export function SetupPage({
       return;
     }
     setRepoCheck({ kind: "checking" });
-    try {
-      const report = await runDoctorFlow(client, repo);
-      setRepoCheck({ kind: "done", repo, result: evaluateRepoDoctor(report, repo) });
-    } catch (error) {
-      if (error instanceof FlowError && error.status === 401) {
-        onUnauthorized();
-        return;
-      }
-      if (error instanceof FlowError && error.status === 400) {
-        setRepoCheck({ kind: "invalid", message: SETUP_COPY.repoNotReadable });
-        return;
-      }
-      setRepoCheck({
-        kind: "unavailable",
-        message: isGithubDown(error) ? SETUP_COPY.githubDown : errorMessage(error),
-      });
+    const result = await checkRepo(client, repo, {
+      isCurrent: () => repoCheckSeq.current === seq,
+      onUnauthorized,
+    });
+    if (result) {
+      setRepoCheck(result);
     }
   };
 
   const onReviewSign = async () => {
+    const policy = policyState.kind === "loaded" ? policyState.view : null;
     if (!policy || repoCheck.kind !== "done" || !repoCheck.result.canContinue || !admin) {
       return;
     }
@@ -259,6 +738,7 @@ export function SetupPage({
     }
     if (outcome.kind === "stale") {
       setStaleNotice(SETUP_COPY.stale);
+      repoCheckSeq.current += 1;
       setRepoCheck({ kind: "idle" });
       setContinueStep(false);
       await load();
@@ -271,342 +751,36 @@ export function SetupPage({
     );
   };
 
-  const choices = useMemo(
-    () => ({
-      repo: repoCheck.kind === "done" ? repoCheck.repo : "",
-      wait: waitChoice,
-      ownPRs,
-    }),
-    [ownPRs, repoCheck, waitChoice],
-  );
-
-  const steps = setupSteps({ signedIn: true, hasRepo: gatedRepo !== null, checkDone });
   const openChangePath = openChange
     ? resolveApproveUrl(openChange.approve_url, proposalPath(openChange.proposal_id))
     : null;
 
-  const findings =
-    repoCheck.kind === "done"
-      ? findingsForRepo(
-          { schema: "mc-doctor-report-v1", findings: repoCheck.result.findings },
-          repoCheck.repo,
-        ).filter((finding) => finding.status !== "ok")
-      : [];
-
   return (
-    <section className="screen setup-screen" data-testid={TEST_IDS.setup} aria-labelledby="setup-title">
-      <header className="page-header">
-        <div className="page-header-text">
-          <h2 id="setup-title">Set up your gate</h2>
-          <p>Five steps to protect your organization&apos;s pull requests.</p>
-        </div>
-      </header>
-      <div data-testid={TEST_IDS.setupSteps}>
-        <Stepper steps={steps} />
-      </div>
-
-      {policyState.kind === "loading" ? (
-        <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
-          Loading the current policy…
-        </p>
-      ) : null}
-      {policyState.kind === "error" ? <ProblemBanner message={policyState.message} /> : null}
-      {policyState.kind === "empty" ? (
-        <Card>
-          <p>No policy is configured yet.</p>
-        </Card>
-      ) : null}
-
-      {policyState.kind === "loaded" && gatedRepo === null ? (
-        <>
-          {!admin ? (
-            <Callout tone="info">{SETUP_COPY.readOnly}</Callout>
-          ) : (
-            <>
-              <Card title="Connect a repo">
-                <p>
-                  Type a repository in <strong>{session.org}</strong>. We&apos;ll check that the
-                  Merge Checkers App can read it.
-                </p>
-                <form
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void onCheckRepo();
-                  }}
-                >
-                  <div className="form-field setup-repo-field">
-                    <label htmlFor="setup-repo" className="field-label">
-                      Repository
-                    </label>
-                    <div className="setup-repo-row">
-                      <span className="setup-repo-org">{session.org}/</span>
-                      <input
-                        id="setup-repo"
-                        type="text"
-                        autoComplete="off"
-                        spellCheck={false}
-                        placeholder="storefront"
-                        data-testid={TEST_IDS.setupRepoInput}
-                        value={repoInput}
-                        onChange={(event) => {
-                          setRepoInput(event.target.value);
-                          setRepoCheck({ kind: "idle" });
-                          setContinueStep(false);
-                        }}
-                      />
-                    </div>
-                  </div>
-                  <div className="enroll-actions">
-                    <Button
-                      type="submit"
-                      variant="secondary"
-                      data-testid={TEST_IDS.setupRepoCheckButton}
-                      disabled={repoCheck.kind === "checking"}
-                    >
-                      {repoCheck.kind === "checking" ? "Checking…" : "Check repo"}
-                    </Button>
-                  </div>
-                </form>
-
-                {repoCheck.kind === "invalid" ? (
-                  <ProblemBanner message={repoCheck.message} />
-                ) : null}
-                {repoCheck.kind === "unavailable" ? (
-                  <>
-                    <ProblemBanner message={repoCheck.message} />
-                    <p
-                      className="warning-banner"
-                      role="status"
-                      data-testid={TEST_IDS.setupRepoUnknown}
-                    >
-                      {SETUP_COPY.couldntCheck}
-                    </p>
-                  </>
-                ) : null}
-                {repoCheck.kind === "done" ? (
-                  <div data-testid={TEST_IDS.setupRepoResults}>
-                    {repoCheck.result.status === "ok" ? (
-                      <Callout tone="good">
-                        The App can read <strong>{repoCheck.repo}</strong>.
-                      </Callout>
-                    ) : null}
-                    {repoCheck.result.status === "not-readable" ? (
-                      <Callout tone="bad" title={SETUP_COPY.repoNotReadable}>
-                        {repoCheck.result.appFinding?.evidence ?? ""}
-                      </Callout>
-                    ) : null}
-                    {repoCheck.result.status === "couldnt-check" ? (
-                      <p
-                        className="warning-banner"
-                        role="status"
-                        data-testid={TEST_IDS.setupRepoUnknown}
-                      >
-                        {SETUP_COPY.couldntCheck}
-                      </p>
-                    ) : null}
-                    <FindingList findings={findings} />
-                  </div>
-                ) : null}
-
-                <div className="form-actions">
-                  <Button
-                    type="button"
-                    variant="primary"
-                    data-testid={TEST_IDS.setupContinueButton}
-                    onClick={() => setContinueStep(true)}
-                    disabled={
-                      repoCheck.kind !== "done" || !repoCheck.result.canContinue
-                    }
-                  >
-                    Continue
-                  </Button>
-                </div>
-              </Card>
-
-              {continueStep && repoCheck.kind === "done" && repoCheck.result.canContinue ? (
-                <Card title="Choose how the starter rules work">
-                  {staleNotice ? (
-                    <Callout tone="warning" role="status">
-                      {staleNotice}
-                    </Callout>
-                  ) : null}
-                  <ProblemBanner message={submitError} />
-                  <fieldset className="choice-group">
-                    <legend>
-                      How long should new keys wait before they can release or approve changes?
-                    </legend>
-                    <p>
-                      Your first key works now. This applies to every key added later, including
-                      your own second key.
-                    </p>
-                    <div className="choice-card">
-                      <label className="choice-label">
-                        <input
-                          type="radio"
-                          name="setup-wait"
-                          value="none"
-                          data-testid={TEST_IDS.setupWaitNone}
-                          checked={waitChoice === STARTER_WAIT_NONE}
-                          onChange={() => setWaitChoice(STARTER_WAIT_NONE)}
-                        />
-                        <span>
-                          <strong>No wait.</strong> New keys work right away, so a teammate can start
-                          today. If someone gets a bad key approved, it also works right away.
-                        </span>
-                      </label>
-                    </div>
-                    <div className="choice-card">
-                      <label className="choice-label">
-                        <input
-                          type="radio"
-                          name="setup-wait"
-                          value="24h"
-                          data-testid={TEST_IDS.setupWait24h}
-                          checked={waitChoice === STARTER_WAIT_24H}
-                          onChange={() => setWaitChoice(STARTER_WAIT_24H)}
-                        />
-                        <span>
-                          <strong>24 hours.</strong> You get a day to notice and revoke a key nobody
-                          expected. New teammates can sign in but can&apos;t release or approve until
-                          the next day.
-                        </span>
-                      </label>
-                    </div>
-                    <p className="hint">
-                      Changing this later affects only keys added after the change.
-                    </p>
-                  </fieldset>
-
-                  <div className="choice-card">
-                    <label className="choice-label">
-                      <input
-                        type="checkbox"
-                        data-testid={TEST_IDS.setupOwnPRs}
-                        checked={ownPRs}
-                        onChange={(event) => setOwnPRs(event.target.checked)}
-                      />
-                      <span>
-                        <strong>I work alone: let me release my own pull requests.</strong>
-                      </span>
-                    </label>
-                    <p className="hint">
-                      By default nobody can release a pull request they wrote. If you&apos;re the only
-                      person here, your own workflow edits will stay held until someone else joins.
-                      Turning this on means your key alone can release your own code.
-                    </p>
-                  </div>
-
-                  <StarterSummary choices={choices} testId={TEST_IDS.setupSummary} />
-
-                  {openChange ? (
-                    <Callout tone="info" title="A rules change is already open">
-                      <p>Continue the open change instead of making a second one.</p>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        data-testid={TEST_IDS.setupOpenChange}
-                        onClick={() => {
-                          if (openChangePath) {
-                            navigate(openChangePath);
-                          }
-                        }}
-                      >
-                        Continue the open rules change
-                      </Button>
-                    </Callout>
-                  ) : null}
-
-                  <div className="form-actions">
-                    <Button
-                      type="button"
-                      variant="primary"
-                      data-testid={TEST_IDS.setupReviewSignButton}
-                      onClick={() => void onReviewSign()}
-                      disabled={submitBusy || openChange !== null}
-                    >
-                      {submitBusy ? "Submitting…" : "Review and sign"}
-                    </Button>
-                  </div>
-                </Card>
-              ) : null}
-            </>
-          )}
-        </>
-      ) : null}
-
-      {policyState.kind === "loaded" && gatedRepo !== null ? (
-        <>
-          <Card title="Require the check on GitHub">
-            <p>
-              Connected repo: <strong>{gatedRepo}</strong>
-            </p>
-            <CopyField
-              label="Command to run on the server"
-              value={`mc enforce --org ${session.org} ${gatedRepo}`}
-              inputTestId={TEST_IDS.setupEnforceCommand}
-            />
-            <p className="hint">
-              Run this on the server. It only prints <code>gh api</code> commands, which a GitHub
-              admin then runs.
-            </p>
-            {admin ? (
-              <div className="enroll-actions">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  data-testid={TEST_IDS.setupEnforceCheckButton}
-                  onClick={() => void checkEnforce(gatedRepo)}
-                  disabled={enforce.kind === "checking"}
-                >
-                  {enforce.kind === "checking" ? "Checking…" : "Check again"}
-                </Button>
-              </div>
-            ) : (
-              <Callout tone="info">{SETUP_COPY.readOnly}</Callout>
-            )}
-            <div data-testid={TEST_IDS.setupEnforceStatus}>
-              {enforce.kind === "checking" ? (
-                <p className="status-text" role="status">
-                  Checking GitHub…
-                </p>
-              ) : null}
-              {enforce.kind === "error" ? (
-                <>
-                  <Callout tone="warning">{SETUP_COPY.couldntCheck}</Callout>
-                  <ProblemBanner message={enforce.message} />
-                </>
-              ) : null}
-              {enforce.kind === "done" ? (
-                <>
-                  {enforce.state.kind === "done" ? (
-                    <Callout tone="good">{SETUP_COPY.done}</Callout>
-                  ) : null}
-                  {enforce.state.kind === "not-enforcing" ? (
-                    <>
-                      <Callout tone="warning">{SETUP_COPY.notEnforcing}</Callout>
-                      <FindingList findings={enforce.state.findings} />
-                    </>
-                  ) : null}
-                  {enforce.state.kind === "couldnt-check" ? (
-                    <>
-                      <Callout tone="warning">{SETUP_COPY.couldntCheck}</Callout>
-                      <FindingList findings={enforce.state.findings} />
-                    </>
-                  ) : null}
-                  {enforce.state.kind === "cannot-enforce" ? (
-                    <Callout tone="bad" title={SETUP_COPY.cannotEnforce}>
-                      <p>{enforce.state.finding.evidence}</p>
-                      {enforce.state.finding.fix ? (
-                        <p>Fix: {enforce.state.finding.fix}</p>
-                      ) : null}
-                    </Callout>
-                  ) : null}
-                </>
-              ) : null}
-            </div>
-          </Card>
-        </>
-      ) : null}
-    </section>
+    <SetupScreen
+      session={session}
+      policyState={policyState}
+      openChange={openChange}
+      repoInput={repoInput}
+      repoCheck={repoCheck}
+      continueStep={continueStep}
+      waitChoice={waitChoice}
+      ownPRs={ownPRs}
+      submitBusy={submitBusy}
+      submitError={submitError}
+      staleNotice={staleNotice}
+      enforce={enforce}
+      onRepoInputChange={onRepoInputChange}
+      onCheckRepo={() => void onCheckRepo()}
+      onContinue={() => setContinueStep(true)}
+      onWaitChange={setWaitChoice}
+      onOwnPRsChange={setOwnPRs}
+      onReviewSign={() => void onReviewSign()}
+      onOpenChange={() => {
+        if (openChangePath) {
+          navigate(openChangePath);
+        }
+      }}
+      onCheckEnforce={(repo) => void checkEnforce(repo)}
+    />
   );
 }

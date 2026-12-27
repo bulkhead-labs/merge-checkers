@@ -85,6 +85,7 @@ export function parseSetupCodeFromHash(hash: string): string | null {
 export type EnrollmentFragment =
   | { kind: "none" }
   | { kind: "setup-code"; code: string }
+  | { kind: "invite-token"; token: string }
   | { kind: "invalid" };
 
 /**
@@ -99,6 +100,11 @@ export function classifyEnrollmentFragment(hash: string): EnrollmentFragment {
     const code = parseSetupCodeFromHash(hash);
     if (code) {
       return { kind: "setup-code", code };
+    }
+  } else {
+    const token = parseInviteTokenFromHash(hash);
+    if (token) {
+      return { kind: "invite-token", token };
     }
   }
   return { kind: "invalid" };

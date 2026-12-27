@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { EnrollmentInvite, Proposal } from "../api/client";
+import type { EnrollmentInvite, PolicyDocument, Proposal } from "../api/client";
 import { FlowError } from "../auth/flows";
+import { buildStarterPolicy } from "../policy/setup";
 import { TEST_IDS } from "../testids";
 import {
   classifyProposalApprovalFailure,
@@ -1551,5 +1552,113 @@ describe("S-195-10 policy diff on the proposal approval screen", () => {
   it("keeps formatChangeDelay(undefined) as Default (0s / no delay)", async () => {
     const { formatChangeDelay } = await import("./Policy");
     expect(formatChangeDelay(undefined)).toBe("Default (0s / no delay)");
+  });
+});
+
+describe("starter summary only when every sentence is true for the reader", () => {
+  const starterBase = (): PolicyDocument => ({
+    checks: [
+      { id: "ci-workflow-edits", mode: "required", weight: 1, class_weights: null },
+    ],
+    thresholds: {
+      ordinary: { hold: 1, pass: 1 },
+      sensitive: { hold: 1, pass: 1 },
+      privileged: { hold: 1, pass: 1 },
+    },
+    release: {
+      required: 1,
+      approvers: [PERSON_ID],
+      allow_initiators: false,
+      allow_synced_passkeys: true,
+      aaguids: null,
+    },
+    class_paths: { privileged: [".github/workflows"] },
+    repos: [],
+    governance: { admins: [PERSON_ID], admin_quorum: 1 },
+  });
+
+  function renderStarter(base: PolicyDocument, session = SESSION, status: Proposal["status"] = "pending") {
+    const proposed = buildStarterPolicy(base, {
+      repo: "acme/storefront",
+      wait: 0,
+      ownPRs: false,
+    });
+    const item = proposal({
+      action: policyChangeAction({ policy_hash: POLICY_HASH }),
+      status,
+      base_policy_hash: BASE_HASH,
+    });
+    return renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: item }}
+        session={session}
+        policyState={{
+          kind: "loaded",
+          policy: {
+            base_policy_hash: BASE_HASH,
+            policy_hash: POLICY_HASH,
+            base,
+            proposed,
+          },
+        }}
+        onApprove={() => undefined}
+      />,
+    );
+  }
+
+  it("shows the summary and Next link for a real starter policy the reader signs", () => {
+    const html = renderStarter(starterBase());
+    expect(html).toContain(`data-testid="${TEST_IDS.proposalStarterSummary}"`);
+    expect(html).toContain("Repo: acme/storefront");
+    expect(html).toContain("Workflow edits need a person to release them.");
+    expect(html).toContain("People needed to release a pull request: 1 (you).");
+    expect(html).not.toContain("Next: require the check on GitHub");
+
+    const applied = renderStarter(starterBase(), SESSION, "applied");
+    expect(applied).toContain(`data-testid="${TEST_IDS.proposalStarterSummary}"`);
+    expect(applied).toContain("Next: require the check on GitHub");
+  });
+
+  it("omits the summary when the base is not a starter policy or the reader is not its approver", () => {
+    const requiredTwo = starterBase();
+    requiredTwo.release.required = 2;
+    requiredTwo.release.approvers = [PERSON_ID, OTHER_PERSON_ID];
+
+    const existingRepo = starterBase();
+    existingRepo.repos = ["acme/existing"];
+
+    const noWorkflowCheck = starterBase();
+    noWorkflowCheck.checks = [
+      {
+        id: "review",
+        mode: "required",
+        weight: 1,
+        class_weights: null,
+        kind: "rule",
+        rule: { type: "protected_paths", classes: ["sensitive"] },
+      },
+    ];
+    noWorkflowCheck.class_paths = { sensitive: ["docs"] };
+
+    const otherSession = {
+      ...SESSION,
+      person: { ...SESSION.person, person_id: OTHER_PERSON_ID, github_login: "bob" },
+    };
+    const cases: Array<{ name: string; base: PolicyDocument; session: typeof SESSION }> = [
+      { name: "required 2", base: requiredTwo, session: SESSION },
+      { name: "different approver", base: starterBase(), session: otherSession },
+      { name: "existing repo", base: existingRepo, session: SESSION },
+      { name: "no workflow check", base: noWorkflowCheck, session: SESSION },
+    ];
+    for (const tc of cases) {
+      for (const status of ["pending", "applied"] as const) {
+        const html = renderStarter(tc.base, tc.session, status);
+        expect(html, `${tc.name} ${status}`).not.toContain(
+          `data-testid="${TEST_IDS.proposalStarterSummary}"`,
+        );
+        expect(html, `${tc.name} ${status}`).not.toContain("Next: require the check on GitHub");
+        expect(html, `${tc.name} ${status}`).not.toContain("People needed to release a pull request");
+      }
+    }
   });
 });

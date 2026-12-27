@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import App, { shellLocked } from "./App";
+import App, { homeRouteKind, needsSetupStatus, shellLocked } from "./App";
 
 describe("S-51-4 scaffold shell", () => {
   it("renders the minimal shell without inline styles", () => {
@@ -185,6 +185,22 @@ describe("S-59-1 app shell and public/protected routing", () => {
   it("guards shell route and sign-out changes while an invite is in flight", () => {
     expect(shellLocked(true)).toBe(true);
     expect(shellLocked(false)).toBe(false);
+  });
+
+  it("fetches setup status for create-organization while signed in and never leaves / stuck on Redirecting", () => {
+    expect(needsSetupStatus("create-organization", false, false)).toBe(true);
+    expect(needsSetupStatus("create-organization", false, true)).toBe(true);
+    expect(needsSetupStatus("home", false, false)).toBe(true);
+    expect(needsSetupStatus("home", false, true)).toBe(false);
+    expect(needsSetupStatus("keys", true, false)).toBe(true);
+    expect(needsSetupStatus("keys", true, true)).toBe(false);
+
+    expect(homeRouteKind("error", false, false)).toBe("session-error");
+    expect(homeRouteKind("error", false, true)).toBe("session-error");
+    expect(homeRouteKind("ready", false, true)).toBe("create-organization");
+    expect(homeRouteKind("ready", false, false)).toBe("sign-in");
+    expect(homeRouteKind("ready", true, false)).toBe("redirecting");
+    expect(homeRouteKind("loading", true, false)).toBe("redirecting");
   });
 
   it("never renders the invite token from the fragment or attributes", () => {
