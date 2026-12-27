@@ -338,21 +338,19 @@ export async function approveProposal(
   await page.goto(appOrigin() + proposal.approve_url, {
     waitUntil: "domcontentloaded",
   });
+  const signInButton = page.getByTestId("sign-in-button");
+  const signedInUser = page.getByTestId("signed-in-user");
+  // Wait for either the sign-in button or the signed-in shell, then branch, so
+  // a slow session boot can never be mistaken for "already signed in" (#252).
+  await expect(signInButton.or(signedInUser).first()).toBeVisible({
+    timeout: 15_000,
+  });
   if (options.fromSignedOut) {
-    await expect(page.getByTestId("sign-in-button")).toBeVisible({
-      timeout: 15_000,
-    });
+    await expect(signInButton).toBeVisible({ timeout: 15_000 });
   }
-  if (
-    await page
-      .getByTestId("sign-in-button")
-      .isVisible()
-      .catch(() => false)
-  ) {
-    await page.getByTestId("sign-in-button").click();
-    await expect(page.getByTestId("signed-in-user")).toBeVisible({
-      timeout: 15_000,
-    });
+  if (await signInButton.isVisible().catch(() => false)) {
+    await signInButton.click();
+    await expect(signedInUser).toBeVisible({ timeout: 15_000 });
     expect(new URL(page.url()).pathname).toBe(proposal.approve_url);
   }
   await expect(page.getByTestId("proposal")).toBeVisible({ timeout: 15_000 });
@@ -452,13 +450,11 @@ export async function startRelease(
     'section[aria-labelledby="release-action-title"]',
   );
   const fieldRows = await readFieldRows(actionSection);
-  const digest = fieldRows["Digest"] ?? "";
+  const digest = (await page.getByTestId("release-digest").innerText()).trim();
   expect(digest).toMatch(/^[A-Za-z0-9_-]{43}$/);
   expect(fieldRows["Created"]).toBeTruthy();
   expect(fieldRows["Expires"]).toBeTruthy();
-  const displayEl = page.locator(
-    'section[aria-labelledby="release-display-title"] pre',
-  );
+  const displayEl = page.getByTestId("release-display");
   await expect(displayEl).toBeVisible({ timeout: 15_000 });
   const display = await displayEl.evaluate((el) => el.textContent ?? "");
   expect(display).toContain("Release held decision for one commit only.");

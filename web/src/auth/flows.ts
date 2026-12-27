@@ -280,7 +280,10 @@ function baseMessage(error: unknown): { message: string; status?: number; code?:
       code: error.code,
     };
   }
-  if (error instanceof WebAuthnError || error instanceof ApiError || error instanceof FlowError) {
+  if (error instanceof WebAuthnError) {
+    return { message: error.message, code: `webauthn_${error.code}` };
+  }
+  if (error instanceof ApiError || error instanceof FlowError) {
     return { message: error.message, status: "status" in error ? error.status : undefined };
   }
   if (error instanceof Error) {
@@ -303,6 +306,65 @@ export function toFlowError(
 
 export function errorMessage(error: unknown, secret?: string | null): string {
   return redact(baseMessage(error).message, secret);
+}
+
+export type SigningFailureKind =
+  | "unauthorized"
+  | "cancelled"
+  | "key_error"
+  | "refused"
+  | "conflict"
+  | "invalid_state"
+  | "unconfirmed"
+  | "error";
+
+export interface SigningFailure {
+  kind: SigningFailureKind;
+  message: string;
+  status?: number;
+}
+
+/**
+ * Shared failure copy for a signing attempt. Cancelled/timed-out key prompts
+ * say nothing was signed; a network failure or 5xx after the prompt says the
+ * signature could not be confirmed and never claims nothing was signed.
+ */
+export function signingFailure(error: unknown): SigningFailure {
+  const flow = toFlowError(error, "Signing failed. Try again.");
+  const status = flow.status;
+  const code = flow.code;
+  if (status === 401) {
+    return { kind: "unauthorized", message: flow.message, status, };
+  }
+  if (code === "webauthn_cancelled") {
+    return {
+      kind: "cancelled",
+      message:
+        "Nothing was signed. The key prompt was cancelled or timed out. Try again when you're ready.",
+      status,
+    };
+  }
+  if (code?.startsWith("webauthn_")) {
+    return { kind: "key_error", message: `Nothing was signed. ${flow.message}`, status };
+  }
+  if (status === 403) {
+    return { kind: "refused", message: flow.message, status };
+  }
+  if (status === 409) {
+    return {
+      kind: code === "conflict" ? "conflict" : "invalid_state",
+      message: flow.message,
+      status,
+    };
+  }
+  if (status === undefined || status === 0 || status >= 500) {
+    return {
+      kind: "unconfirmed",
+      message: "We couldn't confirm that your signature arrived. The latest state is shown.",
+      status,
+    };
+  }
+  return { kind: "error", message: flow.message, status };
 }
 
 export interface FlowDeps {
@@ -486,6 +548,33 @@ export async function loadPRsPage(client: ApiClient, cursor?: string): Promise<P
   }
 }
 
+/** Reads the current event log head seq with after=0&limit=1. */
+export async function loadEventHead(client: ApiClient): Promise<number> {
+  try {
+    const page = await client.get("/events", { query: { after: 0, limit: 1 } });
+    return typeof page.head === "number" && Number.isFinite(page.head) && page.head >= 0
+      ? page.head
+      : 0;
+  } catch (error) {
+    throw toFlowError(error, "Could not read the event log.");
+  }
+}
+
+/** Plain error copy for a failed gate load, with the unhealthy/offline states. */
+export function gateErrorMessage(error: unknown): string {
+  const flow = toFlowError(error, "The gate had an error.");
+  if (flow.code === "chain_invalid") {
+    return "The gate's event log failed its check. Don't release anything until an admin has looked at it.";
+  }
+  if (flow.status === undefined || flow.status === 0) {
+    return "Can't reach the gate.";
+  }
+  if (flow.status >= 500) {
+    return "The gate had an error.";
+  }
+  return errorMessage(error);
+}
+
 export interface EventsPageResult {
   events: EventRecord[];
   nextAfter: number;
@@ -527,6 +616,45 @@ export async function loadHoldsPage(client: ApiClient, cursor?: string): Promise
   } catch (error) {
     throw toFlowError(error, "Could not load pull requests that need a release.");
   }
+}
+
+/** Reloads the pages a list already showed (up to 4) for a quiet live refresh. */
+export async function loadHoldsPages(
+  client: ApiClient,
+  pages: number,
+): Promise<HoldsPageResult> {
+  let items: PRSummary[] = [];
+  let cursor: string | undefined;
+  let nextCursor: string | null = null;
+  const count = Math.max(1, Math.min(pages, 4));
+  for (let i = 0; i < count; i++) {
+    const page = await loadHoldsPage(client, cursor);
+    items = items.concat(page.items);
+    nextCursor = page.nextCursor;
+    if (!nextCursor) {
+      break;
+    }
+    cursor = nextCursor;
+  }
+  return { items, nextCursor };
+}
+
+/** Same as loadHoldsPages for the full /prs list. */
+export async function loadPRsPages(client: ApiClient, pages: number): Promise<PRsPageResult> {
+  let items: PRSummary[] = [];
+  let cursor: string | undefined;
+  let nextCursor: string | null = null;
+  const count = Math.max(1, Math.min(pages, 4));
+  for (let i = 0; i < count; i++) {
+    const page = await loadPRsPage(client, cursor);
+    items = items.concat(page.items);
+    nextCursor = page.nextCursor;
+    if (!nextCursor) {
+      break;
+    }
+    cursor = nextCursor;
+  }
+  return { items, nextCursor };
 }
 
 /** Loads the current verified policy; a 404 means the org has no policy yet. */
@@ -618,6 +746,37 @@ export async function loadPeopleNames(client: ApiClient): Promise<Record<string,
 export interface PRDetailContentResult {
   detail: PRDetail;
   content: PRContent | null;
+}
+
+/** Loads only getPR for a pull request (quiet live refresh). */
+export async function loadPRDetail(
+  client: ApiClient,
+  params: { owner: string; repo: string; number: number },
+): Promise<PRDetail> {
+  try {
+    return await client.get("/prs/{owner}/{repo}/{number}", {
+      params: { owner: params.owner, repo: params.repo, number: params.number },
+    });
+  } catch (error) {
+    throw toFlowError(error, "Could not load this pull request.");
+  }
+}
+
+/** Loads only getPRContent; a 404 content is "no recorded input". */
+export async function loadPRContent(
+  client: ApiClient,
+  params: { owner: string; repo: string; number: number },
+): Promise<PRContent | null> {
+  try {
+    return await client.get("/prs/{owner}/{repo}/{number}/content", {
+      params: { owner: params.owner, repo: params.repo, number: params.number },
+    });
+  } catch (error) {
+    if (error instanceof ProblemError && error.status === 404) {
+      return null;
+    }
+    throw toFlowError(error, "Could not load this pull request.");
+  }
 }
 
 /** Loads getPR and getPRContent in parallel; a 404 content is "no recorded input". */

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import type {
   ApiClient,
   EnrollmentInvite,
@@ -15,19 +15,27 @@ import {
   createEnrollInviteFlow,
   errorMessage,
   FlowError,
+  gateErrorMessage,
+  loadPeopleNames,
   loadProposal,
   loadProposalPolicy,
+  signingFailure,
   type StorageLike,
 } from "../auth/flows";
 import type { WebAuthnClient } from "../auth/webauthn";
+import { Details } from "../components/Details";
 import { FieldList } from "../components/FieldList";
 import { Link } from "../components/Link";
+import { LiveStatus } from "../components/LiveStatus";
 import { ProblemBanner } from "../components/ProblemBanner";
+import { SignPanel } from "../components/SignPanel";
 import { StarterSummary } from "../components/StarterSummary";
 import { StatusBadge } from "../components/StatusBadge";
 import { TextBlock } from "../components/TextBlock";
 import { matchStarterChange } from "../policy/setup";
+import { personName } from "../lib/prwords";
 import { textHasHiddenCharacters } from "../lib/text";
+import { createRefreshGate, useEvents } from "../lib/useEvents";
 import { TEST_IDS } from "../testids";
 import { formatTimestamp } from "./Keys";
 import { formatExpiresUnix } from "./ReleaseRequest";
@@ -691,9 +699,11 @@ function PolicyChangeDetails({
 export interface ProposalScreenProps {
   view: ProposalView;
   session: Session;
+  names?: Record<string, string> | null;
   busy?: boolean;
   error?: string | null;
   notice?: string | null;
+  changed?: boolean;
   inviteState?: ProposalInviteState;
   policyState?: ProposalPolicyState;
   onApprove?: () => void;
@@ -702,14 +712,17 @@ export interface ProposalScreenProps {
   onRetry?: () => void;
   onRefresh?: () => void;
   onSignOut?: () => void;
+  liveSlot?: ReactNode;
 }
 
 export function ProposalScreen({
   view,
   session,
+  names = null,
   busy = false,
   error = null,
   notice = null,
+  changed = false,
   inviteState = { kind: "idle" },
   policyState = { kind: "idle" },
   onApprove,
@@ -718,6 +731,7 @@ export function ProposalScreen({
   onRetry,
   onRefresh,
   onSignOut,
+  liveSlot,
 }: ProposalScreenProps) {
   const refreshLocked = busy || proposalInviteBusy(inviteState);
   return (
@@ -729,20 +743,20 @@ export function ProposalScreen({
       <div className="screen-heading">
         <div>
           <h2 id="proposal-title">Proposal approval</h2>
-          {view.kind === "loaded" ? (
-            <p className="hint mono break-all">{view.proposal.proposal_id}</p>
+        </div>
+        <div className="screen-actions">
+          {liveSlot}
+          {onRefresh ? (
+            <button
+              type="button"
+              className="button button-secondary"
+              onClick={onRefresh}
+              disabled={refreshLocked}
+            >
+              Refresh
+            </button>
           ) : null}
         </div>
-        {onRefresh ? (
-          <button
-            type="button"
-            className="button-secondary"
-            onClick={onRefresh}
-            disabled={refreshLocked}
-          >
-            Refresh
-          </button>
-        ) : null}
       </div>
 
       {view.kind === "loading" ? (
@@ -756,9 +770,11 @@ export function ProposalScreen({
         <LoadedProposal
           proposal={view.proposal}
           session={session}
+          names={names}
           busy={busy}
           error={error}
           notice={notice}
+          changed={changed}
           inviteState={inviteState}
           policyState={policyState}
           onApprove={onApprove}
@@ -775,9 +791,11 @@ export function ProposalScreen({
 function LoadedProposal({
   proposal,
   session,
+  names,
   busy,
   error,
   notice,
+  changed,
   inviteState,
   policyState,
   onApprove,
@@ -788,9 +806,11 @@ function LoadedProposal({
 }: {
   proposal: Proposal;
   session: Session;
+  names: Record<string, string> | null;
   busy: boolean;
   error: string | null;
   notice: string | null;
+  changed: boolean;
   inviteState: ProposalInviteState;
   policyState: ProposalPolicyState;
   onApprove?: () => void;
@@ -838,287 +858,327 @@ function LoadedProposal({
     0,
     proposal.quorum.required_people - proposal.quorum.approved_people,
   );
-  return (
+  const quorum = (
     <>
-      <div className="release-status-row">
-        <StatusBadge status={proposal.status} />
-        <span>
-          Action type: <span className="mono">{actionType}</span>
-        </span>
+      <div className="quorum-panel" data-testid={TEST_IDS.proposalQuorum}>
+        <strong>
+          {proposal.quorum.approved_people} / {proposal.quorum.required_people}
+        </strong>{" "}
+        people approved · {proposal.quorum.satisfied ? "satisfied" : "not yet satisfied"}
       </div>
+      <p className="hint">If you started this change, your approval counts.</p>
+    </>
+  );
+
+  const signers =
+    proposal.approvals.length === 0 ? (
+      <p className="status-text">No approvals recorded yet.</p>
+    ) : (
+      <div className="table-wrap">
+        <table className="data-table approvals-table">
+          <thead>
+            <tr>
+              <th scope="col">Person</th>
+              <th scope="col">Signed at</th>
+            </tr>
+          </thead>
+          <tbody>
+            {proposal.approvals.map((approval) => (
+              <tr key={`${approval.person_id}-${approval.credential_id}-${approval.seq}`}>
+                <td>{personName(approval.person_id, names, session.person.person_id)}</td>
+                <td>{formatTimestamp(approval.signed_at)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+
+  const callouts = (
+    <>
+      {changed ? (
+        <div className="warning-banner" role="status" data-testid="proposal-changed">
+          This request changed. Reload the page before signing.
+        </div>
+      ) : null}
       <ProblemBanner message={error} />
       {notice ? (
         <div className="success-panel" role="status" data-testid={TEST_IDS.statusBanner}>
           {notice}
         </div>
       ) : null}
-
-      <PolicyChangeDetails proposal={proposal} policyState={policyState} />
-
-      <section className="detail-section" aria-labelledby="proposal-action-title">
-        <h3 id="proposal-action-title">Exact signed action fields</h3>
-        <div className="table-wrap">
-          <table className="data-table action-fields">
-            <thead>
-              <tr>
-                <th scope="col">Field</th>
-                <th scope="col">Value</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr key={row.label}>
-                  <th scope="row">{row.label}</th>
-                  <td className={row.mono ? "mono break-all" : undefined}>{row.value}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {includesFirstKey ? (
-          <p className="hint">Includes first key: yes, one invite link.</p>
-        ) : null}
-        <TextBlock text={actionJson} label="Exact signed action (JSON)" className="action-json" />
-        <FieldList
-          fields={[
-            {
-              label: "Digest",
-              value: proposal.digest,
-              mono: true,
-              testId: TEST_IDS.proposalDigest,
-            },
-            { label: "Created (UTC)", value: formatTimestamp(proposal.created_at) },
-            { label: "Applies at (UTC)", value: formatTimestamp(proposal.applies_at) },
-            { label: "Expires at (UTC)", value: formatTimestamp(proposal.expires_at) },
-          ]}
-        />
-      </section>
-
-      <section className="detail-section" aria-labelledby="proposal-display-title">
-        <h3 id="proposal-display-title">Display text</h3>
-        <TextBlock
-          text={proposal.display}
-          label="What you are signing"
-          testId={TEST_IDS.proposalDisplay}
-        />
-        <p className="hint">
-          This is the server's plain-text display of the exact change. Policy changes are never rendered as HTML
-          here; check the exact signed action fields and digest before approving.
+      {delayNote ? (
+        <p className="warning-banner" role="status">
+          {delayNote}
         </p>
-      </section>
-
-      <section className="detail-section" aria-labelledby="proposal-quorum-title">
-        <h3 id="proposal-quorum-title">Quorum and approvals</h3>
-        <div className="quorum-panel" data-testid={TEST_IDS.proposalQuorum}>
-          <strong>
-            {proposal.quorum.approved_people} / {proposal.quorum.required_people}
-          </strong>{" "}
-          people approved · {proposal.quorum.satisfied ? "satisfied" : "not yet satisfied"}
+      ) : null}
+      {proposal.status === "applied" ? (
+        <div className="success-panel">Proposal applied.</div>
+      ) : null}
+      {proposal.status === "expired" ? (
+        <p className="status-text">This proposal expired before quorum was reached.</p>
+      ) : null}
+      {proposal.status === "superseded" ? (
+        <p className="status-text">This proposal was superseded by a newer policy or change.</p>
+      ) : null}
+      {proposal.status === "approved" ? (
+        <p className="status-text">
+          Quorum is met; this proposal will apply automatically at the delay time above.
+        </p>
+      ) : null}
+      {proposal.status === "pending" ? (
+        <p className="hint">
+          {remaining === 0
+            ? "Waiting for admin approvals."
+            : `Waiting for ${remaining} more admin approval${remaining === 1 ? "" : "s"}.`}
+        </p>
+      ) : null}
+      {proposal.status === "pending" && approveBlock ? (
+        <p
+          className="warning-banner"
+          role="status"
+          data-testid={TEST_IDS.proposalApproveBlocked}
+        >
+          {approveBlock}
+        </p>
+      ) : null}
+      {showLooseningCallout ? (
+        <div
+          className="problem-banner danger-banner"
+          role="status"
+          data-testid={TEST_IDS.proposalLooseningCallout}
+        >
+          {effectSentence}
         </div>
-        <p className="hint">If you started this change, your approval counts.</p>
-        {proposal.approvals.length === 0 ? (
-          <p className="status-text">No approvals recorded yet.</p>
-        ) : (
-          <div className="table-wrap">
-            <table className="data-table approvals-table">
-              <thead>
-                <tr>
-                  <th scope="col">Person</th>
-                  <th scope="col">Credential ID</th>
-                  <th scope="col">Signed at</th>
-                  <th scope="col">Seq</th>
-                </tr>
-              </thead>
-              <tbody>
-                {proposal.approvals.map((approval) => {
-                  const isYou = approval.person_id === session.person.person_id;
-                  return (
-                    <tr key={`${approval.person_id}-${approval.credential_id}-${approval.seq}`}>
-                      <td className="mono break-all">
-                        {approval.person_id}
-                        {isYou ? " (You)" : ""}
-                      </td>
-                      <td className="mono break-all">{approval.credential_id}</td>
-                      <td>{formatTimestamp(approval.signed_at)}</td>
-                      <td>{approval.seq}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {delayNote ? (
-          <p className="warning-banner" role="status">
-            {delayNote}
-          </p>
-        ) : null}
-        {proposal.status === "pending" ? (
-          <p className="hint">
-            {remaining === 0
-              ? "Waiting for admin approvals."
-              : `Waiting for ${remaining} more admin approval${remaining === 1 ? "" : "s"}.`}
-          </p>
-        ) : null}
-        {proposal.status === "applied" ? (
-          <div className="success-panel">Proposal applied.</div>
-        ) : null}
-        {proposal.status === "expired" ? (
-          <p className="status-text">This proposal expired before quorum was reached.</p>
-        ) : null}
-        {proposal.status === "superseded" ? (
-          <p className="status-text">
-            This proposal was superseded by a newer policy or change.
-          </p>
-        ) : null}
-      </section>
+      ) : null}
+    </>
+  );
 
-      {canCreateInvite ? (
-        <section className="detail-section" aria-labelledby="proposal-invite-title">
-          <h3 id="proposal-invite-title">Enrollment invite</h3>
-          {invite ? (
-            <div className="invite-panel" data-testid={TEST_IDS.proposalInvitePanel}>
-              <div className="warning-banner" role="status">
-                This invite URL is shown once and is not stored or logged. Select and copy it now; it expires at{" "}
-                {formatTimestamp(invite.expires_at)} (15 minutes after creation) and cannot be shown again.
-              </div>
-              <TextBlock
-                text={invite.url}
-                label="One-time enrollment invite URL"
-                testId={TEST_IDS.proposalInviteUrl}
-              />
-              <FieldList
-                fields={[
-                  { label: "Invite ID", value: invite.invite_id, mono: true },
-                  {
-                    label: "Person",
-                    value: invite.person.github_login || invite.person.person_id,
-                  },
-                  { label: "Expires (UTC)", value: formatTimestamp(invite.expires_at) },
-                ]}
-              />
-              <button
-                type="button"
-                className="button-secondary"
-                data-testid={TEST_IDS.proposalInviteDismissButton}
-                onClick={onDismissInvite}
-                disabled={busy}
-              >
-                Dismiss
-              </button>
+  const footer = (
+    <>
+      {canApprove ? (
+        <>
+          <p>
+            Approving uses a fresh WebAuthn assertion over the digest above with user verification
+            required. The assertion must come from the key you signed in with.
+          </p>
+          <button
+            type="button"
+            className="button button-primary"
+            data-testid={TEST_IDS.proposalApproveButton}
+            onClick={onApprove}
+            disabled={busy || Boolean(approveBlock) || changed}
+          >
+            {busy ? "Waiting for your key…" : "Approve with your key"}
+          </button>
+          {approveBlock ? (
+            <button
+              type="button"
+              className="button button-secondary"
+              data-testid={TEST_IDS.proposalRetryButton}
+              onClick={onRetry}
+              disabled={busy}
+            >
+              Retry
+            </button>
+          ) : null}
+        </>
+      ) : null}
+      {proposal.status === "pending" && !onApprove ? (
+        <p className="status-text">This proposal is pending and waiting for admin approvals.</p>
+      ) : null}
+      {onSignOut ? (
+        <p className="hint">
+          Not your key?{" "}
+          <button
+            type="button"
+            className="link-button"
+            onClick={onSignOut}
+            disabled={navigationLocked}
+          >
+            Sign out and sign in with a different key
+          </button>
+        </p>
+      ) : null}
+    </>
+  );
+
+  return (
+    <>
+      <div className="signing-layout">
+        <div className="signing-main">
+          <section className="detail-section" aria-labelledby="proposal-approving-title">
+            <h3 id="proposal-approving-title">What you&apos;re approving</h3>
+            <div className="release-status-row">
+              <StatusBadge status={proposal.status} />
+              <span>
+                Action type: <span className="mono">{actionType}</span>
+              </span>
+              {actionType === "policy.change" ? (
+                <Link to="/policy">View policy</Link>
+              ) : null}
             </div>
-          ) : (
-            <>
-              <ProblemBanner message={inviteState.kind === "error" ? inviteState.message : null} />
-              <p>
-                {includesFirstKey
-                  ? "This applied person proposal includes one first-key enrollment invite. The link works once and expires in 15 minutes. Create it when they are ready."
-                  : "This applied key enrollment proposal can authorize one enrollment invite. The link works once and expires in 15 minutes. Create it when they are ready."}
-              </p>
-              <p className="hint">
-                The invite is shown once and is never stored or logged. If the link was already used or expired, a
-                new key.enroll approval is needed.
-              </p>
-              {inviteBusy ? (
-                <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
-                  Enrollment invite creation is in progress. Refresh, sign out and navigation are locked until it
-                  finishes so the one-time invite URL is not lost.
+          </section>
+
+          <PolicyChangeDetails proposal={proposal} policyState={policyState} />
+
+          {starterChoices ? (
+            <div data-testid={TEST_IDS.proposalStarterSummary}>
+              <StarterSummary choices={starterChoices} />
+              {proposal.status === "applied" ? (
+                <p>
+                  <Link to="/setup">Next: require the check on GitHub</Link>
                 </p>
               ) : null}
-              <button
-                type="button"
-                className="button-primary"
-                data-testid={TEST_IDS.proposalInviteCreateButton}
-                onClick={onCreateInvite}
-                disabled={busy || inviteBusy}
-              >
-                {inviteBusy ? "Creating invite…" : "Create enrollment invite"}
-              </button>
-            </>
-          )}
-        </section>
-      ) : null}
+            </div>
+          ) : null}
 
-      <section className="detail-section" aria-labelledby="proposal-sign-title">
-        <h3 id="proposal-sign-title">Approve</h3>
-        {starterChoices ? (
-          <div data-testid={TEST_IDS.proposalStarterSummary}>
-            <StarterSummary choices={starterChoices} />
-            {proposal.status === "applied" ? (
-              <p>
-                <Link to="/setup">Next: require the check on GitHub</Link>
-              </p>
+          <section className="detail-section" aria-labelledby="proposal-action-title">
+            <h3 id="proposal-action-title">Exact signed action fields</h3>
+            <div className="table-wrap">
+              <table className="data-table action-fields">
+                <thead>
+                  <tr>
+                    <th scope="col">Field</th>
+                    <th scope="col">Value</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row) => (
+                    <tr key={row.label}>
+                      <th scope="row">{row.label}</th>
+                      <td className={row.mono ? "mono break-all" : undefined}>{row.value}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {includesFirstKey ? (
+              <p className="hint">Includes first key: yes, one invite link.</p>
             ) : null}
-          </div>
-        ) : null}
-        {showLooseningCallout ? (
-          <div
-            className="problem-banner danger-banner"
-            role="status"
-            data-testid={TEST_IDS.proposalLooseningCallout}
-          >
-            {effectSentence}
-          </div>
-        ) : null}
-        {proposal.status === "pending" && approveBlock ? (
-          <p
-            className="warning-banner"
-            role="status"
-            data-testid={TEST_IDS.proposalApproveBlocked}
-          >
-            {approveBlock}
-          </p>
-        ) : null}
-        {canApprove ? (
-          <>
-            <p>
-              Approving uses a fresh WebAuthn assertion over the digest above with user verification required.
-              The assertion must come from the key you signed in with.
-            </p>
-            <button
-              type="button"
-              className="button-primary"
-              data-testid={TEST_IDS.proposalApproveButton}
-              onClick={onApprove}
-              disabled={busy || Boolean(approveBlock)}
-            >
-              {busy ? "Waiting for your key…" : "Approve with your key"}
-            </button>
-            {approveBlock ? (
-              <button
-                type="button"
-                className="button-secondary"
-                data-testid={TEST_IDS.proposalRetryButton}
-                onClick={onRetry}
-                disabled={busy}
-              >
-                Retry
-              </button>
+            <TextBlock text={actionJson} label="Exact signed action (JSON)" className="action-json" />
+            <FieldList
+              fields={[
+                { label: "Created (UTC)", value: formatTimestamp(proposal.created_at) },
+                { label: "Applies at (UTC)", value: formatTimestamp(proposal.applies_at) },
+                { label: "Expires at (UTC)", value: formatTimestamp(proposal.expires_at) },
+              ]}
+            />
+          </section>
+
+          {canCreateInvite ? (
+            <section className="detail-section" aria-labelledby="proposal-invite-title">
+              <h3 id="proposal-invite-title">Enrollment invite</h3>
+              {invite ? (
+                <div className="invite-panel" data-testid={TEST_IDS.proposalInvitePanel}>
+                  <div className="warning-banner" role="status">
+                    This invite URL is shown once and is not stored or logged. Select and copy it
+                    now; it expires at {formatTimestamp(invite.expires_at)} (15 minutes after
+                    creation) and cannot be shown again.
+                  </div>
+                  <TextBlock
+                    text={invite.url}
+                    label="One-time enrollment invite URL"
+                    testId={TEST_IDS.proposalInviteUrl}
+                  />
+                  <FieldList
+                    fields={[
+                      { label: "Invite ID", value: invite.invite_id, mono: true },
+                      {
+                        label: "Person",
+                        value: invite.person.github_login || invite.person.person_id,
+                      },
+                      { label: "Expires (UTC)", value: formatTimestamp(invite.expires_at) },
+                    ]}
+                  />
+                  <button
+                    type="button"
+                    className="button button-secondary"
+                    data-testid={TEST_IDS.proposalInviteDismissButton}
+                    onClick={onDismissInvite}
+                    disabled={busy}
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <ProblemBanner message={inviteState.kind === "error" ? inviteState.message : null} />
+                  <p>
+                    {includesFirstKey
+                      ? "This applied person proposal includes one first-key enrollment invite. The link works once and expires in 15 minutes. Create it when they are ready."
+                      : "This applied key enrollment proposal can authorize one enrollment invite. The link works once and expires in 15 minutes. Create it when they are ready."}
+                  </p>
+                  <p className="hint">
+                    The invite is shown once and is never stored or logged. If the link was already
+                    used or expired, a new key.enroll approval is needed.
+                  </p>
+                  {inviteBusy ? (
+                    <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+                      Enrollment invite creation is in progress. Refresh, sign out and navigation
+                      are locked until it finishes so the one-time invite URL is not lost.
+                    </p>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="button button-primary"
+                    data-testid={TEST_IDS.proposalInviteCreateButton}
+                    onClick={onCreateInvite}
+                    disabled={busy || inviteBusy}
+                  >
+                    {inviteBusy ? "Creating invite…" : "Create enrollment invite"}
+                  </button>
+                </>
+              )}
+            </section>
+          ) : null}
+
+          <Details summary="Technical details">
+            <FieldList
+              fields={[
+                { label: "Proposal", value: proposal.proposal_id, mono: true },
+                { label: "Created (UTC)", value: formatTimestamp(proposal.created_at) },
+                { label: "Expires at (UTC)", value: formatTimestamp(proposal.expires_at) },
+              ]}
+            />
+            {proposal.approvals.length > 0 ? (
+              <div className="table-wrap">
+                <table className="data-table signer-credentials-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Person</th>
+                      <th scope="col">Credential ID</th>
+                      <th scope="col">Signed at</th>
+                      <th scope="col">Seq</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {proposal.approvals.map((approval) => (
+                      <tr key={`${approval.person_id}-${approval.credential_id}-${approval.seq}`}>
+                        <td className="mono break-all">{approval.person_id}</td>
+                        <td className="mono break-all">{approval.credential_id}</td>
+                        <td>{formatTimestamp(approval.signed_at)}</td>
+                        <td>{approval.seq}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             ) : null}
-          </>
-        ) : null}
-        {proposal.status === "pending" && !onApprove ? (
-          <p className="status-text">This proposal is pending and waiting for admin approvals.</p>
-        ) : null}
-        {proposal.status === "approved" ? (
-          <p className="status-text">
-            Quorum is met; this proposal will apply automatically at the delay time above.
-          </p>
-        ) : null}
-        {onSignOut ? (
-          <p className="hint">
-            Not your key?{" "}
-            <button
-              type="button"
-              className="link-button"
-              onClick={onSignOut}
-              disabled={navigationLocked}
-            >
-              Sign out and sign in with a different key
-            </button>
-          </p>
-        ) : null}
-      </section>
+          </Details>
+        </div>
+
+        <SignPanel
+          quorum={quorum}
+          signers={signers}
+          signedText={proposal.display}
+          signedTextTestId={TEST_IDS.proposalDisplay}
+          digest={proposal.digest}
+          digestTestId={TEST_IDS.proposalDigest}
+          callouts={callouts}
+          footer={footer}
+        />
+      </div>
     </>
   );
 }
@@ -1151,9 +1211,23 @@ export function ProposalPage({
   const [notice, setNotice] = useState<string | null>(null);
   const [invite, dispatchInvite] = useReducer(proposalInviteReducer, { kind: "idle" });
   const [policyState, setPolicyState] = useState<ProposalPolicyState>({ kind: "idle" });
+  const [names, setNames] = useState<Record<string, string> | null>(null);
+  const [changed, setChanged] = useState(false);
   const inviteSeq = useRef(0);
   const inviteInFlight = useRef(false);
   const loadSeq = useRef(0);
+  const proposalRef = useRef<Proposal | null>(null);
+  const inviteRef = useRef<ProposalInviteState>(invite);
+  inviteRef.current = invite;
+  const quietRef = useRef<(token: number) => Promise<void>>(async () => undefined);
+
+  const gate = useMemo(
+    () =>
+      createRefreshGate((token) => quietRef.current(token), {
+        isInviteShowing: () => inviteRef.current.kind === "created",
+      }),
+    [],
+  );
 
   const inviteBusy = proposalInviteBusy(invite);
 
@@ -1167,6 +1241,16 @@ export function ProposalPage({
     },
     [onInviteBusyChange],
   );
+
+  // Lock live updates while an invite is being created or on screen, and
+  // while a signing answer is being applied.
+  useEffect(() => {
+    if (invite.kind === "busy" || invite.kind === "created" || busy) {
+      gate.lock();
+    } else {
+      gate.unlock();
+    }
+  }, [invite.kind, busy, gate]);
 
   const loadPolicy = useCallback(
     async (proposal: Proposal, seq: number) => {
@@ -1195,18 +1279,28 @@ export function ProposalPage({
     [client, onUnauthorized],
   );
 
+  const applyProposal = useCallback((next: Proposal) => {
+    proposalRef.current = next;
+    setView({ kind: "loaded", proposal: next });
+  }, []);
+
   const load = useCallback(async () => {
     const seq = ++loadSeq.current;
     inviteSeq.current += 1;
     dispatchInvite({ type: "reset" });
     setView({ kind: "loading" });
+    setChanged(false);
     setPolicyState({ kind: "idle" });
     try {
-      const proposal = await loadProposal(proposalId, { client });
+      const [proposal, loadedNames] = await Promise.all([
+        loadProposal(proposalId, { client }),
+        loadPeopleNames(client).catch(() => null),
+      ]);
       if (seq !== loadSeq.current) {
         return;
       }
-      setView({ kind: "loaded", proposal });
+      setNames(loadedNames);
+      applyProposal(proposal);
       await loadPolicy(proposal, seq);
     } catch (err) {
       if (seq !== loadSeq.current) {
@@ -1216,25 +1310,67 @@ export function ProposalPage({
         onUnauthorized();
         return;
       }
-      setView({ kind: "error", message: errorMessage(err) });
+      setView({ kind: "error", message: gateErrorMessage(err) });
     }
-  }, [client, proposalId, onUnauthorized, loadPolicy]);
+  }, [client, proposalId, onUnauthorized, loadPolicy, applyProposal]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  quietRef.current = async (token: number) => {
+    const current = proposalRef.current;
+    if (!current) {
+      return;
+    }
+    try {
+      const [next, loadedNames] = await Promise.all([
+        loadProposal(proposalId, { client }),
+        loadPeopleNames(client).catch(() => null),
+      ]);
+      if (!gate.isCurrent(token)) {
+        return;
+      }
+      const sameSigning =
+        next.proposal_id === current.proposal_id &&
+        next.digest === current.digest &&
+        next.display === current.display &&
+        JSON.stringify(next.action) === JSON.stringify(current.action);
+      if (!sameSigning) {
+        // Never swap what is being signed; keep the old view and block Sign.
+        setChanged(true);
+        return;
+      }
+      if (loadedNames) {
+        setNames(loadedNames);
+      }
+      applyProposal(next);
+    } catch (err) {
+      if (err instanceof FlowError && err.status === 401 && gate.isCurrent(token)) {
+        onUnauthorized();
+      }
+      // Keep the old data on a quiet refresh failure.
+    }
+  };
+
+  const liveStatus = useEvents({
+    client,
+    eventTypes: ["proposal.*", "policy.version"],
+    onRefresh: () => gate.refresh(),
+  });
+
   const onApprove = useCallback(async () => {
-    if (view.kind !== "loaded" || busy || view.proposal.status !== "pending") {
+    if (view.kind !== "loaded" || busy || changed || view.proposal.status !== "pending") {
       return;
     }
     const current = view.proposal;
     setBusy(true);
     setError(null);
     setNotice(null);
+    gate.lock();
     try {
       const updated = await approveProposalFlow(current, { client, webauthn, storage });
-      setView({ kind: "loaded", proposal: updated });
+      applyProposal(updated);
       setNotice(proposalApprovalNotice(updated));
     } catch (err) {
       const failure = classifyProposalApprovalFailure(err);
@@ -1242,40 +1378,53 @@ export function ProposalPage({
         onUnauthorized();
         return;
       }
-      const rawMessage = errorMessage(err);
-      const message = /cancel|aborted|no passkey/i.test(rawMessage)
-        ? "Nothing was signed. Try again when you're ready."
-        : rawMessage;
-      if (failure === "refused") {
-        setError(
-          `${message} Your account or key is not allowed to approve this proposal. Sign out and sign in with a different key that can approve it.`,
-        );
-      } else if (failure === "conflict") {
-        setError(`This approval was already submitted (replay refused). ${message}`);
-      } else if (failure === "invalid-state") {
-        setError(`This proposal changed or is no longer open; the latest state is shown. ${message}`);
+      const sf = signingFailure(err);
+      const reloadFresh = async () => {
         try {
           const seq = ++loadSeq.current;
           const fresh = await loadProposal(proposalId, { client });
           if (seq !== loadSeq.current) {
             return;
           }
-          setView({ kind: "loaded", proposal: fresh });
+          applyProposal(fresh);
           await loadPolicy(fresh, seq);
         } catch (reloadErr) {
           if (classifyProposalApprovalFailure(reloadErr) === "unauthorized") {
             onUnauthorized();
-            return;
           }
-          setError(message);
         }
+      };
+      if (sf.kind === "unconfirmed") {
+        setError(sf.message);
+        await reloadFresh();
+      } else if (sf.kind === "refused") {
+        setError(
+          `${sf.message} Your account or key is not allowed to approve this proposal. Sign out and sign in with a different key that can approve it.`,
+        );
+      } else if (sf.kind === "conflict") {
+        setError(`This approval was already submitted (replay refused). ${sf.message}`);
+      } else if (sf.kind === "invalid_state") {
+        setError(`This proposal changed or is no longer open; the latest state is shown. ${sf.message}`);
+        await reloadFresh();
       } else {
-        setError(message);
+        setError(sf.message);
       }
     } finally {
       setBusy(false);
     }
-  }, [view, busy, client, webauthn, storage, proposalId, onUnauthorized, loadPolicy]);
+  }, [
+    view,
+    busy,
+    changed,
+    client,
+    webauthn,
+    storage,
+    proposalId,
+    onUnauthorized,
+    loadPolicy,
+    applyProposal,
+    gate,
+  ]);
 
   const onCreateInvite = useCallback(async () => {
     if (view.kind !== "loaded" || invite.kind === "busy" || inviteInFlight.current) {
@@ -1290,6 +1439,7 @@ export function ProposalPage({
     }
     inviteInFlight.current = true;
     const seq = ++inviteSeq.current;
+    gate.lock();
     dispatchInvite({ type: "start" });
     try {
       const created = await createEnrollInviteFlow(current.proposal_id, { client });
@@ -1321,7 +1471,7 @@ export function ProposalPage({
         try {
           const fresh = await loadProposal(proposalId, { client });
           if (seq === inviteSeq.current) {
-            setView({ kind: "loaded", proposal: fresh });
+            applyProposal(fresh);
           }
         } catch (reloadErr) {
           if (
@@ -1342,7 +1492,7 @@ export function ProposalPage({
     } finally {
       inviteInFlight.current = false;
     }
-  }, [view, invite.kind, client, proposalId, onUnauthorized]);
+  }, [view, invite.kind, client, proposalId, onUnauthorized, applyProposal, gate]);
 
   const onDismissInvite = useCallback(() => {
     inviteSeq.current += 1;
@@ -1384,9 +1534,11 @@ export function ProposalPage({
     <ProposalScreen
       view={view}
       session={session}
+      names={names}
       busy={busy}
       error={error}
       notice={notice}
+      changed={changed}
       inviteState={invite}
       policyState={policyState}
       onApprove={() => void onApprove()}
@@ -1395,6 +1547,7 @@ export function ProposalPage({
       onRetry={() => void onRetry()}
       onRefresh={() => void onRefresh()}
       onSignOut={onSignOut ? onSignOutGuarded : undefined}
+      liveSlot={<LiveStatus status={liveStatus} />}
     />
   );
 }

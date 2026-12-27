@@ -882,6 +882,93 @@ fieldset.check-card.nested {
   }
 }
 
+.signing-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.signing-main {
+  min-width: 0;
+}
+
+.sign-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.sign-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 12px 14px;
+  overflow-y: auto;
+}
+
+.sign-panel-body:focus-visible {
+  outline: 2px solid var(--color-accent-text);
+  outline-offset: -2px;
+}
+
+.sign-panel-signed .text-block {
+  min-height: 12rem;
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.sign-panel-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: none;
+  padding: 12px 14px;
+  border-top: 1px solid var(--color-divider);
+  background: var(--color-surface);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+}
+
+.sign-panel-footer .button {
+  width: 100%;
+  white-space: normal;
+}
+
+@media (min-width: 1100px) {
+  .signing-layout {
+    grid-template-columns: minmax(0, 1fr) 380px;
+    align-items: start;
+  }
+
+  .sign-panel {
+    grid-column: 2;
+    grid-row: 1;
+    position: sticky;
+    top: 16px;
+    max-height: calc(100vh - 32px);
+  }
+
+  .signing-main {
+    grid-column: 1;
+    grid-row: 1;
+  }
+}
+
+.live-status {
+  color: var(--color-muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.live-status-off,
+.live-status-unhealthy {
+  color: var(--color-warning);
+}
+
 @media (max-width: 720px) {
   .field-row {
     grid-template-columns: 1fr;

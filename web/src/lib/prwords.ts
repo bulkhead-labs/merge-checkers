@@ -450,6 +450,26 @@ export function releasePanelState(
   }
 }
 
+/** Why a viewer hint refuses a release, in the same words as the panel. */
+export function viewerReasonText(viewer: string | null | undefined): string | null {
+  switch (viewer) {
+    case "already_signed":
+      return "You've signed. Waiting for someone else.";
+    case "key_waiting":
+      return "Your key is too new to release yet. See My keys for when it's ready.";
+    case "key_type_refused":
+      return "The policy doesn't accept your type of key.";
+    case "not_on_release_list":
+      return "You're not on the list of people who can release.";
+    case "worked_on_pr":
+      return "You worked on this pull request, so someone else has to release it.";
+    case "authors_unknown":
+      return "The gate can't tell who worked on this, so nobody can release it. Push a new commit.";
+    default:
+      return null;
+  }
+}
+
 export function prBadgeStatus(detail: PRDetail): string {
   const decision = detail.decision;
   if (!decision) {

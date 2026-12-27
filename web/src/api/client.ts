@@ -257,6 +257,12 @@ export class ApiClient {
     return this.request("delete", path, options);
   }
 
+  /** Same-origin SSE URL that resumes after the given event seq. */
+  eventsUrl(after: number): string {
+    const cursor = Number.isFinite(after) && after > 0 ? Math.floor(after) : 0;
+    return `${this.baseUrl}/events?after=${cursor}`;
+  }
+
   private async request<M extends Methods, P extends PathsWith<M>>(
     method: M,
     path: P,

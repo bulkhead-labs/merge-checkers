@@ -1661,3 +1661,77 @@ describe("starter summary only when every sentence is true for the reader", () =
     }
   });
 });
+
+describe("S-258-5 proposal signing panel", () => {
+  it("uses logins in the panel signers table and keeps ids in closed technical details", () => {
+    const pending = proposal({
+      status: "pending",
+      approvals: [
+        {
+          person_id: PERSON_ID,
+          credential_id: "CredentialIdOne",
+          signed_at: "2026-12-21T12:05:00Z",
+          seq: 99,
+        },
+        {
+          person_id: OTHER_PERSON_ID,
+          credential_id: "CredentialIdTwo",
+          signed_at: "2026-12-21T12:06:00Z",
+          seq: 100,
+        },
+      ],
+      quorum: { required_people: 2, approved_people: 1, satisfied: false },
+    });
+    const html = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: pending }}
+        session={SESSION}
+        names={{ [PERSON_ID]: "alice", [OTHER_PERSON_ID]: "bob" }}
+        onApprove={() => undefined}
+      />,
+    );
+    expect(html).toContain('data-testid="sign-panel"');
+    expect(html).toContain(`data-testid="${TEST_IDS.proposalDisplay}"`);
+    expect(html).toContain(`data-testid="${TEST_IDS.proposalDigest}"`);
+    expect(html).toContain("alice (You)");
+    expect(html).toContain("bob");
+    const panelTable = html.slice(
+      html.indexOf("approvals-table"),
+      html.indexOf("</table>", html.indexOf("approvals-table")),
+    );
+    expect(panelTable).toContain("Person");
+    expect(panelTable).toContain("Signed at");
+    expect(panelTable).not.toContain("Credential ID");
+    expect(panelTable).not.toContain(PERSON_ID);
+    expect(html).toContain('<details class="details">');
+    expect(html).toContain("Technical details");
+    expect(html).toContain("CredentialIdOne");
+    expect(html).toContain(PERSON_ID);
+    expect(html).toContain("99");
+    // The error banner appears only once on the page.
+    const withError = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: pending }}
+        session={SESSION}
+        error="signing failed"
+        onApprove={() => undefined}
+      />,
+    );
+    expect((withError.match(/data-testid="error-banner"/g) ?? []).length).toBe(1);
+  });
+});
+
+describe("S-258-6 never swap what is being signed", () => {
+  it("blocks Approve and says to reload when the proposal changed", () => {
+    const html = renderToStaticMarkup(
+      <ProposalScreen
+        view={{ kind: "loaded", proposal: proposal() }}
+        session={SESSION}
+        changed={true}
+        onApprove={() => undefined}
+      />,
+    );
+    expect(html).toContain("This request changed. Reload the page before signing.");
+    expect(html).toMatch(/data-testid="proposal-approve-button"[^>]*disabled=""/);
+  });
+});

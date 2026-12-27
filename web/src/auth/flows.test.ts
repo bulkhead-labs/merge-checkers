@@ -23,8 +23,12 @@ import {
   freshAssertionForDigest,
   httpAuthorizeUrl,
   keyRevokeStartPath,
+  gateErrorMessage,
+  loadEventHead,
   loadEventsPage,
+  loadExplain,
   loadHoldsPage,
+  loadPeopleNames,
   loadPolicy,
   loadPolicyProposals,
   loadPRDetailContent,
@@ -48,8 +52,10 @@ import {
   signInWithPasskey,
   signOut,
   startGitHubLink,
+  signingFailure,
   startReleaseRequest,
   storeInviteToken,
+  toFlowError,
   submitPolicyChangeFlow,
   type StorageLike,
 } from "./flows";
@@ -1504,5 +1510,132 @@ describe("S-125-3 policy change proposal flow", () => {
     expect(policyChangeStartPath(policyProposal({ approve_url: "javascript:alert(1)" }))).toBe(
       `/proposals/${id}`,
     );
+  });
+});
+
+describe("S-258-5 signing failure copy and signing page loads", () => {
+  it("carries WebAuthnError codes through FlowError", () => {
+    expect(toFlowError(new WebAuthnError("cancelled", "x"), "fallback").code).toBe("webauthn_cancelled");
+    expect(toFlowError(new WebAuthnError("unavailable", "x"), "fallback").code).toBe("webauthn_unavailable");
+    expect(toFlowError(new WebAuthnError("failed", "x"), "fallback").code).toBe("webauthn_failed");
+  });
+
+  it("words every signing failure, never claiming nothing was signed after a 5xx", () => {
+    const cancelled = signingFailure(new WebAuthnError("cancelled", "cancelled"));
+    expect(cancelled.kind).toBe("cancelled");
+    expect(cancelled.message).toBe(
+      "Nothing was signed. The key prompt was cancelled or timed out. Try again when you're ready.",
+    );
+
+    const keyError = signingFailure(new WebAuthnError("failed", "The passkey request failed. Try again."));
+    expect(keyError.kind).toBe("key_error");
+    expect(keyError.message).toBe("Nothing was signed. The passkey request failed. Try again.");
+
+    const refused = signingFailure(new FlowError("Forbidden", 403, "forbidden"));
+    expect(refused.kind).toBe("refused");
+    expect(refused.message).toBe("Forbidden");
+
+    const conflict = signingFailure(new FlowError("replay", 409, "conflict"));
+    expect(conflict.kind).toBe("conflict");
+    const invalid = signingFailure(new FlowError("changed", 409, "invalid_state"));
+    expect(invalid.kind).toBe("invalid_state");
+
+    for (const err of [
+      new FlowError("boom", 500, "internal"),
+      new FlowError("gateway", 503, "internal"),
+      new FlowError("network request failed: failed to fetch", 0, undefined),
+      new Error("network down"),
+    ]) {
+      const failure = signingFailure(err);
+      expect(failure.kind).toBe("unconfirmed");
+      expect(failure.message).toBe(
+        "We couldn't confirm that your signature arrived. The latest state is shown.",
+      );
+      expect(failure.message.toLowerCase()).not.toContain("nothing was signed");
+    }
+
+    expect(signingFailure(new FlowError("no session", 401, "unauthenticated")).kind).toBe(
+      "unauthorized",
+    );
+  });
+
+  it("loads explainHold and people names without failing on bad rows", async () => {
+    const calls: string[] = [];
+    const client = new ApiClient({
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        calls.push(`${init?.method ?? "GET"} ${url}`);
+        if (url === "/v1/prs/acme/app/7/explain") {
+          return new Response(
+            JSON.stringify({
+              repo: "app",
+              number: 7,
+              decision_id: "d".repeat(64),
+              outcome: "held",
+              held: true,
+              passes: false,
+              reasons: [],
+              pending_checks: [],
+              requires_person: true,
+              release: { allowed: true, required_approvals: 1, initiator_rule: "initiators_allowed" },
+              summary: "Held.",
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (url === "/v1/people") {
+          return new Response(
+            JSON.stringify({
+              items: [
+                { person_id: "per_" + "a".repeat(32), github_login: "alice" },
+                { person_id: "per_" + "b".repeat(32), github_login: "" },
+                { bad: true },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        throw new Error(`unexpected ${url}`);
+      }) as unknown as typeof fetch,
+    });
+    const explain = await loadExplain(client, { owner: "acme", repo: "app", number: 7 });
+    expect(explain.release.required_approvals).toBe(1);
+    const names = await loadPeopleNames(client);
+    expect(names).toEqual({ ["per_" + "a".repeat(32)]: "alice" });
+    expect(calls).toEqual(["GET /v1/prs/acme/app/7/explain", "GET /v1/people"]);
+  });
+});
+
+describe("S-258-4 gate error copy and event head", () => {
+  it("maps chain_invalid, 5xx and no-answer errors to plain words", () => {
+    expect(gateErrorMessage(new FlowError("bad", 500, "chain_invalid"))).toBe(
+      "The gate's event log failed its check. Don't release anything until an admin has looked at it.",
+    );
+    expect(gateErrorMessage(new FlowError("boom", 500, "internal"))).toBe(
+      "The gate had an error.",
+    );
+    expect(gateErrorMessage(new FlowError("network request failed", 0))).toBe(
+      "Can't reach the gate.",
+    );
+    expect(gateErrorMessage(new Error("offline"))).toBe("Can't reach the gate.");
+    expect(gateErrorMessage(new FlowError("nope", 404, "not_found"))).toBe("nope");
+  });
+
+  it("reads the event head with after=0&limit=1 and exposes a same-origin eventsUrl", async () => {
+    const calls: string[] = [];
+    const client = new ApiClient({
+      fetch: (async (input: RequestInfo | URL) => {
+        calls.push(String(input));
+        return new Response(
+          JSON.stringify({ events: [], next_after: 0, head: 42, more: false }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as unknown as typeof fetch,
+    });
+    expect(await loadEventHead(client)).toBe(42);
+    expect(calls).toEqual(["/v1/events?after=0&limit=1"]);
+    expect(client.eventsUrl(42)).toBe("/v1/events?after=42");
+    expect(client.eventsUrl(0)).toBe("/v1/events?after=0");
+    expect(client.eventsUrl(-5)).toBe("/v1/events?after=0");
   });
 });

@@ -9,6 +9,7 @@ import {
   ReleaseRequestScreen,
   releaseActionRows,
   releaseApprovalNotice,
+  releaseRefusalMessage,
 } from "./ReleaseRequest";
 
 const PERSON_ID = "per_" + "a".repeat(32);
@@ -214,5 +215,97 @@ describe("S-59-1 release confirmation screen", () => {
     expect(classifyReleaseApprovalFailure(new FlowError("boom", 500, "internal"))).toBe("error");
     expect(classifyReleaseApprovalFailure(new Error("network"))).toBe("error");
     expect(formatExpiresUnix(1800000000)).toBe("1800000000 (2027-01-15T08:00:00Z)");
+  });
+});
+
+describe("S-258-5 signing panel states and signers", () => {
+  it("puts signers with logins and signed-at in the panel and credentials in closed technical details", () => {
+    const names = {
+      [PERSON_ID]: "alice",
+      [OTHER_PERSON_ID]: "bob",
+    };
+    const html = renderToStaticMarkup(
+      <ReleaseRequestScreen
+        view={{
+          kind: "loaded",
+          request: openReleaseRequest({
+            approvals: [
+              {
+                person_id: PERSON_ID,
+                credential_id: "CredentialIdOne",
+                signed_at: "2026-12-21T12:05:00Z",
+                seq: 99,
+              },
+              {
+                person_id: OTHER_PERSON_ID,
+                credential_id: "CredentialIdTwo",
+                signed_at: "2026-12-21T12:06:00Z",
+                seq: 100,
+              },
+            ],
+          }),
+        }}
+        session={SESSION}
+        names={names}
+        onApprove={() => undefined}
+      />,
+    );
+    expect(html).toContain('data-testid="sign-panel"');
+    expect(html).toContain(`data-testid="${TEST_IDS.releaseDisplay}"`);
+    expect(html).toContain(`data-testid="${TEST_IDS.releaseDigest}"`);
+    expect(html).toContain("alice (You)");
+    expect(html).toContain("bob");
+    const panelTable = html.slice(
+      html.indexOf("approvals-table"),
+      html.indexOf("</table>", html.indexOf("approvals-table")),
+    );
+    expect(panelTable).toContain("Person");
+    expect(panelTable).toContain("Signed at");
+    expect(panelTable).not.toContain("Credential ID");
+    expect(panelTable).not.toContain("CredentialIdOne");
+    expect(panelTable).not.toContain(PERSON_ID);
+    expect(html).toContain('<details class="details">');
+    expect(html).toContain("Technical details");
+    expect(html).toContain("CredentialIdOne");
+    expect(html).toContain(PERSON_ID);
+    expect(html).toContain("99");
+    expect(html).toContain("(You)");
+  });
+
+  it("explains an expired request with a link back to the pull request", () => {
+    const html = renderToStaticMarkup(
+      <ReleaseRequestScreen
+        view={{ kind: "loaded", request: openReleaseRequest({ status: "expired" }) }}
+        session={SESSION}
+      />,
+    );
+    expect(html).toContain("This request expired. Nothing was released.");
+    expect(html).toContain('href="/prs/acme/app/7"');
+    expect(html).toContain("Back to the pull request");
+    expect(html).not.toContain(`data-testid="${TEST_IDS.releaseApproveButton}"`);
+  });
+
+  it("adds the viewer reason to a release refusal", () => {
+    expect(releaseRefusalMessage(null)).toBe(
+      "Nothing was released. You're not allowed to release this.",
+    );
+    expect(releaseRefusalMessage("You worked on this pull request, so someone else has to release it.")).toBe(
+      "Nothing was released. You're not allowed to release this. You worked on this pull request, so someone else has to release it.",
+    );
+  });
+});
+
+describe("S-258-6 never swap what is being signed", () => {
+  it("blocks Sign and says to reload when the request changed", () => {
+    const html = renderToStaticMarkup(
+      <ReleaseRequestScreen
+        view={{ kind: "loaded", request: openReleaseRequest() }}
+        session={SESSION}
+        changed={true}
+        onApprove={() => undefined}
+      />,
+    );
+    expect(html).toContain("This request changed. Reload the page before signing.");
+    expect(html).toMatch(/data-testid="release-approve-button"[^>]*disabled=""/);
   });
 });
