@@ -155,7 +155,10 @@ the team has set: 1 of 1 for a solo founder upward.
 Enrolling a key is the weak spot, not the release itself:
 
 - A sign-in alone can never add a key. A new key needs an existing key of that
-  person's, or the admin quorum.
+  person's, or the admin quorum. Adding someone takes one approval round by
+  default: the approved person change covers the person, their roles and one
+  invite link for their first key, using the GitHub login the approvers signed.
+  Teams can require a separate key-enrollment approval instead.
 - A new key waits out the enrollment delay (24 hours by default) before it can
   release, and every admin is told.
 - Each person keeps at least two keys.
@@ -171,8 +174,9 @@ is released often.
 ### Governance, enforced in code
 
 The team decides who the admins are, how many keys a release takes, how many
-admins sign a governance change, how long a new key waits and how long a
-loosening waits. Those settings form one governance record. (v0.3 for the
+admins sign a governance change, how long a new key waits, how long a
+loosening waits and how many approval rounds adding someone takes (one by
+default, or two). Those settings form one governance record. (v0.3 for the
 signed form.) The person who starts a change counts toward the admin quorum
 like any other admin; a team that wants a second person sets the quorum to 2.
 

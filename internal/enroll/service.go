@@ -43,6 +43,12 @@ const (
 	DefaultOAuthCookieTTL = 10 * time.Minute
 	// OAuthCookieName is the sealed OAuth state/PKCE cookie name.
 	OAuthCookieName = "__Host-mc_oauth"
+	// DefaultProofCookieTTL is how long the sealed enrollment sign-in proof
+	// cookie lives (also capped by the invite expiry).
+	DefaultProofCookieTTL = 10 * time.Minute
+	// ProofCookieName is the sealed browser sign-in proof cookie name. It ties
+	// Redeem and FinishEnroll to the browser that completed FinishGitHubLink.
+	ProofCookieName = "__Host-mc_enroll"
 
 	actorApp = "app"
 )
@@ -60,6 +66,19 @@ var (
 	ErrBootstrapConflict  = errors.New("enroll: bootstrap refused: the org is already configured or initialized")
 	ErrBootstrapPartial   = errors.New("enroll: bootstrap refused: partial initialization state")
 	ErrAlreadyInitialized = errors.New("enroll: already initialized")
+	// ErrWrongGitHubAccount wraps ErrForbidden for a GitHub login or linked id
+	// that does not match the invite's expected account.
+	ErrWrongGitHubAccount = fmt.Errorf("%w: GitHub account does not match the invite", ErrForbidden)
+	// ErrInviteUnavailable wraps ErrUnauthenticated for an expired, used or
+	// unknown enrollment invite; callers present one identical message.
+	ErrInviteUnavailable = fmt.Errorf("%w: enrollment invite is expired, used or unknown", ErrUnauthenticated)
+	// ErrGitHubSignInFailed wraps ErrUnauthenticated when the GitHub OAuth
+	// sign-in was cancelled, timed out or failed.
+	ErrGitHubSignInFailed = fmt.Errorf("%w: GitHub sign-in did not finish", ErrUnauthenticated)
+	// ErrEnrollmentProof wraps ErrGitHubSignInFailed when the sealed browser
+	// sign-in proof cookie is missing, malformed, tampered, expired or bound to
+	// another invite, person, org or GitHub identity.
+	ErrEnrollmentProof = fmt.Errorf("%w: browser sign-in proof is missing or invalid", ErrGitHubSignInFailed)
 )
 
 // Options configures a Service. Tests inject a clock and shorter TTLs; roles
@@ -71,6 +90,7 @@ type Options struct {
 	InviteTTL      time.Duration
 	ChallengeTTL   time.Duration
 	OAuthCookieTTL time.Duration
+	ProofCookieTTL time.Duration
 	// MDS3 verifies the offline FIDO metadata bundle and packed x5c direct
 	// attestation when the verified policy has a non-empty AAGUID allowlist.
 	// Nil fails closed for such policies; an empty allowlist needs no metadata.
@@ -86,7 +106,9 @@ type Service struct {
 	inviteTTL      time.Duration
 	challengeTTL   time.Duration
 	oauthCookieTTL time.Duration
+	proofCookieTTL time.Duration
 	cookieKey      []byte
+	proofKey       []byte
 	mds3           *mds3.Verifier
 }
 
@@ -108,6 +130,10 @@ func NewService(pool *pgxpool.Pool, opts Options) *Service {
 	if cookieTTL <= 0 {
 		cookieTTL = DefaultOAuthCookieTTL
 	}
+	proofTTL := opts.ProofCookieTTL
+	if proofTTL <= 0 {
+		proofTTL = DefaultProofCookieTTL
+	}
 	s := &Service{
 		pool:           pool,
 		now:            now,
@@ -115,10 +141,12 @@ func NewService(pool *pgxpool.Pool, opts Options) *Service {
 		inviteTTL:      inviteTTL,
 		challengeTTL:   challengeTTL,
 		oauthCookieTTL: cookieTTL,
+		proofCookieTTL: proofTTL,
 		mds3:           opts.MDS3,
 	}
 	if opts.OAuth != nil {
 		s.cookieKey = opts.OAuth.DeriveKey("mc-enroll-oauth-cookie-v1")
+		s.proofKey = opts.OAuth.DeriveKey("mc-enroll-proof-cookie-v1")
 	}
 	return s
 }
@@ -261,12 +289,12 @@ func lookupActiveInvite(ctx context.Context, tx pgx.Tx, token string, now time.T
 	row, err := queries.New(tx).GetEnrollInviteByTokenHash(ctx, hash[:])
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return queries.EnrollInvite{}, ErrUnauthenticated
+			return queries.EnrollInvite{}, fmt.Errorf("%w: invite not found", ErrInviteUnavailable)
 		}
 		return queries.EnrollInvite{}, fmt.Errorf("enroll: load invite: %w", err)
 	}
 	if row.ConsumedAt.Valid || !row.ExpiresAt.After(now) {
-		return queries.EnrollInvite{}, ErrUnauthenticated
+		return queries.EnrollInvite{}, fmt.Errorf("%w: invite not active", ErrInviteUnavailable)
 	}
 	return row, nil
 }

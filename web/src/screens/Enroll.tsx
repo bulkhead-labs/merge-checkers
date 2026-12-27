@@ -48,8 +48,21 @@ export interface EnrollScreenProps {
   onRetryRedeem?: () => void;
 }
 
-const INVALID_MESSAGE =
-  "This enrollment link is missing, expired, or returned an invalid invite. Ask an admin for a fresh invite.";
+export const ENROLL_LINK_UNAVAILABLE_MESSAGE =
+  "This link has expired, was already used or isn't valid. Ask an admin for a new link.";
+export const ENROLL_SIGNIN_FAILED_MESSAGE =
+  "GitHub sign-in didn't finish. Open the invite link again. If it still fails, ask for a new one.";
+
+const INVALID_MESSAGE = ENROLL_LINK_UNAVAILABLE_MESSAGE;
+
+export function enrollFailureMessage(flowErr: { status?: number; message: string }): string {
+  if (flowErr.status === 401) {
+    return flowErr.message === ENROLL_SIGNIN_FAILED_MESSAGE
+      ? ENROLL_SIGNIN_FAILED_MESSAGE
+      : INVALID_MESSAGE;
+  }
+  return flowErr.message;
+}
 
 export function EnrollScreen({
   view,
@@ -314,11 +327,16 @@ export function EnrollPage({
       } catch (error) {
         const flowErr = toFlowError(error, "Could not open the enrollment invite.", currentToken);
         if (flowErr.status === 401) {
+          const message = enrollFailureMessage(flowErr);
+          if (message === ENROLL_SIGNIN_FAILED_MESSAGE) {
+            setState({
+              token: currentToken,
+              stage: { kind: "github", error: ENROLL_SIGNIN_FAILED_MESSAGE, busy: false },
+            });
+            return;
+          }
           clearInviteToken(storage);
-          setState({
-            token: null,
-            stage: { kind: "invalid", message: INVALID_MESSAGE },
-          });
+          setState({ token: null, stage: { kind: "invalid", message } });
           return;
         }
         setState((prev) => {
@@ -356,7 +374,7 @@ export function EnrollPage({
       callbackStartedRef.current = true;
       setState({
         token: currentToken,
-        stage: { kind: "github", error: "GitHub did not return a complete link response. Try again.", busy: false },
+        stage: { kind: "github", error: ENROLL_SIGNIN_FAILED_MESSAGE, busy: false },
       });
       return;
     }
@@ -374,12 +392,16 @@ export function EnrollPage({
         const flowErr = toFlowError(error, "GitHub linking did not complete.", currentToken);
         if (flowErr.status === 401) {
           clearInviteToken(storage);
-          setState({ token: null, stage: { kind: "invalid", message: flowErr.message } });
+          setState({ token: null, stage: { kind: "invalid", message: enrollFailureMessage(flowErr) } });
           return;
         }
         setState({
           token: currentToken,
-          stage: { kind: "github", error: flowErr.message, busy: false },
+          stage: {
+            kind: "github",
+            error: enrollFailureMessage(flowErr),
+            busy: false,
+          },
         });
       }
     })();
@@ -401,12 +423,16 @@ export function EnrollPage({
       const flowErr = toFlowError(error, "Could not start GitHub linking.", currentToken);
       if (flowErr.status === 401) {
         clearInviteToken(storage);
-        setState({ token: null, stage: { kind: "invalid", message: INVALID_MESSAGE } });
+        setState({ token: null, stage: { kind: "invalid", message: enrollFailureMessage(flowErr) } });
         return;
       }
       setState({
         token: currentToken,
-        stage: { kind: "github", error: flowErr.message, busy: false },
+        stage: {
+          kind: "github",
+          error: enrollFailureMessage(flowErr),
+          busy: false,
+        },
       });
     }
   };
@@ -440,8 +466,16 @@ export function EnrollPage({
       } catch (redeemErr) {
         const redeemFlow = toFlowError(redeemErr, "Could not open the enrollment invite.", currentToken);
         if (redeemFlow.status === 401) {
+          const message = enrollFailureMessage(redeemFlow);
+          if (message === ENROLL_SIGNIN_FAILED_MESSAGE) {
+            setState({
+              token: currentToken,
+              stage: { kind: "github", error: ENROLL_SIGNIN_FAILED_MESSAGE, busy: false },
+            });
+            return;
+          }
           clearInviteToken(storage);
-          setState({ token: null, stage: { kind: "invalid", message: INVALID_MESSAGE } });
+          setState({ token: null, stage: { kind: "invalid", message } });
           return;
         }
       }

@@ -274,7 +274,11 @@ Input (strict; only the fields for the chosen `action` are allowed):
 - `action` is required. `policy.change` requires `policy` (the full policy
   document) and accepts optional `policy_hash`, which must equal the policy's
   computed hash or the call is `invalid_parameter`. `person.add` requires
-  `github_login` and `roles`; `key.enroll` requires `person_id`; `key.revoke`
+  `github_login` and `roles`; the server adds signed `first_key: true` when the
+  base policy uses one approval round (omitted or 1 `governance.person_add_rounds`),
+  so `first_key` is not an input field here and is refused as an unexpected
+  field; a duplicate login (linked or waiting, ignoring case) is `conflict`.
+  `key.enroll` requires `person_id`; `key.revoke`
   requires `credential_id`. Unknown or fields for another action are
   `invalid_parameter`.
 - The action is validated by the existing strict `createProposal` request

@@ -370,12 +370,15 @@ func (s *Service) createProposal(ctx context.Context, p Principal, in proposals.
 			}
 		}
 	case "person.add":
-		if _, err := q.GetPersonByGitHubLogin(ctx, queries.GetPersonByGitHubLoginParams{
-			OrgID: p.Org, Column2: in.GitHubLogin,
-		}); err == nil {
-			return apigen.Proposal{}, false, ErrConflict
-		} else if !errors.Is(err, pgx.ErrNoRows) {
+		taken, err := proposals.LoginTaken(ctx, tx, p.Org, in.GitHubLogin)
+		if err != nil {
+			if errors.Is(err, facts.ErrInvalid) {
+				return apigen.Proposal{}, false, ErrChainInvalid
+			}
 			return apigen.Proposal{}, false, fmt.Errorf("api: check person login: %w", err)
+		}
+		if taken {
+			return apigen.Proposal{}, false, ErrConflict
 		}
 	case "key.enroll":
 		if _, err := facts.LatestPersonAdded(ctx, tx, p.Org, in.PersonID); err != nil {
@@ -475,6 +478,9 @@ func (s *Service) createProposal(ctx context.Context, p Principal, in proposals.
 	case "person.add":
 		action.GitHubLogin = in.GitHubLogin
 		action.Roles = append([]string(nil), in.Roles...)
+		if basePolicy.AddRounds() == 1 {
+			action.FirstKey = true
+		}
 	case "key.enroll":
 		action.PersonID = in.PersonID
 	case "key.revoke":
@@ -770,6 +776,8 @@ func (s *Service) ApproveProposal(ctx context.Context, p Principal, proposalID s
 			}, now); err != nil {
 				return apigen.Proposal{}, fmt.Errorf("api: supersede precondition proposal: %w", err)
 			}
+		case errors.Is(applyErr, facts.ErrInvalid):
+			return apigen.Proposal{}, ErrChainInvalid
 		default:
 			return apigen.Proposal{}, fmt.Errorf("api: apply proposal: %w", applyErr)
 		}

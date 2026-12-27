@@ -92,6 +92,19 @@ export function formatChangeDelay(value: number | undefined): string {
   return `${value}s`;
 }
 
+export function formatAddRounds(value: number | undefined): string {
+  if (value === undefined) {
+    return "Default (1 round)";
+  }
+  if (value === 1) {
+    return "1 round";
+  }
+  if (value === 2) {
+    return "2 rounds";
+  }
+  return String(value);
+}
+
 export function formatRequestTtl(value: number | undefined): string {
   if (value === undefined || value === 0) {
     return "Default (3600s / 1h)";
@@ -360,6 +373,10 @@ function LoadedPolicy({ view }: { view: PolicyView }) {
             {
               label: "Change delay",
               value: formatChangeDelay(governance?.change_delay_seconds),
+            },
+            {
+              label: "Approval rounds to add someone",
+              value: formatAddRounds(governance?.person_add_rounds),
             },
           ]}
         />

@@ -8,18 +8,13 @@ import { expect } from "playwright/test";
 import type { Browser, BrowserContext, Page } from "playwright";
 
 import {
-  type InviteAssertion,
   type MergeResult,
   type PRInfo,
-  type PrepareInviteBody,
   type ProposalResponse,
-  finishInvite,
-  prepareInvite,
 } from "./control";
 import {
   CdpWebAuthn,
   PINNED_AUTHENTICATOR_OPTIONS,
-  getAssertion,
 } from "./webauthn";
 
 export interface M2Human {
@@ -190,34 +185,25 @@ export async function signInOnPath(
   expect(new URL(page.url()).pathname).toBe(path);
 }
 
-export async function requestInvite(
-  signingHuman: M2Human,
-  body: PrepareInviteBody,
+export async function createEnrollmentInvite(
+  human: M2Human,
+  proposal: ProposalResponse,
 ): Promise<string> {
-  const prep = await prepareInvite(body);
-  const assertion = await getAssertion(signingHuman.page, {
-    rpId: prep.rp_id || "localhost",
-    challenge: prep.challenge,
-    userVerification: "required",
+  const page = human.page;
+  await page.goto(appOrigin() + proposal.approve_url, {
+    waitUntil: "domcontentloaded",
   });
-  if (!assertion.ok || !assertion.credential) {
-    throw new Error(
-      `key.enroll assertion failed: ${assertion.errorName ?? "no credential"}`,
-    );
+  await expect(page.getByTestId("proposal")).toBeVisible({ timeout: 15_000 });
+  const button = page.getByTestId("proposal-invite-create-button");
+  await expect(button).toBeVisible({ timeout: 15_000 });
+  await button.click();
+  const urlBlock = page.getByTestId("proposal-invite-url");
+  await expect(urlBlock).toBeVisible({ timeout: 15_000 });
+  const url = ((await urlBlock.textContent()) ?? "").trim();
+  if (!url) {
+    throw new Error("enrollment invite URL is empty");
   }
-  const credential = assertion.credential;
-  const input: InviteAssertion = {
-    credential_id: credential.id,
-    authenticator_data: credential.authenticatorData,
-    client_data_json: credential.clientDataJSON,
-    signature: credential.signature,
-    ...(credential.userHandle ? { user_handle: credential.userHandle } : {}),
-  };
-  const finished = await finishInvite({
-    challenge_id: prep.challenge_id,
-    assertion: input,
-  });
-  return finished.invite_url;
+  return url;
 }
 
 function actionDisplayValue(value: unknown): string {
@@ -315,6 +301,9 @@ async function assertProposalFields(
       break;
     case "person.add":
       keys.push("github_login", "roles");
+      if (proposal.action.first_key === true) {
+        keys.push("first_key");
+      }
       break;
     case "key.enroll":
       keys.push("person_id");

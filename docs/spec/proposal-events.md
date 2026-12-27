@@ -28,7 +28,14 @@ Type fields are omitted unless they belong to the action type:
 - `policy.change` adds `policy_hash` (the hash of the full new policy stored in
   the event payload; the signed action never carries the policy bytes).
 - `person.add` adds `github_login` and sorted unique `roles`
-  (`admin` and/or `member`).
+  (`admin` and/or `member`), plus `first_key: true` when the server created it
+  under a one-round base policy (`governance.person_add_rounds` omitted or 1).
+  `first_key` is server-set, never a request field; strict decode accepts only
+  JSON true and only on `person.add` (explicit false is refused), and the
+  writer, projector and verified loader reject `first_key: true` when the
+  base policy uses two rounds (`chain_invalid`). Absent stays absent in the
+  canonical action bytes and digest, so older proposals keep their exact
+  digest and never gain invite rights.
 - `key.enroll` adds `person_id`.
 - `key.revoke` adds `credential_id`.
 
@@ -50,7 +57,8 @@ trailing data), subject/payload binding, org, and policy hash bindings. A
 the full new policy to validate and match `policy_hash` for `policy.change`),
 and requires the signed clock to equal the server rule: `expires = created_at +
 DefaultProposalLifetime` (24 hours) and `applies_at = created_at +
-base governance.change_delay_seconds`. Every person fact considered by the
+base governance.change_delay_seconds`, and checks `first_key: true` against
+the base policy's `governance.person_add_rounds` (only 1 is allowed). Every person fact considered by the
 loader through `facts.LoadRoster` (at or before the proposal's `created_seq`,
 and all facts for an applied `person.add` effect) is verified for its hash,
 copied columns, `mc_app` writer, strict payload, subject/person_id binding and
@@ -123,11 +131,13 @@ closed as `500 chain_invalid`.
   for `policy.change` (whose new policy bytes are validated in
   `proposal.created`), `person.added` via `keys.Writer.AddPerson` for
   `person.add`, `credential.revoked` via `keys.Writer.RevokeCredential` for
-  `key.revoke`, or no further event for `key.enroll` (the applied marker
-  authorizes exactly one #54 enrollment invite through `createEnrollInvite`;
-  its transient `enroll_invites.proposal_id` binding and unique partial index
-  from migration `00020_enroll_invite_proposal.sql` prevent one proposal from
-  minting a second invite, and no new events are appended). `revokeKey` only
+  `key.revoke`, or no further event for `key.enroll` and `person.add` beyond
+  `person.added` (an applied `key.enroll` marker or an applied `person.add`
+  with `first_key: true` authorizes exactly one enrollment invite through
+  `createEnrollInvite`; its transient `enroll_invites.proposal_id` binding and
+  unique partial index from migration `00020_enroll_invite_proposal.sql`
+  prevent one proposal from minting a second invite, and no new events are
+  appended). `revokeKey` only
   creates the `key.revoke` proposal; the effect still applies here. Appending a new `policy.version` also appends
   `proposal.superseded` (`reason: "stale_base"`) for every other open proposal
   whose base policy hash differs, in one transaction under the org head lock.
@@ -135,13 +145,28 @@ closed as `500 chain_invalid`.
   whose new policy `governance.admins` do not resolve to verified admin
   people is superseded with `reason: "precondition"` instead of failing the
   transaction; reinstalling a historical policy hash is applied normally.
-- `person.add`'s signed `github_login` is a create-time uniqueness pre-check,
-  display field and signed approval binding only: `Apply` creates an unlinked
-  `person.added` (`person_id`, `roles`) because `person.github_linked` requires
-  a GitHub OAuth `github_id`. The applied `person.added` roles must equal the
-  signed action roles; the verified loader rejects any mismatch. Linking the
-  approved login to an OAuth identity remains a separate `person.github_linked`
-  step (for example enrollment sign-in).
+- `person.add`'s signed `github_login` is a signed approval binding and the
+  approved login for enrollment as well as the create/apply duplicate check:
+  `proposals.LoginTaken` returns true for a linked person with that login or a
+  person still waiting to link whose applied `person.add` approved it,
+  ignoring case; create returns `409 conflict` and apply fails with the
+  `precondition` supersede reason. `LoginTaken` loads verified linked-person
+  facts once and checks applied `person.add` proposals only for people who are
+  still unlinked, loading and verifying the full proposal only when its signed
+  action login matches (so unrelated old proposals are not re-verified while
+  holding the org lock); `ApprovedLogin` finds the one applied `person.add` for
+  a person from verified `proposal.applied` facts (payload person id or the
+  immediately preceding `person.added` subject), re-verifies only that
+  proposal with `LoadVerified`, requires its applied person id to match, and
+  returns the signed login (none is `ErrNotFound`, mismatch is
+  `chain_invalid`); `createEnrollInvite` uses it for an unlinked `key.enroll`
+  target and `finishEnrollGitHubLink` re-derives and compares the login for
+  unlinked proposal-bound invites. `Apply` creates
+  an unlinked `person.added` (`person_id`, `roles`) because
+  `person.github_linked` requires a GitHub OAuth `github_id`. The applied
+  `person.added` roles must equal the signed action roles; the verified loader
+  rejects any mismatch. Linking the approved login to an OAuth identity remains
+  a separate `person.github_linked` step (for example enrollment sign-in).
 - The projector marks the proposal `applied`, records `applied_seq` and
   `applied_at`, and requires the payload's effect fields to match the action
   type.

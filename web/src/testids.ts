@@ -129,6 +129,7 @@ export const TEST_IDS = {
   policyEditGovernanceAdminQuorum: "policy-edit-governance-admin-quorum",
   policyEditGovernanceEnrollmentDelay: "policy-edit-governance-enrollment-delay",
   policyEditGovernanceChangeDelay: "policy-edit-governance-change-delay",
+  policyEditGovernancePersonAddRounds: "policy-edit-governance-person-add-rounds",
   policyEditRelease: "policy-edit-release",
   policyEditReleaseRequired: "policy-edit-release-required",
   policyEditReleaseApprovers: "policy-edit-release-approvers",

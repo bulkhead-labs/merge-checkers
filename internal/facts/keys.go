@@ -447,6 +447,45 @@ func LoadPersonRecord(ctx context.Context, tx pgx.Tx, org, personID string) (Per
 	return rec, nil
 }
 
+// LoadPersonLinks loads and verifies every person.github_linked event for org
+// and returns the latest linked identity per person.
+func LoadPersonLinks(ctx context.Context, tx pgx.Tx, org string) (map[string]PersonGitHubLinked, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+		FROM public.events
+		WHERE org_id = $1 AND type = $2
+		ORDER BY seq ASC`, org, TypePersonGitHubLinked)
+	if err != nil {
+		return nil, fmt.Errorf("facts: load person.github_linked facts: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]PersonGitHubLinked{}
+	for rows.Next() {
+		var row queries.Event
+		if err := rows.Scan(
+			&row.OrgID, &row.Seq, &row.At, &row.Type, &row.Actor, &row.Subject,
+			&row.Writer, &row.Body, &row.PrevHash, &row.Hash,
+		); err != nil {
+			return nil, fmt.Errorf("facts: scan person.github_linked: %w", err)
+		}
+		if err := verifyRow(row, org, TypePersonGitHubLinked, "", WriterApp); err != nil {
+			return nil, fmt.Errorf("facts: person.github_linked seq %d: %w", row.Seq, err)
+		}
+		p, err := DecodePersonGitHubLinked(row.Body)
+		if err != nil {
+			return nil, fmt.Errorf("%w: facts: person.github_linked seq %d payload: %v", ErrInvalid, row.Seq, err)
+		}
+		if p.PersonID != row.Subject {
+			return nil, fmt.Errorf("%w: facts: person.github_linked seq %d person_id does not match subject", ErrInvalid, row.Seq)
+		}
+		out[p.PersonID] = p
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("facts: read person.github_linked facts: %w", err)
+	}
+	return out, nil
+}
+
 // LatestCredentialRevoked loads and verifies the credential.revoked event for
 // credentialID. It returns ErrNotFound when the credential is not revoked.
 func LatestCredentialRevoked(ctx context.Context, tx pgx.Tx, org, credentialID string) (CredentialRevoked, error) {

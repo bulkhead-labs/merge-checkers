@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { EnrollRedeemResponse, EnrollRegisterResponse } from "../api/client";
 import { TEST_IDS } from "../testids";
-import { EnrollScreen, type EnrollView } from "./Enroll";
+import { EnrollScreen, enrollFailureMessage, type EnrollView } from "./Enroll";
 
 const PERSON = { person_id: "per_" + "a".repeat(32), github_login: "alice" };
 
@@ -56,8 +56,50 @@ describe("S-59-1 enrollment screens", () => {
   it("shows an invalid invite without any token", () => {
     const html = render({ kind: "invalid" });
     expect(html).toContain(TEST_IDS.enrollInvalid);
-    expect(html).toContain("Ask an admin for a fresh invite");
+    expect(html).toContain("Ask an admin for a new link");
+    expect(html).toContain(
+      "This link has expired, was already used or isn&#x27;t valid. Ask an admin for a new link.",
+    );
     expect(html).not.toMatch(/\sstyle=/i);
+  });
+
+  it("keeps non-401 server messages such as other 403 refusals", () => {
+    expect(
+      enrollFailureMessage({
+        status: 403,
+        message: "This GitHub account is already linked to someone else.",
+      }),
+    ).toBe("This GitHub account is already linked to someone else.");
+    expect(
+      enrollFailureMessage({
+        status: 403,
+        message: "This isn't the GitHub account the invite was made for. Switch accounts and try again.",
+      }),
+    ).toBe("This isn't the GitHub account the invite was made for. Switch accounts and try again.");
+    expect(enrollFailureMessage({ status: 401, message: "expired" })).toBe(
+      "This link has expired, was already used or isn't valid. Ask an admin for a new link.",
+    );
+    expect(
+      enrollFailureMessage({
+        status: 401,
+        message: "GitHub sign-in didn't finish. Open the invite link again. If it still fails, ask for a new one.",
+      }),
+    ).toBe("GitHub sign-in didn't finish. Open the invite link again. If it still fails, ask for a new one.");
+  });
+
+  it("uses the shared invite failure, sign-in failure and wrong-account texts", () => {
+    const wrong = render({
+      kind: "github",
+      error: "This isn't the GitHub account the invite was made for. Switch accounts and try again.",
+    });
+    expect(wrong).toContain(
+      "This isn&#x27;t the GitHub account the invite was made for. Switch accounts and try again.",
+    );
+    const failed = render({
+      kind: "github",
+      error: "GitHub sign-in didn't finish. Open the invite link again. If it still fails, ask for a new one.",
+    });
+    expect(failed).toContain("GitHub sign-in didn&#x27;t finish. Open the invite link again.");
   });
 
   it("renders GitHub linking step, busy state and escaped errors", () => {

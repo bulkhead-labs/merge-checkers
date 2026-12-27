@@ -59,6 +59,9 @@ export function proposalActionRows(action: Proposal["action"]): ProposalActionRo
     case "person.add":
       rows.push({ label: "github_login", value: action.github_login });
       rows.push({ label: "roles", value: JSON.stringify(action.roles), mono: true });
+      if (action.first_key === true) {
+        rows.push({ label: "first_key", value: "true", mono: true });
+      }
       break;
     case "key.enroll":
       rows.push({ label: "person_id", value: action.person_id, mono: true });
@@ -801,6 +804,8 @@ function LoadedProposal({
   const rows = proposalActionRows(proposal.action);
   const actionJson = proposalActionJson(proposal.action);
   const delayNote = proposalDelayNote(proposal);
+  const includesFirstKey =
+    proposal.action.action === "person.add" && proposal.action.first_key === true;
   const canApprove = proposal.status === "pending" && Boolean(onApprove);
   const approveBlock = proposalApproveBlock(proposal, policyState);
   const loadedDiff = proposalPolicyDiffLoaded(proposal);
@@ -816,7 +821,7 @@ function LoadedProposal({
       : formatActionEffectSentence(proposal.effect, proposal.applies_at, proposal.status);
   const showLooseningCallout = proposal.effect.kind === "loosening";
   const canCreateInvite =
-    actionType === "key.enroll" &&
+    (actionType === "key.enroll" || includesFirstKey) &&
     proposal.status === "applied" &&
     Boolean(onCreateInvite);
   const invite = inviteState.kind === "created" ? inviteState.invite : null;
@@ -863,6 +868,9 @@ function LoadedProposal({
             </tbody>
           </table>
         </div>
+        {includesFirstKey ? (
+          <p className="hint">Includes first key: yes, one invite link.</p>
+        ) : null}
         <TextBlock text={actionJson} label="Exact signed action (JSON)" className="action-json" />
         <FieldList
           fields={[
@@ -996,8 +1004,13 @@ function LoadedProposal({
             <>
               <ProblemBanner message={inviteState.kind === "error" ? inviteState.message : null} />
               <p>
-                This applied key enrollment proposal can authorize one enrollment invite. The invite is shown once,
-                is never stored or logged, and expires after 15 minutes.
+                {includesFirstKey
+                  ? "This applied person proposal includes one first-key enrollment invite. The link works once and expires in 15 minutes. Create it when they are ready."
+                  : "This applied key enrollment proposal can authorize one enrollment invite. The link works once and expires in 15 minutes. Create it when they are ready."}
+              </p>
+              <p className="hint">
+                The invite is shown once and is never stored or logged. If the link was already used or expired, a
+                new key.enroll approval is needed.
               </p>
               {inviteBusy ? (
                 <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
@@ -1249,7 +1262,10 @@ export function ProposalPage({
       return;
     }
     const current = view.proposal;
-    if (current.action.action !== "key.enroll" || current.status !== "applied") {
+    const canInvite =
+      current.action.action === "key.enroll" ||
+      (current.action.action === "person.add" && current.action.first_key === true);
+    if (!canInvite || current.status !== "applied") {
       return;
     }
     inviteInFlight.current = true;
@@ -1280,7 +1296,7 @@ export function ProposalPage({
       } else if (failure === "invalid-state") {
         dispatchInvite({
           type: "failed",
-          message: `No invite was created: an invite was already issued or this proposal is not applied. The proposal was refreshed. ${message}`,
+          message: `No invite was created: an invite was already issued or used, the link expired, or this proposal is not applied. A new key.enroll approval is needed for a replacement link. The proposal was refreshed. ${message}`,
         });
         try {
           const fresh = await loadProposal(proposalId, { client });

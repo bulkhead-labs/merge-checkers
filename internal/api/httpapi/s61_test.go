@@ -38,6 +38,7 @@ type s61HTTPWorld struct {
 	clock    *fakeClock
 	svc      *enroll.Service
 	oauth    *github.OAuth
+	gh       *ghfaketest.Env
 	verifier *mds3.Verifier
 	srvURL   string
 	personID string
@@ -103,10 +104,11 @@ func newS61HTTPWorld(t *testing.T) *s61HTTPWorld {
 		t.Fatal(err)
 	}
 	callback := gh.OAuthSignIn(t, begin.AuthorizeURL, "alice")
-	if _, err := svc.FinishGitHubLink(ctx, token, callback.Query().Get("code"), callback.Query().Get("state"), begin.CookieValue); err != nil {
+	fin, err := svc.FinishGitHubLink(ctx, token, callback.Query().Get("code"), callback.Query().Get("state"), begin.CookieValue)
+	if err != nil {
 		t.Fatalf("FinishGitHubLink: %v", err)
 	}
-	redeem, err := svc.Redeem(ctx, token)
+	redeem, err := svc.Redeem(ctx, token, fin.ProofCookieValue)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,6 +128,7 @@ func newS61HTTPWorld(t *testing.T) *s61HTTPWorld {
 		CredentialID:      base64.RawURLEncoding.EncodeToString(reg.CredentialID),
 		ClientDataJSON:    base64.RawURLEncoding.EncodeToString(reg.ClientDataJSON),
 		AttestationObject: base64.RawURLEncoding.EncodeToString(reg.AttestationObject),
+		ProofCookie:       fin.ProofCookieValue,
 	}); err != nil {
 		t.Fatalf("first FinishEnroll: %v", err)
 	}
@@ -155,7 +158,7 @@ func newS61HTTPWorld(t *testing.T) *s61HTTPWorld {
 		EnrollChallengeTTL: 10 * time.Minute, OAuthCookieTTL: 10 * time.Minute, MDS3: verifier,
 	})
 	return &s61HTTPWorld{
-		t: t, admin: admin, ctx: ctx, clock: clock, svc: svc, oauth: oauth,
+		t: t, admin: admin, ctx: ctx, clock: clock, svc: svc, oauth: oauth, gh: gh,
 		verifier: verifier, srvURL: srv.URL, personID: res.PersonID, auth1: auth1,
 		origin: httpOrigin, rpID: httpRPID, aaguid: aaguid, attInter: attInter,
 	}
@@ -213,7 +216,7 @@ func (w *s61HTTPWorld) directAuth() *webauthntest.Authenticator {
 	return auth
 }
 
-func (w *s61HTTPWorld) post(path string, body any) (*http.Response, []byte) {
+func (w *s61HTTPWorld) post(path string, body any, cookies ...*http.Cookie) (*http.Response, []byte) {
 	w.t.Helper()
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -224,6 +227,11 @@ func (w *s61HTTPWorld) post(path string, body any) (*http.Response, []byte) {
 		w.t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	for _, c := range cookies {
+		if c != nil {
+			req.AddCookie(c)
+		}
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		w.t.Fatalf("POST %s: %v", path, err)
@@ -231,6 +239,32 @@ func (w *s61HTTPWorld) post(path string, body any) (*http.Response, []byte) {
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
 	return resp, data
+}
+
+// proofCookie completes the real GitHub sign-in for an invite as alice (the
+// already-linked person) and returns the sealed browser proof cookie.
+func (w *s61HTTPWorld) proofCookie(invite string) *http.Cookie {
+	w.t.Helper()
+	resp, data := w.post("/v1/enroll/github/start", map[string]string{"invite_token": invite})
+	if resp.StatusCode != http.StatusOK {
+		w.t.Fatalf("github start status=%d body=%s", resp.StatusCode, data)
+	}
+	var begin apigen.EnrollGitHubStartResponse
+	if err := json.Unmarshal(data, &begin); err != nil {
+		w.t.Fatal(err)
+	}
+	oauthCookie := responseCookie(w.t, resp, enroll.OAuthCookieName)
+	if oauthCookie == nil {
+		w.t.Fatal("github start did not set OAuth cookie")
+	}
+	callback := w.gh.OAuthSignIn(w.t, begin.AuthorizeUrl, "alice")
+	resp, data = w.post("/v1/enroll/github/finish", map[string]string{
+		"invite_token": invite, "code": callback.Query().Get("code"), "state": callback.Query().Get("state"),
+	}, oauthCookie)
+	if resp.StatusCode != http.StatusOK {
+		w.t.Fatalf("github finish status=%d body=%s", resp.StatusCode, data)
+	}
+	return requireProofCookie(w.t, resp)
 }
 
 func (w *s61HTTPWorld) registerBody(token string, redeem apigen.EnrollRedeemResponse, auth *webauthntest.Authenticator) apigen.EnrollRegisterRequest {
@@ -255,7 +289,8 @@ func (w *s61HTTPWorld) registerBody(token string, redeem apigen.EnrollRedeemResp
 func TestS_61_1_HTTPDirectAttestationOptionAndAllowlistedEnrollment(t *testing.T) {
 	w := newS61HTTPWorld(t)
 	invite := w.issueInvite("s61-http-direct")
-	resp, data := w.post("/v1/enroll/redeem", map[string]string{"invite_token": invite})
+	proof := w.proofCookie(invite)
+	resp, data := w.post("/v1/enroll/redeem", map[string]string{"invite_token": invite}, proof)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("redeem status=%d body=%s", resp.StatusCode, data)
 	}
@@ -267,7 +302,7 @@ func TestS_61_1_HTTPDirectAttestationOptionAndAllowlistedEnrollment(t *testing.T
 		t.Fatalf("redeem attestation = %q, want direct", redeem.Options.Attestation)
 	}
 	body := w.registerBody(invite, redeem, w.directAuth())
-	resp, data = w.post("/v1/enroll/register", body)
+	resp, data = w.post("/v1/enroll/register", body, proof)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("register status=%d body=%s", resp.StatusCode, data)
 	}
@@ -291,7 +326,8 @@ func TestS_61_2_HTTPRefusedAttestationWritesNoEventAndLeavesUnconsumed(t *testin
 	}
 	before := enrolledCount()
 	invite := w.issueInvite("s61-http-refusal")
-	resp, data := w.post("/v1/enroll/redeem", map[string]string{"invite_token": invite})
+	proof := w.proofCookie(invite)
+	resp, data := w.post("/v1/enroll/redeem", map[string]string{"invite_token": invite}, proof)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("redeem status=%d body=%s", resp.StatusCode, data)
 	}
@@ -304,7 +340,7 @@ func TestS_61_2_HTTPRefusedAttestationWritesNoEventAndLeavesUnconsumed(t *testin
 		t.Fatal(err)
 	}
 	body := w.registerBody(invite, redeem, noneAuth)
-	resp, data = w.post("/v1/enroll/register", body)
+	resp, data = w.post("/v1/enroll/register", body, proof)
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("refused register status=%d body=%s, want 403", resp.StatusCode, data)
 	}
@@ -330,7 +366,7 @@ func TestS_61_2_HTTPRefusedAttestationWritesNoEventAndLeavesUnconsumed(t *testin
 		t.Error("refused HTTP enrollment consumed the challenge")
 	}
 	// The unconsumed challenge can still complete with direct attestation.
-	resp, data = w.post("/v1/enroll/register", w.registerBody(invite, redeem, w.directAuth()))
+	resp, data = w.post("/v1/enroll/register", w.registerBody(invite, redeem, w.directAuth()), proof)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("direct retry status=%d body=%s", resp.StatusCode, data)
 	}

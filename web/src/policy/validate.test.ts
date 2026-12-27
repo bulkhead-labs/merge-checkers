@@ -561,5 +561,16 @@ describe("S-125-3 policy validation parity: thresholds, release, paths, repos, g
       change_delay_seconds: 0,
     };
     expect(validatePolicyDocument(maxDelays)).toEqual([]);
+
+    for (const bad of [0, 3, -1]) {
+      const rounds = validPolicy();
+      rounds.governance = { person_add_rounds: bad };
+      expectIssue(validatePolicyDocument(rounds), "governance.person_add_rounds", "must be 1 or 2");
+    }
+    for (const good of [1, 2]) {
+      const rounds = validPolicy();
+      rounds.governance = { person_add_rounds: good };
+      expect(validatePolicyDocument(rounds)).toEqual([]);
+    }
   });
 });

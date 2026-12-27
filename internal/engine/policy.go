@@ -48,6 +48,9 @@ type Governance struct {
 	EnrollmentDelaySeconds *int `json:"enrollment_delay_seconds,omitempty"`
 	// ChangeDelaySeconds is the loosening delay for governance changes.
 	ChangeDelaySeconds *int `json:"change_delay_seconds,omitempty"`
+	// PersonAddRounds is 1 (one approval round covers the person, roles and
+	// one first-key invite) or 2 (a separate key.enroll approval). Nil is 1.
+	PersonAddRounds *int `json:"person_add_rounds,omitempty"`
 }
 
 // CheckMode is required or advisory. The zero value is required.
@@ -151,6 +154,16 @@ func (p Policy) ChangeDelay() int64 {
 		return 0
 	}
 	return int64(*p.Governance.ChangeDelaySeconds)
+}
+
+// AddRounds returns the effective number of approval rounds to add someone:
+// 1 (the default when the governance block or field is omitted) or the
+// configured value.
+func (p Policy) AddRounds() int {
+	if p.Governance == nil || p.Governance.PersonAddRounds == nil {
+		return 1
+	}
+	return *p.Governance.PersonAddRounds
 }
 
 // ReleaseRequestTTL returns the effective release request lifetime in
@@ -399,6 +412,12 @@ func validateGovernance(g *Governance) error {
 	if g.ChangeDelaySeconds != nil {
 		if err := validateDelay("change_delay_seconds", *g.ChangeDelaySeconds); err != nil {
 			return err
+		}
+	}
+	if g.PersonAddRounds != nil {
+		rounds := *g.PersonAddRounds
+		if rounds != 1 && rounds != 2 {
+			return fmt.Errorf("engine: governance person_add_rounds %d must be 1 or 2", rounds)
 		}
 	}
 	return nil

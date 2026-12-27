@@ -10,8 +10,9 @@ import (
 // sha256(JCS(action, org, base_policy_hash, applies_at, nonce, expires,
 // ...type fields)). Type fields are omitted when empty so each action type has
 // one canonical shape: policy.change adds policy_hash (the new policy's
-// hash), person.add adds github_login and roles, key.enroll adds person_id and
-// key.revoke adds credential_id.
+// hash), person.add adds github_login and roles (and first_key: true when the
+// base policy uses one approval round, allowing one first-key invite),
+// key.enroll adds person_id and key.revoke adds credential_id.
 type ProposalAction struct {
 	Action         string   `json:"action"`
 	Org            string   `json:"org"`
@@ -22,6 +23,7 @@ type ProposalAction struct {
 	PolicyHash     string   `json:"policy_hash,omitempty"`
 	GitHubLogin    string   `json:"github_login,omitempty"`
 	Roles          []string `json:"roles,omitempty"`
+	FirstKey       bool     `json:"first_key,omitempty"`
 	PersonID       string   `json:"person_id,omitempty"`
 	CredentialID   string   `json:"credential_id,omitempty"`
 }

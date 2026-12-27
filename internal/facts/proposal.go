@@ -77,6 +77,16 @@ type ProposalAppliedEvent struct {
 	Applied ProposalApplied
 }
 
+// AppliedProposalRef is one verified proposal.applied event for an applied
+// proposal of a given action type, with its created seq and the subject of the
+// immediately preceding person.added event (if any).
+type AppliedProposalRef struct {
+	ProposalID      string
+	CreatedSeq      int64
+	Event           ProposalAppliedEvent
+	PrevAddedPerson string
+}
+
 // ProposalSuperseded is the payload of a proposal.superseded event. Subject
 // is the proposal_id.
 type ProposalSuperseded struct {
@@ -153,7 +163,7 @@ func ValidateProposalAction(a engine.ProposalAction) error {
 		if !validLowerHex(a.PolicyHash, 64) {
 			return errors.New("policy_hash must be 64 lowercase hex characters")
 		}
-		if a.GitHubLogin != "" || len(a.Roles) != 0 || a.PersonID != "" || a.CredentialID != "" {
+		if a.GitHubLogin != "" || len(a.Roles) != 0 || a.FirstKey || a.PersonID != "" || a.CredentialID != "" {
 			return errors.New("policy.change carries fields of another action type")
 		}
 	case "person.add":
@@ -178,14 +188,14 @@ func ValidateProposalAction(a engine.ProposalAction) error {
 		if err := ValidatePersonID(a.PersonID); err != nil {
 			return err
 		}
-		if a.PolicyHash != "" || a.GitHubLogin != "" || len(a.Roles) != 0 || a.CredentialID != "" {
+		if a.PolicyHash != "" || a.GitHubLogin != "" || len(a.Roles) != 0 || a.FirstKey || a.CredentialID != "" {
 			return errors.New("key.enroll carries fields of another action type")
 		}
 	case "key.revoke":
 		if _, err := ValidateCredentialID(a.CredentialID); err != nil {
 			return err
 		}
-		if a.PolicyHash != "" || a.GitHubLogin != "" || len(a.Roles) != 0 || a.PersonID != "" {
+		if a.PolicyHash != "" || a.GitHubLogin != "" || len(a.Roles) != 0 || a.FirstKey || a.PersonID != "" {
 			return errors.New("key.revoke carries fields of another action type")
 		}
 	}
@@ -265,6 +275,14 @@ func ValidateProposalClock(p ProposalCreated, base engine.Policy, at time.Time) 
 	}
 	if p.Action.AppliesAt != at.Unix()+delay {
 		return errors.New("applies_at must equal created_at + base policy governance change_delay_seconds")
+	}
+	if p.Action.FirstKey {
+		if p.Action.Action != "person.add" {
+			return errors.New("first_key is only allowed on person.add")
+		}
+		if base.AddRounds() != 1 {
+			return errors.New("first_key requires a base policy with governance.person_add_rounds 1")
+		}
 	}
 	return nil
 }
@@ -382,6 +400,7 @@ func decodeProposalActionObj(v any) (engine.ProposalAction, error) {
 	case "person.add":
 		allowed["github_login"] = true
 		allowed["roles"] = true
+		allowed["first_key"] = true
 		login, _, err := payloadString(obj, "github_login", true)
 		if err != nil {
 			return engine.ProposalAction{}, err
@@ -392,6 +411,16 @@ func decodeProposalActionObj(v any) (engine.ProposalAction, error) {
 		}
 		a.GitHubLogin = login
 		a.Roles = roles
+		if raw, ok := obj["first_key"]; ok {
+			b, ok := raw.(bool)
+			if !ok {
+				return engine.ProposalAction{}, errors.New("person.add first_key must be a JSON boolean")
+			}
+			if !b {
+				return engine.ProposalAction{}, errors.New("person.add first_key must be true when present")
+			}
+			a.FirstKey = true
+		}
 	case "key.enroll":
 		allowed["person_id"] = true
 		pid, _, err := payloadString(obj, "person_id", true)
@@ -520,6 +549,65 @@ func DecodeProposalCreated(body []byte) (ProposalCreated, error) {
 		}
 	}
 	return p, nil
+}
+
+// LoadAppliedProposals loads and verifies the proposal.applied events for
+// every applied proposal of actionType in org, in applied sequence order, with
+// the subject of the event immediately before each proposal.applied when it is
+// a person.added event. Any malformed or tampered row fails closed with
+// ErrInvalid.
+func LoadAppliedProposals(ctx context.Context, tx pgx.Tx, org, actionType string) ([]AppliedProposalRef, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT p.proposal_id, p.created_seq,
+		       e.org_id, e.seq, e.at, e.type, e.actor, e.subject, e.writer, e.body, e.prev_hash, e.hash,
+		       COALESCE((
+		           SELECT a.subject FROM public.events a
+		           WHERE a.org_id = e.org_id AND a.seq = e.seq - 1 AND a.type = $3
+		       ), '') AS prev_added_person
+		FROM public.proposals p
+		JOIN public.events e
+		  ON e.org_id = p.org_id AND e.subject = p.proposal_id AND e.type = $4
+		WHERE p.org_id = $1 AND p.action_type = $2 AND p.status = 'applied'
+		ORDER BY p.applied_seq ASC`,
+		org, actionType, TypePersonAdded, TypeProposalApplied)
+	if err != nil {
+		return nil, fmt.Errorf("facts: load applied %s proposals: %w", actionType, err)
+	}
+	defer rows.Close()
+	var out []AppliedProposalRef
+	for rows.Next() {
+		var proposalID, prevAdded string
+		var createdSeq int64
+		var row queries.Event
+		if err := rows.Scan(
+			&proposalID, &createdSeq,
+			&row.OrgID, &row.Seq, &row.At, &row.Type, &row.Actor, &row.Subject,
+			&row.Writer, &row.Body, &row.PrevHash, &row.Hash,
+			&prevAdded,
+		); err != nil {
+			return nil, fmt.Errorf("facts: scan applied %s proposal: %w", actionType, err)
+		}
+		if err := verifyRow(row, org, TypeProposalApplied, proposalID, WriterApp); err != nil {
+			return nil, fmt.Errorf("facts: proposal.applied seq %d: %w", row.Seq, err)
+		}
+		p, err := DecodeProposalApplied(row.Body)
+		if err != nil {
+			return nil, fmt.Errorf("%w: facts: proposal.applied seq %d payload: %v", ErrInvalid, row.Seq, err)
+		}
+		if p.ProposalID != proposalID {
+			return nil, fmt.Errorf("%w: facts: proposal.applied seq %d proposal_id does not match subject", ErrInvalid, row.Seq)
+		}
+		out = append(out, AppliedProposalRef{
+			ProposalID:      proposalID,
+			CreatedSeq:      createdSeq,
+			Event:           ProposalAppliedEvent{Seq: row.Seq, At: row.At.UTC(), Applied: p},
+			PrevAddedPerson: prevAdded,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("facts: read applied %s proposals: %w", actionType, err)
+	}
+	return out, nil
 }
 
 // LoadProposalCreated loads and verifies the proposal.created event at seq for

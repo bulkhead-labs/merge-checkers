@@ -175,9 +175,39 @@ func TestS_54_1_HTTPEnrollmentEndpointsAndCookie(t *testing.T) {
 	if !strings.Contains(strings.Join(resp.Header.Values("Set-Cookie"), "\n"), enroll.OAuthCookieName+"=;") {
 		t.Errorf("finish did not clear OAuth cookie: %v", resp.Header.Values("Set-Cookie"))
 	}
+	// Finish sets the sealed browser sign-in proof cookie with __Host- rules.
+	var rawProof string
+	for _, h := range resp.Header.Values("Set-Cookie") {
+		if strings.HasPrefix(h, enroll.ProofCookieName+"=") {
+			rawProof = h
+		}
+	}
+	proofCookie := requireProofCookie(t, resp)
+	for _, want := range []string{"__Host-mc_enroll=", "Path=/", "Max-Age=600", "HttpOnly", "Secure", "SameSite=Lax"} {
+		if !strings.Contains(rawProof, want) {
+			t.Errorf("proof cookie missing %q: %s", want, rawProof)
+		}
+	}
+	if strings.Contains(strings.ToLower(rawProof), "domain=") {
+		t.Errorf("proof cookie has Domain: %s", rawProof)
+	}
+	if strings.Contains(proofCookie.Value, token) {
+		t.Errorf("sealed proof cookie contains plaintext invite token")
+	}
+
+	// Redeem requires the proof cookie for this invite.
+	resp, data = post("/v1/enroll/redeem", map[string]string{"invite_token": token}, nil)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("redeem without proof status = %d body=%s, want 401", resp.StatusCode, data)
+	}
+	var noProofProblem apigen.Problem
+	if err := json.Unmarshal(data, &noProofProblem); err != nil || noProofProblem.Code != apigen.ProblemCodeUnauthenticated ||
+		noProofProblem.Detail == nil || *noProofProblem.Detail != "GitHub sign-in didn't finish. Open the invite link again. If it still fails, ask for a new one." {
+		t.Errorf("redeem without proof problem = %+v body=%s", noProofProblem, data)
+	}
 
 	// redeem then register (201) through the HTTP contract.
-	resp, data = post("/v1/enroll/redeem", map[string]string{"invite_token": token}, nil)
+	resp, data = post("/v1/enroll/redeem", map[string]string{"invite_token": token}, proofCookie)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("redeem status = %d body=%s", resp.StatusCode, data)
 	}
@@ -208,8 +238,15 @@ func TestS_54_1_HTTPEnrollmentEndpointsAndCookie(t *testing.T) {
 		},
 	}
 	resp, data = post("/v1/enroll/register", registerBody, nil)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("register without proof status = %d body=%s, want 401", resp.StatusCode, data)
+	}
+	resp, data = post("/v1/enroll/register", registerBody, proofCookie)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("register status = %d body=%s", resp.StatusCode, data)
+	}
+	if !strings.Contains(strings.Join(resp.Header.Values("Set-Cookie"), "\n"), enroll.ProofCookieName+"=;") {
+		t.Errorf("register did not clear proof cookie: %v", resp.Header.Values("Set-Cookie"))
 	}
 	var enrolled apigen.EnrollRegisterResponse
 	if err := json.Unmarshal(data, &enrolled); err != nil {

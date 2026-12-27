@@ -74,3 +74,9 @@ ORDER BY seq ASC;
 SELECT count(DISTINCT person_id)::bigint AS people
 FROM public.proposal_approvals
 WHERE org_id = $1 AND proposal_id = $2;
+
+-- name: ListAppliedPersonAddProposalsForOrg :many
+SELECT proposal_id
+FROM public.proposals
+WHERE org_id = $1 AND action_type = 'person.add' AND status = 'applied'
+ORDER BY applied_seq ASC;

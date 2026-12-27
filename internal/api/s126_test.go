@@ -163,18 +163,14 @@ func TestS_126_1_ServiceCreateEnrollInvite(t *testing.T) {
 		t.Error("invite token plaintext appears in token_hash")
 	}
 
-	// Redeeming through the existing enrollment path works and adds no events.
+	// Redeem requires the sealed browser sign-in proof cookie issued by
+	// FinishGitHubLink; without it the invite fails closed and appends nothing.
 	enrollSvc := enroll.NewService(env.appPool, enroll.Options{Now: env.clock.Now})
-	redeemed, err := enrollSvc.Redeem(env.ctx, token)
-	if err != nil {
-		t.Fatalf("Redeem issued invite: %v", err)
-	}
-	if redeemed.Person.PersonId != carol.personID || redeemed.Person.GithubLogin != "carol" ||
-		!strings.HasPrefix(redeemed.ChallengeId, "chl_") {
-		t.Errorf("Redeem = %+v", redeemed)
+	if _, err := enrollSvc.Redeem(env.ctx, token, ""); !errors.Is(err, enroll.ErrGitHubSignInFailed) || !errors.Is(err, enroll.ErrUnauthenticated) {
+		t.Fatalf("Redeem without proof = %v, want ErrGitHubSignInFailed wrapping ErrUnauthenticated", err)
 	}
 	if got := env.countEvents(); got != beforeEvents {
-		t.Errorf("invite redemption appended events: %d -> %d", beforeEvents, got)
+		t.Errorf("refused invite redemption appended events: %d -> %d", beforeEvents, got)
 	}
 
 	// Repeat by admin or target is invalid_state and creates no second row.
@@ -290,12 +286,22 @@ func TestS_126_1_ServiceCreateEnrollInvite(t *testing.T) {
 		t.Errorf("non-admin non-target caller = %v, want ErrForbidden", err)
 	}
 
+	// An applied person.add with first_key (one approval round) authorizes one
+	// first-key invite using the signed login.
+	added := s126ApplyProposal(t, env, proposals.ActionRequest{Type: "person.add", GitHubLogin: "erin", Roles: []string{"member"}})
+	firstInv, createdFirst, err := env.svc.CreateEnrollInvite(env.ctx, env.sessionP, added.ProposalId, "")
+	if err != nil || !createdFirst {
+		t.Fatalf("applied person.add first_key invite = %+v created=%v err=%v", firstInv, createdFirst, err)
+	}
+	if firstInv.Person.GithubLogin != "erin" || firstInv.Person.PersonId == "" {
+		t.Errorf("first_key invite person = %+v, want erin", firstInv.Person)
+	}
+	if _, _, err := env.svc.CreateEnrollInvite(env.ctx, env.sessionP, added.ProposalId, ""); !errors.Is(err, api.ErrInvalidState) {
+		t.Errorf("repeat person.add invite = %v, want ErrInvalidState", err)
+	}
+
 	// Wrong action, pending, expired, superseded and unlinked target are
 	// invalid_state.
-	added := s126ApplyProposal(t, env, proposals.ActionRequest{Type: "person.add", GitHubLogin: "erin", Roles: []string{"member"}})
-	if _, _, err := env.svc.CreateEnrollInvite(env.ctx, env.sessionP, added.ProposalId, ""); !errors.Is(err, api.ErrInvalidState) {
-		t.Errorf("applied person.add proposal = %v, want ErrInvalidState", err)
-	}
 	revoke := s126ApplyProposal(t, env, proposals.ActionRequest{Type: "key.revoke", CredentialID: dave.credentialID})
 	if _, _, err := env.svc.CreateEnrollInvite(env.ctx, env.sessionP, revoke.ProposalId, ""); !errors.Is(err, api.ErrInvalidState) {
 		t.Errorf("applied key.revoke proposal = %v, want ErrInvalidState", err)

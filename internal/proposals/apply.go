@@ -21,7 +21,7 @@ var (
 	ErrStaleBase = errors.New("proposals: base policy is stale")
 	// ErrPrecondition means an apply precondition failed (for example the
 	// key.revoke target is already revoked or person.add login is already
-	// linked).
+	// linked or approved for someone waiting to link).
 	ErrPrecondition = errors.New("proposals: apply precondition failed")
 	// ErrNotReady means the proposal is not approved or its applies_at is in
 	// the future.
@@ -97,13 +97,12 @@ func Apply(ctx context.Context, tx pgx.Tx, log *events.Log, org, actor string, n
 		applied.PolicyHash = v.Action.PolicyHash
 		outcome.NewPolicyHash = v.Action.PolicyHash
 	case "person.add":
-		q := queries.New(tx)
-		if _, err := q.GetPersonByGitHubLogin(ctx, queries.GetPersonByGitHubLoginParams{
-			OrgID: org, Column2: v.Action.GitHubLogin,
-		}); err == nil {
-			return ApplyOutcome{}, ErrPrecondition
-		} else if !errors.Is(err, pgx.ErrNoRows) {
+		taken, err := LoginTaken(ctx, tx, org, v.Action.GitHubLogin)
+		if err != nil {
 			return ApplyOutcome{}, fmt.Errorf("proposals: check person.add login: %w", err)
+		}
+		if taken {
+			return ApplyOutcome{}, ErrPrecondition
 		}
 		personID, err := keys.NewPersonID()
 		if err != nil {

@@ -10,7 +10,6 @@ import (
 	"crypto/subtle"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -38,7 +37,6 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/devstack"
 	"github.com/bulkhead-labs/merge-checkers/internal/devstack/devstacktest"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
-	"github.com/bulkhead-labs/merge-checkers/internal/enroll"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
 	"github.com/bulkhead-labs/merge-checkers/internal/secrets"
@@ -89,7 +87,6 @@ type m2Fixture struct {
 	readToken    string
 	proposeToken string
 	sse          *eventStream
-	enrollSvc    *enroll.Service
 
 	secretsLock sync.Mutex
 	secrets     []string
@@ -185,8 +182,6 @@ func newM2Fixture(t *testing.T, st *devstacktest.Stack) *m2Fixture {
 	t.Cleanup(fx.appPool.Close)
 
 	fx.seedGhfakeWorld()
-
-	fx.enrollSvc = enroll.NewService(fx.appPool, enroll.Options{})
 
 	fx.readToken, err = apitest.IssueToken(ctx, fx.appPool, m2Org, api.ScopeRead, "e2e-m2", time.Hour)
 	if err != nil {
@@ -697,14 +692,6 @@ func (fx *m2Fixture) waitReleasedCtx(ctx context.Context, head, decisionID, conc
 
 // ---- loopback controller ----
 
-type pendingEnroll struct {
-	personID      string
-	approvedLogin string
-	nonce         string
-	expires       int64
-	action        enroll.EnrollAction
-}
-
 type m2MergeAttempt struct {
 	PR         int    `json:"pr"`
 	Author     string `json:"author"`
@@ -720,7 +707,6 @@ type m2Controller struct {
 	serverURL string
 
 	mu               sync.Mutex
-	pendingEnroll    map[string]*pendingEnroll
 	personAddByLogin map[string]string
 	resolvedLogins   map[string]string
 	attempts         []m2MergeAttempt
@@ -729,7 +715,6 @@ type m2Controller struct {
 func newM2Controller(fx *m2Fixture) *m2Controller {
 	return &m2Controller{
 		fx:               fx,
-		pendingEnroll:    map[string]*pendingEnroll{},
 		personAddByLogin: map[string]string{},
 		resolvedLogins:   map[string]string{},
 	}
@@ -738,8 +723,6 @@ func newM2Controller(fx *m2Fixture) *m2Controller {
 func (c *m2Controller) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/bootstrap-invite", c.handleBootstrapInvite)
-	mux.HandleFunc("/invite/prepare", c.handleInvitePrepare)
-	mux.HandleFunc("/invite/finish", c.handleInviteFinish)
 	mux.HandleFunc("/proposals", c.handleProposals)
 	mux.HandleFunc("/prs", c.handlePRs)
 	mux.HandleFunc("/merge", c.handleMerge)
@@ -861,172 +844,6 @@ func (c *m2Controller) handleBootstrapInvite(w http.ResponseWriter, r *http.Requ
 	c.writeJSON(w, http.StatusOK, map[string]any{"invite_url": c.fx.bootstrapInviteURL})
 }
 
-func (c *m2Controller) handleInvitePrepare(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		TargetLogin   string `json:"target_login"`
-		TargetPerson  string `json:"target_person_id"`
-		ApprovedLogin string `json:"approved_login"`
-	}
-	if err := decodeControlJSON(w, r, &req); err != nil {
-		c.writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
-	personID := req.TargetPerson
-	if personID == "" {
-		if req.TargetLogin == "" {
-			c.writeErr(w, http.StatusBadRequest, fmt.Errorf("target_login or target_person_id is required"))
-			return
-		}
-		var err error
-		personID, err = c.resolvePersonForLogin(ctx, req.TargetLogin)
-		if err != nil {
-			c.writeErr(w, http.StatusConflict, err)
-			return
-		}
-	}
-	approved := req.ApprovedLogin
-	if approved == "" && req.TargetLogin != "" {
-		approved = req.TargetLogin
-	}
-	rp, err := c.fx.latestRP(ctx)
-	if err != nil {
-		c.writeErr(w, http.StatusInternalServerError, fmt.Errorf("load gate RP: %w", err))
-		return
-	}
-	nonceRaw := make([]byte, 32)
-	if _, err := rand.Read(nonceRaw); err != nil {
-		c.writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	nonce := base64.RawURLEncoding.EncodeToString(nonceRaw)
-	expires := time.Now().Add(10 * time.Minute).Unix()
-	action := enroll.EnrollAction{
-		Action:   "key.enroll",
-		Org:      m2Org,
-		PersonID: personID,
-		Nonce:    nonce,
-		Expires:  expires,
-	}
-	digest, err := action.Digest()
-	if err != nil {
-		c.writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	idRaw := make([]byte, 16)
-	if _, err := rand.Read(idRaw); err != nil {
-		c.writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	challengeID := "drv_" + hex.EncodeToString(idRaw)
-	c.mu.Lock()
-	c.pendingEnroll[challengeID] = &pendingEnroll{
-		personID:      personID,
-		approvedLogin: approved,
-		nonce:         nonce,
-		expires:       expires,
-		action:        action,
-	}
-	c.mu.Unlock()
-	c.writeJSON(w, http.StatusOK, map[string]any{
-		"challenge_id": challengeID,
-		"challenge":    base64.RawURLEncoding.EncodeToString(digest[:]),
-		"rp_id":        rp.RPID,
-	})
-}
-
-func (c *m2Controller) handleInviteFinish(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		ChallengeID string `json:"challenge_id"`
-		Assertion   struct {
-			CredentialID      string `json:"credential_id"`
-			AuthenticatorData string `json:"authenticator_data"`
-			ClientDataJSON    string `json:"client_data_json"`
-			Signature         string `json:"signature"`
-			UserHandle        string `json:"user_handle"`
-		} `json:"assertion"`
-	}
-	if err := decodeControlJSON(w, r, &req); err != nil {
-		c.writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	c.mu.Lock()
-	pending := c.pendingEnroll[req.ChallengeID]
-	delete(c.pendingEnroll, req.ChallengeID)
-	c.mu.Unlock()
-	if pending == nil {
-		c.writeErr(w, http.StatusConflict, fmt.Errorf("unknown or used enrollment challenge"))
-		return
-	}
-	credID, err := facts.DecodeCanonicalBase64URL(req.Assertion.CredentialID, 1, 1023)
-	if err != nil {
-		c.writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid credential_id"))
-		return
-	}
-	authData, err := facts.DecodeCanonicalBase64URL(req.Assertion.AuthenticatorData, 37, 1024)
-	if err != nil {
-		c.writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid authenticator_data"))
-		return
-	}
-	clientData, err := facts.DecodeCanonicalBase64URL(req.Assertion.ClientDataJSON, 1, 8192)
-	if err != nil {
-		c.writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid client_data_json"))
-		return
-	}
-	sig, err := facts.DecodeCanonicalBase64URL(req.Assertion.Signature, 1, 1024)
-	if err != nil {
-		c.writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid signature"))
-		return
-	}
-	var userHandle []byte
-	if req.Assertion.UserHandle != "" {
-		userHandle, err = facts.DecodeCanonicalBase64URL(req.Assertion.UserHandle, 1, 1024)
-		if err != nil {
-			c.writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid user_handle"))
-			return
-		}
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
-	issued, err := c.fx.enrollSvc.IssueEnrollInvite(ctx, enroll.IssueInviteRequest{
-		Org:                 m2Org,
-		Actor:               "e2e-controller",
-		PersonID:            pending.personID,
-		ApprovedGitHubLogin: pending.approvedLogin,
-		Nonce:               pending.nonce,
-		Expires:             pending.expires,
-		Assertions: []enroll.AssertionInput{{
-			CredentialID:      credID,
-			AuthenticatorData: authData,
-			ClientDataJSON:    clientData,
-			Signature:         sig,
-			UserHandle:        userHandle,
-		}},
-	})
-	if err != nil {
-		status := http.StatusForbidden
-		if strings.Contains(err.Error(), "invalid parameter") {
-			status = http.StatusBadRequest
-		}
-		c.writeErr(w, status, err)
-		return
-	}
-	parsed, perr := url.Parse(issued.URL)
-	if perr != nil {
-		c.writeErr(w, http.StatusInternalServerError, fmt.Errorf("issued invite URL is malformed"))
-		return
-	}
-	token := strings.TrimPrefix(parsed.Fragment, "token=")
-	c.fx.addSecret(issued.URL)
-	c.fx.addSecret(token)
-	c.writeJSON(w, http.StatusOK, map[string]any{
-		"invite_url": issued.URL,
-		"invite_id":  issued.InviteID,
-		"expires_at": issued.ExpiresAt,
-	})
-}
-
 type m2PolicyProposalRequest struct {
 	Type                   string    `json:"type"`
 	Repos                  *[]string `json:"repos"`
@@ -1041,8 +858,10 @@ type m2PolicyProposalRequest struct {
 	GovernanceAdmins       *[]string `json:"governance_admins"`
 	GovernanceAdminQuorum  *int      `json:"governance_admin_quorum"`
 	PadAdvisoryChecks      int       `json:"pad_advisory_checks"`
+	PersonAddRounds        *int      `json:"person_add_rounds"`
 	GitHubLogin            string    `json:"github_login"`
 	Roles                  []string  `json:"roles"`
+	PersonLogin            string    `json:"person_login"`
 }
 
 func clonePolicy(p engine.Policy) (engine.Policy, error) {
@@ -1171,6 +990,17 @@ func (c *m2Controller) handleProposals(w http.ResponseWriter, r *http.Request) {
 		action = map[string]any{"type": "policy.change", "policy": policy}
 	case "person.add":
 		action = map[string]any{"type": "person.add", "github_login": req.GitHubLogin, "roles": req.Roles}
+	case "key.enroll":
+		if req.PersonLogin == "" {
+			c.writeErr(w, http.StatusBadRequest, fmt.Errorf("person_login is required for key.enroll"))
+			return
+		}
+		personID, err := c.resolvePersonForLogin(ctx, req.PersonLogin)
+		if err != nil {
+			c.writeErr(w, http.StatusConflict, err)
+			return
+		}
+		action = map[string]any{"type": "key.enroll", "person_id": personID}
 	default:
 		c.writeErr(w, http.StatusBadRequest, fmt.Errorf("unsupported proposal type"))
 		return

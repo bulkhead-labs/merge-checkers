@@ -59,6 +59,9 @@ type Options struct {
 	EnrollChallengeTTL time.Duration
 	// OAuthCookieTTL is how long the sealed __Host-mc_oauth cookie lives.
 	OAuthCookieTTL time.Duration
+	// ProofCookieTTL is how long the sealed __Host-mc_enroll sign-in proof
+	// cookie lives (also capped by the invite expiry).
+	ProofCookieTTL time.Duration
 	// MDS3 verifies offline FIDO metadata and direct attestation for
 	// allowlisted AAGUIDs during enrollment. Nil fails closed when a policy
 	// allowlist applies; tests inject synthetic fixtures and roots.
@@ -92,6 +95,7 @@ func DefaultOptions() Options {
 		InviteTTL:          enroll.DefaultInviteTTL,
 		EnrollChallengeTTL: enroll.DefaultChallengeTTL,
 		OAuthCookieTTL:     enroll.DefaultOAuthCookieTTL,
+		ProofCookieTTL:     enroll.DefaultProofCookieTTL,
 	}
 }
 
@@ -126,6 +130,9 @@ func (o Options) withDefaults() Options {
 	if o.OAuthCookieTTL <= 0 {
 		o.OAuthCookieTTL = enroll.DefaultOAuthCookieTTL
 	}
+	if o.ProofCookieTTL <= 0 {
+		o.ProofCookieTTL = enroll.DefaultProofCookieTTL
+	}
 	return o
 }
 
@@ -157,7 +164,7 @@ func NewServer(pool *pgxpool.Pool, opts Options) *Server {
 			DoctorClient: opts.DoctorClient, DoctorTokens: opts.DoctorTokens, DoctorAppID: opts.DoctorAppID,
 		}),
 		signIn:        api.NewSignInService(pool, api.SignInOptions{Now: opts.Now, SessionTTL: opts.SessionTTL, ChallengeTTL: opts.SignInChallengeTTL}),
-		enroll:        enroll.NewService(pool, enroll.Options{Now: opts.Now, OAuth: opts.OAuth, InviteTTL: opts.InviteTTL, ChallengeTTL: opts.EnrollChallengeTTL, OAuthCookieTTL: opts.OAuthCookieTTL, MDS3: opts.MDS3}),
+		enroll:        enroll.NewService(pool, enroll.Options{Now: opts.Now, OAuth: opts.OAuth, InviteTTL: opts.InviteTTL, ChallengeTTL: opts.EnrollChallengeTTL, OAuthCookieTTL: opts.OAuthCookieTTL, ProofCookieTTL: opts.ProofCookieTTL, MDS3: opts.MDS3}),
 		authenticator: api.NewAuthenticatorWithClock(pool, opts.Now),
 		csrf:          http.NewCrossOriginProtection(),
 		opts:          opts,
