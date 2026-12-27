@@ -67,10 +67,13 @@ serves `.woff2` as `font/woff2` with the existing immutable `assets/` caching;
 the content policy stays `default-src 'self'; frame-ancestors 'none'`.
 `AppShell` renders a 208 px left rail on wide screens and a top bar on narrow
 ones with Pull requests (`/holds`, plus `All PRs` `/prs`),
-Policy, Posture and Audit, the org line when the session carries one, My keys in the
-person menu (which closes on navigation, Escape and an outside click), and a
-Local label on `localhost`; the narrow shell grid uses `minmax(0, 1fr)` so
-table pages scroll inside their wrapper instead of overflowing the page.
+Policy, Posture and Audit, the org line when the session carries one, My keys
+and (for admins) Setup in the person menu (which closes on navigation, Escape
+and an outside click), and a Local label on `localhost`; the narrow shell grid
+uses `minmax(0, 1fr)` so table pages scroll inside their wrapper instead of
+overflowing the page. A plain shell variant hides the primary nav for Create
+organization and for `/setup` until the policy lists a repo, keeping
+`signed-in-user` and `sign-out-button`.
 Hand-written components with no new dependencies live in
 `web/src/components/`: Button, StatusBadge (always icon, word and colour tone;
 released adds a key icon), Card, PageHeader, Callout, EmptyState, Skeleton,
@@ -89,14 +92,18 @@ and the policy editor error summary stacks.
 ### Routes and shared rules
 
 `web/src/routes.ts` parses `window.location.pathname` and uses
-`history.pushState`/`popstate` for `/sign-in`, `/create-organization`, `/enroll`,
-`/enroll/github/callback`, `/keys`, the protected `/prs` (PRs list),
-`/policy` (Policy read view) and `/policy/edit` (Policy editor), `/posture` (Posture),
-`/audit` (Audit) and `/holds`, PR detail
+`history.pushState`/`popstate` for `/sign-in`, `/create-organization`, protected
+`/setup`, `/enroll`, `/enroll/github/callback`, `/keys`, the protected `/prs`
+(PRs list), `/policy` (Policy read view) and `/policy/edit` (Policy editor),
+`/posture` (Posture), `/audit` (Audit) and `/holds`, PR detail
 (`/prs/{owner}/{repo}/{number}`) and release confirmation
 (`/release-requests/{request_id}`) routes, and proposal approval
-(`/proposals/{proposal_id}`, the `approve_url` the API returns);
-`/` redirects to `/holds` and unknown routes show a plain not-found. `web/src/api/client.ts` is a typed
+(`/proposals/{proposal_id}`, the `approve_url` the API returns). Signed-out
+visits to `/`, `/sign-in` or a protected route ask `getSetupStatus` and show
+Create organization when setup is still required, otherwise sign-in; signed-in
+`/` and sign-in with no explicit `returnTo` send an admin whose policy lists no
+repo to `/setup` and everyone else to `/holds` (an explicit `returnTo` wins),
+and unknown routes show a plain not-found. `web/src/api/client.ts` is a typed
 `get`/`post`/`delete` client over the generated OpenAPI paths (same-origin
 cookie credentials, JSON 200/201 and 204 void responses, optional
 `Idempotency-Key`, `application/problem+json` to `ProblemError`); UI code
@@ -113,7 +120,10 @@ React text nodes (no HTML sinks, `eval`, inline styles or scripts, all CSS in
 `web/src/styles.css`); the CSP stays exact `default-src 'self';
 frame-ancestors 'none'`. Invite tokens and setup codes are read only from the URL fragment,
 validated (43 base64url characters, or a 20-character setup code), kept in memory and `sessionStorage`
-across the OAuth redirect, removed from the address bar and never rendered;
+across the OAuth redirect, removed from the address bar and never rendered
+(any `#code=` or `#token=` fragment is stripped on load and `hashchange`, valid
+or not (N5), and one shared redaction helper hides codes with or without
+dashes in any case (N7));
 redirected GitHub authorize URLs must be http(s), and API `approve_url`s
 resolve only to same-origin known UI paths with the
 `/release-requests/{id}`/`/proposals/{id}` fallback. Stable `data-testid`
@@ -211,6 +221,46 @@ stays browser-free.
   403 refusal, 404 not-found, 409 `invalid_state`/`conflict` to a reload
   prompt without overwriting edits, 400/422 server policy rejection and
   500/network failures. All strings render as React text nodes.
+- **Create organization and Setup screens:** `/create-organization` (and the
+  signed-out setup gate) uses a dedicated Create organization screen: a typed
+  code (or valid link code from the stripped fragment) is inspected through
+  `inspectEnrollInvite` to confirm "This gate will protect ORG on GitHub" and
+  Continue with GitHub; the code stays in the existing `sessionStorage` slot
+  with a non-secret GitHub-done marker; reload with the marker tries redeem
+  first and falls back to the GitHub step on 401; wrong account (never naming
+  the expected login), GitHub-down, already-set-up and malformed/invalid code
+  copies are distinct, and a used/expired setup code tells the first admin to
+  run `mc init keys` again (N6; ordinary invites keep "Ask an admin for a new
+  link."); after the key the Continue button signs in with it and lands on
+  `/setup`; synced-key refusal shows "This key type isn't accepted" and keeps
+  the invite usable. `/setup` (protected, person menu link for admins) renders
+  the one five-step list (`setup/steps.ts`: Create your organization · Sign in
+  with GitHub · Create your key · Connect a repo and sign the starter rules ·
+  Require the check on GitHub; steps 1–3 done once signed in, 4 when the
+  current policy lists a repo, 5 only when MC-D-002 and MC-D-003 are `ok` for
+  the first gated repo). Step 4 takes a repo name with the org fixed (pasting
+  `ORG/name` works), runs `runDoctor`, allows Continue only when MC-D-010 is
+  `ok` (missing or unknown shows "Couldn't check", never OK; MC-D-010 finding
+  blocks Continue with "We can't find that repo, or the App isn't installed on
+  it." plus doctor's evidence and fix), offers **No wait** (preselected) or
+  **24 hours** and the working-alone checkbox (off by default), always writes
+  `0` or `86400` explicitly, and submits through `submitPolicyChange` (which
+  re-reads the policy; a moved policy shows "The rules changed while you were
+  here. Check them again."); a `policy.change` already open on the same base
+  offers Continue instead; non-admins see a read-only note. `policy/setup.ts`
+  `buildStarterPolicy` changes only `repos` (never adding the same repo twice,
+  ignoring case), `governance.enrollment_delay_seconds` and
+  `release.allow_initiators`; `matchStarterChange` returns the choices only
+  when rebuilding from base equals the proposed policy exactly. Step 5 shows
+  `mc enforce --org ORG OWNER/REPO`, explains it only prints `gh api` commands
+  for a GitHub admin, and Check again re-runs doctor: amber "Not enforcing yet:
+  holds warn but don't block" until MC-D-002 and MC-D-003 are ok, "Couldn't
+  check" for unknown, and the MC-D-011 fix when a private Free repo can't be
+  enforced. The approval page shows the same plain summary above the sign
+  button only when `matchStarterChange` matches, and once applied
+  "Next: require the check on GitHub" -> `/setup`; key labels are shared in
+  `components/KeyType.tsx` (Synced passkey / Hardware or device key, plus
+  Approved key model when allowlisted).
 - **PRs screen:** the protected `/prs` UI screen lists PRs that have
   a decision using `GET /v1/prs` (`listPRs`). The page is titled "Pull requests with a decision" and
   explains that the list has no open/closed state and omits PRs without a
@@ -329,13 +379,16 @@ stays browser-free.
   required and active exclusions; fresh release/proposal assertions sign the
   server digest with user verification required, binding the session
   credential id remembered in non-secret `sessionStorage` when available and
-  falling back to discoverable. Sign-in, the first-admin
-  `/create-organization#code=` link (code normalized and read from the
-  fragment, stripped to `/create-organization`, stored as the enrollment token
-  and opening the Enroll screen),
-  invite enrollment (fragment token read and stripped, GitHub OAuth redirect
-  restricted to http(s), key creation in the click handler, retry with a
-  fresh redeem), My keys
+  falling back to discoverable. Sign-in, the dedicated Create organization
+  screen (code typed or from the stripped fragment, org confirmation, GitHub
+  link, code and GitHub-done marker in `sessionStorage`, reload redeem-first
+  fallback, error copies, key creation then sign-in on `/setup`; synced-key
+  refusal shows "This key type isn't accepted" and keeps the invite usable),
+  invite enrollment on `/enroll` ("Join ORG" after inspect; fragment token read
+  and stripped, GitHub OAuth redirect restricted to http(s), key creation in
+  the click handler, retry with a fresh redeem, same key-type-refused state),
+  the Setup screen and the approval page's starter-rules summary described
+  above, My keys
   (filtered to the signed-in person; read-only status display plus a
   per-active-key "Revoke key" action that starts a `key.revoke` proposal via
   `revokeKey` and navigates only to the sanitized same-origin `approve_url`

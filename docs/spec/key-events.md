@@ -380,11 +380,13 @@ and leaves the tables empty after rollback.
   look-alike-free alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ` (100 random
   bits), typed case/space/dash-insensitively, 15-minute expiry, single use and
   bound to the approved GitHub login (and linked GitHub id once linked).
-  Bootstrap takes a gate-wide transaction advisory lock before checking
-  configured gate orgs under the per-org event-head lock: before any write it
-  refuses a different org (including a case- or whitespace-only variant,
-  compared normalized, naming both orgs) and any gate that already has another
-  configured `gate.rp_configured` org, so a second org can never break sign-in.
+  Bootstrap takes a gate-wide transaction advisory lock, checks configured
+  gate orgs before taking the per-org event-head lock, and on a first run
+  (no configured org) refuses an org with surrounding spaces before any write:
+  before any write it also refuses a different org (including a case- or
+  whitespace-only variant, compared normalized, naming both orgs) and any gate
+  that already has another configured `gate.rp_configured` org, so a second org
+  can never break sign-in.
   Before any credential exists, rerunning bootstrap closes earlier open
   bootstrap rows (setting `consumed_at` under the org lock, no event) and
   issues a new code; it allows changing the approved login until the person
