@@ -35,15 +35,12 @@ stored with the config.
   `run.recorded` fields; rules leave provider/model empty and cost/tokens zero.
 - **Determinism** comes from the decision key, not temperature: a commit's
   decision is computed once and never rerun.
-- **Where code goes:** the posture page shows provider, host and jurisdiction
+- **Where code goes:** the posture page shows provider and endpoint host
   per check.
-- **Self-hosted inference on the team's network** is reachable only when its
-  address is named in the egress allowlist.
+- **Self-hosted inference on the team's network** is allowed over HTTPS,
+  including private RFC1918 addresses.
 - **Model keys** live only in the worker. Each check has a spending cap, and
   runs are rate-limited per PR.
-- **Managed tier:** default models come from an inference provider that
-  contractually guarantees zero data retention and no training; teams can bring
-  their own.
 - **Tests:** a fake OpenAI-compatible server feeds scripted verdicts, broken
   JSON, think tags and timeouts into the offline loops; two open-weight models held the 12 seeded cases on capped live runs, and the evidence is committed (see [`evals.md`](evals.md)).
 

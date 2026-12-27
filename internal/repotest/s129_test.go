@@ -136,6 +136,7 @@ func TestS_129_DocsAndIsolation(t *testing.T) {
 		"--hint FILE",
 		"MC-E-001",
 		"MC-D-011",
+		"no admin token",
 	} {
 		if !strings.Contains(onboardingDoc, want) {
 			t.Errorf("docs/design/onboarding.md missing %q", want)

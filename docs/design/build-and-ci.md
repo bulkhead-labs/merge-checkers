@@ -138,9 +138,6 @@ experimental WebAuthn API and no third-party WebAuthn or CBOR library.
   private repos get only on Enterprise Cloud.
 - **No persona accounts.** Multi-person scenarios (author, approver, attacker,
   the initiator rule, a stolen session) run on ghfake.
-- **The production org** gets read-only doctor runs with doctor's own read token, and the gate at the dogfood milestone.
-- **Enterprise:** an Enterprise Cloud trial runs before launch, to cover what
-  only Enterprise has.
 - **Test Apps:** one in the test org for live runs and agents' work.
   GitHub has no API for creating an App, so the maintainer makes it in the
   browser. Its private key is an Actions secret, and goes on the build VM
@@ -161,3 +158,4 @@ experimental WebAuthn API and no third-party WebAuthn or CBOR library.
 - Moving the real-stack tests out of `make check`, which would bring it back to seconds (#153).
 - Follow-ups to the `e2e` workflow (#188).
 - The gate checking this repo's own PRs, on its own small VM (2 vCPU, 4 GB) and never the build VM.
+- Read-only doctor runs in the production org, and an Enterprise Cloud trial before launch, to cover what only Enterprise has.

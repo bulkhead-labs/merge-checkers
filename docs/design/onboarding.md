@@ -41,7 +41,9 @@ A team starts in read-only advisory mode, sees what is unprotected, and turns th
   '/orgs/{org}/rulesets...' --input - <<'JSON'` commands whose JSON comes
   from `encoding/json` with validated and quoted path segments (`.`/`..` and
   bad owner/repo/branch rejected, plus a shell-safe quoted heredoc and no
-  tokens in output). Each protected branch gets one ruleset whose name and
+  tokens in output). Ruleset names in labels are `%q`-quoted, so a line break
+  in a name cannot inject a fake `gh api` command into the printed text. Each
+  protected branch gets one ruleset whose name and
   required check are both `checkname.ContextFor(branch)`, with
   `conditions.ref_name.include` exactly `["refs/heads/<branch>"]` and
   `exclude: []` (no wildcard, no `~DEFAULT_BRANCH`; renaming the default
@@ -67,7 +69,7 @@ A team starts in read-only advisory mode, sees what is unprotected, and turns th
   when the existing ruleset is unreadable/unmodelled or carries extra
   `ref_name` includes or unmodelled/non-literal repository includes that the
   exact-ref body would narrow. The gate's own `required_status_checks` rule always
-  writes `do_not_enforce_on_create: false` (L4): an existing `true` or omitted
+  writes `do_not_enforce_on_create: false`: an existing `true` or omitted
   value is drift and is overwritten to `false`, while unrelated rules keep
   their original JSON. Existing `ref_name.exclude`,
   `repository_name.exclude` and `repository_name.protected` are never carried

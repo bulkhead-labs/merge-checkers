@@ -175,7 +175,7 @@ disk.
   null actor/sender/pusher), activity record lag hidden and later cleared
   (`SetActivityLag`), a history gap (`DeleteActivity`), and a PR whose head
   lives in another repo (`SetPullHeadRepo`, `head.repo` from the fork repo).
-- **Parity is measured.** The goal is one-to-one on the slice we use.
+- **Responses are validated against a pinned OpenAPI slice.**
   ghfake's own request and response types are written against a pinned,
   committed slice of GitHub's published OpenAPI description, and responses are
   validated against it in `make check`; go-github is the client in every test,

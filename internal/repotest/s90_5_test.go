@@ -235,20 +235,20 @@ func TestS_90_5_EvalEvidenceDocsAndConfig(t *testing.T) {
 		} `json:"models"`
 	}
 	if err := json.Unmarshal([]byte(readRepoFile(t, filepath.Join("evals", "reports", "m3-seeded-2026-12-22.json"))), &m3Evidence); err != nil {
-		t.Fatalf("parse M3 m3Evidence: %v", err)
+		t.Fatalf("parse M3 seeded evidence: %v", err)
 	}
 	if len(m3Evidence.Models) != 2 {
-		t.Fatalf("M3 m3Evidence has %d models, want 2", len(m3Evidence.Models))
+		t.Fatalf("M3 seeded evidence has %d models, want 2", len(m3Evidence.Models))
 	}
 	for _, m := range m3Evidence.Models {
 		if !strings.Contains(evalsDoc, m.Model) {
-			t.Errorf("docs/design/evals.md does not name m3Evidence model %q", m.Model)
+			t.Errorf("docs/design/evals.md does not name seeded evidence model %q", m.Model)
 		}
 		if len(m.ReportSHA256) != 64 {
-			t.Errorf("M3 m3Evidence model %q report_sha256 = %q, want 64 hex chars", m.Model, m.ReportSHA256)
+			t.Errorf("M3 seeded evidence model %q report_sha256 = %q, want 64 hex chars", m.Model, m.ReportSHA256)
 		}
 	}
-	if strings.Contains(allDesign(t), "- **Live S-90-5 seeded m3Evidence (blocker, Abdul):**") {
-		t.Error("docs/design still has the open live-m3Evidence blocker item")
+	if strings.Contains(allDesign(t), "- **Live S-90-5 seeded evidence (blocker, Abdul):**") {
+		t.Error("docs/design still has the open live-evidence blocker item")
 	}
 }

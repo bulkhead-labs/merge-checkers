@@ -81,6 +81,16 @@ func TestS_113_S_72_4_MirrorExporterDocsStatusIsolationAndNoDevChanges(t *testin
 			t.Errorf("docs/design/mirror.md missing %q", want)
 		}
 	}
+	mirrorFlat := strings.Join(strings.Fields(mirrorDoc), " ")
+	for _, want := range []string{
+		"the dev database role `mc_mirror` is provisioned with the other runtime roles",
+		"metadata-only reads",
+		"one row at a time",
+	} {
+		if !strings.Contains(mirrorFlat, want) {
+			t.Errorf("docs/design/mirror.md missing %q", want)
+		}
+	}
 	for _, stale := range []string{
 		"migration `00019_event_mirror.sql` proposed, not landed",
 		"mirror_state`/`mc_mirror` design accepted (#72); `internal/mirror/format` implements the `mc-event-mirror-v1` Parquet/JCS manifest/anchor format (#112, pure library; migration `00019_event_mirror.sql` proposed",

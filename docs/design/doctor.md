@@ -42,8 +42,10 @@
   unknown; existing installations must approve the grant before any doctor
   token can be minted, leaving `MC-D-010` a finding and the other probes
   unknown while the gate keeps working on its other tokens),
-  `MC-D-011` private repo on the Free plan ungatable (person-only: upgrade to
-  Team; public Free is gatable), `MC-D-012` org/repo scope/read gaps
+  `MC-D-011` private repo on the Free plan ungatable (person-only: org
+  Settings → Billing and licensing → Upgrade to Team; making the repo public
+  instead is the person's own choice and can't be undone; public Free is
+  gatable), `MC-D-012` org/repo scope/read gaps
   (unknown when org plan, applicable rulesets, or org-sourced
   `bypass_actors` are unreadable with the read token), `MC-D-013` legacy plain
   `merge-checkers` check is still required (finding; run `mc enforce` to drop
@@ -92,18 +94,7 @@
 
 ## Not built yet
 
-- Probes for two-factor sign-in, outside collaborators, deploy keys, other Apps with write access, Actions token defaults, workflow approval for forks and protected environments. The whole v0.1 catalogue is the next entry.
-- **v0.1 probes:** rulesets or branch protection on every branch in the team's
-  protected-branch set (by default the default branch and release branches);
-  the check required and pinned to the App; bypass actors; admins,
-  org owners, outside collaborators; force pushes and branch deletion; approval
-  of the most recent push and stale approvals; 2FA required; deploy keys and
-  Apps with write; Actions token defaults, "Actions may create and approve
-  PRs", workflow-run approvals for forks, protected environments; the App
-  installed on every gated repo and not suspended; a private repo that can't
-  be gated on the org's plan (Free). That fix is person-only: org Settings →
-  Billing and licensing → Upgrade to Team. Making the repo public instead is
-  the person's own choice, and it can't be undone.
+- Probes for two-factor sign-in, admins and org owners, outside collaborators, deploy keys and other Apps with write access, Actions token defaults, "Actions may create and approve PRs", workflow-run approval for forks and protected environments.
 - `mc doctor --host` checks for the network self-test, gVisor and secrets in environment variables (#151, #152).
 - Recorded responses from the test organization, refreshed nightly (#131, #153).
 - Doctor on a timer (#165).

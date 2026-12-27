@@ -36,6 +36,22 @@ signed governance record.
 
 The diagram shows the target. Caddy and the egress proxy are not built, so today each service connects directly.
 
+The worker connects as `mc_worker` (restricted to `run.recorded`/`verdict.recorded` and
+its DML), but database roles have no passwords yet; the accepted
+recommendation (see Not built yet) is to make Postgres accept each service
+only as its own role. Until then, `mc_worker` is an application-level restriction that limits
+worker mistakes and prepares the boundary, not a full security boundary
+against a compromised worker that can authenticate as `mc_app`. A hacked
+worker can still record a false pass for a check (the signer does not verify
+which process produced a verdict in v0.1), read the whole event log and
+add/change queue jobs; jobs carry only identifiers and serve recomputes from
+them, and checking that a policy was approved with keys stays v0.3. It also has
+direct `INSERT` on the `runs` and `verdicts` projection tables, so it can add
+projection rows with no matching event: that cannot produce a pass, because
+combine and the signer decide from verified events, but it can make the sweep
+treat a check as done (leaving the PR held) and put false rows in the API
+lists built on `ListVerdictsWithRuns`.
+
 ### Packages
 
 - `internal/settings/`: non-secret deployment settings roles read from MC_* env
@@ -48,19 +64,4 @@ The diagram shows the target. Caddy and the egress proxy are not built, so today
 
 There is no `egress` service,
 compose stack or gVisor overlay in v0.1 yet. Until they land, services have
-direct network access and no non-loopback deployment is supported. The worker
-connects as `mc_worker` (restricted to `run.recorded`/`verdict.recorded` and
-its DML), but database roles have no passwords yet; the accepted D2
-recommendation for #152 is to make Postgres accept each service only as its
-own role. Until then, `mc_worker` is an application-level restriction that limits
-worker mistakes and prepares the boundary, not a full security boundary
-against a compromised worker that can authenticate as `mc_app`. A hacked
-worker can still record a false pass for a check (the signer does not verify
-which process produced a verdict in v0.1), read the whole event log and
-add/change queue jobs; jobs carry only identifiers and serve recomputes from
-them, and checking that a policy was approved with keys stays v0.3. It also has
-direct `INSERT` on the `runs` and `verdicts` projection tables, so it can add
-projection rows with no matching event: that cannot produce a pass, because
-combine and the signer decide from verified events, but it can make the sweep
-treat a check as done (leaving the PR held) and put false rows in the API
-lists built on `ListVerdictsWithRuns`.
+direct network access and no non-loopback deployment is supported.

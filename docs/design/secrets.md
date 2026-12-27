@@ -116,7 +116,7 @@ No secret ever sits in plaintext on disk or in an environment variable: each ser
 | Unlock method | Boots unattended | Ships |
 | --- | --- | --- |
 | TPM 2.0 (age-plugin-tpm): the key is sealed to this machine, so a copied disk or backup can't open it. Proxmox, AWS (NitroTPM), GCP (Shielded VM) and Azure (Trusted Launch) offer virtual TPMs | yes | v0.1, the default where `/dev/tpmrm0` exists |
-| YubiKey (age-plugin-yubikey, shipped in the image) | no, needs a touch | v0.1, the default recovery keyslot |
+| YubiKey (age-plugin-yubikey, installed by the operator at the pinned allowlist path) | no, needs a touch | v0.1, the default recovery keyslot |
 | Passphrase (age scrypt) | no | v0.1, for sealed boot and as recovery |
 | SSH key (age reads ed25519 and RSA keys natively) | no | v0.1, recovery |
 | Cloud KMS: AWS, GCP, Azure (SOPS native) | yes | v0.3 |

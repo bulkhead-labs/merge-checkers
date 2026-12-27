@@ -17,7 +17,7 @@ var (
 	designIssueRef   = regexp.MustCompile(`#[0-9]{2,}`)
 	designISODate    = regexp.MustCompile(`\b20[0-9]{2}-[0-9]{2}-[0-9]{2}\b`)
 	designBuiltIn    = regexp.MustCompile(`Built in #[0-9]+`)
-	designPRof       = regexp.MustCompile(`\bPR [0-9]+ of [0-9]+`)
+	designPRof       = regexp.MustCompile(`\bPR [0-9]+`)
 	designCount      = regexp.MustCompile(`\b[0-9]+ (operations?|tests?|passed|skipped)\b`)
 	designPersonName = regexp.MustCompile(`\bAbdul\b`)
 	designInlineCode = regexp.MustCompile("`[^`\n]*`")
@@ -26,6 +26,61 @@ var (
 )
 
 var designAreaHeadings = []string{"## Goal", "## How it works today", "## Not built yet"}
+var designIndexHeadings = []string{"## Overall goal", "## Areas", "## Milestones for v0.1", "## How to write an area file"}
+
+// designHistoryProblems applies R2 (no dates, built-in notes, PR numbers,
+// counts or names of people outside inline code) and the dated-row rule.
+func designHistoryProblems(text string) []string {
+	var problems []string
+	plain := designInlineCode.ReplaceAllString(text, "")
+	for _, rule := range []struct {
+		name    string
+		pattern *regexp.Regexp
+	}{
+		{"ISO date", designISODate},
+		{"built-in note", designBuiltIn},
+		{"PR number", designPRof},
+		{"count", designCount},
+		{"person name", designPersonName},
+	} {
+		if found := rule.pattern.FindString(plain); found != "" {
+			problems = append(problems, rule.name+" outside inline code: "+found)
+		}
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "| 20") {
+			problems = append(problems, "dated table row: "+strings.TrimSpace(line))
+		}
+	}
+	return problems
+}
+
+// designIndexProblems checks that docs/design/README.md stays the index: only
+// today's four level-2 headings, each with text, and no history or dated rows.
+func designIndexProblems(text string) []string {
+	var problems []string
+	matches := designLevel2Head.FindAllStringSubmatch(text, -1)
+	var headings []string
+	for _, m := range matches {
+		headings = append(headings, "## "+strings.TrimSpace(m[1]))
+	}
+	if len(headings) != len(designIndexHeadings) {
+		problems = append(problems, "level-2 headings = "+strings.Join(headings, ", ")+", want exactly Overall goal, Areas, Milestones for v0.1 and How to write an area file")
+	} else {
+		for i, want := range designIndexHeadings {
+			if headings[i] != want {
+				problems = append(problems, "heading "+want+" is not at position "+string(rune('1'+i)))
+			}
+		}
+		for _, want := range designIndexHeadings {
+			if strings.TrimSpace(designSection(text, want)) == "" {
+				problems = append(problems, want+" has no text")
+			}
+		}
+	}
+	problems = append(problems, designHistoryProblems(text)...)
+	return problems
+}
 
 func designAreaProblems(text string) []string {
 	var problems []string
@@ -58,29 +113,10 @@ func designAreaProblems(text string) []string {
 	}
 	// R2: outside inline code, no dates, built-in notes, PR numbers, counts or
 	// names of people.
-	plain := designInlineCode.ReplaceAllString(text, "")
-	for _, rule := range []struct {
-		name    string
-		pattern *regexp.Regexp
-	}{
-		{"ISO date", designISODate},
-		{"built-in note", designBuiltIn},
-		{"PR number of a series", designPRof},
-		{"count", designCount},
-		{"person name", designPersonName},
-	} {
-		if found := rule.pattern.FindString(plain); found != "" {
-			problems = append(problems, rule.name+" outside inline code: "+found)
-		}
-	}
+	problems = append(problems, designHistoryProblems(text)...)
 	for _, h := range headings {
 		if h == "## Change log" {
 			problems = append(problems, "has a Change log heading")
-		}
-	}
-	for _, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "| 20") {
-			problems = append(problems, "dated table row: "+strings.TrimSpace(line))
 		}
 	}
 	return problems
@@ -96,6 +132,9 @@ func TestS_269_3_AreaFilesStateGoalTodayAndNotBuilt(t *testing.T) {
 			t.Errorf("docs/design/%s: %s", name, problem)
 		}
 	}
+	for _, problem := range designIndexProblems(readDesign(t, "README.md")) {
+		t.Errorf("docs/design/README.md: %s", problem)
+	}
 
 	// Every rule gets a small bad example that must fail.
 	good := "# Area\n\n## Goal\n\nOne sentence.\n\n## How it works today\n\nIt works, and a code span such as `2026-12-22` is ignored.\n\n## Not built yet\n\n- A thing (#123).\n"
@@ -110,6 +149,7 @@ func TestS_269_3_AreaFilesStateGoalTodayAndNotBuilt(t *testing.T) {
 		{"ISO date outside inline code", "# Area\n\n## Goal\n\ngoal\n\n## How it works today\n\nOn 2026-12-22 it changed.\n\n## Not built yet\n\n- a\n"},
 		{"built-in note", "# Area\n\n## Goal\n\ngoal\n\n## How it works today\n\nBuilt in #12.\n\n## Not built yet\n\n- a\n"},
 		{"PR number of a series", "# Area\n\n## Goal\n\ngoal\n\n## How it works today\n\nLanded in PR 2 of 3.\n\n## Not built yet\n\n- a\n"},
+		{"PR number with date wording", "# Area\n\n## Goal\n\ngoal\n\n## How it works today\n\nPR 2 (merged Dec 27).\n\n## Not built yet\n\n- a\n"},
 		{"operation count", "# Area\n\n## Goal\n\ngoal\n\n## How it works today\n\nThe API has 30 operations.\n\n## Not built yet\n\n- a\n"},
 		{"test count", "# Area\n\n## Goal\n\ngoal\n\n## How it works today\n\n100 tests passed.\n\n## Not built yet\n\n- a\n"},
 		{"person name", "# Area\n\n## Goal\n\ngoal\n\n## How it works today\n\nAbdul approved it.\n\n## Not built yet\n\n- a\n"},
@@ -118,6 +158,20 @@ func TestS_269_3_AreaFilesStateGoalTodayAndNotBuilt(t *testing.T) {
 	} {
 		if problems := designAreaProblems(bad.doc); len(problems) == 0 {
 			t.Errorf("bad example %q passed; it must fail", bad.name)
+		}
+	}
+	goodIndex := "# Merge Checkers: technical design\n\n## Overall goal\n\nOne goal.\n\n## Areas\n\nText.\n\n## Milestones for v0.1\n\nText.\n\n## How to write an area file\n\nText.\n"
+	if problems := designIndexProblems(goodIndex); len(problems) != 0 {
+		t.Fatalf("good index example failed: %v", problems)
+	}
+	for _, bad := range []struct{ name, doc string }{
+		{"index change log", goodIndex + "\n## Change log\n\n| When | What |\n| --- | --- |\n"},
+		{"index dated row", goodIndex + "\n| 2026-12-27 | Built in #269 PR 2 |\n"},
+		{"index history note", goodIndex + "\nBuilt in #269.\n"},
+		{"index extra heading", goodIndex + "\n## More\n\ntext\n"},
+	} {
+		if problems := designIndexProblems(bad.doc); len(problems) == 0 {
+			t.Errorf("bad index example %q passed; it must fail", bad.name)
 		}
 	}
 

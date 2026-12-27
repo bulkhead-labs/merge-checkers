@@ -64,7 +64,7 @@ The signer recomputes every decision from verified facts and is the only role th
   full `base_sha`, the decision id and reason codes, so the gated base branch
   and commit are visible in the check output without Markdown injection. After posting it appends a
   `signer.settled` fact as `mc_signer`. Its database role reads everything and
-  can only append events. **One signer replica only (L3):** the per-head settle
+  can only append events. **One signer replica only:** the per-head settle
   lock is in-process (`internal/signer`), so v0.1 supports a single signer
   replica; a database advisory lock is needed before more
   replicas are allowed.

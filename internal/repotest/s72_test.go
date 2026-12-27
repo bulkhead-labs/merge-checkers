@@ -115,7 +115,7 @@ func TestS_72_EventLogMirrorDocs(t *testing.T) {
 	}
 	// Whitespace-tolerant guard so stale "prefix-scoped write-only" wording
 	// cannot slip through a line wrap.
-	for _, doc := range []struct{ name, text string }{{"docs/spec/event-log-mirror.md", spec}, {"docs/design/mirror.md", readDesign(t, "mirror.md")}} {
+	for _, doc := range []struct{ name, text string }{{"docs/spec/event-log-mirror.md", spec}, {"docs/design", allDesign(t)}} {
 		flat := strings.Join(strings.Fields(doc.text), " ")
 		for _, stale := range []string{
 			"prefix-scoped write-only",

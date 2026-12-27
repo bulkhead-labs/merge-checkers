@@ -102,7 +102,7 @@ Every action is tied to a known person or token with one named permission, and a
   the identity through App user OAuth with state, PKCE S256, no scopes, a
   sealed `__Host-mc_oauth` cookie and `GET /user`, discarding the token, and
   requires the GitHub identity to match the approved person. GitHub's own MFA
-  is never trusted. OIDC SSO arrives in v0.3.
+  is never trusted.
 
 ### Packages
 
@@ -115,3 +115,4 @@ Every action is tied to a known person or token with one named permission, and a
 - The People screen and self-service later keys (#201).
 - Signing a person's numeric GitHub id. Today approvals name the login, so a renamed account's old login could be linked by whoever takes it (#263).
 - A faster duplicate check when adding a person (#273).
+- OIDC SSO (v0.3).
