@@ -127,6 +127,8 @@ test("S-123-3 mc play click-through with real UI and virtual authenticator", asy
     await expect(loginVerdicts).toContainText("deny");
     const firstCheckCard = loginVerdicts.locator("article.check-card").filter({ hasText: "first-check" });
     await expect(firstCheckCard).toContainText("deny");
+    // Technical details start closed in V3, so open them before Raw output.
+    await page.getByTestId("pr-technical-details").locator("summary").first().click();
     await firstCheckCard.locator("details.raw-output summary").first().click();
     await expect(firstCheckCard.locator("details.raw-output pre").first()).toContainText("src/auth/login.ts");
     // V3 decodes the AI finding and marks it on the diff line.

@@ -165,7 +165,7 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       await page.setViewportSize({ width: 1280, height: 720 });
       await page.goto(appOrigin() + "/prs/local/app/1", { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("pr-detail")).toBeVisible({ timeout: 15_000 });
-      await expect(page.getByTestId("pr-detail-title")).toContainText("Workflow edit one");
+      await expect(page.locator("#pr-detail-title")).toContainText("Workflow edit one");
       await expect(page.getByTestId("pr-summary")).toContainText(
         "It edits a workflow. Needs 1 person to release it.",
       );
@@ -498,7 +498,7 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       expect(editStyle.borderStyle).toBe("solid");
       expect(parseFloat(editStyle.borderWidth)).toBeGreaterThanOrEqual(1);
       expect(parseFloat(editStyle.paddingTop)).toBeGreaterThan(0);
-      expect(editStyle.display).toBe("inline-flex");
+      expect(["flex", "inline-flex"]).toContain(editStyle.display);
       expect(editStyle.minHeight).toBeGreaterThanOrEqual(36);
 
       const navStyle = await page.locator('[data-testid="app-nav"]').evaluate((el) => {

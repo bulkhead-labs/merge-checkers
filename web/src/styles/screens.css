@@ -949,7 +949,7 @@ fieldset.check-card.nested {
     grid-row: 1;
     position: sticky;
     top: 16px;
-    max-height: calc(100vh - 32px);
+    max-height: calc(100vh - 10rem);
   }
 
   .signing-main {
