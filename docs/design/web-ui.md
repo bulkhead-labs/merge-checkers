@@ -225,7 +225,7 @@ stays browser-free.
   uses the shared signing layout (main column first in DOM, then `SignPanel`
   sticky with a scrolling body and fixed footer on wide screens, normal flow
   on narrow ones): main has what you're approving with the action type,
-  status badge and a View policy link for policy changes, the #234 diff and
+  status badge and a View policy link for policy changes, the policy change diff and
   Full text unchanged, the starter summary when it matches, the exact signed
   action fields (`action`, `org`, `base_policy_hash`, `applies_at`, `nonce`,
   `expires` plus the type fields `policy_hash` for `policy.change`,

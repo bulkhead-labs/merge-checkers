@@ -439,11 +439,11 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
     await test.step("S-258-8 no sideways overflow on lists, proposal, Policy, Edit policy and Posture", async () => {
       await page.setViewportSize({ width: 390, height: 844 });
       for (const [path, ready] of [
-        ["/prs", '[data-testid="prs"]'],
-        ["/prs/local/app/2", '[data-testid="pr-detail"]'],
-        ["/policy", '[data-testid="policy"]'],
-        ["/policy/edit", '[data-testid="policy-edit"]'],
-        ["/posture", '[data-testid="posture"]'],
+        ["/prs", '[data-testid="prs-table"]'],
+        ["/prs/local/app/2", '[data-testid="pr-summary"]'],
+        ["/policy", '[data-testid="policy-hash"]'],
+        ["/policy/edit", '[data-testid="policy-edit-form"]'],
+        ["/posture", '[data-testid="posture-policy-version"]'],
       ] as const) {
         await page.goto(appOrigin() + path, { waitUntil: "domcontentloaded" });
         await expect(page.locator(ready).first()).toBeVisible({ timeout: 15_000 });
@@ -462,6 +462,7 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       });
       await page.goto(appOrigin() + pending.approve_url, { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("proposal")).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId("proposal-digest")).toBeVisible({ timeout: 15_000 });
       await expectNoSidewaysOverflow(page, "proposal 390");
       expect(
         await domBefore(
