@@ -147,12 +147,9 @@ func TestS_130_DocsAndIsolation(t *testing.T) {
 		}
 	}
 
-	// Docs: status/layout/init section/M5 note/change-log; product unchanged.
-	tech := readRepoFile(t, "docs/technical-design.md")
+	// Docs: init section; product unchanged.
+	onboardingDoc := readDesign(t, "onboarding.md")
 	for _, want := range []string{
-		"M5-C `mc init github` built (#130",
-		"M5-C built in #130",
-		"Built in #130 (`mc init github`)",
 		"mc init github --org ORG --origin URL",
 		"--signer-age-identity-file",
 		"--app-age-identity-file",
@@ -160,19 +157,10 @@ func TestS_130_DocsAndIsolation(t *testing.T) {
 		"sopsage.Sealer",
 		"github-app.json",
 		"apps/create-from-manifest",
-		"blocking check none",
-		"fresh security review pass",
 	} {
-		if !strings.Contains(tech, want) {
-			t.Errorf("docs/technical-design.md missing %q", want)
+		if !strings.Contains(onboardingDoc, want) {
+			t.Errorf("docs/design/onboarding.md missing %q", want)
 		}
-	}
-	changelog := sectionText(tech, "## Change log")
-	if !strings.Contains(changelog, "M5-C `mc init github` manifest flow, SOPS sealing, install verification and advisory review built (#130") {
-		t.Error("change log missing #130 row")
-	}
-	if strings.Contains(changelog, "TESTCOUNT") {
-		t.Error("change log still has the test-count placeholder")
 	}
 	product := readRepoFile(t, "docs/product.md")
 	for _, want := range []string{

@@ -37,10 +37,10 @@ func TestS_51_4_WebCheckTargetAndDocs(t *testing.T) {
 		}
 	}
 
-	design := readRepoFile(t, root, "docs/technical-design.md")
-	for _, want := range []string{"internal/webui/", "ui_not_built", "openapi-typescript", "#51"} {
+	design := readRepoFile(t, root, "docs/design/web-ui.md")
+	for _, want := range []string{"internal/webui/", "ui_not_built", "openapi-typescript"} {
 		if !strings.Contains(design, want) {
-			t.Errorf("docs/technical-design.md missing %q", want)
+			t.Errorf("docs/design/web-ui.md missing %q", want)
 		}
 	}
 	readme := readRepoFile(t, root, "README.md")

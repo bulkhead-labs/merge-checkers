@@ -656,10 +656,9 @@ func TestS_115_MirrorDeployRunbookAndE2E(t *testing.T) {
 		t.Error("mirror-e2e workflow must run make e2e-mirror with a 30-minute timeout")
 	}
 
-	// ---- Docs/status/changelog/open-items assertions ----
-	tech := readRepoFile(t, "docs/technical-design.md")
+	// ---- Docs assertions ----
+	mirrorDesign := readDesign(t, "mirror.md")
 	for _, want := range []string{
-		"M4 mirror slice 5 deployment, runbook and full MinIO-compatible + ClickHouse e2e pipeline built (#115, closes #115)",
 		"deploy/compose/compose.mirror.yaml",
 		"deploy/mirror/policies/",
 		"docs/runbooks/event-log-mirror.md",
@@ -674,23 +673,14 @@ func TestS_115_MirrorDeployRunbookAndE2E(t *testing.T) {
 		"clickhouse/clickhouse-server:25.8.33.6",
 		"AGPL-3.0-or-later",
 		"Apache-2.0",
-		"all five M4 mirror slices are built",
-		"Slice 5",
-		"M4 is In progress",
-		"Optional MinIO + ClickHouse e2e pipeline",
-		"egress-proxy",
-		"nightly schedule",
-		"MinIO fork decision",
-		"7962945986",
-		"7963592398",
-		"make e2e-mirror` passed locally",
+		"### MinIO and ClickHouse pipeline",
+		"egress proxy",
+		"A nightly run of the pipeline",
 	} {
-		if !strings.Contains(tech, want) {
-			t.Errorf("docs/technical-design.md missing %q", want)
+		if !strings.Contains(mirrorDesign, want) {
+			t.Errorf("docs/design/mirror.md missing %q", want)
 		}
 	}
-	changeLog := sectionText(tech, "## Change log")
-	techCurrent := strings.Replace(tech, changeLog, "", 1)
 	for _, banned := range []string{
 		"deploy remains planned in M4",
 		"deployment/e2e remains planned",
@@ -699,17 +689,14 @@ func TestS_115_MirrorDeployRunbookAndE2E(t *testing.T) {
 		"slices 1..4",
 		"M4 remains Planned",
 	} {
-		if strings.Contains(techCurrent, banned) {
-			t.Errorf("docs/technical-design.md current sections still contain stale %q", banned)
+		if strings.Contains(allDesign(t), banned) {
+			t.Errorf("docs/design still contains stale %q", banned)
 		}
 	}
-	if !strings.Contains(changeLog, "#115 accepted plan") || !strings.Contains(changeLog, "blocking check none") || !strings.Contains(changeLog, "fresh security review pass pending") {
-		t.Error("docs/technical-design.md change log missing #115 row details")
-	}
-	openItems := sectionText(tech, "## Open items")
-	for _, want := range []string{"MinIO + ClickHouse", "All five M4", "workflow_dispatch-only", "egress-proxy", "MinIO fork decision"} {
-		if !strings.Contains(openItems, want) {
-			t.Errorf("docs/technical-design.md open items missing %q", want)
+	notBuilt := sectionText(mirrorDesign, "## Not built yet")
+	for _, want := range []string{"egress proxy", "A nightly run of the pipeline"} {
+		if !strings.Contains(notBuilt, want) {
+			t.Errorf("docs/design/mirror.md Not built yet missing %q", want)
 		}
 	}
 	spec := readRepoFile(t, filepath.Join("docs", "spec", "event-log-mirror.md"))

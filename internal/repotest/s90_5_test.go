@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -190,37 +191,64 @@ func TestS_90_5_EvalEvidenceDocsAndConfig(t *testing.T) {
 			t.Errorf("docs/spec/model-checks.md still contains stale blocker text %q", stale)
 		}
 	}
-	tech := readRepoFile(t, "docs/technical-design.md")
+	index := readDesign(t, "README.md")
 	for _, want := range []string{
-		"| [Models](#model-providers) | Done |",
-		"| [Evals](#evals) | Done |",
-		"| M3 | **Model checks:**",
-		"M3 model checks Done: first-check prompt iteration and live S-90-5 seeded evidence (#90)",
-		"m3-seeded-evidence-v1",
-		"evals/reports/m3-seeded-2026-12-22.json",
-		"839f8f495f5a8a5b7aa38931ccf4400b88fb2eac446fee3a5b0e5795b167b293",
-		"761edf2e62664535c6454d200f08f53f4b0efce78c331866d901ffa40ef8335a",
-		"first-check-fake.json",
+		"| [Model providers](models.md) | Done |",
+		"| [Evals](evals.md) | Done |",
 	} {
-		if !strings.Contains(tech, want) {
-			t.Errorf("docs/technical-design.md missing %q", want)
+		if !strings.Contains(index, want) {
+			t.Errorf("docs/design/README.md missing %q", want)
 		}
 	}
 	foundM3RowDone := false
-	for _, line := range strings.Split(tech, "\n") {
-		if strings.HasPrefix(line, "| M3 | **Model checks:**") {
-			if strings.HasSuffix(strings.TrimSpace(line), "| Done |") &&
-				strings.Contains(line, "evals/reports/m3-seeded-2026-12-22.json") &&
-				strings.Contains(line, "glm-5.3-flash") &&
-				strings.Contains(line, "mimo-v2.6-flash") {
-				foundM3RowDone = true
-			}
+	for _, line := range strings.Split(index, "\n") {
+		if strings.HasPrefix(line, "| M3 | Model checks |") && strings.HasSuffix(strings.TrimSpace(line), "| Done |") {
+			foundM3RowDone = true
 		}
 	}
 	if !foundM3RowDone {
-		t.Error("docs/technical-design.md build order M3 row is not Done with the committed evidence note")
+		t.Error("docs/design/README.md M3 milestone row is not Done")
 	}
-	if strings.Contains(tech, "- **Live S-90-5 seeded evidence (blocker, Abdul):**") {
-		t.Error("docs/technical-design.md still has the open live-evidence blocker item")
+	modelsDoc := readDesign(t, "models.md")
+	for _, want := range []string{
+		"m3-seeded-evidence-v1",
+		"first-check-fake.json",
+	} {
+		if !strings.Contains(modelsDoc, want) {
+			t.Errorf("docs/design/models.md missing %q", want)
+		}
+	}
+	evalsDoc := readDesign(t, "evals.md")
+	for _, want := range []string{
+		"evals/reports/m3-seeded-2026-12-22.json",
+		"glm-5.3-flash",
+		"mimo-v2.6-flash",
+	} {
+		if !strings.Contains(evalsDoc, want) {
+			t.Errorf("docs/design/evals.md missing %q", want)
+		}
+	}
+	var m3Evidence struct {
+		Models []struct {
+			Model        string `json:"model"`
+			ReportSHA256 string `json:"report_sha256"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal([]byte(readRepoFile(t, filepath.Join("evals", "reports", "m3-seeded-2026-12-22.json"))), &m3Evidence); err != nil {
+		t.Fatalf("parse M3 m3Evidence: %v", err)
+	}
+	if len(m3Evidence.Models) != 2 {
+		t.Fatalf("M3 m3Evidence has %d models, want 2", len(m3Evidence.Models))
+	}
+	for _, m := range m3Evidence.Models {
+		if !strings.Contains(evalsDoc, m.Model) {
+			t.Errorf("docs/design/evals.md does not name m3Evidence model %q", m.Model)
+		}
+		if len(m.ReportSHA256) != 64 {
+			t.Errorf("M3 m3Evidence model %q report_sha256 = %q, want 64 hex chars", m.Model, m.ReportSHA256)
+		}
+	}
+	if strings.Contains(allDesign(t), "- **Live S-90-5 seeded m3Evidence (blocker, Abdul):**") {
+		t.Error("docs/design still has the open live-m3Evidence blocker item")
 	}
 }

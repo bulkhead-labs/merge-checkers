@@ -344,51 +344,33 @@ func TestS_52_3_DocsCIAndScenarioIds(t *testing.T) {
 		}
 	}
 
-	tech := readRepoFile(t, "docs/technical-design.md")
-	layout := sectionText(tech, "## Stack and repo layout")
+	buildDoc := readDesign(t, "build-and-ci.md")
 	for _, want := range []string{"e2e/web/", "Playwright 1.66.1", "1260", "web-e2e-check", "MC_APP_URL", "WebAuthn.addVirtualAuthenticator"} {
-		if !strings.Contains(layout, want) {
-			t.Errorf("technical-design.md Stack and repo layout missing %q", want)
+		if !strings.Contains(buildDoc, want) {
+			t.Errorf("docs/design/build-and-ci.md missing %q", want)
 		}
 	}
-	keys := sectionText(tech, "## Keys: WebAuthn with passkeys and hardware keys")
+	keysDoc := readDesign(t, "keys.md")
 	for _, want := range []string{
 		"1.66.1", "1260", "WebAuthn", "01020304-0506-0708-0102-030405060708",
 		"isResidentCredential", "NotAllowedError", "defaultBackupEligibility",
 		"defaultBackupState", "ctap2_1", "37-byte", "none", "ES256/P-256",
 	} {
-		if !strings.Contains(keys, want) {
-			t.Errorf("technical-design.md Keys section missing spike finding %q", want)
+		if !strings.Contains(keysDoc, want) {
+			t.Errorf("docs/design/keys.md missing spike finding %q", want)
 		}
 	}
-	build := sectionText(tech, "### Where the work runs") + "\n" + sectionText(tech, "### The loop")
-	for _, want := range []string{"e2e/web", "web-e2e-check", "MC_APP_URL", "Playwright", "M4"} {
+	build := sectionText(buildDoc, "### Where the work runs") + "\n" + sectionText(buildDoc, "### The loop")
+	for _, want := range []string{"e2e/web", "web-e2e-check", "MC_APP_URL", "Playwright"} {
 		if !strings.Contains(build, want) {
-			t.Errorf("technical-design.md Build pipeline missing %q", want)
+			t.Errorf("docs/design/build-and-ci.md Build pipeline missing %q", want)
 		}
 	}
-	openItems := sectionText(tech, "## Open items")
-	for _, want := range []string{"Playwright browsers in CI", "M4", "Extensions in assertions", "#52"} {
-		if !strings.Contains(openItems, want) {
-			t.Errorf("technical-design.md Open items missing %q", want)
+	keysNotBuilt := sectionText(keysDoc, "## Not built yet")
+	for _, want := range []string{"extension data"} {
+		if !strings.Contains(keysNotBuilt, want) {
+			t.Errorf("docs/design/keys.md Not built yet missing %q", want)
 		}
-	}
-	changelog := sectionText(tech, "## Change log")
-	foundChange := false
-	for _, line := range strings.Split(changelog, "\n") {
-		if strings.HasPrefix(line, "|") && strings.Contains(line, "#52") && strings.Contains(line, "e2e/web") {
-			foundChange = true
-			break
-		}
-	}
-	if !foundChange {
-		t.Error("technical-design.md Change log has no #52 row mentioning e2e/web")
-	}
-	if !strings.Contains(tech, "Playwright 1.66.1 harness in `e2e/web/`") {
-		t.Error("technical-design.md Status table does not record the Playwright harness")
-	}
-	if !strings.Contains(sectionText(tech, "## Status"), "web-e2e-check") {
-		t.Error("technical-design.md Status table does not record web-e2e-check")
 	}
 
 	readme := readRepoFile(t, "README.md")

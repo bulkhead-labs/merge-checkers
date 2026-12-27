@@ -78,7 +78,7 @@ func makefileTargets(makefile string) map[string]bool {
 }
 
 func TestS_9_6_StatusTableValues(t *testing.T) {
-	doc := readRepoFile(t, "docs/technical-design.md")
+	doc := readDesign(t, "README.md")
 	lines := strings.Split(doc, "\n")
 	allowed := map[string]bool{
 		"Planned":     true,
@@ -133,7 +133,7 @@ func TestS_9_6_StatusTableValues(t *testing.T) {
 	}
 
 	if checked == 0 {
-		t.Fatal("no Status table rows found in docs/technical-design.md")
+		t.Fatal("no Status table rows found in docs/design/README.md")
 	}
 }
 

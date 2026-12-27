@@ -31,20 +31,25 @@ func TestS_72_4_MirrorFormatDocsStatusNoBypass(t *testing.T) {
 		t.Error("docs/spec/event-log-mirror.md still says the binary fixture is not committed")
 	}
 
-	tech := readRepoFile(t, "docs/technical-design.md")
+	stackDoc := readDesign(t, "stack.md")
 	for _, want := range []string{
 		"parquet-go `v0.34.0`",
 		"Apache-2.0",
 		"pure Go, no cgo",
-		"mirror format package built (#112",
-		"landed in #112",
-		"remaining M4 slices",
-		"internal/mirror/format/  built (#112)",
-		"Mirror format package (#112, closes #112)",
-		"parquet-go v0.34.0",
 	} {
-		if !strings.Contains(tech, want) {
-			t.Errorf("docs/technical-design.md missing %q", want)
+		if !strings.Contains(stackDoc, want) {
+			t.Errorf("docs/design/stack.md missing %q", want)
+		}
+	}
+	mirrorDoc := readDesign(t, "mirror.md")
+	for _, want := range []string{
+		"internal/mirror/format/",
+		"mc-event-mirror-v1",
+		"strict JCS manifest/anchor",
+		"checks the footer and every page header",
+	} {
+		if !strings.Contains(mirrorDoc, want) {
+			t.Errorf("docs/design/mirror.md missing %q", want)
 		}
 	}
 	for _, stale := range []string{
@@ -53,28 +58,8 @@ func TestS_72_4_MirrorFormatDocsStatusNoBypass(t *testing.T) {
 		"Nothing in #72 is implemented yet (docs-only PR).",
 		"a vetted Go Parquet writer for the optional event-log mirror (#72 design; dependency chosen/reviewed in the format issue)",
 	} {
-		if strings.Contains(tech, stale) {
-			t.Errorf("docs/technical-design.md still contains stale %q", stale)
-		}
-	}
-	changeLog := sectionText(tech, "## Change log")
-	for _, want := range []string{
-		"Mirror format package (#112, closes #112)",
-		"parquet-go/parquet-go v0.34.0",
-		"small-v1.parquet",
-		"5a8fb6654347ee0e9bb000e3e895d6e21ca86c577c489eba23487dbef3004737",
-		"internal/events and internal/jcs unchanged",
-		"pre-scans every Parquet page header",
-		"ErrManifestInvalid",
-		"ErrAnchorInvalid",
-		"fix round 2",
-		"DATA_PAGE_V2` + `PLAIN",
-		"MaxRowGroupsPerSegment",
-		"footer pre-scan",
-		"fresh review round 3 pending",
-	} {
-		if !strings.Contains(changeLog, want) {
-			t.Errorf("docs/technical-design.md Change log missing %q", want)
+		if strings.Contains(allDesign(t), stale) {
+			t.Errorf("docs/design still contains stale %q", stale)
 		}
 	}
 

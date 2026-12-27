@@ -160,7 +160,7 @@ func TestS_24_4_DevstackOnlyFromCmdMcAndSettingsHasNoSecrets(t *testing.T) {
 func TestS_24_6_DocsDescribeDevStack(t *testing.T) {
 	agents := readRepoFile(t, "AGENTS.md")
 	readme := readRepoFile(t, "README.md")
-	design := readRepoFile(t, "docs/technical-design.md")
+	design := readDesign(t, "local-stack.md")
 
 	for _, doc := range []struct {
 		name string
@@ -169,7 +169,7 @@ func TestS_24_6_DocsDescribeDevStack(t *testing.T) {
 	}{
 		{"AGENTS.md", agents, []string{"mc dev", "stack.json", "mc dev stop", "never assume a port"}},
 		{"README.md", readme, []string{"mc dev", "stack.json", "mc dev stop"}},
-		{"docs/technical-design.md", design, []string{"### `mc dev`", "stack.json", "stack.lock", "PSS"}},
+		{"docs/design/local-stack.md", design, []string{"### `mc dev`", "stack.json", "stack.lock", "PSS"}},
 	} {
 		for _, want := range doc.want {
 			if !strings.Contains(doc.text, want) {
@@ -177,7 +177,7 @@ func TestS_24_6_DocsDescribeDevStack(t *testing.T) {
 			}
 		}
 	}
-	if strings.Contains(design, "The parallel-stack check:") {
-		t.Error("technical-design.md still lists the parallel-stack check as an open item")
+	if strings.Contains(allDesign(t), "The parallel-stack check:") {
+		t.Error("docs/design/local-stack.md still lists the parallel-stack check as an open item")
 	}
 }

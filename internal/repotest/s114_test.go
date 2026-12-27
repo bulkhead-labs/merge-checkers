@@ -84,36 +84,36 @@ func TestS_114_7_MirrorVerifyWatcherDoctorDocsAndIsolation(t *testing.T) {
 		}
 	}
 
-	tech := readRepoFile(t, "docs/technical-design.md")
+	mirrorDoc := readDesign(t, "mirror.md")
 	for _, want := range []string{
-		"M4 mirror slice 4 verification, watcher alert and host doctor built (#114, closes #114)",
-		"internal/alerts/",
-		"internal/doctor/",
 		"internal/mirror/verify",
 		"internal/mirror/watch",
-		"mc-doctor-host-v1",
-		"alert_webhook_url",
-		"alert_webhook_secret",
-		"Slice 4 is built in #114",
-		"slice 5 (#115) is built",
-		"M4 is In progress",
-		"blocking check none",
-		"no new dependencies",
-		"fresh security review pass",
-		"tests 3014 passed, 0 skipped",
 	} {
-		if !strings.Contains(tech, want) {
-			t.Errorf("docs/technical-design.md missing %q", want)
+		if !strings.Contains(mirrorDoc, want) {
+			t.Errorf("docs/design/mirror.md missing %q", want)
 		}
 	}
-	if strings.Contains(tech, "verify/deploy remain planned") {
-		t.Error("docs/technical-design.md still has stale verify/deploy wording")
+	alertsDoc := readDesign(t, "alerts.md")
+	for _, want := range []string{
+		"internal/alerts/",
+		"alert_webhook_url",
+		"alert_webhook_secret",
+	} {
+		if !strings.Contains(alertsDoc, want) {
+			t.Errorf("docs/design/alerts.md missing %q", want)
+		}
 	}
-	if !strings.Contains(sectionText(tech, "## Change log"), "M4 mirror slice 4") {
-		t.Error("change log missing #114 row")
+	doctorDoc := readDesign(t, "doctor.md")
+	for _, want := range []string{
+		"internal/doctor/",
+		"mc-doctor-host-v1",
+	} {
+		if !strings.Contains(doctorDoc, want) {
+			t.Errorf("docs/design/doctor.md missing %q", want)
+		}
 	}
-	if !strings.Contains(sectionText(tech, "## Open items"), "Nothing else in #72 is implemented yet beyond slices 1..5") {
-		t.Error("open items not updated for slice 4")
+	if strings.Contains(allDesign(t), "verify/deploy remain planned") {
+		t.Error("docs/design still has stale verify/deploy wording")
 	}
 	product := readRepoFile(t, "docs/product.md")
 	if !strings.Contains(product, "| Mirror lag | The off-host event-log mirror is behind, unreachable, or failed verification |") {

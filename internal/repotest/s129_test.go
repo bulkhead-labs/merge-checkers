@@ -127,36 +127,22 @@ func TestS_129_DocsAndIsolation(t *testing.T) {
 		t.Error("cmd/mc/main_test.go still lists enforce as an unbuilt command")
 	}
 
-	// Docs: status/layout/enforce section/M5 note/change-log and no product change.
-	tech := readRepoFile(t, "docs/technical-design.md")
+	// Docs: enforce section and the remaining onboarding item; product unchanged.
+	onboardingDoc := readDesign(t, "onboarding.md")
 	for _, want := range []string{
-		"M5-B `mc enforce` planner built (#129",
-		"M5-B built in #129",
 		"internal/enforce/",
-		"Built in #129 (`mc enforce`)",
 		"mc enforce --org ORG",
 		"--ruleset-scope org|repo",
 		"--hint FILE",
 		"MC-E-001",
 		"MC-D-011",
-		"no admin token",
-		"blocking check none",
-		"no new dependencies",
-		"fresh security review pass",
 	} {
-		if !strings.Contains(tech, want) {
-			t.Errorf("docs/technical-design.md missing %q", want)
+		if !strings.Contains(onboardingDoc, want) {
+			t.Errorf("docs/design/onboarding.md missing %q", want)
 		}
 	}
-	changelog := sectionText(tech, "## Change log")
-	if !strings.Contains(changelog, "M5-B `mc enforce` planner and `gh api` ruleset commands built (#129") {
-		t.Error("change log missing #129 row")
-	}
-	if strings.Contains(changelog, "TESTCOUNT") {
-		t.Error("change log still has the test-count placeholder")
-	}
-	if !strings.Contains(tech, "`mc init github` manifest/sealing/install") || !strings.Contains(tech, "(#131, blocked on") {
-		t.Error("M5 note lost the remaining #130/#131 items")
+	if !strings.Contains(sectionText(onboardingDoc, "## Not built yet"), "live test organization (#131)") {
+		t.Error("docs/design/onboarding.md Not built yet lost the live test organization item")
 	}
 	product := readRepoFile(t, "docs/product.md")
 	for _, want := range []string{

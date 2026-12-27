@@ -124,7 +124,7 @@ func TestS_268_4_SkippedDraftRunIsNotGreenCheck(t *testing.T) {
 			t.Errorf("docs/process.md missing %q", want)
 		}
 	}
-	where := sectionText(readRepoFile(t, "docs/technical-design.md"), "### Where the work runs")
+	where := sectionText(readDesign(t, "build-and-ci.md"), "### Where the work runs")
 	for _, want := range []string{
 		"check-draft-skipped",
 		"e2e-draft-skipped",
@@ -134,7 +134,7 @@ func TestS_268_4_SkippedDraftRunIsNotGreenCheck(t *testing.T) {
 		"gh pr ready --undo",
 	} {
 		if !strings.Contains(where, want) {
-			t.Errorf("technical-design.md Where the work runs missing %q", want)
+			t.Errorf("docs/design/build-and-ci.md Where the work runs missing %q", want)
 		}
 	}
 	template := strings.ToLower(strings.Join(strings.Fields(readRepoFile(t, ".github/pull_request_template.md")), " "))
@@ -182,14 +182,12 @@ func TestS_268_3_DocsDescribeDraftFirstPRsAndRunnerNote(t *testing.T) {
 		}
 	}
 
-	tech := readRepoFile(t, "docs/technical-design.md")
+	tech := readDesign(t, "build-and-ci.md")
 	where := sectionText(tech, "### Where the work runs")
 	for _, want := range []string{
 		"types: [opened, synchronize, reopened, ready_for_review]",
 		"github.event.pull_request.draft != true",
 		"gh pr ready",
-		"#268",
-		"#229",
 		"cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
 		"${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}",
 		"queue: single",
@@ -200,16 +198,7 @@ func TestS_268_3_DocsDescribeDraftFirstPRsAndRunnerNote(t *testing.T) {
 		"shared 8 GiB build VM",
 	} {
 		if !strings.Contains(where, want) {
-			t.Errorf("technical-design.md Where the work runs missing %q", want)
-		}
-	}
-
-	// The design doc states the current design and keeps no change-log rows
-	// for new work (AGENTS.md rule 5).
-	changeLog := sectionText(tech, "## Change log")
-	for _, line := range strings.Split(changeLog, "\n") {
-		if strings.HasPrefix(line, "| 20") && strings.Contains(line, "#268") {
-			t.Errorf("technical-design.md Change log has a #268 row; document the change in place instead")
+			t.Errorf("docs/design/build-and-ci.md Where the work runs missing %q", want)
 		}
 	}
 }
