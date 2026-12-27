@@ -10,9 +10,17 @@ export interface DialogProps {
   className?: string;
 }
 
+/** A close event only notifies the parent when the dialog was open and not closed by the open prop. */
+export function shouldNotifyDialogClose(open: boolean, closingFromEffect: boolean): boolean {
+  return open && !closingFromEffect;
+}
+
 export function Dialog({ open, title, onClose, children, actions, className }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  const openRef = useRef(open);
+  const closingFromEffectRef = useRef(false);
   const titleId = useId();
+  openRef.current = open;
 
   useEffect(() => {
     const dialog = ref.current;
@@ -28,6 +36,7 @@ export function Dialog({ open, title, onClose, children, actions, className }: D
         }
       }
     } else if (dialog.open) {
+      closingFromEffectRef.current = true;
       dialog.close();
     }
   }, [open]);
@@ -39,10 +48,18 @@ export function Dialog({ open, title, onClose, children, actions, className }: D
       className={classes}
       aria-labelledby={titleId}
       data-open={open ? "true" : "false"}
-      onClose={onClose}
+      onClose={() => {
+        const closingFromEffect = closingFromEffectRef.current;
+        closingFromEffectRef.current = false;
+        if (shouldNotifyDialogClose(openRef.current, closingFromEffect)) {
+          onClose();
+        }
+      }}
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        if (openRef.current) {
+          onClose();
+        }
       }}
     >
       <div className="dialog-header">

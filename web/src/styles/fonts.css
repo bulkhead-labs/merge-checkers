@@ -1,15 +1,15 @@
 @font-face {
   font-family: "Big Shoulders Stencil Display";
-  src: url("../fonts/big-shoulders-stencil-display-latin-700.woff2") format("woff2");
-  font-weight: 700 800;
+  src: url("../fonts/big-shoulders-stencil-display-latin-variable.woff2") format("woff2");
+  font-weight: 800;
   font-style: normal;
   font-display: swap;
 }
 
 @font-face {
   font-family: "Big Shoulders Display";
-  src: url("../fonts/big-shoulders-display-latin-600.woff2") format("woff2");
-  font-weight: 600 800;
+  src: url("../fonts/big-shoulders-display-latin-variable.woff2") format("woff2");
+  font-weight: 700;
   font-style: normal;
   font-display: swap;
 }
@@ -32,8 +32,8 @@
 
 @font-face {
   font-family: "JetBrains Mono";
-  src: url("../fonts/jetbrains-mono-latin-400.woff2") format("woff2");
-  font-weight: 400 600;
+  src: url("../fonts/jetbrains-mono-latin-variable.woff2") format("woff2");
+  font-weight: 400 800;
   font-style: normal;
   font-display: swap;
 }

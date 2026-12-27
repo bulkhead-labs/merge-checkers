@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import type { Session } from "../api/client";
 import { TEST_IDS } from "../testids";
@@ -48,11 +49,39 @@ export function AppShell({
   hostname,
 }: AppShellProps) {
   const login = session?.person.github_login || session?.person.person_id || "";
+  const initial = login.trim().slice(0, 1).toUpperCase() || "?";
   const org = (session as SessionWithOrg | null)?.org ?? "";
   const host =
     hostname ?? (typeof window !== "undefined" ? window.location.hostname : "");
   const local = isLocalHostname(host);
   const lockTitle = navigationLocked ? INVITE_BUSY_SHELL_MESSAGE : undefined;
+  const menuRef = useRef<HTMLDetailsElement>(null);
+
+  const closeMenu = useCallback(() => {
+    if (menuRef.current?.open) {
+      menuRef.current.open = false;
+    }
+  }, []);
+
+  useEffect(() => {
+    closeMenu();
+  }, [currentPath, closeMenu]);
+
+  useEffect(() => {
+    const onPointerDown = (event: Event) => {
+      const menu = menuRef.current;
+      if (!menu?.open) {
+        return;
+      }
+      const target = event.target;
+      if (target instanceof Node && !menu.contains(target)) {
+        menu.open = false;
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, []);
+
   return (
     <div className="app-shell">
       <header className="app-rail">
@@ -120,13 +149,27 @@ export function AppShell({
                 {org}
               </div>
             ) : null}
-            <details className="person-menu" data-testid={TEST_IDS.personMenu}>
+            <details
+              ref={menuRef}
+              className="person-menu"
+              data-testid={TEST_IDS.personMenu}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && menuRef.current?.open) {
+                  event.preventDefault();
+                  closeMenu();
+                  menuRef.current.querySelector("summary")?.focus();
+                }
+              }}
+            >
               <summary className="person-menu-summary">
+                <span className="avatar" aria-hidden="true">
+                  {initial}
+                </span>
                 <span className="signed-in-user" data-testid={TEST_IDS.signedInUser}>
                   {login}
                 </span>
               </summary>
-              <div className="person-menu-list">
+              <div className="person-menu-list" onClick={closeMenu}>
                 <Link
                   to="/keys"
                   className="person-menu-link"

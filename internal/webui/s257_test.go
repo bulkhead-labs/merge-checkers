@@ -14,10 +14,15 @@ import (
 func TestS_257_1_FontAssetTypeAndCaching(t *testing.T) {
 	font := []byte("wOF2-test-font-bytes")
 	modTime := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	licenseText := []byte("SIL Open Font License 1.1")
 	fsys := fstest.MapFS{
 		"index.html": &fstest.MapFile{Data: []byte("<!doctype html><div id=root></div>")},
 		"assets/atkinson-abc.woff2": &fstest.MapFile{
 			Data:    font,
+			ModTime: modTime,
+		},
+		"assets/licenses/OFL-AtkinsonHyperlegible.txt": &fstest.MapFile{
+			Data:    licenseText,
 			ModTime: modTime,
 		},
 	}
@@ -61,6 +66,22 @@ func TestS_257_1_FontAssetTypeAndCaching(t *testing.T) {
 		}
 	})
 
+	t.Run("font license text is served as UTF-8 text with immutable caching", func(t *testing.T) {
+		rec := request(t, h, http.MethodGet, "/assets/licenses/OFL-AtkinsonHyperlegible.txt")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if got := rec.Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
+			t.Errorf("Content-Type = %q, want text/plain; charset=utf-8", got)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+			t.Errorf("Cache-Control = %q, want public, max-age=31536000, immutable", got)
+		}
+		if !bytes.Equal(rec.Body.Bytes(), licenseText) {
+			t.Errorf("body = %q, want license text", rec.Body.String())
+		}
+	})
+
 	t.Run("missing font is a problem 404", func(t *testing.T) {
 		rec := request(t, h, http.MethodGet, "/assets/missing.woff2")
 		if rec.Code != http.StatusNotFound {
@@ -83,6 +104,11 @@ func TestS_257_1_FontAssetTypeAndCaching(t *testing.T) {
 		vite := readRepoFile(t, root, "web/vite.config.ts")
 		if !strings.Contains(vite, "assetsInlineLimit: 0") {
 			t.Error("vite.config.ts must set assetsInlineLimit: 0 so fonts are not inlined as data: URLs")
+		}
+		for _, want := range []string{"emitFontLicenses", "assets/licenses/"} {
+			if !strings.Contains(vite, want) {
+				t.Errorf("vite.config.ts missing %q; license texts must be emitted into the built assets", want)
+			}
 		}
 		css := readRepoFile(t, root, "web/src/styles/fonts.css")
 		for _, family := range []string{

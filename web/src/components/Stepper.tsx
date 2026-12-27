@@ -27,7 +27,7 @@ export function Stepper({ steps, label = "Steps", className }: StepperProps) {
         >
           <span className="stepper-marker" aria-hidden="true">
             {step.state === "done" ? (
-              <svg viewBox="0 0 16 16" width="12" height="12" focusable="false">
+              <svg viewBox="0 0 16 16" width="14" height="14" focusable="false">
                 <path
                   d="M3.2 8.3 6.4 11.4 12.8 4.9"
                   fill="none"
@@ -42,7 +42,10 @@ export function Stepper({ steps, label = "Steps", className }: StepperProps) {
             )}
           </span>
           <span className="stepper-text">
-            <span className="stepper-label">{step.label}</span>
+            <span className="stepper-label">
+              {step.label}
+              {step.state === "done" ? <span className="visually-hidden"> (completed)</span> : null}
+            </span>
             {step.description ? (
               <span className="stepper-description">{step.description}</span>
             ) : null}

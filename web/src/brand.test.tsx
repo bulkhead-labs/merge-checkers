@@ -9,7 +9,7 @@ import { Callout } from "./components/Callout";
 import { Card } from "./components/Card";
 import { CopyField } from "./components/CopyField";
 import { Details } from "./components/Details";
-import { Dialog } from "./components/Dialog";
+import { Dialog, shouldNotifyDialogClose } from "./components/Dialog";
 import { EmptyState } from "./components/EmptyState";
 import { PageHeader } from "./components/PageHeader";
 import { ProblemBanner } from "./components/ProblemBanner";
@@ -50,6 +50,16 @@ function contrast(a: string, b: string): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
+function mixColor(foreground: string, background: string, percent: number): string {
+  const fg = hexToRgb(foreground);
+  const bg = hexToRgb(background);
+  const amount = percent / 100;
+  const channels = fg.map((channel, index) =>
+    Math.round((channel * amount + bg[index]! * (1 - amount)) * 255),
+  );
+  return `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+}
+
 interface ThemeTokens {
   [name: string]: string;
 }
@@ -87,6 +97,8 @@ const EXPECTED_LIGHT: ThemeTokens = {
   bad: "#B4235A",
   divider: "#C9D0D6",
   "input-border": "#76808A",
+  sunken: "#F5F7F8",
+  hover: "#E3E7EB",
 };
 
 const EXPECTED_DARK: ThemeTokens = {
@@ -102,6 +114,8 @@ const EXPECTED_DARK: ThemeTokens = {
   bad: "#F06A8A",
   divider: "#2E353C",
   "input-border": "#75808A",
+  sunken: "#191D22",
+  hover: "#272D33",
 };
 
 // Every foreground/background pair the tokens are used for in components and screens.
@@ -119,14 +133,18 @@ const TEXT_PAIRS: Array<[string, string]> = [
   ["bad", "bg"],
   ["bad", "surface"],
   ["accent-ink", "accent"],
+  ["muted", "sunken"],
+  ["text", "hover"],
+  ["muted", "hover"],
 ];
 
-// Non-text UI components (active nav bar, focus ring, input borders) need 3:1.
+// Non-text UI components (accent indicator, input borders) need 3:1.
 const UI_PAIRS: Array<[string, string]> = [
   ["accent", "bg"],
   ["accent", "surface"],
   ["input-border", "bg"],
   ["input-border", "surface"],
+  ["input-border", "sunken"],
   ["good", "surface"],
   ["warning", "surface"],
   ["bad", "surface"],
@@ -173,6 +191,73 @@ describe("S-257-1 design tokens and contrast", () => {
     expect(contrast(dark["accent-ink"]!, dark.accent!)).toBeGreaterThanOrEqual(6.2);
   });
 
+  it("uses accent-text for a ~5:1 focus ring and keeps tinted status chips AA", () => {
+    const { light, dark } = themes();
+    for (const [themeName, theme] of Object.entries({ light, dark })) {
+      expect(
+        contrast(theme["accent-text"]!, theme.bg!),
+        `${themeName} focus ring on bg`,
+      ).toBeGreaterThanOrEqual(5);
+      expect(
+        contrast(theme["accent-text"]!, theme.surface!),
+        `${themeName} focus ring on surface`,
+      ).toBeGreaterThanOrEqual(5);
+    }
+    const tokenCss = read(join(SRC, "styles", "tokens.css"));
+    expect(tokenCss).toContain("--chip-tint: 9%");
+    expect(tokenCss).toContain("--chip-tint: 12%");
+    for (const [themeName, theme, tint] of [
+      ["light", light, 9],
+      ["dark", dark, 12],
+    ] as const) {
+      for (const tone of ["good", "warning", "bad"] as const) {
+        const background = mixColor(theme[tone]!, theme.surface!, tint);
+        const ratio = contrast(theme[tone]!, background);
+        expect(
+          ratio,
+          `${themeName} ${tone} on tinted chip = ${ratio.toFixed(2)}:1`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("aligns radii, flat panels, focus and disabled styling with the approved mockup", () => {
+    const tokenCss = read(join(SRC, "styles", "tokens.css"));
+    const base = read(join(SRC, "styles", "base.css"));
+    const shell = read(join(SRC, "styles", "shell.css"));
+    const components = read(join(SRC, "styles", "components.css"));
+    const screens = read(join(SRC, "styles", "screens.css"));
+    const all = [base, shell, components, screens].join("\n");
+
+    expect(tokenCss).toContain("--radius-xs: 4px;");
+    expect(tokenCss).toContain("--radius-lg: 8px;");
+    expect(tokenCss).toContain("--rail-width: 208px;");
+    expect(tokenCss).not.toContain("--shadow-card");
+    expect(tokenCss).not.toContain("--focus-ring");
+    expect(all).not.toContain("box-shadow: var(--shadow-card)");
+    expect(all).not.toMatch(/border-left:\s*[1-9][0-9]*px solid var\(--color-(?:accent|good|warning|bad)/);
+    expect(all).not.toContain("text-transform: uppercase");
+    expect(all).not.toContain("opacity: 0.55");
+    expect(all).not.toMatch(/outline:\s*none/);
+    expect(base).toMatch(/:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--color-accent-text\)/s);
+    expect(base).toMatch(/:disabled,[\s\S]*?\{[^}]*background:\s*var\(--color-sunken\)[^}]*color:\s*var\(--color-muted\)/s);
+    expect(base).not.toContain("box-shadow: var(--focus-ring)");
+    expect(shell).toContain("grid-template-columns: minmax(0, 1fr)");
+    expect(shell).toContain("grid-template-columns: var(--rail-width) minmax(0, 1fr)");
+    expect(components).toMatch(/\.status-badge\s*\{[^}]*border-radius:\s*var\(--radius-xs\)[^}]*background:\s*color-mix/s);
+    expect(components).toMatch(/\.callout\s*\{[^}]*display:\s*flex/s);
+    expect(components).not.toMatch(
+      /\.callout,\s*\.problem-banner,\s*\.warning-banner\s*\{[^}]*display:\s*flex/s,
+    );
+    expect(components).toMatch(/\.problem-banner,\s*\.warning-banner\s*\{[^}]*display:\s*block/s);
+    expect(components).toMatch(
+      /\.page-header h2,\s*\.screen-heading h2,\s*\.screen > h2\s*\{[^}]*font-family:\s*var\(--font-heading\)[^}]*font-weight:\s*700/s,
+    );
+    expect(screens).toMatch(/\.data-table th\s*\{[^}]*text-transform:\s*none/s);
+    expect(screens).toMatch(/\.action-fields th\[scope="row"\]\s*\{[^}]*text-transform:\s*none/s);
+    expect(screens).toMatch(/\.form-field input:focus-visible[^{]*\{[^}]*outline:\s*2px solid var\(--color-accent-text\)/s);
+  });
+
   it("uses 120ms control and 200ms panel motion with no bounce, off under reduced motion", () => {
     const css = read(join(SRC, "styles", "tokens.css"));
     expect(css).toContain("--motion-control: 120ms cubic-bezier(.2,.7,.2,1)");
@@ -199,9 +284,9 @@ describe("S-257-2 self-hosted fonts and licenses", () => {
     expect(fonts).toEqual([
       "atkinson-hyperlegible-latin-400.woff2",
       "atkinson-hyperlegible-latin-700.woff2",
-      "big-shoulders-display-latin-600.woff2",
-      "big-shoulders-stencil-display-latin-700.woff2",
-      "jetbrains-mono-latin-400.woff2",
+      "big-shoulders-display-latin-variable.woff2",
+      "big-shoulders-stencil-display-latin-variable.woff2",
+      "jetbrains-mono-latin-variable.woff2",
     ]);
     for (const font of fonts) {
       expect(statSync(join(fontsDir, font)).size).toBeGreaterThan(1000);
@@ -213,6 +298,8 @@ describe("S-257-2 self-hosted fonts and licenses", () => {
     expect(css).not.toContain("data:");
     expect(css).not.toContain("http://");
     expect(css).not.toContain("https://");
+    expect(css).toMatch(/Big Shoulders Stencil Display[\s\S]*?font-weight:\s*800/);
+    expect(css).toMatch(/Big Shoulders Display[\s\S]*?font-weight:\s*700/);
     for (const license of [
       "OFL-AtkinsonHyperlegible.txt",
       "OFL-BigShouldersDisplay.txt",
@@ -235,6 +322,8 @@ describe("S-257-2 self-hosted fonts and licenses", () => {
     }
     const vite = read(join(WEB, "vite.config.ts"));
     expect(vite).toContain("assetsInlineLimit: 0");
+    expect(vite).toContain("emitFontLicenses");
+    expect(vite).toContain("assets/licenses/");
     const handler = read(join(REPO, "internal/webui/handler.go"));
     expect(handler).toContain('case ".woff2":');
     expect(handler).toContain('return "font/woff2"');
@@ -250,10 +339,15 @@ describe("S-257-2 self-hosted fonts and licenses", () => {
     expect(tokens).toContain('--font-heading: "Big Shoulders Display"');
     expect(tokens).toContain('--font-body: "Atkinson Hyperlegible"');
     expect(tokens).toContain('--font-mono: "JetBrains Mono"');
+    const components = read(join(SRC, "styles", "components.css"));
     expect(base).toContain("font-family: var(--font-body)");
     expect(base).toContain("font-family: var(--font-mono)");
-    expect(shell).toMatch(/\.app-brand h1\s*\{[^}]*font-family: var\(--font-brand\)/s);
-    expect(screens).toMatch(/\.sign-in-headline\s*\{[^}]*font-family: var\(--font-brand\)/s);
+    expect(base).not.toContain("font-family: var(--font-heading)");
+    expect(shell).toMatch(/\.app-brand h1\s*\{[^}]*font-family: var\(--font-brand\)[^}]*font-weight:\s*800/s);
+    expect(screens).toMatch(/\.sign-in-headline\s*\{[^}]*font-family: var\(--font-brand\)[^}]*font-weight:\s*800/s);
+    expect(components).not.toMatch(/\.dialog-header h2\s*\{[^}]*font-family:\s*var\(--font-heading\)/s);
+    expect([base, shell, screens].join("\n").match(/font-family:\s*var\(--font-heading\)/g)).toBeNull();
+    expect(components.match(/font-family:\s*var\(--font-heading\)/g)).toHaveLength(1);
   });
 });
 
@@ -387,11 +481,15 @@ describe("S-257-4 hand-written components", () => {
     expect(stepper).toContain("stepper-step-done");
     expect(stepper).toContain("stepper-step-current");
     expect(stepper).toContain("stepper-step-upcoming");
+    expect(stepper).toContain("visually-hidden");
+    expect(stepper).toContain("(completed)");
 
     const copy = renderToStaticMarkup(<CopyField label="Invite link" value="https://gate.example/x" />);
     expect(copy).toMatch(/readonly=""/i);
     expect(copy).toContain('value="https://gate.example/x"');
     expect(copy).toContain("Copy");
+    expect(copy).toContain('role="status"');
+    expect(copy).toContain('aria-live="polite"');
 
     const dialog = renderToStaticMarkup(
       <Dialog
@@ -406,6 +504,9 @@ describe("S-257-4 hand-written components", () => {
     expect(dialog).toContain("<dialog");
     expect(dialog).toContain('data-open="true"');
     expect(dialog).toContain("Confirm");
+    expect(shouldNotifyDialogClose(true, false)).toBe(true);
+    expect(shouldNotifyDialogClose(false, true)).toBe(false);
+    expect(shouldNotifyDialogClose(false, false)).toBe(false);
 
     const details = renderToStaticMarkup(
       <Details summary="More" defaultOpen={true}>

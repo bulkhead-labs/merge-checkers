@@ -13,6 +13,9 @@
   --color-bad: #B4235A;
   --color-divider: #C9D0D6;
   --color-input-border: #76808A;
+  --color-sunken: #F5F7F8;
+  --color-hover: #E3E7EB;
+  --chip-tint: 9%;
 
   --font-brand: "Big Shoulders Stencil Display", "Big Shoulders Stencil", "Arial Narrow", sans-serif;
   --font-heading: "Big Shoulders Display", "Arial Narrow", system-ui, sans-serif;
@@ -22,12 +25,13 @@
   --motion-control: 120ms cubic-bezier(.2,.7,.2,1);
   --motion-panel: 200ms cubic-bezier(.2,.7,.2,1);
 
-  --radius-sm: 0.35rem;
-  --radius-md: 0.6rem;
-  --radius-lg: 0.85rem;
+  --radius-xs: 4px;
+  --radius-sm: 5px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --rail-width: 208px;
 
-  --shadow-card: 0 1px 2px rgba(17, 20, 23, 0.08), 0 10px 30px rgba(17, 20, 23, 0.06);
-  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--color-accent) 35%, transparent);
+  --shadow-overlay: 0 18px 48px rgba(17, 20, 23, 0.24);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -44,8 +48,11 @@
     --color-bad: #F06A8A;
     --color-divider: #2E353C;
     --color-input-border: #75808A;
+    --color-sunken: #191D22;
+    --color-hover: #272D33;
+    --chip-tint: 12%;
 
-    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 30px rgba(0, 0, 0, 0.25);
+    --shadow-overlay: 0 18px 48px rgba(0, 0, 0, 0.6);
   }
 }
 
