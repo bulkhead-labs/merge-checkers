@@ -545,6 +545,15 @@ func TestS_201_24_ListPeopleLatestOpenInviteExpiry(t *testing.T) {
 
 func TestS_201_26_ListPeopleScalesLinearly(t *testing.T) {
 	env := newS58Env(t, s58Options{})
+	// The fixture runs a full proposal lifecycle (create, sign, approve, apply)
+	// for each of the 120 people. Every transaction re-verifies the growing
+	// event log (fail-closed fact loaders), so this setup is quadratic in the
+	// number of people and takes ~14s locally and over 30s on a slower CI
+	// runner, past testDB's 30s context. Give only the fixture room to finish;
+	// the ListPeople budget below is the cost under test.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	t.Cleanup(cancel)
+	env.ctx = ctx
 	const count = 120
 	for i := 0; i < count; i++ {
 		pr := s201CreatePersonAdd(t, env, fmt.Sprintf("waiting%03d", i), "member")
