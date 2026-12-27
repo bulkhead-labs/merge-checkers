@@ -173,6 +173,40 @@ func s187Release(t *testing.T, k engine.Key, id string, pr int64) engine.Release
 	}}}
 }
 
+func TestS18712_ExistingAppWithoutOrgRulesetsPermissionRefusesDoctorTokenOnly(t *testing.T) {
+	legacyPerms := map[string]string{
+		"checks":                      "write",
+		"pull_requests":               "write",
+		"contents":                    "read",
+		"members":                     "read",
+		"administration":              "read",
+		"organization_administration": "read",
+		"merge_queues":                "read",
+	}
+	env := newTestEnvWithAppPermissions(t, nil, legacyPerms)
+	ctx := context.Background()
+
+	// The doctor token now requests organization_rulesets: GitHub refuses the
+	// whole token for an existing App installed without the permission.
+	_, apiErr := env.service.MintReadToken(ctx, MintRequest{Repo: "acme/app", Purpose: "doctor"})
+	if apiErr == nil || apiErr.Status != 502 || apiErr.Code != "github_error" {
+		t.Fatalf("doctor token with old App = %+v, want 502 github_error (GitHub refused the permission set)", apiErr)
+	}
+
+	// Ingest uses a different permission set and keeps working, so the gate
+	// keeps checking and settling PRs.
+	ingest, apiErr := env.service.MintReadToken(ctx, MintRequest{Repo: "acme/app", Purpose: "ingest"})
+	if apiErr != nil {
+		t.Fatalf("ingest token with old App = %+v, want success", apiErr)
+	}
+	if ingest.Token == "" || ingest.Permissions["contents"] != "read" || ingest.Permissions["pull_requests"] != "read" {
+		t.Errorf("ingest token = %+v, want scoped read token", ingest.Permissions)
+	}
+	if _, ok := ingest.Permissions["organization_rulesets"]; ok {
+		t.Errorf("ingest token unexpectedly has organization_rulesets: %v", ingest.Permissions)
+	}
+}
+
 func TestS18710_CheckSummaryEscapesBaseRefMarkdown(t *testing.T) {
 	refs := []string{
 		"main",

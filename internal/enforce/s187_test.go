@@ -700,4 +700,129 @@ func TestS18710_EnforceAlreadyUpgradedLegacyIsClean(t *testing.T) {
 	})
 }
 
+func TestS18713_EnforceSkipsNonBranchTargetsAndQuotesRulesetNames(t *testing.T) {
+	const appID int64 = 557
+	pushTarget := func() gh.Ruleset {
+		return gh.Ruleset{
+			ID: 300, Name: "push-null", Target: "push", Enforcement: "active",
+			ConditionsAbsent: true, RulesAbsent: true,
+		}
+	}
+	repoTarget := func() gh.Ruleset {
+		return gh.Ruleset{
+			ID: 301, Name: "repo-target", Target: "repository", Enforcement: "active",
+			ConditionsAbsent: true, RulesAbsent: true,
+		}
+	}
+	tagTarget := func() gh.Ruleset {
+		return gh.Ruleset{
+			ID: 302, Name: "tag-target", Target: "tag", Enforcement: "active",
+			ConditionsAbsent: true, RulesAbsent: true,
+		}
+	}
+
+	t.Run("repo scope skips non-branch targets and stays clean", func(t *testing.T) {
+		main := s187HealthyBranchRuleset(310, "main", appID)
+		main.Conditions.RepositoryName = nil
+		plan, err := enforce.Build(enforce.Request{
+			Org: "acme", Scope: enforce.ScopeRepo, AppID: appID,
+			Plan: enforce.PlanTeam, PlanKnown: true,
+			Repos: []enforce.RepoFacts{repoFacts("app", "main", true, main, pushTarget(), repoTarget(), tagTarget())},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Commands) != 0 || len(plan.Findings) != 0 || plan.HasOpen() {
+			t.Fatalf("non-branch targets must not open repo-scope plan: commands=%+v findings=%+v", plan.Commands, plan.Findings)
+		}
+		if len(plan.Targets) != 1 || plan.Targets[0].State != enforce.StateUpToDate {
+			t.Errorf("targets = %+v, want up-to-date", plan.Targets)
+		}
+	})
+
+	t.Run("org scope skips non-branch targets and stays clean", func(t *testing.T) {
+		main := s187HealthyBranchRuleset(320, "main", appID)
+		main.SourceType = "Organization"
+		main.Source = "acme"
+		pushOrg := pushTarget()
+		pushOrg.SourceType = "Organization"
+		pushOrg.Source = "acme"
+		plan, err := enforce.Build(enforce.Request{
+			Org: "acme", Scope: enforce.ScopeOrg, AppID: appID,
+			Plan: enforce.PlanTeam, PlanKnown: true,
+			OrgRulesetsKnown: true, OrgRulesets: []gh.Ruleset{main, pushOrg, repoTarget()},
+			Repos: []enforce.RepoFacts{repoFacts("app", "main", true, main, pushTarget(), tagTarget())},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Commands) != 0 || len(plan.Findings) != 0 || plan.HasOpen() {
+			t.Fatalf("non-branch targets must not open org-scope plan: commands=%+v findings=%+v", plan.Commands, plan.Findings)
+		}
+		if len(plan.Targets) != 1 || plan.Targets[0].State != enforce.StateUpToDate {
+			t.Errorf("targets = %+v, want up-to-date", plan.Targets)
+		}
+	})
+
+	t.Run("newline in ruleset name is quoted and cannot inject a fake command", func(t *testing.T) {
+		main := s187HealthyBranchRuleset(330, "main", appID)
+		main.Conditions.RepositoryName = nil
+		evil := gh.Ruleset{
+			ID: 99, Name: "bad\ngh api --method DELETE '/repos/acme/app/rulesets/1'",
+			Target: "branch", Enforcement: "active",
+			ReadGap: "detail read failed (HTTP 403)",
+		}
+		plan, err := enforce.Build(enforce.Request{
+			Org: "acme", Scope: enforce.ScopeRepo, AppID: appID,
+			Plan: enforce.PlanTeam, PlanKnown: true,
+			Repos: []enforce.RepoFacts{repoFacts("app", "main", true, main, evil)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Commands) != 0 {
+			t.Fatalf("commands = %+v, want none", plan.Commands)
+		}
+		if findings := s187Findings(plan, enforce.FindingReadGap); len(findings) != 1 {
+			t.Fatalf("MC-D-012 findings = %+v, want 1", findings)
+		}
+		var out strings.Builder
+		if err := enforce.Render(&out, plan); err != nil {
+			t.Fatal(err)
+		}
+		text := out.String()
+		if !strings.Contains(text, `\ngh api --method DELETE`) {
+			t.Errorf("ruleset name was not %%-quoted with an escaped newline:\n%s", text)
+		}
+		for _, line := range strings.Split(text, "\n") {
+			if strings.HasPrefix(line, "gh api --method DELETE") {
+				t.Fatalf("ruleset name injected a fake command line:\n%s", text)
+			}
+		}
+	})
+
+	t.Run("read gap target detail does not also say up to date", func(t *testing.T) {
+		main := s187HealthyBranchRuleset(340, "main", appID)
+		main.Conditions.RepositoryName = nil
+		missing := gh.Ruleset{
+			ID: 341, Name: checkname.ContextFor("release"), Target: "branch", Enforcement: "active",
+			ReadGap: "detail read failed (HTTP 403)",
+		}
+		plan, err := enforce.Build(enforce.Request{
+			Org: "acme", Scope: enforce.ScopeRepo, AppID: appID,
+			Plan: enforce.PlanTeam, PlanKnown: true,
+			Repos: []enforce.RepoFacts{repoFacts("app", "main", true, main, missing)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Targets) != 1 || plan.Targets[0].State != enforce.StateUnknown {
+			t.Fatalf("targets = %+v, want unknown", plan.Targets)
+		}
+		if strings.Contains(plan.Targets[0].Detail, "up to date") {
+			t.Errorf("unknown target detail also says up to date: %q", plan.Targets[0].Detail)
+		}
+	})
+}
+
 func cloneBoolPtr(v bool) *bool { return &v }

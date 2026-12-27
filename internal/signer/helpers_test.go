@@ -54,6 +54,11 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T, wrap func(http.Handler) http.Handler) *testEnv {
 	t.Helper()
+	return newTestEnvWithAppPermissions(t, wrap, ghfaketest.DesignPermissions())
+}
+
+func newTestEnvWithAppPermissions(t *testing.T, wrap func(http.Handler) http.Handler, appPerms map[string]string) *testEnv {
+	t.Helper()
 	db := pgtest.NewDB(t)
 	var fake *ghfaketest.Env
 	if wrap != nil {
@@ -68,7 +73,7 @@ func newTestEnv(t *testing.T, wrap func(http.Handler) http.Handler) *testEnv {
 	base := fake.Push(t, "alice", "acme", "app", "main", map[string]any{"README.md": "hello\n"}, "initial")
 	head := fake.Push(t, "alice", "acme", "app", "feature", map[string]any{"feature.txt": "change\n"}, "feature")
 
-	ghApp := fake.NewApp(t, ghfaketest.DesignPermissions())
+	ghApp := fake.NewApp(t, appPerms)
 	inst := fake.InstallApp(t, ghApp, "acme", []string{"acme/app"}, nil)
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(ghApp.PrivateKey)})
 	defer clear(keyPEM)

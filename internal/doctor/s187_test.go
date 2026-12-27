@@ -249,15 +249,18 @@ func TestS18710_DoctorOrgRulesetReadViaRepoRouteAndPerProbeGaps(t *testing.T) {
 		e.createRepoRuleset(t, repoRulesetBody(e.app.ID, true, []any{}))
 		rep, _, _ := runDoc(t, e.client, e.tokens, e.repo, []string{"main"}, e.app.ID)
 		f := reportFinding(t, rep, "MC-D-010")
-		if f.Status != doctor.StatusFinding || !strings.Contains(f.Evidence, "organization_rulesets") {
-			t.Errorf("MC-D-010 = %+v, want finding naming missing organization_rulesets", f)
+		if f.Status != doctor.StatusFinding || !strings.Contains(f.Evidence, "organization_rulesets") ||
+			!strings.Contains(f.Evidence, "Rulesets") || !strings.Contains(f.Evidence, "docs/runbooks/github-app-permissions.md") {
+			t.Errorf("MC-D-010 = %+v, want finding naming Rulesets (organization_rulesets) and the runbook", f)
 		}
 		var out strings.Builder
 		if err := doctor.RenderAgent(&out, rep); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(out.String(), "Organization rulesets permission") {
-			t.Errorf("MC-D-010 fix does not mention the Organization rulesets permission: %s", out.String())
+		for _, want := range []string{"Organization permissions → Rulesets", "organization_rulesets: read", "docs/runbooks/github-app-permissions.md"} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("MC-D-010 output missing %q: %s", want, out.String())
+			}
 		}
 	})
 }

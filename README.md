@@ -12,7 +12,7 @@ in GitHub. Self-hosted, with your own models.
 - [`docs/process.md`](docs/process.md): how work gets done here
 - [`docs/spec/eval-report.md`](docs/spec/eval-report.md): eval corpus, replay, config, baseline and report schemas
 - [`docs/runbooks/event-log-mirror.md`](docs/runbooks/event-log-mirror.md): optional off-host event-log mirror deployment, bucket/IAM init, SOPS+age, egress, ClickHouse loading and the local `make e2e-mirror` pipeline
-- [`docs/runbooks/github-app-permissions.md`](docs/runbooks/github-app-permissions.md): GitHub App permissions, including granting the organization rulesets read permission to existing installations
+- [`docs/runbooks/github-app-permissions.md`](docs/runbooks/github-app-permissions.md): GitHub App permissions, including granting the Organization permissions → Rulesets (`organization_rulesets: read`) permission to existing installations
 - [`evals/README.md`](evals/README.md): how to add cases, replay repos and case sets, and run/tune evals
 - [`AGENTS.md`](AGENTS.md): rules for agents (and people)
 

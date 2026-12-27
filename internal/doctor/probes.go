@@ -170,8 +170,8 @@ func Run(ctx context.Context, req Request) (Report, error) {
 			fix = "install the GitHub App on the repository's organization, covering this repository, then re-run mc doctor"
 		case TokenRefused:
 			status = StatusFinding
-			evidence = "the signer refused a doctor read token (the installation is suspended or the App lacks the required read permissions)"
-			fix = "check the App installation is not suspended and has the product read permissions, then re-run mc doctor"
+			evidence = "the signer refused a doctor read token (the installation is suspended, or the existing App installation has not approved the Organization permissions → Rulesets (organization_rulesets: read) grant; see docs/runbooks/github-app-permissions.md)"
+			fix = "approve Organization permissions → Rulesets (organization_rulesets: read) for the App installation (see docs/runbooks/github-app-permissions.md), check it is not suspended, then re-run mc doctor"
 		}
 		add(ReportFinding{ID: ProbeAppInstallation, Scope: ScopeRepo, Target: targetRepo, Severity: SeverityHigh, Status: status, Evidence: evidence, Expected: expectedAppInstallation, Fix: fix})
 		add(ReportFinding{ID: ProbePrivateFree, Scope: ScopeRepo, Target: targetRepo, Severity: SeverityHigh, Status: StatusUnknown, Evidence: "not checked: doctor read token unavailable", Expected: expectedPrivateFree, Fix: "fix the MC-D-010 finding first"})
@@ -331,8 +331,8 @@ func evaluateAppToken(targetRepo string, perms map[string]string) ReportFinding 
 	}
 	if len(missing) > 0 {
 		f.Status = StatusFinding
-		f.Evidence = "the App installation is missing required read permissions: " + strings.Join(missing, ", ")
-		f.Fix = "grant the product App permissions (read), approve the updated Organization rulesets permission for existing installations, then re-run mc doctor"
+		f.Evidence = "the App installation is missing required read permissions: " + strings.Join(missing, ", ") + " (Organization permissions → Rulesets; see docs/runbooks/github-app-permissions.md)"
+		f.Fix = "grant the product App read permissions, approve the Organization permissions → Rulesets (organization_rulesets: read) grant for existing installations (see docs/runbooks/github-app-permissions.md), then re-run mc doctor"
 		return f
 	}
 	f.Status = StatusOK

@@ -384,13 +384,24 @@ func readEnforceHint(path string) (enforceAppHint, error) {
 	return hint, nil
 }
 
+// isBranchTargetRuleset reports whether a list summary targets branches.
+// GitHub returns other targets (repository, push, tag, ...) with empty
+// conditions; they do not apply to branches and are skipped before any detail
+// read.
+func isBranchTargetRuleset(rs gh.Ruleset) bool {
+	return rs.Target == "" || rs.Target == "branch"
+}
+
 // loadOrgRulesetDetails fetches GET /orgs/{org}/rulesets/{id} for each
-// summary from the list endpoint. A failed detail read keeps the summary with
-// a ReadGap reason so the planner fails closed instead of treating the missing
-// conditions/rules as empty.
+// branch-target summary from the list endpoint. A failed detail read keeps the
+// summary with a ReadGap reason so the planner fails closed instead of treating
+// the missing conditions/rules as empty.
 func loadOrgRulesetDetails(ctx context.Context, ic *gh.InstallationClient, org string, list []gh.Ruleset) []gh.Ruleset {
 	out := make([]gh.Ruleset, 0, len(list))
 	for _, rs := range list {
+		if !isBranchTargetRuleset(rs) {
+			continue
+		}
 		if rs.ID <= 0 {
 			rs.ReadGap = "ruleset summary has no id"
 			out = append(out, rs)
@@ -407,27 +418,25 @@ func loadOrgRulesetDetails(ctx context.Context, ic *gh.InstallationClient, org s
 	return out
 }
 
-// loadRepoRulesetDetails fetches the detail endpoint for each applicable repo
-// ruleset summary (organization-sourced entries use the org detail route).
+// loadRepoRulesetDetails fetches the detail endpoint for each applicable
+// branch-target repo ruleset summary. Organization- and enterprise-sourced
+// entries are read through the repository route with includes_parents=true,
+// like doctor: it accepts metadata/administration read (the org route requires
+// organization_rulesets read and can return unmodelled repository targeting
+// fields), and GitHub omits repository_name from the repo-route response.
 func loadRepoRulesetDetails(ctx context.Context, ic *gh.InstallationClient, owner, name string, list []gh.Ruleset) []gh.Ruleset {
 	out := make([]gh.Ruleset, 0, len(list))
 	for _, rs := range list {
+		if !isBranchTargetRuleset(rs) {
+			continue
+		}
 		if rs.ID <= 0 {
 			rs.ReadGap = "ruleset summary has no id"
 			out = append(out, rs)
 			continue
 		}
-		var detail gh.Ruleset
-		var err error
-		if rs.SourceType == "Organization" || rs.SourceType == "Enterprise" {
-			detailOrg := rs.Source
-			if detailOrg == "" {
-				detailOrg = owner
-			}
-			detail, _, err = ic.GetOrgRuleset(ctx, detailOrg, rs.ID)
-		} else {
-			detail, _, err = ic.GetRepoRuleset(ctx, owner, name, rs.ID, false)
-		}
+		includesParents := rs.SourceType == "Organization" || rs.SourceType == "Enterprise"
+		detail, _, err := ic.GetRepoRuleset(ctx, owner, name, rs.ID, includesParents)
 		if err != nil {
 			rs.ReadGap = "detail read failed (" + enforceReadGapReason(err) + ")"
 			out = append(out, rs)

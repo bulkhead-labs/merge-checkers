@@ -11,11 +11,13 @@ the product manifest with exactly this closed permission set and nothing else:
 | Members | read | org membership and team reads |
 | Administration | read | repository rulesets, branch rules and branch protection reads |
 | Organization administration | read | organization metadata and org App installation reads |
-| Organization rulesets | read | list and read organization rulesets for org-scope `mc enforce` |
+| Organization permissions → Rulesets (`organization_rulesets`) | read | organization ruleset reads for org-scope `mc enforce`; also requested by every doctor read token |
 | Merge queues | read | only when merge-queue events are enabled |
 
-The App never gets write access to rulesets, branch protection or bypass
-lists. A person applies the `gh api` commands `mc enforce` prints.
+GitHub's UI calls the `organization_rulesets` permission **Rulesets** under
+**Organization permissions**. The App never gets write access to rulesets,
+branch protection or bypass lists. A person applies the `gh api` commands
+`mc enforce` prints.
 
 ## Why `organization_rulesets: read` was added
 
@@ -29,9 +31,13 @@ their safe updates.
 `mc doctor` and `mc init github` read organization-sourced ruleset details
 through the repository route instead
 (`GET /repos/{owner}/{repo}/rulesets/{id}?includes_parents=true`, accepted
-with metadata/administration read). That route works with the old grant for
-inspection, but GitHub omits `repository_name` from its response, so it
-cannot be used by `mc enforce` to rewrite an org ruleset.
+with metadata/administration read), and `mc enforce` in repo scope also reads
+org-sourced details through that repo route. That route works with the old
+grant for inspection, but GitHub omits `repository_name` from its response, so
+it cannot be used by org-scope `mc enforce` to rewrite an org ruleset. The
+signer still requests `organization_rulesets: read` in every doctor-purpose
+token, so the whole doctor token is refused until the installation grant is
+approved.
 
 ## Upgrading an existing App installation
 
@@ -43,8 +49,8 @@ update and approval:
 1. Open the team's GitHub App settings (`Settings → Developer settings →
    GitHub Apps → Merge Checkers → Permissions & events`), or the App settings
    page linked from the organization's installed Apps.
-2. Under **Organization permissions**, set **Organization rulesets** to
-   **Read-only** and save the App settings.
+2. Under **Organization permissions**, set **Rulesets** (`organization_rulesets`)
+   to **Read-only** and save the App settings.
 3. GitHub marks the new permission as pending for existing installations. An
    organization owner reviews the updated permissions on the installation
    (`Organization settings → GitHub Apps → Merge Checkers → Configure`) and
@@ -59,18 +65,26 @@ manifest flow refuses existing secret files.
 
 ## What happens before the permission is granted
 
-- `mc doctor` reports `MC-D-010` as a finding: the doctor read token is
-  missing the required read permission, naming `organization_rulesets`
-  (`the App installation is missing required read permissions:
-  organization_rulesets`). If the signer cannot mint the token at all because
-  GitHub refuses the permission request, `MC-D-010` reports the signer refusal
-  instead; both name the App installation as the fix.
-- `mc enforce` in repo scope and `mc doctor`/`mc init github` inspection keep
-  working through the repository route; any ruleset detail they cannot read
-  is an open `MC-D-012` / fail-closed finding, never a silent pass.
-- `mc enforce` in org scope prints a note that the organization ruleset list
-  is unreadable and opens `MC-D-012`; it cannot confirm existing org rulesets
-  or print their legacy upgrade until the permission is granted.
+- **The gate keeps working.** Checks, settling and ingest use other tokens
+  (checks write and contents/pull requests/members read) that do not request
+  `organization_rulesets`, so held and released PRs continue to be checked,
+  posted and settled while the doctor permission is pending.
+- **The doctor-purpose token is refused.** Every doctor token requests the
+  full doctor permission set, including `organization_rulesets: read`. GitHub
+  refuses that request with 422 ("The permissions requested are not granted to
+  this installation"), so until the grant is approved every command that
+  mints a doctor token degrades:
+  - `mc doctor` reports `MC-D-010` as a finding naming the missing
+    Organization permissions → Rulesets (`organization_rulesets: read`)
+    grant and this runbook; the other 9 probes are `unknown` (no false `ok`),
+    and it exits 1.
+  - `mc enforce` in **both repo and org scope** prints no plan commands: it
+    reports `MC-D-010` as a finding with the same guidance, marks every
+    target `unknown`, and exits 1.
+  - `mc init github` branch discovery and its read-only advisory review use
+    the same doctor permissions and are refused until the grant is approved.
+- **After the grant is approved**, re-run the command. Existing installation
+  tokens issued before the grant remain without the permission until re-minted.
 
 ## Verifying the grant
 

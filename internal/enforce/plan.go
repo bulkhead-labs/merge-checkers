@@ -341,8 +341,8 @@ func Build(req Request) (Plan, error) {
 				f.Fix = "install the GitHub App on the repository's organization, covering this repository, then re-run mc enforce"
 			case "refused":
 				f.Status = StatusFinding
-				f.Evidence = "the signer refused a doctor read token (the installation is suspended or the App lacks the required read permissions)"
-				f.Fix = "check the App installation is not suspended and has the product read permissions, then re-run mc enforce"
+				f.Evidence = "the signer refused a doctor read token (the installation is suspended, or the existing App installation has not approved the Organization permissions → Rulesets (organization_rulesets: read) grant; see docs/runbooks/github-app-permissions.md)"
+				f.Fix = "approve Organization permissions → Rulesets (organization_rulesets: read) for the App installation (see docs/runbooks/github-app-permissions.md), check it is not suspended, then re-run mc enforce"
 			}
 			addFinding(f)
 			out.Targets = append(out.Targets, TargetResult{Repo: a.key, State: StateUnknown, Detail: "doctor read token unavailable"})
@@ -402,6 +402,9 @@ func Build(req Request) (Plan, error) {
 			continue
 		}
 		for _, rs := range rf.Rulesets {
+			if !isBranchRuleset(rs) {
+				continue
+			}
 			if problem := rulesetReadProblem(rs); problem != "" {
 				if req.Scope == ScopeOrg && isOrgSourced(rs) && req.OrgRulesetsKnown {
 					continue
@@ -447,6 +450,9 @@ func Build(req Request) (Plan, error) {
 	orgReadGapDetails := []string{}
 	if req.Scope == ScopeOrg && req.OrgRulesetsKnown {
 		for _, rs := range req.OrgRulesets {
+			if !isBranchRuleset(rs) {
+				continue
+			}
 			if problem := rulesetReadProblem(rs); problem != "" {
 				label := rulesetLabel(rs)
 				orgReadGapDetails = append(orgReadGapDetails, label+" is not fully readable: "+problem)
@@ -830,6 +836,9 @@ func Build(req Request) (Plan, error) {
 			var legacy []gh.Ruleset
 			seen := map[int64]bool{}
 			for _, rs := range a.facts.Rulesets {
+				if !isBranchRuleset(rs) {
+					continue
+				}
 				if rs.Name == RulesetName && !isOrgSourced(rs) && !seen[rs.ID] {
 					seen[rs.ID] = true
 					legacy = append(legacy, rs)
@@ -879,9 +888,21 @@ func aggregateTarget(t *targetAgg) (string, string) {
 	case t.states[StateUnknown]:
 		state = StateUnknown
 	}
+	details := make([]string, 0, len(t.details))
+	for _, d := range t.details {
+		if d == "" {
+			continue
+		}
+		if d == "up to date" && (state != StateUpToDate || len(t.details) > 1) {
+			continue
+		}
+		details = append(details, d)
+	}
 	detail := "up to date"
-	if len(t.details) > 0 {
-		detail = strings.Join(t.details, "; ")
+	if len(details) > 0 {
+		detail = strings.Join(details, "; ")
+	} else if state != StateUpToDate {
+		detail = state
 	}
 	return state, detail
 }
@@ -981,7 +1002,7 @@ func repoBranches(rf RepoFacts, explicit []string) []string {
 func discoverBranchesFromRulesets(rulesets []gh.Ruleset) []string {
 	set := map[string]bool{}
 	for _, rs := range rulesets {
-		if rs.Conditions.RefName == nil {
+		if !isBranchRuleset(rs) || rs.Conditions.RefName == nil {
 			continue
 		}
 		for _, p := range rs.Conditions.RefName.Include {
@@ -1008,15 +1029,29 @@ func isOrgSourced(rs gh.Ruleset) bool {
 	return rs.SourceType == "Organization" || rs.SourceType == "Enterprise"
 }
 
+// isBranchRuleset reports whether a ruleset targets branches. GitHub returns
+// other targets (repository, push, tag, ...) with empty conditions; they do
+// not apply to branches and are skipped. An empty target (older fixtures) is
+// treated as branch.
+func isBranchRuleset(rs gh.Ruleset) bool {
+	return rs.Target == "" || rs.Target == TargetBranch
+}
+
 func collectOrgRulesets(req Request, analyses []repoAnalysis) []gh.Ruleset {
 	byID := map[int64]gh.Ruleset{}
 	if req.OrgRulesetsKnown {
 		for _, rs := range req.OrgRulesets {
+			if !isBranchRuleset(rs) {
+				continue
+			}
 			byID[rs.ID] = rs
 		}
 	}
 	for _, a := range analyses {
 		for _, rs := range a.facts.Rulesets {
+			if !isBranchRuleset(rs) {
+				continue
+			}
 			if isOrgSourced(rs) {
 				if _, seen := byID[rs.ID]; !seen {
 					byID[rs.ID] = rs
@@ -1036,7 +1071,7 @@ func findNamedRuleset(rulesets []gh.Ruleset, name string) *gh.Ruleset {
 	var found *gh.Ruleset
 	for i := range rulesets {
 		rs := rulesets[i]
-		if rs.Name != name {
+		if !isBranchRuleset(rs) || rs.Name != name {
 			continue
 		}
 		if found == nil || rs.ID < found.ID {
@@ -1051,7 +1086,7 @@ func findRepoNamedRuleset(rulesets []gh.Ruleset, name string) *gh.Ruleset {
 	var found *gh.Ruleset
 	for i := range rulesets {
 		rs := rulesets[i]
-		if rs.Name != name || isOrgSourced(rs) {
+		if !isBranchRuleset(rs) || rs.Name != name || isOrgSourced(rs) {
 			continue
 		}
 		if found == nil || rs.ID < found.ID {
@@ -1124,17 +1159,17 @@ func rulesetReadProblem(rs gh.Ruleset) string {
 	return ""
 }
 
-// legacyConditionProblem reports why a legacy ruleset cannot be safely
-// rewritten with only the fields modelled here. An absent/empty ref_name or
-// repository_name include would otherwise be narrowed to this run's branches
-// or repositories.
 func rulesetLabel(rs gh.Ruleset) string {
 	if rs.Name != "" {
-		return fmt.Sprintf("ruleset %d (%s)", rs.ID, rs.Name)
+		return fmt.Sprintf("ruleset %d (%q)", rs.ID, rs.Name)
 	}
 	return fmt.Sprintf("ruleset %d", rs.ID)
 }
 
+// legacyConditionProblem reports why a legacy ruleset cannot be safely
+// rewritten with only the fields modelled here. An absent/empty ref_name or
+// repository_name include would otherwise be narrowed to this run's branches
+// or repositories.
 func legacyConditionProblem(existing gh.Ruleset, orgScope bool) string {
 	if problem := rulesetReadProblem(existing); problem != "" {
 		return problem

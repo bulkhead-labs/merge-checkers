@@ -246,9 +246,12 @@ Advisory *mode* (the org's state before enforce) is unrelated to an advisory
 App permissions: checks write; pull requests write; contents read; members
 read; administration read; organization administration read; organization
 rulesets read; merge queues read if merge-queue events need it. Nothing else.
-Existing installations must approve the updated organization rulesets read
-permission (see the GitHub App permissions runbook) before org-scope
-`mc enforce` can read organization rulesets.
+Existing installations must approve the updated Organization permissions →
+Rulesets (`organization_rulesets: read`) grant (see the GitHub App
+permissions runbook). Until they do, GitHub refuses the doctor read token, so
+`mc doctor` reports a finding with the remaining probes unknown and
+`mc enforce` prints no plan in either scope; the gate itself keeps checking
+and settling PRs with its other tokens.
 
 Plan limits, checked against GitHub's docs on 2026-12-18:
 
