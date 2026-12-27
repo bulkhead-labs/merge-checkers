@@ -18,6 +18,8 @@ export interface AppShellProps {
   currentPath?: string;
   /** Optional test seam; defaults to window.location.hostname. */
   hostname?: string;
+  /** "plain" hides the primary nav menu for Create organization and early Setup. */
+  variant?: "full" | "plain";
 }
 
 export function isLocalHostname(hostname: string): boolean {
@@ -45,10 +47,13 @@ export function AppShell({
   navigationLocked = false,
   currentPath,
   hostname,
+  variant = "full",
 }: AppShellProps) {
   const login = session?.person.github_login || session?.person.person_id || "";
   const initial = login.trim().slice(0, 1).toUpperCase() || "?";
   const org = session?.org ?? "";
+  const isAdmin = (session?.person.roles as string[] | undefined ?? []).includes("admin");
+  const showMenu = variant !== "plain";
   const host =
     hostname ?? (typeof window !== "undefined" ? window.location.hostname : "");
   const local = isLocalHostname(host);
@@ -91,7 +96,7 @@ export function AppShell({
             </span>
           ) : null}
         </div>
-        {session ? (
+        {session && showMenu ? (
           <nav className="app-nav" aria-label="Primary" data-testid={TEST_IDS.appNav}>
             {/* Overview and People links arrive with their screens (V6 and V5). */}
             <div className="nav-group">
@@ -178,6 +183,18 @@ export function AppShell({
                 >
                   My keys
                 </Link>
+                {isAdmin ? (
+                  <Link
+                    to="/setup"
+                    className="person-menu-link"
+                    data-testid={TEST_IDS.setupLink}
+                    current={isActivePath(currentPath, "/setup")}
+                    disabled={navigationLocked}
+                    title={lockTitle}
+                  >
+                    Setup
+                  </Link>
+                ) : null}
               </div>
             </details>
             {onSignOut ? (

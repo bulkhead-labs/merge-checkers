@@ -32,6 +32,15 @@ test("S-52-1 Playwright harness loads the real stack UI with security headers", 
       });
     }
   });
+  // The harness opens /sign-in on an unclaimed gate; treat the gate as already
+  // set up so the sign-in screen stays on screen (S-259 routing).
+  await page.route("**/v1/setup", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ setup_required: false }),
+    });
+  });
   const uiURL = new URL("/sign-in", parsed).toString();
   const response = await page.goto(uiURL, { waitUntil: "domcontentloaded" });
   expect(response, "UI response").not.toBeNull();

@@ -130,6 +130,42 @@ describe("S-125-3 policy editor safety guards", () => {
   });
 });
 
+describe("S-259 V6b setup screen safety guards", () => {
+  it("keeps the create-organization and setup screens free of storage, console, cookies, history, location and fetch", () => {
+    for (const file of [
+      "screens/CreateOrganization.tsx",
+      "screens/Setup.tsx",
+      "setup/steps.ts",
+      "setup/doctor.ts",
+      "policy/setup.ts",
+      "components/KeyType.tsx",
+      "components/StarterSummary.tsx",
+    ]) {
+      const text = readFileSync(join(SRC_ROOT, file), "utf8");
+      for (const [name, pattern] of [
+        ["sessionStorage", /\bsessionStorage\b/],
+        ["localStorage", /\blocalStorage\b/],
+        ["document.cookie", /\bdocument\s*\.\s*cookie\b/],
+        ["console", /\bconsole\s*\./],
+        ["window.history", /\bhistory\s*\./],
+        ["window.location", /\blocation\s*\./],
+        ["fetch", /\bfetch\s*\(/],
+        ["dangerouslySetInnerHTML", /dangerouslySetInnerHTML/],
+        ["innerHTML", /\binnerHTML\b/],
+        ["eval", /\beval\s*\(/],
+      ] as const) {
+        expect(pattern.test(text), `${file} contains ${name}`).toBe(false);
+      }
+    }
+  });
+
+  it("adds the protected /setup route without query strings", () => {
+    expect(parseRoute("/setup")).toEqual({ kind: "setup" });
+    expect(parseRoute("/setup?x=1")).toEqual({ kind: "not-found" });
+    expect(parseRoute("/create-organization?code=1")).toEqual({ kind: "not-found" });
+  });
+});
+
 describe("S-126-3 key invite and revoke UI safety guards", () => {
   it("keeps invite and revoke screens free of storage, console, cookie and history writes", () => {
     for (const file of ["screens/Proposal.tsx", "screens/Keys.tsx"]) {

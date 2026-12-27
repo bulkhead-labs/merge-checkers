@@ -78,7 +78,8 @@ describe("S-59-1 app shell and public/protected routing", () => {
         storage={null}
       />,
     );
-    expect(createOrg).toContain('data-testid="enroll-github-button"');
+    expect(createOrg).toContain('data-testid="create-org"');
+    expect(createOrg).toContain('data-testid="create-org-code-input"');
     expect(createOrg).not.toContain(setupCode);
     expect(createOrg).not.toContain("ABCDEFGHJKMNPQRSTVWX");
   });

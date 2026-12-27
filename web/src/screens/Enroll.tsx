@@ -9,6 +9,8 @@ import {
   clearInviteToken,
   defaultStorage,
   finishGitHubLink,
+  inspectEnrollInviteFlow,
+  isSetupCodeInvite,
   loadStoredInviteToken,
   parseGitHubCallback,
   parseInviteTokenFromHash,
@@ -24,13 +26,14 @@ import type { WebAuthnClient } from "../auth/webauthn";
 import { Button } from "../components/Button";
 import { Callout } from "../components/Callout";
 import { Card } from "../components/Card";
+import { KeyType } from "../components/KeyType";
 import { Link } from "../components/Link";
 import { PageHeader } from "../components/PageHeader";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { Stepper } from "../components/Stepper";
 import { replaceUrlSilently } from "../routes";
 import { TEST_IDS } from "../testids";
-import { backupKind, formatTimestamp } from "./Keys";
+import { formatTimestamp } from "./Keys";
 
 export type EnrollView =
   | { kind: "invalid"; message?: string }
@@ -43,16 +46,25 @@ export type EnrollView =
       redeemLoading?: boolean;
       redeemError?: string | null;
       error?: string | null;
+      refused?: boolean;
       busy?: boolean;
     }
   | { kind: "success"; result: EnrollRegisterResponse };
 
 export interface EnrollScreenProps {
   view: EnrollView;
+  joinOrg?: string | null;
   onStartGitHub?: () => void;
   onCreateKey?: () => void;
   onRetryRedeem?: () => void;
 }
+
+/** True when the server refused a synced passkey at enrollment. */
+export function isKeyTypeRefused(flowErr: { status?: number; message: string }): boolean {
+  return flowErr.status === 403 && /synced passkey/i.test(flowErr.message);
+}
+
+export const KEY_TYPE_REFUSED_TITLE = "This key type isn't accepted";
 
 export const ENROLL_LINK_UNAVAILABLE_MESSAGE =
   "This link has expired, was already used or isn't valid. Ask an admin for a new link.";
@@ -72,14 +84,16 @@ export function enrollFailureMessage(flowErr: { status?: number; message: string
 
 export function EnrollScreen({
   view,
+  joinOrg,
   onStartGitHub,
   onCreateKey,
   onRetryRedeem,
 }: EnrollScreenProps) {
+  const title = joinOrg ? `Join ${joinOrg}` : "Enroll a key";
   if (view.kind === "invalid") {
     return (
       <section className="screen enroll-screen" aria-labelledby="enroll-title">
-        <PageHeader id="enroll-title" title="Enroll a key" />
+        <PageHeader id="enroll-title" title={title} />
         <Callout tone="bad" testId={TEST_IDS.enrollInvalid}>
           {view.message ?? INVALID_MESSAGE}
         </Callout>
@@ -89,7 +103,7 @@ export function EnrollScreen({
   if (view.kind === "callback-loading") {
     return (
       <section className="screen enroll-screen" aria-labelledby="enroll-title">
-        <PageHeader id="enroll-title" title="Enroll a key" />
+        <PageHeader id="enroll-title" title={title} />
         <Card className="enroll-card">
           <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
             Linking your GitHub account…
@@ -103,7 +117,7 @@ export function EnrollScreen({
       <section className="screen enroll-screen" aria-labelledby="enroll-title">
         <PageHeader
           id="enroll-title"
-          title="Enroll a key"
+          title={title}
           description="Two steps: link your GitHub account, then create a passkey or hardware key for this gate."
         />
         <Card className="enroll-card">
@@ -147,7 +161,13 @@ export function EnrollScreen({
             </p>
           ) : null}
           <p>Create a passkey or hardware key. It will be a discoverable credential with user verification required.</p>
-          <ProblemBanner message={view.error} />
+          {view.refused ? (
+            <Callout tone="bad" title={KEY_TYPE_REFUSED_TITLE}>
+              {view.error}
+            </Callout>
+          ) : (
+            <ProblemBanner message={view.error} />
+          )}
           {view.redeem ? (
             <div className="enroll-actions">
               <Button
@@ -200,7 +220,9 @@ export function EnrollScreen({
           </div>
           <div className="field-row">
             <dt>Key type</dt>
-            <dd>{backupKind(result.credential.backup_eligible)}</dd>
+            <dd>
+              <KeyType backupEligible={result.credential.backup_eligible} />
+            </dd>
           </div>
           <div className="field-row">
             <dt>Algorithm</dt>
@@ -245,6 +267,7 @@ type PageStage =
       redeemLoading: boolean;
       redeemError: string | null;
       error: string | null;
+      refused: boolean;
       busy: boolean;
     }
   | { kind: "success"; result: EnrollRegisterResponse };
@@ -310,32 +333,60 @@ export function EnrollPage({
   });
 
   const [state, setState] = useState<PageState>(() => initialPageState(route, hash, storage));
+  const [joinOrg, setJoinOrg] = useState<string | null>(null);
   const deps = { client, webauthn, storage };
   const cleanedHashRef = useRef(false);
   const callbackStartedRef = useRef(false);
 
-  // Keep the token or setup code out of the address bar after reading it
-  // from the fragment.
+  // Keep any enrollment fragment out of the address bar after reading it,
+  // valid or not (N5).
   useEffect(() => {
     if ((route !== "enroll" && route !== "create-organization") || cleanedHashRef.current) {
+      return;
+    }
+    if (!hash.startsWith("#code=") && !hash.startsWith("#token=")) {
       return;
     }
     if (route === "create-organization") {
       const code = parseSetupCodeFromHash(hash);
       if (code) {
         storeInviteToken(code, storage);
-        cleanedHashRef.current = true;
-        replace("/create-organization");
       }
+      cleanedHashRef.current = true;
+      replace("/create-organization");
       return;
     }
     const hashToken = parseInviteTokenFromHash(hash);
     if (hashToken) {
       storeInviteToken(hashToken, storage);
-      cleanedHashRef.current = true;
-      replace("/enroll");
     }
+    cleanedHashRef.current = true;
+    replace("/enroll");
   }, [route, hash, storage, replace]);
+
+  // Ordinary invites say "Join <org>" on the Enroll screen. Best effort: a
+  // failed inspect never blocks the existing enrollment flow.
+  useEffect(() => {
+    if (route !== "enroll") {
+      return;
+    }
+    const currentToken = state.token;
+    if (!currentToken || isSetupCodeInvite(currentToken)) {
+      return;
+    }
+    let cancelled = false;
+    void inspectEnrollInviteFlow(currentToken, { client }).then(
+      (inspection) => {
+        if (!cancelled && inspection.kind === "join") {
+          setJoinOrg(inspection.org);
+        }
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [route, state.token, client]);
 
   const runRedeem = useCallback(
     async (currentToken: string, person: PersonSummary | null) => {
@@ -348,6 +399,7 @@ export function EnrollPage({
           redeemLoading: true,
           redeemError: null,
           error: null,
+          refused: false,
           busy: false,
         },
       }));
@@ -527,6 +579,7 @@ export function EnrollPage({
             ...prev.stage,
             busy: false,
             error: flowErr.message,
+            refused: isKeyTypeRefused(flowErr),
             redeem: nextRedeem ?? prev.stage.redeem ?? redeem,
             redeemLoading: false,
           },
@@ -538,6 +591,7 @@ export function EnrollPage({
   return (
     <EnrollScreen
       view={state.stage}
+      joinOrg={joinOrg}
       onStartGitHub={() => void onStartGitHub()}
       onCreateKey={() => void onCreateKey()}
       onRetryRedeem={onRetryRedeem}

@@ -2,7 +2,9 @@ import {
   ApiClient,
   ApiError,
   ProblemError,
+  type DoctorReport,
   type EnrollGitHubFinishResponse,
+  type EnrollInviteInspection,
   type EnrollRedeemResponse,
   type EnrollRegisterResponse,
   type EnrollmentInvite,
@@ -25,6 +27,7 @@ import { WebAuthnError, type WebAuthnClient } from "./webauthn";
 
 export const SESSION_CREDENTIAL_KEY = "mc.sessionCredentialId";
 export const ENROLL_TOKEN_KEY = "mc.enrollInviteToken";
+export const ENROLL_GITHUB_DONE_KEY = "mc.enrollGitHubDone";
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -79,11 +82,117 @@ export function parseSetupCodeFromHash(hash: string): string | null {
   return normalizeSetupCode(hash.slice(prefix.length));
 }
 
+export type EnrollmentFragment =
+  | { kind: "none" }
+  | { kind: "setup-code"; code: string }
+  | { kind: "invalid" };
+
+/**
+ * Classifies an enrollment fragment for N5: any `#code=` or `#token=` value,
+ * valid or not, must be stripped from the address bar.
+ */
+export function classifyEnrollmentFragment(hash: string): EnrollmentFragment {
+  if (!hash.startsWith("#code=") && !hash.startsWith("#token=")) {
+    return { kind: "none" };
+  }
+  if (hash.startsWith("#code=")) {
+    const code = parseSetupCodeFromHash(hash);
+    if (code) {
+      return { kind: "setup-code", code };
+    }
+  }
+  return { kind: "invalid" };
+}
+
 export function clearInviteToken(storage: StorageLike | null = defaultStorage()): void {
   try {
     storage?.removeItem(ENROLL_TOKEN_KEY);
   } catch {
     // Ignore storage failures.
+  }
+}
+
+/** Non-secret marker: GitHub linking finished for the stored setup code. */
+export function storeGitHubDone(storage: StorageLike | null = defaultStorage()): void {
+  try {
+    storage?.setItem(ENROLL_GITHUB_DONE_KEY, "1");
+  } catch {
+    // Keeping the marker in memory is not required for the current tab.
+  }
+}
+
+export function loadGitHubDone(storage: StorageLike | null = defaultStorage()): boolean {
+  try {
+    return storage?.getItem(ENROLL_GITHUB_DONE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function clearGitHubDone(storage: StorageLike | null = defaultStorage()): void {
+  try {
+    storage?.removeItem(ENROLL_GITHUB_DONE_KEY);
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+export function clearEnrollmentState(storage: StorageLike | null = defaultStorage()): void {
+  clearInviteToken(storage);
+  clearGitHubDone(storage);
+}
+
+/** True when the stored token is a 20-character first-admin setup code. */
+export function isSetupCodeInvite(token: string): boolean {
+  return normalizeSetupCode(token) !== null;
+}
+
+/** Current URL fragment, read through one helper for tests and the N5 strip. */
+export function currentEnrollmentHash(): string {
+  return typeof window !== "undefined" ? window.location.hash : "";
+}
+
+/** Subscribes to fragment changes so a late `#code=` is stripped too. */
+export function watchEnrollmentHash(onChange: (hash: string) => void): () => void {
+  if (typeof window === "undefined") {
+    return () => undefined;
+  }
+  const handler = () => onChange(currentEnrollmentHash());
+  window.addEventListener("hashchange", handler);
+  return () => window.removeEventListener("hashchange", handler);
+}
+
+/** Reads only public setup status; a failed check returns null (sign in as today). */
+export async function loadSetupStatus(client: ApiClient): Promise<boolean | null> {
+  try {
+    const status = await client.get("/setup");
+    return Boolean(status.setup_required);
+  } catch {
+    return null;
+  }
+}
+
+/** Inspects an invite or setup code without consuming it or leaking its material. */
+export async function inspectEnrollInviteFlow(
+  inviteToken: string,
+  deps: { client: ApiClient },
+): Promise<EnrollInviteInspection> {
+  try {
+    return await deps.client.post("/enroll/inspect", {
+      body: { invite_token: inviteToken },
+    });
+  } catch (error) {
+    const flowErr = toFlowError(error, "Could not check this code.", inviteToken);
+    throw new FlowError(redactInviteMaterial(flowErr.message), flowErr.status, flowErr.code);
+  }
+}
+
+/** Runs the org/repo doctor report for a repository (or the org only). */
+export async function runDoctorFlow(client: ApiClient, repo?: string): Promise<DoctorReport> {
+  try {
+    return await client.get("/doctor", repo ? { query: { repo } } : undefined);
+  } catch (error) {
+    throw toFlowError(error, "Could not check the repository.");
   }
 }
 
@@ -533,16 +642,24 @@ export async function approveReleaseRequestFlow(
   }
 }
 
-/** Redacts invite URL fragments and bare invite-token material from text. */
+const SETUP_CODE_CHAR = "[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]";
+const SETUP_CODE_DASHED = new RegExp(
+  `(^|[^A-Za-z0-9-])(?:${SETUP_CODE_CHAR}{4}-){4}${SETUP_CODE_CHAR}{4}(?=$|[^A-Za-z0-9-])`,
+  "g",
+);
+const SETUP_CODE_PLAIN = new RegExp(
+  `(^|[^A-Za-z0-9-])${SETUP_CODE_CHAR}{20}(?=$|[^A-Za-z0-9-])`,
+  "g",
+);
+
+/** Redacts invite fragments and bare tokens or setup codes in any case/form. */
 export function redactInviteMaterial(text: string): string {
   return text
-    .replace(/#token=[A-Za-z0-9_-]+/g, "#token=[redacted]")
-    .replace(/#code=[A-Za-z0-9-]+/g, "#code=[redacted]")
+    .replace(/#token=[^\s#]*/g, "#token=[redacted]")
+    .replace(/#code=[^\s#]*/g, "#code=[redacted]")
     .replace(/(^|[^A-Za-z0-9_-])[A-Za-z0-9_-]{43,}(?=$|[^A-Za-z0-9_-])/g, "$1[redacted]")
-    .replace(
-      /(^|[^A-Za-z0-9-])[0-9A-Za-z]{4}(?:-[0-9A-Za-z]{4}){4}(?=$|[^A-Za-z0-9-])/g,
-      "$1[redacted]",
-    );
+    .replace(SETUP_CODE_DASHED, "$1[redacted]")
+    .replace(SETUP_CODE_PLAIN, "$1[redacted]");
 }
 
 /**

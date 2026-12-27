@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiClient, type Session } from "./api/client";
-import { errorMessage, type StorageLike } from "./auth/flows";
+import {
+  defaultStorage,
+  errorMessage,
+  isSetupCodeInvite,
+  loadPolicy,
+  loadSetupStatus,
+  loadStoredInviteToken,
+  type StorageLike,
+} from "./auth/flows";
 import { browserWebAuthn, type WebAuthnClient } from "./auth/webauthn";
 import { AppShell } from "./components/AppShell";
 import { ProblemBanner } from "./components/ProblemBanner";
@@ -13,6 +21,7 @@ import {
   type AppRoute,
 } from "./routes";
 import { AuditPage } from "./screens/Audit";
+import { CreateOrganizationPage } from "./screens/CreateOrganization";
 import { EnrollPage } from "./screens/Enroll";
 import { HoldsPage } from "./screens/Holds";
 import { KeysPage } from "./screens/Keys";
@@ -23,13 +32,31 @@ import { PRDetailPage } from "./screens/PRDetail";
 import { PRsPage } from "./screens/PRs";
 import { ProposalPage } from "./screens/Proposal";
 import { ReleaseRequestPage } from "./screens/ReleaseRequest";
+import { SetupPage } from "./screens/Setup";
 import { SignInScreen } from "./screens/SignIn";
 import { useSessionManager } from "./session";
+import { firstGatedRepo, isAdminSession } from "./setup/steps";
 import { TEST_IDS } from "./testids";
 
 /** True when shell navigation and sign-out must be ignored (one-time invite response in flight). */
 export function shellLocked(inviteBusy: boolean): boolean {
   return inviteBusy;
+}
+
+/** Signed-in landing without an explicit returnTo: admins with no repo go to Setup. */
+export async function postSignInTarget(session: Session, client: ApiClient): Promise<string> {
+  if (!isAdminSession(session)) {
+    return "/holds";
+  }
+  try {
+    const view = await loadPolicy(client);
+    if (!view || firstGatedRepo(view.policy) === null) {
+      return "/setup";
+    }
+  } catch {
+    // Fall back to the normal landing if the policy cannot be read now.
+  }
+  return "/holds";
 }
 
 export interface AppProps {
@@ -52,24 +79,72 @@ function Notice({ testId, title, message }: { testId: string; title: string; mes
   );
 }
 
-function routeContent(
-  route: AppRoute,
-  pathname: string,
-  props: AppProps,
-  client: ApiClient,
-  webauthn: WebAuthnClient,
-  session: Session | null,
-  sessionStatus: "loading" | "ready" | "error",
-  bootError: string | null,
-  signInBusy: boolean,
-  signInError: string | null,
-  onSignIn: () => void,
-  onUnauthorized: () => void,
-  onRetrySession: () => void,
-  onSwitchKey: () => void,
-  navigate: (to: string) => void,
-  onInviteBusyChange: (busy: boolean) => void,
-) {
+interface RouteContext {
+  route: AppRoute;
+  pathname: string;
+  props: AppProps;
+  client: ApiClient;
+  webauthn: WebAuthnClient;
+  storage: StorageLike | null;
+  session: Session | null;
+  sessionStatus: "loading" | "ready" | "error";
+  bootError: string | null;
+  signInBusy: boolean;
+  signInError: string | null;
+  setupRequired: boolean | null;
+  setupGate: boolean;
+  setupCallback: boolean;
+  onSignIn: () => void;
+  onSignedInToSetup: () => Promise<void>;
+  onUnauthorized: () => void;
+  onRetrySession: () => void;
+  onSwitchKey: () => void;
+  navigate: (to: string) => void;
+  onInviteBusyChange: (busy: boolean) => void;
+  onRepoListedChange: (hasRepo: boolean) => void;
+}
+
+function routeContent(ctx: RouteContext) {
+  const {
+    route,
+    pathname,
+    props,
+    client,
+    webauthn,
+    storage,
+    session,
+    sessionStatus,
+    bootError,
+    signInBusy,
+    signInError,
+    setupRequired,
+    setupGate,
+    setupCallback,
+    onSignIn,
+    onSignedInToSetup,
+    onUnauthorized,
+    onRetrySession,
+    onSwitchKey,
+    navigate,
+    onInviteBusyChange,
+    onRepoListedChange,
+  } = ctx;
+
+  const createOrgPage = (gateClaimed: boolean, callbackMode = false) => (
+    <CreateOrganizationPage
+      client={client}
+      webauthn={webauthn}
+      storage={props.storage}
+      hash={props.hash}
+      search={props.search}
+      pathname={pathname}
+      gateClaimed={gateClaimed}
+      callbackMode={callbackMode}
+      onSignedIn={onSignedInToSetup}
+      navigate={navigate}
+    />
+  );
+
   if (route.kind === "not-found") {
     return (
       <Notice
@@ -80,18 +155,42 @@ function routeContent(
     );
   }
   if (route.kind === "home") {
+    if (setupGate) {
+      return createOrgPage(false);
+    }
+    if (sessionStatus === "ready" && !session) {
+      return <SignInScreen busy={signInBusy} error={signInError} onSignIn={onSignIn} />;
+    }
     return (
       <p className="status-text" role="status">
         Redirecting…
       </p>
     );
   }
-  if (route.kind === "enroll" || route.kind === "enroll-callback" || route.kind === "create-organization") {
+  if (route.kind === "create-organization") {
+    return createOrgPage(setupRequired === false);
+  }
+  if (route.kind === "enroll") {
     return (
       <EnrollPage
         client={client}
         webauthn={webauthn}
-        route={route.kind}
+        route="enroll"
+        storage={props.storage}
+        hash={props.hash}
+        search={props.search}
+      />
+    );
+  }
+  if (route.kind === "enroll-callback") {
+    if (setupCallback) {
+      return createOrgPage(false, true);
+    }
+    return (
+      <EnrollPage
+        client={client}
+        webauthn={webauthn}
+        route="enroll-callback"
         storage={props.storage}
         hash={props.hash}
         search={props.search}
@@ -128,6 +227,9 @@ function routeContent(
         </p>
       );
     }
+    if (setupGate) {
+      return createOrgPage(false);
+    }
     return <SignInScreen busy={signInBusy} error={signInError} onSignIn={onSignIn} />;
   }
   if (isProtectedRoute(route)) {
@@ -135,7 +237,22 @@ function routeContent(
       return sessionNotice;
     }
     if (!session) {
+      if (setupGate) {
+        return createOrgPage(false);
+      }
       return <SignInScreen busy={signInBusy} error={signInError} onSignIn={onSignIn} />;
+    }
+    if (route.kind === "setup") {
+      return (
+        <SetupPage
+          client={client}
+          session={session}
+          onUnauthorized={onUnauthorized}
+          navigate={navigate}
+          onRepoListedChange={onRepoListedChange}
+          now={props.now}
+        />
+      );
     }
     if (route.kind === "keys") {
       return (
@@ -232,6 +349,8 @@ export default function App(props: AppProps) {
   const [signOutBusy, setSignOutBusy] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const [inviteBusy, setInviteBusy] = useState(false);
+  const [setupRequired, setSetupRequired] = useState<boolean | null>(null);
+  const [setupRepoListed, setSetupRepoListed] = useState(false);
   const inviteBusyRef = useRef(false);
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;
@@ -262,6 +381,7 @@ export default function App(props: AppProps) {
   const route = parseRoute(pathname);
   const routeKind = route.kind;
   const protectedRoute = isProtectedRoute(route);
+  const storage = props.storage === undefined ? defaultStorage() : props.storage;
 
   const go = useCallback(
     (to: string) => {
@@ -302,37 +422,109 @@ export default function App(props: AppProps) {
     return () => window.removeEventListener("popstate", onPop);
   }, [props.initialPath]);
 
+  // Signed-out gates ask the server whether the gate still needs setup.
   useEffect(() => {
-    if (pathname === "/") {
-      if (props.initialPath === undefined && typeof window !== "undefined") {
-        replacePath("/holds");
-      }
-      setPathname("/holds");
+    if (props.initialSession !== undefined) {
+      return;
     }
-  }, [pathname, props.initialPath]);
+    if (sessionStatus !== "ready" || session) {
+      return;
+    }
+    const needsStatus =
+      routeKind === "home" ||
+      routeKind === "sign-in" ||
+      routeKind === "create-organization" ||
+      isProtectedRoute(parseRoute(pathname));
+    if (!needsStatus) {
+      return;
+    }
+    let cancelled = false;
+    void loadSetupStatus(client).then((required) => {
+      if (!cancelled) {
+        setSetupRequired(required === true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, pathname, props.initialSession, routeKind, session, sessionStatus]);
+
+  // Signed in at / with no returnTo: admins whose policy lists no repo go to Setup.
+  useEffect(() => {
+    if (props.initialPath !== undefined) {
+      return;
+    }
+    if (pathname !== "/" || sessionStatus !== "ready" || !session) {
+      return;
+    }
+    let cancelled = false;
+    void postSignInTarget(session, client).then((target) => {
+      if (cancelled) {
+        return;
+      }
+      replacePath(target);
+      setPathname(target);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, pathname, props.initialPath, session, sessionStatus]);
 
   useEffect(() => {
-    if (routeKind === "sign-in" && session) {
-      const target = safeInternalPath(returnTo) ?? "/holds";
-      clearReturnTo();
-      go(target);
+    if (routeKind !== "setup") {
+      setSetupRepoListed(false);
     }
-  }, [routeKind, session, returnTo, clearReturnTo, go]);
+  }, [routeKind]);
+
+  useEffect(() => {
+    if (routeKind !== "sign-in" || !session) {
+      return;
+    }
+    let cancelled = false;
+    const explicit = safeInternalPath(returnTo);
+    clearReturnTo();
+    if (explicit) {
+      go(explicit);
+      return;
+    }
+    void postSignInTarget(session, client).then((target) => {
+      if (!cancelled) {
+        go(target);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [routeKind, session, returnTo, clearReturnTo, go, client]);
 
   const onSignIn = useCallback(async () => {
     setSignInBusy(true);
     setSignInError(null);
     try {
-      await signIn();
-      const target = safeInternalPath(returnTo) ?? (protectedRoute ? pathname : "/holds");
+      const next = await signIn();
+      const explicit = safeInternalPath(returnTo);
       clearReturnTo();
+      let target: string;
+      if (explicit) {
+        target = explicit;
+      } else if (protectedRoute && pathname !== "/sign-in") {
+        target = pathname;
+      } else {
+        target = await postSignInTarget(next, client);
+      }
       go(target);
     } catch (error) {
       setSignInError(errorMessage(error));
     } finally {
       setSignInBusy(false);
     }
-  }, [signIn, returnTo, protectedRoute, pathname, clearReturnTo, go]);
+  }, [signIn, returnTo, protectedRoute, pathname, clearReturnTo, go, client]);
+
+  const onSignedInToSetup = useCallback(async () => {
+    await signIn();
+    clearReturnTo();
+    go("/setup");
+  }, [signIn, clearReturnTo, go]);
 
   const onSignOut = useCallback(async () => {
     if (shellLocked(inviteBusyRef.current)) {
@@ -372,24 +564,45 @@ export default function App(props: AppProps) {
     }
   }, [signOut]);
 
-  const content = routeContent(
+  const setupGate =
+    !session &&
+    setupRequired === true &&
+    (routeKind === "home" || routeKind === "sign-in" || protectedRoute);
+
+  const storedToken = session ? null : loadStoredInviteToken(storage);
+  const setupCallback =
+    routeKind === "enroll-callback" && storedToken !== null && isSetupCodeInvite(storedToken);
+
+  const plainShell =
+    routeKind === "create-organization" ||
+    setupGate ||
+    setupCallback ||
+    (routeKind === "setup" && !setupRepoListed);
+
+  const content = routeContent({
     route,
     pathname,
     props,
     client,
     webauthn,
+    storage,
     session,
     sessionStatus,
     bootError,
     signInBusy,
     signInError,
-    () => void onSignIn(),
-    handleUnauthorized,
-    retrySession,
-    () => void onSwitchKey(),
-    go,
+    setupRequired,
+    setupGate,
+    setupCallback,
+    onSignIn: () => void onSignIn(),
+    onSignedInToSetup,
+    onUnauthorized: handleUnauthorized,
+    onRetrySession: retrySession,
+    onSwitchKey: () => void onSwitchKey(),
+    navigate: go,
     onInviteBusyChange,
-  );
+    onRepoListedChange: setSetupRepoListed,
+  });
 
   return (
     <AppShell
@@ -398,6 +611,7 @@ export default function App(props: AppProps) {
       signOutBusy={signOutBusy}
       navigationLocked={inviteBusy}
       currentPath={pathname}
+      variant={plainShell ? "plain" : "full"}
     >
       <ProblemBanner message={signOutError} />
       {content}

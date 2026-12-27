@@ -10,6 +10,16 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
 
+func TestValidOrgAllowsSurroundingSpacesForExistingProofs(t *testing.T) {
+	// Bootstrap rejects surrounding spaces on the first run, but the shared
+	// proof validation keeps accepting them so existing proofs still open.
+	for _, org := range []string{" acme", "acme ", " acme "} {
+		if !validOrg(org) {
+			t.Errorf("validOrg(%q) = false, want true for existing proofs", org)
+		}
+	}
+}
+
 func TestProofCookieBindingAndKeySeparation(t *testing.T) {
 	at := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	key := make([]byte, 32)
