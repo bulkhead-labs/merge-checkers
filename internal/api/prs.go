@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/authz"
@@ -28,6 +29,10 @@ const (
 	defaultPRLimit = 50
 	maxPRLimit     = 100
 	prHistoryLimit = 20
+
+	// statusNeedsRelease is the listPRs status filter for held or pending
+	// decisions that no release has passed yet.
+	statusNeedsRelease = "needs_release"
 )
 
 // ListPRsParams are the validated inputs to ListPRs. Limit must be 1..100;
@@ -171,9 +176,36 @@ func decisionFromPageRow(r queries.ListLatestDecisionPerPRPageRow) queries.Decis
 	}
 }
 
+// loadRecordedPasses returns the verified passes flag of row's
+// decision.recorded fact, or nil while the decision is still deciding. A row
+// that does not match its fact is ErrChainInvalid.
+func loadRecordedPasses(ctx context.Context, tx pgx.Tx, org string, row queries.Decision) (*bool, error) {
+	if !row.RecordedSeq.Valid {
+		if rowOutcome(row) != "" {
+			return nil, ErrChainInvalid
+		}
+		return nil, nil
+	}
+	recorded, err := facts.LoadDecisionRecorded(ctx, tx, org, row.DecisionID, row.RecordedSeq.Int64)
+	if err != nil {
+		if errors.Is(err, facts.ErrInvalid) || errors.Is(err, facts.ErrNotFound) {
+			return nil, ErrChainInvalid
+		}
+		return nil, fmt.Errorf("api: load decision.recorded: %w", err)
+	}
+	outcome, ok := explainOutcomeToString(recorded.Outcome)
+	if !ok || outcome != rowOutcome(row) || recorded.Valid != row.Valid || recorded.Complete != row.Complete {
+		return nil, ErrChainInvalid
+	}
+	return &recorded.Passes, nil
+}
+
 // ListPRs lists one item per (repo, PR) that has at least one decision, using
 // each PR's latest decision, newest first. It revalidates the caller's token
-// inside one REPEATABLE READ, READ ONLY transaction.
+// inside one REPEATABLE READ, READ ONLY transaction. Every returned row is
+// checked against its verified decision.recorded fact and every title comes
+// from the PR's latest verified input; any mismatch fails the whole page with
+// ErrChainInvalid.
 func (s *Service) ListPRs(ctx context.Context, p Principal, params ListPRsParams) (apigen.PRList, error) {
 	if err := authorize(p, authz.PermissionGateRead); err != nil {
 		return apigen.PRList{}, err
@@ -195,7 +227,7 @@ func (s *Service) ListPRs(ctx context.Context, p Principal, params ListPRsParams
 		return apigen.PRList{}, ErrInvalidParameter
 	}
 	switch params.Status {
-	case "", "deciding", "held", "pending", "approved":
+	case "", "deciding", "held", "pending", "approved", statusNeedsRelease:
 	default:
 		return apigen.PRList{}, ErrInvalidParameter
 	}
@@ -216,6 +248,12 @@ func (s *Service) ListPRs(ctx context.Context, p Principal, params ListPRsParams
 		Column5: int32(params.Limit + 1),
 	})
 	if err != nil {
+		// The parameters are validated above, so a data exception can only
+		// come from a stored event body the needs_release filter cannot read.
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "22") {
+			return apigen.PRList{}, ErrChainInvalid
+		}
 		return apigen.PRList{}, fmt.Errorf("api: list latest decisions: %w", err)
 	}
 	hasMore := len(rows) > params.Limit
@@ -223,17 +261,59 @@ func (s *Service) ListPRs(ctx context.Context, p Principal, params ListPRsParams
 		rows = rows[:params.Limit]
 	}
 	items := make([]apigen.PRSummary, 0, len(rows))
+	inputs := make([]*facts.PRInput, 0, len(rows))
 	for _, row := range rows {
-		summary, err := buildDecisionSummary(ctx, q, p.Org, decisionFromPageRow(row))
+		decision := decisionFromPageRow(row)
+		passes, err := loadRecordedPasses(ctx, tx, p.Org, decision)
 		if err != nil {
 			return apigen.PRList{}, err
+		}
+		if params.Status == statusNeedsRelease && (passes == nil || *passes) {
+			return apigen.PRList{}, ErrChainInvalid
+		}
+		summary, err := buildDecisionSummary(ctx, q, p.Org, decision)
+		if err != nil {
+			return apigen.PRList{}, err
+		}
+		input, err := facts.LatestInput(ctx, tx, p.Org, row.Repo, row.Pr)
+		switch {
+		case err == nil:
+			inputs = append(inputs, &input)
+		case errors.Is(err, facts.ErrNotFound):
+			inputs = append(inputs, nil)
+		case errors.Is(err, facts.ErrInvalid):
+			return apigen.PRList{}, ErrChainInvalid
+		default:
+			return apigen.PRList{}, fmt.Errorf("api: load latest pr.input: %w", err)
 		}
 		items = append(items, apigen.PRSummary{
 			Owner:    p.Org,
 			Repo:     row.Repo,
 			Number:   row.Pr,
 			Decision: summary,
+			Passes:   passes,
 		})
+	}
+	// Blob reads take their own pool connection, so end the transaction first:
+	// pages of lookups must not hold two connections each. Blobs are immutable
+	// and addressed by hash, so reading them later gives the same bytes.
+	if err := tx.Rollback(ctx); err != nil {
+		return apigen.PRList{}, fmt.Errorf("api: end prs read: %w", err)
+	}
+	for i, input := range inputs {
+		if input == nil {
+			continue
+		}
+		manifest, err := s.loadPRManifest(ctx, p.Org, *input)
+		if err != nil {
+			return apigen.PRList{}, err
+		}
+		text, err := s.loadPRText(ctx, p.Org, manifest)
+		if err != nil {
+			return apigen.PRList{}, err
+		}
+		title, _ := sanitizeAndCapUTF8(text.Title, MaxPRListTitle)
+		items[i].Title = &title
 	}
 	var next *string
 	if hasMore && len(rows) > 0 {

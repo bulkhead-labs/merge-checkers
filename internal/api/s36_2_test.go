@@ -2,9 +2,7 @@ package api_test
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -16,6 +14,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apitest"
+	"github.com/bulkhead-labs/merge-checkers/internal/blob/pgblob"
 	"github.com/bulkhead-labs/merge-checkers/internal/checks"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
@@ -129,6 +128,14 @@ type decisionSeed struct {
 	Model        string
 	OutputDigest string
 	NotReadable  bool
+	Title        string
+	// Released records passes=true on a held or pending decision.
+	Released   bool
+	Initiators []int64
+	// InitiatorsComplete records that the snapshot lists everyone who worked
+	// on the PR.
+	InitiatorsComplete bool
+	VerdictAt          int64
 }
 
 func seedDecision(t *testing.T, ctx context.Context, appPool, signerPool *pgxpool.Pool, opts decisionSeed) (decisionID, runID, inputHash string, snapshotSeq int64) {
@@ -153,10 +160,25 @@ func seedDecision(t *testing.T, ctx context.Context, appPool, signerPool *pgxpoo
 		opts.SnapshotBase = opts.Base
 	}
 	if opts.InputHash == "" {
-		sum := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d/%s", opts.Org, opts.Repo, opts.PR, opts.Head)))
-		opts.InputHash = hex.EncodeToString(sum[:])
+		if opts.Title == "" {
+			opts.Title = fmt.Sprintf("PR %d", opts.PR)
+		}
+		hash, err := apitest.PutPRInput(ctx, appPool, opts.Org, facts.PRInput{
+			Repo: opts.Repo, PR: opts.PR, Head: opts.SnapshotHead, Base: opts.SnapshotBase,
+			Complete: !opts.Incomplete, Readable: !opts.NotReadable,
+		}, opts.Title, "Body.")
+		if err != nil {
+			t.Fatalf("PutPRInput: %v", err)
+		}
+		opts.InputHash = hash
 	}
 	inputHash = opts.InputHash
+	if opts.Initiators == nil {
+		opts.Initiators = []int64{101}
+	}
+	if opts.VerdictAt == 0 {
+		opts.VerdictAt = 100
+	}
 	if opts.PolicyHash == "" {
 		opts.PolicyHash = engine.HashPolicy(opts.Policy)
 	}
@@ -187,15 +209,16 @@ func seedDecision(t *testing.T, ctx context.Context, appPool, signerPool *pgxpoo
 			Actor:   "ingest",
 			Subject: fmt.Sprintf("%s#%d", opts.Repo, opts.PR),
 			Payload: facts.PRSnapshot{
-				Repo:       opts.Repo,
-				PR:         opts.PR,
-				Head:       opts.SnapshotHead,
-				Base:       opts.SnapshotBase,
-				Entries:    entries,
-				Links:      []facts.SnapshotLink{},
-				Complete:   complete,
-				Initiators: []int64{101},
-				BaseRef:    "main",
+				Repo:               opts.Repo,
+				PR:                 opts.PR,
+				Head:               opts.SnapshotHead,
+				Base:               opts.SnapshotBase,
+				Entries:            entries,
+				Links:              []facts.SnapshotLink{},
+				Complete:           complete,
+				Initiators:         opts.Initiators,
+				InitiatorsComplete: opts.InitiatorsComplete,
+				BaseRef:            "main",
 			},
 		},
 		events.Draft{
@@ -278,12 +301,12 @@ func seedDecision(t *testing.T, ctx context.Context, appPool, signerPool *pgxpoo
 					Check:    checkID,
 					Decision: decisionID,
 					Kind:     opts.VerdictKind,
-					At:       100,
+					At:       opts.VerdictAt,
 					Run:      runID,
 				},
 			},
 		)
-		verdicts = append(verdicts, engine.Verdict{Check: checkID, Decision: decisionID, Kind: opts.VerdictKind, At: 100, Run: runID})
+		verdicts = append(verdicts, engine.Verdict{Check: checkID, Decision: decisionID, Kind: opts.VerdictKind, At: opts.VerdictAt, Run: runID})
 	}
 	if !opts.SkipRecorded {
 		r := opts.Reasons
@@ -307,7 +330,7 @@ func seedDecision(t *testing.T, ctx context.Context, appPool, signerPool *pgxpoo
 				Outcome:    opts.Outcome,
 				Valid:      true,
 				Complete:   true,
-				Passes:     opts.Outcome == engine.OutcomeApproved,
+				Passes:     opts.Outcome == engine.OutcomeApproved || opts.Released,
 				Reasons:    r,
 			},
 		})
@@ -372,6 +395,15 @@ func seedDecision(t *testing.T, ctx context.Context, appPool, signerPool *pgxpoo
 	return decisionID, runID, inputHash, snapshotSeq
 }
 
+func testBlobs(t *testing.T, app *pgxpool.Pool) *pgblob.Store {
+	t.Helper()
+	blobs, err := pgblob.New(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return blobs
+}
+
 func issueAndAuth(t *testing.T, ctx context.Context, appPool *pgxpool.Pool, org string, scope api.Scope) (string, api.Principal) {
 	t.Helper()
 	token, err := apitest.IssueToken(ctx, appPool, org, scope, "tester", time.Hour)
@@ -390,7 +422,7 @@ func TestS_36_2_PagingFiltersAndCursors(t *testing.T) {
 	signer := db.PoolAs(t, store.RoleSigner)
 	_, p := issueAndAuth(t, ctx, app, "acme", api.ScopeRead)
 	policy, policyHash := seedAPIPolicy(t, ctx, app, "acme")
-	svc := api.NewService(app)
+	svc := api.NewServiceWithOptions(app, api.Options{Blobs: testBlobs(t, app)})
 
 	const total = 120
 	for i := 1; i <= total; i++ {

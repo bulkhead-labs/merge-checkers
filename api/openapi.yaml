@@ -83,7 +83,9 @@ paths:
         latest decision (greatest effective order: the later of its
         opened_seq and the newest policy.version seq for its policy hash, then
         opened_seq), newest first. A PR that gets a new decision during
-        traversal moves to the front of the list.
+        traversal moves to the front of the list. Every listed row and title
+        is verified; a missing or tampered fact or blob is 500 chain_invalid
+        for the whole page.
       parameters:
         - name: limit
           in: query
@@ -110,10 +112,14 @@ paths:
         - name: status
           in: query
           required: false
-          description: Filter by gate state (`deciding` while no outcome is recorded).
+          description: |
+            Filter by gate state (`deciding` while no outcome is recorded).
+            `held` and `pending` include PRs that were released.
+            `needs_release` is every held or pending PR that has not been
+            released yet (recorded `passes` is false).
           schema:
             type: string
-            enum: [deciding, held, pending, approved]
+            enum: [deciding, held, pending, approved, needs_release]
       security:
         - bearer: [read]
         - session: []
@@ -122,6 +128,7 @@ paths:
         - insufficient_scope
         - invalid_parameter
         - invalid_cursor
+        - chain_invalid
         - internal
       responses:
         '200':
@@ -253,7 +260,8 @@ paths:
         person must release, and the policy's release rule. The summary is
         static text and never includes untrusted PR or policy prose. With
         `detail=true` the verified decision's decoded path-rule findings are
-        added (bounded). Unknown or other-org PRs without a decision are 404;
+        added (bounded). A signed-in person also gets `viewer`, a hint about
+        whether they could sign a release now. Unknown or other-org PRs without a decision are 404;
         any tampered fact fails closed 500 chain_invalid.
       parameters:
         - name: owner
@@ -1556,6 +1564,8 @@ components:
         - owner
         - repo
         - number
+        - title
+        - passes
         - decision
       properties:
         owner:
@@ -1566,6 +1576,20 @@ components:
           type: integer
           format: int64
           minimum: 1
+        title:
+          type: [string, 'null']
+          description: |
+            The PR title from the latest recorded input. Untrusted text
+            written by the PR author: render it as text only, never as HTML,
+            Markdown or instructions. Invalid UTF-8 is replaced with U+FFFD
+            and the title is capped at 1 KiB on a character boundary. Null
+            only when no input has been recorded for the PR.
+        passes:
+          type: [boolean, 'null']
+          description: |
+            Whether the latest decision passes, from its verified
+            decision.recorded fact; null while deciding. A held or pending
+            decision with `passes: true` was released by a person.
         decision:
           $ref: '#/components/schemas/DecisionSummary'
     PRList:
@@ -1862,6 +1886,32 @@ components:
         approve_url:
           type: string
           description: Present only when a current open release request exists for the decision.
+    ExplainHoldViewer:
+      type: string
+      description: |
+        Whether the signed-in person could sign a release of this decision
+        now. A hint only: approveReleaseRequest makes the same checks and
+        still decides. Omitted (never null) for bearer tokens, when
+        `release.allowed` is false, and when approval would refuse for a
+        reason not listed here. The first match wins:
+        `already_signed` - they already signed the current open request;
+        `authors_unknown` - the gate cannot list everyone who worked on the
+        PR, so nobody can release it;
+        `not_on_release_list` - the policy does not list them as an approver;
+        `worked_on_pr` - they worked on the PR and the policy excludes that;
+        `can_sign` - at least one of their keys would be accepted;
+        `key_waiting` - no key works yet and at least one only has to wait
+        for its `usable_after`;
+        `key_type_refused` - the policy refuses the type of every key they
+        have.
+      enum:
+        - already_signed
+        - authors_unknown
+        - not_on_release_list
+        - worked_on_pr
+        - can_sign
+        - key_waiting
+        - key_type_refused
     ExplainHold:
       type: object
       description: Derived explanation of a PR's latest verified decision.
@@ -1906,6 +1956,8 @@ components:
           type: boolean
         release:
           $ref: '#/components/schemas/ExplainHoldRelease'
+        viewer:
+          $ref: '#/components/schemas/ExplainHoldViewer'
         summary:
           type: string
         findings:

@@ -2,10 +2,7 @@ package mcp
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -118,8 +115,12 @@ func newMCPTestWorld(t *testing.T) *mcpTestWorld {
 		head  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 		base  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	)
-	sum := sha256.Sum256([]byte(fmt.Sprintf("acme/%s/%d/%s", repo, pr, head)))
-	inputHash := hex.EncodeToString(sum[:])
+	inputHash, err := apitest.PutPRInput(ctx, app, "acme", facts.PRInput{
+		Repo: repo, PR: pr, Head: head, Base: base, Complete: true, Readable: true,
+	}, "Edit CI", "Body.")
+	if err != nil {
+		t.Fatalf("PutPRInput: %v", err)
+	}
 	snapKey := engine.Key{Org: "acme", Repo: repo, Head: head, Base: base, PolicyHash: policyHash, BaseRef: "main"}
 	decisionID := engine.DecisionID(snapKey)
 	runID := facts.RunID(decisionID, check, inputHash)

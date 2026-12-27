@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"time"
 	"unicode/utf8"
 
@@ -81,6 +82,25 @@ func LatestSnapshotWithSeq(ctx context.Context, tx pgx.Tx, org, repo string, pr 
 		return PRSnapshot{}, 0, err
 	}
 	return snap, row.Seq, nil
+}
+
+// SnapshotBefore loads and verifies the pr.snapshot that was the latest one
+// for (repo, pr) when the event at seq was appended.
+func SnapshotBefore(ctx context.Context, tx pgx.Tx, org, repo string, pr, seq int64) (PRSnapshot, error) {
+	snapSubject := fmt.Sprintf("%s#%d", repo, pr)
+	row, err := queries.New(tx).LatestEventByTypeSubjectBefore(ctx, queries.LatestEventByTypeSubjectBeforeParams{
+		OrgID:   org,
+		Type:    TypePRSnapshot,
+		Subject: snapSubject,
+		Seq:     seq,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return PRSnapshot{}, fmt.Errorf("pr.snapshot %q before seq %d: %w", snapSubject, seq, ErrNotFound)
+		}
+		return PRSnapshot{}, fmt.Errorf("facts: load pr.snapshot before seq %d: %w", seq, err)
+	}
+	return decodeSnapshotRow(row, org, repo, pr)
 }
 
 // SnapshotAtSeq loads and verifies the exact pr.snapshot event at seq for
@@ -268,6 +288,12 @@ func LoadInput(ctx context.Context, tx pgx.Tx, org string, req Request) (Input, 
 // VerdictsForDecision loads and verifies every verdict.recorded event for
 // decisionID in log order.
 func VerdictsForDecision(ctx context.Context, tx pgx.Tx, org, decisionID string) ([]engine.Verdict, error) {
+	return VerdictsForDecisionBefore(ctx, tx, org, decisionID, math.MaxInt64)
+}
+
+// VerdictsForDecisionBefore verifies every verdict.recorded event for
+// decisionID and returns those appended before seq, in log order.
+func VerdictsForDecisionBefore(ctx context.Context, tx pgx.Tx, org, decisionID string, seq int64) ([]engine.Verdict, error) {
 	verdictRows, err := queries.New(tx).EventsByTypeSubject(ctx, queries.EventsByTypeSubjectParams{
 		OrgID:   org,
 		Type:    TypeVerdictRecorded,
@@ -285,7 +311,9 @@ func VerdictsForDecision(ctx context.Context, tx pgx.Tx, org, decisionID string)
 		if err := decodePayload(row.Body, []string{"check", "decision", "kind", "at", "run"}, &v); err != nil {
 			return nil, fmt.Errorf("%w: facts: verdict.recorded seq %d payload: %v", ErrInvalid, row.Seq, err)
 		}
-		verdicts = append(verdicts, v)
+		if row.Seq < seq {
+			verdicts = append(verdicts, v)
+		}
 	}
 	return verdicts, nil
 }

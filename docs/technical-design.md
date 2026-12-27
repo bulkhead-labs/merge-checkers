@@ -1300,7 +1300,11 @@ and agents can do everything except the act that needs a key.
   `internal/api/apitest` (repotest-checked), and `cmd/mc` still never links
   `apitest`. `GET /v1/prs` (`listPRs`) lists one item per PR with a decision
   using its latest decision, newest first, with opaque base64url
-  `prs.v1.<opened_seq>` cursor paging and `repo`/`status` filters;
+  `prs.v1.<opened_seq>` cursor paging and `repo`/`status` filters. Each item
+  carries the untrusted `title` from the PR's latest verified input and the
+  recorded `passes`, and `status=needs_release` lists held or pending PRs that
+  nobody has released yet. A row or title blob that fails verification fails
+  the whole page;
   `GET /v1/prs/{owner}/{repo}/{number}` (`getPR`) returns the latest verified
   snapshot/input, the `current` flag, the latest decision and the 20 newest
   decision summaries; `GET /v1/decisions/{decision_id}` (`getDecision`)
@@ -1642,7 +1646,8 @@ and agents can do everything except the act that needs a key.
   explains that the list has no open/closed state and omits PRs without a
   decision. Rows link to `/prs/{owner}/{repo}/{number}` and show decision
   status, class, short head/base SHAs, each check's verdict badges and the
-  short decision id (the list response has no PR title or updated times);
+  short decision id (the list response has `title` and `passes`, which this
+  screen does not show yet, and no updated times);
   Refresh, cursor Load more, loading/empty/error states and stable `prs*`
   testids are included, with a `PRs` nav link. `listPRs` is called without
   status filters via `loadPRsPage`; missing/partial decision fields render
@@ -2418,8 +2423,12 @@ disk.
   `reasons:[{check_id, verdict, weight}]`, `pending_checks`,
   `requires_person`, the policy release rule (`allowed`, `required_approvals`,
   `initiator_rule` `initiators_allowed`/`initiators_excluded`, and
-  `approve_url` only for a current open release request) and a static
-  `summary` with no untrusted prose; detail adds the verified decision's
+  `approve_url` only for a current open release request), a static
+  `summary` with no untrusted prose and, for browser sessions only, `viewer`:
+  whether this person could sign a release now, or why not. `viewer` and
+  `approveReleaseRequest` share one code path (`loadReleaseContext` and
+  `signerRefusals` in `internal/api/release.go`), so the hint uses the same
+  checks as the approval, which never reads it and still decides; detail adds the verified decision's
   decoded path-rule findings (bounded). Unknown/other-org PRs are 404 and any
   tampered fact fails closed `chain_invalid`. The MCP tools `explain_hold`
   and `run_doctor` call the same `api.Service` methods and keep the same
@@ -2433,7 +2442,12 @@ disk.
   findings prefix by binary search, and reports released held/pending
   decisions in `explainHold`/`explain_hold` with a `Released:` summary
   (releaser person id(s) and signing time) plus `passes: true`,
-  `requires_person: false` and `release.allowed: false`. The M6 done criterion scenario
+  `requires_person: false` and `release.allowed: false`. A recorded release
+  stays released after its request expires. Until `decision.combine` records
+  the pass, `explainHold` reports released only if combine would record it:
+  both call `release.DecideLatest`, which judges the latest policy, snapshot,
+  verdicts and releases. Otherwise it returns the normal held or stale view.
+  The M6 done criterion scenario
   (S-160-6) drives seed ghfake + pgtest with an MCP read+propose token:
   `run_doctor` finds an agent-fixable finding and a `person_only` finding,
   `propose_change` creates a pending `policy.change` proposal with

@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
-	"github.com/bulkhead-labs/merge-checkers/internal/changeclass"
 	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
@@ -792,27 +791,6 @@ func (s *Service) sweepUnsettledDecision(ctx context.Context, org, decisionID st
 // new push or policy changes the key). If recomputation itself fails here,
 // return true and let the signer fail closed as before.
 func (s *Service) recordedPassesRecomputable(ctx context.Context, tx pgx.Tx, row queries.Decision, recordedPasses bool) (bool, error) {
-	req := facts.Request{
-		Org:        row.OrgID,
-		Repo:       row.Repo,
-		PR:         row.Pr,
-		Head:       row.HeadSha,
-		Base:       row.BaseSha,
-		BaseRef:    row.BaseRef,
-		PolicyHash: row.PolicyHash,
-		DecisionID: row.DecisionID,
-	}
-	in, err := facts.LoadInput(ctx, tx, row.OrgID, req)
-	if err != nil {
-		if errors.Is(err, facts.ErrStale) {
-			return false, nil
-		}
-		return true, nil
-	}
-	verified, err := release.Verify(ctx, tx, row.OrgID, row.DecisionID, in.Releases, s.clock())
-	if err != nil {
-		return true, nil
-	}
 	key := engine.Key{
 		Org:        row.OrgID,
 		Repo:       row.Repo,
@@ -821,9 +799,10 @@ func (s *Service) recordedPassesRecomputable(ctx context.Context, tx pgx.Tx, row
 		BaseRef:    row.BaseRef,
 		PolicyHash: row.PolicyHash,
 	}
-	class := changeclass.Classify(in.Policy, in.Snapshot)
-	subject := facts.NewSubject(key, row.Pr, class, in.Snapshot)
-	d := engine.Decide(in.Policy, in.Verdicts, verified.Releases, subject)
+	d, _, err := release.DecideLatest(ctx, tx, key, row.Pr, s.clock())
+	if err != nil {
+		return !errors.Is(err, facts.ErrStale), nil
+	}
 	return d.Passes() == recordedPasses, nil
 }
 

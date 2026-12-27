@@ -20,10 +20,12 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
 
-// Display caps for getPRContent. They bound attacker-controlled text while
-// keeping the full verified diff (ingest's 1 MiB cap) usable for review.
+// Display caps for getPRContent and the listPRs title (MaxPRListTitle). They
+// bound attacker-controlled text while keeping the full verified diff
+// (ingest's 1 MiB cap) usable for review.
 const (
 	MaxPRTitleBytes    = 64 << 10
+	MaxPRListTitle     = 1 << 10
 	MaxPRBodyBytes     = 64 << 10
 	MaxPRDiffBytes     = 1 << 20
 	MaxPRRunOutput     = 64 << 10
@@ -68,6 +70,42 @@ func (s *Service) verifiedBlob(ctx context.Context, org, hexDigest string) ([]by
 		return nil, fmt.Errorf("api: load blob %s: %w", hexDigest, err)
 	}
 	return data, nil
+}
+
+// loadPRManifest loads and strictly decodes the manifest blob a verified
+// pr.input names and checks it against that fact. A missing, altered,
+// undecodable or mismatched manifest is ErrChainInvalid.
+func (s *Service) loadPRManifest(ctx context.Context, org string, input facts.PRInput) (prinput.Manifest, error) {
+	raw, err := s.verifiedBlob(ctx, org, input.InputHash)
+	if err != nil {
+		return prinput.Manifest{}, err
+	}
+	manifest, err := prinput.DecodeManifest(raw)
+	if err != nil {
+		return prinput.Manifest{}, ErrChainInvalid
+	}
+	if manifest.V != prinput.ManifestV ||
+		manifest.Repo != input.Repo || manifest.PR != input.PR ||
+		manifest.Head != input.Head || manifest.Base != input.Base ||
+		manifest.Complete != input.Complete || manifest.Readable != input.Readable ||
+		!slices.Equal(manifest.Reasons, input.Reasons) {
+		return prinput.Manifest{}, ErrChainInvalid
+	}
+	return manifest, nil
+}
+
+// loadPRText loads and strictly decodes a verified manifest's title and body
+// blob. The text is untrusted and not yet sanitized or capped.
+func (s *Service) loadPRText(ctx context.Context, org string, manifest prinput.Manifest) (prinput.PRText, error) {
+	raw, err := s.verifiedBlob(ctx, org, manifest.Text.Blob)
+	if err != nil {
+		return prinput.PRText{}, err
+	}
+	text, err := prinput.DecodeText(raw)
+	if err != nil {
+		return prinput.PRText{}, ErrChainInvalid
+	}
+	return text, nil
 }
 
 // GetPRContent returns the latest verified PR input's untrusted title/body,
@@ -172,29 +210,13 @@ func (s *Service) GetPRContent(ctx context.Context, p Principal, params GetPRPar
 		return apigen.PRContent{}, fmt.Errorf("api: load latest pr.input: %w", err)
 	}
 
-	manifestRaw, err := s.verifiedBlob(ctx, p.Org, input.InputHash)
+	manifest, err := s.loadPRManifest(ctx, p.Org, input)
 	if err != nil {
 		return apigen.PRContent{}, err
 	}
-	manifest, err := prinput.DecodeManifest(manifestRaw)
-	if err != nil {
-		return apigen.PRContent{}, ErrChainInvalid
-	}
-	if manifest.V != prinput.ManifestV ||
-		manifest.Repo != input.Repo || manifest.PR != input.PR ||
-		manifest.Head != input.Head || manifest.Base != input.Base ||
-		manifest.Complete != input.Complete || manifest.Readable != input.Readable ||
-		!slices.Equal(manifest.Reasons, input.Reasons) {
-		return apigen.PRContent{}, ErrChainInvalid
-	}
-
-	textRaw, err := s.verifiedBlob(ctx, p.Org, manifest.Text.Blob)
+	text, err := s.loadPRText(ctx, p.Org, manifest)
 	if err != nil {
 		return apigen.PRContent{}, err
-	}
-	text, err := prinput.DecodeText(textRaw)
-	if err != nil {
-		return apigen.PRContent{}, ErrChainInvalid
 	}
 	title, titleTruncated := sanitizeAndCapUTF8(text.Title, MaxPRTitleBytes)
 	body, bodyTruncated := sanitizeAndCapUTF8(text.Body, MaxPRBodyBytes)

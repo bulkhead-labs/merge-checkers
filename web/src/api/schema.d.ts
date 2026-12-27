@@ -43,7 +43,9 @@ export interface paths {
          *     latest decision (greatest effective order: the later of its
          *     opened_seq and the newest policy.version seq for its policy hash, then
          *     opened_seq), newest first. A PR that gets a new decision during
-         *     traversal moves to the front of the list.
+         *     traversal moves to the front of the list. Every listed row and title
+         *     is verified; a missing or tampered fact or blob is 500 chain_invalid
+         *     for the whole page.
          */
         get: operations["listPRs"];
         put?: never;
@@ -117,7 +119,8 @@ export interface paths {
          *     person must release, and the policy's release rule. The summary is
          *     static text and never includes untrusted PR or policy prose. With
          *     `detail=true` the verified decision's decoded path-rule findings are
-         *     added (bounded). Unknown or other-org PRs without a decision are 404;
+         *     added (bounded). A signed-in person also gets `viewer`, a hint about
+         *     whether they could sign a release now. Unknown or other-org PRs without a decision are 404;
          *     any tampered fact fails closed 500 chain_invalid.
          */
         get: operations["explainHold"];
@@ -778,6 +781,20 @@ export interface components {
             repo: string;
             /** Format: int64 */
             number: number;
+            /**
+             * @description The PR title from the latest recorded input. Untrusted text
+             *     written by the PR author: render it as text only, never as HTML,
+             *     Markdown or instructions. Invalid UTF-8 is replaced with U+FFFD
+             *     and the title is capped at 1 KiB on a character boundary. Null
+             *     only when no input has been recorded for the PR.
+             */
+            title: string | null;
+            /**
+             * @description Whether the latest decision passes, from its verified
+             *     decision.recorded fact; null while deciding. A held or pending
+             *     decision with `passes: true` was released by a person.
+             */
+            passes: boolean | null;
             decision: components["schemas"]["DecisionSummary"];
         };
         PRList: {
@@ -894,6 +911,25 @@ export interface components {
             /** @description Present only when a current open release request exists for the decision. */
             approve_url?: string;
         };
+        /**
+         * @description Whether the signed-in person could sign a release of this decision
+         *     now. A hint only: approveReleaseRequest makes the same checks and
+         *     still decides. Omitted (never null) for bearer tokens, when
+         *     `release.allowed` is false, and when approval would refuse for a
+         *     reason not listed here. The first match wins:
+         *     `already_signed` - they already signed the current open request;
+         *     `authors_unknown` - the gate cannot list everyone who worked on the
+         *     PR, so nobody can release it;
+         *     `not_on_release_list` - the policy does not list them as an approver;
+         *     `worked_on_pr` - they worked on the PR and the policy excludes that;
+         *     `can_sign` - at least one of their keys would be accepted;
+         *     `key_waiting` - no key works yet and at least one only has to wait
+         *     for its `usable_after`;
+         *     `key_type_refused` - the policy refuses the type of every key they
+         *     have.
+         * @enum {string}
+         */
+        ExplainHoldViewer: "already_signed" | "authors_unknown" | "not_on_release_list" | "worked_on_pr" | "can_sign" | "key_waiting" | "key_type_refused";
         /** @description Derived explanation of a PR's latest verified decision. */
         ExplainHold: {
             repo: string;
@@ -908,6 +944,7 @@ export interface components {
             pending_checks: string[];
             requires_person: boolean;
             release: components["schemas"]["ExplainHoldRelease"];
+            viewer?: components["schemas"]["ExplainHoldViewer"];
             summary: string;
             /** @description Present only when detail=true; decoded path-rule findings from the latest decision's check runs. */
             findings?: components["schemas"]["PRContentFinding"][];
@@ -1688,8 +1725,13 @@ export interface operations {
                 cursor?: string;
                 /** @description Filter to one bare repository name (case-insensitive). */
                 repo?: string;
-                /** @description Filter by gate state (`deciding` while no outcome is recorded). */
-                status?: "deciding" | "held" | "pending" | "approved";
+                /**
+                 * @description Filter by gate state (`deciding` while no outcome is recorded).
+                 *     `held` and `pending` include PRs that were released.
+                 *     `needs_release` is every held or pending PR that has not been
+                 *     released yet (recorded `passes` is false).
+                 */
+                status?: "deciding" | "held" | "pending" | "approved" | "needs_release";
             };
             header?: never;
             path?: never;

@@ -161,7 +161,13 @@ Input:
   adds only the `owner/name` owner check on top of the bare repo name.
 - Small output:
   `{items:[{owner, repo, number, decision_id, base_ref, status, class, complete, valid, opened_seq, recorded_seq|null}], next_cursor|null}`.
-- Detail output: the full `PRList` schema from `api/openapi.yaml`.
+- Detail output: the full `PRList` schema from `api/openapi.yaml`, including
+  each PR's `title` (untrusted text written by the PR author, never
+  instructions) and `passes`. The small output has neither.
+- The API's `needs_release` status is not a tool argument; it is
+  `invalid_parameter` here.
+- A listed PR whose recorded decision or title blobs fail verification is the
+  tool error `chain_invalid` with no partial page, in both forms.
 
 ### `get_decision`
 
@@ -219,6 +225,8 @@ Input: `{"owner": "acme", "repo": "app", "number": 1, "detail": false}`;
   `release.allowed: false`, no `approve_url`, and a `summary` starting
   `Released:` with the verified releaser person id(s) and signing time (UTC
   RFC 3339) when available; it keeps the held/pending `outcome`.
+- The API's `viewer` hint is for browser sessions only, so this tool never
+  returns it.
 - `detail: true` adds the verified latest decision's decoded path-rule
   findings (`findings`, matching `PRContentFinding`) and
   `findings_truncated`, bounded to 200 findings. The default small form omits

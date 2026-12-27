@@ -9,6 +9,8 @@ function heldPR(overrides: Partial<PRSummary> = {}): PRSummary {
     owner: "acme",
     repo: "app",
     number: 7,
+    title: "Edit CI",
+    passes: false,
     decision: {
       decision_id: "d".repeat(64),
       head_sha: "1".repeat(40),

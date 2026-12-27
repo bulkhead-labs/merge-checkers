@@ -9,7 +9,6 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
-	"github.com/bulkhead-labs/merge-checkers/internal/changeclass"
 	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
@@ -76,35 +75,17 @@ func (s *Service) combine(ctx context.Context, args DecisionCombineArgs, complet
 	if engine.DecisionID(key) != row.DecisionID {
 		return errors.New("flow: decision row id does not match its key")
 	}
-	req := facts.Request{
-		Org:        row.OrgID,
-		Repo:       row.Repo,
-		PR:         row.Pr,
-		Head:       row.HeadSha,
-		Base:       row.BaseSha,
-		BaseRef:    row.BaseRef,
-		PolicyHash: row.PolicyHash,
-		DecisionID: row.DecisionID,
-	}
-	in, err := facts.LoadInput(ctx, tx, row.OrgID, req)
+	d, _, err := release.DecideLatest(ctx, tx, key, row.Pr, s.clock())
 	if err != nil {
-		if errors.Is(err, facts.ErrStale) || errors.Is(err, facts.ErrNotFound) {
+		if !errors.Is(err, release.ErrUnverified) && (errors.Is(err, facts.ErrStale) || errors.Is(err, facts.ErrNotFound)) {
 			// A newer decision exists or will; this one settles nothing.
 			if err := callComplete(ctx, tx, complete); err != nil {
 				return err
 			}
 			return tx.Commit(ctx)
 		}
-		return fmt.Errorf("flow: load decision facts: %w", err)
+		return fmt.Errorf("flow: decide from latest facts: %w", err)
 	}
-	verified, err := release.Verify(ctx, tx, row.OrgID, row.DecisionID, in.Releases, s.clock())
-	if err != nil {
-		return fmt.Errorf("flow: verify releases: %w", err)
-	}
-
-	class := changeclass.Classify(in.Policy, in.Snapshot)
-	subject := facts.NewSubject(key, row.Pr, class, in.Snapshot)
-	d := engine.Decide(in.Policy, in.Verdicts, verified.Releases, subject)
 	passes := d.Passes()
 
 	if row.RecordedSeq.Valid {
