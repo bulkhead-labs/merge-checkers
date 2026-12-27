@@ -516,15 +516,15 @@ export interface HoldsPageResult {
   nextCursor: string | null;
 }
 
-/** Loads one page of held PRs, newest first. */
+/** Loads one page of pull requests that need a release, newest first. */
 export async function loadHoldsPage(client: ApiClient, cursor?: string): Promise<HoldsPageResult> {
   try {
     const page = await client.get("/prs", {
-      query: cursor ? { status: "held", cursor } : { status: "held" },
+      query: cursor ? { status: "needs_release", cursor } : { status: "needs_release" },
     });
     return { items: page.items, nextCursor: page.next_cursor ?? null };
   } catch (error) {
-    throw toFlowError(error, "Could not load held pull requests.");
+    throw toFlowError(error, "Could not load pull requests that need a release.");
   }
 }
 

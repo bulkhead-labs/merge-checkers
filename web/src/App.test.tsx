@@ -90,8 +90,8 @@ describe("S-59-1 app shell and public/protected routing", () => {
     expect(notFound).not.toContain('data-testid="sign-in-button"');
 
     const holds = renderToStaticMarkup(<App initialPath="/holds" initialSession={session} />);
-    expect(holds).toContain("Holds");
-    expect(holds).toContain("Loading held pull requests");
+    expect(holds).toContain("Pull requests");
+    expect(holds).toContain("Loading pull requests that need a release");
     expect(holds).not.toContain("not-built");
 
     const policy = renderToStaticMarkup(<App initialPath="/policy" initialSession={session} />);
@@ -140,7 +140,7 @@ describe("S-59-1 app shell and public/protected routing", () => {
   it("renders the protected PRs route and gates it behind sign-in", () => {
     const signedIn = renderToStaticMarkup(<App initialPath="/prs" initialSession={session} />);
     expect(signedIn).toContain('data-testid="prs"');
-    expect(signedIn).toContain("Pull requests with a decision");
+    expect(signedIn).toContain("All pull requests that have a gate decision");
     expect(signedIn).toContain("Loading pull requests");
     expect(signedIn).not.toContain("not-built");
 

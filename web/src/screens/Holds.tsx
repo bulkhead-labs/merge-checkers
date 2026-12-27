@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { ApiClient, PRSummary } from "../api/client";
-import { errorMessage, FlowError, loadHoldsPage } from "../auth/flows";
-import { CheckContext } from "../components/CheckContext";
-import { Link } from "../components/Link";
+import { errorMessage, FlowError, loadHoldsPage, loadPolicy } from "../auth/flows";
+import { PRRow } from "../components/PRRow";
+import { PRTabs } from "../components/PRTabs";
 import { ProblemBanner } from "../components/ProblemBanner";
-import { StatusBadge } from "../components/StatusBadge";
+import { policyKinds, type PolicyKinds } from "../lib/prwords";
 import { TEST_IDS } from "../testids";
 
 export function shortSha(sha: string): string {
@@ -25,8 +25,10 @@ export interface HoldsScreenProps {
   loading: boolean;
   loadingMore: boolean;
   error: string | null;
+  policy?: PolicyKinds | null;
   onLoadMore?: () => void;
   onRefresh?: () => void;
+  liveSlot?: ReactNode;
 }
 
 export function HoldsScreen({
@@ -35,97 +37,71 @@ export function HoldsScreen({
   loading,
   loadingMore,
   error,
+  policy = null,
   onLoadMore,
   onRefresh,
+  liveSlot,
 }: HoldsScreenProps) {
   return (
-    <section className="screen holds-screen" aria-labelledby="holds-title">
+    <section
+      className="screen holds-screen"
+      data-testid={TEST_IDS.holds}
+      aria-labelledby="holds-title"
+    >
       <div className="screen-heading">
         <div>
-          <h2 id="holds-title">Holds</h2>
-          <p>Pull requests held by the gate, newest first. Open one to read its diff and findings, then release it with keys.</p>
+          <h2 id="holds-title">Pull requests</h2>
+          <p>
+            Pull requests that need a release, newest first. Open one to read its diff and
+            findings, then release it with keys.
+          </p>
         </div>
-        {onRefresh ? (
-          <button
-            type="button"
-            className="button-secondary"
-            onClick={onRefresh}
-            disabled={loading}
-          >
-            {loading ? "Refreshing…" : "Refresh"}
-          </button>
-        ) : null}
+        <div className="screen-actions">
+          {liveSlot}
+          {onRefresh ? (
+            <button
+              type="button"
+              className="button button-secondary"
+              onClick={onRefresh}
+              disabled={loading}
+            >
+              {loading ? "Refreshing…" : "Refresh"}
+            </button>
+          ) : null}
+        </div>
       </div>
+      <PRTabs current="needs-release" />
       <ProblemBanner message={error} />
       {items === null ? (
         loading ? (
           <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
-            Loading held pull requests…
+            Loading pull requests that need a release…
           </p>
         ) : null
       ) : items.length === 0 ? (
-        <div className="empty-state" data-testid={TEST_IDS.emptyState}>
-          No held PRs.
+        <div className="empty-state" data-testid={TEST_IDS.holdsEmpty}>
+          Nothing needs a release. New holds appear here.
         </div>
       ) : (
         <>
-          <div className="table-wrap">
-            <table className="data-table" data-testid={TEST_IDS.holdsTable}>
-              <thead>
-                <tr>
-                  <th scope="col">Pull request</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Class</th>
-                  <th scope="col">Head / Base</th>
-                  <th scope="col">GitHub check</th>
-                  <th scope="col">Verdicts</th>
-                  <th scope="col">Decision</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((item) => (
-                  <tr key={`${item.owner}/${item.repo}/${item.number}/${item.decision.decision_id}`}>
-                    <td>
-                      <Link to={prDetailPath(item.owner, item.repo, item.number)}>
-                        <span className="mono">{item.repo}</span> #{item.number}
-                      </Link>
-                    </td>
-                    <td>
-                      <StatusBadge status={item.decision.status} />
-                    </td>
-                    <td>
-                      <StatusBadge status={item.decision.class} />
-                    </td>
-                    <td className="mono">
-                      {shortSha(item.decision.head_sha)} / {shortSha(item.decision.base_sha)}
-                    </td>
-                    <td>
-                      <CheckContext baseRef={item.decision.base_ref} baseSha={item.decision.base_sha} />
-                    </td>
-                    <td>
-                      <span className="badge-list">
-                        {item.decision.verdicts.map((verdict) => (
-                          <StatusBadge
-                            key={verdict.check}
-                            status={verdict.kind}
-                            label={`${verdict.check}: ${verdict.kind}`}
-                          />
-                        ))}
-                      </span>
-                    </td>
-                    <td className="mono" title={item.decision.decision_id}>
-                      {shortId(item.decision.decision_id)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ul className="pr-list" data-testid={TEST_IDS.holdsTable}>
+            {items.map((item) => (
+              <PRRow
+                key={`${item.owner}/${item.repo}/${item.number}`}
+                item={item}
+                href={prDetailPath(item.owner, item.repo, item.number)}
+                policy={policy}
+              />
+            ))}
+          </ul>
+          <p className="hint">
+            The gate doesn&apos;t record when a pull request is closed, so closed ones can stay here.
+          </p>
           {nextCursor ? (
             <p className="load-more">
               <button
                 type="button"
-                className="button-secondary"
+                className="button button-secondary"
                 onClick={onLoadMore}
                 disabled={loadingMore}
               >
@@ -150,14 +126,19 @@ export function HoldsPage({ client, onUnauthorized }: HoldsPageProps) {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [policy, setPolicy] = useState<PolicyKinds | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const page = await loadHoldsPage(client);
+      const [page, view] = await Promise.all([
+        loadHoldsPage(client),
+        loadPolicy(client).catch(() => null),
+      ]);
       setItems(page.items);
       setNextCursor(page.nextCursor);
+      setPolicy(policyKinds(view));
     } catch (err) {
       if (err instanceof FlowError && err.status === 401) {
         onUnauthorized();
@@ -201,6 +182,7 @@ export function HoldsPage({ client, onUnauthorized }: HoldsPageProps) {
       loading={loading}
       loadingMore={loadingMore}
       error={error}
+      policy={policy}
       onLoadMore={() => void loadMore()}
       onRefresh={() => void load()}
     />

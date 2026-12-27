@@ -1,16 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { ApiClient, PRSummary } from "../api/client";
-import { errorMessage, FlowError, loadPRsPage } from "../auth/flows";
-import { CheckContext } from "../components/CheckContext";
-import { Link } from "../components/Link";
+import { errorMessage, FlowError, loadPRsPage, loadPolicy } from "../auth/flows";
+import { PRRow } from "../components/PRRow";
+import { PRTabs } from "../components/PRTabs";
 import { ProblemBanner } from "../components/ProblemBanner";
-import { StatusBadge } from "../components/StatusBadge";
+import { policyKinds, type PolicyKinds } from "../lib/prwords";
 import { TEST_IDS } from "../testids";
-import { prDetailPath, shortId, shortSha } from "./Holds";
-
-function fallbackText(value: string | null | undefined, fallback = "—"): string {
-  return value && value.trim() !== "" ? value : fallback;
-}
+import { prDetailPath } from "./Holds";
 
 export interface PRsScreenProps {
   items: PRSummary[] | null;
@@ -18,8 +14,10 @@ export interface PRsScreenProps {
   loading: boolean;
   loadingMore: boolean;
   error: string | null;
+  policy?: PolicyKinds | null;
   onLoadMore?: () => void;
   onRefresh?: () => void;
+  liveSlot?: ReactNode;
 }
 
 export function PRsScreen({
@@ -28,32 +26,38 @@ export function PRsScreen({
   loading,
   loadingMore,
   error,
+  policy = null,
   onLoadMore,
   onRefresh,
+  liveSlot,
 }: PRsScreenProps) {
   return (
     <section className="screen prs-screen" data-testid={TEST_IDS.prs} aria-labelledby="prs-title">
       <div className="screen-heading">
         <div>
-          <h2 id="prs-title">Pull requests with a decision</h2>
+          <h2 id="prs-title">Pull requests</h2>
           <p>
-            Pull requests that have a gate decision, newest first, with each check&apos;s verdict.
-            This list has no open or closed state and omits pull requests that have no decision yet.
-            Open one to read its diff, findings and release details.
+            All pull requests that have a gate decision, newest first, with each check&apos;s
+            verdict. This list has no open or closed state and omits pull requests that have no
+            decision yet.
           </p>
         </div>
-        {onRefresh ? (
-          <button
-            type="button"
-            className="button-secondary"
-            data-testid={TEST_IDS.prsRefreshButton}
-            onClick={onRefresh}
-            disabled={loading}
-          >
-            {loading ? "Refreshing…" : "Refresh"}
-          </button>
-        ) : null}
+        <div className="screen-actions">
+          {liveSlot}
+          {onRefresh ? (
+            <button
+              type="button"
+              className="button button-secondary"
+              data-testid={TEST_IDS.prsRefreshButton}
+              onClick={onRefresh}
+              disabled={loading}
+            >
+              {loading ? "Refreshing…" : "Refresh"}
+            </button>
+          ) : null}
+        </div>
       </div>
+      <PRTabs current="all" />
       <ProblemBanner message={error} />
       {items === null ? (
         loading ? (
@@ -67,82 +71,21 @@ export function PRsScreen({
         </div>
       ) : (
         <>
-          <div className="table-wrap">
-            <table className="data-table" data-testid={TEST_IDS.prsTable}>
-              <thead>
-                <tr>
-                  <th scope="col">Pull request</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Class</th>
-                  <th scope="col">Head / Base</th>
-                  <th scope="col">GitHub check</th>
-                  <th scope="col">Verdicts</th>
-                  <th scope="col">Decision</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((item, rowIndex) => {
-                  const decision = item.decision;
-                  const decisionId = fallbackText(decision?.decision_id, "");
-                  const headSha = fallbackText(decision?.head_sha, "");
-                  const baseSha = fallbackText(decision?.base_sha, "");
-                  const verdicts = Array.isArray(decision?.verdicts) ? decision.verdicts : [];
-                  const key = `${item.owner}/${item.repo}/${item.number}/${decisionId || rowIndex}`;
-                  return (
-                    <tr key={key}>
-                      <td>
-                        <Link to={prDetailPath(item.owner, item.repo, item.number)}>
-                          <span className="mono">
-                            {fallbackText(item.owner, "")}/{fallbackText(item.repo, "")}
-                          </span>{" "}
-                          #{item.number}
-                        </Link>
-                      </td>
-                      <td>
-                        <StatusBadge status={fallbackText(decision?.status, "unknown")} />
-                      </td>
-                      <td>
-                        <StatusBadge status={fallbackText(decision?.class, "unknown")} />
-                      </td>
-                      <td className="mono">
-                        {headSha ? shortSha(headSha) : "—"} / {baseSha ? shortSha(baseSha) : "—"}
-                      </td>
-                      <td>
-                        <CheckContext baseRef={decision?.base_ref} baseSha={baseSha} />
-                      </td>
-                      <td>
-                        {verdicts.length === 0 ? (
-                          <span className="hint">No verdicts recorded</span>
-                        ) : (
-                          <span className="badge-list">
-                            {verdicts.map((verdict, verdictIndex) => {
-                              const check = fallbackText(verdict?.check, "unknown check");
-                              const kind = fallbackText(verdict?.kind, "unknown");
-                              return (
-                                <StatusBadge
-                                  key={`${check}-${verdictIndex}`}
-                                  status={kind}
-                                  label={`${check}: ${kind}`}
-                                />
-                              );
-                            })}
-                          </span>
-                        )}
-                      </td>
-                      <td className="mono" title={decisionId}>
-                        {decisionId ? shortId(decisionId) : "—"}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <ul className="pr-list" data-testid={TEST_IDS.prsTable}>
+            {items.map((item) => (
+              <PRRow
+                key={`${item.owner}/${item.repo}/${item.number}`}
+                item={item}
+                href={prDetailPath(item.owner, item.repo, item.number)}
+                policy={policy}
+              />
+            ))}
+          </ul>
           {nextCursor ? (
             <p className="load-more">
               <button
                 type="button"
-                className="button-secondary"
+                className="button button-secondary"
                 data-testid={TEST_IDS.prsLoadMoreButton}
                 onClick={onLoadMore}
                 disabled={loadingMore}
@@ -168,14 +111,19 @@ export function PRsPage({ client, onUnauthorized }: PRsPageProps) {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [policy, setPolicy] = useState<PolicyKinds | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const page = await loadPRsPage(client);
+      const [page, view] = await Promise.all([
+        loadPRsPage(client),
+        loadPolicy(client).catch(() => null),
+      ]);
       setItems(page.items);
       setNextCursor(page.nextCursor);
+      setPolicy(policyKinds(view));
     } catch (err) {
       if (err instanceof FlowError && err.status === 401) {
         onUnauthorized();
@@ -219,6 +167,7 @@ export function PRsPage({ client, onUnauthorized }: PRsPageProps) {
       loading={loading}
       loadingMore={loadingMore}
       error={error}
+      policy={policy}
       onLoadMore={() => void loadMore()}
       onRefresh={() => void load()}
     />

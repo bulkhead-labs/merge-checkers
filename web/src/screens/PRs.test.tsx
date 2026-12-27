@@ -16,7 +16,7 @@ function prWithDecision(overrides: Partial<PRSummary> = {}): PRSummary {
       decision_id: "d".repeat(64),
       head_sha: "1".repeat(40),
       base_sha: "2".repeat(40),
-            base_ref: "main",
+      base_ref: "main",
       policy_hash: "p".repeat(64),
       class: "ordinary",
       status: "held",
@@ -31,7 +31,7 @@ function prWithDecision(overrides: Partial<PRSummary> = {}): PRSummary {
 }
 
 describe("S-124-1 PRs list screen", () => {
-  it("renders PRs with decisions, verdict summaries, detail links and paging controls", () => {
+  it("renders pull requests with title, state, reason, review links and paging controls", () => {
     const html = renderToStaticMarkup(
       <PRsScreen
         items={[
@@ -39,13 +39,15 @@ describe("S-124-1 PRs list screen", () => {
           prWithDecision({
             repo: "other",
             number: 9,
+            title: "Update docs",
+            passes: true,
             decision: {
               ...prWithDecision().decision,
               decision_id: "e".repeat(64),
               head_sha: "a".repeat(40),
               base_sha: "b".repeat(40),
-            base_ref: "main",
-              class: "privileged",
+              base_ref: "main",
+              class: "ordinary",
               status: "approved",
               verdicts: [
                 { check: "ci-workflow-edits", kind: "pass" },
@@ -63,30 +65,24 @@ describe("S-124-1 PRs list screen", () => {
       />,
     );
     expect(html).toContain(`data-testid="${TEST_IDS.prs}"`);
-    expect(html).toContain("Pull requests with a decision");
+    expect(html).toContain("All pull requests that have a gate decision");
     expect(html).toContain("no open or closed state");
     expect(html).toContain("omits pull requests that have no decision");
     expect(html).toContain(`data-testid="${TEST_IDS.prsTable}"`);
     expect(html).toContain(`data-testid="${TEST_IDS.prsRefreshButton}"`);
     expect(html).toContain(`data-testid="${TEST_IDS.prsLoadMoreButton}"`);
+    expect(html).toContain(`data-testid="${TEST_IDS.prTabs}"`);
     expect(html).toContain('href="/prs/acme/app/7"');
     expect(html).toContain('href="/prs/acme/other/9"');
-    expect(html).toContain("acme/app");
-    expect(html).toContain("acme/other");
-    expect(html).toContain("#7");
-    expect(html).toContain("#9");
+    expect(html).toContain("Edit CI");
+    expect(html).toContain("Update docs");
     expect(html).toContain("held");
     expect(html).toContain("approved");
-    expect(html).toContain("ordinary");
-    expect(html).toContain("privileged");
-    expect(html).toContain("1111111 / 2222222");
-    expect(html).toContain("ci-workflow-edits: deny");
-    expect(html).toContain("review: pass");
-    expect(html).toContain(shortId("d".repeat(64)));
-    expect(html).toContain(shortId("e".repeat(64)));
+    expect(html).toContain("Check `ci-workflow-edits` objected.");
+    expect(html).toContain("Passed its checks.");
+    expect(html).toContain("Review and release");
     expect(html).toContain("Load more");
     expect(html).toContain("Refresh");
-    expect(html).not.toContain("disabled");
     expect(html).not.toMatch(/\sstyle=/i);
   });
 
@@ -147,13 +143,15 @@ describe("S-124-1 PRs list screen", () => {
     expect(failed).toContain("&lt;script&gt;");
   });
 
-  it("escapes hostile PR metadata and verdicts as text only", () => {
+  it("escapes hostile PR metadata as text only and handles missing fields", () => {
+    const hostile = '<script>alert("x")</script><img src=x onerror=alert(1)>';
     const html = renderToStaticMarkup(
       <PRsScreen
         items={[
           prWithDecision({
             owner: '<img src=x onerror=alert(0)>',
             repo: '<img src=x onerror=alert(1)>',
+            title: hostile,
             decision: {
               ...prWithDecision().decision,
               decision_id: '"><script>alert(2)</script>',
@@ -163,6 +161,27 @@ describe("S-124-1 PRs list screen", () => {
               verdicts: [{ check: "<svg onload=alert(3)>", kind: "deny" }],
             },
           }),
+          {
+            owner: "acme",
+            repo: "app",
+            number: 3,
+            title: null,
+            passes: null,
+            decision: {
+              decision_id: "",
+              head_sha: "",
+              base_sha: "",
+              base_ref: "main",
+              policy_hash: "p".repeat(64),
+              class: "",
+              status: "deciding",
+              complete: false,
+              valid: false,
+              opened_seq: 1,
+              recorded_seq: null,
+              verdicts: [],
+            },
+          } as unknown as PRSummary,
         ]}
         nextCursor={null}
         loading={false}
@@ -176,38 +195,8 @@ describe("S-124-1 PRs list screen", () => {
     expect(html).not.toContain("<b>head</b>");
     expect(html).toContain("&lt;img");
     expect(html).toContain("&lt;script&gt;");
-    expect(html).toContain("&lt;svg");
-  });
-
-  it("handles missing or partial decision fields without crashing", () => {
-    const partial = {
-      owner: "acme",
-      repo: "app",
-      number: 3,
-      decision: {
-        decision_id: "",
-        head_sha: "",
-        base_sha: "",
-            base_ref: "main",
-        class: "",
-        status: "",
-        verdicts: undefined,
-      },
-    } as unknown as PRSummary;
-    const html = renderToStaticMarkup(
-      <PRsScreen
-        items={[partial]}
-        nextCursor={null}
-        loading={false}
-        loadingMore={false}
-        error={null}
-      />,
-    );
-    expect(html).toContain(`data-testid="${TEST_IDS.prsTable}"`);
-    expect(html).toContain("unknown");
-    expect(html).toContain("No verdicts recorded");
-    expect(html).toContain("—");
-    expect(html).toContain('href="/prs/acme/app/3"');
+    expect(html).toContain("Pull request #3");
+    expect(html).toContain("Checks are still running.");
   });
 
   it("keeps stable PRs testids and deterministic short helpers", () => {

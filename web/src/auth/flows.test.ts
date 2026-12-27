@@ -611,11 +611,11 @@ describe("S-195-10 proposal policy data flow", () => {
 });
 
 describe("S-59-1 release screens data flows", () => {
-  it("loads held PRs with status=held and cursor pagination", async () => {
+  it("loads pull requests that need a release with cursor pagination", async () => {
     const calls: string[] = [];
     const fetchMock = vi.fn(async (url: string) => {
       calls.push(url);
-      if (url === "/v1/prs?status=held") {
+      if (url === "/v1/prs?status=needs_release") {
         return jsonResponse({
           items: [
             {
@@ -643,7 +643,7 @@ describe("S-59-1 release screens data flows", () => {
           next_cursor: "cur1",
         });
       }
-      if (url === "/v1/prs?status=held&cursor=cur1") {
+      if (url === "/v1/prs?status=needs_release&cursor=cur1") {
         return jsonResponse({ items: [], next_cursor: null });
       }
       throw new Error(`unexpected ${url}`);
@@ -656,7 +656,7 @@ describe("S-59-1 release screens data flows", () => {
     const second = await loadHoldsPage(client, "cur1");
     expect(second.items).toEqual([]);
     expect(second.nextCursor).toBeNull();
-    expect(calls).toEqual(["/v1/prs?status=held", "/v1/prs?status=held&cursor=cur1"]);
+    expect(calls).toEqual(["/v1/prs?status=needs_release", "/v1/prs?status=needs_release&cursor=cur1"]);
 
     const unauth = new ApiClient({
       fetch: (async () => problemResponse(401, "unauthenticated")) as unknown as typeof fetch,
