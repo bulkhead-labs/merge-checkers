@@ -21,8 +21,8 @@ import (
 func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 	iface := reflect.TypeOf((*apigen.ServerInterface)(nil)).Elem()
 	table := api.OperationScopes()
-	if iface.NumMethod() != 29 || len(table) != 29 {
-		t.Fatalf("ServerInterface=%d table=%d, want 29", iface.NumMethod(), len(table))
+	if iface.NumMethod() != 30 || len(table) != 30 {
+		t.Fatalf("ServerInterface=%d table=%d, want 30", iface.NumMethod(), len(table))
 	}
 	for i := 0; i < iface.NumMethod(); i++ {
 		name := iface.Method(i).Name
@@ -36,6 +36,7 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 		"BeginSignIn": true, "FinishSignIn": true, "GetSetupStatus": true, "GetSession": true, "EndSession": true,
 		"BeginEnrollGitHubLink": true, "FinishEnrollGitHubLink": true, "InspectEnrollInvite": true,
 		"CreateEnrollInvite": true, "RedeemEnrollInvite": true, "FinishEnroll": true, "ListKeys": true,
+		"ListPeople":           true,
 		"RevokeKey":            true,
 		"CreateReleaseRequest": true, "GetReleaseRequest": true, "ApproveReleaseRequest": true,
 		"CreateProposal": true, "ListProposals": true, "GetProposal": true, "GetProposalPolicy": true, "ApproveProposal": true,
@@ -44,7 +45,7 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 	wantBearer := map[string]api.Scope{
 		"StreamEvents": api.ScopeRead, "ListPRs": api.ScopeRead, "GetPR": api.ScopeRead, "GetPRContent": api.ScopeRead,
 		"GetDecision": api.ScopeRead, "GetPolicy": api.ScopeRead, "ExplainHold": api.ScopeRead, "RunDoctor": api.ScopeRead,
-		"ListKeys": api.ScopeRead, "GetReleaseRequest": api.ScopeRead,
+		"ListKeys": api.ScopeRead, "ListPeople": api.ScopeRead, "GetReleaseRequest": api.ScopeRead,
 		"ListProposals": api.ScopeRead, "GetProposal": api.ScopeRead, "GetProposalPolicy": api.ScopeRead,
 		"CreateReleaseRequest": api.ScopePropose, "CreateProposal": api.ScopePropose,
 	}
@@ -100,11 +101,11 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 			t.Errorf("%s must be public or accept session: %+v", name, op)
 		}
 	}
-	if implemented != 29 || stubs != 0 {
-		t.Errorf("implemented=%d stubs=%d, want 29 and 0", implemented, stubs)
+	if implemented != 30 || stubs != 0 {
+		t.Errorf("implemented=%d stubs=%d, want 30 and 0", implemented, stubs)
 	}
-	if len(wantBearer) != 15 || len(fresh) != 2 || publicOps != 8 || sessionOnly != 6 || readOrPropose != 15 {
-		t.Errorf("bearer=%d fresh=%d public=%d sessionOnly=%d readOrPropose=%d, want 15/2/8/6/15",
+	if len(wantBearer) != 16 || len(fresh) != 2 || publicOps != 8 || sessionOnly != 6 || readOrPropose != 16 {
+		t.Errorf("bearer=%d fresh=%d public=%d sessionOnly=%d readOrPropose=%d, want 16/2/8/6/16",
 			len(wantBearer), len(fresh), publicOps, sessionOnly, readOrPropose)
 	}
 
@@ -120,8 +121,8 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 			specByID[op.OperationID] = op
 		}
 	}
-	if len(specByID) != 29 {
-		t.Fatalf("spec operations = %d, want 29", len(specByID))
+	if len(specByID) != 30 {
+		t.Fatalf("spec operations = %d, want 30", len(specByID))
 	}
 	for _, op := range table {
 		spec, ok := specByID[op.ID]
@@ -301,6 +302,12 @@ func TestS_55_3_ServiceAndSignInServiceOneDoor(t *testing.T) {
 		"ListKeys": {
 			read: func(ctx context.Context, p api.Principal) error {
 				_, err := svc.ListKeys(ctx, p)
+				return err
+			},
+		},
+		"ListPeople": {
+			read: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.ListPeople(ctx, p)
 				return err
 			},
 		},

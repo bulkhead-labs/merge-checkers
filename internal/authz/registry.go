@@ -19,6 +19,7 @@ var operationPermissions = map[string]Permission{
 	"explainHold":       PermissionGateRead,
 	"runDoctor":         PermissionGateRead,
 	"listKeys":          PermissionGateRead,
+	"listPeople":        PermissionGateRead,
 	"getReleaseRequest": PermissionGateRead,
 	"listProposals":     PermissionGateRead,
 	"getProposal":       PermissionGateRead,

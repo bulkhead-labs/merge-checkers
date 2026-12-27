@@ -71,6 +71,7 @@ func TestS_23_2_OnlyTheDesignNamedEventStreamExists(t *testing.T) {
 		"redeemEnrollInvite":     {"post", "/enroll/redeem"},
 		"finishEnroll":           {"post", "/enroll/register"},
 		"listKeys":               {"get", "/keys"},
+		"listPeople":             {"get", "/people"},
 		"revokeKey":              {"post", "/keys/{credential_id}/revoke"},
 		"createReleaseRequest":   {"post", "/release-requests"},
 		"getReleaseRequest":      {"get", "/release-requests/{request_id}"},

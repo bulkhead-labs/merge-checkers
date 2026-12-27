@@ -188,6 +188,7 @@ func TestS_55_2_SessionReadsStartsPrivilegedRefusalAndBothCredentials(t *testing
 			"RedeemEnrollInvite":     {http.MethodPost, "/v1/enroll/redeem"},
 			"FinishEnroll":           {http.MethodPost, "/v1/enroll/register"},
 			"ListKeys":               {http.MethodGet, "/v1/keys"},
+			"ListPeople":             {http.MethodGet, "/v1/people"},
 			"RevokeKey":              {http.MethodPost, "/v1/keys/AQID/revoke"},
 			"CreateReleaseRequest":   {http.MethodPost, "/v1/release-requests"},
 			"GetReleaseRequest":      {http.MethodGet, "/v1/release-requests/" + requestID},

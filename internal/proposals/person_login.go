@@ -18,12 +18,20 @@ import (
 // re-checked. No matching applied proposal is facts.ErrNotFound; any mismatch
 // or tampered fact is facts.ErrInvalid.
 func ApprovedLogin(ctx context.Context, tx pgx.Tx, org, personID string) (string, error) {
+	login, _, err := ApprovedLoginProposal(ctx, tx, org, personID)
+	return login, err
+}
+
+// ApprovedLoginProposal is ApprovedLogin plus the applied person.add
+// proposal id that approved the login, for surfaces (listPeople) that report
+// which proposal added a still-unlinked person.
+func ApprovedLoginProposal(ctx context.Context, tx pgx.Tx, org, personID string) (string, string, error) {
 	if err := facts.ValidatePersonID(personID); err != nil {
-		return "", fmt.Errorf("%w: approved login person_id: %v", facts.ErrInvalid, err)
+		return "", "", fmt.Errorf("%w: approved login person_id: %v", facts.ErrInvalid, err)
 	}
 	refs, err := facts.LoadAppliedProposals(ctx, tx, org, "person.add")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	var match *facts.AppliedProposalRef
 	for i := range refs {
@@ -32,24 +40,24 @@ func ApprovedLogin(ctx context.Context, tx pgx.Tx, org, personID string) (string
 			continue
 		}
 		if match != nil {
-			return "", fmt.Errorf("%w: multiple applied person.add proposals for %s", facts.ErrInvalid, personID)
+			return "", "", fmt.Errorf("%w: multiple applied person.add proposals for %s", facts.ErrInvalid, personID)
 		}
 		match = ref
 	}
 	if match == nil {
-		return "", fmt.Errorf("approved login for %s: %w", personID, facts.ErrNotFound)
+		return "", "", fmt.Errorf("approved login for %s: %w", personID, facts.ErrNotFound)
 	}
 	v, err := LoadVerified(ctx, tx, org, match.ProposalID)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if v.Action.Action != "person.add" || v.Applied == nil || v.Applied.Applied.PersonID != personID {
-		return "", fmt.Errorf("%w: applied person.add %s is malformed for %s", facts.ErrInvalid, match.ProposalID, personID)
+		return "", "", fmt.Errorf("%w: applied person.add %s is malformed for %s", facts.ErrInvalid, match.ProposalID, personID)
 	}
 	if err := facts.ValidateGitHubLogin(v.Action.GitHubLogin); err != nil {
-		return "", fmt.Errorf("%w: person.add approved login: %v", facts.ErrInvalid, err)
+		return "", "", fmt.Errorf("%w: person.add approved login: %v", facts.ErrInvalid, err)
 	}
-	return v.Action.GitHubLogin, nil
+	return v.Action.GitHubLogin, match.ProposalID, nil
 }
 
 // LoginTaken reports whether login is already held by a linked person or was
