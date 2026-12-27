@@ -42,10 +42,12 @@ checks, and opens the PR from the template **as a draft** (`gh pr create
 --draft`). It doesn't review its own work.
 
 Draft PR pushes do not run CI: push freely while local `make check` and
-`make build` pass. Full local checks pass on the exact commit before a
-reviewer starts, which a draft sustains at no CI cost. Mark the PR ready
-(`gh pr ready`) once the code is final, local `make check` passes and review
-is ready; that triggers one full CI run on that head (#268).
+`make build` pass. Before a reviewer starts, run `make pr-ready PR=<n>` on the
+exact head: it checks the working tree, head and base conflict, rejects a
+negated closing keyword, runs `make check`, `make build` and the path-filtered
+`make e2e`, and prints the block to paste into the PR description. Mark the
+PR ready (`gh pr ready`) once the code is final, local `make check` passes
+and review is ready; that triggers one full CI run on that head (#268).
 
 ## 4. Review
 

@@ -3,7 +3,7 @@ SHELL := bash
 .NOTPARALLEL:
 export CGO_ENABLED := 0
 
-.PHONY: check fmt-check vet openapi sqlc sqlc-check api-gen api-check web-deps web web-api-gen web-check web-e2e-deps web-e2e-check test e2e e2e-mirror fmt build play race help
+.PHONY: check fmt-check vet openapi sqlc sqlc-check api-gen api-check web-deps web web-api-gen web-check web-e2e-deps web-e2e-check test e2e e2e-mirror pr-ready fmt build play race help
 
 OAPI_CODEGEN := github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.9.0
 
@@ -99,6 +99,9 @@ e2e-mirror:
 	@echo "==> e2e-mirror"
 	@scripts/mirror-e2e.sh
 
+pr-ready:
+	@go run ./internal/tools/prready --pr "$(PR)"
+
 fmt:
 	gofmt -w .
 
@@ -131,6 +134,7 @@ help:
 	@echo "  web-e2e-check  typecheck the Playwright e2e tests with tsc --noEmit (no browser)"
 	@echo "  e2e    build the UI and run the real-stack e2e tests locally through mc dev (includes M1 and M2 browser Playwright)"
 	@echo "  e2e-mirror  optional real Silo + ClickHouse mirror pipeline e2e (container runtime required; run via mc-heavy make e2e-mirror)"
+	@echo "  pr-ready  check a PR is ready for review on its head, run checks and path-filtered e2e, print the paste block (PR=<n>)"
 	@echo "  race   run tests with the race detector (CI-only; needs a C compiler)"
 	@echo "  fmt    rewrite Go files with gofmt"
 	@echo "  build  build bin/mc (depends on web)"

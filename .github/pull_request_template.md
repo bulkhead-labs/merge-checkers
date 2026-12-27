@@ -27,7 +27,11 @@ Scenario ids and the tests that prove them:
 
 ## Checks
 - [ ] Opened as a draft; returned to draft (`gh pr ready --undo`) for fix rounds; marked ready once the code is final, local checks pass and review is ready
+- [ ] `make pr-ready PR=<n>` passed on this head and its block is pasted below
 - [ ] Nothing sensitive (secrets, business material, internal infrastructure)
 - [ ] No bypass of keys, signatures, checks or encryption
 - [ ] Security pass done, if labelled `security`
 - [ ] UI change: screenshots at 2x and a short recording attached
+
+## Ready for review
+Paste the `make pr-ready PR=<n>` block here:

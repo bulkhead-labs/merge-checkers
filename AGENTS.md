@@ -56,9 +56,14 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
    do not merge. Work on something else meanwhile.
 4. **Otherwise agents open draft PRs and merge their own PRs** (squash,
    branch deleted). Builders open PRs as **drafts** and push freely while local
-   `make check` and `make build` pass: draft pushes do not run CI, and a
-   reviewer can start on the draft once full local checks pass on that exact
-   commit. Mark the PR ready (`gh pr ready`) once the code is final, local
+   `make check` and `make build` pass: draft pushes do not run CI. Before a
+   reviewer starts, run `make pr-ready PR=<n>` on the draft's exact head (on
+   the shared build VM under the heavy lock: `mc-heavy make pr-ready PR=<n>`):
+   it checks the working tree is clean and matches the PR head, no conflict
+   with the base, and no negated closing keyword, runs `make check`,
+   `make build` and, when a changed path matches the
+   `.github/workflows/e2e.yml` filter, `make e2e`, and prints the block to
+   paste into the PR description. Mark the PR ready (`gh pr ready`) once the code is final, local
    `make check` passes and review is ready; that triggers one full CI run on
    that head. Return the PR to draft (`gh pr ready --undo`) for a fix round
    after it was ready, and mark it ready again once the fix is final, local
@@ -242,6 +247,11 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   `deploy/mirror/policies/*.json`, runbook
   `docs/runbooks/event-log-mirror.md`; optional workflow_dispatch-only
   `.github/workflows/mirror-e2e.yml`.
+- `make pr-ready PR=<n>` is the readiness check for a PR on its exact head. It
+  reads GitHub only through `gh pr view` and never marks a PR ready, edits it
+  or merges it; it reads the e2e path filter from `.github/workflows/e2e.yml`
+  at runtime, needs git 2.38 or newer for `git merge-tree --write-tree`, and
+  has no skip or bypass flag or environment override.
 - Milestones M1 to M7 on GitHub follow the build order in the technical
   design.
 - This file is the single source of rules. Harness-specific files (such as
