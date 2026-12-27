@@ -67,32 +67,28 @@ func TestS_113_S_72_4_MirrorExporterDocsStatusIsolationAndNoDevChanges(t *testin
 		t.Error("mirror.sql contains DELETE")
 	}
 
-	tech := readRepoFile(t, "docs/technical-design.md")
+	mirrorDoc := readDesign(t, "mirror.md")
 	for _, want := range []string{
-		"migration `00019_event_mirror.sql` lands `mirror_state`",
-		"`internal/mirror` implements the exporter (#113)",
-		"internal/mirror/       exporter built (#113)",
+		"migration `00019_event_mirror.sql`",
+		"internal/mirror",
 		"mc_mirror",
 		"mirror_state",
 		"`mc mirror`",
-		"slice 3 is now built in #113",
-		"deployment/runbook, IAM policy templates and pinned compose mirror profiles built (#115",
-		"slice 4 (#114) is built",
-		"(#114)",
-		"#115",
-		"M4 is In progress",
-		"`mc dev`\n  default process roles/provisioning are unchanged",
-		"its database role\n  `mc_mirror` is provisioned with the other runtime roles",
-		"no mirror process/service and creates no mirror credentials by default",
 		"short-lived advisory-locked exporter sessions per org",
-		"metadata-only segment planning plus one-row-at-a-time streaming",
-		"M4 mirror slice 3 exporter, role and state built (#113, closes #113)",
-		"optional mirror exporter/role + migration 00019_event_mirror.sql/mc_mirror/mirror_state built (#113",
-		"no normative change",
-		"blocking check none",
+		"no mirror process/service and creates no mirror credentials by default",
 	} {
-		if !strings.Contains(tech, want) {
-			t.Errorf("docs/technical-design.md missing %q", want)
+		if !strings.Contains(mirrorDoc, want) {
+			t.Errorf("docs/design/mirror.md missing %q", want)
+		}
+	}
+	mirrorFlat := strings.Join(strings.Fields(mirrorDoc), " ")
+	for _, want := range []string{
+		"the dev database role `mc_mirror` is provisioned with the other runtime roles",
+		"metadata-only reads",
+		"one row at a time",
+	} {
+		if !strings.Contains(mirrorFlat, want) {
+			t.Errorf("docs/design/mirror.md missing %q", want)
 		}
 	}
 	for _, stale := range []string{
@@ -102,24 +98,8 @@ func TestS_113_S_72_4_MirrorExporterDocsStatusIsolationAndNoDevChanges(t *testin
 		"design accepted #72; migration\n  `00019_event_mirror.sql` proposed, not landed",
 		"no mirror role or credentials by default",
 	} {
-		if strings.Contains(tech, stale) {
-			t.Errorf("docs/technical-design.md still contains stale %q", stale)
-		}
-	}
-	changeLog := sectionText(tech, "## Change log")
-	for _, want := range []string{
-		"M4 mirror slice 3 exporter, role and state built (#113, closes #113)",
-		"00019_event_mirror.sql",
-		"internal/mirror",
-		"loadMirrorS3Source",
-		"pg_try_advisory_lock(hashtextextended('mc_mirror:'||org,0))",
-		"S-72-1..4",
-		"fresh security review pass",
-		"no new dependencies",
-		"no `mc dev`/compose/Makefile/CI changes",
-	} {
-		if !strings.Contains(changeLog, want) {
-			t.Errorf("change log missing %q", want)
+		if strings.Contains(allDesign(t), stale) {
+			t.Errorf("docs/design still contains stale %q", stale)
 		}
 	}
 	spec := readRepoFile(t, filepath.Join("docs", "spec", "event-log-mirror.md"))

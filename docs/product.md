@@ -19,7 +19,7 @@ Settled design choices:
 - A PR is approved, pending, or explicitly denied.
 - One instance per GitHub org by default; any repo can have its own.
 
-How it is built is in [`technical-design.md`](technical-design.md).
+How it is built is in [`design/README.md`](design/README.md).
 
 ## The threat
 

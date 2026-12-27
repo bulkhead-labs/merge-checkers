@@ -512,27 +512,15 @@ func TestS_184_3_WorkflowDocsAndInventory(t *testing.T) {
 		}
 	}
 
-	tech := readRepoFile(t, "docs/technical-design.md")
-	status := sectionText(tech, "## Status")
-	buildRow := ""
-	for _, line := range strings.Split(status, "\n") {
-		if strings.HasPrefix(line, "| [Build pipeline]") {
-			buildRow = line
-			break
+	buildDoc := readDesign(t, "build-and-ci.md")
+	where := sectionText(buildDoc, "### Where the work runs")
+	for _, want := range []string{"e2e.yml", "1260", "e2e-artifacts"} {
+		if !strings.Contains(where, want) {
+			t.Errorf("docs/design/build-and-ci.md Where the work runs missing %q", want)
 		}
 	}
-	if buildRow == "" {
-		t.Fatal("technical-design.md Status table has no Build pipeline row")
-	}
-	for _, want := range []string{"e2e.yml", "#184", "1260", "e2e-artifacts"} {
-		if !strings.Contains(buildRow, want) {
-			t.Errorf("technical-design.md Status Build pipeline row missing %q", want)
-		}
-	}
-	where := sectionText(tech, "### Where the work runs")
 	for _, want := range []string{
 		".github/workflows/e2e.yml",
-		"#184",
 		"pull_request",
 		"pushes to `main`",
 		"workflow_dispatch",
@@ -545,38 +533,18 @@ func TestS_184_3_WorkflowDocsAndInventory(t *testing.T) {
 		"45-minute cap",
 	} {
 		if !strings.Contains(where, want) {
-			t.Errorf("technical-design.md Where the work runs missing %q", want)
+			t.Errorf("docs/design/build-and-ci.md Where the work runs missing %q", want)
 		}
 	}
 	for _, forbidden := range []string{"Actions runs deferred to M4", "Actions e2e runs wait for M4", "Actions e2e runs and browser availability or caching in CI wait for M4"} {
-		if strings.Contains(tech, forbidden) {
-			t.Errorf("technical-design.md still contains stale %q", forbidden)
+		if strings.Contains(allDesign(t), forbidden) {
+			t.Errorf("docs/design still contains stale %q", forbidden)
 		}
 	}
-	openItems := sectionText(tech, "## Open items")
-	for _, want := range []string{"Playwright browsers in CI", "#184", "nightly"} {
-		if !strings.Contains(openItems, want) {
-			t.Errorf("technical-design.md Open items missing %q", want)
-		}
-	}
-	changeLog := sectionText(tech, "## Change log")
-	changeLogRow := ""
-	for _, line := range strings.Split(changeLog, "\n") {
-		if strings.HasPrefix(line, "| 20") && strings.Contains(line, "#184") && strings.Contains(line, "e2e.yml") {
-			changeLogRow = line
-			break
-		}
-	}
-	if changeLogRow == "" {
-		t.Error("technical-design.md Change log has no dated #184 e2e.yml row")
-	}
-	// Check the #184 row's content without assuming it is the newest row, so
-	// future change-log entries added above it do not break this invariant.
-	if changeLogRow != "" {
-		for _, want := range []string{"e2e.yml", "path-filtered", "1260", "allowlisted", "make e2e", "repotest"} {
-			if !strings.Contains(changeLogRow, want) {
-				t.Errorf("technical-design.md Change log #184 row missing %q", want)
-			}
+	notBuilt := sectionText(buildDoc, "## Not built yet")
+	for _, want := range []string{"A nightly run", "#153"} {
+		if !strings.Contains(notBuilt, want) {
+			t.Errorf("docs/design/build-and-ci.md Not built yet missing %q", want)
 		}
 	}
 

@@ -30,26 +30,26 @@ func TestS_90_1_ModelsDocsAndIsolation(t *testing.T) {
 			t.Errorf("docs/spec/model-checks.md missing %q", want)
 		}
 	}
-	tech := readRepoFile(t, "docs/technical-design.md")
+	index := readDesign(t, "README.md")
+	for _, want := range []string{"| [Model providers](models.md) | Done |"} {
+		if !strings.Contains(index, want) {
+			t.Errorf("docs/design/README.md missing %q", want)
+		}
+	}
+	modelsDoc := readDesign(t, "models.md")
 	for _, want := range []string{
-		"| [Models](#model-providers) | Done |",
-		"M3 model adapters, capability probe and fake server (PR 1 of 3, #90",
-		"docs/spec/model-checks.md",
 		"fakemodel-script-v1",
-		"#94",
 		"Anthropic",
-		"`complete`",
 	} {
-		if want == "`complete`" {
-			// Accept the exact adapter method spelling without breaking older docs.
-			if !strings.Contains(tech, "`Complete`") && !strings.Contains(tech, "Adapter.Complete") {
-				t.Errorf("docs/technical-design.md missing Complete adapter description")
-			}
-			continue
+		if !strings.Contains(modelsDoc, want) {
+			t.Errorf("docs/design/models.md missing %q", want)
 		}
-		if !strings.Contains(tech, want) {
-			t.Errorf("docs/technical-design.md missing %q", want)
-		}
+	}
+	if !strings.Contains(modelsDoc, "`Complete`") && !strings.Contains(modelsDoc, "Adapter.Complete") {
+		t.Error("docs/design/models.md missing Complete adapter description")
+	}
+	if !strings.Contains(readDesign(t, "flow.md"), "docs/spec/model-checks.md") {
+		t.Error("docs/design/flow.md missing the model-checks spec pointer")
 	}
 	evalsReadme := readRepoFile(t, filepath.Join("evals", "README.md"))
 	for _, want := range []string{

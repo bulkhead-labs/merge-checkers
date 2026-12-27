@@ -220,7 +220,7 @@ func TestS_19_6_DocsAndCICache(t *testing.T) {
 	}{
 		{"AGENTS.md", []string{"pgtest", ".mc/", "~/.cache/mc/postgres"}},
 		{"README.md", []string{"pgtest", ".mc/", "~/.cache/mc/postgres"}},
-		{"docs/technical-design.md", []string{"pgtest", ".mc/", "### Test Postgres", "~/.cache/mc/postgres"}},
+		{"docs/design/local-stack.md", []string{"pgtest", ".mc/", "### Test Postgres", "~/.cache/mc/postgres"}},
 	} {
 		text := readRepoFile(t, doc.name)
 		for _, want := range doc.want {

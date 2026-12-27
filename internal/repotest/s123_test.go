@@ -248,33 +248,37 @@ func TestS_123_4_PlayBoundariesDocsAndMake(t *testing.T) {
 		}
 	}
 
-	// ---- technical-design.md: commands/layout, ghfake, subsection, status, change log ----
-	tech := readRepoFile(t, "docs/technical-design.md")
+	// ---- design docs: commands/layout, ghfake, subsection and planned-wording ban ----
+	playgroundDoc := readDesign(t, "playground.md")
+	playgroundFlat := strings.Join(strings.Fields(playgroundDoc), " ")
 	for _, want := range []string{
-		"#123", "one-command local clickable UI playground `mc play` / `make play`",
-		"internal/play/", "`token`, `demo`, `dev`, `play`",
-		"mc play` seeds a local ghfake world",
 		"### `mc play`",
 		"`mc play [--name NAME] [--fresh] [--no-seed]`",
-		"make play", "UI is not built; run make play (or make build)",
+		"make play",
 		"play-state.json", "play-model-script.json",
-		"mc play` / `make play` one-command local UI playground built (#123)",
-		"`mc play` / `make play` one-command local UI playground built (#123)",
 		"devstack.Config.ModelScript",
-		"no direct gate DB writes",
-		"S-123-3", "S-123-4",
+		"internal/play/",
 	} {
-		if !strings.Contains(tech, want) {
-			t.Errorf("docs/technical-design.md missing %q", want)
+		if !strings.Contains(playgroundDoc, want) {
+			t.Errorf("docs/design/playground.md missing %q", want)
 		}
 	}
-	changeLog := sectionText(tech, "## Change log")
-	if !strings.Contains(changeLog, "#123 accepted plan") || !strings.Contains(changeLog, "blocking check none") || !strings.Contains(changeLog, "fresh review pending") {
-		t.Error("docs/technical-design.md change log missing #123 row details")
+	for _, want := range []string{
+		"one-command local clickable playground",
+		"UI is not built; run make play (or make build)",
+		"seeds a synthetic world",
+		"no direct gate DB writes",
+	} {
+		if !strings.Contains(playgroundFlat, want) {
+			t.Errorf("docs/design/playground.md missing %q", want)
+		}
 	}
-	techCurrent := strings.Replace(tech, changeLog, "", 1)
-	if strings.Contains(techCurrent, "mc play` planned") || strings.Contains(techCurrent, "mc play planned") {
-		t.Error("docs/technical-design.md current sections still say mc play is planned")
+	if !strings.Contains(readDesign(t, "stack.md"), "`token`, `demo`, `dev`, `play`") {
+		t.Error("docs/design/stack.md missing the mc play command in the CLI command list")
+	}
+	design := allDesign(t)
+	if strings.Contains(design, "mc play` planned") || strings.Contains(design, "mc play planned") {
+		t.Error("docs/design still says mc play is planned")
 	}
 	product := readRepoFile(t, filepath.Join("docs", "product.md"))
 	if strings.Contains(product, "mc play") {

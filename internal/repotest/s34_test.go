@@ -164,7 +164,7 @@ func TestS_34_2_MainPushRunsRaceWithHeadroom(t *testing.T) {
 }
 
 func TestS_34_3_DocsExplainSplit(t *testing.T) {
-	tech := readRepoFile(t, "docs/technical-design.md")
+	tech := readDesign(t, "build-and-ci.md")
 	where := sectionText(tech, "### Where the work runs")
 	var row string
 	for _, line := range strings.Split(where, "\n") {
@@ -174,7 +174,7 @@ func TestS_34_3_DocsExplainSplit(t *testing.T) {
 		}
 	}
 	if row == "" {
-		t.Fatal("technical-design.md Where the work runs has no make check on every PR and push to main row")
+		t.Fatal("docs/design/build-and-ci.md Where the work runs has no make check on every PR and push to main row")
 	}
 	for _, want := range []string{"`make race`", "pushes to `main`", "30-minute cap", "18 minutes on `make race`", "about 10-12 minutes"} {
 		if !strings.Contains(row, want) {
@@ -182,20 +182,8 @@ func TestS_34_3_DocsExplainSplit(t *testing.T) {
 		}
 	}
 	if !strings.Contains(tech, "Why race runs only on `main`") {
-		t.Error("technical-design.md missing the bullet explaining why race runs only on main")
+		t.Error("docs/design/build-and-ci.md missing the bullet explaining why race runs only on main")
 	}
-	changelog := sectionText(tech, "## Change log")
-	foundChange := false
-	for _, line := range strings.Split(changelog, "\n") {
-		if strings.HasPrefix(line, "|") && strings.Contains(line, "#34") {
-			foundChange = true
-			break
-		}
-	}
-	if !foundChange {
-		t.Error("technical-design.md Change log has no row referencing #34")
-	}
-
 	agents := readRepoFile(t, "AGENTS.md")
 	if !strings.Contains(agents, "pushes to `main`") {
 		t.Error("AGENTS.md make race bullet does not say CI runs it on pushes to main")

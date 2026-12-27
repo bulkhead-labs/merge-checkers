@@ -181,3 +181,28 @@ func ciCheckJob(t *testing.T) (map[string]any, []map[string]any) {
 	}
 	return job, steps
 }
+
+// readDesign reads one area file from docs/design.
+func readDesign(t *testing.T, name string) string {
+	t.Helper()
+	return readRepoFile(t, filepath.Join("docs", "design", name))
+}
+
+// allDesign joins every area file in docs/design. Stale-wording bans run on
+// this so a banned phrase cannot survive in another area file.
+func allDesign(t *testing.T) string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(repoRoot(t), "docs", "design"))
+	if err != nil {
+		t.Fatalf("read docs/design: %v", err)
+	}
+	var b strings.Builder
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+			continue
+		}
+		b.WriteString(readDesign(t, entry.Name()))
+		b.WriteString("\n")
+	}
+	return b.String()
+}

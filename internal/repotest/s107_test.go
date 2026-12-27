@@ -42,20 +42,19 @@ func TestS_107_ModelIDDocsAnd108Wording(t *testing.T) {
 		t.Error("docs/spec/eval-report.md still contains old 64-character model id wording")
 	}
 
-	tech := readRepoFile(t, "docs/technical-design.md")
+	design := allDesign(t)
 	for _, stale := range []string{
 		"remains an open M3 decision",
 	} {
-		if strings.Contains(tech, stale) {
-			t.Errorf("docs/technical-design.md still contains stale #108 wording %q", stale)
+		if strings.Contains(design, stale) {
+			t.Errorf("docs/design still contains stale #108 wording %q", stale)
 		}
 	}
 	for _, want := range []string{
-		"Real-mode key source when M3 model keys live in the DB",
-		"remains a later/M4 open item, not an M3 decision",
+		"Model keys entered in the UI",
 	} {
-		if !strings.Contains(tech, want) {
-			t.Errorf("docs/technical-design.md missing %q", want)
+		if !strings.Contains(design, want) {
+			t.Errorf("docs/design missing %q", want)
 		}
 	}
 	readme := readRepoFile(t, filepath.Join("evals", "README.md"))

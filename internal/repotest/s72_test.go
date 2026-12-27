@@ -115,7 +115,7 @@ func TestS_72_EventLogMirrorDocs(t *testing.T) {
 	}
 	// Whitespace-tolerant guard so stale "prefix-scoped write-only" wording
 	// cannot slip through a line wrap.
-	for _, doc := range []struct{ name, text string }{{"docs/spec/event-log-mirror.md", spec}, {"docs/technical-design.md", readRepoFile(t, "docs/technical-design.md")}} {
+	for _, doc := range []struct{ name, text string }{{"docs/spec/event-log-mirror.md", spec}, {"docs/design", allDesign(t)}} {
 		flat := strings.Join(strings.Fields(doc.text), " ")
 		for _, stale := range []string{
 			"prefix-scoped write-only",
@@ -152,10 +152,9 @@ func TestS_72_EventLogMirrorDocs(t *testing.T) {
 		}
 	}
 
-	tech := readRepoFile(t, "docs/technical-design.md")
+	mirrorDoc := readDesign(t, "mirror.md")
 	for _, want := range []string{
 		"docs/spec/event-log-mirror.md",
-		"| `mirror` (optional",
 		"mirror_state",
 		"mc_mirror",
 		"00019_event_mirror.sql",
@@ -165,17 +164,18 @@ func TestS_72_EventLogMirrorDocs(t *testing.T) {
 		"365 days",
 		"mc audit verify --mirror",
 		"MinIO + ClickHouse",
-		"Optional MinIO + ClickHouse e2e pipeline",
-		"M4 note — off-host event-log mirror (#72",
-		"Off-host event-log mirror implementation and M4 executable/nightly tests",
+		"### MinIO and ClickHouse pipeline",
 		"prefix-scoped read+write",
 		"mirror_bucket_prerequisite",
 		"169.254.0.0/16",
 		"RFC1918",
 	} {
-		if !strings.Contains(tech, want) {
-			t.Errorf("docs/technical-design.md missing %q", want)
+		if !strings.Contains(mirrorDoc, want) {
+			t.Errorf("docs/design/mirror.md missing %q", want)
 		}
+	}
+	if !strings.Contains(readDesign(t, "architecture.md"), "| `mirror` (optional") {
+		t.Error("docs/design/architecture.md missing the optional mirror service row")
 	}
 	for _, banned := range []string{
 		"write-only S3 mirror credentials",
@@ -185,15 +185,9 @@ func TestS_72_EventLogMirrorDocs(t *testing.T) {
 		"delete/read/retention-change",
 		"private/link-local S3 addresses are allowed only",
 	} {
-		if strings.Contains(tech, banned) {
-			t.Errorf("docs/technical-design.md still contains stale %q", banned)
+		if strings.Contains(allDesign(t), banned) {
+			t.Errorf("docs/design still contains stale %q", banned)
 		}
-	}
-	if !strings.Contains(sectionText(tech, "## Change log"), "Event-log off-host mirror design accepted (#72, docs-only)") {
-		t.Error("docs/technical-design.md Change log has no #72 docs-PR row")
-	}
-	if !strings.Contains(sectionText(tech, "## Open items"), "MinIO + ClickHouse") {
-		t.Error("docs/technical-design.md Open items missing the #72 M4/MinIO+ClickHouse item")
 	}
 
 	product := readRepoFile(t, "docs/product.md")

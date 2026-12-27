@@ -24,7 +24,7 @@ body:
     id: design
     attributes:
       label: Design references
-      description: Sections of docs/technical-design.md and docs/product.md this touches.
+      description: Files in docs/design/ and docs/product.md this touches.
     validations:
       required: true
   - type: checkboxes

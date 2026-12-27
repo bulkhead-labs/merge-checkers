@@ -347,7 +347,7 @@ func TestS_97_2_GoCacheAndPostgresLayout(t *testing.T) {
 }
 
 func TestS_97_3_DocsAndAgentsDescribeSplitAndCache(t *testing.T) {
-	tech := readRepoFile(t, "docs/technical-design.md")
+	tech := readDesign(t, "build-and-ci.md")
 	where := sectionText(tech, "### Where the work runs")
 	var row string
 	for _, line := range strings.Split(where, "\n") {
@@ -357,7 +357,7 @@ func TestS_97_3_DocsAndAgentsDescribeSplitAndCache(t *testing.T) {
 		}
 	}
 	if row == "" {
-		t.Fatal("technical-design.md Where the work runs has no make check row")
+		t.Fatal("docs/design/build-and-ci.md Where the work runs has no make check row")
 	}
 	for _, want := range []string{
 		"30-minute cap",
@@ -376,23 +376,6 @@ func TestS_97_3_DocsAndAgentsDescribeSplitAndCache(t *testing.T) {
 		if !strings.Contains(row, want) {
 			t.Errorf("Where the work runs row missing %q: %s", want, row)
 		}
-	}
-
-	changelog := sectionText(tech, "## Change log")
-	foundChange := false
-	for _, line := range strings.Split(changelog, "\n") {
-		if strings.HasPrefix(line, "|") && strings.Contains(line, "#97") {
-			foundChange = true
-			for _, want := range []string{"local `make check`", "Makefile", "bootstrap"} {
-				if !strings.Contains(line, want) {
-					t.Errorf("Change log #97 row missing %q: %s", want, line)
-				}
-			}
-			break
-		}
-	}
-	if !foundChange {
-		t.Error("technical-design.md Change log has no row referencing #97")
 	}
 
 	agents := readRepoFile(t, "AGENTS.md")

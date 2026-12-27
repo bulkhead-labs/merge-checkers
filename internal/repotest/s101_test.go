@@ -54,32 +54,44 @@ func TestS_101_DocsAndStatus(t *testing.T) {
 			t.Errorf("README.md missing %q", want)
 		}
 	}
-	tech := readRepoFile(t, "docs/technical-design.md")
+	index := readDesign(t, "README.md")
 	for _, want := range []string{
-		"| [Models](#model-providers) | Done |",
-		"| [Evals](#evals) | Done |",
-		"| M3 | **Model checks:**",
-		"evals/reports/m3-seeded-2026-12-22.json",
-		"#101", "invalid_usage", "EvidenceReference", "SeededEvidenceReference",
-		"EvidenceCaseCount == 12", "M3 is Done and #90 closes",
+		"| [Model providers](models.md) | Done |",
+		"| [Evals](evals.md) | Done |",
 	} {
-		if !strings.Contains(tech, want) {
-			t.Errorf("docs/technical-design.md missing %q", want)
+		if !strings.Contains(index, want) {
+			t.Errorf("docs/design/README.md missing %q", want)
 		}
 	}
 	foundM3RowDone := false
-	for _, line := range strings.Split(tech, "\n") {
-		if strings.HasPrefix(line, "| M3 | **Model checks:**") &&
+	for _, line := range strings.Split(index, "\n") {
+		if strings.HasPrefix(line, "| M3 | Model checks |") &&
 			strings.HasSuffix(strings.TrimSpace(line), "| Done |") {
 			foundM3RowDone = true
 		}
 	}
 	if !foundM3RowDone {
-		t.Error("docs/technical-design.md build order M3 row is not Done")
+		t.Error("docs/design/README.md M3 milestone row is not Done")
 	}
-	if head, _, ok := strings.Cut(tech, "## Change log"); !ok {
-		t.Error("docs/technical-design.md missing Change log section")
-	} else if strings.Contains(head, "#90 stays open") {
-		t.Error("docs/technical-design.md still says #90 stays open outside historical change log")
+	evalsDoc := readDesign(t, "evals.md")
+	for _, want := range []string{
+		"evals/reports/m3-seeded-2026-12-22.json",
+		"glm-5.3-flash", "mimo-v2.6-flash",
+	} {
+		if !strings.Contains(evalsDoc, want) {
+			t.Errorf("docs/design/evals.md missing %q", want)
+		}
+	}
+	modelsDoc := readDesign(t, "models.md")
+	for _, want := range []string{
+		"invalid_usage", "EvidenceReference", "SeededEvidenceReference",
+		"EvidenceCaseCount == 12",
+	} {
+		if !strings.Contains(modelsDoc, want) {
+			t.Errorf("docs/design/models.md missing %q", want)
+		}
+	}
+	if strings.Contains(allDesign(t), "#90 stays open") {
+		t.Error("docs/design still says #90 stays open")
 	}
 }

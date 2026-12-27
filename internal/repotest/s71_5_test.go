@@ -44,22 +44,29 @@ func TestS_71_5_EvalDocsAndIsolation(t *testing.T) {
 			t.Errorf("evals/README.md missing %q", want)
 		}
 	}
-	tech := readRepoFile(t, "docs/technical-design.md")
+	evalsDoc := readDesign(t, "evals.md")
 	for _, want := range []string{
-		"## Evals", "| [Evals](#evals) | Done |", "#71",
-		"evals/reports/m3-seeded-2026-12-22.json", "M3 is Done",
-		"M3 foundation from #71", "Live eval scheduling and artifacts",
-		"Fixture refresh workflow", "internal/eval/", "internal/models/",
-		"Replay, baselines and regressions (PR 2)",
+		"internal/eval/", "evals/reports/m3-seeded-2026-12-22.json",
 		"eval-replay-fetch.sh", "eval-baseline-v1",
-		"Capped real mode (PR 3, closes #71)", "Eval framework PR 3 of 3",
-		"M4 egress allowlist for model endpoints",
-		"Real-mode key source when M3 model keys live in the DB",
 		"sopsagetest", "OPENAI_API_KEY",
+		"Live evals on a schedule", "refresh of recorded fixtures",
 	} {
-		if !strings.Contains(tech, want) {
-			t.Errorf("docs/technical-design.md missing %q", want)
+		if !strings.Contains(evalsDoc, want) {
+			t.Errorf("docs/design/evals.md missing %q", want)
 		}
+	}
+	modelsDoc := readDesign(t, "models.md")
+	for _, want := range []string{
+		"internal/models/",
+		"egress allowlist for model hosts",
+		"Model keys entered in the UI",
+	} {
+		if !strings.Contains(modelsDoc, want) {
+			t.Errorf("docs/design/models.md missing %q", want)
+		}
+	}
+	if !strings.Contains(readDesign(t, "README.md"), "| [Evals](evals.md) | Done |") {
+		t.Error("docs/design/README.md has no Done row for Evals")
 	}
 	if !strings.Contains(readRepoFile(t, "README.md"), "mc eval --set seeded") {
 		t.Error("README.md does not mention mc eval --set seeded")

@@ -14,46 +14,15 @@ import (
 )
 
 func TestS_111_8_S3DocsStatusChangelogAndIsolation(t *testing.T) {
-	tech := readRepoFile(t, "docs/technical-design.md")
+	mirrorDoc := readDesign(t, "mirror.md")
 	for _, want := range []string{
 		"internal/s3/",
 		"internal/s3/s3fake/",
-		"stdlib SigV4 S3 client + loopback fake S3 test double built (#111)",
-		"S3 SigV4 client",
+		"SigV4 HTTPS S3 client",
 		"loopback fake S3",
-		"deployment/runbook, IAM policy templates and pinned compose mirror profiles built (#115",
-		"Slice 1 is built in #111",
-		"#111 built slice 1",
-		"M4 mirror slice 1 built",
-		"no blocking condition",
-		"no normative change",
 	} {
-		if !strings.Contains(tech, want) {
-			t.Errorf("docs/technical-design.md missing %q", want)
-		}
-	}
-	changeLog := sectionText(tech, "## Change log")
-	for _, want := range []string{
-		"M4 mirror slice 1 built",
-		"#111",
-		"[event-log mirror design](spec/event-log-mirror.md)",
-		"[Stack and repo layout]",
-		"[Architecture and trust boundaries]",
-		"fresh security review pass",
-	} {
-		if !strings.Contains(changeLog, want) {
-			t.Errorf("docs/technical-design.md change log missing %q", want)
-		}
-	}
-	openItems := sectionText(tech, "## Open items")
-	for _, want := range []string{
-		"Off-host event-log mirror implementation and M4 executable/nightly tests",
-		"MinIO + ClickHouse",
-		"#111 built slice 1",
-		"Nothing else in #72 is implemented yet",
-	} {
-		if !strings.Contains(openItems, want) {
-			t.Errorf("docs/technical-design.md open items missing %q", want)
+		if !strings.Contains(mirrorDoc, want) {
+			t.Errorf("docs/design/mirror.md missing %q", want)
 		}
 	}
 	// The approved mirror spec is normative and unchanged by #111.

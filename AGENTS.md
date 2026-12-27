@@ -2,7 +2,7 @@
 
 Rules for every agent working in this repo, on any model and any harness.
 Read this file first, then [`docs/product.md`](docs/product.md),
-[`docs/technical-design.md`](docs/technical-design.md) and
+[`docs/design/README.md`](docs/design/README.md) and
 [`docs/process.md`](docs/process.md).
 
 ## What this is
@@ -37,7 +37,7 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
    user-visible result, screens and flows, design changes, and what is out.
    Inside it, agents make reversible product, UX and design choices and log
    each one on the issue. Building what the brief, `product.md` or
-   `technical-design.md` already describes is not a change.
+   `docs/design/` already describes is not a change.
 
    Always stop, whatever the brief says, for a new or wider permission, for
    secrets, accounts or money, for releases, and for anything irreversible.
@@ -68,8 +68,8 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
    its path filter matches) on the exact head has conclusion `success`. Until
    CI exists, `make check` must pass locally; before `make check` exists, the
    review alone gates. This rule changes when Merge Checkers gates this repo.
-5. **The technical design is part of every PR.** Each PR links the sections
-   of `docs/technical-design.md` it relates to. In the same PR, update the
+5. **The technical design is part of every PR.** Each PR links the files
+   in `docs/design/` it relates to. In the same PR, update the
    doc when the work changes the design, finishes something on the status
    tables, or departs from the plan. The doc states the goal, how it works
    today and what is not built yet. Edit it in place; do not add change-log

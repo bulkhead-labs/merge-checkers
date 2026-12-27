@@ -48,7 +48,7 @@ func TestS_10_5_EveryTableHasOrgID(t *testing.T) {
 	seenGoose := false
 	seenEvents := false
 	// The named org_id exceptions: goose's bookkeeping table and River's
-	// tables (change-log row; every job's args carry org).
+	// tables (every job's args carry org).
 	orglessExceptions := map[string]bool{
 		"goose_db_version":   true,
 		"river_job":          true,

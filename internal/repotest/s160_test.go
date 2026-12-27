@@ -11,9 +11,8 @@ import (
 
 // S-160-1: docs/status/changelog/source guards for M6-A mc doctor --format agent.
 func TestS_160_1_DoctorAgentDocsGuard(t *testing.T) {
-	tech := readRepoFile(t, "docs/technical-design.md")
+	doctorDoc := readDesign(t, "doctor.md")
 	for _, want := range []string{
-		"Built in #162 (`--format agent`)",
 		"RenderAgent",
 		"fixed preamble stating the report is read-only",
 		"`mc-doctor-report-v1`",
@@ -21,11 +20,9 @@ func TestS_160_1_DoctorAgentDocsGuard(t *testing.T) {
 		"bypass lists and the org's plan",
 		"no links or HTML from untrusted data",
 		"byte-identical for identical input",
-		"M6-A `mc doctor --format agent` built (#162",
-		"M6-A built in\n#162",
 	} {
-		if !strings.Contains(tech, want) {
-			t.Errorf("docs/technical-design.md missing %q", want)
+		if !strings.Contains(doctorDoc, want) {
+			t.Errorf("docs/design/doctor.md missing %q", want)
 		}
 	}
 	for _, stale := range []string{
@@ -34,19 +31,9 @@ func TestS_160_1_DoctorAgentDocsGuard(t *testing.T) {
 		"`--format agent` and full web/API/MCP surface stay M6",
 		"--format agent is not implemented yet",
 	} {
-		if strings.Contains(tech, stale) {
-			t.Errorf("docs/technical-design.md still contains stale %q", stale)
+		if strings.Contains(allDesign(t), stale) {
+			t.Errorf("docs/design still contains stale %q", stale)
 		}
-	}
-	changelog := sectionText(tech, "## Change log")
-	if !strings.Contains(changelog, "M6-A `mc doctor --format agent` built (#162, closes #162; refs #160 and #128") {
-		t.Error("change log missing #162 M6-A row")
-	}
-	if strings.Contains(changelog, "TESTCOUNT") {
-		t.Error("change log still has the test-count placeholder")
-	}
-	if strings.Index(changelog, "M6-A `mc doctor --format agent` built (#162") > strings.Index(changelog, "Fix `internal/mirror` multipart abort test hang flake (#157)") {
-		t.Error("change log #162 row is not newest-first")
 	}
 
 	cli := readRepoFile(t, filepath.Join("cmd", "mc", "doctor.go"))
@@ -126,31 +113,22 @@ func TestS_160_7_MCPDocsDependencyAndIsolation(t *testing.T) {
 		}
 	}
 
-	tech := readRepoFile(t, filepath.Join("docs", "technical-design.md"))
+	mcpDoc := readDesign(t, "mcp.md")
 	for _, want := range []string{
 		"internal/mcp/",
-		"MCP streamable HTTP `/mcp` server and `mc mcp` stdio bridge",
-		"| M6 | **Alerts and MCP:** signed webhooks and Slack, MCP tools, `doctor --format agent` | an agent fixes a doctor finding through MCP, and its settings change waits for a key | In progress |",
-		"Built in #163 (spec in [`docs/spec/mcp.md`](spec/mcp.md))",
-		"the MCP Go SDK `v1.3.1` (MIT)",
+		"streamable HTTP `/mcp`",
+		"`mc mcp` stdio bridge",
+		"spec in [`docs/spec/mcp.md`]",
 	} {
-		if !strings.Contains(tech, want) {
-			t.Errorf("docs/technical-design.md missing %q", want)
+		if !strings.Contains(mcpDoc, want) {
+			t.Errorf("docs/design/mcp.md missing %q", want)
 		}
 	}
-	changelog := sectionText(tech, "## Change log")
-	for _, want := range []string{
-		"M6-B MCP `/mcp` server, core tools and `mc mcp` stdio bridge built (#163, closes #163; refs #160 and #128, no closing keywords for them)",
-		"github.com/modelcontextprotocol/go-sdk v1.3.1",
-		"fresh security review pass pending",
-		"list_prs` follows the existing `listPRs` fields",
-	} {
-		if !strings.Contains(changelog, want) {
-			t.Errorf("docs/technical-design.md change log missing %q", want)
-		}
+	if !strings.Contains(readDesign(t, "stack.md"), "the MCP Go SDK `v1.3.1` (MIT)") {
+		t.Error("docs/design/stack.md missing the pinned MCP Go SDK")
 	}
-	if strings.Contains(changelog, "TESTCOUNT") {
-		t.Error("change log still has the test-count placeholder")
+	if !strings.Contains(readDesign(t, "README.md"), "| M6 | Alerts and MCP | an agent fixes a doctor finding through MCP, and its settings change waits for a key | In progress |") {
+		t.Error("docs/design/README.md M6 milestone row changed")
 	}
 
 	apiDoc := readRepoFile(t, filepath.Join("docs", "spec", "api.md"))
@@ -241,28 +219,16 @@ func TestS_160_8_M6CDocsAndGuardChecks(t *testing.T) {
 			t.Errorf("docs/spec/api.md missing %q", want)
 		}
 	}
-	tech := readRepoFile(t, "docs/technical-design.md")
+	mcpDoc := readDesign(t, "mcp.md")
 	for _, want := range []string{
-		"Built in #164 (doctor through API and MCP)",
-		"M6-C MCP `explain_hold` + `run_doctor`, matching API ops and M6 done scenario built (#164, closes #164; refs #160 and #128, no closing keywords for them)",
-		"`explainHold`", "`runDoctor`", "30 operations, 30 backed",
-		"fresh security review pending",
-		"MCP explain/doctor hardening follow-ups from PR #175 review 6489353910 (#176, closes #176; refs #175, #164, #160",
+		"`explainHold`", "`runDoctor`",
 	} {
-		if !strings.Contains(tech, want) {
-			t.Errorf("docs/technical-design.md missing %q", want)
+		if !strings.Contains(mcpDoc, want) {
+			t.Errorf("docs/design/mcp.md missing %q", want)
 		}
 	}
-	if strings.Contains(tech, "`explain_hold` and `run_doctor` with their additive API operations are\n  M6-C.") {
-		t.Error("docs/technical-design.md still says M6-C is future work")
-	}
-	changelog := sectionText(tech, "## Change log")
-	if strings.Index(changelog, "M6-C MCP `explain_hold` + `run_doctor`") > strings.Index(changelog, "M6-B MCP `/mcp` server") {
-		t.Error("change log #164 row is not newest-first")
-	}
-	if strings.Index(changelog, "MCP explain/doctor hardening follow-ups from PR #175 review 6489353910 (#176") >
-		strings.Index(changelog, "MCP hardening follow-ups from PR #172 review (#174") {
-		t.Error("change log #176 row is not newest-first before #174")
+	if strings.Contains(allDesign(t), "`explain_hold` and `run_doctor` with their additive API operations are\n  M6-C.") {
+		t.Error("docs/design still says M6-C is future work")
 	}
 	openAPI := readRepoFile(t, filepath.Join("api", "openapi.yaml"))
 	for _, want := range []string{

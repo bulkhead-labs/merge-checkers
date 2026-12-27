@@ -19,7 +19,7 @@
 #               Mounts only secrets/mirror.sops.yaml and its 0600 age identity
 #               (never mirror-read.sops.yaml, model keys or GitHub keys).
 #
-# Network rules (docs/technical-design.md Deployment -> Network rules):
+# Network rules (docs/design/mirror.md Network and containers):
 #   - every network is internal: true except the existing Caddy ingress and
 #     egress edges; here both mirror-internal and mirror-e2e-internal are
 #     internal: true;
