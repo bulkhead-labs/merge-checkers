@@ -83,10 +83,13 @@ exists, when `make check` passes locally; before that exists, on the review
 alone), the review passes and no blocking label applies. A draft PR is never
 merged: mark it ready first so CI runs once on the final head. A skipped run
 is not green: GitHub reports a job skipped by its `if:` guard as success, so
-the draft-guarded jobs are named `check-draft-skipped` and `e2e-draft-skipped`
-on a draft run and only a real non-draft run, a push to `main` or a manual run
-reports `check` or `e2e`. The `main` ruleset requires the `check` job, so a
-draft head has no successful `check` and stays blocked; merge only when the
+the draft-guarded jobs carry a conditional name
+(`${{ github.event.pull_request.draft == true && 'check-draft-skipped' || 'check' }}`
+and the same with `e2e-draft-skipped` / `e2e`), which GitHub does not evaluate
+for a skipped job: a draft run reports some other name and never `check` or
+`e2e`, and only a real non-draft run, a push to `main` or a manual run reports
+`check` or `e2e`. The `main` ruleset requires the `check` job, so a draft head
+has no successful `check` and stays blocked; merge only when the
 `check` run (and `e2e`, where its path filter matches) on the exact head has
 conclusion `success`, never a skipped, missing, pending, cancelled or red run.
 A PR labelled `needs-abdul` waits for Abdul. The branch is deleted on merge.

@@ -109,8 +109,11 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   job as success, which would satisfy the required `check` context on an
   untested head, so the jobs carry a conditional name
   (`${{ github.event.pull_request.draft == true && 'check-draft-skipped' || 'check' }}`
-  and `e2e-draft-skipped` / `e2e`): only a real non-draft run, a push to
-  `main` or a manual run reports `check` or `e2e`. Mark ready with
+  for `check`, and the same with `e2e-draft-skipped` / `e2e` for `e2e`):
+  GitHub does not evaluate the conditional name for a skipped job, so a draft
+  run reports a different name and never `check` or `e2e`; only a real
+  non-draft run, a push to `main` or a manual run reports `check` or `e2e`.
+  Mark ready with
   `gh pr ready` only when the code is final, local `make check`/`make build`
   pass and review is ready, which runs CI once on that head; return to draft
   with `gh pr ready --undo` for fix rounds; merge only when the `check` run
