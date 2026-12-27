@@ -798,8 +798,11 @@ existing `blobs` store and references its digest in `run.recorded.output`:
   invariants above. `raw_text` keeps the original model text including
   `<think>` blocks; `reasoning_text` keeps extracted think/reasoning content;
   parsing sees only reasoning-stripped text. No keys, request bodies or PR
-  content copies are stored in the record. `getPRContent` displays the record
-  as generic raw run output (not decoded as path-rule findings) with its
+  content copies are stored in the record. `getPRContent` decodes the record
+  into model findings (`kind: "model"`) when its outcome matches the recorded
+  run outcome, and otherwise keeps an empty findings list with the raw output
+  and 200; `explainHold?detail=true` and MCP stay path-rule only. The record is
+  still returned as raw output with its
   existing 64 KiB cap; decision read endpoints keep provider/model/cost/
   tokens metadata unchanged.
 

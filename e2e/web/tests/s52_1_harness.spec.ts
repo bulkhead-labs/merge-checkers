@@ -156,6 +156,8 @@ test("S-52-1 Playwright harness loads the real stack UI with security headers", 
       owner: "acme",
       repo: "storefront",
       number: 7,
+      title: "Update storefront workflow",
+      passes: false,
       decision: {
         decision_id: "d".repeat(64),
         head_sha: "1".repeat(40),

@@ -1192,9 +1192,15 @@ paths.
   cap), each run output at 64 KiB, and findings at 200 entries, with the
   corresponding `*_truncated` flag; invalid UTF-8 in diff/output is replaced
   with U+FFFD for display. Run output that strictly decodes as a path-rule
-  result populates typed `findings`; any other output (or a decode mismatch)
-  keeps the raw `output` text with an empty findings list as the generic
-  fallback. `runs` is empty when the PR has no decision yet. No new tables,
+  result populates typed `findings`. Otherwise, when the output strictly
+  decodes as a canonical `llm-run-output-v1` record with a verdict and an
+  outcome equal to the recorded run outcome, its verdict findings populate
+  `findings` with `check` set to the run check, `kind: "model"`, `path`,
+  `line` and `message` set and the other strings empty. Any other output,
+  outcome mismatch, malformed record or oversized output keeps the raw
+  `output` text with an empty findings list and still returns 200; findings
+  are capped at 200 per run with `findings_truncated`. `explainHold` with
+  `detail=true` remains path-rule only. `runs` is empty when the PR has no decision yet. No new tables,
   events or migrations are added; `httpapi.Options.Blobs` defaults to `pgblob`
   over the server pool and `mc serve` passes its existing blob store.
 - `x-mc-error-codes`: `unauthenticated`, `insufficient_scope`,

@@ -2,7 +2,7 @@ import { expect, test } from "playwright/test";
 import type { Page } from "playwright";
 import path from "node:path";
 
-import { enrollKey, newHuman, preflightUI, appOrigin } from "./support/ui";
+import { enrollKey, newHuman, preflightUI, appOrigin, signInOnPath } from "./support/ui";
 import { restartPlay, waitPlayField } from "./support/control";
 
 test.setTimeout(240_000);
@@ -29,15 +29,9 @@ test("S-123-3 mc play click-through with real UI and virtual authenticator", asy
     const proposalURLAfterResume = await waitPlayField("proposal_url");
     expect(new URL(proposalURLAfterResume).pathname).toBe(new URL(proposalURL).pathname);
 
-    await page.goto(proposalURL, { waitUntil: "domcontentloaded" });
-    const signIn = page.getByTestId("sign-in-button");
-    if (await signIn.isVisible().catch(() => false)) {
-      await signIn.click();
-      await expect(page.getByTestId("signed-in-user")).toContainText("alice", {
-        timeout: 15_000,
-      });
-      expect(new URL(page.url()).pathname).toBe(new URL(proposalURL).pathname);
-    }
+    // Nobody is signed in yet here, so the shared sign-in helper can wait for
+    // the button and click it (#252).
+    await signInOnPath(alice, new URL(proposalURL).pathname, "alice");
     await expect(page.getByTestId("proposal")).toBeVisible({ timeout: 15_000 });
     const digest = await page.getByTestId("proposal-digest").innerText();
     expect(digest).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -107,11 +101,15 @@ test("S-123-3 mc play click-through with real UI and virtual authenticator", asy
     await expect(page.getByTestId("pr-detail")).toContainText("approved");
     await screenshot(page, "06-clean-pr-approved.png");
 
-    // Holds still lists PR #1's held (released) decision and not the approved
-    // clean PR #2.
+    // PR #1 was released, so it left Needs release (/holds); All (/prs) shows
+    // it as Released, and the approved clean PR #2 is not on /holds either.
     await page.goto(appOrigin() + "/holds", { waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("holds-table")).toContainText("#1", { timeout: 15_000 });
-    await expect(page.getByTestId("holds-table")).not.toContainText("#2");
+    await expect(page.getByTestId("holds")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("holds-table")).toHaveCount(0);
+    await page.goto(appOrigin() + "/prs", { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("prs-table")).toContainText("#1", { timeout: 15_000 });
+    await expect(page.getByTestId("prs-table")).toContainText("released");
+    await expect(page.getByTestId("prs-table")).toContainText("#2");
 
     // mc play observes the release, decision flip and signer success, then
     // prints its ready line and stays running.

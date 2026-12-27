@@ -186,8 +186,8 @@ What it seeds through the real product paths:
 
 The click-through: open the setup link and enroll; open the proposal
 `approve_url` and approve it; open My keys, Holds and PR detail for PR #1; start or
-open the release request and approve it; reload Holds to see PR #1 released and
-open PR #2 from its URL to see it approved. Progress lines appear in the
+open the release request and approve it; see PR #1 leave Holds and show as
+released in All (`/prs`) and open PR #2 from its URL to see it approved. Progress lines appear in the
 terminal as events are recorded, and `mc play` stays running until Ctrl-C.
 
 ### Passkeys: normal browser vs Chromium virtual authenticator

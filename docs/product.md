@@ -320,9 +320,9 @@ repo public instead is the person's own choice, and it can't be undone.
 | Sign-in | Discoverable passkey or hardware-key sign-in; no password or API token in the browser |
 | Enroll | One-time invite: link GitHub, create a key, enrollment-delay note; "Join acme" for ordinary invites (also after the GitHub redirect), and a clear refusal when a synced key isn't accepted |
 | My keys | Your enrolled keys with status, key type, algorithm, AAGUID, sign count, enrolled, usable-after and revoked times |
-| PRs | Every open PR with its decision and each check's verdict |
-| PR detail | Each check's reasoning, evidence tied to diff lines, the model, the cost, the policy version |
-| Holds | Held PRs, release history with who and why, merge freeze (v0.2) |
+| Pull requests | One nav item with Needs release (/holds) and All (/prs) tabs; each row shows the title, state, reason in words and Review and release when it needs a release; live updates; no open/closed filter yet |
+| PR detail | Title and status; one sentence what happened or is needed; why it's held with findings marked on diff lines; release panel with viewer-aware state; passing checks; history; live updates; technical details closed |
+| Holds | Every held or pending PR that needs a release, newest first; released PRs leave it; release history with who and why and merge freeze (v0.2) |
 | Release confirmation | Exact signed action fields, digest, display text, quorum, approvals; sign with a fresh assertion |
 | Proposal approval | What changes in plain language (loosening and new-destination callouts, full old and new prompts, rule fields, class weights and shortened values, including newly added checks, and full old/new policies whenever rule changes or any omitted change need them), the plain starter summary only for an exact starter change signed by its one approver, then the exact signed action fields, digest, display text, quorum, approvals and delay; sign with a fresh assertion. The diff informs and never blocks approval; nothing waits by default |
 | Policy | Checks, prompts, models, weights, change classes, clocks; edits become key-approved proposals |
