@@ -2,8 +2,10 @@ package repotest
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -240,6 +242,95 @@ func TestS_235_8_ChangeLogOrderGuard(t *testing.T) {
 				t.Fatalf("validateChangeLogOrder = %v, want nil", err)
 			}
 		})
+	}
+}
+
+// TestS_235_8_AllQueriesExercisedBySeparationTests keeps the Data model
+// status claim "tenant separation tests (#235) exercise every db/queries
+// statement" honest when a later PR adds a statement: every query in
+// db/queries must be called by an S-235 test directly, or listed below with
+// the production helper that exercises it in an S-235 test.
+func TestS_235_8_AllQueriesExercisedBySeparationTests(t *testing.T) {
+	root := repoRoot(t)
+	entries, err := os.ReadDir(filepath.Join(root, "db", "queries"))
+	if err != nil {
+		t.Fatalf("read db/queries: %v", err)
+	}
+	nameRE := regexp.MustCompile(`(?m)^-- name:\s+([A-Za-z0-9_]+)`)
+	statements := map[string]string{}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(root, "db", "queries", entry.Name()))
+		if err != nil {
+			t.Fatalf("read db/queries/%s: %v", entry.Name(), err)
+		}
+		for _, m := range nameRE.FindAllStringSubmatch(string(data), -1) {
+			statements[m[1]] = entry.Name()
+		}
+	}
+	if len(statements) == 0 {
+		t.Fatal("db/queries has no named statements")
+	}
+
+	// Indirectly exercised statements and the helper path an S-235 test runs.
+	indirect := map[string]string{
+		"InsertEvent":               "events.Log.Append (s235Append and all event/HTTP suites)",
+		"PutBlob":                   "pgblob.Service.Put in TestS_235_6_PgblobSeparatesOrgs",
+		"GetBlob":                   "pgblob.Service.Get/GetTx in TestS_235_6_PgblobSeparatesOrgs",
+		"InsertAPIToken":            "tokenadmin.Admin.Issue in TestS_235_7_TokenAdminOrgScoped",
+		"OrgHasPeopleOrCredentials": "enroll.Bootstrap in TestS_235_8_EnrollSeparatesOrgsAndRefusesCrossOrgCredential",
+	}
+
+	var testSources strings.Builder
+	for _, top := range []string{"internal", "e2e"} {
+		err := filepath.WalkDir(filepath.Join(root, top), func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				if d.Name() == "node_modules" || d.Name() == ".git" || d.Name() == "test-results" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.Name() != "s235_test.go" {
+				return nil
+			}
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			if rel == filepath.Join("internal", "repotest", "s235_test.go") {
+				return nil
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			testSources.Write(data)
+			testSources.WriteString("\n")
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("scan %s for s235_test.go: %v", top, err)
+		}
+	}
+	direct := testSources.String()
+	for name, file := range statements {
+		if strings.Contains(direct, "."+name+"(") {
+			continue
+		}
+		if _, ok := indirect[name]; ok {
+			continue
+		}
+		t.Errorf("db/queries/%s statement %s is not exercised by any S-235 test (add a two-org case or narrow the docs claim)", file, name)
+	}
+	for name, helper := range indirect {
+		if _, ok := statements[name]; !ok {
+			t.Errorf("indirect S-235 coverage entry %s (%s) is not a db/queries statement anymore", name, helper)
+		}
 	}
 }
 

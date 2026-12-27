@@ -629,6 +629,167 @@ func TestS_235_2_StoreKeysAndEnrollOrgScoped(t *testing.T) {
 	}
 }
 
+func TestS_235_2_StoreRosterAndRepoIdentitiesOrgScoped(t *testing.T) {
+	ctx, _, app := s235Pool(t)
+	q := queries.New(app)
+	at := s235Base
+
+	// persons removal: same person_id in both orgs; MarkPersonRemoved only
+	// touches the named org and only while the person is still active.
+	sharedPerson := "per_" + strings.Repeat("6", 32)
+	for _, tc := range []struct{ org, role string }{{"acme", "admin"}, {"beta", "member"}} {
+		if err := q.InsertPerson(ctx, queries.InsertPersonParams{
+			OrgID: tc.org, PersonID: sharedPerson, Roles: []string{tc.role}, AddedSeq: 1, AddedAt: at,
+		}); err != nil {
+			t.Fatalf("InsertPerson %s: %v", tc.org, err)
+		}
+	}
+	if n, err := q.MarkPersonRemoved(ctx, queries.MarkPersonRemovedParams{
+		OrgID: "acme", PersonID: sharedPerson,
+		RemovedSeq: pgtype.Int8{Int64: 3, Valid: true},
+		RemovedAt:  pgtype.Timestamptz{Time: at.Add(time.Minute), Valid: true},
+	}); err != nil || n != 1 {
+		t.Fatalf("MarkPersonRemoved acme = %d err=%v, want 1", n, err)
+	}
+	removedA, err := q.GetPerson(ctx, queries.GetPersonParams{OrgID: "acme", PersonID: sharedPerson})
+	if err != nil || !removedA.RemovedSeq.Valid || removedA.RemovedSeq.Int64 != 3 ||
+		!removedA.RemovedAt.Valid || !removedA.RemovedAt.Time.Equal(at.Add(time.Minute)) {
+		t.Errorf("GetPerson acme removed = %+v err=%v", removedA, err)
+	}
+	activeB, err := q.GetPerson(ctx, queries.GetPersonParams{OrgID: "beta", PersonID: sharedPerson})
+	if err != nil || activeB.RemovedSeq.Valid || activeB.RemovedAt.Valid {
+		t.Errorf("MarkPersonRemoved acme affected beta: %+v err=%v", activeB, err)
+	}
+	if n, err := q.MarkPersonRemoved(ctx, queries.MarkPersonRemovedParams{
+		OrgID: "acme", PersonID: sharedPerson,
+		RemovedSeq: pgtype.Int8{Int64: 9, Valid: true},
+		RemovedAt:  pgtype.Timestamptz{Time: at.Add(9 * time.Minute), Valid: true},
+	}); err != nil || n != 0 {
+		t.Errorf("MarkPersonRemoved acme second call = %d err=%v, want 0", n, err)
+	}
+	if n, err := q.MarkPersonRemoved(ctx, queries.MarkPersonRemovedParams{
+		OrgID: "beta", PersonID: sharedPerson,
+		RemovedSeq: pgtype.Int8{Int64: 4, Valid: true},
+		RemovedAt:  pgtype.Timestamptz{Time: at.Add(2 * time.Minute), Valid: true},
+	}); err != nil || n != 1 {
+		t.Fatalf("MarkPersonRemoved beta = %d err=%v, want 1", n, err)
+	}
+	removedA, err = q.GetPerson(ctx, queries.GetPersonParams{OrgID: "acme", PersonID: sharedPerson})
+	if err != nil || !removedA.RemovedSeq.Valid || removedA.RemovedSeq.Int64 != 3 ||
+		!removedA.RemovedAt.Valid || !removedA.RemovedAt.Time.Equal(at.Add(time.Minute)) {
+		t.Errorf("MarkPersonRemoved beta changed acme: %+v err=%v", removedA, err)
+	}
+	removedB, err := q.GetPerson(ctx, queries.GetPersonParams{OrgID: "beta", PersonID: sharedPerson})
+	if err != nil || !removedB.RemovedSeq.Valid || removedB.RemovedSeq.Int64 != 4 ||
+		!removedB.RemovedAt.Valid || !removedB.RemovedAt.Time.Equal(at.Add(2*time.Minute)) {
+		t.Errorf("GetPerson beta removed = %+v err=%v", removedB, err)
+	}
+
+	// person_access: same org/person/seq primary key in both orgs with
+	// different proposal/authority/access data; ListPersonAccessForOrg
+	// returns only the asked org's rows in (person_id, seq) order.
+	sharedProposal := "prp_" + strings.Repeat("6", 32)
+	accessA := []byte(`{"scope":"acme"}`)
+	accessB := []byte(`{"scope":"beta"}`)
+	accessB2 := []byte(`{"scope":"beta-2"}`)
+	for _, tc := range []struct {
+		org, permission string
+		seq, prev, auth int64
+		access          []byte
+	}{
+		{"acme", "people.propose", 1, 0, 1, accessA},
+		{"beta", "policy.propose", 1, 0, 1, accessB},
+		{"beta", "people.propose", 2, 1, 2, accessB2},
+	} {
+		if err := q.InsertPersonAccess(ctx, queries.InsertPersonAccessParams{
+			OrgID: tc.org, PersonID: sharedPerson, Seq: tc.seq, PreviousSeq: tc.prev,
+			ProposalID: sharedProposal, AuthorityPermission: tc.permission,
+			AuthoritySeq: tc.auth, Access: tc.access, At: at,
+		}); err != nil {
+			t.Fatalf("InsertPersonAccess %s seq %d: %v", tc.org, tc.seq, err)
+		}
+	}
+	listA, err := q.ListPersonAccessForOrg(ctx, "acme")
+	if err != nil || len(listA) != 1 {
+		t.Fatalf("ListPersonAccessForOrg acme = %+v err=%v", listA, err)
+	}
+	rowA := listA[0]
+	if rowA.OrgID != "acme" || rowA.PersonID != sharedPerson || rowA.Seq != 1 ||
+		rowA.PreviousSeq != 0 || rowA.ProposalID != sharedProposal ||
+		rowA.AuthorityPermission != "people.propose" || rowA.AuthoritySeq != 1 ||
+		!bytes.Equal(rowA.Access, accessA) || !rowA.At.Equal(at) {
+		t.Errorf("ListPersonAccessForOrg acme row = %+v", rowA)
+	}
+	listB, err := q.ListPersonAccessForOrg(ctx, "beta")
+	if err != nil || len(listB) != 2 {
+		t.Fatalf("ListPersonAccessForOrg beta = %+v err=%v", listB, err)
+	}
+	for i, want := range []struct {
+		seq, prev, auth int64
+		permission      string
+		access          []byte
+	}{
+		{1, 0, 1, "policy.propose", accessB},
+		{2, 1, 2, "people.propose", accessB2},
+	} {
+		row := listB[i]
+		if row.OrgID != "beta" || row.PersonID != sharedPerson || row.Seq != want.seq ||
+			row.PreviousSeq != want.prev || row.ProposalID != sharedProposal ||
+			row.AuthorityPermission != want.permission || row.AuthoritySeq != want.auth ||
+			!bytes.Equal(row.Access, want.access) || !row.At.Equal(at) {
+			t.Errorf("ListPersonAccessForOrg beta row %d = %+v", i, row)
+		}
+	}
+	if empty, err := q.ListPersonAccessForOrg(ctx, "gamma"); err != nil || len(empty) != 0 {
+		t.Errorf("ListPersonAccessForOrg gamma = %+v err=%v, want empty", empty, err)
+	}
+
+	// repo_identities: same repo_id/seq primary key in both orgs with
+	// different names; ListRepoIdentitiesForOrg returns only the asked org's
+	// rows in (seq, repo_id) order.
+	for _, tc := range []struct {
+		org, name string
+		repoID    int64
+		seq       int64
+	}{
+		{"acme", "acme-app", 101, 1},
+		{"beta", "beta-app", 101, 1},
+		{"beta", "beta-other", 202, 2},
+	} {
+		if err := q.InsertRepoIdentity(ctx, queries.InsertRepoIdentityParams{
+			OrgID: tc.org, RepoID: tc.repoID, Name: tc.name, Seq: tc.seq, At: at,
+		}); err != nil {
+			t.Fatalf("InsertRepoIdentity %s repo %d seq %d: %v", tc.org, tc.repoID, tc.seq, err)
+		}
+	}
+	reposA, err := q.ListRepoIdentitiesForOrg(ctx, "acme")
+	if err != nil || len(reposA) != 1 {
+		t.Fatalf("ListRepoIdentitiesForOrg acme = %+v err=%v", reposA, err)
+	}
+	if reposA[0].OrgID != "acme" || reposA[0].RepoID != 101 || reposA[0].Name != "acme-app" ||
+		reposA[0].Seq != 1 || !reposA[0].At.Equal(at) {
+		t.Errorf("ListRepoIdentitiesForOrg acme row = %+v", reposA[0])
+	}
+	reposB, err := q.ListRepoIdentitiesForOrg(ctx, "beta")
+	if err != nil || len(reposB) != 2 {
+		t.Fatalf("ListRepoIdentitiesForOrg beta = %+v err=%v", reposB, err)
+	}
+	for i, want := range []struct {
+		repoID int64
+		name   string
+		seq    int64
+	}{{101, "beta-app", 1}, {202, "beta-other", 2}} {
+		row := reposB[i]
+		if row.OrgID != "beta" || row.RepoID != want.repoID || row.Name != want.name ||
+			row.Seq != want.seq || !row.At.Equal(at) {
+			t.Errorf("ListRepoIdentitiesForOrg beta row %d = %+v", i, row)
+		}
+	}
+	if empty, err := q.ListRepoIdentitiesForOrg(ctx, "gamma"); err != nil || len(empty) != 0 {
+		t.Errorf("ListRepoIdentitiesForOrg gamma = %+v err=%v, want empty", empty, err)
+	}
+}
+
 func TestS_235_3_StoreProposalsAndReleasesOrgScoped(t *testing.T) {
 	ctx, _, app := s235Pool(t)
 	q := queries.New(app)
