@@ -123,8 +123,8 @@ describe("S-59-1 app shell and public/protected routing", () => {
     const html = renderToStaticMarkup(<App initialPath="/keys" initialSession={session} />);
     expect(html).toContain('href="/holds"');
     expect(html).toContain("Pull requests");
-    expect(html).toContain('href="/prs"');
-    expect(html).toContain("All PRs");
+    expect(html).not.toContain("All PRs");
+    expect(html).not.toContain('href="/prs"');
     expect(html).toContain('href="/policy"');
     expect(html).toContain("Policy");
     expect(html).toContain('href="/posture"');

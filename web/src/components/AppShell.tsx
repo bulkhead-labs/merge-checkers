@@ -33,8 +33,13 @@ function isActivePath(currentPath: string | undefined, to: string): boolean {
   if (to === "/policy") {
     return currentPath === "/policy" || currentPath === "/policy/edit";
   }
-  if (to === "/prs") {
-    return currentPath === "/prs" || currentPath.startsWith("/prs/");
+  if (to === "/holds") {
+    return (
+      currentPath === "/holds" ||
+      currentPath === "/prs" ||
+      currentPath.startsWith("/prs/") ||
+      currentPath.startsWith("/release-requests/")
+    );
   }
   return currentPath === to;
 }
@@ -99,26 +104,15 @@ export function AppShell({
         {session && showMenu ? (
           <nav className="app-nav" aria-label="Primary" data-testid={TEST_IDS.appNav}>
             {/* Overview and People links arrive with their screens (V6 and V5). */}
-            <div className="nav-group">
-              <Link
-                to="/holds"
-                className="nav-link"
-                current={isActivePath(currentPath, "/holds")}
-                disabled={navigationLocked}
-                title={lockTitle}
-              >
-                Pull requests
-              </Link>
-              <Link
-                to="/prs"
-                className="nav-link nav-link-sub"
-                current={isActivePath(currentPath, "/prs")}
-                disabled={navigationLocked}
-                title={lockTitle}
-              >
-                All PRs
-              </Link>
-            </div>
+            <Link
+              to="/holds"
+              className="nav-link"
+              current={isActivePath(currentPath, "/holds")}
+              disabled={navigationLocked}
+              title={lockTitle}
+            >
+              Pull requests
+            </Link>
             <Link
               to="/policy"
               current={isActivePath(currentPath, "/policy")}

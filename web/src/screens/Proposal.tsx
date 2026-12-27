@@ -27,6 +27,7 @@ import { StarterSummary } from "../components/StarterSummary";
 import { StatusBadge } from "../components/StatusBadge";
 import { TextBlock } from "../components/TextBlock";
 import { matchStarterChange } from "../policy/setup";
+import { textHasHiddenCharacters } from "../lib/text";
 import { TEST_IDS } from "../testids";
 import { formatTimestamp } from "./Keys";
 import { formatExpiresUnix } from "./ReleaseRequest";
@@ -342,12 +343,7 @@ export function policyValueAtPath(policy: PolicyDocument, path: string): unknown
   return current;
 }
 
-const HIDDEN_CHARACTERS =
-  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\u3164\ufeff\ufe00-\ufe0f\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/u;
-
-export function textHasHiddenCharacters(value: string): boolean {
-  return HIDDEN_CHARACTERS.test(value);
-}
+export { textHasHiddenCharacters } from "../lib/text";
 
 export function formatPolicyFullValue(value: unknown): string | null {
   if (value === undefined) {
