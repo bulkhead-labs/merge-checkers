@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { ApiClient, PRSummary } from "../api/client";
-import { errorMessage, FlowError, loadPRsPage, loadPolicy } from "../auth/flows";
+import {
+  FlowError,
+  gateErrorMessage,
+  loadPRsPage,
+  loadPRsPages,
+  loadPolicy,
+} from "../auth/flows";
+import { LiveStatus } from "../components/LiveStatus";
 import { PRRow } from "../components/PRRow";
 import { PRTabs } from "../components/PRTabs";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { policyKinds, type PolicyKinds } from "../lib/prwords";
+import { useEvents } from "../lib/useEvents";
 import { TEST_IDS } from "../testids";
 import { prDetailPath } from "./Holds";
 
@@ -112,6 +120,7 @@ export function PRsPage({ client, onUnauthorized }: PRsPageProps) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [policy, setPolicy] = useState<PolicyKinds | null>(null);
+  const [loadedPages, setLoadedPages] = useState(1);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -124,12 +133,13 @@ export function PRsPage({ client, onUnauthorized }: PRsPageProps) {
       setItems(page.items);
       setNextCursor(page.nextCursor);
       setPolicy(policyKinds(view));
+      setLoadedPages(1);
     } catch (err) {
       if (err instanceof FlowError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setError(errorMessage(err));
+      setError(gateErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -138,6 +148,28 @@ export function PRsPage({ client, onUnauthorized }: PRsPageProps) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const quietRefresh = useCallback(async () => {
+    try {
+      const [page, view] = await Promise.all([
+        loadPRsPages(client, loadedPages),
+        loadPolicy(client).catch(() => null),
+      ]);
+      setItems(page.items);
+      setNextCursor(page.nextCursor);
+      setPolicy(policyKinds(view));
+    } catch (err) {
+      if (err instanceof FlowError && err.status === 401) {
+        onUnauthorized();
+      }
+    }
+  }, [client, loadedPages, onUnauthorized]);
+
+  const liveStatus = useEvents({
+    client,
+    eventTypes: ["decision.*", "verdict.recorded", "release.recorded", "policy.version", "pr.input"],
+    onRefresh: quietRefresh,
+  });
 
   const loadMore = useCallback(async () => {
     if (!nextCursor || loadingMore) {
@@ -149,12 +181,13 @@ export function PRsPage({ client, onUnauthorized }: PRsPageProps) {
       const page = await loadPRsPage(client, nextCursor);
       setItems((prev) => (prev ? [...prev, ...page.items] : page.items));
       setNextCursor(page.nextCursor);
+      setLoadedPages((prev) => prev + 1);
     } catch (err) {
       if (err instanceof FlowError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setError(errorMessage(err));
+      setError(gateErrorMessage(err));
     } finally {
       setLoadingMore(false);
     }
@@ -168,6 +201,7 @@ export function PRsPage({ client, onUnauthorized }: PRsPageProps) {
       loadingMore={loadingMore}
       error={error}
       policy={policy}
+      liveSlot={<LiveStatus status={liveStatus} />}
       onLoadMore={() => void loadMore()}
       onRefresh={() => void load()}
     />

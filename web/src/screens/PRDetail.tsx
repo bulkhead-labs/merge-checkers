@@ -3,8 +3,11 @@ import type { ApiClient, DecisionRun, ExplainHold, PRContent, PRDetail } from ".
 import {
   errorMessage,
   FlowError,
+  gateErrorMessage,
   loadExplain,
   loadPeopleNames,
+  loadPRContent,
+  loadPRDetail,
   loadPRDetailContent,
   releaseStartPath,
   startReleaseRequest,
@@ -12,12 +15,14 @@ import {
 import { CheckContext } from "../components/CheckContext";
 import { Details } from "../components/Details";
 import { DiffView } from "../components/DiffView";
+import { LiveStatus } from "../components/LiveStatus";
 import { FieldList } from "../components/FieldList";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { ReleasePanel } from "../components/ReleasePanel";
 import { StatusBadge } from "../components/StatusBadge";
 import { TextBlock } from "../components/TextBlock";
 import { parseDiff, placeFindings } from "../lib/diff";
+import { useEvents } from "../lib/useEvents";
 import { checkKindLabel, prBadgeStatus, prSummarySentence } from "../lib/prwords";
 import { TEST_IDS } from "../testids";
 import { shortSha } from "./Holds";
@@ -55,6 +60,7 @@ export interface PRDetailScreenProps {
   releaseBusy?: boolean;
   releaseError?: string | null;
   releaseNotice?: string | null;
+  changedNotice?: string | null;
   onStartRelease?: () => void;
   onRefresh?: () => void;
   liveSlot?: ReactNode;
@@ -85,6 +91,7 @@ export function PRDetailScreen({
   releaseBusy = false,
   releaseError = null,
   releaseNotice = null,
+  changedNotice = null,
   onStartRelease,
   onRefresh,
   liveSlot,
@@ -130,6 +137,11 @@ export function PRDetailScreen({
         </div>
       </div>
 
+      {changedNotice ? (
+        <div className="warning-banner" role="status" data-testid="pr-changed-notice">
+          {changedNotice}
+        </div>
+      ) : null}
       {view.kind === "loading" ? (
         <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
           Loading pull request…
@@ -615,9 +627,11 @@ export function PRDetailPage({
   const [view, setView] = useState<PRDetailView>({ kind: "loading" });
   const [releaseBusy, setReleaseBusy] = useState(false);
   const [releaseError, setReleaseError] = useState<string | null>(null);
+  const [changedNotice, setChangedNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setView({ kind: "loading" });
+    setChangedNotice(null);
     try {
       const [result, explain, names] = await Promise.all([
         loadPRDetailContent(client, { owner, repo, number }),
@@ -636,13 +650,81 @@ export function PRDetailPage({
         onUnauthorized();
         return;
       }
-      setView({ kind: "error", message: errorMessage(error) });
+      setView({ kind: "error", message: gateErrorMessage(error) });
     }
   }, [client, owner, repo, number, onUnauthorized]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const quietRefresh = useCallback(async () => {
+    if (view.kind !== "loaded") {
+      return;
+    }
+    const previous = view;
+    try {
+      const [detail, explain, names] = await Promise.all([
+        loadPRDetail(client, { owner, repo, number }),
+        loadExplain(client, { owner, repo, number }).catch(() => null),
+        loadPeopleNames(client).catch(() => null),
+      ]);
+      const signature = (value: PRDetail) =>
+        JSON.stringify({
+          input: value.input?.input_hash ?? null,
+          decision: value.decision?.decision_id ?? null,
+          verdicts: (value.decision?.verdicts ?? []).map((verdict) => ({
+            check: verdict.check,
+            kind: verdict.kind,
+            seq: verdict.seq,
+            run: verdict.run?.run_id ?? null,
+          })),
+          current: value.current,
+        });
+      let content = previous.content;
+      if (signature(previous.detail) !== signature(detail)) {
+        try {
+          content = await loadPRContent(client, { owner, repo, number });
+        } catch (error) {
+          if (error instanceof FlowError && error.status === 401) {
+            onUnauthorized();
+            return;
+          }
+          // Keep the old content if loading the new content failed.
+          content = previous.content;
+        }
+      }
+      const previousDecision = previous.detail.decision?.decision_id;
+      const nextDecision = detail.decision?.decision_id;
+      if (previousDecision && nextDecision && previousDecision !== nextDecision && detail.decision) {
+        setChangedNotice(
+          `This pull request changed while you were reading. You're now looking at commit ${shortSha(detail.decision.head_sha)}.`,
+        );
+      }
+      setView({ kind: "loaded", detail, content, explain, names });
+    } catch (error) {
+      if (error instanceof FlowError && error.status === 401) {
+        onUnauthorized();
+      }
+      // Keep the old view when a quiet refresh fails.
+    }
+  }, [view, client, owner, repo, number, onUnauthorized]);
+
+  const liveStatus = useEvents({
+    client,
+    eventTypes: [
+      "decision.*",
+      "verdict.recorded",
+      "release.recorded",
+      "policy.version",
+      "pr.input",
+      "pr.snapshot",
+      "run.recorded",
+      "release.requested",
+      "signer.settled",
+    ],
+    onRefresh: quietRefresh,
+  });
 
   const onStartRelease = useCallback(async () => {
     if (view.kind !== "loaded" || !view.detail.decision || releaseBusy) {
@@ -676,8 +758,10 @@ export function PRDetailPage({
       view={view}
       releaseBusy={releaseBusy}
       releaseError={releaseError}
+      changedNotice={changedNotice}
       onStartRelease={() => void onStartRelease()}
       onRefresh={() => void load()}
+      liveSlot={<LiveStatus status={liveStatus} />}
     />
   );
 }

@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { ApiClient, PRSummary } from "../api/client";
-import { errorMessage, FlowError, loadHoldsPage, loadPolicy } from "../auth/flows";
+import {
+  FlowError,
+  gateErrorMessage,
+  loadHoldsPage,
+  loadHoldsPages,
+  loadPolicy,
+} from "../auth/flows";
+import { LiveStatus } from "../components/LiveStatus";
 import { PRRow } from "../components/PRRow";
 import { PRTabs } from "../components/PRTabs";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { policyKinds, type PolicyKinds } from "../lib/prwords";
+import { useEvents } from "../lib/useEvents";
 import { TEST_IDS } from "../testids";
 
 export function shortSha(sha: string): string {
@@ -127,6 +135,7 @@ export function HoldsPage({ client, onUnauthorized }: HoldsPageProps) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [policy, setPolicy] = useState<PolicyKinds | null>(null);
+  const [loadedPages, setLoadedPages] = useState(1);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -139,12 +148,13 @@ export function HoldsPage({ client, onUnauthorized }: HoldsPageProps) {
       setItems(page.items);
       setNextCursor(page.nextCursor);
       setPolicy(policyKinds(view));
+      setLoadedPages(1);
     } catch (err) {
       if (err instanceof FlowError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setError(errorMessage(err));
+      setError(gateErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -153,6 +163,29 @@ export function HoldsPage({ client, onUnauthorized }: HoldsPageProps) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const quietRefresh = useCallback(async () => {
+    try {
+      const [page, view] = await Promise.all([
+        loadHoldsPages(client, loadedPages),
+        loadPolicy(client).catch(() => null),
+      ]);
+      setItems(page.items);
+      setNextCursor(page.nextCursor);
+      setPolicy(policyKinds(view));
+    } catch (err) {
+      if (err instanceof FlowError && err.status === 401) {
+        onUnauthorized();
+      }
+      // Keep the old data on a quiet refresh failure.
+    }
+  }, [client, loadedPages, onUnauthorized]);
+
+  const liveStatus = useEvents({
+    client,
+    eventTypes: ["decision.*", "verdict.recorded", "release.recorded", "policy.version", "pr.input"],
+    onRefresh: quietRefresh,
+  });
 
   const loadMore = useCallback(async () => {
     if (!nextCursor || loadingMore) {
@@ -164,12 +197,13 @@ export function HoldsPage({ client, onUnauthorized }: HoldsPageProps) {
       const page = await loadHoldsPage(client, nextCursor);
       setItems((prev) => (prev ? [...prev, ...page.items] : page.items));
       setNextCursor(page.nextCursor);
+      setLoadedPages((prev) => prev + 1);
     } catch (err) {
       if (err instanceof FlowError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setError(errorMessage(err));
+      setError(gateErrorMessage(err));
     } finally {
       setLoadingMore(false);
     }
@@ -183,6 +217,7 @@ export function HoldsPage({ client, onUnauthorized }: HoldsPageProps) {
       loadingMore={loadingMore}
       error={error}
       policy={policy}
+      liveSlot={<LiveStatus status={liveStatus} />}
       onLoadMore={() => void loadMore()}
       onRefresh={() => void load()}
     />
