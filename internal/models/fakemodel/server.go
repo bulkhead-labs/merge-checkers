@@ -118,10 +118,38 @@ func cloneHeader(h http.Header) http.Header {
 	return out
 }
 
+// matchResponse returns the first match entry whose Contains appears in the
+// decoded system or user message text, without touching the queue.
+func (s *Server) matchResponse(rec RequestRecord) (ResponseSpec, bool) {
+	if len(s.script.Match) == 0 {
+		return ResponseSpec{}, false
+	}
+	texts := make([]string, 0, len(rec.Messages)+1)
+	if rec.System != "" {
+		texts = append(texts, rec.System)
+	}
+	for _, m := range rec.Messages {
+		if m.Role == "system" || m.Role == "user" {
+			texts = append(texts, m.Content)
+		}
+	}
+	for _, entry := range s.script.Match {
+		for _, text := range texts {
+			if strings.Contains(text, entry.Contains) {
+				return entry.Response, true
+			}
+		}
+	}
+	return ResponseSpec{}, false
+}
+
 func (s *Server) take(rec RequestRecord) (spec ResponseSpec, exhausted bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reqs = append(s.reqs, cloneRecord(rec))
+	if matched, ok := s.matchResponse(rec); ok {
+		return matched, false
+	}
 	if len(s.script.Queue) == 0 {
 		return *s.script.Default, false
 	}

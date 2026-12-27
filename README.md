@@ -159,11 +159,13 @@ needed at runtime.
 
 What it seeds through the real product paths:
 
-- ghfake org `local`, users `alice` (owner) and `bob` (write), private repo
-  `local/app`, the dev App installation, a `checks:read` observer App, an
-  initial `README.md` on `main` pushed as bob, and the required
-  `merge-checkers/main` ruleset for exact `refs/heads/main` pinned to the dev
-  App id with an empty bypass list.
+- ghfake org `acme`, users `alice` (owner), `bob` (write) and `carol` (write)
+  (a GitHub user for now and not a gate person), private repo `acme/storefront`
+  with a small storefront codebase (README, package.json, server, cart, auth
+  and CI/deploy workflows) on `main` pushed as bob, the dev App installation,
+  a `checks:read` observer App and the required `merge-checkers/main` ruleset
+  for exact `refs/heads/main` pinned to the dev App id with an empty bypass
+  list.
 - A one-time bootstrap invite, issued as a setup code and link for alice
   (shown once, expires after 15 minutes; the link fills in the code and removes
   it from the address bar). Open the link (`http://localhost:<port>`, not
@@ -172,23 +174,37 @@ What it seeds through the real product paths:
 - After enrollment, `mc play` creates a setup policy proposal from the latest
   verified `policy.version`: required checks `ci-workflow-edits` and
   `first-check` using the production prompt on the loopback dev fake model
-  (scripted default `pass` verdict, not a real model; script
-  `.mc/play/play-model-script.json`, mode 0600), repo `local/app`, privileged
-  path `.github/workflows`, release 1 approver alice, delays 0. It prints the
-  proposal `approve_url` and waits for you
-  to approve it with a fresh signature; it never approves for you.
-- After the policy applies, it pushes and opens two PRs as bob: PR #1 edits
-  `.github/workflows/ci.yml` and is held (`ci-workflow-edits` deny,
-  `first-check` pass, signer failure); PR #2 edits `README.md` and is approved
-  with both checks passing (signer success, left open and mergeable). It then
-  prints a release request `approve_url` for PR #1's held decision; sign it in
-  the UI and the decision passes and the signer posts success.
+  (scripted default `pass` verdict that passes everything except the login PR,
+  not a real model; script `.mc/play/play-model-script.json`, mode 0600), repo
+  `acme/storefront`, privileged path `.github/workflows`, release 1 approver
+  alice, delays 0. It prints the proposal `approve_url` and waits for you
+  to approve it with a fresh signature; it never approves for you. Approve the
+  setup policy from the link printed in the terminal, not from a setup page.
+- After the policy applies, it pushes and opens three PRs as bob: PR #1 "Cache
+  npm packages in CI" edits `.github/workflows/ci.yml` and is held
+  (`ci-workflow-edits` deny, `first-check` pass, signer failure); PR #2
+  "Explain how to run the store locally" edits `README.md` and is approved
+  with both checks passing (signer success, left open and mergeable); PR #3
+  "Speed up login" edits `src/auth/login.ts` and is held by `first-check`,
+  whose finding points at the line that skips the password check. Bob tries
+  to merge PR #1 while it is held and GitHub refuses (HTTP 405). The contents
+  of a fourth PR ("Deploy every night") are ready for the later browser flow,
+  where bob opens it and carol releases it; it is not opened yet. It then
+  prints a release request `approve_url` for PR #1's held
+  decision; sign it in the UI, the decision passes and the signer posts
+  success, `mc play` merges PR #1 (HTTP 200) and rechecks PR #2 and PR #3
+  against the new `main`.
 
 The click-through: open the setup link and enroll; open the proposal
-`approve_url` and approve it; open My keys, Holds and PR detail for PR #1; start or
-open the release request and approve it; see PR #1 leave Holds and show as
-released in All (`/prs`) and open PR #2 from its URL to see it approved. Progress lines appear in the
-terminal as events are recorded, and `mc play` stays running until Ctrl-C.
+`approve_url` and approve it; open My keys, Holds and PR detail for PR #1 and
+PR #3; start or open the release request and approve it; the terminal shows
+`mc play` merging PR #1. Reload Holds: PR #1 left Holds once it was released
+and All (`/prs`) shows it as released (the decision status stays `held`); PR
+#3 stays in Holds, and PR #1's page shows that the decision now passes; open
+PR #2 from its URL to see it approved. Progress lines appear in the terminal
+as events are recorded, and `mc play` stays running until Ctrl-C. `mc play`
+prints an `ssh -N -L` command for showing the playground from another
+computer (same port on both sides, `http://localhost:<port>` and `127.0.0.1`).
 
 ### Passkeys: normal browser vs Chromium virtual authenticator
 
@@ -206,9 +222,10 @@ terminal as events are recorded, and `mc play` stays running until Ctrl-C.
   eligibility / Default backup state both unchecked (off). Keep DevTools open
   for enrollment, sign-in, proposal approval and release approval.
 
-`mc play` prints the App origin, ghfake URL, the one-time setup code and link
-once, personas (alice is the gate admin and releaser; bob is the ghfake PR
-author and not a gate person), next steps and stop/reset commands. It does not
+`mc play` prints the App origin, ghfake URL, an `ssh -N -L` forward command for
+every start, the one-time setup code and link once, personas (alice is the gate
+admin and releaser; bob is the ghfake PR author and not a gate person; carol is
+a GitHub user for now, not a gate person), next steps and stop/reset commands. It does not
 launch a browser. API read/propose tokens are host-only in memory and never
 printed or stored; the setup code and link are in memory only and never written
 to `stack.json`, logs or state; all tokens, the code (with and without dashes)
@@ -231,6 +248,12 @@ rules as `mc dev`/`mc demo`).
   the printed release request expires while stopped, open Holds -> PR #1 ->
   Start release and sign the new request; `mc play` accepts the released
   decision.
+- A playground with a saved state file from an older version (including the old
+  `local/app` world) is refused before anything is written or started: stop it
+  and run `mc play --name NAME --fresh`; nothing is deleted without `--fresh`.
+  An old stack with no state file is not refused up front: it starts and fails
+  at bootstrap with an error that adds the same `--fresh` hint, and nothing is
+  deleted there either.
 - `mc play --fresh` requires a stopped stack (it refuses a running one), removes
   the previous stack through `devstack.Stop(..., true)` and starts clean with a
   new invite.

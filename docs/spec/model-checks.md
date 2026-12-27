@@ -643,7 +643,11 @@ bounds):
      "usage": {"prompt_tokens": 10, "completion_tokens": 5},
      "unsupported_tiers": [1, 2]}
   ],
-  "exhausted": "error"
+  "exhausted": "error",
+  "match": [
+    {"contains": "text in the request",
+     "response": {"kind": "ok", "verdict": "deny", "findings": []}}
+  ]
 }
 ```
 
@@ -652,6 +656,18 @@ bounds):
   (default) returns HTTP 500 JSON with `script_exhausted`;
   `exhausted: "default"` serves `default`. With no `queue`, `default` serves
   every request.
+- `match` is an optional ordered list (max 100) of `{contains, response}`
+  entries. `contains` (1..4096 bytes, valid UTF-8, no NUL) is compared with
+  the decoded text of the request's system and user messages for both
+  providers; the first matching entry wins and its `response` is validated
+  like any other response spec. `match` is checked before `queue` and a match
+  does not use up a queue entry, so request order cannot change a matched
+  answer (even after the queue is exhausted). Model requests carry the PR diff
+  as JSON inside the message, so quotes, backslashes, tabs and newlines in the
+  diff are escaped there; a `contains` string is matched against the decoded
+  text. Scripts without `match` behave as before. The option exists only in
+  the dev fake model server (`mc dev model`, loopback only); no production
+  role imports it and no flag or environment variable selects it.
 - `kind` defaults to `ok`:
   - `ok`: `content` or `verdict` (`pass`/`deny`/`grey` with optional
     `findings` exact `{path,line,message}`, line >= 0, caps/no NUL); renders
@@ -690,9 +706,10 @@ bounds):
   not supported. Otherwise the scripted response is served. This models
   provider tier support for the probe.
 - Unknown fields, invalid kinds/fields for a kind, negative/oversized values,
-  NUL/invalid UTF-8 content, findings without verdict and oversized scripts
-  are refused by `ParseScript`/`LoadScript` (non-symlink regular file, max
-  1 MiB).
+  NUL/invalid UTF-8 content, findings without verdict, bad `match` entries
+  (empty/overlong/NUL/invalid-UTF-8 `contains`, more than 100 entries, an
+  invalid response) and oversized scripts are refused by
+  `ParseScript`/`LoadScript` (non-symlink regular file, max 1 MiB).
 
 ### Request capture and redaction
 

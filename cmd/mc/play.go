@@ -18,6 +18,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/demo"
 	"github.com/bulkhead-labs/merge-checkers/internal/devstack"
+	"github.com/bulkhead-labs/merge-checkers/internal/enroll"
 	"github.com/bulkhead-labs/merge-checkers/internal/play"
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
 	"github.com/bulkhead-labs/merge-checkers/internal/tokenadmin"
@@ -187,6 +188,25 @@ func runPlay(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "mc play: %v\n", err)
 		return 1
 	}
+	// A playground state file from an older world (version 1 local/app, or
+	// another org/repo) is refused before anything is written or started;
+	// --fresh resets it. A stack with no state file is refused by bootstrap
+	// instead, with the same --fresh hint.
+	if _, err := play.LoadState(stackDir); err != nil {
+		if errors.Is(err, play.ErrOldState) {
+			label := play.Org + "/" + play.Repo
+			var old *play.OldStateError
+			if errors.As(err, &old) {
+				label = old.Org + "/" + old.Repo
+			}
+			fmt.Fprintf(stderr, "mc play: this playground was made by an older version (%s); run mc play --name %s --fresh\n", label, flags.name)
+			return 1
+		}
+		if !errors.Is(err, play.ErrNoState) {
+			fmt.Fprintf(stderr, "mc play: %v\n", err)
+			return 1
+		}
+	}
 	scriptPath, err := play.WriteModelScript(stackDir)
 	if err != nil {
 		fmt.Fprintf(stderr, "mc play: %v\n", err)
@@ -204,7 +224,7 @@ func runPlay(args []string, stdout, stderr io.Writer) int {
 		ProvisionServe:  provisionDevAppSecret,
 		ProvisionWorker: provisionDevWorkerSecret,
 		AfterServe:      afterServeReady,
-		Bootstrap:       provisionDevBootstrap,
+		Bootstrap:       devBootstrap(play.Org),
 		ModelScript:     scriptPath,
 		OnReady: func(runCtx context.Context, sf *devstack.StackFile) error {
 			inviteURL := ready.InviteURL()
@@ -280,6 +300,9 @@ func runPlay(args []string, stdout, stderr io.Writer) int {
 	}
 	err = devstack.Run(ctx, cfg, ready, &supervisor)
 	if err != nil {
+		if errors.Is(err, enroll.ErrBootstrapConflict) {
+			err = fmt.Errorf("%w; if this playground was made by an older version, run mc play --name %s --fresh", err, flags.name)
+		}
 		var failure *demo.Failure
 		if !errors.As(err, &failure) {
 			// The ready line may carry the invite URL even when a step failed

@@ -26,6 +26,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/checks/firstcheck"
 	"github.com/bulkhead-labs/merge-checkers/internal/devstack"
@@ -34,11 +35,12 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/models/fakemodel"
 	"github.com/bulkhead-labs/merge-checkers/internal/play"
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
+	"github.com/bulkhead-labs/merge-checkers/internal/tokenadmin"
 )
 
 const (
-	playOrg  = "local"
-	playRepo = "app"
+	playOrg  = "acme"
+	playRepo = "storefront"
 
 	s123InviteRe   = `http://localhost:\d+/create-organization#code=[0-9A-Z]{4}(-[0-9A-Z]{4}){4}`
 	s123ProposalRe = `http://localhost:\d+/proposals/prp_[0-9a-f]{32}`
@@ -688,10 +690,12 @@ func TestS_123_3_PlayClickThroughAndLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadState: %v", err)
 	}
-	if state.Stage != play.StageReleased || !state.WorldReady || state.Org != playOrg || state.Repo != playRepo {
-		t.Errorf("state = %+v, want released non-secret local/app state", state)
+	if state.V != 2 || state.Stage != play.StageReady || !state.WorldReady || state.Org != playOrg || state.Repo != playRepo {
+		t.Errorf("state = %+v, want ready version-2 non-secret %s/%s state", state, playOrg, playRepo)
 	}
-	if state.PR1 != 1 || state.PR2 != 2 || state.PR1DecisionID == "" || state.PR2DecisionID == "" ||
+	if state.PR1 != 1 || state.PR2 != 2 || state.PR3 != 3 ||
+		state.PR1DecisionID == "" || state.PR2DecisionID == "" || state.PR3DecisionID == "" ||
+		state.PR1Head == "" || state.PR2Head == "" || state.PR3Head == "" || state.PR1MergeSHA == "" ||
 		state.ProposalID == "" || state.ReleaseRequestID == "" || state.PolicyHash == "" ||
 		state.PersonID == "" || state.BaseSHA == "" {
 		t.Errorf("state missing seeded ids: %+v", state)
@@ -715,6 +719,14 @@ func TestS_123_3_PlayClickThroughAndLifecycle(t *testing.T) {
 	}
 	if script.Default == nil || script.Default.Verdict != "pass" || script.Default.Kind != "ok" {
 		t.Errorf("model script default = %+v, want ok/pass", script.Default)
+	}
+	wantFinding := play.LoginFinding()
+	if len(script.Match) != 1 || script.Match[0].Contains != play.LoginBypassLine ||
+		script.Match[0].Response.Verdict != "deny" || len(script.Match[0].Response.Findings) != 1 ||
+		script.Match[0].Response.Findings[0].Path != wantFinding.Path ||
+		script.Match[0].Response.Findings[0].Line != wantFinding.Line ||
+		script.Match[0].Response.Findings[0].Message != wantFinding.Message {
+		t.Errorf("model script match = %+v, want the deny finding for %s line %d", script.Match, wantFinding.Path, wantFinding.Line)
 	}
 
 	// Invite token never appears in stack logs, state or model script.
@@ -768,12 +780,31 @@ func TestS_123_3_PlayClickThroughAndLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
+	verifyPlayContentFinding(t, ctx, sf, pool)
+
 	evs := loadPlayEvents(t, ctx, pool)
 	verifyPlayEvents(t, evs, state, snap)
 
 	// ---- Evidence files (redacted transcript, screenshots) ----
 	initialStdout, initialStderr := initialRun.out.text()
 	stdoutText, stderrText := run.out.text()
+	wantLoginFinding := play.LoginFinding()
+	for _, want := range []string{
+		"Bob tries to merge PR #1. GitHub refuses (HTTP 405): Repository rule violations found.",
+		"Bob merges PR #1 again. GitHub accepts (HTTP 200). main is now ",
+		fmt.Sprintf("AI check on PR #3: %s line %d: %s", wantLoginFinding.Path, wantLoginFinding.Line, wantLoginFinding.Message),
+	} {
+		if !strings.Contains(stdoutText, want) {
+			t.Errorf("resumed stdout missing %q\n%s", want, scrubS123(run, snap))
+		}
+	}
+	for name, out := range map[string]string{"initial": initialStdout, "resumed": stdoutText} {
+		for _, want := range []string{"ssh -N -L ", "carol"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s stdout missing %q", name, want)
+			}
+		}
+	}
 	transcript := scrubS123Text(
 		initialStdout+"\n--- initial stderr ---\n"+initialStderr+
 			"\n--- resumed stdout ---\n"+stdoutText+"\n--- resumed stderr ---\n"+stderrText,
@@ -1083,6 +1114,81 @@ func loadPlayEvents(t *testing.T, ctx context.Context, pool *pgxpool.Pool) []api
 	return out
 }
 
+// verifyPlayContentFinding issues a read token for the test org and reads
+// PR #3's content through the API, checking the first-check finding the gate
+// recorded points at the login change line.
+func verifyPlayContentFinding(t *testing.T, ctx context.Context, sf *devstack.StackFile, pool *pgxpool.Pool) {
+	t.Helper()
+	if sf.App == nil || sf.App.URL == "" {
+		t.Fatal("stack.json has no app url")
+	}
+	admin, err := tokenadmin.New(pool, tokenadmin.ActorHostCLI)
+	if err != nil {
+		t.Fatalf("tokenadmin.New: %v", err)
+	}
+	issued, err := admin.Issue(ctx, playOrg, api.ScopeRead, "s123-content", time.Hour)
+	if err != nil {
+		t.Fatalf("issue read token: %v", err)
+	}
+	u := strings.TrimRight(sf.App.URL, "/") + "/v1/prs/" + playOrg + "/" + playRepo + "/3/content"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+issued.Token)
+	req.Header.Set("Accept", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET PR #3 content: %v", err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET PR #3 content status = %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+	}
+	var content apigen.PRContent
+	if err := json.Unmarshal(data, &content); err != nil {
+		t.Fatalf("decode PR #3 content: %v", err)
+	}
+	want := play.LoginFinding()
+	found := false
+	for _, run := range content.Runs {
+		if run.Check != "first-check" {
+			continue
+		}
+		var record struct {
+			Verdict *struct {
+				Verdict  string `json:"verdict"`
+				Findings []struct {
+					Path    string `json:"path"`
+					Line    int64  `json:"line"`
+					Message string `json:"message"`
+				} `json:"findings"`
+			} `json:"verdict"`
+		}
+		if err := json.Unmarshal([]byte(run.Output), &record); err != nil || record.Verdict == nil {
+			t.Fatalf("decode first-check output: %v (%s)", err, run.Output)
+		}
+		if record.Verdict.Verdict != "deny" {
+			t.Errorf("PR #3 first-check verdict = %q, want deny", record.Verdict.Verdict)
+		}
+		for _, f := range record.Verdict.Findings {
+			if f.Path == want.Path && f.Line == want.Line && f.Message == want.Message {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Errorf("PR #3 content first-check output has no finding %+v: runs=%+v", want, content.Runs)
+	}
+	if !strings.Contains(content.Diff.Text, play.LoginBypassLine) {
+		t.Errorf("PR #3 content diff does not contain the login change line")
+	}
+}
+
 func verifyPlayEvents(t *testing.T, evs []apigen.EventRecord, state *play.State, snap playSnap) {
 	t.Helper()
 	countType := func(typ string) int { return len(eventsOfType(evs, typ)) }
@@ -1094,7 +1200,7 @@ func verifyPlayEvents(t *testing.T, evs []apigen.EventRecord, state *play.State,
 		facts.TypeProposalCreated:    1,
 		facts.TypeProposalApproved:   1,
 		facts.TypeProposalApplied:    1,
-		"decision.opened":            2,
+		"decision.opened":            5,
 		facts.TypeReleaseRequested:   1,
 		facts.TypeReleaseRecorded:    1,
 	} {
@@ -1149,8 +1255,8 @@ func verifyPlayEvents(t *testing.T, evs []apigen.EventRecord, state *play.State,
 			t.Errorf("%s thresholds = %+v, want hold 1 pass 2", class, th)
 		}
 	}
-	if got := second.Policy.Repos; len(got) != 1 || got[0] != "local/app" {
-		t.Errorf("setup policy repos = %v, want [local/app]", got)
+	if got := second.Policy.Repos; len(got) != 1 || got[0] != playOrg+"/"+playRepo {
+		t.Errorf("setup policy repos = %v, want [%s/%s]", got, playOrg, playRepo)
 	}
 	if got := second.Policy.ClassPaths[engine.ClassPrivileged]; len(got) != 1 || got[0] != ".github/workflows" {
 		t.Errorf("setup policy privileged paths = %v, want [.github/workflows]", got)
@@ -1196,32 +1302,51 @@ func verifyPlayEvents(t *testing.T, evs []apigen.EventRecord, state *play.State,
 	}
 
 	opens := eventsOfType(evs, "decision.opened")
-	if len(opens) != 2 {
-		t.Fatalf("decision.opened = %d, want 2", len(opens))
+	if len(opens) != 5 {
+		t.Fatalf("decision.opened = %d, want 5 (three PRs, then #2 and #3 on the merge base)", len(opens))
 	}
-	var pr1Decision, pr2Decision, pr1Head, pr2Head string
+	type openInfo struct{ id, head, base string }
+	byPRBase := map[string]openInfo{}
 	for _, open := range opens {
 		id := open.Subject
 		if id == "" {
 			id = payloadString(open, "decision_id")
 		}
 		repo, head, base, policyHash := openedKey(open)
-		if repo != playRepo || base != state.BaseSHA || policyHash != state.PolicyHash {
-			t.Errorf("decision.opened %s repo=%q head=%q base=%q policy=%q, want app/base/policy", id, repo, head, base, policyHash)
+		if repo != playRepo || policyHash != state.PolicyHash {
+			t.Errorf("decision.opened %s repo=%q base=%q policy=%q, want %s/policy", id, repo, base, policyHash, playRepo)
 		}
-		switch pr := payloadInt64(open, "pr"); pr {
-		case 1:
-			pr1Decision, pr1Head = id, head
-		case 2:
-			pr2Decision, pr2Head = id, head
-		default:
-			t.Errorf("unexpected decision.opened PR #%d", pr)
+		if base != state.BaseSHA && base != state.PR1MergeSHA {
+			t.Errorf("decision.opened %s base=%q, want %s or merge %s", id, base, state.BaseSHA, state.PR1MergeSHA)
 		}
+		pr := payloadInt64(open, "pr")
+		key := fmt.Sprintf("%d/%s", pr, base)
+		if _, dup := byPRBase[key]; dup {
+			t.Errorf("duplicate decision.opened for PR #%d base %s", pr, base)
+		}
+		byPRBase[key] = openInfo{id: id, head: head, base: base}
 	}
-	if pr1Decision == "" || pr2Decision == "" || pr1Decision != state.PR1DecisionID || pr2Decision != state.PR2DecisionID ||
-		pr1Head != state.PR1Head || pr2Head != state.PR2Head {
-		t.Errorf("decision ids/heads = %s/%s %s/%s, state %s/%s %s/%s", pr1Decision, pr1Head, pr2Decision, pr2Head,
-			state.PR1DecisionID, state.PR1Head, state.PR2DecisionID, state.PR2Head)
+	pr1Decision := state.PR1DecisionID
+	pr1Head := state.PR1Head
+	initialPR1, ok := byPRBase["1/"+state.BaseSHA]
+	if !ok || initialPR1.id != pr1Decision || initialPR1.head != pr1Head {
+		t.Errorf("initial PR #1 decision = %+v, state %s/%s", initialPR1, pr1Decision, pr1Head)
+	}
+	initialPR2, ok := byPRBase["2/"+state.BaseSHA]
+	if !ok || initialPR2.head != state.PR2Head {
+		t.Errorf("initial PR #2 decision = %+v, want head %s", initialPR2, state.PR2Head)
+	}
+	initialPR3, ok := byPRBase["3/"+state.BaseSHA]
+	if !ok || initialPR3.head != state.PR3Head {
+		t.Errorf("initial PR #3 decision = %+v, want head %s", initialPR3, state.PR3Head)
+	}
+	recheck2, ok := byPRBase["2/"+state.PR1MergeSHA]
+	if !ok || recheck2.id != state.PR2DecisionID || recheck2.head != state.PR2Head {
+		t.Errorf("rechecked PR #2 decision = %+v, state %s/%s", recheck2, state.PR2DecisionID, state.PR2Head)
+	}
+	recheck3, ok := byPRBase["3/"+state.PR1MergeSHA]
+	if !ok || recheck3.id != state.PR3DecisionID || recheck3.head != state.PR3Head {
+		t.Errorf("rechecked PR #3 decision = %+v, state %s/%s", recheck3, state.PR3DecisionID, state.PR3Head)
 	}
 
 	// PR #1: held then released; ci-workflow-edits deny, first-check pass on
@@ -1261,25 +1386,36 @@ func verifyPlayEvents(t *testing.T, evs []apigen.EventRecord, state *play.State,
 		}
 	}
 
-	// PR #2: approved and left open with both checks passing.
-	pr2Recs := decisionsRecordedForID(evs, pr2Decision)
-	if len(pr2Recs) != 1 || payloadString(pr2Recs[0], "outcome") != "approved" || !payloadBoolValue(pr2Recs[0], "passes") {
-		t.Errorf("PR #2 decision.recorded = %d, want approved/true", len(pr2Recs))
-	}
-	pr2Settles := signerSettledForID(evs, pr2Decision)
-	if len(pr2Settles) != 1 || payloadString(pr2Settles[0], "conclusion") != "success" {
-		t.Errorf("PR #2 signer.settled = %d, want success", len(pr2Settles))
-	}
-	for _, check := range []string{"ci-workflow-edits", "first-check"} {
-		verdict := verdictForCheck(evs, pr2Decision, check)
-		if verdict == nil || payloadString(*verdict, "kind") != "pass" {
-			t.Errorf("PR #2 verdict %s = %v, want pass", check, verdict)
+	// PR #2 and PR #3: each has an initial decision on the base commit and a
+	// rechecked decision on the merge commit; PR #2 is approved both times,
+	// PR #3 is held by first-check both times.
+	verifyDecision := func(label, decisionID, outcome string, passes bool, conclusion string, checks map[string]string) {
+		t.Helper()
+		recs := decisionsRecordedForID(evs, decisionID)
+		if len(recs) != 1 || payloadString(recs[0], "outcome") != outcome || payloadBoolValue(recs[0], "passes") != passes {
+			t.Errorf("%s decision.recorded = %d, want %s/%v", label, len(recs), outcome, passes)
 		}
-		run := runForCheck(evs, pr2Decision, check)
-		if run == nil || payloadString(*run, "outcome") != "pass" || payloadString(*run, "error") != "" {
-			t.Errorf("PR #2 run %s = %v, want pass", check, run)
+		settles := signerSettledForID(evs, decisionID)
+		if len(settles) != 1 || payloadString(settles[0], "conclusion") != conclusion {
+			t.Errorf("%s signer.settled = %d, want %s", label, len(settles), conclusion)
+		}
+		for check, want := range checks {
+			verdict := verdictForCheck(evs, decisionID, check)
+			if verdict == nil || payloadString(*verdict, "kind") != want {
+				t.Errorf("%s verdict %s = %v, want %s", label, check, verdict, want)
+			}
+			run := runForCheck(evs, decisionID, check)
+			if run == nil || payloadString(*run, "outcome") != want || payloadString(*run, "error") != "" {
+				t.Errorf("%s run %s = %v, want outcome %s no error", label, check, run, want)
+			}
 		}
 	}
+	pr2Checks := map[string]string{"ci-workflow-edits": "pass", "first-check": "pass"}
+	pr3Checks := map[string]string{"ci-workflow-edits": "pass", "first-check": "deny"}
+	verifyDecision("initial PR #2", initialPR2.id, "approved", true, "success", pr2Checks)
+	verifyDecision("rechecked PR #2", recheck2.id, "approved", true, "success", pr2Checks)
+	verifyDecision("initial PR #3", initialPR3.id, "held", false, "failure", pr3Checks)
+	verifyDecision("rechecked PR #3", recheck3.id, "held", false, "failure", pr3Checks)
 
 	req := decodeEventPayload[facts.ReleaseRequested](t, eventsOfType(evs, facts.TypeReleaseRequested)[0])
 	if req.ReleaseRequestID != state.ReleaseRequestID || req.Action.Decision != pr1Decision || req.Action.PR != 1 ||
