@@ -7,6 +7,8 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     assetsDir: "assets",
+    // The content policy allows fonts only from 'self'; never inline them as data: URLs.
+    assetsInlineLimit: 0,
   },
   test: {
     include: ["src/**/*.test.{ts,tsx}"],

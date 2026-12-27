@@ -1,0 +1,55 @@
+import { useEffect, useId, useRef } from "react";
+import type { ReactNode } from "react";
+
+export interface DialogProps {
+  open: boolean;
+  title: ReactNode;
+  onClose: () => void;
+  children: ReactNode;
+  actions?: ReactNode;
+  className?: string;
+}
+
+export function Dialog({ open, title, onClose, children, actions, className }: DialogProps) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) {
+      return;
+    }
+    if (open) {
+      if (!dialog.open) {
+        if (typeof dialog.showModal === "function") {
+          dialog.showModal();
+        } else {
+          dialog.setAttribute("open", "");
+        }
+      }
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [open]);
+
+  const classes = ["dialog", className].filter(Boolean).join(" ");
+  return (
+    <dialog
+      ref={ref}
+      className={classes}
+      aria-labelledby={titleId}
+      data-open={open ? "true" : "false"}
+      onClose={onClose}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      <div className="dialog-header">
+        <h2 id={titleId}>{title}</h2>
+      </div>
+      <div className="dialog-body">{children}</div>
+      {actions ? <div className="dialog-actions">{actions}</div> : null}
+    </dialog>
+  );
+}

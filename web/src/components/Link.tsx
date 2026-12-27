@@ -7,6 +7,7 @@ export interface LinkProps {
   className?: string;
   disabled?: boolean;
   title?: string;
+  current?: boolean;
   "data-testid"?: string;
 }
 
@@ -16,6 +17,7 @@ export function Link({
   className,
   disabled = false,
   title,
+  current = false,
   "data-testid": testId,
 }: LinkProps) {
   const target = safeInternalPath(to) ?? "/";
@@ -44,6 +46,7 @@ export function Link({
       className={className}
       data-testid={testId}
       onClick={onClick}
+      aria-current={current ? "page" : undefined}
       aria-disabled={disabled ? "true" : undefined}
       title={title}
     >

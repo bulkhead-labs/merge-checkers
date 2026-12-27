@@ -104,12 +104,12 @@ describe("S-59-1 app shell and public/protected routing", () => {
     expect(proposal).not.toContain("not-built");
   });
 
-  it("shows the Holds, PRs, Policy, Posture and Audit navigation links and redirects home to /holds", () => {
+  it("shows the Pull requests, Policy, Posture and Audit navigation links and redirects home to /holds", () => {
     const html = renderToStaticMarkup(<App initialPath="/keys" initialSession={session} />);
     expect(html).toContain('href="/holds"');
-    expect(html).toContain("Holds");
+    expect(html).toContain("Pull requests");
     expect(html).toContain('href="/prs"');
-    expect(html).toContain("PRs");
+    expect(html).toContain("All PRs");
     expect(html).toContain('href="/policy"');
     expect(html).toContain("Policy");
     expect(html).toContain('href="/posture"');

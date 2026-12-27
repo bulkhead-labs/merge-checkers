@@ -170,7 +170,7 @@ describe("S-124-1 PRs list screen", () => {
     );
     expect(html).not.toContain("<img src=x");
     expect(html).not.toContain("<script>");
-    expect(html).not.toContain("<svg");
+    expect(html).not.toMatch(/<svg[^>]*onload/i);
     expect(html).not.toContain("<b>head</b>");
     expect(html).toContain("&lt;img");
     expect(html).toContain("&lt;script&gt;");

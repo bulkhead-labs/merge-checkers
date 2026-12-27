@@ -397,6 +397,7 @@ export default function App(props: AppProps) {
       onSignOut={session ? () => void onSignOut() : undefined}
       signOutBusy={signOutBusy}
       navigationLocked={inviteBusy}
+      currentPath={pathname}
     >
       <ProblemBanner message={signOutError} />
       {content}

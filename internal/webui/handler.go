@@ -163,6 +163,8 @@ func contentTypeFor(name string) string {
 		return "text/css; charset=utf-8"
 	case ".json", ".map":
 		return "application/json; charset=utf-8"
+	case ".woff2":
+		return "font/woff2"
 	case ".svg":
 		return "image/svg+xml"
 	case ".txt":
