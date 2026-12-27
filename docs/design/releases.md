@@ -1,0 +1,46 @@
+# Releasing a held PR
+
+## Goal
+
+A held PR is released for one exact commit by the people the policy names, with their keys, on a screen that shows what they sign.
+
+## How it works today
+
+- **What a release signs:** `sha256(JCS({action, org, repo, pr, head, base,
+  decision, policy_hash, nonce, expires}))`. The screen shows the same fields;
+  the sign counter is checked (0 means the authenticator keeps none).
+- **Release requests and approvals:** `createReleaseRequest` returns
+  the exact action fields, digest, defensive display text and
+  `approve_url` for a held decision, or the existing current unexpired open
+  request so signatures from different requests never add up. A request's
+  lifetime is the policy clock `release.request_ttl_seconds` (1..604800,
+  default 3600 when omitted or zero, omitted when zero so older policy hashes stay valid). `release.requested` is an app-only fact projected into
+  `release_requests`; a request's derived status is `open`, `released`,
+  `expired` or `superseded`. Approval requires a browser session and a fresh
+  WebAuthn assertion over the stored action digest (never client-supplied),
+  verified with the shared `internal/webauthn` verifier against the
+  credential's verified state and then checked by the engine precheck
+  (policy, approver, initiator/incomplete initiators, synced passkey, AAGUID,
+  enrollment delay, user verification, expiry, signature binding); refusal
+  rolls back. A successful approval appends exactly one `credential.asserted`
+  (purpose `release`, action = decision id, nonce = action nonce) and one
+  `release.recorded` with exactly one assertion in one transaction and
+  enqueues `decision.combine`. A counter regression is recorded as
+  `credential.counter_regression` and refused without changing the counter,
+  inserting a nonce or recording a release; replaying an already used
+  `(credential, nonce)` is `409 conflict` before verification. The app owns
+  `nonce_uses` in the transaction; the signer writes no nonce rows. Expiry is
+  action-scoped: an action past `expires` is still fully verified but omitted
+  from the engine's counted releases, so it never counts and never poisons
+  fresh requests, approvals or combine for the same decision. Quorum
+  counts distinct people from the engine result for the exact action (two
+  keys of one person count once); a new push, moved base or new policy gives a
+  fresh decision and old requests report `superseded`. `api_idempotency`
+  records optional `Idempotency-Key` replays/conflicts for create and approve
+  without adding events.
+- **Release requests and transient idempotency (migrations `00017_release_requests.sql` and `00024_base_ref.sql`):** `release_requests(org_id, release_request_id, decision_id, repo, pr, head_sha, base_sha, base_ref, policy_hash, nonce, expires, created_seq, created_at)` is the rebuildable projection of the app-only `release.requested` fact, written in the same transaction and rebuilt byte for byte by `events.Replay`; `mc_app` has SELECT/INSERT and `mc_signer` has SELECT only. `api_idempotency(org_id, operation, idempotency_key, request_hash, resource_id, created_at)` is a named non-projection operational exception, like `blobs` and enrollment invites: it records optional `Idempotency-Key` replays and conflicts for release request create/approve, `mc_app` has SELECT/INSERT only, no role gets UPDATE or DELETE, and `mc_signer` gets nothing.
+
+## Not built yet
+
+- Counting pushers as initiators (#196).
+- A minimum wait before a privileged change can be released (#197).

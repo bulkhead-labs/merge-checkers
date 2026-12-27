@@ -1,0 +1,163 @@
+# Build pipeline and CI
+
+## Goal
+
+Agents build on a dedicated machine that holds nothing but this repo's token, the test org's token and a capped model key. Tasks run side by side and iterate offline, and nothing merges without a green run on the exact commit.
+
+## How it works today
+
+The workflow itself is in [`process.md`](../process.md).
+
+### Where the work runs
+
+| Work | Runs on | State |
+| --- | --- | --- |
+| Coding agents | a dedicated build VM, which is the boundary; each task in its own git worktree, removed when the PR merges; an open-source harness; the repo stays harness-neutral | none; everything lives in git and issues |
+| Inner and stack loops | in the task's worktree: `mc dev` runs every role as a process with ghfake, the fake model and the task's own Postgres database and ports, using the pinned socket-only Postgres harness; `mc play` / `make play` layers a persistent seeded click-through playground and real embedded UI on the same stack; no Docker needed | none |
+| Stack e2e (`make e2e`) | locally in the task's worktree and in GitHub Actions `.github/workflows/e2e.yml`: builds the UI (`web`), brings stacks up through `mc dev` and drives the main scenario through `GET /v1/events` and ghfake, plus the browser scenarios and the `mc play` click-through through the real UI and virtual authenticator; `e2e/stack` runs `e2e/web` Playwright (`npx --no-install playwright test --reporter=json`) as a bounded subprocess with only non-secret loopback `MC_APP_URL` (and the loopback `MC_E2E_CONTROL_URL` plus its per-run bearer token `MC_E2E_CONTROL_TOKEN`, registered for redaction and never in argv/logs/artifacts); the Actions workflow runs on path-filtered `pull_request` events (`types: [opened, synchronize, reopened, ready_for_review]`, job guard `if: github.event.pull_request.draft != true` so draft PRs run only after `gh pr ready`, and conditional job name `${{ github.event.pull_request.draft == true && 'e2e-draft-skipped' || 'e2e' }}`, which GitHub does not evaluate for a skipped job, so a skipped draft run never reports a green `e2e`), pushes to `main` (paths `web/**`, `e2e/**`, `api/**`, `db/**`, `internal/webui/**`, `internal/api/**`, `internal/authz/**`, `internal/demo/**`, `internal/engine/**`, `internal/enroll/**`, `internal/events/**`, `internal/facts/**`, `internal/flow/**`, `internal/github/**`, `internal/ingest/**`, `internal/keys/**`, `internal/mcp/**`, `internal/play/**`, `internal/policydiff/**`, `internal/proposals/**`, `internal/release/**`, `internal/signer/**`, `internal/devstack/**`, `internal/ghfake/**`, `cmd/mc/**`, `Makefile`, `.nvmrc`, `.github/workflows/**`, `go.mod`, `go.sum`) plus `workflow_dispatch`; one `e2e` job on ubuntu-latest with a 45-minute cap (30-minute `make e2e` step cap), concurrency group `${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}` with `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`, so PR runs supersede each other per PR while pushes to `main` or manual dispatches get their own group and are never cancelled or replaced by a later merge or dispatch, `contents: read` only, pinned action SHAs matching `ci.yml`, Node from `.nvmrc` and Go from `go.mod`, Go/Postgres/npm caches shared with `ci.yml`, Playwright Chromium revision 1260 headless shell cached by `e2e/web/package-lock.json` and installed with `npx --no-install playwright install --with-deps --only-shell chromium` after `make web-e2e-deps`, `TMPDIR=/var/tmp`, no repository secrets or product/ghfake tokens in env/argv/logs; expected about 10 minutes per run warm; `make check` stays fast and browser-free | none on success; allowlisted, secret-scanned evidence under `.mc/e2e-artifacts/` uploaded with 14 days retention (failure logs/state/traces and S-123 evidence/screenshots only; keys, sealed secrets, control tokens, raw DB and raw Playwright results/traces never copied) |
+| Optional mirror e2e (`make e2e-mirror`) | locally in the task's worktree, Docker-required and optional: pinned Silo (MinIO-compatible) + ClickHouse compose profile, real dev-stack flow, bucket init/WORM/IAM, mirror backfill, verify/doctor, ClickHouse s3() load/queries, outage/catch-up + incremental ReplacingMergeTree; run via `mc-heavy make e2e-mirror` (one heavy job, `TMPDIR=/var/tmp`, MemAvailable >= 2 GiB); optional manual `workflow_dispatch`-only Actions workflow (zero cost) | allowlisted secret-scanned `.mc/e2e-artifacts/mirror-<run>/evidence.json` only; containers/volumes/run dir cleaned; never `make check`/`mc dev` |
+| `make check` on every ready (non-draft) PR and push to `main`; `make race` on pushes to `main` only | GitHub Actions, one job `check` on ubuntu-latest, 30-minute cap (10-minute caps on the make check steps and 18 minutes on `make race`; warm main-push runs take about 10-12 minutes); `pull_request` triggers `types: [opened, synchronize, reopened, ready_for_review]` with job guard `if: github.event.pull_request.draft != true` so draft PRs run CI only after `gh pr ready` and conditional job name `${{ github.event.pull_request.draft == true && 'check-draft-skipped' || 'check' }}`, which GitHub does not evaluate for a skipped job, so a skipped draft run never reports the required `check`, and concurrency group `${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}` with `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`, so PR runs supersede each other per PR while every push to `main` gets its own group and is never cancelled or replaced as a pending run by a later merge; pinned `actions/setup-node` from `.nvmrc` runs before the checks for `web-check` and `web-e2e-check`, with npm cache keyed on both `web/package-lock.json` and `e2e/web/package-lock.json`; no browser install; the `make check` prerequisites run in Makefile order as three bounded steps (`make fmt-check vet`, `make openapi sqlc-check api-check web-check web-e2e-check`, `make test`) so a cold build cannot time out the whole check, while local `make check` is unchanged; `actions/setup-go` sets `cache: false` and explicit `actions/cache/restore`/`actions/cache/save` steps cache `~/go/pkg/mod` then `~/.cache/go-build` under an OS/arch/Go-version/`go.mod`+`go.sum` key with a prefix restore-key, plus a `main`-only bootstrap restore of the old `setup-go-…` main cache when our key matches nothing, using the same absolute runner paths `/home/runner/go/pkg/mod` then `/home/runner/.cache/go-build` so `actions/cache`'s raw-path cache version matches setup-go's `go env` paths; the save runs only on success and non-exact hits (after `make race`, `continue-on-error`) so failed or timed-out runs do not save partial caches; the Postgres download cache keeps its exact key before the run steps; `make check` runs fake/fixture eval tests, replay against small temporary local git mirrors and loopback-only real-mode tests with an `httptest` fake OpenAI-compatible server and `sopsagetest` identities (no external network, real keys or cloned repo data) | none; `check` is required by ruleset `main`, pinned to GitHub Actions (15368), with no bypass |
+
+- **Why race runs only on `main`:** PR runs stay about half as long and cheap, and every merge is still raced. A red `check` on `main` gets a `task` issue and a fix forward.
+- **Why PRs are draft-first and main pushes never cancel:** builders open PRs as **drafts** and push freely while local `make check` and `make build` pass; draft `pull_request` events (`opened`, `synchronize`, `reopened`) match the workflow triggers but both `check` and path-filtered `e2e` jobs carry `if: github.event.pull_request.draft != true`, so no Actions minutes are spent until the PR is marked ready (`gh pr ready`), which fires `ready_for_review` and runs CI once on that head; later pushes to a ready PR run CI again, so fix rounds return the PR to draft (`gh pr ready --undo`) and mark it ready again once the fix is final, local checks pass and the next review is ready. A skipped run is not green: GitHub reports a skipped job as success, which would satisfy ruleset `main`'s required `check` on an untested head, so the `check` and `e2e` jobs carry a conditional name (`${{ github.event.pull_request.draft == true && 'check-draft-skipped' || 'check' }}` and the same with `e2e-draft-skipped` / `e2e`), which GitHub does not evaluate for a skipped job: a draft run reports some other name, never `check` or `e2e`; only a non-draft PR run, a push to `main` or a manual run reports `check` or `e2e`, and merging requires the `check` run (and `e2e` where its path filter matches) on the exact head to have conclusion `success`, never a skipped, missing, pending, cancelled or red run. `cancel-in-progress` is true only for `pull_request` events (`${{ github.event_name == 'pull_request' }}`), and non-PR runs use a per-run concurrency group (`${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}`) instead of `github.ref`: with `cancel-in-progress: false` GitHub still allows only one pending run per group (the default `queue: single`) and cancels a queued run when another enters the group, so a shared `main` group would let a third merge cancel the queued second merge. With a unique group per non-PR run, a later merge never cancels an earlier `main` push's `check`, `make race` or `e2e` result and every main commit eventually gets its full run. No main-push step relies on serialization: runners are separate, shared caches are keyed by content and a duplicate save simply loses the reservation (the Go save is already `continue-on-error`), and artifact names already include `github.run_id`.
+- **Why no cheaper runner vendor is adopted yet (evaluate later):** public open-source repos get free standard GitHub-hosted runners at launch, so private-phase vendor value is limited; Blacksmith or another cheaper runner would be evaluated only if private-phase Actions spend remains, and never as a self-hosted runner on the shared 8 GiB build VM.
+- **Why `make e2e` runs in Actions on path-filtered PRs and `main`:** the real-stack loop is the only coverage that exercises the built Vite UI, `mc dev`, ghfake and the browser virtual authenticator together, so after the approved Actions budget it runs in its own `.github/workflows/e2e.yml` workflow without slowing the required `check` job. Path filters limit PR triggers to changes that can affect the stack or browser flows (`web/**`, `e2e/**`, `api/**`, `db/**`, `internal/webui/**`, `internal/api/**`, `internal/authz/**`, `internal/demo/**`, `internal/engine/**`, `internal/enroll/**`, `internal/events/**`, `internal/facts/**`, `internal/flow/**`, `internal/github/**`, `internal/ingest/**`, `internal/keys/**`, `internal/mcp/**`, `internal/play/**`, `internal/policydiff/**`, `internal/proposals/**`, `internal/release/**`, `internal/signer/**`, `internal/devstack/**`, `internal/ghfake/**`, `cmd/mc/**`, `Makefile`, `.nvmrc`, `.github/workflows/**`, `go.mod`, `go.sum`); `push` to `main` uses the same filters, `workflow_dispatch` covers manual runs, and concurrency cancels superseded PR runs only, never main pushes. Draft PRs are skipped until marked ready, a skipped draft run never evaluates the conditional name and never reports a green `e2e`, and docs-only changes already skip the path-filtered workflow. Warm runs are expected to take roughly 10 minutes (capped at 45 minutes) with cached Node/Go/Postgres and cached Playwright Chromium revision 1260; evidence upload is limited to allowlisted, secret-scanned `.mc/e2e-artifacts/` files for 14 days.
+- **Why eval tests stay offline:** `make check` runs only the seeded corpus, fake and fixture models, small temporary local git mirrors for replay, loopback `httptest` fake model servers with temporary `sopsagetest` worker keys for real-mode caps/errors/tags, strict config/replay/report/baseline/fixture schemas and import-isolation checks. Live capped evals are run by hand.
+- **Why the VM is the boundary:** the seeded PRs carry prompt injection aimed
+  at agents. The build VM, a Linux VM (8 vCPU, 12–24 GB), holds no credentials
+  but this repo's token, the test org's token and a capped model key, with open egress and no route
+  to other networks, so a steered agent has nothing internal to reach. The accepted risks are the token's write
+  access to this repo and admin of the throwaway test org. The dogfood gate stays off it, so a steered agent can't
+  touch the gate that judges its own PRs. The VM has no root, and `make` is
+  installed user-locally by `scripts/install-make.sh`.
+- **How parallel tasks stay apart:** each task has its own git worktree, and
+  `mc dev` gives it its own Postgres database and ports, so stacks run side by
+  side without clashing. What we give up: there is no wall between tasks, so a
+  steered agent can disturb another task's files on the same VM. The fix is to
+  rebuild the VM, which holds no state.
+- **Why so little hardware:** with ghfake and processes instead of Docker
+  stacks, one task needs roughly 2 vCPU and 4–8 GB; parallel tasks share the
+  build VM.
+- **Taste reviews:** each UI PR carries Playwright screenshots at 2x and a
+  short recording; `mc demo` runs anywhere for an interactive look.
+- **UI build is separate:** `make web` (and `make build`, which depends on it)
+  needs Node from `.nvmrc` and runs `npm ci --ignore-scripts` then Vite; it
+  copies the build into `internal/webui/assets/` beside the committed
+  placeholder. Plain Go commands never invoke Node, and `ci.yml` adds pinned
+  `actions/setup-node` as a step in the single fast `check` job, with npm
+  cache keyed on both `web/package-lock.json` and `e2e/web/package-lock.json`;
+  the separate `e2e.yml` workflow pins the same Node/npm cache for real-stack
+  runs. `make check` runs `web-check` and `web-e2e-check` (`npm ci
+  --ignore-scripts` plus `tsc --noEmit` in `e2e/web`); neither installs nor
+  launches a browser. `make e2e` depends on `web` and `web-e2e-deps`, builds
+  the Vite UI and runs Playwright locally and in Actions with the cached
+  Chromium revision 1260.
+
+### Browser test harness
+
+`e2e/web/` is a separate npm project with its own exact-pinned
+`package-lock.json` (`playwright@1.66.1`, whose `browsers.json` pins Chromium
+revision **1260**, matching the build VM's cached
+`chromium_headless_shell-1260`). It installs with `npm ci --ignore-scripts`
+(no browser download) and runs one headless-shell worker with `retries: 0`,
+no `webServer` and bounded timeouts. `make web-e2e-deps` installs it;
+`make web-e2e-check` runs only `tsc --noEmit` and is part of `make check` (no
+Playwright test and no browser). `make e2e` depends on `web` (the real Vite UI
+built into the embedded assets) and `web-e2e-deps`; the Go `e2e/stack` tests
+preflight `GET /sign-in` (503 `ui_not_built` fails with `run make web`), start
+stacks, seed ghfake, run `npx --no-install playwright test --reporter=json` in
+`e2e/web` as a bounded subprocess with only the non-secret loopback
+`MC_APP_URL` (and the in-test loopback controller
+`MC_E2E_CONTROL_URL` plus its per-run bearer token `MC_E2E_CONTROL_TOKEN`) in
+an allowlisted env; the token is registered for redaction and never appears
+in argv, logs, stack files or artifacts, and the run asserts exit 0, expected
+passing test ids and a parsed JSON report. Only bounded Playwright JSON/stdout/stderr are registered through
+`devstacktest`'s artifact allowlist and secret scan; raw `test-results/`,
+reports, browser profiles and traces are never copied. Tests drive Chrome's virtual
+authenticator directly through the CDP WebAuthn domain (`WebAuthn.enable`,
+`WebAuthn.addVirtualAuthenticator`, `WebAuthn.getCredentials`,
+`WebAuthn.removeVirtualAuthenticator`, `WebAuthn.disable`), not Playwright's
+experimental WebAuthn API and no third-party WebAuthn or CBOR library.
+
+### The loop
+
+1. **Spec:** each issue carries acceptance scenarios. Agents write them;
+   the maintainer decides only issues and PRs labelled `needs-abdul`.
+2. **Inner loop, seconds:** `make check`: lint, unit tests, engine property
+   tests. It runs
+   gofmt, `go vet`, OpenAPI validation, a sqlc drift check, an oapi-codegen
+   drift check, `web-check` (openapi-typescript drift, `tsc --noEmit` and
+   Vitest unit tests, after `npm ci --ignore-scripts`), `web-e2e-check`
+   (`npm ci --ignore-scripts` in `e2e/web` then `tsc --noEmit` only; no
+   Playwright test or browser) and tests (failing on any skipped test),
+   including the engine property tests and the database-backed tests.
+3. **Stack loop, minutes:** `make e2e` depends on `web` (builds the real Vite
+   UI into the embedded assets) and `web-e2e-deps` (`npm ci --ignore-scripts`
+   in `e2e/web`), then runs `go test -tags e2e -count=1 -timeout 20m -json
+   ./e2e/...` through noskip, bringing stacks up through `mc dev` and driving the main scenario through `GET /v1/events` and ghfake, including the
+   restart-after-SIGKILL scenario, plus the browser scenarios through
+   the real UI and virtual authenticator; the Go stack tests run
+   `npx --no-install playwright test --reporter=json` in `e2e/web` as a
+   bounded subprocess with only non-secret loopback `MC_APP_URL` (and the `MC_E2E_CONTROL_URL` and per-run `MC_E2E_CONTROL_TOKEN`, registered for
+   redaction and never in argv/logs/artifacts), assert its report and
+   `/v1/events`/ghfake agreement; the controller requires that bearer token
+   on every route and policy-change waits poll verified applied policy and
+   `policy.version` SSE state with a bounded timeout instead of sleeping, and
+   failure artifacts (allowlisted logs, `stack.json`, ghfake state, Postgres
+   log, SSE transcript, HTTP trace, bounded Playwright JSON/stdout/stderr and
+   `mc audit verify` output) go under `.mc/e2e-artifacts/` after a secret
+   scan; raw Playwright `test-results/`, reports, browser profiles and traces
+   are never copied. `make check` only vets Go `e2e/` and typechecks
+   `e2e/web`, never builds the UI or runs a browser. The Playwright harness
+   and virtual-authenticator helper cover all browser tests.
+4. **Review:** a fresh reviewer agent per PR; security code also gets a
+   security pass.
+5. **Merge:** agents squash-merge on green unless the PR needs the maintainer
+   (`AGENTS.md` rule 3).
+
+### Accounts and tokens
+
+- **This repo** is private until launch. Agent sessions use a fine-grained
+  token limited to it: contents, pull requests, issues and workflows
+  read/write, Actions read.
+- **The test org** is a separate org on the GitHub Team plan, so org and
+  private-repo rulesets are enforced. The existing
+  agent account owns it, with the maintainer as second owner (2 seats). Two
+  fine-grained tokens of the agent account, scoped to the test org and all
+  its repos, so either can be revoked alone: `TEST_ORG_TOKEN` in Actions secrets, and one on the build VM (the agent user's
+  `~/.config/mc-test-org.env`, mode 600, with `TEST_ORG`) so agents can
+  create repos, seed PRs and set org-wide states while they build. Repository
+  permissions: administration, contents, pull requests, issues, webhooks and
+  workflows read/write. Organization permissions: administration, members
+  and webhooks read/write.
+- **Why separate:** doctor needs repos in known-bad states, `init` and
+  `enforce all` act on the whole org, and the tests need an org-admin token;
+  all of that is safe only in a throwaway org. It also keeps test traffic out
+  of the org the production gate runs in.
+- **Test repos:** mostly private, plus one public repo for merge queue, which
+  private repos get only on Enterprise Cloud.
+- **No persona accounts.** Multi-person scenarios (author, approver, attacker,
+  the initiator rule, a stolen session) run on ghfake.
+- **The production org** gets read-only doctor runs with doctor's own read token, and the gate at the dogfood milestone.
+- **Enterprise:** an Enterprise Cloud trial runs before launch, to cover what
+  only Enterprise has.
+- **Test Apps:** one in the test org for live runs and agents' work.
+  GitHub has no API for creating an App, so the maintainer makes it in the
+  browser. Its private key is an Actions secret, and goes on the build VM
+  too, since it only reaches the test org's installation. `mc init`'s
+  manifest flow, also a browser flow, is tested by hand on a fresh App
+  before each release.
+
+### Packages
+
+- `e2e/web/`: Playwright 1.66.1 project, own lockfile, Chromium revision 1260
+- `e2e/stack/`: Go stack e2e (build tag `e2e`)
+- `.github/workflows/`: fast check CI, path-filtered PR/main e2e, optional manual mirror e2e
+
+## Not built yet
+
+- Compose, network self-test and gVisor runs on PRs that touch `deploy/` (#152, #153).
+- A nightly run: the real-GitHub contract run with the ghfake parity score, live seeded evals on a capped key, and an image scan, with one report of what broke and what needs a person (#131, #153).
+- Moving the real-stack tests out of `make check`, which would bring it back to seconds (#153).
+- Follow-ups to the `e2e` workflow (#188).
+- The gate checking this repo's own PRs, on its own small VM (2 vCPU, 4 GB) and never the build VM.

@@ -1,0 +1,138 @@
+# The HTTP API
+
+## Goal
+
+The API is the product: the UI, the CLI and the MCP server are all its clients, and agents can do everything except the act that needs a key.
+
+## How it works today
+
+- **REST under `/v1`**, defined by the OpenAPI spec. Errors are problem+json
+  with stable codes an agent can act on; writes take idempotency keys; lists
+  page by cursor.
+- **Live updates:** `GET /v1/events?after=<seq>` streams the event log over
+  SSE.
+- **Two credentials.** A browser session, created by a WebAuthn sign-in.
+  Scoped API tokens for the CLI and agents: `read`, or `read` + `propose`. No
+  token can release, approve, enroll a key or change a setting.
+- **Two phases for anything that needs keys.** A call creates a proposal or a
+  release request and returns the exact text to be signed and an
+  `approve_url`. A person opens it, reads, and touches their key.
+- **One door, tested.** MCP tools call the same service layer as the API
+  handlers. A test fails if any tool lacks a matching API operation or skips
+  its authorization check.
+
+### Contract
+
+- **Credentials and errors (spec in [`docs/spec/api.md`](../spec/api.md)):** every `/v1` operation declares `bearer` (`mct_`, read/propose) and `session` (cookie
+  `__Host-mc_session`: `Secure; HttpOnly; SameSite=Strict; Path=/`, no
+  `Domain`, hash at rest; browser writes need exact `Origin` and
+  `http.CrossOriginProtection`; cookie and bearer are mutually exclusive), or both; `x-mc-fresh-assertion: true` on
+  `approveReleaseRequest` and `approveProposal` whose body is only the
+  WebAuthn assertion over the server-computed digest; per-operation
+  `x-mc-error-codes` over an extended `Problem.code` enum adding `forbidden`,
+  `invalid_state`, `conflict` and `not_implemented`; optional
+  `Idempotency-Key` on every non-GET operation. `internal/api.LookupOperation`
+  holds the credential table (no bearer on approve, revoke, enroll, session or
+  other privileged operations; bearer reaches only reads and the two propose
+  starts), and `Server.Auth` refuses a valid bearer on any operation that does
+  not declare bearer with `403 insufficient_scope`. Path-only `405`/`Allow` fallbacks are generated from the same table. Generated Go is `internal/api/apigen/apigen.gen.go` and generated TypeScript is `web/src/api/schema.d.ts`.
+- The generated server is not oapi-codegen's strict server, because the event stream needs the raw `ResponseWriter`. OpenAPI 3.1 has no schema for stream items, so the spec names it in `x-mc-sse-data`.
+- Tokens are stored as a plain SHA-256. That is enough because a token is 256 random bits.
+
+### Events and tokens
+
+- **Event stream (spec in [`docs/spec/api.md`](../spec/api.md)):** `GET
+  /v1/events?after=<seq>` streams verified `EventRecord` messages over SSE;
+  `Last-Event-ID` wins over `after`; each message carries `id: <seq>` and one
+  `data:` line with the decoded envelope plus `prev_hash`/`hash`; keepalive
+  comments every 15s; polling (1s default) instead of `LISTEN/NOTIFY` so the
+  event-log trigger is untouched; every poll re-checks the token; expiry or
+  revocation ends the stream with a terminal `event: error` (`unauthenticated`),
+  and a row failing chain verification ends it with `chain_invalid` and is
+  never sent; at most 64 concurrent streams. Bearer tokens are `mct_` plus
+  base64url of 32 random bytes, strict-parsed before lookup, stored only as
+  SHA-256 in `api_tokens`, scoped `read` or `propose` (propose includes read;
+  no token can release, approve, enroll or change settings), and bound to one
+  org. Errors are problem+json with stable `code` values: `unauthenticated`,
+  `insufficient_scope`, `invalid_parameter`, `invalid_cursor`, `not_found`,
+  `method_not_allowed`, `not_acceptable`, `too_many_streams`, `internal`,
+  `chain_invalid`. Every service method takes a `Principal`; tests check
+  per-operation scopes against the spec and generated interface and reflect
+  every exported service method.
+- **Token commands and JSON reads (spec in [`docs/spec/api.md`](../spec/api.md)):** host-only
+  `mc token create|revoke|list` issues, revokes and lists scoped tokens
+  through the real event log and `api.TokenProjector`, connecting directly to
+  Postgres as `mc_app` and refusing any other role or a password in the DSN;
+  the token is printed once on stdout and only its SHA-256 hash is stored
+  (actor `host-cli`). There is no token path in OpenAPI, HTTP, MCP or UI;
+  `internal/tokenadmin` is imported only by `cmd/mc` and
+  `internal/api/apitest` (repotest-checked), and `cmd/mc` still never links
+  `apitest`. `GET /v1/prs` (`listPRs`) lists one item per PR with a decision
+  using its latest decision, newest first, with opaque base64url
+  `prs.v1.<opened_seq>` cursor paging and `repo`/`status` filters;
+  `GET /v1/prs/{owner}/{repo}/{number}` (`getPR`) returns the latest verified
+  snapshot/input, the `current` flag, the latest decision and the 20 newest
+  decision summaries; `GET /v1/decisions/{decision_id}` (`getDecision`)
+  returns the decision with verdict/run joins, verified `passes`/`reasons`
+  from `decision.recorded` and verified `settlement` from `signer.settled`.
+  `GET /v1/events` keeps SSE as the default and adds a JSON page form when
+  `Accept: application/json` is negotiated explicitly (with `limit` 1–500 and
+  no stream slot). All four operations are `GET` and require `read`; every
+  service method revalidates the token in one `REPEATABLE READ, READ ONLY`
+  transaction and fails closed with `500 chain_invalid` on any unverified
+  fact. Migration `00014` indexes `decisions(org_id, repo, pr, opened_seq DESC)`.
+
+### Pull requests, decisions and policy
+
+- **Per-base fields and UI:** `DecisionSummary`, `Decision`,
+  `PRSnapshotSummary` and `ReleaseAction` carry a required `base_ref`; the
+  release display text and signed action include `base_ref`; superseded and
+  current checks compare `base_ref`. PRs, Holds, PR detail and release
+  confirmation show the base branch, the per-base GitHub check name
+  `merge-checkers/<branch>` and the short base commit hash under it in smaller
+  text; MCP `list_prs`/`get_decision` small outputs include `base_ref`.
+- **`getPRContent` (spec in [`docs/spec/api.md`](../spec/api.md)):** `GET
+  /v1/prs/{owner}/{repo}/{number}/content` (`getPRContent`, read bearer or
+  session) verifies the latest PR input and returns its untrusted title/body
+  text, diff state/text and the latest decision's check run output/findings
+  inside one `REPEATABLE READ, READ ONLY` transaction after credential
+  revalidation. The manifest blob is fetched by `input_hash` with digest/size
+  verification and strictly decoded (canonical JCS, exact fields/types) by
+  `internal/prinput`, the manifest reader extracted from ingest and reused by
+  both ingest and the API; it is checked against `pr.input` repo/pr/head/base,
+  complete, readable and reasons. The PR-text blob is fetched with digest
+  verification and strictly decoded; the diff blob is fetched and its byte
+  count checked against the manifest for `ok`/`binary` (with `too_large` and
+  `unavailable` carrying no blob); the latest decision projection row is
+  cross-checked with its verified `decision.opened` fact and every verified
+  `run.recorded` fact is loaded through the `internal/facts` loader, with
+  each check in the decision's checks and each output blob fetched with digest
+  verification. Output is bounded (title/body 64 KiB each, diff 1 MiB, run
+  output 64 KiB, findings 200 entries) with `*_truncated` flags; invalid UTF-8
+  is replaced with U+FFFD for display; path-rule output is strictly decoded
+  into typed plain findings, with raw output as the generic fallback. Missing
+  PR input is `404 not_found`, malformed parameters `400 invalid_parameter`,
+  and any missing, mismatched or tampered fact, projection row, manifest or
+  blob is `500 chain_invalid`; responses are `Cache-Control: no-store`. Blob
+  storage is wired through `api.Options.Blobs`; `httpapi` defaults it to
+  `pgblob` over its pool and `mc serve` passes its existing blob store.
+- **`getPolicy` (spec in [`docs/spec/api.md`](../spec/api.md)):** the read-only `GET /v1/policy` (`getPolicy`, read bearer or session,
+  no request parameters) returns `PolicyView = {policy: PolicyDocument,
+  policy_hash, policy_seq}` from the latest verified `policy.version` event.
+  `facts.LatestPolicyWithSeq` returns the event seq; `Service.GetPolicy` revalidates
+  the principal and loads/verifies the row inside one `REPEATABLE READ, READ
+  ONLY` transaction. An org with no policy is `404 not_found`, any
+  tampered/mismatched fact is `500 chain_invalid`, other failures `500
+  internal`; responses are `Cache-Control: no-store`. `PolicyReleaseRule.aaguids` is nullable (`type: [array, 'null']`) to
+  match stored policy JSON that serializes a nil allowlist as `null`.
+
+### Packages
+
+- `internal/api/{apigen,httpapi,apitest}`: generated contract, HTTP/SSE handlers, test-only token helper
+- `internal/tokenadmin/`: host-only token create/revoke/list via the event log (cmd/mc + apitest only)
+
+## Not built yet
+
+- An API operation for the enforce plan; today only the `mc enforce` CLI prints it. There is no MCP tool for it in v0.1.
+- Backtest operations (#200).
+- Operations for roles, tokens tied to people, and the sign-in App (#231).
