@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/blob"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/llmcheck"
 	"github.com/bulkhead-labs/merge-checkers/internal/prinput"
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
@@ -49,6 +51,16 @@ func sanitizeAndCapUTF8(s string, max int) (string, bool) {
 		cut--
 	}
 	return clean[:cut], true
+}
+
+// llmOutcomeMatches reports whether an llm-run-output-v1 outcome equals the
+// recorded run outcome's JSON name ("pass", "deny", "grey" or "error").
+func llmOutcomeMatches(recordOutcome string, runOutcome engine.VerdictKind) bool {
+	raw, err := json.Marshal(runOutcome)
+	if err != nil {
+		return false
+	}
+	return recordOutcome == strings.Trim(string(raw), `"`)
 }
 
 func (s *Service) verifiedBlob(ctx context.Context, org, hexDigest string) ([]byte, error) {
@@ -298,6 +310,25 @@ func (s *Service) GetPRContent(ctx context.Context, p Principal, params GetPRPar
 						Protected:  sanitizeUTF8(f.Protected),
 						Line:       f.Line,
 						Message:    sanitizeUTF8(f.Message),
+					})
+				}
+			} else if rec, err := llmcheck.DecodeOutputRecord(outputRaw); err == nil &&
+				rec.Verdict != nil && llmOutcomeMatches(rec.Outcome, rf.Outcome) {
+				// Display only: an AI check's findings, matched to its model
+				// verdict. Anything that does not decode exactly keeps the
+				// empty list and raw output, never an error.
+				decoded := rec.Verdict.Findings
+				if len(decoded) > MaxPRRunFindings {
+					findingsTruncated = true
+					decoded = decoded[:MaxPRRunFindings]
+				}
+				for _, f := range decoded {
+					findings = append(findings, apigen.PRContentFinding{
+						Check:   sanitizeUTF8(rf.Check),
+						Kind:    "model",
+						Path:    sanitizeUTF8(f.Path),
+						Line:    f.Line,
+						Message: sanitizeUTF8(f.Message),
 					})
 				}
 			}

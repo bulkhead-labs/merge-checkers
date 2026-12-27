@@ -89,11 +89,15 @@ export interface paths {
          * Get one PR's verified input content for review
          * @description Returns the latest verified PR input's untrusted title/body text,
          *     diff text (or its state when binary/too large/unavailable), and the
-         *     latest decision's check run output and decoded path-rule findings.
-         *     Every fact and blob is verified and digest-checked; any missing or
-         *     tampered fact or blob is 500 chain_invalid. Invalid UTF-8 is replaced
-         *     for display and output is bounded (title/body 64 KiB each, run output
-         *     64 KiB, diff 1 MiB, findings capped). Missing PR input is 404.
+         *     latest decision's check run output and decoded findings: path-rule
+         *     findings for rule checks and model findings for AI checks whose
+         *     llm-run-output-v1 record matches the recorded verdict outcome. An AI
+         *     output that does not decode exactly keeps an empty findings list and
+         *     its raw output. Every fact and blob is verified and digest-checked;
+         *     any missing or tampered fact or blob is 500 chain_invalid. Invalid
+         *     UTF-8 is replaced for display and output is bounded (title/body 64 KiB
+         *     each, run output 64 KiB, diff 1 MiB, findings capped at 200 per run).
+         *     Missing PR input is 404.
          */
         get: operations["getPRContent"];
         put?: never;
@@ -976,7 +980,12 @@ export interface components {
             text: string;
             truncated: boolean;
         };
-        /** @description One path-rule finding decoded from a run's raw output. */
+        /**
+         * @description One finding decoded from a run's raw output: a path-rule finding for
+         *     rule checks, or a model finding (`kind: "model"`) for AI checks (with
+         *     side, status, normalized and protected empty). Display only; untrusted
+         *     text.
+         */
         PRContentFinding: {
             check: string;
             kind: string;
@@ -989,7 +998,7 @@ export interface components {
             line: number;
             message: string;
         };
-        /** @description One verified check run's output and decoded findings. */
+        /** @description One verified check run's output and decoded findings (path-rule or model). */
         PRContentRun: {
             check: string;
             run_id: string;
