@@ -23,9 +23,7 @@ func TestS_34_1_PRRunsMakeCheckOnly(t *testing.T) {
 		t.Fatal("workflow missing concurrency")
 	}
 	concurrency := stringMap(t, concurrencyRaw, "concurrency")
-	if cancel, ok := concurrency["cancel-in-progress"].(bool); !ok || !cancel {
-		t.Errorf("concurrency.cancel-in-progress = %v, want true", concurrency["cancel-in-progress"])
-	}
+	requireWorkflowConcurrency(t, concurrency, "concurrency")
 
 	jobsRaw, ok := doc["jobs"]
 	if !ok {
@@ -232,8 +230,13 @@ func TestS_34_4_NoExtraJobsMatrixOrSchedule(t *testing.T) {
 		if len(branches) != 1 || branches[0] != "main" {
 			t.Errorf("on.%s.branches = %v, want [main]", name, branches)
 		}
-		if len(config) != 1 {
-			t.Errorf("on.%s has extra keys %v", name, mapKeys(config))
+		wantKeys := 1
+		if name == "pull_request" {
+			requirePRTypes(t, config, "on."+name)
+			wantKeys = 2
+		}
+		if len(config) != wantKeys {
+			t.Errorf("on.%s has keys %v, want %d", name, mapKeys(config), wantKeys)
 		}
 	}
 	for _, forbidden := range []string{"schedule", "workflow_dispatch"} {
@@ -255,6 +258,7 @@ func TestS_34_4_NoExtraJobsMatrixOrSchedule(t *testing.T) {
 		t.Fatalf("jobs = %v, want job id check", mapKeys(jobs))
 	}
 	job := stringMap(t, jobRaw, "jobs.check")
+	requireDraftGuard(t, job, "jobs.check")
 	if _, ok := job["strategy"]; ok {
 		t.Error("jobs.check must not have a strategy or matrix")
 	}

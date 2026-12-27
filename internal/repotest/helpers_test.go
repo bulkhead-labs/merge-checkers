@@ -10,7 +10,54 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-const ciRaceGuard = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+const (
+	ciRaceGuard              = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+	workflowDraftGuard       = "github.event.pull_request.draft != true"
+	workflowCancelInProgress = "${{ github.event_name == 'pull_request' }}"
+	// PR runs share a group per PR so they supersede each other. Non-PR runs
+	// fall back to github.run_id so every push to main has its own group: with
+	// cancel-in-progress false GitHub still keeps only one pending run per
+	// group and cancels a queued run when another enters the same group (#229).
+	workflowConcurrencyGroup = "${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}"
+)
+
+var workflowPRTypes = []string{"opened", "synchronize", "reopened", "ready_for_review"}
+
+func requirePRTypes(t *testing.T, config map[string]any, path string) {
+	t.Helper()
+	raw, ok := config["types"]
+	if !ok {
+		t.Errorf("%s missing types %v", path, workflowPRTypes)
+		return
+	}
+	got := stringList(t, raw, path+".types")
+	if !ciLinesEqual(got, workflowPRTypes) {
+		t.Errorf("%s.types = %v, want %v", path, got, workflowPRTypes)
+	}
+}
+
+func requireDraftGuard(t *testing.T, job map[string]any, path string) {
+	t.Helper()
+	guard, ok := job["if"].(string)
+	if !ok || guard != workflowDraftGuard {
+		t.Errorf("%s.if = %v, want %q", path, job["if"], workflowDraftGuard)
+	}
+}
+
+func requireWorkflowConcurrency(t *testing.T, concurrency map[string]any, path string) {
+	t.Helper()
+	group, ok := concurrency["group"].(string)
+	if !ok {
+		t.Fatalf("%s.group = %v, want a string", path, concurrency["group"])
+	}
+	if group != workflowConcurrencyGroup {
+		t.Errorf("%s.group = %q, want %q (PR runs per PR; push/dispatch runs per run so a later merge never replaces a pending run)", path, group, workflowConcurrencyGroup)
+	}
+	cancel, ok := concurrency["cancel-in-progress"].(string)
+	if !ok || cancel != workflowCancelInProgress {
+		t.Errorf("%s.cancel-in-progress = %v, want %q", path, concurrency["cancel-in-progress"], workflowCancelInProgress)
+	}
+}
 
 func repoRoot(t *testing.T) string {
 	t.Helper()

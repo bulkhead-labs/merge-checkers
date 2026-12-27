@@ -3,6 +3,7 @@ name: check
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -10,11 +11,17 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # PR runs supersede each other per PR. Non-PR runs (pushes to main, manual
+  # dispatch) get a unique group per run: with cancel-in-progress false GitHub
+  # still keeps only one pending run per group, so a shared group would let a
+  # later merge cancel the queued earlier run (#229).
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
+    # Draft PRs run CI only after they are marked ready for review (#268).
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     # Warm main pushes take about 17m (check ~5m + race 10-12m). The 30m cap
     # covers the worst-case 10m check step plus the 18m race cap + setup.

@@ -34,9 +34,16 @@ func TestS_9_4_CIWorkflowIsOneCheapCheckJob(t *testing.T) {
 			t.Errorf("on.%s.branches = %v, want [main]", name, branches)
 		}
 		for key := range config {
-			if key != "branches" {
-				t.Errorf("on.%s has unexpected key %q (no path filters or other triggers)", name, key)
+			if key == "branches" {
+				continue
 			}
+			if key == "types" && name == "pull_request" {
+				continue
+			}
+			t.Errorf("on.%s has unexpected key %q (no path filters or other triggers)", name, key)
+		}
+		if name == "pull_request" {
+			requirePRTypes(t, config, "on."+name)
 		}
 	}
 	for _, forbidden := range []string{"schedule", "workflow_dispatch"} {
@@ -59,16 +66,7 @@ func TestS_9_4_CIWorkflowIsOneCheapCheckJob(t *testing.T) {
 		t.Fatal("workflow missing concurrency")
 	}
 	concurrency := stringMap(t, concurrencyRaw, "concurrency")
-	group, ok := concurrency["group"].(string)
-	if !ok {
-		t.Fatalf("concurrency.group = %v, want a string", concurrency["group"])
-	}
-	if !strings.Contains(group, "github.event.pull_request.number") || !strings.Contains(group, "github.ref") {
-		t.Errorf("concurrency.group = %q, want to key on the PR number or ref", group)
-	}
-	if cancel, ok := concurrency["cancel-in-progress"].(bool); !ok || !cancel {
-		t.Errorf("concurrency.cancel-in-progress = %v, want true", concurrency["cancel-in-progress"])
-	}
+	requireWorkflowConcurrency(t, concurrency, "concurrency")
 
 	jobsRaw, ok := doc["jobs"]
 	if !ok {
@@ -85,6 +83,7 @@ func TestS_9_4_CIWorkflowIsOneCheapCheckJob(t *testing.T) {
 	if _, hasName := job["name"]; hasName {
 		t.Error("job check must not set name, so its check context is check")
 	}
+	requireDraftGuard(t, job, "jobs.check")
 	if runsOn, ok := job["runs-on"].(string); !ok || runsOn != "ubuntu-latest" {
 		t.Errorf("jobs.check.runs-on = %v, want ubuntu-latest", job["runs-on"])
 	}

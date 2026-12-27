@@ -38,7 +38,13 @@ decision needed with a recommendation, and stop there.
 
 A fresh agent gets the issue, the plan, `AGENTS.md` and the design docs. It
 writes the code and tests on a branch named `<issue>-<short-slug>`, runs the
-checks, and opens the PR from the template. It doesn't review its own work.
+checks, and opens the PR from the template **as a draft** (`gh pr create
+--draft`). It doesn't review its own work.
+
+Draft PR pushes do not run CI: push freely while local `make check` and
+`make build` pass. Mark the PR ready (`gh pr ready`) once the code is final,
+local `make check` passes and review is ready; that triggers one full CI run
+on that head (#268).
 
 ## 4. Review
 
@@ -68,13 +74,14 @@ round in the PR body.
 
 ## 6. Merge
 
-Agents squash-merge their own PRs when CI is green (before CI exists, when
-`make check` passes locally; before that exists, on the review alone), the
-review passes and no blocking label applies. The `main` ruleset requires the
-`check` job, so a red or missing check blocks the merge in GitHub. A PR
-labelled `needs-abdul` waits for Abdul. The branch is deleted on merge.
-Afterwards, close the issue if the PR didn't, and update the status tables in
-`technical-design.md` if the PR didn't.
+Agents squash-merge their own PRs when CI is green on that head (before CI
+exists, when `make check` passes locally; before that exists, on the review
+alone), the review passes and no blocking label applies. A draft PR is never
+merged: mark it ready first so CI runs once on the final head. The `main`
+ruleset requires the `check` job, so a red or missing check blocks the merge
+in GitHub. A PR labelled `needs-abdul` waits for Abdul. The branch is deleted
+on merge. Afterwards, close the issue if the PR didn't, and update the status
+tables in `technical-design.md` if the PR didn't.
 
 ## Labels
 

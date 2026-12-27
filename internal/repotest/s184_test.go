@@ -114,8 +114,13 @@ func TestS_184_1_E2EWorkflowTriggersPathsPermissionsConcurrency(t *testing.T) {
 			continue
 		}
 		config := stringMap(t, raw, "on."+name)
-		if len(config) != 2 {
-			t.Errorf("on.%s has keys %v, want exactly branches and paths", name, mapKeys(config))
+		wantKeys := 2
+		if name == "pull_request" {
+			requirePRTypes(t, config, "on."+name)
+			wantKeys = 3
+		}
+		if len(config) != wantKeys {
+			t.Errorf("on.%s has keys %v, want %d (branches, paths and pull_request types)", name, mapKeys(config), wantKeys)
 		}
 		branches := stringList(t, config["branches"], "on."+name+".branches")
 		if len(branches) != 1 || branches[0] != "main" {
@@ -145,18 +150,7 @@ func TestS_184_1_E2EWorkflowTriggersPathsPermissionsConcurrency(t *testing.T) {
 		t.Fatal("workflow missing concurrency")
 	}
 	concurrency := stringMap(t, concurrencyRaw, "e2e.concurrency")
-	group, ok := concurrency["group"].(string)
-	if !ok {
-		t.Fatalf("concurrency.group = %v, want a string", concurrency["group"])
-	}
-	for _, want := range []string{"github.workflow", "github.event.pull_request.number", "github.ref"} {
-		if !strings.Contains(group, want) {
-			t.Errorf("concurrency.group = %q, missing %q", group, want)
-		}
-	}
-	if cancel, ok := concurrency["cancel-in-progress"].(bool); !ok || !cancel {
-		t.Errorf("concurrency.cancel-in-progress = %v, want true", concurrency["cancel-in-progress"])
-	}
+	requireWorkflowConcurrency(t, concurrency, "e2e.concurrency")
 
 	lower := strings.ToLower(text)
 	if strings.Contains(lower, "pull_request_target") {
@@ -188,6 +182,7 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 		t.Fatalf("jobs = %v, want job id e2e", mapKeys(jobs))
 	}
 	job := stringMap(t, jobRaw, "jobs.e2e")
+	requireDraftGuard(t, job, "jobs.e2e")
 	if runsOn, ok := job["runs-on"].(string); !ok || runsOn != "ubuntu-latest" {
 		t.Errorf("jobs.e2e.runs-on = %v, want ubuntu-latest", job["runs-on"])
 	}
