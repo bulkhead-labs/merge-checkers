@@ -118,6 +118,20 @@ export function clearInviteToken(storage: StorageLike | null = defaultStorage())
   }
 }
 
+/**
+ * Drops one invite the server refused or that has been used, with its
+ * GitHub-done marker. Another invite in the same slot may still be valid, so it
+ * is left alone.
+ */
+export function forgetInviteToken(
+  token: string | null,
+  storage: StorageLike | null = defaultStorage(),
+): void {
+  if (token !== null && loadStoredInviteToken(storage) === token) {
+    clearEnrollmentState(storage);
+  }
+}
+
 /** Non-secret marker: GitHub linking finished for the stored setup code. */
 export function storeGitHubDone(storage: StorageLike | null = defaultStorage()): void {
   try {
@@ -168,11 +182,14 @@ export function watchEnrollmentHash(onChange: (hash: string) => void): () => voi
   return () => window.removeEventListener("hashchange", handler);
 }
 
-/** Reads only public setup status; a failed check returns null (sign in as today). */
+/**
+ * Reads only public setup status. A failed call or an answer without a real
+ * boolean is null, meaning unknown: never treat it as false (gate claimed).
+ */
 export async function loadSetupStatus(client: ApiClient): Promise<boolean | null> {
   try {
     const status = await client.get("/setup");
-    return Boolean(status.setup_required);
+    return typeof status?.setup_required === "boolean" ? status.setup_required : null;
   } catch {
     return null;
   }

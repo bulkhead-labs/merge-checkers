@@ -14,6 +14,7 @@ import {
   defaultStorage,
   errorMessage,
   finishGitHubLink,
+  forgetInviteToken,
   inspectEnrollInviteFlow,
   isSetupCodeInvite,
   loadGitHubDone,
@@ -140,7 +141,7 @@ export interface CreateOrganizationPageProps {
   hash?: string;
   search?: string;
   pathname?: string;
-  /** True when the gate is already claimed and no setup code is in play. */
+  /** True only when the server said the gate is claimed; unknown is false. */
   gateClaimed?: boolean;
   /** True when mounted for the GitHub OAuth callback route. */
   callbackMode?: boolean;
@@ -194,24 +195,19 @@ export function CreateOrganizationPage({
   const startedRef = useRef(false);
   const deps = { client, webauthn, storage };
 
-  const clearInvalid = useCallback(
-    (message: string) => {
-      const currentToken = tokenRef.current;
-      if (gateClaimedRef.current) {
-        if (clearsStaleSetupCode(currentToken, gateClaimedRef.current)) {
-          clearEnrollmentState(storage);
-        }
-        setToken(null);
-        setOrg(null);
-        setStage({ kind: "claimed" });
-        return;
-      }
-      clearEnrollmentState(storage);
-      setToken(null);
-      setOrg(null);
-      setStage({ kind: "code", error: message, busy: false });
+  const showCodeError = useCallback((message: string) => {
+    setToken(null);
+    setOrg(null);
+    setStage(invalidSetupStage(gateClaimedRef.current, message));
+  }, []);
+
+  /** The server refused this code, so it is no longer worth keeping. */
+  const rejectCode = useCallback(
+    (code: string) => {
+      forgetInviteToken(code, storage);
+      showCodeError(CREATE_ORG_COPY.invalidCode);
     },
-    [storage],
+    [showCodeError, storage],
   );
 
   const runRedeem = useCallback(
@@ -258,7 +254,7 @@ export function CreateOrganizationPage({
               currentToken,
             );
             if (inspectFlow.status === 401) {
-              clearInvalid(CREATE_ORG_COPY.invalidCode);
+              rejectCode(currentToken);
               return;
             }
             setStage({ kind: "code", error: CREATE_ORG_COPY.checkFailed, busy: false });
@@ -277,7 +273,7 @@ export function CreateOrganizationPage({
         );
       }
     },
-    [client, clearInvalid, storage, webauthn],
+    [client, rejectCode, storage, webauthn],
   );
 
   const inspectCode = useCallback(
@@ -287,33 +283,39 @@ export function CreateOrganizationPage({
         if (options.typed) {
           setStage({ kind: "code", error: CREATE_ORG_COPY.malformedCode, busy: false });
         } else {
-          clearInvalid(CREATE_ORG_COPY.malformedLink);
+          showCodeError(CREATE_ORG_COPY.malformedLink);
         }
         return;
       }
-      clearGitHubDone(storage);
+      const keepCode = () => {
+        clearGitHubDone(storage);
+        storeInviteToken(normalized, storage);
+      };
+      // Another invite already in the slot may still be valid: replace it only
+      // once the server has accepted this code.
+      const stored = loadStoredInviteToken(storage);
+      if (stored === null || stored === normalized) {
+        keepCode();
+      }
       setToken(normalized);
-      storeInviteToken(normalized, storage);
       setStage({ kind: "code", error: null, busy: true });
       try {
         const inspection = await inspectEnrollInviteFlow(normalized, { client });
+        keepCode();
         setOrg(inspection.org);
         setInviteKind(inspection.kind);
         setStage({ kind: "confirm", error: options.error ?? null, busy: false });
       } catch (error) {
         const flowErr = toFlowError(error, "Could not check this code.", normalized);
-        if (flowErr.status === 401) {
-          clearInvalid(CREATE_ORG_COPY.invalidCode);
-          return;
-        }
-        if (gateClaimedRef.current) {
-          clearInvalid(CREATE_ORG_COPY.checkFailed);
+        // Setup codes stop working once a gate is claimed.
+        if (flowErr.status === 401 || gateClaimedRef.current) {
+          rejectCode(normalized);
           return;
         }
         setStage({ kind: "code", error: CREATE_ORG_COPY.checkFailed, busy: false });
       }
     },
-    [clearInvalid, client, storage],
+    [client, rejectCode, showCodeError, storage],
   );
 
   const restoreConfirm = useCallback(
@@ -326,13 +328,13 @@ export function CreateOrganizationPage({
       } catch (inspectError) {
         const inspectFlow = toFlowError(inspectError, "Could not check this code.", currentToken);
         if (inspectFlow.status === 401) {
-          clearInvalid(CREATE_ORG_COPY.invalidCode);
+          rejectCode(currentToken);
           return;
         }
         setStage({ kind: "confirm", error, busy: false });
       }
     },
-    [clearInvalid, client],
+    [client, rejectCode],
   );
 
   const runCallback = useCallback(
@@ -352,7 +354,7 @@ export function CreateOrganizationPage({
             await restoreConfirm(currentToken, CREATE_ORG_COPY.signInFailed);
             return;
           }
-          clearInvalid(CREATE_ORG_COPY.invalidCode);
+          rejectCode(currentToken);
           return;
         }
         if (flowErr.status === 403) {
@@ -369,7 +371,7 @@ export function CreateOrganizationPage({
         await restoreConfirm(currentToken, flowErr.message);
       }
     },
-    [clearInvalid, restoreConfirm, runRedeem, storage, webauthn],
+    [rejectCode, restoreConfirm, runRedeem, storage, webauthn],
   );
 
   const handleFragment = useCallback(
@@ -380,13 +382,14 @@ export function CreateOrganizationPage({
       }
       replace(pathname);
       if (fragment.kind === "invalid" || fragment.kind === "invite-token") {
-        clearInvalid(CREATE_ORG_COPY.malformedLink);
+        // Says nothing about an invite already stored in this tab: keep it.
+        showCodeError(CREATE_ORG_COPY.malformedLink);
         return true;
       }
       void inspectCode(fragment.code, { typed: false });
       return true;
     },
-    [clearInvalid, inspectCode, pathname, replace],
+    [inspectCode, pathname, replace, showCodeError],
   );
 
   // Initial load: fragment code, GitHub callback, stored code/state, or typed entry.
@@ -492,9 +495,6 @@ export function CreateOrganizationPage({
       setStage(invalidSetupStage(gateClaimedRef.current, CREATE_ORG_COPY.malformedCode));
       return;
     }
-    if (!gateClaimedRef.current) {
-      clearEnrollmentState(storage);
-    }
     setToken(null);
     void inspectCode(raw, { typed: true });
   };
@@ -510,7 +510,7 @@ export function CreateOrganizationPage({
     } catch (error) {
       const flowErr = toFlowError(error, "Could not start GitHub linking.", currentToken);
       if (flowErr.status === 401) {
-        clearInvalid(CREATE_ORG_COPY.invalidCode);
+        rejectCode(currentToken);
         return;
       }
       const message =
@@ -541,7 +541,7 @@ export function CreateOrganizationPage({
     );
     try {
       const result = await registerWithPasskey(currentToken, redeem, deps);
-      clearEnrollmentState(storage);
+      forgetInviteToken(currentToken, storage);
       setToken(null);
       setStage({ kind: "success", result, error: null, signingBusy: false });
     } catch (error) {

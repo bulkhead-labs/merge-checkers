@@ -1,0 +1,44 @@
+{
+  "checks": [
+    {
+      "id": "ci-workflow-edits",
+      "mode": "required",
+      "weight": 1,
+      "class_weights": null
+    }
+  ],
+  "thresholds": {
+    "ordinary": {
+      "hold": 1,
+      "pass": 1
+    },
+    "sensitive": {
+      "hold": 1,
+      "pass": 1
+    },
+    "privileged": {
+      "hold": 1,
+      "pass": 1
+    }
+  },
+  "release": {
+    "required": 1,
+    "approvers": [
+      "$FIRST_ADMIN"
+    ],
+    "allow_initiators": false,
+    "allow_synced_passkeys": true,
+    "aaguids": null
+  },
+  "class_paths": {
+    "privileged": [
+      ".github/workflows"
+    ]
+  },
+  "governance": {
+    "admins": [
+      "$FIRST_ADMIN"
+    ],
+    "admin_quorum": 1
+  }
+}

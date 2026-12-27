@@ -52,6 +52,7 @@ export function evaluateRepoDoctor(report: DoctorReport | null, repo: string): R
 export type EnforceDoctorState =
   | { kind: "done"; findings: DoctorFinding[] }
   | { kind: "not-enforcing"; findings: DoctorFinding[] }
+  | { kind: "not-pinned"; findings: DoctorFinding[] }
   | { kind: "couldnt-check"; findings: DoctorFinding[] }
   | { kind: "cannot-enforce"; finding: DoctorFinding };
 
@@ -94,8 +95,13 @@ export function evaluateEnforceDoctor(report: DoctorReport | null, repo: string)
   }
   // A definite finding (the required check is not configured) is not an
   // unknown: the gate is definitely not enforcing yet.
-  if (status2 === "finding" || status3 === "finding") {
+  if (status2 === "finding") {
     return { kind: "not-enforcing", findings: combined };
+  }
+  // Doctor reports MC-D-003 only for a check that is required, so holds do
+  // block here, but a pass that isn't the App's can count.
+  if (status3 === "finding") {
+    return { kind: "not-pinned", findings: combined };
   }
   return { kind: "couldnt-check", findings: combined };
 }

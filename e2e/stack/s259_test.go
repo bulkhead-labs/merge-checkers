@@ -172,6 +172,17 @@ func TestS_259_10_SetupErrorsReloadsAnd24Hours(t *testing.T) {
 	}
 }
 
+func TestS_259_11_UnknownSetupStatusAndStoredInvites(t *testing.T) {
+	fx := newM2Fixture(t, startM2Stack(t))
+	runM2Playwright(t, fx, "s259_11_setup_status_unknown.spec.ts", "S-259-11")
+
+	fx.requireAuditOK()
+	fx.requireNoInviteMaterialInLogs()
+	if got := len(eventsOfType(fx.events(), facts.TypeCredentialEnrolled)); got != 0 {
+		t.Errorf("credential.enrolled events = %d, want 0", got)
+	}
+}
+
 func TestS_259_T1_KeyTypeRefusedThenHardwareAccepted(t *testing.T) {
 	fx := newM2Fixture(t, startM2Stack(t))
 	runM2Playwright(t, fx, "s259_t1_key_type_refused.spec.ts", "S-259-T1")

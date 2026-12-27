@@ -22,12 +22,13 @@ import { StarterSummary } from "../components/StarterSummary";
 import { Stepper } from "../components/Stepper";
 import {
   buildStarterPolicy,
+  defaultSetupChoices,
+  formatWait,
   isStarterBasePolicy,
   matchStarterChange,
   normalizeRepoInput,
   STARTER_WAIT_24H,
   STARTER_WAIT_NONE,
-  type StarterWait,
 } from "../policy/setup";
 import { describePolicySubmitFailure, submitPolicyChange } from "./PolicyEdit";
 import {
@@ -50,8 +51,10 @@ export const SETUP_COPY = {
   readOnly: "Only admins can connect a repo and sign the starter rules. Ask an admin to finish setup.",
   cannotEnforce: "This repository can't be enforced with this GitHub plan.",
   done: "The check is required on GitHub and pinned to this App.",
-  customRules:
-    "The current policy has custom rules, so no plain-language summary is shown here. The approval page shows the exact changes.",
+  notPinned:
+    "Not enforcing yet: the check is required but not pinned to this App, so a pass from somewhere else can count",
+  noSummary:
+    "No plain summary is available for you here. The approval page shows the exact changes.",
 } as const;
 
 export type PolicyState =
@@ -152,8 +155,9 @@ export interface SetupScreenProps {
   repoInput: string;
   repoCheck: RepoCheckState;
   continueStep: boolean;
-  waitChoice: StarterWait;
-  ownPRs: boolean;
+  /** The reader's pick; null keeps the preselected value for this policy. */
+  waitChoice: number | null;
+  ownPRsChoice: boolean | null;
   submitBusy: boolean;
   submitError: string | null;
   staleNotice: string | null;
@@ -161,7 +165,7 @@ export interface SetupScreenProps {
   onRepoInputChange?: (value: string) => void;
   onCheckRepo?: () => void;
   onContinue?: () => void;
-  onWaitChange?: (wait: StarterWait) => void;
+  onWaitChange?: (wait: number) => void;
   onOwnPRsChange?: (value: boolean) => void;
   onReviewSign?: () => void;
   onOpenChange?: () => void;
@@ -180,7 +184,7 @@ export function SetupScreen({
   repoCheck,
   continueStep,
   waitChoice,
-  ownPRs,
+  ownPRsChoice,
   submitBusy,
   submitError,
   staleNotice,
@@ -204,14 +208,11 @@ export function SetupScreen({
     ? resolveApproveUrl(openChange.approve_url, proposalPath(openChange.proposal_id))
     : null;
 
-  const choices = {
-    repo: repoCheck.kind === "done" ? repoCheck.repo : "",
-    wait: waitChoice,
-    ownPRs,
-  };
   const starterBase = policy
     ? isStarterBasePolicy(policy.policy, session.person.person_id)
     : false;
+  const { wait, ownPRs, defaultWait } = setupChoices(policy, session, waitChoice, ownPRsChoice);
+  const choices = { repo: repoCheck.kind === "done" ? repoCheck.repo : "", wait, ownPRs };
   const starterChoices =
     policy && starterBase
       ? matchStarterChange(
@@ -381,8 +382,8 @@ export function SetupScreen({
                       How long should new keys wait before they can release or approve changes?
                     </legend>
                     <p>
-                      Your first key works now. This applies to every key added later, including
-                      your own second key.
+                      {starterBase ? "Your first key works now. " : ""}This applies to every key
+                      added later, including your own.
                     </p>
                     <div className="choice-card">
                       <label className="choice-label">
@@ -391,7 +392,7 @@ export function SetupScreen({
                           name="setup-wait"
                           value="none"
                           data-testid={TEST_IDS.setupWaitNone}
-                          checked={waitChoice === STARTER_WAIT_NONE}
+                          checked={wait === STARTER_WAIT_NONE}
                           onChange={() => onWaitChange?.(STARTER_WAIT_NONE)}
                         />
                         <span>
@@ -409,7 +410,7 @@ export function SetupScreen({
                           name="setup-wait"
                           value="24h"
                           data-testid={TEST_IDS.setupWait24h}
-                          checked={waitChoice === STARTER_WAIT_24H}
+                          checked={wait === STARTER_WAIT_24H}
                           onChange={() => onWaitChange?.(STARTER_WAIT_24H)}
                         />
                         <span>
@@ -420,6 +421,25 @@ export function SetupScreen({
                         </span>
                       </label>
                     </div>
+                    {defaultWait !== STARTER_WAIT_NONE && defaultWait !== STARTER_WAIT_24H ? (
+                      <div className="choice-card">
+                        <label className="choice-label">
+                          <input
+                            type="radio"
+                            name="setup-wait"
+                            value="current"
+                            data-testid={TEST_IDS.setupWaitCurrent}
+                            checked={wait === defaultWait}
+                            onChange={() => onWaitChange?.(defaultWait)}
+                          />
+                          <span>
+                            <strong>Keep the current wait: {formatWait(defaultWait)}.</strong> Keys
+                            added later can sign in, but they can&apos;t approve or release until
+                            that time has passed.
+                          </span>
+                        </label>
+                      </div>
+                    ) : null}
                     <p className="hint">
                       Changing this later affects only keys added after the change.
                     </p>
@@ -446,12 +466,12 @@ export function SetupScreen({
                         <>
                           By default nobody can release a pull request they wrote. If you&apos;re
                           the only person here, your own workflow edits will stay held until someone
-                          else joins. Turning this on means your key alone can release your own
+                          else is allowed to release them. Turning this on means your key alone can release your own
                           code.
                         </>
                       ) : (
                         <>
-                          By default nobody can release a pull request they wrote. Turning this on
+                          With this off, nobody can release a pull request they wrote. Turning it on
                           allows PR authors, pushers and approvers to sign for their own pull
                           requests; the policy&apos;s release rules still decide how many people
                           must sign and who can.
@@ -463,7 +483,7 @@ export function SetupScreen({
                   {starterChoices ? (
                     <StarterSummary choices={starterChoices} testId={TEST_IDS.setupSummary} />
                   ) : (
-                    <Callout tone="info">{SETUP_COPY.customRules}</Callout>
+                    <Callout tone="info">{SETUP_COPY.noSummary}</Callout>
                   )}
 
                   {openChange ? (
@@ -565,6 +585,12 @@ export function SetupScreen({
                       <FindingList findings={enforce.state.findings} />
                     </>
                   ) : null}
+                  {enforce.state.kind === "not-pinned" ? (
+                    <>
+                      <Callout tone="warning">{SETUP_COPY.notPinned}</Callout>
+                      <FindingList findings={enforce.state.findings} />
+                    </>
+                  ) : null}
                   {enforce.state.kind === "couldnt-check" ? (
                     <>
                       <Callout tone="warning">{SETUP_COPY.couldntCheck}</Callout>
@@ -589,6 +615,26 @@ export function SetupScreen({
   );
 }
 
+/** The choices in force: the reader's picks over what this policy preselects. */
+function setupChoices(
+  view: PolicyView | null,
+  session: Session,
+  waitChoice: number | null,
+  ownPRsChoice: boolean | null,
+): { wait: number; ownPRs: boolean; defaultWait: number } {
+  const defaults = view
+    ? defaultSetupChoices(
+        view.policy,
+        isStarterBasePolicy(view.policy, session.person.person_id),
+      )
+    : { wait: STARTER_WAIT_NONE, ownPRs: false };
+  return {
+    wait: waitChoice ?? defaults.wait,
+    ownPRs: ownPRsChoice ?? defaults.ownPRs,
+    defaultWait: defaults.wait,
+  };
+}
+
 export function SetupPage({
   client,
   session,
@@ -602,8 +648,8 @@ export function SetupPage({
   const [repoInput, setRepoInput] = useState("");
   const [repoCheck, setRepoCheck] = useState<RepoCheckState>({ kind: "idle" });
   const [continueStep, setContinueStep] = useState(false);
-  const [waitChoice, setWaitChoice] = useState<StarterWait>(STARTER_WAIT_NONE);
-  const [ownPRs, setOwnPRs] = useState(false);
+  const [waitChoice, setWaitChoice] = useState<number | null>(null);
+  const [ownPRsChoice, setOwnPRsChoice] = useState<boolean | null>(null);
   const [submitBusy, setSubmitBusy] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [staleNotice, setStaleNotice] = useState<string | null>(null);
@@ -655,6 +701,9 @@ export function SetupPage({
 
   const load = useCallback(async () => {
     setPolicyState({ kind: "loading" });
+    // Picks belong to the policy they were made against.
+    setWaitChoice(null);
+    setOwnPRsChoice(null);
     try {
       const view = await loadPolicy(client);
       if (!view) {
@@ -721,7 +770,8 @@ export function SetupPage({
     setSubmitBusy(true);
     setSubmitError(null);
     setStaleNotice(null);
-    const choices = { repo: repoCheck.repo, wait: waitChoice, ownPRs };
+    const { wait, ownPRs } = setupChoices(policy, session, waitChoice, ownPRsChoice);
+    const choices = { repo: repoCheck.repo, wait, ownPRs };
     const proposed = buildStarterPolicy(policy.policy, choices);
     const outcome = await submitPolicyChange(
       proposed,
@@ -764,7 +814,7 @@ export function SetupPage({
       repoCheck={repoCheck}
       continueStep={continueStep}
       waitChoice={waitChoice}
-      ownPRs={ownPRs}
+      ownPRsChoice={ownPRsChoice}
       submitBusy={submitBusy}
       submitError={submitError}
       staleNotice={staleNotice}
@@ -773,7 +823,7 @@ export function SetupPage({
       onCheckRepo={() => void onCheckRepo()}
       onContinue={() => setContinueStep(true)}
       onWaitChange={setWaitChoice}
-      onOwnPRsChange={setOwnPRs}
+      onOwnPRsChange={setOwnPRsChoice}
       onReviewSign={() => void onReviewSign()}
       onOpenChange={() => {
         if (openChangePath) {

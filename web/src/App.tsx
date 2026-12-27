@@ -46,20 +46,30 @@ export function shellLocked(inviteBusy: boolean): boolean {
 /**
  * Whether the public setup status must be fetched for this route. The
  * create-organization screen needs it even while signed in so an already
- * claimed gate shows "This gate is already set up." instead of the code form.
+ * claimed gate shows "This gate is already set up." instead of the code form,
+ * and so does the GitHub callback when it is finishing a setup code.
  */
 export function needsSetupStatus(
   routeKind: AppRoute["kind"],
   protectedRoute: boolean,
   signedIn: boolean,
+  setupCallback = false,
 ): boolean {
-  if (routeKind === "create-organization") {
+  if (routeKind === "create-organization" || (routeKind === "enroll-callback" && setupCallback)) {
     return true;
   }
   if (signedIn) {
     return false;
   }
   return routeKind === "home" || routeKind === "sign-in" || protectedRoute;
+}
+
+/**
+ * Only a definite false from the server means the gate is claimed. null (not
+ * asked yet, or the check failed) is unknown and must not claim it.
+ */
+export function isGateClaimed(setupRequired: boolean | null): boolean {
+  return setupRequired === false;
 }
 
 /** What the home route shows for the session/setup state. */
@@ -228,7 +238,7 @@ function routeContent(ctx: RouteContext) {
     );
   }
   if (route.kind === "create-organization") {
-    return createOrgPage(setupRequired === false);
+    return createOrgPage(isGateClaimed(setupRequired));
   }
   if (route.kind === "enroll") {
     return (
@@ -244,7 +254,7 @@ function routeContent(ctx: RouteContext) {
   }
   if (route.kind === "enroll-callback") {
     if (setupCallback) {
-      return createOrgPage(false, true);
+      return createOrgPage(isGateClaimed(setupRequired), true);
     }
     return (
       <EnrollPage
@@ -424,6 +434,19 @@ export default function App(props: AppProps) {
   const protectedRoute = isProtectedRoute(route);
   const storage = props.storage === undefined ? defaultStorage() : props.storage;
 
+  // Finishing a setup code clears it from storage, so remember that this
+  // callback started with one; otherwise the next render would swap in Enroll.
+  const setupCallbackRef = useRef(false);
+  if (routeKind !== "enroll-callback") {
+    setupCallbackRef.current = false;
+  } else if (!session) {
+    const storedToken = loadStoredInviteToken(storage);
+    if (storedToken !== null && isSetupCodeInvite(storedToken)) {
+      setupCallbackRef.current = true;
+    }
+  }
+  const setupCallback = setupCallbackRef.current;
+
   const go = useCallback(
     (to: string) => {
       if (shellLocked(inviteBusyRef.current)) {
@@ -477,6 +500,7 @@ export default function App(props: AppProps) {
       routeKind,
       isProtectedRoute(parseRoute(pathname)),
       Boolean(session),
+      setupCallback,
     );
     if (!needsStatus) {
       return;
@@ -484,13 +508,13 @@ export default function App(props: AppProps) {
     let cancelled = false;
     void loadSetupStatus(client).then((required) => {
       if (!cancelled) {
-        setSetupRequired(required === true);
+        setSetupRequired(required);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [client, pathname, props.initialSession, routeKind, session, sessionStatus]);
+  }, [client, pathname, props.initialSession, routeKind, session, sessionStatus, setupCallback]);
 
   // Signed in at / with no returnTo: admins whose policy lists no repo go to Setup.
   useEffect(() => {
@@ -611,10 +635,6 @@ export default function App(props: AppProps) {
     !session &&
     setupRequired === true &&
     (routeKind === "home" || routeKind === "sign-in" || protectedRoute);
-
-  const storedToken = session ? null : loadStoredInviteToken(storage);
-  const setupCallback =
-    routeKind === "enroll-callback" && storedToken !== null && isSetupCodeInvite(storedToken);
 
   const plainShell =
     routeKind === "create-organization" ||

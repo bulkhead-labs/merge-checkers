@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import App, { homeRouteKind, needsSetupStatus, shellLocked } from "./App";
+import App, { homeRouteKind, isGateClaimed, needsSetupStatus, shellLocked } from "./App";
 
 describe("S-51-4 scaffold shell", () => {
   it("renders the minimal shell without inline styles", () => {
@@ -194,6 +194,9 @@ describe("S-59-1 app shell and public/protected routing", () => {
     expect(needsSetupStatus("home", false, true)).toBe(false);
     expect(needsSetupStatus("keys", true, false)).toBe(true);
     expect(needsSetupStatus("keys", true, true)).toBe(false);
+    // The GitHub callback asks only when it is finishing a setup code.
+    expect(needsSetupStatus("enroll-callback", false, false, true)).toBe(true);
+    expect(needsSetupStatus("enroll-callback", false, false)).toBe(false);
 
     expect(homeRouteKind("error", false, false)).toBe("session-error");
     expect(homeRouteKind("error", false, true)).toBe("session-error");
@@ -201,6 +204,12 @@ describe("S-59-1 app shell and public/protected routing", () => {
     expect(homeRouteKind("ready", false, false)).toBe("sign-in");
     expect(homeRouteKind("ready", true, false)).toBe("redirecting");
     expect(homeRouteKind("loading", true, false)).toBe("redirecting");
+  });
+
+  it("treats the gate as claimed only on a definite false", () => {
+    expect(isGateClaimed(false)).toBe(true);
+    expect(isGateClaimed(true)).toBe(false);
+    expect(isGateClaimed(null)).toBe(false);
   });
 
   it("never renders the invite token from the fragment or attributes", () => {

@@ -215,6 +215,16 @@ func TestS_198_18_SyncedFirstKeyApprovesPolicyAndReleasesPR(t *testing.T) {
 	sessionToken, _ := sessionSetCookie(t, resp)
 	sessionCookie := sessionCookieReq(sessionToken)
 
+	// The browser shows the plain starter summary only for this exact policy,
+	// so its copy must match what a new install really serves (S-259-6).
+	resp, data = doReq(t, ctx, srv.URL, reqOpts{
+		method: http.MethodGet, path: "/v1/policy", cookies: []*http.Cookie{sessionCookie},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get first policy status=%d body=%s", resp.StatusCode, data)
+	}
+	requireWebFirstPolicy(t, data, res.PersonID)
+
 	// Approve a policy.change with the synced first key.
 	proposeToken := issueToken(t, ctx, app, "acme", api.ScopePropose, time.Hour)
 	nextPolicy := firstPolicy

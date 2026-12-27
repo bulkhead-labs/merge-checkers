@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ApiClient, DoctorReport, PolicyDocument, ProposalSummary, Session } from "../api/client";
+import { firstInstallPolicy } from "../policy/setup";
 import { TEST_IDS } from "../testids";
 import { SETUP_COPY, SetupScreen, checkRepo, type SetupScreenProps } from "./Setup";
 
@@ -14,24 +15,8 @@ const SESSION: Session = {
 };
 
 function starterPolicy(repos: string[] = []): PolicyDocument {
-  return {
-    checks: [{ id: "ci-workflow-edits", mode: "required", weight: 1, class_weights: null }],
-    thresholds: {
-      ordinary: { hold: 1, pass: 1 },
-      sensitive: { hold: 1, pass: 1 },
-      privileged: { hold: 1, pass: 1 },
-    },
-    release: {
-      required: 1,
-      approvers: [PERSON_A],
-      allow_initiators: false,
-      allow_synced_passkeys: true,
-      aaguids: null,
-    },
-    class_paths: { privileged: [".github/workflows"] },
-    repos,
-    governance: { admins: [PERSON_A], admin_quorum: 1 },
-  };
+  const policy = firstInstallPolicy(PERSON_A);
+  return repos.length > 0 ? { ...policy, repos } : policy;
 }
 
 function props(overrides: Partial<SetupScreenProps> = {}): SetupScreenProps {
@@ -45,8 +30,8 @@ function props(overrides: Partial<SetupScreenProps> = {}): SetupScreenProps {
     repoInput: "app",
     repoCheck: { kind: "idle" },
     continueStep: false,
-    waitChoice: 0,
-    ownPRs: false,
+    waitChoice: null,
+    ownPRsChoice: null,
     submitBusy: false,
     submitError: null,
     staleNotice: null,
@@ -237,6 +222,17 @@ describe("S-259-8 setup screen render states", () => {
     expect(unknown).toContain(text("GitHub didn't answer"));
     expect(unknown).toContain('data-state="current"');
 
+    const notPinned = render({
+      ...base,
+      enforce: {
+        kind: "done",
+        state: { kind: "not-pinned", findings: [finding({ id: "MC-D-003", status: "finding" })] },
+      },
+    });
+    expect(notPinned).toContain(SETUP_COPY.notPinned);
+    expect(notPinned).not.toContain(text(SETUP_COPY.notEnforcing));
+    expect(notPinned).toContain('data-state="current"');
+
     const cannotEnforce = render({
       ...base,
       enforce: {
@@ -287,6 +283,11 @@ describe("S-259-8 setup screen render states", () => {
     expect(starter).toContain("I work alone: off. Nobody can release a pull request they wrote.");
     expect(starter).toContain("Workflow edits need a person to release them.");
     expect(starter).toContain("I work alone: let me release my own pull requests.");
+    expect(starter).toContain("Your first key works now.");
+    expect(starter).toContain("until someone else is allowed to release them");
+    expect(starter).not.toContain(SETUP_COPY.noSummary);
+    expect(starter).toMatch(/data-testid="setup-wait-none"[^>]*checked=""/);
+    expect(starter).not.toContain(`data-testid="${TEST_IDS.setupWaitCurrent}"`);
 
     const custom = starterPolicy();
     custom.release.required = 2;
@@ -300,10 +301,52 @@ describe("S-259-8 setup screen render states", () => {
       continueStep: true,
     });
     expect(notStarter).not.toContain(`data-testid="${TEST_IDS.setupSummary}"`);
-    expect(notStarter).toContain(SETUP_COPY.customRules);
+    expect(notStarter).toContain(SETUP_COPY.noSummary);
     expect(notStarter).toContain("Allow people to release their own pull requests.");
     expect(notStarter).not.toContain("your key alone can release");
     expect(notStarter).not.toContain("People needed to release");
+    expect(notStarter).not.toContain("Your first key works now");
+    expect(notStarter).not.toContain("will stay held");
+
+    // The untouched starter policy read by an admin who isn't its approver.
+    const otherReader = render({
+      session: { ...SESSION, person: { ...SESSION.person, person_id: PERSON_B } },
+      repoCheck: checkOk,
+      continueStep: true,
+    });
+    expect(otherReader).not.toContain(`data-testid="${TEST_IDS.setupSummary}"`);
+    expect(otherReader).toContain(SETUP_COPY.noSummary);
+    expect(otherReader).not.toContain("custom rules");
+    expect(otherReader).not.toContain("Your first key works now");
+    expect(otherReader).not.toContain("will stay held");
+  });
+
+  it("starts from the current values when the policy isn't the starter one", () => {
+    const custom = starterPolicy();
+    custom.governance!.enrollment_delay_seconds = 259200;
+    custom.release.allow_initiators = true;
+    const state = {
+      policyState: {
+        kind: "loaded" as const,
+        view: { policy: custom, policy_hash: "a".repeat(64), policy_seq: 3 },
+      },
+      repoCheck: {
+        kind: "done" as const,
+        repo: "acme/app",
+        result: { status: "ok" as const, canContinue: true, appFinding: finding(), findings: [] },
+      },
+      continueStep: true,
+    };
+    const html = render(state);
+    expect(html).toContain("Keep the current wait: 72 hours.");
+    expect(html).toMatch(/data-testid="setup-wait-current"[^>]*checked=""/);
+    expect(html).not.toMatch(/data-testid="setup-wait-none"[^>]*checked=""/);
+    expect(html).toMatch(/data-testid="setup-own-prs"[^>]*checked=""/);
+
+    const picked = render({ ...state, waitChoice: 0, ownPRsChoice: false });
+    expect(picked).toMatch(/data-testid="setup-wait-none"[^>]*checked=""/);
+    expect(picked).not.toMatch(/data-testid="setup-wait-current"[^>]*checked=""/);
+    expect(picked).not.toMatch(/data-testid="setup-own-prs"[^>]*checked=""/);
   });
 
   it("discards a stale repo check when the repo input changed while it ran", async () => {

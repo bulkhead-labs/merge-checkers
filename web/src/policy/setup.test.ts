@@ -4,47 +4,31 @@ import {
   STARTER_WAIT_24H,
   STARTER_WAIT_NONE,
   buildStarterPolicy,
+  defaultSetupChoices,
+  firstInstallPolicy,
+  formatWait,
   isStarterBasePolicy,
   matchStarterChange,
   normalizeRepoInput,
   starterSummaryLines,
 } from "./setup";
+import notFirstPolicies from "./testdata/notFirstPolicies.json";
 
 const PERSON_A = "per_" + "a".repeat(32);
 const PERSON_B = "per_" + "b".repeat(32);
 
-function basePolicy(): PolicyDocument {
-  return {
-    checks: [
-      {
-        id: "ci-workflow-edits",
-        mode: "required",
-        weight: 1,
-        class_weights: null,
-        kind: "rule",
-        rule: { type: "protected_paths", classes: ["privileged"] },
-      },
-    ],
-    thresholds: {
-      ordinary: { hold: 1, pass: 2 },
-      sensitive: { hold: 1, pass: 2 },
-      privileged: { hold: 1, pass: 3 },
-    },
-    release: {
-      required: 1,
-      approvers: [PERSON_A],
-      allow_initiators: false,
-      allow_synced_passkeys: true,
-      aaguids: null,
-    },
-    class_paths: { privileged: [".github/workflows"] },
-    repos: [],
-    governance: {
-      admins: [PERSON_A],
-      admin_quorum: 1,
-    },
-  };
-}
+const basePolicy = () => firstInstallPolicy(PERSON_A);
+
+/**
+ * Policies the engine accepts that are not the first-install one. A Go test
+ * runs the same file through the server's validation.
+ */
+const NOT_FIRST = notFirstPolicies.map(({ name, policy }) => ({
+  name,
+  policy: JSON.parse(
+    JSON.stringify(policy).replaceAll("$FIRST_ADMIN", PERSON_A),
+  ) as PolicyDocument,
+}));
 
 describe("S-259-6 starter policy builder", () => {
   it("writes 0 for No wait and 86400 for 24 hours, explicitly", () => {
@@ -125,118 +109,62 @@ describe("S-259-6 starter policy builder", () => {
     const noRepo = JSON.parse(JSON.stringify(base)) as PolicyDocument;
     noRepo.governance = { ...(noRepo.governance ?? {}), enrollment_delay_seconds: 0 };
     expect(matchStarterChange(base, noRepo, PERSON_A)).toBeNull();
-
-    // The legacy ci-workflow-edits check without a rule is a real starter rule.
-    const legacy = basePolicy();
-    legacy.checks = [{ id: "ci-workflow-edits", mode: "required", weight: 1, class_weights: null }];
-    expect(matchStarterChange(legacy, buildStarterPolicy(legacy, choices), PERSON_A)).toEqual(
-      choices,
-    );
   });
 
-  it("never matches a base that is not the starter policy or a different reader", () => {
-    const choices = { repo: "acme/storefront", wait: STARTER_WAIT_NONE, ownPRs: false } as const;
-    const build = (base: PolicyDocument) => buildStarterPolicy(base, choices);
+  it("names the reader everywhere the first policy names its admin", () => {
+    const policy = basePolicy();
+    expect(policy.release.approvers).toEqual([PERSON_A]);
+    expect(policy.governance?.admins).toEqual([PERSON_A]);
+    expect(JSON.stringify(policy)).not.toContain("$FIRST_ADMIN");
+  });
 
-    const cases: Array<{ name: string; mutate: (base: PolicyDocument) => void; reader?: string }> = [
-      {
-        name: "required is 2",
-        mutate: (base) => {
-          base.release.required = 2;
-          base.release.approvers = [PERSON_A, PERSON_B];
-        },
-      },
-      {
-        name: "the reader is not the approver",
-        mutate: () => undefined,
-        reader: PERSON_B,
-      },
-      {
-        name: "the base already lists a repo",
-        mutate: (base) => {
-          base.repos = ["acme/existing"];
-        },
-      },
-      {
-        name: "no workflow check",
-        mutate: (base) => {
-          base.checks = [
-            {
-              id: "review",
-              mode: "required",
-              weight: 1,
-              class_weights: null,
-              kind: "rule",
-              rule: { type: "protected_paths", classes: ["sensitive"] },
-            },
-          ];
-          base.class_paths = { sensitive: ["docs"] };
-        },
-      },
-      {
-        name: "workflow check is advisory",
-        mutate: (base) => {
-          base.checks[0] = { ...base.checks[0]!, mode: "advisory" };
-        },
-      },
-      {
-        name: "workflow paths are not in the rule's classes",
-        mutate: (base) => {
-          base.checks[0] = {
-            ...base.checks[0]!,
-            rule: { type: "protected_paths", classes: ["sensitive"] },
-          };
-          base.class_paths = { sensitive: ["docs"], privileged: [".github/workflows"] };
-        },
-      },
-      {
-        name: "synced keys are refused",
-        mutate: (base) => {
-          base.release.allow_synced_passkeys = false;
-        },
-      },
-      {
-        name: "release has an AAGUID allowlist",
-        mutate: (base) => {
-          base.release.aaguids = ["01020304050607080102030405060708"];
-        },
-      },
-      {
-        name: "another admin can be required",
-        mutate: (base) => {
-          base.governance = {
-            ...(base.governance ?? {}),
-            admins: [PERSON_A, PERSON_B],
-            admin_quorum: 2,
-          };
-        },
-      },
-      {
-        name: "governance changes wait",
-        mutate: (base) => {
-          base.governance = { ...(base.governance ?? {}), change_delay_seconds: 3600 };
-        },
-      },
-      {
-        name: "adding someone takes two rounds",
-        mutate: (base) => {
-          base.governance = { ...(base.governance ?? {}), person_add_rounds: 2 };
-        },
-      },
-      {
-        name: "governance admins are omitted",
-        mutate: (base) => {
-          base.governance = { admin_quorum: 1 };
-        },
-      },
+  it.each(NOT_FIRST)("never matches another policy: $name", ({ policy }) => {
+    const choices = { repo: "acme/storefront", wait: STARTER_WAIT_NONE, ownPRs: false } as const;
+    expect(isStarterBasePolicy(policy, PERSON_A)).toBe(false);
+    expect(matchStarterChange(policy, buildStarterPolicy(policy, choices), PERSON_A)).toBeNull();
+  });
+
+  it("never matches a base with a field this code doesn't know", () => {
+    const choices = { repo: "acme/storefront", wait: STARTER_WAIT_NONE, ownPRs: false } as const;
+    type Open = Record<string, unknown>;
+    const adds: Array<[string, (base: PolicyDocument) => void]> = [
+      ["policy", (base) => ((base as unknown as Open).new_field = false)],
+      ["check", (base) => ((base.checks[0] as unknown as Open).new_field = 0)],
+      ["thresholds", (base) => ((base.thresholds.privileged as unknown as Open).new_field = null)],
+      ["release", (base) => ((base.release as unknown as Open).new_field = "")],
+      ["governance", (base) => ((base.governance as unknown as Open).new_field = [])],
+      ["empty models", (base) => ((base as unknown as Open).models = {})],
     ];
-    for (const tc of cases) {
+    for (const [name, add] of adds) {
       const base = basePolicy();
-      tc.mutate(base);
-      const reader = tc.reader ?? PERSON_A;
-      expect(matchStarterChange(base, build(base), reader), tc.name).toBeNull();
-      expect(isStarterBasePolicy(base, reader), tc.name).toBe(false);
+      add(base);
+      expect(isStarterBasePolicy(base, PERSON_A), name).toBe(false);
+      expect(matchStarterChange(base, buildStarterPolicy(base, choices), PERSON_A), name).toBeNull();
     }
+  });
+
+  it("never matches for anyone but the first admin", () => {
+    const base = basePolicy();
+    for (const reader of [PERSON_B, "", null, undefined]) {
+      expect(isStarterBasePolicy(base, reader)).toBe(false);
+    }
+  });
+
+  it("preselects the recommended choices for the starter policy and current values otherwise", () => {
+    expect(defaultSetupChoices(basePolicy(), true)).toEqual({ wait: 0, ownPRs: false });
+    // Omitted means the 24-hour default.
+    expect(defaultSetupChoices(basePolicy(), false)).toEqual({ wait: 86400, ownPRs: false });
+    const custom = basePolicy();
+    custom.governance!.enrollment_delay_seconds = 259200;
+    custom.release.allow_initiators = true;
+    expect(defaultSetupChoices(custom, false)).toEqual({ wait: 259200, ownPRs: true });
+    custom.governance!.enrollment_delay_seconds = 0;
+    expect(defaultSetupChoices(custom, false).wait).toBe(0);
+
+    expect(formatWait(259200)).toBe("72 hours");
+    expect(formatWait(3600)).toBe("1 hour");
+    expect(formatWait(5400)).toBe("90 minutes");
+    expect(formatWait(61)).toBe("61 seconds");
   });
 
   it("describes wait choices in words and parses repo names", () => {

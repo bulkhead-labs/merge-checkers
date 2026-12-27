@@ -28,6 +28,7 @@ export const TEST_IDS = {
   setupContinueButton: "setup-continue-button",
   setupWaitNone: "setup-wait-none",
   setupWait24h: "setup-wait-24h",
+  setupWaitCurrent: "setup-wait-current",
   setupOwnPRs: "setup-own-prs",
   setupSummary: "setup-summary",
   setupStale: "setup-stale",

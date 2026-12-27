@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { EnrollmentInvite, PolicyDocument, Proposal } from "../api/client";
 import { FlowError } from "../auth/flows";
-import { buildStarterPolicy } from "../policy/setup";
+import { buildStarterPolicy, firstInstallPolicy } from "../policy/setup";
 import { TEST_IDS } from "../testids";
 import {
   classifyProposalApprovalFailure,
@@ -1556,26 +1556,7 @@ describe("S-195-10 policy diff on the proposal approval screen", () => {
 });
 
 describe("starter summary only when every sentence is true for the reader", () => {
-  const starterBase = (): PolicyDocument => ({
-    checks: [
-      { id: "ci-workflow-edits", mode: "required", weight: 1, class_weights: null },
-    ],
-    thresholds: {
-      ordinary: { hold: 1, pass: 1 },
-      sensitive: { hold: 1, pass: 1 },
-      privileged: { hold: 1, pass: 1 },
-    },
-    release: {
-      required: 1,
-      approvers: [PERSON_ID],
-      allow_initiators: false,
-      allow_synced_passkeys: true,
-      aaguids: null,
-    },
-    class_paths: { privileged: [".github/workflows"] },
-    repos: [],
-    governance: { admins: [PERSON_ID], admin_quorum: 1 },
-  });
+  const starterBase = (): PolicyDocument => firstInstallPolicy(PERSON_ID);
 
   function renderStarter(base: PolicyDocument, session = SESSION, status: Proposal["status"] = "pending") {
     const proposed = buildStarterPolicy(base, {
@@ -1640,6 +1621,22 @@ describe("starter summary only when every sentence is true for the reader", () =
     ];
     noWorkflowCheck.class_paths = { sensitive: ["docs"] };
 
+    // Both rows let the engine approve a workflow edit on its own.
+    const outvoted = (weight: number, hold: number, pass: number) => {
+      const base = starterBase();
+      base.checks.push({
+        id: "docs-review",
+        mode: "required",
+        weight,
+        class_weights: null,
+        kind: "rule",
+        rule: { type: "protected_paths", classes: ["sensitive"] },
+      });
+      base.class_paths = { ...base.class_paths, sensitive: ["docs"] };
+      base.thresholds.privileged = { hold, pass };
+      return base;
+    };
+
     const otherSession = {
       ...SESSION,
       person: { ...SESSION.person, person_id: OTHER_PERSON_ID, github_login: "bob" },
@@ -1648,6 +1645,8 @@ describe("starter summary only when every sentence is true for the reader", () =
       { name: "required 2", base: requiredTwo, session: SESSION },
       { name: "different approver", base: starterBase(), session: otherSession },
       { name: "existing repo", base: existingRepo, session: SESSION },
+      { name: "hold 2, pass 1", base: outvoted(1, 2, 1), session: SESSION },
+      { name: "weight 5, hold 3, pass 5", base: outvoted(5, 3, 5), session: SESSION },
       { name: "no workflow check", base: noWorkflowCheck, session: SESSION },
     ];
     for (const tc of cases) {

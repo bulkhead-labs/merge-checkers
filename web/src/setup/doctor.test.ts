@@ -76,6 +76,13 @@ describe("S-259-8 repo doctor evaluation", () => {
       "not-enforcing",
     );
 
+    // Required but not pinned: holds do block, so it isn't "not enforcing".
+    const notPinned = finding({ id: "MC-D-003", target: "local/app@main", status: "finding" });
+    expect(evaluateEnforceDoctor(report([ok2, notPinned]), "local/app").kind).toBe("not-pinned");
+    expect(evaluateEnforceDoctor(report([notRequired, notPinned]), "local/app").kind).toBe(
+      "not-enforcing",
+    );
+
     const unknownPinned = finding({
       id: "MC-D-003",
       target: "local/app@main",

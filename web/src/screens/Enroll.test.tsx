@@ -71,12 +71,10 @@ describe("N5 enrollment hash changes and Join ORG", () => {
     expect(enrollFragmentPlan("")).toEqual({ kind: "none" });
   });
 
-  it("keeps Join ORG inspection on the GitHub callback route but not for setup codes", () => {
-    expect(shouldInspectJoinOrg("enroll", TOKEN)).toBe(true);
-    expect(shouldInspectJoinOrg("enroll-callback", TOKEN)).toBe(true);
-    expect(shouldInspectJoinOrg("create-organization", TOKEN)).toBe(false);
-    expect(shouldInspectJoinOrg("enroll", null)).toBe(false);
-    expect(shouldInspectJoinOrg("enroll", SETUP_CODE)).toBe(false);
+  it("inspects ordinary invites for Join ORG but not setup codes", () => {
+    expect(shouldInspectJoinOrg(TOKEN)).toBe(true);
+    expect(shouldInspectJoinOrg(null)).toBe(false);
+    expect(shouldInspectJoinOrg(SETUP_CODE)).toBe(false);
   });
 });
 

@@ -1,6 +1,15 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ApiClient } from "../api/client";
+import {
+  forgetInviteToken,
+  loadGitHubDone,
+  loadSetupStatus,
+  loadStoredInviteToken,
+  storeGitHubDone,
+  storeInviteToken,
+  type StorageLike,
+} from "../auth/flows";
 import type { WebAuthnClient } from "../auth/webauthn";
 import { TEST_IDS } from "../testids";
 import {
@@ -57,5 +66,46 @@ describe("S-259 create organization boot and claimed gate states", () => {
       token: CODE.replace(/-/g, ""),
     });
     expect(clearsStaleSetupCode(CODE, true)).toBe(true);
+  });
+});
+
+function memoryStorage(): StorageLike {
+  const values = new Map<string, string>();
+  return {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => void values.set(key, value),
+    removeItem: (key) => void values.delete(key),
+  };
+}
+
+describe("S-259 setup status and stored invites", () => {
+  it("reads only a real boolean; a failed or odd answer is unknown, never false", async () => {
+    const answers = (get: () => Promise<unknown>) =>
+      loadSetupStatus({ get } as unknown as ApiClient);
+    await expect(answers(async () => ({ setup_required: false }))).resolves.toBe(false);
+    await expect(answers(async () => ({ setup_required: true }))).resolves.toBe(true);
+    await expect(
+      answers(async () => {
+        throw new Error("500");
+      }),
+    ).resolves.toBeNull();
+    for (const body of [null, undefined, {}, { setup_required: null }, { setup_required: "false" }]) {
+      await expect(answers(async () => body), JSON.stringify(body)).resolves.toBeNull();
+    }
+  });
+
+  it("forgets only the invite that was refused or used", () => {
+    const code = CODE.replace(/-/g, "");
+    const storage = memoryStorage();
+    storeInviteToken(TOKEN, storage);
+    storeGitHubDone(storage);
+    forgetInviteToken(code, storage);
+    forgetInviteToken(null, storage);
+    expect(loadStoredInviteToken(storage)).toBe(TOKEN);
+    expect(loadGitHubDone(storage)).toBe(true);
+
+    forgetInviteToken(TOKEN, storage);
+    expect(loadStoredInviteToken(storage)).toBeNull();
+    expect(loadGitHubDone(storage)).toBe(false);
   });
 });

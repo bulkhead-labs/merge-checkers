@@ -1,4 +1,5 @@
 import type { PolicyDocument } from "../api/client";
+import firstPolicy from "./firstPolicy.json";
 import { policyDocumentsEqual } from "./form";
 
 /**
@@ -22,7 +23,11 @@ function clonePolicy(policy: PolicyDocument): PolicyDocument {
   return JSON.parse(JSON.stringify(policy)) as PolicyDocument;
 }
 
-export function buildStarterPolicy(base: PolicyDocument, choices: StarterChoices): PolicyDocument {
+/** Applies the Setup choices to base. A policy that is not the starter one may keep another wait. */
+export function buildStarterPolicy(
+  base: PolicyDocument,
+  choices: Omit<StarterChoices, "wait"> & { wait: number },
+): PolicyDocument {
   const next = clonePolicy(base);
   const repo = choices.repo.trim();
   const repos = [...(next.repos ?? [])];
@@ -41,98 +46,45 @@ export function buildStarterPolicy(base: PolicyDocument, choices: StarterChoices
   return next;
 }
 
-function pathPrefixCoversWorkflowPath(prefix: string): boolean {
-  const normalized = prefix.trim().toLowerCase();
-  const workflow = ".github/workflows";
-  return workflow === normalized || workflow.startsWith(`${normalized}/`);
-}
+/** Stands for the person id of the first admin in firstPolicy.json. */
+const FIRST_ADMIN = "$FIRST_ADMIN";
 
-function requiredWorkflowCheck(policy: PolicyDocument): boolean {
-  return policy.checks.some((check) => {
-    if (check.mode !== "required" || check.kind === "llm") {
-      return false;
-    }
-    if (check.rule) {
-      if (check.rule.type !== "protected_paths") {
-        return false;
-      }
-      return (check.rule.classes ?? []).some((changeClass) =>
-        (policy.class_paths?.[changeClass] ?? []).some(pathPrefixCoversWorkflowPath),
-      );
-    }
-    // Legacy ci-workflow-edits without a rule always protects .github/workflows.
-    return check.id === "ci-workflow-edits";
-  });
+function withFirstAdmin(value: unknown, personId: string): unknown {
+  if (value === FIRST_ADMIN) {
+    return personId;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => withFirstAdmin(item, personId));
+  }
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, withFirstAdmin(item, personId)]),
+    );
+  }
+  return value;
 }
 
 /**
- * True when base is still the starter policy the setup flow is written for,
- * and readerPersonId is the one person it names: no gated repos yet, one
- * required workflow check, one approver who is the reader, synced keys and
- * every allowed key type work, and the reader is the only admin who can act
- * on their own with no change delay and one approval round to add someone.
- *
- * Any sentence in the plain starter summary depends on these facts; when the
- * base fails any of them the caller shows no friendly summary.
+ * The exact policy the server seeds when personId creates the gate's first
+ * key. firstPolicy.json is what `GET /v1/policy` returns then, with the person
+ * id replaced; a Go test enrolls a first key and compares the two, so a change
+ * to the seed fails there instead of leaving this copy behind.
+ */
+export function firstInstallPolicy(personId: string): PolicyDocument {
+  return withFirstAdmin(firstPolicy, personId) as PolicyDocument;
+}
+
+/**
+ * True only when base is exactly the policy a new install starts with and
+ * readerPersonId is the one person it names. The starter wording is written
+ * for that policy alone, so the whole document is compared rather than a list
+ * of properties: any edited, added or unknown field means no starter wording.
  */
 export function isStarterBasePolicy(
   base: PolicyDocument,
   readerPersonId: string | null | undefined,
 ): boolean {
-  if (!readerPersonId) {
-    return false;
-  }
-  const baseRepos = base.repos ?? [];
-  if (baseRepos.length !== 0) {
-    return false;
-  }
-  const release = base.release;
-  if (!release || release.required !== 1) {
-    return false;
-  }
-  if (
-    !Array.isArray(release.approvers) ||
-    release.approvers.length !== 1 ||
-    release.approvers[0] !== readerPersonId
-  ) {
-    return false;
-  }
-  if (release.allow_synced_passkeys !== true) {
-    return false;
-  }
-  if (release.aaguids && release.aaguids.length > 0) {
-    return false;
-  }
-  if (!requiredWorkflowCheck(base)) {
-    return false;
-  }
-  const governance = base.governance;
-  if (!governance || !Array.isArray(governance.admins)) {
-    return false;
-  }
-  if (governance.admins.length !== 1 || governance.admins[0] !== readerPersonId) {
-    return false;
-  }
-  if (
-    governance.admin_quorum !== undefined &&
-    governance.admin_quorum !== 0 &&
-    governance.admin_quorum !== 1
-  ) {
-    return false;
-  }
-  if (
-    governance.change_delay_seconds !== undefined &&
-    governance.change_delay_seconds !== 0
-  ) {
-    return false;
-  }
-  if (
-    governance.person_add_rounds !== undefined &&
-    governance.person_add_rounds !== 1
-  ) {
-    return false;
-  }
-  return true;
+  return Boolean(readerPersonId) && policyDocumentsEqual(base, firstInstallPolicy(readerPersonId!));
 }
 
 export function matchStarterChange(
@@ -143,30 +95,44 @@ export function matchStarterChange(
   if (!isStarterBasePolicy(base, readerPersonId)) {
     return null;
   }
-  const baseRepos = base.repos ?? [];
-  const proposedRepos = proposed.repos ?? [];
-  if (proposedRepos.length !== baseRepos.length + 1) {
-    return null;
-  }
-  for (let i = 0; i < baseRepos.length; i += 1) {
-    if (proposedRepos[i] !== baseRepos[i]) {
-      return null;
-    }
-  }
-  const repo = proposedRepos[proposedRepos.length - 1];
-  if (!repo || baseRepos.some((item) => item.toLowerCase() === repo.toLowerCase())) {
-    return null;
-  }
+  const repo = proposed.repos?.[0];
   const wait = proposed.governance?.enrollment_delay_seconds;
-  if (wait !== STARTER_WAIT_NONE && wait !== STARTER_WAIT_24H) {
-    return null;
-  }
   const ownPRs = proposed.release.allow_initiators;
-  if (typeof ownPRs !== "boolean") {
+  if (!repo || (wait !== STARTER_WAIT_NONE && wait !== STARTER_WAIT_24H)) {
     return null;
   }
   const choices: StarterChoices = { repo, wait, ownPRs };
   return policyDocumentsEqual(buildStarterPolicy(base, choices), proposed) ? choices : null;
+}
+
+/**
+ * What Setup preselects. The starter policy gets the recommended choices; any
+ * other policy keeps its current values, so connecting a repo never changes
+ * them unnoticed.
+ */
+export function defaultSetupChoices(
+  policy: PolicyDocument,
+  starterBase: boolean,
+): { wait: number; ownPRs: boolean } {
+  if (starterBase) {
+    return { wait: STARTER_WAIT_NONE, ownPRs: false };
+  }
+  return {
+    // An omitted delay means the 24-hour default.
+    wait: policy.governance?.enrollment_delay_seconds ?? STARTER_WAIT_24H,
+    ownPRs: policy.release.allow_initiators,
+  };
+}
+
+/** A wait in the largest unit that states it exactly. */
+export function formatWait(seconds: number): string {
+  const [count, unit] =
+    seconds % 3600 === 0
+      ? [seconds / 3600, "hour"]
+      : seconds % 60 === 0
+        ? [seconds / 60, "minute"]
+        : [seconds, "second"];
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
 /** Plain words for a starter-rules choice, shared by Setup and the approval page. */
