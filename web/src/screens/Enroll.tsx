@@ -6,31 +6,35 @@ import type {
   PersonSummary,
 } from "../api/client";
 import {
-  clearInviteToken,
+  classifyEnrollmentFragment,
   defaultStorage,
   finishGitHubLink,
+  forgetInviteToken,
+  inspectEnrollInviteFlow,
+  isSetupCodeInvite,
   loadStoredInviteToken,
   parseGitHubCallback,
   parseInviteTokenFromHash,
-  parseSetupCodeFromHash,
   redeemEnrollInvite,
   registerWithPasskey,
   startGitHubLink,
   storeInviteToken,
   toFlowError,
+  watchEnrollmentHash,
   type StorageLike,
 } from "../auth/flows";
 import type { WebAuthnClient } from "../auth/webauthn";
 import { Button } from "../components/Button";
 import { Callout } from "../components/Callout";
 import { Card } from "../components/Card";
+import { KeyType } from "../components/KeyType";
 import { Link } from "../components/Link";
 import { PageHeader } from "../components/PageHeader";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { Stepper } from "../components/Stepper";
 import { replaceUrlSilently } from "../routes";
 import { TEST_IDS } from "../testids";
-import { backupKind, formatTimestamp } from "./Keys";
+import { formatTimestamp } from "./Keys";
 
 export type EnrollView =
   | { kind: "invalid"; message?: string }
@@ -43,16 +47,25 @@ export type EnrollView =
       redeemLoading?: boolean;
       redeemError?: string | null;
       error?: string | null;
+      refused?: boolean;
       busy?: boolean;
     }
   | { kind: "success"; result: EnrollRegisterResponse };
 
 export interface EnrollScreenProps {
   view: EnrollView;
+  joinOrg?: string | null;
   onStartGitHub?: () => void;
   onCreateKey?: () => void;
   onRetryRedeem?: () => void;
 }
+
+/** True when the server refused a synced passkey at enrollment. */
+export function isKeyTypeRefused(flowErr: { status?: number; message: string }): boolean {
+  return flowErr.status === 403 && /synced passkey/i.test(flowErr.message);
+}
+
+export const KEY_TYPE_REFUSED_TITLE = "This key type isn't accepted";
 
 export const ENROLL_LINK_UNAVAILABLE_MESSAGE =
   "This link has expired, was already used or isn't valid. Ask an admin for a new link.";
@@ -72,14 +85,16 @@ export function enrollFailureMessage(flowErr: { status?: number; message: string
 
 export function EnrollScreen({
   view,
+  joinOrg,
   onStartGitHub,
   onCreateKey,
   onRetryRedeem,
 }: EnrollScreenProps) {
+  const title = joinOrg ? `Join ${joinOrg}` : "Enroll a key";
   if (view.kind === "invalid") {
     return (
       <section className="screen enroll-screen" aria-labelledby="enroll-title">
-        <PageHeader id="enroll-title" title="Enroll a key" />
+        <PageHeader id="enroll-title" title={title} />
         <Callout tone="bad" testId={TEST_IDS.enrollInvalid}>
           {view.message ?? INVALID_MESSAGE}
         </Callout>
@@ -89,7 +104,7 @@ export function EnrollScreen({
   if (view.kind === "callback-loading") {
     return (
       <section className="screen enroll-screen" aria-labelledby="enroll-title">
-        <PageHeader id="enroll-title" title="Enroll a key" />
+        <PageHeader id="enroll-title" title={title} />
         <Card className="enroll-card">
           <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
             Linking your GitHub account…
@@ -103,7 +118,7 @@ export function EnrollScreen({
       <section className="screen enroll-screen" aria-labelledby="enroll-title">
         <PageHeader
           id="enroll-title"
-          title="Enroll a key"
+          title={title}
           description="Two steps: link your GitHub account, then create a passkey or hardware key for this gate."
         />
         <Card className="enroll-card">
@@ -147,7 +162,13 @@ export function EnrollScreen({
             </p>
           ) : null}
           <p>Create a passkey or hardware key. It will be a discoverable credential with user verification required.</p>
-          <ProblemBanner message={view.error} />
+          {view.refused ? (
+            <Callout tone="bad" title={KEY_TYPE_REFUSED_TITLE}>
+              {view.error}
+            </Callout>
+          ) : (
+            <ProblemBanner message={view.error} />
+          )}
           {view.redeem ? (
             <div className="enroll-actions">
               <Button
@@ -200,7 +221,9 @@ export function EnrollScreen({
           </div>
           <div className="field-row">
             <dt>Key type</dt>
-            <dd>{backupKind(result.credential.backup_eligible)}</dd>
+            <dd>
+              <KeyType backupEligible={result.credential.backup_eligible} />
+            </dd>
           </div>
           <div className="field-row">
             <dt>Algorithm</dt>
@@ -245,6 +268,7 @@ type PageStage =
       redeemLoading: boolean;
       redeemError: string | null;
       error: string | null;
+      refused: boolean;
       busy: boolean;
     }
   | { kind: "success"; result: EnrollRegisterResponse };
@@ -257,7 +281,7 @@ interface PageState {
 export interface EnrollPageProps {
   client: ApiClient;
   webauthn: WebAuthnClient;
-  route: "enroll" | "enroll-callback" | "create-organization";
+  route: "enroll" | "enroll-callback";
   storage?: StorageLike | null;
   hash?: string;
   search?: string;
@@ -265,14 +289,36 @@ export interface EnrollPageProps {
   navigateExternal?: (url: string) => void;
 }
 
+export type EnrollFragmentPlan =
+  | { kind: "none" }
+  | { kind: "invalid" }
+  | { kind: "token"; token: string };
+
+/** What a later hashchange means on an existing enrollment page. */
+export function enrollFragmentPlan(rawHash: string): EnrollFragmentPlan {
+  const fragment = classifyEnrollmentFragment(rawHash);
+  switch (fragment.kind) {
+    case "none":
+      return { kind: "none" };
+    case "invite-token":
+      return { kind: "token", token: fragment.token };
+    default:
+      return { kind: "invalid" };
+  }
+}
+
+/** Ordinary invites keep their "Join ORG" heading through the GitHub redirect. */
+export function shouldInspectJoinOrg(token: string | null): boolean {
+  return token !== null && !isSetupCodeInvite(token);
+}
+
 function initialPageState(
-  route: "enroll" | "enroll-callback" | "create-organization",
+  route: "enroll" | "enroll-callback",
   hash: string,
   storage: StorageLike | null,
 ): PageState {
-  if (route === "enroll" || route === "create-organization") {
-    const hashToken =
-      route === "create-organization" ? parseSetupCodeFromHash(hash) : parseInviteTokenFromHash(hash);
+  if (route === "enroll") {
+    const hashToken = parseInviteTokenFromHash(hash);
     if (hash !== "" && !hashToken) {
       return { token: null, stage: { kind: "invalid" } };
     }
@@ -310,32 +356,78 @@ export function EnrollPage({
   });
 
   const [state, setState] = useState<PageState>(() => initialPageState(route, hash, storage));
+  const [joinOrg, setJoinOrg] = useState<string | null>(null);
   const deps = { client, webauthn, storage };
-  const cleanedHashRef = useRef(false);
+  const handledHashRef = useRef<string | null>(null);
   const callbackStartedRef = useRef(false);
 
-  // Keep the token or setup code out of the address bar after reading it
-  // from the fragment.
-  useEffect(() => {
-    if ((route !== "enroll" && route !== "create-organization") || cleanedHashRef.current) {
-      return;
-    }
-    if (route === "create-organization") {
-      const code = parseSetupCodeFromHash(hash);
-      if (code) {
-        storeInviteToken(code, storage);
-        cleanedHashRef.current = true;
-        replace("/create-organization");
+  // Strips an enrollment fragment, valid or not (N5), and starts the invite it
+  // names or shows the invalid-link state. An invite already stored in this tab
+  // is only replaced by a well-formed one.
+  const applyFragment = useCallback(
+    (rawHash: string) => {
+      const plan = enrollFragmentPlan(rawHash);
+      if (plan.kind === "none") {
+        return;
       }
+      replace("/enroll");
+      setJoinOrg(null);
+      if (plan.kind === "token") {
+        storeInviteToken(plan.token, storage);
+        setState({ token: plan.token, stage: { kind: "github", error: null, busy: false } });
+        return;
+      }
+      setState({ token: null, stage: { kind: "invalid" } });
+    },
+    [replace, storage],
+  );
+
+  // The fragment can arrive with the first load or with a later route change:
+  // after the GitHub redirect the address bar already reads /enroll, so a new
+  // invite link pasted there comes in through popstate.
+  useEffect(() => {
+    if (route !== "enroll" || !hash) {
+      handledHashRef.current = null;
       return;
     }
-    const hashToken = parseInviteTokenFromHash(hash);
-    if (hashToken) {
-      storeInviteToken(hashToken, storage);
-      cleanedHashRef.current = true;
-      replace("/enroll");
+    if (handledHashRef.current === hash) {
+      return;
     }
-  }, [route, hash, storage, replace]);
+    handledHashRef.current = hash;
+    applyFragment(hash);
+  }, [route, hash, applyFragment]);
+
+  useEffect(() => {
+    if (route !== "enroll") {
+      return;
+    }
+    return watchEnrollmentHash(applyFragment);
+  }, [route, applyFragment]);
+
+  // Ordinary invites say "Join <org>" on the Enroll screen, including after
+  // the GitHub redirect back to the callback route. Best effort: a failed
+  // inspect never blocks the existing enrollment flow.
+  useEffect(() => {
+    if (!shouldInspectJoinOrg(state.token)) {
+      return;
+    }
+    const currentToken = state.token;
+    if (!currentToken) {
+      return;
+    }
+    let cancelled = false;
+    void inspectEnrollInviteFlow(currentToken, { client }).then(
+      (inspection) => {
+        if (!cancelled && inspection.kind === "join") {
+          setJoinOrg(inspection.org);
+        }
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [state.token, client]);
 
   const runRedeem = useCallback(
     async (currentToken: string, person: PersonSummary | null) => {
@@ -348,6 +440,7 @@ export function EnrollPage({
           redeemLoading: true,
           redeemError: null,
           error: null,
+          refused: false,
           busy: false,
         },
       }));
@@ -373,7 +466,7 @@ export function EnrollPage({
             });
             return;
           }
-          clearInviteToken(storage);
+          forgetInviteToken(currentToken, storage);
           setState({ token: null, stage: { kind: "invalid", message } });
           return;
         }
@@ -429,7 +522,7 @@ export function EnrollPage({
       } catch (error) {
         const flowErr = toFlowError(error, "GitHub linking did not complete.", currentToken);
         if (flowErr.status === 401) {
-          clearInviteToken(storage);
+          forgetInviteToken(currentToken, storage);
           setState({ token: null, stage: { kind: "invalid", message: enrollFailureMessage(flowErr) } });
           return;
         }
@@ -460,7 +553,7 @@ export function EnrollPage({
     } catch (error) {
       const flowErr = toFlowError(error, "Could not start GitHub linking.", currentToken);
       if (flowErr.status === 401) {
-        clearInviteToken(storage);
+        forgetInviteToken(currentToken, storage);
         setState({ token: null, stage: { kind: "invalid", message: enrollFailureMessage(flowErr) } });
         return;
       }
@@ -494,7 +587,7 @@ export function EnrollPage({
     );
     try {
       const result = await registerWithPasskey(currentToken, redeem, deps);
-      clearInviteToken(storage);
+      forgetInviteToken(currentToken, storage);
       setState({ token: null, stage: { kind: "success", result } });
     } catch (error) {
       const flowErr = toFlowError(error, "Could not create the key.", currentToken);
@@ -512,7 +605,7 @@ export function EnrollPage({
             });
             return;
           }
-          clearInviteToken(storage);
+          forgetInviteToken(currentToken, storage);
           setState({ token: null, stage: { kind: "invalid", message } });
           return;
         }
@@ -527,6 +620,7 @@ export function EnrollPage({
             ...prev.stage,
             busy: false,
             error: flowErr.message,
+            refused: isKeyTypeRefused(flowErr),
             redeem: nextRedeem ?? prev.stage.redeem ?? redeem,
             redeemLoading: false,
           },
@@ -538,6 +632,7 @@ export function EnrollPage({
   return (
     <EnrollScreen
       view={state.stage}
+      joinOrg={joinOrg}
       onStartGitHub={() => void onStartGitHub()}
       onCreateKey={() => void onCreateKey()}
       onRetryRedeem={onRetryRedeem}

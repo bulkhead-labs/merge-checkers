@@ -237,6 +237,10 @@ export function getState(): Promise<StateResponse> {
   return control<StateResponse>("/state");
 }
 
+export function createRuleset(): Promise<{ ok: boolean }> {
+  return control<{ ok: boolean }>("/ruleset", {});
+}
+
 // waitPlayField long-polls the mc play scenario controller for a URL or ready
 // marker. The controller requires the same per-run bearer token as the M2
 // routes and returns the value once mc play has printed it.

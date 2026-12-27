@@ -64,6 +64,9 @@ func (s signerDoctorTokens) MintDoctorToken(ctx context.Context, repo string) (d
 			if apiErr.Status == 404 && apiErr.Code == "not_found" {
 				return doctor.Token{}, &doctor.TokenError{Kind: doctor.TokenNotFound, Detail: "App is not installed on the repository"}
 			}
+			if apiErr.Code == "github_unavailable" {
+				return doctor.Token{}, &doctor.TokenError{Kind: doctor.TokenUnavailable, Detail: "the signer or GitHub didn't answer"}
+			}
 			return doctor.Token{}, &doctor.TokenError{Kind: doctor.TokenRefused, Detail: "signer refused the doctor read token"}
 		}
 		return doctor.Token{}, &doctor.TokenError{Kind: doctor.TokenUnavailable, Detail: "signer is unavailable"}

@@ -4,6 +4,7 @@ export type AppRoute =
   | { kind: "enroll" }
   | { kind: "enroll-callback" }
   | { kind: "create-organization" }
+  | { kind: "setup" }
   | { kind: "keys" }
   | { kind: "prs" }
   | { kind: "holds" }
@@ -52,6 +53,8 @@ export function parseRoute(pathname: string): AppRoute {
         return { kind: "enroll" };
       case "create-organization":
         return { kind: "create-organization" };
+      case "setup":
+        return { kind: "setup" };
       case "keys":
         return { kind: "keys" };
       case "prs":
@@ -103,6 +106,7 @@ export function parseRoute(pathname: string): AppRoute {
 
 export function isProtectedRoute(route: AppRoute): boolean {
   switch (route.kind) {
+    case "setup":
     case "keys":
     case "prs":
     case "holds":
@@ -133,6 +137,20 @@ export function currentPathname(): string {
     return "/";
   }
   return window.location.pathname || "/";
+}
+
+export function currentSearch(): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  return window.location.search || "";
+}
+
+/** Leaves the SPA for an external http(s) navigation such as GitHub OAuth. */
+export function navigateExternalUrl(url: string): void {
+  if (typeof window !== "undefined") {
+    window.location.assign(url);
+  }
 }
 
 /** Accepts only same-origin absolute paths, never protocol-relative URLs. */

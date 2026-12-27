@@ -1,0 +1,1123 @@
+[
+  {
+    "name": "two required checks, privileged hold 2, pass 1",
+    "policy": {
+      "checks": [
+        {
+          "id": "ci-workflow-edits",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null
+        },
+        {
+          "id": "docs-review",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null,
+          "kind": "rule",
+          "rule": {
+            "type": "protected_paths",
+            "classes": [
+              "sensitive"
+            ]
+          }
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 2,
+          "pass": 1
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "$FIRST_ADMIN"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": true,
+        "aaguids": null
+      },
+      "class_paths": {
+        "privileged": [
+          ".github/workflows"
+        ],
+        "sensitive": [
+          "docs"
+        ]
+      },
+      "governance": {
+        "admins": [
+          "$FIRST_ADMIN"
+        ],
+        "admin_quorum": 1
+      }
+    }
+  },
+  {
+    "name": "second check weight 5, privileged hold 3, pass 5",
+    "policy": {
+      "checks": [
+        {
+          "id": "ci-workflow-edits",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null
+        },
+        {
+          "id": "docs-review",
+          "mode": "required",
+          "weight": 5,
+          "class_weights": null,
+          "kind": "rule",
+          "rule": {
+            "type": "protected_paths",
+            "classes": [
+              "sensitive"
+            ]
+          }
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 3,
+          "pass": 5
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "$FIRST_ADMIN"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": true,
+        "aaguids": null
+      },
+      "class_paths": {
+        "privileged": [
+          ".github/workflows"
+        ],
+        "sensitive": [
+          "docs"
+        ]
+      },
+      "governance": {
+        "admins": [
+          "$FIRST_ADMIN"
+        ],
+        "admin_quorum": 1
+      }
+    }
+  },
+  {
+    "name": "two required checks, thresholds unchanged",
+    "policy": {
+      "checks": [
+        {
+          "id": "ci-workflow-edits",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null
+        },
+        {
+          "id": "docs-review",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null,
+          "kind": "rule",
+          "rule": {
+            "type": "protected_paths",
+            "classes": [
+              "sensitive"
+            ]
+          }
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 1,
+          "pass": 1
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "$FIRST_ADMIN"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": true,
+        "aaguids": null
+      },
+      "class_paths": {
+        "privileged": [
+          ".github/workflows"
+        ],
+        "sensitive": [
+          "docs"
+        ]
+      },
+      "governance": {
+        "admins": [
+          "$FIRST_ADMIN"
+        ],
+        "admin_quorum": 1
+      }
+    }
+  },
+  {
+    "name": "workflow check weight 2",
+    "policy": {
+      "checks": [
+        {
+          "id": "ci-workflow-edits",
+          "mode": "required",
+          "weight": 2,
+          "class_weights": null
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 1,
+          "pass": 1
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "$FIRST_ADMIN"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": true,
+        "aaguids": null
+      },
+      "class_paths": {
+        "privileged": [
+          ".github/workflows"
+        ]
+      },
+      "governance": {
+        "admins": [
+          "$FIRST_ADMIN"
+        ],
+        "admin_quorum": 1
+      }
+    }
+  },
+  {
+    "name": "workflow check has a class weight",
+    "policy": {
+      "checks": [
+        {
+          "id": "ci-workflow-edits",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": {
+            "privileged": 2
+          }
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 1,
+          "pass": 1
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "$FIRST_ADMIN"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": true,
+        "aaguids": null
+      },
+      "class_paths": {
+        "privileged": [
+          ".github/workflows"
+        ]
+      },
+      "governance": {
+        "admins": [
+          "$FIRST_ADMIN"
+        ],
+        "admin_quorum": 1
+      }
+    }
+  },
+  {
+    "name": "workflow check written as an explicit rule",
+    "policy": {
+      "checks": [
+        {
+          "id": "ci-workflow-edits",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null,
+          "kind": "rule",
+          "rule": {
+            "type": "protected_paths",
+            "classes": [
+              "privileged"
+            ]
+          }
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 1,
+          "pass": 1
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "$FIRST_ADMIN"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": true,
+        "aaguids": null
+      },
+      "class_paths": {
+        "privileged": [
+          ".github/workflows"
+        ]
+      },
+      "governance": {
+        "admins": [
+          "$FIRST_ADMIN"
+        ],
+        "admin_quorum": 1
+      }
+    }
+  },
+  {
+    "name": "no workflow check",
+    "policy": {
+      "checks": [
+        {
+          "id": "docs-review",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null,
+          "kind": "rule",
+          "rule": {
+            "type": "protected_paths",
+            "classes": [
+              "sensitive"
+            ]
+          }
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 1,
+          "pass": 1
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "$FIRST_ADMIN"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": true,
+        "aaguids": null
+      },
+      "class_paths": {
+        "sensitive": [
+          "docs"
+        ]
+      },
+      "governance": {
+        "admins": [
+          "$FIRST_ADMIN"
+        ],
+        "admin_quorum": 1
+      }
+    }
+  },
+  {
+    "name": "workflow check is advisory",
+    "policy": {
+      "checks": [
+        {
+          "id": "ci-workflow-edits",
+          "mode": "advisory",
+          "weight": 1,
+          "class_weights": null
+        },
+        {
+          "id": "docs-review",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null,
+          "kind": "rule",
+          "rule": {
+            "type": "protected_paths",
+            "classes": [
+              "sensitive"
+            ]
+          }
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 1,
+          "pass": 1
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "$FIRST_ADMIN"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": true,
+        "aaguids": null
+      },
+      "class_paths": {
+        "privileged": [
+          ".github/workflows"
+        ],
+        "sensitive": [
+          "docs"
+        ]
+      },
+      "governance": {
+        "admins": [
+          "$FIRST_ADMIN"
+        ],
+        "admin_quorum": 1
+      }
+    }
+  },
+  {
+    "name": "another protected path",
+    "policy": {
+      "checks": [
+        {
+          "id": "ci-workflow-edits",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 1,
+          "pass": 1
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "$FIRST_ADMIN"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": true,
+        "aaguids": null
+      },
+      "class_paths": {
+        "privileged": [
+          ".github/workflows",
+          "deploy"
+        ]
+      },
+      "governance": {
+        "admins": [
+          "$FIRST_ADMIN"
+        ],
+        "admin_quorum": 1
+      }
+    }
+  },
+  {
+    "name": "two people must release",
+    "policy": {
+      "checks": [
+        {
+          "id": "ci-workflow-edits",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 1,
+          "pass": 1
+        }
+      },
+      "release": {
+        "required": 2,
+        "approvers": [
+          "$FIRST_ADMIN",
+          "per_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": true,
+        "aaguids": null
+      },
+      "class_paths": {
+        "privileged": [
+          ".github/workflows"
+        ]
+      },
+      "governance": {
+        "admins": [
+          "$FIRST_ADMIN"
+        ],
+        "admin_quorum": 1
+      }
+    }
+  },
+  {
+    "name": "a second approver",
+    "policy": {
+      "checks": [
+        {
+          "id": "ci-workflow-edits",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 1,
+          "pass": 1
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "$FIRST_ADMIN",
+          "per_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": true,
+        "aaguids": null
+      },
+      "class_paths": {
+        "privileged": [
+          ".github/workflows"
+        ]
+      },
+      "governance": {
+        "admins": [
+          "$FIRST_ADMIN"
+        ],
+        "admin_quorum": 1
+      }
+    }
+  },
+  {
+    "name": "someone else is the approver",
+    "policy": {
+      "checks": [
+        {
+          "id": "ci-workflow-edits",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 1,
+          "pass": 1
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "per_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": true,
+        "aaguids": null
+      },
+      "class_paths": {
+        "privileged": [
+          ".github/workflows"
+        ]
+      },
+      "governance": {
+        "admins": [
+          "$FIRST_ADMIN"
+        ],
+        "admin_quorum": 1
+      }
+    }
+  },
+  {
+    "name": "own pull requests already allowed",
+    "policy": {
+      "checks": [
+        {
+          "id": "ci-workflow-edits",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 1,
+          "pass": 1
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "$FIRST_ADMIN"
+        ],
+        "allow_initiators": true,
+        "allow_synced_passkeys": true,
+        "aaguids": null
+      },
+      "class_paths": {
+        "privileged": [
+          ".github/workflows"
+        ]
+      },
+      "governance": {
+        "admins": [
+          "$FIRST_ADMIN"
+        ],
+        "admin_quorum": 1
+      }
+    }
+  },
+  {
+    "name": "synced keys refused",
+    "policy": {
+      "checks": [
+        {
+          "id": "ci-workflow-edits",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 1,
+          "pass": 1
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "$FIRST_ADMIN"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": false,
+        "aaguids": null
+      },
+      "class_paths": {
+        "privileged": [
+          ".github/workflows"
+        ]
+      },
+      "governance": {
+        "admins": [
+          "$FIRST_ADMIN"
+        ],
+        "admin_quorum": 1
+      }
+    }
+  },
+  {
+    "name": "only some key models allowed",
+    "policy": {
+      "checks": [
+        {
+          "id": "ci-workflow-edits",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 1,
+          "pass": 1
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "$FIRST_ADMIN"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": true,
+        "aaguids": [
+          "01020304050607080102030405060708"
+        ]
+      },
+      "class_paths": {
+        "privileged": [
+          ".github/workflows"
+        ]
+      },
+      "governance": {
+        "admins": [
+          "$FIRST_ADMIN"
+        ],
+        "admin_quorum": 1
+      }
+    }
+  },
+  {
+    "name": "release requests expire sooner",
+    "policy": {
+      "checks": [
+        {
+          "id": "ci-workflow-edits",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 1,
+          "pass": 1
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "$FIRST_ADMIN"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": true,
+        "aaguids": null,
+        "request_ttl_seconds": 600
+      },
+      "class_paths": {
+        "privileged": [
+          ".github/workflows"
+        ]
+      },
+      "governance": {
+        "admins": [
+          "$FIRST_ADMIN"
+        ],
+        "admin_quorum": 1
+      }
+    }
+  },
+  {
+    "name": "already lists a repo",
+    "policy": {
+      "checks": [
+        {
+          "id": "ci-workflow-edits",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 1,
+          "pass": 1
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "$FIRST_ADMIN"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": true,
+        "aaguids": null
+      },
+      "class_paths": {
+        "privileged": [
+          ".github/workflows"
+        ]
+      },
+      "governance": {
+        "admins": [
+          "$FIRST_ADMIN"
+        ],
+        "admin_quorum": 1
+      },
+      "repos": [
+        "acme/existing"
+      ]
+    }
+  },
+  {
+    "name": "two admins must approve",
+    "policy": {
+      "checks": [
+        {
+          "id": "ci-workflow-edits",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 1,
+          "pass": 1
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "$FIRST_ADMIN"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": true,
+        "aaguids": null
+      },
+      "class_paths": {
+        "privileged": [
+          ".github/workflows"
+        ]
+      },
+      "governance": {
+        "admins": [
+          "$FIRST_ADMIN",
+          "per_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "admin_quorum": 2
+      }
+    }
+  },
+  {
+    "name": "new keys wait 72 hours",
+    "policy": {
+      "checks": [
+        {
+          "id": "ci-workflow-edits",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 1,
+          "pass": 1
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "$FIRST_ADMIN"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": true,
+        "aaguids": null
+      },
+      "class_paths": {
+        "privileged": [
+          ".github/workflows"
+        ]
+      },
+      "governance": {
+        "admins": [
+          "$FIRST_ADMIN"
+        ],
+        "admin_quorum": 1,
+        "enrollment_delay_seconds": 259200
+      }
+    }
+  },
+  {
+    "name": "rule changes wait",
+    "policy": {
+      "checks": [
+        {
+          "id": "ci-workflow-edits",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 1,
+          "pass": 1
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "$FIRST_ADMIN"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": true,
+        "aaguids": null
+      },
+      "class_paths": {
+        "privileged": [
+          ".github/workflows"
+        ]
+      },
+      "governance": {
+        "admins": [
+          "$FIRST_ADMIN"
+        ],
+        "admin_quorum": 1,
+        "change_delay_seconds": 3600
+      }
+    }
+  },
+  {
+    "name": "adding someone takes two rounds",
+    "policy": {
+      "checks": [
+        {
+          "id": "ci-workflow-edits",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 1,
+          "pass": 1
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "$FIRST_ADMIN"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": true,
+        "aaguids": null
+      },
+      "class_paths": {
+        "privileged": [
+          ".github/workflows"
+        ]
+      },
+      "governance": {
+        "admins": [
+          "$FIRST_ADMIN"
+        ],
+        "admin_quorum": 1,
+        "person_add_rounds": 2
+      }
+    }
+  },
+  {
+    "name": "no governance block",
+    "policy": {
+      "checks": [
+        {
+          "id": "ci-workflow-edits",
+          "mode": "required",
+          "weight": 1,
+          "class_weights": null
+        }
+      ],
+      "thresholds": {
+        "ordinary": {
+          "hold": 1,
+          "pass": 1
+        },
+        "sensitive": {
+          "hold": 1,
+          "pass": 1
+        },
+        "privileged": {
+          "hold": 1,
+          "pass": 1
+        }
+      },
+      "release": {
+        "required": 1,
+        "approvers": [
+          "$FIRST_ADMIN"
+        ],
+        "allow_initiators": false,
+        "allow_synced_passkeys": true,
+        "aaguids": null
+      },
+      "class_paths": {
+        "privileged": [
+          ".github/workflows"
+        ]
+      }
+    }
+  }
+]

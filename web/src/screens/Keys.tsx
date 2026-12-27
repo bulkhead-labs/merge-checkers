@@ -6,6 +6,7 @@ import {
   keyRevokeStartPath,
   requestKeyRevokeFlow,
 } from "../auth/flows";
+import { backupKind } from "../components/KeyType";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { StatusBadge } from "../components/StatusBadge";
 import { TEST_IDS } from "../testids";
@@ -43,9 +44,7 @@ export function formatTimestamp(value: string): string {
   return date.toISOString().replace(".000Z", "Z");
 }
 
-export function backupKind(backupEligible: boolean): string {
-  return backupEligible ? "Synced passkey" : "Hardware or device key";
-}
+export { backupKind };
 
 export interface KeysScreenProps {
   items: CredentialSummary[] | null;

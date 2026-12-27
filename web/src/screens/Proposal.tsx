@@ -21,9 +21,12 @@ import {
 } from "../auth/flows";
 import type { WebAuthnClient } from "../auth/webauthn";
 import { FieldList } from "../components/FieldList";
+import { Link } from "../components/Link";
 import { ProblemBanner } from "../components/ProblemBanner";
+import { StarterSummary } from "../components/StarterSummary";
 import { StatusBadge } from "../components/StatusBadge";
 import { TextBlock } from "../components/TextBlock";
+import { matchStarterChange } from "../policy/setup";
 import { TEST_IDS } from "../testids";
 import { formatTimestamp } from "./Keys";
 import { formatExpiresUnix } from "./ReleaseRequest";
@@ -808,6 +811,14 @@ function LoadedProposal({
     proposal.action.action === "person.add" && proposal.action.first_key === true;
   const canApprove = proposal.status === "pending" && Boolean(onApprove);
   const approveBlock = proposalApproveBlock(proposal, policyState);
+  const starterChoices =
+    policyState.kind === "loaded" && proposalPolicyMatches(proposal, policyState.policy)
+      ? matchStarterChange(
+          policyState.policy.base,
+          policyState.policy.proposed,
+          session.person.person_id,
+        )
+      : null;
   const loadedDiff = proposalPolicyDiffLoaded(proposal);
   const effectSentence = loadedDiff
     ? formatProposalEffectSentence(
@@ -1034,6 +1045,16 @@ function LoadedProposal({
 
       <section className="detail-section" aria-labelledby="proposal-sign-title">
         <h3 id="proposal-sign-title">Approve</h3>
+        {starterChoices ? (
+          <div data-testid={TEST_IDS.proposalStarterSummary}>
+            <StarterSummary choices={starterChoices} />
+            {proposal.status === "applied" ? (
+              <p>
+                <Link to="/setup">Next: require the check on GitHub</Link>
+              </p>
+            ) : null}
+          </div>
+        ) : null}
         {showLooseningCallout ? (
           <div
             className="problem-banner danger-banner"
@@ -1225,7 +1246,10 @@ export function ProposalPage({
         onUnauthorized();
         return;
       }
-      const message = errorMessage(err);
+      const rawMessage = errorMessage(err);
+      const message = /cancel|aborted|no passkey/i.test(rawMessage)
+        ? "Nothing was signed. Try again when you're ready."
+        : rawMessage;
       if (failure === "refused") {
         setError(
           `${message} Your account or key is not allowed to approve this proposal. Sign out and sign in with a different key that can approve it.`,

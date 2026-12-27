@@ -2,7 +2,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { EnrollRedeemResponse, EnrollRegisterResponse } from "../api/client";
 import { TEST_IDS } from "../testids";
-import { EnrollScreen, enrollFailureMessage, type EnrollView } from "./Enroll";
+import {
+  EnrollScreen,
+  enrollFailureMessage,
+  enrollFragmentPlan,
+  shouldInspectJoinOrg,
+  type EnrollView,
+} from "./Enroll";
 
 const PERSON = { person_id: "per_" + "a".repeat(32), github_login: "alice" };
 
@@ -51,6 +57,26 @@ function registered(overrides: { usable_after?: string; enrolled_at?: string; lo
 function render(view: EnrollView): string {
   return renderToStaticMarkup(<EnrollScreen view={view} />);
 }
+
+describe("N5 enrollment hash changes and Join ORG", () => {
+  const TOKEN = "A".repeat(43);
+  const SETUP_CODE = "ABCD-EFGH-JKMN-PQRS-TVWX";
+
+  it("strips and handles every later fragment on /enroll", () => {
+    expect(enrollFragmentPlan(`#token=${TOKEN}`)).toEqual({ kind: "token", token: TOKEN });
+    expect(enrollFragmentPlan("#token=short")).toEqual({ kind: "invalid" });
+    expect(enrollFragmentPlan(`#code=${SETUP_CODE}`)).toEqual({ kind: "invalid" });
+    expect(enrollFragmentPlan("#code=short")).toEqual({ kind: "invalid" });
+    expect(enrollFragmentPlan("#other=1")).toEqual({ kind: "none" });
+    expect(enrollFragmentPlan("")).toEqual({ kind: "none" });
+  });
+
+  it("inspects ordinary invites for Join ORG but not setup codes", () => {
+    expect(shouldInspectJoinOrg(TOKEN)).toBe(true);
+    expect(shouldInspectJoinOrg(null)).toBe(false);
+    expect(shouldInspectJoinOrg(SETUP_CODE)).toBe(false);
+  });
+});
 
 describe("S-59-1 enrollment screens", () => {
   it("shows an invalid invite without any token", () => {

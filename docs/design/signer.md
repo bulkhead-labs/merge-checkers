@@ -22,7 +22,11 @@ The signer recomputes every decision from verified facts and is the only role th
   checks write. It limits
   the token to that one repository and refuses the token unless the returned
   permissions match the request (only an added `metadata:read` is allowed; any
-  broader permission, write or checks permission fails).
+  broader permission, write or checks permission fails). Mint failures are
+  classified only on this call: a GitHub transport error, timeout, 5xx or 429
+  returns `github_unavailable` (`502`), a 404 stays `not_found`, and a
+  suspended or unapproved App (403) or malformed/overbroad response stays
+  `github_error`; `settle` and other callers keep `github_error`.
   `settle(decision)` carries identifiers only (`org`, `repo`, `pr`, `head`,
   `base`, `base_ref`, `policy_hash`, `decision_id`) and rejects unknown fields;
   `base_ref` is required and must equal the latest snapshot's `base_ref`. It loads

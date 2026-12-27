@@ -91,6 +91,12 @@ func Bootstrap(ctx context.Context, pool *pgxpool.Pool, opts BootstrapOptions) (
 	if err != nil {
 		return BootstrapResult{}, fmt.Errorf("enroll: list configured orgs: %w", err)
 	}
+	// Reject an org with surrounding spaces on the first run only: existing
+	// proofs keep opening with the shared validOrg check, while a gate that is
+	// already configured rejects whitespace variants in checkConfiguredOrg.
+	if len(configuredOrgs) == 0 && strings.TrimSpace(opts.Org) != opts.Org {
+		return BootstrapResult{}, fmt.Errorf("%w: org must not have surrounding spaces", ErrInvalidParameter)
+	}
 	if err := checkConfiguredOrg(configuredOrgs, opts.Org); err != nil {
 		return BootstrapResult{}, err
 	}
@@ -265,10 +271,6 @@ func normalizeOrgSlug(org string) string {
 // configured org is refused too: accepting it as a new org id would create a
 // second gate.rp row and break sign-in.
 func checkConfiguredOrg(configuredOrgs []string, requested string) error {
-	if len(configuredOrgs) == 0 {
-		return nil
-	}
-	configured := configuredOrgs[0]
 	for _, org := range configuredOrgs {
 		if org != requested {
 			if normalizeOrgSlug(org) == normalizeOrgSlug(requested) {
@@ -276,9 +278,6 @@ func checkConfiguredOrg(configuredOrgs []string, requested string) error {
 			}
 			return fmt.Errorf("%w: gate is configured for org %q, not %q", ErrBootstrapConflict, org, requested)
 		}
-	}
-	if len(configuredOrgs) > 1 {
-		return fmt.Errorf("%w: gate already has %d configured orgs (including %q); expected exactly one", ErrBootstrapConflict, len(configuredOrgs), configured)
 	}
 	return nil
 }
