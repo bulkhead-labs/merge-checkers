@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -21,6 +22,7 @@ type Output struct {
 	Name            string
 	StackDir        string
 	AppOrigin       string
+	AppURL          string
 	GhfakeAPIURL    string
 	GhfakeGitURL    string
 	InviteURL       string
@@ -32,6 +34,50 @@ type Output struct {
 	Resumed bool
 	// Stage is the last completed playground stage on resume.
 	Stage string
+}
+
+// SSHForward returns the two-line ssh -L command for showing the playground
+// from another computer. Both ports come from the stack's App and ghfake API
+// URLs (never recomputed, since devstack may pick any free port). The local
+// and remote port are kept equal because the passkey origin and sign-in
+// callback are http://localhost:<app> and http://127.0.0.1:<ghfake>. Only
+// those two loopback ports are forwarded: never the signer, model or
+// database, and never -g or 0.0.0.0.
+func SSHForward(appURL, ghfakeAPIURL string) (string, error) {
+	appPort, err := loopbackHTTPPort("app", appURL)
+	if err != nil {
+		return "", err
+	}
+	ghfakePort, err := loopbackHTTPPort("ghfake", ghfakeAPIURL)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Showing this from another computer? Run this there, then open the App address above:\n  ssh -N -L %s:127.0.0.1:%s -L %s:127.0.0.1:%s YOU@THIS-COMPUTER",
+		appPort, appPort, ghfakePort, ghfakePort), nil
+}
+
+func loopbackHTTPPort(label, raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", fmt.Errorf("play: no %s URL for the ssh command", label)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.Host == "" {
+		return "", fmt.Errorf("play: invalid %s URL %q", label, raw)
+	}
+	host := u.Hostname()
+	if host != "127.0.0.1" && host != "localhost" {
+		return "", fmt.Errorf("play: %s URL %q is not loopback", label, raw)
+	}
+	port := u.Port()
+	if port == "" {
+		return "", fmt.Errorf("play: %s URL %q has no port", label, raw)
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return "", fmt.Errorf("play: %s URL %q has an invalid port", label, raw)
+	}
+	return port, nil
 }
 
 // Render returns the plain-text playground header: app origin, ghfake URL, the
@@ -48,6 +94,13 @@ func Render(o Output) string {
 	fmt.Fprintf(&b, "Stack: %s (.mc/%s/)\n", o.StackDir, name)
 	fmt.Fprintf(&b, "App: %s\n", o.AppOrigin)
 	fmt.Fprintf(&b, "ghfake: %s (git: %s)\n", o.GhfakeAPIURL, o.GhfakeGitURL)
+	appURL := o.AppURL
+	if appURL == "" {
+		appURL = o.AppOrigin
+	}
+	if forward, err := SSHForward(appURL, o.GhfakeAPIURL); err == nil {
+		fmt.Fprintln(&b, forward)
+	}
 	fmt.Fprintln(&b)
 	if o.InviteURL != "" {
 		code := o.SetupCode
@@ -84,31 +137,35 @@ func Render(o Output) string {
 	} else if resumed {
 		fmt.Fprintln(&b, "Playground status: stack already seeded; no new invite URL was issued.")
 		switch o.Stage {
+		case StageReady:
+			fmt.Fprintln(&b, "All seeded stages are complete: PR #1 is released and merged, PR #2 is approved and open, and PR #3 is held by first-check.")
 		case StageReleased:
-			fmt.Fprintln(&b, "All seeded stages are complete: PR #1 is released with signer success; PR #2 is approved and open.")
+			fmt.Fprintln(&b, "PR #1 is released; mc play will merge it and recheck the open PRs next.")
 		case "":
 		default:
 			fmt.Fprintf(&b, "Last completed stage: %s; mc play will replay the event stream and continue from there.\n", o.Stage)
 		}
-		fmt.Fprintln(&b, "Personas: alice (gate admin/releaser) and bob (ghfake author); open the App URL to click around.")
+		fmt.Fprintln(&b, "Personas: alice (gate admin/releaser), bob (ghfake author) and carol (a GitHub user for now, not a gate person); open the App URL to click around.")
 	} else {
 		fmt.Fprintln(&b, "Personas:")
 		fmt.Fprintln(&b, "  alice - gate admin, first key holder and releaser; enrolls with the invite URL and signs proposals and releases.")
 		fmt.Fprintln(&b, "  bob   - ghfake repository author (write role); played by mc play to push and open PRs, not a gate person.")
+		fmt.Fprintln(&b, "  carol - a GitHub user for now, not a gate person; owns the fourth PR in the later browser flow.")
 		fmt.Fprintln(&b)
 		fmt.Fprintln(&b, "Next steps:")
 		fmt.Fprintln(&b, "  1. Open the setup link above, choose Continue with GitHub, pick alice and create a passkey or hardware key.")
 		fmt.Fprintln(&b, "     Synced passkeys are allowed by default on new installs; a hardware/device-bound key or the Chromium")
 		fmt.Fprintln(&b, "     virtual authenticator also works.")
 		fmt.Fprintln(&b, "  2. Watch this terminal for the setup policy approve_url, open it and approve it with a fresh signature.")
-		fmt.Fprintln(&b, "     mc play never approves for you.")
-		fmt.Fprintln(&b, "  3. PR #1 (workflow edit) is held by ci-workflow-edits with first-check passing; PR #2 (docs edit) is")
-		fmt.Fprintln(&b, "     approved with both checks passing and stays open and mergeable.")
+		fmt.Fprintln(&b, "     Approve the setup policy from the link printed in the terminal, not from a setup page. mc play never approves for you.")
+		fmt.Fprintln(&b, "  3. PR #1 (workflow edit) is held by ci-workflow-edits; PR #2 (docs edit) is approved; PR #3")
+		fmt.Fprintln(&b, "     (speed up login) is held by first-check. Bob tries to merge PR #1 while held and GitHub refuses.")
 		fmt.Fprintln(&b, "  4. Open the release approve_url (or Holds -> PR #1 -> Start release) and sign it with alice's key.")
+		fmt.Fprintln(&b, "     mc play then merges PR #1 and rechecks PR #2 and PR #3 against the new main.")
 		fmt.Fprintln(&b, "  5. Leave this running to click around; short progress lines appear here as events are recorded.")
 		fmt.Fprintln(&b)
 		fmt.Fprintln(&b, "First-check runs on the local scripted fake model (not a real model): the production prompt with a")
-		fmt.Fprintln(&b, "scripted default pass verdict.")
+		fmt.Fprintln(&b, "scripted default pass verdict that passes everything except the login PR.")
 		fmt.Fprintf(&b, "  Model: %s (%s) on loopback; script: %s\n", ModelName, ModelRef, o.ModelScriptPath)
 	}
 	fmt.Fprintln(&b)

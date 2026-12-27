@@ -14,7 +14,7 @@ import (
 const StateFileName = "play-state.json"
 
 // StateVersion is the schema version of play-state.json.
-const StateVersion = 1
+const StateVersion = 2
 
 // Playground stages, in order. State records the last completed stage so a
 // resumed mc play run replays the verified event stream and continues from
@@ -27,12 +27,36 @@ const (
 	StagePR1Settled       = "pr1_settled"
 	StagePR2Opened        = "pr2_opened"
 	StagePR2Settled       = "pr2_settled"
+	StagePR3Opened        = "pr3_opened"
+	StagePR3Settled       = "pr3_settled"
 	StageReleaseRequested = "release_requested"
 	StageReleased         = "released"
+	StageMerged           = "merged"
+	StageReady            = "ready"
 )
 
 // ErrNoState means the stack has no play-state.json.
 var ErrNoState = errors.New("play: no state file")
+
+// ErrOldState means the state file was written by an older playground world
+// (a different schema version, org or repo). The stack is never changed or
+// deleted automatically; run mc play --fresh to reset it.
+var ErrOldState = errors.New("play: old playground state")
+
+// OldStateError describes a state file from an older playground version or
+// another org/repo. It unwraps to ErrOldState.
+type OldStateError struct {
+	Version int
+	Org     string
+	Repo    string
+}
+
+func (e *OldStateError) Error() string {
+	return fmt.Sprintf("play: playground state is from an older version (%s/%s)", e.Org, e.Repo)
+}
+
+// Unwrap returns ErrOldState so callers test errors.Is(err, ErrOldState).
+func (e *OldStateError) Unwrap() error { return ErrOldState }
 
 // State is the persisted non-secret playground progress: IDs, URLs, hashes and
 // PR numbers only. It never carries an invite URL or token, API token, user
@@ -55,8 +79,12 @@ type State struct {
 	PR2                int    `json:"pr2,omitempty"`
 	PR2Head            string `json:"pr2_head,omitempty"`
 	PR2DecisionID      string `json:"pr2_decision_id,omitempty"`
+	PR3                int    `json:"pr3,omitempty"`
+	PR3Head            string `json:"pr3_head,omitempty"`
+	PR3DecisionID      string `json:"pr3_decision_id,omitempty"`
 	ReleaseRequestID   string `json:"release_request_id,omitempty"`
 	ReleaseApproveURL  string `json:"release_approve_url,omitempty"`
+	PR1MergeSHA        string `json:"pr1_merge_sha,omitempty"`
 }
 
 // StatePath returns <stackDir>/play-state.json.
@@ -93,13 +121,20 @@ func LoadState(stackDir string) (*State, error) {
 		return nil, fmt.Errorf("parse play state: %w", err)
 	}
 	if st.V != StateVersion {
-		return nil, fmt.Errorf("play state version = %d, want %d", st.V, StateVersion)
+		org, repo := st.Org, st.Repo
+		if org == "" {
+			org = "local"
+		}
+		if repo == "" {
+			repo = "app"
+		}
+		return nil, &OldStateError{Version: st.V, Org: org, Repo: repo}
 	}
-	if st.Org == "" {
-		st.Org = Org
+	if st.Org == "" || st.Repo == "" {
+		return nil, errors.New("play state is missing its org or repo")
 	}
-	if st.Repo == "" {
-		st.Repo = Repo
+	if st.Org != Org || st.Repo != Repo {
+		return nil, &OldStateError{Version: st.V, Org: st.Org, Repo: st.Repo}
 	}
 	if st.Stage == "" {
 		if st.WorldReady {
@@ -129,11 +164,8 @@ func SaveState(stackDir string, st *State) error {
 	if st.V != StateVersion {
 		return fmt.Errorf("play: state version %d is not supported", st.V)
 	}
-	if st.Org == "" {
-		st.Org = Org
-	}
-	if st.Repo == "" {
-		st.Repo = Repo
+	if st.Org != Org || st.Repo != Repo {
+		return fmt.Errorf("play: state org/repo %s/%s does not match %s/%s", st.Org, st.Repo, Org, Repo)
 	}
 	if !validStage(st.Stage) {
 		return fmt.Errorf("play: invalid state stage %q", st.Stage)
@@ -155,8 +187,9 @@ func SaveState(stackDir string, st *State) error {
 func validStage(stage string) bool {
 	switch stage {
 	case StageWorld, StageProposalCreated, StagePolicyApplied, StagePR1Opened,
-		StagePR1Settled, StagePR2Opened, StagePR2Settled, StageReleaseRequested,
-		StageReleased:
+		StagePR1Settled, StagePR2Opened, StagePR2Settled, StagePR3Opened,
+		StagePR3Settled, StageReleaseRequested, StageReleased, StageMerged,
+		StageReady:
 		return true
 	default:
 		return false

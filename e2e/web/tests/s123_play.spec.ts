@@ -43,7 +43,7 @@ test("S-123-3 mc play click-through with real UI and virtual authenticator", asy
     expect(digest).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const display = await page.getByTestId("proposal-display").innerText();
     expect(display).toContain('action: "policy.change"');
-    expect(display).toContain('org: "local"');
+    expect(display).toContain('org: "acme"');
     await expect(page.getByTestId("proposal")).toContainText("policy_hash");
     await expect(page.getByTestId("proposal-quorum")).toContainText("not yet satisfied");
     await screenshot(page, "01-proposal-pending.png");
@@ -70,7 +70,7 @@ test("S-123-3 mc play click-through with real UI and virtual authenticator", asy
     await expect(holdLink).toBeVisible({ timeout: 15_000 });
     await holdLink.click();
     await expect(page.getByTestId("pr-detail")).toBeVisible({ timeout: 15_000 });
-    expect(new URL(page.url()).pathname).toBe("/prs/local/app/1");
+    expect(new URL(page.url()).pathname).toBe("/prs/acme/storefront/1");
     await expect(page.getByTestId("pr-diff")).toContainText(".github/workflows/ci.yml");
     const verdicts = page.getByTestId("pr-verdicts");
     await expect(verdicts).toContainText("ci-workflow-edits");
@@ -91,31 +91,47 @@ test("S-123-3 mc play click-through with real UI and virtual authenticator", asy
     await expect(page.getByTestId("release-quorum")).toContainText("satisfied");
     await screenshot(page, "04-release-complete.png");
 
+    // mc play observes the release, merges PR #1 and rechecks PR #2 and PR #3
+    // on the new main before printing its ready line; wait for that now so
+    // every page below shows the rechecked decisions.
+    await waitPlayField("done", 120_000);
+
     // PR #1 now passes by release (status stays held with passes=true) and
     // can no longer be started again.
-    await page.goto(appOrigin() + "/prs/local/app/1", { waitUntil: "domcontentloaded" });
+    await page.goto(appOrigin() + "/prs/acme/storefront/1", { waitUntil: "domcontentloaded" });
     await expect(page.getByTestId("pr-detail")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("pr-detail")).toContainText("passes");
     await expect(page.getByTestId("release-start-button")).toHaveCount(0);
     await screenshot(page, "05-released-pr-detail.png");
 
     // The clean docs PR #2 stays approved with both checks passing.
-    await page.goto(appOrigin() + "/prs/local/app/2", { waitUntil: "domcontentloaded" });
+    await page.goto(appOrigin() + "/prs/acme/storefront/2", { waitUntil: "domcontentloaded" });
     await expect(page.getByTestId("pr-detail")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("pr-verdicts")).toContainText("ci-workflow-edits");
     await expect(page.getByTestId("pr-verdicts")).toContainText("first-check");
     await expect(page.getByTestId("pr-detail")).toContainText("approved");
     await screenshot(page, "06-clean-pr-approved.png");
 
-    // Holds still lists PR #1's held (released) decision and not the approved
-    // clean PR #2.
+    // Holds still lists PR #1's held (released) decision and PR #3's held
+    // decision, and not the approved clean PR #2.
     await page.goto(appOrigin() + "/holds", { waitUntil: "domcontentloaded" });
     await expect(page.getByTestId("holds-table")).toContainText("#1", { timeout: 15_000 });
+    await expect(page.getByTestId("holds-table")).toContainText("#3");
     await expect(page.getByTestId("holds-table")).not.toContainText("#2");
 
-    // mc play observes the release, decision flip and signer success, then
-    // prints its ready line and stays running.
-    await waitPlayField("done", 120_000);
+    // PR #3 "Speed up login" is held by first-check, whose finding points at
+    // the line that skips the password check (shown under Raw output).
+    await page.goto(appOrigin() + "/prs/acme/storefront/3", { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("pr-detail")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("pr-detail")).toContainText("held");
+    const loginVerdicts = page.getByTestId("pr-verdicts");
+    await expect(loginVerdicts).toContainText("first-check");
+    await expect(loginVerdicts).toContainText("deny");
+    const firstCheckCard = loginVerdicts.locator("article.check-card").filter({ hasText: "first-check" });
+    await expect(firstCheckCard).toContainText("deny");
+    await firstCheckCard.locator("details.raw-output summary").first().click();
+    await expect(firstCheckCard.locator("details.raw-output pre").first()).toContainText("src/auth/login.ts");
+    await screenshot(page, "07-login-pr-held.png");
   } finally {
     await alice.close();
   }

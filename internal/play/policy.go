@@ -14,11 +14,13 @@ import (
 )
 
 const (
-	// Org, Repo, OwnerLogin and AuthorLogin are the ghfake playground world.
-	Org         = "local"
-	Repo        = "app"
-	OwnerLogin  = "alice"
-	AuthorLogin = "bob"
+	// Org, Repo, OwnerLogin, AuthorLogin and SecondReviewerLogin are the
+	// ghfake playground world.
+	Org                 = "acme"
+	Repo                = "storefront"
+	OwnerLogin          = "alice"
+	AuthorLogin         = "bob"
+	SecondReviewerLogin = "carol"
 
 	// ModelRef is the policy model ref, ModelName the fake model id the
 	// loopback dev model serves, and ModelKeyName the sealed worker SOPS key
@@ -29,10 +31,8 @@ const (
 
 	// ModelScriptFileName is written under the stack directory (mode 0600)
 	// and passed to the dev fake model as its script. Its default response is
-	// a valid pass verdict with no findings.
+	// a valid pass verdict with no findings and a match entry denies PR #3.
 	ModelScriptFileName = "play-model-script.json"
-	// ModelScriptJSON is the scripted fakemodel-script-v1 document.
-	ModelScriptJSON = `{"v":1,"default":{"kind":"ok","verdict":"pass","findings":[]}}`
 )
 
 // ModelBaseURL validates the dev fake model URL from stack.json and returns
@@ -64,9 +64,9 @@ func ModelBaseURL(modelURL string) (string, error) {
 
 // BuildSetupPolicy derives the playground setup policy from the latest
 // verified bootstrap policy.version document. It adds the first-check LLM
-// check on the loopback fake model with the production prompt, gates local/app,
-// allows synced passkeys after setup, and sets governance delay 0 so the
-// proposal applies immediately once alice approves it.
+// check on the loopback fake model with the production prompt, gates
+// acme/storefront, allows synced passkeys after setup, and sets governance
+// delay 0 so the proposal applies immediately once alice approves it.
 func BuildSetupPolicy(base engine.Policy, modelBaseURL, alicePersonID string) (engine.Policy, error) {
 	if strings.TrimSpace(alicePersonID) == "" {
 		return engine.Policy{}, errors.New("play: alice person id is required")
@@ -155,7 +155,7 @@ func WriteModelScript(stackDir string) (string, error) {
 		return "", fmt.Errorf("set stack directory mode: %w", err)
 	}
 	path := ModelScriptPath(stackDir)
-	if err := writeFileAtomic(path, []byte(ModelScriptJSON+"\n"), 0o600); err != nil {
+	if err := writeFileAtomic(path, []byte(ModelScript()+"\n"), 0o600); err != nil {
 		return "", fmt.Errorf("write model script: %w", err)
 	}
 	return path, nil
