@@ -199,6 +199,7 @@ describe("S-59-1 typed mutation client", () => {
         );
       }
       return jsonResponse({
+        org: "acme",
         person: {
           person_id: "per_" + "b".repeat(32),
           github_login: "alice",

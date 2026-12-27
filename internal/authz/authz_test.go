@@ -97,8 +97,8 @@ func TestS_231_1_FixedPermissionListAndRegistry(t *testing.T) {
 	// enrollment operations, self-service session operations and key-signed
 	// approvals. Anything else must have a real permission.
 	wantNone := []string{
-		"beginSignIn", "finishSignIn",
-		"beginEnrollGitHubLink", "finishEnrollGitHubLink", "redeemEnrollInvite", "finishEnroll",
+		"beginSignIn", "finishSignIn", "getSetupStatus",
+		"beginEnrollGitHubLink", "finishEnrollGitHubLink", "inspectEnrollInvite", "redeemEnrollInvite", "finishEnroll",
 		"getSession", "endSession",
 		"approveReleaseRequest", "approveProposal",
 	}

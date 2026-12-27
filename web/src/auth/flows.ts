@@ -19,7 +19,7 @@ import {
   type Session,
   type WebAuthnAssertion,
 } from "../api/client";
-import { isValidInviteToken } from "../lib/base64url";
+import { isValidInviteToken, normalizeSetupCode } from "../lib/base64url";
 import { proposalPath, releaseRequestPath, resolveApproveUrl } from "../routes";
 import { WebAuthnError, type WebAuthnClient } from "./webauthn";
 
@@ -61,7 +61,22 @@ export function storeInviteToken(token: string, storage: StorageLike | null = de
 
 export function loadStoredInviteToken(storage: StorageLike | null = defaultStorage()): string | null {
   const value = readStorage(storage);
-  return value && isValidInviteToken(value) ? value : null;
+  if (!value) {
+    return null;
+  }
+  if (isValidInviteToken(value)) {
+    return value;
+  }
+  return normalizeSetupCode(value);
+}
+
+/** Reads only the first-admin setup code from a `#code=` fragment. */
+export function parseSetupCodeFromHash(hash: string): string | null {
+  const prefix = "#code=";
+  if (!hash.startsWith(prefix)) {
+    return null;
+  }
+  return normalizeSetupCode(hash.slice(prefix.length));
 }
 
 export function clearInviteToken(storage: StorageLike | null = defaultStorage()): void {
@@ -522,7 +537,12 @@ export async function approveReleaseRequestFlow(
 export function redactInviteMaterial(text: string): string {
   return text
     .replace(/#token=[A-Za-z0-9_-]+/g, "#token=[redacted]")
-    .replace(/(^|[^A-Za-z0-9_-])[A-Za-z0-9_-]{43,}(?=$|[^A-Za-z0-9_-])/g, "$1[redacted]");
+    .replace(/#code=[A-Za-z0-9-]+/g, "#code=[redacted]")
+    .replace(/(^|[^A-Za-z0-9_-])[A-Za-z0-9_-]{43,}(?=$|[^A-Za-z0-9_-])/g, "$1[redacted]")
+    .replace(
+      /(^|[^A-Za-z0-9-])[0-9A-Za-z]{4}(?:-[0-9A-Za-z]{4}){4}(?=$|[^A-Za-z0-9-])/g,
+      "$1[redacted]",
+    );
 }
 
 /**

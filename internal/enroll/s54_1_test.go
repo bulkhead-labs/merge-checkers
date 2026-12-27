@@ -63,23 +63,44 @@ func TestS_54_1_BootstrapInviteHashExpiryAndRefusals(t *testing.T) {
 		t.Errorf("plaintext invite token appears in invite identifiers")
 	}
 
-	// A second bootstrap refuses existing people/credentials and a different RP.
-	if _, err := enroll.Bootstrap(w.ctx, w.app, enroll.BootstrapOptions{
+	// Before any key exists, rerunning bootstrap closes the earlier setup code
+	// and issues a new one for the same first admin without writing an event.
+	res2, err := enroll.Bootstrap(w.ctx, w.app, enroll.BootstrapOptions{
 		Org: testOrg, GitHubLogin: "bob", RPID: w.rpID, Origin: w.origin, Now: w.clock.Now,
-	}); !errors.Is(err, enroll.ErrBootstrapConflict) {
-		t.Errorf("second bootstrap = %v, want ErrBootstrapConflict", err)
+	})
+	if err != nil {
+		t.Fatalf("rerun bootstrap before first key: %v", err)
 	}
-	// Dev AllowInitialized on a stack with only the bootstrap person+invite is
-	// a no-op (fully initialized bootstrap), not a new invite.
-	if res2, err := enroll.Bootstrap(w.ctx, w.app, enroll.BootstrapOptions{
-		Org: testOrg, GitHubLogin: testLogin, RPID: w.rpID, Origin: w.origin,
-		Now: w.clock.Now, AllowInitialized: true,
-	}); err != nil || res2.InviteURL != "" {
-		t.Errorf("AllowInitialized no-op = %+v, %v; want empty invite", res2, err)
+	if res2.InviteID == res.InviteID || res2.PersonID != res.PersonID || res2.Code == res.Code {
+		t.Errorf("rerun bootstrap = %+v, want new invite/code for same person %s", res2, res.PersonID)
+	}
+	if _, err := w.svc.BeginGitHubLink(w.ctx, token); !errors.Is(err, enroll.ErrUnauthenticated) {
+		t.Errorf("old setup code after rerun = %v, want ErrUnauthenticated", err)
 	}
 	if got := countEvents(t, w.admin, w.ctx, testOrg, facts.TypeGateRPConfigured); got != 1 {
-		t.Errorf("gate.rp_configured events after refusal = %d, want 1", got)
+		t.Errorf("gate.rp_configured events after rerun = %d, want 1", got)
 	}
+	if got := countEvents(t, w.admin, w.ctx, testOrg, facts.TypePersonAdded); got != 1 {
+		t.Errorf("person.added events after rerun = %d, want 1", got)
+	}
+	// A different RP still refuses before or after setup.
+	if _, err := enroll.Bootstrap(w.ctx, w.app, enroll.BootstrapOptions{
+		Org: testOrg, GitHubLogin: testLogin, RPID: "other.example.com", Origin: "https://other.example.com",
+		Now: w.clock.Now,
+	}); !errors.Is(err, enroll.ErrBootstrapConflict) {
+		t.Errorf("rerun with different RP = %v, want ErrBootstrapConflict", err)
+	}
+	// Dev AllowInitialized on a stack without keys also issues a fresh code
+	// (old codes stay closed); only a fully initialized stack is a no-op.
+	res3, err := enroll.Bootstrap(w.ctx, w.app, enroll.BootstrapOptions{
+		Org: testOrg, GitHubLogin: testLogin, RPID: w.rpID, Origin: w.origin,
+		Now: w.clock.Now, AllowInitialized: true,
+	})
+	if err != nil || res3.InviteURL == "" {
+		t.Errorf("AllowInitialized before first key = %+v, %v; want a fresh setup code", res3, err)
+	}
+	res = res3
+	token = inviteToken(t, res.InviteURL)
 
 	// Expired invite is refused by every public invite operation.
 	expiredWorld := newEnrollWorld(t)
@@ -247,6 +268,9 @@ func TestS_54_1_OAuthGitHubLinkAndFirstKey(t *testing.T) {
 	}
 	if policy.Governance.EnrollmentDelaySeconds != nil || policy.EnrollmentDelay() != 24*60*60 {
 		t.Errorf("first policy default delay = %d, want 24h", policy.EnrollmentDelay())
+	}
+	if !policy.Release.AllowSyncedPasskeys {
+		t.Errorf("first policy allow_synced_passkeys = false, want true on new installs")
 	}
 	_ = tx.Rollback(w.ctx)
 

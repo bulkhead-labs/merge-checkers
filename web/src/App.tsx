@@ -86,7 +86,7 @@ function routeContent(
       </p>
     );
   }
-  if (route.kind === "enroll" || route.kind === "enroll-callback") {
+  if (route.kind === "enroll" || route.kind === "enroll-callback" || route.kind === "create-organization") {
     return (
       <EnrollPage
         client={client}

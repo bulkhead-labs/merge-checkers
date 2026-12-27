@@ -22,6 +22,7 @@ describe("S-51-4 scaffold shell", () => {
 
 describe("S-59-1 app shell and public/protected routing", () => {
   const session = {
+    org: "acme",
     person: {
       person_id: "per_" + "a".repeat(32),
       github_login: "alice",
@@ -67,6 +68,19 @@ describe("S-59-1 app shell and public/protected routing", () => {
     );
     expect(enrollWithToken).toContain('data-testid="enroll-github-button"');
     expect(enrollWithToken).not.toContain("A".repeat(43));
+
+    const setupCode = "ABCD-EFGH-JKMN-PQRS-TVWX";
+    const createOrg = renderToStaticMarkup(
+      <App
+        initialPath="/create-organization"
+        initialSession={null}
+        hash={`#code=${setupCode}`}
+        storage={null}
+      />,
+    );
+    expect(createOrg).toContain('data-testid="enroll-github-button"');
+    expect(createOrg).not.toContain(setupCode);
+    expect(createOrg).not.toContain("ABCDEFGHJKMNPQRSTVWX");
   });
 
   it("shows a plain not-found and the PR 2 and PR 3 screens", () => {

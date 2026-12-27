@@ -34,8 +34,10 @@ var operationPermissions = map[string]Permission{
 	// one-time invite token, not by a role.
 	"beginSignIn":            PermissionNone,
 	"finishSignIn":           PermissionNone,
+	"getSetupStatus":         PermissionNone,
 	"beginEnrollGitHubLink":  PermissionNone,
 	"finishEnrollGitHubLink": PermissionNone,
+	"inspectEnrollInvite":    PermissionNone,
 	"redeemEnrollInvite":     PermissionNone,
 	"finishEnroll":           PermissionNone,
 

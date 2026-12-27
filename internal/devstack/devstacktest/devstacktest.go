@@ -127,6 +127,7 @@ type Stack struct {
 	mu        sync.Mutex
 	sf        *devstack.StackFile
 	inviteURL string
+	setupCode string
 	cmd       *exec.Cmd
 	done      chan error
 	stderr    *bytes.Buffer
@@ -187,12 +188,14 @@ func StartStack(t testing.TB, opts Options) *Stack {
 		modelScript: opts.ModelScript,
 		sf:          sf,
 		inviteURL:   inviteURL,
+		setupCode:   setupCodeFromURL(inviteURL),
 		cmd:         cmd,
 		done:        done,
 		stderr:      stderr,
 	}
 	if inviteURL != "" {
 		s.AddRedactSecret(inviteURL)
+		s.addSetupCodeRedaction(s.setupCode)
 	}
 	// Registered first so the later artifact cleanup runs before it (LIFO).
 	t.Cleanup(func() { s.stopAndRemove() })
@@ -291,6 +294,32 @@ func (s *Stack) InviteURL() string {
 	return s.inviteURL
 }
 
+// SetupCode returns the first-start one-time setup code from the invite URL
+// fragment, held in memory only. Restart on an initialized stack returns
+// empty.
+func (s *Stack) SetupCode() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.setupCode
+}
+
+func setupCodeFromURL(inviteURL string) string {
+	const marker = "#code="
+	idx := strings.Index(inviteURL, marker)
+	if idx < 0 {
+		return ""
+	}
+	return inviteURL[idx+len(marker):]
+}
+
+func (s *Stack) addSetupCodeRedaction(code string) {
+	if code == "" {
+		return
+	}
+	s.AddRedactSecret(code)
+	s.AddRedactSecret(strings.ReplaceAll(code, "-", ""))
+}
+
 // Kill9 sends SIGKILL to the supervisor and waits for it to exit. Children
 // stop through their Pdeathsig; inspect their pidfiles to assert that.
 func (s *Stack) Kill9() {
@@ -329,9 +358,10 @@ func (s *Stack) Restart(t testing.TB) {
 	}
 	if inviteURL != "" {
 		s.AddRedactSecret(inviteURL)
+		s.addSetupCodeRedaction(setupCodeFromURL(inviteURL))
 	}
 	s.mu.Lock()
-	s.cmd, s.done, s.stderr, s.sf, s.inviteURL = cmd, done, stderr, sf, inviteURL
+	s.cmd, s.done, s.stderr, s.sf, s.inviteURL, s.setupCode = cmd, done, stderr, sf, inviteURL, setupCodeFromURL(inviteURL)
 	s.mu.Unlock()
 }
 
@@ -352,6 +382,7 @@ func (s *Stack) stopAndRemove() {
 	s.cleaned = true
 	bin, root, name, cmd, done := s.bin, s.root, s.name, s.cmd, s.done
 	s.inviteURL = ""
+	s.setupCode = ""
 	s.mu.Unlock()
 
 	stop := exec.Command(bin, "dev", "stop", "--name", name, "--remove")

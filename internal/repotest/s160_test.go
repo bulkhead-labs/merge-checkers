@@ -233,7 +233,7 @@ func TestS_160_8_M6CDocsAndGuardChecks(t *testing.T) {
 	}
 	apiDoc := readRepoFile(t, filepath.Join("docs", "spec", "api.md"))
 	for _, want := range []string{
-		"27 operations", "All 27 are backed", "27 operations / 27", "`explainHold`", "`runDoctor`",
+		"29 operations", "All 29 are backed", "29 operations / 29", "`explainHold`", "`runDoctor`",
 		"GET /v1/prs/{owner}/{repo}/{number}/explain", "GET /v1/doctor",
 		"at most 50 unique", "capped at 1 MiB", "Released:",
 	} {
@@ -245,7 +245,7 @@ func TestS_160_8_M6CDocsAndGuardChecks(t *testing.T) {
 	for _, want := range []string{
 		"Built in #164 (doctor through API and MCP)",
 		"M6-C MCP `explain_hold` + `run_doctor`, matching API ops and M6 done scenario built (#164, closes #164; refs #160 and #128, no closing keywords for them)",
-		"`explainHold`", "`runDoctor`", "27 operations, 27 backed",
+		"`explainHold`", "`runDoctor`", "29 operations, 29 backed",
 		"fresh security review pending",
 		"MCP explain/doctor hardening follow-ups from PR #175 review 6489353910 (#176, closes #176; refs #175, #164, #160",
 	} {

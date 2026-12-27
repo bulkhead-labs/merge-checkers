@@ -425,6 +425,7 @@ func (s *Service) GetSession(ctx context.Context, p Principal) (apigen.Session, 
 		return apigen.Session{}, ErrUnauthenticated
 	}
 	return apigen.Session{
+		Org:       p.Org,
 		Person:    PersonFromFacts(got.PersonID, view.Person, view.Link),
 		ExpiresAt: got.ExpiresAt,
 	}, nil

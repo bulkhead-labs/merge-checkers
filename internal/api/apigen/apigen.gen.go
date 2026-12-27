@@ -206,6 +206,24 @@ func (e DoctorReportSchema) Valid() bool {
 	}
 }
 
+// Defines values for EnrollInviteInspectionKind.
+const (
+	CreateOrganization EnrollInviteInspectionKind = "create_organization"
+	Join               EnrollInviteInspectionKind = "join"
+)
+
+// Valid indicates whether the value is a known member of the EnrollInviteInspectionKind enum.
+func (e EnrollInviteInspectionKind) Valid() bool {
+	switch e {
+	case CreateOrganization:
+		return true
+	case Join:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ExplainHoldOutcome.
 const (
 	ExplainHoldOutcomeApproved ExplainHoldOutcome = "approved"
@@ -1048,9 +1066,13 @@ type DoctorReportSchema string
 type EnrollGitHubFinishRequest struct {
 	Code string `json:"code"`
 
-	// InviteToken One-time enrollment invite token: 32 random bytes as unpadded base64url
-	// (43 characters). Sent only in the invite URL fragment and request
-	// bodies, never in paths, query strings or logs.
+	// InviteToken One-time enrollment invite token or first-admin setup code, sent only
+	// in a URL fragment and request bodies, never in paths, query strings or
+	// logs. Ordinary invites are 32 random bytes as unpadded base64url
+	// (43 characters). First-admin setup codes are 20 characters in five
+	// groups of four (`XXXX-XXXX-XXXX-XXXX-XXXX`) from a look-alike-free
+	// alphabet; case, spaces and dashes are ignored when normalized and
+	// only the SHA-256 hash of the normalized code is stored.
 	InviteToken InviteToken `json:"invite_token"`
 	State       string      `json:"state"`
 }
@@ -1063,9 +1085,13 @@ type EnrollGitHubFinishResponse struct {
 
 // EnrollGitHubStartRequest defines model for EnrollGitHubStartRequest.
 type EnrollGitHubStartRequest struct {
-	// InviteToken One-time enrollment invite token: 32 random bytes as unpadded base64url
-	// (43 characters). Sent only in the invite URL fragment and request
-	// bodies, never in paths, query strings or logs.
+	// InviteToken One-time enrollment invite token or first-admin setup code, sent only
+	// in a URL fragment and request bodies, never in paths, query strings or
+	// logs. Ordinary invites are 32 random bytes as unpadded base64url
+	// (43 characters). First-admin setup codes are 20 characters in five
+	// groups of four (`XXXX-XXXX-XXXX-XXXX-XXXX`) from a look-alike-free
+	// alphabet; case, spaces and dashes are ignored when normalized and
+	// only the SHA-256 hash of the normalized code is stored.
 	InviteToken InviteToken `json:"invite_token"`
 }
 
@@ -1074,16 +1100,42 @@ type EnrollGitHubStartResponse struct {
 	AuthorizeUrl string `json:"authorize_url"`
 }
 
+// EnrollInspectRequest defines model for EnrollInspectRequest.
+type EnrollInspectRequest struct {
+	// InviteToken One-time enrollment invite token or first-admin setup code, sent only
+	// in a URL fragment and request bodies, never in paths, query strings or
+	// logs. Ordinary invites are 32 random bytes as unpadded base64url
+	// (43 characters). First-admin setup codes are 20 characters in five
+	// groups of four (`XXXX-XXXX-XXXX-XXXX-XXXX`) from a look-alike-free
+	// alphabet; case, spaces and dashes are ignored when normalized and
+	// only the SHA-256 hash of the normalized code is stored.
+	InviteToken InviteToken `json:"invite_token"`
+}
+
 // EnrollInviteCreateRequest Create an enrollment invite for an applied key.enroll or person.add (with first_key) proposal.
 type EnrollInviteCreateRequest struct {
 	ProposalId string `json:"proposal_id"`
 }
 
+// EnrollInviteInspection Public invite metadata without the expected GitHub login or token material.
+type EnrollInviteInspection struct {
+	ExpiresAt time.Time                  `json:"expires_at"`
+	Kind      EnrollInviteInspectionKind `json:"kind"`
+	Org       string                     `json:"org"`
+}
+
+// EnrollInviteInspectionKind defines model for EnrollInviteInspectionKind.
+type EnrollInviteInspectionKind string
+
 // EnrollRedeemRequest defines model for EnrollRedeemRequest.
 type EnrollRedeemRequest struct {
-	// InviteToken One-time enrollment invite token: 32 random bytes as unpadded base64url
-	// (43 characters). Sent only in the invite URL fragment and request
-	// bodies, never in paths, query strings or logs.
+	// InviteToken One-time enrollment invite token or first-admin setup code, sent only
+	// in a URL fragment and request bodies, never in paths, query strings or
+	// logs. Ordinary invites are 32 random bytes as unpadded base64url
+	// (43 characters). First-admin setup codes are 20 characters in five
+	// groups of four (`XXXX-XXXX-XXXX-XXXX-XXXX`) from a look-alike-free
+	// alphabet; case, spaces and dashes are ignored when normalized and
+	// only the SHA-256 hash of the normalized code is stored.
 	InviteToken InviteToken `json:"invite_token"`
 }
 
@@ -1105,9 +1157,13 @@ type EnrollRegisterRequest struct {
 	Attestation WebAuthnAttestation `json:"attestation"`
 	ChallengeId string              `json:"challenge_id"`
 
-	// InviteToken One-time enrollment invite token: 32 random bytes as unpadded base64url
-	// (43 characters). Sent only in the invite URL fragment and request
-	// bodies, never in paths, query strings or logs.
+	// InviteToken One-time enrollment invite token or first-admin setup code, sent only
+	// in a URL fragment and request bodies, never in paths, query strings or
+	// logs. Ordinary invites are 32 random bytes as unpadded base64url
+	// (43 characters). First-admin setup codes are 20 characters in five
+	// groups of four (`XXXX-XXXX-XXXX-XXXX-XXXX`) from a look-alike-free
+	// alphabet; case, spaces and dashes are ignored when normalized and
+	// only the SHA-256 hash of the normalized code is stored.
 	InviteToken InviteToken `json:"invite_token"`
 }
 
@@ -1204,9 +1260,13 @@ type ExplainHoldRelease struct {
 // ExplainHoldReleaseInitiatorRule defines model for ExplainHoldRelease.InitiatorRule.
 type ExplainHoldReleaseInitiatorRule string
 
-// InviteToken One-time enrollment invite token: 32 random bytes as unpadded base64url
-// (43 characters). Sent only in the invite URL fragment and request
-// bodies, never in paths, query strings or logs.
+// InviteToken One-time enrollment invite token or first-admin setup code, sent only
+// in a URL fragment and request bodies, never in paths, query strings or
+// logs. Ordinary invites are 32 random bytes as unpadded base64url
+// (43 characters). First-admin setup codes are 20 characters in five
+// groups of four (`XXXX-XXXX-XXXX-XXXX-XXXX`) from a look-alike-free
+// alphabet; case, spaces and dashes are ignored when normalized and
+// only the SHA-256 hash of the normalized code is stored.
 type InviteToken = string
 
 // KeyEnrollAction defines model for KeyEnrollAction.
@@ -1877,6 +1937,9 @@ type Session struct {
 	// ExpiresAt Absolute session expiry.
 	ExpiresAt time.Time `json:"expires_at"`
 
+	// Org The org the session belongs to, for the app shell header.
+	Org string `json:"org"`
+
 	// Person A person in the org with their linked GitHub identity and roles.
 	Person Person `json:"person"`
 }
@@ -1890,6 +1953,12 @@ type Settlement struct {
 
 // SettlementConclusion defines model for Settlement.Conclusion.
 type SettlementConclusion string
+
+// SetupStatus Public setup status; carries only setup_required.
+type SetupStatus struct {
+	// SetupRequired True before the first run and until the first key exists; false afterwards, including if that key is revoked.
+	SetupRequired bool `json:"setup_required"`
+}
 
 // SignInBeginResponse A discovered-credential sign-in challenge.
 type SignInBeginResponse struct {
@@ -1999,6 +2068,12 @@ type FinishEnrollGitHubLinkParams struct {
 
 // BeginEnrollGitHubLinkParams defines parameters for BeginEnrollGitHubLink.
 type BeginEnrollGitHubLinkParams struct {
+	// IdempotencyKey Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
+// InspectEnrollInviteParams defines parameters for InspectEnrollInvite.
+type InspectEnrollInviteParams struct {
 	// IdempotencyKey Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
 	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
 }
@@ -2121,6 +2196,9 @@ type FinishEnrollGitHubLinkJSONRequestBody = EnrollGitHubFinishRequest
 
 // BeginEnrollGitHubLinkJSONRequestBody defines body for BeginEnrollGitHubLink for application/json ContentType.
 type BeginEnrollGitHubLinkJSONRequestBody = EnrollGitHubStartRequest
+
+// InspectEnrollInviteJSONRequestBody defines body for InspectEnrollInvite for application/json ContentType.
+type InspectEnrollInviteJSONRequestBody = EnrollInspectRequest
 
 // CreateEnrollInviteJSONRequestBody defines body for CreateEnrollInvite for application/json ContentType.
 type CreateEnrollInviteJSONRequestBody = EnrollInviteCreateRequest
@@ -2674,6 +2752,38 @@ type ClientInterface interface {
 	// Corresponds with POST /enroll/github/start (the `BeginEnrollGitHubLink` operationId).
 	BeginEnrollGitHubLink(ctx context.Context, params *BeginEnrollGitHubLinkParams, body BeginEnrollGitHubLinkJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// InspectEnrollInviteWithBody Inspect an enrollment invite or setup code
+	//
+	// Public. Takes a one-time enrollment invite token or setup code in
+	// `invite_token` (body only, never a path or query) and returns its kind
+	// (`create_organization` for the first-admin setup code, `join` for an
+	// invitation), org and expiry. It never returns the expected GitHub
+	// login, token hash, invite id or person id. Unknown, malformed, used
+	// and expired values all return the same 401 unauthenticated response.
+	// The invite or setup code is not consumed and can still be used after
+	// inspection.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /enroll/inspect (the `InspectEnrollInvite` operationId).
+	InspectEnrollInviteWithBody(ctx context.Context, params *InspectEnrollInviteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// InspectEnrollInvite Inspect an enrollment invite or setup code
+	//
+	// Public. Takes a one-time enrollment invite token or setup code in
+	// `invite_token` (body only, never a path or query) and returns its kind
+	// (`create_organization` for the first-admin setup code, `join` for an
+	// invitation), org and expiry. It never returns the expected GitHub
+	// login, token hash, invite id or person id. Unknown, malformed, used
+	// and expired values all return the same 401 unauthenticated response.
+	// The invite or setup code is not consumed and can still be used after
+	// inspection.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /enroll/inspect (the `InspectEnrollInvite` operationId).
+	InspectEnrollInvite(ctx context.Context, params *InspectEnrollInviteParams, body InspectEnrollInviteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// CreateEnrollInviteWithBody Create a one-time enrollment invite
 	//
 	// Session-only. Mints one short-lived, one-time enrollment invite for a
@@ -3072,6 +3182,16 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /session (the `GetSession` operationId).
 	GetSession(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetSetupStatus Check whether the gate still needs setup
+	//
+	// Public. Returns only `setup_required`: true before the first run and
+	// until the first key exists, false after any key has ever been enrolled
+	// (even if later revoked). It reveals no org name and nothing about
+	// whether a setup code is open.
+	//
+	// Corresponds with GET /setup (the `GetSetupStatus` operationId).
+	GetSetupStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 // BeginSignIn Begin discoverable WebAuthn sign-in
@@ -3265,6 +3385,58 @@ func (c *Client) BeginEnrollGitHubLinkWithBody(ctx context.Context, params *Begi
 // Corresponds with POST /enroll/github/start (the `BeginEnrollGitHubLink` operationId).
 func (c *Client) BeginEnrollGitHubLink(ctx context.Context, params *BeginEnrollGitHubLinkParams, body BeginEnrollGitHubLinkJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewBeginEnrollGitHubLinkRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// InspectEnrollInviteWithBody Inspect an enrollment invite or setup code
+//
+// Public. Takes a one-time enrollment invite token or setup code in
+// `invite_token` (body only, never a path or query) and returns its kind
+// (`create_organization` for the first-admin setup code, `join` for an
+// invitation), org and expiry. It never returns the expected GitHub
+// login, token hash, invite id or person id. Unknown, malformed, used
+// and expired values all return the same 401 unauthenticated response.
+// The invite or setup code is not consumed and can still be used after
+// inspection.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /enroll/inspect (the `InspectEnrollInvite` operationId).
+func (c *Client) InspectEnrollInviteWithBody(ctx context.Context, params *InspectEnrollInviteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewInspectEnrollInviteRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// InspectEnrollInvite Inspect an enrollment invite or setup code
+//
+// Public. Takes a one-time enrollment invite token or setup code in
+// `invite_token` (body only, never a path or query) and returns its kind
+// (`create_organization` for the first-admin setup code, `join` for an
+// invitation), org and expiry. It never returns the expected GitHub
+// login, token hash, invite id or person id. Unknown, malformed, used
+// and expired values all return the same 401 unauthenticated response.
+// The invite or setup code is not consumed and can still be used after
+// inspection.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /enroll/inspect (the `InspectEnrollInvite` operationId).
+func (c *Client) InspectEnrollInvite(ctx context.Context, params *InspectEnrollInviteParams, body InspectEnrollInviteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewInspectEnrollInviteRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -3954,6 +4126,26 @@ func (c *Client) GetSession(ctx context.Context, reqEditors ...RequestEditorFn) 
 	return c.Client.Do(req)
 }
 
+// GetSetupStatus Check whether the gate still needs setup
+//
+// Public. Returns only `setup_required`: true before the first run and
+// until the first key exists, false after any key has ever been enrolled
+// (even if later revoked). It reveals no org name and nothing about
+// whether a setup code is open.
+//
+// Corresponds with GET /setup (the `GetSetupStatus` operationId).
+func (c *Client) GetSetupStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSetupStatusRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // NewBeginSignInRequest constructs an http.Request for the BeginSignIn method
 func NewBeginSignInRequest(server string, params *BeginSignInParams) (*http.Request, error) {
 	var err error
@@ -4227,6 +4419,61 @@ func NewBeginEnrollGitHubLinkRequestWithBody(server string, params *BeginEnrollG
 	}
 
 	operationPath := "/enroll/github/start"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewInspectEnrollInviteRequest calls the generic InspectEnrollInvite builder with application/json body
+func NewInspectEnrollInviteRequest(server string, params *InspectEnrollInviteParams, body InspectEnrollInviteJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewInspectEnrollInviteRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewInspectEnrollInviteRequestWithBody constructs an http.Request for the InspectEnrollInvite method, with any body, and a specified content type
+func NewInspectEnrollInviteRequestWithBody(server string, params *InspectEnrollInviteParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/enroll/inspect"
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -5354,6 +5601,33 @@ func NewGetSessionRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewGetSetupStatusRequest constructs an http.Request for the GetSetupStatus method
+func NewGetSetupStatusRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/setup"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 func (c *Client) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
 	for _, r := range c.RequestEditors {
 		if err := r(ctx, req); err != nil {
@@ -5514,6 +5788,38 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /enroll/github/start (the `BeginEnrollGitHubLink` operationId).
 	BeginEnrollGitHubLinkWithResponse(ctx context.Context, params *BeginEnrollGitHubLinkParams, body BeginEnrollGitHubLinkJSONRequestBody, reqEditors ...RequestEditorFn) (*BeginEnrollGitHubLinkResponse, error)
+
+	// InspectEnrollInviteWithBodyWithResponse Inspect an enrollment invite or setup code
+	//
+	// Public. Takes a one-time enrollment invite token or setup code in
+	// `invite_token` (body only, never a path or query) and returns its kind
+	// (`create_organization` for the first-admin setup code, `join` for an
+	// invitation), org and expiry. It never returns the expected GitHub
+	// login, token hash, invite id or person id. Unknown, malformed, used
+	// and expired values all return the same 401 unauthenticated response.
+	// The invite or setup code is not consumed and can still be used after
+	// inspection.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /enroll/inspect (the `InspectEnrollInvite` operationId).
+	InspectEnrollInviteWithBodyWithResponse(ctx context.Context, params *InspectEnrollInviteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*InspectEnrollInviteResponse, error)
+
+	// InspectEnrollInviteWithResponse Inspect an enrollment invite or setup code
+	//
+	// Public. Takes a one-time enrollment invite token or setup code in
+	// `invite_token` (body only, never a path or query) and returns its kind
+	// (`create_organization` for the first-admin setup code, `join` for an
+	// invitation), org and expiry. It never returns the expected GitHub
+	// login, token hash, invite id or person id. Unknown, malformed, used
+	// and expired values all return the same 401 unauthenticated response.
+	// The invite or setup code is not consumed and can still be used after
+	// inspection.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /enroll/inspect (the `InspectEnrollInvite` operationId).
+	InspectEnrollInviteWithResponse(ctx context.Context, params *InspectEnrollInviteParams, body InspectEnrollInviteJSONRequestBody, reqEditors ...RequestEditorFn) (*InspectEnrollInviteResponse, error)
 
 	// CreateEnrollInviteWithBodyWithResponse Create a one-time enrollment invite
 	//
@@ -5941,6 +6247,18 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /session (the `GetSession` operationId).
 	GetSessionWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetSessionResponse, error)
+
+	// GetSetupStatusWithResponse Check whether the gate still needs setup
+	//
+	// Public. Returns only `setup_required`: true before the first run and
+	// until the first key exists, false after any key has ever been enrolled
+	// (even if later revoked). It reveals no org name and nothing about
+	// whether a setup code is open.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /setup (the `GetSetupStatus` operationId).
+	GetSetupStatusWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetSetupStatusResponse, error)
 }
 
 type BeginSignInResponse struct {
@@ -6225,6 +6543,54 @@ func (r BeginEnrollGitHubLinkResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r BeginEnrollGitHubLinkResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type InspectEnrollInviteResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EnrollInviteInspection
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r InspectEnrollInviteResponse) GetJSON200() *EnrollInviteInspection {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r InspectEnrollInviteResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r InspectEnrollInviteResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r InspectEnrollInviteResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r InspectEnrollInviteResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r InspectEnrollInviteResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -7253,6 +7619,54 @@ func (r GetSessionResponse) ContentType() string {
 	return ""
 }
 
+type GetSetupStatusResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SetupStatus
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetSetupStatusResponse) GetJSON200() *SetupStatus {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetSetupStatusResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetSetupStatusResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetSetupStatusResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSetupStatusResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetSetupStatusResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // BeginSignInWithResponse Begin discoverable WebAuthn sign-in
 //
 // Starts a username-less WebAuthn sign-in and returns a single-use
@@ -7422,6 +7836,50 @@ func (c *ClientWithResponses) BeginEnrollGitHubLinkWithResponse(ctx context.Cont
 		return nil, err
 	}
 	return ParseBeginEnrollGitHubLinkResponse(rsp)
+}
+
+// InspectEnrollInviteWithBodyWithResponse Inspect an enrollment invite or setup code
+//
+// Public. Takes a one-time enrollment invite token or setup code in
+// `invite_token` (body only, never a path or query) and returns its kind
+// (`create_organization` for the first-admin setup code, `join` for an
+// invitation), org and expiry. It never returns the expected GitHub
+// login, token hash, invite id or person id. Unknown, malformed, used
+// and expired values all return the same 401 unauthenticated response.
+// The invite or setup code is not consumed and can still be used after
+// inspection.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /enroll/inspect (the `InspectEnrollInvite` operationId).
+func (c *ClientWithResponses) InspectEnrollInviteWithBodyWithResponse(ctx context.Context, params *InspectEnrollInviteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*InspectEnrollInviteResponse, error) {
+	rsp, err := c.InspectEnrollInviteWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseInspectEnrollInviteResponse(rsp)
+}
+
+// InspectEnrollInviteWithResponse Inspect an enrollment invite or setup code
+//
+// Public. Takes a one-time enrollment invite token or setup code in
+// `invite_token` (body only, never a path or query) and returns its kind
+// (`create_organization` for the first-admin setup code, `join` for an
+// invitation), org and expiry. It never returns the expected GitHub
+// login, token hash, invite id or person id. Unknown, malformed, used
+// and expired values all return the same 401 unauthenticated response.
+// The invite or setup code is not consumed and can still be used after
+// inspection.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /enroll/inspect (the `InspectEnrollInvite` operationId).
+func (c *ClientWithResponses) InspectEnrollInviteWithResponse(ctx context.Context, params *InspectEnrollInviteParams, body InspectEnrollInviteJSONRequestBody, reqEditors ...RequestEditorFn) (*InspectEnrollInviteResponse, error) {
+	rsp, err := c.InspectEnrollInvite(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseInspectEnrollInviteResponse(rsp)
 }
 
 // CreateEnrollInviteWithBodyWithResponse Create a one-time enrollment invite
@@ -8019,6 +8477,24 @@ func (c *ClientWithResponses) GetSessionWithResponse(ctx context.Context, reqEdi
 	return ParseGetSessionResponse(rsp)
 }
 
+// GetSetupStatusWithResponse Check whether the gate still needs setup
+//
+// Public. Returns only `setup_required`: true before the first run and
+// until the first key exists, false after any key has ever been enrolled
+// (even if later revoked). It reveals no org name and nothing about
+// whether a setup code is open.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /setup (the `GetSetupStatus` operationId).
+func (c *ClientWithResponses) GetSetupStatusWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetSetupStatusResponse, error) {
+	rsp, err := c.GetSetupStatus(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSetupStatusResponse(rsp)
+}
+
 // ParseBeginSignInResponse parses an HTTP response from a BeginSignInWithResponse call
 func ParseBeginSignInResponse(rsp *http.Response) (*BeginSignInResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -8200,6 +8676,39 @@ func ParseBeginEnrollGitHubLinkResponse(rsp *http.Response) (*BeginEnrollGitHubL
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest EnrollGitHubStartResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseInspectEnrollInviteResponse parses an HTTP response from a InspectEnrollInviteWithResponse call
+func ParseInspectEnrollInviteResponse(rsp *http.Response) (*InspectEnrollInviteResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &InspectEnrollInviteResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EnrollInviteInspection
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -8930,6 +9439,39 @@ func ParseGetSessionResponse(rsp *http.Response) (*GetSessionResponse, error) {
 	return response, nil
 }
 
+// ParseGetSetupStatusResponse parses an HTTP response from a GetSetupStatusWithResponse call
+func ParseGetSetupStatusResponse(rsp *http.Response) (*GetSetupStatusResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetSetupStatusResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SetupStatus
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// BeginSignIn Begin discoverable WebAuthn sign-in
@@ -8950,6 +9492,9 @@ type ServerInterface interface {
 	// BeginEnrollGitHubLink Begin linking a GitHub account during enrollment
 	// (POST /enroll/github/start)
 	BeginEnrollGitHubLink(w http.ResponseWriter, r *http.Request, params BeginEnrollGitHubLinkParams)
+	// InspectEnrollInvite Inspect an enrollment invite or setup code
+	// (POST /enroll/inspect)
+	InspectEnrollInvite(w http.ResponseWriter, r *http.Request, params InspectEnrollInviteParams)
 	// CreateEnrollInvite Create a one-time enrollment invite
 	// (POST /enroll/invites)
 	CreateEnrollInvite(w http.ResponseWriter, r *http.Request, params CreateEnrollInviteParams)
@@ -9013,6 +9558,9 @@ type ServerInterface interface {
 	// GetSession Get the current browser session
 	// (GET /session)
 	GetSession(w http.ResponseWriter, r *http.Request)
+	// GetSetupStatus Check whether the gate still needs setup
+	// (GET /setup)
+	GetSetupStatus(w http.ResponseWriter, r *http.Request)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -9251,6 +9799,47 @@ func (siw *ServerInterfaceWrapper) BeginEnrollGitHubLink(w http.ResponseWriter, 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.BeginEnrollGitHubLink(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// InspectEnrollInvite operation middleware
+func (siw *ServerInterfaceWrapper) InspectEnrollInvite(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params InspectEnrollInviteParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InspectEnrollInvite(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -10122,6 +10711,20 @@ func (siw *ServerInterfaceWrapper) GetSession(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// GetSetupStatus operation middleware
+func (siw *ServerInterfaceWrapper) GetSetupStatus(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSetupStatus(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -10252,8 +10855,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/sign-in/finish", wrapper.FinishSignIn)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/session", wrapper.EndSession)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/session", wrapper.GetSession)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/setup", wrapper.GetSetupStatus)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/enroll/github/start", wrapper.BeginEnrollGitHubLink)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/enroll/github/finish", wrapper.FinishEnrollGitHubLink)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/enroll/inspect", wrapper.InspectEnrollInvite)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/enroll/invites", wrapper.CreateEnrollInvite)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/enroll/redeem", wrapper.RedeemEnrollInvite)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/enroll/register", wrapper.FinishEnroll)

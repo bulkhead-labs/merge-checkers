@@ -54,11 +54,13 @@ test("S-54-4 Browser bootstrap enrollment through ghfake OAuth and virtual authe
   const inviteData = (await inviteResp.json()) as { invite_url: string };
   const inviteURL = new URL(inviteData.invite_url);
   expect(inviteURL.origin).toBe(origin);
-  expect(inviteURL.pathname).toBe("/enroll");
+  expect(inviteURL.pathname).toBe("/create-organization");
   expect(inviteURL.search).toBe("");
-  expect(inviteURL.hash.startsWith("#token=")).toBe(true);
-  const inviteToken = inviteURL.hash.slice("#token=".length);
-  expect(inviteToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(inviteURL.hash.startsWith("#code=")).toBe(true);
+  const inviteCode = inviteURL.hash.slice("#code=".length);
+  expect(inviteCode).toMatch(/^[0-9A-Z]{4}(?:-[0-9A-Z]{4}){4}$/);
+  const inviteToken = inviteCode.replace(/-/g, "");
+  expect(inviteToken).toMatch(/^[0-9A-Z]{20}$/);
 
   // Load the app origin (the SPA is the placeholder until #59) so same-origin
   // fetch carries cookies and WebAuthn sees the localhost origin/RP ID.

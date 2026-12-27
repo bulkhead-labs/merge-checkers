@@ -136,18 +136,26 @@ func (w *enrollWorld) bootstrap() enroll.BootstrapResult {
 
 func inviteToken(t *testing.T, inviteURL string) string {
 	t.Helper()
-	prefix := testOrigin + "/enroll#token="
+	if prefix := testOrigin + "/enroll#token="; strings.HasPrefix(inviteURL, prefix) {
+		token := strings.TrimPrefix(inviteURL, prefix)
+		if len(token) != 43 {
+			t.Fatalf("invite token length = %d, want 43", len(token))
+		}
+		if strings.ContainsAny(token, "?#/") {
+			t.Fatalf("invite token has forbidden characters")
+		}
+		return token
+	}
+	prefix := testOrigin + "/create-organization#code="
 	if !strings.HasPrefix(inviteURL, prefix) {
 		t.Fatalf("invite URL %q does not have expected fragment form", inviteURL)
 	}
-	token := strings.TrimPrefix(inviteURL, prefix)
-	if len(token) != 43 {
-		t.Fatalf("invite token length = %d, want 43", len(token))
+	raw := strings.TrimPrefix(inviteURL, prefix)
+	code, ok := enroll.NormalizeSetupCode(raw)
+	if !ok {
+		t.Fatalf("setup code %q is not a valid normalized setup code", raw)
 	}
-	if strings.ContainsAny(token, "?#/") {
-		t.Fatalf("invite token has forbidden characters")
-	}
-	return token
+	return code
 }
 
 func (w *enrollWorld) finishLinkToken(token, login string) (apigen.Person, string, error) {
@@ -208,6 +216,38 @@ func (w *enrollWorld) proofForToken(t *testing.T, token string) string {
 func (w *enrollWorld) proofForURL(t *testing.T, inviteURL string) string {
 	t.Helper()
 	return w.proofForToken(t, inviteToken(t, inviteURL))
+}
+
+// registerInputForInvite redeems the invite and builds a registration input
+// without finishing it, so tests can race several finishes for one setup code.
+func (w *enrollWorld) registerInputForInvite(inviteURL string, auth *webauthntest.Authenticator) enroll.RegisterInput {
+	w.t.Helper()
+	token := inviteToken(w.t, inviteURL)
+	proof := w.proofForToken(w.t, token)
+	redeem, err := w.svc.Redeem(w.ctx, token, proof)
+	if err != nil {
+		w.t.Fatalf("Redeem: %v", err)
+	}
+	challenge, err := base64.RawURLEncoding.DecodeString(redeem.Options.Challenge)
+	if err != nil {
+		w.t.Fatalf("decode challenge: %v", err)
+	}
+	userHandle, err := base64.RawURLEncoding.DecodeString(redeem.Options.UserId)
+	if err != nil {
+		w.t.Fatalf("decode user id: %v", err)
+	}
+	reg, err := auth.MakeCredential(redeem.Options.RpId, w.origin, challenge, userHandle)
+	if err != nil {
+		w.t.Fatalf("MakeCredential: %v", err)
+	}
+	return enroll.RegisterInput{
+		InviteToken:       token,
+		ChallengeID:       redeem.ChallengeId,
+		CredentialID:      base64.RawURLEncoding.EncodeToString(reg.CredentialID),
+		ClientDataJSON:    base64.RawURLEncoding.EncodeToString(reg.ClientDataJSON),
+		AttestationObject: base64.RawURLEncoding.EncodeToString(reg.AttestationObject),
+		ProofCookie:       proof,
+	}
 }
 
 func (w *enrollWorld) registerKey(inviteURL string, auth *webauthntest.Authenticator) (apigen.EnrollRegisterResponse, error) {

@@ -36,6 +36,7 @@ import {
   loadStoredInviteToken,
   parseGitHubCallback,
   parseInviteTokenFromHash,
+  parseSetupCodeFromHash,
   policyChangeStartPath,
   redactInviteMaterial,
   redeemEnrollInvite,
@@ -96,6 +97,7 @@ class MemoryStorage implements StorageLike {
 }
 
 const SESSION = {
+  org: "acme",
   person: { person_id: PERSON_ID, github_login: "alice", github_id: 42, roles: ["admin"] },
   expires_at: "2026-12-21T00:00:00Z",
 };
@@ -421,7 +423,20 @@ describe("S-59-1 enrollment flows and invite token handling", () => {
     expect(parseInviteTokenFromHash(`#token=short`)).toBeNull();
     expect(parseInviteTokenFromHash(`?token=${TOKEN}`)).toBeNull();
     expect(parseInviteTokenFromHash("")).toBeNull();
+    expect(parseSetupCodeFromHash("#code=abcd-efgh-jkmn-pqrs-tvwx")).toBe(
+      "ABCDEFGHJKMNPQRSTVWX",
+    );
+    expect(parseSetupCodeFromHash("#code=ABCD EFGH JKMN PQRS TVWX")).toBe(
+      "ABCDEFGHJKMNPQRSTVWX",
+    );
+    expect(parseSetupCodeFromHash("#code=ABCD-EFGH-JKMN-PQRS-TVWI")).toBeNull();
+    expect(parseSetupCodeFromHash("#code=short")).toBeNull();
+    expect(parseSetupCodeFromHash("#token=ABCD-EFGH-JKMN-PQRS-TVWX")).toBeNull();
+    expect(parseSetupCodeFromHash("")).toBeNull();
     expect(loadStoredInviteToken(new MemoryStorage())).toBeNull();
+    const codeStorage = new MemoryStorage();
+    codeStorage.setItem(ENROLL_TOKEN_KEY, "abcd efgh jkmn pqrs tvwx");
+    expect(loadStoredInviteToken(codeStorage)).toBe("ABCDEFGHJKMNPQRSTVWX");
     const storage = new MemoryStorage();
     storage.setItem(ENROLL_TOKEN_KEY, "not-valid");
     expect(loadStoredInviteToken(storage)).toBeNull();
@@ -1285,6 +1300,12 @@ describe("S-126-3 key invite and revoke UI flows", () => {
     expect(netErr).toBeInstanceOf(FlowError);
     expect((netErr as Error).message).not.toContain(TOKEN);
     expect(redactInviteMaterial(`x#token=${TOKEN}y`)).toBe("x#token=[redacted]");
+    expect(redactInviteMaterial("link #code=ABCD-EFGH-JKMN-PQRS-TVWX end")).toBe(
+      "link #code=[redacted] end",
+    );
+    expect(redactInviteMaterial("bare ABCD-EFGH-JKMN-PQRS-TVWX code")).toBe(
+      "bare [redacted] code",
+    );
   });
 
   it("starts key revocation with an encoded credential id and no request body", async () => {

@@ -105,14 +105,20 @@ func TestS_54_4_BrowserEnrollmentAndDevStack(t *testing.T) {
 		t.Fatal("dev stack did not print a one-time invite URL")
 	}
 	parsed, err := url.Parse(inviteURL)
-	if err != nil || parsed.Hostname() != "localhost" || parsed.Path != "/enroll" {
-		t.Fatalf("invite URL = %q", inviteURL)
+	if err != nil || parsed.Hostname() != "localhost" || parsed.Path != "/create-organization" ||
+		!strings.HasPrefix(parsed.Fragment, "code=") {
+		t.Fatalf("setup URL = %q", inviteURL)
 	}
-	token := strings.TrimPrefix(parsed.Fragment, "token=")
-	if len(token) != 43 {
-		t.Fatalf("invite token length = %d", len(token))
+	codeFormatted := strings.TrimPrefix(parsed.Fragment, "code=")
+	if len(codeFormatted) != 24 || strings.Count(codeFormatted, "-") != 4 {
+		t.Fatalf("setup code = %q, want five groups of four", codeFormatted)
+	}
+	token := strings.ReplaceAll(codeFormatted, "-", "")
+	if len(token) != 20 {
+		t.Fatalf("setup code length = %d, want 20", len(token))
 	}
 	st.AddRedactSecret(token)
+	st.AddRedactSecret(codeFormatted)
 
 	// Create the ghfake persona alice so the OAuth picker can sign in.
 	controlTokenBytes, err := os.ReadFile(filepath.Join(sf.StackDir, "ghfake", "control.token"))
@@ -239,8 +245,9 @@ func TestS_54_4_BrowserEnrollmentAndDevStack(t *testing.T) {
 	}
 	if len(env.Payload.Policy.Release.Approvers) != 1 || env.Payload.Policy.Release.Approvers[0] != personID ||
 		env.Payload.Policy.Governance == nil || len(env.Payload.Policy.Governance.Admins) != 1 ||
-		env.Payload.Policy.Governance.Admins[0] != personID || env.Payload.Policy.EnrollmentDelay() != 24*60*60 {
-		t.Errorf("first policy = %+v, want approver and admin %s", env.Payload.Policy, personID)
+		env.Payload.Policy.Governance.Admins[0] != personID || env.Payload.Policy.EnrollmentDelay() != 24*60*60 ||
+		!env.Payload.Policy.Release.AllowSyncedPasskeys {
+		t.Errorf("first policy = %+v, want approver/admin %s, default 24h delay and synced passkeys allowed", env.Payload.Policy, personID)
 	}
 
 	// The invite token is absent from stack.json and logs.
@@ -248,16 +255,18 @@ func TestS_54_4_BrowserEnrollmentAndDevStack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(rawStack, []byte(token)) || bytes.Contains(rawStack, []byte("invite_url")) {
-		t.Errorf("stack.json contains invite material")
+	if bytes.Contains(rawStack, []byte(token)) || bytes.Contains(rawStack, []byte(codeFormatted)) ||
+		bytes.Contains(rawStack, []byte("invite_url")) || bytes.Contains(rawStack, []byte("setup_code")) {
+		t.Errorf("stack.json contains setup material")
 	}
 	for _, name := range []string{"serve.log", "signer.log", "ghfake.log"} {
 		data, err := os.ReadFile(filepath.Join(sf.StackDir, "logs", name))
 		if err != nil {
 			continue
 		}
-		if bytes.Contains(data, []byte(token)) || bytes.Contains(data, []byte(inviteURL)) {
-			t.Errorf("logs/%s contains invite material", name)
+		if bytes.Contains(data, []byte(token)) || bytes.Contains(data, []byte(codeFormatted)) ||
+			bytes.Contains(data, []byte(inviteURL)) {
+			t.Errorf("logs/%s contains setup material", name)
 		}
 	}
 }

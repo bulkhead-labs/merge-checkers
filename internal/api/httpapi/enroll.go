@@ -67,12 +67,15 @@ const (
 	enrollWrongAccountMessage    = "This isn't the GitHub account the invite was made for. Switch accounts and try again."
 	enrollLinkUnavailableMessage = "This link has expired, was already used or isn't valid. Ask an admin for a new link."
 	enrollSignInFailedMessage    = "GitHub sign-in didn't finish. Open the invite link again. If it still fails, ask for a new one."
+	enrollSyncedPasskeyMessage   = "This key is a synced passkey, and the current policy doesn't allow synced passkeys. Use a hardware or device-bound key, or ask an admin to allow synced passkeys."
 )
 
 func writeEnrollError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, enroll.ErrInvalidParameter):
 		writeProblem(w, http.StatusBadRequest, apigen.ProblemCodeInvalidParameter, "invalid request parameter")
+	case errors.Is(err, enroll.ErrSyncedPasskeyNotAllowed):
+		writeProblem(w, http.StatusForbidden, apigen.ProblemCodeForbidden, enrollSyncedPasskeyMessage)
 	case errors.Is(err, enroll.ErrWrongGitHubAccount):
 		writeProblem(w, http.StatusForbidden, apigen.ProblemCodeForbidden, enrollWrongAccountMessage)
 	case errors.Is(err, enroll.ErrInviteUnavailable):
@@ -172,6 +175,42 @@ func setProofCookie(w http.ResponseWriter, value string, maxAge int) {
 
 func clearProofCookie(w http.ResponseWriter) {
 	clearEnrollCookie(w, enroll.ProofCookieName)
+}
+
+// GetSetupStatus serves GET /v1/setup. Public: returns only setup_required.
+func (s *Server) GetSetupStatus(w http.ResponseWriter, r *http.Request) {
+	required, err := s.enroll.SetupRequired(r.Context())
+	if err != nil {
+		writeEnrollError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, apigen.SetupStatus{SetupRequired: required})
+}
+
+// InspectEnrollInvite serves POST /v1/enroll/inspect. Public: returns only
+// kind, org and expiry; bad/used/expired values share one 401 and nothing is
+// consumed.
+func (s *Server) InspectEnrollInvite(w http.ResponseWriter, r *http.Request, params apigen.InspectEnrollInviteParams) {
+	body, err := decodeEnrollBody(r, []string{"invite_token"}, nil)
+	if err != nil {
+		invalidParameter(w)
+		return
+	}
+	token, ok := rawJSONString(body["invite_token"])
+	if !ok {
+		invalidParameter(w)
+		return
+	}
+	res, err := s.enroll.InspectInvite(r.Context(), token)
+	if err != nil {
+		writeEnrollError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, apigen.EnrollInviteInspection{
+		Kind:      apigen.EnrollInviteInspectionKind(res.Kind),
+		Org:       res.Org,
+		ExpiresAt: res.ExpiresAt,
+	})
 }
 
 // BeginEnrollGitHubLink serves POST /v1/enroll/github/start.

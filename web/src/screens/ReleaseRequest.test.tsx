@@ -15,6 +15,7 @@ const PERSON_ID = "per_" + "a".repeat(32);
 const OTHER_PERSON_ID = "per_" + "b".repeat(32);
 const REQUEST_ID = "rrq_" + "c".repeat(32);
 const SESSION = {
+  org: "acme",
   person: { person_id: PERSON_ID, github_login: "alice", github_id: 42, roles: ["admin" as const] },
   expires_at: "2026-12-21T23:00:00Z",
 };

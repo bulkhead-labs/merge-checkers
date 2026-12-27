@@ -166,11 +166,18 @@ func newS61HTTPWorld(t *testing.T) *s61HTTPWorld {
 
 func inviteTokenFromURL(t *testing.T, inviteURL string) string {
 	t.Helper()
-	const prefix = httpOrigin + "/enroll#token="
+	if prefix := httpOrigin + "/enroll#token="; len(inviteURL) > len(prefix) && inviteURL[:len(prefix)] == prefix {
+		return inviteURL[len(prefix):]
+	}
+	prefix := httpOrigin + "/create-organization#code="
 	if len(inviteURL) <= len(prefix) || inviteURL[:len(prefix)] != prefix {
 		t.Fatalf("invite URL %q", inviteURL)
 	}
-	return inviteURL[len(prefix):]
+	code, ok := enroll.NormalizeSetupCode(inviteURL[len(prefix):])
+	if !ok {
+		t.Fatalf("setup code in %q is invalid", inviteURL)
+	}
+	return code
 }
 
 func (w *s61HTTPWorld) issueInvite(nonce string) string {

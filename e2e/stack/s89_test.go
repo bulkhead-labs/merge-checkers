@@ -98,9 +98,10 @@ func TestS_89_1_M2ControllerRequiresToken(t *testing.T) {
 
 	parsed, err := url.Parse(fx.bootstrapInviteURL)
 	if err != nil {
-		t.Fatalf("parse bootstrap invite URL: %v", err)
+		t.Fatalf("parse bootstrap setup URL: %v", err)
 	}
-	bootstrapToken := strings.TrimPrefix(parsed.Fragment, "token=")
+	bootstrapCodeFormatted := strings.TrimPrefix(parsed.Fragment, "code=")
+	bootstrapToken := strings.ReplaceAll(bootstrapCodeFormatted, "-", "")
 	distinct := map[string]string{
 		"ghfake control token":   fx.ghfakeControlTok,
 		"read token":             fx.readToken,
@@ -129,7 +130,7 @@ func TestS_89_1_M2ControllerRequiresToken(t *testing.T) {
 	}
 	wrongToken := string(wrongBytes)
 	secrets := []string{
-		token, wrongToken, bootstrapToken, fx.bootstrapInviteURL,
+		token, wrongToken, bootstrapToken, bootstrapCodeFormatted, fx.bootstrapInviteURL,
 		fx.ghfakeControlTok, fx.readToken, fx.proposeToken, fx.checkToken,
 	}
 	for _, userToken := range fx.userTokens {
@@ -241,7 +242,7 @@ func TestS_89_1_M2ControllerRequiresToken(t *testing.T) {
 		t.Fatalf("M2 Playwright command validation: %v", err)
 	}
 	nonControllerSecrets := []string{
-		bootstrapToken, fx.bootstrapInviteURL, fx.ghfakeControlTok,
+		bootstrapToken, bootstrapCodeFormatted, fx.bootstrapInviteURL, fx.ghfakeControlTok,
 		fx.readToken, fx.proposeToken, fx.checkToken,
 	}
 	for _, userToken := range fx.userTokens {

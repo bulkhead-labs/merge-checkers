@@ -3,6 +3,7 @@ export type AppRoute =
   | { kind: "sign-in" }
   | { kind: "enroll" }
   | { kind: "enroll-callback" }
+  | { kind: "create-organization" }
   | { kind: "keys" }
   | { kind: "prs" }
   | { kind: "holds" }
@@ -49,6 +50,8 @@ export function parseRoute(pathname: string): AppRoute {
         return { kind: "sign-in" };
       case "enroll":
         return { kind: "enroll" };
+      case "create-organization":
+        return { kind: "create-organization" };
       case "keys":
         return { kind: "keys" };
       case "prs":
@@ -117,7 +120,12 @@ export function isProtectedRoute(route: AppRoute): boolean {
 }
 
 export function isPublicRoute(route: AppRoute): boolean {
-  return route.kind === "sign-in" || route.kind === "enroll" || route.kind === "enroll-callback";
+  return (
+    route.kind === "sign-in" ||
+    route.kind === "enroll" ||
+    route.kind === "enroll-callback" ||
+    route.kind === "create-organization"
+  );
 }
 
 export function currentPathname(): string {

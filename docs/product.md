@@ -13,8 +13,9 @@ Settled design choices:
   setting is approved in Merge Checkers with the number of keys the team set.
 - Config lives in the gate's database, not in git. Optional git sync exists,
   but a change made in git still needs keys.
-- Passkeys are allowed where the team's policy says so; the strongest setting
-  is hardware keys only.
+- Passkeys are allowed where the team's policy says so; new installs allow
+  synced passkeys by default in the first policy, and the strongest setting is
+  hardware keys only.
 - A PR is approved, pending, or explicitly denied.
 - One instance per GitHub org by default; any repo can have its own.
 
@@ -161,8 +162,11 @@ Enrolling a key is the weak spot, not the release itself:
   default: the approved person change covers the person, their roles and one
   invite link for their first key, using the GitHub login the approvers signed.
   Teams can require a separate key-enrollment approval instead.
-- A new key waits out the enrollment delay (24 hours by default) before it can
-  release, and every admin is told.
+- A new key waits out the enrollment delay before it can release. A policy
+  that doesn't set the delay means 24 hours; new installs seed the first policy
+  without that field, so later keys wait 24 hours by default (the setup screens
+  in V6b will offer **No wait** or 24 hours explicitly). The first key never
+  waits, and every admin is told.
 - Each person keeps at least two keys.
 - Recovery is never by email or SSO; the admin quorum re-enrolls a person. If
   every key is lost, the CLI on the host does it, loudly and logged.
@@ -200,6 +204,17 @@ optional (v0.4), and a change made in git still needs keys.
 
 ## GitHub setup
 
+- **Creating an organization:** `mc init keys --org acme --github-login alice`
+  prints a one-time setup code and a link that fills it in. The code is 20
+  characters in five groups (`XXXX-XXXX-XXXX-XXXX-XXXX`), works for 15 minutes,
+  once, and only for the named GitHub account; only its SHA-256 hash is stored.
+  Opening the link goes straight to enrollment: sign in with GitHub and create
+  the first key (synced passkeys are allowed by default on new installs). The
+  dedicated create-organization setup screen (V6b) will add the org
+  confirmation, repo connection and starter-rules signing. Running the command
+  again before the first key closes older codes and issues a new one; a
+  different org (including a case-only variant) is refused. The App's private
+  key stays on the server.
 - **`mc init`** checks what the org's plan allows; creates the team's own
   GitHub App through the manifest flow and installs it; leaves every repo in
   advisory mode, and its first act is the protection review; uses an admin
@@ -284,6 +299,9 @@ repo public instead is the person's own choice, and it can't be undone.
 
 | Screen | What it shows |
 | --- | --- |
+| Create organization (V6b) | First-run setup code: confirm the org, sign in with GitHub, create the first key; the setup link fills the code from the fragment |
+| Setup (V6b) | One checklist everywhere: connect a repo and sign the starter rules (workflow edits need a person, one person to release, new-key wait choice, optional working-alone opt-out), and require the check on GitHub |
+| Overview (V6c) | Needs you (pull requests to release and changes to approve), setup progress, gate health and recent activity in words |
 | Sign-in | Discoverable passkey or hardware-key sign-in; no password or API token in the browser |
 | Enroll | One-time invite: link GitHub, create a key, enrollment-delay note |
 | My keys | Your enrolled keys with status, key type, algorithm, AAGUID, sign count, enrolled, usable-after and revoked times |

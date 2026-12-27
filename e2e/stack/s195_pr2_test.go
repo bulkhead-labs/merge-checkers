@@ -17,28 +17,37 @@ func TestS_195_15_PolicyDiffLooseningBrowser(t *testing.T) {
 	fx.requireAuditOK()
 	fx.requireNoInviteMaterialInLogs()
 	evs := fx.waitEvents("loosening policy applied at once", 10*time.Second, func(evs []apigen.EventRecord) bool {
-		return len(eventsOfType(evs, facts.TypeProposalApplied)) == 1 &&
-			len(eventsOfType(evs, facts.TypePolicyVersion)) == 2 &&
-			len(eventsOfType(evs, facts.TypeProposalCreated)) == 2
+		return len(eventsOfType(evs, facts.TypeProposalApplied)) == 2 &&
+			len(eventsOfType(evs, facts.TypePolicyVersion)) == 3 &&
+			len(eventsOfType(evs, facts.TypeProposalCreated)) == 3
 	})
+	// In order: the hardware-only tightening, the loosening back to synced
+	// passkeys, and the padded proposal that stays pending.
 	createdEvs := eventsOfType(evs, facts.TypeProposalCreated)
-	if len(createdEvs) != 2 {
-		t.Fatalf("proposal.created events = %d, want 2 (one applied, one padded pending)", len(createdEvs))
+	if len(createdEvs) != 3 {
+		t.Fatalf("proposal.created events = %d, want 3 (two applied, one padded pending)", len(createdEvs))
 	}
-	var created facts.ProposalCreated
-	var createdEv apigen.EventRecord
-	for _, ev := range createdEvs {
+	var proposals []facts.ProposalCreated
+	for i, ev := range createdEvs {
 		c := decodeEventPayload[facts.ProposalCreated](t, ev)
-		if c.Action.Action != "policy.change" {
-			t.Fatalf("proposal action = %q, want policy.change", c.Action.Action)
+		if c.Action.Action != "policy.change" || c.Policy == nil {
+			t.Fatalf("proposal %d action = %q, policy set = %v, want policy.change with a policy", i+1, c.Action.Action, c.Policy != nil)
 		}
-		if c.Policy != nil && c.Policy.Release.AllowSyncedPasskeys {
-			created = c
-			createdEv = ev
+		proposals = append(proposals, c)
+	}
+	policies := eventsOfType(evs, facts.TypePolicyVersion)
+	if len(policies) != 3 {
+		t.Fatalf("policy.version events = %d, want 3", len(policies))
+	}
+	for i, want := range []bool{true, false, true} {
+		p := decodeEventPayload[facts.PolicyVersion](t, policies[i])
+		if got := p.Policy.Release.AllowSyncedPasskeys; got != want {
+			t.Errorf("policy version %d allow_synced_passkeys = %v, want %v", i+1, got, want)
 		}
 	}
-	if created.Policy == nil || !created.Policy.Release.AllowSyncedPasskeys {
-		t.Errorf("no loosening proposal with allow_synced_passkeys found; created=%+v", created)
+	created, createdEv := proposals[1], createdEvs[1]
+	if !created.Policy.Release.AllowSyncedPasskeys {
+		t.Errorf("loosening proposal does not allow synced passkeys; created=%+v", created)
 	}
 	// No default waiting period: applies_at equals created_at and the
 	// approval applied it in the same transaction without a delay sweep.
@@ -48,13 +57,18 @@ func TestS_195_15_PolicyDiffLooseningBrowser(t *testing.T) {
 	}
 	approvedEvs := eventsOfType(evs, facts.TypeProposalApproved)
 	appliedEvs := eventsOfType(evs, facts.TypeProposalApplied)
-	if len(approvedEvs) != 1 || len(appliedEvs) != 1 {
-		t.Fatalf("proposal events approved=%d applied=%d, want 1 each", len(approvedEvs), len(appliedEvs))
+	if len(approvedEvs) != 2 || len(appliedEvs) != 2 {
+		t.Fatalf("proposal events approved=%d applied=%d, want 2 each", len(approvedEvs), len(appliedEvs))
 	}
-	if appliedEvs[0].At < approvedEvs[0].At {
-		t.Errorf("proposal applied before approval: approved=%s applied=%s", approvedEvs[0].At, appliedEvs[0].At)
+	// The loosening is the second approved and applied proposal.
+	approved, applied := approvedEvs[1], appliedEvs[1]
+	if approved.Subject != createdEv.Subject || applied.Subject != createdEv.Subject {
+		t.Errorf("last approved/applied proposal = %s/%s, want the loosening %s", approved.Subject, applied.Subject, createdEv.Subject)
 	}
-	if appliedEvs[0].Seq <= approvedEvs[0].Seq {
-		t.Errorf("apply seq %d is not after approval seq %d", appliedEvs[0].Seq, approvedEvs[0].Seq)
+	if applied.At < approved.At {
+		t.Errorf("proposal applied before approval: approved=%s applied=%s", approved.At, applied.At)
+	}
+	if applied.Seq <= approved.Seq {
+		t.Errorf("apply seq %d is not after approval seq %d", applied.Seq, approved.Seq)
 	}
 }

@@ -97,8 +97,10 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 		"FinishSignIn":           {http.MethodPost, "/v1/auth/sign-in/finish", ""},
 		"GetSession":             {http.MethodGet, "/v1/session", ""},
 		"EndSession":             {http.MethodDelete, "/v1/session", ""},
+		"GetSetupStatus":         {http.MethodGet, "/v1/setup", ""},
 		"BeginEnrollGitHubLink":  {http.MethodPost, "/v1/enroll/github/start", ""},
 		"FinishEnrollGitHubLink": {http.MethodPost, "/v1/enroll/github/finish", ""},
+		"InspectEnrollInvite":    {http.MethodPost, "/v1/enroll/inspect", ""},
 		"CreateEnrollInvite":     {http.MethodPost, "/v1/enroll/invites", ""},
 		"RedeemEnrollInvite":     {http.MethodPost, "/v1/enroll/redeem", ""},
 		"FinishEnroll":           {http.MethodPost, "/v1/enroll/register", ""},
@@ -116,8 +118,8 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 
 	iface := reflect.TypeOf((*apigen.ServerInterface)(nil)).Elem()
 	table := api.OperationScopes()
-	if iface.NumMethod() != 27 || len(table) != 27 || len(requests) != 27 {
-		t.Fatalf("ServerInterface=%d, credential table=%d, request table=%d; want 27 each", iface.NumMethod(), len(table), len(requests))
+	if iface.NumMethod() != 29 || len(table) != 29 || len(requests) != 29 {
+		t.Fatalf("ServerInterface=%d, credential table=%d, request table=%d; want 29 each", iface.NumMethod(), len(table), len(requests))
 	}
 	for i := 0; i < iface.NumMethod(); i++ {
 		name := iface.Method(i).Name
@@ -150,6 +152,21 @@ func TestS_47_3_RouteWiringCoversEveryOperation(t *testing.T) {
 					t.Errorf("beginSignIn with bearer status = %d, want 403", check.StatusCode)
 				} else if p := readProblemResponse(t, check); p.Code != apigen.ProblemCodeInsufficientScope {
 					t.Errorf("beginSignIn with bearer problem = %+v", p)
+				}
+			case op.ID == "getSetupStatus":
+				resp := do(req.method, req.path, "", "")
+				if resp.StatusCode != http.StatusOK {
+					p := readProblemResponse(t, resp)
+					t.Errorf("getSetupStatus status = %d, want 200 (problem %+v)", p.Status, p)
+					return
+				}
+				resp.Body.Close()
+				check := do(req.method, req.path, readToken, "")
+				if check.StatusCode != http.StatusForbidden {
+					check.Body.Close()
+					t.Errorf("getSetupStatus with bearer status = %d, want 403", check.StatusCode)
+				} else if p := readProblemResponse(t, check); p.Code != apigen.ProblemCodeInsufficientScope {
+					t.Errorf("getSetupStatus with bearer problem = %+v", p)
 				}
 			case op.ID == "finishSignIn":
 				resp := do(req.method, req.path, "", "")

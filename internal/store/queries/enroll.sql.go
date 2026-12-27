@@ -12,6 +12,35 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const anyCredentialExists = `-- name: AnyCredentialExists :one
+SELECT EXISTS (
+    SELECT 1 FROM public.credentials
+)::boolean AS exists
+`
+
+func (q *Queries) AnyCredentialExists(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, anyCredentialExists)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const closeOpenBootstrapInvites = `-- name: CloseOpenBootstrapInvites :exec
+UPDATE public.enroll_invites
+SET consumed_at = $2
+WHERE org_id = $1 AND kind = 'bootstrap' AND consumed_at IS NULL
+`
+
+type CloseOpenBootstrapInvitesParams struct {
+	OrgID      string
+	ConsumedAt pgtype.Timestamptz
+}
+
+func (q *Queries) CloseOpenBootstrapInvites(ctx context.Context, arg CloseOpenBootstrapInvitesParams) error {
+	_, err := q.db.Exec(ctx, closeOpenBootstrapInvites, arg.OrgID, arg.ConsumedAt)
+	return err
+}
+
 const consumeEnrollChallenge = `-- name: ConsumeEnrollChallenge :execrows
 UPDATE public.enroll_challenges
 SET consumed_at = $3

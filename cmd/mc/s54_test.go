@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/devstack/devstacktest"
+	"github.com/bulkhead-labs/merge-checkers/internal/enroll"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/pgtest"
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
@@ -57,27 +57,29 @@ func TestS_54_1_InitKeysCLIIdempotenceHashAndRefusals(t *testing.T) {
 		t.Fatalf("stdout = %q, want exactly one invite URL line", stdout)
 	}
 	link := strings.TrimSuffix(stdout, "\n")
-	const prefix = "https://gate.example.com/enroll#token="
+	const prefix = "https://gate.example.com/create-organization#code="
 	if !strings.HasPrefix(link, prefix) {
-		t.Fatalf("invite link = %q, want %s<43-char token>", link, prefix)
+		t.Fatalf("setup link = %q, want %s<XXXX-XXXX-XXXX-XXXX-XXXX>", link, prefix)
 	}
-	token := strings.TrimPrefix(link, prefix)
-	if len(token) != 43 {
-		t.Fatalf("token length = %d, want 43", len(token))
+	codeFormatted := strings.TrimPrefix(link, prefix)
+	if len(codeFormatted) != 24 || strings.Count(codeFormatted, "-") != 4 {
+		t.Fatalf("setup code in link = %q, want five groups of four", codeFormatted)
 	}
-	if _, err := base64.RawURLEncoding.DecodeString(token); err != nil {
-		t.Fatalf("token not base64url: %v", err)
+	setupCode, ok := enroll.NormalizeSetupCode(codeFormatted)
+	if !ok || len(setupCode) != 20 {
+		t.Fatalf("setup code %q is invalid", codeFormatted)
 	}
-	if strings.Contains(stderr, token) {
-		t.Errorf("stderr leaked plaintext invite token")
+	if !strings.Contains(stderr, codeFormatted) {
+		t.Errorf("stderr = %q, want the setup code printed", stderr)
 	}
 	if !strings.Contains(stderr, "person_id=per_") || !strings.Contains(stderr, "invite_id=inv_") ||
 		!strings.Contains(stderr, "expires_at=") || !strings.Contains(stderr, "shown once") {
-		t.Errorf("stderr = %q, want one-time summary without token", stderr)
+		t.Errorf("stderr = %q, want one-time summary", stderr)
 	}
 
-	// Only the SHA-256 of the token is stored, and it never appears in events.
-	hash := sha256.Sum256([]byte(token))
+	// Only the SHA-256 of the normalized setup code is stored, and neither
+	// the code nor its dashed form appears in events.
+	hash := sha256.Sum256([]byte(setupCode))
 	var storedHash []byte
 	var kind, approved string
 	if err := admin.QueryRow(ctx, `SELECT token_hash, kind, approved_github_login FROM public.enroll_invites WHERE org_id='acme'`).Scan(&storedHash, &kind, &approved); err != nil {
@@ -93,12 +95,14 @@ func TestS_54_1_InitKeysCLIIdempotenceHashAndRefusals(t *testing.T) {
 	if events != 1 {
 		t.Errorf("gate.rp_configured events = %d, want 1", events)
 	}
-	var leaked int
-	if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.events WHERE convert_from(body,'UTF8') LIKE '%'||$1||'%'`, token).Scan(&leaked); err != nil {
-		t.Fatal(err)
-	}
-	if leaked != 0 {
-		t.Errorf("plaintext invite token appears in events")
+	for _, needle := range []string{setupCode, codeFormatted} {
+		var leaked int
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.events WHERE convert_from(body,'UTF8') LIKE '%'||$1||'%'`, needle).Scan(&leaked); err != nil {
+			t.Fatal(err)
+		}
+		if leaked != 0 {
+			t.Errorf("plaintext setup code appears in events")
+		}
 	}
 	var rpID, origin string
 	if err := admin.QueryRow(ctx, `SELECT rp_id, origin FROM public.gate_rp WHERE org_id='acme'`).Scan(&rpID, &origin); err != nil {
@@ -108,22 +112,92 @@ func TestS_54_1_InitKeysCLIIdempotenceHashAndRefusals(t *testing.T) {
 		t.Errorf("gate_rp = %q %q", rpID, origin)
 	}
 
-	// A second run refuses existing people/credentials and appends nothing.
-	code, out2, err2 := runInitCLI("keys",
-		"--org", "acme", "--github-login", "alice",
+	// Another org and a case-only variant are refused with a mismatch error,
+	// write nothing and leave the first org's code open.
+	var eventsBefore, gateBefore, invitesBefore, openBefore int
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.events`).Scan(&eventsBefore); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.gate_rp`).Scan(&gateBefore); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.enroll_invites`).Scan(&invitesBefore); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.enroll_invites WHERE consumed_at IS NULL`).Scan(&openBefore); err != nil {
+		t.Fatal(err)
+	}
+	for _, wrongOrg := range []string{"globex", "Acme"} {
+		code, out, errOut := runInitCLI("keys",
+			"--org", wrongOrg, "--github-login", "alice",
+			"--rp-id", "gate.example.com", "--origin", "https://gate.example.com", "--dsn", appDSN)
+		if code != 1 {
+			t.Fatalf("mc init keys --org %s exit = %d stdout=%q stderr=%q, want 1", wrongOrg, code, out, errOut)
+		}
+		if out != "" {
+			t.Errorf("mc init keys --org %s stdout = %q, want empty", wrongOrg, out)
+		}
+		if !strings.Contains(errOut, "acme") || !strings.Contains(errOut, wrongOrg) {
+			t.Errorf("mc init keys --org %s stderr = %q, want configured org and mismatch named", wrongOrg, errOut)
+		}
+		var eventsAfter, gateAfter, invitesAfter, openAfter int
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.events`).Scan(&eventsAfter); err != nil {
+			t.Fatal(err)
+		}
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.gate_rp`).Scan(&gateAfter); err != nil {
+			t.Fatal(err)
+		}
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.enroll_invites`).Scan(&invitesAfter); err != nil {
+			t.Fatal(err)
+		}
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.enroll_invites WHERE consumed_at IS NULL`).Scan(&openAfter); err != nil {
+			t.Fatal(err)
+		}
+		if eventsAfter != eventsBefore || gateAfter != gateBefore || invitesAfter != invitesBefore || openAfter != openBefore {
+			t.Errorf("mc init keys --org %s changed state: events %d->%d gate_rp %d->%d invites %d->%d open %d->%d",
+				wrongOrg, eventsBefore, eventsAfter, gateBefore, gateAfter, invitesBefore, invitesAfter, openBefore, openAfter)
+		}
+	}
+
+	// A second run before the first key issues a new code, closes the old one
+	// and appends no events.
+	code2, out2, err2 := runInitCLI("keys",
+		"--org", "acme", "--github-login", "bob",
 		"--rp-id", "gate.example.com", "--origin", "https://gate.example.com", "--dsn", appDSN)
-	if code != 1 || out2 != "" {
-		t.Errorf("second init exit = %d stdout=%q, want 1 and empty", code, out2)
+	if code2 != 0 {
+		t.Fatalf("second init before first key exit = %d stdout=%q stderr=%q", code2, out2, err2)
 	}
-	if strings.Contains(err2, token) {
-		t.Errorf("refusal stderr leaked token")
+	link2 := strings.TrimSuffix(out2, "\n")
+	if !strings.HasPrefix(link2, prefix) || link2 == link {
+		t.Fatalf("second setup link = %q, want a new setup link", link2)
 	}
-	var invites int
+	codeFormatted2 := strings.TrimPrefix(link2, prefix)
+	code2Canonical, ok := enroll.NormalizeSetupCode(codeFormatted2)
+	if !ok || code2Canonical == setupCode {
+		t.Fatalf("second setup code %q invalid or unchanged", codeFormatted2)
+	}
+	if !strings.Contains(err2, codeFormatted2) {
+		t.Errorf("second stderr = %q, want new setup code", err2)
+	}
+	var invites, open int
 	if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.enroll_invites WHERE org_id='acme'`).Scan(&invites); err != nil {
 		t.Fatal(err)
 	}
-	if invites != 1 {
-		t.Errorf("second init created invites = %d, want 1", invites)
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.enroll_invites WHERE org_id='acme' AND consumed_at IS NULL`).Scan(&open); err != nil {
+		t.Fatal(err)
+	}
+	if invites != 2 || open != 1 {
+		t.Errorf("after second init invites=%d open=%d, want 2 total and 1 open", invites, open)
+	}
+	var oldClosed int
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.enroll_invites WHERE org_id='acme' AND token_hash=$1 AND consumed_at IS NOT NULL`, hash[:]).Scan(&oldClosed); err != nil {
+		t.Fatal(err)
+	}
+	if oldClosed != 1 {
+		t.Errorf("old setup code was not closed")
+	}
+	if got := strings.Count(stdout, "\n"); got != 1 {
+		t.Errorf("first stdout lines = %d, want 1", got)
 	}
 }
 
@@ -134,14 +208,17 @@ func TestS_54_3_DevStackLocalhostBootstrapInviteOnlyStdoutAndRestart(t *testing.
 		t.Fatal("mc dev ready line has no invite_url on first start")
 	}
 	u, err := url.Parse(invite)
-	if err != nil || u.Scheme != "http" || u.Hostname() != "localhost" || u.Path != "/enroll" ||
-		!strings.HasPrefix(u.Fragment, "token=") {
-		t.Fatalf("invite URL = %q, want http://localhost:<port>/enroll#token=...", invite)
+	if err != nil || u.Scheme != "http" || u.Hostname() != "localhost" || u.Path != "/create-organization" ||
+		!strings.HasPrefix(u.Fragment, "code=") {
+		t.Fatalf("setup URL = %q, want http://localhost:<port>/create-organization#code=...", invite)
 	}
 	port := u.Port()
-	token := strings.TrimPrefix(u.Fragment, "token=")
-	if len(token) != 43 {
-		t.Fatalf("invite token length = %d, want 43", len(token))
+	token := strings.TrimPrefix(u.Fragment, "code=")
+	if len(token) != 24 || strings.Count(token, "-") != 4 {
+		t.Fatalf("setup code = %q, want five groups of four", token)
+	}
+	if st.SetupCode() != token {
+		t.Errorf("SetupCode() = %q, want %q", st.SetupCode(), token)
 	}
 	sf := st.File()
 	if sf.App == nil {
@@ -157,8 +234,10 @@ func TestS_54_3_DevStackLocalhostBootstrapInviteOnlyStdoutAndRestart(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(rawStack, []byte(token)) || bytes.Contains(rawStack, []byte("invite_url")) {
-		t.Errorf("stack.json contains invite material or invite_url")
+	codeNoDash := strings.ReplaceAll(token, "-", "")
+	if bytes.Contains(rawStack, []byte(token)) || bytes.Contains(rawStack, []byte(codeNoDash)) ||
+		bytes.Contains(rawStack, []byte("invite_url")) || bytes.Contains(rawStack, []byte("setup_code")) {
+		t.Errorf("stack.json contains setup material or invite_url")
 	}
 	for _, dir := range []string{"logs", "run"} {
 		entries, err := os.ReadDir(filepath.Join(sf.StackDir, dir))
@@ -173,8 +252,9 @@ func TestS_54_3_DevStackLocalhostBootstrapInviteOnlyStdoutAndRestart(t *testing.
 			if err != nil {
 				t.Fatalf("read %s/%s: %v", dir, e.Name(), err)
 			}
-			if bytes.Contains(data, []byte(token)) || bytes.Contains(data, []byte(invite)) {
-				t.Errorf("%s/%s contains invite token/URL", dir, e.Name())
+			if bytes.Contains(data, []byte(token)) || bytes.Contains(data, []byte(codeNoDash)) ||
+				bytes.Contains(data, []byte(invite)) {
+				t.Errorf("%s/%s contains setup code/URL", dir, e.Name())
 			}
 		}
 	}
@@ -216,8 +296,8 @@ func TestS_54_3_DevStackLocalhostBootstrapInviteOnlyStdoutAndRestart(t *testing.
 		t.Errorf("dev bootstrap state people=%d admins=%d invites=%d approved=%q", people, admins, invites, approved)
 	}
 
-	// Restart (after a crash) is a no-op on the fully initialized stack: no
-	// new invite URL and no duplicate bootstrap events.
+	// Restart (after a crash) before any key exists issues a new setup code,
+	// closes the old one and writes no duplicate bootstrap events.
 	// Give pg's asynchronous WAL writer (fsync=off, synchronous_commit=off in
 	// the dev/test cluster) time to flush the bootstrap commits before the
 	// hard kill, as the existing crash-restart e2e tests do.
@@ -225,9 +305,16 @@ func TestS_54_3_DevStackLocalhostBootstrapInviteOnlyStdoutAndRestart(t *testing.
 	time.Sleep(800 * time.Millisecond)
 	st.Kill9()
 	st.Restart(t)
-	if again := st.InviteURL(); again != "" {
-		t.Errorf("restart printed invite_url %q, want none on initialized stack", again)
+	againURL := st.InviteURL()
+	if againURL == "" || againURL == invite {
+		t.Errorf("restart invite_url = %q, want a fresh setup link before first key", againURL)
 	}
+	againParsed, perr := url.Parse(againURL)
+	if perr != nil || againParsed.Path != "/create-organization" || againParsed.Fragment == u.Fragment {
+		t.Errorf("restart setup URL = %q, want new /create-organization#code=...", againURL)
+	}
+	againCode := strings.TrimPrefix(againParsed.Fragment, "code=")
+	againNoDash := strings.ReplaceAll(againCode, "-", "")
 	postSF := st.File()
 	postCtx, postCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer postCancel()
@@ -240,11 +327,48 @@ func TestS_54_3_DevStackLocalhostBootstrapInviteOnlyStdoutAndRestart(t *testing.
 		t.Fatal(err)
 	}
 	defer postPool.Close()
+	var openInvites int
 	if err := postPool.QueryRow(postCtx, `SELECT count(*) FROM public.enroll_invites WHERE org_id='local'`).Scan(&invites); err != nil {
 		t.Fatal(err)
 	}
-	if invites != 1 {
-		t.Errorf("restart created invites = %d, want 1", invites)
+	if err := postPool.QueryRow(postCtx, `SELECT count(*) FROM public.enroll_invites WHERE org_id='local' AND consumed_at IS NULL`).Scan(&openInvites); err != nil {
+		t.Fatal(err)
+	}
+	if invites != 2 || openInvites != 1 {
+		t.Errorf("restart invites = %d open = %d, want 2 total and 1 open", invites, openInvites)
+	}
+	oldCodeCanonical := strings.ReplaceAll(token, "-", "")
+	oldHash := sha256.Sum256([]byte(oldCodeCanonical))
+	var oldClosed int
+	if err := postPool.QueryRow(postCtx, `SELECT count(*) FROM public.enroll_invites WHERE org_id='local' AND token_hash=$1 AND consumed_at IS NOT NULL`, oldHash[:]).Scan(&oldClosed); err != nil {
+		t.Fatal(err)
+	}
+	if oldClosed != 1 {
+		t.Errorf("old setup code was not closed on restart")
+	}
+	// The new setup code must not appear in stack.json, logs or run files.
+	if raw, err := os.ReadFile(filepath.Join(postSF.StackDir, "stack.json")); err != nil {
+		t.Fatal(err)
+	} else if bytes.Contains(raw, []byte(againCode)) || bytes.Contains(raw, []byte(againNoDash)) || bytes.Contains(raw, []byte("setup_code")) || bytes.Contains(raw, []byte("invite_url")) {
+		t.Errorf("stack.json contains setup material")
+	}
+	for _, dir := range []string{"logs", "run"} {
+		entries, err := os.ReadDir(filepath.Join(postSF.StackDir, dir))
+		if err != nil {
+			t.Fatalf("read %s: %v", dir, err)
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(postSF.StackDir, dir, e.Name()))
+			if err != nil {
+				t.Fatalf("read %s/%s: %v", dir, e.Name(), err)
+			}
+			if bytes.Contains(data, []byte(againCode)) || bytes.Contains(data, []byte(againNoDash)) || bytes.Contains(data, []byte(againURL)) {
+				t.Errorf("%s/%s contains setup material", dir, e.Name())
+			}
+		}
 	}
 	var rpEvents int
 	if err := postPool.QueryRow(postCtx, `SELECT count(*) FROM public.events WHERE org_id='local' AND type=$1`, facts.TypeGateRPConfigured).Scan(&rpEvents); err != nil {

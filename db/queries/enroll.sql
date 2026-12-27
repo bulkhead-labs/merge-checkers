@@ -67,3 +67,13 @@ SELECT EXISTS (
     SELECT 1 FROM public.credentials
     WHERE org_id = $1 AND person_id = $2
 )::boolean AS has_credential;
+
+-- name: CloseOpenBootstrapInvites :exec
+UPDATE public.enroll_invites
+SET consumed_at = $2
+WHERE org_id = $1 AND kind = 'bootstrap' AND consumed_at IS NULL;
+
+-- name: AnyCredentialExists :one
+SELECT EXISTS (
+    SELECT 1 FROM public.credentials
+)::boolean AS exists;

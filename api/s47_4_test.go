@@ -7,8 +7,8 @@ import (
 func TestS_47_4_ScopedTokensRefusedOnPrivilegedOperations(t *testing.T) {
 	ops := specOperations(t)
 	privileged := []string{
-		"beginSignIn", "finishSignIn", "getSession", "endSession",
-		"beginEnrollGitHubLink", "finishEnrollGitHubLink", "createEnrollInvite",
+		"beginSignIn", "finishSignIn", "getSession", "endSession", "getSetupStatus",
+		"beginEnrollGitHubLink", "finishEnrollGitHubLink", "inspectEnrollInvite", "createEnrollInvite",
 		"redeemEnrollInvite", "finishEnroll", "revokeKey",
 		"approveReleaseRequest", "approveProposal",
 	}

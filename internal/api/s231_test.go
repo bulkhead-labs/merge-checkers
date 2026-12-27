@@ -85,7 +85,8 @@ func TestS_231_1_OperationTableHasRegisteredPermission(t *testing.T) {
 	wantNone := []string{
 		"ApproveProposal", "ApproveReleaseRequest", "BeginEnrollGitHubLink",
 		"BeginSignIn", "EndSession", "FinishEnroll", "FinishEnrollGitHubLink",
-		"FinishSignIn", "GetSession", "RedeemEnrollInvite",
+		"FinishSignIn", "GetSession", "GetSetupStatus", "InspectEnrollInvite",
+		"RedeemEnrollInvite",
 	}
 	gotNone := make([]string, 0, len(unpermissioned))
 	for name := range unpermissioned {

@@ -40,7 +40,7 @@ const (
 	playOrg  = "local"
 	playRepo = "app"
 
-	s123InviteRe   = `http://localhost:\d+/enroll#token=[A-Za-z0-9_-]{43}`
+	s123InviteRe   = `http://localhost:\d+/create-organization#code=[0-9A-Z]{4}(-[0-9A-Z]{4}){4}`
 	s123ProposalRe = `http://localhost:\d+/proposals/prp_[0-9a-f]{32}`
 	s123ReleaseRe  = `http://localhost:\d+/release-requests/rrq_[0-9a-f]{32}`
 	s123AppRe      = `(?m)^App: (http://localhost:\d+)\s*$`
@@ -119,8 +119,8 @@ func (o *playOutput) parseLine(line string) {
 	for _, match := range playInvitePattern.FindAllString(line, -1) {
 		o.inviteURL = match
 		o.inviteCount++
-		if idx := strings.Index(match, "#token="); idx >= 0 {
-			o.inviteToken = match[idx+len("#token="):]
+		if idx := strings.Index(match, "#code="); idx >= 0 {
+			o.inviteToken = match[idx+len("#code="):]
 		}
 	}
 	if m := playProposalPattern.FindString(line); m != "" {
@@ -468,7 +468,7 @@ func TestS_123_1_PlayNoSeedLifecycleAndFresh(t *testing.T) {
 		t.Errorf("no-seed prepared a ghfake world work dir: %v", err)
 	}
 	rawStack, _ := os.ReadFile(filepath.Join(stackDir, "stack.json"))
-	if bytes.Contains(rawStack, []byte(snap1.inviteToken)) || bytes.Contains(rawStack, []byte("#token=")) {
+	if bytes.Contains(rawStack, []byte(snap1.inviteToken)) || bytes.Contains(rawStack, []byte("#code=")) {
 		t.Errorf("no-seed stack.json contains invite material")
 	}
 	if rawLogs, err := filepath.Glob(filepath.Join(stackDir, "logs", "*.log")); err == nil {
@@ -619,12 +619,13 @@ func TestS_123_3_PlayClickThroughAndLifecycle(t *testing.T) {
 			t.Errorf("mid-flow resumed stdout missing %q\n%s", want, scrubS123(live, snap))
 		}
 	}
-	for _, banned := range []string{"Next steps:", "Open the App URL", "/enroll#token="} {
+	for _, banned := range []string{"Next steps:", "Open the App URL", "/create-organization#code="} {
 		if strings.Contains(midResumedStdout, banned) {
 			t.Errorf("mid-flow resumed stdout should not contain %q:\n%s", banned, scrubS123(live, snap))
 		}
 	}
-	if snap.inviteToken != "" && (strings.Contains(midResumedStdout, snap.inviteToken) || strings.Contains(midResumedStderr, snap.inviteToken)) {
+	if snap.inviteToken != "" && (strings.Contains(midResumedStdout, snap.inviteToken) || strings.Contains(midResumedStderr, snap.inviteToken) ||
+		strings.Contains(midResumedStdout, strings.ReplaceAll(snap.inviteToken, "-", "")) || strings.Contains(midResumedStderr, strings.ReplaceAll(snap.inviteToken, "-", ""))) {
 		t.Errorf("mid-flow resumed output repeated the invite token")
 	}
 	run = live
@@ -656,8 +657,9 @@ func TestS_123_3_PlayClickThroughAndLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(rawStack, []byte("invite_url")) || bytes.Contains(rawStack, []byte("#token=")) ||
-		bytes.Contains(rawStack, []byte(snap.inviteToken)) || bytes.Contains(rawStack, []byte(ctrl.token)) {
+	if bytes.Contains(rawStack, []byte("invite_url")) || bytes.Contains(rawStack, []byte("setup_code")) || bytes.Contains(rawStack, []byte("#code=")) ||
+		bytes.Contains(rawStack, []byte(snap.inviteToken)) || bytes.Contains(rawStack, []byte(strings.ReplaceAll(snap.inviteToken, "-", ""))) ||
+		bytes.Contains(rawStack, []byte(ctrl.token)) {
 		t.Errorf("stack.json contains invite or test-controller secret material")
 	}
 	if playTokenPattern.Match(rawStack) {
@@ -677,7 +679,7 @@ func TestS_123_3_PlayClickThroughAndLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, banned := range []string{snap.inviteURL, snap.inviteToken, "#token=", ctrl.token, "mct_", "ghp_", "ghs_"} {
+	for _, banned := range []string{snap.inviteURL, snap.inviteToken, strings.ReplaceAll(snap.inviteToken, "-", ""), "#code=", ctrl.token, "mct_", "ghp_", "ghs_"} {
 		if banned != "" && bytes.Contains(rawState, []byte(banned)) {
 			t.Errorf("play-state.json contains secret %q", banned)
 		}
@@ -716,7 +718,7 @@ func TestS_123_3_PlayClickThroughAndLifecycle(t *testing.T) {
 	}
 
 	// Invite token never appears in stack logs, state or model script.
-	secrets := []string{snap.inviteURL, snap.inviteToken, ctrl.token}
+	secrets := []string{snap.inviteURL, snap.inviteToken, strings.ReplaceAll(snap.inviteToken, "-", ""), ctrl.token}
 	if rawLogs, err := filepath.Glob(filepath.Join(stackDir, "logs", "*.log")); err == nil {
 		for _, path := range rawLogs {
 			data, rerr := os.ReadFile(path)
@@ -728,7 +730,7 @@ func TestS_123_3_PlayClickThroughAndLifecycle(t *testing.T) {
 					t.Errorf("logs/%s contains a secret value", filepath.Base(path))
 				}
 			}
-			if bytes.Contains(data, []byte("#token=")) {
+			if bytes.Contains(data, []byte("#token=")) || bytes.Contains(data, []byte("#code=")) {
 				t.Errorf("logs/%s contains invite material", filepath.Base(path))
 			}
 			if playTokenPattern.Match(data) {
@@ -844,8 +846,8 @@ func TestS_123_3_PlayClickThroughAndLifecycle(t *testing.T) {
 	if strings.Contains(resumedStdout, "Next steps:") || strings.Contains(resumedStdout, "Open the App URL") {
 		t.Errorf("released resume printed the fresh next steps block")
 	}
-	if strings.Contains(resumedStdout, "/enroll#token=") {
-		t.Errorf("resumed mc play printed an invite URL")
+	if strings.Contains(resumedStdout, "/create-organization#code=") {
+		t.Errorf("resumed mc play printed a setup link")
 	}
 	if rawAfter, err := os.ReadFile(statePath); err != nil || !bytes.Equal(rawAfter, stateBefore) {
 		t.Errorf("play-state.json changed after resume: %v", err)
@@ -898,7 +900,7 @@ func s123RandomHex(n int) string {
 }
 
 func snapsecrets(s playSnap, controllerToken string) []string {
-	return []string{s.inviteURL, s.inviteToken, controllerToken}
+	return []string{s.inviteURL, s.inviteToken, strings.ReplaceAll(s.inviteToken, "-", ""), controllerToken}
 }
 
 func scrubS123Text(text string, secrets []string) string {
@@ -964,16 +966,18 @@ func runS123Playwright(t *testing.T, snap playSnap, appOrigin, ctrlURL, ctrlToke
 		t.Fatalf("S-123 Playwright JSON report exceeded %d bytes", playwrightStdoutLimit)
 	}
 	for name, secret := range map[string]string{
-		"controller token": ctrlToken,
-		"invite URL":       snap.inviteURL,
-		"invite token":     snap.inviteToken,
+		"controller token":   ctrlToken,
+		"invite URL":         snap.inviteURL,
+		"setup code":         snap.inviteToken,
+		"setup code compact": strings.ReplaceAll(snap.inviteToken, "-", ""),
 	} {
 		if secret != "" && (strings.Contains(stdout.String(), secret) || strings.Contains(stderr.String(), secret)) {
 			t.Errorf("S-123 Playwright output contains the %s", name)
 		}
 	}
-	if strings.Contains(stdout.String(), "/enroll#token=") || strings.Contains(stderr.String(), "/enroll#token=") {
-		t.Error("S-123 Playwright output contains invite material")
+	if strings.Contains(stdout.String(), "/create-organization#code=") || strings.Contains(stderr.String(), "/create-organization#code=") ||
+		strings.Contains(stdout.String(), "#code=") || strings.Contains(stderr.String(), "#code=") {
+		t.Error("S-123 Playwright output contains setup material")
 	}
 	if playTokenPattern.Match(stdout.Bytes()) || playTokenPattern.Match(stderr.Bytes()) {
 		t.Error("S-123 Playwright output contains a token pattern")
@@ -1016,8 +1020,8 @@ func validateS123PlaywrightCmd(cmd *exec.Cmd, token, inviteURL, inviteToken stri
 		if strings.Contains(arg, token) {
 			return errors.New("Playwright argv contains the controller token")
 		}
-		if strings.Contains(arg, "/enroll#token=") || (inviteURL != "" && strings.Contains(arg, inviteURL)) ||
-			(inviteToken != "" && strings.Contains(arg, inviteToken)) {
+		if strings.Contains(arg, "/create-organization#code=") || (inviteURL != "" && strings.Contains(arg, inviteURL)) ||
+			(inviteToken != "" && (strings.Contains(arg, inviteToken) || strings.Contains(arg, strings.ReplaceAll(inviteToken, "-", "")))) {
 			return errors.New("Playwright argv contains invite material")
 		}
 	}
@@ -1030,9 +1034,9 @@ func validateS123PlaywrightCmd(cmd *exec.Cmd, token, inviteURL, inviteToken stri
 		if strings.Contains(entry, token) {
 			return errors.New("Playwright env contains the controller token outside MC_E2E_CONTROL_TOKEN")
 		}
-		if strings.Contains(entry, "/enroll#token=") || strings.HasPrefix(entry, "MC_INVITE_URL=") ||
+		if strings.Contains(entry, "/create-organization#code=") || strings.HasPrefix(entry, "MC_INVITE_URL=") ||
 			(inviteURL != "" && strings.Contains(entry, inviteURL)) ||
-			(inviteToken != "" && strings.Contains(entry, inviteToken)) {
+			(inviteToken != "" && (strings.Contains(entry, inviteToken) || strings.Contains(entry, strings.ReplaceAll(inviteToken, "-", "")))) {
 			return errors.New("Playwright env contains invite material")
 		}
 	}

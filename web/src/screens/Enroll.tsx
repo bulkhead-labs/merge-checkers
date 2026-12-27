@@ -12,6 +12,7 @@ import {
   loadStoredInviteToken,
   parseGitHubCallback,
   parseInviteTokenFromHash,
+  parseSetupCodeFromHash,
   redeemEnrollInvite,
   registerWithPasskey,
   startGitHubLink,
@@ -256,7 +257,7 @@ interface PageState {
 export interface EnrollPageProps {
   client: ApiClient;
   webauthn: WebAuthnClient;
-  route: "enroll" | "enroll-callback";
+  route: "enroll" | "enroll-callback" | "create-organization";
   storage?: StorageLike | null;
   hash?: string;
   search?: string;
@@ -265,12 +266,13 @@ export interface EnrollPageProps {
 }
 
 function initialPageState(
-  route: "enroll" | "enroll-callback",
+  route: "enroll" | "enroll-callback" | "create-organization",
   hash: string,
   storage: StorageLike | null,
 ): PageState {
-  if (route === "enroll") {
-    const hashToken = parseInviteTokenFromHash(hash);
+  if (route === "enroll" || route === "create-organization") {
+    const hashToken =
+      route === "create-organization" ? parseSetupCodeFromHash(hash) : parseInviteTokenFromHash(hash);
     if (hash !== "" && !hashToken) {
       return { token: null, stage: { kind: "invalid" } };
     }
@@ -312,9 +314,19 @@ export function EnrollPage({
   const cleanedHashRef = useRef(false);
   const callbackStartedRef = useRef(false);
 
-  // Keep the token out of the address bar after reading it from the fragment.
+  // Keep the token or setup code out of the address bar after reading it
+  // from the fragment.
   useEffect(() => {
-    if (route !== "enroll" || cleanedHashRef.current) {
+    if ((route !== "enroll" && route !== "create-organization") || cleanedHashRef.current) {
+      return;
+    }
+    if (route === "create-organization") {
+      const code = parseSetupCodeFromHash(hash);
+      if (code) {
+        storeInviteToken(code, storage);
+        cleanedHashRef.current = true;
+        replace("/create-organization");
+      }
       return;
     }
     const hashToken = parseInviteTokenFromHash(hash);

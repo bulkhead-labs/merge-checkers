@@ -208,6 +208,13 @@ var operationScopes = map[string]Operation{
 		Implemented: true,
 		Permission:  authz.PermissionNone,
 	},
+	"GetSetupStatus": {
+		ID:          "getSetupStatus",
+		Method:      http.MethodGet,
+		Path:        "/v1/setup",
+		Implemented: true,
+		Permission:  authz.PermissionNone,
+	},
 	"BeginEnrollGitHubLink": {
 		ID:          "beginEnrollGitHubLink",
 		Method:      http.MethodPost,
@@ -219,6 +226,13 @@ var operationScopes = map[string]Operation{
 		ID:          "finishEnrollGitHubLink",
 		Method:      http.MethodPost,
 		Path:        "/v1/enroll/github/finish",
+		Implemented: true,
+		Permission:  authz.PermissionNone,
+	},
+	"InspectEnrollInvite": {
+		ID:          "inspectEnrollInvite",
+		Method:      http.MethodPost,
+		Path:        "/v1/enroll/inspect",
 		Implemented: true,
 		Permission:  authz.PermissionNone,
 	},
