@@ -2,7 +2,7 @@
 
 ## Goal
 
-One Go binary, `mc`, runs every server role and the CLI; the UI is a React SPA built into it; Postgres holds everything. This keeps the gate's own supply chain small: one signed image, a small dependency tree, and crypto from the standard library.
+One Go binary, `mc`, runs every server role and the CLI; the UI is a React SPA built into it; Postgres holds everything. This should keep the gate's own supply chain small: one signed image, a small dependency tree, and crypto from the standard library where it can be.
 
 ## How it works today
 
@@ -10,18 +10,18 @@ One Go binary, `mc`, runs every server role and the CLI; the UI is a React SPA b
 
 | Layer | Choice | Why |
 | --- | --- | --- |
-| Server and CLI | Go; one binary with roles `serve`, `worker`, `signer`, `egress` and optional `mirror`, and commands `mirror` (env-only optional role), `init`, `enforce`, `doctor`, `eval`, `models probe`, `mcp`, `unseal`, `secrets`, `migrate`, `backup`, `audit verify` (with `--mirror`), `token`, `demo`, `dev`, `play`; `egress`, `unseal`, `migrate` and `backup` are registered and answer "not implemented" | Static binary, one image to sign; agents write Go well and the compiler catches what tests miss |
+| Server and CLI | Go; one binary with roles `serve`, `worker`, `signer`, `egress` and optional `mirror`, and commands `mirror` (env-only optional role), `init`, `enforce`, `doctor`, `eval`, `models probe`, `mcp`, `unseal`, `secrets`, `migrate`, `backup`, `audit verify` (with `--mirror`), `token`, `demo`, `dev`, `play`; `egress`, `unseal`, `migrate` and `backup` are registered and answer "not implemented" | One static binary to ship; agents write Go well and the compiler catches what tests miss |
 | UI | React + TypeScript (Vite), built with `make web`, embedded with `go:embed` | Talks only to the public API through a generated client |
 | Contract | OpenAPI 3.1 in `api/openapi.yaml`, written first; oapi-codegen (Go), openapi-typescript (UI) | One source of truth for UI, CLI, MCP and agents |
 | Database | Postgres; sqlc for typed queries, goose for migrations | Needed for the managed tier anyway; the queue lives in it too |
 | Queue | River (Postgres) | No Redis |
-| Libraries | go-github, go-webauthn (registration in the app and the test cross-check; assertions are verified by the stdlib `internal/webauthn`), anthropic-sdk-go, openai-go, the MCP Go SDK `v1.3.1` (MIT), getsops/sops, filippo.io/age, golang.org/x/text; parquet-go `v0.34.0` (Apache-2.0, pure Go, no cgo, zstd via `klauspost/compress`) for the optional event-log mirror's `mc-event-mirror-v1` Parquet segments | Official or mature; no second runtime; x/text provides Unicode NFKC and case folding for path rules; pinned Parquet writer reviewed for license, no-cgo and deterministic byte-for-byte output |
+| Libraries | go-github, go-webauthn (registration in the app and the test cross-check; assertions are verified by the stdlib `internal/webauthn`), anthropic-sdk-go, the MCP Go SDK `v1.3.1` (MIT), getsops/sops, filippo.io/age, golang.org/x/text; parquet-go `v0.34.0` (Apache-2.0, pure Go, no cgo, zstd via `klauspost/compress`) for the optional event-log mirror's `mc-event-mirror-v1` Parquet segments | Official or mature; no second runtime; x/text provides Unicode NFKC and case folding for path rules; pinned Parquet writer reviewed for license, no-cgo and deterministic byte-for-byte output |
 | Tests | Go tests, property tests on the engine, Playwright (TypeScript) | Playwright drives the virtual authenticator |
 
-Given up: two languages instead of one. npm is used only when building the UI,
-never at runtime. We don't build on PR-Agent: our LLM check is only a prompt, a
-model and a schema, and PR-Agent would bring Python into the trust boundary. We
-borrow its ideas for large diffs.
+Given up: two languages instead of one. npm is used only to build the UI
+and run the browser tests, never at runtime. OpenAI-compatible model endpoints use our own small HTTP
+client in `internal/models`, not a vendor SDK. We don't build on PR-Agent: our LLM check is only a prompt, a
+model and a schema, and PR-Agent would bring Python into the trust boundary.
 
 sqlc is run through `go run
 github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1`, pinned in the Makefile and verified

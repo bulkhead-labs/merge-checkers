@@ -63,8 +63,10 @@ The signer recomputes every decision from verified facts and is the only role th
   span that safely fences backticks, `<`, `@` and other branch punctuation),
   full `base_sha`, the decision id and reason codes, so the gated base branch
   and commit are visible in the check output without Markdown injection. After posting it appends a
-  `signer.settled` fact as `mc_signer`. Its database role reads everything and
-  can only append events. **One signer replica only:** the per-head settle
+  `signer.settled` fact as `mc_signer`. Its database role can read only the tables settling
+  needs (events, policy, decisions, runs, verdicts, releases, people, keys and
+  the like, never API tokens, enrollment links or proposals) and can write only
+  `signer.*` events. **One signer replica only:** the per-head settle
   lock is in-process (`internal/signer`), so v0.1 supports a single signer
   replica; a database advisory lock is needed before more
   replicas are allowed.
@@ -95,8 +97,13 @@ The signer recomputes every decision from verified facts and is the only role th
 - The signer never posts `neutral`, because GitHub counts a neutral check as passing.
 - A stale settle job posts nothing, so replaying an old job can never put an old success back.
 
+### Packages
+
+- `internal/signer/`: the signer's two internal calls, the settle recomputation, token minting, the release verifier and the typed client the other roles use
+
 ## Not built yet
 
 - A database lock across signer replicas. The settle lock is in-process, so run one signer only.
 - Caller authentication on the internal endpoints; today the boundary is the network, which nothing enforces yet (#152).
+- Network rules that keep the signer to GitHub (#152).
 - Clearing an old success as soon as the policy or base branch moves (#190).

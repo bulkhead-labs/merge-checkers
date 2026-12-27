@@ -2,7 +2,7 @@
 
 ## Goal
 
-Every open PR on a gated repository is read from GitHub itself and stored as facts. A webhook only says "look again"; its contents are never trusted.
+Every open PR on a gated repository should be read from GitHub itself and stored as facts. A webhook only says "look again"; its contents are never trusted.
 
 ## How it works today
 
@@ -37,7 +37,7 @@ Every open PR on a gated repository is read from GitHub itself and stored as fac
   `changed_files` moved. Only API truth is used; `base_ref` is the base
   branch ref read from GitHub's PR API, never the webhook payload, and is
   stored on both `pr.snapshot` and `pr.input`. `internal/ingest.Builder`
-  (build.go) is the shared no-write builder for this pass and backtest import;
+  (build.go) is the no-write builder for this pass, kept separate so backtests can reuse it;
   an empty diff with non-zero `changed_files` is recorded as `diff_unavailable`
   and the input is unreadable rather than readable "no changes". This
   fail-closed empty-diff rule applies to live ingest too (a model check records
@@ -63,9 +63,10 @@ Every open PR on a gated repository is read from GitHub itself and stored as fac
 ### Packages
 
 - `internal/prinput/`: PR input manifest types and strict decoders shared by ingest and the API
-- `internal/ingest/`: PR snapshotter, webhook receiver and ETag reconciler; build.go exposes the no-write Builder shared by live ingest and backtest import
+- `internal/ingest/`: PR snapshotter, webhook receiver and ETag reconciler; build.go exposes the no-write Builder that live ingest uses
 
 ## Not built yet
 
 - Pushers as initiators, initiators of PRs that share a head commit, and PRs from forks (#196). `product.md` names anyone who pushed; today commit identities can be forged or unmapped.
+- Backtests, which will reuse the builder (#200).
 - A bound on event times that lie in the future (#199, #210).

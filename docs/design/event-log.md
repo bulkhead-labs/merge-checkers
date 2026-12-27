@@ -2,7 +2,7 @@
 
 ## Goal
 
-Everything the gate decides can be rebuilt and checked from one insert-only, hash-chained log per organization.
+Everything the gate decides should be rebuildable and checkable from one insert-only, hash-chained log per organization.
 
 ## How it works today
 
@@ -36,8 +36,8 @@ people query are projections written in the same transaction.
   `mc audit verify` for full-log verification.
 - **Roles and grants:** `mc_owner` owns the schema and runs goose; `mc_app` is
   the app/serve and CLI role; `mc_worker` is the worker role (migration
-  `00022_mc_worker.sql`); `mc_signer` reads everything and can only
-  append events; `mc_mirror` is the optional mirror reader/exporter role.
+  `00022_mc_worker.sql`); `mc_signer` reads only the tables settling needs (no API tokens,
+  enrollment, proposals or queue) and can only append `signer.*` events; `mc_mirror` is the optional mirror reader/exporter role.
   `store.EnsureRoles` creates all five roles LOGIN without passwords and fails
   closed on privileged attributes, duplicate names or membership in another
   role (including `mc_owner`); `PrepareDatabase` grants schema `USAGE` and
@@ -151,6 +151,9 @@ people query are projections written in the same transaction.
 
 ### Packages
 
+- `internal/events/`: the event envelope, the append path, projector dispatch, replay and chain verification
+- `internal/facts/`: strict event payloads, validators and the verified loaders the app, worker and signer share
+- `internal/jcs/`: canonical JSON (RFC 8785; objects, arrays, strings, booleans, null and integers only)
 - `internal/audit/`: mc audit verify: walks the chain and head; `--mirror` (host-only read-only, separate mirror-read credentials, bucket prerequisites, strict manifests/anchors/Parquet/chain/head comparison, warnings and exit semantics)
 - `internal/blob/`: content-addressed blob Store interface; pgblob/ Postgres insert-only implementation
 - `internal/store/queries/`: sqlc output (committed); storetest/ shares pgtest Options

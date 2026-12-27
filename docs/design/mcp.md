@@ -2,7 +2,7 @@
 
 ## Goal
 
-An agent can read why a PR is held and propose a change, and can never release, approve or bypass anything.
+An agent can read why a PR is held and propose a change, and must never be able to release, approve or bypass anything.
 
 ## How it works today
 
@@ -70,7 +70,9 @@ An agent can read why a PR is held and propose a change, and can never release, 
   checks as the approval, which never reads it and still decides; detail adds
   the verified decision's decoded path-rule findings (bounded).
   Unknown/other-org PRs are 404 and any tampered fact fails closed
-  `chain_invalid`. The MCP tools `explain_hold`
+  `chain_invalid`. It can also return `chain_invalid` for an untampered history
+  when a new snapshot lands while combine records, and reading the code says
+  the same happens after a key that released the PR is revoked. The MCP tools `explain_hold`
   and `run_doctor` call the same `api.Service` methods and keep the same
   scopes; `run_doctor` returns the summary plus open findings
   `{id, scope, target, severity, status, person_only, fix}` with
@@ -86,7 +88,8 @@ An agent can read why a PR is held and propose a change, and can never release, 
   the pass, `explainHold` reports released only if combine would record it:
   both call `release.DecideLatest`, which judges the latest policy, snapshot,
   verdicts and releases. Otherwise it returns the normal held or stale view.
-  A real-stack test drives ghfake with an MCP read+propose token:
+  A test in `internal/mcp` runs the real MCP handler, API service and doctor
+  against ghfake and Postgres, with an MCP read+propose token:
   `run_doctor` finds an agent-fixable finding and a `person_only` finding,
   `propose_change` creates a pending `policy.change` proposal with
   `approve_url`, settings stay unchanged until a person approves with a fresh
@@ -100,3 +103,4 @@ An agent can read why a PR is held and propose a change, and can never release, 
 ## Not built yet
 
 - Backtest tools (#200).
+- `explain_hold` answering normally for an untampered history in the two cases above (#287), and not calling a PR released when the signer no longer honours the release (#286).

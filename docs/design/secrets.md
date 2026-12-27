@@ -2,13 +2,34 @@
 
 ## Goal
 
-No secret ever sits in plaintext on disk or in an environment variable: each service's secrets are an encrypted SOPS file, decrypted in memory at start, and the default boot unlocks them with the machine's TPM, with a YubiKey for recovery.
+No service secret should ever sit in plaintext on disk or in an environment variable. Each service's secrets are an encrypted SOPS file, decrypted in memory at start. The goal is that the machine's TPM unlocks them by default, with a YubiKey for recovery; services can't start from a TPM yet (see Not built yet).
 
 ## How it works today
 
+- **Services start only from an age key file.** `mc serve`, `mc worker`,
+  `mc signer` and `mc mirror` open their secrets file with the key in
+  `MC_AGE_IDENTITY_FILE`: an age X25519 identity in a regular file, mode 0600.
+  That file is plaintext, so whoever can read it and the secrets file can open
+  the secrets. `mc audit verify --mirror`, `mc doctor --host`, `mc eval` and
+  `mc models probe` read theirs the same way. A TPM, YubiKey, passphrase or SSH
+  identity is refused there, and the service doesn't start. Those keyslots work
+  today only to seal files in `mc init github` and to unlock them in
+  `mc secrets`.
+- **So init's default keyslots don't boot yet.** `mc init github` without
+  keyslot flags seals to TPM or passphrase plus YubiKey, and the services can't
+  open the result. For a gate that runs today, give each service an age
+  key-file keyslot next to its recovery keyslot, with
+  `--signer-age-identity-file` and `--app-age-identity-file` plus
+  `--signer-keyslot` and `--app-keyslot`, or later with
+  `mc secrets add-keyslot`.
 - **One file per service:** `secrets/signer.sops.yaml`,
-  `secrets/worker.sops.yaml`, `secrets/app.sops.yaml`, each mounted only into
-  its own service. In dev, `mc dev` generates a fresh `keys/app.agekey` and
+  `secrets/worker.sops.yaml`, `secrets/app.sops.yaml`, plus
+  `mirror.sops.yaml` and `mirror-read.sops.yaml` for the optional mirror. Each
+  role opens only its own file by name; keeping the other files away from it is
+  up to the operator, since no compose stack exists yet. `mc init github`
+  creates the signer and app files. No `mc` command creates the worker or
+  mirror files: `mc secrets` only changes a file that exists, so those are made
+  with `sops`. In dev, `mc dev` generates a fresh `keys/app.agekey` and
   `secrets/app.sops.yaml` (`github_webhook_secret`, `github_oauth_client_id`,
   `github_oauth_client_secret`) on every start for serve, never the signer's key, and points ghfake's App hook at serve through the
   fake-only control route `PATCH /_ghfake/v1/apps/{id}/hook-config` after
@@ -19,11 +40,12 @@ No secret ever sits in plaintext on disk or in an environment variable: each ser
   `MC_AGE_IDENTITY_FILE` to the worker role (paths only, never values). `mc` embeds SOPS and age; `mc secrets edit | rotate |
   add-keyslot` manages them, and teams that use sops can use it directly.
 - **Keyslots, like LUKS.** Each file's data key is wrapped to one or more
-  unlock methods; init requires two, one to boot and one to recover.
+  unlock methods; `mc init github` requires two, one meant for boot and one for
+  recovery.
 - **`.env` holds deployment settings, never secrets.** Init writes none there.
 - **No plaintext mode.** Tests and `mc dev` use an age key-file keyslot, which
-  is still the encrypted path; `mc init` still never writes an unlock key to
-  disk. `mc dev` provisions the dev signer key through the same age key-file
+  is still the encrypted path; `mc init github` never writes a plaintext unlock
+  key to disk. `mc dev` provisions the dev signer key through the same age key-file
   path (`keys/signer.agekey` mode 0600, the App key sealed in
   `secrets/signer.sops.yaml`), and gives those paths only to the signer role.
 - **The age key-file read path is built** (`internal/secrets`,
@@ -59,11 +81,11 @@ No secret ever sits in plaintext on disk or in an environment variable: each ser
   controlling terminal, failing closed on missing plugin/device, touch denial,
   crash, hang, oversized or malformed output or wrong identity. Init requires
   at least two distinct keyslots, at most one TPM and at least one recovery
-  keyslot; the defaults always choose TPM or passphrase boot, while explicit
+  keyslot; the defaults always choose TPM or passphrase as the boot keyslot
+  (which services can't use yet), while explicit
   sets accept any supported kinds that satisfy the rule (for example age
-  key-file + SSH recovery): with `/dev/tpmrm0` it defaults to TPM boot +
-  YubiKey recovery;
-  without it, sealed boot with passphrase boot (init creates the encrypted
+  key-file + SSH recovery): with `/dev/tpmrm0` it defaults to TPM + YubiKey recovery;
+  without it, to passphrase (init creates the encrypted
   scrypt identity file under `secrets/keys/`, never a plaintext unlock key) +
   YubiKey default recovery or explicit SSH/passphrase recovery. `mc init
   github` accepts repeatable `--signer-keyslot KIND[:PATH]`/`--app-keyslot
@@ -89,9 +111,9 @@ No secret ever sits in plaintext on disk or in an environment variable: each ser
   the automated suite uses a test-only fake plugin speaking the real protocol
   (re-exec test binary, never linked into `cmd/mc`) plus fail-closed cases.
   Serve loads the webhook secret and the App's OAuth client id/secret from
-  `app.sops.yaml` at boot and validates `MC_GITHUB_WEB_URL`; missing OAuth
-  secrets fail closed when enrollment is attempted. `appkey.JWTSigner` is the sign-this-JWT seam that the v0.5 KMS keyslot
-  fills, and the signer file holds only the App private key. The signer boot
+  `app.sops.yaml` at boot and validates `MC_GITHUB_WEB_URL`; a missing or
+  empty webhook secret, OAuth client id or OAuth client secret stops the start. `appkey.JWTSigner` is the sign-this-JWT seam, so a key held elsewhere can
+  replace the in-memory one later, and the signer file holds only the App private key. The signer boot
   path is `secrets.LoadIdentityFile` → `sopsage.Load` →
   `appkey.FromPEM`, then clears the PEM copy and destroys the bundle so only
   the signer seam stays in memory; missing `MC_SECRETS_DIR`,
@@ -111,20 +133,17 @@ No secret ever sits in plaintext on disk or in an environment variable: each ser
   App keys and token hashes; its public-key PEM header is the one non-secret
   header the dev stack allows.
 - **What it doesn't stop:** root on a running host, where secrets sit in
-  memory. The self-host risk statement says so.
+  memory. [`product.md`](../product.md) says so under "The threat".
 
-| Unlock method | Boots unattended | Ships |
+| Keyslot | Seals and unlocks in `mc init github` and `mc secrets` | Starts a service |
 | --- | --- | --- |
-| TPM 2.0 (age-plugin-tpm): the key is sealed to this machine, so a copied disk or backup can't open it. Proxmox, AWS (NitroTPM), GCP (Shielded VM) and Azure (Trusted Launch) offer virtual TPMs | yes | v0.1, the default where `/dev/tpmrm0` exists |
-| YubiKey (age-plugin-yubikey, installed by the operator at the pinned allowlist path) | no, needs a touch | v0.1, the default recovery keyslot |
-| Passphrase (age scrypt) | no | v0.1, for sealed boot and as recovery |
-| SSH key (age reads ed25519 and RSA keys natively) | no | v0.1, recovery |
-| Cloud KMS: AWS, GCP, Azure (SOPS native) | yes | v0.3 |
-| OpenBao or Vault transit (SOPS native) | yes | v0.3 |
-| The App key held in KMS; GitHub JWTs signed there, so the key never leaves | yes | v0.5 |
-| Unseal from the browser with the team's WebAuthn keys (PRF extension), with an admin quorum | no | v0.5 |
+| age X25519 key file | yes | yes, unattended |
+| SSH key (age reads ed25519 and RSA keys natively) | yes | no |
+| Passphrase (age scrypt) | yes | no |
+| YubiKey (age-plugin-yubikey, installed by the operator at the pinned allowlist path) | yes, needs a touch | no |
+| TPM 2.0 (age-plugin-tpm, installed the same way): the key is sealed to this machine, so a copied disk or backup can't open it | yes | no |
 
-Keyslot selection, `mc secrets` and strict multi-keyslot SOPS support work today. Real TPM and YubiKey hardware is checked by hand with the release checklist in [`docs/runbooks/secrets.md`](../runbooks/secrets.md).
+Real TPM and YubiKey hardware is checked by hand with the release checklist in [`docs/runbooks/secrets.md`](../runbooks/secrets.md).
 
 ### Packages
 
@@ -132,9 +151,21 @@ Keyslot selection, `mc secrets` and strict multi-keyslot SOPS support work today
 
 ## Not built yet
 
-- Sealed boot and `mc unseal` (#150). Until then a service that can't unlock its file does not start.
+- Services unlocking their secrets from a TPM at start (#288). Until then they need a plaintext age key file on disk.
+- Sealed boot and `mc unseal`, which is how a passphrase, YubiKey or SSH keyslot would open a service (#150). Until then a service that can't unlock its file does not start.
+- A command that creates the worker's secrets file; `mc secrets` only changes existing files.
+- Separate mounts, so each service sees only its own file (#152).
 - Runtime secrets in the UI (#214).
-- KMS and Vault keyslots (v0.3).
+- More unlock methods, in the table below.
+
+| Planned unlock method | Would boot unattended | Planned for |
+| --- | --- | --- |
+| TPM 2.0 at service start, the default where `/dev/tpmrm0` exists. Proxmox, AWS (NitroTPM), GCP (Shielded VM) and Azure (Trusted Launch) offer virtual TPMs | yes | v0.1 |
+| Passphrase, YubiKey or SSH key through sealed boot | no | v0.1 |
+| Cloud KMS: AWS, GCP, Azure (SOPS native) | yes | v0.3 |
+| OpenBao or Vault transit (SOPS native) | yes | v0.3 |
+| The App key held in KMS; GitHub JWTs signed there, so the key never leaves | yes | v0.5 |
+| Unseal from the browser with the team's WebAuthn keys (PRF extension), with an admin quorum | no | v0.5 |
 
 The two designs:
 
@@ -142,5 +173,6 @@ The two designs:
   starts closed, posts no passes and holds every PR until someone runs
   `mc unseal`. Sealed fails closed.
 - **Runtime secrets are write-only.** Model keys and alert URLs entered in the
-  UI are stored in Postgres, encrypted to the age public key of the one service
-  that uses them. The app can write a model key; only the worker can read it.
+  UI will be stored in Postgres, encrypted to the age public key of the one
+  service that uses them. The app will be able to write a model key; only the
+  worker will be able to read it.

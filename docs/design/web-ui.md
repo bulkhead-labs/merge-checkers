@@ -2,7 +2,7 @@
 
 ## Goal
 
-A person can see why a PR is held and sign for it in the browser, and hostile text from a PR can never become markup or a link.
+A person can see why a PR is held and sign for it in the browser, and hostile text from a PR must never become markup or a link.
 
 ## How it works today
 
@@ -89,7 +89,7 @@ and the policy editor error summary stacks.
 ### Routes and shared rules
 
 `web/src/routes.ts` parses `window.location.pathname` and uses
-`history.pushState`/`popstate` for `/sign-in`, `/enroll`,
+`history.pushState`/`popstate` for `/sign-in`, `/create-organization`, `/enroll`,
 `/enroll/github/callback`, `/keys`, the protected `/prs` (PRs list),
 `/policy` (Policy read view) and `/policy/edit` (Policy editor), `/posture` (Posture),
 `/audit` (Audit) and `/holds`, PR detail
@@ -111,8 +111,8 @@ policy/prompt/base URL/posture model text, event envelope/payload text,
 problem details) only as
 React text nodes (no HTML sinks, `eval`, inline styles or scripts, all CSS in
 `web/src/styles.css`); the CSP stays exact `default-src 'self';
-frame-ancestors 'none'`. Invite tokens are read only from the URL fragment,
-validated as 43 base64url characters, kept in memory and `sessionStorage`
+frame-ancestors 'none'`. Invite tokens and setup codes are read only from the URL fragment,
+validated (43 base64url characters, or a 20-character setup code), kept in memory and `sessionStorage`
 across the OAuth redirect, removed from the address bar and never rendered;
 redirected GitHub authorize URLs must be http(s), and API `approve_url`s
 resolve only to same-origin known UI paths with the
@@ -219,7 +219,7 @@ stays browser-free.
   short decision id (the list response has `title` and `passes`, which this
   screen does not show yet, and no updated times);
   Refresh, cursor Load more, loading/empty/error states and stable `prs*`
-  testids are included, with a `PRs` nav link. `listPRs` is called without
+  testids are included, with an `All PRs` nav link. `listPRs` is called without
   status filters via `loadPRsPage`; missing/partial decision fields render
   safely as text. All untrusted strings render as React text nodes only.
 - **Posture screen:** the protected `/posture` UI screen derives posture
@@ -380,8 +380,9 @@ stays browser-free.
 
 ## Not built yet
 
-- Tabs on Pull requests, the Overview and People screens, and the dedicated setup screens (#201, #258, #259, #260, #261).
+- Tabs on Pull requests (#258), the People screen (#276), the Overview screen (#259) and the dedicated setup screens (#274).
+- Plainer Policy, Posture and Audit screens, and an accessibility pass (#261).
 - Drift, host doctor and jurisdiction facts on the Posture screen (#127).
-- Showing model price and limit changes in the policy diff (#254).
+- Showing price, limits and capability of added or removed models in the policy diff (#254).
 - A link from the GitHub check to the gate (#266).
-- Requesting direct attestation in the browser. `web/src/auth/webauthn.ts` always asks for `none`, so a key model on the allowlist that FIDO metadata knows is refused.
+- Requesting direct attestation in the browser. `web/src/auth/webauthn.ts` always asks for `none`, so a key model on the allowlist that FIDO metadata knows is refused (#281).

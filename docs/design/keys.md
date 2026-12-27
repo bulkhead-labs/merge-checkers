@@ -14,10 +14,12 @@ Every release, approval and settings change is a WebAuthn signature over the exa
   dependency); the signer links neither it nor go-webauthn/CBOR. A thin
   TypeScript wrapper runs in the browser. User verification is required (PIN
   or touch); credentials are discoverable, so sign-in needs no username.
-- **The RP ID is the gate's hostname, fixed at init.** Changing it means
-  re-enrolling every key, so init asks once and warns. WebAuthn needs HTTPS:
-  `tailscale serve`, or Caddy with a DNS-01 certificate. The immutable
-  `gate.rp_configured` event records it per org.
+- **The RP ID is the gate's hostname, fixed at init.** `mc init keys --rp-id HOST --origin URL` sets it, without asking
+  or warning, and it can't be changed afterwards: keys are bound to it, so a
+  new hostname would mean enrolling every key again. WebAuthn needs HTTPS
+  except on `localhost`, so the operator puts something like `tailscale serve`
+  or Caddy with a DNS-01 certificate in front; neither is shipped. The
+  immutable `gate.rp_configured` event records it per org.
 - **Key facts:** the RP ID/origin, people, credentials, revocation, accepted
   assertions, counter regressions and sessions are app-written events specified
   in [`docs/spec/key-events.md`](../spec/key-events.md). `credential.enrolled`
@@ -31,7 +33,8 @@ Every release, approval and settings change is a WebAuthn signature over the exa
 - **Hardware key or passkey is read from the authenticator, not trusted.**
   Synced passkeys set the backup-eligible flag; hardware keys don't. "Hardware
   keys only" requires the flag off, plus an optional allowlist of key models
-  (AAGUIDs) checked against FIDO MDS3read offline from the operator-configured `MC_MDS3_METADATA` path; no FIDO metadata is committed to the repo.
+  (AAGUIDs) checked against FIDO MDS3 read offline from the operator-configured `MC_MDS3_METADATA` path; no FIDO metadata is committed to the repo. With an allowlist set, browser enrollment refuses
+  listed models that are in the metadata; see [enrollment](enrollment.md).
 
 ### Events and projections
 
@@ -125,8 +128,8 @@ Every release, approval and settings change is a WebAuthn signature over the exa
   hardware-key policies can both be exercised. Assertions keep 37-byte
   authenticator data with UP+UV and no AT/ED/extension data, matching the
   verifier contract; the signature counter starts at 1 after registration and
-  increments on every assertion. Nothing bypasses keys; a real YubiKey is
-  tested by hand before each release. The browser tests drive the real
+  increments on every assertion. Nothing bypasses keys; trying a real YubiKey by
+  hand is part of the release checklist, and no automated test covers it. The browser tests drive the real
   React UI and Chrome virtual authenticator end to end: bootstrap invite
   enrollment, discoverable sign-in, Holds/PR detail diff+findings, release
   confirmation and proposal approval; hardware (`defaultBackupEligibility`/
@@ -152,10 +155,12 @@ Every release, approval and settings change is a WebAuthn signature over the exa
 
 ### Packages
 
+- `internal/keys/`: the people, credential, session and relying-party events: drafts, preconditions, writers and projections
 - `internal/webauthn/`: stdlib-only assertion verifier shared by app and signer; webauthntest/ software authenticator, tests only, never linked by cmd/mc
 
 ## Not built yet
 
+- A warning in `mc init keys` that the RP ID can't be changed without enrolling every key again.
 - Checking policy approvals in the signer (v0.3).
 - A guard that stops a revoke or policy change from leaving too few keys, and `mc keys recover` for a team that lost them (#198).
 - Algorithms other than ES256, and assertions that carry extension data (after v0.1).

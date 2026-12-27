@@ -6,27 +6,28 @@ Teams pick the models that judge their code. OpenAI-compatible is the main path,
 
 ## How it works today
 
-- **OpenAI-compatible covers** DeepSeek, GLM, Qwen, Kimi, gpt-oss, Llama,
+- **The OpenAI-compatible adapter is written for** DeepSeek, GLM, Qwen, Kimi, gpt-oss, Llama,
   Mistral and any other open-weight model, on its maker's API, on an aggregator
   (OpenRouter, Together, Fireworks, DeepInfra, Groq), or self-hosted (vLLM,
-  SGLang, Ollama, llama.cpp, LM Studio).
+    SGLang, Ollama, llama.cpp, LM Studio). Only two models have been run live
+  (see Tests below); the rest is by protocol, not tested.
 - **Anthropic** through the official Go SDK, with structured outputs
-  (`output_config.format`) and refusal handling. Bedrock and Vertex adapters
-  come in v0.4.
+  (`output_config.format`) and refusal handling.
 - **No tools for the model.** It sees the diff, the changed files at the base
   commit, and the PR text, marked untrusted inside delimiters with a random
   tag. An injection can at worst flip that one verdict.
 
 ### Capability profiles
 
-Each endpoint has a profile, built by `mc models probe` when it is added and
-stored with the config.
+Each endpoint in the policy has a capability profile. `mc models probe` tests an
+endpoint and writes a profile file; a person copies its values into the policy.
+Nothing runs the probe automatically or checks the policy against it.
 
 | Capability | How it's handled |
 | --- | --- |
 | Structured output | Tier 1: a JSON schema the server enforces (vLLM, SGLang guided decoding, some hosts). Tier 2: JSON mode, validated by us; DeepSeek and Z.ai document JSON mode on their own APIs. Tier 3: plain text, extracted and validated. Invalid output gets one repair retry, then it is an error |
 | Reasoning output | `<think>` blocks and `reasoning_content` stripped before parsing, kept in the stored record |
-| Context and output limits | diff cap per model; a diff over the cap, binaries or vendored code mean waiting, never a pass. Ingest records `pr.input.readable=false` with sorted closed-set reasons (oversized/unavailable/binary diffs, missing merge base, oversized/over-budget/binary base files, incomplete file list/symlink walk), and later model checks wait on it |
+| Context and output limits | an input cap per check (`max_input_bytes`) plus fixed ingest limits; a diff over a cap or a binary file means waiting, never a pass. Vendored code gets no special treatment. Ingest records `pr.input.readable=false` with sorted closed-set reasons (oversized/unavailable/binary diffs, missing merge base, oversized/over-budget/binary base files, incomplete file list/symlink walk), and later model checks wait on it |
 | Refusals | a refusal is an error, which holds; a security prompt over real malware can trip a provider's classifier. Anthropic's server-side fallback can be turned on per check, recording which model answered |
 
 - **Outcomes:** a schema-valid verdict counts; a timeout or provider fault gets
@@ -39,7 +40,8 @@ stored with the config.
   per check.
 - **Self-hosted inference on the team's network** is allowed over HTTPS,
   including private RFC1918 addresses.
-- **Model keys** live only in the worker. Each check has a spending cap, and
+- **Model keys** are read only by the worker, and by `mc eval` and
+  `mc models probe` when a person runs them. Each check has a spending cap, and
   runs are rate-limited per PR.
 - **Tests:** a fake OpenAI-compatible server feeds scripted verdicts, broken
   JSON, think tags and timeouts into the offline loops; two open-weight models held the 12 seeded cases on capped live runs, and the evidence is committed (see [`evals.md`](evals.md)).
@@ -189,6 +191,7 @@ stored with the config.
 
 ### Packages
 
+- `internal/llmcheck/`: the untrusted prompt envelope, the strict `verdict-v1` decoder and the `llm-run-output-v1` record
 - `internal/models/`: worker/CLI-only model seam: Client/Adapter interfaces, OpenAI-compatible and Anthropic adapters, shared safe transport (1 MiB response cap, https/loopback URL validation with link-local/metadata refusal, origin pinned to base_url scheme/host/port, no redirects/env proxy, TLS 1.2+), KeySource(name, base_url)/Secret redaction and HostBoundKeySource key-to-host binding (`<key_name>_hosts`, `model_host_not_allowed`), reasoning/JSON extraction, integer CostMicros helper, capability probe and strict model-profile-v1, strictjson/ helper and fakemodel/ scripted OpenAI-compatible/Anthropic test server; no secrets or env reads
 
 ## Not built yet
@@ -197,3 +200,6 @@ stored with the config.
 - The egress allowlist for model hosts, including models on the team's own network (#151).
 - Model hosts are bound by host, not path.
 - Managed-tier default models.
+- Bedrock and Vertex adapters (v0.4).
+- Recognizing vendored code as input a model can't judge, as `product.md` describes.
+- Probing an endpoint when it is added to the policy.

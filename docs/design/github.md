@@ -2,20 +2,19 @@
 
 ## Goal
 
-Each team gets its own GitHub App and one required check per protected branch, so only that team's signer can satisfy it.
+Each team should have its own GitHub App and one required check per protected branch, so only that team's signer can satisfy it.
 
 ## How it works today
 
 Each team gets its own GitHub App and one required check per protected branch
 (`merge-checkers/<branch>`); daily development runs against `ghfake`, a local fake of GitHub.
 
-- **`mc init` runs the manifest flow.** The App's private key goes straight
+- **`mc init github` runs the manifest flow.** The App's private key goes straight
   into the signer's encrypted secrets file and never touches the database. The
   admin token used at install isn't kept.
 - **Permissions:** checks write, pull requests write, contents read, members
-  read, administration read, organization administration read, organization
-  rulesets read, and merge queues read if `merge_group` events need it (to
-  confirm in GitHub's docs). Nothing else. GitHub's UI calls the
+  read, administration read, organization administration read and organization
+  rulesets read. Nothing else. GitHub's UI calls the
   `organization_rulesets` permission **Rulesets** under **Organization
   permissions**. Existing Apps created before organization rulesets read was
   added must add that read-only permission and approve the updated
@@ -36,7 +35,7 @@ Each team gets its own GitHub App and one required check per protected branch
   permission outside the request fails closed. The package also has `GetPull`, `ListPullFiles`/`ListPullCommits`/`ListReviews` (pages of 100),
   `CompareMeta` (merge base) and `CompareDiff`, `GetCommit`, `GetTree`,
   `GetBlob`, and conditional `ListOpenPulls` (`If-None-Match`, 304 is not an
-  error). `ListMergedPulls` serves backtest import: closed PRs read
+  error). `ListMergedPulls` is ready for backtests but nothing calls it yet: closed PRs read
   with `sort=updated&direction=desc`, merged PRs into the given default branch
   kept newest merge first (up to 500), one entry per PR number with unique
   PRs counted for the cutoff/limit, at most 10 same-base Link pages, and a
@@ -108,5 +107,6 @@ Each team gets its own GitHub App and one required check per protected branch
 ## Not built yet
 
 - A run against live GitHub, including the real check-name rules: case, length, `%` and `/` (#127, #131).
-- Merge queue: a `merge_group` event should get a decision on the merged result, where the plan has it.
+- Merge queue: a `merge_group` event should get a decision on the merged result, where the plan has it. That may need the merge queues read permission; GitHub's docs still have to confirm it.
+- Backtests, which will use `ListMergedPulls` (#200).
 - PRs from forks (#196).

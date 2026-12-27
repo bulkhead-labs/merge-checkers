@@ -2,7 +2,7 @@
 
 ## Goal
 
-Every action is tied to a known person or token with one named permission, and anything unknown is refused.
+Every action should be tied to a known person or token with one named permission, and anything unknown refused.
 
 ## How it works today
 
@@ -56,8 +56,8 @@ Every action is tied to a known person or token with one named permission, and a
   `revalidate` take a permission instead of a scope; `createProposal` picks
   the permission from the action type; and one shared
   `api.Service.RequirePermission` (transaction-scoped `requirePermission`)
-  checks both tokens and sessions for the API, MCP and future backtest/settings
-  callers. The full operation × role × credential HTTP/MCP access matrix is
+  checks both tokens and sessions for the API and MCP. Backtests have permissions
+  reserved here, but no operation or handler yet. The full operation × role × credential HTTP/MCP access matrix is
   pinned by `internal/api/httpapi/s231_test.go`.
 
 ### Sign-in and sessions
@@ -112,7 +112,8 @@ Every action is tied to a known person or token with one named permission, and a
 
 - Different rights for the seven roles, changing or removing a person's roles, and roles limited in time or to some repositories (#231, #236).
 - Tokens tied to people, and a separate App for sign-in (#231).
-- The People screen and self-service later keys (#201).
+- The People screen (#276) and self-service later keys (#201).
+- Backtest operations behind the reserved permissions (#200).
 - Signing a person's numeric GitHub id. Today approvals name the login, so a renamed account's old login could be linked by whoever takes it (#263).
 - A faster duplicate check when adding a person (#273).
 - OIDC SSO (v0.3).

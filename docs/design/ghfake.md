@@ -21,7 +21,7 @@ disk.
   `apps/delete-token`); the manifest flow (requires `url`, stores
   it as the App's `external_url`, makes webhook, events and callbacks
   optional, and returns a null `webhook_secret` with no hook config when there
-  is no webhook); orgs, teams, members, repos and org App installation
+  is no webhook); orgs with owners and members, repos and org App installation
   listing (`orgs/list-app-installations`, organization administration read
   for installation tokens and org owner only for user tokens, Link-paged;
   organizations carry a `free`/`team`/`enterprise`
@@ -46,8 +46,7 @@ disk.
   organization-administration write or organization-rulesets write, so doctor
   tests the unknown path);
   legacy branch protection GET (seeded via `SetBranchProtection`, PUT/DELETE
-  remain 501); effective branch rules with ruleset source/id metadata; the
-  Actions settings doctor reads; HMAC-signed webhooks whose `sender` is a
+  remain 501); effective branch rules with ruleset source/id metadata; HMAC-signed webhooks whose `sender` is a
   GitHub-shaped user object (`login`, `id`, `node_id`, `type`) for the acting
   account (not the PR author or commit identity) and whose push bodies carry
   `pusher` (`name`, `email`) plus `created`/`deleted`/`forced`, with
@@ -86,6 +85,9 @@ disk.
   primary rate limit refuses with 403 `API rate limit exceeded` plus rate
   headers (a 304 still costs nothing; tests stage buckets through the
   in-process `SetRateLimit`).
+- **Answers 501:** team and member listing, Actions settings, organization
+  hooks, check suites, writing file contents, webhook deliveries, single reviews
+  and changing branch protection.
 - **OAuth strictness:** authorize requires `state` (echoed byte for byte),
   PKCE `S256` and an exact registered `redirect_uri`; a mismatch is an error
   page, never a redirect. The token step rechecks the client secret, redirect
@@ -94,8 +96,7 @@ disk.
    on check-run routes under GitHub's rule: the App's own
   permission, the person's repo access and an active App installation covering
   the repo must all allow it, and a check run created this way belongs to that
-  App (a writer's gate-App login can post `merge-checkers: success`, so test E5
-  proves something). Classic user tokens still cannot use check-run routes,
+  App (so a writer signed in through the gate's own App can post a passing `merge-checkers` check, as on GitHub). Classic user tokens still cannot use check-run routes,
   and every other route stays refused for App user logins — the fake is
   stricter than GitHub there because no product flow needs a user login for
   them. The persona picker signs in as any fake user, remembers the browser's
@@ -103,7 +104,7 @@ disk.
   `prompt=select_account` is sent (a later wrong-account retry must ask for
   the picker). Device flow is off by default (`POST /login/device/code`
   returns `device_flow_disabled`); a fake-only control switches it on per App
-  (`PUT /_ghfake/v1/apps/{id}/device-flow`) for doctor tests, and enabled calls
+  (`PUT /_ghfake/v1/apps/{id}/device-flow`) for tests, and enabled calls
   return a short-lived fake code the caller discards. Codes and pending
   sign-ins are memory-only, and only the client-secret hash, callback URLs and
   non-secret device-flow flag are persisted. The picker page's CSP allows
@@ -182,7 +183,7 @@ disk.
   so the client the gate uses reads every response. Multi-person scenarios run on ghfake only, since the test org has no persona accounts.
 
 - **Ships to users:** `mc demo` runs the whole gate against ghfake, so anyone
-  can try it in two minutes with no GitHub App (see
+  with a Linux checkout, Go and git can try it in two minutes with no GitHub App (see
   [`mc demo`](playground.md#mc-demo)). `mc play` (see
   [`mc play`](playground.md#mc-play)) seeds a local `local/app` ghfake world through the
   control API and real git pushes so the embedded React UI can be clicked

@@ -2,7 +2,7 @@
 
 ## Goal
 
-A held PR is released for one exact commit by the people the policy names, with their keys, on a screen that shows what they sign.
+A held PR should be released for one exact commit by the people the policy names, with their keys, on a screen that shows what they sign.
 
 ## How it works today
 
@@ -35,12 +35,21 @@ A held PR is released for one exact commit by the people the policy names, with 
   fresh requests, approvals or combine for the same decision. Quorum
   counts distinct people from the engine result for the exact action (two
   keys of one person count once); a new push, moved base or new policy gives a
-  fresh decision and old requests report `superseded`. `api_idempotency`
+  fresh decision and old requests report `superseded`. Once a pass is recorded,
+  a new release request is refused, so if the signer no longer honours that
+  release (for example it expired before settling), the PR stays held on GitHub
+  while the gate shows it as released, until a new push, base or policy. `api_idempotency`
   records optional `Idempotency-Key` replays/conflicts for create and approve
   without adding events.
 - **Release requests and transient idempotency (migrations `00017_release_requests.sql` and `00024_base_ref.sql`):** `release_requests(org_id, release_request_id, decision_id, repo, pr, head_sha, base_sha, base_ref, policy_hash, nonce, expires, created_seq, created_at)` is the rebuildable projection of the app-only `release.requested` fact, written in the same transaction and rebuilt byte for byte by `events.Replay`; `mc_app` has SELECT/INSERT and `mc_signer` has SELECT only. `api_idempotency(org_id, operation, idempotency_key, request_hash, resource_id, created_at)` is a named non-projection operational exception, like `blobs` and enrollment invites: it records optional `Idempotency-Key` replays and conflicts for release request create/approve, `mc_app` has SELECT/INSERT only, no role gets UPDATE or DELETE, and `mc_signer` gets nothing.
 
+### Packages
+
+- `internal/release/`: release requests, and the approval check the app and the signer share
+
 ## Not built yet
+
+- Showing a release the signer no longer honours as held again, and letting people release it again (#192, #286).
 
 - Counting pushers as initiators (#196).
 - A minimum wait before a privileged change can be released (#197).

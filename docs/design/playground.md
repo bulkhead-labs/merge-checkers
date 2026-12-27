@@ -2,7 +2,7 @@
 
 ## Goal
 
-Anyone can watch the gate hold and release a PR in a few minutes, with no GitHub App, no account and no bypass.
+Anyone should be able to watch the gate hold and release a PR in a few minutes, with no GitHub App, no account and no bypass.
 
 ## How it works today
 
@@ -229,4 +229,6 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
 
 ## Not built yet
 
-- Running `mc demo` outside a checkout. It needs the system `git`, which a distroless image would not have (#152).
+- `mc play` following the person through the whole journey, with a full browser test (#260).
+
+- Running `mc demo` or `mc play` outside a Linux checkout. It needs the system `git`, which a distroless image would not have (#152).

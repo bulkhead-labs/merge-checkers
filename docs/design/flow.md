@@ -49,7 +49,7 @@ One pass takes a PR from ingest through one run per check to a combined decision
     over the snapshot and `kind: "llm"` checks to the injected
     `checks.ModelRunner` (`internal/checks/modelcheck` wired in `mc worker`)
     after verifying the input manifest/blobs through shared
-    `internal/checks/modelinput` (also reused by backtest) and enforcing
+    `internal/checks/modelinput` and enforcing
     rate/spend caps,
     stores the raw output blob and appends `run.recorded` and
     `verdict.recorded` (kind `pass`, `deny`, `grey` or `error`; `at` is the
@@ -84,7 +84,7 @@ One pass takes a PR from ingest through one run per check to a combined decision
     record.
   - **`settle`** sends the signer only the eight `SettleTarget` identifiers
     from the decision row (including `base_ref`; the `passes` discriminator
-    and combine trigger never cross that boundary); 200, 404 and 409 are
+    and combine trigger never cross that boundary); 200, 400, 404 and 409 are
     terminal, while network errors and 5xx retry with the bounded exponential
     schedule up to 20 attempts.
     The signer reloads verified facts, recomputes with the shared release
@@ -121,10 +121,12 @@ One pass takes a PR from ingest through one run per check to a combined decision
     own 10-second budget inside the sweep job's 1-minute timeout so a slow
     phase cannot starve later phases. A phase that exhausts its budget returns
     an error that joins any row errors already collected, so the sweep job
-    reports/logs it instead of failing silently, and later phases still run;
+    fails instead of hiding it, and later phases still run. The error is stored
+    only on the job row (`river_job.errors`): River's own logger is off, so
+    nothing reaches the service log;
     the next sweep restarts that phase from the beginning and re-scans the
     candidates (already-recovered work is skipped by idempotency), so a
-    persistently slow phase is visible on every sweep. Candidate queries are
+    persistently slow phase leaves an error on every sweep. Candidate queries are
     keyset-paged in 100-row batches (batching bounds rows per query, while the
     phase budget bounds elapsed work); each decision is locked and re-checked
     in its own transaction, errors are joined so one failure does not stop
@@ -170,8 +172,8 @@ One pass takes a PR from ingest through one run per check to a combined decision
       shows the recorded `passes` can no longer be produced (for example the
       release approvals that flipped it to pass have all expired or been
       superseded by an action that no longer reaches quorum, so the signer
-      would answer held again), until a fresh approval triggers combine or a
-      new push/policy changes the key, instead of re-enqueueing a terminal
+      would answer held again), until a new push, base or policy changes the
+      key (a new release request is refused once the pass is recorded), instead of re-enqueueing a terminal
       no-op every minute. When a cross-policy later settlement does exist,
       settle is enqueued even if the recorded `passes` can no longer be
       produced, so the current policy's held result replaces the other
@@ -192,7 +194,9 @@ One pass takes a PR from ingest through one run per check to a combined decision
     milliseconds) and `RescueStuckJobsAfter` to 2 minutes, above `JobTimeout`
     and well below `RunDeadline`, so a job left `running` by a mid-job SIGKILL
     is rescued and retried after about 2.5 minutes (rescue horizon plus River's
-    30-second rescuer interval) instead of River's one-hour default. Only
+    30-second rescuer interval) instead of River's one-hour default. A killed
+    `check.run` takes longer, about 7.5 minutes, because it is rescued only
+    after 7 minutes. Only
     serve participates in River leader election: `mc worker` sets
     `queue.Config.LeaderElectionDisabled` and owns no periodic jobs, so
     serve alone is leader and the periodic jobs (`runs.sweep` recovery sweep,
@@ -246,6 +250,7 @@ One pass takes a PR from ingest through one run per check to a combined decision
 
 ## Not built yet
 
-- Faster recovery after a killed worker. The times above are River's settings; the measured recovery is slower (#221).
+- Follow-ups on recovery after a killed worker, including a rule check waiting as long as a model check (#221).
+- A way to release a PR again when its recorded release expired or stopped counting before it settled (#192, #286).
 - Rolling a policy back onto a decision that never finished records `run_lost` at once (#223).
-- Better logging of sweep errors (#192).
+- Sweep errors in the service log (#192).

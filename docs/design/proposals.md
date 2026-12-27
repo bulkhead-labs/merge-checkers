@@ -2,7 +2,7 @@
 
 ## Goal
 
-Policy, people and keys change only through a proposal that admins read in plain language and sign.
+Policy, people and keys should change only through a proposal that admins read in plain language and sign.
 
 ## How it works today
 
@@ -204,16 +204,18 @@ Policy, people and keys change only through a proposal that admins read in plain
   behind a new check. The diff never changes `display`, the digest or the signed action, and the signer does not read it. MCP `propose_change` returns
   the same fields and its small fallback keeps `effect` and omits
   `policy_diff`.
-- A field the diff doesn't know counts as loosening. Rounding also goes towards loosening, so the diff may warn too often but never misses a loosening.
+- A field the diff doesn't know counts as loosening. Rounding also goes towards loosening, so the diff is built to warn too often rather than too rarely. Known gaps: price, limits and capability of an added or removed model endpoint are not shown, and a few invisible characters get no warning.
 - If stored `class_paths` are invalid, every PR counts as privileged.
 - Checks are compared by id, and the diff looks at which rules still cover each path.
 
 ### Packages
 
-- `internal/policydiff/`: pure policy diff and loosening classifier (used by the proposal API and UI): deterministic bounded change records (path/area/summary/before/after/before_bytes/after_bytes/truncated/effect/egress), conservative verdict-set comparison for checks/weights/thresholds/modes, models and destination egress, release, governance (admins/quorum/delays), repos, class_paths (symmetrical pathrule prefix matching, privileged always wins over sensitive, one segment-keyed trie of both policies' class_paths deriving node and generic-descendant transitions closed under component-wise max for multi-file PRs, invalid stored class_paths treated as privileged for every PR, literal `**/name` prefixes compared conservatively) and rule coverage (engine.Check.Rule read directly; per-check protected-path coverage from the rule classes' class_paths compared with loss as loosening, legacy ci-workflow-edits fallback to `.github/workflows`), unknown-field fail-closed keyed by check id with a reflection rule test, Version 1 for proposal API/UI/alerts/delay; imports only engine, pathrule and stdlib, no I/O/clock/randomness
+- `internal/proposals/`: proposal actions, facts, approval rules, applying and the periodic sweep
+- `internal/policydiff/`: pure policy diff and loosening classifier (used by the proposal API and UI): deterministic bounded change records (path/area/summary/before/after/before_bytes/after_bytes/truncated/effect/egress), conservative verdict-set comparison for checks/weights/thresholds/modes, models and destination egress, release, governance (admins/quorum/delays), repos, class_paths (symmetrical pathrule prefix matching, privileged always wins over sensitive, one segment-keyed trie of both policies' class_paths deriving node and generic-descendant transitions closed under component-wise max for multi-file PRs, invalid stored class_paths treated as privileged for every PR, literal `**/name` prefixes compared conservatively) and rule coverage (engine.Check.Rule read directly; per-check protected-path coverage from the rule classes' class_paths compared with loss as loosening, legacy ci-workflow-edits fallback to `.github/workflows`), unknown-field fail-closed keyed by check id with a reflection rule test, Version 1, used by the proposal API and UI; imports only engine, pathrule and stdlib, no I/O/clock/randomness
 
 ## Not built yet
 
 - An optional waiting period for changes that loosen the gate, and cancelling a proposal (#240).
 - Telling every admin about a proposal (#168).
-- Model price and limit changes in the diff (#254).
+- Price, limits and capability of added or removed model endpoints in the diff, and warnings for the remaining invisible characters (#254).
+- The signer checking proposal approvals (v0.3).

@@ -2,19 +2,19 @@
 
 ## Goal
 
-`mc doctor` shows, with evidence and an exact fix, every way the gate could be skipped, and says "unknown" when it can't look.
+`mc doctor` should show, with evidence and an exact fix, every way the gate could be skipped, and say "unknown" when it can't look. Today it covers the probes listed below.
 
 ## How it works today
 
-- **A catalogue of probes.** Each has an id (`MC-D-014`), a scope (org, team,
-  repo), a severity, the evidence, what was expected, and the fix as an exact
-  `gh api` call or UI path.
+- **A catalogue of probes.** Each has an id (`MC-D-014`), a scope (`org` or
+  `repo`), a severity, the evidence, what was expected, and the fix as one
+  short instruction, usually "run `mc enforce`" or a GitHub settings path.
 - **Output:** versioned JSON, with Markdown rendered from it. `--format agent`
   adds a preamble telling an agent what it may fix and what must go to a
-  person, such as bypass lists and the org's plan. An agent never acts on a
-  person-only fix.
-- **Advisory review:** `mc init`'s advisory review is these protection probes,
-  run once at install.
+  person, such as bypass lists and the org's plan. The preamble is an
+  instruction to the agent; nothing enforces it.
+- **Advisory review:** `mc init github`'s advisory review is these protection
+  probes, run once at install.
 - **Never a false OK:** a probe without the permission to look reports
   unknown.
 - **Report (`mc-doctor-report-v1`):** `internal/doctor` owns the core
@@ -86,7 +86,7 @@
   one-line plain text with no links or HTML from untrusted data, there are no
   timestamps (byte-identical for identical input), and unknown findings are
   shown. `mc doctor --format markdown|json|agent` keeps Markdown as the default; other `--format` values exit 2; the report exits 0 only when every finding is `ok`, 1 otherwise.
-- `mc doctor --host` checks the mirror's configuration, its egress policy, reachability and its bucket.
+- `mc doctor --host` checks the mirror's configuration, that its endpoint is HTTPS and doesn't resolve to a forbidden address (the `EGRESS` finding), that it can be reached, and its bucket. It does not check any network egress rule.
 
 ### Packages
 
@@ -94,7 +94,8 @@
 
 ## Not built yet
 
-- Probes for two-factor sign-in, admins and org owners, outside collaborators, deploy keys and other Apps with write access, Actions token defaults, "Actions may create and approve PRs", workflow-run approval for forks and protected environments.
+- Probes for approval of the most recent push and stale approvals, two-factor sign-in, admins and org owners, outside collaborators, deploy keys and other Apps with write access, Actions token defaults, "Actions may create and approve PRs", workflow-run approval for forks and protected environments.
+- Fixes as exact `gh api` calls, and a team scope.
 - `mc doctor --host` checks for the network self-test, gVisor and secrets in environment variables (#151, #152).
 - Recorded responses from the test organization, refreshed nightly (#131, #153).
 - Doctor on a timer (#165).

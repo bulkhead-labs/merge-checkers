@@ -2,27 +2,31 @@
 
 ## Goal
 
-A team starts in read-only advisory mode, sees what is unprotected, and turns the gate on with commands a person runs. The gate never needs an admin token to work.
+A team starts in read-only advisory mode, sees what is unprotected, and turns the gate on with commands a person runs. The gate should never need an admin token to work.
 
 ## How it works today
 
 ### Advisory mode
 
-- **Advisory mode, then enforce.** Advisory mode is read-only: `mc init` runs
-  doctor's protection probes over the protected-branch set (proposed from the
-  default branch plus every branch that already has a ruleset or branch
-  protection, and confirmed by the person) and reports each hole with its fix,
-  writing no ruleset and no branch protection. The App's existing read
+- **Advisory mode, then enforce.** Advisory mode is read-only: `mc init github`
+  runs doctor's protection probes on each repository and reports each hole with
+  its fix, writing no ruleset and no branch protection. It covers the default
+  branch, every concrete branch named in an existing ruleset, and any
+  `--branch` value. It doesn't ask anyone to confirm that list, and it doesn't
+  find branches that only have classic branch protection; name those with
+  `--branch`. The App's existing read
   permissions are enough, and it doesn't use GitHub's Enterprise-only
-  "Evaluate" status. A repo's mode is observed from GitHub, not stored: a repo
-  is enforced once the gate sees its required ruleset in place (check
-  required, pinned to the App, empty bypass list), and advisory again if that
-  ruleset is deleted. `mc enforce` generates the exact `gh api` commands and
-  holds no admin token.
+  "Evaluate" status. Advisory or enforced is not a stored setting. A repo
+  is enforced when its required ruleset is in place on GitHub (check
+  required, pinned to the App, empty bypass list), and back to advisory if that
+  ruleset is deleted. The gate doesn't track this itself or show it in the UI;
+  `mc doctor` and `mc enforce` report it when someone runs them. `mc enforce`
+  generates the exact `gh api` commands and holds no admin token.
 - **Ruleset scope follows the plan.** `mc enforce` writes the commands for
   org rulesets where the plan has them (Team, Enterprise) and for per-repo
   rulesets otherwise. A private repo in an org on the Free plan has no
-  rulesets, so it can't be gated; `mc init` lists such repos up front. Plan
+  rulesets, so it can't be gated; `mc init github` reports each one as
+  `MC-D-011` in its advisory review. Plan
   limits are in [`product.md`](../product.md#github-setup). `mc doctor` reads
   repo-scoped rulesets with `includes_parents=true` and effective branch rules
   using the doctor-purpose read token, reports `unknown` for org-sourced
@@ -42,7 +46,9 @@ A team starts in read-only advisory mode, sees what is unprotected, and turns th
   from `encoding/json` with validated and quoted path segments (`.`/`..` and
   bad owner/repo/branch rejected, plus a shell-safe quoted heredoc and no
   tokens in output). Ruleset names in labels are `%q`-quoted, so a line break
-  in a name cannot inject a fake `gh api` command into the printed text. Each
+  in a ruleset name cannot inject a fake `gh api` command into the printed text.
+  Known gap: other gate check names from an existing ruleset are printed
+  unquoted in the drift text, so read the commands before running them. Each
   protected branch gets one ruleset whose name and
   required check are both `checkname.ContextFor(branch)`, with
   `conditions.ref_name.include` exactly `["refs/heads/<branch>"]` and
@@ -53,7 +59,9 @@ A team starts in read-only advisory mode, sees what is unprotected, and turns th
   (Enterprise `evaluate` is never generated), `target` is `branch`, and every
   body adds `deletion` and `non_fast_forward`. Protected branches are the
   repository default branch, concrete `refs/heads/...` branches discovered
-  from existing rulesets and explicit `--branch` values. In org scope,
+  from existing rulesets and explicit `--branch` values. In repo scope a
+  shared org ruleset can name a branch the repository doesn't have, and
+  `mc enforce` still asks for a ruleset on it. In org scope,
   repositories are grouped by branch name and each branch's org ruleset
   targets those explicit repository names in `conditions.repository_name.include`
   (existing targets are kept as a union on update); a repo ruleset uses
@@ -110,11 +118,13 @@ A team starts in read-only advisory mode, sees what is unprotected, and turns th
   observed org plan (`team`/`enterprise` -> org, `free` -> repo), else
   per-repo fallback. The optional `--hint FILE` (bounded 64 KiB, strict
   JSON: `app_id`, `slug`, `plan`, `ruleset_scope`, `repos`, with non-negative
-  `app_id` up to 2^53-1 and at most 1000 valid org repos) stands in for
-  `mc init github`'s future non-secret `github-app.json`; because the doctor
+  `app_id` up to 2^53-1 and at most 1000 valid org repos) is the
+  non-secret `github-app.json` that `mc init github` writes, or a file in the
+  same form; because the doctor
   token is repository-scoped and cannot list organization repositories, `all`
-  uses the hint's `repos` list (a refreshed init hint includes new repos) and
-  fails closed without it. Org ruleset inventory is read with `GET
+  uses the hint's `repos` list and fails closed without it. Add a new repository
+  to that file by hand: `mc init github` won't run again over existing secrets
+  files. Org ruleset inventory is read with `GET
   /orgs/{org}/rulesets` when the read token can see it and otherwise only
   through repositories the ruleset already targets; the org list/detail routes
   require `organization_rulesets: read` (or `organization_administration:
@@ -159,9 +169,9 @@ A team starts in read-only advisory mode, sees what is unprotected, and turns th
   are TPM or passphrase; explicit sets may pair any supported kinds), and
   pre-validates non-interactive keyslot files/plugin availability/known
   duplicate recipients before the manifest flow (passphrase prompts and the
-  final duplicate check stay after conversion). It picks default TPM boot +
-  YubiKey recovery or sealed passphrase boot + YubiKey recovery from the
-  `/dev/tpmrm0` probe. It starts a `127.0.0.1:0` loopback server
+  final duplicate check stay after conversion). Without keyslot flags it picks TPM + YubiKey
+  or passphrase + YubiKey from the `/dev/tpmrm0` probe, but the services can't
+  open files sealed only to those yet; see [secrets](secrets.md). It starts a `127.0.0.1:0` loopback server
   whose form page POSTs the exact product manifest to
   `{web}/organizations/{org}/settings/apps/new?state=...`: name
   `Merge Checkers`, `url=<origin>` (GitHub's required homepage field),
@@ -235,6 +245,10 @@ A team starts in read-only advisory mode, sees what is unprotected, and turns th
 - `internal/enforce/`: pure `mc enforce` planner: facts in, deterministic `gh api` POST/PUT ruleset commands, findings and person-only findings out; no I/O, no tokens, no admin path, no evaluation enforcement
 
 ## Not built yet
+
+- Proposing every branch that has classic branch protection, and asking the person to confirm the protected branches.
+- Quoting every GitHub-supplied name `mc enforce` prints, and skipping branches that don't exist (#283).
+- Treating an omitted `do_not_enforce_on_create` as false. If GitHub leaves it out of its answers, `mc enforce` asks for the same change on every run (#214).
 
 - One `mc init` wizard that covers keyslots, the App and the first key. Today `mc init keys` and `mc init github` are separate commands (#150).
 - `mc init` from the published image with `docker compose run` (#152).

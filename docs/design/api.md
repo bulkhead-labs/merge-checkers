@@ -2,13 +2,13 @@
 
 ## Goal
 
-The API is the product: the UI, the CLI and the MCP server are all its clients, and agents can do everything except the act that needs a key.
+The API is the product: the UI, the CLI and the MCP server should all be its clients, and agents should be able to do everything except the act that needs a key.
 
 ## How it works today
 
 - **REST under `/v1`**, defined by the OpenAPI spec. Errors are problem+json
-  with stable codes an agent can act on; writes take idempotency keys; lists
-  page by cursor.
+  with stable codes an agent can act on; the main writes take idempotency keys; the PR
+  and proposal lists page by cursor.
 - **Live updates:** `GET /v1/events?after=<seq>` streams the event log over
   SSE.
 - **Two credentials.** A browser session, created by a WebAuthn sign-in.
@@ -16,7 +16,9 @@ The API is the product: the UI, the CLI and the MCP server are all its clients, 
   token can release, approve, enroll a key or change a setting.
 - **Two phases for anything that needs keys.** A call creates a proposal or a
   release request and returns the exact text to be signed and an
-  `approve_url`. A person opens it, reads, and touches their key.
+  `approve_url`. A person opens it, reads, and touches their key. Setup
+  is the exception: `mc init`, `mc token` and `mc enforce` work on the host, not
+  through the API.
 - **One door, tested.** MCP tools call the same service layer as the API
   handlers. A test fails if any tool lacks a matching API operation or skips
   its authorization check.
@@ -31,7 +33,10 @@ The API is the product: the UI, the CLI and the MCP server are all its clients, 
   WebAuthn assertion over the server-computed digest; per-operation
   `x-mc-error-codes` over an extended `Problem.code` enum adding `forbidden`,
   `invalid_state`, `conflict` and `not_implemented`; optional
-  `Idempotency-Key` on every non-GET operation. `internal/api.LookupOperation`
+  `Idempotency-Key` on every non-GET operation. Only creating a release
+  request, approving a release, creating a proposal and revoking a key replay a
+  repeated key. Creating an invite and approving a proposal only check its
+  format, and sign-in, enrollment and session operations ignore it. `internal/api.LookupOperation`
   holds the credential table (no bearer on approve, revoke, enroll, session or
   other privileged operations; bearer reaches only reads and the two propose
   starts), and `Server.Auth` refuses a valid bearer on any operation that does
@@ -139,4 +144,5 @@ The API is the product: the UI, the CLI and the MCP server are all its clients, 
 
 - An API operation for the enforce plan; today only the `mc enforce` CLI prints it. There is no MCP tool for it in v0.1.
 - Backtest operations (#200).
+- Correct answers for a release the signer no longer honours (#286), and for `explainHold` on two untampered histories it refuses (#287).
 - Operations for roles, tokens tied to people, and the sign-in App (#231).

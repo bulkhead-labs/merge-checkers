@@ -2,7 +2,7 @@
 
 ## Goal
 
-A pure function turns a policy, the verdicts and the releases into a decision, so the app and the signer always agree. Anything unclear holds the PR.
+A pure function turns a policy, the verdicts and the releases into a decision, so the app and the signer always agree. Anything unclear should hold the PR.
 
 ## How it works today
 
@@ -33,7 +33,8 @@ A pure function turns a policy, the verdicts and the releases into a decision, s
   trees component by component to each protected prefix using pathrule's
   shared `SegmentKey` normalization, follows symlinks inside the repo with a
   40-hop and link-count cap, records symlinks under the prefixes, and stores
-  targets byte-for-byte.
+  targets byte-for-byte. Protected paths are matched literally: a wildcard such as
+  `deploy/*` is accepted but protects only a path with that exact name.
 
 ### The engine
 
@@ -87,9 +88,10 @@ A pure function turns a policy, the verdicts and the releases into a decision, s
 
 - `internal/engine/`: Decide(): pure function, shared by app and signer
 - `internal/{facts,changeclass}`: decision fact loader and pure path-to-class mapper
-- `internal/checks/`: check registry, path rules, first policy; modelinput/ shared model-input manifest/blob loader and sanitizer used by checkrun and the backtest importer
+- `internal/checks/`: check registry, path rules, first policy; modelinput/ shared model-input manifest/blob loader and sanitizer used by checkrun
 
 ## Not built yet
 
 - The wider default list of privileged paths (CODEOWNERS, lockfiles, deploy config, composite actions), `**/name` matching, the bot and agent rule, the sole-approver outcome and the minimum wait (#197).
-- Clocks and protected branches as policy fields.
+- Refusing or supporting wildcards in protected paths (#219).
+- A minimum-wait clock and protected branches as policy fields. The release request lifetime and the governance delays are policy fields already.

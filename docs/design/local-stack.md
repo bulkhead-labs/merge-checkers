@@ -45,15 +45,15 @@ variables and print a ready line.
   `ProvisionServe` configures ghfake OAuth for the dev App (`PUT
   /_ghfake/v1/apps/{id}/oauth`, callback
   `http://localhost:<port>/enroll/github/callback`), seals the webhook secret
-  and OAuth client id/secret into `secrets/app.sops.yaml`, and the new
+  and OAuth client id/secret into `secrets/app.sops.yaml`, and the
   `Bootstrap` hook calls the same `enroll.Bootstrap` as `mc init keys` with
   org `local`, `rp_id=localhost`, `--github-login alice` and that origin.
   Before the first key a restart closes the old setup code and issues a new
   one (printed on the ready line); on a fully initialized stack it is a no-op;
   partial state fails closed. The first-start one-time setup code and link are
   printed once on `mc dev`'s stdout as optional `setup_code` and `invite_url`
-  fields on the existing ready line; they are never written to `stack.json`
-, child logs, pidfiles or artifacts. `devstacktest`
+  fields on the existing ready line; they are never written to `stack.json`,
+  child logs, pidfiles or artifacts. `devstacktest`
   keeps them in memory only, registers the code (with and without dashes) and
   link as redact secrets and exposes `InviteURL`/`SetupCode` on the `Stack`
   handle; `mc dev stop --remove` clears them.
@@ -172,8 +172,7 @@ come from `store.EnsureRoles` at cluster bootstrap, and the template is
 prepared and migrated as `mc_owner`; tests connect as runtime roles with
 `(*DB).DSNAs` or `(*DB).PoolAs`. Tests never skip for a missing database, and
 `make check` pipes `go test -json ./...` through `internal/tools/noskip`, which
-fails if any test is skipped. `make race` runs with cgo, is CI-only because
-the build VM has no C compiler, and runs on pushes to `main`, not on PRs; CI
+fails if any test is skipped. `make race` runs with cgo, runs in CI because it needs a C compiler, and runs on pushes to `main`, not on PRs; CI
 caches `~/.cache/mc/postgres`. The harness is Linux-only for now. In CI the
 `check` job allows 30 minutes with an 18-minute `make race` step cap; warm
 main-push `make race` runs take about 10-12 minutes.

@@ -13,8 +13,8 @@ A team can keep a second, write-once copy of the event log outside the gate's ho
   `events`/`event_heads`, DML on its own `mirror_state`), holds only
   prefix-scoped read+write S3 credentials (no delete/retention changes) from
   `secrets/mirror.sops.yaml`, has no GitHub App/model keys and no inbound
-  listener, and reaches only Postgres internally and the configured S3 endpoint
-  host:443.
+  listener, and connects only to Postgres and the configured S3 endpoint
+  host:443. The code keeps to that; no network rule enforces it yet.
   Verification (`mc audit verify --mirror`) uses separate host-side read-only
   credentials from `secrets/mirror-read.sops.yaml`, which are never mounted
   into the mirror; the spec, Parquet/JCS format, WORM requirements, verify
@@ -200,7 +200,7 @@ The pieces:
   run dir with mode-0755 certs/ClickHouse subdirs; mode-0600 SOPS files, age
   identities, server private key, ClickHouse named collection/config, and a
   mode-0600 ephemeral admin env file removed at cleanup) and `mirror` (the
-  optional production wiring example described under Containers).
+  optional production wiring example described under "Network and containers").
 - Approved pinned images (digests, licenses AGPL-3.0-or-later / Apache-2.0, trademark,
   SBOM/provenance and re-verification steps in
   [`docs/runbooks/event-log-mirror.md`](../runbooks/event-log-mirror.md)):
