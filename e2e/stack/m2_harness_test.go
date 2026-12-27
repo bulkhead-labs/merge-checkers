@@ -109,7 +109,16 @@ func startM2Stack(t *testing.T) *devstacktest.Stack {
 	})
 }
 
+type m2FixtureOptions struct {
+	skipRuleset bool
+}
+
 func newM2Fixture(t *testing.T, st *devstacktest.Stack) *m2Fixture {
+	t.Helper()
+	return newM2FixtureWithOptions(t, st, m2FixtureOptions{})
+}
+
+func newM2FixtureWithOptions(t *testing.T, st *devstacktest.Stack, opts m2FixtureOptions) *m2Fixture {
 	t.Helper()
 	sf := st.File()
 	fx := &m2Fixture{
@@ -185,7 +194,7 @@ func newM2Fixture(t *testing.T, st *devstacktest.Stack) *m2Fixture {
 	}
 	t.Cleanup(fx.appPool.Close)
 
-	fx.seedGhfakeWorld()
+	fx.seedGhfakeWorld(opts.skipRuleset)
 
 	fx.readToken, err = apitest.IssueToken(ctx, fx.appPool, m2Org, api.ScopeRead, "e2e-m2", time.Hour)
 	if err != nil {
@@ -260,7 +269,7 @@ func (fx *m2Fixture) scrub(s string) string {
 	return s
 }
 
-func (fx *m2Fixture) seedGhfakeWorld() {
+func (fx *m2Fixture) seedGhfakeWorld(skipRuleset bool) {
 	t := fx.t
 	t.Helper()
 	fx.control(http.MethodPost, "/orgs", map[string]string{"login": m2Org}, http.StatusCreated)
@@ -298,7 +307,9 @@ func (fx *m2Fixture) seedGhfakeWorld() {
 		t.Fatalf("push base commit: %v", err)
 	}
 	fx.baseSHA = base
-	fx.createRuleset()
+	if !skipRuleset {
+		fx.createRuleset()
+	}
 }
 
 func (fx *m2Fixture) control(method, path string, body any, want int) []byte {
@@ -417,9 +428,7 @@ func (fx *m2Fixture) createObserverClient() {
 	fx.checkClient = newGHClient(t, fx.sf.Ghfake.APIURL, fx.checkToken, fx.httpClient)
 }
 
-func (fx *m2Fixture) createRuleset() {
-	t := fx.t
-	t.Helper()
+func (fx *m2Fixture) createRulesetCtx(ctx context.Context) error {
 	target := github.RulesetTargetBranch
 	rule := github.RepositoryRulesetRules{
 		RequiredStatusChecks: &github.RequiredStatusChecksRuleParameters{
@@ -442,10 +451,16 @@ func (fx *m2Fixture) createRuleset() {
 		BypassActors: []*github.BypassActor{},
 		Rules:        &rule,
 	}
+	_, _, err := fx.clients["alice"].Repositories.CreateRuleset(ctx, m2Org, m2Repo, body)
+	return err
+}
+
+func (fx *m2Fixture) createRuleset() {
+	fx.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if _, _, err := fx.clients["alice"].Repositories.CreateRuleset(ctx, m2Org, m2Repo, body); err != nil {
-		t.Fatalf("create required-check ruleset: %v", err)
+	if err := fx.createRulesetCtx(ctx); err != nil {
+		fx.t.Fatalf("create required-check ruleset: %v", err)
 	}
 }
 
@@ -731,6 +746,7 @@ func (c *m2Controller) handler() http.Handler {
 	mux.HandleFunc("/prs", c.handlePRs)
 	mux.HandleFunc("/merge", c.handleMerge)
 	mux.HandleFunc("/wait-check", c.handleWaitCheck)
+	mux.HandleFunc("/ruleset", c.handleRuleset)
 	mux.HandleFunc("/state", c.handleState)
 	return c.requireBearerAuth(mux)
 }
@@ -1337,6 +1353,21 @@ func (c *m2Controller) handleWaitCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "conclusion": req.Conclusion})
+}
+
+func (c *m2Controller) handleRuleset(w http.ResponseWriter, r *http.Request) {
+	var req struct{}
+	if err := decodeControlJSON(w, r, &req); err != nil {
+		c.writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	if err := c.fx.createRulesetCtx(ctx); err != nil {
+		c.writeErr(w, http.StatusBadGateway, fmt.Errorf("create required-check ruleset: %w", err))
+		return
+	}
+	c.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (c *m2Controller) handleState(w http.ResponseWriter, r *http.Request) {

@@ -818,6 +818,7 @@ func TestS_259_5_ConcurrentSetupCodeFinishesAndRerunsEnrollOneKey(t *testing.T) 
 			w := newEnrollWorld(t)
 			res := w.bootstrap()
 			code1 := inviteToken(t, res.InviteURL)
+			// (staggered finish-wins variant below)
 			if _, err := w.linkPerson(res.InviteURL, testLogin); err != nil {
 				t.Fatalf("round %d linkPerson: %v", round, err)
 			}
@@ -919,4 +920,156 @@ func TestS_259_5_ConcurrentSetupCodeFinishesAndRerunsEnrollOneKey(t *testing.T) 
 			}
 		}
 	})
+
+	t.Run("staggered finish wins", func(t *testing.T) {
+		for round := 0; round < 3; round++ {
+			w := newEnrollWorld(t)
+			res := w.bootstrap()
+			if _, err := w.linkPerson(res.InviteURL, testLogin); err != nil {
+				t.Fatalf("round %d linkPerson: %v", round, err)
+			}
+			input := w.registerInputForInvite(res.InviteURL, newAuthenticator(t, false))
+
+			// Hold the per-org event-head lock. Start the finish first so it
+			// queues for the lock, then start the rerun behind it; when the
+			// lock is released the finish wins and the rerun is refused.
+			blockTx, err := w.admin.Begin(w.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var seq int64
+			var hash []byte
+			var writer string
+			if err := blockTx.QueryRow(w.ctx, `SELECT seq, hash, writer FROM public.mc_lock_head($1::text)`, testOrg).
+				Scan(&seq, &hash, &writer); err != nil {
+				_ = blockTx.Rollback(context.Background())
+				t.Fatalf("hold org lock: %v", err)
+			}
+			waitLockWaiters := func(want int) {
+				t.Helper()
+				deadline := time.Now().Add(15 * time.Second)
+				for {
+					var n int
+					if err := w.admin.QueryRow(w.ctx, `
+						SELECT count(*) FROM pg_stat_activity
+						WHERE datname = current_database() AND state = 'active' AND wait_event_type = 'Lock'
+						  AND query ILIKE '%mc_lock_head%'`).Scan(&n); err != nil {
+						t.Fatalf("query lock waiters: %v", err)
+					}
+					if n >= want {
+						return
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("timed out waiting for %d lock waiters, have %d", want, n)
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
+
+			finishCh := make(chan error, 1)
+			go func() {
+				_, err := w.svc.FinishEnroll(w.ctx, input)
+				finishCh <- err
+			}()
+			waitLockWaiters(1)
+
+			type bootOutcome struct {
+				res enroll.BootstrapResult
+				err error
+			}
+			bootCh := make(chan bootOutcome, 1)
+			go func() {
+				bres, err := enroll.Bootstrap(w.ctx, w.app, enroll.BootstrapOptions{
+					Org: testOrg, GitHubLogin: testLogin, RPID: w.rpID, Origin: w.origin,
+					Now: w.clock.Now, InviteTTL: 15 * time.Minute,
+				})
+				bootCh <- bootOutcome{res: bres, err: err}
+			}()
+			waitLockWaiters(2)
+			if err := blockTx.Commit(w.ctx); err != nil {
+				t.Fatalf("release org lock: %v", err)
+			}
+
+			select {
+			case err := <-finishCh:
+				if err != nil {
+					t.Fatalf("round %d staggered finish = %v, want success", round, err)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("staggered finish did not complete")
+			}
+			select {
+			case out := <-bootCh:
+				if !errors.Is(out.err, enroll.ErrBootstrapConflict) {
+					t.Fatalf("round %d rerun after winning finish = %v, want ErrBootstrapConflict", round, out.err)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("staggered rerun did not complete")
+			}
+			if got := countEvents(t, w.admin, w.ctx, testOrg, facts.TypeCredentialEnrolled); got != 1 {
+				t.Errorf("round %d credential.enrolled events = %d, want 1", round, got)
+			}
+			if got := countEvents(t, w.admin, w.ctx, testOrg, facts.TypePolicyVersion); got != 1 {
+				t.Errorf("round %d policy.version events = %d, want 1", round, got)
+			}
+			var open int
+			if err := w.admin.QueryRow(w.ctx, `SELECT count(*) FROM public.enroll_invites WHERE org_id=$1 AND kind='bootstrap' AND consumed_at IS NULL`, testOrg).Scan(&open); err != nil {
+				t.Fatal(err)
+			}
+			if open != 0 {
+				t.Errorf("round %d open bootstrap invites = %d, want 0", round, open)
+			}
+			if required, err := w.svc.SetupRequired(w.ctx); err != nil || required {
+				t.Errorf("round %d SetupRequired = %v, %v; want false", round, required, err)
+			}
+		}
+	})
+}
+
+func TestS_259_2_FirstRunRejectsOrgWithSurroundingSpaces(t *testing.T) {
+	for _, org := range []string{" acme", "acme ", " acme ", "\tacme\n"} {
+		w := newEnrollWorld(t)
+		_, err := enroll.Bootstrap(w.ctx, w.app, enroll.BootstrapOptions{
+			Org: org, GitHubLogin: testLogin, RPID: w.rpID, Origin: w.origin, Now: w.clock.Now,
+		})
+		if !errors.Is(err, enroll.ErrInvalidParameter) {
+			t.Fatalf("first run --org %q = %v, want ErrInvalidParameter", org, err)
+		}
+		var gates, persons, invites int
+		if err := w.admin.QueryRow(w.ctx, `SELECT count(*) FROM public.gate_rp`).Scan(&gates); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.admin.QueryRow(w.ctx, `SELECT count(*) FROM public.persons`).Scan(&persons); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.admin.QueryRow(w.ctx, `SELECT count(*) FROM public.enroll_invites`).Scan(&invites); err != nil {
+			t.Fatal(err)
+		}
+		if gates != 0 || persons != 0 || invites != 0 {
+			t.Errorf("refused --org %q wrote gate=%d persons=%d invites=%d, want 0", org, gates, persons, invites)
+		}
+	}
+	// Once the gate is configured, a surrounding-space variant is refused as a
+	// cross-org conflict and leaves the configured org intact.
+	w := newEnrollWorld(t)
+	w.bootstrap()
+	for _, org := range []string{" acme", "acme ", " acme "} {
+		_, err := enroll.Bootstrap(w.ctx, w.app, enroll.BootstrapOptions{
+			Org: org, GitHubLogin: testLogin, RPID: w.rpID, Origin: w.origin, Now: w.clock.Now,
+		})
+		if !errors.Is(err, enroll.ErrBootstrapConflict) {
+			t.Errorf("configured gate with --org %q = %v, want ErrBootstrapConflict", org, err)
+		}
+	}
+	var gates int
+	if err := w.admin.QueryRow(w.ctx, `SELECT count(*) FROM public.gate_rp`).Scan(&gates); err != nil {
+		t.Fatal(err)
+	}
+	var configured string
+	if err := w.admin.QueryRow(w.ctx, `SELECT org_id FROM public.gate_rp`).Scan(&configured); err != nil {
+		t.Fatal(err)
+	}
+	if gates != 1 || configured != testOrg {
+		t.Errorf("gate_rp = %d row(s), org %q; want [acme]", gates, configured)
+	}
 }

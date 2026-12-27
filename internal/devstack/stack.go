@@ -482,6 +482,9 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 			s.AgeIdentityFile = filepath.Join(stackDir, keysDirName, "app.agekey")
 			s.GitHubWebURL = strings.TrimSuffix(gh.ready.APIURL, "/api/v3/")
 			s.MDS3Metadata = os.Getenv(settings.EnvMDS3Metadata)
+			// serve runs the doctor API and needs the App id (non-secret) to
+			// pin the required check; worker never gets it.
+			s.GitHubAppID = appID
 			s.ListenAddr = fmt.Sprintf("127.0.0.1:%d", appPort)
 		}
 		s.SignerURL = signerURL

@@ -101,9 +101,11 @@ variables and print a ready line.
   `PrepareDatabase`, goose as `mc_owner`), and each role gets its own DSN:
   `signer` connects as `mc_signer`, `serve` as `mc_app` and `worker` as
   `mc_worker`; only `signer` gets the signer secret paths and
-  `MC_GITHUB_APP_ID`, while `serve` gets only the app secret paths
-  (`keys/app.agekey`, `secrets/app.sops.yaml`) and `worker` gets only
-  `MC_DATABASE_URL` (the `mc_worker` DSN) plus its worker secret paths.
+  `MC_GITHUB_APP_ID`, `serve` gets the app secret paths
+  (`keys/app.agekey`, `secrets/app.sops.yaml`) plus the non-secret
+  `MC_GITHUB_APP_ID` when the signer role runs (so the doctor check pins the
+  App), and `worker` gets only `MC_DATABASE_URL` (the `mc_worker` DSN) plus
+  its worker secret paths and never the App id.
 - **Dev signer key:** on first start with the signer role, `cmd/mc` generates
   an age identity (`keys/signer.agekey`, 0600) and an RSA App key in memory,
   seals the key with the SOPS sealer into `secrets/signer.sops.yaml`, registers

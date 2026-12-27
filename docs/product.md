@@ -163,10 +163,10 @@ Enrolling a key is the weak spot, not the release itself:
   invite link for their first key, using the GitHub login the approvers signed.
   Teams can require a separate key-enrollment approval instead.
 - A new key waits out the enrollment delay before it can release. A policy
-  that doesn't set the delay means 24 hours; new installs seed the first policy
-  without that field, so later keys wait 24 hours by default (the setup screens
-  in V6b will offer **No wait** or 24 hours explicitly). The first key never
-  waits, and every admin is told.
+  that doesn't set the delay means 24 hours. Setup asks **No wait** or **24
+  hours** and writes the choice into the signed starter rules; the first policy
+  seeded at key creation still omits the field, so a half-finished setup stays
+  on the safe side. The first key never waits, and every admin is told.
 - Each person keeps at least two keys.
 - Recovery is never by email or SSO; the admin quorum re-enrolls a person. If
   every key is lost, the CLI on the host does it, loudly and logged.
@@ -208,13 +208,28 @@ optional (v0.4), and a change made in git still needs keys.
   prints a one-time setup code and a link that fills it in. The code is 20
   characters in five groups (`XXXX-XXXX-XXXX-XXXX-XXXX`), works for 15 minutes,
   once, and only for the named GitHub account; only its SHA-256 hash is stored.
-  Opening the link goes straight to enrollment: sign in with GitHub and create
+  Opening the gate shows **Create organization**: type the code (or open the
+  link, which fills it in and is removed from the address bar at once), confirm
+  "This gate will protect **acme** on GitHub", sign in with GitHub, and create
   the first key (synced passkeys are allowed by default on new installs). The
-  dedicated create-organization setup screen (V6b) will add the org
-  confirmation, repo connection and starter-rules signing. Running the command
-  again before the first key closes older codes and issues a new one; a
-  different org (including a case-only variant) is refused. The App's private
-  key stays on the server.
+  first key signs you in and lands on Setup, where you connect a repo, check
+  that the App can read it, sign the starter rules (workflow edits need a
+  person, one person to release, **No wait** or **24 hours** for later keys,
+  and an optional working-alone release setting), and then run the printed
+  `mc enforce` command and check again so the check is required and pinned to
+  the App. Setup and the approval page show that plain starter summary only
+  when the current rules are exactly the ones a new install starts with and the
+  reader is the person they name; after any edit Setup starts from the current
+  values, uses neutral wording and says no plain summary is available, and the
+  approval page shows only the exact diff and fields. Step 5
+  checks the first gated repo only: with more repos listed it says the others
+  are not checked here and does not mark the step done. Used or invalid setup
+  codes on an already set-up gate say so instead of suggesting `mc init keys`
+  again; a failed setup check never claims the gate is set up. Running the server command again before the first key closes older
+  codes and issues a new one; a different org (including a case-only or
+  whitespace variant) is refused. The App's private key stays on the server.
+  How to start again if the org was mistyped on a gate that never had a key is
+  in `docs/runbooks/create-organization.md`.
 - **`mc init`** checks what the org's plan allows; creates the team's own
   GitHub App through the manifest flow and installs it; leaves every repo in
   advisory mode, and its first act is the protection review; uses an admin
@@ -299,17 +314,17 @@ repo public instead is the person's own choice, and it can't be undone.
 
 | Screen | What it shows |
 | --- | --- |
-| Create organization (V6b) | First-run setup code: confirm the org, sign in with GitHub, create the first key; the setup link fills the code from the fragment |
-| Setup (V6b) | One checklist everywhere: connect a repo and sign the starter rules (workflow edits need a person, one person to release, new-key wait choice, optional working-alone opt-out), and require the check on GitHub |
+| Create organization | First-run setup code: confirm the org, sign in with GitHub, create the first key; the setup link fills the code from the fragment and is removed from the address bar; an already set-up gate says so |
+| Setup | One checklist everywhere: connect a repo and sign the starter rules (workflow edits need a person, one person to release, new-key wait choice, optional working-alone opt-out; plain summary only when the current rules are exactly the first-install rules for the reader), and require the check on GitHub for the first gated repo, naming any other repos it does not check |
 | Overview (V6c) | Needs you (pull requests to release and changes to approve), setup progress, gate health and recent activity in words |
 | Sign-in | Discoverable passkey or hardware-key sign-in; no password or API token in the browser |
-| Enroll | One-time invite: link GitHub, create a key, enrollment-delay note |
+| Enroll | One-time invite: link GitHub, create a key, enrollment-delay note; "Join acme" for ordinary invites (also after the GitHub redirect), and a clear refusal when a synced key isn't accepted |
 | My keys | Your enrolled keys with status, key type, algorithm, AAGUID, sign count, enrolled, usable-after and revoked times |
 | PRs | Every open PR with its decision and each check's verdict |
 | PR detail | Each check's reasoning, evidence tied to diff lines, the model, the cost, the policy version |
 | Holds | Held PRs, release history with who and why, merge freeze (v0.2) |
 | Release confirmation | Exact signed action fields, digest, display text, quorum, approvals; sign with a fresh assertion |
-| Proposal approval | What changes in plain language (loosening and new-destination callouts, full old and new prompts, rule fields, class weights and shortened values, including newly added checks, and full old/new policies whenever rule changes or any omitted change need them), then the exact signed action fields, digest, display text, quorum, approvals and delay; sign with a fresh assertion. The diff informs and never blocks approval; nothing waits by default |
+| Proposal approval | What changes in plain language (loosening and new-destination callouts, full old and new prompts, rule fields, class weights and shortened values, including newly added checks, and full old/new policies whenever rule changes or any omitted change need them), the plain starter summary only for an exact starter change signed by its one approver, then the exact signed action fields, digest, display text, quorum, approvals and delay; sign with a fresh assertion. The diff informs and never blocks approval; nothing waits by default |
 | Policy | Checks, prompts, models, weights, change classes, clocks; edits become key-approved proposals |
 | Posture | What is gated and what isn't, which vendors each check runs on, drift |
 | Audit | The event log, with its hash chain checked |

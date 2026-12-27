@@ -55,7 +55,11 @@ An agent can read why a PR is held and propose a change, and must never be able 
   admin token, no signer purpose/permission change, no caching, events or
   writes. `mc serve` passes its existing `ghClient`, signer doctor-purpose
   token source (nil client reports `TokenUnavailable`) and
-  `MC_GITHUB_APP_ID` into `httpapi.Options`. `explainHold`
+  `MC_GITHUB_APP_ID` into `httpapi.Options`. Doctor token minting maps a
+  signer `github_unavailable` (GitHub transport error, timeout, 5xx or 429) to
+  `TokenUnavailable`, so `MC-D-010` is `unknown` with evidence "the signer or
+  GitHub didn't answer"; a suspended or unapproved App stays `github_error`
+  and a finding. `explainHold`
   (`GET /v1/prs/{owner}/{repo}/{number}/explain`, read; optional
   `detail=true`) derives a read-only explanation from verified
   `getPR`/`getDecision`/policy facts: outcome, held/passes,

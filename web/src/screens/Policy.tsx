@@ -79,6 +79,9 @@ export function formatEnrollmentDelay(value: number | undefined): string {
   if (value === 0) {
     return "0s (disabled)";
   }
+  if (value === 86400) {
+    return "86400s (24 hours)";
+  }
   return `${value}s`;
 }
 

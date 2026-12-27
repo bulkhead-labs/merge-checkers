@@ -38,10 +38,13 @@
   (`organization_rulesets: read`) (mint failures: missing installation and
   suspended/refused are findings; the refused-token text names the
   `organization_rulesets: read` grant and points to the runbook; a token
-  without the new permission is a finding naming it; signer unreachable is
-  unknown; existing installations must approve the grant before any doctor
-  token can be minted, leaving `MC-D-010` a finding and the other probes
-  unknown while the gate keeps working on its other tokens),
+  without the new permission is a finding naming it; a GitHub transport
+  error, timeout, 5xx or 429 is classified `github_unavailable` by the signer
+  and becomes `TokenUnavailable`, so `MC-D-010` is unknown with evidence "the
+  signer or GitHub didn't answer" instead of blaming the App; signer
+  unreachable is unknown; existing installations must approve the grant before
+  any doctor token can be minted, leaving `MC-D-010` a finding and the other
+  probes unknown while the gate keeps working on its other tokens),
   `MC-D-011` private repo on the Free plan ungatable (person-only: org
   Settings → Billing and licensing → Upgrade to Team; making the repo public
   instead is the person's own choice and can't be undone; public Free is

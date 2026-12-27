@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"regexp"
 	"sort"
 	"strings"
@@ -73,11 +74,11 @@ func (s *Service) MintReadToken(ctx context.Context, req MintRequest) (MintRespo
 	}
 	inst, err := s.app.RepoInstallation(ctx, owner, name)
 	if err != nil {
-		return MintResponse{}, mapGitHubError("repo installation", err)
+		return MintResponse{}, mapMintGitHubError("repo installation", err)
 	}
 	tok, err := s.app.CreateInstallationToken(ctx, inst.GetID(), clonePermissions(perms), []string{name})
 	if err != nil {
-		return MintResponse{}, mapGitHubError("create installation token", err)
+		return MintResponse{}, mapMintGitHubError("create installation token", err)
 	}
 	returned, err := verifyToken(tok, perms, name, false)
 	if err != nil {
@@ -166,9 +167,57 @@ func verifyToken(tok *gh.InstallationToken, requested map[string]string, repoNam
 }
 
 func mapGitHubError(op string, err error) *APIError {
-	var ge *gogithub.ErrorResponse
-	if errors.As(err, &ge) && ge.Response != nil && ge.Response.StatusCode == 404 {
+	if status, ok := gitHubErrorStatus(err); ok && status == 404 {
 		return newAPIError(404, "not_found", op+": not found")
 	}
 	return newAPIError(502, "github_error", op+" failed")
+}
+
+// gitHubErrorStatus extracts the HTTP status from go-github error responses,
+// including redirect, rate-limit and abuse responses.
+func gitHubErrorStatus(err error) (int, bool) {
+	var ge *gogithub.ErrorResponse
+	if errors.As(err, &ge) && ge.Response != nil {
+		return ge.Response.StatusCode, true
+	}
+	var rl *gogithub.RateLimitError
+	if errors.As(err, &rl) && rl.Response != nil {
+		return rl.Response.StatusCode, true
+	}
+	var al *gogithub.AbuseRateLimitError
+	if errors.As(err, &al) && al.Response != nil {
+		return al.Response.StatusCode, true
+	}
+	return 0, false
+}
+
+// mapMintGitHubError classifies mint failures. Transport errors, timeouts,
+// 5xx and 429 mean GitHub didn't answer (github_unavailable); a 404 means the
+// App installation or repo is missing; everything else (including a suspended
+// or unapproved App) stays github_error so doctor reports a finding.
+func mapMintGitHubError(op string, err error) *APIError {
+	status, ok := gitHubErrorStatus(err)
+	switch {
+	case ok && status == 404:
+		return newAPIError(404, "not_found", op+": not found")
+	case ok && (status >= 500 || status == 429):
+		return newAPIError(502, "github_unavailable", op+" failed")
+	case !ok:
+		// No HTTP response: only transport errors and timeouts mean GitHub
+		// didn't answer; a malformed or overbroad response stays github_error.
+		if isTransportError(err) {
+			return newAPIError(502, "github_unavailable", op+" failed")
+		}
+		return newAPIError(502, "github_error", op+" failed")
+	default:
+		return newAPIError(502, "github_error", op+" failed")
+	}
+}
+
+func isTransportError(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr)
 }

@@ -164,6 +164,10 @@ func Run(ctx context.Context, req Request) (Report, error) {
 		evidence := "the signer could not be reached to mint a doctor read token"
 		fix := "check MC_SIGNER_URL and the signer role, then re-run mc doctor"
 		switch kind {
+		case TokenUnavailable:
+			if te != nil && te.Detail != "" {
+				evidence = te.Detail
+			}
 		case TokenNotFound:
 			status = StatusFinding
 			evidence = "the App is not installed on " + targetRepo
