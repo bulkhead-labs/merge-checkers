@@ -273,6 +273,44 @@ func (q *Queries) ListActiveCredentialsForPerson(ctx context.Context, arg ListAc
 	return items, nil
 }
 
+const listOpenEnrollInviteExpiriesByOrg = `-- name: ListOpenEnrollInviteExpiriesByOrg :many
+SELECT person_id, max(expires_at)::timestamptz AS expires_at
+FROM public.enroll_invites
+WHERE org_id = $1 AND consumed_at IS NULL AND expires_at > $2
+GROUP BY person_id
+ORDER BY person_id
+`
+
+type ListOpenEnrollInviteExpiriesByOrgParams struct {
+	OrgID     string
+	ExpiresAt time.Time
+}
+
+type ListOpenEnrollInviteExpiriesByOrgRow struct {
+	PersonID  string
+	ExpiresAt time.Time
+}
+
+func (q *Queries) ListOpenEnrollInviteExpiriesByOrg(ctx context.Context, arg ListOpenEnrollInviteExpiriesByOrgParams) ([]ListOpenEnrollInviteExpiriesByOrgRow, error) {
+	rows, err := q.db.Query(ctx, listOpenEnrollInviteExpiriesByOrg, arg.OrgID, arg.ExpiresAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOpenEnrollInviteExpiriesByOrgRow
+	for rows.Next() {
+		var i ListOpenEnrollInviteExpiriesByOrgRow
+		if err := rows.Scan(&i.PersonID, &i.ExpiresAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPersonsForOrg = `-- name: ListPersonsForOrg :many
 SELECT org_id, person_id, roles, github_login, github_id, added_seq, added_at, linked_seq, linked_at, removed_seq, removed_at
 FROM public.persons

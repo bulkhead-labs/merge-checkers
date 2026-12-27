@@ -32,7 +32,13 @@ func invalidAdminsf(format string, args ...any) error {
 // and person_access projection rows; any tampering fails closed with
 // facts.ErrInvalid.
 func EffectiveAdmins(ctx context.Context, tx pgx.Tx, org string, policy engine.Policy, maxSeq int64) ([]string, int, error) {
-	roster, err := facts.LoadRoster(ctx, tx, org, maxSeq)
+	return effectiveAdminsWith(ctx, tx, org, policy, maxSeq, facts.LoadRoster)
+}
+
+type rosterAtFunc func(ctx context.Context, tx pgx.Tx, org string, maxSeq int64) (facts.Roster, error)
+
+func effectiveAdminsWith(ctx context.Context, tx pgx.Tx, org string, policy engine.Policy, maxSeq int64, rosterAt rosterAtFunc) ([]string, int, error) {
+	roster, err := rosterAt(ctx, tx, org, maxSeq)
 	if err != nil {
 		return nil, 0, err
 	}

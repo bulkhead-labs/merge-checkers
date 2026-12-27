@@ -77,3 +77,10 @@ WHERE org_id = $1 AND kind = 'bootstrap' AND consumed_at IS NULL;
 SELECT EXISTS (
     SELECT 1 FROM public.credentials
 )::boolean AS exists;
+
+-- name: ListOpenEnrollInviteExpiriesByOrg :many
+SELECT person_id, max(expires_at)::timestamptz AS expires_at
+FROM public.enroll_invites
+WHERE org_id = $1 AND consumed_at IS NULL AND expires_at > $2
+GROUP BY person_id
+ORDER BY person_id;

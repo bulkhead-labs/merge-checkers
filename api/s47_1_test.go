@@ -37,8 +37,9 @@ var s471Expected = map[string]s471Op{
 	"redeemEnrollInvite":     {"post", "/enroll/redeem", "none", false, []string{"unauthenticated", "invalid_parameter", "internal"}},
 	"finishEnroll":           {"post", "/enroll/register", "none", false, []string{"unauthenticated", "invalid_parameter", "forbidden", "conflict", "internal"}},
 
-	"listKeys":  {"get", "/keys", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "chain_invalid", "internal"}},
-	"revokeKey": {"post", "/keys/{credential_id}/revoke", "session", false, []string{"unauthenticated", "insufficient_scope", "forbidden", "invalid_parameter", "not_found", "invalid_state", "conflict", "chain_invalid", "internal"}},
+	"listKeys":   {"get", "/keys", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "chain_invalid", "internal"}},
+	"listPeople": {"get", "/people", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "chain_invalid", "internal"}},
+	"revokeKey":  {"post", "/keys/{credential_id}/revoke", "session", false, []string{"unauthenticated", "insufficient_scope", "forbidden", "invalid_parameter", "not_found", "invalid_state", "conflict", "chain_invalid", "internal"}},
 
 	"createReleaseRequest":  {"post", "/release-requests", "bearer:propose,session", false, []string{"unauthenticated", "insufficient_scope", "forbidden", "invalid_parameter", "not_found", "invalid_state", "conflict", "chain_invalid", "internal"}},
 	"getReleaseRequest":     {"get", "/release-requests/{request_id}", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "not_found", "chain_invalid", "internal"}},

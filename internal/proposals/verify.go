@@ -59,11 +59,76 @@ func invalidf(format string, args ...any) error {
 	return fmt.Errorf("%w: proposals: %s", facts.ErrInvalid, fmt.Sprintf(format, args...))
 }
 
+// verifyContext shares verified roster snapshots, credential states and
+// policy lookups across a batch of LoadVerified-style checks in one
+// transaction. A nil rosterHistory falls back to facts.LoadRoster for each
+// snapshot.
+type verifyContext struct {
+	rosterAt    rosterAtFunc
+	rosterCache map[int64]facts.Roster
+	credStates  map[string]facts.CredentialState
+	policies    map[string]engine.Policy
+	latestHash  string
+	latestSet   bool
+}
+
+func newVerifyContext(history *facts.RosterHistory) *verifyContext {
+	vc := &verifyContext{
+		rosterCache: map[int64]facts.Roster{},
+		credStates:  map[string]facts.CredentialState{},
+		policies:    map[string]engine.Policy{},
+	}
+	if history == nil {
+		vc.rosterAt = facts.LoadRoster
+		return vc
+	}
+	vc.rosterAt = func(ctx context.Context, tx pgx.Tx, org string, maxSeq int64) (facts.Roster, error) {
+		if r, ok := vc.rosterCache[maxSeq]; ok {
+			return r, nil
+		}
+		r, err := history.At(maxSeq)
+		if err != nil {
+			return facts.Roster{}, err
+		}
+		vc.rosterCache[maxSeq] = r
+		return r, nil
+	}
+	return vc
+}
+
+func (vc *verifyContext) policyByHash(ctx context.Context, tx pgx.Tx, org, hash string) (engine.Policy, error) {
+	if p, ok := vc.policies[hash]; ok {
+		return p, nil
+	}
+	p, err := facts.PolicyByHash(ctx, tx, org, hash)
+	if err != nil {
+		return engine.Policy{}, err
+	}
+	vc.policies[hash] = p
+	return p, nil
+}
+
+func (vc *verifyContext) credentialState(ctx context.Context, tx pgx.Tx, org, credentialID string) (facts.CredentialState, error) {
+	if st, ok := vc.credStates[credentialID]; ok {
+		return st, nil
+	}
+	st, err := facts.LoadCredentialState(ctx, tx, org, credentialID)
+	if err != nil {
+		return facts.CredentialState{}, err
+	}
+	vc.credStates[credentialID] = st
+	return st, nil
+}
+
 // LoadVerified loads proposalID in org from the verified event facts and
 // cross-checks the proposals and proposal_approvals projections. Any missing,
 // tampered or inconsistent row fails closed with facts.ErrInvalid. A missing
 // proposal returns facts.ErrNotFound.
 func LoadVerified(ctx context.Context, tx pgx.Tx, org, proposalID string) (Verified, error) {
+	return loadVerifiedWith(ctx, tx, org, proposalID, newVerifyContext(nil))
+}
+
+func loadVerifiedWith(ctx context.Context, tx pgx.Tx, org, proposalID string, vc *verifyContext) (Verified, error) {
 	if err := facts.ValidateProposalID(proposalID); err != nil {
 		return Verified{}, invalidf("%v", err)
 	}
@@ -107,7 +172,7 @@ func LoadVerified(ctx context.Context, tx pgx.Tx, org, proposalID string) (Verif
 		rowIdem != created.IdempotencyKey {
 		return Verified{}, invalidf("proposal row does not match proposal.created fact")
 	}
-	basePolicy, err := facts.PolicyByHash(ctx, tx, org, created.Action.BasePolicyHash)
+	basePolicy, err := vc.policyByHash(ctx, tx, org, created.Action.BasePolicyHash)
 	if err != nil {
 		if errors.Is(err, facts.ErrInvalid) || errors.Is(err, facts.ErrNotFound) {
 			return Verified{}, invalidf("base policy: %v", err)
@@ -115,11 +180,11 @@ func LoadVerified(ctx context.Context, tx pgx.Tx, org, proposalID string) (Verif
 		return Verified{}, fmt.Errorf("proposals: load base policy: %w", err)
 	}
 	if created.Policy != nil {
-		if _, _, err := EffectiveAdmins(ctx, tx, org, *created.Policy, row.CreatedSeq); err != nil {
+		if _, _, err := effectiveAdminsWith(ctx, tx, org, *created.Policy, row.CreatedSeq, vc.rosterAt); err != nil {
 			return Verified{}, invalidf("new policy admins: %v", err)
 		}
 	}
-	admins, quorum, err := EffectiveAdmins(ctx, tx, org, basePolicy, row.CreatedSeq)
+	admins, quorum, err := effectiveAdminsWith(ctx, tx, org, basePolicy, row.CreatedSeq, vc.rosterAt)
 	if err != nil {
 		return Verified{}, err
 	}
@@ -141,7 +206,7 @@ func LoadVerified(ctx context.Context, tx pgx.Tx, org, proposalID string) (Verif
 		ApprovedSet: map[string]bool{},
 	}
 	for _, ev := range approvalEvents {
-		va, err := verifyStoredApproval(ctx, tx, org, proposalID, v, ev)
+		va, err := verifyStoredApproval(ctx, tx, org, proposalID, v, ev, vc)
 		if err != nil {
 			return Verified{}, err
 		}
@@ -164,7 +229,7 @@ func LoadVerified(ctx context.Context, tx pgx.Tx, org, proposalID string) (Verif
 		return Verified{}, invalidf("proposal has both applied and superseded events")
 	}
 	if v.Applied != nil {
-		if err := validateApplied(ctx, tx, org, v, *v.Applied); err != nil {
+		if err := validateApplied(ctx, tx, org, v, *v.Applied, vc); err != nil {
 			return Verified{}, err
 		}
 	}
@@ -174,12 +239,18 @@ func LoadVerified(ctx context.Context, tx pgx.Tx, org, proposalID string) (Verif
 	if err := checkRowStatus(v); err != nil {
 		return Verified{}, err
 	}
-	_, latestHash, err := facts.LatestPolicy(ctx, tx, org)
-	if err != nil {
-		if errors.Is(err, facts.ErrNotFound) || errors.Is(err, facts.ErrInvalid) {
-			return Verified{}, invalidf("latest policy: %v", err)
+	latestHash := vc.latestHash
+	if !vc.latestSet {
+		var err error
+		_, latestHash, err = facts.LatestPolicy(ctx, tx, org)
+		if err != nil {
+			if errors.Is(err, facts.ErrNotFound) || errors.Is(err, facts.ErrInvalid) {
+				return Verified{}, invalidf("latest policy: %v", err)
+			}
+			return Verified{}, fmt.Errorf("proposals: load latest policy: %w", err)
 		}
-		return Verified{}, fmt.Errorf("proposals: load latest policy: %w", err)
+		vc.latestHash = latestHash
+		vc.latestSet = true
 	}
 	v.LatestPolicy = latestHash
 	v.BaseStale = latestHash != v.Row.BasePolicyHash
@@ -246,7 +317,7 @@ func checkRowStatus(v Verified) error {
 	return nil
 }
 
-func validateApplied(ctx context.Context, tx pgx.Tx, org string, v Verified, ev facts.ProposalAppliedEvent) error {
+func validateApplied(ctx context.Context, tx pgx.Tx, org string, v Verified, ev facts.ProposalAppliedEvent, vc *verifyContext) error {
 	if ev.Applied.ProposalID != v.Row.ProposalID || ev.Applied.Digest != v.Row.Digest {
 		return invalidf("proposal.applied does not bind the proposal id and digest")
 	}
@@ -271,7 +342,7 @@ func validateApplied(ctx context.Context, tx pgx.Tx, org string, v Verified, ev 
 		if ev.Applied.PolicyHash != "" || ev.Applied.PersonID == "" {
 			return invalidf("proposal.applied person_id is missing for person.add")
 		}
-		roster, err := facts.LoadRoster(ctx, tx, org, ev.Seq)
+		roster, err := vc.rosterAt(ctx, tx, org, ev.Seq)
 		if err != nil {
 			return invalidf("person.add roster facts: %v", err)
 		}
@@ -289,7 +360,7 @@ func validateApplied(ctx context.Context, tx pgx.Tx, org string, v Verified, ev 
 		if ev.Applied.PolicyHash != "" || ev.Applied.PersonID != "" {
 			return invalidf("proposal.applied has unexpected effect for key.revoke")
 		}
-		state, err := facts.LoadCredentialState(ctx, tx, org, v.Action.CredentialID)
+		state, err := vc.credentialState(ctx, tx, org, v.Action.CredentialID)
 		if err != nil {
 			return invalidf("key.revoke revoked credential facts: %v", err)
 		}
@@ -306,7 +377,7 @@ func validateApplied(ctx context.Context, tx pgx.Tx, org string, v Verified, ev 
 	return nil
 }
 
-func verifyStoredApproval(ctx context.Context, tx pgx.Tx, org, proposalID string, v Verified, ev facts.ProposalApprovedEvent) (VerifiedApproval, error) {
+func verifyStoredApproval(ctx context.Context, tx pgx.Tx, org, proposalID string, v Verified, ev facts.ProposalApprovedEvent, vc *verifyContext) (VerifiedApproval, error) {
 	p := ev.Approved
 	if ev.At.IsZero() {
 		return VerifiedApproval{}, invalidf("proposal.approved seq %d has no event time", ev.Seq)
@@ -345,7 +416,7 @@ func verifyStoredApproval(ctx context.Context, tx pgx.Tx, org, proposalID string
 			return VerifiedApproval{}, invalidf("approval user_handle: %v", err)
 		}
 	}
-	state, err := facts.LoadCredentialState(ctx, tx, org, p.CredentialID)
+	state, err := vc.credentialState(ctx, tx, org, p.CredentialID)
 	if err != nil {
 		return VerifiedApproval{}, invalidf("approval credential state: %v", err)
 	}

@@ -526,6 +526,34 @@ func TestS_236_2_LoadRosterReplayPerPosition(t *testing.T) {
 	if seq2.HasRoleAt(facts.RoleSigner, time.Unix(2000, 0)) {
 		t.Error("Ada Signer grant still active at exact ends_at second")
 	}
+	// RosterHistory derives the same snapshots as LoadRoster at each position.
+	histTx, err := app.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hist, err := facts.LoadRosterHistory(ctx, histTx, org)
+	if err != nil {
+		histTx.Rollback(context.Background())
+		t.Fatalf("LoadRosterHistory: %v", err)
+	}
+	for seq, want := range before {
+		got, err := hist.At(seq)
+		if err != nil {
+			t.Fatalf("RosterHistory.At(%d): %v", seq, err)
+		}
+		if !reflect.DeepEqual(got.People, want.People) {
+			t.Errorf("RosterHistory at seq %d differs from LoadRoster:\n got %+v\nwant %+v", seq, got.People, want.People)
+		}
+	}
+	full, err := hist.At(0)
+	if err != nil {
+		t.Fatalf("RosterHistory.At(0): %v", err)
+	}
+	if !reflect.DeepEqual(full.People, cur.People) {
+		t.Errorf("RosterHistory full roster differs from LoadRoster: got %+v want %+v", full.People, cur.People)
+	}
+	histTx.Rollback(context.Background())
+
 	// Person row removal columns were written.
 	var removedSeq int64
 	if err := db.Pool(t).QueryRow(ctx, `SELECT removed_seq FROM public.persons WHERE org_id=$1 AND person_id=$2`, org, ben).Scan(&removedSeq); err != nil {

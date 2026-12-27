@@ -258,6 +258,15 @@ var operationScopes = map[string]Operation{
 		Implemented: true,
 		Permission:  authz.PermissionNone,
 	},
+	"ListPeople": {
+		ID:          "listPeople",
+		Method:      http.MethodGet,
+		Path:        "/v1/people",
+		BearerScope: ScopeRead,
+		Session:     true,
+		Implemented: true,
+		Permission:  authz.PermissionGateRead,
+	},
 	"ListKeys": {
 		ID:          "listKeys",
 		Method:      http.MethodGet,

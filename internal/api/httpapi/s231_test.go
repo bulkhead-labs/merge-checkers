@@ -101,6 +101,7 @@ func TestS_231_2_AccessMatrixMatchesTodayGoldenTable(t *testing.T) {
 		"RedeemEnrollInvite":     {http.MethodPost, "/v1/enroll/redeem", "{}", map[string]string{"Content-Type": "application/json"}},
 		"FinishEnroll":           {http.MethodPost, "/v1/enroll/register", "{}", map[string]string{"Content-Type": "application/json"}},
 		"ListKeys":               {http.MethodGet, "/v1/keys", "", nil},
+		"ListPeople":             {http.MethodGet, "/v1/people", "", nil},
 		"RevokeKey":              {http.MethodPost, "/v1/keys/AQID/revoke", "", nil},
 		"CreateReleaseRequest":   {http.MethodPost, "/v1/release-requests", "{}", map[string]string{"Content-Type": "application/json"}},
 		"GetReleaseRequest":      {http.MethodGet, "/v1/release-requests/" + requestID, "", nil},
@@ -113,8 +114,8 @@ func TestS_231_2_AccessMatrixMatchesTodayGoldenTable(t *testing.T) {
 	}
 
 	table := api.OperationScopes()
-	if len(table) != 29 || len(requests) != 29 {
-		t.Fatalf("operation table=%d requests=%d, want 29 each", len(table), len(requests))
+	if len(table) != 30 || len(requests) != 30 {
+		t.Fatalf("operation table=%d requests=%d, want 30 each", len(table), len(requests))
 	}
 
 	type creds struct {

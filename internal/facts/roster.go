@@ -154,14 +154,20 @@ func copyAccess(a Access) Access {
 	return out
 }
 
-// LoadRoster loads and verifies every person.added, person.roles_set and
-// person.removed fact for org with seq <= maxSeq (maxSeq 0 means every
-// event) in log order, cross-checks them against the persons and
-// person_access projection rows at that position, and returns the roster.
-// Any hash, copied-column, writer, payload, sequence (wrong previous_seq,
-// duplicate add/removal, event after removal) or projection mismatch fails
-// closed with ErrInvalid.
-func LoadRoster(ctx context.Context, tx pgx.Tx, org string, maxSeq int64) (Roster, error) {
+// rosterEvent is one verified, decoded roster event.
+type rosterEvent struct {
+	seq          int64
+	at           time.Time
+	typ          string
+	personID     string
+	addedVersion int64
+	roles        []string
+	rolesSet     *PersonRolesSet
+	accessBytes  []byte
+	removed      *PersonRemoved
+}
+
+func loadRosterEvents(ctx context.Context, tx pgx.Tx, org string, maxSeq int64) ([]rosterEvent, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
 		FROM public.events
@@ -170,105 +176,139 @@ func LoadRoster(ctx context.Context, tx pgx.Tx, org string, maxSeq int64) (Roste
 		ORDER BY seq ASC`,
 		org, TypePersonAdded, TypePersonRolesSet, TypePersonRemoved, maxSeq)
 	if err != nil {
-		return Roster{}, fmt.Errorf("facts: load roster events: %w", err)
+		return nil, fmt.Errorf("facts: load roster events: %w", err)
 	}
 	defer rows.Close()
-
-	states := map[string]*rosterState{}
-	accessFacts := map[accessFactKey]accessFact{}
-	order := make([]string, 0)
+	var out []rosterEvent
 	for rows.Next() {
 		var row queries.Event
 		if err := rows.Scan(
 			&row.OrgID, &row.Seq, &row.At, &row.Type, &row.Actor, &row.Subject,
 			&row.Writer, &row.Body, &row.PrevHash, &row.Hash,
 		); err != nil {
-			return Roster{}, fmt.Errorf("facts: scan roster event: %w", err)
+			return nil, fmt.Errorf("facts: scan roster event: %w", err)
 		}
 		if err := verifyRow(row, org, row.Type, "", WriterApp); err != nil {
-			return Roster{}, fmt.Errorf("facts: %s seq %d: %w", row.Type, row.Seq, err)
+			return nil, fmt.Errorf("facts: %s seq %d: %w", row.Type, row.Seq, err)
 		}
+		ev := rosterEvent{seq: row.Seq, at: row.At.UTC(), typ: row.Type}
 		switch row.Type {
 		case TypePersonAdded:
 			p, err := DecodePersonAdded(row.Body)
 			if err != nil {
-				return Roster{}, fmt.Errorf("%w: facts: person.added seq %d payload: %v", ErrInvalid, row.Seq, err)
+				return nil, fmt.Errorf("%w: facts: person.added seq %d payload: %v", ErrInvalid, row.Seq, err)
 			}
 			if row.Subject != p.PersonID {
-				return Roster{}, fmt.Errorf("%w: facts: person.added seq %d subject does not match person_id", ErrInvalid, row.Seq)
+				return nil, fmt.Errorf("%w: facts: person.added seq %d subject does not match person_id", ErrInvalid, row.Seq)
 			}
-			if _, dup := states[p.PersonID]; dup {
-				return Roster{}, fmt.Errorf("%w: facts: duplicate person.added for %s", ErrInvalid, p.PersonID)
-			}
-			st := &rosterState{
-				personID: p.PersonID, addedSeq: row.Seq, addedAt: row.At.UTC(),
-				addedVersion: p.AccessVersion,
-			}
-			if p.AccessVersion == 2 {
-				st.legacyRoles = []string{}
-			} else {
-				st.legacyRoles = append([]string(nil), p.Roles...)
-				st.lastAccessSeq = row.Seq
-				st.accessSeq = row.Seq
-			}
-			states[p.PersonID] = st
-			order = append(order, p.PersonID)
+			ev.personID = p.PersonID
+			ev.addedVersion = p.AccessVersion
+			ev.roles = append([]string(nil), p.Roles...)
 		case TypePersonRolesSet:
 			p, err := DecodePersonRolesSet(row.Body)
 			if err != nil {
-				return Roster{}, fmt.Errorf("%w: facts: person.roles_set seq %d payload: %v", ErrInvalid, row.Seq, err)
+				return nil, fmt.Errorf("%w: facts: person.roles_set seq %d payload: %v", ErrInvalid, row.Seq, err)
 			}
 			if row.Subject != p.PersonID {
-				return Roster{}, fmt.Errorf("%w: facts: person.roles_set seq %d subject does not match person_id", ErrInvalid, row.Seq)
+				return nil, fmt.Errorf("%w: facts: person.roles_set seq %d subject does not match person_id", ErrInvalid, row.Seq)
 			}
-			st := states[p.PersonID]
-			if st == nil {
-				return Roster{}, fmt.Errorf("%w: facts: person.roles_set seq %d for unknown person", ErrInvalid, row.Seq)
-			}
-			if st.removedSeq > 0 {
-				return Roster{}, fmt.Errorf("%w: facts: person.roles_set seq %d after person.removed seq %d", ErrInvalid, row.Seq, st.removedSeq)
-			}
-			if p.PreviousSeq != st.lastAccessSeq {
-				return Roster{}, fmt.Errorf("%w: facts: person.roles_set seq %d previous_seq %d does not match latest access seq %d", ErrInvalid, row.Seq, p.PreviousSeq, st.lastAccessSeq)
-			}
-			copy := copyAccess(p.Access)
-			st.access = &copy
-			st.accessSeq = row.Seq
-			st.proposalID = p.ProposalID
-			st.lastAccessSeq = row.Seq
 			access, err := CanonicalAccessBytes(p.Access)
 			if err != nil {
-				return Roster{}, fmt.Errorf("%w: facts: person.roles_set seq %d access bytes: %v", ErrInvalid, row.Seq, err)
+				return nil, fmt.Errorf("%w: facts: person.roles_set seq %d access bytes: %v", ErrInvalid, row.Seq, err)
 			}
-			accessFacts[accessFactKey{personID: p.PersonID, seq: row.Seq}] = accessFact{
-				personID: p.PersonID, seq: row.Seq, at: row.At.UTC(),
-				payload: p, accessBytes: access,
-			}
+			ev.personID = p.PersonID
+			cp := p
+			ev.rolesSet = &cp
+			ev.accessBytes = access
 		case TypePersonRemoved:
 			p, err := DecodePersonRemoved(row.Body)
 			if err != nil {
-				return Roster{}, fmt.Errorf("%w: facts: person.removed seq %d payload: %v", ErrInvalid, row.Seq, err)
+				return nil, fmt.Errorf("%w: facts: person.removed seq %d payload: %v", ErrInvalid, row.Seq, err)
 			}
 			if row.Subject != p.PersonID {
-				return Roster{}, fmt.Errorf("%w: facts: person.removed seq %d subject does not match person_id", ErrInvalid, row.Seq)
+				return nil, fmt.Errorf("%w: facts: person.removed seq %d subject does not match person_id", ErrInvalid, row.Seq)
 			}
-			st := states[p.PersonID]
-			if st == nil {
-				return Roster{}, fmt.Errorf("%w: facts: person.removed seq %d for unknown person", ErrInvalid, row.Seq)
-			}
-			if st.removedSeq > 0 {
-				return Roster{}, fmt.Errorf("%w: facts: person.removed seq %d for already removed person", ErrInvalid, row.Seq)
-			}
-			if st.lastAccessSeq < 1 || p.PreviousSeq != st.lastAccessSeq {
-				return Roster{}, fmt.Errorf("%w: facts: person.removed seq %d previous_seq %d does not match latest access seq %d", ErrInvalid, row.Seq, p.PreviousSeq, st.lastAccessSeq)
-			}
-			st.removedSeq = row.Seq
-			st.removedAt = row.At.UTC()
-			st.removedCreds = append([]string(nil), p.RevokedCredentialIDs...)
+			ev.personID = p.PersonID
+			cp := p
+			ev.removed = &cp
 		}
+		out = append(out, ev)
 	}
 	if err := rows.Err(); err != nil {
-		return Roster{}, fmt.Errorf("facts: read roster events: %w", err)
+		return nil, fmt.Errorf("facts: read roster events: %w", err)
+	}
+	return out, nil
+}
+
+func buildRoster(org string, events []rosterEvent, projRows []queries.Person, accessRows []queries.PersonAccess, maxSeq int64, hasLaterRolesSet func(personID string, afterSeq int64) (bool, error)) (Roster, error) {
+	states := map[string]*rosterState{}
+	accessFacts := map[accessFactKey]accessFact{}
+	order := make([]string, 0)
+	for _, ev := range events {
+		if maxSeq > 0 && ev.seq > maxSeq {
+			continue
+		}
+		switch ev.typ {
+		case TypePersonAdded:
+			if _, dup := states[ev.personID]; dup {
+				return Roster{}, fmt.Errorf("%w: facts: duplicate person.added for %s", ErrInvalid, ev.personID)
+			}
+			st := &rosterState{
+				personID: ev.personID, addedSeq: ev.seq, addedAt: ev.at,
+				addedVersion: ev.addedVersion,
+			}
+			if ev.addedVersion == 2 {
+				st.legacyRoles = []string{}
+			} else {
+				st.legacyRoles = append([]string(nil), ev.roles...)
+				st.lastAccessSeq = ev.seq
+				st.accessSeq = ev.seq
+			}
+			states[ev.personID] = st
+			order = append(order, ev.personID)
+		case TypePersonRolesSet:
+			p := ev.rolesSet
+			if p == nil {
+				continue
+			}
+			st := states[ev.personID]
+			if st == nil {
+				return Roster{}, fmt.Errorf("%w: facts: person.roles_set seq %d for unknown person", ErrInvalid, ev.seq)
+			}
+			if st.removedSeq > 0 {
+				return Roster{}, fmt.Errorf("%w: facts: person.roles_set seq %d after person.removed seq %d", ErrInvalid, ev.seq, st.removedSeq)
+			}
+			if p.PreviousSeq != st.lastAccessSeq {
+				return Roster{}, fmt.Errorf("%w: facts: person.roles_set seq %d previous_seq %d does not match latest access seq %d", ErrInvalid, ev.seq, p.PreviousSeq, st.lastAccessSeq)
+			}
+			copy := copyAccess(p.Access)
+			st.access = &copy
+			st.accessSeq = ev.seq
+			st.proposalID = p.ProposalID
+			st.lastAccessSeq = ev.seq
+			accessFacts[accessFactKey{personID: ev.personID, seq: ev.seq}] = accessFact{
+				personID: ev.personID, seq: ev.seq, at: ev.at,
+				payload: *p, accessBytes: ev.accessBytes,
+			}
+		case TypePersonRemoved:
+			p := ev.removed
+			if p == nil {
+				continue
+			}
+			st := states[ev.personID]
+			if st == nil {
+				return Roster{}, fmt.Errorf("%w: facts: person.removed seq %d for unknown person", ErrInvalid, ev.seq)
+			}
+			if st.removedSeq > 0 {
+				return Roster{}, fmt.Errorf("%w: facts: person.removed seq %d for already removed person", ErrInvalid, ev.seq)
+			}
+			if st.lastAccessSeq < 1 || p.PreviousSeq != st.lastAccessSeq {
+				return Roster{}, fmt.Errorf("%w: facts: person.removed seq %d previous_seq %d does not match latest access seq %d", ErrInvalid, ev.seq, p.PreviousSeq, st.lastAccessSeq)
+			}
+			st.removedSeq = ev.seq
+			st.removedAt = ev.at
+			st.removedCreds = append([]string(nil), p.RevokedCredentialIDs...)
+		}
 	}
 	for _, id := range order {
 		st := states[id]
@@ -281,13 +321,9 @@ func LoadRoster(ctx context.Context, tx pgx.Tx, org string, maxSeq int64) (Roste
 			if maxSeq == 0 {
 				return Roster{}, fmt.Errorf("%w: facts: v2 person.added for %s has no following person.roles_set", ErrInvalid, id)
 			}
-			var later bool
-			if err := tx.QueryRow(ctx, `
-				SELECT EXISTS (
-					SELECT 1 FROM public.events
-					WHERE org_id = $1 AND type = $2 AND subject = $3 AND seq > $4
-				)`, org, TypePersonRolesSet, id, maxSeq).Scan(&later); err != nil {
-				return Roster{}, fmt.Errorf("facts: check later person.roles_set: %w", err)
+			later, err := hasLaterRolesSet(id, maxSeq)
+			if err != nil {
+				return Roster{}, err
 			}
 			if !later {
 				return Roster{}, fmt.Errorf("%w: facts: v2 person.added for %s has no following person.roles_set", ErrInvalid, id)
@@ -296,10 +332,6 @@ func LoadRoster(ctx context.Context, tx pgx.Tx, org string, maxSeq int64) (Roste
 	}
 
 	// Cross-check the persons projection rows in the same seq range.
-	projRows, err := queries.New(tx).ListPersonsByOrg(ctx, org)
-	if err != nil {
-		return Roster{}, fmt.Errorf("facts: list persons: %w", err)
-	}
 	matched := make(map[string]bool, len(states))
 	for _, row := range projRows {
 		if maxSeq > 0 && row.AddedSeq > maxSeq {
@@ -337,10 +369,6 @@ func LoadRoster(ctx context.Context, tx pgx.Tx, org string, maxSeq int64) (Roste
 	}
 
 	// Cross-check person_access rows in the same seq range.
-	accessRows, err := queries.New(tx).ListPersonAccessForOrg(ctx, org)
-	if err != nil {
-		return Roster{}, fmt.Errorf("facts: list person_access: %w", err)
-	}
 	matchedAccess := make(map[accessFactKey]bool, len(accessFacts))
 	for _, row := range accessRows {
 		if row.OrgID != org {
@@ -390,6 +418,92 @@ func LoadRoster(ctx context.Context, tx pgx.Tx, org string, maxSeq int64) (Roste
 		roster.People[id] = rp
 	}
 	return roster, nil
+}
+
+// LoadRoster loads and verifies every person.added, person.roles_set and
+// person.removed fact for org with seq <= maxSeq (maxSeq 0 means every
+// event) in log order, cross-checks them against the persons and
+// person_access projection rows at that position, and returns the roster.
+// Any hash, copied-column, writer, payload, sequence (wrong previous_seq,
+// duplicate add/removal, event after removal) or projection mismatch fails
+// closed with ErrInvalid.
+func LoadRoster(ctx context.Context, tx pgx.Tx, org string, maxSeq int64) (Roster, error) {
+	events, err := loadRosterEvents(ctx, tx, org, maxSeq)
+	if err != nil {
+		return Roster{}, err
+	}
+	projRows, err := queries.New(tx).ListPersonsByOrg(ctx, org)
+	if err != nil {
+		return Roster{}, fmt.Errorf("facts: list persons: %w", err)
+	}
+	accessRows, err := queries.New(tx).ListPersonAccessForOrg(ctx, org)
+	if err != nil {
+		return Roster{}, fmt.Errorf("facts: list person_access: %w", err)
+	}
+	hasLaterRolesSet := func(personID string, afterSeq int64) (bool, error) {
+		var later bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM public.events
+				WHERE org_id = $1 AND type = $2 AND subject = $3 AND seq > $4
+			)`, org, TypePersonRolesSet, personID, afterSeq).Scan(&later); err != nil {
+			return false, fmt.Errorf("facts: check later person.roles_set: %w", err)
+		}
+		return later, nil
+	}
+	return buildRoster(org, events, projRows, accessRows, maxSeq, hasLaterRolesSet)
+}
+
+// RosterHistory is a verified, fully loaded roster event log for one org. It
+// verifies the complete log and projections once at load time and can replay
+// snapshots at any earlier sequence position without re-reading the database.
+type RosterHistory struct {
+	org     string
+	events  []rosterEvent
+	persons []queries.Person
+	access  []queries.PersonAccess
+}
+
+// LoadRosterHistory loads and verifies the complete roster log and its
+// persons and person_access projections for org (maxSeq 0 semantics). Any
+// tampering fails closed with ErrInvalid. Snapshots at earlier positions are
+// derived with At without re-querying the database.
+func LoadRosterHistory(ctx context.Context, tx pgx.Tx, org string) (*RosterHistory, error) {
+	events, err := loadRosterEvents(ctx, tx, org, 0)
+	if err != nil {
+		return nil, err
+	}
+	projRows, err := queries.New(tx).ListPersonsByOrg(ctx, org)
+	if err != nil {
+		return nil, fmt.Errorf("facts: list persons: %w", err)
+	}
+	accessRows, err := queries.New(tx).ListPersonAccessForOrg(ctx, org)
+	if err != nil {
+		return nil, fmt.Errorf("facts: list person_access: %w", err)
+	}
+	h := &RosterHistory{org: org, events: events, persons: projRows, access: accessRows}
+	if _, err := h.At(0); err != nil {
+		return nil, err
+	}
+	return h, nil
+}
+
+// At returns the verified roster snapshot with seq <= maxSeq (maxSeq 0 means
+// every event). The snapshot has the same contents and projection checks as
+// LoadRoster at that position.
+func (h *RosterHistory) At(maxSeq int64) (Roster, error) {
+	if h == nil {
+		return Roster{}, fmt.Errorf("%w: facts: nil roster history", ErrInvalid)
+	}
+	hasLaterRolesSet := func(personID string, afterSeq int64) (bool, error) {
+		for _, ev := range h.events {
+			if ev.typ == TypePersonRolesSet && ev.personID == personID && ev.seq > afterSeq {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	return buildRoster(h.org, h.events, h.persons, h.access, maxSeq, hasLaterRolesSet)
 }
 
 // RepoIdentity is one verified repo.identified fact.

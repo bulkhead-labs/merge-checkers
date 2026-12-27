@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
@@ -551,61 +552,211 @@ func DecodeProposalCreated(body []byte) (ProposalCreated, error) {
 	return p, nil
 }
 
-// LoadAppliedProposals loads and verifies the proposal.applied events for
-// every applied proposal of actionType in org, in applied sequence order, with
-// the subject of the event immediately before each proposal.applied when it is
-// a person.added event. Any malformed or tampered row fails closed with
-// ErrInvalid.
+// LoadAppliedProposals loads and verifies every proposal.applied event in
+// org, cross-checks each proposals projection row against the verified
+// proposal.applied and proposal.created facts (any missing, mismatched or
+// tampered row fails closed with ErrInvalid), and returns the refs for
+// applied proposals whose verified action type is actionType in applied
+// sequence order. PrevAddedPerson is the subject of the event immediately
+// before each proposal.applied when it is a person.added event.
 func LoadAppliedProposals(ctx context.Context, tx pgx.Tx, org, actionType string) ([]AppliedProposalRef, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT p.proposal_id, p.created_seq,
-		       e.org_id, e.seq, e.at, e.type, e.actor, e.subject, e.writer, e.body, e.prev_hash, e.hash,
-		       COALESCE((
-		           SELECT a.subject FROM public.events a
-		           WHERE a.org_id = e.org_id AND a.seq = e.seq - 1 AND a.type = $3
-		       ), '') AS prev_added_person
-		FROM public.proposals p
-		JOIN public.events e
-		  ON e.org_id = p.org_id AND e.subject = p.proposal_id AND e.type = $4
-		WHERE p.org_id = $1 AND p.action_type = $2 AND p.status = 'applied'
-		ORDER BY p.applied_seq ASC`,
-		org, actionType, TypePersonAdded, TypeProposalApplied)
+		SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+		FROM public.events
+		WHERE org_id = $1 AND type = $2
+		ORDER BY seq ASC`, org, TypeProposalApplied)
 	if err != nil {
 		return nil, fmt.Errorf("facts: load applied %s proposals: %w", actionType, err)
 	}
-	defer rows.Close()
-	var out []AppliedProposalRef
+	type appliedFact struct {
+		row     queries.Event
+		payload ProposalApplied
+	}
+	var appliedFacts []appliedFact
+	seen := map[string]bool{}
 	for rows.Next() {
-		var proposalID, prevAdded string
-		var createdSeq int64
 		var row queries.Event
 		if err := rows.Scan(
-			&proposalID, &createdSeq,
 			&row.OrgID, &row.Seq, &row.At, &row.Type, &row.Actor, &row.Subject,
 			&row.Writer, &row.Body, &row.PrevHash, &row.Hash,
-			&prevAdded,
 		); err != nil {
+			rows.Close()
 			return nil, fmt.Errorf("facts: scan applied %s proposal: %w", actionType, err)
 		}
-		if err := verifyRow(row, org, TypeProposalApplied, proposalID, WriterApp); err != nil {
+		if err := verifyRow(row, org, TypeProposalApplied, "", WriterApp); err != nil {
+			rows.Close()
 			return nil, fmt.Errorf("facts: proposal.applied seq %d: %w", row.Seq, err)
 		}
 		p, err := DecodeProposalApplied(row.Body)
 		if err != nil {
+			rows.Close()
 			return nil, fmt.Errorf("%w: facts: proposal.applied seq %d payload: %v", ErrInvalid, row.Seq, err)
 		}
-		if p.ProposalID != proposalID {
+		if p.ProposalID != row.Subject {
+			rows.Close()
 			return nil, fmt.Errorf("%w: facts: proposal.applied seq %d proposal_id does not match subject", ErrInvalid, row.Seq)
 		}
-		out = append(out, AppliedProposalRef{
-			ProposalID:      proposalID,
-			CreatedSeq:      createdSeq,
-			Event:           ProposalAppliedEvent{Seq: row.Seq, At: row.At.UTC(), Applied: p},
-			PrevAddedPerson: prevAdded,
-		})
+		if seen[row.Subject] {
+			rows.Close()
+			return nil, fmt.Errorf("%w: facts: proposal %s has more than one proposal.applied", ErrInvalid, row.Subject)
+		}
+		seen[row.Subject] = true
+		appliedFacts = append(appliedFacts, appliedFact{row: row, payload: p})
 	}
 	if err := rows.Err(); err != nil {
+		rows.Close()
 		return nil, fmt.Errorf("facts: read applied %s proposals: %w", actionType, err)
+	}
+	rows.Close()
+	if len(appliedFacts) == 0 {
+		return nil, nil
+	}
+	ids := make([]string, 0, len(appliedFacts))
+	for _, f := range appliedFacts {
+		ids = append(ids, f.row.Subject)
+	}
+
+	// Load the proposals projection rows separately so a missing row is a
+	// mismatch (ErrInvalid), not silently skipped.
+	prows, err := tx.Query(ctx, `
+		SELECT proposal_id, created_seq, action_type, status,
+		       applied_seq, applied_at, superseded_seq, superseded_at, superseded_reason
+		FROM public.proposals
+		WHERE org_id = $1 AND proposal_id = ANY($2)`, org, ids)
+	if err != nil {
+		return nil, fmt.Errorf("facts: load applied %s proposal rows: %w", actionType, err)
+	}
+	type proposalRow struct {
+		createdSeq       int64
+		actionType       string
+		status           string
+		appliedSeq       pgtype.Int8
+		appliedAt        pgtype.Timestamptz
+		supersededSeq    pgtype.Int8
+		supersededAt     pgtype.Timestamptz
+		supersededReason pgtype.Text
+	}
+	props := make(map[string]proposalRow, len(ids))
+	for prows.Next() {
+		var id string
+		var r proposalRow
+		if err := prows.Scan(&id, &r.createdSeq, &r.actionType, &r.status,
+			&r.appliedSeq, &r.appliedAt, &r.supersededSeq, &r.supersededAt, &r.supersededReason); err != nil {
+			prows.Close()
+			return nil, fmt.Errorf("facts: scan applied %s proposal row: %w", actionType, err)
+		}
+		props[id] = r
+	}
+	if err := prows.Err(); err != nil {
+		prows.Close()
+		return nil, fmt.Errorf("facts: read applied %s proposal rows: %w", actionType, err)
+	}
+	prows.Close()
+
+	// Load and verify the proposal.created facts by subject; the projection
+	// row must agree with them.
+	crows, err := tx.Query(ctx, `
+		SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+		FROM public.events
+		WHERE org_id = $1 AND type = $2 AND subject = ANY($3)
+		ORDER BY seq ASC`, org, TypeProposalCreated, ids)
+	if err != nil {
+		return nil, fmt.Errorf("facts: load applied %s proposal.created events: %w", actionType, err)
+	}
+	type createdFact struct {
+		row     queries.Event
+		payload ProposalCreated
+	}
+	created := make(map[string]createdFact, len(ids))
+	for crows.Next() {
+		var row queries.Event
+		if err := crows.Scan(
+			&row.OrgID, &row.Seq, &row.At, &row.Type, &row.Actor, &row.Subject,
+			&row.Writer, &row.Body, &row.PrevHash, &row.Hash,
+		); err != nil {
+			crows.Close()
+			return nil, fmt.Errorf("facts: scan proposal.created: %w", err)
+		}
+		if err := verifyRow(row, org, TypeProposalCreated, "", WriterApp); err != nil {
+			crows.Close()
+			return nil, fmt.Errorf("facts: proposal.created seq %d: %w", row.Seq, err)
+		}
+		p, err := DecodeProposalCreated(row.Body)
+		if err != nil {
+			crows.Close()
+			return nil, fmt.Errorf("%w: facts: proposal.created seq %d payload: %v", ErrInvalid, row.Seq, err)
+		}
+		if p.ProposalID != row.Subject {
+			crows.Close()
+			return nil, fmt.Errorf("%w: facts: proposal.created seq %d proposal_id does not match subject", ErrInvalid, row.Seq)
+		}
+		if err := ValidateProposalCreated(p, org, row.At.UTC()); err != nil {
+			crows.Close()
+			return nil, fmt.Errorf("%w: facts: proposal.created seq %d payload: %v", ErrInvalid, row.Seq, err)
+		}
+		if _, dup := created[row.Subject]; dup {
+			crows.Close()
+			return nil, fmt.Errorf("%w: facts: proposal %s has more than one proposal.created", ErrInvalid, row.Subject)
+		}
+		created[row.Subject] = createdFact{row: row, payload: p}
+	}
+	if err := crows.Err(); err != nil {
+		crows.Close()
+		return nil, fmt.Errorf("facts: read proposal.created events: %w", err)
+	}
+	crows.Close()
+
+	// Previous person.added subject per applied seq.
+	prevAdded := map[int64]string{}
+	addRows, err := tx.Query(ctx, `
+		SELECT seq, subject FROM public.events
+		WHERE org_id = $1 AND type = $2`, org, TypePersonAdded)
+	if err != nil {
+		return nil, fmt.Errorf("facts: load person.added subjects: %w", err)
+	}
+	for addRows.Next() {
+		var seq int64
+		var subject string
+		if err := addRows.Scan(&seq, &subject); err != nil {
+			addRows.Close()
+			return nil, fmt.Errorf("facts: scan person.added subject: %w", err)
+		}
+		prevAdded[seq] = subject
+	}
+	if err := addRows.Err(); err != nil {
+		addRows.Close()
+		return nil, fmt.Errorf("facts: read person.added subjects: %w", err)
+	}
+	addRows.Close()
+
+	var out []AppliedProposalRef
+	for _, f := range appliedFacts {
+		id := f.row.Subject
+		prop, ok := props[id]
+		if !ok {
+			return nil, fmt.Errorf("%w: facts: proposal.applied %s has no proposals row", ErrInvalid, id)
+		}
+		cf, ok := created[id]
+		if !ok {
+			return nil, fmt.Errorf("%w: facts: proposal.applied %s has no proposal.created fact", ErrInvalid, id)
+		}
+		if prop.createdSeq != cf.row.Seq ||
+			prop.actionType != cf.payload.Action.Action ||
+			prop.status != "applied" ||
+			!prop.appliedSeq.Valid || prop.appliedSeq.Int64 != f.row.Seq ||
+			!prop.appliedAt.Valid || !prop.appliedAt.Time.UTC().Equal(f.row.At.UTC()) ||
+			prop.supersededSeq.Valid || prop.supersededAt.Valid || prop.supersededReason.Valid {
+			return nil, fmt.Errorf("%w: facts: proposals row %s does not match proposal facts", ErrInvalid, id)
+		}
+		if cf.payload.Action.Action != actionType {
+			continue
+		}
+		out = append(out, AppliedProposalRef{
+			ProposalID:      id,
+			CreatedSeq:      cf.row.Seq,
+			Event:           ProposalAppliedEvent{Seq: f.row.Seq, At: f.row.At.UTC(), Applied: f.payload},
+			PrevAddedPerson: prevAdded[f.row.Seq-1],
+		})
 	}
 	return out, nil
 }

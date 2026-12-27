@@ -792,6 +792,36 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /people:
+    get:
+      operationId: listPeople
+      summary: List people in the org
+      description: |
+        Lists the org's people with roles, GitHub link status and open invite
+        expiry. `github_login` is the linked login, or the approved login from
+        the applied `person.add` while awaiting link (empty when unknown). It
+        never returns an invite token, URL or hash, and never key counts.
+      security:
+        - bearer: [read]
+        - session: []
+      x-mc-error-codes:
+        - unauthenticated
+        - insufficient_scope
+        - chain_invalid
+        - internal
+      responses:
+        '200':
+          description: The org's people.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonList'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /keys:
     get:
       operationId: listKeys
@@ -2089,6 +2119,65 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PersonRole'
+    PersonLinkStatus:
+      type: string
+      description: Whether the person has linked their GitHub account.
+      enum: [linked, awaiting_link]
+    PersonEntry:
+      type: object
+      description: A person in the org with roles, GitHub link status and open invite expiry; never invite token material or key counts.
+      required:
+        - person_id
+        - roles
+        - added_at
+        - github_login
+        - github_id
+        - link_status
+        - linked_at
+        - added_by_proposal_id
+        - open_invite_expires_at
+      properties:
+        person_id:
+          type: string
+          pattern: '^per_[0-9a-f]{32}$'
+        roles:
+          type: array
+          description: Role IDs the person holds; today admin and member, with room for future roles.
+          items:
+            type: string
+        added_at:
+          type: string
+          format: date-time
+        github_login:
+          type: string
+          description: The linked GitHub login, or the approved login from the applied person.add while awaiting link; empty when unknown.
+        github_id:
+          type: [integer, 'null']
+          format: int64
+          description: The linked numeric GitHub id; null until linked.
+        link_status:
+          $ref: '#/components/schemas/PersonLinkStatus'
+        linked_at:
+          type: [string, 'null']
+          format: date-time
+          description: When the GitHub account was linked; null until linked.
+        added_by_proposal_id:
+          type: [string, 'null']
+          description: The applied person.add proposal id while awaiting link; null once linked or when added without one.
+        open_invite_expires_at:
+          type: [string, 'null']
+          format: date-time
+          description: Expiry of the person's open (unconsumed, unexpired) enrollment invite; null when none. Never the token, URL or hash.
+    PersonList:
+      type: object
+      description: The org's people ordered by person_id.
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PersonEntry'
     Session:
       type: object
       description: A signed-in browser session.

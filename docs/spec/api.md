@@ -2,11 +2,12 @@
 
 The REST API is served under `/v1`, defined first in `api/openapi.yaml`
 (OpenAPI 3.1) and generated with oapi-codegen v2.9.0. This document covers the
-full `/v1` contract (29 operations). All 29 are backed (#55, #54, #56,
-#58, #59, #125, #126 PR 1, #164, #195 PR2, #259 V6a): the nine read operations
+full `/v1` contract (30 operations). All 30 are backed (#55, #54, #56,
+#58, #59, #125, #126 PR 1, #164, #195 PR2, #201 PR 2, #259 V6a): the ten read
+operations
 `streamEvents` (the SSE stream and its JSON page form), `listPRs`, `getPR`,
-`getPRContent`, `getDecision`, `getPolicy`, `getProposalPolicy`, `explainHold`
-and `runDoctor`; discoverable WebAuthn
+`getPRContent`, `getDecision`, `getPolicy`, `listPeople`, `getProposalPolicy`,
+`explainHold` and `runDoctor`; discoverable WebAuthn
 sign-in (`beginSignIn`, `finishSignIn`) and browser sessions (`getSession`,
 `endSession`, `Session.org`); public setup status (`getSetupStatus`) and the
 four public enrollment operations (`beginEnrollGitHubLink`,
@@ -171,7 +172,7 @@ request gets `401`. Expiry behaves the same way.
 There are exactly two token scopes:
 
 - `read`: read operations, including event stream/page, PR content, decision,
-  policy, key list, release request and proposal reads.
+  policy, people list, key list, release request and proposal reads.
 - `propose`: `read` plus proposing changes (`createReleaseRequest` and
   `createProposal`). Starting a proposal or release request changes no gate
   state. No token scope can release, approve, revoke a key, enroll a key or
@@ -278,6 +279,7 @@ tests cover both services and every exported service method.
 | `createEnrollInvite` | POST `/enroll/invites` | session | `people.invite` | backed (#126 PR 1, #201 PR 1) |
 | `redeemEnrollInvite` | POST `/enroll/redeem` | none (invite token in body) | none (invite token) | backed (#54) |
 | `finishEnroll` | POST `/enroll/register` | none (invite token in body) | none (invite token) | backed (#54) |
+| `listPeople` | GET `/people` | read | `gate.read` | backed (#201 PR 2) |
 | `listKeys` | GET `/keys` | read | `gate.read` | backed (#59) |
 | `revokeKey` | POST `/keys/{credential_id}/revoke` | session | `people.propose` | backed (#126 PR 1) |
 | `createReleaseRequest` | POST `/release-requests` | propose | `release.request` | backed (#56) |
@@ -423,9 +425,9 @@ negotiated.
 Sign-in and session (#55), the four public enrollment operations (#54), the
 three release-request operations (#56), the four #58 proposal operations plus
 `getProposalPolicy` (#195 PR2),
-`listKeys`/`getPRContent` (#59), `getPolicy` (#125), key invite creation and
-revocation (#126 PR 1), and the read-only `explainHold`/`runDoctor` (#164) are
-backed; no stubs remain. Every non-GET operation
+`listKeys`/`getPRContent` (#59), `getPolicy` (#125), `listPeople` (#201 PR 2),
+key invite creation and revocation (#126 PR 1), and the read-only
+`explainHold`/`runDoctor` (#164) are backed; no stubs remain. Every non-GET operation
 declares the optional `Idempotency-Key` header and validates it. On the create
 and request operations, replaying a key with the same body returns the same
 resource, and the same key with a different body is `409 conflict`.
@@ -681,6 +683,46 @@ base64url) are `400 invalid_parameter`.
 (`direct` only when the verified policy has a non-empty AAGUID allowlist),
 `resident_key: required`, `user_verification: required`,
 `exclude_credential_ids`.
+
+### People
+
+- `GET /v1/people` (`listPeople`, read, backed #201 PR 2) — returns
+  `PersonList = {items: [PersonEntry]}` ordered by `person_id`.
+  `PersonEntry = {person_id, roles, added_at, github_login, github_id,
+  link_status: linked|awaiting_link, linked_at, added_by_proposal_id,
+  open_invite_expires_at}`. `roles` is a list of role id strings (today
+  `admin` and `member`; future roles add values without breaking the list).
+  `github_login` is the linked login, or the approved login signed by the
+  applied `person.add` while awaiting link, and `""` when unknown (for example
+  the first admin before linking); `github_id` and `linked_at` are null until
+  linked. `added_by_proposal_id` is the applied `person.add` proposal id only
+  while awaiting link, and null once linked or when the person was added
+  without a proposal. `open_invite_expires_at` is the latest expiry of the
+  person's open (unconsumed and unexpired at read time) enrollment invite,
+  else null; the token, URL and hash are never returned. For the first admin
+  that invite is the current setup code: only its expiry is shown, never the
+  code, its link or the login it is bound to. Key counts stay out
+  (`listKeys` owns key health). Every person projection row and roster/link
+  fact is cross-checked, applied `person.add` facts and proposal rows are
+  loaded once per request, and every waiting person's applied `person.add` is
+  re-verified through `proposals.ApprovedPersonAddLogins` against one shared
+  verified roster history (the same full signature, quorum, event-chain and
+  projection verification as `LoadVerified`), inside one
+  `REPEATABLE READ, READ ONLY` transaction; any missing, mismatched or
+  tampered row or fact is `500 chain_invalid` with no partial list. The
+  `proposals` row must agree with the verified `proposal.created` and
+  `proposal.applied` facts (`status`, `action_type`, created/applied/
+  superseded columns), so a changed status or action type fails closed rather
+  than hiding the proposal. `open_invite_expires_at` is read from the
+  `enroll_invites` projection, which has no events behind it: it is the one
+  field taken on trust, and it can show an invite that would now be refused
+  (for example after a policy changes to two approval rounds). `roles`
+  reports role ids from the verified access grants (or legacy `person.added`
+  roles) without filtering grant `ends_at` or repository scope; no writer
+  sets `person.roles_set` yet, so that filtering stays for the #236
+  role-changing follow-up. Responses are `Cache-Control: no-store`, and the
+  read appends no events. No MCP tool is added (`propose_change` already
+  covers `person.add` and `key.enroll`).
 
 ### Keys
 
@@ -1261,9 +1303,9 @@ paths.
   500/network failures without leaking secrets. The operation count at that PR
   was 24 operations / 24 backed / 0 stubs; it is now 26 operations / 26
   backed / 0 stubs after #164 added `explainHold` and `runDoctor`, and it is
-  now 29 operations / 29 backed / 0 stubs after #195 PR2 added
-  `getProposalPolicy` and #259 V6a added `getSetupStatus` and
-  `inspectEnrollInvite`.
+  now 30 operations / 30 backed / 0 stubs after #195 PR2 added
+  `getProposalPolicy`, #259 V6a added `getSetupStatus` and
+  `inspectEnrollInvite`, and #201 PR 2 added `listPeople`.
 - The UI `/posture` view also reads `getPolicy` for policy-derived posture
   (gated repositories, checks and model/vendor mapping, thresholds, class
   paths, raw release/governance values, sorted model cards) and explicitly

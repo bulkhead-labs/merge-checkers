@@ -411,6 +411,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List people in the org
+         * @description Lists the org's people with roles, GitHub link status and open invite
+         *     expiry. `github_login` is the linked login, or the approved login from
+         *     the applied `person.add` while awaiting link (empty when unknown). It
+         *     never returns an invite token, URL or hash, and never key counts.
+         */
+        get: operations["listPeople"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/keys": {
         parameters: {
             query?: never;
@@ -972,6 +995,43 @@ export interface components {
             /** Format: int64 */
             github_id: number | null;
             roles: components["schemas"]["PersonRole"][];
+        };
+        /**
+         * @description Whether the person has linked their GitHub account.
+         * @enum {string}
+         */
+        PersonLinkStatus: "linked" | "awaiting_link";
+        /** @description A person in the org with roles, GitHub link status and open invite expiry; never invite token material or key counts. */
+        PersonEntry: {
+            person_id: string;
+            /** @description Role IDs the person holds; today admin and member, with room for future roles. */
+            roles: string[];
+            /** Format: date-time */
+            added_at: string;
+            /** @description The linked GitHub login, or the approved login from the applied person.add while awaiting link; empty when unknown. */
+            github_login: string;
+            /**
+             * Format: int64
+             * @description The linked numeric GitHub id; null until linked.
+             */
+            github_id: number | null;
+            link_status: components["schemas"]["PersonLinkStatus"];
+            /**
+             * Format: date-time
+             * @description When the GitHub account was linked; null until linked.
+             */
+            linked_at: string | null;
+            /** @description The applied person.add proposal id while awaiting link; null once linked or when added without one. */
+            added_by_proposal_id: string | null;
+            /**
+             * Format: date-time
+             * @description Expiry of the person's open (unconsumed, unexpired) enrollment invite; null when none. Never the token, URL or hash.
+             */
+            open_invite_expires_at: string | null;
+        };
+        /** @description The org's people ordered by person_id. */
+        PersonList: {
+            items: components["schemas"]["PersonEntry"][];
         };
         /** @description A signed-in browser session. */
         Session: {
@@ -2149,6 +2209,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnrollRegisterResponse"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPeople: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The org's people. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonList"];
                 };
             };
             /** @description A problem+json error response. */

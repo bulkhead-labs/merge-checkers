@@ -167,6 +167,12 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 				return err
 			},
 		},
+		"ListPeople": {
+			call: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.ListPeople(ctx, p)
+				return err
+			},
+		},
 		"CreateReleaseRequest": {
 			proposeOnly: true,
 			call: func(ctx context.Context, p api.Principal) error {
@@ -318,7 +324,7 @@ func TestS_36_3_StaticReadOnlySurface(t *testing.T) {
 
 	forbidden := regexp.MustCompile(`(?i)(token|setting)`)
 	rt := reflect.TypeOf(&api.Service{})
-	if rt.NumMethod() != 22 {
+	if rt.NumMethod() != 23 {
 		t.Errorf("Service has %d exported methods, want reads/sessions/keys/policy plus release requests, proposals, enrollment invites, explain_hold and run_doctor", rt.NumMethod())
 	}
 	for i := 0; i < rt.NumMethod(); i++ {
@@ -345,6 +351,7 @@ func TestS_36_3_StaticReadOnlySurface(t *testing.T) {
 		"ExplainHold":          api.ScopeRead,
 		"RunDoctor":            api.ScopeRead,
 		"ListKeys":             api.ScopeRead,
+		"ListPeople":           api.ScopeRead,
 		"GetReleaseRequest":    api.ScopeRead,
 		"ListProposals":        api.ScopeRead,
 		"GetProposal":          api.ScopeRead,
@@ -400,6 +407,7 @@ func TestS_36_3_RequiredScopeMatchesTemplates(t *testing.T) {
 		{"GET", "/v1/decisions/", "", false},
 		{"GET", "/v1/decisions/a/b", "", false},
 		{"GET", "/v1/keys", api.ScopeRead, true},
+		{"GET", "/v1/people", api.ScopeRead, true},
 		{"GET", "/v1/release-requests/" + requestID, api.ScopeRead, true},
 		{"GET", "/v1/proposals", api.ScopeRead, true},
 		{"GET", "/v1/proposals/" + proposalID, api.ScopeRead, true},
@@ -440,6 +448,7 @@ func TestS_36_3_RequiredScopeMatchesTemplates(t *testing.T) {
 		{"GET", "/v1/policy", "getPolicy"},
 		{"POST", "/v1/keys/cred/revoke", "revokeKey"},
 		{"GET", "/v1/keys", "listKeys"},
+		{"GET", "/v1/people", "listPeople"},
 		{"POST", "/v1/proposals/" + proposalID + "/approve", "approveProposal"},
 	} {
 		op, ok := api.LookupOperation(tc.method, tc.path)

@@ -125,6 +125,7 @@ func TestS_231_1_FixedPermissionListAndRegistry(t *testing.T) {
 		"explainHold":          PermissionGateRead,
 		"runDoctor":            PermissionGateRead,
 		"listKeys":             PermissionGateRead,
+		"listPeople":           PermissionGateRead,
 		"getReleaseRequest":    PermissionGateRead,
 		"listProposals":        PermissionGateRead,
 		"getProposal":          PermissionGateRead,

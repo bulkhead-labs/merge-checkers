@@ -419,6 +419,24 @@ func (e PersonAddActionRequestType) Valid() bool {
 	}
 }
 
+// Defines values for PersonLinkStatus.
+const (
+	AwaitingLink PersonLinkStatus = "awaiting_link"
+	Linked       PersonLinkStatus = "linked"
+)
+
+// Valid indicates whether the value is a known member of the PersonLinkStatus enum.
+func (e PersonLinkStatus) Valid() bool {
+	switch e {
+	case AwaitingLink:
+		return true
+	case Linked:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PersonRole.
 const (
 	Admin  PersonRole = "admin"
@@ -1462,6 +1480,41 @@ type PersonAddActionRequest struct {
 
 // PersonAddActionRequestType defines model for PersonAddActionRequest.Type.
 type PersonAddActionRequestType string
+
+// PersonEntry A person in the org with roles, GitHub link status and open invite expiry; never invite token material or key counts.
+type PersonEntry struct {
+	AddedAt time.Time `json:"added_at"`
+
+	// AddedByProposalId The applied person.add proposal id while awaiting link; null once linked or when added without one.
+	AddedByProposalId *string `json:"added_by_proposal_id"`
+
+	// GithubId The linked numeric GitHub id; null until linked.
+	GithubId *int64 `json:"github_id"`
+
+	// GithubLogin The linked GitHub login, or the approved login from the applied person.add while awaiting link; empty when unknown.
+	GithubLogin string `json:"github_login"`
+
+	// LinkStatus Whether the person has linked their GitHub account.
+	LinkStatus PersonLinkStatus `json:"link_status"`
+
+	// LinkedAt When the GitHub account was linked; null until linked.
+	LinkedAt *time.Time `json:"linked_at"`
+
+	// OpenInviteExpiresAt Expiry of the person's open (unconsumed, unexpired) enrollment invite; null when none. Never the token, URL or hash.
+	OpenInviteExpiresAt *time.Time `json:"open_invite_expires_at"`
+	PersonId            string     `json:"person_id"`
+
+	// Roles Role IDs the person holds; today admin and member, with room for future roles.
+	Roles []string `json:"roles"`
+}
+
+// PersonLinkStatus Whether the person has linked their GitHub account.
+type PersonLinkStatus string
+
+// PersonList The org's people ordered by person_id.
+type PersonList struct {
+	Items []PersonEntry `json:"items"`
+}
 
 // PersonRole A person's role in the org.
 type PersonRole string
@@ -2937,6 +2990,16 @@ type ClientInterface interface {
 	// Corresponds with POST /keys/{credential_id}/revoke (the `RevokeKey` operationId).
 	RevokeKey(ctx context.Context, credentialId string, params *RevokeKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListPeople List people in the org
+	//
+	// Lists the org's people with roles, GitHub link status and open invite
+	// expiry. `github_login` is the linked login, or the approved login from
+	// the applied `person.add` while awaiting link (empty when unknown). It
+	// never returns an invite token, URL or hash, and never key counts.
+	//
+	// Corresponds with GET /people (the `ListPeople` operationId).
+	ListPeople(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetPolicy Get the org's current verified policy
 	//
 	// Returns the latest verified policy.version event as the policy
@@ -3680,6 +3743,26 @@ func (c *Client) ListKeys(ctx context.Context, reqEditors ...RequestEditorFn) (*
 // Corresponds with POST /keys/{credential_id}/revoke (the `RevokeKey` operationId).
 func (c *Client) RevokeKey(ctx context.Context, credentialId string, params *RevokeKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRevokeKeyRequest(c.Server, credentialId, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListPeople List people in the org
+//
+// Lists the org's people with roles, GitHub link status and open invite
+// expiry. `github_login` is the linked login, or the approved login from
+// the applied `person.add` while awaiting link (empty when unknown). It
+// never returns an invite token, URL or hash, and never key counts.
+//
+// Corresponds with GET /people (the `ListPeople` operationId).
+func (c *Client) ListPeople(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListPeopleRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -4825,6 +4908,33 @@ func NewRevokeKeyRequest(server string, credentialId string, params *RevokeKeyPa
 			req.Header.Set("Idempotency-Key", headerParam0)
 		}
 
+	}
+
+	return req, nil
+}
+
+// NewListPeopleRequest constructs an http.Request for the ListPeople method
+func NewListPeopleRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/people"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
 	}
 
 	return req, nil
@@ -5980,6 +6090,18 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /keys/{credential_id}/revoke (the `RevokeKey` operationId).
 	RevokeKeyWithResponse(ctx context.Context, credentialId string, params *RevokeKeyParams, reqEditors ...RequestEditorFn) (*RevokeKeyResponse, error)
 
+	// ListPeopleWithResponse List people in the org
+	//
+	// Lists the org's people with roles, GitHub link status and open invite
+	// expiry. `github_login` is the linked login, or the approved login from
+	// the applied `person.add` while awaiting link (empty when unknown). It
+	// never returns an invite token, URL or hash, and never key counts.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /people (the `ListPeople` operationId).
+	ListPeopleWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListPeopleResponse, error)
+
 	// GetPolicyWithResponse Get the org's current verified policy
 	//
 	// Returns the latest verified policy.version event as the policy
@@ -6886,6 +7008,54 @@ func (r RevokeKeyResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r RevokeKeyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListPeopleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PersonList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListPeopleResponse) GetJSON200() *PersonList {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListPeopleResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListPeopleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListPeopleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListPeopleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListPeopleResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -8095,6 +8265,24 @@ func (c *ClientWithResponses) RevokeKeyWithResponse(ctx context.Context, credent
 	return ParseRevokeKeyResponse(rsp)
 }
 
+// ListPeopleWithResponse List people in the org
+//
+// Lists the org's people with roles, GitHub link status and open invite
+// expiry. `github_login` is the linked login, or the approved login from
+// the applied `person.add` while awaiting link (empty when unknown). It
+// never returns an invite token, URL or hash, and never key counts.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /people (the `ListPeople` operationId).
+func (c *ClientWithResponses) ListPeopleWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListPeopleResponse, error) {
+	rsp, err := c.ListPeople(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListPeopleResponse(rsp)
+}
+
 // GetPolicyWithResponse Get the org's current verified policy
 //
 // Returns the latest verified policy.version event as the policy
@@ -8934,6 +9122,39 @@ func ParseRevokeKeyResponse(rsp *http.Response) (*RevokeKeyResponse, error) {
 	return response, nil
 }
 
+// ParseListPeopleResponse parses an HTTP response from a ListPeopleWithResponse call
+func ParseListPeopleResponse(rsp *http.Response) (*ListPeopleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListPeopleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PersonList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetPolicyResponse parses an HTTP response from a GetPolicyWithResponse call
 func ParseGetPolicyResponse(rsp *http.Response) (*GetPolicyResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -9513,6 +9734,9 @@ type ServerInterface interface {
 	// RevokeKey Request revocation of an enrolled key
 	// (POST /keys/{credential_id}/revoke)
 	RevokeKey(w http.ResponseWriter, r *http.Request, credentialId string, params RevokeKeyParams)
+	// ListPeople List people in the org
+	// (GET /people)
+	ListPeople(w http.ResponseWriter, r *http.Request)
 	// GetPolicy Get the org's current verified policy
 	// (GET /policy)
 	GetPolicy(w http.ResponseWriter, r *http.Request)
@@ -10094,6 +10318,20 @@ func (siw *ServerInterfaceWrapper) RevokeKey(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RevokeKey(w, r, credentialId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListPeople operation middleware
+func (siw *ServerInterfaceWrapper) ListPeople(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListPeople(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -10862,6 +11100,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/enroll/invites", wrapper.CreateEnrollInvite)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/enroll/redeem", wrapper.RedeemEnrollInvite)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/enroll/register", wrapper.FinishEnroll)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/people", wrapper.ListPeople)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/keys", wrapper.ListKeys)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/keys/{credential_id}/revoke", wrapper.RevokeKey)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/release-requests", wrapper.CreateReleaseRequest)
