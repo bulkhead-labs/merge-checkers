@@ -56,12 +56,18 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
    do not merge. Work on something else meanwhile.
 4. **Otherwise agents open draft PRs and merge their own PRs** (squash,
    branch deleted). Builders open PRs as **drafts** and push freely while local
-   `make check` and `make build` pass: draft pushes do not run CI. Mark the PR
-   ready (`gh pr ready`) once the code is final, local `make check` passes and
-   review is ready; that triggers one full CI run on that head. Merge only
-   once CI is green on that head and the review passes. Until CI exists,
-   `make check` must pass locally; before `make check` exists, the review alone
-   gates. This rule changes when Merge Checkers gates this repo.
+   `make check` and `make build` pass: draft pushes do not run CI, and a
+   reviewer can start on the draft once full local checks pass on that exact
+   commit. Mark the PR ready (`gh pr ready`) once the code is final, local
+   `make check` passes and review is ready; that triggers one full CI run on
+   that head. Return the PR to draft (`gh pr ready --undo`) for a fix round
+   after it was ready, and mark it ready again once the fix is final, local
+   checks pass and the next review is ready. Merge only once CI is green on
+   that head and the review passes: a skipped, missing, pending, cancelled or
+   red run is not green, so merge only when the `check` run (and `e2e` where
+   its path filter matches) on the exact head has conclusion `success`. Until
+   CI exists, `make check` must pass locally; before `make check` exists, the
+   review alone gates. This rule changes when Merge Checkers gates this repo.
 5. **The technical design is part of every PR.** Each PR links the sections
    of `docs/technical-design.md` it relates to. In the same PR, update the
    doc when the work changes the design, finishes something on the status
@@ -99,9 +105,17 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   `e2e` workflows trigger on `pull_request` `types: [opened, synchronize,
   reopened, ready_for_review]` and both jobs carry `if:
   github.event.pull_request.draft != true`, so pushes to a draft spend no
-  Actions minutes. Mark ready with `gh pr ready` only when the code is final
-  and local `make check`/`make build` pass, which runs CI once on that head;
-  merge only after CI is green on that head. `cancel-in-progress` is
+  Actions minutes. A skipped run is not green: GitHub reports a skipped draft
+  job as success, which would satisfy the required `check` context on an
+  untested head, so the jobs carry a conditional name
+  (`${{ github.event.pull_request.draft == true && 'check-draft-skipped' || 'check' }}`
+  and `e2e-draft-skipped` / `e2e`): only a real non-draft run, a push to
+  `main` or a manual run reports `check` or `e2e`. Mark ready with
+  `gh pr ready` only when the code is final, local `make check`/`make build`
+  pass and review is ready, which runs CI once on that head; return to draft
+  with `gh pr ready --undo` for fix rounds; merge only when the `check` run
+  (and `e2e` where its path filter matches) on the exact head has conclusion
+  `success`. `cancel-in-progress` is
   `${{ github.event_name == 'pull_request' }}` and the concurrency group is
   `${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}`:
   PR runs supersede each other per PR, while every `main` push or manual run

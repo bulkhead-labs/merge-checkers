@@ -183,6 +183,7 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 	}
 	job := stringMap(t, jobRaw, "jobs.e2e")
 	requireDraftGuard(t, job, "jobs.e2e")
+	requireDraftSafeJobName(t, job, "jobs.e2e", workflowE2EJobName, workflowDraftE2ESkippedName, "e2e")
 	if runsOn, ok := job["runs-on"].(string); !ok || runsOn != "ubuntu-latest" {
 		t.Errorf("jobs.e2e.runs-on = %v, want ubuntu-latest", job["runs-on"])
 	}

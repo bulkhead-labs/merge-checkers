@@ -81,6 +81,70 @@ func TestS_268_2_MainPushRunsAreNeverCancelled(t *testing.T) {
 	}
 }
 
+func TestS_268_4_SkippedDraftRunIsNotGreenCheck(t *testing.T) {
+	ci := ciWorkflow(t)
+	if ci == nil {
+		t.Fatal("ci workflow missing")
+	}
+	ciCheck := stringMap(t, stringMap(t, ci["jobs"], "ci.jobs")["check"], "ci.jobs.check")
+	requireDraftSafeJobName(t, ciCheck, "ci.jobs.check", workflowCheckJobName, workflowDraftCheckSkippedName, "check")
+
+	e2e, _ := e2eWorkflow(t)
+	if e2e == nil {
+		t.Fatal("e2e workflow missing")
+	}
+	e2eJob := stringMap(t, stringMap(t, e2e["jobs"], "e2e.jobs")["e2e"], "e2e.jobs.e2e")
+	requireDraftSafeJobName(t, e2eJob, "e2e.jobs.e2e", workflowE2EJobName, workflowDraftE2ESkippedName, "e2e")
+
+	// Nothing may treat a skipped draft run as green: the docs say a skipped
+	// run is not green and that merge needs a real successful `check` (and
+	// `e2e` where it applies) on the exact head.
+	agents := strings.ToLower(strings.Join(strings.Fields(readRepoFile(t, "AGENTS.md")), " "))
+	for _, want := range []string{
+		"check-draft-skipped",
+		"skipped run is not green",
+		"conclusion `success`",
+		"exact head",
+		"gh pr ready --undo",
+	} {
+		if !strings.Contains(agents, want) {
+			t.Errorf("AGENTS.md missing %q", want)
+		}
+	}
+	process := strings.ToLower(strings.Join(strings.Fields(readRepoFile(t, "docs/process.md")), " "))
+	for _, want := range []string{
+		"check-draft-skipped",
+		"e2e-draft-skipped",
+		"skipped run is not green",
+		"conclusion `success`",
+		"exact head",
+		"gh pr ready --undo",
+	} {
+		if !strings.Contains(process, want) {
+			t.Errorf("docs/process.md missing %q", want)
+		}
+	}
+	where := sectionText(readRepoFile(t, "docs/technical-design.md"), "### Where the work runs")
+	for _, want := range []string{
+		"check-draft-skipped",
+		"e2e-draft-skipped",
+		"skipped run is not green",
+		"conclusion `success`",
+		"exact head",
+		"gh pr ready --undo",
+	} {
+		if !strings.Contains(where, want) {
+			t.Errorf("technical-design.md Where the work runs missing %q", want)
+		}
+	}
+	template := strings.ToLower(strings.Join(strings.Fields(readRepoFile(t, ".github/pull_request_template.md")), " "))
+	for _, want := range []string{"draft", "check-draft-skipped", "skipped", "success"} {
+		if !strings.Contains(template, want) {
+			t.Errorf(".github/pull_request_template.md missing %q", want)
+		}
+	}
+}
+
 func TestS_268_3_DocsDescribeDraftFirstPRsAndRunnerNote(t *testing.T) {
 	agents := strings.ToLower(strings.Join(strings.Fields(readRepoFile(t, "AGENTS.md")), " "))
 	for _, want := range []string{

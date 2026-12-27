@@ -42,9 +42,10 @@ checks, and opens the PR from the template **as a draft** (`gh pr create
 --draft`). It doesn't review its own work.
 
 Draft PR pushes do not run CI: push freely while local `make check` and
-`make build` pass. Mark the PR ready (`gh pr ready`) once the code is final,
-local `make check` passes and review is ready; that triggers one full CI run
-on that head (#268).
+`make build` pass. Full local checks pass on the exact commit before a
+reviewer starts, which a draft sustains at no CI cost. Mark the PR ready
+(`gh pr ready`) once the code is final, local `make check` passes and review
+is ready; that triggers one full CI run on that head (#268).
 
 ## 4. Review
 
@@ -70,18 +71,27 @@ Findings go in a PR comment, each marked blocking or minor.
 
 Each round of fixes goes to a new implementer agent with the findings, then to
 a new reviewer. Repeat until the review has no blocking findings. Record each
-round in the PR body.
+round in the PR body. If the PR was already marked ready, return it to draft
+(`gh pr ready --undo`) before the fix round and push while local checks pass;
+mark it ready again once the fix is final, local checks pass and the next
+review is ready, so fix pushes spend no CI minutes.
 
 ## 6. Merge
 
 Agents squash-merge their own PRs when CI is green on that head (before CI
 exists, when `make check` passes locally; before that exists, on the review
 alone), the review passes and no blocking label applies. A draft PR is never
-merged: mark it ready first so CI runs once on the final head. The `main`
-ruleset requires the `check` job, so a red or missing check blocks the merge
-in GitHub. A PR labelled `needs-abdul` waits for Abdul. The branch is deleted
-on merge. Afterwards, close the issue if the PR didn't, and update the status
-tables in `technical-design.md` if the PR didn't.
+merged: mark it ready first so CI runs once on the final head. A skipped run
+is not green: GitHub reports a job skipped by its `if:` guard as success, so
+the draft-guarded jobs are named `check-draft-skipped` and `e2e-draft-skipped`
+on a draft run and only a real non-draft run, a push to `main` or a manual run
+reports `check` or `e2e`. The `main` ruleset requires the `check` job, so a
+draft head has no successful `check` and stays blocked; merge only when the
+`check` run (and `e2e`, where its path filter matches) on the exact head has
+conclusion `success`, never a skipped, missing, pending, cancelled or red run.
+A PR labelled `needs-abdul` waits for Abdul. The branch is deleted on merge.
+Afterwards, close the issue if the PR didn't, and update the status tables in
+`technical-design.md` if the PR didn't.
 
 ## Labels
 

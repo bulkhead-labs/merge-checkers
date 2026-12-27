@@ -80,10 +80,8 @@ func TestS_9_4_CIWorkflowIsOneCheapCheckJob(t *testing.T) {
 		t.Fatalf("jobs = %v, want job id check", mapKeys(jobs))
 	}
 	job, steps := ciCheckJob(t)
-	if _, hasName := job["name"]; hasName {
-		t.Error("job check must not set name, so its check context is check")
-	}
 	requireDraftGuard(t, job, "jobs.check")
+	requireDraftSafeJobName(t, job, "jobs.check", workflowCheckJobName, workflowDraftCheckSkippedName, "check")
 	if runsOn, ok := job["runs-on"].(string); !ok || runsOn != "ubuntu-latest" {
 		t.Errorf("jobs.check.runs-on = %v, want ubuntu-latest", job["runs-on"])
 	}

@@ -21,7 +21,12 @@ concurrency:
 jobs:
   check:
     # Draft PRs run CI only after they are marked ready for review (#268).
+    # GitHub reports a skipped job as success, so a draft's skipped job must
+    # not report under the required context `check` (ruleset main) or a draft
+    # head would look green before any CI ran. Run, push to main and manual
+    # runs still report `check`.
     if: github.event.pull_request.draft != true
+    name: ${{ github.event.pull_request.draft == true && 'check-draft-skipped' || 'check' }}
     runs-on: ubuntu-latest
     # Warm main pushes take about 17m (check ~5m + race 10-12m). The 30m cap
     # covers the worst-case 10m check step plus the 18m race cap + setup.

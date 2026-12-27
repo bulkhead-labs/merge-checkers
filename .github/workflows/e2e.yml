@@ -87,7 +87,11 @@ concurrency:
 jobs:
   e2e:
     # Draft PRs run CI only after they are marked ready for review (#268).
+    # A skipped draft job reports as anything but `e2e` on purpose: GitHub
+    # reports a skipped job as success, and nothing should treat a skipped
+    # draft run as a green `e2e` (not a required context, but the same rule).
     if: github.event.pull_request.draft != true
+    name: ${{ github.event.pull_request.draft == true && 'e2e-draft-skipped' || 'e2e' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:

@@ -23,9 +23,10 @@ Scenario ids and the tests that prove them:
 - [ ] Critical design outside the milestone brief: label `needs-abdul` + `critical-design`
 - [ ] User experience outside the milestone brief: label `needs-abdul` + `ux`
 - [ ] Blocker, or on the always-stop list: label `needs-abdul` + `blocker`
-- [ ] None of the above: agents may merge on green
+- [ ] None of the above: agents may merge once the PR is ready and the `check` run (and `e2e`, where its path filter matches) on the exact head has conclusion `success`; a skipped, missing, pending, cancelled or red run is not green (draft pushes run no CI, and a skipped draft run reports `check-draft-skipped`, never `check`)
 
 ## Checks
+- [ ] Opened as a draft; returned to draft (`gh pr ready --undo`) for fix rounds; marked ready once the code is final, local checks pass and review is ready
 - [ ] Nothing sensitive (secrets, business material, internal infrastructure)
 - [ ] No bypass of keys, signatures, checks or encryption
 - [ ] Security pass done, if labelled `security`

@@ -34,9 +34,8 @@ func TestS_34_1_PRRunsMakeCheckOnly(t *testing.T) {
 		t.Fatalf("jobs = %v, want exactly one job check", mapKeys(jobs))
 	}
 	job, steps := ciCheckJob(t)
-	if _, hasName := job["name"]; hasName {
-		t.Error("job check must not set name, so its required context stays check")
-	}
+	requireDraftGuard(t, job, "jobs.check")
+	requireDraftSafeJobName(t, job, "jobs.check", workflowCheckJobName, workflowDraftCheckSkippedName, "check")
 
 	pinned := regexp.MustCompile(`^[^@\s]+@[0-9a-f]{40}$`)
 	seenChecks := map[string]bool{}
