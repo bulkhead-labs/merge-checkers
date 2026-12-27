@@ -69,7 +69,11 @@ The API is the product: the UI, the CLI and the MCP server are all its clients, 
   `internal/api/apitest` (repotest-checked), and `cmd/mc` still never links
   `apitest`. `GET /v1/prs` (`listPRs`) lists one item per PR with a decision
   using its latest decision, newest first, with opaque base64url
-  `prs.v1.<opened_seq>` cursor paging and `repo`/`status` filters;
+  `prs.v1.<opened_seq>` cursor paging and `repo`/`status` filters. Each item
+  carries the untrusted `title` from the PR's latest verified input and the
+  recorded `passes`, and `status=needs_release` lists held or pending PRs that
+  nobody has released yet. A row or title blob that fails verification fails
+  the whole page;
   `GET /v1/prs/{owner}/{repo}/{number}` (`getPR`) returns the latest verified
   snapshot/input, the `current` flag, the latest decision and the 20 newest
   decision summaries; `GET /v1/decisions/{decision_id}` (`getDecision`)

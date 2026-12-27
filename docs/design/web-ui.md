@@ -216,7 +216,8 @@ stays browser-free.
   explains that the list has no open/closed state and omits PRs without a
   decision. Rows link to `/prs/{owner}/{repo}/{number}` and show decision
   status, class, short head/base SHAs, each check's verdict badges and the
-  short decision id (the list response has no PR title or updated times);
+  short decision id (the list response has `title` and `passes`, which this
+  screen does not show yet, and no updated times);
   Refresh, cursor Load more, loading/empty/error states and stable `prs*`
   testids are included, with a `PRs` nav link. `listPRs` is called without
   status filters via `loadPRsPage`; missing/partial decision fields render
