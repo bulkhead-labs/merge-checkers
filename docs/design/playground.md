@@ -138,7 +138,7 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   (`bob/faster-login`, `src/auth/login.ts`, held by `first-check` because the
   AI check finds the line that skips the password check) and PR #4 "Deploy
   every night" (`bob/nightly-deploy`, `.github/workflows/deploy.yml`, for
-  carol to release in the later browser flow). PR #4 uses a different file
+  bob to open and carol to release in the later browser flow). PR #4 uses a different file
   from PR #1 so they never conflict.
 - **Seeding through product paths:** `internal/play` is HTTP/SSE/git only (no
   direct gate DB writes or event appends, no seeded credentials/keys; non-test
@@ -279,6 +279,6 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
 
 ## Not built yet
 
-- `mc play` following the person through the whole journey, with a full browser test and the fourth PR ("Deploy every night") opened by carol; that PR's contents are written now but it waits for #260 (#260).
+- `mc play` following the person through the whole journey, with a full browser test and the fourth PR ("Deploy every night"), opened by bob and released by carol; that PR's contents are written now but it waits for #260 (#260).
 
 - Running `mc demo` or `mc play` outside a Linux checkout. It needs the system `git`, which a distroless image would not have (#152).

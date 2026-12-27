@@ -496,7 +496,7 @@ func TestS_275_4_StateAndOutput(t *testing.T) {
 		Resumed:      true,
 		Stage:        play.StageReady,
 	})
-	for _, want := range []string{"Playground status", "PR #1 is released and merged", "PR #2 is approved", "PR #3 is held by first-check", "carol", sshLine} {
+	for _, want := range []string{"Playground status", "PR #1 was released and merged", "PR #2 was approved", "PR #3 was held by first-check", "not rechecked on resume", "carol", sshLine} {
 		if !strings.Contains(resumed, want) {
 			t.Errorf("resumed ready output missing %q\n%s", want, resumed)
 		}

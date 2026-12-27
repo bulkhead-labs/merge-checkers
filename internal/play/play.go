@@ -71,6 +71,10 @@ type runner struct {
 	world     *demo.World
 	state     *State
 	step      string
+	// recheckPolicyChanged records the PRs whose recheck decision was
+	// opened under a policy other than the setup policy, so the ready line
+	// does not claim their outcome.
+	recheckPolicyChanged map[int]bool
 }
 
 // Run performs (or resumes) the seeded playground against the ready stack and
@@ -93,7 +97,11 @@ func Run(ctx context.Context, opts Options) error {
 		}
 		return fail(opts, r, r.step, err)
 	}
-	r.n.Line("Playground ready: PR #1 released and merged; PR #2 approved and open; PR #3 held by first-check.")
+	if prs := r.changedPolicyRecheckPRs(); len(prs) > 0 {
+		r.n.Line("Playground ready: seeded stages complete: PR #1 was released and merged; %s rechecked under a different policy than the setup policy (see above).", strings.Join(prs, " and "))
+	} else {
+		r.n.Line("Playground ready: seeded stages complete: PR #1 was released and merged; PR #2 was rechecked and approved; PR #3 was rechecked and held by first-check.")
+	}
 	r.n.Line("Leave this running to click around; Ctrl-C stops the stack and keeps state. Resume: mc play --name %s", r.stackName())
 	last := int64(0)
 	for _, ev := range r.stream.Snapshot() {
@@ -465,7 +473,7 @@ func (r *runner) stageEnrollAndPropose(ctx context.Context) error {
 	if err := r.saveState(); err != nil {
 		return err
 	}
-	r.n.Line("Setup policy proposal %s created: checks ci-workflow-edits + first-check (production prompt, scripted fake-model pass), repo %s/%s, privileged .github/workflows, release 1/1 alice, synced passkeys allowed after setup, delays 0.",
+	r.n.Line("Setup policy proposal %s created: checks ci-workflow-edits + first-check (production prompt, scripted fake-model verdicts), repo %s/%s, privileged .github/workflows, release 1/1 alice, synced passkeys allowed after setup, delays 0.",
 		proposal.ProposalID, Org, Repo)
 	return nil
 }
@@ -964,6 +972,10 @@ func (r *runner) recheckPR(ctx context.Context, prNum int, head string, decision
 		if rec := latestDecisionRecorded(evs, id); rec != nil {
 			outcome = payloadString(*rec, "outcome")
 		}
+		if r.recheckPolicyChanged == nil {
+			r.recheckPolicyChanged = map[int]bool{}
+		}
+		r.recheckPolicyChanged[prNum] = true
 		r.n.Line("PR #%d was rechecked under policy %s, not the setup policy; outcome %s; not failing.", prNum, short(hash), outcome)
 		*decisionID = id
 		return r.saveState()
@@ -977,6 +989,18 @@ func (r *runner) recheckPR(ctx context.Context, prNum int, head string, decision
 	}
 	r.n.Line("PR #%d rechecked on the new main: %s; decision %s passes=%v.", prNum, wantOutcome, short(id), wantPasses)
 	return nil
+}
+
+// changedPolicyRecheckPRs lists the PRs whose recheck ran under a policy other
+// than the setup policy, in PR order.
+func (r *runner) changedPolicyRecheckPRs() []string {
+	var out []string
+	for _, n := range []int{2, 3} {
+		if r.recheckPolicyChanged[n] {
+			out = append(out, fmt.Sprintf("PR #%d", n))
+		}
+	}
+	return out
 }
 
 func (r *runner) stageMarkReady() error {

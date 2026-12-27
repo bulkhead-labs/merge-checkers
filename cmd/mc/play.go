@@ -188,8 +188,10 @@ func runPlay(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "mc play: %v\n", err)
 		return 1
 	}
-	// An old playground world (version 1 local/app, or another org/repo) is
-	// refused before anything is written or started; --fresh resets it.
+	// A playground state file from an older world (version 1 local/app, or
+	// another org/repo) is refused before anything is written or started;
+	// --fresh resets it. A stack with no state file is refused by bootstrap
+	// instead, with the same --fresh hint.
 	if _, err := play.LoadState(stackDir); err != nil {
 		if errors.Is(err, play.ErrOldState) {
 			label := play.Org + "/" + play.Repo

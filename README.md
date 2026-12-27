@@ -187,21 +187,23 @@ What it seeds through the real product paths:
   with both checks passing (signer success, left open and mergeable); PR #3
   "Speed up login" edits `src/auth/login.ts` and is held by `first-check`,
   whose finding points at the line that skips the password check. Bob tries
-  to merge PR #1 while it is held and GitHub refuses (HTTP 405). A fourth PR
-  ("Deploy every night", for carol to release) is ready for the later browser
-  flow. It then prints a release request `approve_url` for PR #1's held
+  to merge PR #1 while it is held and GitHub refuses (HTTP 405). The contents
+  of a fourth PR ("Deploy every night") are ready for the later browser flow,
+  where bob opens it and carol releases it; it is not opened yet. It then
+  prints a release request `approve_url` for PR #1's held
   decision; sign it in the UI, the decision passes and the signer posts
   success, `mc play` merges PR #1 (HTTP 200) and rechecks PR #2 and PR #3
   against the new `main`.
 
 The click-through: open the setup link and enroll; open the proposal
 `approve_url` and approve it; open My keys, Holds and PR detail for PR #1 and
-PR #3; start or open the release request and approve it; reload Holds to see PR
-#1 released and merged, and open PR #2 from its URL to see it approved. Progress
-lines appear in the terminal as events are recorded, and `mc play` stays running
-until Ctrl-C. `mc play` prints an `ssh -N -L` command for showing the playground
-from another computer (same port on both sides, `http://localhost:<port>` and
-`127.0.0.1`).
+PR #3; start or open the release request and approve it; the terminal shows
+`mc play` merging PR #1. Reload Holds: PR #1 is still listed with a held badge
+(the decision status stays `held`), and its PR page shows that the decision now
+passes; open PR #2 from its URL to see it approved. Progress lines appear in
+the terminal as events are recorded, and `mc play` stays running until Ctrl-C.
+`mc play` prints an `ssh -N -L` command for showing the playground from another
+computer (same port on both sides, `http://localhost:<port>` and `127.0.0.1`).
 
 ### Passkeys: normal browser vs Chromium virtual authenticator
 
@@ -245,9 +247,12 @@ rules as `mc dev`/`mc demo`).
   the printed release request expires while stopped, open Holds -> PR #1 ->
   Start release and sign the new request; `mc play` accepts the released
   decision.
-- A playground made by an older version (including the old `local/app` world)
-  is refused before anything is written or started: stop it and run
-  `mc play --name NAME --fresh`; nothing is deleted without `--fresh`.
+- A playground with a saved state file from an older version (including the old
+  `local/app` world) is refused before anything is written or started: stop it
+  and run `mc play --name NAME --fresh`; nothing is deleted without `--fresh`.
+  An old stack with no state file is not refused up front: it starts and fails
+  at bootstrap with an error that adds the same `--fresh` hint, and nothing is
+  deleted there either.
 - `mc play --fresh` requires a stopped stack (it refuses a running one), removes
   the previous stack through `devstack.Stop(..., true)` and starts clean with a
   new invite.

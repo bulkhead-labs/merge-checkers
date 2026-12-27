@@ -364,7 +364,7 @@ func TestS_123_2_OutputAndRedaction(t *testing.T) {
 		Resumed:      true,
 		Stage:        play.StageReady,
 	})
-	for _, want := range []string{"Playground status", "PR #1 is released", "PR #2 is approved", "PR #3 is held", "Stop and keep state"} {
+	for _, want := range []string{"Playground status", "PR #1 was released", "PR #2 was approved", "PR #3 was held", "Stop and keep state"} {
 		if !strings.Contains(released, want) {
 			t.Errorf("released output missing %q", want)
 		}

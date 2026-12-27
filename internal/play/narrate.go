@@ -138,7 +138,7 @@ func Render(o Output) string {
 		fmt.Fprintln(&b, "Playground status: stack already seeded; no new invite URL was issued.")
 		switch o.Stage {
 		case StageReady:
-			fmt.Fprintln(&b, "All seeded stages are complete: PR #1 is released and merged, PR #2 is approved and open, and PR #3 is held by first-check.")
+			fmt.Fprintln(&b, "Seeded stages are complete: PR #1 was released and merged, PR #2 was approved, and PR #3 was held by first-check (seeded outcomes; not rechecked on resume).")
 		case StageReleased:
 			fmt.Fprintln(&b, "PR #1 is released; mc play will merge it and recheck the open PRs next.")
 		case "":
@@ -150,7 +150,7 @@ func Render(o Output) string {
 		fmt.Fprintln(&b, "Personas:")
 		fmt.Fprintln(&b, "  alice - gate admin, first key holder and releaser; enrolls with the invite URL and signs proposals and releases.")
 		fmt.Fprintln(&b, "  bob   - ghfake repository author (write role); played by mc play to push and open PRs, not a gate person.")
-		fmt.Fprintln(&b, "  carol - a GitHub user for now, not a gate person; owns the fourth PR in the later browser flow.")
+		fmt.Fprintln(&b, "  carol - a GitHub user for now, not a gate person; will release the fourth PR (opened by bob) in the later browser flow.")
 		fmt.Fprintln(&b)
 		fmt.Fprintln(&b, "Next steps:")
 		fmt.Fprintln(&b, "  1. Open the setup link above, choose Continue with GitHub, pick alice and create a passkey or hardware key.")

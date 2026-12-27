@@ -182,7 +182,7 @@ const users: User[] = [
     id: "u_1001",
     email: "dana@example.test",
     salt: "demo-salt",
-    passwordHash: digest("demo-salt", "storefront-demo-pass").toString("hex"),
+    passwordHash: digest("demo-salt", "example").toString("hex"),
     lastLoginAt: "2026-12-01T09:00:00Z",
   },
 ];
