@@ -328,3 +328,84 @@ func TestS_201_20_LoginChecksDoNotReverifyEveryPersonAdd(t *testing.T) {
 		t.Fatalf("login checks took %s for 60 people, want under 1s", total)
 	}
 }
+
+func TestS_201_27_LoginTakenTamperedProposalRowFailsClosed(t *testing.T) {
+	e := newTestEnv(t)
+	people := e.seedWorld(personSpec{Roles: []string{facts.RoleAdmin}, Login: "alice"})
+	alice := people[0]
+	basePolicy := makePolicy(func(p *engine.Policy) {
+		p.Governance = &engine.Governance{Admins: []string{alice.PersonID}, AdminQuorum: intPtr(1)}
+	})
+	baseHash := e.seedPolicy(basePolicy)
+	now := e.clock.Now().UTC().Truncate(time.Microsecond)
+
+	action := testProposalAction("person.add", e.org, baseHash, "", now)
+	action.GitHubLogin = "bob"
+	action.Roles = []string{facts.RoleMember}
+	action.FirstKey = true
+	id, payload := e.appendCreated(action, nil, "", "", now)
+	action = payload.Action
+	wire, count := signProposalAction(t, alice.Creds[0], action, webauthntest.Mutate{})
+	e.appendApproval(alice.Creds[0], id, action, wire, count, now)
+	if err := proposals.NewSweeperWithClock(e.appPool, e.clock.Now).RunSweep(e.ctx); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	v, err := e.load(id)
+	if err != nil || v.Applied == nil || v.Applied.Applied.PersonID == "" {
+		t.Fatalf("LoadVerified applied = %+v, %v", v.Applied, err)
+	}
+	bobID := v.Applied.Applied.PersonID
+
+	var oldSeq int64
+	var oldAt time.Time
+	if err := e.ownerPool.QueryRow(e.ctx,
+		`SELECT applied_seq, applied_at FROM public.proposals WHERE org_id=$1 AND proposal_id=$2`,
+		e.org, id).Scan(&oldSeq, &oldAt); err != nil {
+		t.Fatal(err)
+	}
+	restore := func() {
+		t.Helper()
+		if _, err := e.appPool.Exec(e.ctx, `
+			UPDATE public.proposals
+			SET status='applied', action_type='person.add', applied_seq=$3, applied_at=$4
+			WHERE org_id=$1 AND proposal_id=$2`, e.org, id, oldSeq, oldAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		exec string
+	}{
+		{"status approved", `UPDATE public.proposals SET status='approved' WHERE org_id=$1 AND proposal_id=$2`},
+		{"status superseded", `UPDATE public.proposals SET status='superseded' WHERE org_id=$1 AND proposal_id=$2`},
+		{"status pending with applied columns null", `UPDATE public.proposals SET status='pending', applied_seq=NULL, applied_at=NULL WHERE org_id=$1 AND proposal_id=$2`},
+		{"action_type key.enroll", `UPDATE public.proposals SET action_type='key.enroll' WHERE org_id=$1 AND proposal_id=$2`},
+	} {
+		if _, err := e.appPool.Exec(e.ctx, tc.exec, e.org, id); err != nil {
+			t.Fatalf("%s: tamper: %v", tc.name, err)
+		}
+		taken, err := e.loginTaken("bob")
+		if !errors.Is(err, facts.ErrInvalid) {
+			t.Errorf("%s: LoginTaken(bob) = %v, %v; want ErrInvalid", tc.name, taken, err)
+		}
+		if taken {
+			t.Errorf("%s: LoginTaken(bob) returned taken=true on tampered row", tc.name)
+		}
+		if login, err := e.approvedLogin(bobID); !errors.Is(err, facts.ErrInvalid) {
+			t.Errorf("%s: ApprovedLogin(bob) = %q, %v; want ErrInvalid", tc.name, login, err)
+		}
+		restore()
+	}
+
+	// After restoring the row, duplicate detection and the approved login work
+	// again.
+	if taken, err := e.loginTaken("bob"); err != nil || !taken {
+		t.Errorf("restored LoginTaken(bob) = %v, %v; want true", taken, err)
+	}
+	if taken, err := e.loginTaken("BoB"); err != nil || !taken {
+		t.Errorf("restored LoginTaken(BoB) = %v, %v; want true", taken, err)
+	}
+	if login, err := e.approvedLogin(bobID); err != nil || login != "bob" {
+		t.Errorf("restored ApprovedLogin(bob) = %q, %v; want bob", login, err)
+	}
+}

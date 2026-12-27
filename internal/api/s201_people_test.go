@@ -16,6 +16,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/enroll"
+	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/keys"
 )
@@ -326,6 +327,44 @@ func TestS_201_7_ListPeopleFieldsAccessIsolationAndTamper(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A changed proposals row (status, applied columns or action_type) is a
+	// chain mismatch: the proposal is found from verified events, not the
+	// unverified projection columns, and every case fails closed.
+	var bobAppliedSeq int64
+	var bobAppliedAt time.Time
+	if err := env.adminPool.QueryRow(env.ctx,
+		`SELECT applied_seq, applied_at FROM public.proposals WHERE org_id = 'acme' AND proposal_id = $1`,
+		prBob.ProposalId).Scan(&bobAppliedSeq, &bobAppliedAt); err != nil {
+		t.Fatal(err)
+	}
+	restoreProposal := func() {
+		t.Helper()
+		if _, err := env.adminPool.Exec(env.ctx, `
+			UPDATE public.proposals
+			SET status = 'applied', action_type = 'person.add', applied_seq = $3, applied_at = $4
+			WHERE org_id = $1 AND proposal_id = $2`,
+			"acme", prBob.ProposalId, bobAppliedSeq, bobAppliedAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		sql  string
+	}{
+		{"status approved", `UPDATE public.proposals SET status = 'approved' WHERE org_id = $1 AND proposal_id = $2`},
+		{"status superseded", `UPDATE public.proposals SET status = 'superseded' WHERE org_id = $1 AND proposal_id = $2`},
+		{"status pending with applied columns null", `UPDATE public.proposals SET status = 'pending', applied_seq = NULL, applied_at = NULL WHERE org_id = $1 AND proposal_id = $2`},
+		{"action_type key.enroll", `UPDATE public.proposals SET action_type = 'key.enroll' WHERE org_id = $1 AND proposal_id = $2`},
+	} {
+		if _, err := env.adminPool.Exec(env.ctx, tc.sql, "acme", prBob.ProposalId); err != nil {
+			t.Fatalf("%s: tamper: %v", tc.name, err)
+		}
+		if _, err := env.svc.ListPeople(env.ctx, env.readP); !errors.Is(err, api.ErrChainInvalid) {
+			t.Errorf("%s ListPeople = %v, want ErrChainInvalid", tc.name, err)
+		}
+		restoreProposal()
+	}
+
 	// Restored data reads cleanly again.
 	if _, err := env.svc.ListPeople(env.ctx, env.readP); err != nil {
 		t.Errorf("restored ListPeople = %v, want nil", err)
@@ -338,4 +377,193 @@ func keysOfRaw(m map[string]json.RawMessage) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+func s201AppendAppEvents(t *testing.T, env *s58Env, drafts ...events.Draft) {
+	t.Helper()
+	log := events.NewLog(keys.Projectors()...)
+	log.Clock = env.clock.Now
+	tx, err := env.appPool.Begin(env.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err := log.Append(env.ctx, tx, "acme", drafts...); err != nil {
+		t.Fatalf("append events: %v", err)
+	}
+	if err := tx.Commit(env.ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestS_201_23_ListPeopleRemovedAndRolesSetAccess(t *testing.T) {
+	env := newS58Env(t, s58Options{
+		extra: []extraKeyOpts{{Roles: []string{"member"}, Login: "carol", GitHubID: 43}},
+	})
+	// Removed person disappears from the list.
+	removedID := s201PeopleAddUnlinked(t, env.ctx, env.appPool, "acme", []string{"member"})
+	var removedAddedSeq int64
+	if err := env.adminPool.QueryRow(env.ctx,
+		`SELECT seq FROM public.events WHERE org_id = 'acme' AND type = $1 AND subject = $2`,
+		facts.TypePersonAdded, removedID).Scan(&removedAddedSeq); err != nil {
+		t.Fatal(err)
+	}
+	s201AppendAppEvents(t, env, events.Draft{
+		Type: facts.TypePersonRemoved, Actor: "app", Subject: removedID,
+		Payload: facts.PersonRemoved{
+			PersonID: removedID, PreviousSeq: removedAddedSeq,
+			RevokedCredentialIDs: []string{},
+			ProposalID:           "prp_" + strings.Repeat("f", 32),
+			Authority:            facts.Authority{Permission: facts.PermissionPeoplePropose, Seq: 1},
+		},
+	})
+	list, err := env.svc.ListPeople(env.ctx, env.readP)
+	if err != nil {
+		t.Fatalf("ListPeople with removed person: %v", err)
+	}
+	for _, item := range list.Items {
+		if item.PersonId == removedID {
+			t.Errorf("removed person %s still listed: %+v", removedID, item)
+		}
+	}
+	if len(list.Items) != 2 {
+		t.Errorf("ListPeople items = %d, want 2 (alice + carol)", len(list.Items))
+	}
+	// Clearing the removal projection columns while the person.removed fact
+	// exists fails closed.
+	var removedSeq int64
+	var removedAt time.Time
+	if err := env.adminPool.QueryRow(env.ctx,
+		`SELECT removed_seq, removed_at FROM public.persons WHERE org_id = 'acme' AND person_id = $1`,
+		removedID).Scan(&removedSeq, &removedAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.adminPool.Exec(env.ctx,
+		`UPDATE public.persons SET removed_seq = NULL, removed_at = NULL WHERE org_id = 'acme' AND person_id = $1`,
+		removedID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.svc.ListPeople(env.ctx, env.readP); !errors.Is(err, api.ErrChainInvalid) {
+		t.Errorf("cleared removal columns ListPeople = %v, want ErrChainInvalid", err)
+	}
+	if _, err := env.adminPool.Exec(env.ctx,
+		`UPDATE public.persons SET removed_seq = $2, removed_at = $3 WHERE org_id = 'acme' AND person_id = $1`,
+		removedID, removedSeq, removedAt); err != nil {
+		t.Fatal(err)
+	}
+
+	// Person with person.roles_set shows the access roles, and a changed
+	// person_access projection row fails closed.
+	accessID := s201PeopleAddUnlinked(t, env.ctx, env.appPool, "acme", []string{"member"})
+	var accessAddedSeq int64
+	if err := env.adminPool.QueryRow(env.ctx,
+		`SELECT seq FROM public.events WHERE org_id = 'acme' AND type = $1 AND subject = $2`,
+		facts.TypePersonAdded, accessID).Scan(&accessAddedSeq); err != nil {
+		t.Fatal(err)
+	}
+	s201AppendAppEvents(t, env, events.Draft{
+		Type: facts.TypePersonRolesSet, Actor: "app", Subject: accessID,
+		Payload: facts.PersonRolesSet{
+			PersonID: accessID, PreviousSeq: accessAddedSeq,
+			Access: facts.Access{
+				Grants:   []facts.Grant{{Role: facts.RoleAdmin, AllRepos: true}},
+				Switches: []facts.PermissionSwitch{},
+			},
+			ProposalID: "prp_" + strings.Repeat("e", 32),
+			Authority:  facts.Authority{Permission: facts.PermissionPeoplePropose, Seq: 1},
+		},
+	})
+	list, err = env.svc.ListPeople(env.ctx, env.readP)
+	if err != nil {
+		t.Fatalf("ListPeople with roles_set person: %v", err)
+	}
+	var accessRoles []string
+	for _, item := range list.Items {
+		if item.PersonId == accessID {
+			accessRoles = item.Roles
+		}
+	}
+	if len(accessRoles) != 1 || accessRoles[0] != facts.RoleAdmin {
+		t.Errorf("roles_set person roles = %v, want [admin]", accessRoles)
+	}
+	var oldAccess []byte
+	var accessSeq int64
+	if err := env.adminPool.QueryRow(env.ctx,
+		`SELECT seq, access FROM public.person_access WHERE org_id = 'acme' AND person_id = $1`,
+		accessID).Scan(&accessSeq, &oldAccess); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.adminPool.Exec(env.ctx,
+		`UPDATE public.person_access SET access = $3 WHERE org_id = 'acme' AND person_id = $1 AND seq = $2`,
+		accessID, accessSeq, []byte(`{"grants":[],"switches":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.svc.ListPeople(env.ctx, env.readP); !errors.Is(err, api.ErrChainInvalid) {
+		t.Errorf("tampered person_access ListPeople = %v, want ErrChainInvalid", err)
+	}
+	if _, err := env.adminPool.Exec(env.ctx,
+		`UPDATE public.person_access SET access = $3 WHERE org_id = 'acme' AND person_id = $1 AND seq = $2`,
+		accessID, accessSeq, oldAccess); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.svc.ListPeople(env.ctx, env.readP); err != nil {
+		t.Errorf("restored access ListPeople = %v, want nil", err)
+	}
+}
+
+func TestS_201_24_ListPeopleLatestOpenInviteExpiry(t *testing.T) {
+	env := newS58Env(t, s58Options{})
+	now := env.clock.Now().UTC().Truncate(time.Microsecond)
+	personID := s201PeopleAddUnlinked(t, env.ctx, env.appPool, "acme", []string{"member"})
+	// Insert the latest-expiring open invite first, then an earlier one, and a
+	// consumed invite with an even later expiry. Only the latest unconsumed
+	// unexpired expiry must be reported.
+	latestExpiry := now.Add(10 * time.Minute)
+	earlierExpiry := now.Add(5 * time.Minute)
+	s201PeopleInsertInvite(t, env.ctx, env.adminPool, "acme", personID, "bootstrap", "login-latest", now.Add(-2*time.Minute), latestExpiry)
+	s201PeopleInsertInvite(t, env.ctx, env.adminPool, "acme", personID, "bootstrap", "login-later", now.Add(-1*time.Minute), earlierExpiry)
+	consumedID, _ := s201PeopleInsertInvite(t, env.ctx, env.adminPool, "acme", personID, "bootstrap", "login-consumed", now.Add(-3*time.Minute), now.Add(30*time.Minute))
+	if _, err := env.adminPool.Exec(env.ctx,
+		`UPDATE public.enroll_invites SET consumed_at = $2 WHERE org_id = 'acme' AND invite_id = $1`,
+		consumedID, now); err != nil {
+		t.Fatal(err)
+	}
+	list, err := env.svc.ListPeople(env.ctx, env.readP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got *time.Time
+	for _, item := range list.Items {
+		if item.PersonId == personID {
+			got = item.OpenInviteExpiresAt
+		}
+	}
+	if got == nil || !got.Equal(latestExpiry) {
+		t.Errorf("open_invite_expires_at = %v, want %s (latest unexpired unconsumed)", got, latestExpiry)
+	}
+}
+
+func TestS_201_26_ListPeopleScalesLinearly(t *testing.T) {
+	env := newS58Env(t, s58Options{})
+	const count = 120
+	for i := 0; i < count; i++ {
+		pr := s201CreatePersonAdd(t, env, fmt.Sprintf("waiting%03d", i), "member")
+		approved := s201Approve(t, env, pr)
+		if approved.Status != apigen.ProposalStatusApplied {
+			t.Fatalf("person.add %d status = %s, want applied", i, approved.Status)
+		}
+	}
+	start := time.Now()
+	list, err := env.svc.ListPeople(env.ctx, env.readP)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("ListPeople: %v", err)
+	}
+	if len(list.Items) != count+1 {
+		t.Fatalf("ListPeople items = %d, want %d", len(list.Items), count+1)
+	}
+	t.Logf("%d waiting people: ListPeople=%s", count, elapsed)
+	if elapsed > 2*time.Second {
+		t.Fatalf("%d waiting people ListPeople took %s, want under 2s", count, elapsed)
+	}
 }

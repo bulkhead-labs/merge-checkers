@@ -16,13 +16,14 @@ import (
 )
 
 // ListPeople returns the org's people with roles, verified GitHub link state
-// and open enrollment invite expiry. Every person projection row and roster
-// fact is cross-checked inside one REPEATABLE READ, READ ONLY transaction; a
-// waiting person's approved login and adding proposal are re-verified through
-// proposals.ApprovedLoginProposal. Any missing, mismatched or tampered fact or
-// projection fails closed with ErrChainInvalid and no partial list. Invite
-// tokens, URLs and hashes are never read or returned, and key counts stay out
-// of this operation.
+// and open enrollment invite expiry. Every person projection row, roster
+// fact and applied person.add proposal is cross-checked inside one
+// REPEATABLE READ, READ ONLY transaction; applied person.add proposals are
+// loaded and verified once per request through
+// proposals.ApprovedPersonAddLogins with a shared roster history. Any
+// missing, mismatched or tampered fact or projection fails closed with
+// ErrChainInvalid and no partial list. Invite tokens, URLs and hashes are
+// never read or returned, and key counts stay out of this operation.
 func (s *Service) ListPeople(ctx context.Context, p Principal) (apigen.PersonList, error) {
 	if err := authorize(p, authz.PermissionGateRead); err != nil {
 		return apigen.PersonList{}, err
@@ -36,7 +37,14 @@ func (s *Service) ListPeople(ctx context.Context, p Principal) (apigen.PersonLis
 		return apigen.PersonList{}, err
 	}
 
-	roster, err := facts.LoadRoster(ctx, tx, p.Org, 0)
+	history, err := facts.LoadRosterHistory(ctx, tx, p.Org)
+	if err != nil {
+		if errors.Is(err, facts.ErrInvalid) {
+			return apigen.PersonList{}, ErrChainInvalid
+		}
+		return apigen.PersonList{}, fmt.Errorf("api: load roster: %w", err)
+	}
+	roster, err := history.At(0)
 	if err != nil {
 		if errors.Is(err, facts.ErrInvalid) {
 			return apigen.PersonList{}, ErrChainInvalid
@@ -60,7 +68,13 @@ func (s *Service) ListPeople(ctx context.Context, p Principal) (apigen.PersonLis
 		openInvites[inv.PersonID] = inv.ExpiresAt.UTC()
 	}
 
-	items := make([]apigen.PersonEntry, 0, len(rows))
+	type personState struct {
+		row    queries.Person
+		rp     facts.RosterPerson
+		record facts.PersonRecord
+	}
+	states := make([]personState, 0, len(rows))
+	waiting := make(map[string]bool)
 	for _, row := range rows {
 		if row.OrgID != p.Org {
 			return apigen.PersonList{}, ErrChainInvalid
@@ -82,40 +96,50 @@ func (s *Service) ListPeople(ctx context.Context, p Principal) (apigen.PersonLis
 		if rp.Removed {
 			continue
 		}
+		states = append(states, personState{row: row, rp: rp, record: record})
+		if record.Link == nil {
+			waiting[row.PersonID] = true
+		}
+	}
 
-		roles := rp.EffectiveRoles()
+	approvedLogins := map[string]proposals.AppliedPersonAddLogin{}
+	if len(waiting) > 0 {
+		approvedLogins, err = proposals.ApprovedPersonAddLogins(ctx, tx, p.Org, history, waiting)
+		if err != nil {
+			if errors.Is(err, facts.ErrInvalid) {
+				return apigen.PersonList{}, ErrChainInvalid
+			}
+			return apigen.PersonList{}, fmt.Errorf("api: load approved logins: %w", err)
+		}
+	}
+
+	items := make([]apigen.PersonEntry, 0, len(states))
+	for _, st := range states {
+		roles := st.rp.EffectiveRoles()
 		if roles == nil {
 			roles = []string{}
 		}
 		entry := apigen.PersonEntry{
-			PersonId:   row.PersonID,
+			PersonId:   st.row.PersonID,
 			Roles:      roles,
-			AddedAt:    rp.AddedAt.UTC(),
+			AddedAt:    st.rp.AddedAt.UTC(),
 			LinkStatus: apigen.AwaitingLink,
 		}
-		if record.Link != nil {
-			entry.GithubLogin = record.Link.GitHubLogin
-			id := record.Link.GitHubID
+		if st.record.Link != nil {
+			entry.GithubLogin = st.record.Link.GitHubLogin
+			id := st.record.Link.GitHubID
 			entry.GithubId = &id
-			at := record.LinkAt.UTC()
+			at := st.record.LinkAt.UTC()
 			entry.LinkedAt = &at
 			entry.LinkStatus = apigen.Linked
+		} else if approved, ok := approvedLogins[st.row.PersonID]; ok {
+			entry.GithubLogin = approved.Login
+			pid := approved.ProposalID
+			entry.AddedByProposalId = &pid
 		} else {
-			login, proposalID, err := proposals.ApprovedLoginProposal(ctx, tx, p.Org, row.PersonID)
-			switch {
-			case err == nil:
-				entry.GithubLogin = login
-				pid := proposalID
-				entry.AddedByProposalId = &pid
-			case errors.Is(err, facts.ErrNotFound):
-				entry.GithubLogin = ""
-			case errors.Is(err, facts.ErrInvalid):
-				return apigen.PersonList{}, ErrChainInvalid
-			default:
-				return apigen.PersonList{}, fmt.Errorf("api: load approved login: %w", err)
-			}
+			entry.GithubLogin = ""
 		}
-		if expiresAt, ok := openInvites[row.PersonID]; ok {
+		if expiresAt, ok := openInvites[st.row.PersonID]; ok {
 			at := expiresAt.UTC()
 			entry.OpenInviteExpiresAt = &at
 		}

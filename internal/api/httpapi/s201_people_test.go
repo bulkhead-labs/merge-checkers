@@ -16,6 +16,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apitest"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/httpapi"
 	"github.com/bulkhead-labs/merge-checkers/internal/enroll"
+	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/keys"
 	"github.com/bulkhead-labs/merge-checkers/internal/proposals"
@@ -241,5 +242,49 @@ func TestS_201_7_HTTPListPeopleAccessFieldsNoStoreAndIsolation(t *testing.T) {
 	}
 	if cc := resp.Header.Get("Cache-Control"); cc != "no-store" {
 		t.Errorf("tampered Cache-Control = %q, want no-store", cc)
+	}
+
+	// Restore the link projection, then link the waiting bob end to end: the
+	// next GET /v1/people reports linked with github_id/linked_at set and no
+	// added_by_proposal_id.
+	if _, err := admin.Exec(ctx,
+		`UPDATE public.persons SET github_login = 'alice' WHERE org_id = 'acme' AND person_id = $1`,
+		world.personID); err != nil {
+		t.Fatal(err)
+	}
+	log := events.NewLog(keys.Projectors()...)
+	log.Clock = clock.Now
+	tx, err = app.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keys.NewWriter(log).LinkGitHub(ctx, tx, "acme", "app", bobID, "bob", 98765); err != nil {
+		tx.Rollback(context.Background())
+		t.Fatalf("LinkGitHub bob: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	resp, data = doReq(t, ctx, srv.URL, reqOpts{method: http.MethodGet, path: "/v1/people", headers: map[string]string{"Authorization": "Bearer " + readToken}})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("linked status = %d body=%s, want 200", resp.StatusCode, data)
+	}
+	var linkedList apigen.PersonList
+	if err := json.Unmarshal(data, &linkedList); err != nil {
+		t.Fatal(err)
+	}
+	var linkedBob *apigen.PersonEntry
+	for i := range linkedList.Items {
+		if linkedList.Items[i].PersonId == bobID {
+			linkedBob = &linkedList.Items[i]
+		}
+	}
+	if linkedBob == nil {
+		t.Fatal("linked list missing bob")
+	}
+	if linkedBob.GithubLogin != "bob" || linkedBob.GithubId == nil || *linkedBob.GithubId != 98765 ||
+		linkedBob.LinkStatus != apigen.Linked || linkedBob.LinkedAt == nil ||
+		linkedBob.AddedByProposalId != nil {
+		t.Errorf("linked bob = %+v", *linkedBob)
 	}
 }

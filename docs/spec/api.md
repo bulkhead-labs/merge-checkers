@@ -701,12 +701,26 @@ base64url) are `400 invalid_parameter`.
   person's open (unconsumed and unexpired at read time) enrollment invite,
   else null; the token, URL and hash are never returned. Key counts stay out
   (`listKeys` owns key health). Every person projection row and roster/link
-  fact is cross-checked, and every waiting person's applied `person.add` is
-  re-verified through `proposals.ApprovedLoginProposal`, inside one
+  fact is cross-checked, applied `person.add` facts and proposal rows are
+  loaded once per request, and every waiting person's applied `person.add` is
+  re-verified through `proposals.ApprovedPersonAddLogins` against one shared
+  verified roster history (the same full signature, quorum, event-chain and
+  projection verification as `LoadVerified`), inside one
   `REPEATABLE READ, READ ONLY` transaction; any missing, mismatched or
-  tampered row or fact is `500 chain_invalid` with no partial list. Responses
-  are `Cache-Control: no-store`, and the read appends no events. No MCP tool
-  is added (`propose_change` already covers `person.add` and `key.enroll`).
+  tampered row or fact is `500 chain_invalid` with no partial list. The
+  `proposals` row must agree with the verified `proposal.created` and
+  `proposal.applied` facts (`status`, `action_type`, created/applied/
+  superseded columns), so a changed status or action type fails closed rather
+  than hiding the proposal. `open_invite_expires_at` is read from the
+  `enroll_invites` projection, which has no events behind it: it is the one
+  field taken on trust, and it can show an invite that would now be refused
+  (for example after a policy changes to two approval rounds). `roles`
+  reports role ids from the verified access grants (or legacy `person.added`
+  roles) without filtering grant `ends_at` or repository scope; no writer
+  sets `person.roles_set` yet, so that filtering stays for the #236
+  role-changing follow-up. Responses are `Cache-Control: no-store`, and the
+  read appends no events. No MCP tool is added (`propose_change` already
+  covers `person.add` and `key.enroll`).
 
 ### Keys
 
