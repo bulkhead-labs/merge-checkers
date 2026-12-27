@@ -51,6 +51,7 @@ type Options struct {
 	Stack           Stack
 	ControlToken    string
 	InviteURL       string
+	SetupCode       string
 	ReadToken       string
 	ProposeToken    string
 	ModelScriptPath string
@@ -139,6 +140,7 @@ func RunNoSeed(ctx context.Context, opts Options) error {
 		GhfakeAPIURL:    opts.Stack.GhfakeAPIURL,
 		GhfakeGitURL:    opts.Stack.GhfakeGitURL,
 		InviteURL:       opts.InviteURL,
+		SetupCode:       opts.SetupCode,
 		ModelScriptPath: opts.ModelScriptPath,
 		NoSeed:          true,
 	}))
@@ -177,6 +179,7 @@ func newRunner(ctx context.Context, opts Options, noSeed bool) (*runner, error) 
 	if err := RegisterInviteSecrets(secrets, opts.InviteURL); err != nil {
 		return nil, err
 	}
+	AddSetupCodeSecrets(secrets, opts.SetupCode)
 	origin, err := LocalOrigin(opts.Stack.AppURL)
 	if err != nil {
 		return nil, err
@@ -244,6 +247,7 @@ func fail(opts Options, r *runner, step string, err error) error {
 	secrets.Add(opts.ControlToken)
 	secrets.Add(opts.InviteURL)
 	_ = RegisterInviteSecrets(secrets, opts.InviteURL)
+	AddSetupCodeSecrets(secrets, opts.SetupCode)
 	secrets.Add(opts.ReadToken)
 	secrets.Add(opts.ProposeToken)
 	f := &demo.Failure{
@@ -314,6 +318,7 @@ func (r *runner) runSeeded(ctx context.Context) error {
 		GhfakeAPIURL:    r.opts.Stack.GhfakeAPIURL,
 		GhfakeGitURL:    r.opts.Stack.GhfakeGitURL,
 		InviteURL:       r.opts.InviteURL,
+		SetupCode:       r.opts.SetupCode,
 		ModelScriptPath: r.opts.ModelScriptPath,
 		Resumed:         !fresh,
 		Stage:           r.state.Stage,
@@ -401,9 +406,9 @@ func (r *runner) hasSetupEvents(ctx context.Context) (bool, error) {
 func (r *runner) stageEnrollAndPropose(ctx context.Context) error {
 	r.setStep("wait for alice enrollment")
 	if r.opts.InviteURL != "" {
-		r.n.Line("Waiting for alice to enroll with the one-time invite URL...")
+		r.n.Line("Waiting for alice to enroll with the one-time setup link...")
 	} else {
-		r.n.Line("Waiting for alice to enroll (no new invite URL was issued; use the one printed on the first start, or run mc play --name %s --fresh).", r.stackName())
+		r.n.Line("Waiting for alice to enroll (no new setup code was issued; use the one printed on the first start, or run mc play --name %s --fresh).", r.stackName())
 	}
 	evs, err := waitEvents(ctx, r.stream, r.opts.HumanTimeout, "alice enrollment", func(evs []apigen.EventRecord) (bool, error) {
 		if _, ok := enrolledPersonID(evs); !ok {

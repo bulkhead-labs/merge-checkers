@@ -157,17 +157,19 @@ What it seeds through the real product paths:
   initial `README.md` on `main` pushed as bob, and the required
   `merge-checkers/main` ruleset for exact `refs/heads/main` pinned to the dev
   App id with an empty bypass list.
-- A one-time bootstrap invite for alice (shown once, expires after 15
-  minutes). Open the App origin `http://localhost:<port>` (not `127.0.0.1`, so
-  the WebAuthn RP ID matches), choose Continue with GitHub, pick `alice` in
-  ghfake and create a real passkey or hardware key.
+- A one-time bootstrap invite, issued as a setup code and link for alice
+  (shown once, expires after 15 minutes; the link fills in the code and removes
+  it from the address bar). Open the link (or the App origin
+  `http://localhost:<port>`, not `127.0.0.1`, so the WebAuthn RP ID matches),
+  choose Continue with GitHub, pick `alice` in ghfake and create a real passkey
+  or hardware key.
 - After enrollment, `mc play` creates a setup policy proposal from the latest
   verified `policy.version`: required checks `ci-workflow-edits` and
   `first-check` using the production prompt on the loopback dev fake model
   (scripted default `pass` verdict, not a real model; script
   `.mc/play/play-model-script.json`, mode 0600), repo `local/app`, privileged
-  path `.github/workflows`, release 1 approver alice, synced passkeys allowed
-  after setup, delays 0. It prints the proposal `approve_url` and waits for you
+  path `.github/workflows`, release 1 approver alice, delays 0. It prints the
+  proposal `approve_url` and waits for you
   to approve it with a fresh signature; it never approves for you.
 - After the policy applies, it pushes and opens two PRs as bob: PR #1 edits
   `.github/workflows/ci.yml` and is held (`ci-workflow-edits` deny,
@@ -176,7 +178,7 @@ What it seeds through the real product paths:
   prints a release request `approve_url` for PR #1's held decision; sign it in
   the UI and the decision passes and the signer posts success.
 
-The click-through: open the invite URL and enroll; open the proposal
+The click-through: open the setup link and enroll; open the proposal
 `approve_url` and approve it; open My keys, Holds and PR detail for PR #1; start or
 open the release request and approve it; reload Holds to see PR #1 released and
 open PR #2 from its URL to see it approved. Progress lines appear in the
@@ -184,12 +186,11 @@ terminal as events are recorded, and `mc play` stays running until Ctrl-C.
 
 ### Passkeys: normal browser vs Chromium virtual authenticator
 
-- **Normal browser:** open `http://localhost:<port>` and use a device-bound
-  platform passkey or a USB security key (localhost is a secure context). The
-  bootstrap first policy is hardware-keys-only, so a synced passkey (iCloud
-  Keychain, Google Password Manager) can enroll and sign in but is refused for
-  the first proposal approval and release; the setup proposal allows synced
-  passkeys for later keys.
+- **Normal browser:** open `http://localhost:<port>` and use a synced passkey
+  (iCloud Keychain, Google Password Manager), a device-bound platform passkey
+  or a USB security key (localhost is a secure context). New installs allow
+  synced passkeys by default in the first policy; the existing setup proposal
+  also allows them.
 - **Chromium virtual authenticator (Linux VM with no authenticator):** open
   DevTools (F12) → More tools (⋮ → More tools) → WebAuthn, enable **Enable
   virtual authenticator environment**, and click **Add** to add an
@@ -199,12 +200,13 @@ terminal as events are recorded, and `mc play` stays running until Ctrl-C.
   eligibility / Default backup state both unchecked (off). Keep DevTools open
   for enrollment, sign-in, proposal approval and release approval.
 
-`mc play` prints the App origin, ghfake URL, the one-time invite URL once,
-personas (alice is the gate admin and releaser; bob is the ghfake PR author and
-not a gate person), next steps and stop/reset commands. It does not launch a
-browser. API read/propose tokens are host-only in memory and never printed or
-stored; the invite URL is in memory only and never written to `stack.json`,
-logs or state; all tokens and the invite URL are redacted from failure output.
+`mc play` prints the App origin, ghfake URL, the one-time setup code and link
+once, personas (alice is the gate admin and releaser; bob is the ghfake PR
+author and not a gate person), next steps and stop/reset commands. It does not
+launch a browser. API read/propose tokens are host-only in memory and never
+printed or stored; the setup code and link are in memory only and never written
+to `stack.json`, logs or state; all tokens, the code (with and without dashes)
+and the link are redacted from failure output.
 No credential or key is seeded: every WebAuthn registration, sign-in and
 assertion is real and verified by the product.
 
@@ -226,7 +228,7 @@ rules as `mc dev`/`mc demo`).
   new invite.
 - `mc dev stop --name play --remove` deletes `.mc/play/`; `mc dev stop --name
   play` alone keeps it.
-- `--no-seed` starts only the stack and the bootstrap invite for debugging (no
+- `--no-seed` starts only the stack and the setup code for debugging (no
   ghfake world, policy, PRs or release request; the GitHub picker has no
   persona, so it is not the click-through path).
 - There is no `--keep` (play is always interactive), no browser auto-launch and

@@ -14,6 +14,8 @@ import (
 
 var inviteTokenPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 
+const setupCodeAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
 // Output is the plain-text starting output printed once a stack is ready.
 type Output struct {
 	Name            string
@@ -22,6 +24,7 @@ type Output struct {
 	GhfakeAPIURL    string
 	GhfakeGitURL    string
 	InviteURL       string
+	SetupCode       string
 	ModelScriptPath string
 	NoSeed          bool
 	// Resumed is true when continuing an existing stack rather than a fresh
@@ -47,11 +50,21 @@ func Render(o Output) string {
 	fmt.Fprintf(&b, "ghfake: %s (git: %s)\n", o.GhfakeAPIURL, o.GhfakeGitURL)
 	fmt.Fprintln(&b)
 	if o.InviteURL != "" {
-		fmt.Fprintln(&b, "One-time invite URL (shown once; expires after 15 minutes):")
+		code := o.SetupCode
+		if code == "" {
+			if u, err := url.Parse(o.InviteURL); err == nil {
+				code, _ = strings.CutPrefix(u.Fragment, "code=")
+			}
+		}
+		if code != "" {
+			fmt.Fprintln(&b, "One-time setup code (shown once; expires after 15 minutes; works once for the named GitHub login):")
+			fmt.Fprintf(&b, "  %s\n", code)
+		}
+		fmt.Fprintln(&b, "Setup link (fills in the code; the code stays in the fragment and is removed from the address bar):")
 		fmt.Fprintf(&b, "  %s\n", o.InviteURL)
 	} else {
-		fmt.Fprintln(&b, "No new invite URL was issued: this gate is already initialized on this stack.")
-		fmt.Fprintln(&b, "Use the invite URL printed on the first start, or reset the playground with a stopped stack:")
+		fmt.Fprintln(&b, "No new setup code or invite URL was issued: this gate is already initialized on this stack.")
+		fmt.Fprintln(&b, "Use the setup code printed on the first start, or reset the playground with a stopped stack:")
 		fmt.Fprintf(&b, "  mc play --name %s --fresh\n", name)
 	}
 	fmt.Fprintln(&b)
@@ -84,9 +97,9 @@ func Render(o Output) string {
 		fmt.Fprintln(&b, "  bob   - ghfake repository author (write role); played by mc play to push and open PRs, not a gate person.")
 		fmt.Fprintln(&b)
 		fmt.Fprintln(&b, "Next steps:")
-		fmt.Fprintln(&b, "  1. Open the App URL, choose Continue with GitHub, pick alice and create a passkey or hardware key.")
-		fmt.Fprintln(&b, "     Use a hardware/device-bound key or the Chromium virtual authenticator for the first enrollment;")
-		fmt.Fprintln(&b, "     a synced passkey is refused for the first proposal approval and release.")
+		fmt.Fprintln(&b, "  1. Open the setup link above, choose Continue with GitHub, pick alice and create a passkey or hardware key.")
+		fmt.Fprintln(&b, "     Synced passkeys are allowed by default on new installs; a hardware/device-bound key or the Chromium")
+		fmt.Fprintln(&b, "     virtual authenticator also works.")
 		fmt.Fprintln(&b, "  2. Watch this terminal for the setup policy approve_url, open it and approve it with a fresh signature.")
 		fmt.Fprintln(&b, "     mc play never approves for you.")
 		fmt.Fprintln(&b, "  3. PR #1 (workflow edit) is held by ci-workflow-edits with first-check passing; PR #2 (docs edit) is")
@@ -178,8 +191,9 @@ func ResolveApproveURL(appOrigin, raw string) (string, error) {
 	return strings.TrimRight(appOrigin, "/") + raw, nil
 }
 
-// RegisterInviteSecrets adds the invite URL and its fragment token to the
-// redaction set and validates the URL shape.
+// RegisterInviteSecrets adds the invite/setup URL and its fragment token or
+// setup code (with and without dashes) to the redaction set and validates the
+// URL shape.
 func RegisterInviteSecrets(secrets *demo.SecretSet, inviteURL string) error {
 	inviteURL = strings.TrimSpace(inviteURL)
 	if inviteURL == "" {
@@ -189,15 +203,64 @@ func RegisterInviteSecrets(secrets *demo.SecretSet, inviteURL string) error {
 		secrets.Add(inviteURL)
 	}
 	u, err := url.Parse(inviteURL)
-	if err != nil || u.Scheme != "http" || u.Hostname() != "localhost" || u.Path != "/enroll" {
+	if err != nil || u.Scheme != "http" || u.Hostname() != "localhost" {
 		return fmt.Errorf("play: malformed invite URL")
 	}
-	token, ok := strings.CutPrefix(u.Fragment, "token=")
-	if !ok || !inviteTokenPattern.MatchString(token) {
-		return errors.New("play: invite URL has no valid fragment token")
+	switch u.Path {
+	case "/enroll":
+		token, ok := strings.CutPrefix(u.Fragment, "token=")
+		if !ok || !inviteTokenPattern.MatchString(token) {
+			return errors.New("play: invite URL has no valid fragment token")
+		}
+		if secrets != nil {
+			secrets.Add(token)
+		}
+		return nil
+	case "/create-organization":
+		code, ok := strings.CutPrefix(u.Fragment, "code=")
+		canonical, valid := normalizeSetupCode(code)
+		if !ok || !valid {
+			return errors.New("play: setup URL has no valid fragment code")
+		}
+		AddSetupCodeSecrets(secrets, canonical)
+		return nil
+	default:
+		return fmt.Errorf("play: malformed invite URL")
 	}
-	if secrets != nil {
-		secrets.Add(token)
+}
+
+// AddSetupCodeSecrets records a setup code with and without dashes in the
+// redaction set so failure output and logs never echo it.
+func AddSetupCodeSecrets(secrets *demo.SecretSet, code string) {
+	if secrets == nil || code == "" {
+		return
 	}
-	return nil
+	secrets.Add(code)
+	canonical, ok := normalizeSetupCode(code)
+	if !ok {
+		return
+	}
+	secrets.Add(canonical)
+	if len(canonical) == 20 {
+		formatted := canonical[0:4] + "-" + canonical[4:8] + "-" + canonical[8:12] + "-" + canonical[12:16] + "-" + canonical[16:20]
+		secrets.Add(formatted)
+	}
+}
+
+func normalizeSetupCode(raw string) (string, bool) {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(strings.TrimSpace(raw)) {
+		if r == '-' || r == ' ' || r == '\t' || r == '\r' || r == '\n' {
+			continue
+		}
+		if !strings.ContainsRune(setupCodeAlphabet, r) {
+			return "", false
+		}
+		b.WriteRune(r)
+	}
+	code := b.String()
+	if len(code) != 20 {
+		return "", false
+	}
+	return code, true
 }

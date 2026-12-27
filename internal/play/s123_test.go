@@ -251,8 +251,8 @@ func TestS_123_2_ModelScriptAndStateRoundTrip(t *testing.T) {
 }
 
 func TestS_123_2_OutputAndRedaction(t *testing.T) {
-	inviteToken := "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"
-	inviteURL := "http://localhost:20001/enroll#token=" + inviteToken
+	inviteToken := "ABCD-EFGH-JKMN-PQRS-TVWX"
+	inviteURL := "http://localhost:20001/create-organization#code=" + inviteToken
 	const appOrigin = "http://localhost:20001"
 	controlToken := "planted-control-token-1234567890"
 	readToken := "mct_" + strings.Repeat("R", 40)
@@ -295,7 +295,10 @@ func TestS_123_2_OutputAndRedaction(t *testing.T) {
 		ModelScriptPath: "/work/.mc/play/play-model-script.json",
 	})
 	if count := strings.Count(out, inviteURL); count != 1 {
-		t.Errorf("invite URL appears %d times, want exactly 1", count)
+		t.Errorf("setup link appears %d times, want exactly 1", count)
+	}
+	if count := strings.Count(out, inviteToken); count < 2 {
+		t.Errorf("setup code appears %d times, want once on its own line and once in the link", count)
 	}
 	for _, want := range []string{
 		appOrigin,
@@ -325,10 +328,10 @@ func TestS_123_2_OutputAndRedaction(t *testing.T) {
 		GhfakeAPIURL: "http://127.0.0.1:20002/api/v3/",
 		GhfakeGitURL: "http://127.0.0.1:20002/",
 	})
-	if strings.Contains(resumed, "/enroll#token=") {
-		t.Error("resumed output printed an invite URL")
+	if strings.Contains(resumed, "/create-organization#code=") {
+		t.Error("resumed output printed a setup link")
 	}
-	for _, want := range []string{"No new invite URL", "mc play --name play --fresh", "Stop and keep state", "Playground status"} {
+	for _, want := range []string{"No new setup code", "mc play --name play --fresh", "Stop and keep state", "Playground status"} {
 		if !strings.Contains(resumed, want) {
 			t.Errorf("resumed output missing %q", want)
 		}
@@ -377,7 +380,7 @@ func TestS_123_2_OutputAndRedaction(t *testing.T) {
 		Resumed:      true,
 		NoSeed:       true,
 	})
-	for _, want := range []string{"Resumed --no-seed stack", "No new invite URL", "Stop and keep state"} {
+	for _, want := range []string{"Resumed --no-seed stack", "No new setup code", "Stop and keep state"} {
 		if !strings.Contains(noSeedResumed, want) {
 			t.Errorf("resumed --no-seed output missing %q", want)
 		}
@@ -391,14 +394,14 @@ func TestS_123_2_OutputAndRedaction(t *testing.T) {
 		Step:          "wait for setup policy approval",
 		Err:           errors.New("planted error with " + readToken + " and " + inviteURL + " and " + userToken),
 		StackDir:      filepath.Join(t.TempDir(), ".mc", "play"),
-		SupervisorLog: "ready line with invite " + inviteURL + " token " + inviteToken + " and " + controlToken + " and " + checkToken,
+		SupervisorLog: "ready line with invite " + inviteURL + " token " + inviteToken + " compact ABCDEFGHJKMNPQRSTVWX and " + controlToken + " and " + checkToken,
 		Secrets:       secrets.Values(),
 	}
 	text := failure.Format()
 	if !strings.Contains(text, "mc play failed at step: wait for setup policy approval") {
 		t.Errorf("failure format missing play step line:\n%s", text)
 	}
-	for _, secret := range []string{inviteURL, inviteToken, controlToken, readToken, proposeToken, userToken, checkToken} {
+	for _, secret := range []string{inviteURL, inviteToken, "ABCDEFGHJKMNPQRSTVWX", controlToken, readToken, proposeToken, userToken, checkToken} {
 		if strings.Contains(text, secret) {
 			t.Errorf("failure format leaked %q:\n%s", secret, text)
 		}

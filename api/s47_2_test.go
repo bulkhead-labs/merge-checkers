@@ -30,8 +30,10 @@ func TestS_47_2_UnbackedOperationsDeclareNotImplemented(t *testing.T) {
 		"finishSignIn":           true,
 		"getSession":             true,
 		"endSession":             true,
+		"getSetupStatus":         true,
 		"beginEnrollGitHubLink":  true,
 		"finishEnrollGitHubLink": true,
+		"inspectEnrollInvite":    true,
 		"createEnrollInvite":     true,
 		"redeemEnrollInvite":     true,
 		"finishEnroll":           true,
@@ -47,8 +49,8 @@ func TestS_47_2_UnbackedOperationsDeclareNotImplemented(t *testing.T) {
 		"approveProposal":        true,
 	}
 	ops := specOperations(t)
-	if len(ops) != 27 {
-		t.Fatalf("spec has %d operations, want 27", len(ops))
+	if len(ops) != 29 {
+		t.Fatalf("spec has %d operations, want 29", len(ops))
 	}
 	for id, info := range ops {
 		raw, ok := info.Op["x-mc-error-codes"]

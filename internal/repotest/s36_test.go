@@ -91,6 +91,7 @@ func TestS_36_1_TokenAdminBoundaryAndNoTokenInSpec(t *testing.T) {
 	allowInviteTokenProps := map[string]bool{
 		"EnrollGitHubStartRequest":  true,
 		"EnrollGitHubFinishRequest": true,
+		"EnrollInspectRequest":      true,
 		"EnrollRedeemRequest":       true,
 		"EnrollRegisterRequest":     true,
 	}

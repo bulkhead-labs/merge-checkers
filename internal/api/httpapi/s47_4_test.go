@@ -80,8 +80,10 @@ func TestS_47_4_NoScopedTokenCanReleaseApproveEnrollOrChangeSettings(t *testing.
 		"FinishSignIn":           {http.MethodPost, "/v1/auth/sign-in/finish"},
 		"GetSession":             {http.MethodGet, "/v1/session"},
 		"EndSession":             {http.MethodDelete, "/v1/session"},
+		"GetSetupStatus":         {http.MethodGet, "/v1/setup"},
 		"BeginEnrollGitHubLink":  {http.MethodPost, "/v1/enroll/github/start"},
 		"FinishEnrollGitHubLink": {http.MethodPost, "/v1/enroll/github/finish"},
+		"InspectEnrollInvite":    {http.MethodPost, "/v1/enroll/inspect"},
 		"CreateEnrollInvite":     {http.MethodPost, "/v1/enroll/invites"},
 		"RedeemEnrollInvite":     {http.MethodPost, "/v1/enroll/redeem"},
 		"FinishEnroll":           {http.MethodPost, "/v1/enroll/register"},
@@ -98,8 +100,8 @@ func TestS_47_4_NoScopedTokenCanReleaseApproveEnrollOrChangeSettings(t *testing.
 	}
 
 	table := api.OperationScopes()
-	if len(table) != 27 || len(requests) != 27 {
-		t.Fatalf("credential table=%d, request table=%d, want 27", len(table), len(requests))
+	if len(table) != 29 || len(requests) != 29 {
+		t.Fatalf("credential table=%d, request table=%d, want 29", len(table), len(requests))
 	}
 	for name, op := range table {
 		req, ok := requests[name]

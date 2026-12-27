@@ -136,18 +136,26 @@ func (w *enrollWorld) bootstrap() enroll.BootstrapResult {
 
 func inviteToken(t *testing.T, inviteURL string) string {
 	t.Helper()
-	prefix := testOrigin + "/enroll#token="
+	if prefix := testOrigin + "/enroll#token="; strings.HasPrefix(inviteURL, prefix) {
+		token := strings.TrimPrefix(inviteURL, prefix)
+		if len(token) != 43 {
+			t.Fatalf("invite token length = %d, want 43", len(token))
+		}
+		if strings.ContainsAny(token, "?#/") {
+			t.Fatalf("invite token has forbidden characters")
+		}
+		return token
+	}
+	prefix := testOrigin + "/create-organization#code="
 	if !strings.HasPrefix(inviteURL, prefix) {
 		t.Fatalf("invite URL %q does not have expected fragment form", inviteURL)
 	}
-	token := strings.TrimPrefix(inviteURL, prefix)
-	if len(token) != 43 {
-		t.Fatalf("invite token length = %d, want 43", len(token))
+	raw := strings.TrimPrefix(inviteURL, prefix)
+	code, ok := enroll.NormalizeSetupCode(raw)
+	if !ok {
+		t.Fatalf("setup code %q is not a valid normalized setup code", raw)
 	}
-	if strings.ContainsAny(token, "?#/") {
-		t.Fatalf("invite token has forbidden characters")
-	}
-	return token
+	return code
 }
 
 func (w *enrollWorld) finishLinkToken(token, login string) (apigen.Person, string, error) {

@@ -30,6 +30,7 @@ const POLICY_HASH = "d".repeat(64);
 const DIGEST = "A".repeat(43);
 const NONCE = "n".repeat(43);
 const SESSION = {
+  org: "acme",
   person: { person_id: PERSON_ID, github_login: "alice", github_id: 42, roles: ["admin" as const] },
   expires_at: "2026-12-21T23:00:00Z",
 };

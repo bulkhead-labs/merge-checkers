@@ -21,8 +21,8 @@ import (
 func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 	iface := reflect.TypeOf((*apigen.ServerInterface)(nil)).Elem()
 	table := api.OperationScopes()
-	if iface.NumMethod() != 27 || len(table) != 27 {
-		t.Fatalf("ServerInterface=%d table=%d, want 27", iface.NumMethod(), len(table))
+	if iface.NumMethod() != 29 || len(table) != 29 {
+		t.Fatalf("ServerInterface=%d table=%d, want 29", iface.NumMethod(), len(table))
 	}
 	for i := 0; i < iface.NumMethod(); i++ {
 		name := iface.Method(i).Name
@@ -33,8 +33,8 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 	wantImplemented := map[string]bool{
 		"StreamEvents": true, "ListPRs": true, "GetPR": true, "GetPRContent": true, "GetDecision": true, "GetPolicy": true,
 		"ExplainHold": true, "RunDoctor": true,
-		"BeginSignIn": true, "FinishSignIn": true, "GetSession": true, "EndSession": true,
-		"BeginEnrollGitHubLink": true, "FinishEnrollGitHubLink": true,
+		"BeginSignIn": true, "FinishSignIn": true, "GetSetupStatus": true, "GetSession": true, "EndSession": true,
+		"BeginEnrollGitHubLink": true, "FinishEnrollGitHubLink": true, "InspectEnrollInvite": true,
 		"CreateEnrollInvite": true, "RedeemEnrollInvite": true, "FinishEnroll": true, "ListKeys": true,
 		"RevokeKey":            true,
 		"CreateReleaseRequest": true, "GetReleaseRequest": true, "ApproveReleaseRequest": true,
@@ -100,11 +100,11 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 			t.Errorf("%s must be public or accept session: %+v", name, op)
 		}
 	}
-	if implemented != 27 || stubs != 0 {
-		t.Errorf("implemented=%d stubs=%d, want 27 and 0", implemented, stubs)
+	if implemented != 29 || stubs != 0 {
+		t.Errorf("implemented=%d stubs=%d, want 29 and 0", implemented, stubs)
 	}
-	if len(wantBearer) != 15 || len(fresh) != 2 || publicOps != 6 || sessionOnly != 6 || readOrPropose != 15 {
-		t.Errorf("bearer=%d fresh=%d public=%d sessionOnly=%d readOrPropose=%d, want 15/2/6/6/15",
+	if len(wantBearer) != 15 || len(fresh) != 2 || publicOps != 8 || sessionOnly != 6 || readOrPropose != 15 {
+		t.Errorf("bearer=%d fresh=%d public=%d sessionOnly=%d readOrPropose=%d, want 15/2/8/6/15",
 			len(wantBearer), len(fresh), publicOps, sessionOnly, readOrPropose)
 	}
 
@@ -120,8 +120,8 @@ func TestS_55_3_CredentialTableAndOperationKinds(t *testing.T) {
 			specByID[op.OperationID] = op
 		}
 	}
-	if len(specByID) != 27 {
-		t.Fatalf("spec operations = %d, want 27", len(specByID))
+	if len(specByID) != 29 {
+		t.Fatalf("spec operations = %d, want 29", len(specByID))
 	}
 	for _, op := range table {
 		spec, ok := specByID[op.ID]

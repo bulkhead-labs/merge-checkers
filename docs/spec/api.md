@@ -2,16 +2,17 @@
 
 The REST API is served under `/v1`, defined first in `api/openapi.yaml`
 (OpenAPI 3.1) and generated with oapi-codegen v2.9.0. This document covers the
-full `/v1` contract (27 operations). All 27 are backed (#55, #54, #56,
-#58, #59, #125, #126 PR 1, #164, #195 PR2): the nine read operations
+full `/v1` contract (29 operations). All 29 are backed (#55, #54, #56,
+#58, #59, #125, #126 PR 1, #164, #195 PR2, #259 V6a): the nine read operations
 `streamEvents` (the SSE stream and its JSON page form), `listPRs`, `getPR`,
 `getPRContent`, `getDecision`, `getPolicy`, `getProposalPolicy`, `explainHold`
 and `runDoctor`; discoverable WebAuthn
 sign-in (`beginSignIn`, `finishSignIn`) and browser sessions (`getSession`,
-`endSession`); the four public enrollment operations (`beginEnrollGitHubLink`,
-`finishEnrollGitHubLink`, `redeemEnrollInvite`, `finishEnroll`) plus
-session-only `createEnrollInvite`; `listKeys` and `revokeKey`; the three
-release-request operations (`createReleaseRequest`,
+`endSession`, `Session.org`); public setup status (`getSetupStatus`) and the
+four public enrollment operations (`beginEnrollGitHubLink`,
+`finishEnrollGitHubLink`, `redeemEnrollInvite`, `finishEnroll`) plus public
+`inspectEnrollInvite` and session-only `createEnrollInvite`; `listKeys` and
+`revokeKey`; the three release-request operations (`createReleaseRequest`,
 `getReleaseRequest`, `approveReleaseRequest`); and the five proposal
 operations (`createProposal`, `listProposals`, `getProposal`,
 `getProposalPolicy`, `approveProposal`). No operation returns `501 not_implemented`. Token issuance is host-only
@@ -87,15 +88,29 @@ clock/TTL through server options, never an environment variable).
 
 ### Public and invite-token operations
 
-Sign-in begin/finish and enrollment GitHub-link begin/finish, invite redeem
-and key registration declare `security: []`: no API credential is accepted
-and all six were backed by #55/#54. Enrollment instead authenticates with a
-one-time invite token passed in the request body (`invite_token`, schema
-`InviteToken`: 32 random bytes as unpadded base64url, pattern
-`^[A-Za-z0-9_-]{43}$`). The token is never in a path or query parameter,
-never logged, never in an error, and invitation URLs carry it only in the
-`#token=` fragment. Only its SHA-256 hash is stored at rest in
-`enroll_invites`; invites expire after 15 minutes and are single-use. Every
+Sign-in begin/finish, setup status, enrollment GitHub-link begin/finish,
+invite inspect/redeem and key registration declare `security: []`: no API
+credential is accepted and all were backed by #55/#54/#259. Enrollment instead
+authenticates with a one-time invite token or first-admin setup code passed in
+the request body (`invite_token`, schema `InviteToken`: 32 random bytes as
+unpadded base64url `^[A-Za-z0-9_-]{43}$`, or a setup code of 20 characters in
+five groups of four from the look-alike-free alphabet
+`0123456789ABCDEFGHJKMNPQRSTVWXYZ`, 100 random bits; case, spaces and dashes
+are ignored when normalized). A first-admin setup code is stored only as
+`SHA-256(normalized code)` in `enroll_invites` and its link is
+`<origin>/create-organization#code=XXXX-XXXX-XXXX-XXXX-XXXX`; other invites
+keep `<origin>/enroll#token=<43 chars>`. Neither token nor code is ever in a
+path or query parameter, never logged, never in an error, and both stay in the
+fragment. Invites and setup codes expire after 15 minutes and are single-use;
+a setup code also works only for the approved GitHub login. `getSetupStatus`
+(GET `/v1/setup`, public) returns only `{setup_required}` (true before the
+first run and until the first key exists, false afterwards including revoked
+keys). `inspectEnrollInvite` (POST `/v1/enroll/inspect`, public, body
+`{invite_token}`) returns only `kind` (`create_organization` or `join`), `org`
+and `expires_at`, never the expected login or token material; unknown,
+malformed, used and expired values all get the identical `401`, and the invite
+or setup code is never consumed. There is no rate limiter in v0.1; a public
+deployment needs request limits at the proxy in front of the gate. Every
 enrollment operation responds with `Cache-Control: no-store`; malformed
 bodies/fields are `400 invalid_parameter`, unknown/expired/consumed invite
 tokens are `401 unauthenticated` with the identical body/message "This link
@@ -256,8 +271,10 @@ tests cover both services and every exported service method.
 | `finishSignIn` | POST `/auth/sign-in/finish` | none | none (public) | backed (#55) |
 | `getSession` | GET `/session` | session | none (self) | backed (#55) |
 | `endSession` | DELETE `/session` | session | none (self) | backed (#55) |
+| `getSetupStatus` | GET `/setup` | none | none (public) | backed (#259 V6a) |
 | `beginEnrollGitHubLink` | POST `/enroll/github/start` | none (invite token in body) | none (invite token) | backed (#54) |
 | `finishEnrollGitHubLink` | POST `/enroll/github/finish` | none (invite token in body) | none (invite token) | backed (#54) |
+| `inspectEnrollInvite` | POST `/enroll/inspect` | none (invite token in body) | none (invite token) | backed (#259 V6a) |
 | `createEnrollInvite` | POST `/enroll/invites` | session | `people.invite` | backed (#126 PR 1, #201 PR 1) |
 | `redeemEnrollInvite` | POST `/enroll/redeem` | none (invite token in body) | none (invite token) | backed (#54) |
 | `finishEnroll` | POST `/enroll/register` | none (invite token in body) | none (invite token) | backed (#54) |
@@ -421,8 +438,7 @@ from the session credential is only accepted if the proposal is still open
 and records another approval. Identifiers use fixed patterns: `person_id` `^per_[0-9a-f]{32}$`,
 `proposal_id` `^prp_[0-9a-f]{32}$`, `release_request_id` `^rrq_[0-9a-f]{32}$`,
 `invite_id` `^inv_[0-9a-f]{32}$`, `challenge_id` `^chl_[0-9a-f]{32}$`,
-`credential_id` `^[A-Za-z0-9_-]{1,1365}$`, invite tokens
-`^[A-Za-z0-9_-]{43}$`, and digests the unpadded base64url of the 32-byte JCS
+`credential_id` `^[A-Za-z0-9_-]{1,1365}$`, invite tokens or setup codes (`InviteToken`), and digests the unpadded base64url of the 32-byte JCS
 hash (43 characters).
 
 ### Two-phase approve flow
@@ -482,13 +498,15 @@ proposal approval records one `proposal.approved` event (and one adjacent
   `__Host-mc_session` cookie; the plaintext token appears only in
   `Set-Cookie`. Exact `Origin` is not required for this public call.
 - `GET /v1/session` (`getSession`, session, backed #55) — revalidates the
-  session and returns the current `Session` built from verified facts. An
-  unlinked person has `github_login: ""` and `github_id: null`.
+  session and returns the current `Session` built from verified facts,
+  including `org` for the app shell header. An unlinked person has
+  `github_login: ""` and `github_id: null`.
 - `DELETE /v1/session` (`endSession`, session, backed #55) — Origin/CSRF
   checked; appends `session.ended`, clears the cookie (`Max-Age=0` with the
   same attributes) and returns `204`. Expired, ended or revoked-credential
   sessions get `401 unauthenticated`.
 
+`Session = {org, person, expires_at}`;
 `Person = {person_id, github_login, github_id|null, roles:[admin|member]}`;
 `PersonSummary = {person_id, github_login}`. `x-mc-fresh-assertion` stays on
 `approveReleaseRequest` and `approveProposal` as session-only table entries;
@@ -603,6 +621,18 @@ base64url) are `400 invalid_parameter`.
   current verified policy has a non-empty `release.aaguids` allowlist and
   `none` otherwise (bootstrap, no policy or an empty allowlist; invalid policy
   facts fail closed as before).
+- `GET /v1/setup` (`getSetupStatus`, public, backed #259 V6a) — returns only
+  `SetupStatus = {setup_required}`. It is true before the first run and until
+  any credential exists, false once any key has ever been enrolled (even if
+  revoked), and reveals no org name or setup-code state.
+- `POST /v1/enroll/inspect` (`inspectEnrollInvite`, public, backed #259 V6a) —
+  body `EnrollInspectRequest = {invite_token}` (strict JSON, optional
+  `Idempotency-Key` validated but not replayed); returns `200
+  EnrollInviteInspection = {kind: create_organization|join, org, expires_at}`.
+  It never returns the expected GitHub login, token hash, invite id or person
+  id; malformed/unknown/used/expired invite values share the identical `401
+  unauthenticated` link-unavailable body; a tampered proposal-bound invite is
+  `500 chain_invalid`; it never consumes the invite or appends events.
 - `POST /v1/enroll/register` (`finishEnroll`, public, invite token in body) —
   body `EnrollRegisterRequest = {invite_token, challenge_id, attestation:
   WebAuthnAttestation}` and the sealed `__Host-mc_enroll` proof cookie;
@@ -624,9 +654,15 @@ base64url) are `400 invalid_parameter`.
   `governance.enrollment_delay_seconds` (omitted = 24h default, explicit 0
   disables). The bootstrap invite transaction also seeds the first policy
   (`checks.M1Policy` with the first person id as approver,
-  `governance.admins=[person]`, `admin_quorum=1`, default 24h delay).
-  Delays come only from policy plus the injected clock, never an env var or
-  flag. Registration does not record an assertion beyond the enrollment fact.
+  `governance.admins=[person]`, `admin_quorum=1`, default 24h delay) with
+  `release.allow_synced_passkeys: true` so new installs allow synced passkeys
+  by default (`checks.M1Policy` and stored policies keep their bytes/hashes and
+  stay strict). When the current verified policy does not allow synced
+  passkeys, registering a backup-eligible credential is refused early with
+  `403 forbidden` and the fixed synced-passkey message, writing no events and
+  leaving the invite and challenge unconsumed for another key. Delays come only
+  from policy plus the injected clock, never an env var or flag. Registration
+  does not record an assertion beyond the enrollment fact.
   When the latest verified policy has a non-empty `release.aaguids` allowlist,
   enrollment also applies the offline MDS3 gate
   ([`mds3-attestation.md`](mds3-attestation.md)) in the write transaction: an
@@ -1225,8 +1261,9 @@ paths.
   500/network failures without leaking secrets. The operation count at that PR
   was 24 operations / 24 backed / 0 stubs; it is now 26 operations / 26
   backed / 0 stubs after #164 added `explainHold` and `runDoctor`, and it is
-  now 27 operations / 27 backed / 0 stubs after #195 PR2 added
-  `getProposalPolicy`.
+  now 29 operations / 29 backed / 0 stubs after #195 PR2 added
+  `getProposalPolicy` and #259 V6a added `getSetupStatus` and
+  `inspectEnrollInvite`.
 - The UI `/posture` view also reads `getPolicy` for policy-derived posture
   (gated repositories, checks and model/vendor mapping, thresholds, class
   paths, raw release/governance values, sorted model cards) and explicitly

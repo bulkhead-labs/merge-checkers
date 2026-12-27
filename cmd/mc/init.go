@@ -96,7 +96,9 @@ func runInitKeys(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "mc init keys: write invite URL: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(stderr, "person_id=%s invite_id=%s expires_at=%s (shown once; the token is in the URL fragment and is not saved anywhere)\n",
+	fmt.Fprintf(stderr, "setup code: %s\n", res.Code)
+	fmt.Fprintf(stderr, "Open the link above in a browser; it fills in the setup code. The code works once for the named GitHub login and expires in 15 minutes.\n")
+	fmt.Fprintf(stderr, "person_id=%s invite_id=%s expires_at=%s (shown once; the code is in the link fragment and is not saved anywhere)\n",
 		res.PersonID, res.InviteID, res.ExpiresAt.UTC().Format(time.RFC3339))
 	return 0
 }

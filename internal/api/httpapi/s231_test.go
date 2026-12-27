@@ -93,8 +93,10 @@ func TestS_231_2_AccessMatrixMatchesTodayGoldenTable(t *testing.T) {
 		"FinishSignIn":           {http.MethodPost, "/v1/auth/sign-in/finish", "{}", map[string]string{"Content-Type": "application/json"}},
 		"GetSession":             {http.MethodGet, "/v1/session", "", nil},
 		"EndSession":             {http.MethodDelete, "/v1/session", "", nil},
+		"GetSetupStatus":         {http.MethodGet, "/v1/setup", "", nil},
 		"BeginEnrollGitHubLink":  {http.MethodPost, "/v1/enroll/github/start", "{}", map[string]string{"Content-Type": "application/json"}},
 		"FinishEnrollGitHubLink": {http.MethodPost, "/v1/enroll/github/finish", "{}", map[string]string{"Content-Type": "application/json"}},
+		"InspectEnrollInvite":    {http.MethodPost, "/v1/enroll/inspect", "{}", map[string]string{"Content-Type": "application/json"}},
 		"CreateEnrollInvite":     {http.MethodPost, "/v1/enroll/invites", `{"proposal_id":"` + proposalID + `"}`, map[string]string{"Content-Type": "application/json"}},
 		"RedeemEnrollInvite":     {http.MethodPost, "/v1/enroll/redeem", "{}", map[string]string{"Content-Type": "application/json"}},
 		"FinishEnroll":           {http.MethodPost, "/v1/enroll/register", "{}", map[string]string{"Content-Type": "application/json"}},
@@ -111,8 +113,8 @@ func TestS_231_2_AccessMatrixMatchesTodayGoldenTable(t *testing.T) {
 	}
 
 	table := api.OperationScopes()
-	if len(table) != 27 || len(requests) != 27 {
-		t.Fatalf("operation table=%d requests=%d, want 27 each", len(table), len(requests))
+	if len(table) != 29 || len(requests) != 29 {
+		t.Fatalf("operation table=%d requests=%d, want 29 each", len(table), len(requests))
 	}
 
 	type creds struct {

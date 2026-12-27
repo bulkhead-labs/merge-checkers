@@ -4,6 +4,7 @@ import { TEST_IDS } from "../testids";
 import { AppShell, INVITE_BUSY_SHELL_MESSAGE } from "./AppShell";
 
 const SESSION = {
+  org: "acme",
   person: {
     person_id: "per_" + "a".repeat(32),
     github_login: "alice",

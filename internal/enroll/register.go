@@ -371,6 +371,9 @@ func (s *Service) FinishEnroll(ctx context.Context, in RegisterInput) (apigen.En
 		}
 		usableAfter = at.Unix() + delay
 	}
+	if hasPolicy && verified.BackupEligible && !policy.Release.AllowSyncedPasskeys {
+		return apigen.EnrollRegisterResponse{}, ErrSyncedPasskeyNotAllowed
+	}
 	if hasPolicy && len(policy.Release.AAGUIDs) > 0 {
 		if err := s.checkEnrollAttestation(at, policy.Release.AAGUIDs, verified); err != nil {
 			return apigen.EnrollRegisterResponse{}, err
@@ -391,6 +394,9 @@ func (s *Service) FinishEnroll(ctx context.Context, in RegisterInput) (apigen.En
 	}
 	if inv.Kind == "bootstrap" && first {
 		policy := checks.M1Policy([]string{inv.PersonID}, nil)
+		// New installs accept synced passkeys by default (#198 D5). Older
+		// stored policies and their hashes are unchanged.
+		policy.Release.AllowSyncedPasskeys = true
 		quorum := 1
 		policy.Governance = &engine.Governance{
 			Admins:      []string{inv.PersonID},

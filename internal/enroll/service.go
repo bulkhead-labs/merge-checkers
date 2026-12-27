@@ -69,6 +69,10 @@ var (
 	// ErrWrongGitHubAccount wraps ErrForbidden for a GitHub login or linked id
 	// that does not match the invite's expected account.
 	ErrWrongGitHubAccount = fmt.Errorf("%w: GitHub account does not match the invite", ErrForbidden)
+	// ErrSyncedPasskeyNotAllowed wraps ErrForbidden when a synced passkey
+	// registration is refused early because the current policy does not allow
+	// synced passkeys.
+	ErrSyncedPasskeyNotAllowed = fmt.Errorf("%w: synced passkey is not allowed by the current policy", ErrForbidden)
 	// ErrInviteUnavailable wraps ErrUnauthenticated for an expired, used or
 	// unknown enrollment invite; callers present one identical message.
 	ErrInviteUnavailable = fmt.Errorf("%w: enrollment invite is expired, used or unknown", ErrUnauthenticated)
@@ -192,12 +196,22 @@ func newInviteToken() (string, error) {
 }
 
 func hashInviteToken(token string) [32]byte {
+	// Setup codes are hashed in their canonical uppercase, separator-free
+	// form; ordinary 43-character base64url invite tokens are hashed as-is.
+	if canonical, ok := canonicalInviteToken(token); ok {
+		token = canonical
+	}
 	return sha256.Sum256([]byte(token))
 }
 
-func validInviteToken(token string) bool {
+func validInviteTokenFormat(token string) bool {
 	_, err := facts.DecodeCanonicalBase64URL(token, InviteTokenBytes, InviteTokenBytes)
 	return err == nil
+}
+
+func validInviteToken(token string) bool {
+	_, ok := canonicalInviteToken(token)
+	return ok
 }
 
 func newInviteID() (string, error) {

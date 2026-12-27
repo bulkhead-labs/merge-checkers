@@ -59,6 +59,14 @@ type BootstrapRequest struct {
 	Origin       string
 }
 
+// BootstrapResult is the one-time setup code and link returned by the
+// Bootstrap hook. Both are printed once on the ready line, held in memory
+// only, and never written to stack.json or logs.
+type BootstrapResult struct {
+	InviteURL string
+	SetupCode string
+}
+
 // ProvisionFunc ensures the stack's dev signer key exists (sealed through the
 // SOPS age key-file path), registers the App public key with ghfake on first
 // start, and returns the non-secret dev App id. devstack never imports SOPS;
@@ -86,10 +94,10 @@ type Config struct {
 	// (mc dev points ghfake's App hook at serve here).
 	AfterServe func(ctx context.Context, req AfterServeRequest) error
 	// Bootstrap, when set and Roles includes serve, provisions the keys stage
-	// through the shared bootstrap function and returns the one-time invite URL
-	// (empty on a fully initialized stack). The URL is printed once on the
-	// ready line and never written to stack.json or logs.
-	Bootstrap func(ctx context.Context, req BootstrapRequest) (inviteURL string, err error)
+	// through the shared bootstrap function and returns the one-time setup
+	// code and invite URL (both empty on a fully initialized stack). They are
+	// printed once on the ready line and never written to stack.json or logs.
+	Bootstrap func(ctx context.Context, req BootstrapRequest) (BootstrapResult, error)
 	// OnReady, when set, runs after stack.json is written and the ready line is
 	// printed. It may run for the life of the stack (mc demo runs its
 	// walkthrough here); its context is canceled when the stack is stopping.
@@ -546,9 +554,9 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 			return fmt.Errorf("after serve ready: %w", err)
 		}
 	}
-	inviteURL := ""
+	var bootstrapRes BootstrapResult
 	if hasRole(roles, "serve") && cfg.Bootstrap != nil {
-		inviteURL, err = cfg.Bootstrap(ctx, BootstrapRequest{
+		bootstrapRes, err = cfg.Bootstrap(ctx, BootstrapRequest{
 			StackDir:     stackDir,
 			DatabaseURL:  appDatabaseURL,
 			GhfakeAPIURL: gh.ready.APIURL,
@@ -600,7 +608,8 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) (err error) 
 		Event     string `json:"event"`
 		Stack     string `json:"stack"`
 		InviteURL string `json:"invite_url,omitempty"`
-	}{Event: "ready", Stack: StackFilePath(stackDir), InviteURL: inviteURL})
+		SetupCode string `json:"setup_code,omitempty"`
+	}{Event: "ready", Stack: StackFilePath(stackDir), InviteURL: bootstrapRes.InviteURL, SetupCode: bootstrapRes.SetupCode})
 	if err != nil {
 		return err
 	}

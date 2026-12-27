@@ -3,6 +3,7 @@ import type { Session } from "./api/client";
 import { initialSessionState, sessionReducer } from "./session";
 
 const SESSION: Session = {
+  org: "acme",
   person: { person_id: "per_" + "a".repeat(32), github_login: "alice", github_id: 42, roles: ["admin"] },
   expires_at: "2026-12-21T00:00:00Z",
 };

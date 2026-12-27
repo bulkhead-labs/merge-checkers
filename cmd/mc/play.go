@@ -63,9 +63,10 @@ var playUICheck = func() error { return play.CheckUI(webui.EmbeddedFS()) }
 type readyCaptureWriter struct {
 	dst io.Writer
 
-	mu     sync.Mutex
-	buf    []byte
-	invite string
+	mu        sync.Mutex
+	buf       []byte
+	invite    string
+	setupCode string
 }
 
 func (w *readyCaptureWriter) Write(p []byte) (int, error) {
@@ -93,12 +94,14 @@ func (w *readyCaptureWriter) parseReadyLine(line []byte) {
 		Event     string `json:"event"`
 		Stack     string `json:"stack"`
 		InviteURL string `json:"invite_url"`
+		SetupCode string `json:"setup_code"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(line), &ready); err != nil {
 		return
 	}
-	if ready.Event == "ready" && ready.InviteURL != "" {
+	if ready.Event == "ready" && (ready.InviteURL != "" || ready.SetupCode != "") {
 		w.invite = ready.InviteURL
+		w.setupCode = ready.SetupCode
 	}
 }
 
@@ -106,6 +109,12 @@ func (w *readyCaptureWriter) InviteURL() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.invite
+}
+
+func (w *readyCaptureWriter) SetupCode() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.setupCode
 }
 
 // preparePlayStack enforces --fresh semantics: without --fresh it does
@@ -199,7 +208,9 @@ func runPlay(args []string, stdout, stderr io.Writer) int {
 		ModelScript:     scriptPath,
 		OnReady: func(runCtx context.Context, sf *devstack.StackFile) error {
 			inviteURL := ready.InviteURL()
+			setupCode := ready.SetupCode()
 			_ = play.RegisterInviteSecrets(secrets, inviteURL)
+			play.AddSetupCodeSecrets(secrets, setupCode)
 			controlToken, err := demo.ReadControlToken(sf.StackDir)
 			if err != nil {
 				failure := &demo.Failure{
@@ -252,6 +263,7 @@ func runPlay(args []string, stdout, stderr io.Writer) int {
 				},
 				ControlToken:    controlToken,
 				InviteURL:       inviteURL,
+				SetupCode:       setupCode,
 				ReadToken:       readToken,
 				ProposeToken:    proposeToken,
 				ModelScriptPath: scriptPath,
@@ -273,6 +285,7 @@ func runPlay(args []string, stdout, stderr io.Writer) int {
 			// The ready line may carry the invite URL even when a step failed
 			// before the OnReady callback registered it.
 			_ = play.RegisterInviteSecrets(secrets, ready.InviteURL())
+			play.AddSetupCodeSecrets(secrets, ready.SetupCode())
 			stackDir, _ := devstack.StackDir(root, flags.name)
 			if tok, rerr := demo.ReadControlToken(stackDir); rerr == nil {
 				secrets.Add(tok)

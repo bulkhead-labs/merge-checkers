@@ -42,7 +42,11 @@ func TestS_54_1_HTTPEnrollmentEndpointsAndCookie(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
-	token := strings.TrimPrefix(res.InviteURL, origin+"/enroll#token=")
+	code, ok := enroll.NormalizeSetupCode(strings.TrimPrefix(res.InviteURL, origin+"/create-organization#code="))
+	if !ok || !strings.HasPrefix(res.InviteURL, origin+"/create-organization#code=") {
+		t.Fatalf("Bootstrap URL %q is not a setup link", res.InviteURL)
+	}
+	token := code
 	srv := apitest.NewServer(t, app, httpapi.Options{
 		Now: clock.Now, OAuth: oauth, InviteTTL: 15 * time.Minute,
 		EnrollChallengeTTL: 10 * time.Minute, OAuthCookieTTL: 10 * time.Minute,

@@ -476,6 +476,31 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /setup:
+    get:
+      operationId: getSetupStatus
+      summary: Check whether the gate still needs setup
+      description: |
+        Public. Returns only `setup_required`: true before the first run and
+        until the first key exists, false after any key has ever been enrolled
+        (even if later revoked). It reveals no org name and nothing about
+        whether a setup code is open.
+      security: []
+      x-mc-error-codes:
+        - internal
+      responses:
+        '200':
+          description: Whether setup is still required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SetupStatus'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /enroll/github/start:
     post:
       operationId: beginEnrollGitHubLink
@@ -557,6 +582,53 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/EnrollGitHubFinishResponse'
+        default:
+          description: A problem+json error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /enroll/inspect:
+    post:
+      operationId: inspectEnrollInvite
+      summary: Inspect an enrollment invite or setup code
+      description: |
+        Public. Takes a one-time enrollment invite token or setup code in
+        `invite_token` (body only, never a path or query) and returns its kind
+        (`create_organization` for the first-admin setup code, `join` for an
+        invitation), org and expiry. It never returns the expected GitHub
+        login, token hash, invite id or person id. Unknown, malformed, used
+        and expired values all return the same 401 unauthenticated response.
+        The invite or setup code is not consumed and can still be used after
+        inspection.
+      security: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnrollInspectRequest'
+      x-mc-error-codes:
+        - unauthenticated
+        - invalid_parameter
+        - chain_invalid
+        - internal
+      responses:
+        '200':
+          description: The invite kind, org and expiry without expected login or token material.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnrollInviteInspection'
         default:
           description: A problem+json error response.
           content:
@@ -2021,9 +2093,13 @@ components:
       type: object
       description: A signed-in browser session.
       required:
+        - org
         - person
         - expires_at
       properties:
+        org:
+          type: string
+          description: The org the session belongs to, for the app shell header.
         person:
           $ref: '#/components/schemas/Person'
         expires_at:
@@ -2170,10 +2246,48 @@ components:
     InviteToken:
       type: string
       description: |
-        One-time enrollment invite token: 32 random bytes as unpadded base64url
-        (43 characters). Sent only in the invite URL fragment and request
-        bodies, never in paths, query strings or logs.
-      pattern: '^[A-Za-z0-9_-]{43}$'
+        One-time enrollment invite token or first-admin setup code, sent only
+        in a URL fragment and request bodies, never in paths, query strings or
+        logs. Ordinary invites are 32 random bytes as unpadded base64url
+        (43 characters). First-admin setup codes are 20 characters in five
+        groups of four (`XXXX-XXXX-XXXX-XXXX-XXXX`) from a look-alike-free
+        alphabet; case, spaces and dashes are ignored when normalized and
+        only the SHA-256 hash of the normalized code is stored.
+      pattern: '^(?:[A-Za-z0-9_-]{43}|[A-Za-z0-9 -]{20,64})$'
+    SetupStatus:
+      type: object
+      description: Public setup status; carries only setup_required.
+      required:
+        - setup_required
+      properties:
+        setup_required:
+          type: boolean
+          description: True before the first run and until the first key exists; false afterwards, including if that key is revoked.
+    EnrollInspectRequest:
+      type: object
+      required:
+        - invite_token
+      properties:
+        invite_token:
+          $ref: '#/components/schemas/InviteToken'
+    EnrollInviteInspectionKind:
+      type: string
+      enum: [create_organization, join]
+    EnrollInviteInspection:
+      type: object
+      description: Public invite metadata without the expected GitHub login or token material.
+      required:
+        - kind
+        - org
+        - expires_at
+      properties:
+        kind:
+          $ref: '#/components/schemas/EnrollInviteInspectionKind'
+        org:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
     EnrollGitHubStartRequest:
       type: object
       required:

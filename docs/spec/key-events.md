@@ -353,7 +353,9 @@ and leaves the tables empty after rollback.
   credential in an org (no credential rows yet) uses the enrollment event's
   `at` Unix second (zero delay); every later credential uses the enrollment
   time plus the current verified policy's `governance.enrollment_delay_seconds`
-  (omitted = 24h default, explicit 0 = no delay). The bootstrap invite's first
+  (omitted = 24h default, explicit 0 = no delay). Changing the policy later
+  never alters an existing credential's stored `usable_after`. The bootstrap
+  invite's first
   credential transaction also seeds the first `policy.version` (M1 policy with
   the first person id as approver, `governance.admins=[person_id]`,
   `admin_quorum=1`, default 24h delay).
@@ -372,6 +374,26 @@ and leaves the tables empty after rollback.
 - Sign-in and enrollment both use `keys.VerifyAndRecordAssertion` so nonce
   uniqueness, counter checks and `credential.asserted` /
   `credential.counter_regression` recording follow one path.
+- The first-admin setup code from `mc init keys`, `mc dev` or `mc play` is
+  stored in the same `enroll_invites` table (`kind = 'bootstrap'`) as only
+  `SHA-256(normalized code)`: 20 characters in five groups of four from the
+  look-alike-free alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ` (100 random
+  bits), typed case/space/dash-insensitively, 15-minute expiry, single use and
+  bound to the approved GitHub login (and linked GitHub id once linked). Before
+  any credential exists, rerunning bootstrap closes earlier open bootstrap
+  rows (setting `consumed_at` under the org lock, no event) and issues a new
+  code; it allows changing the approved login until the person links, requires
+  a matching linked login afterwards, refuses a different org/RP/origin and
+  refuses once any credential has ever existed including revoked ones. The
+  link is `<origin>/create-organization#code=XXXX-XXXX-XXXX-XXXX-XXXX`; the
+  code stays in the fragment and is never logged or written to events/state.
+  No new event type is added for setup codes.
+- First-policy seeding writes `release.allow_synced_passkeys: true` on new
+  installs (#198 D5) while `checks.M1Policy` and stored policies keep their
+  exact bytes and hashes and still refuse synced passkeys. If the current
+  verified policy does not allow synced passkeys, `finishEnroll` refuses a
+  backup-eligible credential early (`403 forbidden`, no events, invite and
+  challenge left unconsumed).
 - Migration `00016_enrollment.sql` adds transient `enroll_invites` and
   `enroll_challenges` tables for one-time invite hashes and registration
   challenges. They are a named non-projection exception (not rebuildable from

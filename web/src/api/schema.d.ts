@@ -221,6 +221,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check whether the gate still needs setup
+         * @description Public. Returns only `setup_required`: true before the first run and
+         *     until the first key exists, false after any key has ever been enrolled
+         *     (even if later revoked). It reveals no org name and nothing about
+         *     whether a setup code is open.
+         */
+        get: operations["getSetupStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/enroll/github/start": {
         parameters: {
             query?: never;
@@ -263,6 +286,33 @@ export interface paths {
          *     returns the person. Redeem and finishEnroll require that proof cookie.
          */
         post: operations["finishEnrollGitHubLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/enroll/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Inspect an enrollment invite or setup code
+         * @description Public. Takes a one-time enrollment invite token or setup code in
+         *     `invite_token` (body only, never a path or query) and returns its kind
+         *     (`create_organization` for the first-admin setup code, `join` for an
+         *     invitation), org and expiry. It never returns the expected GitHub
+         *     login, token hash, invite id or person id. Unknown, malformed, used
+         *     and expired values all return the same 401 unauthenticated response.
+         *     The invite or setup code is not consumed and can still be used after
+         *     inspection.
+         */
+        post: operations["inspectEnrollInvite"];
         delete?: never;
         options?: never;
         head?: never;
@@ -925,6 +975,8 @@ export interface components {
         };
         /** @description A signed-in browser session. */
         Session: {
+            /** @description The org the session belongs to, for the app shell header. */
+            org: string;
             person: components["schemas"]["Person"];
             /**
              * Format: date-time
@@ -983,11 +1035,32 @@ export interface components {
             assertion: components["schemas"]["WebAuthnAssertion"];
         };
         /**
-         * @description One-time enrollment invite token: 32 random bytes as unpadded base64url
-         *     (43 characters). Sent only in the invite URL fragment and request
-         *     bodies, never in paths, query strings or logs.
+         * @description One-time enrollment invite token or first-admin setup code, sent only
+         *     in a URL fragment and request bodies, never in paths, query strings or
+         *     logs. Ordinary invites are 32 random bytes as unpadded base64url
+         *     (43 characters). First-admin setup codes are 20 characters in five
+         *     groups of four (`XXXX-XXXX-XXXX-XXXX-XXXX`) from a look-alike-free
+         *     alphabet; case, spaces and dashes are ignored when normalized and
+         *     only the SHA-256 hash of the normalized code is stored.
          */
         InviteToken: string;
+        /** @description Public setup status; carries only setup_required. */
+        SetupStatus: {
+            /** @description True before the first run and until the first key exists; false afterwards, including if that key is revoked. */
+            setup_required: boolean;
+        };
+        EnrollInspectRequest: {
+            invite_token: components["schemas"]["InviteToken"];
+        };
+        /** @enum {string} */
+        EnrollInviteInspectionKind: "create_organization" | "join";
+        /** @description Public invite metadata without the expected GitHub login or token material. */
+        EnrollInviteInspection: {
+            kind: components["schemas"]["EnrollInviteInspectionKind"];
+            org: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
         EnrollGitHubStartRequest: {
             invite_token: components["schemas"]["InviteToken"];
         };
@@ -1844,6 +1917,35 @@ export interface operations {
             };
         };
     };
+    getSetupStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether setup is still required. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupStatus"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     beginEnrollGitHubLink: {
         parameters: {
             query?: never;
@@ -1903,6 +2005,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnrollGitHubFinishResponse"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    inspectEnrollInvite: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries; replaying the same key with the same body returns the same resource, while a different body is 409 conflict. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnrollInspectRequest"];
+            };
+        };
+        responses: {
+            /** @description The invite kind, org and expiry without expected login or token material. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrollInviteInspection"];
                 };
             };
             /** @description A problem+json error response. */

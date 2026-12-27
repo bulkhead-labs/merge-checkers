@@ -16,21 +16,23 @@ type s471Op struct {
 }
 
 var s471Expected = map[string]s471Op{
-	"streamEvents": {"get", "/events", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "invalid_cursor", "not_acceptable", "too_many_streams", "chain_invalid", "internal"}},
-	"listPRs":      {"get", "/prs", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "invalid_cursor", "internal"}},
-	"getPR":        {"get", "/prs/{owner}/{repo}/{number}", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "not_found", "chain_invalid", "internal"}},
-	"getPRContent": {"get", "/prs/{owner}/{repo}/{number}/content", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "not_found", "chain_invalid", "internal"}},
-	"getDecision":  {"get", "/decisions/{decision_id}", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "not_found", "chain_invalid", "internal"}},
-	"getPolicy":    {"get", "/policy", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "not_found", "chain_invalid", "internal"}},
-	"explainHold":  {"get", "/prs/{owner}/{repo}/{number}/explain", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "not_found", "chain_invalid", "internal"}},
-	"runDoctor":    {"get", "/doctor", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "internal"}},
-	"beginSignIn":  {"post", "/auth/sign-in/begin", "none", false, []string{"invalid_parameter", "internal"}},
-	"finishSignIn": {"post", "/auth/sign-in/finish", "none", false, []string{"unauthenticated", "invalid_parameter", "internal"}},
-	"getSession":   {"get", "/session", "session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "internal"}},
-	"endSession":   {"delete", "/session", "session", false, []string{"unauthenticated", "insufficient_scope", "forbidden", "invalid_parameter", "internal"}},
+	"streamEvents":   {"get", "/events", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "invalid_cursor", "not_acceptable", "too_many_streams", "chain_invalid", "internal"}},
+	"listPRs":        {"get", "/prs", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "invalid_cursor", "internal"}},
+	"getPR":          {"get", "/prs/{owner}/{repo}/{number}", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "not_found", "chain_invalid", "internal"}},
+	"getPRContent":   {"get", "/prs/{owner}/{repo}/{number}/content", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "not_found", "chain_invalid", "internal"}},
+	"getDecision":    {"get", "/decisions/{decision_id}", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "not_found", "chain_invalid", "internal"}},
+	"getPolicy":      {"get", "/policy", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "not_found", "chain_invalid", "internal"}},
+	"explainHold":    {"get", "/prs/{owner}/{repo}/{number}/explain", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "not_found", "chain_invalid", "internal"}},
+	"runDoctor":      {"get", "/doctor", "bearer:read,session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "internal"}},
+	"beginSignIn":    {"post", "/auth/sign-in/begin", "none", false, []string{"invalid_parameter", "internal"}},
+	"finishSignIn":   {"post", "/auth/sign-in/finish", "none", false, []string{"unauthenticated", "invalid_parameter", "internal"}},
+	"getSession":     {"get", "/session", "session", false, []string{"unauthenticated", "insufficient_scope", "invalid_parameter", "internal"}},
+	"endSession":     {"delete", "/session", "session", false, []string{"unauthenticated", "insufficient_scope", "forbidden", "invalid_parameter", "internal"}},
+	"getSetupStatus": {"get", "/setup", "none", false, []string{"internal"}},
 
 	"beginEnrollGitHubLink":  {"post", "/enroll/github/start", "none", false, []string{"unauthenticated", "invalid_parameter", "internal"}},
 	"finishEnrollGitHubLink": {"post", "/enroll/github/finish", "none", false, []string{"unauthenticated", "invalid_parameter", "forbidden", "internal"}},
+	"inspectEnrollInvite":    {"post", "/enroll/inspect", "none", false, []string{"unauthenticated", "invalid_parameter", "chain_invalid", "internal"}},
 	"createEnrollInvite":     {"post", "/enroll/invites", "session", false, []string{"unauthenticated", "insufficient_scope", "forbidden", "invalid_parameter", "not_found", "invalid_state", "chain_invalid", "internal"}},
 	"redeemEnrollInvite":     {"post", "/enroll/redeem", "none", false, []string{"unauthenticated", "invalid_parameter", "internal"}},
 	"finishEnroll":           {"post", "/enroll/register", "none", false, []string{"unauthenticated", "invalid_parameter", "forbidden", "conflict", "internal"}},
@@ -288,7 +290,8 @@ func TestS_47_1_SpecDefinesM2OperationsCredentialsAndErrors(t *testing.T) {
 		"WebAuthnCreationOptions", "SignInBeginResponse", "SignInFinishRequest",
 		"Session", "Person", "PersonSummary", "EnrollGitHubStartRequest",
 		"EnrollGitHubStartResponse", "EnrollGitHubFinishRequest",
-		"EnrollGitHubFinishResponse", "InviteToken", "EnrollInviteCreateRequest",
+		"EnrollGitHubFinishResponse", "InviteToken", "SetupStatus", "EnrollInspectRequest",
+		"EnrollInviteInspection", "EnrollInviteInspectionKind", "EnrollInviteCreateRequest",
 		"EnrollmentInvite", "EnrollRedeemRequest", "EnrollRedeemResponse",
 		"EnrollRegisterRequest", "EnrollRegisterResponse", "CredentialSummary",
 		"KeyList", "AssertionApprovalRequest", "Approval", "QuorumState",
@@ -318,7 +321,7 @@ func TestS_47_1_SpecDefinesM2OperationsCredentialsAndErrors(t *testing.T) {
 	for _, tc := range patternCases {
 		if tc.prop == "" {
 			s := s471Schema(t, root, tc.schema)
-			if got, _ := s["pattern"].(string); got != `^[A-Za-z0-9_-]{43}$` {
+			if got, _ := s["pattern"].(string); got != `^(?:[A-Za-z0-9_-]{43}|[A-Za-z0-9 -]{20,64})$` {
 				t.Errorf("%s pattern = %q", tc.schema, got)
 			}
 			continue
@@ -328,6 +331,17 @@ func TestS_47_1_SpecDefinesM2OperationsCredentialsAndErrors(t *testing.T) {
 		}
 	}
 
+	sessionSchema := s471Schema(t, root, "Session")
+	sessionRequired := s471Strings(t, sessionSchema["required"])
+	hasOrgRequired := false
+	for _, r := range sessionRequired {
+		if r == "org" {
+			hasOrgRequired = true
+		}
+	}
+	if !hasOrgRequired || s471Property(t, sessionSchema, "org")["type"] != "string" {
+		t.Errorf("Session must require a string org property: required=%v", sessionRequired)
+	}
 	// Creation options are flat fields the UI maps to navigator.credentials.
 	creation := s471Schema(t, root, "WebAuthnCreationOptions")
 	creationRequired := s471Strings(t, creation["required"])

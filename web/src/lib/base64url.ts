@@ -37,3 +37,36 @@ export function decodeBase64Url(input: string): Uint8Array {
 export function isValidInviteToken(token: string): boolean {
   return /^[A-Za-z0-9_-]{43}$/.test(token);
 }
+
+const SETUP_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/**
+ * Canonicalizes a first-admin setup code: case, spaces and dashes are ignored
+ * and the remaining characters must be 20 symbols from the setup-code
+ * alphabet. Returns the uppercase 20-character code with no separators.
+ */
+export function normalizeSetupCode(raw: string): string | null {
+  let out = "";
+  for (const ch of raw.toUpperCase()) {
+    if (ch === "-" || /\s/.test(ch)) {
+      continue;
+    }
+    if (!SETUP_CODE_ALPHABET.includes(ch)) {
+      return null;
+    }
+    out += ch;
+  }
+  return out.length === 20 ? out : null;
+}
+
+export function isValidSetupCode(raw: string): boolean {
+  return normalizeSetupCode(raw) !== null;
+}
+
+/** Formats a canonical setup code as XXXX-XXXX-XXXX-XXXX-XXXX. */
+export function formatSetupCode(code: string): string {
+  if (code.length !== 20) {
+    return code;
+  }
+  return [0, 4, 8, 12, 16].map((i) => code.slice(i, i + 4)).join("-");
+}

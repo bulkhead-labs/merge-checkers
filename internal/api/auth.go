@@ -545,6 +545,7 @@ func (s *SignInService) FinishSignIn(ctx context.Context, in SignInAssertion) (S
 	}
 	return SignInResult{
 		Session: apigen.Session{
+			Org:       cred.org,
 			Person:    PersonFromFacts(cred.state.Enrolled.PersonID, cred.person, cred.link),
 			ExpiresAt: expiresAt,
 		},

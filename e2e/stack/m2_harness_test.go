@@ -130,14 +130,17 @@ func newM2Fixture(t *testing.T, st *devstacktest.Stack) *m2Fixture {
 		t.Fatal("M2 dev stack did not print a one-time invite URL")
 	}
 	parsed, err := url.Parse(inviteURL)
-	if err != nil || parsed.Hostname() != "localhost" || parsed.Path != "/enroll" {
-		t.Fatalf("bootstrap invite URL is malformed: %v", err)
+	if err != nil || parsed.Hostname() != "localhost" || parsed.Path != "/create-organization" ||
+		!strings.HasPrefix(parsed.Fragment, "code=") {
+		t.Fatalf("bootstrap setup URL is malformed: %v", err)
 	}
-	bootstrapToken := strings.TrimPrefix(parsed.Fragment, "token=")
-	if len(bootstrapToken) != 43 {
-		t.Fatalf("bootstrap invite token length = %d, want 43", len(bootstrapToken))
+	bootstrapCodeFormatted := strings.TrimPrefix(parsed.Fragment, "code=")
+	bootstrapToken := strings.ReplaceAll(bootstrapCodeFormatted, "-", "")
+	if len(bootstrapToken) != 20 {
+		t.Fatalf("bootstrap setup code length = %d, want 20", len(bootstrapToken))
 	}
 	fx.bootstrapInviteURL = inviteURL
+	fx.addSecret(bootstrapCodeFormatted)
 	fx.addSecret(bootstrapToken)
 	fx.addSecret(inviteURL)
 
@@ -1640,7 +1643,8 @@ func (fx *m2Fixture) requireNoInviteMaterialInLogs() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(rawStack, []byte("invite_url")) || bytes.Contains(rawStack, []byte("#token=")) {
+	if bytes.Contains(rawStack, []byte("invite_url")) || bytes.Contains(rawStack, []byte("setup_code")) ||
+		bytes.Contains(rawStack, []byte("#token=")) || bytes.Contains(rawStack, []byte("#code=")) {
 		t.Errorf("stack.json contains invite material")
 	}
 	for _, name := range []string{"serve.log", "signer.log", "worker.log", "ghfake.log"} {
@@ -1648,7 +1652,7 @@ func (fx *m2Fixture) requireNoInviteMaterialInLogs() {
 		if err != nil {
 			continue
 		}
-		if bytes.Contains(data, []byte("#token=")) {
+		if bytes.Contains(data, []byte("#token=")) || bytes.Contains(data, []byte("#code=")) {
 			t.Errorf("logs/%s contains invite material", name)
 		}
 	}
