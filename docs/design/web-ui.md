@@ -102,9 +102,12 @@ and the policy editor error summary stacks.
 visits to `/`, `/sign-in` or a protected route ask `getSetupStatus` and show
 Create organization when setup is still required, otherwise sign-in; a
 session-check failure on `/` shows the retryable session error instead of
-staying on "Redirecting…"; `/create-organization` also asks `getSetupStatus`
-while signed in so a claimed gate shows "This gate is already set up." rather
-than the code form; signed-in `/` and sign-in with no explicit `returnTo` send
+staying on "Redirecting…"; `/create-organization` (also while signed in) and
+the GitHub callback of a setup code ask `getSetupStatus` too, so a claimed gate
+shows "This gate is already set up." rather than the code form or the rerun
+command. Only a real `false` means claimed: a failed call or an answer without
+a boolean stays unknown, which shows sign-in on `/`, `/sign-in` and protected
+routes and the code form on `/create-organization`; signed-in `/` and sign-in with no explicit `returnTo` send
 an admin whose policy lists no repo to `/setup` and everyone else to `/holds`
 (an explicit `returnTo` wins), and unknown routes show a plain not-found. `web/src/api/client.ts` is a typed
 `get`/`post`/`delete` client over the generated OpenAPI paths (same-origin
@@ -237,9 +240,12 @@ stays browser-free.
   copies are distinct, and a used/expired setup code tells the first admin to
   run `mc init keys` again (N6; ordinary invites keep "Ask an admin for a new
   link."); on an already claimed gate (from `getSetupStatus` false, signed in
-  or out) any used or invalid code shows "This gate is already set up." instead
-  of the rerun command, and opening `/create-organization` leaves an ordinary
-  43-character invite stored in the tab untouched; after the key the Continue
+  or out, never from a failed check) any used, invalid or malformed code shows
+  "This gate is already set up." instead of the rerun command. The tab keeps
+  its stored invite or setup code until the server refuses that same one, it is
+  used, a newer accepted one replaces it, or the gate is known to be claimed
+  (which drops a stored setup code but never an ordinary invite); a malformed
+  link or a refused other code leaves it alone; after the key the Continue
   button signs in with it and lands on
   `/setup`; synced-key refusal shows "This key type isn't accepted" and keeps
   the invite usable. `/setup` (protected, person menu link for admins) renders
@@ -251,9 +257,10 @@ stays browser-free.
   `ORG/name` works), runs `runDoctor`, allows Continue only when MC-D-010 is
   `ok` (missing or unknown shows "Couldn't check", never OK; MC-D-010 finding
   blocks Continue with "We can't find that repo, or the App isn't installed on
-  it." plus doctor's evidence and fix), offers **No wait** (preselected) or
-  **24 hours** and the working-alone checkbox (off by default), always writes
-  `0` or `86400` explicitly, and submits through `submitPolicyChange` (which
+  it." plus doctor's evidence and fix), offers **No wait** or **24 hours** and the working-alone checkbox (No wait and
+  off preselected for the starter policy; any other policy starts from its
+  current values, with a third "Keep the current wait" choice when that is
+  neither 0 nor 24 hours), always writes the wait explicitly, and submits through `submitPolicyChange` (which
   re-reads the policy; a moved policy shows "The rules changed while you were
   here. Check them again." at page level, even when the reloaded policy now
   lists a repo); a repo check result is discarded when the repo input changed
@@ -262,25 +269,30 @@ stays browser-free.
   `buildStarterPolicy` changes only `repos` (never adding the same repo twice,
   ignoring case), `governance.enrollment_delay_seconds` and
   `release.allow_initiators`; `matchStarterChange` returns the choices only
-  when rebuilding from base equals the proposed policy exactly and the base is
-  still the starter policy for the signed-in reader: no repos, one required
-  workflow check on the privileged workflow paths, `release.required` 1 with
-  the reader as the only approver, synced keys and every key type allowed, and
-  the reader as the only governance admin with no change delay and one
-  approval round to add someone. Only then do Setup and the approval page show
-  the plain starter summary (and the applied "Next: require the check on
-  GitHub" link); otherwise Setup uses neutral wait and own-PR copy and shows
-  no friendly summary, and the approval page shows only the exact diff and
-  fields. Step 5 shows `mc enforce --org ORG OWNER/REPO` for the first gated
+  when rebuilding from base equals the proposed policy exactly and the base is,
+  as a whole document, the policy a new install is seeded with for the
+  signed-in reader. `policy/firstPolicy.json` is that policy with the person id
+  replaced (the only part that varies per install); any edited, added or
+  unknown field fails the match. A Go test enrolls a first key and requires
+  `GET /v1/policy` to equal the file, so the seed and the web can't drift
+  apart. Only on a match do Setup and the approval page show the plain starter
+  summary (and the applied "Next: require the check on GitHub" link), and only
+  for that policy does Setup say "Your first key works now" and what happens to
+  the reader's own workflow edits; otherwise Setup uses wording that is true
+  for any policy and says no plain summary is available, and the approval page
+  shows only the exact diff and fields. Step 5 shows `mc enforce --org ORG OWNER/REPO` for the first gated
   repo, explains it only prints `gh api` commands for a GitHub admin, and
   Check again re-runs doctor: amber "Not enforcing yet: holds warn but don't
-  block" until MC-D-002 and MC-D-003 are ok, "Couldn't check" for unknown, and
+  block" while the check isn't required, a separate amber text while it is
+  required but not pinned to the App (a pass from somewhere else can count),
+  "Couldn't check" for unknown, and
   the MC-D-011 fix when a private Free repo can't be enforced. When the policy
   lists more than one gated repo, Setup warns that only the first is checked
   here and does not mark step 5 done, so another repo is never implied to be
   enforced. Open change, repo, enforce, stale-rules and "Couldn't check" states
   render in component tests. Enroll keeps "Join ORG" through the GitHub
-  callback route. The approval page shows the same plain summary above the
+  callback route, and an invite link pasted into that tab afterwards replaces
+  the old invite on the page as well as in storage. The approval page shows the same plain summary above the
   sign button only when `matchStarterChange` matches, and once applied
   "Next: require the check on GitHub" -> `/setup`; key labels are shared in
   `components/KeyType.tsx` (Synced passkey / Hardware or device key, plus

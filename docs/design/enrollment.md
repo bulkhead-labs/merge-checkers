@@ -17,11 +17,15 @@ A key should be tied to the right person before it can sign anything, starting w
   `inspectEnrollInvite`, and `/create-organization`, `/enroll` and other
   invites share one enrollment path (`invite_token` accepts either form).
   `/enroll` also strips every `#code=`/`#token=` fragment on later `hashchange`
-  events, starting a valid new invite or showing the invalid-link state, and
+  events and route changes, starting a valid new invite (also after the GitHub
+  redirect) or showing the invalid-link state, and
   keeps "Join ORG" through the GitHub callback route. On an already claimed
-  gate (setup status false) a used or invalid setup code shows "This gate is
-  already set up." instead of the rerun command, and opening
-  `/create-organization` leaves an ordinary stored invite untouched. Setup codes are 20 characters in five groups (100 random bits),
+  gate (setup status false; a failed check is unknown, never claimed) a used,
+  invalid or malformed setup code shows "This gate is already set up." instead
+  of the rerun command, also on the GitHub callback route. The browser drops a
+  stored invite only when the server refuses that one or it is used, and a
+  stored setup code also when the gate is known to be claimed; a malformed link
+  never removes either. Setup codes are 20 characters in five groups (100 random bits),
   hashed with SHA-256 of the normalized code at rest, expire after 15 minutes,
   are single-use, bound to the named GitHub login, and never appear outside
   the URL fragment/request body or in logs/events/errors/state; challenge rows

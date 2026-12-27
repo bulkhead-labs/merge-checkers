@@ -218,13 +218,14 @@ optional (v0.4), and a change made in git still needs keys.
   and an optional working-alone release setting), and then run the printed
   `mc enforce` command and check again so the check is required and pinned to
   the App. Setup and the approval page show that plain starter summary only
-  when the current rules really are the starter rules and the reader is that
-  one approver; otherwise Setup uses neutral wording and no plain summary is
-  shown, and the approval page shows only the exact diff and fields. Step 5
+  when the current rules are exactly the ones a new install starts with and the
+  reader is the person they name; after any edit Setup starts from the current
+  values, uses neutral wording and says no plain summary is available, and the
+  approval page shows only the exact diff and fields. Step 5
   checks the first gated repo only: with more repos listed it says the others
   are not checked here and does not mark the step done. Used or invalid setup
   codes on an already set-up gate say so instead of suggesting `mc init keys`
-  again. Running the server command again before the first key closes older
+  again; a failed setup check never claims the gate is set up. Running the server command again before the first key closes older
   codes and issues a new one; a different org (including a case-only or
   whitespace variant) is refused. The App's private key stays on the server.
   How to start again if the org was mistyped on a gate that never had a key is
@@ -314,7 +315,7 @@ repo public instead is the person's own choice, and it can't be undone.
 | Screen | What it shows |
 | --- | --- |
 | Create organization | First-run setup code: confirm the org, sign in with GitHub, create the first key; the setup link fills the code from the fragment and is removed from the address bar; an already set-up gate says so |
-| Setup | One checklist everywhere: connect a repo and sign the starter rules (workflow edits need a person, one person to release, new-key wait choice, optional working-alone opt-out; plain summary only when the current rules are the starter rules for the reader), and require the check on GitHub for the first gated repo, naming any other repos it does not check |
+| Setup | One checklist everywhere: connect a repo and sign the starter rules (workflow edits need a person, one person to release, new-key wait choice, optional working-alone opt-out; plain summary only when the current rules are exactly the first-install rules for the reader), and require the check on GitHub for the first gated repo, naming any other repos it does not check |
 | Overview (V6c) | Needs you (pull requests to release and changes to approve), setup progress, gate health and recent activity in words |
 | Sign-in | Discoverable passkey or hardware-key sign-in; no password or API token in the browser |
 | Enroll | One-time invite: link GitHub, create a key, enrollment-delay note; "Join acme" for ordinary invites (also after the GitHub redirect), and a clear refusal when a synced key isn't accepted |
