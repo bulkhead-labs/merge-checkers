@@ -164,7 +164,7 @@ func TestS_181_FailClosedSettleIsIdempotentForCurrentFacts(t *testing.T) {
 	env.seedVerdicts(id, makeVerdict(id, "review", engine.VerdictPass, 100))
 	action := engine.ReleaseAction{
 		Action: "release", Org: k.Org, Repo: k.Repo, PR: 1,
-		Head: k.Head, Base: k.Base, Decision: id, PolicyHash: k.PolicyHash,
+		Head: k.Head, Base: k.Base, BaseRef: k.BaseRef, Decision: id, PolicyHash: k.PolicyHash,
 		Nonce: "nonce-1", Expires: time.Now().Add(time.Hour).Unix(),
 	}
 	env.seedRelease(id, facts.ReleaseRecord{

@@ -529,22 +529,26 @@ func HashPolicy(p Policy) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// DecisionID returns hex(sha256(JCS({org, repo, head, base, policy_hash}))).
-// It matches the unique decision(repo, head_sha, base_sha, policy_hash) key.
-// It returns "" when the key cannot be canonicalized; callers must treat ""
-// as invalid, never as an id.
+// DecisionID returns
+// hex(sha256(JCS({org, repo, head, base, base_ref, policy_hash}))). base_ref is
+// omitted when empty so pre-#187 ids verify unchanged. It matches the unique
+// decision(repo, head_sha, base_sha, base_ref, policy_hash) key. It returns ""
+// when the key cannot be canonicalized; callers must treat "" as invalid,
+// never as an id.
 func DecisionID(k Key) string {
 	doc := struct {
 		Org        string `json:"org"`
 		Repo       string `json:"repo"`
 		Head       string `json:"head"`
 		Base       string `json:"base"`
+		BaseRef    string `json:"base_ref,omitempty"`
 		PolicyHash string `json:"policy_hash"`
 	}{
 		Org:        k.Org,
 		Repo:       k.Repo,
 		Head:       k.Head,
 		Base:       k.Base,
+		BaseRef:    k.BaseRef,
 		PolicyHash: k.PolicyHash,
 	}
 	b, err := jcs.Marshal(doc)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
@@ -37,10 +38,13 @@ func ValidateReleaseAction(a engine.ReleaseAction) error {
 		!(validLowerHex(a.Base, 40) || validLowerHex(a.Base, 64)) {
 		return errors.New("head or base is malformed")
 	}
+	if a.BaseRef != "" && !checkname.ValidBaseRef(a.BaseRef) {
+		return errors.New("base_ref is malformed")
+	}
 	if !validLowerHex(a.Decision, 64) || !validLowerHex(a.PolicyHash, 64) {
 		return errors.New("decision or policy_hash is malformed")
 	}
-	k := engine.Key{Org: a.Org, Repo: a.Repo, Head: a.Head, Base: a.Base, PolicyHash: a.PolicyHash}
+	k := engine.Key{Org: a.Org, Repo: a.Repo, Head: a.Head, Base: a.Base, BaseRef: a.BaseRef, PolicyHash: a.PolicyHash}
 	if got := engine.DecisionID(k); got == "" || got != a.Decision {
 		return errors.New("decision does not match the action key")
 	}

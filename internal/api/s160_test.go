@@ -166,6 +166,7 @@ func ghfakeDoctorTokenSource(t *testing.T, client *gh.Client, app *ghfaketest.Ap
 	perms := map[string]string{
 		"contents": "read", "pull_requests": "read", "members": "read",
 		"administration": "read", "organization_administration": "read",
+		"organization_rulesets": "read",
 	}
 	return gpDoctorTokenSource{mint: func(ctx context.Context, repo string) (doctor.Token, error) {
 		owner, name, _ := strings.Cut(repo, "/")
@@ -180,7 +181,7 @@ func ghfakeDoctorTokenSource(t *testing.T, client *gh.Client, app *ghfaketest.Ap
 		if err != nil {
 			return doctor.Token{}, &doctor.TokenError{Kind: doctor.TokenRefused}
 		}
-		return doctor.Token{Value: tok.GetToken(), Permissions: gh.PermissionMap(tok.GetPermissions()), Repository: repo}, nil
+		return doctor.Token{Value: tok.GetToken(), Permissions: tok.GetPermissions(), Repository: repo}, nil
 	}}
 }
 

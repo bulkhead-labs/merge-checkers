@@ -42,7 +42,7 @@ func TestS_160_1_MainDoctorCLIAgentFormat(t *testing.T) {
 			"Do not act on findings with person_only: true (for example bypass lists and the org's plan); hand those to a person.",
 			"Never claim a fix without re-running mc doctor.",
 			"Never use secrets or tokens.",
-			"Summary: 8 ok, 0 finding, 0 unknown",
+			"Summary: 10 ok, 0 finding, 0 unknown",
 			"id: MC-D-001\ntarget: acme/app@main\nstatus: ok\nseverity: high\nperson_only: false\n",
 			"id: MC-D-010\ntarget: acme/app\nstatus: ok\nseverity: high\nperson_only: false\n",
 		} {
@@ -92,7 +92,7 @@ func TestS_160_1_MainDoctorCLIAgentFormat(t *testing.T) {
 		if err := json.Unmarshal([]byte(jsonOut), &rep); err != nil {
 			t.Fatalf("json doctor output: %v\n%s", err, jsonOut)
 		}
-		if rep.Schema != "mc-doctor-report-v1" || len(rep.Findings) != 8 {
+		if rep.Schema != "mc-doctor-report-v1" || len(rep.Findings) != 10 {
 			t.Errorf("json report = %+v", rep)
 		}
 		if strings.Contains(jsonOut, "read-only mc-doctor-report-v1") {
@@ -111,7 +111,7 @@ func TestS_160_1_MainDoctorCLIAgentFormat(t *testing.T) {
 		if code != 1 || errOut != "" {
 			t.Fatalf("finding agent doctor = code %d stderr %q stdout %s", code, errOut, out)
 		}
-		if !strings.Contains(out, "Summary: 6 ok, 2 finding, 0 unknown") {
+		if !strings.Contains(out, "Summary: 8 ok, 2 finding, 0 unknown") {
 			t.Errorf("agent summary = %s", out)
 		}
 		for _, want := range []string{

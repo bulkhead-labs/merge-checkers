@@ -125,6 +125,7 @@ type prItemSmall struct {
 	DecisionID  string `json:"decision_id"`
 	Status      string `json:"status"`
 	Class       string `json:"class"`
+	BaseRef     string `json:"base_ref"`
 	Complete    bool   `json:"complete"`
 	Valid       bool   `json:"valid"`
 	OpenedSeq   int64  `json:"opened_seq"`
@@ -147,6 +148,7 @@ func prListSmallFrom(list apigen.PRList, truncated bool) prListSmall {
 			DecisionID:  item.Decision.DecisionId,
 			Status:      string(item.Decision.Status),
 			Class:       string(item.Decision.Class),
+			BaseRef:     item.Decision.BaseRef,
 			Complete:    item.Decision.Complete,
 			Valid:       item.Decision.Valid,
 			OpenedSeq:   item.Decision.OpenedSeq,
@@ -220,6 +222,7 @@ type decisionSmall struct {
 	Number      int64              `json:"number"`
 	Status      string             `json:"status"`
 	Class       string             `json:"class"`
+	BaseRef     string             `json:"base_ref"`
 	Complete    bool               `json:"complete"`
 	Valid       bool               `json:"valid"`
 	Passes      *bool              `json:"passes"`
@@ -236,6 +239,7 @@ func decisionSmallFrom(d apigen.Decision, truncated bool) decisionSmall {
 		Number:      d.Number,
 		Status:      string(d.Status),
 		Class:       string(d.Class),
+		BaseRef:     d.BaseRef,
 		Complete:    d.Complete,
 		Valid:       d.Valid,
 		Passes:      d.Passes,

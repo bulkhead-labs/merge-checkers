@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"io"
 	"net/http"
 	"net/url"
@@ -263,12 +264,12 @@ func newS56World(t *testing.T) *s56World {
 	}
 	rulesetBody := map[string]any{
 		"name": "gate", "target": "branch", "enforcement": "active",
-		"conditions":    map[string]any{"ref_name": map[string]any{"include": []string{"~DEFAULT_BRANCH"}, "exclude": []any{}}},
+		"conditions":    map[string]any{"ref_name": map[string]any{"include": []string{"refs/heads/main"}, "exclude": []any{}}},
 		"bypass_actors": []any{},
 		"rules": []any{map[string]any{
 			"type": "required_status_checks",
 			"parameters": map[string]any{
-				"required_status_checks":               []any{map[string]any{"context": "merge-checkers", "integration_id": w.appID}},
+				"required_status_checks":               []any{map[string]any{"context": checkname.ContextFor("main"), "integration_id": w.appID}},
 				"strict_required_status_checks_policy": false,
 			},
 		}},
@@ -736,8 +737,8 @@ func TestS_56_3_RealStackReleaseSettlesAndNewPushHolds(t *testing.T) {
 		if r.Conclusion != nil && *r.Conclusion == "neutral" {
 			t.Error("check run posted neutral")
 		}
-		if r.Name == "merge-checkers" && r.HeadSHA == head1 && r.Status == "completed" &&
-			r.Conclusion != nil && *r.Conclusion == "success" && r.Output != nil && r.Output.Title == "Released" &&
+		if r.Name == checkname.ContextFor("main") && r.HeadSHA == head1 && r.Status == "completed" &&
+			r.Conclusion != nil && *r.Conclusion == "success" && r.Output != nil && strings.HasPrefix(r.Output.Title, "Released") &&
 			r.ExternalID != nil && *r.ExternalID == decisionID {
 			foundReleased = true
 		}

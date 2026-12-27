@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"github.com/bulkhead-labs/merge-checkers/internal/demo"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 )
@@ -318,8 +319,8 @@ func (r *runner) runSeeded(ctx context.Context) error {
 		Stage:           r.state.Stage,
 	}))
 	if fresh {
-		r.n.Line("Prepared ghfake world: org %s, users %s (owner) and %s (write), private repo %s/%s, dev App %s installed, ruleset #%d (merge-checkers required, empty bypass). main starts at %s.",
-			Org, OwnerLogin, AuthorLogin, Org, Repo, r.opts.Stack.AppID, r.state.RulesetID, short(r.state.BaseSHA))
+		r.n.Line("Prepared ghfake world: org %s, users %s (owner) and %s (write), private repo %s/%s, dev App %s installed, ruleset #%d (%s required, empty bypass). main starts at %s.",
+			Org, OwnerLogin, AuthorLogin, Org, Repo, r.opts.Stack.AppID, r.state.RulesetID, checkname.ContextFor("main"), short(r.state.BaseSHA))
 	} else if r.state.Stage != "" {
 		r.n.Line("Resuming playground stack %q from %s (stage %s).", r.stackName(), StateFileName, r.state.Stage)
 	}
@@ -835,26 +836,27 @@ func (r *runner) waitCheckRun(ctx context.Context, client *demo.PersonClient, he
 		runs, err := client.ListCheckRuns(ctx, Org, Repo, head)
 		if err == nil {
 			last = last[:0]
+			context := checkname.ContextFor("main")
 			for _, run := range runs {
-				if run.Name != "merge-checkers" {
+				if run.Name != context {
 					continue
 				}
 				conclusion := run.ConclusionValue()
 				last = append(last, fmt.Sprintf("%s:%s:%s", run.ExternalIDValue(), run.Status, conclusion))
 				if conclusion == "neutral" {
-					return fmt.Errorf("merge-checkers check run on %s posted neutral", short(head))
+					return fmt.Errorf("%s check run on %s posted neutral", context, short(head))
 				}
 				if run.Status == "completed" && conclusion == wantConclusion &&
 					run.ExternalIDValue() == decisionID && run.HeadSHA == head {
 					return nil
 				}
 				if wantConclusion == "failure" && run.Status == "completed" && conclusion == "success" && run.ExternalIDValue() == decisionID {
-					return fmt.Errorf("merge-checkers check run on %s posted success for held decision", short(head))
+					return fmt.Errorf("%s check run on %s posted success for held decision", checkname.ContextFor("main"), short(head))
 				}
 			}
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("timed out waiting for completed/%s merge-checkers check run on %s; runs=%v", wantConclusion, short(head), last)
+			return fmt.Errorf("timed out waiting for completed/%s %s check run on %s; runs=%v", wantConclusion, checkname.ContextFor("main"), short(head), last)
 		}
 		select {
 		case <-ctx.Done():

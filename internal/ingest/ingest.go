@@ -310,6 +310,7 @@ func (s *Service) IngestPR(ctx context.Context, repo string, pr int64) error {
 		}
 		if fresh.Pull.Head.SHA != res.Snapshot.Head ||
 			fresh.Pull.Base.SHA != res.Snapshot.Base ||
+			fresh.Pull.Base.Ref != res.Snapshot.BaseRef ||
 			fresh.Pull.ChangedFiles != res.Changed ||
 			fresh.Pull.BaseRepo.ID != res.RepoID {
 			continue

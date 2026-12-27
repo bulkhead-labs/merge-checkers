@@ -12,6 +12,7 @@ in GitHub. Self-hosted, with your own models.
 - [`docs/process.md`](docs/process.md): how work gets done here
 - [`docs/spec/eval-report.md`](docs/spec/eval-report.md): eval corpus, replay, config, baseline and report schemas
 - [`docs/runbooks/event-log-mirror.md`](docs/runbooks/event-log-mirror.md): optional off-host event-log mirror deployment, bucket/IAM init, SOPS+age, egress, ClickHouse loading and the local `make e2e-mirror` pipeline
+- [`docs/runbooks/github-app-permissions.md`](docs/runbooks/github-app-permissions.md): GitHub App permissions, including granting the Organization permissions → Rulesets (`organization_rulesets: read`) permission to existing installations
 - [`evals/README.md`](evals/README.md): how to add cases, replay repos and case sets, and run/tune evals
 - [`AGENTS.md`](AGENTS.md): rules for agents (and people)
 
@@ -153,8 +154,9 @@ What it seeds through the real product paths:
 
 - ghfake org `local`, users `alice` (owner) and `bob` (write), private repo
   `local/app`, the dev App installation, a `checks:read` observer App, an
-  initial `README.md` on `main` pushed as bob, and the required `merge-checkers`
-  ruleset pinned to the dev App id with an empty bypass list.
+  initial `README.md` on `main` pushed as bob, and the required
+  `merge-checkers/main` ruleset for exact `refs/heads/main` pinned to the dev
+  App id with an empty bypass list.
 - A one-time bootstrap invite for alice (shown once, expires after 15
   minutes). Open the App origin `http://localhost:<port>` (not `127.0.0.1`, so
   the WebAuthn RP ID matches), choose Continue with GitHub, pick `alice` in
@@ -241,7 +243,7 @@ make build
 
 `mc demo` starts a real local stack (Postgres, ghfake, signer, worker, serve)
 under `.mc/demo/`, seeds the M1 policy, opens a workflow PR that is held (the
-`merge-checkers` check fails and the merge is refused) and a README-only PR
+`merge-checkers/main` check fails and the merge is refused) and a README-only PR
 that is approved and merged, then runs `mc audit verify`. It prints a
 read-only API token and a ready-to-paste curl command for
 `GET /v1/events?after=0` once as it goes, and removes the stack when it

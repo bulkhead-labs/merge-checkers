@@ -95,6 +95,7 @@ func (r *mcpRecordingDoctorTokens) MintDoctorToken(ctx context.Context, repo str
 	perms := map[string]string{
 		"contents": "read", "pull_requests": "read", "members": "read",
 		"administration": "read", "organization_administration": "read",
+		"organization_rulesets": "read",
 	}
 	tok, err := appClient.CreateInstallationToken(ctx, inst.GetID(), perms, []string{name})
 	if err != nil {
@@ -103,7 +104,7 @@ func (r *mcpRecordingDoctorTokens) MintDoctorToken(ctx context.Context, repo str
 	r.mu.Lock()
 	r.tokens = append(r.tokens, tok.GetToken())
 	r.mu.Unlock()
-	return doctor.Token{Value: tok.GetToken(), Permissions: gh.PermissionMap(tok.GetPermissions()), Repository: repo}, nil
+	return doctor.Token{Value: tok.GetToken(), Permissions: tok.GetPermissions(), Repository: repo}, nil
 }
 
 func (r *mcpRecordingDoctorTokens) snapshot() []string {

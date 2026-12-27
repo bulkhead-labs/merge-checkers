@@ -21,6 +21,7 @@ import (
 	"github.com/google/go-github/v93/github"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"github.com/bulkhead-labs/merge-checkers/internal/checks"
 	"github.com/bulkhead-labs/merge-checkers/internal/devstack"
 	"github.com/bulkhead-labs/merge-checkers/internal/devstack/devstacktest"
@@ -235,18 +236,18 @@ func (g *gateFixture) createRuleset(t *testing.T) {
 	rule := github.RepositoryRulesetRules{
 		RequiredStatusChecks: &github.RequiredStatusChecksRuleParameters{
 			RequiredStatusChecks: []*github.RuleStatusCheck{
-				{Context: "merge-checkers", IntegrationID: github.Int64(g.appID)},
+				{Context: checkname.ContextFor("main"), IntegrationID: github.Int64(g.appID)},
 			},
 			StrictRequiredStatusChecksPolicy: false,
 		},
 	}
 	body := github.RepositoryRuleset{
-		Name:        "gate",
+		Name:        checkname.ContextFor("main"),
 		Target:      &target,
 		Enforcement: github.RulesetEnforcementActive,
 		Conditions: &github.RepositoryRulesetConditions{
 			RefName: &github.RepositoryRulesetRefConditionParameters{
-				Include: []string{"~DEFAULT_BRANCH"},
+				Include: []string{"refs/heads/main"},
 				Exclude: []string{},
 			},
 		},

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ApiClient, PRSummary } from "../api/client";
 import { errorMessage, FlowError, loadPRsPage } from "../auth/flows";
+import { CheckContext } from "../components/CheckContext";
 import { Link } from "../components/Link";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { StatusBadge } from "../components/StatusBadge";
@@ -74,6 +75,7 @@ export function PRsScreen({
                   <th scope="col">Status</th>
                   <th scope="col">Class</th>
                   <th scope="col">Head / Base</th>
+                  <th scope="col">GitHub check</th>
                   <th scope="col">Verdicts</th>
                   <th scope="col">Decision</th>
                 </tr>
@@ -104,6 +106,9 @@ export function PRsScreen({
                       </td>
                       <td className="mono">
                         {headSha ? shortSha(headSha) : "—"} / {baseSha ? shortSha(baseSha) : "—"}
+                      </td>
+                      <td>
+                        <CheckContext baseRef={decision?.base_ref} baseSha={baseSha} />
                       </td>
                       <td>
                         {verdicts.length === 0 ? (

@@ -46,7 +46,8 @@
         "repo": "app",
         "head": "0123456789abcdef0123456789abcdef01234567",
         "base": "fedcba9876543210fedcba9876543210fedcba98",
-        "policy_hash": "204b7150b7a1cc23e5351fc30a451a03b112b64e21fd0a4467706ede5d38e97f"
+        "policy_hash": "204b7150b7a1cc23e5351fc30a451a03b112b64e21fd0a4467706ede5d38e97f",
+        "base_ref": "main"
       },
       "pr": 7,
       "class": "ordinary",
@@ -56,14 +57,14 @@
     "verdicts": [
       {
         "check": "secrets",
-        "decision": "ba2c4c1b6306a95365202540de2ad4306b81032587afbc604c7f2d86fbd8dadb",
+        "decision": "ceebf3228fff176e05449640c335d2fee3e2348c41adb919e3a15a055d3fc686",
         "kind": "pass",
         "at": 10,
         "run": "run-secrets"
       },
       {
         "check": "tests",
-        "decision": "ba2c4c1b6306a95365202540de2ad4306b81032587afbc604c7f2d86fbd8dadb",
+        "decision": "ceebf3228fff176e05449640c335d2fee3e2348c41adb919e3a15a055d3fc686",
         "kind": "grey",
         "at": 11,
         "run": "run-tests"
@@ -71,16 +72,17 @@
     ],
     "releases": null
   },
-  "decision_id": "ba2c4c1b6306a95365202540de2ad4306b81032587afbc604c7f2d86fbd8dadb",
+  "decision_id": "ceebf3228fff176e05449640c335d2fee3e2348c41adb919e3a15a055d3fc686",
   "passes": false,
   "decision": {
-    "id": "ba2c4c1b6306a95365202540de2ad4306b81032587afbc604c7f2d86fbd8dadb",
+    "id": "ceebf3228fff176e05449640c335d2fee3e2348c41adb919e3a15a055d3fc686",
     "key": {
       "org": "acme",
       "repo": "app",
       "head": "0123456789abcdef0123456789abcdef01234567",
       "base": "fedcba9876543210fedcba9876543210fedcba98",
-      "policy_hash": "204b7150b7a1cc23e5351fc30a451a03b112b64e21fd0a4467706ede5d38e97f"
+      "policy_hash": "204b7150b7a1cc23e5351fc30a451a03b112b64e21fd0a4467706ede5d38e97f",
+      "base_ref": "main"
     },
     "class": "ordinary",
     "outcome": "pending",

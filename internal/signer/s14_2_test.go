@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 )
@@ -33,13 +34,13 @@ func TestS_14_2_ApprovedGetsSuccessAndSettledFact(t *testing.T) {
 		t.Errorf("response reasons = %v, want pass_threshold", resp.Reasons)
 	}
 	run := env.latestRun(env.head)
-	if run.GetName() != CheckName || run.GetConclusion() != "success" || run.GetExternalID() != id {
+	if run.GetName() != checkname.ContextFor("main") || run.GetConclusion() != "success" || run.GetExternalID() != id {
 		t.Errorf("check run name=%q conclusion=%q external_id=%q", run.GetName(), run.GetConclusion(), run.GetExternalID())
 	}
 	if run.GetStatus() != "completed" {
 		t.Errorf("check run status = %q", run.GetStatus())
 	}
-	if got := run.GetOutput().GetTitle(); got != "Approved" {
+	if got := run.GetOutput().GetTitle(); !titleMatches(got, "Approved") {
 		t.Errorf("check run title = %q, want Approved", got)
 	}
 	summary := run.GetOutput().GetSummary()
@@ -91,7 +92,7 @@ func TestS_14_2_DenyAndMissingVerdictPostFailure(t *testing.T) {
 			t.Errorf("reasons = %v, want deny_threshold", resp.Reasons)
 		}
 		run := env.latestRun(env.head)
-		if run.GetConclusion() != "failure" || run.GetOutput().GetTitle() != "Held" {
+		if run.GetConclusion() != "failure" || !titleMatches(run.GetOutput().GetTitle(), "Held") {
 			t.Errorf("latest check conclusion=%q title=%q, want failure/Held", run.GetConclusion(), run.GetOutput().GetTitle())
 		}
 		if strings.Contains(run.GetOutput().GetSummary(), id) == false {
@@ -116,7 +117,7 @@ func TestS_14_2_DenyAndMissingVerdictPostFailure(t *testing.T) {
 			t.Errorf("reasons = %v, want waiting_for_verdict", resp.Reasons)
 		}
 		run := env.latestRun(env.head)
-		if run.GetConclusion() != "failure" || run.GetOutput().GetTitle() != "Pending" {
+		if run.GetConclusion() != "failure" || !titleMatches(run.GetOutput().GetTitle(), "Pending") {
 			t.Errorf("latest check conclusion=%q title=%q, want failure/Pending", run.GetConclusion(), run.GetOutput().GetTitle())
 		}
 		env.assertNoSuccessEver(env.head)
@@ -163,7 +164,7 @@ func TestS_14_2_ChangeClassRecomputedFromPaths(t *testing.T) {
 			t.Errorf("conclusion = %q, want %q (reasons %v)", resp.Conclusion, wantConclusion, resp.Reasons)
 		}
 		run := env.latestRun(env.head)
-		if run.GetConclusion() != wantConclusion || run.GetOutput().GetTitle() != wantTitle {
+		if run.GetConclusion() != wantConclusion || !titleMatches(run.GetOutput().GetTitle(), wantTitle) {
 			t.Errorf("check conclusion=%q title=%q, want %q/%q", run.GetConclusion(), run.GetOutput().GetTitle(), wantConclusion, wantTitle)
 		}
 		settled := env.signerSettledFacts()
@@ -188,7 +189,7 @@ func TestS_14_2_ChangeClassRecomputedFromPaths(t *testing.T) {
 func TestS_14_2_PinnedConclusionMapping(t *testing.T) {
 	p := engine.DefaultPolicy([]engine.Check{{ID: "review", Mode: engine.ModeRequired}})
 	p.Release.Approvers = []string{"alice"}
-	key := engine.Key{Org: "acme", Repo: "app", Head: "0123456789abcdef0123456789abcdef01234567", Base: "fedcba9876543210fedcba9876543210fedcba98", PolicyHash: engine.HashPolicy(p)}
+	key := engine.Key{Org: "acme", Repo: "app", Head: "0123456789abcdef0123456789abcdef01234567", Base: "fedcba9876543210fedcba9876543210fedcba98", BaseRef: "main", PolicyHash: engine.HashPolicy(p)}
 	id := engine.DecisionID(key)
 	subj := engine.Subject{Key: key, PR: 1, Class: engine.ClassOrdinary, Initiators: []int64{101}, InitiatorsComplete: true}
 	verdict := func(kind engine.VerdictKind) []engine.Verdict {
@@ -210,7 +211,7 @@ func TestS_14_2_PinnedConclusionMapping(t *testing.T) {
 		engine.ClassPrivileged: {Hold: 1, Pass: 2},
 	}
 	needsPolicy.Release.Approvers = []string{"alice"}
-	needsKey := engine.Key{Org: "acme", Repo: "app", Head: key.Head, Base: key.Base, PolicyHash: engine.HashPolicy(needsPolicy)}
+	needsKey := engine.Key{Org: "acme", Repo: "app", Head: key.Head, Base: key.Base, BaseRef: "main", PolicyHash: engine.HashPolicy(needsPolicy)}
 	needsID := engine.DecisionID(needsKey)
 	needsSubj := engine.Subject{Key: needsKey, PR: 1, Class: engine.ClassOrdinary, Initiators: []int64{101}, InitiatorsComplete: true}
 	needsPerson := engine.Decide(needsPolicy, []engine.Verdict{
@@ -221,7 +222,7 @@ func TestS_14_2_PinnedConclusionMapping(t *testing.T) {
 	releasedPolicy := p
 	action := engine.ReleaseAction{
 		Action: "release", Org: key.Org, Repo: key.Repo, PR: 1,
-		Head: key.Head, Base: key.Base, Decision: id, PolicyHash: key.PolicyHash,
+		Head: key.Head, Base: key.Base, BaseRef: key.BaseRef, Decision: id, PolicyHash: key.PolicyHash,
 		Nonce: "nonce-1", Expires: 300,
 	}
 	digest, err := action.Digest()

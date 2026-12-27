@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"net/http"
 	"reflect"
 	"strings"
@@ -106,6 +107,7 @@ type flowDecisionRow struct {
 	PR          int64
 	Head        string
 	Base        string
+	BaseRef     string
 	PolicyHash  string
 	SnapshotSeq int64
 }
@@ -114,9 +116,9 @@ func loadFlowDecision(t *testing.T, e *flowEnv, decisionID string) flowDecisionR
 	t.Helper()
 	var d flowDecisionRow
 	if err := e.adminPool.QueryRow(context.Background(), `
-		SELECT decision_id, org_id, repo, pr, head_sha, base_sha, policy_hash, snapshot_seq
+		SELECT decision_id, org_id, repo, pr, head_sha, base_sha, base_ref, policy_hash, snapshot_seq
 		FROM public.decisions WHERE org_id=$1 AND decision_id=$2`, e.org, decisionID).
-		Scan(&d.ID, &d.Org, &d.Repo, &d.PR, &d.Head, &d.Base, &d.PolicyHash, &d.SnapshotSeq); err != nil {
+		Scan(&d.ID, &d.Org, &d.Repo, &d.PR, &d.Head, &d.Base, &d.BaseRef, &d.PolicyHash, &d.SnapshotSeq); err != nil {
 		t.Fatalf("load decision row: %v", err)
 	}
 	return d
@@ -129,7 +131,7 @@ func seedFlowReleaseRequest(t *testing.T, e *flowEnv, d flowDecisionRow, nonce s
 		t.Fatal(err)
 	}
 	action := engine.ReleaseAction{
-		Action: "release", Org: d.Org, Repo: d.Repo, PR: d.PR, Head: d.Head, Base: d.Base,
+		Action: "release", Org: d.Org, Repo: d.Repo, PR: d.PR, Head: d.Head, Base: d.Base, BaseRef: d.BaseRef,
 		Decision: d.ID, PolicyHash: d.PolicyHash, Nonce: nonce, Expires: expires,
 	}
 	ctx := context.Background()
@@ -232,7 +234,7 @@ func flowDecide(t *testing.T, e *flowEnv, decisionID string) engine.Decision {
 	}
 	defer tx.Rollback(context.Background())
 	in, err := facts.LoadInput(ctx, tx, e.org, facts.Request{
-		Org: d.Org, Repo: d.Repo, PR: d.PR, Head: d.Head, Base: d.Base, PolicyHash: d.PolicyHash, DecisionID: d.ID,
+		Org: d.Org, Repo: d.Repo, PR: d.PR, Head: d.Head, Base: d.Base, BaseRef: d.BaseRef, PolicyHash: d.PolicyHash, DecisionID: d.ID,
 	})
 	if err != nil {
 		t.Fatalf("LoadInput: %v", err)
@@ -243,7 +245,7 @@ func flowDecide(t *testing.T, e *flowEnv, decisionID string) engine.Decision {
 	}
 	class := changeclass.Classify(in.Policy, in.Snapshot)
 	return engine.Decide(in.Policy, in.Verdicts, verified.Releases, facts.NewSubject(engine.Key{
-		Org: d.Org, Repo: d.Repo, Head: d.Head, Base: d.Base, PolicyHash: d.PolicyHash,
+		Org: d.Org, Repo: d.Repo, Head: d.Head, Base: d.Base, BaseRef: d.BaseRef, PolicyHash: d.PolicyHash,
 	}, d.PR, class, in.Snapshot))
 }
 
@@ -398,7 +400,7 @@ func TestS_56_3_CombineUsesReleasesAndSettlesOnPassesFlip(t *testing.T) {
 	}
 	e.waitRun("released check run", head, func(runs []*gogithub.CheckRun) bool {
 		for _, r := range runs {
-			if r.GetName() == "merge-checkers" && r.GetConclusion() == "success" && r.GetOutput().GetTitle() == "Released" {
+			if r.GetName() == checkname.ContextFor("main") && r.GetConclusion() == "success" && titleMatches(r.GetOutput().GetTitle(), "Released") {
 				return true
 			}
 		}
@@ -541,7 +543,7 @@ func TestS_56_3_FailsClosedAndIncompleteInitiators(t *testing.T) {
 		d := loadFlowDecision(t, e, decisionID)
 		nonce, _ := release.NewNonce()
 		action := engine.ReleaseAction{
-			Action: "release", Org: d.Org, Repo: d.Repo, PR: d.PR, Head: d.Head, Base: d.Base,
+			Action: "release", Org: d.Org, Repo: d.Repo, PR: d.PR, Head: d.Head, Base: d.Base, BaseRef: d.BaseRef,
 			Decision: d.ID, PolicyHash: d.PolicyHash, Nonce: nonce, Expires: time.Now().Unix() + 3600,
 		}
 		ctx := context.Background()
@@ -569,7 +571,7 @@ func TestS_56_3_FailsClosedAndIncompleteInitiators(t *testing.T) {
 			t.Errorf("settle jobs after failed combine = %d, want 1", n)
 		}
 		_, settleErr := e.signerClient.Settle(ctx, signer.SettleRequest{
-			Org: d.Org, Repo: d.Repo, PR: d.PR, Head: d.Head, Base: d.Base, PolicyHash: d.PolicyHash, DecisionID: d.ID,
+			Org: d.Org, Repo: d.Repo, PR: d.PR, Head: d.Head, Base: d.Base, BaseRef: d.BaseRef, PolicyHash: d.PolicyHash, DecisionID: d.ID,
 		})
 		var apiErr *signer.APIError
 		if !errors.As(settleErr, &apiErr) || apiErr.Code != "recompute_error" {
@@ -577,7 +579,7 @@ func TestS_56_3_FailsClosedAndIncompleteInitiators(t *testing.T) {
 		}
 		e.waitRun("error check run", head, func(runs []*gogithub.CheckRun) bool {
 			for _, r := range runs {
-				if r.GetName() == "merge-checkers" && r.GetConclusion() == "failure" && r.GetOutput().GetTitle() == "Error" {
+				if r.GetName() == checkname.ContextFor("main") && r.GetConclusion() == "failure" && titleMatches(r.GetOutput().GetTitle(), "Error") {
 					return true
 				}
 			}
@@ -643,7 +645,7 @@ func TestS_56_3_FailsClosedAndIncompleteInitiators(t *testing.T) {
 			t.Errorf("incomplete initiators released with passes=true: %d", n)
 		}
 		_, apiErr := e.signerClient.Settle(context.Background(), signer.SettleRequest{
-			Org: d.Org, Repo: d.Repo, PR: d.PR, Head: d.Head, Base: d.Base, PolicyHash: d.PolicyHash, DecisionID: d.ID,
+			Org: d.Org, Repo: d.Repo, PR: d.PR, Head: d.Head, Base: d.Base, BaseRef: d.BaseRef, PolicyHash: d.PolicyHash, DecisionID: d.ID,
 		})
 		if apiErr != nil {
 			t.Fatalf("signer settle incomplete: %v", apiErr)
@@ -703,7 +705,7 @@ func TestS_56_3_SettleArgsUniquenessDiscriminator(t *testing.T) {
 		}
 		return out
 	}
-	wantTarget := []string{"org", "repo", "pr", "head", "base", "policy_hash", "decision_id"}
+	wantTarget := []string{"org", "repo", "pr", "head", "base", "base_ref", "policy_hash", "decision_id"}
 	if got := tags(reflect.TypeOf(flow.SettleTarget{})); !reflect.DeepEqual(got, wantTarget) {
 		t.Errorf("SettleTarget tags = %v, want %v", got, wantTarget)
 	}
@@ -715,7 +717,7 @@ func TestS_56_3_SettleArgsUniquenessDiscriminator(t *testing.T) {
 		t.Errorf("SettleArgs tags = %v, want %v", got, wantArgs)
 	}
 	args := flow.SettleArgs{
-		Org: "acme", Repo: "app", PR: 1, Head: strings.Repeat("a", 40), Base: strings.Repeat("b", 40),
+		Org: "acme", Repo: "app", PR: 1, Head: strings.Repeat("a", 40), Base: strings.Repeat("b", 40), BaseRef: "main",
 		PolicyHash: strings.Repeat("c", 64), DecisionID: strings.Repeat("d", 64), Passes: true,
 	}
 	target := args.Target()
@@ -739,7 +741,7 @@ func TestS_56_3_SettleArgsUniquenessDiscriminator(t *testing.T) {
 		t.Errorf("SettleTarget JSON carries passes: %s", rawTarget)
 	}
 
-	// The settle path posts only the seven identifiers: an eighth passes field
+	// The settle path posts only the eight identifiers; the app-only passes field
 	// is rejected by the signer HTTP decoder when sent directly.
 	e := newEnv(t, flowOptions{startQueues: false})
 	body, _ := json.Marshal(map[string]any{
@@ -772,7 +774,7 @@ func TestS_56_3_ExpiredReleaseNeverCountsOrSettles(t *testing.T) {
 	d := loadFlowDecision(t, e, decisionID)
 	ctx := context.Background()
 	settleReq := signer.SettleRequest{
-		Org: d.Org, Repo: d.Repo, PR: d.PR, Head: d.Head, Base: d.Base, PolicyHash: d.PolicyHash, DecisionID: d.ID,
+		Org: d.Org, Repo: d.Repo, PR: d.PR, Head: d.Head, Base: d.Base, BaseRef: d.BaseRef, PolicyHash: d.PolicyHash, DecisionID: d.ID,
 	}
 
 	// An expired action with one pre-expiry approval never counts: the signer

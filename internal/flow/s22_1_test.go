@@ -1,6 +1,7 @@
 package flow_test
 
 import (
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,7 +15,7 @@ func (e *flowEnv) assertHeldWithFailingCheck(pr int, head, decisionID string) {
 	e.t.Helper()
 	runs := e.waitRun("held check run", head, func(runs []*gogithub.CheckRun) bool {
 		for _, r := range runs {
-			if r.GetName() == "merge-checkers" && r.GetStatus() == "completed" {
+			if r.GetName() == checkname.ContextFor("main") && r.GetStatus() == "completed" {
 				return true
 			}
 		}
@@ -25,11 +26,11 @@ func (e *flowEnv) assertHeldWithFailingCheck(pr int, head, decisionID string) {
 		if r.GetConclusion() == "neutral" {
 			e.t.Errorf("check run posted neutral")
 		}
-		if r.GetName() != "merge-checkers" {
+		if r.GetName() != checkname.ContextFor("main") {
 			continue
 		}
 		if r.GetConclusion() == "failure" && r.GetExternalID() == decisionID &&
-			r.GetOutput().GetTitle() == "Held" {
+			titleMatches(r.GetOutput().GetTitle(), "Held") {
 			foundHeld = true
 		}
 	}

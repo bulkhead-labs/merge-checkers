@@ -79,13 +79,15 @@ Each is immutable once written.
 | Policy | The checks, weights, thresholds, change classes, clocks, and which repos, branches and paths they cover; versioned by content hash |
 | Run | One check against one (head commit, base commit, policy version); keeps the input hash, model, raw output and cost |
 | Verdict | A run's answer: pass, deny, grey or error, with findings. Error is never pass |
-| Decision | Every verdict for one (head, base, policy), combined. The only thing GitHub sees |
+| Decision | Every verdict for one (head, base, base branch, policy), combined. The only thing GitHub sees; each protected branch has its own required check, `merge-checkers/<branch>` |
 | Release | Key signatures, as many as the team set, releasing one held decision for one commit. It never edits a verdict |
 | Event log | Append-only and hash-chained; everything above is derived from it |
 
-A decision is fixed for its three inputs, so rerunning the same commit doesn't
-reroll the answer. A new push, a moved base or a new policy version gets a
-fresh decision. Each PR is judged on its own full diff.
+A decision is fixed for its inputs, so rerunning the same commit doesn't
+reroll the answer. A new push, a moved base, a retarget to another base branch
+or a new policy version gets a fresh decision. Each PR is judged on its own
+full diff. The check name is the base branch, so a pass into `dev` can never
+satisfy a required check for `main`.
 
 ## Checkers
 
@@ -144,9 +146,9 @@ the team has set: 1 of 1 for a solo founder upward.
 
 - **The initiator rule:** by default nobody who authored, pushed to or approved
   the PR can release it.
-- **Bound to one action:** the key signs the repo, PR, commit, decision and
-  action, and the confirmation screen shows that text. The key must verify its
-  user (PIN or touch).
+- **Bound to one action:** the key signs the repo, PR, commit, base branch,
+  decision and action, and the confirmation screen shows that text. The key
+  must verify its user (PIN or touch).
 - **Seen in the gate:** the releaser reads the diff and findings in the gate.
 - **One commit:** a new push after a release gets a fresh decision.
 - **No ruleset edits, ever:** break-glass is a release, so any ruleset change
@@ -216,13 +218,22 @@ optional (v0.4), and a change made in git still needs keys.
   plan, the Free-plan per-repo case included. On a Free-plan private repo, the
   review reports the existing person-only finding (upgrade to Team), because
   that repo has no rules to read.
-- **`mc enforce <repo|all>`** writes the exact `gh api` commands that make the
-  check required, pinned to the App as its only source, with an empty bypass
-  list, and that close the holes the review found; a person with admin rights
-  runs them. It uses an org ruleset where the plan has them, and per-repo
-  rulesets otherwise: one `POST /orgs/{org}/rulesets` on Team and Enterprise,
-  one `POST /repos/{owner}/{repo}/rulesets` per repo otherwise. Run again, it
-  re-reads GitHub and reports what is still open, new repos included.
+- **`mc enforce <repo|all>`** writes the exact `gh api` commands that make
+  the check required, pinned to the App as its only source, with an empty
+  bypass list, and that close the holes the review found; a person with admin
+  rights runs them. It writes one check ruleset per protected branch with
+  exact refs (`refs/heads/<branch>`) requiring that branch's own
+  `merge-checkers/<branch>` check, using org rulesets where the plan has them
+  and per-repo rulesets otherwise; an old single `merge-checkers` ruleset is
+  updated after the per-branch rulesets to drop the plain check while keeping
+  deletion and force-push protection, but only when every repository and
+  branch it covers has a per-branch ruleset. When any covered repository or
+  branch (or wildcard pattern) is not replaced, `mc enforce` keeps the plain
+  check, reports what is missing and exits open instead of dropping the gate.
+  It reads each ruleset's full detail and refuses to print a rewrite it cannot
+  read completely or that would narrow an existing ruleset's coverage.
+  Run again, it re-reads GitHub and reports what is still open, new repos
+  included.
 - **`mc doctor`** diagnoses the org, its teams and every repo and prints a
   report, in Markdown and JSON, with a fix for each finding, written so a team
   can hand it to its coding agents. Through the API and MCP an agent can run it
@@ -233,8 +244,14 @@ Advisory *mode* (the org's state before enforce) is unrelated to an advisory
 *check* (an LLM check that doesn't hold a PR).
 
 App permissions: checks write; pull requests write; contents read; members
-read; administration read; organization administration read; merge queues
-read if merge-queue events need it. Nothing else.
+read; administration read; organization administration read; organization
+rulesets read; merge queues read if merge-queue events need it. Nothing else.
+Existing installations must approve the updated Organization permissions →
+Rulesets (`organization_rulesets: read`) grant (see the GitHub App
+permissions runbook). Until they do, GitHub refuses the doctor read token, so
+`mc doctor` reports a finding with the remaining probes unknown and
+`mc enforce` prints no plan in either scope; the gate itself keeps checking
+and settling PRs with its other tokens.
 
 Plan limits, checked against GitHub's docs on 2026-12-18:
 
@@ -251,12 +268,15 @@ Plan limits, checked against GitHub's docs on 2026-12-18:
 - **Ruleset enforcement status:** "Evaluate" is Enterprise only (checked
   2026-12-18). Merge Checkers doesn't use it.
 
-The required check and rulesets cover the core threat, so every plan that has
-rulesets can be gated. Where org rulesets are missing, `mc enforce` writes
-per-repo ruleset commands instead. A private repo in an org on the Free plan
-can't be gated at all: `mc init` says so up front, and `mc doctor` reports
-each such repo as a finding for a person only; an agent never acts on it, as
-with bypass lists.
+The required per-branch check and rulesets cover the core threat, so every
+plan that has rulesets can be gated. Where org rulesets are missing, `mc
+enforce` writes per-repo ruleset commands instead. A private repo in an org on
+the Free plan can't be gated at all: `mc init` says so up front, and `mc
+doctor` reports each such repo as a finding for a person only; an agent never
+acts on it, as with bypass lists. Doctor also reports a ruleset that still
+requires the old plain `merge-checkers` name or that covers several branches
+while requiring only one branch's check, and a default branch rename shows up
+as a missing per-branch check on the new default branch.
 The fix: org Settings → Billing and licensing → Upgrade to Team. Making the
 repo public instead is the person's own choice, and it can't be undone.
 

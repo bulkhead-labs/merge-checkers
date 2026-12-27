@@ -52,6 +52,7 @@ var gateAppPermissions = map[string]string{
 	"members":                     "read",
 	"administration":              "read",
 	"organization_administration": "read",
+	"organization_rulesets":       "read",
 }
 
 // GateAppEvents is the closed set of M1 events the App subscribes to.

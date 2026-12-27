@@ -69,6 +69,7 @@ func TestS_14_1_MintReadTokenScopes(t *testing.T) {
 		"members":                     "read",
 		"administration":              "read",
 		"organization_administration": "read",
+		"organization_rulesets":       "read",
 		"metadata":                    "read",
 	}
 	if !mapsEqual(doctor.Permissions, wantDoctor) {

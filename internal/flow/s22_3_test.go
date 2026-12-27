@@ -77,6 +77,7 @@ func TestS_22_3_DecisionFixedPerKey(t *testing.T) {
 		PR:        int64(pr),
 		Head:      head,
 		Base:      e.baseSHA,
+		BaseRef:   "main",
 		InputHash: inPayload["input_hash"].(string),
 		Complete:  inPayload["complete"].(bool),
 		Readable:  inPayload["readable"].(bool),
@@ -135,7 +136,7 @@ func TestS_22_3_DecisionFixedPerKey(t *testing.T) {
 		Subject: decisionID,
 		Payload: facts.DecisionOpened{
 			DecisionID:  decisionID,
-			Key:         engine.Key{Org: e.org, Repo: repo, Head: headSHA, Base: baseSHA, PolicyHash: policyHash},
+			Key:         engine.Key{Org: e.org, Repo: repo, Head: headSHA, Base: baseSHA, BaseRef: "main", PolicyHash: policyHash},
 			PR:          prNum,
 			Class:       engine.ChangeClass(class),
 			SnapshotSeq: snapshotSeq,
@@ -292,8 +293,8 @@ func TestS_22_3_SameTransaction(t *testing.T) {
 		}
 		key := engine.Key{
 			Org: "acme", Repo: "app",
-			Head:       strings.Repeat("b", 40),
-			Base:       strings.Repeat("c", 40),
+			Head: strings.Repeat("b", 40),
+			Base: strings.Repeat("c", 40), BaseRef: "main",
 			PolicyHash: strings.Repeat("d", 64),
 		}
 		id := engine.DecisionID(key)

@@ -19,9 +19,15 @@ listing route (`orgs/list-app-installations`) added by #238. It is committed so
 - Source commit: `d8b85842374ccd9fcb57bcaddae461ed98274794` (2026-12-18).
 - Source file sha256: `483e5c5275b0c0481c6ff739ecca8688eba4201b2d7f657c1ffe0bd01a6c8215`.
 - Source URL: <https://raw.githubusercontent.com/github/rest-api-description/d8b85842374ccd9fcb57bcaddae461ed98274794/descriptions-next/api.github.com/api.github.com.json>.
-- Slice sha256: `da661bde00ffe522c1e3d55d5b86ae1910fe7920e017a0a9f16f529236612aec`
-  (after #238 added `orgs/list-app-installations`; the previous #205 slice
-  sha256 was `ff4ec0bf020843e11b4e71e4a8b2fbcd899fba13c797ab9a2021fb2790b663ee`;
+- Slice sha256: `15ded7c9a1b58899caae662c6d38d1d9d8e008e5b3a5921712c4a46b6e304342`
+  (PR #251 round 3 locally added the `organization_rulesets` read/write
+  property to the `app-permissions` schema, which GitHub accepts for App
+  manifests and returns on installation/App responses even though the
+  published description at the pinned commit omits it; the previous #238
+  slice sha256 was
+  `da661bde00ffe522c1e3d55d5b86ae1910fe7920e017a0a9f16f529236612aec`;
+  the earlier #205 slice sha256 was
+  `ff4ec0bf020843e11b4e71e4a8b2fbcd899fba13c797ab9a2021fb2790b663ee`;
   the earlier #130 slice sha256 was
   `146fbdb7b683cf79123a2f78a637bdacf08225f75bdd476928855571ee62fd85`; the
   earlier #128 slice sha256 was `35d81819d08c8f2fc2abc68c398166cb2192933db728ff7079e4102d86bdce46`).

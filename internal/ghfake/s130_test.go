@@ -32,6 +32,7 @@ func s130ManifestForm() map[string]any {
 		"default_permissions": map[string]string{
 			"checks": "write", "pull_requests": "write", "contents": "read",
 			"members": "read", "administration": "read", "organization_administration": "read",
+			"organization_rulesets": "read",
 		},
 		"default_events": []string{"push", "pull_request", "pull_request_review", "check_run", "repository_ruleset"},
 	}
@@ -170,7 +171,7 @@ func TestS_127_5_GhfakeManifestRegistrationAndConversion(t *testing.T) {
 	if conv.Permissions["checks"] != "write" || conv.Permissions["pull_requests"] != "write" ||
 		conv.Permissions["contents"] != "read" || conv.Permissions["members"] != "read" ||
 		conv.Permissions["administration"] != "read" || conv.Permissions["organization_administration"] != "read" ||
-		conv.Permissions["metadata"] != "read" {
+		conv.Permissions["organization_rulesets"] != "read" || conv.Permissions["metadata"] != "read" {
 		t.Errorf("conversion permissions = %v", conv.Permissions)
 	}
 	if strings.Join(conv.Events, ",") != "push,pull_request,pull_request_review,check_run,repository_ruleset" {

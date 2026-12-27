@@ -53,6 +53,9 @@ func Display(action engine.ReleaseAction) string {
 	fmt.Fprintf(&b, "pr: %d\n", action.PR)
 	fmt.Fprintf(&b, "head: %s\n", strconv.Quote(action.Head))
 	fmt.Fprintf(&b, "base: %s\n", strconv.Quote(action.Base))
+	if action.BaseRef != "" {
+		fmt.Fprintf(&b, "base_ref: %s\n", strconv.Quote(action.BaseRef))
+	}
 	fmt.Fprintf(&b, "decision: %s\n", strconv.Quote(action.Decision))
 	fmt.Fprintf(&b, "policy_hash: %s\n", strconv.Quote(action.PolicyHash))
 	fmt.Fprintf(&b, "nonce: %s\n", strconv.Quote(action.Nonce))

@@ -25,11 +25,11 @@ func asAPIError(t *testing.T, err error) *APIError {
 
 func TestS_14_3_BadRequestsNeverPost(t *testing.T) {
 	env := newTestEnv(t, nil)
-	key := engine.Key{Org: "acme", Repo: "app", Head: env.head, Base: env.base, PolicyHash: strings.Repeat("a", 64)}
+	key := engine.Key{Org: "acme", Repo: "app", Head: env.head, Base: env.base, BaseRef: "main", PolicyHash: strings.Repeat("a", 64)}
 	id := engine.DecisionID(key)
-	valid, _ := json.Marshal(SettleRequest{Org: key.Org, Repo: key.Repo, PR: 1, Head: key.Head, Base: key.Base, PolicyHash: key.PolicyHash, DecisionID: id})
+	valid, _ := json.Marshal(SettleRequest{Org: key.Org, Repo: key.Repo, PR: 1, Head: key.Head, Base: key.Base, BaseRef: key.BaseRef, PolicyHash: key.PolicyHash, DecisionID: id})
 	unknown := []byte(strings.TrimSuffix(string(valid), "}") + `,"conclusion":"success"}`)
-	badID := map[string]any{"org": key.Org, "repo": key.Repo, "pr": 1, "head": key.Head, "base": key.Base, "policy_hash": key.PolicyHash, "decision_id": strings.Repeat("0", 64)}
+	badID := map[string]any{"org": key.Org, "repo": key.Repo, "pr": 1, "head": key.Head, "base": key.Base, "base_ref": "main", "policy_hash": key.PolicyHash, "decision_id": strings.Repeat("0", 64)}
 	badIDBody, _ := json.Marshal(badID)
 
 	cases := []struct {
@@ -144,7 +144,7 @@ func TestS_14_3_PolicyPayloadHashMismatchFailsClosed(t *testing.T) {
 		Subject: wrongSubject,
 		Payload: facts.PolicyVersion{Policy: p},
 	})
-	k := engine.Key{Org: "acme", Repo: "app", Head: env.head, Base: env.base, PolicyHash: wrongSubject}
+	k := engine.Key{Org: "acme", Repo: "app", Head: env.head, Base: env.base, BaseRef: "main", PolicyHash: wrongSubject}
 	id := engine.DecisionID(k)
 	env.seedSnapshot(defaultSnapshot("app", 1, env.head, env.base))
 
@@ -154,7 +154,7 @@ func TestS_14_3_PolicyPayloadHashMismatchFailsClosed(t *testing.T) {
 		t.Errorf("error = %d %s, want recompute_error", apiErr.Status, apiErr.Code)
 	}
 	env.assertNoSuccessEver(env.head)
-	if latest := env.latestRun(env.head); latest.GetConclusion() != "failure" || latest.GetOutput().GetTitle() != "Error" {
+	if latest := env.latestRun(env.head); latest.GetConclusion() != "failure" || !titleMatches(latest.GetOutput().GetTitle(), "Error") {
 		t.Errorf("latest check = %q/%q, want failure/Error", latest.GetConclusion(), latest.GetOutput().GetTitle())
 	}
 }
@@ -176,7 +176,7 @@ func TestS_14_3_VerdictForAnotherDecisionCannotPass(t *testing.T) {
 		t.Fatalf("settle with a foreign verdict returned success: %+v", resp)
 	}
 	env.assertNoSuccessEver(env.head)
-	if latest := env.latestRun(env.head); latest.GetConclusion() != "failure" || latest.GetOutput().GetTitle() != "Error" {
+	if latest := env.latestRun(env.head); latest.GetConclusion() != "failure" || !titleMatches(latest.GetOutput().GetTitle(), "Error") {
 		t.Errorf("latest check = %q/%q, want failure/Error", latest.GetConclusion(), latest.GetOutput().GetTitle())
 	}
 }
@@ -249,7 +249,7 @@ func TestS_14_3_TamperedEventRowFailsHashCheck(t *testing.T) {
 		t.Errorf("error code = %s, want recompute_error", apiErr.Code)
 	}
 	env.assertNoSuccessEver(env.head)
-	if latest := env.latestRun(env.head); latest.GetConclusion() != "failure" || latest.GetOutput().GetTitle() != "Error" {
+	if latest := env.latestRun(env.head); latest.GetConclusion() != "failure" || !titleMatches(latest.GetOutput().GetTitle(), "Error") {
 		t.Errorf("latest check = %q/%q, want failure/Error", latest.GetConclusion(), latest.GetOutput().GetTitle())
 	}
 }
@@ -269,7 +269,7 @@ func TestS_14_3_ReleaseSignaturesInEventCannotPass(t *testing.T) {
 	env.seedVerdicts(id, makeVerdict(id, "review", engine.VerdictDeny, 100))
 	action := engine.ReleaseAction{
 		Action: "release", Org: k.Org, Repo: k.Repo, PR: 1,
-		Head: k.Head, Base: k.Base, Decision: id, PolicyHash: k.PolicyHash,
+		Head: k.Head, Base: k.Base, BaseRef: k.BaseRef, Decision: id, PolicyHash: k.PolicyHash,
 		Nonce: "nonce-1", Expires: 1000,
 	}
 	assertion := json.RawMessage(`{"signature":"fake","person":"alice","credential":"cred","digest":"0000000000000000000000000000000000000000000000000000000000000000","user_verified":true,"backup_eligible":false,"aaguid":"test","usable_after":0,"signed_at":200}`)
@@ -281,7 +281,7 @@ func TestS_14_3_ReleaseSignaturesInEventCannotPass(t *testing.T) {
 		t.Fatalf("settle error = %v, want recompute_error", apiErr)
 	}
 	env.assertNoSuccessEver(env.head)
-	if latest := env.latestRun(env.head); latest.GetConclusion() != "failure" || latest.GetOutput().GetTitle() != "Error" {
+	if latest := env.latestRun(env.head); latest.GetConclusion() != "failure" || !titleMatches(latest.GetOutput().GetTitle(), "Error") {
 		t.Errorf("latest check = %q/%q, want failure/Error", latest.GetConclusion(), latest.GetOutput().GetTitle())
 	}
 }

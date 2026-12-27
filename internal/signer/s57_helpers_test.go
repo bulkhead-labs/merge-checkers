@@ -76,6 +76,7 @@ func newS57Base(t *testing.T, p engine.Policy, prep func(*facts.PRSnapshot), sig
 		PR:         1,
 		Head:       k.Head,
 		Base:       k.Base,
+		BaseRef:    k.BaseRef,
 		Decision:   id,
 		PolicyHash: k.PolicyHash,
 		Nonce:      "nonce-release",
@@ -124,6 +125,7 @@ func (b *s57Base) verifyAndDecide() (engine.Decision, []engine.Release, error) {
 		PR:         1,
 		Head:       b.key.Head,
 		Base:       b.key.Base,
+		BaseRef:    b.key.BaseRef,
 		PolicyHash: b.key.PolicyHash,
 		DecisionID: b.id,
 	})
@@ -316,7 +318,7 @@ func s57AssertFailClosed(t *testing.T, env *testEnv, _ SettleResponse, apiErr *A
 	}
 	env.assertNoSuccessEver(env.head)
 	latest := env.latestRun(env.head)
-	if latest.GetConclusion() != "failure" || latest.GetOutput().GetTitle() != "Error" {
+	if latest.GetConclusion() != "failure" || !titleMatches(latest.GetOutput().GetTitle(), "Error") {
 		t.Errorf("latest check = %q/%q, want failure/Error", latest.GetConclusion(), latest.GetOutput().GetTitle())
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/changeclass"
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
@@ -69,6 +70,7 @@ func (s *Service) combine(ctx context.Context, args DecisionCombineArgs, complet
 		Repo:       row.Repo,
 		Head:       row.HeadSha,
 		Base:       row.BaseSha,
+		BaseRef:    row.BaseRef,
 		PolicyHash: row.PolicyHash,
 	}
 	if engine.DecisionID(key) != row.DecisionID {
@@ -80,6 +82,7 @@ func (s *Service) combine(ctx context.Context, args DecisionCombineArgs, complet
 		PR:         row.Pr,
 		Head:       row.HeadSha,
 		Base:       row.BaseSha,
+		BaseRef:    row.BaseRef,
 		PolicyHash: row.PolicyHash,
 		DecisionID: row.DecisionID,
 	}
@@ -146,17 +149,25 @@ func (s *Service) combine(ctx context.Context, args DecisionCombineArgs, complet
 	}); err != nil {
 		return fmt.Errorf("flow: append decision.recorded: %w", err)
 	}
-	if _, err := s.producer.InsertTx(ctx, tx, SettleArgs{
-		Org:        row.OrgID,
-		Repo:       row.Repo,
-		PR:         row.Pr,
-		Head:       row.HeadSha,
-		Base:       row.BaseSha,
-		PolicyHash: row.PolicyHash,
-		DecisionID: row.DecisionID,
-		Passes:     passes,
-	}, nil); err != nil {
-		return fmt.Errorf("flow: enqueue settle: %w", err)
+	// A base_ref is valid for the log but may be too long to encode as a
+	// per-base GitHub check name. The decision stays held with reason
+	// base_ref_unencodable from engine.Decide and the PR stays blocked because
+	// the required check is never posted; enqueueing settle would only loop on
+	// the signer's terminal 400 invalid_request.
+	if checkname.ContextFor(row.BaseRef) != "" {
+		if _, err := s.producer.InsertTx(ctx, tx, SettleArgs{
+			Org:        row.OrgID,
+			Repo:       row.Repo,
+			PR:         row.Pr,
+			Head:       row.HeadSha,
+			Base:       row.BaseSha,
+			BaseRef:    row.BaseRef,
+			PolicyHash: row.PolicyHash,
+			DecisionID: row.DecisionID,
+			Passes:     passes,
+		}, nil); err != nil {
+			return fmt.Errorf("flow: enqueue settle: %w", err)
+		}
 	}
 	if err := callComplete(ctx, tx, complete); err != nil {
 		return err

@@ -315,6 +315,7 @@ func s130StartManifest(t *testing.T, e *s130Env, run *s130Run) s130ManifestFlow 
 	wantPerms := map[string]string{
 		"checks": "write", "pull_requests": "write", "contents": "read",
 		"members": "read", "administration": "read", "organization_administration": "read",
+		"organization_rulesets": "read",
 	}
 	if len(perms) != len(wantPerms) {
 		t.Fatalf("manifest permissions = %v", perms)
@@ -487,7 +488,7 @@ func TestS_127_5_InitGithubManifestSealInstallHintAndAdvisory(t *testing.T) {
 	}
 	trueVal := true
 	if err := e.env.Fake.SetBranchProtection("acme", "app", "main", ghfake.BranchProtection{
-		RequiredStatusChecks: []ghfake.RequiredStatusCheck{{Context: "merge-checkers"}},
+		RequiredStatusChecks: []ghfake.RequiredStatusCheck{{Context: "merge-checkers/main"}},
 		EnforceAdmins:        &trueVal,
 		AllowForcePushes:     false,
 		AllowDeletions:       false,

@@ -231,8 +231,8 @@ func TestS_15_1_SnapshotFromAPI(t *testing.T) {
 	}
 
 	// The signer's facts.LoadInput still decodes the snapshot contract.
-	key := engine.Key{Org: "acme", Repo: "app", Head: snap.Head, Base: snap.Base, PolicyHash: policyHash}
-	req := facts.Request{Org: "acme", Repo: "app", PR: int64(pr.GetNumber()), Head: snap.Head, Base: snap.Base, PolicyHash: policyHash, DecisionID: engine.DecisionID(key)}
+	key := engine.Key{Org: "acme", Repo: "app", Head: snap.Head, Base: snap.Base, BaseRef: snap.BaseRef, PolicyHash: policyHash}
+	req := facts.Request{Org: "acme", Repo: "app", PR: int64(pr.GetNumber()), Head: snap.Head, Base: snap.Base, BaseRef: snap.BaseRef, PolicyHash: policyHash, DecisionID: engine.DecisionID(key)}
 	tx, err := env.signerPool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		t.Fatal(err)

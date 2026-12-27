@@ -160,7 +160,7 @@ Input:
   the tool exposes exactly the existing operation's filters and page bound and
   adds only the `owner/name` owner check on top of the bare repo name.
 - Small output:
-  `{items:[{owner, repo, number, decision_id, status, class, complete, valid, opened_seq, recorded_seq|null}], next_cursor|null}`.
+  `{items:[{owner, repo, number, decision_id, base_ref, status, class, complete, valid, opened_seq, recorded_seq|null}], next_cursor|null}`.
 - Detail output: the full `PRList` schema from `api/openapi.yaml`.
 
 ### `get_decision`
@@ -169,7 +169,7 @@ Input: `{"decision_id": "<64 lowercase hex>", "detail": false}`; `decision_id`
 is required.
 
 - Small output:
-  `{decision_id, repo, number, status, class, complete, valid, passes|null, settlement:{conclusion, check_run_id, seq}|null, opened_seq, recorded_seq|null}`.
+  `{decision_id, repo, number, base_ref, status, class, complete, valid, passes|null, settlement:{conclusion, check_run_id, seq}|null, opened_seq, recorded_seq|null}`.
 - Detail output: the full `Decision` schema from `api/openapi.yaml` (verdicts,
   runs, verified passes/reasons and settlement).
 

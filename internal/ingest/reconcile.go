@@ -200,8 +200,8 @@ func (r *Reconciler) tickRepo(ctx context.Context, repo string) error {
 		failedBefore := r.failed[failKey]
 		r.mu.Unlock()
 		needs := failedBefore || !identityCurrent ||
-			snap.Repo == "" || snap.Head != pull.Head.SHA || snap.Base != pull.Base.SHA ||
-			in.Repo == "" || in.Head != pull.Head.SHA || in.Base != pull.Base.SHA || in.InputHash == ""
+			snap.Repo == "" || snap.Head != pull.Head.SHA || snap.Base != pull.Base.SHA || snap.BaseRef != pull.Base.Ref ||
+			in.Repo == "" || in.Head != pull.Head.SHA || in.Base != pull.Base.SHA || in.BaseRef != pull.Base.Ref || in.InputHash == ""
 		if !needs && in.InputHash != "" {
 			manifestPolicy, ok, err := r.manifestPolicyHash(ctx, in.InputHash)
 			if err != nil {

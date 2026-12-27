@@ -1,6 +1,7 @@
 package flow_test
 
 import (
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"testing"
 
 	gogithub "github.com/google/go-github/v93/github"
@@ -34,7 +35,7 @@ func TestS_22_2_OrdinaryPathPassesMergeAllowed(t *testing.T) {
 	}
 	runs := e.waitRun("approved check run", head, func(runs []*gogithub.CheckRun) bool {
 		for _, r := range runs {
-			if r.GetName() == "merge-checkers" && r.GetStatus() == "completed" {
+			if r.GetName() == checkname.ContextFor("main") && r.GetStatus() == "completed" {
 				return true
 			}
 		}
@@ -45,8 +46,8 @@ func TestS_22_2_OrdinaryPathPassesMergeAllowed(t *testing.T) {
 		if r.GetConclusion() == "neutral" {
 			t.Errorf("check run posted neutral")
 		}
-		if r.GetName() == "merge-checkers" && r.GetConclusion() == "success" &&
-			r.GetExternalID() == decisionID && r.GetOutput().GetTitle() == "Approved" {
+		if r.GetName() == checkname.ContextFor("main") && r.GetConclusion() == "success" &&
+			r.GetExternalID() == decisionID && titleMatches(r.GetOutput().GetTitle(), "Approved") {
 			foundApproved = true
 		}
 	}

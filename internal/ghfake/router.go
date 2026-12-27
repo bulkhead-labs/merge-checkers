@@ -60,17 +60,19 @@ func (rc *reqCtx) gitURL(path string) string {
 }
 
 type Route struct {
-	Method      string
-	Pattern     string
-	OperationID string
-	Auth        authSpec
-	RepoScoped  bool
-	OrgScoped   bool
-	Permission  string
-	Level       string
-	Stub        bool
-	Media       []mediaKind
-	Handler     func(*reqCtx) *apiError
+	Method        string
+	Pattern       string
+	OperationID   string
+	Auth          authSpec
+	RepoScoped    bool
+	OrgScoped     bool
+	Permission    string
+	Level         string
+	AltPermission string
+	AltLevel      string
+	Stub          bool
+	Media         []mediaKind
+	Handler       func(*reqCtx) *apiError
 
 	re         *regexp.Regexp
 	paramNames []string
@@ -147,9 +149,9 @@ func routeTable() []*Route {
 			{Method: "PUT", Pattern: "/repos/{owner}/{repo}/rulesets/{ruleset_id}", OperationID: "repos/update-repo-ruleset", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "write"},
 			{Method: "DELETE", Pattern: "/repos/{owner}/{repo}/rulesets/{ruleset_id}", OperationID: "repos/delete-repo-ruleset", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "write"},
 			{Method: "GET", Pattern: "/repos/{owner}/{repo}/rules/branches/{branch}", OperationID: "repos/get-branch-rules", Auth: authSpecInstUser, RepoScoped: true, Permission: "administration", Level: "read"},
-			{Method: "GET", Pattern: "/orgs/{org}/rulesets", OperationID: "repos/get-org-rulesets", Auth: authSpecInstUser, OrgScoped: true, Permission: "organization_administration", Level: "read"},
+			{Method: "GET", Pattern: "/orgs/{org}/rulesets", OperationID: "repos/get-org-rulesets", Auth: authSpecInstUser, OrgScoped: true, Permission: "organization_rulesets", Level: "read", AltPermission: "organization_administration", AltLevel: "write"},
 			{Method: "POST", Pattern: "/orgs/{org}/rulesets", OperationID: "repos/create-org-ruleset", Auth: authSpecInstUser, OrgScoped: true, Permission: "organization_administration", Level: "write"},
-			{Method: "GET", Pattern: "/orgs/{org}/rulesets/{ruleset_id}", OperationID: "repos/get-org-ruleset", Auth: authSpecInstUser, OrgScoped: true, Permission: "organization_administration", Level: "read"},
+			{Method: "GET", Pattern: "/orgs/{org}/rulesets/{ruleset_id}", OperationID: "repos/get-org-ruleset", Auth: authSpecInstUser, OrgScoped: true, Permission: "organization_rulesets", Level: "read", AltPermission: "organization_administration", AltLevel: "write"},
 			{Method: "PUT", Pattern: "/orgs/{org}/rulesets/{ruleset_id}", OperationID: "repos/update-org-ruleset", Auth: authSpecInstUser, OrgScoped: true, Permission: "organization_administration", Level: "write"},
 			{Method: "DELETE", Pattern: "/orgs/{org}/rulesets/{ruleset_id}", OperationID: "repos/delete-org-ruleset", Auth: authSpecInstUser, OrgScoped: true, Permission: "organization_administration", Level: "write"},
 
@@ -578,6 +580,23 @@ func (f *Fake) consumeRate(key string, skip bool) (int, int, time.Time) {
 	return rl.Limit, rl.Remaining, rl.Reset
 }
 
+func routePermissionAllowed(perms map[string]string, r *Route) bool {
+	if permissionAtLeast(perms, r.Permission, r.Level) {
+		return true
+	}
+	return r.AltPermission != "" && permissionAtLeast(perms, r.AltPermission, r.AltLevel)
+}
+
+func refusalRoutePermission(r *Route) *apiError {
+	e := newAPIError(http.StatusForbidden, "Resource not accessible by integration")
+	header := fmt.Sprintf("%s=%s", r.Permission, r.Level)
+	if r.AltPermission != "" {
+		header = fmt.Sprintf("%s=%s; %s", r.AltPermission, r.AltLevel, header)
+	}
+	e.Headers = map[string]string{"X-Accepted-GitHub-Permissions": header}
+	return e
+}
+
 func (f *Fake) authorize(rc *reqCtx) *apiError {
 	r := rc.route
 	a := rc.auth
@@ -634,17 +653,17 @@ func (f *Fake) authorize(rc *reqCtx) *apiError {
 	}
 
 	// App user-to-server check-run routes also need the App's own permission.
-	if userCheckRoute && !permissionAtLeast(a.AppPermissions, r.Permission, r.Level) {
-		return refusalPermission(r.Permission, r.Level)
+	if userCheckRoute && !routePermissionAllowed(a.AppPermissions, r) {
+		return refusalRoutePermission(r)
 	}
 
 	// Permission check for App JWT routes against the App's own grants.
 	if a.Kind == authAppJWT {
-		if !permissionAtLeast(a.AppPermissions, r.Permission, r.Level) {
-			return refusalPermission(r.Permission, r.Level)
+		if !routePermissionAllowed(a.AppPermissions, r) {
+			return refusalRoutePermission(r)
 		}
 		if r.Permission != "" && r.Level == "admin" {
-			return refusalPermission(r.Permission, r.Level)
+			return refusalRoutePermission(r)
 		}
 	}
 
@@ -719,15 +738,15 @@ func (f *Fake) authorize(rc *reqCtx) *apiError {
 			if !scopeOK {
 				return refusalNotFound
 			}
-			if !permissionAtLeast(a.Permissions, r.Permission, r.Level) {
-				return refusalPermission(r.Permission, r.Level)
+			if !routePermissionAllowed(a.Permissions, r) {
+				return refusalRoutePermission(r)
 			}
 		case authUser:
 			if role == "" {
 				return refusalNotFound
 			}
 			if !roleAtLeast(role, r.Level) {
-				return refusalPermission(r.Permission, r.Level)
+				return refusalRoutePermission(r)
 			}
 			if userCheckRoute {
 				if !userInstFound {
@@ -736,8 +755,8 @@ func (f *Fake) authorize(rc *reqCtx) *apiError {
 					}
 					return refusalNotFound
 				}
-				if !permissionAtLeast(userInstPerms, r.Permission, r.Level) {
-					return refusalPermission(r.Permission, r.Level)
+				if !routePermissionAllowed(userInstPerms, r) {
+					return refusalRoutePermission(r)
 				}
 			}
 		case authAppJWT:
@@ -757,7 +776,7 @@ func (f *Fake) authorize(rc *reqCtx) *apiError {
 				c.Permissions = copyPermissions(inst.Permissions)
 				instCopy = &c
 			}
-			if !permissionAtLeast(a.Permissions, r.Permission, r.Level) && a.Kind == authInstallation {
+			if !routePermissionAllowed(a.Permissions, r) && a.Kind == authInstallation {
 				// Defer the permission refusal until after existence checks.
 			}
 		}
@@ -773,20 +792,20 @@ func (f *Fake) authorize(rc *reqCtx) *apiError {
 			if instCopy == nil || lower(instCopy.Account) != lower(org) {
 				return refusalNotFound
 			}
-			if !permissionAtLeast(a.Permissions, r.Permission, r.Level) {
-				return refusalPermission(r.Permission, r.Level)
+			if !routePermissionAllowed(a.Permissions, r) {
+				return refusalRoutePermission(r)
 			}
 		case authUser:
 			if orgRole == "" {
 				return refusalNotFound
 			}
 			if !roleAtLeast(orgRole, r.Level) {
-				return refusalPermission(r.Permission, r.Level)
+				return refusalRoutePermission(r)
 			}
 			// GitHub requires an organization owner for the org App
 			// installation list; lower org roles (including admin) are refused.
 			if r.OperationID == "orgs/list-app-installations" && orgRole != "owner" {
-				return refusalPermission(r.Permission, r.Level)
+				return refusalRoutePermission(r)
 			}
 		case authAppJWT:
 			// org exists; App permission checked above.
@@ -795,8 +814,8 @@ func (f *Fake) authorize(rc *reqCtx) *apiError {
 
 	// Non-repo, non-org installation routes still need permission checks.
 	if a.Kind == authInstallation && !r.RepoScoped && !r.OrgScoped {
-		if !permissionAtLeast(a.Permissions, r.Permission, r.Level) {
-			return refusalPermission(r.Permission, r.Level)
+		if !routePermissionAllowed(a.Permissions, r) {
+			return refusalRoutePermission(r)
 		}
 	}
 	return nil

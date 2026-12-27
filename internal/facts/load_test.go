@@ -41,6 +41,7 @@ func testSnapshot() facts.PRSnapshot {
 		PR:                 1,
 		Head:               head,
 		Base:               base,
+		BaseRef:            "main",
 		Entries:            []facts.SnapshotEntry{{Status: "modified", Path: "docs/readme.md"}},
 		Links:              []facts.SnapshotLink{},
 		Complete:           true,
@@ -80,9 +81,9 @@ func verdictDraft(id string, v engine.Verdict) events.Draft {
 
 func testRequest(p engine.Policy, s facts.PRSnapshot) (facts.Request, string) {
 	ph := engine.HashPolicy(p)
-	k := engine.Key{Org: org, Repo: s.Repo, Head: s.Head, Base: s.Base, PolicyHash: ph}
+	k := engine.Key{Org: org, Repo: s.Repo, Head: s.Head, Base: s.Base, BaseRef: s.BaseRef, PolicyHash: ph}
 	id := engine.DecisionID(k)
-	return facts.Request{Org: org, Repo: s.Repo, PR: s.PR, Head: s.Head, Base: s.Base, PolicyHash: ph, DecisionID: id}, id
+	return facts.Request{Org: org, Repo: s.Repo, PR: s.PR, Head: s.Head, Base: s.Base, BaseRef: s.BaseRef, PolicyHash: ph, DecisionID: id}, id
 }
 
 func load(t *testing.T, signerPool *pgxpool.Pool, req facts.Request) (facts.Input, error) {
@@ -105,7 +106,7 @@ func TestS_14_2_FactsLoadAndRowChecks(t *testing.T) {
 	s := testSnapshot()
 	req, id := testRequest(p, s)
 	v := engine.Verdict{Check: "review", Decision: id, Kind: engine.VerdictPass, At: 100, Run: "run-1"}
-	action := engine.ReleaseAction{Action: "release", Org: org, Repo: repo, PR: 1, Head: head, Base: base, Decision: id, PolicyHash: req.PolicyHash, Nonce: "n1", Expires: 1000}
+	action := engine.ReleaseAction{Action: "release", Org: org, Repo: repo, PR: 1, Head: head, Base: base, BaseRef: "main", Decision: id, PolicyHash: req.PolicyHash, Nonce: "n1", Expires: 1000}
 	rec := facts.ReleaseRecord{Action: action, Assertions: []json.RawMessage{json.RawMessage(`{"signature":"opaque","person":"alice"}`)}}
 	appendApp(t, appPool,
 		policyDraft(p),
@@ -294,6 +295,7 @@ func TestLatestInputLoadsAndValidates(t *testing.T) {
 		PR:        1,
 		Head:      head,
 		Base:      base,
+		BaseRef:   "main",
 		InputHash: strings.Repeat("a", 64),
 		Complete:  true,
 		Readable:  false,

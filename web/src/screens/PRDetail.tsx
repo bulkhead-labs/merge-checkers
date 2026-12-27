@@ -7,6 +7,7 @@ import {
   releaseStartPath,
   startReleaseRequest,
 } from "../auth/flows";
+import { CheckContext } from "../components/CheckContext";
 import { FieldList } from "../components/FieldList";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { StatusBadge } from "../components/StatusBadge";
@@ -179,6 +180,11 @@ function LoadedPRDetail({
               },
               { label: "Head", value: decision.head_sha, mono: true },
               { label: "Base", value: decision.base_sha, mono: true },
+              { label: "Base branch", value: decision.base_ref || "—", mono: true },
+              {
+                label: "GitHub check",
+                value: <CheckContext baseRef={decision.base_ref} baseSha={decision.base_sha} />,
+              },
               { label: "Decision", value: decision.decision_id, mono: true },
               { label: "Policy hash", value: decision.policy_hash, mono: true },
               {
@@ -201,6 +207,7 @@ function LoadedPRDetail({
               { label: "Snapshot", value: `#${detail.snapshot.seq}`, mono: true },
               { label: "Snapshot head", value: detail.snapshot.head_sha, mono: true },
               { label: "Snapshot base", value: detail.snapshot.base_sha, mono: true },
+              { label: "Snapshot base branch", value: detail.snapshot.base_ref || "—", mono: true },
               { label: "Snapshot complete", value: detail.snapshot.complete ? "yes" : "no" },
             ]}
           />
@@ -399,6 +406,7 @@ function LoadedPRDetail({
                   <th scope="col">Status</th>
                   <th scope="col">Class</th>
                   <th scope="col">Head / Base</th>
+                  <th scope="col">Check</th>
                   <th scope="col">Opened</th>
                   <th scope="col">Marker</th>
                 </tr>
@@ -417,6 +425,9 @@ function LoadedPRDetail({
                       </td>
                       <td className="mono">
                         {shortSha(item.head_sha)} / {shortSha(item.base_sha)}
+                      </td>
+                      <td>
+                        <CheckContext baseRef={item.base_ref} baseSha={item.base_sha} />
                       </td>
                       <td>
                         #{item.opened_seq}

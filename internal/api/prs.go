@@ -138,6 +138,7 @@ func buildDecisionSummary(ctx context.Context, q *queries.Queries, org string, r
 		DecisionId:  row.DecisionID,
 		HeadSha:     row.HeadSha,
 		BaseSha:     row.BaseSha,
+		BaseRef:     row.BaseRef,
 		PolicyHash:  row.PolicyHash,
 		Class:       apigen.DecisionSummaryClass(row.Class),
 		Status:      summaryStatus,
@@ -157,6 +158,7 @@ func decisionFromPageRow(r queries.ListLatestDecisionPerPRPageRow) queries.Decis
 		Pr:          r.Pr,
 		HeadSha:     r.HeadSha,
 		BaseSha:     r.BaseSha,
+		BaseRef:     r.BaseRef,
 		PolicyHash:  r.PolicyHash,
 		Class:       r.Class,
 		SnapshotSeq: r.SnapshotSeq,
@@ -338,6 +340,7 @@ func (s *Service) GetPR(ctx context.Context, p Principal, params GetPRParams) (a
 	current := hasSnap && hasDecision && hasPolicy &&
 		latestDecision.HeadSha == snap.Head &&
 		latestDecision.BaseSha == snap.Base &&
+		latestDecision.BaseRef == snap.BaseRef &&
 		latestDecision.PolicyHash == policyHash
 
 	detail := apigen.PRDetail{
@@ -352,6 +355,7 @@ func (s *Service) GetPR(ctx context.Context, p Principal, params GetPRParams) (a
 			Seq:      snapSeq,
 			HeadSha:  snap.Head,
 			BaseSha:  snap.Base,
+			BaseRef:  snap.BaseRef,
 			Complete: snap.Complete,
 		}
 	}

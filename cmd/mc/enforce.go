@@ -279,7 +279,7 @@ func runEnforce(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			if finalScope == enforce.ScopeOrg && !orgRulesetsAttempted {
 				orgRulesetsAttempted = true
 				if list, _, err := ic.ListOrgRulesets(ctx, org.val); err == nil {
-					orgRulesets = list
+					orgRulesets = loadOrgRulesetDetails(ctx, ic, org.val, list)
 					orgRulesetsKnown = true
 				} else {
 					orgRulesetsErr = enforceReadGapReason(err)
@@ -297,7 +297,7 @@ func runEnforce(ctx context.Context, args []string, stdout, stderr io.Writer) in
 				freePrivate := enforce.ValidPlan(planText) && planText == enforce.PlanFree && facts.Private
 				if !freePrivate {
 					if list, _, err := ic.ListRepoRulesets(ctx, owner, name, true); err == nil {
-						facts.Rulesets = list
+						facts.Rulesets = loadRepoRulesetDetails(ctx, ic, owner, name, list)
 						facts.RulesetsKnown = true
 					} else {
 						facts.RulesetsErr = enforceReadGapReason(err)
@@ -382,6 +382,69 @@ func readEnforceHint(path string) (enforceAppHint, error) {
 		return enforceAppHint{}, errors.New("app_id is too large")
 	}
 	return hint, nil
+}
+
+// isBranchTargetRuleset reports whether a list summary targets branches.
+// GitHub returns other targets (repository, push, tag, ...) with empty
+// conditions; they do not apply to branches and are skipped before any detail
+// read.
+func isBranchTargetRuleset(rs gh.Ruleset) bool {
+	return rs.Target == "" || rs.Target == "branch"
+}
+
+// loadOrgRulesetDetails fetches GET /orgs/{org}/rulesets/{id} for each
+// branch-target summary from the list endpoint. A failed detail read keeps the
+// summary with a ReadGap reason so the planner fails closed instead of treating
+// the missing conditions/rules as empty.
+func loadOrgRulesetDetails(ctx context.Context, ic *gh.InstallationClient, org string, list []gh.Ruleset) []gh.Ruleset {
+	out := make([]gh.Ruleset, 0, len(list))
+	for _, rs := range list {
+		if !isBranchTargetRuleset(rs) {
+			continue
+		}
+		if rs.ID <= 0 {
+			rs.ReadGap = "ruleset summary has no id"
+			out = append(out, rs)
+			continue
+		}
+		detail, _, err := ic.GetOrgRuleset(ctx, org, rs.ID)
+		if err != nil {
+			rs.ReadGap = "detail read failed (" + enforceReadGapReason(err) + ")"
+			out = append(out, rs)
+			continue
+		}
+		out = append(out, detail)
+	}
+	return out
+}
+
+// loadRepoRulesetDetails fetches the detail endpoint for each applicable
+// branch-target repo ruleset summary. Organization- and enterprise-sourced
+// entries are read through the repository route with includes_parents=true,
+// like doctor: it accepts metadata/administration read (the org route requires
+// organization_rulesets read and can return unmodelled repository targeting
+// fields), and GitHub omits repository_name from the repo-route response.
+func loadRepoRulesetDetails(ctx context.Context, ic *gh.InstallationClient, owner, name string, list []gh.Ruleset) []gh.Ruleset {
+	out := make([]gh.Ruleset, 0, len(list))
+	for _, rs := range list {
+		if !isBranchTargetRuleset(rs) {
+			continue
+		}
+		if rs.ID <= 0 {
+			rs.ReadGap = "ruleset summary has no id"
+			out = append(out, rs)
+			continue
+		}
+		includesParents := rs.SourceType == "Organization" || rs.SourceType == "Enterprise"
+		detail, _, err := ic.GetRepoRuleset(ctx, owner, name, rs.ID, includesParents)
+		if err != nil {
+			rs.ReadGap = "detail read failed (" + enforceReadGapReason(err) + ")"
+			out = append(out, rs)
+			continue
+		}
+		out = append(out, detail)
+	}
+	return out
 }
 
 func enforceReadGapReason(err error) string {

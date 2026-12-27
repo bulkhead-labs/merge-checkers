@@ -163,7 +163,7 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 	if row.OrgID != p.Org || row.Pr != params.Number || row.Repo == "" || !strings.EqualFold(row.Repo, params.Repo) {
 		return apigen.ExplainHold{}, ErrChainInvalid
 	}
-	key := engine.Key{Org: p.Org, Repo: row.Repo, Head: row.HeadSha, Base: row.BaseSha, PolicyHash: row.PolicyHash}
+	key := engine.Key{Org: p.Org, Repo: row.Repo, Head: row.HeadSha, Base: row.BaseSha, BaseRef: row.BaseRef, PolicyHash: row.PolicyHash}
 	if engine.DecisionID(key) != row.DecisionID {
 		return apigen.ExplainHold{}, ErrChainInvalid
 	}
@@ -177,6 +177,7 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 	if opened.DecisionID != row.DecisionID ||
 		opened.Key.Org != key.Org || opened.Key.Repo != key.Repo ||
 		opened.Key.Head != key.Head || opened.Key.Base != key.Base ||
+		opened.Key.BaseRef != key.BaseRef ||
 		opened.Key.PolicyHash != key.PolicyHash ||
 		opened.PR != row.Pr || opened.SnapshotSeq != row.SnapshotSeq ||
 		opened.InputHash != row.InputHash {
@@ -197,7 +198,7 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 		}
 		return apigen.ExplainHold{}, fmt.Errorf("api: load decision snapshot: %w", err)
 	}
-	if snap.Repo != row.Repo || snap.PR != row.Pr || snap.Head != row.HeadSha || snap.Base != row.BaseSha {
+	if snap.Repo != row.Repo || snap.PR != row.Pr || snap.Head != row.HeadSha || snap.Base != row.BaseSha || snap.BaseRef != row.BaseRef {
 		return apigen.ExplainHold{}, ErrChainInvalid
 	}
 	verdicts, err := facts.VerdictsForDecision(ctx, tx, p.Org, row.DecisionID)
@@ -249,7 +250,7 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 		return apigen.ExplainHold{}, fmt.Errorf("api: load latest snapshot: %w", err)
 	}
 	current := latestPolicyHash == row.PolicyHash &&
-		latestSnap.Head == row.HeadSha && latestSnap.Base == row.BaseSha
+		latestSnap.Head == row.HeadSha && latestSnap.Base == row.BaseSha && latestSnap.BaseRef == row.BaseRef
 
 	requiresPerson := row.RecordedSeq.Valid && d.Valid && d.Releasable && !d.Passes()
 	releaseAllowed := current && requiresPerson

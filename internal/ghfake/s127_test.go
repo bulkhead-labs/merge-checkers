@@ -49,6 +49,7 @@ func TestS_127_2_GhfakePlanAwareOrgRulesetsAndReads(t *testing.T) {
 	doctorToken := s127Token(t, minter, map[string]string{
 		"contents": "read", "pull_requests": "read", "members": "read",
 		"administration": "read", "organization_administration": "read",
+		"organization_rulesets": "read",
 	}, "r1")
 
 	// Default plan is permissive Team; alice can create an org ruleset.
@@ -65,10 +66,18 @@ func TestS_127_2_GhfakePlanAwareOrgRulesetsAndReads(t *testing.T) {
 		t.Fatalf("org ruleset id = %d", orgCreated.ID)
 	}
 
-	// Org ruleset GET/list as owner includes bypass_actors; doctor read token omits it.
+	// GitHub's list endpoints return summaries: no conditions, rules or
+	// bypass_actors. The detail endpoint returns the full object; the doctor
+	// read token still omits org bypass_actors.
 	res = doAPI(t, env, "GET", "/orgs/acme/rulesets", aliceToken, nil, nil)
-	if res.Status != http.StatusOK || !strings.Contains(string(res.Body), "bypass_actors") {
+	if res.Status != http.StatusOK || strings.Contains(string(res.Body), "bypass_actors") ||
+		strings.Contains(string(res.Body), "conditions") || strings.Contains(string(res.Body), "\"rules\"") {
 		t.Fatalf("owner list org rulesets = %d %s", res.Status, res.Body)
+	}
+	res = doAPI(t, env, "GET", "/orgs/acme/rulesets/"+itoaHost(orgCreated.ID), aliceToken, nil, nil)
+	if res.Status != http.StatusOK || !strings.Contains(string(res.Body), "bypass_actors") ||
+		!strings.Contains(string(res.Body), "conditions") || !strings.Contains(string(res.Body), "\"rules\"") {
+		t.Fatalf("owner detail org ruleset = %d %s", res.Status, res.Body)
 	}
 	res = doAPI(t, env, "GET", "/orgs/acme/rulesets", doctorToken, nil, nil)
 	if res.Status != http.StatusOK {
@@ -79,11 +88,44 @@ func TestS_127_2_GhfakePlanAwareOrgRulesetsAndReads(t *testing.T) {
 	if len(orgList) != 1 {
 		t.Fatalf("doctor org rulesets = %+v", orgList)
 	}
-	if _, ok := orgList[0]["bypass_actors"]; ok {
-		t.Errorf("doctor read token saw org bypass_actors: %+v", orgList[0])
+	for _, field := range []string{"bypass_actors", "conditions", "rules"} {
+		if _, ok := orgList[0][field]; ok {
+			t.Errorf("org list summary exposed %s: %+v", field, orgList[0])
+		}
 	}
 	if orgList[0]["source_type"] != "Organization" {
 		t.Errorf("org ruleset source_type = %v", orgList[0]["source_type"])
+	}
+	res = doAPI(t, env, "GET", "/orgs/acme/rulesets/"+itoaHost(orgCreated.ID), doctorToken, nil, nil)
+	if res.Status != http.StatusOK || !strings.Contains(string(res.Body), "conditions") ||
+		!strings.Contains(string(res.Body), "\"rules\"") || strings.Contains(string(res.Body), "bypass_actors") {
+		t.Fatalf("doctor detail org ruleset = %d %s", res.Status, res.Body)
+	}
+	// The org list/detail routes require organization_rulesets:read (or
+	// organization_administration:write); the old org-admin read permission
+	// alone is refused like real GitHub.
+	oldOrgAdminRead := s127Token(t, minter, map[string]string{
+		"contents": "read", "pull_requests": "read", "members": "read",
+		"administration": "read", "organization_administration": "read",
+	}, "r1")
+	for _, path := range []string{"/orgs/acme/rulesets", "/orgs/acme/rulesets/" + itoaHost(orgCreated.ID)} {
+		res = doAPI(t, env, "GET", path, oldOrgAdminRead, nil, nil)
+		if res.Status != http.StatusForbidden || res.Header.Get("X-Accepted-GitHub-Permissions") != "organization_administration=write; organization_rulesets=read" {
+			t.Errorf("old org-admin-read %s = %d header %q, want 403 with real accepted permissions", path, res.Status, res.Header.Get("X-Accepted-GitHub-Permissions"))
+		}
+	}
+	orgAdminWrite := s127Token(t, minter, map[string]string{
+		"organization_administration": "write",
+	}, "r1")
+	res = doAPI(t, env, "GET", "/orgs/acme/rulesets/"+itoaHost(orgCreated.ID), orgAdminWrite, nil, nil)
+	if res.Status != http.StatusOK || !strings.Contains(string(res.Body), "bypass_actors") {
+		t.Errorf("org-admin-write org detail = %d %s, want 200 with bypass actors", res.Status, res.Body)
+	}
+	// Repo route detail for an org-sourced ruleset omits repository_name.
+	res = doAPI(t, env, "GET", "/repos/acme/r1/rulesets/"+itoaHost(orgCreated.ID)+"?includes_parents=true", doctorToken, nil, nil)
+	if res.Status != http.StatusOK || !strings.Contains(string(res.Body), "ref_name") ||
+		strings.Contains(string(res.Body), "repository_name") || !strings.Contains(string(res.Body), "\"rules\"") {
+		t.Errorf("repo-route org ruleset detail = %d %s, want ref_name/rules and no repository_name", res.Status, res.Body)
 	}
 
 	// Repo ruleset GET includes bypass_actors for the doctor read token (repo-scoped),
@@ -105,14 +147,28 @@ func TestS_127_2_GhfakePlanAwareOrgRulesetsAndReads(t *testing.T) {
 	if res.Status != http.StatusCreated {
 		t.Fatalf("create repo ruleset: %d %s", res.Status, res.Body)
 	}
+	var repoCreated struct {
+		ID int64 `json:"id"`
+	}
+	decodeJSON(t, res.Body, &repoCreated)
+	if repoCreated.ID <= 0 {
+		t.Fatalf("repo ruleset id = %d", repoCreated.ID)
+	}
 	res = doAPI(t, env, "GET", "/repos/acme/r1/rulesets", doctorToken, nil, nil)
 	var repoOnly []map[string]any
 	decodeJSON(t, res.Body, &repoOnly)
 	if res.Status != http.StatusOK || len(repoOnly) != 1 {
 		t.Fatalf("repo rulesets without parents = %d %s", res.Status, res.Body)
 	}
-	if _, ok := repoOnly[0]["bypass_actors"]; !ok {
-		t.Errorf("doctor read token missing repo bypass_actors: %+v", repoOnly[0])
+	for _, field := range []string{"bypass_actors", "conditions", "rules"} {
+		if _, ok := repoOnly[0][field]; ok {
+			t.Errorf("repo list summary exposed %s: %+v", field, repoOnly[0])
+		}
+	}
+	res = doAPI(t, env, "GET", "/repos/acme/r1/rulesets/"+itoaHost(repoCreated.ID), doctorToken, nil, nil)
+	if res.Status != http.StatusOK || !strings.Contains(string(res.Body), "bypass_actors") ||
+		!strings.Contains(string(res.Body), "conditions") || !strings.Contains(string(res.Body), "\"rules\"") {
+		t.Fatalf("doctor repo ruleset detail = %d %s", res.Status, res.Body)
 	}
 	res = doAPI(t, env, "GET", "/repos/acme/r1/rulesets?includes_parents=true", doctorToken, nil, nil)
 	var withParents []map[string]any
@@ -122,20 +178,22 @@ func TestS_127_2_GhfakePlanAwareOrgRulesetsAndReads(t *testing.T) {
 	}
 	foundOrg := false
 	for _, rs := range withParents {
+		for _, field := range []string{"bypass_actors", "conditions", "rules"} {
+			if _, ok := rs[field]; ok {
+				t.Errorf("includes_parents list summary exposed %s: %+v", field, rs)
+			}
+		}
 		if rs["source_type"] == "Organization" {
 			foundOrg = true
-			if _, ok := rs["bypass_actors"]; ok {
-				t.Errorf("includes_parents exposed org bypass_actors: %+v", rs)
-			}
 		}
 	}
 	if !foundOrg {
 		t.Errorf("includes_parents omitted org ruleset: %+v", withParents)
 	}
-	// Owner sees org bypass actors through includes_parents too.
-	res = doAPI(t, env, "GET", "/repos/acme/r1/rulesets?includes_parents=true", aliceToken, nil, nil)
-	if !strings.Contains(string(res.Body), "bypass_actors") {
-		t.Errorf("owner includes_parents missing bypass_actors: %s", res.Body)
+	// Owner sees org bypass actors through the org ruleset detail endpoint.
+	res = doAPI(t, env, "GET", "/orgs/acme/rulesets/"+itoaHost(orgCreated.ID), aliceToken, nil, nil)
+	if res.Status != http.StatusOK || !strings.Contains(string(res.Body), "bypass_actors") {
+		t.Errorf("owner org ruleset detail missing bypass_actors: %d %s", res.Status, res.Body)
 	}
 
 	// Effective branch rules include both rulesets with source metadata.
@@ -243,6 +301,7 @@ func TestS_127_2_GhfakePlanAwareOrgRulesetsAndReads(t *testing.T) {
 	pubDoctor := s127Token(t, minter, map[string]string{
 		"contents": "read", "pull_requests": "read", "members": "read",
 		"administration": "read", "organization_administration": "read",
+		"organization_rulesets": "read",
 	}, "pub")
 	res = doAPI(t, env, "GET", "/repos/acme/pub/rulesets", pubDoctor, nil, nil)
 	if res.Status != http.StatusOK {

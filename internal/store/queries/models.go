@@ -120,6 +120,7 @@ type Decision struct {
 	Complete    bool
 	Valid       bool
 	RecordedSeq pgtype.Int8
+	BaseRef     string
 }
 
 type EnrollChallenge struct {
@@ -277,6 +278,7 @@ type ReleaseRequest struct {
 	Expires          int64
 	CreatedSeq       int64
 	CreatedAt        time.Time
+	BaseRef          string
 }
 
 type RepoIdentity struct {

@@ -72,6 +72,7 @@ func (releaseRequestedProjector) Apply(ctx context.Context, tx pgx.Tx, ev events
 		Pr:               p.Action.PR,
 		HeadSha:          p.Action.Head,
 		BaseSha:          p.Action.Base,
+		BaseRef:          p.Action.BaseRef,
 		PolicyHash:       p.Action.PolicyHash,
 		Nonce:            p.Action.Nonce,
 		Expires:          p.Action.Expires,

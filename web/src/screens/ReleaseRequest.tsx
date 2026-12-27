@@ -19,6 +19,7 @@ import { ProblemBanner } from "../components/ProblemBanner";
 import { StatusBadge } from "../components/StatusBadge";
 import { TextBlock } from "../components/TextBlock";
 import { TEST_IDS } from "../testids";
+import { checkContextFor } from "../lib/checkname";
 import { formatTimestamp } from "./Keys";
 import { prDetailPath } from "./Holds";
 
@@ -34,6 +35,7 @@ export interface ReleaseActionRow {
   label: string;
   value: string;
   mono?: boolean;
+  hint?: string;
 }
 
 export function releaseActionRows(action: ReleaseAction): ReleaseActionRow[] {
@@ -44,6 +46,13 @@ export function releaseActionRows(action: ReleaseAction): ReleaseActionRow[] {
     { label: "pr", value: String(action.pr) },
     { label: "head", value: action.head, mono: true },
     { label: "base", value: action.base, mono: true },
+    { label: "base_ref", value: action.base_ref, mono: true },
+    {
+      label: "check",
+      value: checkContextFor(action.base_ref) || "—",
+      mono: true,
+      hint: `base ${action.base.length > 7 ? action.base.slice(0, 7) : action.base}`,
+    },
     { label: "decision", value: action.decision, mono: true },
     { label: "policy_hash", value: action.policy_hash, mono: true },
     { label: "nonce", value: action.nonce, mono: true },
@@ -184,7 +193,10 @@ function LoadedReleaseRequest({
               {releaseActionRows(action).map((row) => (
                 <tr key={row.label}>
                   <th scope="row">{row.label}</th>
-                  <td className={row.mono ? "mono break-all" : undefined}>{row.value}</td>
+                  <td className={row.mono ? "mono break-all" : undefined}>
+                    {row.value}
+                    {row.hint ? <span className="check-context-base hint">{row.hint}</span> : null}
+                  </td>
                 </tr>
               ))}
             </tbody>

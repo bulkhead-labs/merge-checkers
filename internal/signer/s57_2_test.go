@@ -27,7 +27,7 @@ func TestS_57_2_SuccessRequiresPasses(t *testing.T) {
 			t.Fatalf("settle = %+v, %v; want success", resp, apiErr)
 		}
 		run := b.env.latestRun(b.env.head)
-		if run.GetConclusion() != "success" || run.GetOutput().GetTitle() != "Released" {
+		if run.GetConclusion() != "success" || !titleMatches(run.GetOutput().GetTitle(), "Released") {
 			t.Errorf("latest run = %q/%q, want success/Released", run.GetConclusion(), run.GetOutput().GetTitle())
 		}
 		settled := b.env.signerSettledFacts()
@@ -42,7 +42,7 @@ func TestS_57_2_SuccessRequiresPasses(t *testing.T) {
 		if apiErr != nil {
 			t.Fatalf("settle: %v", apiErr)
 		}
-		if resp.Conclusion != "failure" || b.env.latestRun(b.env.head).GetOutput().GetTitle() != "Held" {
+		if resp.Conclusion != "failure" || !titleMatches(b.env.latestRun(b.env.head).GetOutput().GetTitle(), "Held") {
 			t.Fatalf("settle conclusion=%q title=%q, want failure/Held", resp.Conclusion, b.env.latestRun(b.env.head).GetOutput().GetTitle())
 		}
 		b.env.assertNoSuccessEver(b.env.head)
@@ -65,7 +65,7 @@ func TestS_57_2_SuccessRequiresPasses(t *testing.T) {
 			t.Fatalf("settle = %+v, %v; want success", resp, apiErr)
 		}
 		run := env.latestRun(env.head)
-		if run.GetConclusion() != "success" || run.GetOutput().GetTitle() != "Approved" {
+		if run.GetConclusion() != "success" || !titleMatches(run.GetOutput().GetTitle(), "Approved") {
 			t.Errorf("latest run = %q/%q, want success/Approved", run.GetConclusion(), run.GetOutput().GetTitle())
 		}
 		settled := env.signerSettledFacts()
@@ -82,7 +82,7 @@ func TestS_57_2_SuccessRequiresPasses(t *testing.T) {
 		if apiErr != nil {
 			t.Fatalf("settle: %v", apiErr)
 		}
-		if resp.Conclusion != "failure" || b.env.latestRun(b.env.head).GetOutput().GetTitle() != "Held" {
+		if resp.Conclusion != "failure" || !titleMatches(b.env.latestRun(b.env.head).GetOutput().GetTitle(), "Held") {
 			t.Fatalf("settle conclusion=%q title=%q, want failure/Held", resp.Conclusion, b.env.latestRun(b.env.head).GetOutput().GetTitle())
 		}
 		b.env.assertNoSuccessEver(b.env.head)
@@ -271,7 +271,7 @@ func TestS_57_2_PolicyAndEngineRefusals(t *testing.T) {
 					t.Errorf("settle conclusion=%q decision Released=%v Passes=%v, want success/released", resp.Conclusion, d.Released, d.Passes())
 				}
 				run := b.env.latestRun(b.env.head)
-				if run.GetConclusion() != "success" || run.GetOutput().GetTitle() != "Released" {
+				if run.GetConclusion() != "success" || !titleMatches(run.GetOutput().GetTitle(), "Released") {
 					t.Errorf("latest run = %q/%q, want success/Released", run.GetConclusion(), run.GetOutput().GetTitle())
 				}
 			} else {
@@ -279,7 +279,7 @@ func TestS_57_2_PolicyAndEngineRefusals(t *testing.T) {
 					t.Errorf("settle conclusion=%q Released=%v Passes=%v, want failure/held", resp.Conclusion, d.Released, d.Passes())
 				}
 				run := b.env.latestRun(b.env.head)
-				if run.GetConclusion() != "failure" || run.GetOutput().GetTitle() != "Held" {
+				if run.GetConclusion() != "failure" || !titleMatches(run.GetOutput().GetTitle(), "Held") {
 					t.Errorf("latest run = %q/%q, want failure/Held", run.GetConclusion(), run.GetOutput().GetTitle())
 				}
 				b.env.assertNoSuccessEver(b.env.head)
@@ -311,7 +311,7 @@ func TestS_57_2_PolicyAndEngineRefusals(t *testing.T) {
 		if apiErr != nil {
 			t.Fatalf("settle: %v", apiErr)
 		}
-		if resp.Conclusion != "failure" || b.env.latestRun(b.env.head).GetOutput().GetTitle() != "Held" {
+		if resp.Conclusion != "failure" || !titleMatches(b.env.latestRun(b.env.head).GetOutput().GetTitle(), "Held") {
 			t.Fatalf("settle conclusion=%q, want failure/Held", resp.Conclusion)
 		}
 		b.env.assertNoSuccessEver(b.env.head)
@@ -444,7 +444,7 @@ func TestS_57_2_TamperedAndStaleFailClosed(t *testing.T) {
 		if err2 != nil || resp2.Conclusion != "failure" {
 			t.Fatalf("fresh settle = %+v, %v; want failure", resp2, err2)
 		}
-		if run := b.env.latestRun(newHead); run.GetConclusion() != "failure" || run.GetOutput().GetTitle() != "Held" {
+		if run := b.env.latestRun(newHead); run.GetConclusion() != "failure" || !titleMatches(run.GetOutput().GetTitle(), "Held") {
 			t.Errorf("fresh check run = %q/%q, want failure/Held", run.GetConclusion(), run.GetOutput().GetTitle())
 		}
 		b.env.assertNoSuccessEver(newHead)
@@ -472,7 +472,7 @@ func TestS_57_2_TamperedAndStaleFailClosed(t *testing.T) {
 		if err2 != nil || resp2.Conclusion != "failure" {
 			t.Fatalf("fresh settle = %+v, %v; want failure", resp2, err2)
 		}
-		if run := b.env.latestRun(b.env.head); run.GetConclusion() != "failure" || run.GetOutput().GetTitle() != "Held" {
+		if run := b.env.latestRun(b.env.head); run.GetConclusion() != "failure" || !titleMatches(run.GetOutput().GetTitle(), "Held") {
 			t.Errorf("fresh check run = %q/%q, want failure/Held", run.GetConclusion(), run.GetOutput().GetTitle())
 		}
 		b.env.assertNoSuccessEver(b.env.head)
@@ -498,7 +498,7 @@ func TestS_57_2_TamperedAndStaleFailClosed(t *testing.T) {
 		if err2 != nil || resp2.Conclusion != "failure" {
 			t.Fatalf("fresh settle = %+v, %v; want failure", resp2, err2)
 		}
-		if run := b.env.latestRun(b.env.head); run.GetConclusion() != "failure" || run.GetOutput().GetTitle() != "Held" {
+		if run := b.env.latestRun(b.env.head); run.GetConclusion() != "failure" || !titleMatches(run.GetOutput().GetTitle(), "Held") {
 			t.Errorf("fresh check run = %q/%q, want failure/Held", run.GetConclusion(), run.GetOutput().GetTitle())
 		}
 		b.env.assertNoSuccessEver(b.env.head)

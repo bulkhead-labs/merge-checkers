@@ -134,6 +134,7 @@ func TestS_57_3_SignerRoleProcess(t *testing.T) {
 		PR:         1,
 		Head:       k.Head,
 		Base:       k.Base,
+		BaseRef:    k.BaseRef,
 		Decision:   id,
 		PolicyHash: k.PolicyHash,
 		Nonce:      "nonce-process",
@@ -228,7 +229,7 @@ func TestS_57_3_SignerRoleProcess(t *testing.T) {
 		t.Fatalf("conclusion = %q, want success (reasons %v)", resp.Conclusion, resp.Reasons)
 	}
 	run := env.latestRun(env.head)
-	if run.GetConclusion() != "success" || run.GetOutput().GetTitle() != "Released" {
+	if run.GetConclusion() != "success" || !titleMatches(run.GetOutput().GetTitle(), "Released") {
 		t.Errorf("check run = %q/%q, want success/Released", run.GetConclusion(), run.GetOutput().GetTitle())
 	}
 	settled := env.signerSettledFacts()

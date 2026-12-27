@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ApiClient, PRSummary } from "../api/client";
 import { errorMessage, FlowError, loadHoldsPage } from "../auth/flows";
+import { CheckContext } from "../components/CheckContext";
 import { Link } from "../components/Link";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { StatusBadge } from "../components/StatusBadge";
@@ -76,6 +77,7 @@ export function HoldsScreen({
                   <th scope="col">Status</th>
                   <th scope="col">Class</th>
                   <th scope="col">Head / Base</th>
+                  <th scope="col">GitHub check</th>
                   <th scope="col">Verdicts</th>
                   <th scope="col">Decision</th>
                 </tr>
@@ -96,6 +98,9 @@ export function HoldsScreen({
                     </td>
                     <td className="mono">
                       {shortSha(item.decision.head_sha)} / {shortSha(item.decision.base_sha)}
+                    </td>
+                    <td>
+                      <CheckContext baseRef={item.decision.base_ref} baseSha={item.decision.base_sha} />
                     </td>
                     <td>
                       <span className="badge-list">

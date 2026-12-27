@@ -106,6 +106,7 @@ func DesignPermissions() map[string]string {
 		"members":                     "read",
 		"administration":              "read",
 		"organization_administration": "read",
+		"organization_rulesets":       "read",
 		"merge_queues":                "read",
 	}
 }

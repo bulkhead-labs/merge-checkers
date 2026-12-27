@@ -17,9 +17,6 @@ import (
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
 )
 
-// CheckName is the stable required check name from the design.
-const CheckName = "merge-checkers"
-
 // Service answers mint-read-token and settle.
 type Service struct {
 	pool       *pgxpool.Pool
@@ -64,7 +61,7 @@ func newAPIError(status int, code, detail string) *APIError {
 	return &APIError{Status: status, Code: code, Detail: detail}
 }
 
-// lockSet serializes settles per (org, repo, head) key.
+// lockSet serializes settles per (org, repo, head, base_ref) key.
 type lockSet struct {
 	mu    sync.Mutex
 	items map[string]*lockEntry
@@ -100,29 +97,34 @@ func (l *lockSet) lock(key string) func() {
 	}
 }
 
-// markUnrecordedPost remembers that a check run was posted on the head but
-// the signer.settled event recording it was not appended. The idempotency
-// guard is skipped for such a head until a post is recorded, so a later
-// recompute cannot leave GitHub showing the unrecorded post.
-func (s *Service) markUnrecordedPost(org, repo, head string) {
+// markUnrecordedPost remembers that a check run was posted for the head and
+// base branch name but the signer.settled event recording it was not
+// appended. The idempotency guard is skipped for that (org, repo, head,
+// base_ref) until a post is recorded, so a later recompute cannot leave
+// GitHub showing the unrecorded post.
+func unrecordedKey(org, repo, head, baseRef string) string {
+	return org + "\x00" + repo + "\x00" + head + "\x00" + baseRef
+}
+
+func (s *Service) markUnrecordedPost(org, repo, head, baseRef string) {
 	s.unrecorded.mu.Lock()
 	if s.unrecorded.heads == nil {
 		s.unrecorded.heads = map[string]bool{}
 	}
-	s.unrecorded.heads[org+"\x00"+repo+"\x00"+head] = true
+	s.unrecorded.heads[unrecordedKey(org, repo, head, baseRef)] = true
 	s.unrecorded.mu.Unlock()
 }
 
-func (s *Service) clearUnrecordedPost(org, repo, head string) {
+func (s *Service) clearUnrecordedPost(org, repo, head, baseRef string) {
 	s.unrecorded.mu.Lock()
-	delete(s.unrecorded.heads, org+"\x00"+repo+"\x00"+head)
+	delete(s.unrecorded.heads, unrecordedKey(org, repo, head, baseRef))
 	s.unrecorded.mu.Unlock()
 }
 
-func (s *Service) hasUnrecordedPost(org, repo, head string) bool {
+func (s *Service) hasUnrecordedPost(org, repo, head, baseRef string) bool {
 	s.unrecorded.mu.Lock()
 	defer s.unrecorded.mu.Unlock()
-	return s.unrecorded.heads[org+"\x00"+repo+"\x00"+head]
+	return s.unrecorded.heads[unrecordedKey(org, repo, head, baseRef)]
 }
 
 // checkRunResult is one posted check run.
@@ -179,8 +181,43 @@ func reasonCodes(reasons []engine.Reason) string {
 	return strings.Join(out, ",")
 }
 
-func checkSummary(decisionID string, reasons []engine.Reason) string {
-	return "decision_id: " + decisionID + "\nreason_codes: " + reasonCodes(reasons)
+// markdownCodeSpan wraps s in a code span whose fence is longer than any
+// backtick run in s, so branch names containing backticks, angle brackets,
+// '@' or other Markdown punctuation render as literal text in the check
+// summary and cannot inject links, mentions or HTML.
+func markdownCodeSpan(s string) string {
+	maxRun, run := 0, 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '`' {
+			run++
+			if run > maxRun {
+				maxRun = run
+			}
+			continue
+		}
+		run = 0
+	}
+	fence := strings.Repeat("`", maxRun+1)
+	pad := ""
+	if len(s) > 0 && (s[0] == '`' || s[len(s)-1] == '`' || s[0] == ' ' || s[len(s)-1] == ' ') {
+		pad = " "
+	}
+	return fence + pad + s + pad + fence
+}
+
+func checkSummary(decisionID, baseRef, baseSHA string, reasons []engine.Reason) string {
+	return "base_ref: " + markdownCodeSpan(baseRef) + "\nbase_sha: " + baseSHA + "\ndecision_id: " + decisionID + "\nreason_codes: " + reasonCodes(reasons)
+}
+
+func shortBaseSHA(base string) string {
+	if len(base) > 7 {
+		return base[:7]
+	}
+	return base
+}
+
+func checkTitle(title, baseSHA string) string {
+	return title + " (base " + shortBaseSHA(baseSHA) + ")"
 }
 
 // conclusionFor maps a recomputed decision to a check-run conclusion. success

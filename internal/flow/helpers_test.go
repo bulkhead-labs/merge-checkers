@@ -19,6 +19,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/blob/pgblob"
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"github.com/bulkhead-labs/merge-checkers/internal/checks"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
@@ -41,6 +42,7 @@ import (
 	"encoding/pem"
 	"log/slog"
 	"strconv"
+	"strings"
 )
 
 // testLogWriter sends the webhook receiver's log lines to the test log so a
@@ -107,14 +109,14 @@ type flowSettler struct{ client *signer.Client }
 
 func (s flowSettler) Settle(ctx context.Context, req flow.SettleTarget) error {
 	_, err := s.client.Settle(ctx, signer.SettleRequest{
-		Org: req.Org, Repo: req.Repo, PR: req.PR, Head: req.Head, Base: req.Base,
+		Org: req.Org, Repo: req.Repo, PR: req.PR, Head: req.Head, Base: req.Base, BaseRef: req.BaseRef,
 		PolicyHash: req.PolicyHash, DecisionID: req.DecisionID,
 	})
 	if err == nil {
 		return nil
 	}
 	var apiErr *signer.APIError
-	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusConflict) {
+	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusBadRequest || apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusConflict) {
 		return nil
 	}
 	return err
@@ -271,24 +273,24 @@ func newEnv(t *testing.T, opts flowOptions) *flowEnv {
 	t.Cleanup(receiverSrv.Close)
 	fake.UpdateAppHookConfig(t, ghApp, receiverSrv.URL, secret)
 
-	// Ruleset requiring merge-checkers pinned to the App.
+	// Per-base ruleset requiring merge-checkers/main pinned to the App on exact refs/heads/main.
 	if !opts.noRuleset {
 		appID := ghApp.ID
 		target := gogithub.RulesetTargetBranch
 		checksRule := gogithub.RepositoryRulesetRules{
 			RequiredStatusChecks: &gogithub.RequiredStatusChecksRuleParameters{
 				RequiredStatusChecks: []*gogithub.RuleStatusCheck{
-					{Context: "merge-checkers", IntegrationID: gogithub.Int64(appID)},
+					{Context: checkname.ContextFor("main"), IntegrationID: gogithub.Int64(appID)},
 				},
 				StrictRequiredStatusChecksPolicy: false,
 			},
 		}
 		rs := gogithub.RepositoryRuleset{
-			Name:        "gate",
+			Name:        checkname.ContextFor("main"),
 			Target:      &target,
 			Enforcement: gogithub.RulesetEnforcementActive,
 			Conditions: &gogithub.RepositoryRulesetConditions{
-				RefName: &gogithub.RepositoryRulesetRefConditionParameters{Include: []string{"~DEFAULT_BRANCH"}, Exclude: []string{}},
+				RefName: &gogithub.RepositoryRulesetRefConditionParameters{Include: []string{"refs/heads/main"}, Exclude: []string{}},
 			},
 			BypassActors: []*gogithub.BypassActor{},
 			Rules:        &checksRule,
@@ -602,4 +604,8 @@ func (e *flowEnv) decisionEventsByID(decisionID string) []eventRow {
 		}
 	}
 	return out
+}
+
+func titleMatches(got, want string) bool {
+	return got == want || (strings.HasPrefix(got, want+" (base ") && strings.HasSuffix(got, ")"))
 }

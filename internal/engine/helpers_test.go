@@ -18,6 +18,7 @@ func testKey(p Policy) Key {
 		Repo:       testRepo,
 		Head:       testHead,
 		Base:       testBase,
+		BaseRef:    "main",
 		PolicyHash: HashPolicy(p),
 	}
 }
@@ -66,6 +67,7 @@ func testAction(s Subject, nonce string, expires int64) ReleaseAction {
 		PR:         s.PR,
 		Head:       s.Key.Head,
 		Base:       s.Key.Base,
+		BaseRef:    s.Key.BaseRef,
 		Decision:   DecisionID(s.Key),
 		PolicyHash: s.Key.PolicyHash,
 		Nonce:      nonce,

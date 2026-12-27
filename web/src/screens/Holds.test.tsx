@@ -13,6 +13,7 @@ function heldPR(overrides: Partial<PRSummary> = {}): PRSummary {
       decision_id: "d".repeat(64),
       head_sha: "1".repeat(40),
       base_sha: "2".repeat(40),
+            base_ref: "main",
       policy_hash: "p".repeat(64),
       class: "ordinary",
       status: "held",
@@ -40,6 +41,7 @@ describe("S-59-1 holds screen", () => {
               decision_id: "e".repeat(64),
               head_sha: "a".repeat(40),
               base_sha: "b".repeat(40),
+            base_ref: "main",
               class: "privileged",
               verdicts: [
                 { check: "ci-workflow-edits", kind: "deny" },

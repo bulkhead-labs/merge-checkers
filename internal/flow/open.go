@@ -87,8 +87,8 @@ func (s *Service) open(ctx context.Context, args DecisionOpenArgs, complete comp
 	if snap.Repo != args.Repo || in.Repo != args.Repo || snap.PR != args.PR || in.PR != args.PR {
 		return errors.New("flow: snapshot or input repo/pr does not match decision.open args")
 	}
-	if snap.Head != in.Head || snap.Base != in.Base {
-		return errors.New("flow: snapshot and input head/base disagree")
+	if snap.Head != in.Head || snap.Base != in.Base || snap.BaseRef != in.BaseRef {
+		return errors.New("flow: snapshot and input head/base/base_ref disagree")
 	}
 
 	key := engine.Key{
@@ -96,6 +96,7 @@ func (s *Service) open(ctx context.Context, args DecisionOpenArgs, complete comp
 		Repo:       args.Repo,
 		Head:       snap.Head,
 		Base:       snap.Base,
+		BaseRef:    snap.BaseRef,
 		PolicyHash: policyHash,
 	}
 	decisionID := engine.DecisionID(key)

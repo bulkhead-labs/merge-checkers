@@ -188,6 +188,7 @@ func genInput(r *rand.Rand, allowInvalid bool) Input {
 		Repo:       testRepo,
 		Head:       genHex(r, 40),
 		Base:       genHex(r, 40),
+		BaseRef:    []string{"main", "dev", "release/v1", "Main"}[r.IntN(4)],
 		PolicyHash: HashPolicy(p),
 	}
 	if r.IntN(10) == 0 {
@@ -268,6 +269,7 @@ func genValidRelease(r *rand.Rand, p Policy, s Subject, idx int, maxAt int64) Re
 		PR:         s.PR,
 		Head:       s.Key.Head,
 		Base:       s.Key.Base,
+		BaseRef:    s.Key.BaseRef,
 		Decision:   DecisionID(s.Key),
 		PolicyHash: s.Key.PolicyHash,
 		Nonce:      fmt.Sprintf("nonce-%d", idx),

@@ -93,7 +93,7 @@ func (DecisionCombineArgs) InsertOpts() river.InsertOpts {
 	}
 }
 
-// SettleTarget carries only the seven identifiers the signer needs. It is the
+// SettleTarget carries only the eight identifiers the signer needs. It is the
 // type the Settler seam receives and never contains the passes discriminator.
 type SettleTarget struct {
 	Org        string `json:"org"`
@@ -101,11 +101,12 @@ type SettleTarget struct {
 	PR         int64  `json:"pr"`
 	Head       string `json:"head"`
 	Base       string `json:"base"`
+	BaseRef    string `json:"base_ref"`
 	PolicyHash string `json:"policy_hash"`
 	DecisionID string `json:"decision_id"`
 }
 
-// SettleArgs carries the seven signer identifiers plus the app-only passes
+// SettleArgs carries the eight signer identifiers plus the app-only passes
 // discriminator that lets a held settle and a released settle for the same
 // decision coexist under River's unique-by-args constraint. Passes is never
 // sent to the signer.
@@ -115,12 +116,13 @@ type SettleArgs struct {
 	PR         int64  `json:"pr"`
 	Head       string `json:"head"`
 	Base       string `json:"base"`
+	BaseRef    string `json:"base_ref"`
 	PolicyHash string `json:"policy_hash"`
 	DecisionID string `json:"decision_id"`
 	Passes     bool   `json:"passes"`
 }
 
-// Target drops the app-only passes discriminator and returns the seven
+// Target drops the app-only passes discriminator and returns the eight
 // identifiers sent to the signer.
 func (a SettleArgs) Target() SettleTarget {
 	return SettleTarget{
@@ -129,6 +131,7 @@ func (a SettleArgs) Target() SettleTarget {
 		PR:         a.PR,
 		Head:       a.Head,
 		Base:       a.Base,
+		BaseRef:    a.BaseRef,
 		PolicyHash: a.PolicyHash,
 		DecisionID: a.DecisionID,
 	}

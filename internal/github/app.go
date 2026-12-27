@@ -10,6 +10,52 @@ import (
 	gogithub "github.com/google/go-github/v93/github"
 )
 
+// InstallationToken is one installation access token response. The raw
+// permission map is kept because go-github's InstallationPermissions struct
+// does not model every GitHub permission (for example organization_rulesets).
+type InstallationToken struct {
+	Token        string
+	ExpiresAt    gogithub.Timestamp
+	Permissions  map[string]string
+	Repositories []*gogithub.Repository
+}
+
+// GetToken returns the token value.
+func (t *InstallationToken) GetToken() string {
+	if t == nil {
+		return ""
+	}
+	return t.Token
+}
+
+// GetExpiresAt returns the token expiry.
+func (t *InstallationToken) GetExpiresAt() gogithub.Timestamp {
+	if t == nil {
+		return gogithub.Timestamp{}
+	}
+	return t.ExpiresAt
+}
+
+// GetPermissions returns a copy of the raw permission map.
+func (t *InstallationToken) GetPermissions() map[string]string {
+	if t == nil || t.Permissions == nil {
+		return nil
+	}
+	out := make(map[string]string, len(t.Permissions))
+	for k, v := range t.Permissions {
+		out[k] = v
+	}
+	return out
+}
+
+// GetRepositories returns the repositories covered by the token.
+func (t *InstallationToken) GetRepositories() []*gogithub.Repository {
+	if t == nil {
+		return nil
+	}
+	return t.Repositories
+}
+
 // RepoInstallation finds the App installation covering owner/repo.
 func (a *AppClient) RepoInstallation(ctx context.Context, owner, repo string) (*gogithub.Installation, error) {
 	if a == nil || a.client == nil {
@@ -43,28 +89,41 @@ func (a *AppClient) GetAuthenticatedApp(ctx context.Context) (AppInfo, error) {
 	if err != nil {
 		return AppInfo{}, err
 	}
-	app, _, err := gh.Apps.Get(ctx, "")
+	req, err := gh.NewRequest(ctx, "GET", "app", nil)
 	if err != nil {
+		return AppInfo{}, fmt.Errorf("github: authenticated app request: %w", err)
+	}
+	var raw struct {
+		ID          int64             `json:"id"`
+		Slug        string            `json:"slug"`
+		Name        string            `json:"name"`
+		Permissions map[string]string `json:"permissions"`
+		Events      []string          `json:"events"`
+	}
+	if _, err := gh.Do(req, &raw); err != nil {
 		return AppInfo{}, fmt.Errorf("github: authenticated app: %w", err)
 	}
-	if app == nil || app.GetID() <= 0 || app.GetSlug() == "" || app.GetName() == "" {
+	perms := map[string]string{}
+	for k, v := range raw.Permissions {
+		perms[strings.ToLower(k)] = strings.ToLower(v)
+	}
+	if raw.ID <= 0 || raw.Slug == "" || raw.Name == "" {
 		return AppInfo{}, errors.New("github: authenticated app response is incomplete")
 	}
-	perms := PermissionMap(app.Permissions)
 	if len(perms) == 0 {
 		return AppInfo{}, errors.New("github: authenticated app response has no permissions")
 	}
-	events := append([]string(nil), app.Events...)
+	events := append([]string(nil), raw.Events...)
 	if len(events) == 0 {
 		return AppInfo{}, errors.New("github: authenticated app response has no events")
 	}
-	return AppInfo{ID: app.GetID(), Slug: app.GetSlug(), Name: app.GetName(), Permissions: perms, Events: events}, nil
+	return AppInfo{ID: raw.ID, Slug: raw.Slug, Name: raw.Name, Permissions: perms, Events: events}, nil
 }
 
 // CreateInstallationToken mints an installation token restricted to perms and
 // repos. An empty or nil permission map is refused: GitHub treats it as
 // inheriting every permission the installation has.
-func (a *AppClient) CreateInstallationToken(ctx context.Context, installationID int64, perms map[string]string, repos []string) (*gogithub.InstallationToken, error) {
+func (a *AppClient) CreateInstallationToken(ctx context.Context, installationID int64, perms map[string]string, repos []string) (*InstallationToken, error) {
 	if a == nil || a.client == nil {
 		return nil, errors.New("github: nil App client")
 	}
@@ -74,50 +133,83 @@ func (a *AppClient) CreateInstallationToken(ctx context.Context, installationID 
 	if len(perms) == 0 {
 		return nil, errors.New("github: refusing an empty permission map")
 	}
-	gp, err := permissionsFromMap(perms)
-	if err != nil {
+	if err := validatePermissionMap(perms); err != nil {
 		return nil, err
 	}
-	opts := &gogithub.InstallationTokenOptions{Permissions: gp}
+	body := map[string]any{"permissions": copyStringMap(perms)}
 	if len(repos) > 0 {
-		opts.Repositories = append([]string(nil), repos...)
+		body["repositories"] = append([]string(nil), repos...)
 	}
 	gh, err := a.gh(ctx)
 	if err != nil {
 		return nil, err
 	}
-	// Decode the permissions as the raw JSON map so an unknown or extra
-	// permission cannot be silently dropped by a typed struct; conversion
-	// back to go-github's type fails closed on any unknown key.
-	req, err := gh.NewRequest(ctx, "POST", fmt.Sprintf("app/installations/%d/access_tokens", installationID), opts)
+	// Send and decode permissions as raw JSON maps so permissions that
+	// go-github's typed struct does not model (organization_rulesets) are not
+	// silently dropped.
+	req, err := gh.NewRequest(ctx, "POST", fmt.Sprintf("app/installations/%d/access_tokens", installationID), body)
 	if err != nil {
 		return nil, fmt.Errorf("github: create installation token request: %w", err)
 	}
 	var raw struct {
-		Token        *string                `json:"token"`
-		ExpiresAt    *gogithub.Timestamp    `json:"expires_at"`
+		Token        string                 `json:"token"`
+		ExpiresAt    gogithub.Timestamp     `json:"expires_at"`
 		Permissions  map[string]string      `json:"permissions"`
 		Repositories []*gogithub.Repository `json:"repositories"`
 	}
 	if _, err := gh.Do(req, &raw); err != nil {
 		return nil, fmt.Errorf("github: create installation token: %w", err)
 	}
-	if raw.Token == nil || *raw.Token == "" {
+	if raw.Token == "" {
 		return nil, errors.New("github: installation token response has no token")
 	}
 	if len(raw.Permissions) == 0 {
 		return nil, errors.New("github: installation token response has no permissions")
 	}
-	outPerms, err := permissionsFromMap(raw.Permissions)
-	if err != nil {
+	if err := validatePermissionMap(raw.Permissions); err != nil {
 		return nil, fmt.Errorf("github: installation token response: %w", err)
 	}
-	return &gogithub.InstallationToken{
+	outPerms := make(map[string]string, len(raw.Permissions))
+	for k, v := range raw.Permissions {
+		outPerms[strings.ToLower(k)] = strings.ToLower(v)
+	}
+	return &InstallationToken{
 		Token:        raw.Token,
 		ExpiresAt:    raw.ExpiresAt,
 		Permissions:  outPerms,
 		Repositories: raw.Repositories,
 	}, nil
+}
+
+// InstallationPermissions reads the raw permission map of one installation
+// (`GET /app/installations/{installation_id}`). go-github's typed Installation
+// drops permissions it does not model, so onboarding uses this for exact checks.
+func (a *AppClient) InstallationPermissions(ctx context.Context, installationID int64) (map[string]string, error) {
+	if a == nil || a.client == nil {
+		return nil, errors.New("github: nil App client")
+	}
+	if installationID <= 0 {
+		return nil, errors.New("github: installation id must be positive")
+	}
+	gh, err := a.gh(ctx)
+	if err != nil {
+		return nil, err
+	}
+	req, err := gh.NewRequest(ctx, "GET", fmt.Sprintf("app/installations/%d", installationID), nil)
+	if err != nil {
+		return nil, fmt.Errorf("github: installation permissions request: %w", err)
+	}
+	var raw struct {
+		Permissions map[string]string `json:"permissions"`
+	}
+	if _, err := gh.Do(req, &raw); err != nil {
+		return nil, fmt.Errorf("github: installation %d permissions: %w", installationID, err)
+	}
+	out := make(map[string]string, len(raw.Permissions))
+	for k, v := range raw.Permissions {
+		out[strings.ToLower(k)] = strings.ToLower(v)
+	}
+	return out, nil
 }
 
 // PermissionMap returns the non-nil permissions in p keyed by GitHub's JSON
@@ -147,39 +239,36 @@ func PermissionMap(p *gogithub.InstallationPermissions) map[string]string {
 	return out
 }
 
-func permissionsFromMap(perms map[string]string) (*gogithub.InstallationPermissions, error) {
+func validatePermissionMap(perms map[string]string) error {
 	if len(perms) == 0 {
-		return nil, errors.New("github: empty permission map")
+		return errors.New("github: empty permission map")
 	}
-	out := &gogithub.InstallationPermissions{}
-	rv := reflect.ValueOf(out).Elem()
-	rt := rv.Type()
-	fields := make(map[string]int, rt.NumField())
-	for i := 0; i < rt.NumField(); i++ {
-		name := jsonFieldName(rt.Field(i).Tag.Get("json"))
-		if name != "" {
-			fields[name] = i
-		}
-	}
+	known := knownPermissionNames()
 	for key, level := range perms {
 		if key == "" {
-			return nil, errors.New("github: empty permission name")
+			return errors.New("github: empty permission name")
 		}
 		if level != "read" && level != "write" && level != "admin" {
-			return nil, fmt.Errorf("github: permission %q has invalid level %q", key, level)
+			return fmt.Errorf("github: permission %q has invalid level %q", key, level)
 		}
-		idx, ok := fields[key]
-		if !ok {
-			return nil, fmt.Errorf("github: unknown permission %q", key)
+		if !known[strings.ToLower(key)] {
+			return fmt.Errorf("github: unknown permission %q", key)
 		}
-		f := rv.Field(idx)
-		if f.Kind() != reflect.Pointer || f.Type().Elem().Kind() != reflect.String {
-			return nil, fmt.Errorf("github: permission %q is not encodable", key)
-		}
-		val := level
-		f.Set(reflect.ValueOf(&val))
 	}
-	return out, nil
+	return nil
+}
+
+// knownPermissionNames returns every permission JSON name go-github models,
+// plus GitHub permissions its v93 struct omits.
+func knownPermissionNames() map[string]bool {
+	out := map[string]bool{"organization_rulesets": true}
+	t := reflect.TypeOf(gogithub.InstallationPermissions{})
+	for i := 0; i < t.NumField(); i++ {
+		if name := jsonFieldName(t.Field(i).Tag.Get("json")); name != "" {
+			out[name] = true
+		}
+	}
+	return out
 }
 
 func jsonFieldName(tag string) string {

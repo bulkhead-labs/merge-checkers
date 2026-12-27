@@ -26,11 +26,11 @@ func TestS_56_1_FactsReleaseRequestedAndPolicyByHash(t *testing.T) {
 	p := testPolicy()
 	ph := engine.HashPolicy(p)
 	s := testSnapshot()
-	key := engine.Key{Org: org, Repo: s.Repo, Head: s.Head, Base: s.Base, PolicyHash: ph}
+	key := engine.Key{Org: org, Repo: s.Repo, Head: s.Head, Base: s.Base, BaseRef: s.BaseRef, PolicyHash: ph}
 	decisionID := engine.DecisionID(key)
 	expires := time.Now().Add(time.Hour).Unix()
 	action := engine.ReleaseAction{
-		Action: "release", Org: org, Repo: repo, PR: 1, Head: head, Base: base,
+		Action: "release", Org: org, Repo: repo, PR: 1, Head: head, Base: base, BaseRef: "main",
 		Decision: decisionID, PolicyHash: ph,
 		Nonce: base64.RawURLEncoding.EncodeToString(make([]byte, 32)), Expires: expires,
 	}

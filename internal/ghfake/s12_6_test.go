@@ -227,6 +227,7 @@ func exerciseImplementedRoutes(t *testing.T) {
 				"default_permissions": map[string]string{
 					"checks": "write", "pull_requests": "write", "contents": "read",
 					"members": "read", "administration": "read", "organization_administration": "read",
+					"organization_rulesets": "read",
 				},
 				"default_events": []string{"push", "pull_request", "pull_request_review", "check_run", "repository_ruleset"},
 			})

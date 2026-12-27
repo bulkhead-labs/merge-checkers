@@ -14,6 +14,7 @@ function prWithDecision(overrides: Partial<PRSummary> = {}): PRSummary {
       decision_id: "d".repeat(64),
       head_sha: "1".repeat(40),
       base_sha: "2".repeat(40),
+            base_ref: "main",
       policy_hash: "p".repeat(64),
       class: "ordinary",
       status: "held",
@@ -41,6 +42,7 @@ describe("S-124-1 PRs list screen", () => {
               decision_id: "e".repeat(64),
               head_sha: "a".repeat(40),
               base_sha: "b".repeat(40),
+            base_ref: "main",
               class: "privileged",
               status: "approved",
               verdicts: [
@@ -184,6 +186,7 @@ describe("S-124-1 PRs list screen", () => {
         decision_id: "",
         head_sha: "",
         base_sha: "",
+            base_ref: "main",
         class: "",
         status: "",
         verdicts: undefined,

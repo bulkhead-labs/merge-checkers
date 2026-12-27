@@ -172,7 +172,7 @@ func TestS_14_5_RealSignerProcessLeakScan(t *testing.T) {
 	p := engine.DefaultPolicy([]engine.Check{{ID: "review", Mode: engine.ModeRequired}})
 	p.Release.Approvers = []string{"alice"}
 	ph := engine.HashPolicy(p)
-	key := engine.Key{Org: "acme", Repo: "app", Head: headSHA, Base: baseSHA, PolicyHash: ph}
+	key := engine.Key{Org: "acme", Repo: "app", Head: headSHA, Base: baseSHA, PolicyHash: ph, BaseRef: "main"}
 	id := engine.DecisionID(key)
 	tx, err := appPool.Begin(ctx)
 	if err != nil {
@@ -187,6 +187,7 @@ func TestS_14_5_RealSignerProcessLeakScan(t *testing.T) {
 			Complete:           true,
 			Initiators:         []int64{101},
 			InitiatorsComplete: true,
+			BaseRef:            "main",
 		}},
 		events.Draft{Type: facts.TypeVerdictRecorded, Actor: "worker", Subject: id, Payload: engine.Verdict{
 			Check: "review", Decision: id, Kind: engine.VerdictPass, At: 100, Run: "run-1",
@@ -211,6 +212,7 @@ func TestS_14_5_RealSignerProcessLeakScan(t *testing.T) {
 	}
 	resp, err := client.Settle(ctx, signer.SettleRequest{
 		Org: "acme", Repo: "app", PR: 1, Head: headSHA, Base: baseSHA, PolicyHash: ph, DecisionID: id,
+		BaseRef: "main",
 	})
 	if err != nil {
 		t.Fatalf("real signer settle: %v", err)

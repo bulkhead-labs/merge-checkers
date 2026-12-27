@@ -10,8 +10,9 @@ import (
 )
 
 // ReleaseAction is exactly what a release signs:
-// sha256(JCS(action, org, repo, pr, head, base, decision, policy_hash, nonce,
-// expires)).
+// sha256(JCS(action, org, repo, pr, head, base, base_ref, decision,
+// policy_hash, nonce, expires)). BaseRef is omitted when empty so pre-#187
+// action digests still verify.
 type ReleaseAction struct {
 	Action     string `json:"action"`
 	Org        string `json:"org"`
@@ -19,6 +20,7 @@ type ReleaseAction struct {
 	PR         int64  `json:"pr"`
 	Head       string `json:"head"`
 	Base       string `json:"base"`
+	BaseRef    string `json:"base_ref,omitempty"`
 	Decision   string `json:"decision"`
 	PolicyHash string `json:"policy_hash"`
 	Nonce      string `json:"nonce"`
@@ -117,6 +119,9 @@ func compareAction(a, b ReleaseAction) int {
 		return c
 	}
 	if c := strings.Compare(a.Base, b.Base); c != 0 {
+		return c
+	}
+	if c := strings.Compare(a.BaseRef, b.BaseRef); c != 0 {
 		return c
 	}
 	if c := strings.Compare(a.Decision, b.Decision); c != 0 {
@@ -219,6 +224,7 @@ func evaluateReleases(p Policy, s Subject, id string, maxVerdictAt int64, rs []R
 			s.Key.Repo == r.Action.Repo &&
 			s.Key.Head == r.Action.Head &&
 			s.Key.Base == r.Action.Base &&
+			s.Key.BaseRef == r.Action.BaseRef &&
 			s.Key.PolicyHash == r.Action.PolicyHash &&
 			s.PR > 0 && s.PR <= maxJCSInteger && r.Action.PR == s.PR
 		if !keyOK {

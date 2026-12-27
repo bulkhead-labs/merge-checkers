@@ -686,6 +686,7 @@ export interface components {
             decision_id: string;
             head_sha: string;
             base_sha: string;
+            base_ref: string;
             policy_hash: string;
             /** @enum {string} */
             class: "ordinary" | "sensitive" | "privileged";
@@ -715,6 +716,7 @@ export interface components {
             seq: number;
             head_sha: string;
             base_sha: string;
+            base_ref: string;
             complete: boolean;
         };
         PRInputSummary: {
@@ -771,6 +773,7 @@ export interface components {
             number: number;
             head_sha: string;
             base_sha: string;
+            base_ref: string;
             policy_hash: string;
             /** @enum {string} */
             class: "ordinary" | "sensitive" | "privileged";
@@ -1080,6 +1083,7 @@ export interface components {
             pr: number;
             head: string;
             base: string;
+            base_ref: string;
             decision: string;
             policy_hash: string;
             nonce: string;

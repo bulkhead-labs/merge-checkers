@@ -32,6 +32,7 @@ var devAppPermissions = map[string]string{
 	"members":                     "read",
 	"administration":              "read",
 	"organization_administration": "read",
+	"organization_rulesets":       "read",
 }
 
 type devAppIDFile struct {
