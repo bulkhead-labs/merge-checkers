@@ -198,7 +198,7 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 		}
 		return apigen.ExplainHold{}, fmt.Errorf("api: load decision snapshot: %w", err)
 	}
-	if snap.Repo != row.Repo || snap.PR != row.Pr || snap.Head != row.HeadSha || snap.Base != row.BaseSha || snap.BaseRef != row.BaseRef {
+	if !snapshotMatches(snap, row) {
 		return apigen.ExplainHold{}, ErrChainInvalid
 	}
 	verdicts, err := facts.VerdictsForDecision(ctx, tx, p.Org, row.DecisionID)
@@ -215,45 +215,83 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 		}
 		return apigen.ExplainHold{}, fmt.Errorf("api: load release facts: %w", err)
 	}
-	now := s.now().UTC().Truncate(time.Microsecond)
-	verified, err := release.Verify(ctx, tx, p.Org, row.DecisionID, releaseRecords, now)
-	if err != nil {
-		return apigen.ExplainHold{}, ErrChainInvalid
+	var recorded *facts.DecisionRecorded
+	if row.RecordedSeq.Valid {
+		rec, err := facts.LoadDecisionRecorded(ctx, tx, p.Org, row.DecisionID, row.RecordedSeq.Int64)
+		if err != nil {
+			if errors.Is(err, facts.ErrInvalid) || errors.Is(err, facts.ErrNotFound) {
+				return apigen.ExplainHold{}, ErrChainInvalid
+			}
+			return apigen.ExplainHold{}, fmt.Errorf("api: load decision.recorded: %w", err)
+		}
+		recorded = &rec
 	}
-	class := changeclass.Classify(policy, snap)
-	subject := facts.NewSubject(key, row.Pr, class, snap)
+	now := s.now().UTC().Truncate(time.Microsecond)
+	// The releases the recorded decision was made with; none before that.
+	var verified release.Verified
+	if recorded != nil {
+		// Later snapshots of the same head can change the change class or who
+		// worked on the PR, so a recorded decision is explained with the
+		// snapshot that was the latest when it was recorded.
+		if snap, err = facts.SnapshotBefore(ctx, tx, p.Org, row.Repo, row.Pr, row.RecordedSeq.Int64); err != nil {
+			if errors.Is(err, facts.ErrInvalid) || errors.Is(err, facts.ErrNotFound) {
+				return apigen.ExplainHold{}, ErrChainInvalid
+			}
+			return apigen.ExplainHold{}, fmt.Errorf("api: load recorded snapshot: %w", err)
+		}
+		if !snapshotMatches(snap, row) {
+			return apigen.ExplainHold{}, ErrChainInvalid
+		}
+		if verified, err = checkRecordedDecision(ctx, tx, key, row, policy, snap, *recorded, releaseRecords, now); err != nil {
+			return apigen.ExplainHold{}, err
+		}
+	}
+	subject := facts.NewSubject(key, row.Pr, changeclass.Classify(policy, snap), snap)
 	d := engine.Decide(policy, verdicts, verified.Releases, subject)
 	if !d.Valid {
 		return apigen.ExplainHold{}, ErrChainInvalid
 	}
-
 	outcome, err := explainOutcome(row, d, opened)
 	if err != nil {
 		return apigen.ExplainHold{}, err
 	}
+	if recorded != nil && recorded.Passes != d.Passes() {
+		return apigen.ExplainHold{}, ErrChainInvalid
+	}
 
-	// A decision is current only when its policy hash and snapshot head/base
-	// still match the latest verified facts; a stale decision cannot be
-	// released until it is re-evaluated.
-	_, latestPolicyHash, err := facts.LatestPolicy(ctx, tx, p.Org)
-	if err != nil {
-		if errors.Is(err, facts.ErrInvalid) || errors.Is(err, facts.ErrNotFound) {
+	// What decision.combine would record now. A decision is current only when
+	// its policy hash and snapshot head/base still match the latest verified
+	// facts; a stale one cannot pass or be released until it is re-evaluated.
+	latest, latestVerified, err := release.DecideLatest(ctx, tx, key, row.Pr, now)
+	current := err == nil
+	switch {
+	case err == nil:
+	case errors.Is(err, release.ErrUnverified), errors.Is(err, facts.ErrInvalid), errors.Is(err, facts.ErrNotFound):
+		return apigen.ExplainHold{}, ErrChainInvalid
+	case errors.Is(err, facts.ErrStale):
+		// DecideLatest stops before it reads the releases, and every stored
+		// release must verify even when none can count.
+		if _, err := release.Verify(ctx, tx, p.Org, row.DecisionID, releaseRecords, now); err != nil {
 			return apigen.ExplainHold{}, ErrChainInvalid
 		}
-		return apigen.ExplainHold{}, fmt.Errorf("api: load latest policy: %w", err)
+	default:
+		return apigen.ExplainHold{}, fmt.Errorf("api: decide from latest facts: %w", err)
 	}
-	latestSnap, err := facts.LatestSnapshot(ctx, tx, p.Org, row.Repo, row.Pr)
-	if err != nil {
-		if errors.Is(err, facts.ErrInvalid) || errors.Is(err, facts.ErrNotFound) {
-			return apigen.ExplainHold{}, ErrChainInvalid
-		}
-		return apigen.ExplainHold{}, fmt.Errorf("api: load latest snapshot: %w", err)
+	if current && !latest.Valid {
+		return apigen.ExplainHold{}, ErrChainInvalid
 	}
-	current := latestPolicyHash == row.PolicyHash &&
-		latestSnap.Head == row.HeadSha && latestSnap.Base == row.BaseSha && latestSnap.BaseRef == row.BaseRef
+	passes := d.Passes()
+	switch {
+	case recorded == nil:
+		// Nothing is recorded yet, so it passes only if combine would say so.
+		passes = current && latest.Passes()
+	case !recorded.Passes && current && latest.Passes() && latest.Released:
+		// Enough people have signed and combine will record the pass.
+		d, verified, passes = latest, latestVerified, true
+	}
 
-	requiresPerson := row.RecordedSeq.Valid && d.Valid && d.Releasable && !d.Passes()
-	releaseAllowed := current && requiresPerson
+	requiresPerson := recorded != nil && d.Releasable && !passes
+	releaseAllowed := requiresPerson && current && latest.Releasable && !latest.Passes()
 
 	reasons := make([]apigen.ExplainHoldReason, 0, len(d.Verdicts))
 	pending := make([]string, 0)
@@ -284,17 +322,23 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 		RequiredApprovals: policy.Release.Required,
 		InitiatorRule:     initiatorRule,
 	}
-	if latest, lerr := q.LatestReleaseRequestForDecision(ctx, queries.LatestReleaseRequestForDecisionParams{
+	var openAction *engine.ReleaseAction
+	if latestRequest, lerr := q.LatestReleaseRequestForDecision(ctx, queries.LatestReleaseRequestForDecisionParams{
 		OrgID:      p.Org,
 		DecisionID: row.DecisionID,
 	}); lerr == nil {
-		view, verr := s.loadReleaseRequestViewTx(ctx, tx, p.Org, latest.ReleaseRequestID, now)
+		view, verr := s.loadReleaseRequestViewTx(ctx, tx, p.Org, latestRequest.ReleaseRequestID, now)
 		if verr != nil {
 			return apigen.ExplainHold{}, verr
 		}
-		if view.Status == apigen.ReleaseRequestStatusOpen && view.Action.Decision == row.DecisionID {
+		if releaseAllowed && view.Status == apigen.ReleaseRequestStatusOpen && view.Action.Decision == row.DecisionID {
 			url := view.ApproveUrl
 			releaseInfo.ApproveUrl = &url
+			_, action, _, aerr := loadVerifiedReleaseRequest(ctx, tx, p.Org, latestRequest.ReleaseRequestID)
+			if aerr != nil {
+				return apigen.ExplainHold{}, aerr
+			}
+			openAction = &action
 		}
 	} else if !errors.Is(lerr, pgx.ErrNoRows) {
 		return apigen.ExplainHold{}, fmt.Errorf("api: load latest release request: %w", lerr)
@@ -306,7 +350,7 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 		DecisionId:     row.DecisionID,
 		Outcome:        outcome,
 		Held:           outcome == apigen.ExplainHoldOutcomeHeld,
-		Passes:         d.Passes(),
+		Passes:         passes,
 		Reasons:        reasons,
 		PendingChecks:  pending,
 		RequiresPerson: requiresPerson,
@@ -314,21 +358,12 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 		Summary: explainSummary(outcome, d, policy.Release.Required, requiresPerson, releaseAllowed, pending,
 			!current && requiresPerson, explainReleasedSummary(d, verified.Approvals)),
 	}
-	if row.RecordedSeq.Valid {
-		recorded, rerr := facts.LoadDecisionRecorded(ctx, tx, p.Org, row.DecisionID, row.RecordedSeq.Int64)
-		if rerr != nil {
-			if errors.Is(rerr, facts.ErrInvalid) || errors.Is(rerr, facts.ErrNotFound) {
-				return apigen.ExplainHold{}, ErrChainInvalid
-			}
-			return apigen.ExplainHold{}, fmt.Errorf("api: load decision.recorded: %w", rerr)
+	if releaseAllowed {
+		viewer, err := releaseViewer(ctx, tx, p, row, policy, openAction, now)
+		if err != nil {
+			return apigen.ExplainHold{}, err
 		}
-		recordedOutcome, ok := explainOutcomeName(recorded.Outcome)
-		if !ok || recordedOutcome != outcome || recorded.Valid != d.Valid ||
-			recorded.Complete != d.Complete || recorded.Passes != d.Passes() ||
-			recorded.DecisionID != row.DecisionID || recorded.Class != class {
-			return apigen.ExplainHold{}, ErrChainInvalid
-		}
-		out.Passes = recorded.Passes
+		out.Viewer = viewer
 	}
 
 	if params.Detail {
@@ -340,6 +375,194 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 		out.FindingsTruncated = &truncated
 	}
 	return out, nil
+}
+
+func snapshotMatches(snap facts.PRSnapshot, row queries.Decision) bool {
+	return snap.Repo == row.Repo && snap.PR == row.Pr && snap.Head == row.HeadSha && snap.Base == row.BaseSha && snap.BaseRef == row.BaseRef
+}
+
+// checkRecordedDecision recomputes row's decision.recorded fact from what the
+// log held when it was appended and returns the releases it was made with. Any
+// difference means a fact is wrong: ErrChainInvalid. Releases are verified as
+// of the newest one, so a recorded release stays released after its request
+// expires.
+func checkRecordedDecision(ctx context.Context, tx pgx.Tx, key engine.Key, row queries.Decision, policy engine.Policy, snap facts.PRSnapshot, recorded facts.DecisionRecorded, records []facts.ReleaseRecord, now time.Time) (release.Verified, error) {
+	verdicts, err := facts.VerdictsForDecisionBefore(ctx, tx, key.Org, row.DecisionID, row.RecordedSeq.Int64)
+	if err != nil {
+		if errors.Is(err, facts.ErrInvalid) {
+			return release.Verified{}, ErrChainInvalid
+		}
+		return release.Verified{}, fmt.Errorf("api: load recorded verdicts: %w", err)
+	}
+	var before []facts.ReleaseRecord
+	var newest time.Time
+	for _, rec := range records {
+		if rec.Seq < row.RecordedSeq.Int64 {
+			before = append(before, rec)
+			if rec.At.After(newest) {
+				newest = rec.At
+			}
+		}
+	}
+	if !newest.IsZero() && newest.Before(now) {
+		now = newest
+	}
+	verified, err := release.Verify(ctx, tx, key.Org, row.DecisionID, before, now)
+	if err != nil {
+		return release.Verified{}, ErrChainInvalid
+	}
+	class := changeclass.Classify(policy, snap)
+	d := engine.Decide(policy, verdicts, verified.Releases, facts.NewSubject(key, row.Pr, class, snap))
+	if recorded.DecisionID != row.DecisionID || recorded.Class != class || recorded.Outcome != d.Outcome ||
+		recorded.Valid != d.Valid || recorded.Complete != d.Complete || recorded.Passes != d.Passes() {
+		return release.Verified{}, ErrChainInvalid
+	}
+	return verified, nil
+}
+
+// releaseViewer tells a signed-in person whether approveReleaseRequest would
+// accept their signature on the open request, or on the request they would
+// create when openAction is nil. It is a hint only: it writes nothing and
+// approval never reads it. It returns nil for bearer tokens and whenever
+// approval would refuse for a reason the enum does not describe, and it always
+// answers for the session's own person.
+func releaseViewer(ctx context.Context, tx pgx.Tx, p Principal, row queries.Decision, policy engine.Policy, openAction *engine.ReleaseAction, now time.Time) (*apigen.ExplainHoldViewer, error) {
+	if p.Kind != KindSession {
+		return nil, nil
+	}
+	var action engine.ReleaseAction
+	if openAction != nil {
+		action = *openAction
+	} else {
+		var err error
+		if action, err = newReleaseAction(row, policy, now); err != nil {
+			return nil, err
+		}
+	}
+	rc, err := loadReleaseContext(ctx, tx, p.Org, action, now)
+	if err != nil {
+		if errors.Is(err, ErrInvalidState) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	for _, a := range rc.verified.Approvals {
+		if a.Action == action && a.PersonID == p.PersonID {
+			return viewerHint(apigen.AlreadySigned), nil
+		}
+	}
+
+	link, err := facts.LatestPersonLink(ctx, tx, p.Org, p.PersonID)
+	if err != nil {
+		if errors.Is(err, facts.ErrNotFound) {
+			return nil, nil
+		}
+		if errors.Is(err, facts.ErrInvalid) {
+			return nil, ErrChainInvalid
+		}
+		return nil, fmt.Errorf("api: load person link: %w", err)
+	}
+	digest, err := action.Digest()
+	if err != nil {
+		return nil, ErrChainInvalid
+	}
+	rows, err := queries.New(tx).ListCredentialsByOrg(ctx, p.Org)
+	if err != nil {
+		return nil, fmt.Errorf("api: list credentials: %w", err)
+	}
+	keyRefusals := make([][]engine.Reason, 0, 1)
+	for _, cred := range rows {
+		if cred.PersonID != p.PersonID {
+			continue
+		}
+		state, err := facts.LoadCredentialState(ctx, tx, p.Org, cred.CredentialID)
+		if err != nil {
+			if errors.Is(err, facts.ErrNotFound) || errors.Is(err, facts.ErrInvalid) {
+				return nil, ErrChainInvalid
+			}
+			return nil, fmt.Errorf("api: load credential state: %w", err)
+		}
+		if err := checkCredentialProjection(p.Org, cred, state); err != nil {
+			return nil, ErrChainInvalid
+		}
+		if state.Revoked {
+			continue
+		}
+		reasons, ok := signerRefusals(rc, action, engine.Signature{
+			Person:       state.Enrolled.PersonID,
+			GitHubID:     link.GitHubID,
+			Credential:   state.Enrolled.CredentialID,
+			Digest:       digest,
+			UserVerified: true,
+			// Approval refuses an assertion whose backup flag differs from the
+			// enrolled one, so the enrolled flag is the one it would see.
+			BackupEligible: state.Enrolled.BackupEligible,
+			AAGUID:         state.Enrolled.AAGUID,
+			UsableAfter:    state.Enrolled.UsableAfter,
+			SignedAt:       now.Unix(),
+		})
+		if !ok {
+			return nil, nil
+		}
+		keyRefusals = append(keyRefusals, reasons)
+	}
+	return classifyViewer(p.PersonID, keyRefusals), nil
+}
+
+func viewerHint(v apigen.ExplainHoldViewer) *apigen.ExplainHoldViewer { return &v }
+
+// classifyViewer maps the engine's refusals for each of one person's usable
+// keys to a hint. A reason about someone else, or one the enum does not
+// describe, gives no hint: it must never read as can_sign or be blamed on the
+// caller.
+func classifyViewer(personID string, keyRefusals [][]engine.Reason) *apigen.ExplainHoldViewer {
+	if len(keyRefusals) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool)
+	canSign, waiting, typeRefused := false, false, 0
+	for _, reasons := range keyRefusals {
+		notYet, badType := false, false
+		for _, r := range reasons {
+			if r.Subject != "" && r.Subject != personID {
+				return nil
+			}
+			switch r.Code {
+			case "initiators_incomplete", "not_an_approver", "initiator":
+				seen[r.Code] = true
+			case "not_yet_usable":
+				notYet = true
+			case "synced_passkey_not_allowed", "aaguid_not_allowed":
+				badType = true
+			default:
+				return nil
+			}
+		}
+		if len(reasons) == 0 {
+			canSign = true
+		}
+		if badType {
+			typeRefused++
+		} else if notYet {
+			waiting = true
+		}
+	}
+	switch {
+	case seen["initiators_incomplete"]:
+		return viewerHint(apigen.AuthorsUnknown)
+	case seen["not_an_approver"]:
+		return viewerHint(apigen.NotOnReleaseList)
+	case seen["initiator"]:
+		return viewerHint(apigen.WorkedOnPr)
+	case canSign:
+		return viewerHint(apigen.CanSign)
+	case waiting:
+		return viewerHint(apigen.KeyWaiting)
+	case typeRefused == len(keyRefusals):
+		return viewerHint(apigen.KeyTypeRefused)
+	default:
+		return nil
+	}
 }
 
 func explainOutcome(row queries.Decision, d engine.Decision, opened facts.DecisionOpened) (apigen.ExplainHoldOutcome, error) {
@@ -370,19 +593,6 @@ func explainOutcomeToString(o engine.Outcome) (string, bool) {
 		return "pending", true
 	case engine.OutcomeApproved:
 		return "approved", true
-	default:
-		return "", false
-	}
-}
-
-func explainOutcomeName(o engine.Outcome) (apigen.ExplainHoldOutcome, bool) {
-	switch o {
-	case engine.OutcomeHeld:
-		return apigen.ExplainHoldOutcomeHeld, true
-	case engine.OutcomePending:
-		return apigen.ExplainHoldOutcomePending, true
-	case engine.OutcomeApproved:
-		return apigen.ExplainHoldOutcomeApproved, true
 	default:
 		return "", false
 	}

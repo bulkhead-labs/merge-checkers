@@ -330,7 +330,7 @@ string an agent can act on:
 | `too_many_streams` | 503 | concurrent stream cap reached (`Retry-After` set) |
 | `not_implemented` | 501 | declared operation not backed yet (kept in the enum; no current operation declares it) |
 | `internal` | 500 | internal failure |
-| `chain_invalid` | 500 or terminal SSE error event | a stored event row failed hash-chain verification, or a verified PR content fact/manifest/blob, policy fact, proposal/approval/projection or enrollment-invite person/proposal fact is missing, mismatched or tampered |
+| `chain_invalid` | 500 or terminal SSE error event | a stored event row failed hash-chain verification, or a verified PR list or content fact/manifest/blob, policy fact, proposal/approval/projection or enrollment-invite person/proposal fact is missing, mismatched or tampered |
 
 Every operation declares the applicable codes in `x-mc-error-codes`, a subset
 of the `Problem.code` enum; tests check consistency with credentials, path
@@ -812,7 +812,9 @@ for that exact action.
   JSON, exact fields, canonical unpadded base64url; malformed is
   `400 invalid_parameter`); session cookie and exact `Origin` required. The
   fresh WebAuthn assertion is verified over the stored action digest with the
-  shared `internal/webauthn` verifier and engine policy precheck; the app then
+  shared `internal/webauthn` verifier and engine policy precheck (the request
+  state checks and the precheck are the functions `explainHold` uses for
+  `viewer`); the app then
   appends one `credential.asserted` (purpose `release`, action decision id,
   nonce action nonce) and one `release.recorded` (exactly one assertion) in
   one transaction and enqueues `decision.combine`. A missing/invalid session
@@ -1085,9 +1087,17 @@ paths.
   cursor Load more and links to `/prs/{owner}/{repo}/{number}`, and states
   that the list has no open/closed state and omits PRs without decisions.
 - Query parameters: `limit` 1–100 (default 50), opaque `cursor`, `repo` (bare
-  name, case-insensitive), `status` (`deciding|held|pending|approved`).
+  name, case-insensitive), `status`
+  (`deciding|held|pending|approved|needs_release`). `held` and `pending` are
+  the recorded outcome, which a release never changes, so they include
+  released PRs. `needs_release` is every PR whose latest decision is held or
+  pending with a recorded `passes` of false. The filter runs before the page
+  limit, so pages are full and a PR released between two pages only drops
+  out; the cursor is a position, so nothing is skipped or repeated. A closed
+  PR stays in `needs_release`, because the gate does not record closing.
 - Body: `{"items":[PRSummary], "next_cursor": string|null}` with
-  `PRSummary = {owner, repo, number, decision: DecisionSummary}` and
+  `PRSummary = {owner, repo, number, title|null, passes|null, decision:
+  DecisionSummary}` and
   `DecisionSummary = {decision_id, head_sha, base_sha, base_ref, policy_hash,
   class, status, complete, valid, opened_seq, recorded_seq|null,
   verdicts:[{check, kind}]}`. `status` is `deciding` while `outcome` is NULL,
@@ -1096,6 +1106,24 @@ paths.
   the decision key's base branch. UI note: the `/prs` screen shows each row's
   base branch, the per-base GitHub check name `merge-checkers/<branch>` and
   the short gated base commit SHA under it in smaller text.
+- `title` is the title in the PR's latest recorded input, the same source as
+  `getPRContent`: **untrusted text written by the PR author**, to be rendered
+  as text only. Invalid UTF-8 becomes U+FFFD and it is capped at 1 KiB on a
+  character boundary. It is null only when the PR has no `pr.input`. The list
+  never reads the diff.
+- `passes` comes from the verified `decision.recorded` fact and is null while
+  deciding. A held or pending decision with `passes: true` was released.
+  Just after an approval it stays false until `decision.combine` records the
+  release.
+- Verification: every returned row must match its verified
+  `decision.recorded` fact, and every title's `pr.input`, manifest blob and
+  text blob must verify. Anything missing, altered or mismatched is
+  `500 chain_invalid` with no partial page, never a null title. Limit: a row
+  that a `status` filter excludes is not checked by that read, so tampering
+  could hide a PR from a filtered list, but never release one; `mc audit
+  verify` finds it.
+- `x-mc-error-codes`: `unauthenticated`, `insufficient_scope`,
+  `invalid_parameter`, `invalid_cursor`, `chain_invalid`, `internal`.
 - **Cursor format:** opaque `base64url_nopad("prs.v1." + <decimal opened_seq>)`.
   Keyset: `opened_seq < cursor`. Strict parse requires canonical base64url,
   exact prefix, decimal with no leading zeros, and range 1..2^63-1; anything
@@ -1200,7 +1228,7 @@ paths.
   passes, reasons:[{check_id, verdict: pass|deny|grey|error, weight}],
   pending_checks:[string], requires_person, release:{allowed,
   required_approvals, initiator_rule: initiators_allowed|initiators_excluded,
-  approve_url?}, summary}`. With `detail=true` the response also carries
+  approve_url?}, viewer?, summary}`. With `detail=true` the response also carries
   `findings:[PRContentFinding]` and `findings_truncated` (the verified latest
   decision's decoded path-rule findings, capped at 200); without detail both
   fields are omitted.
@@ -1208,21 +1236,51 @@ paths.
   `decision.opened` fact and decision id; the decision's policy is loaded by
   hash and the snapshot at its `snapshot_seq`; verified `verdict.recorded` and
   `release.recorded` facts are recomputed through `changeclass` and
-  `engine.Decide`; the latest policy hash and snapshot determine whether the
-  decision is current. `reasons` lists each present policy check's effective
+  `engine.Decide`. A recorded decision must match a recomputation from the
+  snapshot, verdicts and releases the log held when it was recorded; any
+  difference is `chain_invalid`. What `decision.combine` would record now is
+  computed by the function combine itself uses (`release.DecideLatest`), from
+  the latest policy, snapshot, verdicts and releases; it decides whether the
+  decision is current and can be released. `reasons` lists each present policy check's effective
   verdict and class weight; `pending_checks` lists checks with no verdict.
-  `requires_person` is true when the decision is valid, complete, releasable
-  and not passing; `release.allowed` additionally requires the decision to be
-  current (latest policy hash and snapshot head/base/base_ref match) and
-  recorded, so a stale or retargeted decision cannot be released. `approve_url` is the sanitized
-  `/release-requests/{id}` path only when a current open release request
-  exists for the decision. `summary` is static text built from outcome,
+  `requires_person` is true when the decision is recorded, valid, complete,
+  releasable and not passing; `release.allowed` additionally requires the
+  decision to be current (latest policy hash and snapshot head/base/base_ref
+  match) and still releasable and not passing on the latest snapshot, so a
+  stale or retargeted decision cannot be released. `approve_url` is the
+  sanitized `/release-requests/{id}` path only when `release.allowed` is true
+  and an open release request exists for the decision. While the decision is
+  `deciding`, `passes` is true only if combine would record a pass now. `summary` is static text built from outcome,
   weights/thresholds, the release rule and counts, plus verified release facts
   (person id(s) and signing time) when the decision was released; it never
   echoes untrusted PR titles/bodies, prompts or event prose. A released
   held/pending decision keeps its held/pending `outcome`, reports `passes:
   true`, `requires_person: false`, `release.allowed: false` and a `summary`
-  starting `Released:` (even when a newer policy makes it stale).
+  starting `Released:`. Once `decision.recorded` passes, that holds after the
+  release request expires, when a newer policy makes the decision stale and
+  when a later snapshot changes who worked on the PR: the recorded release is
+  verified as of its newest `release.recorded` time. Between the last approval
+  and `decision.combine`, it holds only while combine would record the pass.
+  If the policy or snapshot changes first so that the approval no longer
+  counts, or the request expires first, the PR gets the normal held or stale
+  view instead.
+- `viewer` tells a signed-in person whether they could sign a release now. It
+  is a hint: `approveReleaseRequest` runs the same checks through the same
+  code and still decides. It is **omitted, never null**, for bearer tokens
+  (so also over MCP), when `release.allowed` is false, and when approval
+  would refuse for a reason not in the table. It always answers for the
+  session's own person, considers all of their unrevoked keys, and never
+  reports a refusal caused by someone else. The first match wins:
+
+  | `viewer` | When | Approving |
+  | --- | --- | --- |
+  | `already_signed` | they have a verified approval on the current open request | same key `409 conflict`; another of their keys `200`, but they still count once, or `403` if approval now refuses them, for example because they have since counted as having worked on the PR |
+  | `authors_unknown` | the policy excludes people who worked on the PR and the gate cannot list them all | `403` for everyone |
+  | `not_on_release_list` | they are not in `release.approvers` | `403` |
+  | `worked_on_pr` | they worked on the PR and the policy excludes that | `403` |
+  | `can_sign` | at least one of their keys would be accepted | `200` with that key |
+  | `key_waiting` | no key works yet and at least one only has to wait for `usable_after` | `403` until then |
+  | `key_type_refused` | the policy refuses every key they have (synced passkey or authenticator model) | `403` |
 - `x-mc-error-codes`: `unauthenticated`, `insufficient_scope`,
   `invalid_parameter`, `not_found`, `chain_invalid`, `internal`.
 
