@@ -21,6 +21,7 @@ func worldConfig(opts Options, secrets *demo.SecretSet) demo.WorldConfig {
 		Users: []demo.WorldUser{
 			{Login: OwnerLogin, Role: "owner"},
 			{Login: AuthorLogin, Role: "write"},
+			{Login: SecondReviewerLogin, Role: "write"},
 		},
 	}
 }
@@ -34,9 +35,7 @@ func (r *runner) setupWorld(ctx context.Context) (*demo.World, error) {
 	if err != nil {
 		return nil, err
 	}
-	baseSHA, err := bobGit.Push(ctx, Org, Repo, "main", map[string]string{
-		pr2Path: "Merge Checkers playground repository\n",
-	}, "initial commit")
+	baseSHA, err := bobGit.Push(ctx, Org, Repo, "main", StorefrontBaseFiles(), "initial commit")
 	if err != nil {
 		return nil, err
 	}

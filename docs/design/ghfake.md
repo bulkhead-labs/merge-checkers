@@ -185,10 +185,10 @@ disk.
 - **Ships to users:** `mc demo` runs the whole gate against ghfake, so anyone
   with a Linux checkout, Go and git can try it in two minutes with no GitHub App (see
   [`mc demo`](playground.md#mc-demo)). `mc play` (see
-  [`mc play`](playground.md#mc-play)) seeds a local `local/app` ghfake world through the
-  control API and real git pushes so the embedded React UI can be clicked
-  through end to end in a browser with a real passkey or the Chromium virtual
-  authenticator.
+  [`mc play`](playground.md#mc-play)) seeds a local `acme/storefront` ghfake world
+  through the control API and real git pushes so the embedded React UI can be
+  clicked through end to end in a browser with a real passkey or the Chromium
+  virtual authenticator.
 - Merges use the system `git` rather than a Go library, so diffs and pushes match real git. It needs git 2.40 or later for `merge-tree --write-tree --merge-base`.
 - Rebase merges refuse a head that is not linear.
 - ghfake refuses a ruleset rule it can't enforce instead of ignoring it.

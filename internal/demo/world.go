@@ -453,6 +453,43 @@ func (c *PersonClient) CreatePR(ctx context.Context, owner, repo, title, head, b
 	return out.Number, nil
 }
 
+// PRInfo is one pull request's merge state from GET /pulls/{number}.
+type PRInfo struct {
+	Number         int
+	Title          string
+	Merged         bool
+	MergeCommitSHA string
+	State          string
+}
+
+// GetPR reads one pull request's merged state and merge commit sha.
+func (c *PersonClient) GetPR(ctx context.Context, owner, repo string, number int) (PRInfo, error) {
+	status, data, err := c.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/%s/pulls/%d", owner, repo, number), nil)
+	if err != nil {
+		return PRInfo{}, fmt.Errorf("get PR #%d: %w", number, err)
+	}
+	if status != http.StatusOK {
+		return PRInfo{}, fmt.Errorf("get PR #%d: HTTP %d: %s", number, status, strings.TrimSpace(string(data)))
+	}
+	var out struct {
+		Number         int    `json:"number"`
+		Title          string `json:"title"`
+		Merged         bool   `json:"merged"`
+		MergeCommitSHA string `json:"merge_commit_sha"`
+		State          string `json:"state"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil {
+		return PRInfo{}, fmt.Errorf("get PR #%d: invalid response: %s", number, strings.TrimSpace(string(data)))
+	}
+	return PRInfo{
+		Number:         out.Number,
+		Title:          out.Title,
+		Merged:         out.Merged,
+		MergeCommitSHA: out.MergeCommitSHA,
+		State:          out.State,
+	}, nil
+}
+
 // MergePR attempts a merge and returns the HTTP status, the merge commit sha
 // on success and the response body.
 func (c *PersonClient) MergePR(ctx context.Context, owner, repo string, number int) (int, string, string, error) {

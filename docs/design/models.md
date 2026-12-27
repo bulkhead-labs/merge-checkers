@@ -85,8 +85,11 @@ Nothing runs the probe automatically or checks the policy against it.
   provides strict `fakemodel-script-v1` OpenAI-compatible and minimal
   Anthropic handlers with scripted verdicts, think/reasoning, broken/invalid
   JSON, refusals, HTTP faults, delays, timeouts, oversized bodies, probe
-  tier-support flags, queue exhaustion and redacted request capture, loopback
-  tests only. `internal/models` reads no environment variables.
+  tier-support flags, queue exhaustion, an optional ordered `match` list
+  (`contains` in the decoded system or user text answers with that entry and
+  does not use a queue entry; first match wins; dev fake model only) and
+  redacted request capture, loopback tests only. `internal/models` reads no
+  environment variables.
 - **Policy, first check, runner and caps:** `omitempty` policy fields `Policy.Models` (`ModelEndpoint` with
   provider, model id, HTTPS/loopback base URL, key name, price, limits and
   capability profile), `Check.Kind` (`rule`/`llm`) and `Check.LLM` (prompt,

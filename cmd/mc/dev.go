@@ -53,7 +53,7 @@ func runDev(args []string, stdout, stderr io.Writer) int {
 		ProvisionServe:  provisionDevAppSecret,
 		ProvisionWorker: provisionDevWorkerSecret,
 		AfterServe:      afterServeReady,
-		Bootstrap:       provisionDevBootstrap,
+		Bootstrap:       devBootstrap("local"),
 		ModelScript:     *modelScript,
 		Executable:      "",
 	}

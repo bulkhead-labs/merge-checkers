@@ -27,6 +27,17 @@ type Script struct {
 	Default   *ResponseSpec  `json:"default"`
 	Queue     []ResponseSpec `json:"queue,omitempty"`
 	Exhausted string         `json:"exhausted,omitempty"`
+	Match     []MatchSpec    `json:"match,omitempty"`
+}
+
+// MatchSpec is one scripted match entry: when any decoded system or user
+// message text contains Contains, Response is served instead of the queue or
+// default without using up a queue entry. Contains is compared with the
+// decoded text; model requests carry the PR diff as JSON inside the message,
+// so quotes, backslashes, tabs and newlines in the diff are escaped there.
+type MatchSpec struct {
+	Contains string       `json:"contains"`
+	Response ResponseSpec `json:"response"`
 }
 
 // UsageSpec is the scripted token usage. Both counts are required when the
@@ -117,6 +128,9 @@ func normalizeScript(s Script) (Script, error) {
 	if len(s.Queue) > 1000 {
 		return Script{}, fmt.Errorf("queue has too many entries")
 	}
+	if len(s.Match) > 100 {
+		return Script{}, fmt.Errorf("match has too many entries")
+	}
 	def, err := normalizeSpec(*s.Default)
 	if err != nil {
 		return Script{}, fmt.Errorf("default: %w", err)
@@ -129,6 +143,29 @@ func normalizeScript(s Script) (Script, error) {
 			return Script{}, fmt.Errorf("queue[%d]: %w", i, err)
 		}
 		out.Queue = append(out.Queue, sp)
+	}
+	if len(s.Match) > 0 {
+		out.Match = make([]MatchSpec, 0, len(s.Match))
+		for i := range s.Match {
+			m := s.Match[i]
+			if m.Contains == "" {
+				return Script{}, fmt.Errorf("match[%d]: contains is required", i)
+			}
+			if len(m.Contains) > 4096 {
+				return Script{}, fmt.Errorf("match[%d]: contains is too long", i)
+			}
+			if strings.ContainsRune(m.Contains, 0) {
+				return Script{}, fmt.Errorf("match[%d]: contains must not contain NUL", i)
+			}
+			if !utf8.ValidString(m.Contains) {
+				return Script{}, fmt.Errorf("match[%d]: contains must be valid UTF-8", i)
+			}
+			sp, err := normalizeSpec(m.Response)
+			if err != nil {
+				return Script{}, fmt.Errorf("match[%d].response: %w", i, err)
+			}
+			out.Match = append(out.Match, MatchSpec{Contains: m.Contains, Response: sp})
+		}
 	}
 	return out, nil
 }

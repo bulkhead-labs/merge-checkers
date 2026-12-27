@@ -202,7 +202,7 @@ func TestS_123_4_PlayBoundariesDocsAndMake(t *testing.T) {
 		"Linux", "git` 2.40", "Node 26.15.1",
 		"UI is not built; run make play (or make build)",
 		"http://localhost:<port>", "127.0.0.1",
-		"org `local`", "`alice` (owner)", "`bob` (write)", "`local/app`",
+		"org `acme`", "`alice` (owner)", "`bob` (write)", "`carol` (write)", "`acme/storefront`",
 		"ruleset", "bootstrap invite", "15",
 		"ci-workflow-edits", "first-check", "production prompt", "fake model",
 		"play-model-script.json", "not a real model",
