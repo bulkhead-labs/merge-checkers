@@ -63,8 +63,8 @@ func Render(o Output) string {
 		fmt.Fprintln(&b, "Setup link (fills in the code; the code stays in the fragment and is removed from the address bar):")
 		fmt.Fprintf(&b, "  %s\n", o.InviteURL)
 	} else {
-		fmt.Fprintln(&b, "No new setup code or invite URL was issued: this gate is already initialized on this stack.")
-		fmt.Fprintln(&b, "Use the setup code printed on the first start, or reset the playground with a stopped stack:")
+		fmt.Fprintln(&b, "No new setup code or invite URL was issued: this gate already has a key on this stack.")
+		fmt.Fprintf(&b, "Sign in at %s with an existing key, or reset the playground with a stopped stack:\n", o.AppOrigin)
 		fmt.Fprintf(&b, "  mc play --name %s --fresh\n", name)
 	}
 	fmt.Fprintln(&b)

@@ -408,7 +408,7 @@ func (r *runner) stageEnrollAndPropose(ctx context.Context) error {
 	if r.opts.InviteURL != "" {
 		r.n.Line("Waiting for alice to enroll with the one-time setup link...")
 	} else {
-		r.n.Line("Waiting for alice to enroll (no new setup code was issued; use the one printed on the first start, or run mc play --name %s --fresh).", r.stackName())
+		r.n.Line("Waiting for alice to enroll (no new setup code was issued; sign in at %s with an existing key, or run mc play --name %s --fresh).", r.appOrigin, r.stackName())
 	}
 	evs, err := waitEvents(ctx, r.stream, r.opts.HumanTimeout, "alice enrollment", func(evs []apigen.EventRecord) (bool, error) {
 		if _, ok := enrolledPersonID(evs); !ok {

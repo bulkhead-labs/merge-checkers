@@ -379,12 +379,18 @@ and leaves the tables empty after rollback.
   `SHA-256(normalized code)`: 20 characters in five groups of four from the
   look-alike-free alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ` (100 random
   bits), typed case/space/dash-insensitively, 15-minute expiry, single use and
-  bound to the approved GitHub login (and linked GitHub id once linked). Before
-  any credential exists, rerunning bootstrap closes earlier open bootstrap
-  rows (setting `consumed_at` under the org lock, no event) and issues a new
-  code; it allows changing the approved login until the person links, requires
-  a matching linked login afterwards, refuses a different org/RP/origin and
-  refuses once any credential has ever existed including revoked ones. The
+  bound to the approved GitHub login (and linked GitHub id once linked).
+  Bootstrap takes a gate-wide transaction advisory lock before checking
+  configured gate orgs under the per-org event-head lock: before any write it
+  refuses a different org (including a case- or whitespace-only variant,
+  compared normalized, naming both orgs) and any gate that already has another
+  configured `gate.rp_configured` org, so a second org can never break sign-in.
+  Before any credential exists, rerunning bootstrap closes earlier open
+  bootstrap rows (setting `consumed_at` under the org lock, no event) and
+  issues a new code; it allows changing the approved login until the person
+  links, requires a matching linked login afterwards, refuses a different
+  org/RP/origin and refuses once any credential has ever existed including
+  revoked ones. The
   link is `<origin>/create-organization#code=XXXX-XXXX-XXXX-XXXX-XXXX`; the
   code stays in the fragment and is never logged or written to events/state.
   No new event type is added for setup codes.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -78,6 +79,22 @@ func Bootstrap(ctx context.Context, pool *pgxpool.Pool, opts BootstrapOptions) (
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 
+	// One gate covers one org. Serialize bootstrap attempts across all orgs
+	// before checking configured relying parties so two first runs with
+	// different orgs cannot both observe an empty gate and write two orgs
+	// (which would break sign-in for everyone). mc_lock_head is per org.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('mc_gate_bootstrap', 0))`); err != nil {
+		return BootstrapResult{}, fmt.Errorf("enroll: lock gate bootstrap: %w", err)
+	}
+	q := queries.New(tx)
+	configuredOrgs, err := q.ListGateRPOrgs(ctx)
+	if err != nil {
+		return BootstrapResult{}, fmt.Errorf("enroll: list configured orgs: %w", err)
+	}
+	if err := checkConfiguredOrg(configuredOrgs, opts.Org); err != nil {
+		return BootstrapResult{}, err
+	}
+
 	var headSeq int64
 	var headHash []byte
 	var writer string
@@ -85,7 +102,6 @@ func Bootstrap(ctx context.Context, pool *pgxpool.Pool, opts BootstrapOptions) (
 		Scan(&headSeq, &headHash, &writer); err != nil {
 		return BootstrapResult{}, fmt.Errorf("enroll: lock head: %w", err)
 	}
-	q := queries.New(tx)
 	hasPeopleOrCreds, err := q.OrgHasPeopleOrCredentials(ctx, opts.Org)
 	if err != nil {
 		return BootstrapResult{}, fmt.Errorf("enroll: check existing people: %w", err)
@@ -172,14 +188,6 @@ func Bootstrap(ctx context.Context, pool *pgxpool.Pool, opts BootstrapOptions) (
 			}
 			approvedLogin = record.Link.GitHubLogin
 		}
-		// Close any earlier open setup code for this org. No event is
-		// written when issuing a replacement setup code.
-		if err := q.CloseOpenBootstrapInvites(ctx, queries.CloseOpenBootstrapInvitesParams{
-			OrgID:      opts.Org,
-			ConsumedAt: pgtype.Timestamptz{Time: at, Valid: true},
-		}); err != nil {
-			return BootstrapResult{}, fmt.Errorf("enroll: close open setup codes: %w", err)
-		}
 	}
 
 	// A fresh or RP-only install adds the first admin person.
@@ -199,6 +207,15 @@ func Bootstrap(ctx context.Context, pool *pgxpool.Pool, opts BootstrapOptions) (
 			return BootstrapResult{}, fmt.Errorf("enroll: add bootstrap person: %w", err)
 		}
 		personID = pid
+	}
+
+	// Close any earlier open setup code for this org before issuing a new
+	// one. No event is written when issuing a replacement setup code.
+	if err := q.CloseOpenBootstrapInvites(ctx, queries.CloseOpenBootstrapInvitesParams{
+		OrgID:      opts.Org,
+		ConsumedAt: pgtype.Timestamptz{Time: at, Valid: true},
+	}); err != nil {
+		return BootstrapResult{}, fmt.Errorf("enroll: close open setup codes: %w", err)
 	}
 
 	code, err := GenerateSetupCode()
@@ -233,4 +250,35 @@ func Bootstrap(ctx context.Context, pool *pgxpool.Pool, opts BootstrapOptions) (
 		PersonID:  personID,
 		ExpiresAt: expiresAt.UTC(),
 	}, nil
+}
+
+// normalizeOrgSlug normalizes an org id for case/whitespace comparison. Org
+// ids are URLs and GitHub logins, so a case-only variant is never a distinct
+// gate; bootstrap refuses it instead of writing a second configured org.
+func normalizeOrgSlug(org string) string {
+	return strings.ToLower(strings.TrimSpace(org))
+}
+
+// checkConfiguredOrg refuses a bootstrap for any org other than the one
+// already configured for this gate. Before the first run configuredOrgs is
+// empty and any org may claim the gate. A case or whitespace variant of the
+// configured org is refused too: accepting it as a new org id would create a
+// second gate.rp row and break sign-in.
+func checkConfiguredOrg(configuredOrgs []string, requested string) error {
+	if len(configuredOrgs) == 0 {
+		return nil
+	}
+	configured := configuredOrgs[0]
+	for _, org := range configuredOrgs {
+		if org != requested {
+			if normalizeOrgSlug(org) == normalizeOrgSlug(requested) {
+				return fmt.Errorf("%w: gate is configured for org %q, which differs from --org %q only by case or surrounding spaces", ErrBootstrapConflict, org, requested)
+			}
+			return fmt.Errorf("%w: gate is configured for org %q, not %q", ErrBootstrapConflict, org, requested)
+		}
+	}
+	if len(configuredOrgs) > 1 {
+		return fmt.Errorf("%w: gate already has %d configured orgs (including %q); expected exactly one", ErrBootstrapConflict, len(configuredOrgs), configured)
+	}
+	return nil
 }

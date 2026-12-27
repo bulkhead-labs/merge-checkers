@@ -218,6 +218,38 @@ func (w *enrollWorld) proofForURL(t *testing.T, inviteURL string) string {
 	return w.proofForToken(t, inviteToken(t, inviteURL))
 }
 
+// registerInputForInvite redeems the invite and builds a registration input
+// without finishing it, so tests can race several finishes for one setup code.
+func (w *enrollWorld) registerInputForInvite(inviteURL string, auth *webauthntest.Authenticator) enroll.RegisterInput {
+	w.t.Helper()
+	token := inviteToken(w.t, inviteURL)
+	proof := w.proofForToken(w.t, token)
+	redeem, err := w.svc.Redeem(w.ctx, token, proof)
+	if err != nil {
+		w.t.Fatalf("Redeem: %v", err)
+	}
+	challenge, err := base64.RawURLEncoding.DecodeString(redeem.Options.Challenge)
+	if err != nil {
+		w.t.Fatalf("decode challenge: %v", err)
+	}
+	userHandle, err := base64.RawURLEncoding.DecodeString(redeem.Options.UserId)
+	if err != nil {
+		w.t.Fatalf("decode user id: %v", err)
+	}
+	reg, err := auth.MakeCredential(redeem.Options.RpId, w.origin, challenge, userHandle)
+	if err != nil {
+		w.t.Fatalf("MakeCredential: %v", err)
+	}
+	return enroll.RegisterInput{
+		InviteToken:       token,
+		ChallengeID:       redeem.ChallengeId,
+		CredentialID:      base64.RawURLEncoding.EncodeToString(reg.CredentialID),
+		ClientDataJSON:    base64.RawURLEncoding.EncodeToString(reg.ClientDataJSON),
+		AttestationObject: base64.RawURLEncoding.EncodeToString(reg.AttestationObject),
+		ProofCookie:       proof,
+	}
+}
+
 func (w *enrollWorld) registerKey(inviteURL string, auth *webauthntest.Authenticator) (apigen.EnrollRegisterResponse, error) {
 	w.t.Helper()
 	token := inviteToken(w.t, inviteURL)

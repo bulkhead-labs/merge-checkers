@@ -112,6 +112,53 @@ func TestS_54_1_InitKeysCLIIdempotenceHashAndRefusals(t *testing.T) {
 		t.Errorf("gate_rp = %q %q", rpID, origin)
 	}
 
+	// Another org and a case-only variant are refused with a mismatch error,
+	// write nothing and leave the first org's code open.
+	var eventsBefore, gateBefore, invitesBefore, openBefore int
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.events`).Scan(&eventsBefore); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.gate_rp`).Scan(&gateBefore); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.enroll_invites`).Scan(&invitesBefore); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.enroll_invites WHERE consumed_at IS NULL`).Scan(&openBefore); err != nil {
+		t.Fatal(err)
+	}
+	for _, wrongOrg := range []string{"globex", "Acme"} {
+		code, out, errOut := runInitCLI("keys",
+			"--org", wrongOrg, "--github-login", "alice",
+			"--rp-id", "gate.example.com", "--origin", "https://gate.example.com", "--dsn", appDSN)
+		if code != 1 {
+			t.Fatalf("mc init keys --org %s exit = %d stdout=%q stderr=%q, want 1", wrongOrg, code, out, errOut)
+		}
+		if out != "" {
+			t.Errorf("mc init keys --org %s stdout = %q, want empty", wrongOrg, out)
+		}
+		if !strings.Contains(errOut, "acme") || !strings.Contains(errOut, wrongOrg) {
+			t.Errorf("mc init keys --org %s stderr = %q, want configured org and mismatch named", wrongOrg, errOut)
+		}
+		var eventsAfter, gateAfter, invitesAfter, openAfter int
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.events`).Scan(&eventsAfter); err != nil {
+			t.Fatal(err)
+		}
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.gate_rp`).Scan(&gateAfter); err != nil {
+			t.Fatal(err)
+		}
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.enroll_invites`).Scan(&invitesAfter); err != nil {
+			t.Fatal(err)
+		}
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.enroll_invites WHERE consumed_at IS NULL`).Scan(&openAfter); err != nil {
+			t.Fatal(err)
+		}
+		if eventsAfter != eventsBefore || gateAfter != gateBefore || invitesAfter != invitesBefore || openAfter != openBefore {
+			t.Errorf("mc init keys --org %s changed state: events %d->%d gate_rp %d->%d invites %d->%d open %d->%d",
+				wrongOrg, eventsBefore, eventsAfter, gateBefore, gateAfter, invitesBefore, invitesAfter, openBefore, openAfter)
+		}
+	}
+
 	// A second run before the first key issues a new code, closes the old one
 	// and appends no events.
 	code2, out2, err2 := runInitCLI("keys",

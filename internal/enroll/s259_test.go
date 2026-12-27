@@ -8,6 +8,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -549,4 +550,373 @@ func TestS_259_7_FirstPolicyDelayAndLaterKeyWaitChoices(t *testing.T) {
 	if !fourthReg.Credential.UsableAfter.Equal(time.Unix(w.clock.Now().Unix()+86400, 0).UTC()) {
 		t.Errorf("explicit 24h usable_after = %v, want +24h", fourthReg.Credential.UsableAfter)
 	}
+}
+
+func TestS_259_2_CrossOrgBootstrapRefusedAndLeavesFirstCodeWorking(t *testing.T) {
+	w := newEnrollWorld(t)
+	res := w.bootstrap()
+	firstCode := inviteToken(t, res.InviteURL)
+	totalEvents := func() int {
+		t.Helper()
+		var n int
+		if err := w.admin.QueryRow(w.ctx, `SELECT count(*) FROM public.events`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	totalRows := func(table string) int {
+		t.Helper()
+		var n int
+		if err := w.admin.QueryRow(w.ctx, `SELECT count(*) FROM public.`+table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	assertRefused := func(stage, org string) {
+		t.Helper()
+		beforeEvents := totalEvents()
+		beforeGate := totalRows("gate_rp")
+		beforePersons := totalRows("persons")
+		beforeInvites := totalRows("enroll_invites")
+		_, err := enroll.Bootstrap(w.ctx, w.app, enroll.BootstrapOptions{
+			Org: org, GitHubLogin: testLogin, RPID: w.rpID, Origin: w.origin, Now: w.clock.Now,
+		})
+		if !errors.Is(err, enroll.ErrBootstrapConflict) {
+			t.Fatalf("%s: Bootstrap(%q) = %v, want ErrBootstrapConflict", stage, org, err)
+		}
+		if !strings.Contains(err.Error(), testOrg) || !strings.Contains(err.Error(), org) {
+			t.Errorf("%s: error %q does not name configured org %q and requested org %q", stage, err, testOrg, org)
+		}
+		if got := totalEvents(); got != beforeEvents {
+			t.Errorf("%s: events = %d, want unchanged %d", stage, got, beforeEvents)
+		}
+		if got := totalRows("gate_rp"); got != beforeGate {
+			t.Errorf("%s: gate_rp rows = %d, want unchanged %d", stage, got, beforeGate)
+		}
+		if got := totalRows("persons"); got != beforePersons {
+			t.Errorf("%s: persons rows = %d, want unchanged %d", stage, got, beforePersons)
+		}
+		if got := totalRows("enroll_invites"); got != beforeInvites {
+			t.Errorf("%s: enroll_invites rows = %d, want unchanged %d", stage, got, beforeInvites)
+		}
+	}
+
+	// Before the first key, another org and a case-only variant are refused
+	// and the first org's code stays open and usable.
+	assertRefused("before first key, other org", "globex")
+	assertRefused("before first key, case variant", "Acme")
+	if _, err := w.svc.BeginGitHubLink(w.ctx, firstCode); err != nil {
+		t.Fatalf("first setup code after refused cross-org bootstrap: %v", err)
+	}
+	if _, err := w.linkPerson(res.InviteURL, testLogin); err != nil {
+		t.Fatalf("linkPerson: %v", err)
+	}
+	if _, err := w.registerKey(res.InviteURL, newAuthenticator(t, false)); err != nil {
+		t.Fatalf("registerKey: %v", err)
+	}
+
+	// After the first key the same attempts are still refused, append nothing
+	// and do not reopen setup or add another relying-party org.
+	assertRefused("after first key, other org", "globex")
+	assertRefused("after first key, case variant", "Acme")
+	if required, err := w.svc.SetupRequired(w.ctx); err != nil || required {
+		t.Errorf("SetupRequired after first key = %v, %v; want false", required, err)
+	}
+	var gateOrgs []string
+	rows, err := w.admin.Query(w.ctx, `SELECT org_id FROM public.gate_rp ORDER BY org_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var org string
+		if err := rows.Scan(&org); err != nil {
+			t.Fatal(err)
+		}
+		gateOrgs = append(gateOrgs, org)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(gateOrgs) != 1 || gateOrgs[0] != testOrg {
+		t.Errorf("configured gate orgs = %v, want [%s]", gateOrgs, testOrg)
+	}
+	if got := countEvents(t, w.admin, w.ctx, testOrg, facts.TypeCredentialEnrolled); got != 1 {
+		t.Errorf("credential.enrolled events = %d, want 1", got)
+	}
+}
+
+func TestS_259_2_ConcurrentFirstRunsDifferentOrgsOnlyOneWins(t *testing.T) {
+	w := newEnrollWorld(t)
+	// Hold the per-org event-head lock for acme so its bootstrap waits after
+	// taking the gate-wide bootstrap lock; the other org must then wait behind
+	// it instead of reading an empty gate and writing a second org.
+	blockTx, err := w.admin.Begin(w.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = blockTx.Rollback(context.Background()) }()
+	var seq int64
+	var hash []byte
+	var writer string
+	if err := blockTx.QueryRow(w.ctx, `SELECT seq, hash, writer FROM public.mc_lock_head($1::text)`, testOrg).
+		Scan(&seq, &hash, &writer); err != nil {
+		t.Fatalf("hold org lock: %v", err)
+	}
+
+	type outcome struct {
+		org string
+		res enroll.BootstrapResult
+		err error
+	}
+	acmeCh := make(chan outcome, 1)
+	go func() {
+		res, err := enroll.Bootstrap(w.ctx, w.app, enroll.BootstrapOptions{
+			Org: testOrg, GitHubLogin: testLogin, RPID: w.rpID, Origin: w.origin, Now: w.clock.Now,
+		})
+		acmeCh <- outcome{org: testOrg, res: res, err: err}
+	}()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		var n int
+		if err := w.admin.QueryRow(w.ctx, `
+			SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND state = 'active' AND wait_event_type = 'Lock'
+			  AND query ILIKE '%mc_lock_head%'`).Scan(&n); err != nil {
+			t.Fatalf("query lock waiters: %v", err)
+		}
+		if n >= 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for first bootstrap to block on the org lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	globexCh := make(chan outcome, 1)
+	go func() {
+		res, err := enroll.Bootstrap(w.ctx, w.app, enroll.BootstrapOptions{
+			Org: "globex", GitHubLogin: testLogin, RPID: w.rpID, Origin: w.origin, Now: w.clock.Now,
+		})
+		globexCh <- outcome{org: "globex", res: res, err: err}
+	}()
+	// Give the second first run time to reach the gate-wide lock before the
+	// held org lock is released.
+	time.Sleep(100 * time.Millisecond)
+	if err := blockTx.Commit(w.ctx); err != nil {
+		t.Fatalf("release org lock: %v", err)
+	}
+
+	var acme, globex outcome
+	select {
+	case acme = <-acmeCh:
+	case <-time.After(15 * time.Second):
+		t.Fatal("acme bootstrap did not finish")
+	}
+	select {
+	case globex = <-globexCh:
+	case <-time.After(15 * time.Second):
+		t.Fatal("globex bootstrap did not finish")
+	}
+	if acme.err != nil {
+		t.Fatalf("acme first run = %v, want success", acme.err)
+	}
+	if !errors.Is(globex.err, enroll.ErrBootstrapConflict) {
+		t.Fatalf("globex concurrent first run = %v, want ErrBootstrapConflict", globex.err)
+	}
+
+	var gateCount, otherEvents, otherPersons, otherInvites int
+	if err := w.admin.QueryRow(w.ctx, `SELECT count(*) FROM public.gate_rp`).Scan(&gateCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.admin.QueryRow(w.ctx, `SELECT count(*) FROM public.gate_rp WHERE org_id <> $1`, testOrg).Scan(&otherEvents); err != nil {
+		t.Fatal(err)
+	}
+	if gateCount != 1 || otherEvents != 0 {
+		t.Errorf("gate_rp rows = %d, other orgs = %d; want one org", gateCount, otherEvents)
+	}
+	if err := w.admin.QueryRow(w.ctx, `SELECT count(*) FROM public.events WHERE org_id <> $1`, testOrg).Scan(&otherEvents); err != nil {
+		t.Fatal(err)
+	}
+	if otherEvents != 0 {
+		t.Errorf("events for other orgs = %d, want 0", otherEvents)
+	}
+	if err := w.admin.QueryRow(w.ctx, `SELECT count(*) FROM public.persons WHERE org_id <> $1`, testOrg).Scan(&otherPersons); err != nil {
+		t.Fatal(err)
+	}
+	if otherPersons != 0 {
+		t.Errorf("persons for other orgs = %d, want 0", otherPersons)
+	}
+	if err := w.admin.QueryRow(w.ctx, `SELECT count(*) FROM public.enroll_invites WHERE org_id <> $1`, testOrg).Scan(&otherInvites); err != nil {
+		t.Fatal(err)
+	}
+	if otherInvites != 0 {
+		t.Errorf("invites for other orgs = %d, want 0", otherInvites)
+	}
+	if _, err := w.svc.BeginGitHubLink(w.ctx, inviteToken(t, acme.res.InviteURL)); err != nil {
+		t.Fatalf("winning setup code does not work: %v", err)
+	}
+}
+
+func TestS_259_5_ConcurrentSetupCodeFinishesAndRerunsEnrollOneKey(t *testing.T) {
+	t.Run("simultaneous finishes", func(t *testing.T) {
+		for round := 0; round < 3; round++ {
+			w := newEnrollWorld(t)
+			res := w.bootstrap()
+			if _, err := w.linkPerson(res.InviteURL, testLogin); err != nil {
+				t.Fatalf("round %d linkPerson: %v", round, err)
+			}
+			const finishes = 6
+			inputs := make([]enroll.RegisterInput, finishes)
+			for i := range inputs {
+				inputs[i] = w.registerInputForInvite(res.InviteURL, newAuthenticator(t, false))
+			}
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			errs := make(chan error, finishes)
+			for _, in := range inputs {
+				wg.Add(1)
+				go func(input enroll.RegisterInput) {
+					defer wg.Done()
+					<-start
+					_, err := w.svc.FinishEnroll(w.ctx, input)
+					errs <- err
+				}(in)
+			}
+			close(start)
+			wg.Wait()
+			close(errs)
+			success := 0
+			for err := range errs {
+				if err == nil {
+					success++
+				} else if !errors.Is(err, enroll.ErrInviteUnavailable) {
+					t.Errorf("round %d failed finish = %v, want ErrInviteUnavailable", round, err)
+				}
+			}
+			if success != 1 {
+				t.Fatalf("round %d simultaneous finishes success=%d, want exactly 1", round, success)
+			}
+			if got := countEvents(t, w.admin, w.ctx, testOrg, facts.TypeCredentialEnrolled); got != 1 {
+				t.Errorf("round %d credential.enrolled events = %d, want 1", round, got)
+			}
+			if got := countEvents(t, w.admin, w.ctx, testOrg, facts.TypePolicyVersion); got != 1 {
+				t.Errorf("round %d policy.version events = %d, want 1", round, got)
+			}
+			var open int
+			if err := w.admin.QueryRow(w.ctx, `SELECT count(*) FROM public.enroll_invites WHERE org_id=$1 AND kind='bootstrap' AND consumed_at IS NULL`, testOrg).Scan(&open); err != nil {
+				t.Fatal(err)
+			}
+			if open != 0 {
+				t.Errorf("round %d open bootstrap invites = %d, want 0", round, open)
+			}
+		}
+	})
+
+	t.Run("simultaneous finishes and reruns", func(t *testing.T) {
+		for round := 0; round < 3; round++ {
+			w := newEnrollWorld(t)
+			res := w.bootstrap()
+			code1 := inviteToken(t, res.InviteURL)
+			if _, err := w.linkPerson(res.InviteURL, testLogin); err != nil {
+				t.Fatalf("round %d linkPerson: %v", round, err)
+			}
+			const finishes = 6
+			const reruns = 2
+			inputs := make([]enroll.RegisterInput, finishes)
+			for i := range inputs {
+				inputs[i] = w.registerInputForInvite(res.InviteURL, newAuthenticator(t, false))
+			}
+			type bootOutcome struct {
+				res enroll.BootstrapResult
+				err error
+			}
+			bootCh := make(chan bootOutcome, reruns)
+			errs := make(chan error, finishes)
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			for _, in := range inputs {
+				wg.Add(1)
+				go func(input enroll.RegisterInput) {
+					defer wg.Done()
+					<-start
+					_, err := w.svc.FinishEnroll(w.ctx, input)
+					errs <- err
+				}(in)
+			}
+			for i := 0; i < reruns; i++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					bres, err := enroll.Bootstrap(w.ctx, w.app, enroll.BootstrapOptions{
+						Org: testOrg, GitHubLogin: testLogin, RPID: w.rpID, Origin: w.origin,
+						Now: w.clock.Now, InviteTTL: 15 * time.Minute,
+					})
+					bootCh <- bootOutcome{res: bres, err: err}
+				}()
+			}
+			close(start)
+			wg.Wait()
+			close(errs)
+			close(bootCh)
+			success := 0
+			for err := range errs {
+				if err == nil {
+					success++
+				} else if !errors.Is(err, enroll.ErrInviteUnavailable) {
+					t.Errorf("round %d failed finish = %v, want ErrInviteUnavailable", round, err)
+				}
+			}
+			if success > 1 {
+				t.Fatalf("round %d simultaneous finishes success=%d, want at most 1", round, success)
+			}
+			rerunSuccess := 0
+			for o := range bootCh {
+				if o.err == nil {
+					rerunSuccess++
+					if o.res.InviteURL == "" {
+						t.Errorf("round %d successful rerun issued no setup link", round)
+					}
+				} else if !errors.Is(o.err, enroll.ErrBootstrapConflict) {
+					t.Errorf("round %d rerun = %v, want nil or ErrBootstrapConflict", round, o.err)
+				}
+			}
+			if success == 1 && rerunSuccess != 0 {
+				t.Fatalf("round %d finish enrolled a key but %d rerun(s) still succeeded; setup reopened", round, rerunSuccess)
+			}
+			if success == 0 && rerunSuccess != reruns {
+				t.Fatalf("round %d no finish succeeded and rerun successes = %d, want %d", round, rerunSuccess, reruns)
+			}
+			if got := countEvents(t, w.admin, w.ctx, testOrg, facts.TypeCredentialEnrolled); got != success {
+				t.Errorf("round %d credential.enrolled events = %d, want %d", round, got, success)
+			}
+			if got := countEvents(t, w.admin, w.ctx, testOrg, facts.TypePolicyVersion); got != success {
+				t.Errorf("round %d policy.version events = %d, want %d", round, got, success)
+			}
+			var open int
+			if err := w.admin.QueryRow(w.ctx, `SELECT count(*) FROM public.enroll_invites WHERE org_id=$1 AND kind='bootstrap' AND consumed_at IS NULL`, testOrg).Scan(&open); err != nil {
+				t.Fatal(err)
+			}
+			wantOpen := 1 - success
+			if open != wantOpen {
+				t.Errorf("round %d open bootstrap invites = %d, want %d", round, open, wantOpen)
+			}
+			hash1 := sha256.Sum256([]byte(code1))
+			var closedFirst int
+			if err := w.admin.QueryRow(w.ctx, `SELECT count(*) FROM public.enroll_invites WHERE org_id=$1 AND kind='bootstrap' AND token_hash=$2 AND consumed_at IS NOT NULL`, testOrg, hash1[:]).Scan(&closedFirst); err != nil {
+				t.Fatal(err)
+			}
+			if closedFirst != 1 {
+				t.Errorf("round %d first setup code was not closed/consumed", round)
+			}
+			required, err := w.svc.SetupRequired(w.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if required != (success == 0) {
+				t.Errorf("round %d SetupRequired = %v, want %v", round, required, success == 0)
+			}
+		}
+	})
 }

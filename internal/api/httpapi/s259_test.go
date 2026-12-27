@@ -2,7 +2,9 @@ package httpapi_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -12,8 +14,10 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apitest"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/httpapi"
 	"github.com/bulkhead-labs/merge-checkers/internal/enroll"
+	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/pgtest"
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
+	"github.com/bulkhead-labs/merge-checkers/internal/webauthn/webauthntest"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -256,5 +260,198 @@ func TestS_259_4_HTTPInspectEnrollInviteNoLoginIdenticalFailuresNoConsume(t *tes
 	}
 	if joinConsumed.Valid {
 		t.Error("inspect consumed the join invite")
+	}
+}
+
+func TestS_259_2_HTTPCrossOrgBootstrapRefusedKeepsSignInAndCode(t *testing.T) {
+	t.Run("before first key", func(t *testing.T) {
+		admin, app, ctx := testDB(t)
+		clock := newFakeClock(time.Now().UTC().Truncate(time.Second))
+		res, err := enroll.Bootstrap(ctx, app, enroll.BootstrapOptions{
+			Org: "acme", Actor: "init", GitHubLogin: "alice",
+			RPID: httpRPID, Origin: httpOrigin, Now: clock.Now, InviteTTL: 15 * time.Minute,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := apitest.NewServer(t, app, httpapi.Options{Now: clock.Now})
+		countEvents := func() int {
+			t.Helper()
+			var n int
+			if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.events`).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		beforeEvents := countEvents()
+		beforeInvites := 0
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.enroll_invites`).Scan(&beforeInvites); err != nil {
+			t.Fatal(err)
+		}
+		for _, wrongOrg := range []string{"globex", "Acme"} {
+			if _, err := enroll.Bootstrap(ctx, app, enroll.BootstrapOptions{
+				Org: wrongOrg, Actor: "init", GitHubLogin: "alice",
+				RPID: httpRPID, Origin: httpOrigin, Now: clock.Now, InviteTTL: 15 * time.Minute,
+			}); !errorsIsBootstrapConflict(err) {
+				t.Fatalf("Bootstrap(%q) = %v, want ErrBootstrapConflict", wrongOrg, err)
+			}
+		}
+		if got := countEvents(); got != beforeEvents {
+			t.Errorf("cross-org bootstrap attempts appended events: %d -> %d", beforeEvents, got)
+		}
+		var gateCount, invites int
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.gate_rp`).Scan(&gateCount); err != nil {
+			t.Fatal(err)
+		}
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.enroll_invites`).Scan(&invites); err != nil {
+			t.Fatal(err)
+		}
+		if gateCount != 1 || invites != beforeInvites {
+			t.Errorf("after refused cross-org attempts gate_rp=%d enroll_invites=%d, want 1 and %d", gateCount, invites, beforeInvites)
+		}
+		// Sign-in still starts and the leaked-equivalent first code still works.
+		begin := httpBeginSignIn(t, ctx, srv.URL)
+		if begin.Options.RpId != httpRPID || begin.ChallengeId == "" {
+			t.Errorf("sign-in begin after refused cross-org bootstrap = %+v", begin)
+		}
+		raw, _ := json.Marshal(map[string]string{"invite_token": res.Code})
+		resp, data := doReq(t, ctx, srv.URL, reqOpts{
+			method: http.MethodPost, path: "/v1/enroll/inspect", body: raw,
+			headers: map[string]string{"Content-Type": "application/json"},
+		})
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("inspect first setup code after refused cross-org bootstrap status=%d body=%s", resp.StatusCode, data)
+		}
+		var insp apigen.EnrollInviteInspection
+		if err := json.Unmarshal(data, &insp); err != nil {
+			t.Fatal(err)
+		}
+		if insp.Kind != apigen.CreateOrganization || insp.Org != "acme" {
+			t.Errorf("inspection after refused cross-org bootstrap = %+v", insp)
+		}
+	})
+
+	t.Run("after first key", func(t *testing.T) {
+		admin, app, ctx := testDB(t)
+		clock := newFakeClock(time.Now().UTC().Truncate(time.Second))
+		world := seedHTTPKeyWorld(t, ctx, app, "acme", httpWorldOpts{
+			GitHubLogin: "alice", GitHubID: 42, CounterStep: 1,
+		})
+		srv := apitest.NewServer(t, app, httpapi.Options{Now: clock.Now})
+		countEvents := func() int {
+			t.Helper()
+			var n int
+			if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.events`).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		beforeEvents := countEvents()
+		for _, wrongOrg := range []string{"globex", "Acme"} {
+			if _, err := enroll.Bootstrap(ctx, app, enroll.BootstrapOptions{
+				Org: wrongOrg, Actor: "init", GitHubLogin: "alice",
+				RPID: httpRPID, Origin: httpOrigin, Now: clock.Now, InviteTTL: 15 * time.Minute,
+			}); !errorsIsBootstrapConflict(err) {
+				t.Fatalf("Bootstrap(%q) after first key = %v, want ErrBootstrapConflict", wrongOrg, err)
+			}
+		}
+		if got := countEvents(); got != beforeEvents {
+			t.Errorf("cross-org bootstrap attempts after first key appended events: %d -> %d", beforeEvents, got)
+		}
+		var gateCount, invites int
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.gate_rp`).Scan(&gateCount); err != nil {
+			t.Fatal(err)
+		}
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.enroll_invites`).Scan(&invites); err != nil {
+			t.Fatal(err)
+		}
+		if gateCount != 1 || invites != 0 {
+			t.Errorf("after refused cross-org attempts gate_rp=%d enroll_invites=%d, want 1 and 0", gateCount, invites)
+		}
+		// Sign-in still begins and the existing key still signs in; setup stays closed.
+		httpBeginSignIn(t, ctx, srv.URL)
+		token, session, _ := httpSignIn(t, ctx, srv.URL, world)
+		if token == "" || session.Org != "acme" {
+			t.Errorf("sign-in after refused cross-org bootstrap token=%q session=%+v", token, session)
+		}
+		resp, data := doReq(t, ctx, srv.URL, reqOpts{method: http.MethodGet, path: "/v1/setup"})
+		if resp.StatusCode != http.StatusOK || string(bytes.TrimSpace(data)) != `{"setup_required":false}` {
+			t.Errorf("setup status after refused cross-org bootstrap = %d %s", resp.StatusCode, data)
+		}
+	})
+}
+
+func errorsIsBootstrapConflict(err error) bool {
+	return errors.Is(err, enroll.ErrBootstrapConflict)
+}
+
+func TestS_198_19_HTTPSyncedPasskeyRefusedEarlyAndInviteStillUsable(t *testing.T) {
+	w := newS61HTTPWorld(t)
+	invite := w.issueInvite("s259-http-synced")
+	proof := w.proofCookie(invite)
+	resp, data := w.post("/v1/enroll/redeem", map[string]string{"invite_token": invite}, proof)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("redeem status=%d body=%s", resp.StatusCode, data)
+	}
+	var redeem apigen.EnrollRedeemResponse
+	if err := json.Unmarshal(data, &redeem); err != nil {
+		t.Fatal(err)
+	}
+	countEvents := func(typ string) int {
+		t.Helper()
+		var n int
+		query := `SELECT count(*) FROM public.events WHERE org_id='acme'`
+		args := []any{}
+		if typ != "" {
+			query += ` AND type=$1`
+			args = append(args, typ)
+		}
+		if err := w.admin.QueryRow(w.ctx, query, args...).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	beforeEvents := countEvents("")
+	beforeEnrolled := countEvents(facts.TypeCredentialEnrolled)
+	synced, err := webauthntest.New(webauthntest.Options{UV: true, UP: true, CounterStep: 1, BackupEligible: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, data = w.post("/v1/enroll/register", w.registerBody(invite, redeem, synced), proof)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("synced register status=%d body=%s, want 403", resp.StatusCode, data)
+	}
+	if resp.Header.Get("Content-Type") != "application/problem+json" {
+		t.Errorf("synced refusal Content-Type = %q, want application/problem+json", resp.Header.Get("Content-Type"))
+	}
+	const syncedMessage = "This key is a synced passkey, and the current policy doesn't allow synced passkeys. Use a hardware or device-bound key, or ask an admin to allow synced passkeys."
+	var problem apigen.Problem
+	if err := json.Unmarshal(data, &problem); err != nil {
+		t.Fatalf("decode synced problem: %v body=%s", err, data)
+	}
+	if problem.Code != apigen.ProblemCodeForbidden || problem.Detail == nil || *problem.Detail != syncedMessage {
+		t.Errorf("synced refusal problem = %+v detail=%v, want forbidden with fixed message", problem, problem.Detail)
+	}
+	if got := countEvents(""); got != beforeEvents {
+		t.Errorf("synced refusal appended events: %d -> %d", beforeEvents, got)
+	}
+	tokenHash := sha256.Sum256([]byte(invite))
+	var inviteConsumed, challengeConsumed bool
+	if err := w.admin.QueryRow(w.ctx, `SELECT consumed_at IS NOT NULL FROM public.enroll_invites WHERE org_id='acme' AND token_hash=$1`, tokenHash[:]).Scan(&inviteConsumed); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.admin.QueryRow(w.ctx, `SELECT consumed_at IS NOT NULL FROM public.enroll_challenges WHERE org_id='acme' AND challenge_id=$1`, redeem.ChallengeId).Scan(&challengeConsumed); err != nil {
+		t.Fatal(err)
+	}
+	if inviteConsumed || challengeConsumed {
+		t.Errorf("synced refusal consumed invite=%v challenge=%v, want both unconsumed", inviteConsumed, challengeConsumed)
+	}
+	// The same challenge and invite still work with a hardware key.
+	resp, data = w.post("/v1/enroll/register", w.registerBody(invite, redeem, w.directAuth()), proof)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("hardware retry status=%d body=%s, want 201", resp.StatusCode, data)
+	}
+	if got := countEvents(facts.TypeCredentialEnrolled); got != beforeEnrolled+1 {
+		t.Errorf("credential.enrolled events after hardware retry = %d, want %d", got, beforeEnrolled+1)
 	}
 }

@@ -159,10 +159,9 @@ What it seeds through the real product paths:
   App id with an empty bypass list.
 - A one-time bootstrap invite, issued as a setup code and link for alice
   (shown once, expires after 15 minutes; the link fills in the code and removes
-  it from the address bar). Open the link (or the App origin
-  `http://localhost:<port>`, not `127.0.0.1`, so the WebAuthn RP ID matches),
-  choose Continue with GitHub, pick `alice` in ghfake and create a real passkey
-  or hardware key.
+  it from the address bar). Open the link (`http://localhost:<port>`, not
+  `127.0.0.1`, so the WebAuthn RP ID matches), choose Continue with GitHub, pick
+  `alice` in ghfake and create a real passkey or hardware key.
 - After enrollment, `mc play` creates a setup policy proposal from the latest
   verified `policy.version`: required checks `ci-workflow-edits` and
   `first-check` using the production prompt on the loopback dev fake model
@@ -218,11 +217,13 @@ rules as `mc dev`/`mc demo`).
 - Ctrl-C or `mc dev stop --name play` stops the stack and keeps state (database,
   ghfake repos, keys, logs); run `mc play` again to resume from
   `.mc/play/play-state.json` and verified event replay (a resumed run prints a
-  concise status instead of the full next steps). The invite URL is shown only
-  on the first start; if state is lost after setup it prints `run mc play
-  --name play --fresh`. If the printed release request expires while stopped,
-  open Holds -> PR #1 -> Start release and sign the new request; `mc play`
-  accepts the released decision.
+  concise status instead of the full next steps). A setup code and link are
+  shown only when the stack issues one (first start, or a restart before the
+  first key finishes; once a key exists it tells you to sign in instead); if
+  state is lost after setup it prints `run mc play --name play --fresh`. If
+  the printed release request expires while stopped, open Holds -> PR #1 ->
+  Start release and sign the new request; `mc play` accepts the released
+  decision.
 - `mc play --fresh` requires a stopped stack (it refuses a running one), removes
   the previous stack through `devstack.Stop(..., true)` and starts clean with a
   new invite.

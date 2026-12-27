@@ -331,10 +331,13 @@ func TestS_123_2_OutputAndRedaction(t *testing.T) {
 	if strings.Contains(resumed, "/create-organization#code=") {
 		t.Error("resumed output printed a setup link")
 	}
-	for _, want := range []string{"No new setup code", "mc play --name play --fresh", "Stop and keep state", "Playground status"} {
+	for _, want := range []string{"No new setup code", "Sign in at " + appOrigin + " with an existing key", "mc play --name play --fresh", "Stop and keep state", "Playground status"} {
 		if !strings.Contains(resumed, want) {
 			t.Errorf("resumed output missing %q", want)
 		}
+	}
+	if strings.Contains(resumed, "printed on the first start") {
+		t.Errorf("resumed output still points at an old setup code\n%s", resumed)
 	}
 	for _, banned := range []string{"Next steps:", "Open the App URL", "Open the invite URL", "approve_url"} {
 		if strings.Contains(resumed, banned) {
@@ -380,10 +383,13 @@ func TestS_123_2_OutputAndRedaction(t *testing.T) {
 		Resumed:      true,
 		NoSeed:       true,
 	})
-	for _, want := range []string{"Resumed --no-seed stack", "No new setup code", "Stop and keep state"} {
+	for _, want := range []string{"Resumed --no-seed stack", "No new setup code", "Sign in at " + appOrigin + " with an existing key", "Stop and keep state"} {
 		if !strings.Contains(noSeedResumed, want) {
 			t.Errorf("resumed --no-seed output missing %q", want)
 		}
+	}
+	if strings.Contains(noSeedResumed, "printed on the first start") {
+		t.Errorf("resumed --no-seed output still points at an old setup code\n%s", noSeedResumed)
 	}
 	if strings.Contains(noSeedResumed, "Next steps") || strings.Contains(noSeedResumed, "Open the invite URL") {
 		t.Errorf("resumed --no-seed output should not print next steps\n%s", noSeedResumed)
