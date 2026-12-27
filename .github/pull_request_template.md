@@ -3,7 +3,7 @@ Closes #
 ## Design
 Sections of `docs/technical-design.md` this relates to:
 
-- [ ] `docs/technical-design.md` updated (design, status tables, or a change-log row), or no change needed because:
+- [ ] `docs/technical-design.md` updated in place (design or status; no change-log rows), or no change needed because:
 
 ## Plan
 Link to the plan comment on the issue:
@@ -20,9 +20,9 @@ Implementer agent (fresh session), and what it did:
 Scenario ids and the tests that prove them:
 
 ## Blocking check (AGENTS.md rule 3)
-- [ ] Critical design: label `needs-abdul` + `critical-design`
-- [ ] User experience: label `needs-abdul` + `ux`
-- [ ] Blocker: label `needs-abdul` + `blocker`
+- [ ] Critical design outside the milestone brief: label `needs-abdul` + `critical-design`
+- [ ] User experience outside the milestone brief: label `needs-abdul` + `ux`
+- [ ] Blocker, or on the always-stop list: label `needs-abdul` + `blocker`
 - [ ] None of the above: agents may merge on green
 
 ## Checks

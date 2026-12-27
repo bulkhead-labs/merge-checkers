@@ -1,8 +1,9 @@
 # How work gets done
 
 Every change goes issue → plan → implement → review → iterate → merge. A
-person steps in only for critical design, user experience, blockers, taste and
-the hardware-key test before a release. The rules are in
+person approves one brief per milestone, and otherwise steps in only for what
+`AGENTS.md` rule 3 lists, for taste and for the hardware-key test before a
+release. The rules are in
 [`AGENTS.md`](../AGENTS.md); this page is the detail.
 
 ## 1. The issue
@@ -14,7 +15,8 @@ Open it from the task template. It holds:
   (`S-<issue>-<n>`), and the test that proves it carries the same id.
 - **Design references:** the sections of `technical-design.md` and
   `product.md` it touches.
-- **Blocking check:** critical design, UX or a blocker (see `AGENTS.md` rule 3).
+- **Blocking check:** anything outside the milestone brief, or on the
+  always-stop list (see `AGENTS.md` rule 3).
 - **Out of scope.**
 
 Put it on the right milestone and label it `task`.
@@ -90,6 +92,7 @@ there, not by renaming these.
 
 ## Where a person comes in
 
+- One brief per milestone, approved before work starts.
 - Decisions on `needs-abdul` items.
 - Taste: UI PRs carry screenshots at 2x and a short recording.
 - A real YubiKey test before each release tag.
@@ -99,5 +102,5 @@ there, not by renaming these.
 
 - The scenarios pass, with their ids, in `make check` / `make e2e`.
 - The review passed, with any security pass it needed.
-- `technical-design.md` reflects the change: status, design, change log.
+- `technical-design.md` describes the product as it now is, with no history.
 - The issue is closed.

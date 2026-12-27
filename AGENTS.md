@@ -32,10 +32,17 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
    
    The PR body records each step. "Fresh" means a separate session or context
    with no memory of the other steps.
-3. **Stop and wait for Abdul** when a PR or task would do one of the things
-   below. "Change" means departing from, or adding to, what `product.md` and
-   `technical-design.md` say; building what they already describe is not a
-   change.
+3. **Work inside the approved milestone brief; stop for Abdul outside it.**
+   Each milestone has one brief that Abdul approves before work starts: goal,
+   user-visible result, screens and flows, design changes, and what is out.
+   Inside it, agents make reversible product, UX and design choices and log
+   each one on the issue. Building what the brief, `product.md` or
+   `technical-design.md` already describes is not a change.
+
+   Always stop, whatever the brief says, for a new or wider permission, for
+   secrets, accounts or money, for releases, and for anything irreversible.
+   Also stop when a PR or task would do one of these and the brief does not
+   describe it:
    - **change critical design:** architecture or trust boundaries; the
      signer, the engine, keys and WebAuthn, secrets, the event log, network
      rules; or any product decision in `docs/product.md`;
@@ -54,7 +61,9 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
 5. **The technical design is part of every PR.** Each PR links the sections
    of `docs/technical-design.md` it relates to. In the same PR, update the
    doc when the work changes the design, finishes something on the status
-   tables, or departs from the plan (add a change-log row with the reason).
+   tables, or departs from the plan. The doc states the goal, how it works
+   today and what is not built yet. Edit it in place; do not add change-log
+   rows or dated entries. The PR and issue hold the history and the reasons.
 6. **Nothing sensitive in the repo, ever.** It will be public. No secrets or
    keys, no business plans, pricing, market analysis or strategy, no customer,
    prospect or client data, no details of Bulkhead's internal infrastructure.
