@@ -8,6 +8,7 @@ import {
   type PRInfo,
   type ProposalResponse,
 } from "./support/control";
+import { expectScreenFits } from "./support/overflow";
 import { setUpGate } from "./support/people";
 import {
   approveReleaseSuccess,
@@ -18,6 +19,30 @@ import {
 } from "./support/ui";
 
 test.setTimeout(180_000);
+
+const VIEWPORTS = [
+  { name: "1280x720", width: 1280, height: 720 },
+  { name: "390x844", width: 390, height: 844 },
+] as const;
+
+const LONG_TITLE =
+  "Held PR for Overview with a long title that wraps past two lines at narrow widths " +
+  "and keeps going so the row clamp and every neighbour in Needs you have to cope with it " +
+  "without pushing the page sideways or cutting off other content";
+
+async function expectOverviewFitsAtBothWidths(
+  page: import("playwright").Page,
+  label: string,
+): Promise<void> {
+  for (const vp of VIEWPORTS) {
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    await expectScreenFits(page, {
+      screen: `${label} (${vp.name})`,
+      loaded: page.getByTestId("overview"),
+    });
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+}
 
 function problem500(): { status: number; contentType: string; body: string } {
   return {
@@ -55,6 +80,7 @@ test("S-259-11g Overview on the real stack", async ({ browser }) => {
       await expect(page.getByTestId("overview-needs")).toContainText(
         "Nothing needs you. New holds and changes appear here.",
       );
+      await expectOverviewFitsAtBothWidths(page, "fresh overview");
     });
 
     let pr: PRInfo;
@@ -62,7 +88,7 @@ test("S-259-11g Overview on the real stack", async ({ browser }) => {
       pr = await pushPR({
         branch: "s277-held",
         files: { ".github/workflows/ci.yml": "name: ci\non: [push]\njobs: {}\n" },
-        title: "Held PR for Overview",
+        title: LONG_TITLE,
         author: "carol",
       });
       const needs = page.getByTestId("overview-needs");
@@ -72,6 +98,10 @@ test("S-259-11g Overview on the real stack", async ({ browser }) => {
         "Needs 1 person to release it. You can release it.",
         { timeout: 20_000 },
       );
+      await expect(
+        page.getByTestId("overview-activity").locator(".activity-row").first(),
+      ).toBeVisible({ timeout: 15_000 });
+      await expectOverviewFitsAtBothWidths(page, "not enforcing yet with rows");
     });
 
     let proposal: ProposalResponse;
@@ -144,6 +174,7 @@ test("S-259-11g Overview on the real stack", async ({ browser }) => {
       const details = setup.locator("details.overview-setup");
       expect(await details.evaluate((element) => (element as HTMLDetailsElement).open)).toBe(false);
       await expect(page.getByTestId("overview-health")).toContainText("Healthy");
+      await expectOverviewFitsAtBothWidths(page, "all healthy overview");
     });
 
     await test.step("6. releasing the PR removes it from Needs you and shows it in Recent activity", async () => {
@@ -165,6 +196,7 @@ test("S-259-11g Overview on the real stack", async ({ browser }) => {
         timeout: 15_000,
       });
       await expect(activity).toContainText("app #1 was released");
+      await expectOverviewFitsAtBothWidths(page, "overview with change and activity rows");
     });
 
     await test.step("7. sign out and in from /sign-in lands on / with overview", async () => {
