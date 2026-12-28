@@ -1,10 +1,18 @@
-import { useCallback, useEffect, useState } from "react";
-import { ApiClient, ProblemError, type CredentialSummary, type PolicyView, type Session } from "../api/client";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ApiClient,
+  ProblemError,
+  type CredentialSummary,
+  type PersonEntry,
+  type PolicyView,
+  type Session,
+} from "../api/client";
 import {
   createKeyEnrollProposalFlow,
   errorMessage,
   FlowError,
   keyRevokeStartPath,
+  loadPeople,
   loadPolicy,
   proposalStartPath,
   requestKeyRevokeFlow,
@@ -14,7 +22,7 @@ import { backupKind } from "../components/KeyType";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { RevokeKeyDialog, type RevokeQuestion } from "../components/RevokeKeyDialog";
 import { StatusBadge } from "../components/StatusBadge";
-import { hasOtherActiveKey, isLastUsableKey, keyIsRefused, keyState } from "../lib/keystate";
+import { keyIsRefused, keyState, lastKeyWarning } from "../lib/keystate";
 import { formatWait } from "../policy/setup";
 import { isAdminSession } from "../setup/steps";
 import { TEST_IDS } from "../testids";
@@ -249,23 +257,29 @@ export function KeysPage({
   navigate,
   now = Date.now,
 }: KeysPageProps) {
-  const [items, setItems] = useState<CredentialSummary[] | null>(null);
+  // Every key on the gate: whether others can help depends on theirs.
+  const [keys, setKeys] = useState<CredentialSummary[] | null>(null);
+  const [people, setPeople] = useState<PersonEntry[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [policy, setPolicy] = useState<PolicyView | null | undefined>(undefined);
   const [adding, setAdding] = useState(false);
   const [question, setQuestion] = useState<RevokeQuestion | null>(null);
+  const items = useMemo(
+    () => keys?.filter((item) => item.person.person_id === session.person.person_id) ?? null,
+    [keys, session.person.person_id],
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const list = await client.get("/keys");
-      setItems(list.items.filter((item) => item.person.person_id === session.person.person_id));
+      setKeys(list.items);
     } catch (err) {
       if (err instanceof ProblemError && err.status === 401) {
-        setItems(null);
+        setKeys(null);
         onUnauthorized();
         return;
       }
@@ -273,37 +287,34 @@ export function KeysPage({
     } finally {
       setLoading(false);
     }
-  }, [client, onUnauthorized, session.person.person_id]);
+  }, [client, onUnauthorized]);
 
-  // The rules only add hints here, so the keys never wait for them.
-  const readPolicy = useCallback(async () => {
-    try {
-      setPolicy(await loadPolicy(client));
-    } catch {
-      setPolicy(undefined);
-    }
+  // The rules and people only add hints here, so the keys never wait for them.
+  const readHints = useCallback(() => {
+    loadPolicy(client).then(setPolicy, () => setPolicy(undefined));
+    loadPeople(client).then(setPeople, () => setPeople(null));
   }, [client]);
 
   useEffect(() => {
     void load();
-    void readPolicy();
-  }, [load, readPolicy]);
+    readHints();
+  }, [load, readHints]);
 
   const reloadAfterRevokeConflict = useCallback(async (): Promise<boolean> => {
     try {
       const list = await client.get("/keys");
-      setItems(list.items.filter((item) => item.person.person_id === session.person.person_id));
+      setKeys(list.items);
       return true;
     } catch (err) {
       if (err instanceof ProblemError && err.status === 401) {
-        setItems(null);
+        setKeys(null);
         onUnauthorized();
         return false;
       }
       setError(errorMessage(err));
       return false;
     }
-  }, [client, onUnauthorized, session.person.person_id]);
+  }, [client, onUnauthorized]);
 
   const onRevoke = useCallback(
     async (credentialId: string) => {
@@ -318,7 +329,7 @@ export function KeysPage({
       } catch (err) {
         const failure = classifyKeyRevokeFailure(err);
         if (failure === "unauthorized") {
-          setItems(null);
+          setKeys(null);
           onUnauthorized();
           return;
         }
@@ -347,14 +358,10 @@ export function KeysPage({
   );
 
   const askOrRevoke = (credentialId: string) => {
-    const release = policy?.policy.release ?? null;
-    if (isLastUsableKey(items ?? [], credentialId, release, now())) {
-      setQuestion({
-        credentialId,
-        owner: null,
-        certain: release !== null,
-        canStillSignIn: hasOtherActiveKey(items ?? [], credentialId),
-      });
+    const facts = { keys: keys ?? [], policy: policy?.policy ?? null, people };
+    const warning = lastKeyWarning(credentialId, facts, now());
+    if (warning) {
+      setQuestion({ credentialId, owner: null, warning });
       return;
     }
     void onRevoke(credentialId);
@@ -371,7 +378,7 @@ export function KeysPage({
       navigate(proposalStartPath(proposal));
     } catch (err) {
       if (err instanceof FlowError && err.status === 401) {
-        setItems(null);
+        setKeys(null);
         onUnauthorized();
         return;
       }
@@ -391,7 +398,7 @@ export function KeysPage({
         revokeBusyId={revokingId}
         onRefresh={() => {
           void load();
-          void readPolicy();
+          readHints();
         }}
         onRevoke={askOrRevoke}
         policy={policy}

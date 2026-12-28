@@ -1,4 +1,4 @@
-import { byTestId, click, findAll } from "../testing/miniDom";
+import { byTestId, click, findAll, submit, typeInto } from "../testing/miniDom";
 import { FakeGate } from "../testing/gate";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -623,6 +623,24 @@ describe("S-276-4 people pickers in the policy editor", () => {
     expect(byTestId(gate.page, picker)!.textContent).toContain("Tick nobody to let every Admin approve");
     await gate.act(() => click(option(picker, PERSON_A)));
     expect(rawText(TEST_IDS.policyEditGovernanceAdmins)).toBe("");
+  });
+
+  it("keeps the ids open and the field in place while a mistake is fixed", async () => {
+    await open(true);
+    const field = () => byTestId(gate.page, TEST_IDS.policyEditReleaseApprovers)!;
+    const isOpen = () =>
+      findAll(gate.page, (el) => el.tagName === "DETAILS").some(
+        (el) => el.contains(field()) && el.hasAttribute("open"),
+      );
+    const before = field();
+    expect(isOpen()).toBe(false);
+    await gate.act(() => typeInto(field(), `${PERSON_A}\n${PERSON_A}`));
+    await gate.act(() => submit(findAll(gate.page, (el) => el.tagName === "FORM")[0]!));
+    expect(isOpen()).toBe(true);
+    await gate.act(() => typeInto(field(), PERSON_A));
+    expect(isOpen()).toBe(true);
+    // The same element, so the cursor stays in it.
+    expect(field()).toBe(before);
   });
 
   it("falls back to the id boxes when the People list fails", async () => {

@@ -20,6 +20,8 @@ test("S-276-2 add a second key from My keys and sign in with it", async ({ brows
     await page.getByTestId("keys-revoke-button").click();
     const question = page.getByTestId("revoke-key-dialog");
     await expect(question).toContainText("your last usable key");
+    await expect(question).toContainText("Not enough other admins have a usable key");
+    await expect(question).toContainText("Add another key first");
     await expect(question).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(question).toHaveCount(0);
@@ -27,7 +29,7 @@ test("S-276-2 add a second key from My keys and sign in with it", async ({ brows
 
     await page.getByTestId("keys-add-button").click();
     await expect(page.getByTestId("proposal-people-sentence")).toContainText(
-      "Lets alice (You) add another key",
+      "Lets alice (You) add a key",
       { timeout: 15_000 },
     );
     await signChange(page);

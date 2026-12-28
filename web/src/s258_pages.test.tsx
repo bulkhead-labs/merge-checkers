@@ -6,7 +6,7 @@
 import { byTestId, buttonNamed, click, findAll, miniWindow } from "./testing/miniDom";
 import { FakeGate, PERSON_ID, type PendingRequest } from "./testing/gate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PRContent, PRDetail, PRSummary, Proposal, ReleaseRequest } from "./api/client";
+import type { CredentialSummary, PRContent, PRDetail, PRSummary, Proposal, ReleaseRequest } from "./api/client";
 import { LIVE_REQUEST_TIMEOUT_MS } from "./lib/useEvents";
 import { TEST_IDS } from "./testids";
 
@@ -980,5 +980,81 @@ describe.each([
     await policy();
     expect(shown()).toEqual(["Title 1"]);
     expect(gate.text).not.toContain("Can't reach the gate.");
+  });
+});
+
+describe("S-276-3 the last-key warning follows other changes", () => {
+  const path = `/proposals/prp_${"a".repeat(32)}`;
+  const revoke = proposal("a", {
+    action: {
+      action: "key.revoke",
+      org: "acme",
+      base_policy_hash: "b".repeat(64),
+      applies_at: 1800000000,
+      nonce: "a".repeat(43),
+      expires: 1900000000,
+      credential_id: "K2",
+    },
+  } as Partial<Proposal>);
+  const key = (credential_id: string, status = "active") =>
+    ({
+      credential_id,
+      person: { person_id: PERSON_ID, github_login: "alice" },
+      aaguid: "0".repeat(32),
+      backup_eligible: false,
+      enrolled_at: "2026-12-20T12:00:00Z",
+      usable_after: "2026-12-20T12:00:00Z",
+      status,
+    }) as unknown as CredentialSummary;
+  const RULES = {
+    policy: { release: { approvers: [], allow_synced_passkeys: false }, governance: { admin_quorum: 1 } },
+    policy_hash: "b".repeat(64),
+    policy_seq: 1,
+  };
+  const facts = async (keys: CredentialSummary[]) => {
+    await gate.request("/keys").json({ items: keys });
+    await gate.request("/policy").json(RULES);
+  };
+  const warning = () => textOf(TEST_IDS.proposalLastKeyWarning);
+  const canSign = () => !byTestId(gate.page, TEST_IDS.proposalApproveButton)!.hasAttribute("disabled");
+
+  it.each(["proposal.applied", "credential.revoked"])(
+    "warns once a second open revoke is approved elsewhere (%s)",
+    async (type) => {
+      await gate.open(path);
+      await gate.request(path).json(revoke);
+      expect(gate.text).toContain("Checking whether this is");
+      await facts([key("K1"), key("K2")]);
+      expect(warning()).toBeNull();
+      expect(gate.text).not.toContain("Checking whether this is");
+
+      await event(type);
+      await gate.request(path).json(revoke);
+      await facts([key("K1", "revoked"), key("K2")]);
+      expect(warning()).toContain("This is your last usable key.");
+      expect(warning()).toContain("Not enough other admins have a usable key");
+      // Advice only.
+      expect(canSign()).toBe(true);
+    },
+  );
+
+  it("keeps the warning during a reread and says it can't tell when that fails", async () => {
+    await gate.open(path);
+    await gate.request(path).json(revoke);
+    await facts([key("K2")]);
+    expect(warning()).toContain("This is your last usable key.");
+    await event("credential.enrolled");
+    await gate.request(path).json(revoke);
+    expect(warning()).toContain("This is your last usable key.");
+    // News during a read is covered by one more read, not by a pile of them.
+    await event("credential.revoked");
+    await gate.request(path).json(revoke);
+    expect(gate.waiting("/keys")).toHaveLength(1);
+    await facts([key("K1"), key("K2")]);
+    expect(warning()).toBeNull();
+    await gate.request("/keys").problem(500, "internal");
+    await gate.request("/policy").json(RULES);
+    expect(warning()).toContain("can't tell whether");
+    expect(gate.waiting("/keys")).toHaveLength(0);
   });
 });

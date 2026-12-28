@@ -343,7 +343,16 @@ describe("the People page", () => {
 
     await gate.act(() => click(buttons()[0]!));
     expect(el(TEST_IDS.revokeKeyDialog).textContent).toContain("This is bob's last usable key.");
+    expect(el(TEST_IDS.revokeKeyDialog).textContent).toContain("becomes usable at 2026-12-29 12:00 UTC");
     expect(gate.waiting("/keys/KeyB/revoke", "POST")).toHaveLength(0);
+    // Somebody revokes the waiting key while the question is open.
+    await gate.event("credential.revoked", (ms) => vi.advanceTimersByTimeAsync(ms));
+    await answer([alice, bob], [key(alice, "KeyA"), key(bob, "KeyB")]);
+    expect(el(TEST_IDS.revokeKeyDialog).textContent).toContain(
+      "bob will need a new invite link that an admin approves",
+    );
+    await gate.event("credential.enrolled", (ms) => vi.advanceTimersByTimeAsync(ms));
+    await answer([alice, bob], [key(alice, "KeyA"), key(bob, "KeyB"), spare]);
     await clickId(TEST_IDS.revokeKeyCancel);
     expect(byTestId(gate.page, TEST_IDS.revokeKeyDialog)).toBeNull();
 

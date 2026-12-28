@@ -1026,12 +1026,7 @@ function RawIds({
   return (
     <>
       {roster === undefined ? <p className="hint">Loading people…</p> : null}
-      <Details
-        key={hasErrors ? "errors" : "closed"}
-        summary="Person ids"
-        className="raw-ids"
-        defaultOpen={hasErrors}
-      >
+      <Details summary="Person ids" className="raw-ids" defaultOpen={hasErrors}>
         {children}
       </Details>
     </>

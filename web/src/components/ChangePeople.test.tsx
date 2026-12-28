@@ -1,8 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { CredentialSummary, PolicyReleaseRule, Proposal, Session } from "../api/client";
+import type { CredentialSummary, PersonEntry, PolicyDocument, PolicyReleaseRule, Proposal, ProposalPolicy, Session } from "../api/client";
 import { TEST_IDS } from "../testids";
-import { ChangePeople, type KeyContext } from "./ChangePeople";
+import type { KeyContext } from "../lib/useRevokeFacts";
+import { ChangePeople, changedPeople } from "./ChangePeople";
 
 const ALICE = "per_" + "a".repeat(32);
 const BOB = "per_" + "b".repeat(32);
@@ -63,7 +64,7 @@ describe("S-201-8 who a change is about", () => {
     expect(add).toContain("Adds carol to this gate as an Admin.");
     expect(add).not.toContain(UNSIGNED);
     const enroll = render({ action: "key.enroll", person_id: BOB });
-    expect(enroll).toContain("Lets bob add another key");
+    expect(enroll).toContain("Lets bob add a key with a new invite link");
     expect(enroll).toContain(UNSIGNED);
     expect(render({ action: "key.enroll", person_id: ALICE })).toContain("Lets alice (You) add");
     expect(render({ action: "key.enroll", person_id: GONE })).toContain("Unknown person (per_9999…)");
@@ -84,11 +85,40 @@ describe("S-201-8 who a change is about", () => {
       },
     );
     expect(html).toContain(TEST_IDS.proposalPeopleNames);
-    expect(html).toContain(`<strong>bob</strong> <span class="mono break-all">${BOB}</span>`);
+    expect(html).toContain(`<strong>bob</strong>, added to the release list <span class="mono break-all">${BOB}</span>`);
+    expect(html).toContain("<strong>alice (You)</strong>, stays on the release list");
     expect(html.match(/<li>/g)).toHaveLength(2);
     expect(html).not.toContain(GONE);
     expect(html).toContain(UNSIGNED);
     expect(render({ action: "policy.change" })).toBe("");
+  });
+
+  it("marks each person added, removed or unchanged on every changed list", () => {
+    const change = (path: string, before: string, after: string, truncated = false) => ({
+      path,
+      before,
+      after,
+      truncated,
+    });
+    const proposal = (...changes: object[]) =>
+      ({ action: { action: "policy.change" }, policy_diff: { changes } }) as unknown as Proposal;
+    const both = proposal(
+      change("release.approvers", `["${ALICE}","${BOB}"]`, `["${ALICE}"]`),
+      change("governance.admins", `["${ALICE}"]`, `["${ALICE}","${BOB}"]`),
+    );
+    expect(changedPeople(both, null)).toEqual([
+      { id: ALICE, marks: ["stays on the release list", "stays on the admin list"] },
+      { id: BOB, marks: ["removed from the release list", "added to the admin list"] },
+    ]);
+    // A shortened list can't say who is missing from it; the full policies can.
+    const cut = proposal(change("release.approvers", `["${ALICE}","per_bb`, `["${ALICE}"]`, true));
+    expect(changedPeople(cut, null)).toEqual([{ id: ALICE, marks: [] }]);
+    const lists = (approvers: string[]) => ({ release: { approvers } });
+    const full = { base: lists([ALICE, BOB]), proposed: lists([ALICE]) } as unknown as ProposalPolicy;
+    expect(changedPeople(cut, full)).toEqual([
+      { id: ALICE, marks: ["stays on the release list"] },
+      { id: BOB, marks: ["removed from the release list"] },
+    ]);
   });
 
   it("shows hostile names as text", () => {
@@ -106,12 +136,18 @@ describe("S-276-3 last key on the approval page", () => {
     render({ action: "key.revoke", credential_id: id }, { keyContext, extra });
   const loaded = (keys: CredentialSummary[], release: PolicyReleaseRule | null = RELEASE): KeyContext => ({
     kind: "loaded",
-    keys,
-    release,
+    facts: {
+      keys,
+      people: [
+        { person_id: ALICE, github_login: "alice", roles: ["admin"] },
+        { person_id: BOB, github_login: "bob", roles: ["member"] },
+      ] as unknown as PersonEntry[],
+      policy: release && ({ release, governance: { admin_quorum: 1 } } as unknown as PolicyDocument),
+    },
   });
 
   it("names the owner and warns only about a last usable key", () => {
-    const last = revoke("K1", loaded([key("K1", BOB), key("K2", BOB, { backup_eligible: true })]));
+    const last = revoke("K1", loaded([key("K1", BOB), key("K2", BOB, { backup_eligible: true }), key("A", ALICE)]));
     expect(last).toContain("Revokes a key of bob: Hardware or device key, added 2026-12-20 12:00 UTC.");
     expect(last).toContain(TEST_IDS.proposalLastKeyWarning);
     expect(last).toContain("This is bob&#x27;s last usable key.");
@@ -121,7 +157,8 @@ describe("S-276-3 last key on the approval page", () => {
     const own = revoke("K1", loaded([key("K1", ALICE), key("K2", BOB)]));
     expect(own).toContain("This is your last usable key.");
     expect(own).toContain("you can&#x27;t sign in, release or approve anything");
-    expect(own).toContain("no way to recover");
+    expect(own).toContain("Not enough other admins have a usable key");
+    expect(last).toContain("bob will need a new invite link that an admin approves.");
     expect(revoke("K1", loaded([key("K1", BOB)]), { status: "applied" })).not.toContain(
       TEST_IDS.proposalLastKeyWarning,
     );
@@ -130,7 +167,11 @@ describe("S-276-3 last key on the approval page", () => {
   it("says when it can't tell", () => {
     expect(revoke("K1", { kind: "error" })).toContain("can&#x27;t tell whether");
     expect(revoke("K1", loaded([]))).toContain("can&#x27;t tell whether");
-    expect(revoke("K1", loaded([key("K1", BOB), key("K2", BOB)], null))).toContain("This may be bob");
-    expect(revoke("K1", { kind: "loading" })).not.toContain(TEST_IDS.proposalLastKeyWarning);
+    expect(revoke("K1", loaded([key("K1", BOB), key("K2", BOB)], null))).toContain(
+      "can&#x27;t tell whether bob&#x27;s other keys",
+    );
+    const checking = revoke("K1", { kind: "loading" });
+    expect(checking).not.toContain(TEST_IDS.proposalLastKeyWarning);
+    expect(checking).toContain("Checking whether this is");
   });
 });

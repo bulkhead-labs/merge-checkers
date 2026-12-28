@@ -1,23 +1,16 @@
 import type {
   CredentialSummary,
-  PolicyReleaseRule,
   Proposal,
   ProposalPolicy,
   Session,
 } from "../api/client";
-import { formatWhen, hasOtherActiveKey, isLastUsableKey } from "../lib/keystate";
+import { formatWhen, lastKeyWarning } from "../lib/keystate";
 import { personName } from "../lib/prwords";
+import type { KeyContext } from "../lib/useRevokeFacts";
 import { TEST_IDS } from "../testids";
 import { Callout } from "./Callout";
 import { backupKind } from "./KeyType";
-import { lastKeyText } from "./RevokeKeyDialog";
-
-/** The keys and rules behind a key.revoke change; hints only, never signed. */
-export type KeyContext =
-  | { kind: "idle" }
-  | { kind: "loading" }
-  | { kind: "error" }
-  | { kind: "loaded"; keys: CredentialSummary[]; release: PolicyReleaseRule | null };
+import { keyRecoveryText, lastKeyText } from "./RevokeKeyDialog";
 
 type Names = Record<string, string> | null;
 
@@ -31,26 +24,44 @@ function listAt(
   return (path === "release.approvers" ? policy.release.approvers : policy.governance?.admins) ?? [];
 }
 
-/** Ids in the release and admin lists that this change touches, each once. */
-export function changedPersonIds(proposal: Proposal, policy: ProposalPolicy | null): string[] {
-  const action = proposal.action.action;
+/** Somebody on a changed list, and what the change does to them there. */
+export interface ChangedPerson {
+  id: string;
+  /** One phrase per changed list; empty when the lists aren't shown in full. */
+  marks: string[];
+}
+
+const LIST_NAMES = { "release.approvers": "release list", "governance.admins": "admin list" } as const;
+
+/** People in the release and admin lists that this change touches, each once. */
+export function changedPeople(proposal: Proposal, policy: ProposalPolicy | null): ChangedPerson[] {
   const diff = proposal.policy_diff;
-  if (action !== "policy.change" || !diff) {
+  if (proposal.action.action !== "policy.change" || !diff) {
     return [];
   }
-  const ids = new Set<string>();
+  const people = new Map<string, string[]>();
   for (const change of diff.changes) {
     const path = PERSON_LISTS.find((list) => list === change.path);
     if (!path) {
       continue;
     }
-    const shown = `${change.before}\n${change.after}`.match(PERSON_ID) ?? [];
-    const full = policy ? [...listAt(policy.base, path), ...listAt(policy.proposed, path)] : [];
-    for (const id of [...shown, ...full]) {
-      ids.add(id);
+    const before = policy ? listAt(policy.base, path) : (change.before.match(PERSON_ID) ?? []);
+    const after = policy ? listAt(policy.proposed, path) : (change.after.match(PERSON_ID) ?? []);
+    const complete = policy !== null || !change.truncated;
+    for (const id of new Set([...before, ...after])) {
+      const marks = people.get(id) ?? [];
+      people.set(id, marks);
+      if (complete) {
+        const word = !before.includes(id)
+          ? "added to"
+          : after.includes(id)
+            ? "stays on"
+            : "removed from";
+        marks.push(`${word} the ${LIST_NAMES[path]}`);
+      }
     }
   }
-  return [...ids];
+  return [...people].map(([id, marks]) => ({ id, marks }));
 }
 
 /** One plain sentence for a change to a person or a key; null for a policy change. */
@@ -68,7 +79,7 @@ export function peopleSentence(
       return `Adds ${action.github_login} to this gate as ${role}.`;
     }
     case "key.enroll":
-      return `Lets ${personName(action.person_id, names, you)} add another key with a new invite link.`;
+      return `Lets ${personName(action.person_id, names, you)} add a key with a new invite link.`;
     case "key.revoke":
       return key
         ? `Revokes a key of ${personName(key.person.person_id, { [key.person.person_id]: key.person.github_login, ...names }, you)}: ${backupKind(key.backup_eligible)}, added ${formatWhen(key.enrolled_at)}.`
@@ -78,7 +89,7 @@ export function peopleSentence(
   }
 }
 
-function LastKeyWarning({
+function LastKeyCallout({
   context,
   credentialId,
   names,
@@ -92,37 +103,38 @@ function LastKeyWarning({
   now: number;
 }) {
   if (context.kind === "idle" || context.kind === "loading") {
-    return null;
+    return (
+      <p className="hint" role="status">
+        Checking whether this is somebody&apos;s last usable key…
+      </p>
+    );
   }
   const target =
     context.kind === "loaded"
-      ? context.keys.find((key) => key.credential_id === credentialId)
+      ? context.facts.keys.find((key) => key.credential_id === credentialId)
       : undefined;
   if (context.kind === "error" || !target) {
     return (
       <Callout tone="warning" role="status" testId={TEST_IDS.proposalLastKeyWarning}>
         The keys didn&apos;t load, so this page can&apos;t tell whether this is somebody&apos;s last
-        usable key.
+        usable key. Use Refresh to check again.
       </Callout>
     );
   }
-  const ownerId = target.person.person_id;
-  const own = context.keys.filter((key) => key.person.person_id === ownerId);
-  if (!isLastUsableKey(own, credentialId, context.release, now)) {
+  const warning = lastKeyWarning(credentialId, context.facts, now);
+  if (!warning) {
     return null;
   }
+  const ownerId = target.person.person_id;
   const owner =
     ownerId === session.person.person_id
       ? null
       : personName(ownerId, { [ownerId]: target.person.github_login, ...names });
+  const recovery = keyRecoveryText(warning, owner);
   return (
     <Callout tone="warning" role="status" testId={TEST_IDS.proposalLastKeyWarning}>
-      {lastKeyText({
-        owner,
-        certain: context.release !== null,
-        canStillSignIn: hasOtherActiveKey(own, credentialId),
-      })}
-      {owner === null ? " There is no way to recover from this in the browser." : ""}
+      {lastKeyText(warning, owner)}
+      {recovery ? ` ${recovery}` : ""}
     </Callout>
   );
 }
@@ -152,24 +164,25 @@ export function ChangePeople({
   const action = proposal.action;
   const key =
     action.action === "key.revoke" && keyContext.kind === "loaded"
-      ? (keyContext.keys.find((item) => item.credential_id === action.credential_id) ?? null)
+      ? (keyContext.facts.keys.find((item) => item.credential_id === action.credential_id) ?? null)
       : null;
   const sentence = peopleSentence(proposal, names, session, key);
-  const ids = changedPersonIds(proposal, policy);
-  if (!sentence && ids.length === 0) {
+  const changed = changedPeople(proposal, policy);
+  if (!sentence && changed.length === 0) {
     return null;
   }
   const unsigned = action.action !== "person.add" && (action.action !== "key.revoke" || key !== null);
   return (
     <>
       {sentence ? <p data-testid={TEST_IDS.proposalPeopleSentence}>{sentence}</p> : null}
-      {ids.length > 0 ? (
+      {changed.length > 0 ? (
         <>
           <h4>People in this change</h4>
           <ul className="plain-list" data-testid={TEST_IDS.proposalPeopleNames}>
-            {ids.map((id) => (
+            {changed.map(({ id, marks }) => (
               <li key={id}>
-                <strong>{personName(id, names, session.person.person_id)}</strong>{" "}
+                <strong>{personName(id, names, session.person.person_id)}</strong>
+                {marks.length > 0 ? `, ${marks.join(", ")}` : ""}{" "}
                 <span className="mono break-all">{id}</span>
               </li>
             ))}
@@ -182,7 +195,7 @@ export function ChangePeople({
         </p>
       ) : null}
       {action.action === "key.revoke" && proposal.status === "pending" ? (
-        <LastKeyWarning
+        <LastKeyCallout
           context={keyContext}
           credentialId={action.credential_id}
           names={names}

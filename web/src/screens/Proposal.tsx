@@ -16,8 +16,6 @@ import {
   errorMessage,
   FlowError,
   gateErrorMessage,
-  loadKeys,
-  loadPolicy as loadCurrentPolicy,
   loadProposal,
   loadProposalPolicy,
   signingFailure,
@@ -26,7 +24,7 @@ import {
   type StorageLike,
 } from "../auth/flows";
 import type { WebAuthnClient } from "../auth/webauthn";
-import { ChangePeople, type KeyContext } from "../components/ChangePeople";
+import { ChangePeople } from "../components/ChangePeople";
 import { CopyField } from "../components/CopyField";
 import { Details } from "../components/Details";
 import { FieldList } from "../components/FieldList";
@@ -43,6 +41,7 @@ import { sameSigning } from "../lib/signing";
 import { textHasHiddenCharacters } from "../lib/text";
 import { createRefreshGate, LIVE_REQUEST_TIMEOUT_MS, useEvents } from "../lib/useEvents";
 import { usePeopleNames } from "../lib/usePeopleNames";
+import { useRevokeFacts, type KeyContext } from "../lib/useRevokeFacts";
 import { TEST_IDS } from "../testids";
 import { formatTimestamp } from "./Keys";
 import { formatExpiresUnix } from "./ReleaseRequest";
@@ -1244,7 +1243,6 @@ export function ProposalPage({
   const [signed, setSigned] = useState(false);
   const [invite, setInvite] = useState<ProposalInviteState>({ kind: "idle" });
   const [policyState, setPolicyState] = useState<ProposalPolicyState>({ kind: "idle" });
-  const [keyContext, setKeyContext] = useState<KeyContext>({ kind: "idle" });
   const liveClient = useMemo(() => client.withTimeout(LIVE_REQUEST_TIMEOUT_MS), [client]);
   const { names, refreshNames } = usePeopleNames(client);
   const [changed, setChanged] = useState(false);
@@ -1290,30 +1288,7 @@ export function ProposalPage({
     view.kind === "loaded" &&
     view.proposal.action.action === "key.revoke" &&
     view.proposal.status === "pending";
-  useEffect(() => {
-    if (!revoking) {
-      return;
-    }
-    let cancelled = false;
-    setKeyContext({ kind: "loading" });
-    void Promise.allSettled([loadKeys(client), loadCurrentPolicy(client)]).then(([keys, policy]) => {
-      if (cancelled) {
-        return;
-      }
-      setKeyContext(
-        keys.status === "fulfilled"
-          ? {
-              kind: "loaded",
-              keys: keys.value,
-              release: policy.status === "fulfilled" ? (policy.value?.policy.release ?? null) : null,
-            }
-          : { kind: "error" },
-      );
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [client, revoking]);
+  const { keyContext, refreshKeyContext } = useRevokeFacts(liveClient, revoking);
 
   const loadPolicy = useCallback(
     async (proposal: Proposal, seq: number) => {
@@ -1412,6 +1387,7 @@ export function ProposalPage({
       return;
     }
     refreshNames();
+    refreshKeyContext();
     try {
       const next = await loadProposal(proposalId, { client: liveClient });
       if (!gate.isCurrent(token)) {
@@ -1433,7 +1409,14 @@ export function ProposalPage({
 
   const liveStatus = useEvents({
     client,
-    eventTypes: ["proposal.*", "policy.version"],
+    // Keys and people decide what revoking a key means, so they count too.
+    eventTypes: [
+      "proposal.*",
+      "policy.version",
+      "credential.enrolled",
+      "credential.revoked",
+      "person.*",
+    ],
     onRefresh: () => gate.refresh(),
   });
 

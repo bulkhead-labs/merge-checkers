@@ -24,7 +24,7 @@ import { PageHeader } from "../components/PageHeader";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { RevokeKeyDialog, type RevokeQuestion } from "../components/RevokeKeyDialog";
 import { StatusBadge } from "../components/StatusBadge";
-import { formatWhen, hasOtherActiveKey, isLastUsableKey, keyState } from "../lib/keystate";
+import { formatWhen, keyState, lastKeyWarning } from "../lib/keystate";
 import { personName } from "../lib/prwords";
 import { LIVE_REQUEST_TIMEOUT_MS, useEvents } from "../lib/useEvents";
 import { allowToRelease, hasAdminRole, isEffectiveAdmin } from "../policy/people";
@@ -559,7 +559,8 @@ export function PeopleScreen({
           )}
           <p className="hint">
             People can&apos;t be removed and roles can&apos;t be changed yet. To stop someone, revoke
-            their keys.
+            their keys. An open invite link can&apos;t be cancelled and works until it is used or runs
+            out.
           </p>
         </>
       )}
@@ -593,7 +594,7 @@ export function PeoplePage({
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState<PersonForm | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
-  const [question, setQuestion] = useState<(RevokeQuestion & { person: PersonEntry }) | null>(null);
+  const [question, setQuestion] = useState<RevokeQuestion | null>(null);
   const [tick, setTick] = useState(0);
   const seqRef = useRef(0);
   const loadingRef = useRef(false);
@@ -763,22 +764,26 @@ export function PeoplePage({
           : errorMessage(err),
     );
 
+  const warningFor = (credentialId: string) =>
+    lastKeyWarning(
+      credentialId,
+      { keys: facts.keys ?? [], policy: facts.policy?.policy ?? null, people },
+      now(),
+    );
+
   const onRevoke = (person: PersonEntry, key: CredentialSummary) => {
-    const own = keysOf(person, facts.keys ?? []);
-    const release = facts.policy?.policy.release ?? null;
-    if (!isLastUsableKey(own, key.credential_id, release, now())) {
+    const warning = warningFor(key.credential_id);
+    if (!warning) {
       void revoke(key.credential_id);
       return;
     }
     const isSelf = person.person_id === session.person.person_id;
     setQuestion({
-      person,
       credentialId: key.credential_id,
       owner: isSelf
         ? null
         : personName(person.person_id, { [person.person_id]: person.github_login }),
-      certain: release !== null,
-      canStillSignIn: hasOtherActiveKey(own, key.credential_id),
+      warning,
     });
   };
 
@@ -853,7 +858,13 @@ export function PeoplePage({
         onAllow={onAllow}
       />
       <RevokeKeyDialog
-        question={question}
+        // A live update can change what the open question should say.
+        question={
+          question && {
+            ...question,
+            warning: warningFor(question.credentialId) ?? question.warning,
+          }
+        }
         busy={busy}
         onClose={() => setQuestion(null)}
         onConfirm={() => {

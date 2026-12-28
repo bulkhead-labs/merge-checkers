@@ -288,9 +288,15 @@ returns)
   id for `key.enroll` and `key.revoke`. When the release or admin list changes,
   a list shows the login next to each id. Logins found by id come from
   `listPeople` and `listKeys`, so the page says they are not part of what is
-  signed. The signed ids stay below as they are.
-- A pending `key.revoke` of somebody's last usable key shows a warning. It also
-  says so when the keys or rules didn't load. The warning never blocks Approve.
+  signed. The list also says who is added to, removed from or stays on each
+  changed list; it leaves that out when the lists were shortened and the full
+  policies didn't load. The signed ids stay below as they are.
+- A pending `key.revoke` shows the last-key warning (below), a short "Checking"
+  line until the keys, rules and people load, and a line saying it can't tell
+  when the keys fail. The page rereads all three on every live refresh
+  (`useRevokeFacts`), because another change can make this the last key while
+  the page is open. The last answer stays until the next one arrives, and a
+  failed read replaces it. The warning never blocks Approve.
 - An applied `person.add` without a first key points to New invite link on
   People, as do the invite help text and the 409 message.
 
@@ -323,9 +329,10 @@ returns)
 - **Allow to release** shows for someone with a usable key who is not on the
   release list. It adds them at the end and leaves the rest of the policy as it
   is. It reads the policy again first, and stops when it changed.
-- **Revoke** starts `key.revoke`. For a last usable key it asks first.
+- **Revoke** starts `key.revoke`. It asks first when there is a last-key warning.
 - At 720 px or less each person is a card and every value has a visible label.
-- People can't be removed and roles can't be changed; the page says so.
+- People can't be removed, roles can't be changed and an open invite link can't
+  be cancelled; the page says so.
 
 **My keys** (`/keys`)
 
@@ -333,10 +340,26 @@ returns)
   `key.enroll` for them; the page tells members that an admin must approve,
   says how long new keys wait, and suggests two keys while fewer than two are
   usable.
-- Revoking the last usable key asks first (`RevokeKeyDialog`): it can lock the
-  person out and nothing in the browser recovers from that. Waiting and refused
-  keys don't count as usable. When the rules didn't load it always asks. The
-  question is advice; the server still allows the change.
+- Revoke asks first (`RevokeKeyDialog`) when there is a last-key warning.
+
+**Last-key warning** (My keys, People and the approval page; `lastKeyWarning` in
+`lib/keystate.ts`)
+
+- It shows for the last usable key, for the only active key, for a waiting key
+  when the release rules refuse the others, and when the rules didn't load and
+  the person has other active keys. A waiting or refused key is never called
+  usable. There is no warning when another usable key stays, or for a refused
+  key when another active key stays.
+- It says what the person can't do without the key. They can still sign in with
+  a waiting or refused key, but not release or approve.
+- It then says how they get a new key. When another key is only waiting, it says
+  when that key becomes usable. Otherwise it depends on the other admins: a new
+  invite link takes `governance.admin_quorum` of them, or every effective admin
+  when that is not set. The page counts the other effective admins with a usable
+  key and says that they can approve a link, or that there are not enough. It
+  says that it depends on admins when the rules or people didn't load, or when
+  enough admins have a key that is only waiting.
+- It is advice; the server still allows the change (#198).
 
 **Other screens**
 
