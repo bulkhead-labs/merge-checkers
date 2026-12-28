@@ -26,6 +26,7 @@ export function ReleasePanel({
 }: ReleasePanelProps) {
   const state = releasePanelState(detail, explain);
   const released = state.state === "released";
+  const sameDecision = explain?.decision_id === detail.decision?.decision_id;
   return (
     <aside
       className="release-panel"
@@ -43,10 +44,9 @@ export function ReleasePanel({
         <p className="release-panel-text">{state.text}</p>
       )}
       {released ? (
-        <p className="release-panel-released">{releasedLine(
-            explain?.decision_id === detail.decision?.decision_id ? explain?.summary : null,
-            names,
-          )}</p>
+        <p className="release-panel-released">
+          {releasedLine(sameDecision ? explain?.summary : null, names)}
+        </p>
       ) : null}
       {notice ? (
         <p className="hint release-panel-notice" role="status">
