@@ -101,7 +101,9 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   `scripts/install-make.sh` if `make` is missing.
 - `make check`: formatting, `go vet`, OpenAPI validation, sqlc drift, oapi-codegen drift,
   `web-check`, `web-e2e-check` (`tsc --noEmit` only, no browser) and tests
-  (failing on any skipped test); must pass before marking a PR ready (rule 4).
+  (failing on any skipped test and on any top-level test over 120 s, and
+  printing the five slowest top-level tests); must pass before marking a PR
+  ready (rule 4).
   CI runs the same `make check` prerequisites in Makefile order as three bounded
   steps in the single `check` job (`make fmt-check vet`; `make openapi
   sqlc-check api-check web-check web-e2e-check`; `make test`) with explicit
@@ -207,7 +209,8 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
 - `make e2e` depends on `web` and `web-e2e-deps`: it builds the real Vite UI
   into `internal/webui/assets`, then runs the real-stack M1 loop and M2 browser
   scenarios locally with `go test -tags e2e -count=1 -timeout 20m -json
-  ./e2e/...` piped through `internal/tools/noskip`; the Makefile sets
+  ./e2e/...` piped through `internal/tools/noskip` with no time limit (its tests
+  are long on purpose); the Makefile sets
   `pipefail`, so a failure or skip exits non-zero. It starts stacks through
   `mc dev`, reads everything from `stack.json`, observes the gate only through
   `GET /v1/events`, drives ghfake through its REST and control APIs, proves the

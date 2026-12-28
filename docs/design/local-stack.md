@@ -174,7 +174,10 @@ come from `store.EnsureRoles` at cluster bootstrap, and the template is
 prepared and migrated as `mc_owner`; tests connect as runtime roles with
 `(*DB).DSNAs` or `(*DB).PoolAs`. Tests never skip for a missing database, and
 `make check` pipes `go test -json ./...` through `internal/tools/noskip`, which
-fails if any test is skipped. `make race` runs with cgo, runs in CI because it needs a C compiler, and runs on pushes to `main`, not on PRs; CI
+fails if any test is skipped or if any top-level test (the largest time among
+it and its subtests) takes longer than 120 s, and always prints the five
+slowest top-level tests; `make e2e` runs noskip with no time limit. `make race`
+runs with cgo, runs in CI because it needs a C compiler, and runs on pushes to `main`, not on PRs; CI
 caches `~/.cache/mc/postgres`. The harness is Linux-only for now. In CI the
 `check` job allows 36 minutes with a 22-minute `make race` step cap; warm
 main-push `make race` steps take about 10.5-16.5 minutes.
