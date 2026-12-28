@@ -216,6 +216,18 @@ func TestS_275_3_MergeAttempts(t *testing.T) {
 	if err != nil || rulesetID <= 0 {
 		t.Fatalf("CreateRuleset = %d, %v", rulesetID, err)
 	}
+	aliceTok, err := env.Fake.IssueUserToken(play.OwnerLogin)
+	if err != nil {
+		t.Fatalf("IssueUserToken alice: %v", err)
+	}
+	aliceGH := env.Client(t, aliceTok)
+	rs, _, err := aliceGH.Repositories.GetRuleset(ctx, play.Org, play.Repo, rulesetID, false)
+	if err != nil {
+		t.Fatalf("GetRuleset: %v", err)
+	}
+	if rs.Rules == nil || rs.Rules.Deletion == nil || rs.Rules.NonFastForward == nil || rs.Rules.RequiredStatusChecks == nil {
+		t.Errorf("ruleset rules = %+v, want deletion, non_fast_forward and required_status_checks", rs.Rules)
+	}
 
 	prs := play.StorefrontPRs()
 	heads := map[int]string{}
@@ -471,7 +483,7 @@ func TestS_275_4_StateAndOutput(t *testing.T) {
 		ModelScriptPath: "/work/.mc/play/play-model-script.json",
 	})
 	for _, want := range []string{
-		"carol", "a GitHub user for now, not a gate person", "does not use her",
+		"carol", "a second GitHub user", "releases PR #4",
 		"PR #1", "PR #2", "PR #3",
 		"starter rules", "Setup", "AI review check",
 		"ssh -N -L", sshLine,

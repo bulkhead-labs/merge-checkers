@@ -284,7 +284,11 @@ export type PlayStage =
   | "ai_proposed"
   | "ai_applied"
   | "pr3_opened"
-  | "pr3_settled";
+  | "pr3_settled"
+  | "carol_ready"
+  | "pr4_opened"
+  | "pr4_settled"
+  | "pr4_merged";
 
 // waitPlayStage waits until mc play's saved play-state.json has reached stage
 // or a later one. It polls the scenario controller, which reads the state

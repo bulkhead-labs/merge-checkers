@@ -513,8 +513,9 @@ func (c *PersonClient) MergePR(ctx context.Context, owner, repo string, number i
 }
 
 // CreateRuleset creates the required-check ruleset the way mc enforce writes
-// it: the per-base merge-checkers/main check pinned to appID on the exact
-// refs/heads/main ref with an empty bypass list.
+// it: branch deletion and force pushes blocked, and the per-base
+// merge-checkers/main check pinned to appID on the exact refs/heads/main ref,
+// with an empty bypass list.
 func (c *PersonClient) CreateRuleset(ctx context.Context, owner, repo string, appID int64) (int64, error) {
 	context := checkname.ContextFor("main")
 	body := map[string]any{
@@ -529,6 +530,8 @@ func (c *PersonClient) CreateRuleset(ctx context.Context, owner, repo string, ap
 		},
 		"bypass_actors": []any{},
 		"rules": []any{
+			map[string]any{"type": "deletion"},
+			map[string]any{"type": "non_fast_forward"},
 			map[string]any{
 				"type": "required_status_checks",
 				"parameters": map[string]any{

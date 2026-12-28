@@ -165,13 +165,14 @@ needed at runtime.
 
 What it seeds through the real product paths:
 
-- ghfake org `acme`, users `alice` (owner), `bob` (write) and `carol` (write)
-  (a GitHub user for now and not a gate person), private repo `acme/storefront`
-  with a small storefront codebase (README, package.json, server, cart, auth
-  and CI/deploy workflows) on `main` pushed as bob, the dev App installation,
-  a `checks:read` observer App and the required `merge-checkers/main` ruleset
-  for exact `refs/heads/main` pinned to the dev App id with an empty bypass
-  list.
+- ghfake org `acme`, users `alice` (owner), `bob` (write) and `carol` (write),
+  a GitHub user who joins the gate in steps 10 and 11, private repo
+  `acme/storefront` with a small storefront codebase (README, package.json,
+  server, cart, auth and CI/deploy workflows) on `main` pushed as bob, the dev
+  App installation, a `checks:read` observer App and the `merge-checkers/main`
+  ruleset for exact `refs/heads/main` with branch deletion and force pushes
+  blocked, the check pinned to the dev App id and an empty bypass list, so
+  Posture shows no problem for `acme/storefront`.
 - A one-time bootstrap invite, issued as a setup code and link for alice
   (shown once, expires after 15 minutes; the link fills in the code and removes
   it from the address bar). Open the link (`http://localhost:<port>`, not
@@ -203,10 +204,23 @@ What it seeds through the real product paths:
 - After the AI review check applies, it pushes and opens PR #3 "Speed up login"
   (`src/auth/login.ts`, held by `first-check` whose finding points at the line
   that skips the password check) and prints the finding. Nobody releases PR #3.
-  The contents of a fourth PR ("Deploy every night") are ready for the later
-  browser flow (#321), not opened yet.
+- It follows Carol through step 10: in People you add `carol` and sign, open
+  her invite link in a second browser profile as `carol`, and she enrolls with
+  a real key and signs in. The terminal prints Carol's status from the gate's
+  read API (`/v1/people`, `/v1/keys`, `/v1/policy`): not on the gate, invite
+  open, waiting for her key, key type refused by the rules, a usable key not
+  yet on the release list, or ready. Then in People you click Allow to release
+  on her row and sign. `mc play` pushes and opens PR #4 "Deploy every night"
+  (held by `ci-workflow-edits`, `first-check` passes), and in step 11 Carol
+  opens PR #4 from Holds, starts the release and signs; `mc play` merges PR #4
+  and prints Step 11 naming her as the releaser (any allowed person's release
+  counts). It never creates a release request or signs for you.
+- It prints the closing line for steps 1 to 11 and `Step 12: open Audit`, which
+  you check in the browser: Audit shows the whole log in words, including
+  carol signing the release of `storefront #4`, and Posture shows no problem
+  for `acme/storefront`.
 
-The journey (demo steps 1 to 9): open the setup link and confirm the org acme;
+The journey (demo steps 1 to 12): open the setup link and confirm the org acme;
 enroll with a real passkey; on Setup connect `storefront` and sign the starter
 rules; open My keys, Pull requests and Holds while you wait, and the Pull
 requests and Holds tabs fill in live with PR #1 (held) and PR #2 (approved)
@@ -215,10 +229,15 @@ and PR detail for PR #1, start the release and sign it, and the terminal shows
 `mc play` merging PR #1; Overview -> Needs you shows the AI review check
 change, which you review and sign; PR #3 stays in Holds held by the AI check,
 with its finding on the line that skips the password check, and is not
-released. Progress lines appear in the terminal as events are recorded, and
-`mc play` stays running until Ctrl-C. `mc play` prints an `ssh -N -L` command
-for showing the playground from another computer (same port on both sides,
-`http://localhost:<port>` and `127.0.0.1`).
+released; in People add carol and sign, enroll her in a second browser profile
+with a key, restart if you like (mc play resumes from the saved stage), then
+Allow to release; PR #4 is held, Carol releases it from Holds, and `mc play`
+merges it; open Audit for the whole log in words and Posture for no problem.
+Progress lines appear in the terminal as events are recorded, and `mc play`
+stays running until Ctrl-C. `mc play` prints an `ssh -N -L` command for showing
+the playground from another computer (same port on both sides,
+`http://localhost:<port>` and `127.0.0.1`). With all 12 steps passing in the
+browser journey test, this is the release gate for the v0.1.0 tag.
 
 ### Passkeys: normal browser vs Chromium virtual authenticator
 
@@ -238,8 +257,9 @@ for showing the playground from another computer (same port on both sides,
 
 `mc play` prints the App origin, ghfake URL, an `ssh -N -L` forward command for
 every start, the one-time setup code and link once, personas (alice is the gate
-admin and releaser; bob is the ghfake PR author and not a gate person; carol is
-a GitHub user for now, not a gate person), next steps and stop/reset commands. It does not
+admin and releaser; bob is the ghfake PR author and not a gate person; carol
+is the second GitHub user who joins the gate and releases PR #4 in steps 10
+and 11), next steps and stop/reset commands. It does not
 launch a browser. API read/propose tokens are host-only in memory and never
 printed or stored; the setup code and link are in memory only and never written
 to `stack.json`, logs or state; all tokens, the code (with and without dashes)

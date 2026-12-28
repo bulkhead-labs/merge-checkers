@@ -190,6 +190,34 @@ type fakeStageApp struct {
 	feed *testFeed
 	// prReads is when each getPR call arrived.
 	prReads []time.Time
+	// openInvites maps a person id to an open enrollment invite expiry, which
+	// the real /v1/people answers from the database rather than the log.
+	openInvites map[string]time.Time
+}
+
+func (a *fakeStageApp) setOpenInvite(personID string, expires time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.openInvites == nil {
+		a.openInvites = map[string]time.Time{}
+	}
+	a.openInvites[personID] = expires
+}
+
+func (a *fakeStageApp) clearOpenInvite(personID string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.openInvites, personID)
+}
+
+func (a *fakeStageApp) invites() map[string]time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make(map[string]time.Time, len(a.openInvites))
+	for k, v := range a.openInvites {
+		out[k] = v
+	}
+	return out
 }
 
 func (a *fakeStageApp) prReadTimes() []time.Time {
@@ -220,6 +248,26 @@ func newFakeStageApp(t *testing.T, feed *testFeed) *fakeStageApp {
 	a.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/events" {
 			serveEventsPage(w, a.feed.snapshot())
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/people" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(fakePeople(a.feed.snapshot(), a.invites()))
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/keys" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(fakeKeys(a.feed.snapshot()))
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/policy" {
+			view, ok := fakePolicyView(a.feed.snapshot())
+			if !ok {
+				http.Error(w, `{"type":"about:blank","title":"Not Found","status":404,"code":"not_found"}`, http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(view)
 			return
 		}
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/prs/"+Org+"/"+Repo+"/3/content" {
@@ -940,17 +988,17 @@ func TestS_260_3_ResumeFromEveryStageRepeatsNothing(t *testing.T) {
 			},
 		},
 		{
-			name: "pr3_settled does nothing", stage: StagePR3Settled,
+			name: "pr4_merged does nothing", stage: StagePR4Merged,
 			run: func(t *testing.T, ctx context.Context) {
 				feed := newTestFeed(t)
 				app := newFakeStageApp(t, feed)
-				state := &State{V: StateVersion, Stage: StagePR3Settled, Org: Org, Repo: Repo, WorldReady: true}
+				state := &State{V: StateVersion, Stage: StagePR4Merged, Org: Org, Repo: Repo, WorldReady: true}
 				dir := t.TempDir()
 				r, out := newStageRunner(t, ctx, dir, feed, app, nil, state)
-				if err := r.runStage(ctx, StagePR3Settled); err != nil {
+				if err := r.runStage(ctx, StagePR4Merged); err != nil {
 					t.Fatalf("runStage: %v\n%s", err, out.String())
 				}
-				if state.Stage != StagePR3Settled {
+				if state.Stage != StagePR4Merged {
 					t.Errorf("stage = %q, want unchanged", state.Stage)
 				}
 				if posts, _ := app.snapshot(); len(posts) != 0 {

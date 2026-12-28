@@ -188,27 +188,35 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   make play (or make build)` when the embedded `index.html` is missing). It
   runs the real devstack roles, Postgres, ghfake and dev fake model under
   `.mc/<name>/`, seeds the `acme/storefront` ghfake world with alice (owner),
-  bob (write) and carol (write), the required ruleset and a one-time bootstrap
-  invite, then follows the person instead of leading: demo steps 1 to 4 happen
-  in the real UI (create the org, enroll with real WebAuthn, connect
-  `storefront` on Setup and sign the starter rules), and `mc play` posts
-  nothing until the starter rules are signed. It then pushes PR #1 (workflow
-  edit, held) and PR #2 (docs edit, approved, left open) as bob, tries to merge
-  PR #1 while held (GitHub refuses), waits for the person to release PR #1 in
-  Holds, merges it after the signed release, proposes adding the AI review
-  check (`first-check` on the loopback fake model with the production prompt
-  and a scripted default pass plus a match that denies PR #3), waits for that
-  change to be signed, then pushes PR #3 (speed up login, held by `first-check`
-  with a finding) and prints the finding; it creates no release request. Steps
-  10 to 12 (Carol, PR #4 and Audit) wait for #321. It prints an `ssh -N -L`
+  bob (write) and carol (write), the ruleset (branch deletion and force pushes
+  blocked, the required check pinned to the dev App, empty bypass list) and a
+  one-time bootstrap invite, then follows the person instead of leading: demo
+  steps 1 to 4 happen in the real UI (create the org, enroll with real
+  WebAuthn, connect `storefront` on Setup and sign the starter rules), and
+  `mc play` posts nothing until the starter rules are signed. It then pushes
+  PR #1 (workflow edit, held) and PR #2 (docs edit, approved, left open) as
+  bob, tries to merge PR #1 while held (GitHub refuses), waits for the person
+  to release PR #1 in Holds, merges it after the signed release, proposes
+  adding the AI review check (`first-check` on the loopback fake model with
+  the production prompt and a scripted default pass plus a match that denies
+  PR #3), waits for that change to be signed, then pushes PR #3 (speed up
+  login, held by `first-check` with a finding) and prints the finding; it
+  creates no release request. In steps 10 and 11 it follows Carol's status
+  from the read API (`/v1/people`, `/v1/keys`, `/v1/policy`), opens PR #4
+  (nightly deploy, held by `ci-workflow-edits`) once alice has added,
+  enrolled and allowed her, waits for her signed release, merges PR #4 and
+  prints Step 11 naming the releasers; it then prints the closing line for
+  steps 1 to 11 and points at step 12 (`Audit`). It prints an `ssh -N -L`
   forward command for another computer on every start. Tokens and the invite
-  URL stay in memory only; state is non-secret `.mc/<name>/play-state.json`
-  (0600, version 3); an old playground needs `--fresh`; Ctrl-C/`mc dev stop`
-  keeps state and resumes, `--fresh` requires a stopped stack and resets,
-  `--no-seed` starts only the stack and invite. No Docker, no real GitHub, no
-  bypass or seeded credentials; `make check` stays Docker-free and
-  browser-free; README "Try it: `mc play`" covers the normal browser vs
-  Chromium virtual authenticator settings.
+  URLs stay in memory only; state is non-secret `.mc/<name>/play-state.json`
+  (0600, version 3, including PR #4 fields); an old playground needs
+  `--fresh`; Ctrl-C/`mc dev stop` keeps state and resumes, `--fresh` requires
+  a stopped stack and resets, `--no-seed` starts only the stack and invite.
+  The 12-step journey test in `e2e/stack/s123_test.go` and
+  `e2e/web/tests/s260_journey.spec.ts` is the release gate for the v0.1.0
+  tag. No Docker, no real GitHub, no bypass or seeded credentials; `make
+  check` stays Docker-free and browser-free; README "Try it: `mc play`"
+  covers the normal browser vs Chromium virtual authenticator settings.
 - `mc demo [--keep] [--name NAME]` runs the M1 walkthrough from a Linux
   checkout (Go and system `git` 2.40+) against ghfake in `.mc/<name>/`
   (default `demo`), narrating a held workflow PR and a clean merged PR and

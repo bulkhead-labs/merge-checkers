@@ -333,8 +333,8 @@ func StorefrontBaseFiles() map[string]string {
 	}
 }
 
-// StorefrontPRs returns the four demo pull requests in number order. PR #4 is
-// defined for the #260 browser flow; MC play opens the first three.
+// StorefrontPRs returns the four demo pull requests in number order. mc play
+// opens all four; PR #4 is opened in step 10 and released by carol in step 11.
 func StorefrontPRs() []PRSpec {
 	out := make([]PRSpec, 0, len(storefrontPRs))
 	for _, pr := range storefrontPRs {
