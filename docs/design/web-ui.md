@@ -233,33 +233,45 @@ fails `make e2e` until it is swept at both widths.
   `Checked YYYY-MM-DD HH:MM UTC` beside step 5. Check
   again runs doctor. Optional, not counted, and labelled optional:
   Second person (another linked person; an awaiting-link person reads "carol
-  is invited") and Second key (two of the reader's active keys); a failed read
-  says "Couldn't check", and a failed refresh keeps the last value as
+  is invited") and Second key (two of the reader's active keys); a failed
+  first read or a still-loading read says "Couldn't check" or "Checking…" and
+  keeps Setup open, and a failed refresh keeps the last value as
   "Couldn't check (last known: …)" (or "Your role can't see this. (last
-  known: …)") and keeps Setup open. At 5 of 5 Setup is one closed line that
-  names the checked time and any optional item left; it is open otherwise. The
+  known: …)") and keeps Setup open. At 5 of 5, once both optional reads have
+  answered, Setup is one closed line that names the checked time and any
+  optional item left; it is open otherwise, so a failed or loading optional
+  read is never named as left. A failed policy refresh keeps the last-known
+  checklist open with "Couldn't check (last known: N of 5 done.)". The
   `mc enforce` command stays on Setup; Overview links there.
 - Gate health: **GitHub App and signer** from doctor MC-D-010
   (`evaluateRepoDoctor`): "The signer answered and the App can read
   ORG/REPO" with the time checked; a finding is red with its evidence and
   fix; unknown or missing in a completed answer is "Couldn't check" with the
-  time checked, and a failed call is "Couldn't check" with no time; no gated
-  repo says "Connect a repo to check this". Every completed doctor answer
-  shows `Checked YYYY-MM-DD HH:MM UTC` on its row. **AI model** from the
-  newest AI `run.recorded` in the last 100 events (matched by the policy's
-  `kind: "llm"` check or a non-empty `provider`, so failed runs with an empty
-  provider still match): "Last AI check finished YYYY-MM-DD HH:MM UTC" (or
-  "at an unknown time"), amber "The last AI check couldn't finish" with the
-  code and the run's time, grey "No AI check ran in the last
-  100 events", or grey "No AI checks in the rules". **Event log** has no row
-  unless any read (live refetches included), doctor or row hint returns
-  `chain_invalid` or the live feed says `unhealthy`, then it is red with the
-  existing "Don't release anything…" text; a source's `chain_invalid` warning
-  stays until that source answers successfully, and a later plain error from
-  it does not clear it. Healthy is one "Healthy" line only when the App row
-  is ok and nothing is amber or red, with the checked repo, the checked time
-  and the green or grey AI line beside it; otherwise the block opens with its
-  rows.
+  time checked, and a failed call is "Couldn't check" with no time; a failed
+  policy read or refresh makes the App row "Couldn't check" with the error as
+  detail, and no gated repo says "Connect a repo to check this". Every
+  completed doctor answer shows `Checked YYYY-MM-DD HH:MM UTC` on its row.
+  **AI model** from the newest AI `run.recorded` in the last 100 events
+  (matched by the policy's `kind: "llm"` check or a non-empty `provider`, so
+  failed runs with an empty provider still match): "Last AI check finished
+  YYYY-MM-DD HH:MM UTC" (or "at an unknown time"), amber "The last AI check
+  couldn't finish" with the code and the run's time, grey "No AI check ran in
+  the last 100 events", or grey "No AI checks in the rules". A failed events
+  read or refresh, or a failed policy read or refresh (without a fresh
+  provider match), makes the AI row "Couldn't check" with the error as detail
+  and never shows the old AI line. **Event log** has no row unless any read
+  (live refetches included), doctor or row hint returns `chain_invalid` or the
+  live feed says `unhealthy`, then it is red with the existing "Don't release
+  anything…" text; a source's `chain_invalid` warning stays until that source
+  answers successfully, and a later plain error from it does not clear it. A
+  row hint's `chain_invalid` warning is tracked per decision and per proposal:
+  only that row's own successful `explainHold` or `getProposal` clears it,
+  other rows answering do not, and if the row leaves the top five the warning
+  stays until that row is read successfully again or the page is reloaded.
+  Healthy is one "Healthy" line only when the App row is ok and nothing is
+  amber or red, with the checked repo, the checked time and the green or grey
+  AI line beside it; otherwise the block opens with its rows, so a failed
+  events or policy refresh opens the block instead of saying Healthy.
 - Recent activity: up to eight rows from the same 100 events, newest first,
   each with its time, and Open audit log to `/audit`. `decision.recorded`
   takes its words from `outcome` and `passes` first: "was released" when
@@ -279,7 +291,8 @@ fails `make e2e` until it is swept at both widths.
   Payloads are read field by field with type checks, a missing field uses a
   general sentence, and every string is a React text node. No rows reads "No
   activity yet." at head 0, otherwise "Nothing to show from the last 100
-  events.".
+  events."; an empty line shows only when the events read has no error, so a
+  failed Refresh shows its error instead of the empty claim.
 - Live updates: one feed refetches the six reads and row hints on
   `decision.*`, `release.recorded`, `policy.version`, `pr.input`,
   `run.recorded`, `proposal.*`, `person.*`, `credential.enrolled` and

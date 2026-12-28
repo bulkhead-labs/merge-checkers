@@ -4,6 +4,7 @@ import type {
   CredentialSummary,
   DoctorReport,
   ExplainHold,
+  PersonEntry,
   PolicyDocument,
   PolicyView,
   PRSummary,
@@ -22,12 +23,50 @@ import {
 import { SETUP_COPY as SETUP_COPY_FROM_ENFORCE } from "../setup/enforce";
 import { TEST_IDS } from "../testids";
 import { FakeGate, flush as flushGate } from "../testing/gate";
-import { buttonNamed, byTestId, click, miniWindow } from "../testing/miniDom";
+import {
+  buttonNamed,
+  byTestId,
+  click,
+  findAll,
+  miniWindow,
+  MiniElement,
+  MiniNode,
+} from "../testing/miniDom";
 import { OverviewScreen } from "./Overview";
 import { SetupScreen, type SetupScreenProps } from "./Setup";
 
 function currentPath(): string {
   return (miniWindow.location as unknown as { pathname: string }).pathname;
+}
+
+/** Text a person can see: text inside a closed <details> is hidden. */
+function visibleText(node: MiniNode): string {
+  if (node.nodeType === 3) {
+    return node.nodeValue ?? "";
+  }
+  if (node instanceof MiniElement && node.tagName === "DETAILS" && !node.hasAttribute("open")) {
+    // The summary stays visible; the rest of a closed <details> is hidden.
+    return node.childNodes
+      .filter((child) => child instanceof MiniElement && child.tagName === "SUMMARY")
+      .map((child) => child.textContent)
+      .join("");
+  }
+  return node.childNodes.map((child) => visibleText(child)).join("");
+}
+
+function setupDetails(root: MiniNode): MiniElement {
+  const details = findAll(root, (element) => element.tagName === "DETAILS");
+  expect(details, "one Setup details").toHaveLength(1);
+  return details[0]!;
+}
+
+function summaryText(root: MiniNode): string {
+  const summary = findAll(root, (element) => element.tagName === "SUMMARY")[0];
+  return summary?.textContent ?? "";
+}
+
+function detailsIsOpen(html: string): boolean {
+  return /<details[^>]*\bopen\b/.test(html);
 }
 
 /** Escapes plain text the way React renders it in a static HTML string. */
@@ -232,7 +271,6 @@ describe("S-259-11a Setup and Overview agree on doctor text", () => {
     const overview = renderToStaticMarkup(
       <OverviewScreen
         session={SESSION}
-        now={NOW}
         reads={loadedReads({
           doctor: { kind: "done", report: doctorNotEnforcingReport(), checkedAt: NOW },
         })}
@@ -252,7 +290,6 @@ describe("S-259-11a Setup and Overview agree on doctor text", () => {
     const open = renderToStaticMarkup(
       <OverviewScreen
         session={SESSION}
-        now={NOW}
         reads={loadedReads({
           doctor: {
             kind: "done",
@@ -270,7 +307,6 @@ describe("S-259-11a Setup and Overview agree on doctor text", () => {
     const closed = renderToStaticMarkup(
       <OverviewScreen
         session={SESSION}
-        now={NOW}
         reads={loadedReads({
           doctor: {
             kind: "done",
@@ -282,6 +318,69 @@ describe("S-259-11a Setup and Overview agree on doctor text", () => {
     );
     expect(closed).toContain("5 of 5 done. Checked 2026-12-28 03:00 UTC.");
     expect(closed).not.toContain('href="/setup"');
+  });
+
+  it("keeps a 5 of 5 Setup open and names no optional item left while people or keys failed or are loading", () => {
+    const peopleDone: PersonEntry[] = [
+      {
+        person_id: PERSON_A,
+        roles: ["admin"],
+        added_at: "2026-12-20T12:00:00Z",
+        github_login: "alice",
+        github_id: 42,
+        link_status: "linked",
+        linked_at: "2026-12-20T12:00:00Z",
+        added_by_proposal_id: null,
+        open_invite_expires_at: null,
+      },
+      {
+        person_id: PERSON_B,
+        roles: ["member"],
+        added_at: "2026-12-20T12:00:00Z",
+        github_login: "bob",
+        github_id: 43,
+        link_status: "linked",
+        linked_at: "2026-12-20T13:00:00Z",
+        added_by_proposal_id: null,
+        open_invite_expires_at: null,
+      },
+    ];
+    const keysDone = [key(), key({ credential_id: "KeyTwo" })];
+    const base = loadedReads({
+      doctor: { kind: "done", report: doctorOkReport(), checkedAt: NOW },
+      people: { data: peopleDone, error: null, settled: true },
+      keys: { data: keysDone, error: null, settled: true },
+    });
+    const cases: Array<[string, Partial<OverviewReads>, string]> = [
+      [
+        "people failed",
+        { people: { data: undefined, error: "The gate had an error.", settled: true } },
+        "Couldn't check",
+      ],
+      [
+        "keys failed",
+        { keys: { data: undefined, error: "The gate had an error.", settled: true } },
+        "Couldn't check",
+      ],
+      [
+        "people loading",
+        { people: { data: undefined, error: null, settled: false } },
+        "Checking…",
+      ],
+      [
+        "keys loading",
+        { keys: { data: undefined, error: null, settled: false } },
+        "Checking…",
+      ],
+    ];
+    for (const [name, overrides, expected] of cases) {
+      const html = renderToStaticMarkup(
+        <OverviewScreen session={SESSION} reads={{ ...base, ...overrides }} />,
+      );
+      expect(detailsIsOpen(html), name).toBe(true);
+      expect(html, name).not.toContain("Optional left");
+      expect(html, name).toContain(textHtml(expected));
+    }
   });
 
   it("shows the same text as Setup for each doctor answer", () => {
@@ -378,7 +477,6 @@ describe("S-259-11a Setup and Overview agree on doctor text", () => {
       const overview = renderToStaticMarkup(
         <OverviewScreen
           session={SESSION}
-          now={NOW}
           reads={loadedReads({ doctor: { kind: "done", report, checkedAt: NOW } })}
         />,
       );
@@ -398,7 +496,6 @@ describe("S-259-11b Needs you rows", () => {
     const withCursor = renderToStaticMarkup(
       <OverviewScreen
         session={SESSION}
-        now={NOW}
         reads={loadedReads({
           held: { data: { items: hundred, nextCursor: "cur" }, error: null, settled: true },
         })}
@@ -412,7 +509,6 @@ describe("S-259-11b Needs you rows", () => {
     const noCursor = renderToStaticMarkup(
       <OverviewScreen
         session={SESSION}
-        now={NOW}
         reads={loadedReads({
           held: { data: { items: hundred, nextCursor: null }, error: null, settled: true },
         })}
@@ -431,7 +527,6 @@ describe("S-259-11b Needs you rows", () => {
     const withCursor = renderToStaticMarkup(
       <OverviewScreen
         session={SESSION}
-        now={NOW}
         reads={loadedReads({
           changes: { data: { items: hundred, nextCursor: "cur" }, error: null, settled: true },
         })}
@@ -443,7 +538,6 @@ describe("S-259-11b Needs you rows", () => {
     const noCursor = renderToStaticMarkup(
       <OverviewScreen
         session={SESSION}
-        now={NOW}
         reads={loadedReads({
           changes: { data: { items: hundred, nextCursor: null }, error: null, settled: true },
         })}
@@ -461,7 +555,6 @@ describe("S-259-11b Needs you rows", () => {
     const noHint = renderToStaticMarkup(
       <OverviewScreen
         session={SESSION}
-        now={NOW}
         reads={loadedReads({
           held: { data: { items: [item], nextCursor: null }, error: null, settled: true },
           hints: { "decision-old": olderHint },
@@ -478,7 +571,6 @@ describe("S-259-11b Needs you rows", () => {
     const blocked = renderToStaticMarkup(
       <OverviewScreen
         session={SESSION}
-        now={NOW}
         reads={loadedReads({
           held: { data: { items: [item], nextCursor: null }, error: null, settled: true },
           hints: { "decision-new": blockedHint },
@@ -495,7 +587,6 @@ describe("S-259-11b Needs you rows", () => {
     const canSign = renderToStaticMarkup(
       <OverviewScreen
         session={SESSION}
-        now={NOW}
         reads={loadedReads({
           held: { data: { items: [item], nextCursor: null }, error: null, settled: true },
           hints: {
@@ -517,7 +608,6 @@ describe("S-259-11b Needs you rows", () => {
     const adminHtml = renderToStaticMarkup(
       <OverviewScreen
         session={SESSION}
-        now={NOW}
         reads={loadedReads({
           changes: { data: { items: [change], nextCursor: null }, error: null, settled: true },
           approvals: {
@@ -548,7 +638,6 @@ describe("S-259-11b Needs you rows", () => {
     const egressHtml = renderToStaticMarkup(
       <OverviewScreen
         session={SESSION}
-        now={NOW}
         reads={loadedReads({
           changes: { data: { items: [egress], nextCursor: null }, error: null, settled: true },
         })}
@@ -559,7 +648,6 @@ describe("S-259-11b Needs you rows", () => {
     const memberHtml = renderToStaticMarkup(
       <OverviewScreen
         session={MEMBER_SESSION}
-        now={NOW}
         reads={loadedReads({
           changes: { data: { items: [change], nextCursor: null }, error: null, settled: true },
         })}
@@ -574,7 +662,7 @@ describe("S-259-11b Needs you rows", () => {
 describe("S-259-11d Overview health and activity on screen", () => {
   it("renders a collapsed Healthy line, a grey AI line and an open unhealthy row", () => {
     const healthy = renderToStaticMarkup(
-      <OverviewScreen session={SESSION} now={NOW} reads={loadedReads()} />,
+      <OverviewScreen session={SESSION} reads={loadedReads()} />,
     );
     expect(healthy).toContain("Healthy");
     expect(healthy).toContain("acme/app");
@@ -585,7 +673,6 @@ describe("S-259-11d Overview health and activity on screen", () => {
     const unhealthy = renderToStaticMarkup(
       <OverviewScreen
         session={SESSION}
-        now={NOW}
         liveStatus="unhealthy"
         reads={loadedReads()}
       />,
@@ -597,7 +684,6 @@ describe("S-259-11d Overview health and activity on screen", () => {
     const failedAi = renderToStaticMarkup(
       <OverviewScreen
         session={SESSION}
-        now={NOW}
         reads={loadedReads({
           policy: {
             data: (() => {
@@ -648,7 +734,6 @@ describe("S-259-11d Overview health and activity on screen", () => {
     const oldDoctor = renderToStaticMarkup(
       <OverviewScreen
         session={SESSION}
-        now={NOW}
         reads={loadedReads({
           doctor: { kind: "done", report: doctorOkReport(), checkedAt: NOW - 9 * 3600_000 },
         })}
@@ -661,7 +746,6 @@ describe("S-259-11d Overview health and activity on screen", () => {
     const withAi = renderToStaticMarkup(
       <OverviewScreen
         session={SESSION}
-        now={NOW}
         reads={loadedReads({
           policy: {
             data: (() => {
@@ -741,7 +825,6 @@ describe("S-259-11d Overview health and activity on screen", () => {
     const html = renderToStaticMarkup(
       <OverviewScreen
         session={SESSION}
-        now={NOW}
         reads={loadedReads({
           people: {
             data: [
@@ -774,7 +857,6 @@ describe("S-259-11d Overview health and activity on screen", () => {
     const noRows = renderToStaticMarkup(
       <OverviewScreen
         session={SESSION}
-        now={NOW}
         reads={loadedReads({
           events: { data: { events: [], head: 5 }, error: null, settled: true },
         })}
@@ -784,7 +866,6 @@ describe("S-259-11d Overview health and activity on screen", () => {
     const first = renderToStaticMarkup(
       <OverviewScreen
         session={SESSION}
-        now={NOW}
         reads={loadedReads({
           events: { data: { events: [], head: 0 }, error: null, settled: true },
         })}
@@ -940,19 +1021,27 @@ describe("S-259-11c one failing source leaves the rest working", () => {
         expect(byTestId(g.page, TEST_IDS.overview), `${source.name} loaded`).not.toBeNull();
         expect(byTestId(g.page, TEST_IDS.overviewLoading)).toBeNull();
         expect(byTestId(g.page, TEST_IDS.signInButton)).toBeNull();
-        expect(g.text).toContain("alice");
+        const visible = () => visibleText(g.page);
+        expect(visible()).toContain("alice");
         // Other blocks still show their data.
         if (source.key === "held" || source.key === "changes") {
           // A failed list never shows "Nothing needs you".
-          expect(g.text).not.toContain("Nothing needs you");
+          expect(visible()).not.toContain("Nothing needs you");
         } else {
-          expect(g.text).toContain("Nothing needs you");
+          expect(visible()).toContain("Nothing needs you");
         }
-        expect(byTestId(g.page, TEST_IDS.overviewSetup)).not.toBeNull();
+        const setupBlock = byTestId(g.page, TEST_IDS.overviewSetup);
+        expect(setupBlock).not.toBeNull();
         expect(byTestId(g.page, TEST_IDS.overviewHealth)).not.toBeNull();
         expect(byTestId(g.page, TEST_IDS.overviewActivity)).not.toBeNull();
         if (source.key !== "events") {
-          expect(g.text).toContain("Nothing to show from the last 100 events.");
+          expect(visible()).toContain("Nothing to show from the last 100 events.");
+        }
+        if (source.key === "people" || source.key === "keys") {
+          expect(setupDetails(setupBlock!).hasAttribute("open"), `${source.name} Setup open`).toBe(
+            true,
+          );
+          expect(summaryText(setupBlock!)).not.toContain("Optional left");
         }
 
         const expected =
@@ -965,7 +1054,7 @@ describe("S-259-11c one failing source leaves the rest working", () => {
               : mode === "500"
                 ? "The gate had an error."
                 : "Can't reach the gate.";
-        expect(g.text).toContain(expected);
+        expect(visible()).toContain(expected);
       });
     }
   }
@@ -1288,10 +1377,12 @@ describe("S-259-11e refresh, check again and live refetch", () => {
     await flushGate();
     const doctor = g.pending.find((request) => request.path.startsWith("/doctor"));
     if (doctor) {
-      await doctor.json(doctorOkReport());
+      await doctor.json(doctorNotEnforcingReport());
     }
     await flushGate();
-    const setupText = () => byTestId(g.page, TEST_IDS.overviewSetup)!.textContent;
+    const setupBlock = () => byTestId(g.page, TEST_IDS.overviewSetup)!;
+    const setupText = () => visibleText(setupBlock());
+    expect(setupDetails(setupBlock()).hasAttribute("open")).toBe(true);
     expect(setupText()).toContain("2 active keys");
     expect(setupText()).not.toContain("Couldn't check (last known");
 
@@ -1304,9 +1395,10 @@ describe("S-259-11e refresh, check again and live refetch", () => {
     await flushGate();
     const doctorAgain = g.pending.find((request) => request.path.startsWith("/doctor"));
     if (doctorAgain) {
-      await doctorAgain.json(doctorOkReport());
+      await doctorAgain.json(doctorNotEnforcingReport());
     }
     await flushGate();
+    expect(setupDetails(setupBlock()).hasAttribute("open")).toBe(true);
     expect(setupText()).toContain("Couldn't check (last known: 2 active keys)");
   });
 
@@ -1339,10 +1431,12 @@ describe("S-259-11e refresh, check again and live refetch", () => {
     await flushGate();
     const doctor = g.pending.find((request) => request.path.startsWith("/doctor"));
     if (doctor) {
-      await doctor.json(doctorOkReport());
+      await doctor.json(doctorNotEnforcingReport());
     }
     await flushGate();
-    const setupText = () => byTestId(g.page, TEST_IDS.overviewSetup)!.textContent;
+    const setupBlock = () => byTestId(g.page, TEST_IDS.overviewSetup)!;
+    const setupText = () => visibleText(setupBlock());
+    expect(setupDetails(setupBlock()).hasAttribute("open")).toBe(true);
     expect(setupText()).toContain("bob is on the gate");
     expect(setupText()).not.toContain("Couldn't check (last known");
 
@@ -1356,10 +1450,266 @@ describe("S-259-11e refresh, check again and live refetch", () => {
     await flushGate();
     const doctorAgain = g.pending.find((request) => request.path.startsWith("/doctor"));
     if (doctorAgain) {
+      await doctorAgain.json(doctorNotEnforcingReport());
+    }
+    await flushGate();
+    expect(setupDetails(setupBlock()).hasAttribute("open")).toBe(true);
+    expect(setupText()).toContain("Couldn't check (last known: bob is on the gate)");
+    expect(summaryText(setupBlock())).not.toContain("Optional left");
+  });
+
+  it("keeps a 5 of 5 Setup open and visible while people or keys have not answered", async () => {
+    gate = new FakeGate();
+    const g = gate;
+    g.holdPeople = true;
+    await g.open("/");
+    await answerExact(g, HELD_URL, { items: [], next_cursor: null });
+    await answerExact(g, CHANGES_URL, { items: [], next_cursor: null });
+    await answerExact(g, "/keys", { items: [key(), key({ credential_id: "KeyTwo" })] });
+    await answerExact(g, "/policy", policyView());
+    await flushGate();
+    const doctor = g.pending.find((request) => request.path.startsWith("/doctor"));
+    if (doctor) {
+      await doctor.json(doctorOkReport());
+    }
+    await flushGate();
+    const setupBlock = byTestId(g.page, TEST_IDS.overviewSetup)!;
+    expect(setupDetails(setupBlock).hasAttribute("open")).toBe(true);
+    expect(summaryText(setupBlock)).not.toContain("Optional left");
+    expect(visibleText(setupBlock)).toContain("Checking…");
+    await g.close();
+    gate = null;
+
+    gate = new FakeGate();
+    const g2 = gate;
+    await g2.open("/");
+    await answerExact(g2, HELD_URL, { items: [], next_cursor: null });
+    await answerExact(g2, CHANGES_URL, { items: [], next_cursor: null });
+    await answerExact(g2, "/policy", policyView());
+    await flushGate();
+    const doctor2 = g2.pending.find((request) => request.path.startsWith("/doctor"));
+    if (doctor2) {
+      await doctor2.json(doctorOkReport());
+    }
+    await flushGate();
+    // /keys is still unanswered.
+    expect(g2.pending.some((request) => request.path === "/keys")).toBe(true);
+    const setupBlock2 = byTestId(g2.page, TEST_IDS.overviewSetup)!;
+    expect(setupDetails(setupBlock2).hasAttribute("open")).toBe(true);
+    expect(summaryText(setupBlock2)).not.toContain("Optional left");
+    expect(visibleText(setupBlock2)).toContain("Checking…");
+  });
+
+  it("does not say Healthy or show the old AI line when a Refresh of events fails", async () => {
+    gate = new FakeGate();
+    const g = gate;
+    g.holdEvents = true;
+    await g.open("/");
+    const base = policyView();
+    const aiPolicy: PolicyView = {
+      ...base,
+      policy: {
+        ...base.policy,
+        checks: [
+          { id: "review", kind: "llm", mode: "required", weight: 1, class_weights: null },
+        ] as unknown as PolicyDocument["checks"],
+      },
+    };
+    await answerExact(g, HELD_URL, { items: [], next_cursor: null });
+    await answerExact(g, CHANGES_URL, { items: [], next_cursor: null });
+    await answerExact(g, "/keys", { items: [key()] });
+    await answerExact(g, "/policy", aiPolicy);
+    await flushGate();
+    for (const request of [...g.waiting("/events?after=0&limit=1")]) {
+      await request.json({ events: [], head: 9, next_after: 9 });
+    }
+    await flushGate();
+    await g.request("/events?after=0&limit=100").json({
+      events: [
+        {
+          v: 1,
+          org: "acme",
+          seq: 9,
+          at: new Date(NOW - 12 * 60_000).toISOString(),
+          type: "run.recorded",
+          actor: "mc_worker",
+          subject: "d1",
+          writer: "mc_worker",
+          payload: { check: "review", outcome: "pass", provider: "" },
+          prev_hash: "a",
+          hash: "b",
+        },
+      ],
+      head: 9,
+      next_after: 9,
+    });
+    await flushGate();
+    const doctor = g.pending.find((request) => request.path.startsWith("/doctor"));
+    if (doctor) {
+      await doctor.json(doctorOkReport());
+    }
+    await flushGate();
+    const healthBlock = () => byTestId(g.page, TEST_IDS.overviewHealth)!;
+    expect(visibleText(healthBlock())).toContain("Healthy");
+    expect(visibleText(healthBlock())).toContain("Last AI check finished 2026-12-28 11:48 UTC");
+
+    await g.act(() => click(byTestId(g.page, TEST_IDS.overviewRefreshButton)));
+    await flushGate();
+    await answerExact(g, HELD_URL, { items: [], next_cursor: null });
+    await answerExact(g, CHANGES_URL, { items: [], next_cursor: null });
+    await answerExact(g, "/keys", { items: [key()] });
+    await answerExact(g, "/policy", aiPolicy);
+    await g.request("/events?after=0&limit=1").problem(500, "internal");
+    await flushGate();
+    const doctorAgain = g.pending.find((request) => request.path.startsWith("/doctor"));
+    if (doctorAgain) {
       await doctorAgain.json(doctorOkReport());
     }
     await flushGate();
-    expect(setupText()).toContain("Couldn't check (last known: bob is on the gate)");
+    const health = visibleText(healthBlock());
+    expect(health).not.toContain("Healthy");
+    expect(health).not.toContain("Last AI check finished");
+    expect(health).toContain("Couldn't check");
+    expect(visibleText(byTestId(g.page, TEST_IDS.overviewActivity)!)).toContain(
+      "The gate had an error.",
+    );
+  });
+
+  it("hides the empty activity line when a Refresh of events fails", async () => {
+    gate = new FakeGate();
+    const g = gate;
+    g.holdEvents = true;
+    await g.open("/");
+    await answerExact(g, HELD_URL, { items: [], next_cursor: null });
+    await answerExact(g, CHANGES_URL, { items: [], next_cursor: null });
+    await answerExact(g, "/keys", { items: [key()] });
+    await answerExact(g, "/policy", policyView());
+    await flushGate();
+    for (const request of [...g.waiting("/events?after=0&limit=1")]) {
+      await request.json({ events: [], head: 5, next_after: 5 });
+    }
+    await flushGate();
+    await g.request("/events?after=0&limit=100").json({ events: [], head: 5, next_after: 5 });
+    await flushGate();
+    const doctor = g.pending.find((request) => request.path.startsWith("/doctor"));
+    if (doctor) {
+      await doctor.json(doctorOkReport());
+    }
+    await flushGate();
+    const activityBlock = () => byTestId(g.page, TEST_IDS.overviewActivity)!;
+    expect(visibleText(activityBlock())).toContain("Nothing to show from the last 100 events.");
+
+    await g.act(() => click(byTestId(g.page, TEST_IDS.overviewRefreshButton)));
+    await flushGate();
+    await answerExact(g, HELD_URL, { items: [], next_cursor: null });
+    await answerExact(g, CHANGES_URL, { items: [], next_cursor: null });
+    await answerExact(g, "/keys", { items: [key()] });
+    await answerExact(g, "/policy", policyView());
+    await g.request("/events?after=0&limit=1").problem(500, "internal");
+    await flushGate();
+    const doctorAgain = g.pending.find((request) => request.path.startsWith("/doctor"));
+    if (doctorAgain) {
+      await doctorAgain.json(doctorOkReport());
+    }
+    await flushGate();
+    const activity = visibleText(activityBlock());
+    expect(activity).toContain("The gate had an error.");
+    expect(activity).not.toContain("Nothing to show from the last 100 events.");
+  });
+
+  it("does not say Healthy or close Setup when a Refresh of policy fails", async () => {
+    gate = new FakeGate();
+    const g = gate;
+    await g.open("/");
+    await answerBase(g, { doctor: doctorOkReport() });
+    await flushGate();
+    const healthBlock = () => byTestId(g.page, TEST_IDS.overviewHealth)!;
+    const setupBlock = () => byTestId(g.page, TEST_IDS.overviewSetup)!;
+    expect(visibleText(healthBlock())).toContain("Healthy");
+    expect(summaryText(setupBlock())).toContain("5 of 5 done");
+    expect(setupDetails(setupBlock()).hasAttribute("open")).toBe(false);
+
+    await g.act(() => click(byTestId(g.page, TEST_IDS.overviewRefreshButton)));
+    await flushGate();
+    await answerExact(g, HELD_URL, { items: [], next_cursor: null });
+    await answerExact(g, CHANGES_URL, { items: [], next_cursor: null });
+    await answerExact(g, "/keys", { items: [key()] });
+    await g.request("/policy").problem(500, "internal");
+    await flushGate();
+    const doctorAgain = g.pending.find((request) => request.path.startsWith("/doctor"));
+    if (doctorAgain) {
+      await doctorAgain.json(doctorOkReport());
+    }
+    await flushGate();
+    const health = visibleText(healthBlock());
+    expect(health).not.toContain("Healthy");
+    expect(health).toContain("Couldn't check");
+    expect(setupDetails(setupBlock()).hasAttribute("open")).toBe(true);
+    expect(summaryText(setupBlock())).toBe("Couldn't check (last known: 5 of 5 done.)");
+    expect(visibleText(setupBlock())).toContain("The gate had an error.");
+  });
+
+  it("keeps a row hint's chain_invalid warning until that row's own read succeeds", async () => {
+    gate = new FakeGate();
+    const g = gate;
+    await g.open("/");
+    const oldDecision = "d".repeat(64);
+    const oldPR = heldPR(7, "Old held", oldDecision);
+    const load = async (heldValue: unknown) => {
+      await answerExact(g, HELD_URL, heldValue);
+      await answerExact(g, CHANGES_URL, { items: [], next_cursor: null });
+      await answerExact(g, "/keys", { items: [key()] });
+      await answerExact(g, "/policy", policyView());
+      await flushGate();
+      const doctor = g.pending.find((request) => request.path.startsWith("/doctor"));
+      if (doctor) {
+        await doctor.json(doctorOkReport());
+      }
+      await flushGate();
+    };
+    const refreshWith = async (heldValue: unknown) => {
+      await g.act(() => click(byTestId(g.page, TEST_IDS.overviewRefreshButton)));
+      await flushGate();
+      await load(heldValue);
+    };
+    await load({ items: [oldPR], next_cursor: null });
+    await g.request("/prs/acme/app/7/explain").problem(500, "chain_invalid");
+    await flushGate();
+    expect(visibleText(g.page)).toContain(LIVE_UNHEALTHY_MESSAGE);
+
+    // A plain failure on the row's own read does not clear the warning.
+    await refreshWith({ items: [oldPR], next_cursor: null });
+    await g.request("/prs/acme/app/7/explain").problem(500, "internal");
+    await flushGate();
+    expect(visibleText(g.page)).toContain(LIVE_UNHEALTHY_MESSAGE);
+
+    // Newer rows answering successfully do not clear the old row's warning.
+    const newer = [1, 2, 3, 4, 5].map((number) =>
+      heldPR(number, `New ${number}`, `new-${number}`),
+    );
+    await refreshWith({ items: [...newer, oldPR], next_cursor: null });
+    expect(g.pending.some((request) => request.path === "/prs/acme/app/7/explain")).toBe(false);
+    for (const number of [1, 2, 3, 4, 5]) {
+      await g
+        .request(`/prs/acme/app/${number}/explain`)
+        .json(explain({ decision_id: `new-${number}`, number }));
+    }
+    await flushGate();
+    expect(visibleText(g.page)).toContain(LIVE_UNHEALTHY_MESSAGE);
+    expect(visibleText(g.page)).not.toContain("Healthy");
+
+    // No rows needing hints leaves the warning alone too.
+    await refreshWith({ items: [], next_cursor: null });
+    expect(visibleText(g.page)).toContain(LIVE_UNHEALTHY_MESSAGE);
+
+    // The old row's own successful read clears it.
+    await refreshWith({ items: [oldPR], next_cursor: null });
+    await g
+      .request("/prs/acme/app/7/explain")
+      .json(explain({ decision_id: oldDecision, number: 7 }));
+    await flushGate();
+    expect(visibleText(g.page)).not.toContain(LIVE_UNHEALTHY_MESSAGE);
+    expect(visibleText(byTestId(g.page, TEST_IDS.overviewHealth)!)).toContain("Healthy");
   });
 });
 

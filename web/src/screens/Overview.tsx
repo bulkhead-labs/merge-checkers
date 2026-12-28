@@ -38,7 +38,7 @@ import { prDetailPath } from "./Holds";
 
 function policyReadFrom(read: OverviewReads["policy"]): PolicyRead {
   if (read.data !== undefined) {
-    return { kind: "ok", view: read.data };
+    return { kind: "ok", view: read.data, error: read.error };
   }
   if (read.error !== null) {
     return { kind: "error", message: read.error };
@@ -111,7 +111,6 @@ function stepDescription(
 
 export interface OverviewScreenProps {
   session: Session;
-  now: number;
   reads: OverviewReads;
   liveStatus?: LiveFeedStatus;
   onRefresh?: () => void;
@@ -124,7 +123,6 @@ const ALL_FAILED_MESSAGE =
 /** Presentational Overview screen. OverviewPage owns the reads and state. */
 export function OverviewScreen({
   session,
-  now,
   reads,
   liveStatus,
   onRefresh,
@@ -164,17 +162,18 @@ export function OverviewScreen({
 
   const eventInput: HealthInput["events"] =
     reads.events.data !== undefined
-      ? { kind: "ok", events: reads.events.data.events }
+      ? { kind: "ok", events: reads.events.data.events, error: reads.events.error }
       : reads.events.error !== null
-        ? { kind: "error" }
+        ? { kind: "error", error: reads.events.error }
         : { kind: "loading" };
   const health = gateHealth({
     policy,
     doctor: reads.doctor,
     events: eventInput,
-    chainInvalid: Object.values(reads.chainInvalid).some(Boolean),
+    chainInvalid:
+      Object.values(reads.chainInvalid).some(Boolean) ||
+      Object.values(reads.hintChainInvalid).some(Boolean),
     feedUnhealthy: liveStatus === "unhealthy",
-    now,
   });
 
   const activity = reads.events.data
@@ -417,9 +416,11 @@ export function OverviewScreen({
                   </p>
                 ) : null
               ) : activity.length === 0 ? (
-                <div className="empty-state">
-                  {activityEmptyText(reads.events.data.head)}
-                </div>
+                reads.events.error === null ? (
+                  <div className="empty-state">
+                    {activityEmptyText(reads.events.data.head)}
+                  </div>
+                ) : null
               ) : (
                 <ul className="activity-list">
                   {activity.map((row) => (
@@ -474,7 +475,6 @@ export function OverviewPage({
   return (
     <OverviewScreen
       session={session}
-      now={clock()}
       reads={reads}
       liveStatus={liveStatus}
       onRefresh={() => void refresh()}

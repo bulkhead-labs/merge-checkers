@@ -113,7 +113,7 @@ export function overviewErrorMessage(error: unknown): string {
 
 export type PolicyRead =
   | { kind: "loading" }
-  | { kind: "ok"; view: PolicyView | null }
+  | { kind: "ok"; view: PolicyView | null; error?: string | null }
   | { kind: "error"; message: string };
 
 export type ListRead<T> =
@@ -145,7 +145,9 @@ export interface SetupOptionalView {
   label: string;
   done: boolean;
   text: string;
-  /** The latest read failed; done and text are the last known answer. */
+  /** The first read has not answered yet. */
+  pending?: boolean;
+  /** The latest read failed; done and text are the last known answer when it arrived earlier. */
   error?: string;
 }
 
@@ -177,13 +179,14 @@ function failedOptionalText(message: string, lastKnown: string): string {
 function secondPersonItem(session: Session, people: ListRead<PersonEntry[]>): SetupOptionalView {
   const label = "Second person";
   if (people.kind === "loading") {
-    return { key: "person", label, done: false, text: "Checking…" };
+    return { key: "person", label, done: false, pending: true, text: "Checking…" };
   }
   if (people.kind === "error") {
     return {
       key: "person",
       label,
       done: false,
+      error: people.message,
       text: people.message === ROLE_CANNOT_SEE ? ROLE_CANNOT_SEE : SETUP_COPY.couldntCheck,
     };
   }
@@ -228,13 +231,14 @@ function secondKeyItem(
 ): SetupOptionalView {
   const label = "Second key";
   if (keys.kind === "loading") {
-    return { key: "key", label, done: false, text: "Checking…" };
+    return { key: "key", label, done: false, pending: true, text: "Checking…" };
   }
   if (keys.kind === "error") {
     return {
       key: "key",
       label,
       done: false,
+      error: keys.message,
       text: keys.message === ROLE_CANNOT_SEE ? ROLE_CANNOT_SEE : SETUP_COPY.couldntCheck,
     };
   }
@@ -279,7 +283,13 @@ export function setupView(input: SetupInput): SetupView {
   }
 
   const view = policy.kind === "ok" ? policy.view : null;
-  const policyFailed = policy.kind === "error";
+  const policyErrorMessage =
+    policy.kind === "error"
+      ? policy.message
+      : policy.kind === "ok" && policy.error
+        ? policy.error
+        : null;
+  const policyFailed = policy.kind === "error" || (policy.kind === "ok" && Boolean(policy.error));
   const repos = gatedRepoList(view?.policy);
   const repo = repos[0] ?? null;
   const others = repos.slice(1);
@@ -343,10 +353,7 @@ export function setupView(input: SetupInput): SetupView {
     const out: SetupStepView = { label: step.label, state: step.state };
     if (index === 3 && repo === null) {
       if (policyFailed) {
-        out.text =
-          policy.kind === "error" && policy.message === ROLE_CANNOT_SEE
-            ? ROLE_CANNOT_SEE
-            : SETUP_COPY.couldntCheck;
+        out.text = policyErrorMessage === ROLE_CANNOT_SEE ? ROLE_CANNOT_SEE : SETUP_COPY.couldntCheck;
         out.tone = "warning";
       } else if (admin) {
         out.link = { to: "/setup", label: "Finish setup" };
@@ -366,13 +373,18 @@ export function setupView(input: SetupInput): SetupView {
 
   const doneCount = steps.filter((step) => step.state === "done").length;
   const optionalFailed = optional.some((item) => item.error !== undefined);
-  const collapsed = doneCount === 5 && !policyFailed && !optionalFailed;
-  const optionalLeft = optional.filter((item) => !item.done).map((item) => item.label);
+  const optionalPending = optional.some((item) => item.pending === true);
+  const collapsed = doneCount === 5 && !policyFailed && !optionalFailed && !optionalPending;
+  const optionalLeft = optional
+    .filter((item) => !item.pending && item.error === undefined && !item.done)
+    .map((item) => item.label);
   const summary = collapsed
     ? `${doneCount} of 5 done.${doctorCheckedAt ? ` Checked ${doctorCheckedAt}.` : ""}${
         optionalLeft.length > 0 ? ` Optional left: ${optionalLeft.join(", ")}.` : ""
       }`
-    : `${doneCount} of 5 done.`;
+    : policy.kind === "ok" && policyErrorMessage
+      ? failedOptionalText(policyErrorMessage, `${doneCount} of 5 done.`)
+      : `${doneCount} of 5 done.`;
 
   return { pending: false, doneCount, steps, optional, collapsed, summary, enforce };
 }
@@ -406,10 +418,12 @@ export interface GateHealthView {
 export interface HealthInput {
   policy: PolicyRead;
   doctor: DoctorRead;
-  events: { kind: "loading" } | { kind: "ok"; events: EventRecord[] } | { kind: "error" };
+  events:
+    | { kind: "loading" }
+    | { kind: "ok"; events: EventRecord[]; error?: string | null }
+    | { kind: "error"; error?: string | null };
   chainInvalid: boolean;
   feedUnhealthy: boolean;
-  now: number;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -443,6 +457,16 @@ function appHealthRow(policy: PolicyRead, doctor: DoctorRead): HealthRowView {
       label,
       tone: "warning",
       text: policy.message === ROLE_CANNOT_SEE ? ROLE_CANNOT_SEE : SETUP_COPY.couldntCheck,
+    };
+  }
+  if (policy.kind === "ok" && policy.error) {
+    const roleError = policy.error === ROLE_CANNOT_SEE;
+    return {
+      key: "app",
+      label,
+      tone: "warning",
+      text: roleError ? ROLE_CANNOT_SEE : SETUP_COPY.couldntCheck,
+      detail: roleError ? undefined : policy.error,
     };
   }
   const repo = firstGatedRepo(policy.view?.policy);
@@ -489,27 +513,61 @@ function appHealthRow(policy: PolicyRead, doctor: DoctorRead): HealthRowView {
   return { key: "app", label, tone: "warning", text: SETUP_COPY.couldntCheck, checkedAt };
 }
 
+function failureText(message: string | null | undefined): string {
+  return message === ROLE_CANNOT_SEE ? ROLE_CANNOT_SEE : SETUP_COPY.couldntCheck;
+}
+
+function failureDetail(message: string | null | undefined): string | undefined {
+  return message && message !== ROLE_CANNOT_SEE ? message : undefined;
+}
+
 function aiHealthRow(input: HealthInput): HealthRowView {
   const label = "AI model";
   let llmChecks: Set<string> | null = null;
-  if (input.policy.kind === "ok") {
-    const checks = Array.isArray(input.policy.view?.policy.checks)
-      ? input.policy.view!.policy.checks
-      : [];
-    llmChecks = new Set(
-      checks
-        .filter((check) => check && check.kind === "llm" && typeof check.id === "string")
-        .map((check) => check.id),
-    );
-    if (llmChecks.size === 0) {
-      return { key: "ai", label, tone: "grey", text: "No AI checks in the rules" };
+  let policyError: string | null = null;
+  let noAiChecks = false;
+  if (input.policy.kind === "error") {
+    policyError = input.policy.message;
+  } else if (input.policy.kind === "ok") {
+    if (input.policy.error) {
+      policyError = input.policy.error;
+    } else {
+      const checks = Array.isArray(input.policy.view?.policy.checks)
+        ? input.policy.view!.policy.checks
+        : [];
+      llmChecks = new Set(
+        checks
+          .filter((check) => check && check.kind === "llm" && typeof check.id === "string")
+          .map((check) => check.id),
+      );
+      noAiChecks = llmChecks.size === 0;
     }
   }
   if (input.events.kind === "loading") {
     return { key: "ai", label, tone: "warning", text: "Checking…" };
   }
   if (input.events.kind === "error") {
-    return { key: "ai", label, tone: "warning", text: SETUP_COPY.couldntCheck };
+    const message = input.events.error;
+    return {
+      key: "ai",
+      label,
+      tone: "warning",
+      text: failureText(message),
+      detail: failureDetail(message),
+    };
+  }
+  if (input.events.kind === "ok" && input.events.error) {
+    const message = input.events.error;
+    return {
+      key: "ai",
+      label,
+      tone: "warning",
+      text: failureText(message),
+      detail: failureDetail(message),
+    };
+  }
+  if (noAiChecks) {
+    return { key: "ai", label, tone: "grey", text: "No AI checks in the rules" };
   }
   const events = input.events.events
     .filter((event) => event && typeof event.seq === "number" && Number.isFinite(event.seq))
@@ -534,12 +592,13 @@ function aiHealthRow(input: HealthInput): HealthRowView {
     }
   }
   if (!newest) {
-    if (input.policy.kind === "error") {
+    if (policyError) {
       return {
         key: "ai",
         label,
         tone: "warning",
-        text: input.policy.message === ROLE_CANNOT_SEE ? ROLE_CANNOT_SEE : SETUP_COPY.couldntCheck,
+        text: failureText(policyError),
+        detail: failureDetail(policyError),
       };
     }
     return { key: "ai", label, tone: "grey", text: "No AI check ran in the last 100 events" };

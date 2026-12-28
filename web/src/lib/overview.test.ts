@@ -3,6 +3,7 @@ import type {
   CredentialSummary,
   DoctorFinding,
   ExplainHold,
+  PersonEntry,
   PolicyDocument,
   PolicyView,
   PRSummary,
@@ -335,7 +336,11 @@ describe("S-259-11a Overview checklist", () => {
     expect(linked.optional[0]).toMatchObject({ done: true, text: "bob is on the gate" });
 
     const failed = setupView({ ...base, people: { kind: "error", message: "The gate had an error." } });
-    expect(failed.optional[0]).toMatchObject({ done: false, text: "Couldn't check" });
+    expect(failed.optional[0]).toMatchObject({
+      done: false,
+      error: "The gate had an error.",
+      text: "Couldn't check",
+    });
 
     const forbidden = setupView({
       ...base,
@@ -406,7 +411,11 @@ describe("S-259-11a Overview checklist", () => {
     const failed = setupView(
       setupInput({ doctor: { kind: "checking" }, keys: { kind: "error", message: "boom" } }),
     );
-    expect(failed.optional[1]).toMatchObject({ done: false, text: "Couldn't check" });
+    expect(failed.optional[1]).toMatchObject({
+      done: false,
+      error: "boom",
+      text: "Couldn't check",
+    });
 
     const forbidden = setupView(
       setupInput({
@@ -490,6 +499,93 @@ describe("S-259-11a Overview checklist", () => {
       }),
     );
     expect(allDone.summary).toBe("5 of 5 done. Checked 2026-12-28 12:00 UTC.");
+  });
+
+  it("does not collapse or name an optional left while people or keys failed or are loading", () => {
+    const peopleDone: PersonEntry[] = [
+      {
+        person_id: PERSON_A,
+        roles: ["admin"],
+        added_at: "2026-12-20T12:00:00Z",
+        github_login: "alice",
+        github_id: 42,
+        link_status: "linked",
+        linked_at: "2026-12-20T12:00:00Z",
+        added_by_proposal_id: null,
+        open_invite_expires_at: null,
+      },
+      {
+        person_id: PERSON_B,
+        roles: ["member"],
+        added_at: "2026-12-20T12:00:00Z",
+        github_login: "bob",
+        github_id: 43,
+        link_status: "linked",
+        linked_at: "2026-12-20T13:00:00Z",
+        added_by_proposal_id: null,
+        open_invite_expires_at: null,
+      },
+    ];
+    const keysDone = [key(), key({ credential_id: "KeyTwo" })];
+    const cases: Array<[string, SetupInput["people"], SetupInput["keys"], string]> = [
+      [
+        "people failed",
+        { kind: "error", message: "The gate had an error." },
+        { kind: "ok", value: keysDone },
+        "Couldn't check",
+      ],
+      [
+        "keys failed",
+        { kind: "ok", value: peopleDone },
+        { kind: "error", message: "The gate had an error." },
+        "Couldn't check",
+      ],
+      ["people loading", { kind: "loading" }, { kind: "ok", value: keysDone }, "Checking…"],
+      ["keys loading", { kind: "ok", value: peopleDone }, { kind: "loading" }, "Checking…"],
+    ];
+    for (const [name, people, keys, expected] of cases) {
+      const view = setupView(setupInput({ people, keys }));
+      expect(view.doneCount, name).toBe(5);
+      expect(view.collapsed, name).toBe(false);
+      expect(view.summary, name).not.toContain("Optional left");
+      expect(view.summary, name).toBe("5 of 5 done.");
+      expect(view.optional.some((item) => item.text === expected), name).toBe(true);
+    }
+    const peopleFailed = setupView(
+      setupInput({
+        people: { kind: "error", message: "The gate had an error." },
+        keys: { kind: "ok", value: keysDone },
+      }),
+    );
+    expect(peopleFailed.optional[0]).toMatchObject({
+      done: false,
+      error: "The gate had an error.",
+    });
+    const keysFailed = setupView(
+      setupInput({
+        people: { kind: "ok", value: peopleDone },
+        keys: { kind: "error", message: "The gate had an error." },
+      }),
+    );
+    expect(keysFailed.optional[1]).toMatchObject({
+      done: false,
+      error: "The gate had an error.",
+    });
+  });
+
+  it("stays open and says Couldn't check (last known: ...) when the policy refresh failed", () => {
+    const view = setupView(
+      setupInput({
+        policy: {
+          kind: "ok",
+          view: policyView({ repos: ["acme/app"] }),
+          error: "The gate had an error.",
+        },
+      }),
+    );
+    expect(view.doneCount).toBe(5);
+    expect(view.collapsed).toBe(false);
+    expect(view.summary).toBe("Couldn't check (last known: 5 of 5 done.)");
   });
 });
 
@@ -753,7 +849,6 @@ describe("S-259-11d Overview health and activity", () => {
       events: { kind: "ok", events: [] },
       chainInvalid: false,
       feedUnhealthy: false,
-      now: NOW,
       ...overrides,
     };
   }
@@ -857,6 +952,42 @@ describe("S-259-11d Overview health and activity", () => {
       healthInput({ doctor: { kind: "error", message: "Your role can't see this.", forbidden: true } }),
     );
     expect(forbidden.rows[0]).toMatchObject({ tone: "warning", text: "Your role can't see this." });
+
+    const stalePolicy = gateHealth(
+      healthInput({
+        policy: {
+          kind: "ok",
+          view: policyView({ repos: ["acme/app"], checks: llmChecks() }),
+          error: "The gate had an error.",
+        },
+      }),
+    );
+    expect(stalePolicy.collapsed).toBe(false);
+    expect(stalePolicy.rows[0]).toMatchObject({
+      tone: "warning",
+      text: "Couldn't check",
+      detail: "The gate had an error.",
+    });
+    expect(stalePolicy.rows[1]).toMatchObject({
+      tone: "warning",
+      text: "Couldn't check",
+      detail: "The gate had an error.",
+    });
+
+    const staleNoChecks = gateHealth(
+      healthInput({
+        policy: {
+          kind: "ok",
+          view: policyView({ repos: ["acme/app"] }),
+          error: "The gate had an error.",
+        },
+      }),
+    );
+    expect(staleNoChecks.collapsed).toBe(false);
+    expect(staleNoChecks.rows[1]).toMatchObject({
+      tone: "warning",
+      text: "Couldn't check",
+    });
   });
 
   it("shows the AI model row for each case, including an error with an empty provider", () => {
@@ -866,6 +997,20 @@ describe("S-259-11d Overview health and activity", () => {
     expect(noChecks.collapsed).toBe(true);
     expect(noChecks.aiNote).toBe("No AI checks in the rules");
     expect(noChecks.rows[1]).toMatchObject({ key: "ai", tone: "grey", text: "No AI checks in the rules" });
+
+    const noChecksEventsFailed = gateHealth(
+      healthInput({
+        policy: { kind: "ok", view: policyView({ repos: ["acme/app"] }) },
+        events: { kind: "error", error: "The gate had an error." },
+      }),
+    );
+    expect(noChecksEventsFailed.collapsed).toBe(false);
+    expect(noChecksEventsFailed.rows[1]).toMatchObject({
+      key: "ai",
+      tone: "warning",
+      text: "Couldn't check",
+      detail: "The gate had an error.",
+    });
 
     const none = gateHealth(healthInput({ events: { kind: "ok", events: [] } }));
     expect(none.collapsed).toBe(true);
@@ -907,6 +1052,37 @@ describe("S-259-11d Overview health and activity", () => {
     const eventsFailed = gateHealth(healthInput({ events: { kind: "error" } }));
     expect(eventsFailed.collapsed).toBe(false);
     expect(eventsFailed.rows[1]).toMatchObject({ tone: "warning", text: "Couldn't check" });
+
+    const eventsStale = gateHealth(
+      healthInput({
+        events: {
+          kind: "ok",
+          events: [
+            {
+              v: 1,
+              org: "acme",
+              seq: 9,
+              at: new Date(NOW - 12 * 60 * 1000).toISOString(),
+              type: "run.recorded",
+              actor: "mc_worker",
+              subject: "d1",
+              writer: "mc_worker",
+              payload: { check: "review", outcome: "pass", provider: "" },
+              prev_hash: "a".repeat(64),
+              hash: "b".repeat(64),
+            },
+          ],
+          error: "The gate had an error.",
+        },
+      }),
+    );
+    expect(eventsStale.collapsed).toBe(false);
+    expect(eventsStale.aiNote).toBeNull();
+    expect(eventsStale.rows[1]).toMatchObject({
+      tone: "warning",
+      text: "Couldn't check",
+      detail: "The gate had an error.",
+    });
 
     const malformed = gateHealth(
       healthInput({

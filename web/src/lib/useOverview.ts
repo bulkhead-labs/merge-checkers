@@ -43,8 +43,7 @@ export type ChainSource =
   | "people"
   | "keys"
   | "events"
-  | "doctor"
-  | "hints";
+  | "doctor";
 
 /** Which sources returned chain_invalid and have not answered successfully since. */
 export type ChainInvalidBySource = Record<ChainSource, boolean>;
@@ -58,7 +57,6 @@ function noChainInvalid(): ChainInvalidBySource {
     keys: false,
     events: false,
     doctor: false,
-    hints: false,
   };
 }
 
@@ -67,7 +65,13 @@ export interface OverviewReads extends OverviewSourceBundle {
   hints: Record<string, ExplainHold>;
   approvals: Record<string, Approval[]>;
   chainInvalid: ChainInvalidBySource;
+  /** Row-hint reads that returned chain_invalid and have not answered successfully since, keyed by row. */
+  hintChainInvalid: Record<string, boolean>;
   refreshing: boolean;
+}
+
+function hintRowKey(kind: "decision" | "proposal", id: string): string {
+  return `${kind}:${id}`;
 }
 
 export function pendingRead<T>(): Read<T> {
@@ -86,6 +90,7 @@ export function initialOverviewReads(): OverviewReads {
     hints: {},
     approvals: {},
     chainInvalid: noChainInvalid(),
+    hintChainInvalid: {},
     refreshing: false,
   };
 }
@@ -409,29 +414,6 @@ export function useOverview({
     [liveClient, onUnauthorized],
   );
 
-  const inspectHintErrors = useCallback(
-    (results: readonly PromiseSettledResult<unknown>[]): boolean => {
-      let unauthorized = false;
-      let invalid = false;
-      for (const result of results) {
-        if (result.status !== "rejected") {
-          continue;
-        }
-        if (isUnauthorized(result.reason)) {
-          unauthorized = true;
-        }
-        if (isChainInvalid(result.reason)) {
-          invalid = true;
-        }
-      }
-      if (unauthorized) {
-        onUnauthorized();
-      }
-      return invalid;
-    },
-    [onUnauthorized],
-  );
-
   const readHints = useCallback(
     async (
       _quiet: boolean,
@@ -480,62 +462,64 @@ export function useOverview({
       if (seq !== seqRef.current.hints) {
         return;
       }
-      const allHintResults = [...explainResults, ...approvalResults];
-      const hintChainInvalid = inspectHintErrors(allHintResults);
-      const hintsAllFulfilled =
-        allHintResults.length > 0 && allHintResults.every((result) => result.status === "fulfilled");
-      const explainById = new Map<string, ExplainHold>();
-      for (const result of explainResults) {
-        if (
-          result.status === "fulfilled" &&
-          result.value.explain &&
-          result.value.explain.decision_id === result.value.decisionId
-        ) {
-          explainById.set(result.value.decisionId, result.value.explain);
-        }
-      }
-      const approvalsById = new Map<string, Approval[]>();
-      for (const result of approvalResults) {
-        if (
-          result.status === "fulfilled" &&
-          Array.isArray(result.value.approvals)
-        ) {
-          approvalsById.set(result.value.proposalId, result.value.approvals);
+      for (const result of [...explainResults, ...approvalResults]) {
+        if (result.status === "rejected" && isUnauthorized(result.reason)) {
+          onUnauthorized();
+          break;
         }
       }
       setReads((prev) => {
         const hints: Record<string, ExplainHold> = {};
-        for (const { decisionId } of wantExplains) {
-          const next = explainById.get(decisionId);
-          // A failed or stale re-read drops the hint rather than showing old advice.
-          if (next) {
-            hints[decisionId] = next;
-          }
-        }
         const approvals: Record<string, Approval[]> = {};
-        for (const item of wantApprovals) {
-          const next = approvalsById.get(item.proposal_id);
+        const hintChainInvalid = { ...prev.hintChainInvalid };
+        wantExplains.forEach(({ decisionId }, index) => {
+          const result = explainResults[index];
+          const key = hintRowKey("decision", decisionId);
+          if (
+            result &&
+            result.status === "fulfilled" &&
+            result.value.explain &&
+            result.value.explain.decision_id === decisionId
+          ) {
+            hints[decisionId] = result.value.explain;
+            delete hintChainInvalid[key];
+            return;
+          }
+          // A failed or stale re-read drops the hint rather than showing old advice.
+          // A plain failure leaves the chain warning alone; only a successful read clears it.
+          if (result && result.status === "rejected" && isChainInvalid(result.reason)) {
+            hintChainInvalid[key] = true;
+          }
+        });
+        wantApprovals.forEach((item, index) => {
+          const result = approvalResults[index];
+          const key = hintRowKey("proposal", item.proposal_id);
+          if (
+            result &&
+            result.status === "fulfilled" &&
+            Array.isArray(result.value.approvals)
+          ) {
+            approvals[item.proposal_id] = result.value.approvals;
+            delete hintChainInvalid[key];
+            return;
+          }
+          if (result && result.status === "rejected" && isChainInvalid(result.reason)) {
+            hintChainInvalid[key] = true;
+          }
           const old = prev.approvals[item.proposal_id];
-          if (next) {
-            approvals[item.proposal_id] = next;
-          } else if (old) {
+          if (old) {
             approvals[item.proposal_id] = old;
           }
-        }
-        const hintsInvalid = hintChainInvalid
-          ? true
-          : hintsAllFulfilled
-            ? false
-            : prev.chainInvalid.hints;
+        });
         return {
           ...prev,
           hints,
           approvals,
-          chainInvalid: { ...prev.chainInvalid, hints: hintsInvalid },
+          hintChainInvalid,
         };
       });
     },
-    [inspectHintErrors, liveClient],
+    [liveClient, onUnauthorized],
   );
 
   const loadAll = useCallback(

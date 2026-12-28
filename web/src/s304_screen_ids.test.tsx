@@ -668,12 +668,12 @@ describe("S-304-1 a screen id appears only once its data is shown", () => {
     expectScreenStates(
       "overview",
       renderToStaticMarkup(
-        <OverviewScreen session={SESSION} now={NOW} reads={initialOverviewReads()} />,
+        <OverviewScreen session={SESSION} reads={initialOverviewReads()} />,
       ),
       renderToStaticMarkup(
-        <OverviewScreen session={SESSION} now={NOW} reads={overviewFailed} />,
+        <OverviewScreen session={SESSION} reads={overviewFailed} />,
       ),
-      renderToStaticMarkup(<OverviewScreen session={SESSION} now={NOW} reads={overviewLoaded} />),
+      renderToStaticMarkup(<OverviewScreen session={SESSION} reads={overviewLoaded} />),
     );
   });
 
