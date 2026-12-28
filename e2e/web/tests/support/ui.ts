@@ -501,6 +501,12 @@ async function approvalPeople(
   await expect(
     container.locator("table.approvals-table tbody tr"),
   ).toHaveCount(expectedRows, { timeout: 15_000 });
+  // Names load beside the page, so wait for them before the one-shot read.
+  await expect(
+    container
+      .locator("table.approvals-table tbody tr td:first-child")
+      .filter({ hasText: "Unknown person" }),
+  ).toHaveCount(0, { timeout: 15_000 });
   const raw = await container
     .locator("table.approvals-table tbody tr td:first-child")
     .allInnerTexts();

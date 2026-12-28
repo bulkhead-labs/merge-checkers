@@ -65,6 +65,8 @@ const EMPTY_ANSWERS: Record<string, unknown> = {
 export class FakeGate {
   pending: PendingRequest[] = [];
   prompts: Array<{ digest: string; touchKey(): Promise<void>; cancel(): Promise<void> }> = [];
+  /** Makes /people wait in `pending` like any other request. */
+  holdPeople = false;
   private root: Root | null = null;
   private container: MiniElement;
   private seq = 5;
@@ -90,7 +92,7 @@ export class FakeGate {
           "Content-Type": status < 400 ? "application/json" : "application/problem+json",
         },
       });
-    if (path in EMPTY_ANSWERS) {
+    if (path in EMPTY_ANSWERS && !(this.holdPeople && path === "/people")) {
       return Promise.resolve(respond(EMPTY_ANSWERS[path]));
     }
     return new Promise((resolve, reject) => {

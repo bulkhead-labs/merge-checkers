@@ -5,7 +5,6 @@ import {
   FlowError,
   gateErrorMessage,
   loadExplain,
-  loadPeopleNames,
   loadPRContent,
   loadPRDetail,
   loadPRDetailContent,
@@ -24,6 +23,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { TextBlock } from "../components/TextBlock";
 import { parseDiff, placeFindings, visibleDiffLimit } from "../lib/diff";
 import { useEvents } from "../lib/useEvents";
+import { usePeopleNames } from "../lib/usePeopleNames";
 import { checkKindLabel, prBadgeStatus, prSummarySentence } from "../lib/prwords";
 import { textHasHiddenCharacters } from "../lib/text";
 import { TEST_IDS } from "../testids";
@@ -720,6 +720,7 @@ export function PRDetailPage({
   navigate,
 }: PRDetailPageProps) {
   const [view, setView] = useState<PRDetailView>({ kind: "loading" });
+  const { names, refreshNames } = usePeopleNames(client);
   const [releaseBusy, setReleaseBusy] = useState(false);
   const [releaseError, setReleaseError] = useState<string | null>(null);
   const [changedNotice, setChangedNotice] = useState<string | null>(null);
@@ -740,14 +741,14 @@ export function PRDetailPage({
   const load = useCallback(async (): Promise<boolean> => {
     const seq = ++seqRef.current;
     missedRef.current = false;
+    refreshNames();
     show({ kind: "loading" });
     setChangedNotice(null);
     setReleaseError(null);
     try {
-      const [result, explain, names] = await Promise.all([
+      const [result, explain] = await Promise.all([
         loadPRDetailContent(client, { owner, repo, number }),
         loadExplain(client, { owner, repo, number }).catch(() => null),
-        loadPeopleNames(client).catch(() => null),
       ]);
       if (seq !== seqRef.current) {
         return false;
@@ -759,7 +760,6 @@ export function PRDetailPage({
         detail: result.detail,
         content: result.content,
         explain,
-        names,
       });
       if (missedRef.current) {
         void quietRef.current();
@@ -776,7 +776,7 @@ export function PRDetailPage({
       show({ kind: "error", message: gateErrorMessage(error) });
       return false;
     }
-  }, [client, owner, repo, number, onUnauthorized, show]);
+  }, [client, owner, repo, number, onUnauthorized, show, refreshNames]);
 
   useEffect(() => {
     void load();
@@ -792,11 +792,11 @@ export function PRDetailPage({
       return;
     }
     const seq = ++seqRef.current;
+    refreshNames();
     try {
-      const [detail, explain, names] = await Promise.all([
+      const [detail, explain] = await Promise.all([
         loadPRDetail(client, { owner, repo, number }),
         loadExplain(client, { owner, repo, number }).catch(() => null),
-        loadPeopleNames(client).catch(() => null),
       ]);
       let content = previous.content;
       let nextKey = contentKeyRef.current;
@@ -825,7 +825,7 @@ export function PRDetailPage({
           `This pull request changed while you were reading. You're now looking at commit ${shortSha(detail.decision.head_sha)}.`,
         );
       }
-      show({ kind: "loaded", detail, content, explain, names: names ?? previous.names });
+      show({ kind: "loaded", detail, content, explain });
     } catch (error) {
       if (seq === seqRef.current && error instanceof FlowError && error.status === 401) {
         onUnauthorized();
@@ -881,7 +881,7 @@ export function PRDetailPage({
 
   return (
     <PRDetailScreen
-      view={view}
+      view={view.kind === "loaded" ? { ...view, names } : view}
       releaseBusy={releaseBusy}
       releaseError={releaseError}
       changedNotice={changedNotice}

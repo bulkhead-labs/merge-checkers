@@ -128,6 +128,8 @@ const SIGNING_PAGES: SigningPage[] = [
   },
 ];
 
+const PEOPLE = { items: [{ person_id: PERSON_ID, github_login: "alice", roles: ["admin"] }] };
+
 const ONE_OF_TWO = {
   quorum: { required_people: 2, approved_people: 1, satisfied: false },
   approvals: [
@@ -175,6 +177,49 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
       expect(byTestId(gate.page, page.changed)).toBeNull();
       expect(signDisabled()).toBe(false);
     }
+  });
+
+  it("shows the page and live updates without waiting for people's names", async () => {
+    gate.holdPeople = true;
+    await openLoaded();
+    expect(gate.waiting("/people")).toHaveLength(1);
+    expect(signDisabled()).toBe(false);
+    for (let i = 0; i < 3; i++) {
+      await event(page.event);
+      await gate.request(path("a")).json(record("a", ONE_OF_TWO));
+    }
+    expect(gate.text).toContain("1 / 2 people approved");
+    expect(gate.text).toContain("Unknown person (per_aaaa…) (You)");
+    // Live events don't pile up requests behind a hanging one.
+    expect(gate.waiting("/people")).toHaveLength(1);
+
+    await gate.request("/people").json(PEOPLE);
+    expect(gate.text).toContain("alice (You)");
+    expect(gate.text).not.toContain("Unknown person");
+    // The events during the first request are covered by one more.
+    expect(gate.waiting("/people")).toHaveLength(1);
+    await gate.request("/people").problem(500, "internal");
+    expect(gate.text).toContain("alice (You)");
+    expect(gate.waiting("/people")).toHaveLength(0);
+  });
+
+  it("changes nothing but names when they arrive under an open key prompt", async () => {
+    gate.holdPeople = true;
+    await gate.open(path("a"));
+    await gate.request(path("a")).json(record("a", ONE_OF_TWO));
+    await event(page.event);
+    const inFlight = gate.request(path("a"));
+    await clickId(page.sign);
+    await gate.request("/people").json(PEOPLE);
+    await inFlight.json(swapped("a"));
+    expect(gate.text).toContain("alice (You)");
+    showsUnchanged("a");
+    expect(byTestId(gate.page, page.changed)).toBeNull();
+    expect(gate.waiting(path("a"))).toHaveLength(0);
+    await gate.prompts[0]!.touchKey();
+    expect(gate.request(`${path("a")}/approve`, "POST").body).toEqual({
+      assertion: { signed: "a".repeat(43) },
+    });
   });
 
   it("applies a refetch that signs the same thing", async () => {
@@ -481,6 +526,26 @@ describe("S-258-2 the pull request page shows only the pull request in the URL",
 
     await clickId(TEST_IDS.releaseStartButton);
     expect(gate.request("/release-requests", "POST").body).toEqual({ decision_id: "2".repeat(64) });
+  });
+
+  it("shows the page and live updates without waiting for people's names", async () => {
+    gate.holdPeople = true;
+    await gate.open(api(1));
+    await answer(1, "First one");
+    expect(gate.text).toContain("First one");
+    const released = prDetail(1);
+    Object.assign(released.decision!, { passes: true });
+    await event("release.recorded");
+    await gate.request(api(1)).json(released);
+    await gate.request(`${api(1)}/explain`).json({
+      decision_id: "1".repeat(64),
+      status: "released",
+      summary: `Released by ${PERSON_ID}.`,
+    });
+    expect(textOf(TEST_IDS.releasePanel)).toContain("Released with a key.");
+    expect(gate.waiting("/people")).toHaveLength(1);
+    await gate.request("/people").json(PEOPLE);
+    expect(textOf(TEST_IDS.releasePanel)).toContain("Released by alice.");
   });
 
   it("still opens the release request when the reader stays", async () => {

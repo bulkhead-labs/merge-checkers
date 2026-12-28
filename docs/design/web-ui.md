@@ -187,6 +187,9 @@ stays browser-free.
   direction-changing characters. Titles in the lists have no such warning.
 - A failed `explainHold`, `listPeople` or `getPolicy` never fails the page or
   signs anyone out. Only the main request's 401 does.
+- People's names load beside the PR, release and proposal pages
+  (`usePeopleNames`), one request at a time. No page or live refetch waits for
+  them. Until they arrive a person shows as "Unknown person" with a short id.
 
 **Release panel** (`release-panel`)
 

@@ -11,7 +11,6 @@ import {
   FlowError,
   gateErrorMessage,
   loadExplain,
-  loadPeopleNames,
   loadReleaseRequest,
   signingFailure,
   withReloadResult,
@@ -30,6 +29,7 @@ import { checkContextFor } from "../lib/checkname";
 import { personName, viewerReasonText } from "../lib/prwords";
 import { sameSigning } from "../lib/signing";
 import { createRefreshGate, useEvents } from "../lib/useEvents";
+import { usePeopleNames } from "../lib/usePeopleNames";
 import { formatTimestamp } from "./Keys";
 import { prDetailPath } from "./Holds";
 
@@ -412,7 +412,7 @@ export function ReleaseRequestPage({
   onUnauthorized,
 }: ReleaseRequestPageProps) {
   const [view, setView] = useState<ReleaseRequestView>({ kind: "loading" });
-  const [names, setNames] = useState<Record<string, string> | null>(null);
+  const { names, refreshNames } = usePeopleNames(client);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [signed, setSigned] = useState(false);
@@ -444,20 +444,17 @@ export function ReleaseRequestPage({
     requestRef.current = null;
     loadingRef.current = true;
     missedRef.current = false;
+    refreshNames();
     setView({ kind: "loading" });
     setChanged(false);
     setError(null);
     setSigned(false);
     try {
-      const [request, loadedNames] = await Promise.all([
-        loadReleaseRequest(requestId, { client }),
-        loadPeopleNames(client).catch(() => null),
-      ]);
+      const request = await loadReleaseRequest(requestId, { client });
       if (superseded()) {
         return;
       }
       loadingRef.current = false;
-      setNames(loadedNames);
       applyLoaded(request);
       if (missedRef.current) {
         void gate.refresh();
@@ -473,7 +470,7 @@ export function ReleaseRequestPage({
       }
       setView({ kind: "error", message: gateErrorMessage(err) });
     }
-  }, [client, requestId, onUnauthorized, applyLoaded, gate]);
+  }, [client, requestId, onUnauthorized, applyLoaded, gate, refreshNames]);
 
   useEffect(() => {
     void load();
@@ -489,11 +486,9 @@ export function ReleaseRequestPage({
     if (!current) {
       return;
     }
+    refreshNames();
     try {
-      const [next, loadedNames] = await Promise.all([
-        loadReleaseRequest(requestId, { client }),
-        loadPeopleNames(client).catch(() => null),
-      ]);
+      const next = await loadReleaseRequest(requestId, { client });
       if (!gate.isCurrent(token)) {
         return;
       }
@@ -501,9 +496,6 @@ export function ReleaseRequestPage({
         // Never swap what is being signed; keep the old view and block Sign.
         setChanged(true);
         return;
-      }
-      if (loadedNames) {
-        setNames(loadedNames);
       }
       applyLoaded(next);
     } catch (err) {

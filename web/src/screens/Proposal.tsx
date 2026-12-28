@@ -16,7 +16,6 @@ import {
   errorMessage,
   FlowError,
   gateErrorMessage,
-  loadPeopleNames,
   loadProposal,
   loadProposalPolicy,
   signingFailure,
@@ -38,6 +37,7 @@ import { personName } from "../lib/prwords";
 import { sameSigning } from "../lib/signing";
 import { textHasHiddenCharacters } from "../lib/text";
 import { createRefreshGate, useEvents } from "../lib/useEvents";
+import { usePeopleNames } from "../lib/usePeopleNames";
 import { TEST_IDS } from "../testids";
 import { formatTimestamp } from "./Keys";
 import { formatExpiresUnix } from "./ReleaseRequest";
@@ -1213,7 +1213,7 @@ export function ProposalPage({
   const [signed, setSigned] = useState(false);
   const [invite, setInvite] = useState<ProposalInviteState>({ kind: "idle" });
   const [policyState, setPolicyState] = useState<ProposalPolicyState>({ kind: "idle" });
-  const [names, setNames] = useState<Record<string, string> | null>(null);
+  const { names, refreshNames } = usePeopleNames(client);
   const [changed, setChanged] = useState(false);
   const inviteSeq = useRef(0);
   const inviteInFlight = useRef(false);
@@ -1294,21 +1294,18 @@ export function ProposalPage({
     missedRef.current = false;
     inviteSeq.current += 1;
     dispatchInvite({ type: "reset" });
+    refreshNames();
     setView({ kind: "loading" });
     setChanged(false);
     setError(null);
     setSigned(false);
     setPolicyState({ kind: "idle" });
     try {
-      const [proposal, loadedNames] = await Promise.all([
-        loadProposal(proposalId, { client }),
-        loadPeopleNames(client).catch(() => null),
-      ]);
+      const proposal = await loadProposal(proposalId, { client });
       if (seq !== loadSeq.current) {
         return;
       }
       loadingRef.current = false;
-      setNames(loadedNames);
       applyProposal(proposal);
       if (missedRef.current) {
         void gate.refresh();
@@ -1325,7 +1322,16 @@ export function ProposalPage({
       }
       setView({ kind: "error", message: gateErrorMessage(err) });
     }
-  }, [client, proposalId, onUnauthorized, loadPolicy, applyProposal, dispatchInvite, gate]);
+  }, [
+    client,
+    proposalId,
+    onUnauthorized,
+    loadPolicy,
+    applyProposal,
+    dispatchInvite,
+    gate,
+    refreshNames,
+  ]);
 
   useEffect(() => {
     void load();
@@ -1341,11 +1347,9 @@ export function ProposalPage({
     if (!current) {
       return;
     }
+    refreshNames();
     try {
-      const [next, loadedNames] = await Promise.all([
-        loadProposal(proposalId, { client }),
-        loadPeopleNames(client).catch(() => null),
-      ]);
+      const next = await loadProposal(proposalId, { client });
       if (!gate.isCurrent(token)) {
         return;
       }
@@ -1353,9 +1357,6 @@ export function ProposalPage({
         // Never swap what is being signed; keep the old view and block Sign.
         setChanged(true);
         return;
-      }
-      if (loadedNames) {
-        setNames(loadedNames);
       }
       applyProposal(next);
     } catch (err) {

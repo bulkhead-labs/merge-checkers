@@ -212,6 +212,7 @@ describe("S-258 V3 PR screens safety guards", () => {
       "components/LiveStatus.tsx",
       "lib/useEvents.ts",
       "lib/usePRList.ts",
+      "lib/usePeopleNames.ts",
       "lib/signing.ts",
       "lib/diff.ts",
       "lib/prwords.ts",
