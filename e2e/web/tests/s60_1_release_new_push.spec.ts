@@ -20,6 +20,7 @@ import {
   signIn,
   startRelease,
 } from "./support/ui";
+import { expectScreenFits } from "./support/overflow";
 
 test.setTimeout(120_000);
 
@@ -45,6 +46,10 @@ test("S-60-1 release with key, new push holds again", async ({ browser }) => {
     });
     expect(policyProposal.action.action).toBe("policy.change");
     await approveProposal(alice, policyProposal);
+    await expectScreenFits(alice.page, {
+      screen: "applied policy proposal",
+      loaded: alice.page.getByTestId("proposal"),
+    });
 
     const pr1 = await pushPR({
       branch: "s60-1-ci",
@@ -55,8 +60,20 @@ test("S-60-1 release with key, new push holds again", async ({ browser }) => {
     expect(pr1.pr).toBe(1);
 
     await openHeldPR(alice, pr1);
+    await expectScreenFits(alice.page, {
+      screen: "held pr detail",
+      loaded: alice.page.getByTestId("pr-detail"),
+    });
     const req1 = await startRelease(alice, pr1, 1, 0);
+    await expectScreenFits(alice.page, {
+      screen: "open release request",
+      loaded: alice.page.getByTestId("release-request"),
+    });
     await approveReleaseSuccess(alice, 1);
+    await expectScreenFits(alice.page, {
+      screen: "signed release",
+      loaded: alice.page.getByTestId("release-request"),
+    });
     await waitCheck({
       head: pr1.head,
       decision_id: pr1.decision_id,
@@ -75,6 +92,10 @@ test("S-60-1 release with key, new push holds again", async ({ browser }) => {
     expect(pr2.decision_id).not.toBe(pr1.decision_id);
 
     await assertReleaseSuperseded(alice, req1.path);
+    await expectScreenFits(alice.page, {
+      screen: "superseded release",
+      loaded: alice.page.getByTestId("release-request"),
+    });
     const refused = await mergePR({ pr: pr2.pr, author: "alice" });
     assertMergeRefused(refused, pr2.pr);
 
@@ -82,6 +103,10 @@ test("S-60-1 release with key, new push holds again", async ({ browser }) => {
     const req2 = await startRelease(alice, pr2, 1, 0);
     expect(req2.request_id).not.toBe(req1.request_id);
     await approveReleaseSuccess(alice, 1);
+    await expectScreenFits(alice.page, {
+      screen: "second signed release",
+      loaded: alice.page.getByTestId("release-request"),
+    });
     await waitCheck({
       head: pr2.head,
       decision_id: pr2.decision_id,

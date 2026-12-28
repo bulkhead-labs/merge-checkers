@@ -9,6 +9,7 @@ import {
   preflightUI,
   signIn,
 } from "./support/ui";
+import { expectScreenFits } from "./support/overflow";
 
 test.setTimeout(150_000);
 
@@ -55,12 +56,20 @@ test("S-125-4 policy editor to proposal approval roundtrip in the browser", asyn
     await expect(page.getByTestId("policy")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("policy-hash")).toContainText(baseHash);
     await expect(page.getByTestId("policy-repos")).toContainText("local/app");
+    await expectScreenFits(page, {
+      screen: "policy",
+      loaded: page.getByTestId("policy"),
+    });
 
     await page.getByTestId("policy-edit-link").click();
     await expect(page.getByTestId("policy-edit")).toBeVisible({ timeout: 15_000 });
     expect(new URL(page.url()).pathname).toBe("/policy/edit");
     await expect(page.getByTestId("policy-edit-base-hash")).toContainText(baseHash);
     await expect(page.getByTestId("policy-edit-submit-button")).toBeDisabled();
+    await expectScreenFits(page, {
+      screen: "policy edit",
+      loaded: page.getByTestId("policy-edit"),
+    });
 
     // Client validation blocks an invalid repo without sending a proposal.
     const reposField = page.getByTestId("policy-edit-repos-text");
@@ -85,12 +94,20 @@ test("S-125-4 policy editor to proposal approval roundtrip in the browser", asyn
     const proposalID = proposalPathname.slice("/proposals/".length);
     await expect(page.getByTestId("proposal")).toContainText("policy.change");
     await expect(page.getByTestId("proposal-digest")).toContainText(/^[A-Za-z0-9_-]{43}$/);
+    await expectScreenFits(page, {
+      screen: "proposal from policy editor",
+      loaded: page.getByTestId("proposal-approve-button"),
+    });
     await page.getByTestId("proposal-approve-button").click();
     await expect(page.getByText("Proposal applied.", { exact: true })).toBeVisible({
       timeout: 15_000,
     });
     await expect(page.getByTestId("proposal-quorum")).toContainText("satisfied");
     await expect(page.getByTestId("proposal-approve-button")).toHaveCount(0);
+    await expectScreenFits(page, {
+      screen: "applied proposal",
+      loaded: page.getByTestId("proposal"),
+    });
 
     // The updated policy view shows the new hash and the edited repositories.
     await page.goto(appOrigin() + "/policy", { waitUntil: "domcontentloaded" });
@@ -103,6 +120,10 @@ test("S-125-4 policy editor to proposal approval roundtrip in the browser", asyn
     await expect(
       page.getByTestId("policy-proposals-table").locator(`a[href="/proposals/${proposalID}"]`),
     ).toHaveCount(1);
+    await expectScreenFits(page, {
+      screen: "policy after edit",
+      loaded: page.getByTestId("policy-proposals-table"),
+    });
   } finally {
     await alice.close();
   }

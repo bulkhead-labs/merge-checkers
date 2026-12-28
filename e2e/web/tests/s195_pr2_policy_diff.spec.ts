@@ -9,6 +9,7 @@ import {
   preflightUI,
   signIn,
 } from "./support/ui";
+import { expectScreenFits } from "./support/overflow";
 
 test.setTimeout(120_000);
 
@@ -82,6 +83,10 @@ test("S-195-15 policy diff loosening shows callout and applies at once", async (
     const callout = page.getByTestId("proposal-loosening-callout");
     await expect(callout).toBeVisible();
     await expect(callout).toContainText("May loosen the gate:");
+    await expectScreenFits(page, {
+      screen: "loosening proposal",
+      loaded: page.getByTestId("proposal-diff"),
+    });
 
     // Riskiness never disables Approve and no extra acknowledgement exists.
     const approve = page.getByTestId("proposal-approve-button");
@@ -93,6 +98,10 @@ test("S-195-15 policy diff loosening shows callout and applies at once", async (
       timeout: 15_000,
     });
     await expect(page.getByTestId("proposal-quorum")).toContainText("satisfied");
+    await expectScreenFits(page, {
+      screen: "applied loosening proposal",
+      loaded: page.getByTestId("proposal"),
+    });
 
     // A padded proposal drops changes past the 200-change cap. Any dropped
     // change must require and show the full old/new policies before Approve,
@@ -135,6 +144,10 @@ test("S-195-15 policy diff loosening shows callout and applies at once", async (
       const blockedApprove = page.getByTestId("proposal-approve-button");
       await expect(blockedApprove).toBeDisabled();
       await expect(page.getByTestId("proposal-retry-button")).toBeVisible();
+      await expectScreenFits(page, {
+        screen: "padded proposal with full text",
+        loaded: page.getByTestId("proposal-full-text"),
+      });
 
       failPolicy = false;
       await page.getByTestId("proposal-retry-button").click();
@@ -148,6 +161,10 @@ test("S-195-15 policy diff loosening shows callout and applies at once", async (
         "checks.pad-000.class_weights.privileged",
       );
       await expect(page.getByTestId("proposal-changes")).toContainText("977");
+      await expectScreenFits(page, {
+        screen: "padded proposal after retry",
+        loaded: page.getByTestId("proposal-approve-button"),
+      });
     } finally {
       await page.unroute("**/v1/proposals/*/policy");
     }
