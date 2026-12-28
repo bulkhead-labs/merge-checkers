@@ -78,6 +78,6 @@ migrations. `mc backup` wraps pg_dump; CI restores a backup on every release.
 
 The managed tier runs this same stack once per customer: its own database, its
 own signer with keys in KMS or an HSM, its own network policy. A thin control
-plane handles sign-up and SSO and never reads cell data. v0.1 prepares by
-keeping deployment settings in env and secrets files, the app and worker stateless, blobs
+plane handles sign-up and SSO and never reads cell data. The product prepares
+by keeping deployment settings in env and secrets files, the app and worker stateless, blobs
 and keys behind interfaces, and `org_id` everywhere.

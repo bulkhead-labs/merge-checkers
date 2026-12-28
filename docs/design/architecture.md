@@ -65,4 +65,4 @@ lists built on `ListVerdictsWithRuns`.
 - An off-host watcher (v0.5).
 
 There is no `egress` service,
-compose stack or gVisor overlay in v0.1 yet. Until they land, services have direct network access and no non-loopback deployment is supported.
+compose stack or gVisor overlay yet; they are v0.2. Until they land, services have direct network access and no non-loopback deployment is supported.
