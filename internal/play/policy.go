@@ -1,6 +1,7 @@
 package play
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -9,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/checks/firstcheck"
-	"github.com/bulkhead-labs/merge-checkers/internal/checks/pathrule"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 )
 
@@ -62,76 +62,65 @@ func ModelBaseURL(modelURL string) (string, error) {
 	return "http://127.0.0.1:" + u.Port() + "/v1", nil
 }
 
-// BuildSetupPolicy derives the playground setup policy from the latest
-// verified bootstrap policy.version document. It adds the first-check LLM
-// check on the loopback fake model with the production prompt, gates
-// acme/storefront, allows synced passkeys after setup, and sets governance
-// delay 0 so the proposal applies immediately once alice approves it.
-func BuildSetupPolicy(base engine.Policy, modelBaseURL, alicePersonID string) (engine.Policy, error) {
-	if strings.TrimSpace(alicePersonID) == "" {
-		return engine.Policy{}, errors.New("play: alice person id is required")
-	}
+// BuildAICheckPolicy derives the AI review check change from the current
+// verified policy. It clones the current policy and changes only the checks
+// (appending first-check, an LLM check on the loopback fake model with the
+// production prompt), the models map (adding that model), and the pass
+// threshold (set to 2). Repos, release rules, approvers, governance and every
+// other field stay exactly as they were.
+func BuildAICheckPolicy(current engine.Policy, modelBaseURL string) (engine.Policy, error) {
 	if strings.TrimSpace(modelBaseURL) == "" {
 		return engine.Policy{}, errors.New("play: fake model base URL is required")
 	}
-	p := base
+	if policyHasCheck(current, firstcheck.CheckID) {
+		return engine.Policy{}, errors.New("play: policy already has first-check")
+	}
+	raw, err := json.Marshal(current)
+	if err != nil {
+		return engine.Policy{}, fmt.Errorf("play: clone current policy: %w", err)
+	}
+	var p engine.Policy
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return engine.Policy{}, fmt.Errorf("play: clone current policy: %w", err)
+	}
 	first := firstcheck.FirstCheck(ModelRef)
 	first.Mode = engine.ModeRequired
 	first.Weight = 1
-	p.Checks = []engine.Check{
-		{ID: pathrule.CheckName, Mode: engine.ModeRequired, Weight: 1},
-		first,
+	p.Checks = append(p.Checks, first)
+	if p.Thresholds == nil {
+		p.Thresholds = map[engine.ChangeClass]engine.Thresholds{}
 	}
-	p.Thresholds = map[engine.ChangeClass]engine.Thresholds{
-		engine.ClassOrdinary:   {Hold: 1, Pass: 2},
-		engine.ClassSensitive:  {Hold: 1, Pass: 2},
-		engine.ClassPrivileged: {Hold: 1, Pass: 2},
+	for _, class := range []engine.ChangeClass{engine.ClassOrdinary, engine.ClassSensitive, engine.ClassPrivileged} {
+		th := p.Thresholds[class]
+		th.Pass = 2
+		p.Thresholds[class] = th
 	}
-	p.ClassPaths = map[engine.ChangeClass][]string{
-		engine.ClassPrivileged: {".github/workflows"},
+	if p.Models == nil {
+		p.Models = map[string]engine.ModelEndpoint{}
 	}
-	p.Repos = []string{Org + "/" + Repo}
-	p.Release = engine.ReleaseRule{
-		Required:            1,
-		Approvers:           []string{alicePersonID},
-		AllowInitiators:     false,
-		AllowSyncedPasskeys: true,
-		AAGUIDs:             []string{},
-	}
-	quorum := 1
-	enrollDelay := 0
-	changeDelay := 0
-	p.Governance = &engine.Governance{
-		Admins:                 []string{alicePersonID},
-		AdminQuorum:            &quorum,
-		EnrollmentDelaySeconds: &enrollDelay,
-		ChangeDelaySeconds:     &changeDelay,
-	}
-	p.Models = map[string]engine.ModelEndpoint{
-		ModelRef: {
-			Provider: engine.ProviderOpenAICompatible,
-			Model:    ModelName,
-			BaseURL:  modelBaseURL,
-			KeyName:  ModelKeyName,
-			Price:    engine.TokenPrice{},
-			Limits: engine.ModelLimits{
-				ContextTokens:   128000,
-				MaxOutputTokens: 4096,
-			},
-			Capability: engine.CapabilityProfile{
-				V:                    1,
-				StructuredOutputTier: 1,
-				Refusals:             "error",
-			},
+	p.Models[ModelRef] = engine.ModelEndpoint{
+		Provider: engine.ProviderOpenAICompatible,
+		Model:    ModelName,
+		BaseURL:  modelBaseURL,
+		KeyName:  ModelKeyName,
+		Price:    engine.TokenPrice{},
+		Limits: engine.ModelLimits{
+			ContextTokens:   128000,
+			MaxOutputTokens: 4096,
+		},
+		Capability: engine.CapabilityProfile{
+			V:                    1,
+			StructuredOutputTier: 1,
+			Refusals:             "error",
 		},
 	}
 	if err := engine.ValidatePolicy(p); err != nil {
-		return engine.Policy{}, fmt.Errorf("play: setup policy is invalid: %w", err)
+		return engine.Policy{}, fmt.Errorf("play: AI check policy is invalid: %w", err)
 	}
-	if baseHash, newHash := engine.HashPolicy(base), engine.HashPolicy(p); baseHash == "" || newHash == "" {
-		return engine.Policy{}, errors.New("play: setup policy could not be hashed")
+	if baseHash, newHash := engine.HashPolicy(current), engine.HashPolicy(p); baseHash == "" || newHash == "" {
+		return engine.Policy{}, errors.New("play: AI check policy could not be hashed")
 	} else if baseHash == newHash {
-		return engine.Policy{}, errors.New("play: setup policy does not differ from the base policy")
+		return engine.Policy{}, errors.New("play: AI check policy does not differ from the current policy")
 	}
 	return p, nil
 }

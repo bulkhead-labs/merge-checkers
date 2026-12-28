@@ -13,26 +13,31 @@ import (
 // directory.
 const StateFileName = "play-state.json"
 
-// StateVersion is the schema version of play-state.json.
-const StateVersion = 2
+// StateVersion is the schema version of play-state.json. Version 3 changed the
+// journey stages: mc play follows the person's setup and release instead of
+// posting the setup policy and release request itself.
+const StateVersion = 3
 
 // Playground stages, in order. State records the last completed stage so a
 // resumed mc play run replays the verified event stream and continues from
-// there.
+// there. Stages through pr3_settled are the demo steps 1 to 9; the rest are
+// steps 10 to 12.
 const (
-	StageWorld            = "world"
-	StageProposalCreated  = "proposal_created"
-	StagePolicyApplied    = "policy_applied"
-	StagePR1Opened        = "pr1_opened"
-	StagePR1Settled       = "pr1_settled"
-	StagePR2Opened        = "pr2_opened"
-	StagePR2Settled       = "pr2_settled"
-	StagePR3Opened        = "pr3_opened"
-	StagePR3Settled       = "pr3_settled"
-	StageReleaseRequested = "release_requested"
-	StageReleased         = "released"
-	StageMerged           = "merged"
-	StageReady            = "ready"
+	StageWorld         = "world"
+	StageStarterSigned = "starter_signed"
+	StagePR1Opened     = "pr1_opened"
+	StagePR2Opened     = "pr2_opened"
+	StagePRSSettled    = "prs_settled"
+	StageMergeRefused  = "merge_refused"
+	StagePR1Merged     = "pr1_merged"
+	StageAIProposed    = "ai_proposed"
+	StageAIApplied     = "ai_applied"
+	StagePR3Opened     = "pr3_opened"
+	StagePR3Settled    = "pr3_settled"
+	StageCarolReady    = "carol_ready"
+	StagePR4Opened     = "pr4_opened"
+	StagePR4Settled    = "pr4_settled"
+	StagePR4Merged     = "pr4_merged"
 )
 
 // ErrNoState means the stack has no play-state.json.
@@ -62,29 +67,29 @@ func (e *OldStateError) Unwrap() error { return ErrOldState }
 // PR numbers only. It never carries an invite URL or token, API token, user
 // token or any other secret.
 type State struct {
-	V                  int    `json:"v"`
-	Stage              string `json:"stage,omitempty"`
-	Org                string `json:"org,omitempty"`
-	Repo               string `json:"repo,omitempty"`
-	WorldReady         bool   `json:"world_ready,omitempty"`
-	BaseSHA            string `json:"base_sha,omitempty"`
-	RulesetID          int64  `json:"ruleset_id,omitempty"`
-	PersonID           string `json:"person_id,omitempty"`
-	PolicyHash         string `json:"policy_hash,omitempty"`
-	ProposalID         string `json:"proposal_id,omitempty"`
-	ProposalApproveURL string `json:"proposal_approve_url,omitempty"`
-	PR1                int    `json:"pr1,omitempty"`
-	PR1Head            string `json:"pr1_head,omitempty"`
-	PR1DecisionID      string `json:"pr1_decision_id,omitempty"`
-	PR2                int    `json:"pr2,omitempty"`
-	PR2Head            string `json:"pr2_head,omitempty"`
-	PR2DecisionID      string `json:"pr2_decision_id,omitempty"`
-	PR3                int    `json:"pr3,omitempty"`
-	PR3Head            string `json:"pr3_head,omitempty"`
-	PR3DecisionID      string `json:"pr3_decision_id,omitempty"`
-	ReleaseRequestID   string `json:"release_request_id,omitempty"`
-	ReleaseApproveURL  string `json:"release_approve_url,omitempty"`
-	PR1MergeSHA        string `json:"pr1_merge_sha,omitempty"`
+	V                int    `json:"v"`
+	Stage            string `json:"stage,omitempty"`
+	Org              string `json:"org,omitempty"`
+	Repo             string `json:"repo,omitempty"`
+	WorldReady       bool   `json:"world_ready,omitempty"`
+	BaseSHA          string `json:"base_sha,omitempty"`
+	RulesetID        int64  `json:"ruleset_id,omitempty"`
+	PersonID         string `json:"person_id,omitempty"`
+	StarterHash      string `json:"starter_hash,omitempty"`
+	PolicyHash       string `json:"policy_hash,omitempty"`
+	AIProposalID     string `json:"ai_proposal_id,omitempty"`
+	AIProposalURL    string `json:"ai_proposal_url,omitempty"`
+	AIProposalExpiry string `json:"ai_proposal_expires_at,omitempty"`
+	PR1              int    `json:"pr1,omitempty"`
+	PR1Head          string `json:"pr1_head,omitempty"`
+	PR1DecisionID    string `json:"pr1_decision_id,omitempty"`
+	PR2              int    `json:"pr2,omitempty"`
+	PR2Head          string `json:"pr2_head,omitempty"`
+	PR2DecisionID    string `json:"pr2_decision_id,omitempty"`
+	PR3              int    `json:"pr3,omitempty"`
+	PR3Head          string `json:"pr3_head,omitempty"`
+	PR3DecisionID    string `json:"pr3_decision_id,omitempty"`
+	PR1MergeSHA      string `json:"pr1_merge_sha,omitempty"`
 }
 
 // StatePath returns <stackDir>/play-state.json.
@@ -186,10 +191,10 @@ func SaveState(stackDir string, st *State) error {
 
 func validStage(stage string) bool {
 	switch stage {
-	case StageWorld, StageProposalCreated, StagePolicyApplied, StagePR1Opened,
-		StagePR1Settled, StagePR2Opened, StagePR2Settled, StagePR3Opened,
-		StagePR3Settled, StageReleaseRequested, StageReleased, StageMerged,
-		StageReady:
+	case StageWorld, StageStarterSigned, StagePR1Opened, StagePR2Opened,
+		StagePRSSettled, StageMergeRefused, StagePR1Merged, StageAIProposed,
+		StageAIApplied, StagePR3Opened, StagePR3Settled, StageCarolReady,
+		StagePR4Opened, StagePR4Settled, StagePR4Merged:
 		return true
 	default:
 		return false

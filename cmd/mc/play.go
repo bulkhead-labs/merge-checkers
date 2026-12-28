@@ -27,6 +27,7 @@ import (
 
 func writePlayUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage: mc play [--name NAME] [--fresh] [--no-seed]")
+	fmt.Fprintln(w, "Runs the local playground; mc play follows your browser through the demo steps.")
 }
 
 type playFlags struct {

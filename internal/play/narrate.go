@@ -135,34 +135,40 @@ func Render(o Output) string {
 			fmt.Fprintln(&b, "  3. For the seeded click-through, stop this stack and run mc play --fresh.")
 		}
 	} else if resumed {
-		fmt.Fprintln(&b, "Playground status: stack already seeded; no new invite URL was issued.")
-		switch o.Stage {
-		case StageReady:
-			fmt.Fprintln(&b, "Seeded stages are complete: PR #1 was released and merged, PR #2 was approved, and PR #3 was held by first-check (seeded outcomes; not rechecked on resume).")
-		case StageReleased:
-			fmt.Fprintln(&b, "PR #1 is released; mc play will merge it and recheck the open PRs next.")
-		case "":
-		default:
-			fmt.Fprintf(&b, "Last completed stage: %s; mc play will replay the event stream and continue from there.\n", o.Stage)
+		if o.InviteURL != "" {
+			fmt.Fprintln(&b, "Playground status: waiting for alice to finish setup in the browser with the new setup link above (the previous setup code was closed when the stack restarted).")
+		} else {
+			fmt.Fprintln(&b, "Playground status: stack already seeded; no new invite URL was issued.")
+			switch o.Stage {
+			case StagePR3Settled:
+				fmt.Fprintln(&b, "Demo steps 1 to 9 are complete: PR #1 was released and merged; PR #2 was approved; PR #3 was held by first-check.")
+			case StagePR1Merged:
+				fmt.Fprintln(&b, "PR #1 is released and merged; mc play will propose the AI review check next.")
+			case "":
+			default:
+				fmt.Fprintf(&b, "Last completed stage: %s; mc play will replay the event stream and continue from there.\n", o.Stage)
+			}
 		}
 		fmt.Fprintln(&b, "Personas: alice (gate admin/releaser), bob (ghfake author) and carol (a GitHub user for now, not a gate person); open the App URL to click around.")
 	} else {
 		fmt.Fprintln(&b, "Personas:")
 		fmt.Fprintln(&b, "  alice - gate admin, first key holder and releaser; enrolls with the invite URL and signs proposals and releases.")
 		fmt.Fprintln(&b, "  bob   - ghfake repository author (write role); played by mc play to push and open PRs, not a gate person.")
-		fmt.Fprintln(&b, "  carol - a GitHub user for now, not a gate person; will release the fourth PR (opened by bob) in the later browser flow.")
+		fmt.Fprintln(&b, "  carol - a GitHub user for now, not a gate person; a later demo step adds her and lets her release the fourth PR.")
 		fmt.Fprintln(&b)
-		fmt.Fprintln(&b, "Next steps:")
-		fmt.Fprintln(&b, "  1. Open the setup link above, choose Continue with GitHub, pick alice and create a passkey or hardware key.")
+		fmt.Fprintln(&b, "mc play follows your browser: steps 1 to 4 happen in the UI, and mc play moves on when the gate records each event.")
+		fmt.Fprintln(&b)
+		fmt.Fprintln(&b, "Next steps (steps 1 to 4 in your browser):")
+		fmt.Fprintln(&b, "  1. Open the setup link above, confirm the organization acme, choose Continue with GitHub, pick alice and create a passkey or hardware key.")
 		fmt.Fprintln(&b, "     Synced passkeys are allowed by default on new installs; a hardware/device-bound key or the Chromium")
 		fmt.Fprintln(&b, "     virtual authenticator also works.")
-		fmt.Fprintln(&b, "  2. Watch this terminal for the setup policy approve_url, open it and approve it with a fresh signature.")
-		fmt.Fprintln(&b, "     Approve the setup policy from the link printed in the terminal, not from a setup page. mc play never approves for you.")
-		fmt.Fprintln(&b, "  3. PR #1 (workflow edit) is held by ci-workflow-edits; PR #2 (docs edit) is approved; PR #3")
-		fmt.Fprintln(&b, "     (speed up login) is held by first-check. Bob tries to merge PR #1 while held and GitHub refuses.")
-		fmt.Fprintln(&b, "  4. Open the release approve_url (or Holds -> PR #1 -> Review and release) and sign it with alice's key.")
-		fmt.Fprintln(&b, "     mc play then merges PR #1 and rechecks PR #2 and PR #3 against the new main.")
-		fmt.Fprintln(&b, "  5. Leave this running to click around; short progress lines appear here as events are recorded.")
+		fmt.Fprintln(&b, "  2. On Setup type storefront under acme/, run the checks and continue. Keep No wait, then sign the starter rules.")
+		fmt.Fprintln(&b, "     The starter rules change opens on its own proposal page; review and sign it there (mc play never signs for you).")
+		fmt.Fprintln(&b, "  3. Once the starter rules are signed, mc play pushes PR #1 (workflow edit, held) and PR #2 (docs edit, approved) as bob,")
+		fmt.Fprintln(&b, "     and tries to merge PR #1 while it is held; GitHub refuses. Watch Overview and Pull requests fill in without a reload.")
+		fmt.Fprintln(&b, "  4. Open Holds -> PR #1 (or Overview -> Needs you), start the release and sign it with alice's key. mc play then merges PR #1.")
+		fmt.Fprintln(&b, "  5. In Overview -> Needs you, review and sign the proposed AI review check change; mc play then opens PR #3 (speed up login),")
+		fmt.Fprintln(&b, "     which the AI check holds with a finding on the line that skips the password check. Nobody releases PR #3.")
 		fmt.Fprintln(&b)
 		fmt.Fprintln(&b, "First-check runs on the local scripted fake model (not a real model): the production prompt with a")
 		fmt.Fprintln(&b, "scripted default pass verdict that passes everything except the login PR.")
