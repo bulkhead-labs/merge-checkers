@@ -272,25 +272,25 @@ function LoadedReleaseRequest({
       {request.status === "open" && !request.quorum.satisfied && !onApprove ? (
         <p className="status-text">This request is open and waiting for approvals.</p>
       ) : null}
+      {canApprove ? (
+        <p>
+          Signing uses a fresh WebAuthn assertion over the digest above with user verification
+          required.
+        </p>
+      ) : null}
     </>
   );
 
   const footer = canApprove ? (
-    <>
-      <p>
-        Signing uses a fresh WebAuthn assertion over the digest above with user verification
-        required.
-      </p>
-      <button
-        type="button"
-        className="button button-primary"
-        data-testid={TEST_IDS.releaseApproveButton}
-        onClick={onApprove}
-        disabled={busy || changed}
-      >
-        {busy ? "Waiting for your key…" : "Sign release with your key"}
-      </button>
-    </>
+    <button
+      type="button"
+      className="button button-primary"
+      data-testid={TEST_IDS.releaseApproveButton}
+      onClick={onApprove}
+      disabled={busy || changed}
+    >
+      {busy ? "Waiting for your key…" : "Sign release with your key"}
+    </button>
   ) : null;
 
   return (

@@ -29,6 +29,42 @@ async function expectNoSidewaysOverflow(page: Page, label: string, loaded: Locat
   expect(sizes.bodyWidth, `${label} body width`).toBeLessThanOrEqual(sizes.innerWidth);
 }
 
+/**
+ * A clipped row still counts as visible to toBeVisible, so this measures the
+ * boxes: the last signer row must lie inside the panel body and its own table
+ * wrapper, and the footer must stay in the window below the body.
+ */
+async function expectSignersInPanel(page: Page, label: string): Promise<void> {
+  const body = page.getByTestId("sign-panel-body");
+  const row = body.locator(".approvals-table tbody tr").last();
+  await expect(row, `${label} signer row`).toBeAttached({ timeout: 15_000 });
+  const m = await row.evaluate((el) => {
+    const box = (node: Element) => {
+      const { top, bottom, height } = node.getBoundingClientRect();
+      return { top, bottom, height };
+    };
+    const panelBody = el.closest('[data-testid="sign-panel-body"]')!;
+    const wrap = el.closest(".table-wrap")!;
+    panelBody.scrollTop += el.getBoundingClientRect().bottom - panelBody.getBoundingClientRect().bottom + 8;
+    return {
+      row: box(el),
+      body: box(panelBody),
+      wrap: box(wrap),
+      table: box(el.closest("table")!),
+      footer: box(panelBody.nextElementSibling!),
+      windowHeight: window.innerHeight,
+    };
+  });
+  expect(m.row.height, `${label} row height`).toBeGreaterThan(0);
+  expect(m.wrap.height, `${label} table wrapper height`).toBeGreaterThanOrEqual(m.table.height);
+  for (const [name, outer] of [["panel body", m.body], ["table wrapper", m.wrap]] as const) {
+    expect(m.row.top, `${label} row top in ${name}`).toBeGreaterThanOrEqual(outer.top - 1);
+    expect(m.row.bottom, `${label} row bottom in ${name}`).toBeLessThanOrEqual(outer.bottom + 1);
+  }
+  expect(m.footer.top, `${label} footer below the body`).toBeGreaterThanOrEqual(m.body.bottom - 1);
+  expect(m.footer.bottom, `${label} footer in the window`).toBeLessThanOrEqual(m.windowHeight);
+}
+
 async function expectNavInView(page: Page): Promise<void> {
   const navLinks = page.locator('[data-testid="app-nav"] a');
   await expect(navLinks.first()).toBeVisible({ timeout: 15_000 });
@@ -117,6 +153,7 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
         enrollment_delay_seconds: 0,
       });
       await approveProposal(alice, policy);
+      await expectSignersInPanel(page, "applied proposal 1280x720");
 
       pr1 = await pushPR({
         branch: "s258-long",
@@ -244,6 +281,10 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       await expect(page.getByTestId("release-quorum")).toContainText(
         "1 / 1 people approved · satisfied",
       );
+      await expectSignersInPanel(page, "signed release 1280x720");
+      await page.setViewportSize({ width: 1100, height: 600 });
+      await expectSignersInPanel(page, "signed release 1100x600");
+      await page.setViewportSize({ width: 1280, height: 720 });
       await waitCheck({
         head: pr1.head,
         decision_id: pr1.decision_id,

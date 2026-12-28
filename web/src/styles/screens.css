@@ -851,6 +851,13 @@ fieldset.check-card.nested {
     display: none;
   }
 
+  /* A long reason scrolls behind the button, not the button out of the bar. */
+  .release-panel .button {
+    position: sticky;
+    bottom: 0;
+    flex: none;
+  }
+
   .pr-detail-main :where(a, button, summary, input, [tabindex]) {
     scroll-margin-bottom: 44vh;
   }
@@ -904,10 +911,18 @@ fieldset.check-card.nested {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  flex: 1 1 auto;
-  min-height: 0;
+  /* Gives way before the footer does, down to a height that still scrolls. */
+  flex: 1 9999 auto;
+  min-height: 6rem;
   padding: 12px 14px;
   overflow-y: auto;
+}
+
+/* The body scrolls. Its children keep their height: a table wrapper clips its
+   own overflow, so as a shrinkable flex item it would collapse to its border. */
+.sign-panel-body > * {
+  flex: none;
+  margin: 0;
 }
 
 .sign-panel-body:focus-visible {
@@ -925,11 +940,36 @@ fieldset.check-card.nested {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  flex: none;
+  flex: 0 1 auto;
+  min-height: 0;
   padding: 12px 14px;
   border-top: 1px solid var(--color-divider);
   background: var(--color-surface);
   border-radius: 0 0 var(--radius-md) var(--radius-md);
+}
+
+/* Only the callouts give way when the panel is short. */
+.sign-panel-footer > * {
+  flex: none;
+  margin: 0;
+}
+
+.sign-panel-footer > .sign-panel-callouts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-height: 3rem;
+  overflow-y: auto;
+}
+
+.sign-panel-footer > .sign-panel-callouts:empty {
+  display: none;
+}
+
+.sign-panel-callouts > * {
+  flex: none;
+  margin: 0;
 }
 
 .sign-panel-footer .button {
@@ -946,14 +986,20 @@ fieldset.check-card.nested {
   .sign-panel {
     grid-column: 2;
     grid-row: 1;
-    position: sticky;
-    top: 16px;
-    max-height: calc(100vh - 10rem);
   }
 
   .signing-main {
     grid-column: 1;
     grid-row: 1;
+  }
+}
+
+/* A window too short to hold the footer and some of the body scrolls as a page. */
+@media (min-width: 1100px) and (min-height: 600px) {
+  .sign-panel {
+    position: sticky;
+    top: 16px;
+    max-height: calc(100vh - 10rem);
   }
 }
 

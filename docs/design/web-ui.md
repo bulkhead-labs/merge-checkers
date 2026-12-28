@@ -243,11 +243,13 @@ stays browser-free.
 **Signing pages** (release confirmation and proposal approval)
 
 - Both use one layout: what is being approved first, then `SignPanel`. From
-  1100 px the panel is a sticky second column with a scrolling body; below
-  that it follows the evidence.
+  1100 px the panel is a second column, sticky with a scrolling body when the
+  window is at least 600 px high; below that width it follows the evidence.
 - The panel's scrolling body has the quorum, the signers by login and the exact
-  signed text. Its footer, always in view on wide screens, has the digest,
-  messages and the Sign or Approve button.
+  signed text. Its footer, always in view while the panel is sticky, has the
+  digest, messages and the Sign or Approve button. When space is short the
+  messages scroll on their own; the digest, the loosening callout and the
+  button stay in view.
 - The button asks for a fresh WebAuthn assertion over the digest on screen with
   user verification, and posts only `{assertion}`.
 - Technical details has the request or proposal id and each approval's

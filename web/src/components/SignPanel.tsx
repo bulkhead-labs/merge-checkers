@@ -17,7 +17,9 @@ export interface SignPanelProps {
 /**
  * Shared signing sidebar for release and proposal approval: the body scrolls
  * (quorum, signers and the exact signed text), while the digest, callouts and
- * button stay in a fixed footer.
+ * button stay in a fixed footer. On a short window long callouts scroll on
+ * their own; `footer` never does, so anything that must stay beside the button
+ * belongs there.
  */
 export function SignPanel({
   quorum,
@@ -56,7 +58,7 @@ export function SignPanel({
             },
           ]}
         />
-        {callouts}
+        <div className="sign-panel-callouts">{callouts}</div>
         {footer}
       </div>
     </aside>

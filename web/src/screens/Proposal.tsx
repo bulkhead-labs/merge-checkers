@@ -945,6 +945,17 @@ function LoadedProposal({
           {approveBlock}
         </p>
       ) : null}
+      {canApprove ? (
+        <p>
+          Approving uses a fresh WebAuthn assertion over the digest above with user verification
+          required. The assertion must come from the key you signed in with.
+        </p>
+      ) : null}
+    </>
+  );
+
+  const footer = (
+    <>
       {showLooseningCallout ? (
         <div
           className="problem-banner danger-banner"
@@ -954,17 +965,8 @@ function LoadedProposal({
           {effectSentence}
         </div>
       ) : null}
-    </>
-  );
-
-  const footer = (
-    <>
       {canApprove ? (
         <>
-          <p>
-            Approving uses a fresh WebAuthn assertion over the digest above with user verification
-            required. The assertion must come from the key you signed in with.
-          </p>
           <button
             type="button"
             className="button button-primary"
