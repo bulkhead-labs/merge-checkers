@@ -180,24 +180,30 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   commit. Bob then tries to merge PR #1 while held: GitHub refuses with HTTP
   405, `main` stays at the base commit, and the terminal prints GitHub's
   message. If the person already released PR #1, the refused attempt is
-  skipped; if a merge attempt returns HTTP 200, `mc play` waits a few seconds
-  for a matching `release.recorded`, or accepts a passing current decision
-  whose `policy_hash` differs from the saved starter policy hash; otherwise it
-  stops loudly (a passing decision under the unchanged starter policy without
-  a release is never accepted). `mc play` creates no release request: it asks
+  skipped. After any merge, `mc play` takes the decision named by the newest
+  successful check run, loads the event log up to its current head and looks for
+  that decision's `release.recorded`. Without one, it accepts the merge only if
+  the gate approved the PR under a `policy_hash` that differs from the saved
+  starter policy hash; otherwise it stops loudly. `mc play` creates no release request: it asks
   the gate's read API (`GET /v1/prs/{owner}/{repo}/{number}`) which decision is
   current for PR #1 and its head (the latest decision by effective order, never
   a pinned decision id or the newest `decision.opened`, so a base or policy
   change and a policy rollback A -> B -> A are followed), using the event
-  stream only to wake up and for recorded releases. It waits for that current
-  decision to pass and settle `success`, waits for the completed success check
-  run, reads the PR first (a resume after the merge is safe), merges PR #1
-  (HTTP 200, `main` equal to the merge commit sha); a 405 after release is
-  printed once and goes back to waiting for a new release or current decision.
+  stream only to wake up and for recorded releases. The read API is ahead of the
+  stream, which the server refreshes once a second, so every PR answer is held
+  until the stream has reached the decision's newest event; no outcome depends
+  on a timer. Both merge stages first read PR #1 from GitHub, so a stop between
+  the merge and the state save is safe. `mc play` then waits for the current
+  decision to pass, for the signer to settle that result and for its check run
+  to be the newest one on GitHub, and merges PR #1 (HTTP 200, `main` equal to
+  the merge commit sha). It asks the gate again after each new event, or every
+  5 s without one. A 405 after release is printed once and tried again when the
+  gate records something new.
   Outcome and completion lines, live and on resume, describe the gate's current
   decision for each PR (with `release.recorded` as the release fact), so a
   later rule change that re-judges a PR or a policy rollback cannot state an
-  old result as current.
+  old result as current; a PR being judged again is described as waiting for a
+  new decision.
 - **AI review check and PR #3:** `play.BuildAICheckPolicy` clones the current
   verified policy and changes only the checks (appends `first-check`, a
   required weight-1 LLM check using the production prompt on the loopback fake
@@ -215,9 +221,9 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   pass, `first-check` deny, signer failure) on the merge base, waits for the
   completed failure check run, reads PR #3's content through the API and prints
   the recorded `first-check` finding path, line and message. Nobody releases PR
-  #3; if someone does, `mc play` prints a line and carries on, and if the
-  recorded decision has no `first-check` finding to print (for example a rule
-  change removed the check) it prints the recorded outcome and continues. The
+  #3; if someone does, `mc play` prints a line and carries on, and if there is no
+  `first-check` finding to print (for example a rule change removed the check)
+  it prints the recorded outcome and continues. The
   scripted non-secret `play-model-script.json` (mode 0600, built by
   `play.ModelScript()`)
   is written under the stack directory and passed as `devstack.Config.ModelScript`:
@@ -228,8 +234,8 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   engine and signer are unchanged.
 - **Timeouts, token expiry and failure:** there is no timeout on waiting for a
   person (a presenter can leave the stack up as long as needed); infrastructure
-  waits keep `DecisionTimeout` (90 s) and `CheckTimeout` (30 s). The read token
-  lasts 24 h; when the read token (the event stream or another read request) is
+  waits (a decision, its check run, the event stream) keep `DecisionTimeout`
+  (90 s). The read token lasts 24 h; when the read token (the event stream or another read request) is
   rejected, `mc play` says state is kept and to run it again, while a rejected
   propose token is a normal failure, not a read-token expiry. A person going
   off script (changing rules, releasing PR #1 early or PR #3) is printed with
@@ -289,7 +295,8 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   `cmd/mc/s260_shutdown_test.go` (CLI flags, preflight, fresh lock/remove
   lifecycle, old playground refused, real-stack serve stopping fast with an
   open event stream), `internal/play/s123_test.go`, `internal/play/s275_test.go`,
-  `internal/play/s275_runner_test.go` and `internal/play/s260_test.go`
+  `internal/play/s275_runner_test.go`, `internal/play/s260_test.go`,
+  `internal/play/s260_fix_test.go` and `internal/play/s260_sync_test.go`
   (scripted model and login finding, state, output, `ssh -L` and redaction,
   BuildAICheckPolicy only changing checks/models/pass threshold, nothing
   posted before starter rules signed and no release request, resume from every
@@ -303,7 +310,9 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   through `Run` (with a gap between events), off-script settled decisions
   printed and followed, completion and resumed lines using the current
   decision after a later rule change, a 405 after release printed once and
-  waiting for a new event, a clear message when the repo was removed from the
+  waiting for a new event, a stream more than a second behind the read API, a
+  stop between a merge, push or new PR and the state save, no polling while
+  waiting for a person, a clear message when the repo was removed from the
   rules, read-token expiry distinct from a rejected propose token),
   `internal/api/httpapi`
   shutdown tests (open streams end and in-progress requests finish under 3 s),

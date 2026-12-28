@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -186,6 +187,16 @@ type fakeStageApp struct {
 	post []string
 	pols []engine.Policy
 	feed *testFeed
+	// prReads counts getPR calls.
+	prReads atomic.Int64
+}
+
+// serveEventsPage answers the JSON form of GET /v1/events, which is never
+// behind the log.
+func serveEventsPage(w http.ResponseWriter, evs []apigen.EventRecord) {
+	head := lastSeq(evs)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(apigen.EventsPage{Events: evs, Head: head, NextAfter: head})
 }
 
 func newFakeStageApp(t *testing.T, feed *testFeed) *fakeStageApp {
@@ -193,6 +204,10 @@ func newFakeStageApp(t *testing.T, feed *testFeed) *fakeStageApp {
 	a := &fakeStageApp{feed: feed}
 	content := stagePR3Content(t)
 	a.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/events" {
+			serveEventsPage(w, a.feed.snapshot())
+			return
+		}
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/prs/"+Org+"/"+Repo+"/3/content" {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(content)
@@ -205,11 +220,8 @@ func newFakeStageApp(t *testing.T, feed *testFeed) *fakeStageApp {
 				http.Error(w, "bad pr", http.StatusBadRequest)
 				return
 			}
-			var evs []apigen.EventRecord
-			if a.feed != nil {
-				evs = a.feed.snapshot()
-			}
-			detail, ok := fakePRDetail(evs, num)
+			a.prReads.Add(1)
+			detail, ok := fakePRDetail(a.feed.snapshot(), num)
 			if !ok {
 				http.Error(w, `{"type":"about:blank","title":"Not Found","status":404,"code":"not_found"}`, http.StatusNotFound)
 				return
@@ -261,7 +273,7 @@ func fakePRDetail(evs []apigen.EventRecord, pr int) (apigen.PRDetail, bool) {
 		baseRef    string
 		policyHash string
 		openedSeq  int64
-		recorded   bool
+		recorded   int64
 		outcome    string
 		passes     bool
 		hasPasses  bool
@@ -357,7 +369,7 @@ func fakePRDetail(evs []apigen.EventRecord, pr int) (apigen.PRDetail, bool) {
 				d.passes = p
 				d.hasPasses = true
 			}
-			d.recorded = true
+			d.recorded = ev.Seq
 		case "signer.settled":
 			id := ev.Subject
 			if id == "" {
@@ -423,8 +435,8 @@ func fakePRDetail(evs []apigen.EventRecord, pr int) (apigen.PRDetail, bool) {
 		Verdicts:    verdicts,
 		Settlement:  best.settle,
 	}
-	if best.recorded {
-		seq := best.openedSeq
+	if best.recorded > 0 {
+		seq := best.recorded
 		dec.RecordedSeq = &seq
 	}
 	if best.hasPasses {
@@ -474,18 +486,17 @@ func newStageRunner(t *testing.T, ctx context.Context, dir string, feed *testFee
 	t.Helper()
 	var out bytes.Buffer
 	r := &runner{
-		opts:    Options{Stack: Stack{Dir: dir}, DecisionTimeout: 3 * time.Second, CheckTimeout: 3 * time.Second},
+		opts:    Options{Stack: Stack{Dir: dir}, DecisionTimeout: 3 * time.Second},
 		secrets: demo.NewSecretSet(),
 		stdout:  &out, stderr: &out,
-		n:           NewNarrator(&out),
-		client:      app.srv.Client(),
-		appURL:      app.srv.URL,
-		appOrigin:   "http://localhost:20001",
-		modelBase:   unitModelBase,
-		stream:      feed.stream(t),
-		state:       state,
-		step:        "test",
-		releaseWait: 50 * time.Millisecond,
+		n:         NewNarrator(&out),
+		client:    app.srv.Client(),
+		appURL:    app.srv.URL,
+		appOrigin: "http://localhost:20001",
+		modelBase: unitModelBase,
+		stream:    feed.stream(t),
+		state:     state,
+		step:      "test",
 	}
 	if w != nil {
 		r.world = w.world
@@ -493,23 +504,26 @@ func newStageRunner(t *testing.T, ctx context.Context, dir string, feed *testFee
 	return r, &out
 }
 
+// releasedEvents is a held decision that a person released, in the order the
+// gate records it: release.recorded, then the passing decision.recorded, then
+// signer.settled.
 func releasedEvents(seq int64, pr int, head, base, policyHash, id string, checks map[string]string) ([]apigen.EventRecord, int64) {
 	evs, next := testDecisionEvents(seq, pr, head, base, policyHash, id, "held", false, "failure", checks)
 	evs = append(evs,
 		apigen.EventRecord{
-			Seq: next, Type: "decision.recorded", Subject: id,
-			Payload: map[string]any{"decision_id": id, "outcome": "held", "passes": true},
-		},
-		apigen.EventRecord{
-			Seq: next + 1, Type: "signer.settled", Subject: id,
-			Payload: map[string]any{"decision_id": id, "conclusion": "success"},
-		},
-		apigen.EventRecord{
-			Seq: next + 2, Type: "release.recorded", Subject: id,
+			Seq: next, Type: "release.recorded", Subject: id,
 			Payload: map[string]any{"action": map[string]any{
 				"action": "release", "org": Org, "repo": Repo, "pr": float64(pr),
 				"head": head, "base": base, "decision": id,
 			}},
+		},
+		apigen.EventRecord{
+			Seq: next + 1, Type: "decision.recorded", Subject: id,
+			Payload: map[string]any{"decision_id": id, "outcome": "held", "passes": true},
+		},
+		apigen.EventRecord{
+			Seq: next + 2, Type: "signer.settled", Subject: id,
+			Payload: map[string]any{"decision_id": id, "conclusion": "success"},
 		},
 	)
 	return evs, next + 3
@@ -1049,9 +1063,9 @@ func TestS_260_8_RunnerFollowsNewDecisionForSameHeadToMerge(t *testing.T) {
 	seq := next + 1
 	feed.add(
 		apigen.EventRecord{Seq: seq, Type: "verdict.recorded", Subject: id2, Payload: map[string]any{"decision_id": id2, "check": "ci-workflow-edits", "kind": "deny"}},
-		apigen.EventRecord{Seq: seq + 1, Type: "decision.recorded", Subject: id2, Payload: map[string]any{"decision_id": id2, "outcome": "held", "passes": true}},
-		apigen.EventRecord{Seq: seq + 2, Type: "signer.settled", Subject: id2, Payload: map[string]any{"decision_id": id2, "conclusion": "success"}},
-		apigen.EventRecord{Seq: seq + 3, Type: "release.recorded", Subject: id2, Payload: map[string]any{"action": map[string]any{
+		apigen.EventRecord{Seq: seq + 2, Type: "decision.recorded", Subject: id2, Payload: map[string]any{"decision_id": id2, "outcome": "held", "passes": true}},
+		apigen.EventRecord{Seq: seq + 3, Type: "signer.settled", Subject: id2, Payload: map[string]any{"decision_id": id2, "conclusion": "success"}},
+		apigen.EventRecord{Seq: seq + 1, Type: "release.recorded", Subject: id2, Payload: map[string]any{"action": map[string]any{
 			"action": "release", "org": Org, "repo": Repo, "pr": float64(1),
 			"head": head1, "base": newBase, "decision": id2,
 		}}},
@@ -1102,9 +1116,9 @@ func TestS_260_17_PolicyRollbackReleaseOfEarlierDecisionMerges(t *testing.T) {
 	feed.add(testPolicyVersion(seq, policyA))
 	seq++
 	feed.add(
-		apigen.EventRecord{Seq: seq, Type: "decision.recorded", Subject: idA, Payload: map[string]any{"decision_id": idA, "outcome": "held", "passes": true}},
-		apigen.EventRecord{Seq: seq + 1, Type: "signer.settled", Subject: idA, Payload: map[string]any{"decision_id": idA, "conclusion": "success"}},
-		apigen.EventRecord{Seq: seq + 2, Type: "release.recorded", Subject: idA, Payload: map[string]any{"action": map[string]any{
+		apigen.EventRecord{Seq: seq + 1, Type: "decision.recorded", Subject: idA, Payload: map[string]any{"decision_id": idA, "outcome": "held", "passes": true}},
+		apigen.EventRecord{Seq: seq + 2, Type: "signer.settled", Subject: idA, Payload: map[string]any{"decision_id": idA, "conclusion": "success"}},
+		apigen.EventRecord{Seq: seq, Type: "release.recorded", Subject: idA, Payload: map[string]any{"action": map[string]any{
 			"action": "release", "org": Org, "repo": Repo, "pr": float64(1),
 			"head": head1, "base": w.baseSHA, "decision": idA,
 		}}},

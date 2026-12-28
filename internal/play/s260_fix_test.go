@@ -50,12 +50,7 @@ func (a *runTestApp) serve(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		evs := append([]apigen.EventRecord(nil), a.events...)
 		a.mu.Unlock()
-		var head int64
-		if len(evs) > 0 {
-			head = evs[len(evs)-1].Seq
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(apigen.EventsPage{Events: evs, Head: head, NextAfter: head})
+		serveEventsPage(w, evs)
 		return
 	}
 	if r.Method == http.MethodGet && r.URL.Path == "/v1/events" {
@@ -189,7 +184,6 @@ func testRunOptions(dir, appURL string, out *bytes.Buffer) Options {
 		Stdout:          out,
 		Stderr:          out,
 		DecisionTimeout: 2 * time.Second,
-		CheckTimeout:    2 * time.Second,
 	}
 }
 
@@ -497,7 +491,7 @@ func TestS_260_14_OutcomeLinesFollowEvents(t *testing.T) {
 		}
 		for _, want := range []string{
 			"PR #1 passed under the current policy; GitHub accepted the merge (HTTP 200) without a release.",
-			"Step 7 complete: PR #1 was merged without a release; main is now ",
+			"Step 7 complete: PR #1 is merged without a release; main is now ",
 		} {
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("output missing %q:\n%s", want, out.String())
@@ -560,6 +554,8 @@ func TestS_260_14_OutcomeLinesFollowEvents(t *testing.T) {
 			{Seq: 11, Type: "decision.recorded", Subject: id3, Payload: map[string]any{"decision_id": id3, "outcome": "held", "passes": false}},
 			{Seq: 12, Type: "signer.settled", Subject: id3, Payload: map[string]any{"decision_id": id3, "conclusion": "failure"}},
 			{Seq: 13, Type: "release.recorded", Subject: id3, Payload: map[string]any{"action": map[string]any{"action": "release", "org": Org, "repo": Repo, "pr": float64(3), "head": head3, "base": strings.Repeat("b", 40), "decision": id3}}},
+			{Seq: 14, Type: "decision.recorded", Subject: id3, Payload: map[string]any{"decision_id": id3, "outcome": "held", "passes": true}},
+			{Seq: 15, Type: "signer.settled", Subject: id3, Payload: map[string]any{"decision_id": id3, "conclusion": "success"}},
 		}
 		app := newRunTestApp(t, evs)
 		app.sseDelay = 10 * time.Millisecond

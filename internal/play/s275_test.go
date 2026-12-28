@@ -471,7 +471,7 @@ func TestS_275_4_StateAndOutput(t *testing.T) {
 		ModelScriptPath: "/work/.mc/play/play-model-script.json",
 	})
 	for _, want := range []string{
-		"carol", "a GitHub user for now, not a gate person",
+		"carol", "a GitHub user for now, not a gate person", "does not use her",
 		"PR #1", "PR #2", "PR #3",
 		"starter rules", "Setup", "AI review check",
 		"ssh -N -L", sshLine,

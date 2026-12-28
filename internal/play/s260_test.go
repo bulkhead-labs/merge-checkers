@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -83,7 +84,10 @@ type testFeed struct {
 	mu     sync.Mutex
 	events []apigen.EventRecord
 	notify chan struct{}
-	srv    *httptest.Server
+	// lag holds each new batch of events back from the stream, as the real
+	// server does by refreshing it once a second; snapshot is never behind.
+	lag time.Duration
+	srv *httptest.Server
 }
 
 func newTestFeed(t *testing.T) *testFeed {
@@ -97,6 +101,7 @@ func newTestFeed(t *testing.T) *testFeed {
 func (f *testFeed) add(events ...apigen.EventRecord) {
 	f.mu.Lock()
 	f.events = append(f.events, events...)
+	sort.SliceStable(f.events, func(i, j int) bool { return f.events[i].Seq < f.events[j].Seq })
 	f.mu.Unlock()
 	select {
 	case f.notify <- struct{}{}:
@@ -122,7 +127,15 @@ func (f *testFeed) serve(w http.ResponseWriter, r *http.Request) {
 	for {
 		f.mu.Lock()
 		evs := append([]apigen.EventRecord(nil), f.events...)
+		lag := f.lag
 		f.mu.Unlock()
+		if lag > 0 && sent < len(evs) {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(lag):
+			}
+		}
 		for sent < len(evs) {
 			data, err := json.Marshal(evs[sent])
 			if err != nil {
@@ -349,10 +362,14 @@ func TestS_260_6_AICheckProposalRebuildAndNoRepeat(t *testing.T) {
 		defer p.mu.Unlock()
 		return append([]engine.Policy(nil), p.posted...)
 	}
-	newServer := func(t *testing.T) *proposalServer {
+	newServer := func(t *testing.T, feed *testFeed) *proposalServer {
 		t.Helper()
 		p := &proposalServer{}
 		p.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet && r.URL.Path == "/v1/events" {
+				serveEventsPage(w, feed.snapshot())
+				return
+			}
 			if r.Method != http.MethodPost || r.URL.Path != "/v1/proposals" {
 				http.Error(w, "unexpected", http.StatusNotFound)
 				return
@@ -387,8 +404,8 @@ func TestS_260_6_AICheckProposalRebuildAndNoRepeat(t *testing.T) {
 	}
 
 	t.Run("expired proposal is rebuilt from the new current policy", func(t *testing.T) {
-		srvp := newServer(t)
 		feed := newTestFeed(t)
+		srvp := newServer(t, feed)
 		stream := feed.stream(t)
 		changed := starterPolicyWithRepos([]string{Org + "/" + Repo, "acme/other"})
 		feed.add(testPolicyVersion(1, changed))
@@ -404,7 +421,7 @@ func TestS_260_6_AICheckProposalRebuildAndNoRepeat(t *testing.T) {
 			AIProposalExpiry: time.Now().Add(-time.Minute).UTC().Format(time.RFC3339),
 		}
 		r := &runner{
-			opts:    Options{Stack: Stack{Dir: dir}},
+			opts:    Options{Stack: Stack{Dir: dir}, DecisionTimeout: 3 * time.Second},
 			secrets: demo.NewSecretSet(),
 			stdout:  &out, stderr: &out,
 			n:         NewNarrator(&out),
@@ -458,15 +475,15 @@ func TestS_260_6_AICheckProposalRebuildAndNoRepeat(t *testing.T) {
 	})
 
 	t.Run("superseded proposal is rebuilt", func(t *testing.T) {
-		srvp := newServer(t)
 		feed := newTestFeed(t)
+		srvp := newServer(t, feed)
 		stream := feed.stream(t)
 		feed.add(testPolicyVersion(1, starter))
 		waitFeedEvents(t, feed, stream, 1)
 		dir := t.TempDir()
 		var out bytes.Buffer
 		r := &runner{
-			opts: Options{Stack: Stack{Dir: dir}}, secrets: demo.NewSecretSet(),
+			opts: Options{Stack: Stack{Dir: dir}, DecisionTimeout: 3 * time.Second}, secrets: demo.NewSecretSet(),
 			stdout: &out, stderr: &out, n: NewNarrator(&out), client: srvp.srv.Client(),
 			appURL: srvp.srv.URL, appOrigin: "http://localhost:20001", modelBase: modelBase,
 			stream: stream, step: "test",
@@ -505,15 +522,15 @@ func TestS_260_6_AICheckProposalRebuildAndNoRepeat(t *testing.T) {
 	})
 
 	t.Run("already applied policy is not posted again", func(t *testing.T) {
-		srvp := newServer(t)
 		feed := newTestFeed(t)
+		srvp := newServer(t, feed)
 		stream := feed.stream(t)
 		feed.add(testPolicyVersion(1, aiPolicy))
 		waitFeedEvents(t, feed, stream, 1)
 		dir := t.TempDir()
 		var out bytes.Buffer
 		r := &runner{
-			opts: Options{Stack: Stack{Dir: dir}}, secrets: demo.NewSecretSet(),
+			opts: Options{Stack: Stack{Dir: dir}, DecisionTimeout: 3 * time.Second}, secrets: demo.NewSecretSet(),
 			stdout: &out, stderr: &out, n: NewNarrator(&out), client: srvp.srv.Client(),
 			appURL: srvp.srv.URL, appOrigin: "http://localhost:20001", modelBase: modelBase,
 			stream: stream, step: "test",
@@ -549,7 +566,7 @@ func TestS_260_8_NewDecisionForSameHeadIsFollowed(t *testing.T) {
 	)
 	seq += 3
 	detail, ok := fakePRDetail(oldEvs, 1)
-	if !ok || detail.Decision == nil || detail.Decision.DecisionId != oldID || !decisionReleased(detail.Decision, oldEvs) {
+	if !ok || detail.Decision == nil || detail.Decision.DecisionId != oldID || releaseRecordedForDecision(oldEvs, detail.Decision.DecisionId) == nil {
 		t.Fatalf("released old decision = %+v, want %s released", detail.Decision, oldID)
 	}
 	// A policy or base move opens a new decision for the same head; until it
@@ -566,7 +583,7 @@ func TestS_260_8_NewDecisionForSameHeadIsFollowed(t *testing.T) {
 	if !ok || detail.Decision == nil || detail.Decision.DecisionId != newID {
 		t.Fatalf("latest decision = %+v, want new decision %s", detail.Decision, newID)
 	}
-	if decisionReleased(detail.Decision, evs) {
+	if releaseRecordedForDecision(evs, detail.Decision.DecisionId) != nil {
 		t.Fatalf("followed superseded decision %s before the new one was released", detail.Decision.DecisionId)
 	}
 	// Once the new decision is released, it is followed.
@@ -577,7 +594,7 @@ func TestS_260_8_NewDecisionForSameHeadIsFollowed(t *testing.T) {
 		apigen.EventRecord{Seq: seq + 13, Type: "release.recorded", Subject: newID, Payload: map[string]any{"action": map[string]any{"action": "release", "org": Org, "repo": Repo, "pr": float64(1), "head": head, "base": strings.Repeat("d", 40), "decision": newID}}},
 	)
 	detail, ok = fakePRDetail(evs, 1)
-	if !ok || detail.Decision == nil || detail.Decision.DecisionId != newID || !decisionReleased(detail.Decision, evs) {
+	if !ok || detail.Decision == nil || detail.Decision.DecisionId != newID || releaseRecordedForDecision(evs, detail.Decision.DecisionId) == nil {
 		t.Fatalf("released new decision = %+v, want new decision %s released", detail.Decision, newID)
 	}
 }

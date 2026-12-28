@@ -22,10 +22,10 @@ import (
 
 const (
 	defaultDecisionTimeout = 90 * time.Second
-	defaultCheckTimeout    = 30 * time.Second
-	releaseAfterMergeWait  = 5 * time.Second
 	pollInterval           = 50 * time.Millisecond
-	decisionPollInterval   = 200 * time.Millisecond
+	// wakeFallback re-asks the gate or GitHub when no event has arrived; new
+	// events are the normal wake-up.
+	wakeFallback = 5 * time.Second
 )
 
 // Stack is the ready stack's non-secret connection information, copied from
@@ -56,7 +56,6 @@ type Options struct {
 	Secrets         *demo.SecretSet
 	SupervisorLog   func() []byte
 	DecisionTimeout time.Duration
-	CheckTimeout    time.Duration
 }
 
 type runner struct {
@@ -73,9 +72,6 @@ type runner struct {
 	world     *demo.World
 	state     *State
 	step      string
-	// releaseWait bounds how long a 200 merge answer waits for the matching
-	// release.recorded event to arrive on the stream.
-	releaseWait time.Duration
 }
 
 // Run performs (or resumes) the seeded playground against the ready stack and
@@ -110,8 +106,11 @@ func Run(ctx context.Context, opts Options) error {
 		}
 		return fail(opts, r, r.step, err)
 	}
+	// Taken before the completion line, so an event that arrives while it is
+	// built is still printed.
+	last := r.lastSeq()
 	if r.state != nil && r.state.Stage == StagePR3Settled {
-		line, err := r.stepsCompleteLine(ctx)
+		line, err := r.stepsCompleteLine(ctx, true)
 		if err != nil {
 			if ctx.Err() != nil {
 				r.n.Line("Stopped (state kept). Resume: mc play --name %s", r.stackName())
@@ -126,12 +125,6 @@ func Run(ctx context.Context, opts Options) error {
 		r.n.Line("%s", line)
 	}
 	r.n.Line("Leave this running to click around; Ctrl-C stops the stack and keeps state. Resume: mc play --name %s", r.stackName())
-	last := int64(0)
-	for _, ev := range r.stream.Snapshot() {
-		if ev.Seq > last {
-			last = ev.Seq
-		}
-	}
 	r.setStep("tail event stream")
 	if err := r.tailEvents(ctx, last); err != nil {
 		if ctx.Err() != nil {
@@ -215,9 +208,6 @@ func newRunner(ctx context.Context, opts Options, noSeed bool) (*runner, error) 
 	if opts.DecisionTimeout <= 0 {
 		opts.DecisionTimeout = defaultDecisionTimeout
 	}
-	if opts.CheckTimeout <= 0 {
-		opts.CheckTimeout = defaultCheckTimeout
-	}
 	secrets := opts.Secrets
 	if secrets == nil {
 		secrets = demo.NewSecretSet()
@@ -235,16 +225,15 @@ func newRunner(ctx context.Context, opts Options, noSeed bool) (*runner, error) 
 		return nil, err
 	}
 	r := &runner{
-		opts:        opts,
-		secrets:     secrets,
-		stdout:      opts.Stdout,
-		stderr:      opts.Stderr,
-		n:           NewNarrator(opts.Stdout),
-		appOrigin:   origin,
-		appURL:      strings.TrimRight(opts.Stack.AppURL, "/"),
-		client:      &http.Client{Timeout: 20 * time.Second},
-		step:        "prepare",
-		releaseWait: releaseAfterMergeWait,
+		opts:      opts,
+		secrets:   secrets,
+		stdout:    opts.Stdout,
+		stderr:    opts.Stderr,
+		n:         NewNarrator(opts.Stdout),
+		appOrigin: origin,
+		appURL:    strings.TrimRight(opts.Stack.AppURL, "/"),
+		client:    &http.Client{Timeout: 20 * time.Second},
+		step:      "prepare",
 	}
 	if noSeed {
 		return r, nil
@@ -326,16 +315,18 @@ func fail(opts Options, r *runner, step string, err error) error {
 func (r *runner) setStep(step string) { r.step = step }
 
 func (r *runner) runSeeded(ctx context.Context) error {
+	// Load the whole event log up to its current head before anything reads it,
+	// so a resumed stream never starts with a half-loaded snapshot.
+	r.setStep("load event log")
+	if err := r.syncEventLog(ctx); err != nil {
+		return err
+	}
 	r.setStep("load play state")
 	state, err := LoadState(r.opts.Stack.Dir)
 	fresh := false
 	switch {
 	case errors.Is(err, ErrNoState):
-		setup, ferr := r.hasSetupEvents(ctx)
-		if ferr != nil {
-			return ferr
-		}
-		if setup {
+		if hasSetupEvents(r.stream.Snapshot()) {
 			return fmt.Errorf("play state is missing after setup; %s", r.freshHint())
 		}
 		fresh = true
@@ -361,11 +352,6 @@ func (r *runner) runSeeded(ctx context.Context) error {
 	}
 	if fresh && r.opts.InviteURL == "" {
 		return errors.New("stack printed no bootstrap invite URL; run mc play --fresh to reset")
-	}
-	// Load the whole event log up to its current head before any stage reads
-	// it, so a resumed stream never starts with a half-loaded snapshot.
-	if err := r.syncEventLog(ctx); err != nil {
-		return err
 	}
 	summary, err := r.resumedSummary(ctx)
 	if err != nil {
@@ -440,104 +426,45 @@ func (r *runner) saveState() error {
 	return nil
 }
 
-// syncEventLog loads the event log up to its current head and waits until the
-// live stream has delivered every event up to it, so no stage reads a
-// half-loaded snapshot on resume.
+// syncEventLog waits until the stream holds every event the gate has recorded
+// so far. Call it before reading history or the latest policy from the stream,
+// which the server refreshes only about once a second.
 func (r *runner) syncEventLog(ctx context.Context) error {
-	r.setStep("load event log")
-	head, jsonPage, err := r.readEventLogHead(ctx)
+	data, err := r.getJSON(ctx, "/v1/events?after=0&limit=1")
 	if err != nil {
-		return err
+		return fmt.Errorf("load event log: %w", err)
 	}
-	if !jsonPage {
-		return errors.New("load event log: server has no JSON event page")
+	var page apigen.EventsPage
+	if err := json.Unmarshal(data, &page); err != nil {
+		return fmt.Errorf("decode event log: %w", err)
 	}
-	if head <= 0 {
-		return nil
-	}
-	return r.waitStreamThrough(ctx, head)
+	return r.waitStreamThrough(ctx, page.Head)
 }
 
-func (r *runner) readEventLogHead(ctx context.Context) (int64, bool, error) {
-	after := int64(0)
-	var head int64
-	for {
-		u := fmt.Sprintf("%s/v1/events?after=%d&limit=500", r.appURL, after)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-		if err != nil {
-			return 0, false, err
-		}
-		req.Header.Set("Authorization", "Bearer "+r.opts.ReadToken)
-		req.Header.Set("Accept", "application/json")
-		resp, err := r.client.Do(req)
-		if err != nil {
-			return 0, false, fmt.Errorf("load event log: %w", err)
-		}
-		if resp.StatusCode != http.StatusOK {
-			data, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusNotAcceptable {
-				return 0, false, nil
-			}
-			return 0, false, markReadTokenError(fmt.Errorf("load event log: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data))))
-		}
-		if !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
-			_ = resp.Body.Close()
-			return 0, false, nil
-		}
-		data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-		_ = resp.Body.Close()
-		if err != nil {
-			return 0, false, fmt.Errorf("load event log: %w", err)
-		}
-		var page apigen.EventsPage
-		if err := json.Unmarshal(data, &page); err != nil {
-			return 0, false, fmt.Errorf("decode event log: %w", err)
-		}
-		head = page.Head
-		prev := after
-		if len(page.Events) > 0 {
-			after = page.Events[len(page.Events)-1].Seq
-		} else {
-			after = page.NextAfter
-		}
-		if !page.More || after >= head {
-			break
-		}
-		if after <= prev {
-			return 0, false, fmt.Errorf("load event log: cursor did not advance past %d", prev)
-		}
-	}
-	return head, true, nil
+// waitStreamThrough waits until the stream has delivered event seq. The
+// timeout only reports a broken stream; it never decides an outcome.
+func (r *runner) waitStreamThrough(ctx context.Context, seq int64) error {
+	_, err := r.stream.Wait(ctx, r.opts.DecisionTimeout, fmt.Sprintf("event %d on the event stream", seq), func(evs []apigen.EventRecord) bool {
+		return lastSeq(evs) >= seq
+	})
+	return markReadTokenError(err)
 }
 
-// waitStreamThrough waits until the stream's verified snapshot reaches head.
-func (r *runner) waitStreamThrough(ctx context.Context, head int64) error {
-	ticker := time.NewTicker(pollInterval)
-	defer ticker.Stop()
-	for {
-		if err := r.stream.Err(); err != nil {
-			return markReadTokenError(fmt.Errorf("event stream error: %w", err))
-		}
-		if evs := r.stream.Snapshot(); len(evs) > 0 && evs[len(evs)-1].Seq >= head {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-		}
+func (r *runner) lastSeq() int64 { return lastSeq(r.stream.Snapshot()) }
+
+func lastSeq(evs []apigen.EventRecord) int64 {
+	if len(evs) == 0 {
+		return 0
 	}
+	return evs[len(evs)-1].Seq
 }
 
-// prDetail reads GET /v1/prs/{org}/{repo}/{number} with the read token. A 404
-// means the PR has neither a snapshot nor a decision yet.
-func (r *runner) prDetail(ctx context.Context, prNum int) (*apigen.PRDetail, error) {
-	if prNum <= 0 {
-		return nil, nil
-	}
-	u := fmt.Sprintf("%s/v1/prs/%s/%s/%d", r.appURL, url.PathEscape(Org), url.PathEscape(Repo), prNum)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+// errNotFound is getJSON's answer to HTTP 404.
+var errNotFound = errors.New("not found")
+
+// getJSON reads one gate API path with the read token.
+func (r *runner) getJSON(ctx context.Context, path string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.appURL+path, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -545,243 +472,218 @@ func (r *runner) prDetail(ctx context.Context, prNum int) (*apigen.PRDetail, err
 	req.Header.Set("Accept", "application/json")
 	resp, err := r.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("get PR #%d: %w", prNum, err)
+		return nil, fmt.Errorf("GET %s: %w", path, err)
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return nil, fmt.Errorf("read PR #%d response: %w", prNum, err)
+		return nil, fmt.Errorf("read GET %s response: %w", path, err)
 	}
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
+		return nil, fmt.Errorf("GET %s: %w", path, errNotFound)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, markReadTokenError(fmt.Errorf("get PR #%d: HTTP %d: %s", prNum, resp.StatusCode, strings.TrimSpace(string(tail(data, 512)))))
+		return nil, markReadTokenError(fmt.Errorf("GET %s: HTTP %d: %s", path, resp.StatusCode, strings.TrimSpace(string(tail(data, 512)))))
+	}
+	return data, nil
+}
+
+// prDetail asks the gate about one PR: its latest decision by effective order
+// (which counts a policy rollback) and whether that decision is current. Nil
+// means the gate has not seen the PR yet.
+//
+// The read API is ahead of the event stream, so prDetail returns only once the
+// stream has reached the decision's newest event. Callers can then compare the
+// answer with stream events: a release is always recorded before the
+// decision.recorded that makes its decision pass.
+func (r *runner) prDetail(ctx context.Context, prNum int) (*apigen.PRDetail, error) {
+	data, err := r.getJSON(ctx, fmt.Sprintf("/v1/prs/%s/%s/%d", url.PathEscape(Org), url.PathEscape(Repo), prNum))
+	if errors.Is(err, errNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	var detail apigen.PRDetail
 	if err := json.Unmarshal(data, &detail); err != nil {
 		return nil, fmt.Errorf("decode PR #%d detail: %w", prNum, err)
 	}
+	if d := detail.Decision; d != nil {
+		seq := d.OpenedSeq
+		if d.RecordedSeq != nil {
+			seq = max(seq, *d.RecordedSeq)
+		}
+		if d.Settlement != nil {
+			seq = max(seq, d.Settlement.Seq)
+		}
+		if err := r.waitStreamThrough(ctx, seq); err != nil {
+			return nil, err
+		}
+	}
 	return &detail, nil
 }
 
-// latestDecision is the gate's latest decision for a PR by effective order
-// (which counts a policy rollback), without requiring it to be current.
-func (r *runner) latestDecision(ctx context.Context, prNum int) (*apigen.Decision, error) {
-	detail, err := r.prDetail(ctx, prNum)
-	if err != nil || detail == nil {
-		return nil, err
-	}
-	return detail.Decision, nil
-}
-
-// currentDecision is the gate's current decision for a PR and head: the latest
-// decision by effective order when it matches the latest snapshot and policy
-// and its head matches head (head empty skips the head check).
+// currentDecision is the gate's decision for a PR head under the latest
+// snapshot and policy, or nil while the gate has none.
 func (r *runner) currentDecision(ctx context.Context, prNum int, head string) (*apigen.Decision, error) {
 	detail, err := r.prDetail(ctx, prNum)
-	if err != nil || detail == nil || detail.Decision == nil {
+	if err != nil || detail == nil || !detail.Current || detail.Decision == nil || detail.Decision.HeadSha != head {
 		return nil, err
-	}
-	if !detail.Current {
-		return nil, nil
-	}
-	if head != "" && detail.Decision.HeadSha != head {
-		return nil, nil
 	}
 	return detail.Decision, nil
 }
 
-// waitCurrentDecision asks the gate's read API for the PR's current decision
-// until pred accepts it, polling the API when the event log grows (events are
-// the wake-up signal) and periodically as a fallback. A timeout of zero or
-// less waits until ctx is canceled.
-func (r *runner) waitCurrentDecision(ctx context.Context, timeout time.Duration, prNum int, head, desc string, pred func(*apigen.Decision) (bool, error)) (*apigen.Decision, error) {
-	var timerC <-chan time.Time
-	if timeout > 0 {
-		timer := time.NewTimer(timeout)
-		defer timer.Stop()
-		timerC = timer.C
-	}
+func decisionPasses(d *apigen.Decision) bool { return d.Passes != nil && *d.Passes }
+
+// decisionSettled reports that the signer posted the decision's latest
+// recorded result. Right after a release the decision already passes while its
+// settlement is still the older failure; that is not settled.
+func decisionSettled(d *apigen.Decision) bool {
+	return d.RecordedSeq != nil && d.Settlement != nil && d.Settlement.Seq > *d.RecordedSeq &&
+		(d.Settlement.Conclusion == "success") == decisionPasses(d)
+}
+
+// waitDecision waits until the gate's current decision for a PR head is
+// settled, accept takes it, and GitHub shows its check run. It asks the gate
+// again after every new event, so a decision that is released or replaced
+// while waiting is followed. timeout bounds the wait for the decision (zero
+// waits for a person); the check run always has DecisionTimeout, which covers
+// the gate's one-minute sweep that posts it again after a policy rollback.
+func (r *runner) waitDecision(ctx context.Context, timeout time.Duration, prNum int, head string, accept func(*apigen.Decision) bool) (*apigen.Decision, error) {
+	start := time.Now()
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
-	lastLen := -1
-	lastCall := time.Time{}
+	var d *apigen.Decision
+	var asked, accepted time.Time
+	seen, key := int64(-1), ""
 	for {
-		if r.stream != nil {
-			if err := r.stream.Err(); err != nil {
-				return nil, markReadTokenError(fmt.Errorf("event stream error: %w", err))
-			}
+		if err := r.stream.Err(); err != nil {
+			return nil, markReadTokenError(fmt.Errorf("event stream error: %w", err))
 		}
-		n := 0
-		if r.stream != nil {
-			n = len(r.stream.Snapshot())
-		}
-		if n != lastLen || time.Since(lastCall) >= decisionPollInterval {
-			d, err := r.currentDecision(ctx, prNum, head)
-			if err != nil {
+		if last := r.lastSeq(); last != seen || time.Since(asked) >= wakeFallback {
+			seen, asked = last, time.Now()
+			var err error
+			if d, err = r.currentDecision(ctx, prNum, head); err != nil {
 				return nil, err
 			}
-			lastLen = n
-			lastCall = time.Now()
-			if d != nil {
-				ok, err := pred(d)
-				if err != nil {
-					return nil, err
-				}
-				if ok {
-					return d, nil
-				}
+			if d != nil && !(decisionSettled(d) && accept(d)) {
+				d = nil
+			}
+		}
+		if d == nil {
+			key = ""
+			if timeout > 0 && time.Since(start) > timeout {
+				return nil, fmt.Errorf("timed out waiting for a settled decision for PR #%d head %s; events=%v", prNum, short(head), eventTypes(r.stream.Snapshot()))
+			}
+		} else {
+			conclusion := string(d.Settlement.Conclusion)
+			run, err := r.newestCheckRun(ctx, head, "")
+			if err == nil && run.ExternalIDValue() == d.DecisionId && run.ConclusionValue() == conclusion {
+				return d, nil
+			}
+			if k := d.DecisionId + conclusion; k != key {
+				key, accepted = k, time.Now()
+			}
+			if time.Since(accepted) > r.opts.DecisionTimeout {
+				return nil, fmt.Errorf("timed out waiting for the %s check run of decision %s on %s; newest is %s:%s (%v)",
+					conclusion, short(d.DecisionId), short(head), short(run.ExternalIDValue()), run.ConclusionValue(), err)
 			}
 		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-timerC:
-			return nil, fmt.Errorf("timed out waiting for %s; events=%v", desc, eventTypes(r.stream.Snapshot()))
 		case <-ticker.C:
 		}
 	}
 }
 
+// newestCheckRun returns the newest completed required check run on head, with
+// the given conclusion unless it is empty. GitHub judges a merge by the newest
+// one; older runs stay listed. The zero value means there is none.
+func (r *runner) newestCheckRun(ctx context.Context, head, conclusion string) (demo.CheckRun, error) {
+	var newest demo.CheckRun
+	world, err := r.ensureWorld(ctx)
+	if err != nil {
+		return newest, err
+	}
+	runs, err := world.Checks.ListCheckRuns(ctx, Org, Repo, head)
+	if err != nil {
+		return newest, err
+	}
+	for _, run := range runs {
+		if run.Name == checkname.ContextFor("main") && run.Status == "completed" && run.ID > newest.ID &&
+			(conclusion == "" || run.ConclusionValue() == conclusion) {
+			newest = run
+		}
+	}
+	return newest, nil
+}
+
 // resumedSummary describes the saved stage from the gate's current decisions
 // for the resumed status line; empty lets Render use its stage fallback.
 func (r *runner) resumedSummary(ctx context.Context) (string, error) {
-	if r.state == nil {
-		return "", nil
-	}
-	evs := r.stream.Snapshot()
 	switch r.state.Stage {
 	case StagePR3Settled:
-		p2, err := r.pr2Phrase(ctx, evs, false)
-		if err != nil {
-			return "", err
-		}
-		p3, err := r.pr3Phrase(ctx, evs, false)
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("Demo steps 1 to 9 are complete: %s; %s; %s.",
-			r.pr1Phrase(evs, false), p2, p3), nil
+		return r.stepsCompleteLine(ctx, false)
 	case StagePR1Merged:
-		return fmt.Sprintf("%s; mc play will propose the AI review check next.", r.pr1Phrase(evs, true)), nil
+		return fmt.Sprintf("%s; mc play will propose the AI review check next.", pr1Phrase(r.pr1Released(), true)), nil
 	default:
 		return "", nil
 	}
 }
 
-func (r *runner) stepsCompleteLine(ctx context.Context) (string, error) {
-	evs := r.stream.Snapshot()
-	p2, err := r.pr2Phrase(ctx, evs, true)
+func (r *runner) stepsCompleteLine(ctx context.Context, present bool) (string, error) {
+	p2, err := r.prPhrase(ctx, r.state.PR2, present)
 	if err != nil {
 		return "", err
 	}
-	p3, err := r.pr3Phrase(ctx, evs, true)
+	p3, err := r.prPhrase(ctx, r.state.PR3, present)
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Demo steps 1 to 9 are complete: %s, %s, and %s.",
-		r.pr1Phrase(evs, false), p2, p3), nil
+	return fmt.Sprintf("Demo steps 1 to 9 are complete: %s; %s; %s.", pr1Phrase(r.pr1Released(), false), p2, p3), nil
 }
 
-func (r *runner) pr1Phrase(evs []apigen.EventRecord, present bool) string {
-	if _, ok := releasedDecisionForPRHead(evs, 1, r.state.PR1Head); ok {
-		if present {
-			return "PR #1 is released and merged"
-		}
-		return "PR #1 was released and merged"
-	}
+func toBe(present bool) string {
 	if present {
-		return "PR #1 is merged without a release"
+		return "is"
 	}
-	return "PR #1 was merged without a release"
+	return "was"
 }
 
-func (r *runner) pr2Phrase(ctx context.Context, evs []apigen.EventRecord, present bool) (string, error) {
-	d, err := r.latestDecision(ctx, r.state.PR2)
+func (r *runner) pr1Released() bool {
+	_, ok := releasedDecisionForPRHead(r.stream.Snapshot(), 1, r.state.PR1Head)
+	return ok
+}
+
+func pr1Phrase(released, present bool) string {
+	if released {
+		return "PR #1 " + toBe(present) + " released and merged"
+	}
+	return "PR #1 " + toBe(present) + " merged without a release"
+}
+
+// prPhrase describes an open PR by the gate's latest decision for it.
+func (r *runner) prPhrase(ctx context.Context, prNum int, present bool) (string, error) {
+	pr := fmt.Sprintf("PR #%d ", prNum)
+	detail, err := r.prDetail(ctx, prNum)
 	if err != nil {
 		return "", err
 	}
-	if decisionReleased(d, evs) {
-		return "PR #2 was released", nil
+	if detail == nil || detail.Decision == nil || detail.Decision.RecordedSeq == nil {
+		return pr + "is waiting for a new decision", nil
 	}
-	if d == nil || d.RecordedSeq == nil {
-		if present {
-			return "PR #2 has no recorded decision", nil
-		}
-		return "PR #2 had no recorded decision", nil
+	d := detail.Decision
+	outcome := string(d.Status)
+	if releaseRecordedForDecision(r.stream.Snapshot(), d.DecisionId) != nil {
+		outcome = "released by a person"
+	} else if outcome == "held" && firstCheckDenied(d) {
+		outcome = "held by first-check"
 	}
-	outcome := decisionOutcomeWord(d)
-	if present {
-		return "PR #2 is " + outcome, nil
+	if !detail.Current {
+		return pr + "was " + outcome + " and is waiting for a new decision", nil
 	}
-	return "PR #2 was " + outcome, nil
-}
-
-func (r *runner) pr3Phrase(ctx context.Context, evs []apigen.EventRecord, present bool) (string, error) {
-	d, err := r.latestDecision(ctx, r.state.PR3)
-	if err != nil {
-		return "", err
-	}
-	if decisionReleased(d, evs) {
-		return "PR #3 was released by a person", nil
-	}
-	if d == nil || d.RecordedSeq == nil {
-		if present {
-			return "PR #3 has no recorded decision", nil
-		}
-		return "PR #3 had no recorded decision", nil
-	}
-	outcome := decisionOutcomeWord(d)
-	if outcome == "held" && firstCheckDenied(d) {
-		if present {
-			return "PR #3 is held by first-check", nil
-		}
-		return "PR #3 was held by first-check", nil
-	}
-	if present {
-		return "PR #3 is " + outcome, nil
-	}
-	return "PR #3 was " + outcome, nil
-}
-
-func decisionOutcomeWord(d *apigen.Decision) string {
-	if d == nil || d.Status == "" {
-		return "unknown"
-	}
-	return string(d.Status)
-}
-
-// decisionReleased reports that the decision was released by a person: a
-// release.recorded event names the decision (history stays in the event log).
-func decisionReleased(d *apigen.Decision, evs []apigen.EventRecord) bool {
-	if d == nil {
-		return false
-	}
-	return releaseRecordedForDecision(evs, d.DecisionId) != nil
-}
-
-// decisionReleaseRecorded is decisionReleased for a live decision just read
-// from the API: the stream can be a moment behind the gate's read API, so a
-// held passing decision waits briefly for its release.recorded event.
-func (r *runner) decisionReleaseRecorded(d *apigen.Decision) bool {
-	if d == nil {
-		return false
-	}
-	if decisionReleased(d, r.stream.Snapshot()) {
-		return true
-	}
-	if d.Status != apigen.DecisionStatusHeld || d.Passes == nil || !*d.Passes {
-		return false
-	}
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		if decisionReleased(d, r.stream.Snapshot()) {
-			return true
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	return false
+	return pr + toBe(present) + " " + outcome, nil
 }
 
 func firstCheckDenied(d *apigen.Decision) bool {
@@ -803,40 +705,17 @@ func firstCheckDenied(d *apigen.Decision) bool {
 	return false
 }
 
-func (r *runner) hasSetupEvents(ctx context.Context) (bool, error) {
-	u := r.appURL + "/v1/events?after=0&limit=500"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return false, err
-	}
-	req.Header.Set("Authorization", "Bearer "+r.opts.ReadToken)
-	req.Header.Set("Accept", "application/json")
-	resp, err := r.client.Do(req)
-	if err != nil {
-		return false, fmt.Errorf("read event snapshot: %w", err)
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return false, fmt.Errorf("read event snapshot: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return false, markReadTokenError(fmt.Errorf("read event snapshot: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(tail(data, 512)))))
-	}
-	var page apigen.EventsPage
-	if err := json.Unmarshal(data, &page); err != nil {
-		return false, fmt.Errorf("decode event snapshot: %w", err)
-	}
-	for _, ev := range page.Events {
+func hasSetupEvents(evs []apigen.EventRecord) bool {
+	for _, ev := range evs {
 		switch ev.Type {
 		case "credential.enrolled", "policy.version", "proposal.created",
 			"proposal.approved", "proposal.applied", "pr.snapshot",
 			"decision.opened", "decision.recorded", "release.requested",
 			"release.recorded", "person.github_linked":
-			return true, nil
+			return true
 		}
 	}
-	return false, nil
+	return false
 }
 
 // stageAwaitStarter waits for the person to create the organization, enroll a
@@ -845,13 +724,10 @@ func (r *runner) stageAwaitStarter(ctx context.Context) error {
 	r.setStep("wait for starter rules signed")
 	r.n.Line("Waiting for %s to finish setup in the browser (steps 1 to 4): confirm the organization, create a key, connect %s/%s on Setup and sign the starter rules.",
 		OwnerLogin, Org, Repo)
-	evs, err := waitEvents(ctx, r.stream, 0, "starter rules signed", func(evs []apigen.EventRecord) (bool, error) {
+	evs, err := waitEvents(ctx, r.stream, 0, func(evs []apigen.EventRecord) bool {
 		_, policy, ok := latestVerifiedPolicy(evs)
-		if !ok {
-			return false, nil
-		}
-		return policyListsRepo(policy, Org, Repo), nil
-	}, nil)
+		return ok && policyListsRepo(policy, Org, Repo)
+	})
 	if err != nil {
 		return err
 	}
@@ -882,34 +758,40 @@ func (r *runner) stageOpenPR(ctx context.Context, pr PRSpec, number *int, head *
 	if err != nil {
 		return err
 	}
-	bobGit, err := world.GitFor(AuthorLogin)
+	bob, err := world.PersonFor(AuthorLogin)
 	if err != nil {
 		return err
 	}
+	// mc play may have been stopped after GitHub accepted a push or a new PR
+	// but before the state was saved, so look for them on GitHub first.
 	if *head == "" {
-		pushed, err := bobGit.Push(ctx, Org, Repo, pr.Branch, pr.Files, pr.Commit)
+		sha, err := bob.GetBranchSHA(ctx, Org, Repo, pr.Branch)
 		if err != nil {
-			return err
+			bobGit, err := world.GitFor(AuthorLogin)
+			if err != nil {
+				return err
+			}
+			if sha, err = bobGit.Push(ctx, Org, Repo, pr.Branch, pr.Files, pr.Commit); err != nil {
+				return err
+			}
 		}
-		*head = pushed
+		*head = sha
 		if err := r.saveState(); err != nil {
 			return err
 		}
 	}
 	r.setStep(fmt.Sprintf("open PR #%d", pr.Number))
 	if *number == 0 {
-		bob, err := world.PersonFor(AuthorLogin)
-		if err != nil {
-			return err
+		if _, err := bob.GetPR(ctx, Org, Repo, pr.Number); err != nil {
+			num, err := bob.CreatePR(ctx, Org, Repo, pr.Title, pr.Branch, "main")
+			if err != nil {
+				return err
+			}
+			if num != pr.Number {
+				return fmt.Errorf("PR %q number = %d, want %d", pr.Title, num, pr.Number)
+			}
 		}
-		num, err := bob.CreatePR(ctx, Org, Repo, pr.Title, pr.Branch, "main")
-		if err != nil {
-			return err
-		}
-		if num != pr.Number {
-			return fmt.Errorf("PR %q number = %d, want %d", pr.Title, num, pr.Number)
-		}
-		*number = num
+		*number = pr.Number
 	}
 	r.state.Stage = nextStage
 	if err := r.saveState(); err != nil {
@@ -919,17 +801,14 @@ func (r *runner) stageOpenPR(ctx context.Context, pr PRSpec, number *int, head *
 	return nil
 }
 
-// awaitDecision waits for the gate's current decision for one PR on head to be
-// recorded and settled by the signer, then waits for its check run. If the
-// decision differs from the script (changed rules or a person releasing
-// early), it prints what the gate recorded and carries on instead of failing,
-// so resume never gets stuck.
-func (r *runner) awaitDecision(ctx context.Context, prNum int, head, base, outcome string, passes bool, conclusion string, checks map[string]string, waitLine string) (*apigen.Decision, error) {
+// awaitDecision waits for the gate's settled decision for one PR and its check
+// run. If the decision differs from the script (changed rules or a person
+// releasing early), it prints what the gate recorded and carries on instead of
+// failing, so resume never gets stuck.
+func (r *runner) awaitDecision(ctx context.Context, prNum int, head, outcome string, passes bool, conclusion string, checks map[string]string, waitLine string) (*apigen.Decision, error) {
 	r.setStep(fmt.Sprintf("wait for PR #%d decision", prNum))
 	r.n.Line("%s", waitLine)
-	d, err := r.waitCurrentDecision(ctx, r.opts.DecisionTimeout, prNum, head, "decision for head "+short(head)+" on base "+short(base), func(d *apigen.Decision) (bool, error) {
-		return d.RecordedSeq != nil && d.Settlement != nil && d.Settlement.Conclusion != "", nil
-	})
+	d, err := r.waitDecision(ctx, r.opts.DecisionTimeout, prNum, head, func(*apigen.Decision) bool { return true })
 	if err != nil {
 		if _, policy, ok := latestVerifiedPolicy(r.stream.Snapshot()); ok && !policyListsRepo(policy, Org, Repo) {
 			return nil, fmt.Errorf("PR #%d was not judged under policy %s because it no longer lists %s/%s in repos; add %s/%s back to the rules (or run %s) and run mc play again: %w",
@@ -937,26 +816,11 @@ func (r *runner) awaitDecision(ctx context.Context, prNum int, head, base, outco
 		}
 		return nil, err
 	}
-	id := d.DecisionId
-	if id == "" {
-		return nil, fmt.Errorf("PR #%d decision has no decision id", prNum)
-	}
-	gotConclusion := string(d.Settlement.Conclusion)
-	scriptErr := verifySettledDecision(d, outcome, passes, conclusion, checks)
-	gotOutcome := decisionOutcomeWord(d)
-	if d.PolicyHash != "" && d.PolicyHash != r.state.PolicyHash {
-		r.n.Line("PR #%d was decided under policy %s, not %s; recording outcome %s and continuing.", prNum, short(d.PolicyHash), short(r.state.PolicyHash), gotOutcome)
-	} else if scriptErr != nil {
-		gotPasses := d.Passes != nil && *d.Passes
+	if d.PolicyHash != r.state.PolicyHash {
+		r.n.Line("PR #%d was decided under policy %s, not %s; recording outcome %s and continuing.", prNum, short(d.PolicyHash), short(r.state.PolicyHash), d.Status)
+	} else if verifySettledDecision(d, outcome, passes, conclusion, checks) != nil {
 		r.n.Line("PR #%d settled differently from the demo script: outcome=%s passes=%v signer=%s (script expected outcome=%s passes=%v signer=%s); continuing.",
-			prNum, gotOutcome, gotPasses, gotConclusion, outcome, passes, conclusion)
-	}
-	if _, err := r.ensureWorld(ctx); err != nil {
-		return nil, err
-	}
-	r.setStep(fmt.Sprintf("wait for PR #%d check run", prNum))
-	if err := r.waitCheckRun(ctx, worldChecks(r), head, id, gotConclusion); err != nil {
-		return nil, err
+			prNum, d.Status, decisionPasses(d), d.Settlement.Conclusion, outcome, passes, conclusion)
 	}
 	return d, nil
 }
@@ -964,7 +828,7 @@ func (r *runner) awaitDecision(ctx context.Context, prNum int, head, base, outco
 func (r *runner) stageAwaitPRs(ctx context.Context) error {
 	pr1 := storefrontPR(1)
 	pr2 := storefrontPR(2)
-	d1, err := r.awaitDecision(ctx, pr1.Number, r.state.PR1Head, r.state.BaseSHA, "held", false, "failure",
+	d1, err := r.awaitDecision(ctx, pr1.Number, r.state.PR1Head, "held", false, "failure",
 		map[string]string{"ci-workflow-edits": "deny"},
 		"Waiting for PR #1 decision (ci-workflow-edits deny) and signer settlement...")
 	if err != nil {
@@ -976,7 +840,7 @@ func (r *runner) stageAwaitPRs(ctx context.Context) error {
 	}
 	r.n.Line("%s.", decisionLine(pr1.Number, d1))
 
-	d2, err := r.awaitDecision(ctx, pr2.Number, r.state.PR2Head, r.state.BaseSHA, "approved", true, "success",
+	d2, err := r.awaitDecision(ctx, pr2.Number, r.state.PR2Head, "approved", true, "success",
 		map[string]string{"ci-workflow-edits": "pass"},
 		"Waiting for PR #2 decision (ci-workflow-edits pass) and signer settlement...")
 	if err != nil {
@@ -988,52 +852,137 @@ func (r *runner) stageAwaitPRs(ctx context.Context) error {
 		return err
 	}
 	suffix := "left open"
-	if decisionOutcomeWord(d2) == "approved" && d2.Passes != nil && *d2.Passes {
+	if d2.Status == "approved" && decisionPasses(d2) {
 		suffix = "left open and mergeable"
 	}
 	r.n.Line("%s; %s.", decisionLine(pr2.Number, d2), suffix)
 	next := "watch the terminal for GitHub refusing to merge PR #1."
-	if d1.Passes != nil && *d1.Passes {
+	if decisionPasses(d1) {
 		next = "PR #1 already passed, so mc play will merge it next."
 	}
 	r.n.Line("Step 5 complete: both PRs from %s appeared and were judged. Next: open Holds and Pull requests to see them; %s", AuthorLogin, next)
 	return nil
 }
 
-// mergeWithoutReleaseAllowed accepts a merge the gate let through without a
-// release only when the gate's current decision passes under rules that changed
-// from the saved starter policy. Anything else is a gate bypass and stops the
-// run loudly.
-func (r *runner) mergeWithoutReleaseAllowed(d *apigen.Decision) error {
-	if d == nil || d.Passes == nil || !*d.Passes {
-		return fmt.Errorf("merge of PR #1 was accepted (HTTP 200) but no release.recorded event appeared for its decision and the gate's current decision does not pass; stopping")
+// pr1MergeReleased reports whether merged PR #1 was released by a person, or
+// an error if the gate never allowed the merge. The decision is the one named
+// by the newest successful check run, which is what GitHub accepted; rules
+// changed after the merge do not alter it. Without a release the gate must
+// have approved the PR under rules that changed from the starter policy;
+// anything else is a gate bypass and stops the run loudly.
+func (r *runner) pr1MergeReleased(ctx context.Context) (bool, error) {
+	run, err := r.newestCheckRun(ctx, r.state.PR1Head, "success")
+	if err != nil {
+		return false, err
 	}
-	if r.state.StarterHash == "" || d.PolicyHash == r.state.StarterHash {
-		return fmt.Errorf("merge of PR #1 was accepted (HTTP 200) but no release.recorded event appeared for its decision and the rules never changed from the starter policy (%s); stopping", short(r.state.StarterHash))
+	if err := r.syncEventLog(ctx); err != nil {
+		return false, err
 	}
+	id := run.ExternalIDValue()
+	evs := r.stream.Snapshot()
+	if id != "" && releaseRecordedForDecision(evs, id) != nil {
+		return true, nil
+	}
+	policyHash, approved := "", false
+	for _, ev := range evs {
+		if id == "" || ev.Subject != id {
+			continue
+		}
+		switch ev.Type {
+		case "decision.opened":
+			key, _ := ev.Payload["key"].(map[string]any)
+			policyHash, _ = key["policy_hash"].(string)
+		case "decision.recorded":
+			passes, _ := payloadBool(ev, "passes")
+			approved = passes && payloadString(ev, "outcome") == "approved"
+		}
+	}
+	reason := ""
+	switch {
+	case policyHash == "":
+		reason = "the gate has no decision for its check run"
+	case policyHash == r.state.StarterHash:
+		reason = fmt.Sprintf("the rules never changed from the starter policy (%s)", short(policyHash))
+	case !approved:
+		reason = "the gate did not approve it"
+	default:
+		return false, nil
+	}
+	return false, fmt.Errorf("merge of PR #1 was accepted but no release.recorded event appeared for its decision %s and %s; stopping", short(id), reason)
+}
+
+// finishPR1Merge checks that the gate allowed the merge, saves pr1_merged and
+// prints it. how is the line for a released PR; empty means PR #1 was already
+// merged when mc play looked.
+func (r *runner) finishPR1Merge(ctx context.Context, bob *demo.PersonClient, sha, how string) error {
+	if sha == "" {
+		return errors.New("merged PR #1 has no merge commit sha")
+	}
+	released, err := r.pr1MergeReleased(ctx)
+	if err != nil {
+		return err
+	}
+	if how != "" {
+		mainSHA, err := bob.GetBranchSHA(ctx, Org, Repo, "main")
+		if err != nil {
+			return err
+		}
+		if mainSHA != sha {
+			return fmt.Errorf("main = %s after merge, want merge commit %s", mainSHA, sha)
+		}
+	}
+	r.state.PR1MergeSHA = sha
+	r.state.Stage = StagePR1Merged
+	if err := r.saveState(); err != nil {
+		return err
+	}
+	switch {
+	case how == "":
+		r.n.Line("PR #1 was already merged; merge commit %s.", short(sha))
+	case released:
+		r.n.Line("%s GitHub accepts (HTTP 200). main is now %s.", how, short(sha))
+	default:
+		r.n.Line("PR #1 passed under the current policy; GitHub accepted the merge (HTTP 200) without a release. main is now %s.", short(sha))
+	}
+	r.n.Line("Step 7 complete: %s; main is now %s.", pr1Phrase(released, true), short(sha))
+	r.n.Line("Next: mc play proposes adding an AI review check through the API. Watch Overview -> Needs you.")
 	return nil
+}
+
+// bobAndPR1 returns bob's client and PR #1 as GitHub has it now. Both merge
+// stages start here: mc play may have been stopped between a merge and the
+// state save, and the gate never judges a merged PR again.
+func (r *runner) bobAndPR1(ctx context.Context) (*demo.PersonClient, demo.PRInfo, error) {
+	world, err := r.ensureWorld(ctx)
+	if err != nil {
+		return nil, demo.PRInfo{}, err
+	}
+	bob, err := world.PersonFor(AuthorLogin)
+	if err != nil {
+		return nil, demo.PRInfo{}, err
+	}
+	pr, err := bob.GetPR(ctx, Org, Repo, r.state.PR1)
+	return bob, pr, err
 }
 
 // stageMergeRefused has bob try to merge PR #1 while it is held: GitHub must
 // refuse with 405 and main must stay at the base commit. If the person
 // already released PR #1, the attempt is skipped; if the attempt succeeds,
-// a release must be recorded or the current decision must pass under changed
-// rules, otherwise the run stops loudly.
+// finishPR1Merge checks that the gate allowed it.
 func (r *runner) stageMergeRefused(ctx context.Context) error {
 	r.setStep("try merging PR #1 while held")
-	world, err := r.ensureWorld(ctx)
+	bob, pr, err := r.bobAndPR1(ctx)
 	if err != nil {
 		return err
 	}
-	bob, err := world.PersonFor(AuthorLogin)
-	if err != nil {
-		return err
+	if pr.Merged {
+		return r.finishPR1Merge(ctx, bob, pr.MergeCommitSHA, "")
 	}
 	cur, err := r.currentDecision(ctx, r.state.PR1, r.state.PR1Head)
 	if err != nil {
 		return err
 	}
-	if cur != nil && decisionReleased(cur, r.stream.Snapshot()) {
+	if cur != nil && releaseRecordedForDecision(r.stream.Snapshot(), cur.DecisionId) != nil {
 		r.state.Stage = StageMergeRefused
 		if err := r.saveState(); err != nil {
 			return err
@@ -1047,61 +996,7 @@ func (r *runner) stageMergeRefused(ctx context.Context) error {
 	}
 	switch status {
 	case http.StatusOK:
-		wait := r.releaseWait
-		if wait <= 0 {
-			wait = releaseAfterMergeWait
-		}
-		deadline := time.Now().Add(wait)
-		var merged *apigen.Decision
-		for {
-			d, derr := r.currentDecision(ctx, r.state.PR1, r.state.PR1Head)
-			if derr != nil {
-				return derr
-			}
-			if d != nil && decisionReleased(d, r.stream.Snapshot()) {
-				merged = d
-				break
-			}
-			if !time.Now().Before(deadline) {
-				merged = d
-				break
-			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(pollInterval):
-			}
-		}
-		approvedWithoutRelease := false
-		if !r.decisionReleaseRecorded(merged) {
-			if err := r.mergeWithoutReleaseAllowed(merged); err != nil {
-				return err
-			}
-			approvedWithoutRelease = true
-		}
-		if sha == "" {
-			return errors.New("merge of PR #1 was accepted (HTTP 200) with no merge commit sha")
-		}
-		mainSHA, err := bob.GetBranchSHA(ctx, Org, Repo, "main")
-		if err != nil {
-			return err
-		}
-		if mainSHA != sha {
-			return fmt.Errorf("main = %s after merge, want merge commit %s", mainSHA, sha)
-		}
-		r.state.PR1MergeSHA = sha
-		r.state.Stage = StagePR1Merged
-		if err := r.saveState(); err != nil {
-			return err
-		}
-		if approvedWithoutRelease {
-			r.n.Line("PR #1 passed under the current policy; GitHub accepted the merge (HTTP 200) without a release. main is now %s.", short(sha))
-		} else {
-			r.n.Line("A release of PR #1 is recorded; GitHub accepted the merge (HTTP 200). main is now %s.", short(sha))
-		}
-		r.n.Line("Step 7 complete: %s; main is now %s.", r.pr1Phrase(r.stream.Snapshot(), false), short(sha))
-		r.n.Line("Next: mc play proposes adding an AI review check through the API. Watch Overview -> Needs you.")
-		return nil
+		return r.finishPR1Merge(ctx, bob, sha, "PR #1 was released just before Bob's merge attempt.")
 	case http.StatusMethodNotAllowed:
 		if sha != "" {
 			return fmt.Errorf("merge of held PR #1 returned merge sha %q on refusal", sha)
@@ -1131,154 +1026,76 @@ func (r *runner) stageMergeRefused(ctx context.Context) error {
 	}
 }
 
-// stageReleaseAndMergePR1 waits for the gate's current decision for PR #1 and
-// its head to be passing and settled by the signer, then merges PR #1. It
-// follows the current decision when the policy changes or rolls back. A 405
-// after a release goes back to waiting.
+// stageReleaseAndMergePR1 waits for the gate's current decision for PR #1 to
+// pass, then merges PR #1. If GitHub still refuses, it tries again when the
+// gate records something new.
 func (r *runner) stageReleaseAndMergePR1(ctx context.Context) error {
 	r.setStep("wait for PR #1 release")
+	bob, pr, err := r.bobAndPR1(ctx)
+	if err != nil {
+		return err
+	}
+	if pr.Merged {
+		return r.finishPR1Merge(ctx, bob, pr.MergeCommitSHA, "")
+	}
 	r.n.Line("Waiting for %s to release PR #1 in the browser (Holds -> PR #1 -> Review and release, or Overview -> Needs you).", OwnerLogin)
-	blockedID := ""
-	blockedSeq := int64(0)
-	printedBlockedID := ""
+	refusedID := ""
 	for {
-		var evs []apigen.EventRecord
-		d, err := r.waitCurrentDecision(ctx, 0, r.state.PR1, r.state.PR1Head, "PR #1 release", func(d *apigen.Decision) (bool, error) {
-			if d.Passes == nil || !*d.Passes {
-				return false, nil
-			}
-			if d.Settlement == nil || string(d.Settlement.Conclusion) != "success" {
-				return false, nil
-			}
-			if d.DecisionId != blockedID {
-				return true, nil
-			}
-			rel := releaseRecordedForDecision(r.stream.Snapshot(), d.DecisionId)
-			return rel != nil && rel.Seq > blockedSeq, nil
-		})
+		d, err := r.waitDecision(ctx, 0, r.state.PR1, r.state.PR1Head, decisionPasses)
 		if err != nil {
 			return err
 		}
-		id := d.DecisionId
-		evs = r.stream.Snapshot()
-		if _, err := r.ensureWorld(ctx); err != nil {
-			return err
-		}
-		r.setStep("wait for PR #1 released check run")
-		if err := r.waitCheckRun(ctx, worldChecks(r), r.state.PR1Head, id, "success"); err != nil {
-			return err
-		}
-		r.setStep("merge PR #1 after release")
-		world, err := r.ensureWorld(ctx)
+		seen := r.lastSeq()
+		status, sha, body, err := bob.MergePR(ctx, Org, Repo, r.state.PR1)
 		if err != nil {
 			return err
 		}
-		bob, err := world.PersonFor(AuthorLogin)
-		if err != nil {
+		switch status {
+		case http.StatusOK:
+			return r.finishPR1Merge(ctx, bob, sha, "Bob merges PR #1 again.")
+		case http.StatusMethodNotAllowed:
+		default:
+			return fmt.Errorf("merge PR #1 after release: HTTP %d, want 200: %s", status, body)
+		}
+		if refusedID != d.DecisionId {
+			refusedID = d.DecisionId
+			r.n.Line("GitHub refused to merge PR #1 again (HTTP 405): %s. Trying again when the gate records something new.", body)
+		}
+		if _, err := waitEvents(ctx, r.stream, wakeFallback, func(evs []apigen.EventRecord) bool { return lastSeq(evs) > seen }); err != nil {
 			return err
 		}
-		if r.state.PR1MergeSHA == "" {
-			pr, err := bob.GetPR(ctx, Org, Repo, r.state.PR1)
-			if err != nil {
-				return err
-			}
-			if pr.Merged {
-				if pr.MergeCommitSHA == "" {
-					return errors.New("merged PR #1 has no merge commit sha")
-				}
-				if !r.decisionReleaseRecorded(d) {
-					if err := r.mergeWithoutReleaseAllowed(d); err != nil {
-						return err
-					}
-				}
-				r.state.PR1MergeSHA = pr.MergeCommitSHA
-				r.state.Stage = StagePR1Merged
-				if err := r.saveState(); err != nil {
-					return err
-				}
-				evs = r.stream.Snapshot()
-				r.n.Line("PR #%d was already merged; merge commit %s.", r.state.PR1, short(r.state.PR1MergeSHA))
-				r.n.Line("Step 7 complete: %s; main is now %s.", r.pr1Phrase(evs, true), short(r.state.PR1MergeSHA))
-				r.n.Line("Next: mc play proposes adding an AI review check through the API. Watch Overview -> Needs you.")
-				return nil
-			}
-			status, sha, body, err := bob.MergePR(ctx, Org, Repo, r.state.PR1)
-			if err != nil {
-				return err
-			}
-			if status == http.StatusMethodNotAllowed {
-				if printedBlockedID != id {
-					r.n.Line("GitHub refused to merge PR #1 again (HTTP 405): %s. Waiting for a new release.", strings.TrimSpace(body))
-					printedBlockedID = id
-				}
-				blockedID = id
-				blockedSeq = 0
-				if rel := releaseRecordedForDecision(r.stream.Snapshot(), id); rel != nil {
-					blockedSeq = rel.Seq
-				}
-				continue
-			}
-			if status != http.StatusOK {
-				return fmt.Errorf("merge PR #1 after release: HTTP %d, want 200: %s", status, body)
-			}
-			if sha == "" {
-				return errors.New("merge PR #1 after release returned no merge sha")
-			}
-			mainSHA, err := bob.GetBranchSHA(ctx, Org, Repo, "main")
-			if err != nil {
-				return err
-			}
-			if mainSHA != sha {
-				return fmt.Errorf("main = %s after merge, want merge commit %s", mainSHA, sha)
-			}
-			released := r.decisionReleaseRecorded(d)
-			if !released {
-				if err := r.mergeWithoutReleaseAllowed(d); err != nil {
-					return err
-				}
-			}
-			r.state.PR1MergeSHA = sha
-			r.state.Stage = StagePR1Merged
-			if err := r.saveState(); err != nil {
-				return err
-			}
-			if released {
-				r.n.Line("Bob merges PR #1 again. GitHub accepts (HTTP 200). main is now %s.", short(sha))
-			} else {
-				r.n.Line("PR #1 passed under the current policy; GitHub accepted the merge (HTTP 200) without a release. main is now %s.", short(sha))
-			}
-		}
-		if r.state.Stage != StagePR1Merged {
-			return fmt.Errorf("PR #1 merge finished in unexpected stage %q", r.state.Stage)
-		}
-		evs = r.stream.Snapshot()
-		r.n.Line("Step 7 complete: %s; main is now %s.", r.pr1Phrase(evs, true), short(r.state.PR1MergeSHA))
-		r.n.Line("Next: mc play proposes adding an AI review check through the API. Watch Overview -> Needs you.")
-		return nil
 	}
 }
 
-// stageProposeAICheck posts the first-check policy change built from the
-// current verified policy. If the policy already has first-check, it moves on
-// without posting again.
+// stageProposeAICheck posts the first-check policy change, or moves on if the
+// policy already has first-check.
 func (r *runner) stageProposeAICheck(ctx context.Context) error {
 	r.setStep("prepare AI review check proposal")
-	evs := r.stream.Snapshot()
-	_, current, ok := latestVerifiedPolicy(evs)
+	return r.proposeAICheck(ctx, "")
+}
+
+// proposeAICheck builds the change from the gate's latest policy. It loads the
+// log first: a policy the stream has not delivered yet would otherwise be
+// undone by the proposal. reason says why an earlier proposal is replaced.
+func (r *runner) proposeAICheck(ctx context.Context, reason string) error {
+	if err := r.syncEventLog(ctx); err != nil {
+		return err
+	}
+	_, current, ok := latestVerifiedPolicy(r.stream.Snapshot())
 	if !ok {
 		return errors.New("no verified policy.version event to build the AI review check change from")
 	}
-	if policyHasCheck(current, firstcheck.CheckID) {
-		hash := engine.HashPolicy(current)
-		r.state.PolicyHash = hash
-		r.state.Stage = StageAIApplied
-		if err := r.saveState(); err != nil {
-			return err
-		}
-		r.n.Line("Policy %s already includes first-check; not proposing it again.", short(hash))
-		return nil
+	if !policyHasCheck(current, firstcheck.CheckID) {
+		return r.postAICheckProposal(ctx, current, reason)
 	}
-	return r.postAICheckProposal(ctx, current, "")
+	hash := engine.HashPolicy(current)
+	r.state.PolicyHash = hash
+	r.state.Stage = StageAIApplied
+	if err := r.saveState(); err != nil {
+		return err
+	}
+	r.n.Line("Policy %s already includes first-check; not proposing it again.", short(hash))
+	return nil
 }
 
 func (r *runner) postAICheckProposal(ctx context.Context, current engine.Policy, reason string) error {
@@ -1357,14 +1174,7 @@ func (r *runner) stageAwaitAICheck(ctx context.Context) error {
 			reason = "expired"
 		}
 		if reason != "" {
-			_, current, ok := latestVerifiedPolicy(evs)
-			if !ok {
-				return errors.New("no verified policy.version event to rebuild the AI review check change from")
-			}
-			if policyHasCheck(current, firstcheck.CheckID) {
-				continue
-			}
-			if err := r.postAICheckProposal(ctx, current, reason); err != nil {
+			if err := r.proposeAICheck(ctx, reason); err != nil || r.state.Stage == StageAIApplied {
 				return err
 			}
 			continue
@@ -1391,62 +1201,45 @@ func (r *runner) aiProposalExpired() bool {
 
 func (r *runner) stageAwaitPR3(ctx context.Context) error {
 	pr := storefrontPR(3)
-	d, err := r.awaitDecision(ctx, pr.Number, r.state.PR3Head, r.state.PR1MergeSHA, "held", false, "failure",
+	d, err := r.awaitDecision(ctx, pr.Number, r.state.PR3Head, "held", false, "failure",
 		map[string]string{"ci-workflow-edits": "pass", "first-check": "deny"},
 		"Waiting for PR #3 decision (ci-workflow-edits pass, first-check deny) and signer settlement...")
 	if err != nil {
 		return err
 	}
-	id := d.DecisionId
-	outcome := decisionOutcomeWord(d)
-	passes := d.Passes != nil && *d.Passes
 	r.setStep("read PR #3 AI finding")
 	if firstCheckDenied(d) {
-		if err := r.printAIFinding(ctx, id); err != nil {
-			if outcome == "held" && !passes {
+		// The finding is read after the decision, so a rule change in between
+		// can take it away; the recorded decision still stands.
+		if err := r.printAIFinding(ctx); err != nil {
+			if ctx.Err() != nil || isReadTokenExpired(err) {
 				return err
 			}
 			r.n.Line("PR #3 first-check finding could not be printed (%v); continuing with the recorded outcome.", err)
 		}
 	}
-	r.state.PR3DecisionID = id
+	r.state.PR3DecisionID = d.DecisionId
 	r.state.Stage = StagePR3Settled
 	if err := r.saveState(); err != nil {
 		return err
 	}
 	r.n.Line("%s; left open.", decisionLine(pr.Number, d))
-	if decisionReleased(d, r.stream.Snapshot()) {
+	if releaseRecordedForDecision(r.stream.Snapshot(), d.DecisionId) != nil {
 		r.n.Line("PR #3 was released by a person; the demo leaves it as it is.")
-	} else if outcome == "held" && firstCheckDenied(d) {
+	} else if d.Status == "held" && firstCheckDenied(d) {
 		r.n.Line("Step 9 complete: PR #3 \"Speed up login\" is held by the AI check; nobody releases this one.")
 	} else {
-		r.n.Line("Step 9 complete: PR #3 \"Speed up login\" settled %s; nobody releases this one.", outcome)
+		r.n.Line("Step 9 complete: PR #3 \"Speed up login\" settled %s; nobody releases this one.", d.Status)
 	}
 	return nil
 }
 
 // printAIFinding reads PR #3's content through the API with the read token and
 // prints the finding the gate recorded from the first-check run.
-func (r *runner) printAIFinding(ctx context.Context, _ string) error {
-	r.setStep("read PR #3 AI finding")
-	u := fmt.Sprintf("%s/v1/prs/%s/%s/%d/content", r.appURL, url.PathEscape(Org), url.PathEscape(Repo), r.state.PR3)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+func (r *runner) printAIFinding(ctx context.Context) error {
+	data, err := r.getJSON(ctx, fmt.Sprintf("/v1/prs/%s/%s/%d/content", url.PathEscape(Org), url.PathEscape(Repo), r.state.PR3))
 	if err != nil {
 		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+r.opts.ReadToken)
-	req.Header.Set("Accept", "application/json")
-	resp, err := r.client.Do(req)
-	if err != nil {
-		return fmt.Errorf("get PR #3 content: %w", err)
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return fmt.Errorf("read PR #3 content: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return markReadTokenError(fmt.Errorf("get PR #3 content: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(tail(data, 512)))))
 	}
 	var content struct {
 		Runs []struct {
@@ -1493,13 +1286,6 @@ func (r *runner) printAIFinding(ctx context.Context, _ string) error {
 	return fmt.Errorf("PR #3 first-check finding for %s line %d not found in %+v", want.Path, want.Line, record.Verdict.Findings)
 }
 
-func worldChecks(r *runner) *demo.PersonClient {
-	if r.world == nil {
-		return nil
-	}
-	return r.world.Checks
-}
-
 func (r *runner) postJSON(ctx context.Context, path, token string, body any, want ...int) ([]byte, error) {
 	data, err := json.Marshal(body)
 	if err != nil {
@@ -1532,46 +1318,6 @@ func (r *runner) postJSON(ctx context.Context, path, token string, body any, wan
 		return nil, fmt.Errorf("POST %s: HTTP %d: %s", path, resp.StatusCode, strings.TrimSpace(string(tail(respData, 512))))
 	}
 	return respData, nil
-}
-
-func (r *runner) waitCheckRun(ctx context.Context, client *demo.PersonClient, head, decisionID, wantConclusion string) error {
-	if client == nil {
-		return errors.New("ghfake checks client is not available")
-	}
-	deadline := time.Now().Add(r.opts.CheckTimeout)
-	var last []string
-	for {
-		runs, err := client.ListCheckRuns(ctx, Org, Repo, head)
-		if err == nil {
-			last = last[:0]
-			context := checkname.ContextFor("main")
-			for _, run := range runs {
-				if run.Name != context {
-					continue
-				}
-				conclusion := run.ConclusionValue()
-				last = append(last, fmt.Sprintf("%s:%s:%s", run.ExternalIDValue(), run.Status, conclusion))
-				if conclusion == "neutral" {
-					return fmt.Errorf("%s check run on %s posted neutral", context, short(head))
-				}
-				if run.Status == "completed" && conclusion == wantConclusion &&
-					run.ExternalIDValue() == decisionID && run.HeadSHA == head {
-					return nil
-				}
-				if wantConclusion == "failure" && run.Status == "completed" && conclusion == "success" && run.ExternalIDValue() == decisionID {
-					return fmt.Errorf("%s check run on %s posted success for held decision", checkname.ContextFor("main"), short(head))
-				}
-			}
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("timed out waiting for completed/%s %s check run on %s; runs=%v", wantConclusion, checkname.ContextFor("main"), short(head), last)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
 }
 
 func (r *runner) tailEvents(ctx context.Context, lastSeq int64) error {
@@ -1631,14 +1377,9 @@ func progressLine(ev apigen.EventRecord) string {
 // ---- SSE helpers and event parsing ----
 
 // waitEvents asks the same yes/no question of the whole event log until it is
-// true. A timeout of zero or less waits until ctx is canceled.
-func waitEvents(ctx context.Context, stream *demo.EventStream, timeout time.Duration, desc string, pred func([]apigen.EventRecord) (bool, error), failPred func([]apigen.EventRecord) error) ([]apigen.EventRecord, error) {
-	var timerC <-chan time.Time
-	if timeout > 0 {
-		timer := time.NewTimer(timeout)
-		defer timer.Stop()
-		timerC = timer.C
-	}
+// true. A positive limit ends the wait early without an error.
+func waitEvents(ctx context.Context, stream *demo.EventStream, limit time.Duration, pred func([]apigen.EventRecord) bool) ([]apigen.EventRecord, error) {
+	start := time.Now()
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 	for {
@@ -1646,23 +1387,12 @@ func waitEvents(ctx context.Context, stream *demo.EventStream, timeout time.Dura
 			return nil, markReadTokenError(fmt.Errorf("event stream error: %w", err))
 		}
 		evs := stream.Snapshot()
-		ok, err := pred(evs)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
+		if pred(evs) || (limit > 0 && time.Since(start) >= limit) {
 			return evs, nil
-		}
-		if failPred != nil {
-			if err := failPred(evs); err != nil {
-				return nil, err
-			}
 		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-timerC:
-			return nil, fmt.Errorf("timed out waiting for %s; events=%v", desc, eventTypes(evs))
 		case <-ticker.C:
 		}
 	}
@@ -1711,23 +1441,11 @@ func payloadInt(ev apigen.EventRecord, key string) int64 {
 // decisionLine describes a settled decision from the gate's read API: outcome,
 // check verdicts, passes and the signer conclusion.
 func decisionLine(prNum int, d *apigen.Decision) string {
-	id := ""
-	outcome := "unknown"
-	passes := false
-	conclusion := "unknown"
-	if d != nil {
-		id = d.DecisionId
-		outcome = decisionOutcomeWord(d)
-		passes = d.Passes != nil && *d.Passes
-		if d.Settlement != nil && d.Settlement.Conclusion != "" {
-			conclusion = string(d.Settlement.Conclusion)
-		}
-	}
-	line := fmt.Sprintf("PR #%d %s", prNum, outcome)
+	line := fmt.Sprintf("PR #%d %s", prNum, d.Status)
 	if checks := decisionChecks(d); checks != "" {
 		line += ": " + checks
 	}
-	return line + fmt.Sprintf("; decision %s passes=%v; signer posted %s", short(id), passes, conclusion)
+	return line + fmt.Sprintf("; decision %s passes=%v; signer posted %s", short(d.DecisionId), decisionPasses(d), d.Settlement.Conclusion)
 }
 
 func decisionChecks(d *apigen.Decision) string {
@@ -1768,7 +1486,7 @@ func verifySettledDecision(d *apigen.Decision, wantOutcome string, wantPasses bo
 	if d.RecordedSeq == nil {
 		return fmt.Errorf("no decision.recorded for %s", short(id))
 	}
-	outcome := decisionOutcomeWord(d)
+	outcome := string(d.Status)
 	if d.Passes == nil {
 		return fmt.Errorf("decision %s has no recorded passes", short(id))
 	}

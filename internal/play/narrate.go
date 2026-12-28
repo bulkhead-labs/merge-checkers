@@ -161,7 +161,7 @@ func Render(o Output) string {
 		fmt.Fprintln(&b, "Personas:")
 		fmt.Fprintln(&b, "  alice - gate admin, first key holder and releaser; enrolls with the invite URL and signs proposals and releases.")
 		fmt.Fprintln(&b, "  bob   - ghfake repository author (write role); played by mc play to push and open PRs, not a gate person.")
-		fmt.Fprintln(&b, "  carol - a GitHub user for now, not a gate person; a later demo step adds her and lets her release the fourth PR.")
+		fmt.Fprintln(&b, "  carol - a GitHub user for now, not a gate person; this version of the demo does not use her.")
 		fmt.Fprintln(&b)
 		fmt.Fprintln(&b, "mc play follows your browser: steps 1 to 4 happen in the UI, and mc play moves on when the gate records each event.")
 		fmt.Fprintln(&b)
