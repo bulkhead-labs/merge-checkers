@@ -166,7 +166,7 @@ test("S-195-15 policy diff loosening shows callout and applies at once", async (
         loaded: page.getByTestId("proposal-approve-button"),
       });
     } finally {
-      await page.unroute("**/v1/proposals/*/policy");
+      await page.unrouteAll({ behavior: "wait" });
     }
   } finally {
     await alice.close();

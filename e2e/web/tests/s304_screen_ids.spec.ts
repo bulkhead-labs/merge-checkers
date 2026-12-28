@@ -53,7 +53,7 @@ async function expectHeldThenLoadedThenFailed(
     });
   } finally {
     release();
-    await page.unroute(matches, holdHandler);
+    await page.unrouteAll({ behavior: "wait" });
   }
 
   const failHandler = async (route: Route) => {
@@ -66,7 +66,7 @@ async function expectHeldThenLoadedThenFailed(
     await expect(page.getByTestId(screenId)).toHaveCount(0);
     await expect(page.getByTestId(loadingId)).toHaveCount(0);
   } finally {
-    await page.unroute(matches, failHandler);
+    await page.unrouteAll({ behavior: "wait" });
   }
 }
 
@@ -152,7 +152,7 @@ test("S-304-1 S-304-3 S-304-4 screen test ids appear only once a screen has load
         await expect(page.getByTestId("holds-table")).toContainText(`#${held.pr}`);
         await expect(page.getByTestId("holds-table")).toContainText("Held PR for S-304");
       } finally {
-        await page.unroute(matchesPRs, failHandler);
+        await page.unrouteAll({ behavior: "wait" });
       }
 
       await page.getByRole("button", { name: "Refresh" }).click();

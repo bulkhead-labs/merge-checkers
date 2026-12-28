@@ -369,7 +369,7 @@ test("S-307-2e S-307-3 S-307-4 Audit in words, keyboard and screen fit", async (
             page.getByTestId("audit"),
           );
         } finally {
-          await page.unroute(route.matches, route.handler);
+          await page.unrouteAll({ behavior: "wait" });
         }
       }
 
@@ -396,7 +396,7 @@ test("S-307-2e S-307-3 S-307-4 Audit in words, keyboard and screen fit", async (
           ).toHaveText("future.widget");
           await expectFitsBothThemes(page, "audit unknown type", page.getByTestId("audit"));
         } finally {
-          await page.unroute(route.matches, route.handler);
+          await page.unrouteAll({ behavior: "wait" });
         }
       }
 
@@ -412,7 +412,7 @@ test("S-307-2e S-307-3 S-307-4 Audit in words, keyboard and screen fit", async (
           );
           await expectFitsBothThemes(page, "audit empty", page.getByTestId("audit"));
         } finally {
-          await page.unroute(route.matches, route.handler);
+          await page.unrouteAll({ behavior: "wait" });
         }
       }
 
@@ -429,7 +429,7 @@ test("S-307-2e S-307-3 S-307-4 Audit in words, keyboard and screen fit", async (
           );
           await expectFitsBothThemes(page, "audit error", banner);
         } finally {
-          await page.unroute(route.matches, route.handler);
+          await page.unrouteAll({ behavior: "wait" });
         }
       }
 
@@ -445,7 +445,7 @@ test("S-307-2e S-307-3 S-307-4 Audit in words, keyboard and screen fit", async (
           });
           await expectFitsBothThemes(page, "audit chain_invalid", alert);
         } finally {
-          await page.unroute(route.matches, route.handler);
+          await page.unrouteAll({ behavior: "wait" });
         }
       }
 
@@ -471,7 +471,7 @@ test("S-307-2e S-307-3 S-307-4 Audit in words, keyboard and screen fit", async (
             page.getByTestId("audit"),
           );
         } finally {
-          await page.unroute(route.matches, route.handler);
+          await page.unrouteAll({ behavior: "wait" });
         }
       }
     });
@@ -549,7 +549,7 @@ test("S-307-2e S-307-3 S-307-4 Audit in words, keyboard and screen fit", async (
         expect(info.inside).toBe(true);
         await expect(page.getByTestId("audit-row")).toHaveCount(150, { timeout: 10_000 });
       } finally {
-        await page.unroute(route.matches, route.handler);
+        await page.unrouteAll({ behavior: "wait" });
       }
       await page.setViewportSize({ width: 1280, height: 800 });
     });

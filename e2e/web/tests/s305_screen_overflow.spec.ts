@@ -289,11 +289,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
       });
       const holdHandler = async (route: Route) => {
         await gate;
-        try {
-          await route.abort();
-        } catch {
-          // The route was unrouted after the check gave up waiting.
-        }
+        await route.abort();
       };
       await page.route("**/v1/prs*", holdHandler);
       try {
@@ -313,7 +309,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
         expect(await findOverflowViolations(page, "loading holds")).toEqual([]);
       } finally {
         releaseHold();
-        await page.unroute("**/v1/prs*", holdHandler);
+        await page.unrouteAll({ behavior: "wait" });
       }
     });
 

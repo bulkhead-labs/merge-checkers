@@ -177,7 +177,7 @@ test("S-259-11g Overview on the real stack", async ({ browser }) => {
         await expect(page.getByTestId("overview-health")).toContainText("Couldn't check");
         await expect(page.getByTestId("overview-needs")).toContainText("Held PR for Overview");
       } finally {
-        await page.unroute(doctorMatches, failDoctor);
+        await page.unrouteAll({ behavior: "wait" });
       }
 
       const prsMatches = (url: URL) => url.pathname === "/v1/prs";
@@ -195,7 +195,7 @@ test("S-259-11g Overview on the real stack", async ({ browser }) => {
           timeout: 20_000,
         });
       } finally {
-        await page.unroute(prsMatches, failPRs);
+        await page.unrouteAll({ behavior: "wait" });
       }
       await page.getByTestId("overview-refresh-button").click();
       const needs = page.getByTestId("overview-needs");
@@ -235,7 +235,7 @@ test("S-259-11g Overview on the real stack", async ({ browser }) => {
       await expect(page.getByTestId("overview-health")).toContainText("Healthy");
       await expect(refreshButton).toBeEnabled({ timeout: 20_000 });
       await expectOverviewFitsAtBothWidths(page, "all healthy overview");
-      await page.unroute(doctorMatch, holdDoctor);
+      await page.unrouteAll({ behavior: "wait" });
 
       await page.goto(appOrigin() + "/posture", { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("posture-policy-version")).toBeVisible({ timeout: 15_000 });
