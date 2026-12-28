@@ -1,22 +1,26 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApiClient, EventRecord } from "../api/client";
-import {
-  errorMessage,
-  FlowError,
-  loadEventsPage,
-  type EventsPageResult,
-} from "../auth/flows";
+import { errorMessage, FlowError, loadEventsPage, loadKeys, loadPeople, type EventsPageResult } from "../auth/flows";
+import { Button } from "../components/Button";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { TextBlock } from "../components/TextBlock";
+import { activityContext, type ActivityContext } from "../lib/activity";
+import { auditRows, type AuditRow } from "../lib/auditwords";
+import { overviewErrorMessage, ROLE_CANNOT_SEE } from "../lib/overview";
+import { escapeHiddenCharactersForJson } from "../lib/text";
 import { screenTestId, TEST_IDS } from "../testids";
-import { shortId } from "./Holds";
 
 export const AUDIT_PAGE_SIZE = 100;
-/** Maximum payload display size in UTF-8 bytes (8 KiB). */
+/** Maximum raw JSON display size in UTF-8 bytes (8 KiB). */
 export const PAYLOAD_DISPLAY_LIMIT = 8 * 1024;
 
 export const CHAIN_INVALID_MESSAGE =
-  "Chain verification failed (chain_invalid): the server rejected the event page against the hash chain, so none of its rows were shown or appended. Full-log verification: mc audit verify.";
+  "The gate's event log failed its check. Don't release anything until an admin has looked at it. The requested events aren't shown. Run mc audit verify to check the whole log.";
+
+export const EMPTY_AUDIT_MESSAGE =
+  "Nothing has been recorded yet. Choose Refresh after a pull request or a change arrives.";
+
+export const START_OF_LOG_MESSAGE = "That's the start of the log.";
 
 export interface EventPageQuery {
   after: number;
@@ -107,8 +111,9 @@ export interface ChainStatus {
 /**
  * Honest chain indicator for the loaded rows only. "full" requires every
  * loaded row to have a finite seq and the rows to be exactly contiguous
- * 1..head; otherwise it reports the loaded count and whether the loaded rows
- * are contiguous, and points at mc audit verify for the full-log check.
+ * 1..head; otherwise it reports the loaded rows or says a gap is present,
+ * without giving a range for a gap, and points at mc audit verify for the
+ * full-log check.
  */
 export function auditChainStatus(
   events: readonly EventRecord[],
@@ -119,12 +124,12 @@ export function auditChainStatus(
     if (safeHead === 0) {
       return {
         kind: "empty",
-        text: "No events recorded yet; nothing to verify (head #0).",
+        text: "This is the whole log: 0 events. Nothing to verify.",
       };
     }
     return {
       kind: "partial",
-      text: `No rows loaded of head #${safeHead}; full-log verification: mc audit verify`,
+      text: "No events are shown of this log. To check the whole log, run mc audit verify.",
     };
   }
   const seqs: number[] = [];
@@ -137,9 +142,10 @@ export function auditChainStatus(
     }
   }
   if (seqs.length === 0) {
+    const total = safeHead > 0 ? ` of ${safeHead}` : "";
     return {
       kind: "partial",
-      text: `No rows with a valid seq loaded of head #${safeHead}; full-log verification: mc audit verify`,
+      text: `No events with a valid number are shown${total}. To check the whole log, run mc audit verify.`,
     };
   }
   const sorted = [...new Set(seqs)].sort((a, b) => a - b);
@@ -157,27 +163,38 @@ export function auditChainStatus(
   if (contiguousFull) {
     return {
       kind: "full",
-      text: `Full log loaded; every row verified against the hash chain (head #${safeHead})`,
+      text: `This is the whole log: ${safeHead} ${safeHead === 1 ? "event" : "events"}. The gate checked every one against the hash chain.`,
     };
   }
   const loadedCount = events.length;
   if (contiguous) {
     const first = sorted[0]!;
     const last = sorted[sorted.length - 1]!;
-    const range = first === last ? `seq ${first}` : `seq ${first}–${last}`;
+    const total = safeHead > 0 ? ` of ${safeHead}` : "";
+    if (first === last) {
+      return {
+        kind: "partial",
+        text: `Showing event ${first}${total}. The gate checked this against the hash chain. To check the whole log, run mc audit verify.`,
+      };
+    }
     return {
       kind: "partial",
-      text: `Rows shown verified by the server against the hash chain (loaded rows are contiguous ${range}; ${loadedCount} of head #${safeHead} loaded); full-log verification: mc audit verify`,
+      text: `Showing events ${first} to ${last}${total}. The gate checked these against the hash chain. To check the whole log, run mc audit verify.`,
     };
   }
+  const total = safeHead > 0 ? ` of ${safeHead}` : "";
+  const loadedNoun = loadedCount === 1 && safeHead <= 0 ? "event" : "events";
   return {
     kind: "partial",
-    text: `Rows shown verified by the server against the hash chain (loaded rows are not contiguous; ${loadedCount} rows loaded of head #${safeHead}); full-log verification: mc audit verify`,
+    text: `Showing ${loadedCount}${total} ${loadedNoun}. Some events between these aren't shown. The gate checked the events shown against the hash chain. To check the whole log, run mc audit verify.`,
   };
 }
 
-export interface PayloadDisplay {
-  text: string;
+export interface RawJsonDisplay {
+  /** The whole event as escaped pretty-printed JSON. */
+  full: string;
+  /** The first PAYLOAD_DISPLAY_LIMIT UTF-8 bytes, with a marker when cut. */
+  shown: string;
   truncated: boolean;
 }
 
@@ -194,36 +211,111 @@ function utf8CodePointBytes(codePoint: number): number {
   return 4;
 }
 
-/** Pretty-prints a payload as text, bounded to PAYLOAD_DISPLAY_LIMIT UTF-8 bytes. */
-export function formatEventPayload(payload: unknown): PayloadDisplay {
-  if (payload === undefined || payload === null) {
-    return { text: "—", truncated: false };
-  }
-  let raw: string;
-  try {
-    const json = JSON.stringify(payload, null, 2);
-    raw = typeof json === "string" ? json : String(payload);
-  } catch {
-    raw = String(payload);
-  }
+/** Cuts text to limit UTF-8 bytes without splitting a code point. */
+export function truncateTextForDisplay(text: string, limit = PAYLOAD_DISPLAY_LIMIT): { text: string; truncated: boolean } {
   let bytes = 0;
   let end = 0;
-  for (const char of raw) {
+  for (const char of text) {
     const size = utf8CodePointBytes(char.codePointAt(0)!);
-    if (bytes + size > PAYLOAD_DISPLAY_LIMIT) {
-      return {
-        text: `${raw.slice(0, end)}\n… [truncated for display]`,
-        truncated: true,
-      };
+    if (bytes + size > limit) {
+      return { text: text.slice(0, end), truncated: true };
     }
     bytes += size;
     end += char.length;
   }
-  return { text: raw, truncated: false };
+  return { text, truncated: false };
 }
 
-function fallbackText(value: string | null | undefined, fallback = "—"): string {
-  return value && value.trim() !== "" ? value : fallback;
+/**
+ * Formats a whole event as raw JSON for display: pretty-printed, hidden and
+ * direction-changing characters escaped as \uXXXX, then bounded to
+ * PAYLOAD_DISPLAY_LIMIT UTF-8 bytes.
+ */
+export function formatEventJson(event: unknown): RawJsonDisplay {
+  let raw: string;
+  try {
+    const json = JSON.stringify(event, null, 2);
+    raw = typeof json === "string" ? json : String(event);
+  } catch {
+    raw = String(event);
+  }
+  const full = escapeHiddenCharactersForJson(raw);
+  const cut = truncateTextForDisplay(full, PAYLOAD_DISPLAY_LIMIT);
+  return {
+    full,
+    shown: cut.truncated ? `${cut.text}\n… [truncated for display]` : cut.text,
+    truncated: cut.truncated,
+  };
+}
+
+function AuditRowItem({ row }: { row: AuditRow }) {
+  const raw = useMemo(() => formatEventJson(row.event), [row.event]);
+  const [showAll, setShowAll] = useState(false);
+  const summaryRef = useRef<HTMLElement | null>(null);
+  const seqText = row.seq === null ? "—" : String(row.seq);
+  const rowClass = [
+    "audit-row",
+    row.warning ? "audit-row-warning" : "",
+    row.unknown ? "audit-row-unknown" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <li className={rowClass} data-testid={TEST_IDS.auditRow}>
+      <time className="audit-time" dateTime={row.at || undefined}>
+        {row.at || "—"}
+      </time>
+      <span className="audit-seq mono">#{seqText}</span>
+      <span
+        className="audit-sentence"
+        data-testid={row.unknown ? TEST_IDS.auditUnknownEvent : undefined}
+      >
+        {row.text}
+        {row.code !== undefined ? (
+          <>
+            {" "}
+            <code>{escapeHiddenCharactersForJson(row.code)}</code>
+          </>
+        ) : null}
+      </span>
+      <details className="audit-raw-json" data-testid={TEST_IDS.auditRawJson}>
+        <summary ref={summaryRef}>
+          Raw JSON<span className="visually-hidden"> of event {seqText}</span>
+        </summary>
+        <TextBlock text={showAll ? raw.full : raw.shown} className="audit-json" />
+        {raw.truncated && !showAll ? (
+          <Button
+            variant="secondary"
+            className="audit-show-all"
+            onClick={() => {
+              setShowAll(true);
+              summaryRef.current?.focus();
+            }}
+          >
+            Show all
+          </Button>
+        ) : null}
+      </details>
+    </li>
+  );
+}
+
+export type AuditAction = "refresh" | "older" | "newer";
+
+const RETRY_TEXT: Record<AuditAction, string> = {
+  refresh: "Choose Refresh to try again.",
+  older: "Choose Load older to try again.",
+  newer: "Choose Check for new events to try again.",
+};
+
+/** Overview error wording plus a next step naming the button that failed. */
+export function auditErrorMessage(error: unknown, action: AuditAction): string {
+  const base = overviewErrorMessage(error);
+  if (base === ROLE_CANNOT_SEE) {
+    return "Your role can't see this. Ask an Admin.";
+  }
+  const sentence = /[.!?]$/.test(base) ? base : `${base}.`;
+  return `${sentence} ${RETRY_TEXT[action]}`;
 }
 
 export interface AuditScreenProps {
@@ -234,6 +326,7 @@ export interface AuditScreenProps {
   loadingNewer: boolean;
   error: string | null;
   chainError: string | null;
+  context?: ActivityContext;
   onRefresh?: () => void;
   onLoadOlder?: () => void;
   onLoadNewer?: () => void;
@@ -247,38 +340,78 @@ export function AuditScreen({
   loadingNewer,
   error,
   chainError,
+  context,
   onRefresh,
   onLoadOlder,
   onLoadNewer,
 }: AuditScreenProps) {
   const busy = loading || loadingOlder || loadingNewer;
-  const display = events ? [...events].sort((a, b) => b.seq - a.seq) : null;
+  const rows = events ? auditRows(events, context ?? {}) : null;
   const firstSeq = events ? minEventSeq(events) : null;
   const canLoadOlder = firstSeq !== null && firstSeq > 1;
   const canLoadNewer = events !== null && events.length > 0 && head > 0;
+  const startOfLog = events !== null && events.length > 0 && firstSeq === 1;
   const chain = events ? auditChainStatus(events, head) : null;
+  const startRef = useRef<HTMLParagraphElement | null>(null);
+  const sawLoadOlder = useRef(canLoadOlder);
+  const requestedOlder = useRef(false);
+
+  useEffect(() => {
+    if (sawLoadOlder.current && !canLoadOlder && startOfLog && requestedOlder.current) {
+      const active = typeof document !== "undefined" ? document.activeElement : null;
+      const leaving =
+        !active ||
+        active === document.body ||
+        (active as HTMLElement | null)?.getAttribute?.("data-testid") ===
+          TEST_IDS.auditLoadOlderButton;
+      if (leaving) {
+        startRef.current?.focus();
+      }
+    }
+    if (!canLoadOlder) {
+      requestedOlder.current = false;
+    }
+    sawLoadOlder.current = canLoadOlder;
+  }, [canLoadOlder, startOfLog]);
+
+  useEffect(() => {
+    if (!loadingOlder && canLoadOlder) {
+      requestedOlder.current = false;
+    }
+  }, [loadingOlder, canLoadOlder]);
+
+  const refreshBusy = busy;
+  const loadOlderBusy = busy;
+  const loadNewerBusy = busy;
 
   return (
-    <section className="screen audit-screen" data-testid={screenTestId(TEST_IDS.audit, events !== null)} aria-labelledby="audit-title">
+    <section
+      className="screen audit-screen"
+      data-testid={screenTestId(TEST_IDS.audit, events !== null)}
+      aria-labelledby="audit-title"
+    >
       <div className="screen-heading">
         <div>
           <h2 id="audit-title">Audit</h2>
           <p>
-            The event log, newest first, read-only. Each page shown here is checked by the server
-            against the hash chain before it is returned. Check for new events or Refresh to load
-            again; full-log verification is the mc audit verify command.
+            The event log in plain words, newest first, read-only. Each page shown here is checked
+            by the server against the hash chain before it is returned. Choose Check for new
+            events or Refresh to load again; to check the whole log, run mc audit verify.
           </p>
         </div>
         {onRefresh ? (
-          <button
-            type="button"
-            className="button-secondary"
+          <Button
+            variant="secondary"
             data-testid={TEST_IDS.auditRefreshButton}
-            onClick={onRefresh}
-            disabled={busy}
+            onClick={() => {
+              if (!refreshBusy) {
+                onRefresh();
+              }
+            }}
+            aria-disabled={refreshBusy ? "true" : undefined}
           >
             {loading ? "Refreshing…" : "Refresh"}
-          </button>
+          </Button>
         ) : null}
       </div>
 
@@ -306,85 +439,51 @@ export function AuditScreen({
         ) : null
       ) : events.length === 0 ? (
         <div className="empty-state" data-testid={TEST_IDS.auditEmpty}>
-          No events recorded yet.
+          {EMPTY_AUDIT_MESSAGE}
         </div>
       ) : (
         <>
-          <div className="table-wrap">
-            <table className="data-table" data-testid={TEST_IDS.auditTable}>
-              <thead>
-                <tr>
-                  <th scope="col">Seq</th>
-                  <th scope="col">At</th>
-                  <th scope="col">Type</th>
-                  <th scope="col">Actor</th>
-                  <th scope="col">Subject</th>
-                  <th scope="col">Writer</th>
-                  <th scope="col">Hash</th>
-                  <th scope="col">Payload</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(display ?? []).map((event, rowIndex) => {
-                  const seq =
-                    typeof event.seq === "number" && Number.isFinite(event.seq)
-                      ? String(event.seq)
-                      : "—";
-                  const hash = fallbackText(event.hash);
-                  const prevHash = fallbackText(event.prev_hash);
-                  const payload = formatEventPayload(event.payload);
-                  const title =
-                    hash !== "—" ? `hash ${hash}\nprev_hash ${prevHash}` : undefined;
-                  return (
-                    <tr key={`${seq}-${hash}-${rowIndex}`}>
-                      <td className="mono">{seq}</td>
-                      <td className="mono">{fallbackText(event.at)}</td>
-                      <td>{fallbackText(event.type)}</td>
-                      <td>{fallbackText(event.actor)}</td>
-                      <td className="break-all">{fallbackText(event.subject)}</td>
-                      <td className="mono">{fallbackText(event.writer)}</td>
-                      <td className="mono">
-                        <span title={title}>{hash === "—" ? "—" : shortId(hash)}</span>
-                        <details className="row-details">
-                          <summary>Hashes</summary>
-                          <div className="break-all">hash: {hash}</div>
-                          <div className="break-all">prev_hash: {prevHash}</div>
-                        </details>
-                      </td>
-                      <td>
-                        <details className="event-payload">
-                          <summary>Payload</summary>
-                          <TextBlock text={payload.text} />
-                        </details>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <ul className="audit-list" data-testid={TEST_IDS.auditTable}>
+            {(rows ?? []).map((row, index) => (
+              <AuditRowItem
+                key={row.seq !== null ? `seq-${row.seq}` : `none-${index}`}
+                row={row}
+              />
+            ))}
+          </ul>
           <div className="audit-controls">
             {canLoadOlder && onLoadOlder ? (
-              <button
-                type="button"
-                className="button-secondary"
+              <Button
+                variant="secondary"
                 data-testid={TEST_IDS.auditLoadOlderButton}
-                onClick={onLoadOlder}
-                disabled={busy}
+                onClick={() => {
+                  if (!loadOlderBusy && canLoadOlder) {
+                    requestedOlder.current = true;
+                    onLoadOlder();
+                  }
+                }}
+                aria-disabled={loadOlderBusy ? "true" : undefined}
               >
                 {loadingOlder ? "Loading older…" : "Load older"}
-              </button>
+              </Button>
+            ) : startOfLog ? (
+              <p className="hint audit-start" tabIndex={-1} ref={startRef}>
+                {START_OF_LOG_MESSAGE}
+              </p>
             ) : null}
             {canLoadNewer && onLoadNewer ? (
-              <button
-                type="button"
-                className="button-secondary"
+              <Button
+                variant="secondary"
                 data-testid={TEST_IDS.auditLoadNewerButton}
-                onClick={onLoadNewer}
-                disabled={busy}
+                onClick={() => {
+                  if (!loadNewerBusy) {
+                    onLoadNewer();
+                  }
+                }}
+                aria-disabled={loadNewerBusy ? "true" : undefined}
               >
                 {loadingNewer ? "Checking for new events…" : "Check for new events"}
-              </button>
+              </Button>
             ) : null}
           </div>
         </>
@@ -452,18 +551,39 @@ export interface AuditPageProps {
 export function AuditPage({ client, onUnauthorized }: AuditPageProps) {
   const [data, setData] = useState<AuditDataState>({ events: null, head: 0 });
   const { events, head } = data;
+  const [context, setContext] = useState<ActivityContext>({});
   const [loading, setLoading] = useState(true);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [loadingNewer, setLoadingNewer] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [chainError, setChainError] = useState<string | null>(null);
+  const namesSeq = useRef(0);
+
+  const loadNames = useCallback(async () => {
+    const seq = ++namesSeq.current;
+    const [people, keys] = await Promise.all([
+      loadPeople(client).catch(() => undefined),
+      loadKeys(client).catch(() => undefined),
+    ]);
+    if (seq !== namesSeq.current || (people === undefined && keys === undefined)) {
+      return;
+    }
+    setContext((prev) => {
+      const loaded = activityContext(people, keys);
+      return {
+        names: people !== undefined ? loaded.names : (prev.names ?? {}),
+        credentialOwners:
+          keys !== undefined ? loaded.credentialOwners : (prev.credentialOwners ?? {}),
+      };
+    });
+  }, [client]);
 
   const handleFailure = useCallback(
-    (err: unknown) => {
+    (err: unknown, action: AuditAction) => {
       handleAuditFailure(err, {
         onUnauthorized,
         onChainInvalid: () => setChainError(CHAIN_INVALID_MESSAGE),
-        onError: setError,
+        onError: () => setError(auditErrorMessage(err, action)),
       });
     },
     [onUnauthorized],
@@ -473,17 +593,18 @@ export function AuditPage({ client, onUnauthorized }: AuditPageProps) {
     setLoading(true);
     setError(null);
     setChainError(null);
+    void loadNames();
     try {
       const probe = await loadEventsPage(client, 0, 1);
       const query = initialPageQuery(probe.head);
       const page = await loadEventsPage(client, query.after, query.limit);
       setData((prev) => replaceWithNewestPage(prev, probe.head, page));
     } catch (err) {
-      handleFailure(err);
+      handleFailure(err, "refresh");
     } finally {
       setLoading(false);
     }
-  }, [client, handleFailure]);
+  }, [client, handleFailure, loadNames]);
 
   useEffect(() => {
     void load();
@@ -505,7 +626,7 @@ export function AuditPage({ client, onUnauthorized }: AuditPageProps) {
       const page = await loadEventsPage(client, query.after, query.limit);
       setData((prev) => mergeAuditPage(prev, page));
     } catch (err) {
-      handleFailure(err);
+      handleFailure(err, "older");
     } finally {
       setLoadingOlder(false);
     }
@@ -527,7 +648,7 @@ export function AuditPage({ client, onUnauthorized }: AuditPageProps) {
       const page = await loadEventsPage(client, query.after, query.limit);
       setData((prev) => mergeAuditPage(prev, page));
     } catch (err) {
-      handleFailure(err);
+      handleFailure(err, "newer");
     } finally {
       setLoadingNewer(false);
     }
@@ -542,6 +663,7 @@ export function AuditPage({ client, onUnauthorized }: AuditPageProps) {
       loadingNewer={loadingNewer}
       error={error}
       chainError={chainError}
+      context={context}
       onRefresh={() => void load()}
       onLoadOlder={() => void loadOlder()}
       onLoadNewer={() => void loadNewer()}

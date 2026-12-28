@@ -31,9 +31,14 @@ people query are projections written in the same transaction.
   replica` (`ENABLE ALWAYS`). `event_heads` refuses delete/truncate and
   non-increasing seq the same way. `mc audit verify` walks the chain in a
   read-only `REPEATABLE READ` snapshot per org and compares the head.
-  The Audit screen shows server-verified event pages, reports full-log loaded
-  only for contiguous 1..head and otherwise a partial indicator, and points at
-  `mc audit verify` for full-log verification.
+  The Audit screen shows server-verified event pages in plain words with the
+  raw JSON on demand, reports the whole log only for contiguous 1..head and
+  otherwise a partial or gap indicator, and points at `mc audit verify` for
+  full-log verification. A new event type needs a sentence in
+  `web/src/lib/auditwords.ts` (or `activity.ts` for Overview types) and a
+  realistic sample in `web/src/lib/testdata/auditEvents.json`; `make check`
+  fails until both exist and the sample still decodes strictly into its Go
+  struct.
 - **Roles and grants:** `mc_owner` owns the schema and runs goose; `mc_app` is
   the app/serve and CLI role; `mc_worker` is the worker role (migration
   `00022_mc_worker.sql`); `mc_signer` reads only the tables settling needs (no API tokens,

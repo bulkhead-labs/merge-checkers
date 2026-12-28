@@ -341,8 +341,7 @@
 }
 
 .raw-output summary,
-.row-details summary,
-.event-payload summary {
+.audit-raw-json summary {
   cursor: pointer;
   font-weight: 600;
 }
@@ -381,18 +380,80 @@
 .audit-controls {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.75rem;
   margin: 1rem 0;
 }
 
-.row-details,
-.event-payload {
-  margin-top: 0.35rem;
+.audit-start {
+  margin: 0;
+  padding: 4px 2px;
 }
 
-.row-details summary,
-.event-payload summary {
+.audit-start:focus-visible {
+  outline: 2px solid var(--color-accent-text);
+  outline-offset: 2px;
+}
+
+.audit-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.audit-row {
+  display: grid;
+  grid-template-columns: max-content max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--color-divider);
+  overflow-wrap: anywhere;
+}
+
+.audit-row:first-child {
+  border-top: 0;
+}
+
+.audit-time,
+.audit-seq {
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+}
+
+.audit-sentence {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.audit-row-warning .audit-sentence {
+  color: var(--color-warning);
+}
+
+.audit-raw-json {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin-top: 2px;
+}
+
+.audit-raw-json summary {
   font-size: 0.85rem;
+}
+
+.audit-json {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.audit-show-all {
+  margin-top: 4px;
+}
+
+@media (max-width: 720px) {
+  .audit-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .screen-actions a.button-secondary {

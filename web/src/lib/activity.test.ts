@@ -288,9 +288,58 @@ describe("S-259-11d Overview recent activity words", () => {
     );
     // The repo fails the repo pattern, so the decision uses the general sentence and no link.
     expect(hostile.find((row) => row.text === "A pull request was held")!.link).toBeUndefined();
-    expect(hostile.find((row) => row.text.includes("<script>"))!.text).toBe(
-      "<script>alert(1)</script> linked GitHub",
+    // The login fails the login pattern, so no hostile text reaches the sentence.
+    expect(hostile.find((row) => row.text === "A person linked GitHub")).toBeDefined();
+    expect(hostile.some((row) => row.text.includes("<script>"))).toBe(false);
+  });
+
+  it("words each proposal action and rejects hostile repos and logins", () => {
+    const proposalId = "prp_" + "d".repeat(32);
+    const proposal = (action: Record<string, unknown>, proposer = "per_alice") =>
+      event(
+        "proposal.created",
+        { proposal_id: proposalId, proposer_person_id: proposer, action },
+        { subject: proposalId },
+      );
+    const rows = activityRows(
+      [
+        proposal({ action: "policy.change" }),
+        proposal({ action: "person.add", github_login: "carol", roles: ["member"] }),
+        proposal({ action: "person.add", github_login: "carol", roles: ["admin"] }),
+        proposal({ action: "key.enroll", person_id: "per_carol" }),
+        proposal({ action: "key.revoke", credential_id: "KeyCarol" }),
+        proposal({ action: "person.add", github_login: "<script>", roles: ["member"] }),
+        proposal({ action: "key.enroll", person_id: "per_unknown" }),
+        proposal({ action: "policy.change" }, ""),
+      ],
+      CONTEXT,
+      20,
     );
+    expect(rows.map((row) => row.text)).toEqual([
+      "A change was proposed: a rules change",
+      "alice proposed a change",
+      "alice proposed a change",
+      "alice proposed revoking a key of carol",
+      "alice proposed letting carol add a key",
+      "alice proposed adding carol as an Admin",
+      "alice proposed adding carol as a Member",
+      "alice proposed a rules change",
+    ]);
+    expect(rows.some((row) => row.text.includes("<script>"))).toBe(false);
+
+    const hostileRelease = activityRows(
+      [
+        event(
+          "release.recorded",
+          {
+            action: { action: "release", repo: '"><img src=x>', pr: 2 },
+            assertions: [{ credential_id: "Other" }],
+          },
+        ),
+      ],
+      CONTEXT,
+    );
+    expect(hostileRelease[0]!.text).toBe("A release was signed with a key.");
   });
 
   it("keeps the newest 8 rows and the empty text for a head of 0 or more", () => {
