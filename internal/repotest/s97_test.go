@@ -90,8 +90,8 @@ func makefileCheckPrereqs(t *testing.T) []string {
 
 func TestS_97_1_CICheckStepsMatchMakefileWithCapsAndPins(t *testing.T) {
 	job, steps := ciCheckJob(t)
-	if cap, ok := job["timeout-minutes"].(int); !ok || cap != 30 {
-		t.Errorf("jobs.check.timeout-minutes = %v, want 30", job["timeout-minutes"])
+	if cap, ok := job["timeout-minutes"].(int); !ok || cap != 36 {
+		t.Errorf("jobs.check.timeout-minutes = %v, want 36", job["timeout-minutes"])
 	}
 
 	pinned := regexp.MustCompile(`^[^@\s]+@[0-9a-f]{40}$`)
@@ -107,8 +107,8 @@ func TestS_97_1_CICheckStepsMatchMakefileWithCapsAndPins(t *testing.T) {
 			t.Errorf("step %d uses is not a string", i)
 		}
 		if rawCap, hasCap := step["timeout-minutes"]; hasCap {
-			if cap, ok := rawCap.(int); !ok || cap <= 0 || cap > 18 {
-				t.Errorf("step %d timeout-minutes = %v, want an integer from 1 to 18", i, rawCap)
+			if cap, ok := rawCap.(int); !ok || cap <= 0 || cap > 22 {
+				t.Errorf("step %d timeout-minutes = %v, want an integer from 1 to 22", i, rawCap)
 			}
 		}
 
@@ -126,8 +126,8 @@ func TestS_97_1_CICheckStepsMatchMakefileWithCapsAndPins(t *testing.T) {
 			t.Errorf("run step %d (%s) timeout-minutes = %v, want a positive integer", i, run, step["timeout-minutes"])
 		}
 		if run == "make race" {
-			if cap != 18 {
-				t.Errorf("make race timeout-minutes = %v, want 18", step["timeout-minutes"])
+			if cap != 22 {
+				t.Errorf("make race timeout-minutes = %v, want 22", step["timeout-minutes"])
 			}
 			if raceIndex >= 0 {
 				t.Error("workflow has more than one make race step")
@@ -360,10 +360,10 @@ func TestS_97_3_DocsAndAgentsDescribeSplitAndCache(t *testing.T) {
 		t.Fatal("docs/design/build-and-ci.md Where the work runs has no make check row")
 	}
 	for _, want := range []string{
-		"30-minute cap",
+		"36-minute cap",
 		"10-minute caps on the make check steps",
-		"18 minutes on `make race`",
-		"about 10-12 minutes",
+		"22 minutes on `make race`",
+		"about 17-22 minutes",
 		"three bounded steps",
 		"`make fmt-check vet`",
 		"`make test`",
