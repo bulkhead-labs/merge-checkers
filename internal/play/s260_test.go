@@ -541,14 +541,16 @@ func TestS_260_8_NewDecisionForSameHeadIsFollowed(t *testing.T) {
 	newID := strings.Repeat("2", 64)
 
 	oldEvs, seq := testDecisionEvents(1, 1, head, base, policyHash, oldID, "held", false, "failure", map[string]string{"ci-workflow-edits": "deny"})
-	// Release the old decision: passes=true and signer success.
+	// Release the old decision: passes=true, signer success and release.recorded.
 	oldEvs = append(oldEvs,
 		apigen.EventRecord{Seq: seq, Type: "decision.recorded", Subject: oldID, Payload: map[string]any{"decision_id": oldID, "outcome": "held", "passes": true}},
 		apigen.EventRecord{Seq: seq + 1, Type: "signer.settled", Subject: oldID, Payload: map[string]any{"decision_id": oldID, "conclusion": "success"}},
+		apigen.EventRecord{Seq: seq + 2, Type: "release.recorded", Subject: oldID, Payload: map[string]any{"action": map[string]any{"action": "release", "org": Org, "repo": Repo, "pr": float64(1), "head": head, "base": base, "decision": oldID}}},
 	)
-	seq += 2
-	if id, ok := releasedDecisionForPR(oldEvs, 1, head); !ok || id != oldID {
-		t.Fatalf("releasedDecisionForPR = %q, %v; want %s", id, ok, oldID)
+	seq += 3
+	detail, ok := fakePRDetail(oldEvs, 1)
+	if !ok || detail.Decision == nil || detail.Decision.DecisionId != oldID || !decisionReleased(detail.Decision, oldEvs) {
+		t.Fatalf("released old decision = %+v, want %s released", detail.Decision, oldID)
 	}
 	// A policy or base move opens a new decision for the same head; until it
 	// is released it is the one to follow, not the old released decision.
@@ -560,17 +562,23 @@ func TestS_260_8_NewDecisionForSameHeadIsFollowed(t *testing.T) {
 		},
 	}
 	evs := append(append([]apigen.EventRecord(nil), oldEvs...), newOpen)
-	if id, ok := releasedDecisionForPR(evs, 1, head); ok {
-		t.Fatalf("releasedDecisionForPR followed superseded decision %s before the new one was released", id)
+	detail, ok = fakePRDetail(evs, 1)
+	if !ok || detail.Decision == nil || detail.Decision.DecisionId != newID {
+		t.Fatalf("latest decision = %+v, want new decision %s", detail.Decision, newID)
+	}
+	if decisionReleased(detail.Decision, evs) {
+		t.Fatalf("followed superseded decision %s before the new one was released", detail.Decision.DecisionId)
 	}
 	// Once the new decision is released, it is followed.
 	evs = append(evs,
 		apigen.EventRecord{Seq: seq + 10, Type: "verdict.recorded", Subject: newID, Payload: map[string]any{"decision_id": newID, "check": "ci-workflow-edits", "kind": "deny"}},
 		apigen.EventRecord{Seq: seq + 11, Type: "decision.recorded", Subject: newID, Payload: map[string]any{"decision_id": newID, "outcome": "held", "passes": true}},
 		apigen.EventRecord{Seq: seq + 12, Type: "signer.settled", Subject: newID, Payload: map[string]any{"decision_id": newID, "conclusion": "success"}},
+		apigen.EventRecord{Seq: seq + 13, Type: "release.recorded", Subject: newID, Payload: map[string]any{"action": map[string]any{"action": "release", "org": Org, "repo": Repo, "pr": float64(1), "head": head, "base": strings.Repeat("d", 40), "decision": newID}}},
 	)
-	if id, ok := releasedDecisionForPR(evs, 1, head); !ok || id != newID {
-		t.Fatalf("releasedDecisionForPR = %q, %v; want new decision %s", id, ok, newID)
+	detail, ok = fakePRDetail(evs, 1)
+	if !ok || detail.Decision == nil || detail.Decision.DecisionId != newID || !decisionReleased(detail.Decision, evs) {
+		t.Fatalf("released new decision = %+v, want new decision %s released", detail.Decision, newID)
 	}
 }
 

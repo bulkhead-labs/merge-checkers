@@ -180,19 +180,24 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   commit. Bob then tries to merge PR #1 while held: GitHub refuses with HTTP
   405, `main` stays at the base commit, and the terminal prints GitHub's
   message. If the person already released PR #1, the refused attempt is
-  skipped; if a merge attempt returns HTTP 200, `mc play` looks for a matching
-  `release.recorded` for a few seconds (or a passing decision from changed
-  rules without a release) and stops loudly if neither appears. `mc
-  play` creates no release request: it waits for the person to start and sign
-  the release in the UI, following the newest `decision.opened` for PR #1 and
-  its head (never a pinned decision id, so a base or policy change is followed)
-  whose latest `decision.recorded` has `passes=true` and whose signer settled
-  `success`. It waits for the completed success check run, reads the PR first
-  (a resume after the merge is safe), merges PR #1 (HTTP 200, `main` equal to
-  the merge commit sha); a 405 after release is printed once and goes back to
-  waiting for a new release or decision. Outcome lines are built from the
-  recorded decision and release events (a merge that passed under changed rules
-  without a release says so).
+  skipped; if a merge attempt returns HTTP 200, `mc play` waits a few seconds
+  for a matching `release.recorded`, or accepts a passing current decision
+  whose `policy_hash` differs from the saved starter policy hash; otherwise it
+  stops loudly (a passing decision under the unchanged starter policy without
+  a release is never accepted). `mc play` creates no release request: it asks
+  the gate's read API (`GET /v1/prs/{owner}/{repo}/{number}`) which decision is
+  current for PR #1 and its head (the latest decision by effective order, never
+  a pinned decision id or the newest `decision.opened`, so a base or policy
+  change and a policy rollback A -> B -> A are followed), using the event
+  stream only to wake up and for recorded releases. It waits for that current
+  decision to pass and settle `success`, waits for the completed success check
+  run, reads the PR first (a resume after the merge is safe), merges PR #1
+  (HTTP 200, `main` equal to the merge commit sha); a 405 after release is
+  printed once and goes back to waiting for a new release or current decision.
+  Outcome and completion lines, live and on resume, describe the gate's current
+  decision for each PR (with `release.recorded` as the release fact), so a
+  later rule change that re-judges a PR or a policy rollback cannot state an
+  old result as current.
 - **AI review check and PR #3:** `play.BuildAICheckPolicy` clones the current
   verified policy and changes only the checks (appends `first-check`, a
   required weight-1 LLM check using the production prompt on the loopback fake
@@ -206,7 +211,7 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   superseded or expired (24 h) proposal is rebuilt from the current policy and
   posted again (posting the same change again is safe). Once the latest
   verified policy contains `first-check`, bob pushes and opens PR #3
-  (`bob/speed-up-login`), `mc play` waits for its decision (`ci-workflow-edits`
+  (`bob/faster-login`), `mc play` waits for its decision (`ci-workflow-edits`
   pass, `first-check` deny, signer failure) on the merge base, waits for the
   completed failure check run, reads PR #3's content through the API and prints
   the recorded `first-check` finding path, line and message. Nobody releases PR
@@ -230,7 +235,10 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   off script (changing rules, releasing PR #1 early or PR #3) is printed with
   the outcome recorded in the events and the run continues; a settled decision
   that differs from the script is reported and followed, so resume never gets
-  stuck. Only infrastructure faults stop it.
+  stuck. Removing `acme/storefront` from the rules before PR #3 is judged stops
+  the run after 90 s with a message saying to add `acme/storefront` back to the
+  rules (or run `mc play --fresh`) and run `mc play` again. Apart from that and
+  infrastructure faults, the run does not stop.
   Failures reuse `demo`'s scrubbed diagnostics (log tails and supervisor
   buffer) with all tokens and the invite URL redacted; Playwright failure
   output scrubs the controller token, invite URL and invite fragment token and
@@ -286,13 +294,17 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   BuildAICheckPolicy only changing checks/models/pass threshold, nothing
   posted before starter rules signed and no release request, resume from every
   stage repeating no push/merge/proposal, already-satisfied stages passing at
-  once, release before the refused attempt and a 200 without release failing,
-  new decision for the same head followed to its merge, superseded/expired AI
-  proposal rebuilt and an already applied one not repeated, v2 state refused
-  and kept, resumed-before-enrollment message, the whole event log loaded on
-  resume through `Run`, off-script settled decisions printed and followed,
-  outcome lines built from events, a 405 after release printed once and waiting
-  for a new event, read-token expiry distinct from a rejected propose token),
+  once, release before the refused attempt and a 200 without release failing
+  under the unchanged starter policy (and accepted under changed rules), a new
+  decision for the same head and a policy rollback A -> B -> A with a release
+  on A both followed to the merge, superseded/expired AI proposal rebuilt and
+  an already applied one not repeated, v2 state refused and kept,
+  resumed-before-enrollment message, the whole event log loaded on resume
+  through `Run` (with a gap between events), off-script settled decisions
+  printed and followed, completion and resumed lines using the current
+  decision after a later rule change, a 405 after release printed once and
+  waiting for a new event, a clear message when the repo was removed from the
+  rules, read-token expiry distinct from a rejected propose token),
   `internal/api/httpapi`
   shutdown tests (open streams end and in-progress requests finish under 3 s),
   `internal/models/fakemodel/s275_test.go` (the `match` option),

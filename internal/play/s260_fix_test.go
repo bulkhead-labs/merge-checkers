@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -140,6 +141,25 @@ func (a *runTestApp) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(a.content)
 		return
 	}
+	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/prs/"+Org+"/"+Repo+"/") {
+		raw := strings.TrimPrefix(r.URL.Path, "/v1/prs/"+Org+"/"+Repo+"/")
+		num, err := strconv.Atoi(raw)
+		if err != nil || num < 1 {
+			http.Error(w, "bad pr", http.StatusBadRequest)
+			return
+		}
+		a.mu.Lock()
+		evs := append([]apigen.EventRecord(nil), a.events...)
+		a.mu.Unlock()
+		detail, ok := fakePRDetail(evs, num)
+		if !ok {
+			http.Error(w, `{"type":"about:blank","title":"Not Found","status":404,"code":"not_found"}`, http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(detail)
+		return
+	}
 	http.NotFound(w, r)
 }
 
@@ -189,12 +209,14 @@ func TestS_260_12_ResumeLoadsWholeEventLogBeforeStages(t *testing.T) {
 	bootstrap := starterPolicyWithRepos(nil)
 	starterHash := engine.HashPolicy(starter)
 	// Seq 1 is the bootstrap policy with no repos; seq 2 is the signed starter
-	// policy. A half-loaded log could rebuild the AI proposal from seq 1.
+	// policy. A half-loaded log (stopping after the first streamed event, which
+	// sseGap leaves room for) would rebuild the AI proposal from seq 1.
 	events := []apigen.EventRecord{testPolicyVersion(1, bootstrap), testPolicyVersion(2, starter)}
 
 	t.Run("pr1_merged builds the proposal from the full log", func(t *testing.T) {
 		app := newRunTestApp(t, events)
 		app.sseDelay = 80 * time.Millisecond
+		app.sseGap = 150 * time.Millisecond
 		dir := t.TempDir()
 		if err := SaveState(dir, &State{
 			V: StateVersion, Stage: StagePR1Merged, Org: Org, Repo: Repo, WorldReady: true,
@@ -233,6 +255,7 @@ func TestS_260_12_ResumeLoadsWholeEventLogBeforeStages(t *testing.T) {
 	t.Run("ai_proposed with an expired proposal rebuilds from the full log", func(t *testing.T) {
 		app := newRunTestApp(t, events)
 		app.sseDelay = 80 * time.Millisecond
+		app.sseGap = 150 * time.Millisecond
 		dir := t.TempDir()
 		if err := SaveState(dir, &State{
 			V: StateVersion, Stage: StageAIProposed, Org: Org, Repo: Repo, WorldReady: true,
@@ -284,8 +307,8 @@ func TestS_260_13_OffScriptSettledDecisionsContinue(t *testing.T) {
 
 	t.Run("PR #1 released before prs_settled is saved", func(t *testing.T) {
 		w := newStageWorld(t, ctx)
-		app := newFakeStageApp(t)
 		feed := newTestFeed(t)
+		app := newFakeStageApp(t, feed)
 		head1 := w.pushPR(ctx, 1)
 		head2 := w.pushPR(ctx, 2)
 		id1 := strings.Repeat("1", 64)
@@ -314,17 +337,59 @@ func TestS_260_13_OffScriptSettledDecisionsContinue(t *testing.T) {
 			"PR #1 held: ci-workflow-edits deny; decision",
 			"passes=true; signer posted success",
 			"PR #2 approved: ci-workflow-edits pass",
+			"PR #1 already passed, so mc play will merge it next.",
 		} {
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("output missing %q:\n%s", want, out.String())
 			}
 		}
+		if strings.Contains(out.String(), "watch the terminal for GitHub refusing to merge PR #1") {
+			t.Errorf("step 5 predicted a refused merge for an already released PR #1:\n%s", out.String())
+		}
+	})
+
+	t.Run("PR #1 approved under changed rules says mc play will merge it next", func(t *testing.T) {
+		w := newStageWorld(t, ctx)
+		feed := newTestFeed(t)
+		app := newFakeStageApp(t, feed)
+		head1 := w.pushPR(ctx, 1)
+		head2 := w.pushPR(ctx, 2)
+		id1 := strings.Repeat("1", 64)
+		id2 := strings.Repeat("2", 64)
+		newHash := strings.Repeat("e", 64)
+		evs1, next := testDecisionEvents(1, 1, head1, w.baseSHA, newHash, id1, "approved", true, "success", map[string]string{"ci-workflow-edits": "pass"})
+		evs2, _ := testDecisionEvents(next, 2, head2, w.baseSHA, starterHash, id2, "approved", true, "success", map[string]string{"ci-workflow-edits": "pass"})
+		feed.add(append(evs1, evs2...)...)
+		w.postCheckRun(ctx, head1, "success", id1)
+		w.postCheckRun(ctx, head2, "success", id2)
+		state := &State{
+			V: StateVersion, Stage: StagePR2Opened, Org: Org, Repo: Repo, WorldReady: true,
+			BaseSHA: w.baseSHA, RulesetID: w.rulesetID, PolicyHash: newHash, StarterHash: starterHash,
+			PR1: 1, PR1Head: head1, PR2: 2, PR2Head: head2,
+		}
+		dir := t.TempDir()
+		r, out := newStageRunner(t, ctx, dir, feed, app, w, state)
+		waitFeedEvents(t, feed, r.stream, len(evs1)+len(evs2))
+		if err := r.runStage(ctx, StagePR2Opened); err != nil {
+			t.Fatalf("runStage: %v\n%s", err, out.String())
+		}
+		for _, want := range []string{
+			"Step 5 complete",
+			"PR #1 already passed, so mc play will merge it next.",
+		} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("output missing %q:\n%s", want, out.String())
+			}
+		}
+		if strings.Contains(out.String(), "watch the terminal for GitHub refusing to merge PR #1") {
+			t.Errorf("step 5 predicted a refused merge for an approved PR #1:\n%s", out.String())
+		}
 	})
 
 	t.Run("PR #3 approved with no first-check finding continues", func(t *testing.T) {
 		w := newStageWorld(t, ctx)
-		app := newFakeStageApp(t)
 		feed := newTestFeed(t)
+		app := newFakeStageApp(t, feed)
 		head1 := w.pushPR(ctx, 1)
 		_ = w.pushPR(ctx, 2)
 		head3 := w.pushPR(ctx, 3)
@@ -365,8 +430,8 @@ func TestS_260_13_OffScriptSettledDecisionsContinue(t *testing.T) {
 
 	t.Run("PR #3 approved with a first-check deny still prints the finding", func(t *testing.T) {
 		w := newStageWorld(t, ctx)
-		app := newFakeStageApp(t)
 		feed := newTestFeed(t)
+		app := newFakeStageApp(t, feed)
 		head1 := w.pushPR(ctx, 1)
 		_ = w.pushPR(ctx, 2)
 		head3 := w.pushPR(ctx, 3)
@@ -408,8 +473,8 @@ func TestS_260_14_OutcomeLinesFollowEvents(t *testing.T) {
 
 	t.Run("refused-attempt stage accepts a PR that passed under changed rules without a release", func(t *testing.T) {
 		w := newStageWorld(t, ctx)
-		app := newFakeStageApp(t)
 		feed := newTestFeed(t)
+		app := newFakeStageApp(t, feed)
 		head1 := w.pushPR(ctx, 1)
 		id1 := strings.Repeat("1", 64)
 		newHash := strings.Repeat("e", 64)
@@ -418,7 +483,7 @@ func TestS_260_14_OutcomeLinesFollowEvents(t *testing.T) {
 		w.postCheckRun(ctx, head1, "success", id1)
 		state := &State{
 			V: StateVersion, Stage: StagePRSSettled, Org: Org, Repo: Repo, WorldReady: true,
-			BaseSHA: w.baseSHA, RulesetID: w.rulesetID, PolicyHash: newHash,
+			BaseSHA: w.baseSHA, RulesetID: w.rulesetID, PolicyHash: newHash, StarterHash: strings.Repeat("0", 64),
 			PR1: 1, PR1Head: head1, PR1DecisionID: id1,
 		}
 		dir := t.TempDir()
@@ -445,8 +510,8 @@ func TestS_260_14_OutcomeLinesFollowEvents(t *testing.T) {
 
 	t.Run("merge without a release is not called released", func(t *testing.T) {
 		w := newStageWorld(t, ctx)
-		app := newFakeStageApp(t)
 		feed := newTestFeed(t)
+		app := newFakeStageApp(t, feed)
 		head1 := w.pushPR(ctx, 1)
 		id1 := strings.Repeat("1", 64)
 		newHash := strings.Repeat("e", 64)
@@ -455,7 +520,7 @@ func TestS_260_14_OutcomeLinesFollowEvents(t *testing.T) {
 		w.postCheckRun(ctx, head1, "success", id1)
 		state := &State{
 			V: StateVersion, Stage: StageMergeRefused, Org: Org, Repo: Repo, WorldReady: true,
-			BaseSHA: w.baseSHA, RulesetID: w.rulesetID, PolicyHash: newHash,
+			BaseSHA: w.baseSHA, RulesetID: w.rulesetID, PolicyHash: newHash, StarterHash: strings.Repeat("0", 64),
 			PR1: 1, PR1Head: head1, PR1DecisionID: id1,
 		}
 		dir := t.TempDir()
@@ -541,8 +606,8 @@ func TestS_260_15_MergeRefusalBacksOffAndPrintsOnce(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
 	defer cancel()
 	w := newStageWorld(t, ctx)
-	app := newFakeStageApp(t)
 	feed := newTestFeed(t)
+	app := newFakeStageApp(t, feed)
 	head1 := w.pushPR(ctx, 1)
 	id1 := strings.Repeat("1", 64)
 	starterHash := engine.HashPolicy(starterUnitPolicy())
@@ -630,4 +695,75 @@ func TestS_260_16_ReadTokenExpiryIsAccurate(t *testing.T) {
 			t.Errorf("failure error = %v, want the propose token HTTP 401", failure.Err)
 		}
 	})
+}
+
+func TestS_260_18_CompletionLinesUseTheCurrentDecision(t *testing.T) {
+	starter := starterUnitPolicy()
+	starterHash := engine.HashPolicy(starter)
+	aiPolicy, err := BuildAICheckPolicy(starter, unitModelBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aiHash := engine.HashPolicy(aiPolicy)
+	id1 := strings.Repeat("1", 64)
+	id2 := strings.Repeat("2", 64)
+	id3 := strings.Repeat("3", 64)
+	id4 := strings.Repeat("4", 64)
+	head1 := strings.Repeat("a", 40)
+	head2 := strings.Repeat("b", 40)
+	head3 := strings.Repeat("c", 40)
+	base := strings.Repeat("d", 40)
+	seq := int64(1)
+	evs := []apigen.EventRecord{testPolicyVersion(seq, starter)}
+	seq++
+	d1, next := testDecisionEvents(seq, 1, head1, base, starterHash, id1, "approved", true, "success", map[string]string{"ci-workflow-edits": "pass"})
+	seq = next
+	evs = append(evs, d1...)
+	d2, next := testDecisionEvents(seq, 2, head2, base, starterHash, id2, "approved", true, "success", map[string]string{"ci-workflow-edits": "pass"})
+	seq = next
+	evs = append(evs, d2...)
+	evs = append(evs, testPolicyVersion(seq, aiPolicy))
+	seq++
+	d3, next := testDecisionEvents(seq, 3, head3, base, aiHash, id3, "held", false, "failure", map[string]string{"ci-workflow-edits": "pass", "first-check": "deny"})
+	seq = next
+	evs = append(evs, d3...)
+	// Alice removes the AI review check and signs the starter rules again; the
+	// gate re-judges PR #3 under the reinstated starter policy and approves it.
+	evs = append(evs, testPolicyVersion(seq, starter))
+	seq++
+	d4, _ := testDecisionEvents(seq, 3, head3, base, starterHash, id4, "approved", true, "success", map[string]string{"ci-workflow-edits": "pass"})
+	evs = append(evs, d4...)
+
+	app := newRunTestApp(t, evs)
+	app.sseDelay = 10 * time.Millisecond
+	dir := t.TempDir()
+	if err := SaveState(dir, &State{
+		V: StateVersion, Stage: StagePR3Settled, Org: Org, Repo: Repo, WorldReady: true,
+		BaseSHA: base, RulesetID: 1,
+		PR1: 1, PR1Head: head1, PR1DecisionID: id1, PR1MergeSHA: strings.Repeat("e", 40),
+		PR2: 2, PR2Head: head2, PR2DecisionID: id2,
+		PR3: 3, PR3Head: head3, PR3DecisionID: id3,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	runCtx, runCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer runCancel()
+	if err := Run(runCtx, testRunOptions(dir, app.srv.URL, &out)); err != nil {
+		t.Fatalf("Run: %v\n%s", err, out.String())
+	}
+	for _, want := range []string{
+		"PR #1 was merged without a release",
+		"PR #2 is approved",
+		"PR #2 was approved",
+		"PR #3 is approved",
+		"PR #3 was approved",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output missing %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "held by first-check") {
+		t.Errorf("output still described PR #3 with its superseded decision:\n%s", out.String())
+	}
 }

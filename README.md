@@ -256,8 +256,9 @@ rules as `mc dev`/`mc demo`).
   first key finishes; once a key exists it tells you to sign in instead); if
   state is lost after setup it prints `run mc play --name play --fresh`.
   Releases are started and signed in the UI, so an expired or superseded
-  release request is simply started again there; `mc play` follows the newest
-  decision for the same head. The starter-rules proposal is created by Setup
+  release request is simply started again there; `mc play` follows the gate's
+  current decision for the same head (including a base or policy change and a
+  policy rollback A -> B -> A, which the gate answers through its read API). The starter-rules proposal is created by Setup
   and the AI review check proposal is created by `mc play` through the API, so
   an expired or superseded AI proposal is rebuilt by `mc play` from the
   current policy (there is nothing to start again in the UI; approve the new
