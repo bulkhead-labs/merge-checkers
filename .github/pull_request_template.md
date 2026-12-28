@@ -19,6 +19,12 @@ Implementer agent (fresh session), and what it did:
 ## Tests
 Scenario ids and the tests that prove them:
 
+## Claims checked
+For each watched file whose lines are added or removed (`README.md`, `docs/product.md`, `docs/design/**`, `docs/runbooks/**`, `web/src/screens/**` except tests, `internal/play/narrate.go`), one row saying what the text now claims and the existing code or test that shows it at this head: a `path:line`, a Go test function name, or a quoted web test title. A deleted file or mode-only change needs no row; a rename needs a row for the new path. Start each table row with `|`, separate several pieces of evidence with `;`, and escape a `|` inside a cell as `\|`. `make pr-ready` checks that every cited path, line and test exists; it does not judge whether the evidence proves the claim.
+
+| File | What the text now claims | Evidence |
+| --- | --- | --- |
+
 ## Blocking check (AGENTS.md rule 3)
 - [ ] Critical design outside the milestone brief: label `needs-abdul` + `critical-design`
 - [ ] User experience outside the milestone brief: label `needs-abdul` + `ux`
