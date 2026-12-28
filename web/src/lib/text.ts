@@ -16,3 +16,18 @@ export function textHasHiddenCharacters(value: string): boolean {
 export function hiddenCharacterCount(value: string): number {
   return value.match(HIDDEN_CHARACTERS_ALL)?.length ?? 0;
 }
+
+/**
+ * Writes hidden and direction-changing characters as JSON \uXXXX escapes, one
+ * escape per UTF-16 unit, so they never appear visually in raw JSON while the
+ * parsed value stays the same.
+ */
+export function escapeHiddenCharactersForJson(value: string): string {
+  return value.replace(HIDDEN_CHARACTERS_ALL, (match) => {
+    let escaped = "";
+    for (let index = 0; index < match.length; index += 1) {
+      escaped += `\\u${match.charCodeAt(index).toString(16).padStart(4, "0")}`;
+    }
+    return escaped;
+  });
+}

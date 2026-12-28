@@ -1,0 +1,469 @@
+[
+  {
+    "type": "api_token.issued",
+    "subject": "tok_1234567890abcdef1234567890abcdef",
+    "payload": {
+      "token_id": "tok_1234567890abcdef1234567890abcdef",
+      "scope": "read",
+      "owner": "host-cli",
+      "expires_at": 1797800000,
+      "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  {
+    "type": "api_token.revoked",
+    "subject": "tok_1234567890abcdef1234567890abcdef",
+    "payload": {
+      "token_id": "tok_1234567890abcdef1234567890abcdef"
+    }
+  },
+  {
+    "type": "credential.asserted",
+    "subject": "0c_kDyosxXNIOOpFsIqY0mLIU7DciHhGbJojJP4Bi6o",
+    "payload": {
+      "action": "prp_8ca7322720004e3bf2e024b34b3ce12d",
+      "credential_id": "0c_kDyosxXNIOOpFsIqY0mLIU7DciHhGbJojJP4Bi6o",
+      "nonce": "Y7yfkl9wOxasz61WsccpAppgrHD5PZrge5nfrysMKn8",
+      "person_id": "per_5128d922754279d385e941515bc68516",
+      "purpose": "proposal",
+      "sign_count": 1
+    }
+  },
+  {
+    "type": "credential.counter_regression",
+    "subject": "0c_kDyosxXNIOOpFsIqY0mLIU7DciHhGbJojJP4Bi6o",
+    "payload": {
+      "credential_id": "0c_kDyosxXNIOOpFsIqY0mLIU7DciHhGbJojJP4Bi6o",
+      "person_id": "per_5128d922754279d385e941515bc68516",
+      "nonce": "Y7yfkl9wOxasz61WsccpAppgrHD5PZrge5nfrysMKn8",
+      "presented_sign_count": 1,
+      "stored_sign_count": 5,
+      "purpose": "sign_in",
+      "action": ""
+    }
+  },
+  {
+    "type": "credential.enrolled",
+    "subject": "0c_kDyosxXNIOOpFsIqY0mLIU7DciHhGbJojJP4Bi6o",
+    "payload": {
+      "aaguid": "00000000000000000000000000000000",
+      "alg": -7,
+      "backup_eligible": false,
+      "credential_id": "0c_kDyosxXNIOOpFsIqY0mLIU7DciHhGbJojJP4Bi6o",
+      "person_id": "per_5128d922754279d385e941515bc68516",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfgRmOESAr8Yt0YguZTyeysv4WLaJuiLSDC4cdXOXtQM4sD_Xhiw3ubaQmMr71R72gdoR0YLUrmXrmVBM_HCceg",
+      "usable_after": 0
+    }
+  },
+  {
+    "type": "credential.revoked",
+    "subject": "16RvUqlLJpPhI1Ifb1eoWdiqavplbxlAebCboZ92mC8",
+    "payload": {
+      "credential_id": "16RvUqlLJpPhI1Ifb1eoWdiqavplbxlAebCboZ92mC8"
+    }
+  },
+  {
+    "type": "decision.opened",
+    "subject": "525ccf01fbbbf88a1756e6b40ee63e4a3dd921af5317c5bf834c4887f4af8ba8",
+    "payload": {
+      "checks": [
+        "review"
+      ],
+      "class": "ordinary",
+      "decision_id": "525ccf01fbbbf88a1756e6b40ee63e4a3dd921af5317c5bf834c4887f4af8ba8",
+      "input_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+      "key": {
+        "base": "1111111111111111111111111111111111111111",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "org": "acme",
+        "policy_hash": "518ac3b12f7828384b4949ff1e45c553fdfcf54227d67db4f8d392e3f23bafe9",
+        "repo": "app"
+      },
+      "pr": 1,
+      "snapshot_seq": 21
+    }
+  },
+  {
+    "type": "decision.recorded",
+    "subject": "525ccf01fbbbf88a1756e6b40ee63e4a3dd921af5317c5bf834c4887f4af8ba8",
+    "payload": {
+      "class": "ordinary",
+      "complete": true,
+      "decision_id": "525ccf01fbbbf88a1756e6b40ee63e4a3dd921af5317c5bf834c4887f4af8ba8",
+      "outcome": "held",
+      "passes": false,
+      "reasons": [
+        {
+          "code": "deny_threshold"
+        }
+      ],
+      "valid": true
+    }
+  },
+  {
+    "type": "gate.rp_configured",
+    "subject": "gate.example.com",
+    "payload": {
+      "origin": "https://gate.example.com",
+      "rp_id": "gate.example.com"
+    }
+  },
+  {
+    "type": "person.added",
+    "subject": "per_5128d922754279d385e941515bc68516",
+    "payload": {
+      "person_id": "per_5128d922754279d385e941515bc68516",
+      "roles": [
+        "admin"
+      ]
+    }
+  },
+  {
+    "type": "person.github_linked",
+    "subject": "per_5128d922754279d385e941515bc68516",
+    "payload": {
+      "github_id": 1001,
+      "github_login": "ada",
+      "person_id": "per_5128d922754279d385e941515bc68516"
+    }
+  },
+  {
+    "type": "person.removed",
+    "subject": "per_5128d922754279d385e941515bc68516",
+    "payload": {
+      "person_id": "per_5128d922754279d385e941515bc68516",
+      "previous_seq": 10,
+      "revoked_credential_ids": [
+        "0c_kDyosxXNIOOpFsIqY0mLIU7DciHhGbJojJP4Bi6o"
+      ],
+      "proposal_id": "prp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "authority": {
+        "permission": "people.approve",
+        "seq": 12
+      }
+    }
+  },
+  {
+    "type": "person.roles_set",
+    "subject": "per_5128d922754279d385e941515bc68516",
+    "payload": {
+      "person_id": "per_5128d922754279d385e941515bc68516",
+      "previous_seq": 10,
+      "access": {
+        "grants": [
+          {
+            "role": "admin",
+            "all_repos": true
+          }
+        ],
+        "switches": []
+      },
+      "proposal_id": "prp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "authority": {
+        "permission": "people.approve",
+        "seq": 11
+      }
+    }
+  },
+  {
+    "type": "policy.version",
+    "subject": "111548390c8cf9139e3efc97e33fec541a752851cdd4b0b45c8ae98a7e65215b",
+    "payload": {
+      "policy": {
+        "checks": [
+          {
+            "class_weights": null,
+            "id": "review",
+            "mode": "required",
+            "weight": 1
+          }
+        ],
+        "governance": {
+          "admin_quorum": 1,
+          "admins": [
+            "per_5128d922754279d385e941515bc68516",
+            "per_81cbb0a4ccde1395192bf26f2acd4105"
+          ]
+        },
+        "release": {
+          "aaguids": null,
+          "allow_initiators": false,
+          "allow_synced_passkeys": false,
+          "approvers": [
+            "per_5128d922754279d385e941515bc68516",
+            "per_81cbb0a4ccde1395192bf26f2acd4105"
+          ],
+          "required": 1
+        },
+        "thresholds": {
+          "ordinary": {
+            "hold": 1,
+            "pass": 1
+          },
+          "privileged": {
+            "hold": 1,
+            "pass": 1
+          },
+          "sensitive": {
+            "hold": 1,
+            "pass": 1
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "pr.input",
+    "subject": "app#1",
+    "payload": {
+      "base": "1111111111111111111111111111111111111111",
+      "complete": true,
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "input_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+      "pr": 1,
+      "readable": true,
+      "reasons": [],
+      "repo": "app"
+    }
+  },
+  {
+    "type": "pr.snapshot",
+    "subject": "app#1",
+    "payload": {
+      "base": "1111111111111111111111111111111111111111",
+      "complete": true,
+      "entries": [
+        {
+          "path": "docs/readme.md",
+          "previous_path": "",
+          "status": "modified"
+        }
+      ],
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "initiators": [
+        7001
+      ],
+      "initiators_complete": true,
+      "links": [],
+      "pr": 1,
+      "repo": "app"
+    }
+  },
+  {
+    "type": "proposal.applied",
+    "subject": "prp_8ca7322720004e3bf2e024b34b3ce12d",
+    "payload": {
+      "digest": "12GziSowpO5W210QjQ5QbfRwAnl4SoIGdeQB7AsG9e0",
+      "person_id": "",
+      "policy_hash": "518ac3b12f7828384b4949ff1e45c553fdfcf54227d67db4f8d392e3f23bafe9",
+      "proposal_id": "prp_8ca7322720004e3bf2e024b34b3ce12d"
+    }
+  },
+  {
+    "type": "proposal.approved",
+    "subject": "prp_8ca7322720004e3bf2e024b34b3ce12d",
+    "payload": {
+      "assertion": {
+        "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAQ",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiMTJHemlTb3dwTzVXMjEwUWpRNVFiZlJ3QW5sNFNvSUdkZVFCN0FzRzllMCIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+        "credential_id": "0c_kDyosxXNIOOpFsIqY0mLIU7DciHhGbJojJP4Bi6o",
+        "signature": "MEUCIHkj73cwASaUFltwr6fReBXs7TaF5q5Ebq7PVgOg9m6hAiEA0asSq_f3tq2rWQ_4EX49huFvDP-wckljs7ifv71LbqE",
+        "user_handle": "dXNlci1wZXJfNTEyOGQ5MjI3NTQyNzlkMzg1ZTk0MTUxNWJjNjg1MTY"
+      },
+      "credential_id": "0c_kDyosxXNIOOpFsIqY0mLIU7DciHhGbJojJP4Bi6o",
+      "digest": "12GziSowpO5W210QjQ5QbfRwAnl4SoIGdeQB7AsG9e0",
+      "person_id": "per_5128d922754279d385e941515bc68516",
+      "proposal_id": "prp_8ca7322720004e3bf2e024b34b3ce12d"
+    }
+  },
+  {
+    "type": "proposal.created",
+    "subject": "prp_8ca7322720004e3bf2e024b34b3ce12d",
+    "payload": {
+      "action": {
+        "action": "policy.change",
+        "applies_at": 1797768000,
+        "base_policy_hash": "111548390c8cf9139e3efc97e33fec541a752851cdd4b0b45c8ae98a7e65215b",
+        "expires": 1797854400,
+        "nonce": "Y7yfkl9wOxasz61WsccpAppgrHD5PZrge5nfrysMKn8",
+        "org": "acme",
+        "policy_hash": "518ac3b12f7828384b4949ff1e45c553fdfcf54227d67db4f8d392e3f23bafe9"
+      },
+      "policy": {
+        "checks": [
+          {
+            "class_weights": null,
+            "id": "review",
+            "mode": "required",
+            "weight": 1
+          }
+        ],
+        "governance": {
+          "admin_quorum": 1,
+          "admins": [
+            "per_5128d922754279d385e941515bc68516",
+            "per_81cbb0a4ccde1395192bf26f2acd4105"
+          ]
+        },
+        "release": {
+          "aaguids": null,
+          "allow_initiators": false,
+          "allow_synced_passkeys": false,
+          "approvers": [
+            "per_5128d922754279d385e941515bc68516",
+            "per_81cbb0a4ccde1395192bf26f2acd4105"
+          ],
+          "request_ttl_seconds": 600,
+          "required": 1
+        },
+        "thresholds": {
+          "ordinary": {
+            "hold": 1,
+            "pass": 1
+          },
+          "privileged": {
+            "hold": 1,
+            "pass": 1
+          },
+          "sensitive": {
+            "hold": 1,
+            "pass": 1
+          }
+        }
+      },
+      "proposal_id": "prp_8ca7322720004e3bf2e024b34b3ce12d",
+      "proposer_person_id": ""
+    }
+  },
+  {
+    "type": "proposal.superseded",
+    "subject": "prp_8ca7322720004e3bf2e024b34b3ce12d",
+    "payload": {
+      "proposal_id": "prp_8ca7322720004e3bf2e024b34b3ce12d",
+      "reason": "stale_base"
+    }
+  },
+  {
+    "type": "release.recorded",
+    "subject": "fa4b181e3dc70c7a7acb5c08cb8186700ef35b03fed003604f5d96713a1a7c01",
+    "payload": {
+      "action": {
+        "action": "release",
+        "base": "3333333333333333333333333333333333333333",
+        "decision": "fa4b181e3dc70c7a7acb5c08cb8186700ef35b03fed003604f5d96713a1a7c01",
+        "expires": 1797771606,
+        "head": "cccccccccccccccccccccccccccccccccccccccc",
+        "nonce": "MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTE",
+        "org": "acme",
+        "policy_hash": "518ac3b12f7828384b4949ff1e45c553fdfcf54227d67db4f8d392e3f23bafe9",
+        "pr": 3,
+        "repo": "app"
+      },
+      "assertions": [
+        {
+          "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAg",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiYWpFcXFMdW1PYjY3cTZCckJBd2tkdnlobkNKakpxXzFQdlZ6bnFYV1NJOCIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+          "credential_id": "0c_kDyosxXNIOOpFsIqY0mLIU7DciHhGbJojJP4Bi6o",
+          "signature": "MEUCIQC-wMYlQbLqpXOqYhnxZIj-2QRIu4mLnJAPqL--UkLOpQIgIKrGXeovZ7jHPN8y0TlNF2t9CVPu9BEWmuJkmVqoNj4",
+          "user_handle": "dXNlci1wZXJfNTEyOGQ5MjI3NTQyNzlkMzg1ZTk0MTUxNWJjNjg1MTY"
+        }
+      ]
+    }
+  },
+  {
+    "type": "release.requested",
+    "subject": "rrq_33333333333333333333333333333333",
+    "payload": {
+      "action": {
+        "action": "release",
+        "base": "3333333333333333333333333333333333333333",
+        "decision": "fa4b181e3dc70c7a7acb5c08cb8186700ef35b03fed003604f5d96713a1a7c01",
+        "expires": 1797771606,
+        "head": "cccccccccccccccccccccccccccccccccccccccc",
+        "nonce": "MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTE",
+        "org": "acme",
+        "policy_hash": "518ac3b12f7828384b4949ff1e45c553fdfcf54227d67db4f8d392e3f23bafe9",
+        "pr": 3,
+        "repo": "app"
+      },
+      "release_request_id": "rrq_33333333333333333333333333333333"
+    }
+  },
+  {
+    "type": "repo.identified",
+    "subject": "app",
+    "payload": {
+      "id": 123456,
+      "name": "app"
+    }
+  },
+  {
+    "type": "run.recorded",
+    "subject": "525ccf01fbbbf88a1756e6b40ee63e4a3dd921af5317c5bf834c4887f4af8ba8",
+    "payload": {
+      "run": "54962587d53b08924c33d548ed0680f21799b7753d705c22fb5a8d8288f7f79c",
+      "decision": "525ccf01fbbbf88a1756e6b40ee63e4a3dd921af5317c5bf834c4887f4af8ba8",
+      "check": "review",
+      "input_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+      "attempts": 1,
+      "outcome": "deny",
+      "error": "",
+      "provider": "",
+      "model": "",
+      "output": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "cost_micros": 0,
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "latency_ms": 12
+    }
+  },
+  {
+    "type": "session.ended",
+    "subject": "ses_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "payload": {
+      "session_id": "ses_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  },
+  {
+    "type": "session.started",
+    "subject": "ses_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "payload": {
+      "session_id": "ses_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "person_id": "per_5128d922754279d385e941515bc68516",
+      "credential_id": "0c_kDyosxXNIOOpFsIqY0mLIU7DciHhGbJojJP4Bi6o",
+      "token_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "expires_at": 1797800000
+    }
+  },
+  {
+    "type": "signer.settled",
+    "subject": "525ccf01fbbbf88a1756e6b40ee63e4a3dd921af5317c5bf834c4887f4af8ba8",
+    "payload": {
+      "decision_id": "525ccf01fbbbf88a1756e6b40ee63e4a3dd921af5317c5bf834c4887f4af8ba8",
+      "key": {
+        "base": "1111111111111111111111111111111111111111",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "org": "acme",
+        "policy_hash": "518ac3b12f7828384b4949ff1e45c553fdfcf54227d67db4f8d392e3f23bafe9",
+        "repo": "app"
+      },
+      "class": "ordinary",
+      "outcome": "held",
+      "passes": false,
+      "conclusion": "success",
+      "check_run_id": 123456789,
+      "reasons": []
+    }
+  },
+  {
+    "type": "verdict.recorded",
+    "subject": "525ccf01fbbbf88a1756e6b40ee63e4a3dd921af5317c5bf834c4887f4af8ba8",
+    "payload": {
+      "at": 1797768004,
+      "check": "review",
+      "decision": "525ccf01fbbbf88a1756e6b40ee63e4a3dd921af5317c5bf834c4887f4af8ba8",
+      "kind": "deny",
+      "run": "54962587d53b08924c33d548ed0680f21799b7753d705c22fb5a8d8288f7f79c"
+    }
+  }
+]

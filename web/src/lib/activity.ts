@@ -2,10 +2,12 @@ import type { CredentialSummary, EventRecord, PersonEntry } from "../api/client"
 import { proposalPath } from "../routes";
 
 /**
- * Turns verified event rows into plain words for the Overview activity list.
- * Payloads are read field by field with type checks; a missing or unexpected
- * field falls back to a general sentence. Nothing here builds markup, and the
- * caller renders every string as a React text node.
+ * Turns verified event rows into plain words. Overview uses the 11 types in
+ * ACTIVITY_TYPES; Audit uses every type through auditwords.ts. Payloads are
+ * read field by field with type checks and only checked repos, logins,
+ * numbers and fixed words reach a sentence; a missing or unexpected field
+ * falls back to a general sentence. Nothing here builds markup, and the caller
+ * renders every string as a React text node.
  */
 
 export interface ActivityContext {
@@ -20,31 +22,49 @@ export interface ActivityLink {
   label: string;
 }
 
-export interface ActivityRow {
-  seq: number;
-  at: string;
+export interface EventSentence {
   text: string;
   warning: boolean;
   link?: ActivityLink;
 }
 
-const OWNER_PATTERN = /^[A-Za-z0-9-]{1,39}$/;
-const REPO_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
+export interface ActivityRow extends EventSentence {
+  seq: number;
+  at: string;
+}
+
+/** The event types the Overview activity list shows, in no special order. */
+export const ACTIVITY_TYPES: readonly string[] = [
+  "decision.recorded",
+  "release.recorded",
+  "proposal.created",
+  "policy.version",
+  "person.added",
+  "person.github_linked",
+  "credential.enrolled",
+  "credential.revoked",
+  "credential.counter_regression",
+  "api_token.issued",
+  "api_token.revoked",
+];
+
+export const OWNER_PATTERN = /^[A-Za-z0-9-]{1,39}$/;
+export const REPO_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
-function isObject(value: unknown): value is Record<string, unknown> {
+export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function textField(value: unknown): string | null {
+export function textField(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
 
-function field(obj: Record<string, unknown> | null, key: string): string | null {
+export function field(obj: Record<string, unknown> | null, key: string): string | null {
   return obj ? textField(obj[key]) : null;
 }
 
-function intField(obj: Record<string, unknown> | null, key: string): number | null {
+export function intField(obj: Record<string, unknown> | null, key: string): number | null {
   if (!obj) {
     return null;
   }
@@ -52,7 +72,7 @@ function intField(obj: Record<string, unknown> | null, key: string): number | nu
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
-function boolField(obj: Record<string, unknown> | null, key: string): boolean | null {
+export function boolField(obj: Record<string, unknown> | null, key: string): boolean | null {
   if (!obj) {
     return null;
   }
@@ -60,23 +80,33 @@ function boolField(obj: Record<string, unknown> | null, key: string): boolean | 
   return typeof value === "boolean" ? value : null;
 }
 
-function lookup(
+/** A GitHub login, only when it matches the checked login pattern. */
+export function checkedLogin(value: unknown): string | null {
+  return typeof value === "string" && OWNER_PATTERN.test(value) ? value : null;
+}
+
+/** A repository name, only when it matches the checked repo pattern. */
+export function checkedRepo(value: unknown): string | null {
+  return typeof value === "string" && REPO_PATTERN.test(value) ? value : null;
+}
+
+export function lookup(
   map: Readonly<Record<string, string>> | null | undefined,
   id: string | null,
 ): string | null {
   if (!map || !id || !Object.prototype.hasOwnProperty.call(map, id)) {
     return null;
   }
-  const value = map[id];
-  return typeof value === "string" && value !== "" ? value : null;
+  return checkedLogin(map[id]);
 }
 
-interface OpenedPR {
+export interface OpenedPR {
   repo: string;
   pr: number;
 }
 
-function decisionOpened(events: readonly EventRecord[]): Map<string, OpenedPR> {
+/** decision id -> checked repo and PR number, from every loaded decision.opened. */
+export function decisionOpened(events: readonly EventRecord[]): Map<string, OpenedPR> {
   const out = new Map<string, OpenedPR>();
   for (const event of events) {
     if (!event || event.type !== "decision.opened") {
@@ -89,8 +119,8 @@ function decisionOpened(events: readonly EventRecord[]): Map<string, OpenedPR> {
     }
     const pr = intField(payload, "pr");
     const key = payload && isObject(payload.key) ? payload.key : null;
-    const repo = field(key, "repo");
-    if (pr === null || repo === null || !REPO_PATTERN.test(repo)) {
+    const repo = checkedRepo(field(key, "repo"));
+    if (pr === null || repo === null) {
       continue;
     }
     out.set(id, { repo, pr });
@@ -112,7 +142,7 @@ function decisionRecorded(
   event: EventRecord,
   payload: Record<string, unknown> | null,
   opened: Map<string, OpenedPR>,
-): Omit<ActivityRow, "seq" | "at"> | null {
+): EventSentence {
   const id = textField(event.subject) ?? field(payload, "decision_id");
   const pr = id ? opened.get(id) : undefined;
   const outcome = field(payload, "outcome");
@@ -139,9 +169,9 @@ function decisionRecorded(
 function releaseRecorded(
   payload: Record<string, unknown> | null,
   context: ActivityContext,
-): Omit<ActivityRow, "seq" | "at"> | null {
+): EventSentence {
   const action = payload && isObject(payload.action) ? payload.action : null;
-  const repo = field(action, "repo");
+  const repo = checkedRepo(field(action, "repo"));
   const pr = intField(action, "pr");
   const assertions = payload?.assertions;
   const first = Array.isArray(assertions) && isObject(assertions[0]) ? assertions[0] : null;
@@ -160,20 +190,63 @@ function releaseRecorded(
   return { text, warning: false };
 }
 
+/**
+ * What a proposal's signed action changes, from fixed words and checked
+ * logins: "a rules change", "adding carol as a Member", "letting carol add a
+ * key" or "revoking a key of carol". Null when a needed field is missing or
+ * malformed.
+ */
+export function proposalWhat(action: unknown, context: ActivityContext): string | null {
+  if (!isObject(action)) {
+    return null;
+  }
+  switch (field(action, "action")) {
+    case "policy.change":
+      return "a rules change";
+    case "person.add": {
+      const login = checkedLogin(field(action, "github_login"));
+      const roles = action.roles;
+      if (!login || !Array.isArray(roles) || !roles.every((role) => role === "admin" || role === "member")) {
+        return null;
+      }
+      if (roles.includes("admin")) {
+        return `adding ${login} as an Admin`;
+      }
+      if (roles.includes("member")) {
+        return `adding ${login} as a Member`;
+      }
+      return null;
+    }
+    case "key.enroll": {
+      const login = lookup(context.names, field(action, "person_id"));
+      return login ? `letting ${login} add a key` : null;
+    }
+    case "key.revoke": {
+      const login = lookup(context.credentialOwners, field(action, "credential_id"));
+      return login ? `revoking a key of ${login}` : null;
+    }
+    default:
+      return null;
+  }
+}
+
 function proposalCreated(
   event: EventRecord,
   payload: Record<string, unknown> | null,
   context: ActivityContext,
-): Omit<ActivityRow, "seq" | "at"> | null {
-  const action = payload && isObject(payload.action) ? payload.action : null;
-  const kind = field(action, "action");
+): EventSentence {
   const proposer = lookup(context.names, field(payload, "proposer_person_id"));
-  const what = kind === "policy.change" ? "a rules change" : "a change";
-  const text = proposer
-    ? `${proposer} proposed ${what}`
-    : kind === "policy.change"
-      ? "A rules change was proposed"
-      : "A change was proposed";
+  const what = proposalWhat(payload ? payload.action : null, context);
+  let text: string;
+  if (proposer && what) {
+    text = `${proposer} proposed ${what}`;
+  } else if (proposer) {
+    text = `${proposer} proposed a change`;
+  } else if (what) {
+    text = `A change was proposed: ${what}`;
+  } else {
+    text = "A change was proposed";
+  }
   const proposalId = textField(event.subject) ?? field(payload, "proposal_id");
   if (proposalId && ID_PATTERN.test(proposalId)) {
     return {
@@ -188,7 +261,6 @@ function proposalCreated(
 function credentialEvent(
   event: EventRecord,
   payload: Record<string, unknown> | null,
-  context: ActivityContext,
 ): { pid: string | null; credentialId: string | null } {
   const credentialId = textField(event.subject) ?? field(payload, "credential_id");
   const personId = field(payload, "person_id");
@@ -199,7 +271,7 @@ function personAdded(
   event: EventRecord,
   payload: Record<string, unknown> | null,
   context: ActivityContext,
-): Omit<ActivityRow, "seq" | "at"> | null {
+): EventSentence {
   const personId = textField(event.subject) ?? field(payload, "person_id");
   const login = lookup(context.names, personId);
   return { text: login ? `${login} was added` : "A person was added", warning: false };
@@ -209,9 +281,9 @@ function personLinked(
   event: EventRecord,
   payload: Record<string, unknown> | null,
   context: ActivityContext,
-): Omit<ActivityRow, "seq" | "at"> | null {
+): EventSentence {
   const login =
-    field(payload, "github_login") ??
+    checkedLogin(field(payload, "github_login")) ??
     lookup(context.names, textField(event.subject) ?? field(payload, "person_id"));
   return { text: login ? `${login} linked GitHub` : "A person linked GitHub", warning: false };
 }
@@ -220,18 +292,22 @@ function credentialOwnedEvent(
   event: EventRecord,
   payload: Record<string, unknown> | null,
   context: ActivityContext,
-  words: (login: string | null) => { text: string; warning: boolean },
-): Omit<ActivityRow, "seq" | "at"> | null {
-  const { pid, credentialId } = credentialEvent(event, payload, context);
+  words: (login: string | null) => EventSentence,
+): EventSentence {
+  const { pid, credentialId } = credentialEvent(event, payload);
   const login = lookup(context.names, pid) ?? lookup(context.credentialOwners, credentialId);
   return words(login);
 }
 
-function rowsForEvent(
+/**
+ * The sentence for one of the shared (Overview) event types, or null for any
+ * other type. Audit calls this for its shared rows and adds the other 17.
+ */
+export function sharedEventSentence(
   event: EventRecord,
   opened: Map<string, OpenedPR>,
-  context: ActivityContext,
-): Omit<ActivityRow, "seq" | "at"> | null {
+  context: ActivityContext = {},
+): EventSentence | null {
   const payload = isObject(event.payload) ? event.payload : null;
   switch (event.type) {
     case "decision.recorded":
@@ -284,10 +360,10 @@ export function activityRows(
     if (!event || typeof event.seq !== "number" || !Number.isFinite(event.seq)) {
       continue;
     }
-    if (typeof event.type !== "string") {
+    if (typeof event.type !== "string" || !ACTIVITY_TYPES.includes(event.type)) {
       continue;
     }
-    const row = rowsForEvent(event, opened, context);
+    const row = sharedEventSentence(event, opened, context);
     if (!row) {
       continue;
     }
