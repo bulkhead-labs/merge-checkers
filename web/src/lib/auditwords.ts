@@ -164,9 +164,19 @@ function sentenceForEvent(
       const check = checkedCheck(field(payload, "check"));
       const decisionId = field(payload, "decision") ?? textField(event.subject);
       const label = decisionLabel(opened, decisionId) ?? "a pull request";
-      const outcome = outcomeWord(field(payload, "outcome"));
       const subject = check ? `Check ${check}` : "A check";
-      const text = outcome ? `${subject} ran on ${label} and ${outcome}` : `${subject} ran on ${label}`;
+      // An error outcome can be recorded when the gate refused to run the
+      // check (rate_limited, input_too_large, spend_cap_exceeded,
+      // no_implementation) or when the run was lost, so never say it ran.
+      if (field(payload, "outcome") === "error") {
+        return { text: `${subject} couldn't finish on ${label}`, warning: false };
+      }
+      const outcome = outcomeWord(field(payload, "outcome"));
+      const text = outcome
+        ? `${subject} ran on ${label} and ${outcome}`
+        : check
+          ? `A run of check ${check} on ${label} was recorded`
+          : `A run of a check on ${label} was recorded`;
       return { text, warning: false };
     }
     case "verdict.recorded": {

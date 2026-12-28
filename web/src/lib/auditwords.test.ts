@@ -111,7 +111,7 @@ const EXPECTED_EMPTY_SENTENCES: Record<string, string> = {
   "release.recorded": "A release was signed with a key.",
   "release.requested": "A release was requested",
   "repo.identified": "The gate recorded a repository's GitHub id",
-  "run.recorded": "A check ran on a pull request",
+  "run.recorded": "A run of a check on a pull request was recorded",
   "session.ended": "A session ended",
   "session.started": "A session started",
   "signer.settled": "The signer reported a result to GitHub",
@@ -246,6 +246,24 @@ describe("S-307-2b Audit sentences", () => {
       add(event("verdict.recorded", { check: "first-check", decision: "d-two", kind })),
     );
     const runNoPr = add(event("run.recorded", { check: "first-check", decision: "missing", outcome: "pass" }));
+    const runRateLimited = add(
+      event("run.recorded", {
+        check: "first-check",
+        decision: "d-two",
+        outcome: "error",
+        error: "rate_limited",
+      }),
+    );
+    const runLost = add(
+      event("run.recorded", {
+        check: "first-check",
+        decision: "missing",
+        outcome: "error",
+        error: "run_lost",
+      }),
+    );
+    const runNoOutcome = add(event("run.recorded", { check: "first-check", decision: "d-two" }));
+    const runNoCheckNoOutcome = add(event("run.recorded", { decision: "d-two" }));
     const verdictNoPr = add(
       event("verdict.recorded", { check: "first-check", decision: "missing", kind: "error" }),
     );
@@ -322,12 +340,20 @@ describe("S-307-2b Audit sentences", () => {
     expect(text(opened)).toBe("The gate opened a decision on app #4, with 2 checks");
     expect(text(openedNoChecks)).toBe("The gate opened a decision on app #5");
     for (const [index, [kind, runWord, verdictWord]] of outcomes.entries()) {
-      expect(text(runRows[index]!), kind).toBe(`Check first-check ran on app #4 and ${runWord}`);
+      expect(text(runRows[index]!), kind).toBe(
+        kind === "error"
+          ? "Check first-check couldn't finish on app #4"
+          : `Check first-check ran on app #4 and ${runWord}`,
+      );
       expect(text(verdictRows[index]!), kind).toBe(
         `The result of check first-check on app #4 was recorded: ${verdictWord}`,
       );
     }
     expect(text(runNoPr)).toBe("Check first-check ran on a pull request and passed");
+    expect(text(runRateLimited)).toBe("Check first-check couldn't finish on app #4");
+    expect(text(runLost)).toBe("Check first-check couldn't finish on a pull request");
+    expect(text(runNoOutcome)).toBe("A run of check first-check on app #4 was recorded");
+    expect(text(runNoCheckNoOutcome)).toBe("A run of a check on app #4 was recorded");
     expect(text(verdictNoPr)).toBe(
       "The result of check first-check on a pull request was recorded: it couldn't finish",
     );

@@ -218,7 +218,7 @@ describe("S-124-3 Audit screen", () => {
     const html = screen({
       events: [
         event(7, {
-          type: "unknown.hostile",
+          type: hostile,
           at: hostile,
           actor: hostile,
           subject: hostile,
@@ -267,7 +267,7 @@ describe("S-124-3 Audit screen", () => {
     const emojiBody = emoji.shown.slice(0, -marker.length);
     const emojiBytes = new TextEncoder().encode(emojiBody).length;
     expect(emojiBytes).toBeLessThanOrEqual(PAYLOAD_DISPLAY_LIMIT);
-    expect(emojiBytes).toBeGreaterThan(PAYLOAD_DISPLAY_LIMIT - 8);
+    expect(emojiBytes).toBeGreaterThan(PAYLOAD_DISPLAY_LIMIT - 4);
     expect(
       /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(emojiBody),
     ).toBe(false);
@@ -289,7 +289,10 @@ describe("S-124-3 Audit screen", () => {
     expect(html).toContain(`data-testid="${TEST_IDS.auditTable}"`);
     expect(html).toContain(">#4</span>");
     expect(html).toContain("—");
-    expect(html).toContain("Showing events 4 to 4 of 4.");
+    expect(html).toContain(
+      "Showing event 4 of 4. The gate checked this against the hash chain. To check the whole log, run mc audit verify.",
+    );
+    expect(html).not.toContain("Showing events 4 to 4");
     expect(html).not.toContain("undefined");
   });
 
@@ -401,6 +404,10 @@ describe("S-124-3 Audit screen", () => {
       "This is the whole log: 5 events. The gate checked every one against the hash chain.",
     );
 
+    const one = auditChainStatus([event(1)], 1);
+    expect(one.kind).toBe("full");
+    expect(one.text).toBe("This is the whole log: 1 event. The gate checked every one against the hash chain.");
+
     const partial = auditChainStatus(eventsInRange(51, 150), 150);
     expect(partial.kind).toBe("partial");
     expect(partial.text).toBe(
@@ -475,6 +482,9 @@ describe("S-307-2c S-307-2d Audit rendering of unknown types and hostile text", 
       expect(html).toContain(`data-testid="${TEST_IDS.auditUnknownEvent}"`);
       expect(html).toContain(`&quot;type&quot;: &quot;${name}&quot;`);
     }
+    const bidi = screen({ events: [event(6, { type: "foo.evil\u202Egnp", payload: {} })], head: 6 });
+    expect(bidi).not.toContain("\u202E");
+    expect(bidi).toContain("<code>foo.evil\\u202egnp</code>");
   });
 
   it("never turns hostile repo, login, check id, branch or path into markup, a link or sentence text", () => {
@@ -665,6 +675,26 @@ describe("S-307-5 Audit empty and error next steps", () => {
       expect(textOf(gate, TEST_IDS.auditEmpty)).toBe(EMPTY_AUDIT_MESSAGE);
       expect(textOf(gate, TEST_IDS.auditEmpty)).toContain("Choose Refresh");
       expect(byTestId(gate.page, TEST_IDS.errorBanner)).toBeNull();
+    } finally {
+      await gate.close();
+    }
+  });
+
+  it("keeps a row's element when Check for new events adds a newer row above it", async () => {
+    const gate = new FakeGate();
+    try {
+      const rows = [event(1), event(2)];
+      await openAudit(gate, rows, 2);
+      await dropNames(gate);
+      const rowElements = () =>
+        findAll(gate.page, (el) => el.getAttribute("data-testid") === TEST_IDS.auditRow);
+      const rowFor = (seq: number) =>
+        rowElements().find((el) => el.textContent.includes(`#${seq}`))!;
+      const before = rowFor(2);
+      await gate.act(() => click(byTestId(gate.page, TEST_IDS.auditLoadNewerButton)));
+      await gate.request("/events?after=2&limit=100").json(eventsPage([event(3)], 3));
+      expect(rowElements()).toHaveLength(3);
+      expect(rowFor(2)).toBe(before);
     } finally {
       await gate.close();
     }

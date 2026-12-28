@@ -751,7 +751,11 @@ returns)
   leave an unfillable gap) with no auto SSE tail or timers. While busy, the
   buttons carry `aria-disabled` and ignore clicks instead of `disabled`, so
   focus is not lost; when Load older reaches event 1 and disappears, focus
-  moves to a "That's the start of the log." line in its place. The screen is
+  moves to a "That's the start of the log." line in its place only if focus
+  was still on the button or had fallen to the page body, never from another
+  control the user moved to. Rows are keyed by `seq` (the row index only when
+  seq is missing), so open Raw JSON sections and Show all state survive
+  Check for new events. The screen is
   a list (`audit-table` stays on the list element), not an eight-column table:
   each row (`audit-row`) shows the event time, `#seq`, its sentence and a
   closed Raw JSON section, in three columns above 720 px and one column at 720
@@ -762,16 +766,21 @@ returns)
   (`^[a-z0-9][a-z0-9-]{0,62}$`), addresses, numbers and fixed words; never a
   branch name, file path, PR title, model name, error text or token owner; a
   missing or malformed field falls back to a general sentence and hostile
-  text never enters a sentence. Audit rows have no links (they ignore the
-  link `activity.ts` returns for Overview). The PR name (`app #1`) comes from
+  text never enters a sentence. A `run.recorded` error outcome says the check
+  couldn't finish on the PR and never that it ran, because the gate records
+  an error when it refused to start the check or lost the run; with no usable
+  outcome the sentence says a run was recorded. Audit rows have no links
+  (they ignore the link `activity.ts` returns for Overview). The PR name
+  (`app #1`) comes from
   a loaded `decision.opened`, `pr.snapshot` / `pr.input` and release actions
   carry their own checked repo and number, and proposal wording comes from
   the matching loaded `proposal.created` action (otherwise "a change"); words
   are worked out from all loaded rows on every render, so rows that straddle
   a page gain their PR or change name when the older page arrives. An unknown
   type is never guessed: its row (`audit-unknown-event`) says "This page
-  doesn't know this event type:" with its name as text in `<code>` and its
-  Raw JSON. Raw JSON (`audit-raw-json`) is the whole event as the API
+  doesn't know this event type:" with its name as text in `<code>` (hidden
+  and direction-changing characters escaped as `\uXXXX`) and its Raw JSON.
+  Raw JSON (`audit-raw-json`) is the whole event as the API
   returned it, including the hashes, in a native collapsed `<details>` whose
   summary has visually hidden text so its name is "Raw JSON of event 150";
   it is pretty-printed plain-text `<pre>` (React text nodes only) showing the
@@ -787,7 +796,8 @@ returns)
   checked every one against the hash chain." only when every loaded row has a
   finite seq and the rows are contiguous 1..head; "Showing events 51 to 150
   of 150. The gate checked these against the hash chain. To check the whole
-  log, run mc audit verify." for contiguous rows otherwise; and a gap says
+  log, run mc audit verify." for contiguous rows otherwise (with singular
+  "1 event" and "Showing event 4 of 4" wording); and a gap says
   that some events between these aren't shown and never gives a range; an
   empty log says nothing to verify. Errors use `overviewErrorMessage` plus a
   next step naming the button that failed (Refresh, Load older or Check for

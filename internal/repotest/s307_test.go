@@ -123,11 +123,11 @@ func TestS_307_2_AuditEventTypes(t *testing.T) {
 	root := repoRoot(t)
 	fset := token.NewFileSet()
 
-	factsTypeNames := map[string]bool{}
-	factsTypeValues := map[string]bool{}
-	var draftProblems []string
-	var insertProblems []string
-
+	type parsedFile struct {
+		rel  string
+		file *ast.File
+	}
+	var parsed []parsedFile
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -151,6 +151,56 @@ func TestS_307_2_AuditEventTypes(t *testing.T) {
 		if perr != nil {
 			t.Fatalf("parse %s: %v", rel, perr)
 		}
+		parsed = append(parsed, parsedFile{rel: rel, file: file})
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk repo: %v", err)
+	}
+
+	// First pass: collect every facts.Type* string constant so a draft in a
+	// package that sorts before internal/facts is checked against the full set.
+	factsTypeNames := map[string]bool{}
+	factsTypeValues := map[string]bool{}
+	for _, pf := range parsed {
+		if !strings.HasPrefix(pf.rel, "internal/facts/") {
+			continue
+		}
+		for _, decl := range pf.file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				valueSpec, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for i, name := range valueSpec.Names {
+					if !strings.HasPrefix(name.Name, "Type") || i >= len(valueSpec.Values) {
+						continue
+					}
+					lit, ok := valueSpec.Values[i].(*ast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						continue
+					}
+					value, uerr := strconv.Unquote(lit.Value)
+					if uerr != nil {
+						t.Errorf("%s: Type constant %s: %v", pf.rel, name.Name, uerr)
+						continue
+					}
+					factsTypeNames[name.Name] = true
+					factsTypeValues[value] = true
+				}
+			}
+		}
+	}
+
+	var draftProblems []string
+	var insertProblems []string
+	for _, pf := range parsed {
+		rel := pf.rel
+		file := pf.file
 		imports := map[string]string{}
 		for _, spec := range file.Imports {
 			importPath, uerr := strconv.Unquote(spec.Path.Value)
@@ -177,37 +227,6 @@ func TestS_307_2_AuditEventTypes(t *testing.T) {
 			}
 		}
 
-		if strings.HasPrefix(rel, "internal/facts/") {
-			for _, decl := range file.Decls {
-				gen, ok := decl.(*ast.GenDecl)
-				if !ok || gen.Tok != token.CONST {
-					continue
-				}
-				for _, spec := range gen.Specs {
-					valueSpec, ok := spec.(*ast.ValueSpec)
-					if !ok {
-						continue
-					}
-					for i, name := range valueSpec.Names {
-						if !strings.HasPrefix(name.Name, "Type") || i >= len(valueSpec.Values) {
-							continue
-						}
-						lit, ok := valueSpec.Values[i].(*ast.BasicLit)
-						if !ok || lit.Kind != token.STRING {
-							continue
-						}
-						value, uerr := strconv.Unquote(lit.Value)
-						if uerr != nil {
-							t.Errorf("%s: Type constant %s: %v", rel, name.Name, uerr)
-							continue
-						}
-						factsTypeNames[name.Name] = true
-						factsTypeValues[value] = true
-					}
-				}
-			}
-		}
-
 		isDraftSelector := func(expr ast.Expr) bool {
 			sel, ok := expr.(*ast.SelectorExpr)
 			if !ok || sel.Sel.Name != "Draft" {
@@ -215,6 +234,12 @@ func TestS_307_2_AuditEventTypes(t *testing.T) {
 			}
 			ident, ok := sel.X.(*ast.Ident)
 			return ok && eventsAliases[ident.Name]
+		}
+		isDraftType := func(expr ast.Expr) bool {
+			if star, ok := expr.(*ast.StarExpr); ok {
+				return isDraftSelector(star.X)
+			}
+			return isDraftSelector(expr)
 		}
 		checkDraftType := func(lit *ast.CompositeLit, typeExpr ast.Expr) {
 			pos := fset.Position(lit.Pos())
@@ -246,9 +271,18 @@ func TestS_307_2_AuditEventTypes(t *testing.T) {
 				typeExpr = lit.Elts[0]
 			}
 			if typeExpr == nil {
+				if len(lit.Elts) > 0 {
+					pos := fset.Position(lit.Pos())
+					draftProblems = append(draftProblems, pos.String()+": events.Draft literal has no Type")
+				}
 				return
 			}
 			checkDraftType(lit, typeExpr)
+		}
+		checkElementDraft := func(elt ast.Expr) {
+			if elemLit, ok := elt.(*ast.CompositeLit); ok && elemLit.Type == nil {
+				checkDraft(elemLit)
+			}
 		}
 
 		ast.Inspect(file, func(node ast.Node) bool {
@@ -266,27 +300,31 @@ func TestS_307_2_AuditEventTypes(t *testing.T) {
 				}
 			}
 			lit, ok := node.(*ast.CompositeLit)
-			if !ok {
+			if !ok || lit.Type == nil {
 				return true
 			}
-			if lit.Type != nil && isDraftSelector(lit.Type) {
+			if isDraftType(lit.Type) {
 				checkDraft(lit)
+				return true
 			}
-			if array, ok := lit.Type.(*ast.ArrayType); ok && isDraftSelector(array.Elt) {
-				for _, elt := range lit.Elts {
-					elemLit, ok := elt.(*ast.CompositeLit)
-					if !ok || elemLit.Type != nil {
-						continue
+			switch typ := lit.Type.(type) {
+			case *ast.ArrayType:
+				if isDraftType(typ.Elt) {
+					for _, elt := range lit.Elts {
+						checkElementDraft(elt)
 					}
-					checkDraft(elemLit)
+				}
+			case *ast.MapType:
+				if isDraftType(typ.Value) {
+					for _, elt := range lit.Elts {
+						if kv, ok := elt.(*ast.KeyValueExpr); ok {
+							checkElementDraft(kv.Value)
+						}
+					}
 				}
 			}
 			return true
 		})
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk repo: %v", err)
 	}
 
 	if len(factsTypeValues) < 28 {

@@ -163,7 +163,7 @@ export function auditChainStatus(
   if (contiguousFull) {
     return {
       kind: "full",
-      text: `This is the whole log: ${safeHead} events. The gate checked every one against the hash chain.`,
+      text: `This is the whole log: ${safeHead} ${safeHead === 1 ? "event" : "events"}. The gate checked every one against the hash chain.`,
     };
   }
   const loadedCount = events.length;
@@ -171,15 +171,22 @@ export function auditChainStatus(
     const first = sorted[0]!;
     const last = sorted[sorted.length - 1]!;
     const total = safeHead > 0 ? ` of ${safeHead}` : "";
+    if (first === last) {
+      return {
+        kind: "partial",
+        text: `Showing event ${first}${total}. The gate checked this against the hash chain. To check the whole log, run mc audit verify.`,
+      };
+    }
     return {
       kind: "partial",
       text: `Showing events ${first} to ${last}${total}. The gate checked these against the hash chain. To check the whole log, run mc audit verify.`,
     };
   }
   const total = safeHead > 0 ? ` of ${safeHead}` : "";
+  const loadedNoun = loadedCount === 1 && safeHead <= 0 ? "event" : "events";
   return {
     kind: "partial",
-    text: `Showing ${loadedCount}${total} events. Some events between these aren't shown. The gate checked the events shown against the hash chain. To check the whole log, run mc audit verify.`,
+    text: `Showing ${loadedCount}${total} ${loadedNoun}. Some events between these aren't shown. The gate checked the events shown against the hash chain. To check the whole log, run mc audit verify.`,
   };
 }
 
@@ -267,7 +274,7 @@ function AuditRowItem({ row }: { row: AuditRow }) {
         {row.code !== undefined ? (
           <>
             {" "}
-            <code>{row.code}</code>
+            <code>{escapeHiddenCharactersForJson(row.code)}</code>
           </>
         ) : null}
       </span>
@@ -351,7 +358,15 @@ export function AuditScreen({
 
   useEffect(() => {
     if (sawLoadOlder.current && !canLoadOlder && startOfLog && requestedOlder.current) {
-      startRef.current?.focus();
+      const active = typeof document !== "undefined" ? document.activeElement : null;
+      const leaving =
+        !active ||
+        active === document.body ||
+        (active as HTMLElement | null)?.getAttribute?.("data-testid") ===
+          TEST_IDS.auditLoadOlderButton;
+      if (leaving) {
+        startRef.current?.focus();
+      }
     }
     if (!canLoadOlder) {
       requestedOlder.current = false;
@@ -430,7 +445,10 @@ export function AuditScreen({
         <>
           <ul className="audit-list" data-testid={TEST_IDS.auditTable}>
             {(rows ?? []).map((row, index) => (
-              <AuditRowItem key={`${row.seq ?? "none"}-${index}`} row={row} />
+              <AuditRowItem
+                key={row.seq !== null ? `seq-${row.seq}` : `none-${index}`}
+                row={row}
+              />
             ))}
           </ul>
           <div className="audit-controls">

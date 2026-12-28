@@ -432,6 +432,48 @@ test("S-307-2e S-307-3 S-307-4 Audit in words, keyboard and screen fit", async (
           await page.unroute(route.matches, route.handler);
         }
       }
+
+      // chain_invalid error state.
+      {
+        const route = eventsRoute({ events: [], head: 0, failStatus: 500, failCode: "chain_invalid" });
+        await page.route(route.matches, route.handler);
+        try {
+          await page.goto(appOrigin() + "/audit", { waitUntil: "domcontentloaded" });
+          const alert = page.getByTestId("audit-chain-status");
+          await expect(alert).toContainText("The gate's event log failed its check.", {
+            timeout: 15_000,
+          });
+          await expectFitsBothThemes(page, "audit chain_invalid", alert);
+        } finally {
+          await page.unroute(route.matches, route.handler);
+        }
+      }
+
+      // A failed Load older keeps the loaded rows and fits with the error above them.
+      {
+        const state: RouteState = { events: longEvents(), head: 150 };
+        const route = eventsRoute(state);
+        await page.route(route.matches, route.handler);
+        try {
+          await page.goto(appOrigin() + "/audit", { waitUntil: "domcontentloaded" });
+          await expect(page.getByTestId("audit-row")).toHaveCount(100, { timeout: 15_000 });
+          state.failStatus = 500;
+          state.failCode = "internal";
+          await page.getByTestId("audit-load-older-button").click();
+          const banner = page.getByTestId("error-banner");
+          await expect(banner).toContainText("The gate had an error. Choose Load older to try again.", {
+            timeout: 15_000,
+          });
+          await expect(page.getByTestId("audit-row")).toHaveCount(100);
+          await expectFitsBothThemes(
+            page,
+            "audit error above loaded rows",
+            page.getByTestId("audit"),
+          );
+        } finally {
+          await page.unroute(route.matches, route.handler);
+        }
+      }
     });
 
     await test.step("S-307-3 keyboard only: Refresh, Raw JSON, Show all, Check for new events and Load older", async () => {
