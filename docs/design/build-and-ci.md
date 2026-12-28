@@ -138,7 +138,7 @@ experimental WebAuthn API and no third-party WebAuthn or CBOR library.
 
 - **This repo** is private until launch. Agent sessions use a fine-grained
   token limited to it: contents, pull requests, issues and workflows
-  read/write, Actions read.
+  read/write, Actions read and Administration read/write.
 - **The test org** exists but is empty: it has no repos and no App
   installation, and no test or workflow in this repo uses it. Everything runs
   on ghfake.
@@ -166,6 +166,7 @@ experimental WebAuthn API and no third-party WebAuthn or CBOR library.
 - Screenshots at 2x and a short recording on each UI PR.
 - The gate checking this repo's own PRs, on its own small VM (2 vCPU, 4 GB) and never the build VM.
 - Read-only doctor runs in the production org, and an Enterprise Cloud trial before launch, to cover what only Enterprise has.
+- Removing the agents' token's Administration access (#337).
 
 ### The test org
 

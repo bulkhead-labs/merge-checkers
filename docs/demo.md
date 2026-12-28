@@ -1,0 +1,441 @@
+# Demo guide: 12 steps in `mc play`
+
+## What you'll show
+
+A pull request touches a CI workflow. Merge Checkers holds it, GitHub refuses
+to merge it, and nothing merges until a person signs a release with their own
+passkey or security key. You will also sign a rules change that adds an AI
+review check, watch that check catch a password-check bypass on the exact
+line, add a second person who releases a PR with her own key, and read the
+whole tamper-evident log in words.
+
+## What is real and what is a stand-in
+
+**Real:**
+
+- The gate and its event log: every decision is computed, signed and recorded.
+- Every passkey, security key, signature and approval. Nothing is seeded or
+  bypassed.
+- The check prompt and the model pipeline. In this playground the model's two
+  answers come from a small script, described below.
+
+**Stand-ins:**
+
+- **GitHub** is `ghfake`, a local imitation with its own sign-in page,
+  repositories, pull requests, rulesets and required check.
+- **The AI model** is a local fake model. For this demo it is scripted with
+  the production prompt: it passes everything except PR #3, where it denies
+  the login change with a finding.
+- **Bob** is a GitHub user the `mc play` process plays: it pushes branches,
+  opens pull requests and tries merges as Bob. Bob is not a person on the gate
+  and has no key.
+
+## Before you start
+
+You need:
+
+- Linux (x86-64 or arm64) with Go as listed in `go.mod`.
+- System `git` 2.40 or newer on your `PATH`.
+- Node 26.15.1 and npm as pinned in `.nvmrc` and `web/package.json`; needed
+  once to build the UI. Run `scripts/install-make.sh` once if `make` is
+  missing (no root needed).
+- Two browser profiles for steps 10 and 11: one for Alice and one for Carol.
+  For example, a normal window and a private window, or two separate browser
+  profiles. They must not share cookies or storage.
+- A way to create a passkey in each profile: a real passkey or security key,
+  or Chromium DevTools' virtual authenticator if the machine has no
+  authenticator. Open the Setup link at `http://localhost:<port>`, not
+  `127.0.0.1`, so the passkey's origin matches. The README section
+  ["Try it: `mc play`"](../README.md#try-it-mc-play) has the exact DevTools
+  WebAuthn settings; keep DevTools open while you use the virtual
+  authenticator.
+
+No Docker and no GitHub account are needed. The first build installs the
+pinned npm packages (needs network once) and the first run downloads about
+15 MB of Postgres into `~/.cache/mc/postgres`; later runs are offline.
+
+## Start
+
+From the repository root:
+
+```sh
+make play
+```
+
+`make play` builds the UI and `bin/mc`, then runs `./bin/mc play`. It prints
+the App address, the ghfake address, an `ssh -N -L` command for showing it
+from another computer, a one-time setup code and a **Setup link**, then the
+personas and next steps.
+
+- Open the **Setup link** in your main browser profile (the one for Alice).
+  It fills in the one-time code and removes it from the address bar.
+- The setup code and link are shown once and expire after 15 minutes. If the
+  code expires before you use it, press Ctrl-C and run `./bin/mc play` again
+  for a new one.
+- The terminal's "Next steps" list is numbered 1 to 8 and does not match the
+  12 demo steps. Follow the lines that start with **Step N complete**.
+- The terminal sometimes says "Holds"; the menu has no Holds item. It is
+  **Pull requests**, tab **Needs release**.
+- From a checkout the command is `./bin/mc play`, not `mc play`.
+
+Keep the terminal visible: several steps show what `mc play` does there.
+
+## The 12 steps
+
+### Step 1: open the setup link
+
+**Do:** Open the **Setup link** from the terminal in your main browser
+profile.
+
+**You should see:** A page titled **Create your organization**, with the
+sentence "This gate will protect **acme** on GitHub." and a **Continue with
+GitHub** button.
+
+**Say:** "One install protects one GitHub organization. The gate will protect
+acme; nothing is shared with GitHub beyond signing you in."
+
+### Step 2: sign in and create the first key
+
+**Do:** Click **Continue with GitHub**. On the ghfake page titled "Sign in to
+ghfake", pick **alice**. Click **Create key** and approve with your passkey or
+security key (or let the virtual authenticator approve). Then click **Continue
+to setup**.
+
+**You should see:** "GitHub account linked: **alice**", then "**alice** now
+has a key for this gate." with the key type (**Synced passkey** or **Hardware
+or device key**). After **Continue to setup** you are signed in as `alice` on
+the **Set up your gate** page, a five-step checklist.
+
+**Say:** "No passwords: a passkey or security key is the only way in, and
+this is a real WebAuthn credential, not a seeded one."
+
+### Step 3: connect the repository
+
+**Do:** On Setup, in the **Connect a repo** card, type `storefront` after the
+`acme/` prefix and click **Check repo**. When the App can read the repo,
+click **Continue**.
+
+**You should see:** "The App can read **acme/storefront**." Then, after you
+scroll down, a card "Choose how the starter rules work" with **No wait**
+selected, a **Starter rules** summary for `acme/storefront`, and a **Review
+and sign** button.
+
+**Say:** "The gate checks GitHub itself: the App can read the repository.
+After the next step it will also confirm the check is required and pinned to
+the App."
+
+### Step 4: sign the starter rules
+
+**Do:** Keep **No wait** and leave "I work alone: let me release my own pull
+requests." unchecked. Before you sign, open **Pull requests** in a second
+browser tab in the same profile (you need it for step 5). Then click **Review
+and sign**, and on the proposal page click **Approve with your key** and
+approve with your key.
+
+**You should see:** The proposal page (headed **Proposal approval**) shows the
+**Starter rules** summary and **What you're approving** details. It is marked
+"May loosen the gate" because **No wait** removes the 24-hour delay for keys
+added later. After signing it says "Proposal applied." and the terminal prints
+`Step 4 complete: alice signed the starter rules (policy …) for
+acme/storefront.` Click **Next: require the check on GitHub** under the
+summary (or open **Setup** from the person menu). The **Require the check on
+GitHub** card shows "The check is required on GitHub and pinned to this
+App."
+
+**Say:** "Settings only change with a key. The first rules are written in
+plain words: workflow edits need a person to release them, and one person is
+enough to release."
+
+### Step 5: two pull requests from Bob appear live
+
+**Do:** Switch to the **Pull requests** tab you opened before signing. Do not
+reload it. Click the **All** tab to see every pull request judged so far.
+
+**You should see:** The list fills in by itself with two pull requests:
+#1 "Cache npm packages in CI" is **Held** with "Rule `ci-workflow-edits`
+objected." and #2 "Explain how to run the store locally" is **Approved** with
+"Passed its checks." Under **Needs release** only #1 appears, with **Review
+and release**. The terminal prints `Step 5 complete: both PRs from bob
+appeared and were judged.`
+
+**Say:** "The workflow edit is held and the docs edit passes. The page
+updated from the event stream; nobody refreshed it."
+
+### Step 6: GitHub refuses to merge the held pull request
+
+**Do:** Watch the terminal.
+
+**You should see:** `Bob tries to merge PR #1. GitHub refuses (HTTP 405):
+Repository rule violations found. main is still <sha>.` and `Step 6 complete:
+GitHub refused the merge; main is still <sha>.` This runs by itself right
+after step 5, so it may already be on screen.
+
+**Say:** "The gate is enforced, not advisory. GitHub itself refuses the merge
+because the required check has not passed."
+
+### Step 7: release PR #1 with your key
+
+**Do:** In your browser, open **Pull requests**, tab **Needs release**, and
+open **Cache npm packages in CI** (storefront #1). In the **Release** panel
+click **Review and release**. On the **Release confirmation** page, read
+"What you're approving" and the exact signed action fields, then click **Sign
+release with your key** and approve with your key.
+
+**You should see:** The PR page shows **Why it's held** (the rule
+`ci-workflow-edits` objected on `.github/workflows/ci.yml`) and the Release
+panel says "You can release it." After signing: "Release complete: 1 of 1
+people approved this exact action." Then the terminal prints `Bob merges PR
+#1 again. GitHub accepts (HTTP 200). main is now <sha>.` and `Step 7 complete:
+PR #1 is released and merged; main is now <sha>.` The pull request shows
+"Released for this commit." and leaves **Needs release**.
+
+**Say:** "A person's key releases the hold; GitHub never sees a key. The
+release is bound to this exact commit, so a new push would hold again."
+
+### Step 8: approve the AI review check change
+
+**Do:** Open **Overview**. Under **Needs you**, find the change "Rules change:
+May loosen the gate. Sends code or keys somewhere new." and click **Review
+change**. Read **What changes**, then click **Approve with your key** and
+approve.
+
+**You should see:** The proposal page is headed **Proposal approval** and
+shows **What changes** for adding `first-check` with the warning "Sends code
+or keys to a new destination." After signing it says "Proposal applied." The
+terminal prints `Step 8 complete: the AI review check first-check is now in
+policy <hash>.`
+
+**Say:** "A script proposed this change through the API; only a person's key
+applied it. The page shows exactly what changes and that it will send code to
+a new destination."
+
+### Step 9: the AI check holds PR #3 with a finding
+
+**Do:** Wait for the terminal to push PR #3, then open **Pull requests** and
+open **Speed up login** (storefront #3). Do not release it.
+
+**You should see:** PR #3 is **Held**. **Why it's held** lists `first-check`
+tagged **AI check** and the path `src/auth/login.ts`; the diff marks the added
+line `if (user.lastLoginAt) return createSession(user);` with the finding
+"This creates a session before the password is checked. Anyone who knows a
+returning customer's email could log in as them." The terminal prints `AI
+check on PR #3: src/auth/login.ts line 8: …` and `Step 9 complete: PR #3
+"Speed up login" is held by the AI check; nobody releases this one.`
+
+**Say:** "This is the AI check's judgment with its evidence, on the exact
+line. Remember that the model's two answers are scripted in this playground;
+the check pipeline and finding are real. Nobody releases this one."
+
+### Step 10: add Carol and invite her
+
+**Do (Alice):** Open **People**, click **Add person**, enter `carol`, keep
+**Member**, and click **Review and sign**. On the proposal page check the
+sentence "Adds carol to this gate as a Member." and click **Approve with your
+key**; approve. After "Proposal applied.", in the **Enrollment invite**
+section click **Create enrollment invite**, click **Copy** on the one-time
+link (it is shown once, expires in 15 minutes, and cannot be shown again;
+keep it off any shared screen), then click **Dismiss**.
+
+**Do (Carol, in the second browser profile):** Open the copied link. The page
+is headed **Join acme**; click **Continue with GitHub**, pick `carol` on the
+ghfake page, click **Create key** and approve with that profile's passkey or
+security key. On the **Key enrolled** page click **Sign in with your new
+key**, then on the **Sign in** page click **Sign in with your key** and
+approve.
+
+**You should see:** Carol's profile shows "Key enrolled" and "**carol** now
+has a key for this gate.", then the **Sign in** page, and after signing in
+the signed-in user is `carol`. In Alice's **People** list, carol's row
+becomes **Active**, with **Can release** "No" and an **Allow to release**
+button. The terminal prints `Step 10 complete: carol has a key, but she is
+not on the release list.`
+
+**Say:** "Adding a teammate is one signed change and a one-time invite link.
+Carol creates her own key; nobody shares a key."
+
+### Step 11: allow Carol to release, and she releases PR #4
+
+**Do (Alice):** In **People**, on carol's row, click **Allow to release**.
+On the proposal page click **Approve with your key** and approve.
+
+**Do (Carol, in her profile):** Open **Pull requests**, tab **Needs release**,
+and open **Deploy every night** (storefront #4). Click **Review and release**,
+then **Sign release with your key** and approve.
+
+**You should see:** Alice's People list shows carol under **Can release** as
+"Yes" and the terminal prints `Step 10 complete: carol can release.` When PR
+#4 opens it is **Held** by `ci-workflow-edits` on
+`.github/workflows/deploy.yml`; the terminal waits with `Waiting for carol to
+release PR #4 in the browser`. In Carol's profile, signing shows "Release
+complete: 1 of 1 people approved this exact action." The terminal prints
+`Step 11 complete: PR #4 was released by carol and merged; main is now
+<sha>.`, then closes with `Demo steps 1 to 11 are complete: PR #1 was released
+and merged; PR #2 is approved; PR #3 is held by first-check; PR #4 was
+released and merged.` and `Step 12: open Audit to read the whole log in
+words.`
+
+Note: allowing Carol is a change to the rules, so open pull requests are
+checked again under the new rules. That is expected.
+
+**Say:** "Carol used her own key, and the merge happened only after her
+signed release. The gate recorded who released it."
+
+### Step 12: read the log and check posture
+
+**Do:** Open **Audit**. Click **Load older** until the button is gone, so the
+whole log is on screen. Then open **Posture**.
+
+**You should see:** Audit shows the whole log in words, including a row
+naming carol and `storefront #4`. At the top, the status line says "The gate
+checked every one against the hash chain." Posture shows `acme/storefront`
+with "The check is required on GitHub and pinned to this App." and no
+problems listed.
+
+**Say:** "Every step above is in a tamper-evident log, and anyone can verify
+it from the database with `mc audit verify`. Posture says GitHub enforces the
+gate on this repo."
+
+## Add a second person (steps 10 and 11 on their own)
+
+You can show this part separately, after Alice's key is enrolled and the
+starter rules are signed:
+
+1. In Alice's profile open **People**, click **Add person**, enter a GitHub
+   login (`carol` in this playground), choose **Member** and **Review and
+   sign**. Sign the proposal with Alice's key.
+2. On the applied proposal page click **Create enrollment invite**, copy the
+   one-time URL and click **Dismiss**. It works once for 15 minutes.
+3. In a second browser profile open the link, click **Continue with GitHub**,
+   pick that GitHub user on the ghfake page and click **Create key**. Approve
+   with that profile's passkey or security key. The page says "Key enrolled";
+   click **Sign in with your new key**, then on the **Sign in** page click
+   **Sign in with your key** and approve.
+4. Back in Alice's profile, on the **People** row click **Allow to release**
+   and sign the rules change with Alice's key. The person's **Can release**
+   column changes from "No" to "Yes".
+5. The second person can now release a held pull request from **Pull
+   requests** → **Needs release** with their own key. In the playground, once
+   Carol can release, `mc play` opens PR #4 "Deploy every night" for her to
+   release in step 11.
+
+Every key, approval and release is still real in this flow. Only the GitHub
+and AI model stand-ins are the same as above.
+
+## Encore: require two people
+
+Do this after Carol is allowed to release and before she releases PR #4:
+
+1. In Alice's profile open **Policy** and click **Edit policy**.
+2. Under **Release rules**, change **Required people** to `2`.
+3. Click **Create policy change proposal**, then on the proposal page click
+   **Approve with your key** and approve. Because the starter rules have no
+   change delay, the new rules apply at once.
+4. In Carol's profile, open PR #4 and click **Review and release**, then
+   **Sign release with your key**. The page says "Approval recorded — waiting
+   for 1 more people." and the quorum reads "1 / 2 people approved · not yet
+   satisfied".
+5. In Alice's profile, open PR #4, click **Review and release** (this opens
+   the same request) and click **Sign release with your key**. The page says
+   "Release complete: 2 of 2 people approved this exact action." and `mc play`
+   merges PR #4.
+
+While the two-person release is waiting for the second signature, the
+terminal's waiting line still names only Carol, even after she has signed.
+Look at the browser quorum to see who is still needed.
+
+## Stop, resume and reset
+
+- **Stop and keep state:** press Ctrl-C in the terminal, or run `mc dev stop
+  --name play`. The stack stops and keeps the database, ghfake repos, keys and
+  logs.
+- **Resume:** run `./bin/mc play` again (or `make play`). It continues from
+  the saved stage, prints a concise status and then follows the gate's event
+  log. If a key already exists it prints no new setup link; open the App
+  address and sign in with your key.
+- **Reset:** stop the stack first, then run `./bin/mc play --fresh`. It
+  removes the previous playground and starts clean with a new setup code and
+  link. `--fresh` refuses a running stack.
+- **Delete everything:** `mc dev stop --name play --remove` deletes
+  `.mc/play/`.
+- **Another name:** `./bin/mc play --name NAME` uses its own directory and
+  state; names follow the `mc dev` rules and may not start with `test-`.
+- **`--no-seed`:** starts only the stack and setup link for debugging. The
+  GitHub user picker has no personas, so it is not the click-through demo.
+
+## If something goes wrong
+
+- **The setup code expired, or the page says "That code isn't valid."**
+  Press Ctrl-C and run `./bin/mc play` again. It issues a new setup code and
+  link. (The page's own hint mentions `mc init keys`, which is the server
+  command for a real install.)
+- **The page says "This gate is already set up."** A key already exists.
+  Open the App address and click **Sign in with your key**; or reset with
+  `./bin/mc play --fresh` after stopping.
+- **Wrong GitHub account on the ghfake page.** Use `alice` for the setup link
+  and `carol` for Carol's invite link. A setup code works only for its named
+  login.
+- **"This key type isn't accepted."** The gate accepts ES256 discoverable
+  credentials with user verification. Try another passkey, a security key, or
+  the Chromium virtual authenticator.
+- **You need another answer from the model step.** PR #3's finding comes from
+  the local script at `.mc/play/play-model-script.json`. This is a scripted
+  demo, not a live model.
+- **Carol's invite link expired.** In **People**, click **New invite link**
+  on carol's row, sign the proposed change, and copy the new link from the
+  applied proposal page.
+- **A step seems stuck.** Check the terminal: `mc play` moves on when the gate
+  records the matching event and prints `Step N complete`. Make sure you are
+  looking at **Pull requests** → **Needs release**, not another list. The
+  terminal's numbered "Next steps" block does not follow the 12 demo steps.
+- **`UI is not built; run make play (or make build)`.** Build the UI and
+  binary with `make play` (or `make build`).
+- **An older playground fails to start or shows a Posture problem.** A
+  playground from an earlier development build has an old world or ruleset.
+  Stop it and run `./bin/mc play --fresh`.
+- **No hardware key on the machine.** Use Chromium's virtual authenticator as
+  described in the README section "Try it: `mc play`", and keep DevTools open
+  for the whole demo.
+
+## Limits
+
+These are the known limits at this release. They do not break the 12 steps,
+but say them plainly if someone asks.
+
+- **It never runs against real GitHub.** There is no supported deployment,
+  and the services listen on loopback only.
+- **Services need a plaintext age key file to unlock at start.** They cannot
+  unlock from a TPM yet, and no command creates the AI worker's secrets file.
+- **Only `.github/workflows` is protected by default.** Rules for CODEOWNERS,
+  lockfiles and deploy config, the bot and sole-approver rules, and a minimum
+  wait before release are described in the product design but not built.
+- **Wildcards in protected paths match literally.** A pattern like `deploy/*`
+  protects only a path with that exact name.
+- **Who pushed comes from commit identities, which can be forged.** Pull
+  requests that share a commit do not share the list of people who can't
+  release. Pull requests from forks stay unreleasable under the default rule.
+- **After a rule or base change, GitHub can show the old pass until the
+  re-check finishes.**
+- **People are identified by their GitHub username, not by account number.**
+- **You can lock every admin out.** Lost keys cannot be recovered on a real
+  install; in `mc play`, reset with `--fresh`.
+- **People can't be removed, roles can't be changed, and an open invite
+  can't be cancelled.** Revoke the person's keys instead; an open invite
+  works until it is used or expires.
+- **There are no Slack or email alerts yet,** except a mirror-lag webhook for
+  the optional event-log mirror.
+- **Closed pull requests stay in "Needs release".** The gate doesn't record
+  when a pull request is closed.
+- **A release that is no longer honoured can still show "Released" while
+  GitHub holds the PR.** A new push, base change or policy change clears it.
+- **The GitHub check has no link back to the gate.** On a real install, a
+  developer sees the failed check with no click-through yet.
+- **The policy editor is one long form** with raw ids and seconds. Keyboard,
+  phone-width, light/dark and empty-state checks have not been done on every
+  screen, and some screen wording can be wrong or late.
+- **`mc play` is Linux only.** One run lasts at most 24 hours; after that,
+  run `./bin/mc play` again and it resumes.
+- **With two people required, the waiting line in the terminal for PR #4
+  names only Carol.** Watch the browser for the second signature.
+- **AI checks are not a guarantee.** Two open-weight models held all 12 seeded
+  cases in recorded runs; the AI check in this demo is scripted and shows the
+  production prompt and finding mechanism, not a live model's judgment.

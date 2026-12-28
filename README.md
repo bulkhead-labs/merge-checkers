@@ -5,9 +5,28 @@ pass. Rules, signals and LLM checks on models you pick judge every PR; a PR
 they hold is released only with passkeys or hardware keys, in the gate, never
 in GitHub. Self-hosted, with your own models.
 
-**Status:** pre-v0.1, private. v0.1 is the complete product running locally on
-the fake GitHub; it does not gate real repositories yet. Real GitHub,
-deployment and open-sourcing are planned for v0.2.
+**Status:** v0.1, private; it runs locally only. v0.1 is the complete product
+running locally on the fake GitHub; it does not gate real repositories yet.
+Real GitHub, deployment and open-sourcing are planned for v0.2.
+
+![A held pull request with its release panel and the reason it is held](docs/images/held-pull-request.png)
+
+![The release confirmation page before signing with a key](docs/images/release-signing.png)
+
+![The AI check's finding on the added line in a login pull request](docs/images/ai-finding.png)
+
+## Quick start
+
+From a Linux checkout with Go, system `git` 2.40 or newer and Node 26.15.1 /
+npm (as in `.nvmrc`; needed once to build the UI):
+
+```sh
+make play
+```
+
+The 12-step demo guide is [`docs/demo.md`](docs/demo.md). Changes are in
+[`CHANGELOG.md`](CHANGELOG.md), with
+[v0.1.0 release notes](docs/release-notes/v0.1.0.md).
 
 - [`docs/product.md`](docs/product.md): what it does and why
 - [`docs/design/README.md`](docs/design/README.md): how it is built, and progress
@@ -226,19 +245,19 @@ What it seeds through the real product paths:
   carol signing the release of `storefront #4`, and Posture shows no problem
   for `acme/storefront`.
 
-The journey (demo steps 1 to 12): open the setup link and confirm the org acme;
-enroll with a real passkey; on Setup connect `storefront` and sign the starter
-rules; open My keys, Pull requests and Holds while you wait, and the Pull
-requests and Holds tabs fill in live with PR #1 (held) and PR #2 (approved)
-without a reload; the terminal shows GitHub refusing to merge PR #1; open Holds
-and PR detail for PR #1, start the release and sign it, and the terminal shows
-`mc play` merging PR #1; Overview -> Needs you shows the AI review check
-change, which you review and sign; PR #3 stays in Holds held by the AI check,
-with its finding on the line that skips the password check, and is not
-released; in People add carol and sign, enroll her in a second browser profile
-with a key, restart if you like (mc play resumes from the saved stage), then
-Allow to release; PR #4 is held, Carol releases it from Holds, and `mc play`
-merges it; open Audit for the whole log in words and Posture for no problem.
+The 12-step walkthrough, with what to do, what you should see and what to say
+at each step, is in [`docs/demo.md`](docs/demo.md). In short: open the setup
+link and enroll a real passkey; on Setup connect `storefront` and sign the
+starter rules; watch Pull requests and Needs release fill in live with PR #1
+(held) and PR #2 (approved) without a reload; open Holds and the PR detail for
+PR #1, start the release and sign it; review the AI review check change under
+Overview -> Needs you; see PR #3 held by the AI check with its finding on the
+line that skips the password check, and leave it unreleased; in People add
+carol, sign, invite her and enroll her in a second browser profile with a
+key, then Allow to release; PR #4 is held, Carol releases it from Needs
+release, and `mc play` merges it; open My keys, Audit for the whole log in
+words and Posture for no problem.
+
 Progress lines appear in the terminal as events are recorded, and `mc play`
 stays running until Ctrl-C. `mc play` prints an `ssh -N -L` command for showing
 the playground from another computer (same port on both sides,
