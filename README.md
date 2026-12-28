@@ -36,10 +36,11 @@ make check
 
 Open PRs as drafts and push freely while local `make check` and `make build`
 pass: draft pushes do not run CI. Mark a PR ready (`gh pr ready`) once it is
-final to trigger one full CI run on that head; merge only when the `check` and
-`e2e` runs on that head have conclusion `success`. Both run on every ready PR,
-and `e2e` passes without a browser when no listed path is touched. A skipped
-draft run never reports `check` and is not green.
+final to trigger one full CI run on that head; GitHub's `main` ruleset requires
+both `check` and `e2e`, so merge only when the `check` and `e2e` runs on that
+head have conclusion `success`. Both run on every ready PR, and `e2e` passes
+without a browser when no listed path is touched. A skipped draft run never
+reports `check` or `e2e` and is not green.
 
 `make web` builds the Vite app and copies it into `internal/webui/assets/`.
 `make check` includes `web-check`, which checks the committed openapi-typescript
