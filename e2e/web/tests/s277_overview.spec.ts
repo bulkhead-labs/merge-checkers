@@ -161,19 +161,42 @@ test("S-259-11g Overview on the real stack", async ({ browser }) => {
         await page.unroute(prsMatches, failPRs);
       }
       await page.getByTestId("overview-refresh-button").click();
-      await expect(page.getByTestId("overview-needs")).toContainText("Held PR for Overview", {
-        timeout: 15_000,
-      });
+      const needs = page.getByTestId("overview-needs");
+      await expect(needs).not.toContainText("The gate had an error.", { timeout: 15_000 });
+      await expect(needs).toContainText("Held PR for Overview", { timeout: 15_000 });
     });
 
     await test.step("5. createRuleset then Refresh: 5 of 5, one closed line, Healthy", async () => {
       await createRuleset();
-      await page.getByTestId("overview-refresh-button").click();
       const setup = page.getByTestId("overview-setup");
-      await expect(setup).toContainText("5 of 5 done", { timeout: 20_000 });
       const details = setup.locator("details.overview-setup");
-      expect(await details.evaluate((element) => (element as HTMLDetailsElement).open)).toBe(false);
+      const refreshButton = page.getByTestId("overview-refresh-button");
+      // Refresh runs doctor again, and Setup opens with "Checking GitHub…"
+      // while it runs. Hold that answer so the in-progress state cannot pass
+      // for the settled one, then release it and check Setup settles closed
+      // at 5 of 5 with Healthy.
+      const doctorMatch = (url: URL) => url.pathname === "/v1/doctor";
+      let holding = true;
+      let releaseDoctors: () => void = () => undefined;
+      const doctorsReleased = new Promise<void>((resolve) => {
+        releaseDoctors = resolve;
+      });
+      const holdDoctor = async (route: Route) => {
+        if (holding) {
+          await doctorsReleased;
+        }
+        await route.continue();
+      };
+      await page.route(doctorMatch, holdDoctor);
+      await refreshButton.click();
+      await expect(details).toHaveJSProperty("open", true, { timeout: 20_000 });
+      await expect(setup).toContainText("Checking GitHub…", { timeout: 20_000 });
+      holding = false;
+      releaseDoctors();
+      await expect(details).toHaveJSProperty("open", false, { timeout: 20_000 });
+      await expect(details.locator("summary")).toContainText("5 of 5 done");
       await expect(page.getByTestId("overview-health")).toContainText("Healthy");
+      await expect(refreshButton).toBeEnabled({ timeout: 20_000 });
       await expectOverviewFitsAtBothWidths(page, "all healthy overview");
     });
 
@@ -204,11 +227,12 @@ test("S-259-11g Overview on the real stack", async ({ browser }) => {
       const signInButton = page.getByTestId("sign-in-button");
       await expect(signInButton).toBeVisible({ timeout: 15_000 });
       await signIn(alice, "alice");
-      expect(new URL(page.url()).pathname).toBe("/");
+      await expect.poll(() => new URL(page.url()).pathname, { timeout: 15_000 }).toBe("/");
       await expect(page.getByTestId("overview")).toBeVisible({ timeout: 15_000 });
-      expect(
-        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-      ).toBe(true);
+      await expectScreenFits(page, {
+        screen: "overview after sign-in",
+        loaded: page.getByTestId("overview"),
+      });
     });
   } finally {
     await alice.close();
