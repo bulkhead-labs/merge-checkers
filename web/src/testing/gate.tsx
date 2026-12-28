@@ -67,6 +67,8 @@ export class FakeGate {
   prompts: Array<{ digest: string; touchKey(): Promise<void>; cancel(): Promise<void> }> = [];
   /** Makes /people wait in `pending` like any other request. */
   holdPeople = false;
+  /** Makes /events wait in `pending` instead of answering at once. */
+  holdEvents = false;
   private root: Root | null = null;
   private container: MiniElement;
   private seq = 5;
@@ -92,7 +94,11 @@ export class FakeGate {
           "Content-Type": status < 400 ? "application/json" : "application/problem+json",
         },
       });
-    if (path in EMPTY_ANSWERS && !(this.holdPeople && path === "/people")) {
+    if (
+      path in EMPTY_ANSWERS &&
+      !(this.holdPeople && path === "/people") &&
+      !(this.holdEvents && path === "/events")
+    ) {
       return Promise.resolve(respond(EMPTY_ANSWERS[path]));
     }
     return new Promise((resolve, reject) => {
@@ -124,6 +130,7 @@ export class FakeGate {
   };
 
   private readonly webauthn = {
+    signIn: () => Promise.resolve({ signed: "sign-in" } as unknown as WebAuthnAssertion),
     freshAssertion: ({ digest }: { digest: string }) =>
       new Promise<WebAuthnAssertion>((resolve, reject) => {
         const settle = (finish: () => void) =>
@@ -139,9 +146,10 @@ export class FakeGate {
       }),
   } as unknown as WebAuthnClient;
 
-  async open(path: string): Promise<void> {
+  async open(path: string, options: { session?: Session | null } = {}): Promise<void> {
     miniWindow.open(path);
     const storage: StorageLike = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined };
+    const session = options.session === undefined ? SESSION : options.session;
     this.root = createRoot(this.container as unknown as Element);
     await act(async () => {
       this.root!.render(
@@ -149,7 +157,7 @@ export class FakeGate {
           client={new ApiClient({ fetch: this.fetch as typeof fetch })}
           webauthn={this.webauthn}
           storage={storage}
-          initialSession={SESSION}
+          initialSession={session}
         />,
       );
       await flush();
@@ -190,6 +198,16 @@ export class FakeGate {
 
   waiting(path: string, method = "GET"): PendingRequest[] {
     return this.pending.filter((request) => request.path === path && request.method === method);
+  }
+
+  /** Ends the page's feed with a server error code, as an unhealthy chain does. */
+  async feedError(code: string): Promise<void> {
+    await act(async () => {
+      for (const source of PageEventSource.open) {
+        source.emit("error", { data: JSON.stringify({ code }) });
+      }
+      await flush();
+    });
   }
 
   /** Sends one live event and waits out the feed's 250 ms pace (fake timers). */

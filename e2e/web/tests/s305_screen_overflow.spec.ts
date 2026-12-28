@@ -27,10 +27,13 @@ const VIEWPORTS = [
   { name: "390x844", width: 390, height: 844 },
 ] as const;
 
-// Every signed-in route kind in web/src/routes.ts has a row here, naming the
-// screen test id the sweep waits for. A new protected route or screen fails
-// the guard at the end of this spec until it is added.
+// Every route kind that renders a signed-in screen in web/src/routes.ts has a
+// row here, naming the screen test id the sweep waits for. `/` (home) renders
+// Overview for a signed-in reader, outside the protected-route list. A new
+// protected route or screen fails the guard at the end of this spec until it
+// is added.
 const SWEEP: Record<string, { screen: string }> = {
+  home: { screen: "overview" },
   setup: { screen: "setup" },
   people: { screen: "people" },
   keys: { screen: "keys" },
@@ -489,6 +492,22 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
           }
         };
 
+        // Overview: Not enforcing yet, a held PR and pending changes in Needs
+        // you, and recent activity.
+        await page.goto(appOrigin() + "/", { waitUntil: "domcontentloaded" });
+        await expect(page.getByTestId("overview")).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByTestId("overview-setup")).toContainText(
+          /Not enforcing yet|The check is required on GitHub/,
+          { timeout: 20_000 },
+        );
+        await expect(page.getByTestId("overview-needs")).toContainText(`#${pr2.pr}`, {
+          timeout: 15_000,
+        });
+        await expect(
+          page.getByTestId("overview-activity").locator(".activity-row").first(),
+        ).toBeVisible({ timeout: 15_000 });
+        await fits("overview", page.getByTestId("overview"), "home");
+
         // S-305-2: the signed release at 1280x720 is the first check, so
         // undoing the f7c5d5c panel fix fails here naming .table-wrap.
         await page.goto(appOrigin() + releasePath, {
@@ -765,19 +784,26 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
         (match) => match[1]!,
       );
       expect(kinds.length).toBeGreaterThan(0);
+      // `/` (home) renders Overview for a signed-in reader, outside the
+      // protected-route list.
+      expect(routesSrc, "home route kind exists").toContain('{ kind: "home" }');
+      const signedInKinds = [...kinds, "home"];
 
-      for (const kind of kinds) {
+      for (const kind of signedInKinds) {
         expect(
           SWEEP[kind],
-          `protected route "${kind}" has a row in the S-305 sweep table`,
+          `signed-in route "${kind}" has a row in the S-305 sweep table`,
         ).toBeDefined();
-        const expected = kind === "pr" ? "pr-detail" : kind;
+        const expected =
+          kind === "pr" ? "pr-detail" : kind === "home" ? "overview" : kind;
         expect(SWEEP[kind]?.screen, `route "${kind}" checks its screen`).toBe(
           expected,
         );
       }
       for (const kind of Object.keys(SWEEP)) {
-        expect(kinds, `sweep row "${kind}" is a protected route`).toContain(kind);
+        expect(signedInKinds, `sweep row "${kind}" is a signed-in route`).toContain(
+          kind,
+        );
       }
       const expectedSweeps = Object.keys(SWEEP).flatMap((kind) =>
         VIEWPORTS.map((vp) => `${vp.name}:${kind}`),

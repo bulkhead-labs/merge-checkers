@@ -625,11 +625,22 @@ export interface HoldsPageResult {
 }
 
 /** Loads one page of pull requests that need a release, newest first. */
-export async function loadHoldsPage(client: ApiClient, cursor?: string): Promise<HoldsPageResult> {
+export async function loadHoldsPage(
+  client: ApiClient,
+  cursor?: string,
+  limit?: number,
+): Promise<HoldsPageResult> {
   try {
-    const page = await client.get("/prs", {
-      query: cursor ? { status: "needs_release", cursor } : { status: "needs_release" },
-    });
+    const query: { status: "needs_release"; cursor?: string; limit?: number } = {
+      status: "needs_release",
+    };
+    if (cursor) {
+      query.cursor = cursor;
+    }
+    if (limit !== undefined) {
+      query.limit = limit;
+    }
+    const page = await client.get("/prs", { query });
     return { items: page.items, nextCursor: page.next_cursor ?? null };
   } catch (error) {
     throw toFlowError(error, "Could not load pull requests that need a release.");
@@ -717,13 +728,26 @@ export interface PolicyProposalsPageResult {
   nextCursor: string | null;
 }
 
-/** Loads one page of proposals, newest first. */
+export type ProposalStatusFilter = "pending" | "approved" | "applied" | "expired" | "superseded";
+
+/** Loads one page of proposals, newest first, optionally filtered by status. */
 export async function loadPolicyProposals(
   client: ApiClient,
   cursor?: string,
+  options: { status?: ProposalStatusFilter; limit?: number } = {},
 ): Promise<PolicyProposalsPageResult> {
   try {
-    const page = await client.get("/proposals", cursor ? { query: { cursor } } : undefined);
+    const query: { cursor?: string; status?: ProposalStatusFilter; limit?: number } = {};
+    if (cursor) {
+      query.cursor = cursor;
+    }
+    if (options.status) {
+      query.status = options.status;
+    }
+    if (options.limit !== undefined) {
+      query.limit = options.limit;
+    }
+    const page = await client.get("/proposals", Object.keys(query).length > 0 ? { query } : undefined);
     return { items: page.items, nextCursor: page.next_cursor ?? null };
   } catch (error) {
     throw toFlowError(error, "Could not load policy proposals.");

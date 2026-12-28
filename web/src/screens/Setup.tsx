@@ -32,30 +32,15 @@ import {
 } from "../policy/setup";
 import { describePolicySubmitFailure, submitPolicyChange } from "./PolicyEdit";
 import {
-  evaluateEnforceDoctor,
   evaluateRepoDoctor,
   findingsForRepo,
-  type EnforceDoctorState,
   type RepoDoctorResult,
 } from "../setup/doctor";
+import { SETUP_COPY, checkEnforce, isGithubDown, type EnforceState } from "../setup/enforce";
 import { firstGatedRepo, gatedRepoList, isAdminSession, setupSteps } from "../setup/steps";
 import { proposalPath, resolveApproveUrl } from "../routes";
 import { screenTestId, TEST_IDS } from "../testids";
 
-export const SETUP_COPY = {
-  repoNotReadable: "We can't find that repo, or the App isn't installed on it.",
-  couldntCheck: "Couldn't check",
-  githubDown: "GitHub didn't answer. Try again.",
-  notEnforcing: "Not enforcing yet: holds warn but don't block",
-  stale: "The rules changed while you were here. Check them again.",
-  readOnly: "Only admins can connect a repo and sign the starter rules. Ask an admin to finish setup.",
-  cannotEnforce: "This repository can't be enforced with this GitHub plan.",
-  done: "The check is required on GitHub and pinned to this App.",
-  notPinned:
-    "Not enforcing yet: the check is required but not pinned to this App, so a pass from somewhere else can count",
-  noSummary:
-    "No plain summary is available for you here. The approval page shows the exact changes.",
-} as const;
 
 export type PolicyState =
   | { kind: "loading" }
@@ -70,12 +55,6 @@ export type RepoCheckState =
   | { kind: "unavailable"; message: string }
   | { kind: "done"; repo: string; result: RepoDoctorResult };
 
-export type EnforceState =
-  | { kind: "idle" }
-  | { kind: "checking" }
-  | { kind: "error"; message: string }
-  | { kind: "done"; state: EnforceDoctorState };
-
 export interface SetupPageProps {
   client: ApiClient;
   session: Session;
@@ -83,13 +62,6 @@ export interface SetupPageProps {
   navigate: (path: string) => void;
   onRepoListedChange?: (hasRepo: boolean) => void;
   now?: () => number;
-}
-
-function isGithubDown(error: unknown): boolean {
-  if (error instanceof FlowError) {
-    return error.status === undefined || error.status === 0 || error.status >= 500;
-  }
-  return true;
 }
 
 /**
@@ -656,21 +628,12 @@ export function SetupPage({
   const [enforce, setEnforce] = useState<EnforceState>({ kind: "idle" });
   const repoCheckSeq = useRef(0);
 
-  const checkEnforce = useCallback(
+  const runEnforce = useCallback(
     async (repo: string) => {
       setEnforce({ kind: "checking" });
-      try {
-        const report = await runDoctorFlow(client, repo);
-        setEnforce({ kind: "done", state: evaluateEnforceDoctor(report, repo) });
-      } catch (error) {
-        if (error instanceof FlowError && error.status === 401) {
-          onUnauthorized();
-          return;
-        }
-        setEnforce({
-          kind: "error",
-          message: isGithubDown(error) ? SETUP_COPY.githubDown : errorMessage(error),
-        });
+      const next = await checkEnforce(client, repo, { onUnauthorized });
+      if (next) {
+        setEnforce(next);
       }
     },
     [client, onUnauthorized],
@@ -716,7 +679,7 @@ export function SetupPage({
       const repo = firstGatedRepo(view.policy);
       onRepoListedChange?.(repo !== null);
       if (repo) {
-        await checkEnforce(repo);
+        await runEnforce(repo);
       }
       await loadOpenChange(view);
     } catch (error) {
@@ -726,7 +689,7 @@ export function SetupPage({
       }
       setPolicyState({ kind: "error", message: errorMessage(error) });
     }
-  }, [checkEnforce, client, loadOpenChange, onRepoListedChange, onUnauthorized]);
+  }, [client, loadOpenChange, onRepoListedChange, onUnauthorized, runEnforce]);
 
   useEffect(() => {
     void load();
@@ -830,7 +793,7 @@ export function SetupPage({
           navigate(openChangePath);
         }
       }}
-      onCheckEnforce={(repo) => void checkEnforce(repo)}
+      onCheckEnforce={(repo) => void runEnforce(repo)}
     />
   );
 }

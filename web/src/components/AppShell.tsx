@@ -103,7 +103,15 @@ export function AppShell({
         </div>
         {session && showMenu ? (
           <nav className="app-nav" aria-label="Primary" data-testid={TEST_IDS.appNav}>
-            {/* The Overview link arrives with its screen (#277). */}
+            <Link
+              to="/"
+              className="nav-link"
+              current={isActivePath(currentPath, "/")}
+              disabled={navigationLocked}
+              title={lockTitle}
+            >
+              Overview
+            </Link>
             <Link
               to="/holds"
               className="nav-link"

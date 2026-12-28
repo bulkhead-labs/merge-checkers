@@ -127,8 +127,10 @@ describe("S-59-1 app shell and public/protected routing", () => {
     expect(proposal).not.toContain("not-built");
   });
 
-  it("shows the Pull requests, Policy, Posture and Audit navigation links and redirects home to /holds", () => {
+  it("shows the Overview, Pull requests, Policy, Posture and Audit navigation links and renders Overview at home", () => {
     const html = renderToStaticMarkup(<App initialPath="/keys" initialSession={session} />);
+    expect(html).toContain('href="/"');
+    expect(html).toContain(">Overview<");
     expect(html).toContain('href="/holds"');
     expect(html).toContain("Pull requests");
     expect(html).not.toContain("All PRs");
@@ -139,10 +141,13 @@ describe("S-59-1 app shell and public/protected routing", () => {
     expect(html).toContain("Posture");
     expect(html).toContain('href="/audit"');
     expect(html).toContain("Audit");
+    expect(html.indexOf('href="/"')).toBeLessThan(html.indexOf('href="/holds"'));
     expect(html.indexOf('href="/posture"')).toBeLessThan(html.indexOf('href="/audit"'));
     expect(html.indexOf('href="/audit"')).toBeLessThan(html.indexOf('href="/keys"'));
     const home = renderToStaticMarkup(<App initialPath="/" initialSession={session} />);
-    expect(home).toContain("Redirecting…");
+    expect(home).not.toContain("Redirecting…");
+    expect(home).toContain('data-testid="overview-loading"');
+    expect(home).not.toContain('data-testid="overview"');
   });
 
   it("renders the protected PRs route and gates it behind sign-in", () => {
@@ -214,7 +219,8 @@ describe("S-59-1 app shell and public/protected routing", () => {
     expect(homeRouteKind("error", false, true)).toBe("session-error");
     expect(homeRouteKind("ready", false, true)).toBe("create-organization");
     expect(homeRouteKind("ready", false, false)).toBe("sign-in");
-    expect(homeRouteKind("ready", true, false)).toBe("redirecting");
+    expect(homeRouteKind("ready", true, false)).toBe("overview");
+    expect(homeRouteKind("ready", true, false, true)).toBe("sign-in");
     expect(homeRouteKind("loading", true, false)).toBe("redirecting");
   });
 

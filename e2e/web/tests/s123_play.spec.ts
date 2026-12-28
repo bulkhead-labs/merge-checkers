@@ -187,6 +187,17 @@ test("S-123-3 mc play click-through with real UI and virtual authenticator", asy
       loaded: page.getByTestId("pr-detail"),
     });
     await screenshot(page, "07-login-pr-held.png");
+
+    // Overview: the finished AI check shows in Gate health.
+    await page.goto(appOrigin() + "/", { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("overview")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("overview-health")).toContainText("Last AI check finished", {
+      timeout: 15_000,
+    });
+    await expectScreenFits(page, {
+      screen: "overview",
+      loaded: page.getByTestId("overview"),
+    });
   } finally {
     await alice.close();
   }

@@ -34,6 +34,8 @@ import { AuditScreen } from "./screens/Audit";
 import { CreateOrganizationPage } from "./screens/CreateOrganization";
 import { HoldsScreen } from "./screens/Holds";
 import { KeysScreen } from "./screens/Keys";
+import { OverviewScreen } from "./screens/Overview";
+import { initialOverviewReads, type OverviewReads } from "./lib/useOverview";
 import { PeopleScreen } from "./screens/People";
 import { PolicyEditScreen } from "./screens/PolicyEdit";
 import { PolicyScreen } from "./screens/Policy";
@@ -214,7 +216,7 @@ describe("S-304-2 source guard: screen ids only once loaded", () => {
   it("hides a screen id until loaded", () => {
     expect(screenTestId(TEST_IDS.holds, false)).toBeUndefined();
     expect(screenTestId(TEST_IDS.holds, true)).toBe(TEST_IDS.holds);
-    for (const key of ["holds", "prs", "keys", "people", "policy", "policyEdit", "posture", "audit", "prDetail", "releaseRequest", "proposal", "setup", "createOrg"] as const) {
+    for (const key of ["holds", "prs", "keys", "people", "policy", "policyEdit", "posture", "audit", "prDetail", "releaseRequest", "proposal", "setup", "createOrg", "overview"] as const) {
       expect(screenTestId(TEST_IDS[key], false), key).toBeUndefined();
       expect(screenTestId(TEST_IDS[key], true), key).toBe(TEST_IDS[key]);
     }
@@ -644,6 +646,34 @@ describe("S-304-1 a screen id appears only once its data is shown", () => {
         />,
       ),
       renderToStaticMarkup(<SetupScreen {...setupProps({ policyState: { kind: "empty" } })} />),
+    );
+    const overviewFailed: OverviewReads = {
+      ...initialOverviewReads(),
+      held: { data: undefined, error: "The gate is down.", settled: true },
+      changes: { data: undefined, error: "The gate is down.", settled: true },
+      policy: { data: undefined, error: "The gate is down.", settled: true },
+      people: { data: undefined, error: "The gate is down.", settled: true },
+      keys: { data: undefined, error: "The gate is down.", settled: true },
+      events: { data: undefined, error: "The gate is down.", settled: true },
+    };
+    const overviewLoaded: OverviewReads = {
+      ...initialOverviewReads(),
+      held: { data: { items: [], nextCursor: null }, error: null, settled: true },
+      changes: { data: { items: [], nextCursor: null }, error: null, settled: true },
+      policy: { data: null, error: null, settled: true },
+      people: { data: [ALICE_PERSON], error: null, settled: true },
+      keys: { data: [], error: null, settled: true },
+      events: { data: { events: [], head: 0 }, error: null, settled: true },
+    };
+    expectScreenStates(
+      "overview",
+      renderToStaticMarkup(
+        <OverviewScreen session={SESSION} reads={initialOverviewReads()} />,
+      ),
+      renderToStaticMarkup(
+        <OverviewScreen session={SESSION} reads={overviewFailed} />,
+      ),
+      renderToStaticMarkup(<OverviewScreen session={SESSION} reads={overviewLoaded} />),
     );
   });
 
