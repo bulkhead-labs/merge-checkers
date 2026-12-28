@@ -44,8 +44,9 @@ checks, and opens the PR from the template **as a draft** (`gh pr create
 Draft PR pushes do not run CI: push freely while local `make check` and
 `make build` pass. Before a reviewer starts, run `make pr-ready PR=<n>` on the
 exact head: it checks the working tree, head and base conflict, rejects a
-negated closing keyword, runs `make check`, `make build` and the path-filtered
-`make e2e`, and prints the block to paste into the PR description. For every
+negated closing keyword, runs `make check`, `make build` and `make e2e` when a
+changed path matches the e2e list, and prints the block to paste into the PR
+description. For every
 watched doc or screen file whose lines are added or removed, the PR description
 needs a `Claims checked` row with what the text now claims and the `path:line`,
 Go test name or quoted web test title that shows it (a deleted file or
@@ -102,9 +103,11 @@ and the same with `e2e-draft-skipped` / `e2e`), which GitHub does not evaluate
 for a skipped job: a draft run reports some other name and never `check` or
 `e2e`, and only a real non-draft run, a push to `main` or a manual run reports
 `check` or `e2e`. The `main` ruleset requires the `check` job, so a draft head
-has no successful `check` and stays blocked; merge only when the
-`check` run (and `e2e`, where its path filter matches) on the exact head has
-conclusion `success`, never a skipped, missing, pending, cancelled or red run.
+has no successful `check` and stays blocked; merge only when the `check` and
+`e2e` runs on the exact head have conclusion `success`, never a skipped,
+missing, pending, cancelled or red run. Both run on every ready PR, and `e2e`
+passes without a browser when no listed path is touched (pushes to `main` stay
+path-filtered).
 A PR labelled `needs-abdul` waits for Abdul. The branch is deleted on merge.
 Afterwards, close the issue if the PR didn't, and update the status tables in
 `docs/design/` if the PR didn't.

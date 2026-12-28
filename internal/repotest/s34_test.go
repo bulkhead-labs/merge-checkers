@@ -267,7 +267,7 @@ func TestS_34_4_NoExtraJobsMatrixOrSchedule(t *testing.T) {
 		t.Fatalf("read .github/workflows: %v", err)
 	}
 	if len(names) != 3 || names[0] != "ci.yml" || names[1] != "e2e.yml" || names[2] != "mirror-e2e.yml" {
-		t.Errorf(".github/workflows = %v, want ci.yml, path-filtered PR/main e2e.yml and optional manual-only mirror-e2e.yml", names)
+		t.Errorf(".github/workflows = %v, want ci.yml, e2e.yml and optional manual-only mirror-e2e.yml", names)
 	}
 }
 

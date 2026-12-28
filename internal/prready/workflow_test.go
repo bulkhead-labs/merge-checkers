@@ -12,13 +12,11 @@ const testE2EYAML = `name: e2e
 on:
   pull_request:
     branches: [main]
-    paths:
-      - 'web/**'
-      - 'Makefile'
   push:
     branches: [main]
     paths:
-      - 'docs/**'
+      - 'web/**'
+      - 'Makefile'
 `
 
 func TestS_278_4_ParsePathFilterRealWorkflow(t *testing.T) {
@@ -47,13 +45,13 @@ func TestS_278_4_ParsePathFilterRealWorkflow(t *testing.T) {
 	}
 }
 
-func TestS_278_4_ParsePathFilterUsesPullRequestPaths(t *testing.T) {
+func TestS_278_4_ParsePathFilterUsesPushPaths(t *testing.T) {
 	patterns, err := ParsePathFilter([]byte(testE2EYAML))
 	if err != nil {
 		t.Fatalf("ParsePathFilter: %v", err)
 	}
 	if len(patterns) != 2 || patterns[0] != "web/**" || patterns[1] != "Makefile" {
-		t.Fatalf("ParsePathFilter = %v, want pull_request paths [web/** Makefile]", patterns)
+		t.Fatalf("ParsePathFilter = %v, want push paths [web/** Makefile]", patterns)
 	}
 }
 
@@ -66,11 +64,11 @@ func TestS_278_4_ParsePathFilterErrors(t *testing.T) {
 		{"invalid yaml", "on: [\n", "parse workflow"},
 		{"not mapping", "- a\n- b\n", "not a mapping"},
 		{"missing on", "name: e2e\n", "missing on trigger"},
-		{"missing pull_request", "on:\n  push:\n    paths: ['a']\n", "missing on.pull_request"},
-		{"missing paths", "on:\n  pull_request:\n    branches: [main]\n", "missing on.pull_request.paths"},
-		{"paths not list", "on:\n  pull_request:\n    paths: 'web/**'\n", "not a list"},
-		{"empty paths", "on:\n  pull_request:\n    paths: []\n", "empty"},
-		{"non-string path", "on:\n  pull_request:\n    paths: [1]\n", "not a string"},
+		{"missing push", "on:\n  pull_request:\n    branches: [main]\n", "missing on.push"},
+		{"missing paths", "on:\n  push:\n    branches: [main]\n", "missing on.push.paths"},
+		{"paths not list", "on:\n  push:\n    paths: 'web/**'\n", "not a list"},
+		{"empty paths", "on:\n  push:\n    paths: []\n", "empty"},
+		{"non-string path", "on:\n  push:\n    paths: [1]\n", "not a string"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := ParsePathFilter([]byte(tc.yaml))
@@ -128,7 +126,7 @@ func TestS_278_4_ParsePathFilterRejectsUnsupportedPatterns(t *testing.T) {
 		"",
 	} {
 		t.Run(pattern, func(t *testing.T) {
-			yaml := "on:\n  pull_request:\n    paths:\n      - '" + strings.ReplaceAll(pattern, "'", "''") + "'\n"
+			yaml := "on:\n  push:\n    paths:\n      - '" + strings.ReplaceAll(pattern, "'", "''") + "'\n"
 			_, err := ParsePathFilter([]byte(yaml))
 			if err == nil {
 				t.Fatalf("ParsePathFilter accepted unsupported pattern %q", pattern)

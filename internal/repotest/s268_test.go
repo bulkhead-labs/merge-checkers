@@ -47,10 +47,10 @@ func TestS_268_1_DraftPRsRunCIOnlyWhenReady(t *testing.T) {
 	}
 
 	e2ePR := stringMap(t, stringMap(t, e2e["on"], "e2e.on")["pull_request"], "e2e.on.pull_request")
-	if paths, ok := e2ePR["paths"]; !ok {
-		t.Error("e2e pull_request trigger lost its path filter")
-	} else if got := stringList(t, paths, "e2e.on.pull_request.paths"); len(got) == 0 {
-		t.Error("e2e pull_request path filter is empty")
+	for _, forbidden := range []string{"paths", "paths-ignore"} {
+		if _, ok := e2ePR[forbidden]; ok {
+			t.Errorf("e2e pull_request trigger must not have %s: every ready PR reports e2e (#284)", forbidden)
+		}
 	}
 }
 
@@ -97,8 +97,8 @@ func TestS_268_4_SkippedDraftRunIsNotGreenCheck(t *testing.T) {
 	requireDraftSafeJobName(t, e2eJob, "e2e.jobs.e2e", workflowE2EJobName, workflowDraftE2ESkippedName, "e2e")
 
 	// Nothing may treat a skipped draft run as green: the docs say a skipped
-	// run is not green and that merge needs a real successful `check` (and
-	// `e2e` where it applies) on the exact head.
+	// run is not green and that merge needs a real successful `check` and
+	// `e2e` on the exact head.
 	agents := strings.ToLower(strings.Join(strings.Fields(readRepoFile(t, "AGENTS.md")), " "))
 	for _, want := range []string{
 		"check-draft-skipped",
