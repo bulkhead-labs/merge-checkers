@@ -3,7 +3,7 @@ package prready
 import "fmt"
 
 // E2ESkipReason is printed and put in the paste block when no changed path
-// matches the e2e workflow's on.pull_request.paths list.
+// matches the e2e workflow's on.push.paths list.
 const E2ESkipReason = "no changed path matches .github/workflows/e2e.yml paths"
 
 // FormatBlock renders the short block to paste into the PR description. It is

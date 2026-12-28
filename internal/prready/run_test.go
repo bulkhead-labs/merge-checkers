@@ -673,7 +673,7 @@ func TestS_278_4_ScriptedE2EDecision(t *testing.T) {
 	t.Run("unsupported pattern fails before checks", func(t *testing.T) {
 		f := newFixture(t)
 		sha := f.commitFiles(map[string]string{
-			".github/workflows/e2e.yml": "name: e2e\non:\n  pull_request:\n    paths:\n      - 'web/[ab].tsx'\n",
+			".github/workflows/e2e.yml": "name: e2e\non:\n  push:\n    paths:\n      - 'web/[ab].tsx'\n",
 		}, "Break pattern")
 		f.setGH(f.defaultView(sha))
 		stdout, stderr, err := f.run(nil)
