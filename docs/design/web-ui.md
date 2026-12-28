@@ -283,12 +283,18 @@ fails `make e2e` until it is swept at both widths.
   there is no link. `release.recorded` says
   "<login> signed a release of storefront #2" (one event per signature, never
   "released"), with the login from the assertion's `credential_id` in
-  `listKeys`; `proposal.created` says "<login> proposed a rules change" with
-  a link; `policy.version` "New rules took effect"; person and credential
-  events say "carol was added", "carol linked GitHub", "carol created a key",
-  "A key of carol was revoked"; `credential.counter_regression` is amber; API
-  token events say issued or revoked; every other event type is left out.
-  Payloads are read field by field with type checks, a missing field uses a
+  `listKeys`; `proposal.created` says "<login> proposed <what>" with a link,
+  where `<what>` comes from the signed action: "a rules change", "adding
+  carol as a Member" (or "an Admin"), "letting carol add a key" or "revoking
+  a key of carol"; without a proposer it says "A change was proposed: <what>"
+  (or "A change was proposed" when nothing is known), and a missing or
+  unknown action falls back to "a change"; `policy.version` "New rules took
+  effect"; person and credential events say "carol was added", "carol linked
+  GitHub", "carol created a key", "A key of carol was revoked";
+  `credential.counter_regression` is amber; API token events say issued or
+  revoked; every other event type is left out. Payloads are read field by
+  field with type checks, repos and logins are checked against the existing
+  patterns before they enter a sentence, a missing or malformed field uses a
   general sentence, and every string is a React text node. No rows reads "No
   activity yet." at head 0, otherwise "Nothing to show from the last 100
   events."; an empty line shows only when the events read has no error, so a
@@ -733,32 +739,70 @@ returns)
   and the checks using each model. Loading, no-policy (404) empty and escaped
   error states are included with stable `posture*` testids. All policy, model
   and doctor strings render as React text nodes only (no data-built links).
-- **Audit screen:** the protected `/audit` UI screen shows
-  the event log read-only using the verified `GET /v1/events` JSON page form (SSE and stream slots are not used). It adds an `Audit` nav link and `loadEventsPage` in
-  `web/src/auth/flows.ts`. It probes `after=0&limit=1` for the head, loads the
-  newest page `after=max(head-100,0)&limit=100` newest first, pages older with
-  `limit=min(100, firstSeq-1)` and `after=firstSeq-1-limit` prepended deduped,
-  checks for new events with `after=lastSeq&limit=100` appended deduped and
-  updates the head, and offers manual Refresh that replaces the rows with the
-  newest page (so more than 100 new events cannot leave an unfillable gap)
-  with no auto SSE tail or timers; buttons are disabled while busy. Rows show
-  seq, at, type, actor, subject, writer, short hash with full hash/prev_hash
-  in a collapsed details and payload in a native collapsed `<details>` as
-  bounded pretty-printed plain-text `<pre>` (8 KiB UTF-8 byte cap plus
-  "truncated for display" marker, never splitting a character). The chain
-  indicator is honest: "Full log loaded; every row verified against the hash
-  chain (head #H)" only when every loaded row has a finite seq and the rows
-  are contiguous 1..head; otherwise it reports the loaded count and
-  contiguity ("loaded rows are contiguous seq X–Y; N of head #H loaded" or
-  "loaded rows are not contiguous; N rows loaded of head #H") plus
-  "full-log verification: mc audit verify"; an empty log says nothing to
-  verify, and a `chain_invalid` problem shows an explicit failure
-  indicator/banner and never appends bad rows. Loading, empty, error and 401
-  states are handled; all event fields and payloads render as React text
-  nodes only (no data-built links). Stable testids are
-  `audit`, `audit-loading`, `audit-table`, `audit-chain-status`,
-  `audit-refresh-button`, `audit-load-older-button`, `audit-load-newer-button`
-  and `audit-empty`.
+- **Audit screen:** the protected `/audit` UI screen shows the event log in
+  plain words, read-only, using the verified `GET /v1/events` JSON page form
+  (SSE and stream slots are not used). It adds an `Audit` nav link and
+  `loadEventsPage` in `web/src/auth/flows.ts`. It probes `after=0&limit=1`
+  for the head, loads the newest page `after=max(head-100,0)&limit=100`, pages
+  older with `limit=min(100, firstSeq-1)` and `after=firstSeq-1-limit`
+  prepended deduped, checks for new events with `after=lastSeq&limit=100`
+  appended deduped and updates the head, and offers manual Refresh that
+  replaces the rows with the newest page (so more than 100 new events cannot
+  leave an unfillable gap) with no auto SSE tail or timers. While busy, the
+  buttons carry `aria-disabled` and ignore clicks instead of `disabled`, so
+  focus is not lost; when Load older reaches event 1 and disappears, focus
+  moves to a "That's the start of the log." line in its place. The screen is
+  a list (`audit-table` stays on the list element), not an eight-column table:
+  each row (`audit-row`) shows the event time, `#seq`, its sentence and a
+  closed Raw JSON section, in three columns above 720 px and one column at 720
+  px or less. Every event type the gate records has a sentence: the 11
+  Overview types share `web/src/lib/activity.ts` wording and the other 17 live
+  in `web/src/lib/auditwords.ts`, from an explicit `switch` whose default is
+  the unknown row. A sentence contains only checked repos, logins, check ids
+  (`^[a-z0-9][a-z0-9-]{0,62}$`), addresses, numbers and fixed words; never a
+  branch name, file path, PR title, model name, error text or token owner; a
+  missing or malformed field falls back to a general sentence and hostile
+  text never enters a sentence. Audit rows have no links (they ignore the
+  link `activity.ts` returns for Overview). The PR name (`app #1`) comes from
+  a loaded `decision.opened`, `pr.snapshot` / `pr.input` and release actions
+  carry their own checked repo and number, and proposal wording comes from
+  the matching loaded `proposal.created` action (otherwise "a change"); words
+  are worked out from all loaded rows on every render, so rows that straddle
+  a page gain their PR or change name when the older page arrives. An unknown
+  type is never guessed: its row (`audit-unknown-event`) says "This page
+  doesn't know this event type:" with its name as text in `<code>` and its
+  Raw JSON. Raw JSON (`audit-raw-json`) is the whole event as the API
+  returned it, including the hashes, in a native collapsed `<details>` whose
+  summary has visually hidden text so its name is "Raw JSON of event 150";
+  it is pretty-printed plain-text `<pre>` (React text nodes only) showing the
+  first 8 KiB of UTF-8 bytes with a "truncated for display" marker that never
+  splits a character, and a Show all button for the full text. Hidden and
+  direction-changing characters are written as `\uXXXX` escapes, one per
+  UTF-16 unit, so the raw JSON stays valid and parses back to the same value.
+  Names for sentences come from `loadPeople` and `loadKeys` through
+  `activityContext`, loaded beside the page on load and on Refresh; they
+  never delay or fail it, and without them the general sentences show. The
+  chain status keeps its three kinds, its test id and `role="status"`
+  (`alert` for a failure): "This is the whole log: 150 events. The gate
+  checked every one against the hash chain." only when every loaded row has a
+  finite seq and the rows are contiguous 1..head; "Showing events 51 to 150
+  of 150. The gate checked these against the hash chain. To check the whole
+  log, run mc audit verify." for contiguous rows otherwise; and a gap says
+  that some events between these aren't shown and never gives a range; an
+  empty log says nothing to verify. Errors use `overviewErrorMessage` plus a
+  next step naming the button that failed (Refresh, Load older or Check for
+  new events); a 403 says "Your role can't see this. Ask an Admin."; an empty
+  log says "Nothing has been recorded yet. Choose Refresh after a pull
+  request or a change arrives."; a `chain_invalid` problem shows an explicit
+  failure alert saying the gate's event log failed its check, not to release
+  anything until an admin has looked at it, that the requested events aren't
+  shown, and to run `mc audit verify`, and never appends bad rows; rows
+  already loaded stay. Loading, empty, error and 401 states are handled (a
+  401 signs out), and all event fields and payloads render as React text
+  nodes only (no data-built links). Stable testids are `audit`,
+  `audit-loading`, `audit-table`, `audit-row`, `audit-raw-json`,
+  `audit-unknown-event`, `audit-chain-status`, `audit-refresh-button`,
+  `audit-load-older-button`, `audit-load-newer-button` and `audit-empty`.
 - **Invites and key revocation:** on `/proposals/{proposal_id}`, an applied `key.enroll` or
   `person.add` proposal with signed `first_key: true` shows "Create enrollment invite" when status is
   `applied` and shows "Includes first key: yes, one invite link" while pending; the invite help text says the link works once and expires in 15 minutes and that an already-used/expired link needs a new `key.enroll` approval. Clicking calls `createEnrollInvite`
@@ -960,7 +1004,7 @@ When a page can't load:
 
 - Removing people and changing roles (#236), and a server check that refuses to
   revoke a key the gate can't do without (#198).
-- Grouped policy editor sections, Audit in words and the accessibility pass (#307).
+- Grouped policy editor sections and the accessibility pass on the other screens (#325).
 - Host doctor findings and jurisdiction facts on the Posture screen, and Posture checks of branches other than the default one (#127).
 - Showing price, limits and capability of added or removed models in the policy diff (#254).
 - A link from the GitHub check to the gate (#266).
