@@ -10,8 +10,8 @@ Read this file first, then [`docs/product.md`](docs/product.md),
 Merge Checkers is Exit Checkers for code: a required GitHub check that only
 the team's own gate can pass. Rules, signals and LLM checks on models the team
 picks judge every PR; a PR they hold is released only with passkeys or
-hardware keys, in the gate, never in GitHub. Self-hosted first, open source at
-launch. The repo is private and pre-v0.1.
+hardware keys, in the gate, never in GitHub. Self-hosted first, open source
+in v0.2. The repo is private and pre-v0.1.
 
 The maintainer is Abdul (GitHub `abdulrabbani00`).
 

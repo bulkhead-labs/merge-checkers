@@ -26,7 +26,7 @@ var (
 )
 
 var designAreaHeadings = []string{"## Goal", "## How it works today", "## Not built yet"}
-var designIndexHeadings = []string{"## Overall goal", "## Areas", "## Milestones for v0.1", "## How to write an area file"}
+var designIndexHeadings = []string{"## Overall goal", "## Areas", "## Milestones", "## How to write an area file"}
 
 // designHistoryProblems applies R2 (no dates, built-in notes, PR numbers,
 // counts or names of people outside inline code) and the dated-row rule.
@@ -65,7 +65,7 @@ func designIndexProblems(text string) []string {
 		headings = append(headings, "## "+strings.TrimSpace(m[1]))
 	}
 	if len(headings) != len(designIndexHeadings) {
-		problems = append(problems, "level-2 headings = "+strings.Join(headings, ", ")+", want exactly Overall goal, Areas, Milestones for v0.1 and How to write an area file")
+		problems = append(problems, "level-2 headings = "+strings.Join(headings, ", ")+", want exactly Overall goal, Areas, Milestones and How to write an area file")
 	} else {
 		for i, want := range designIndexHeadings {
 			if headings[i] != want {
@@ -160,7 +160,7 @@ func TestS_269_3_AreaFilesStateGoalTodayAndNotBuilt(t *testing.T) {
 			t.Errorf("bad example %q passed; it must fail", bad.name)
 		}
 	}
-	goodIndex := "# Merge Checkers: technical design\n\n## Overall goal\n\nOne goal.\n\n## Areas\n\nText.\n\n## Milestones for v0.1\n\nText.\n\n## How to write an area file\n\nText.\n"
+	goodIndex := "# Merge Checkers: technical design\n\n## Overall goal\n\nOne goal.\n\n## Areas\n\nText.\n\n## Milestones\n\nText.\n\n## How to write an area file\n\nText.\n"
 	if problems := designIndexProblems(goodIndex); len(problems) != 0 {
 		t.Fatalf("good index example failed: %v", problems)
 	}

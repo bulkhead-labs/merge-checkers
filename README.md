@@ -5,7 +5,9 @@ pass. Rules, signals and LLM checks on models you pick judge every PR; a PR
 they hold is released only with passkeys or hardware keys, in the gate, never
 in GitHub. Self-hosted, with your own models.
 
-**Status:** pre-v0.1, private. It will be open-sourced at the end of v0.1.
+**Status:** pre-v0.1, private. v0.1 is the complete product running locally on
+the fake GitHub; it does not gate real repositories yet. Real GitHub,
+deployment and open-sourcing are planned for v0.2.
 
 - [`docs/product.md`](docs/product.md): what it does and why
 - [`docs/design/README.md`](docs/design/README.md): how it is built, and progress
