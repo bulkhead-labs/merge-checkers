@@ -246,7 +246,7 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       await expect(page.getByTestId("release-request-changed")).toBeVisible({ timeout: 20_000 });
       await expect(approve).toBeDisabled();
       await expect(page.getByTestId("release-digest")).toHaveText(digest!);
-      await page.unroute(requestURL);
+      await page.unrouteAll({ behavior: "wait" });
       await page.getByRole("button", { name: "Refresh" }).click();
       await expect(approve).toBeEnabled({ timeout: 15_000 });
       await expect(page.getByTestId("release-digest")).toHaveText(digest!);
@@ -461,8 +461,7 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
         await expect(page.getByTestId("pr-verdicts")).toContainText("ci-workflow-edits");
         await expect(page.getByTestId("pr-verdicts")).toContainText(".github/workflows/ci.yml");
       } finally {
-        await page.unroute("**/v1/prs/local/app/2");
-        await page.unroute("**/v1/prs/local/app/2/content");
+        await page.unrouteAll({ behavior: "wait" });
       }
     });
 
@@ -624,6 +623,42 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       expect(parseFloat(copyRing.outlineWidth)).toBeGreaterThanOrEqual(2);
       expect(copyRing.rowOverflowX).not.toBe("hidden");
       expect(copyRing.rowOverflowY).not.toBe("hidden");
+    });
+
+    await test.step("S-350-1 removing a route waits for an in-flight handler and answers it once", async () => {
+      const probePath = "/__s350_route_probe";
+      let started = false;
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let answered = 0;
+      await page.route(`**${probePath}`, async (route) => {
+        started = true;
+        await gate;
+        answered += 1;
+        await route.fulfill({ status: 200, contentType: "text/plain", body: "probe-ok" });
+      });
+      try {
+        const probe = page.evaluate(
+          (path) =>
+            fetch(path).then(async (response) => ({
+              status: response.status,
+              body: await response.text(),
+            })),
+          probePath,
+        );
+        await expect.poll(() => started, { timeout: 15_000 }).toBe(true);
+        const unrouting = page.unrouteAll({ behavior: "wait" });
+        release();
+        await unrouting;
+        const result = await probe;
+        expect(answered).toBe(1);
+        expect(result).toEqual({ status: 200, body: "probe-ok" });
+      } finally {
+        release();
+        await page.unrouteAll({ behavior: "wait" });
+      }
     });
   } finally {
     await alice.close();
