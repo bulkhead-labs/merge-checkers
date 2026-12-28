@@ -329,8 +329,8 @@ repo public instead is the person's own choice, and it can't be undone.
 | Holds | Every held or pending PR that needs a release, newest first; released PRs leave it; release history with who and why and merge freeze (v0.2) |
 | Release confirmation | Exact signed action fields, digest, display text, quorum, approvals; sign with a fresh assertion |
 | Proposal approval | What changes in plain language (loosening and new-destination callouts, full old and new prompts, rule fields, class weights and shortened values, including newly added checks, and full old/new policies whenever rule changes or any omitted change need them), the plain starter summary only for an exact starter change signed by its one approver, then the exact signed action fields, digest, display text, quorum, approvals and delay; sign with a fresh assertion. The diff informs and never blocks approval; nothing waits by default |
-| Policy | Checks, prompts, models, weights, change classes, clocks; edits become key-approved proposals |
-| Posture | What is gated and what isn't, which vendors each check runs on, drift |
+| Policy | Plain-words summary first (held, needs a person or counts for each check from the engine's weights and thresholds, the release list and initiator rules, and the repo scope; a warning instead when the rules can't be put in plain words), then checks, prompts, models, weights, change classes, clocks; edits become key-approved proposals |
+| Posture | One card per connected repo from doctor (default branch only): whether GitHub enforces the gate, problems with evidence and fix, settings that couldn't be checked, passing settings, `mc enforce` while not enforcing, checked time and Check again, and what the page doesn't check; then what is gated and what isn't, which vendors each check runs on, thresholds, class paths, release rules and models |
 | Audit | The event log, with its hash chain checked |
 
 The UI follows the operating system's light/dark setting, uses the Bulkhead

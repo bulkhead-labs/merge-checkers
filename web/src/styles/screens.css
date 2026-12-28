@@ -1371,3 +1371,47 @@ fieldset.check-card.nested {
 .overview-screen .stepper {
   margin: 0 0 4px;
 }
+
+.policy-summary-line {
+  margin: 0.4rem 0;
+  overflow-wrap: anywhere;
+}
+.policy-summary .callout {
+  margin: 0.5rem 0;
+}
+.posture-repos {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+}
+.posture-repo-card {
+  margin: 0;
+  min-width: 0;
+}
+.posture-repo-card code,
+.posture-not-checked code {
+  overflow-wrap: anywhere;
+}
+.posture-rows {
+  list-style: none;
+  padding-left: 0;
+  margin: 0.75rem 0;
+}
+.posture-row + .posture-row {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-divider);
+}
+.posture-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.posture-row-evidence {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.posture-not-checked {
+  margin-top: 1.25rem;
+}

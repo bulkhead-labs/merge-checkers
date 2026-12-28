@@ -6,28 +6,28 @@ import type {
   PolicyModelEndpoint,
   PolicyView,
 } from "../api/client";
-import { errorMessage, FlowError, loadPolicy } from "../auth/flows";
+import { FlowError, loadPolicy } from "../auth/flows";
+import { Button } from "../components/Button";
+import { Callout } from "../components/Callout";
+import { Card } from "../components/Card";
+import { CopyField } from "../components/CopyField";
+import { Details } from "../components/Details";
 import { FieldList } from "../components/FieldList";
+import { Link } from "../components/Link";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { StatusBadge } from "../components/StatusBadge";
 import { TextBlock } from "../components/TextBlock";
+import { formatWhen } from "../lib/keystate";
+import { overviewErrorMessage, ROLE_CANNOT_SEE, type DoctorRead } from "../lib/overview";
+import { endpointHost } from "../policy/summary";
+import { repoPosture, type PostureRow } from "../setup/doctor";
+import { SETUP_COPY } from "../setup/enforce";
+import { gatedRepoList } from "../setup/steps";
+import { useRepoDoctors } from "../setup/useRepoDoctors";
 import { screenTestId, TEST_IDS } from "../testids";
 import { formatClassWeights, POLICY_CLASSES } from "./Policy";
 
-export const UNPARSEABLE_ENDPOINT_HOST = "Unparseable base URL";
-
-/** Parses only the host (and non-default port) from a model base URL. */
-export function endpointHost(baseUrl: string): string {
-  try {
-    const url = new URL(baseUrl);
-    if (url.protocol !== "http:" && url.protocol !== "https:") {
-      return UNPARSEABLE_ENDPOINT_HOST;
-    }
-    return url.host || UNPARSEABLE_ENDPOINT_HOST;
-  } catch {
-    return UNPARSEABLE_ENDPOINT_HOST;
-  }
-}
+export { endpointHost, UNPARSEABLE_ENDPOINT_HOST } from "../policy/summary";
 
 function rawNumber(value: number | undefined): string {
   return value === undefined ? "Not set" : String(value);
@@ -155,7 +155,200 @@ function ModelCard({
   );
 }
 
-function LoadedPosture({ view }: { view: PolicyView }) {
+function PostureFindingRow({ row }: { row: PostureRow }) {
+  const finding = row.finding;
+  return (
+    <li className="posture-row">
+      <div className="posture-row-head">
+        <StatusBadge
+          status={row.status === "problem" ? "error" : "unknown"}
+          label={row.status === "problem" ? "Problem" : "Couldn't check"}
+        />
+        <strong>{row.label}</strong>
+      </div>
+      {finding?.evidence ? <p className="posture-row-evidence">{finding.evidence}</p> : null}
+      {finding?.fix ? <p className="hint">Fix: {finding.fix}</p> : null}
+      {finding?.person_only ? <p className="hint">Only a person can fix this.</p> : null}
+    </li>
+  );
+}
+
+function PostureRepoCard({
+  repo,
+  state,
+  onCheck,
+}: {
+  repo: string;
+  state: DoctorRead;
+  onCheck?: (repo: string) => void;
+}) {
+  const title = <span className="mono break-all">{repo}</span>;
+  const checkButton = (label: string, disabled = false) => (
+    <div className="enroll-actions">
+      <Button
+        variant="secondary"
+        data-testid={TEST_IDS.postureRepoCheckButton}
+        onClick={() => onCheck?.(repo)}
+        disabled={disabled}
+      >
+        {label}
+      </Button>
+    </div>
+  );
+  if (state.kind === "idle" || state.kind === "checking") {
+    return (
+      <Card className="posture-repo-card" testId={TEST_IDS.postureRepo} title={title}>
+        <div data-testid={TEST_IDS.postureRepoStatus}>
+          <p className="status-text" role={state.kind === "checking" ? "status" : undefined}>
+            {state.kind === "checking"
+              ? "Checking GitHub…"
+              : "Not checked yet. This page checks the first 10 repos by itself."}
+          </p>
+        </div>
+        {state.kind === "checking" ? checkButton("Checking…", true) : checkButton("Check now")}
+      </Card>
+    );
+  }
+  if (state.kind === "error") {
+    const forbidden = state.forbidden === true || state.message === ROLE_CANNOT_SEE;
+    return (
+      <Card className="posture-repo-card" testId={TEST_IDS.postureRepo} title={title}>
+        <div data-testid={TEST_IDS.postureRepoStatus}>
+          <Callout tone="warning">
+            {forbidden ? "Your role can't see this. Ask an Admin." : SETUP_COPY.couldntCheck}
+          </Callout>
+        </div>
+        {forbidden ? null : (
+          <>
+            <ProblemBanner message={state.message} />
+            <p className="hint">
+              Choose Check again. If it keeps failing, check that the gate and its signer are
+              running.
+            </p>
+            {checkButton("Check again")}
+          </>
+        )}
+      </Card>
+    );
+  }
+  const posture = repoPosture(state.report, repo);
+  const checkedAt = formatWhen(new Date(state.checkedAt).toISOString());
+  const owner = repo.includes("/") ? (repo.split("/")[0] ?? repo) : repo;
+  const calloutTone = posture.tone === "good" ? "good" : posture.tone === "bad" ? "bad" : "warning";
+  const passingSummary =
+    posture.okCount === 1 ? "1 setting is OK" : `${posture.okCount} settings are OK`;
+  return (
+    <Card className="posture-repo-card" testId={TEST_IDS.postureRepo} title={title}>
+      <div data-testid={TEST_IDS.postureRepoStatus}>
+        <Callout tone={calloutTone}>{posture.headline}</Callout>
+      </div>
+      <p className="hint">Checked {checkedAt}.</p>
+      {posture.branch ? (
+        <p className="hint">
+          Only the default branch, <code>{posture.branch}</code>, was checked.
+        </p>
+      ) : null}
+      {posture.problems.length > 0 ? (
+        <ul className="plain-list posture-rows">
+          {posture.problems.map((row, index) => (
+            <PostureFindingRow key={`problem-${row.id}-${index}`} row={row} />
+          ))}
+        </ul>
+      ) : null}
+      {posture.couldntCheck.length > 0 ? (
+        <ul className="plain-list posture-rows">
+          {posture.couldntCheck.map((row, index) => (
+            <PostureFindingRow key={`couldnt-${row.id}-${index}`} row={row} />
+          ))}
+        </ul>
+      ) : null}
+      {posture.passing.length > 0 ? (
+        <Details summary={passingSummary}>
+          <ul className="plain-list">
+            {posture.passing.map((row) => (
+              <li key={row.id}>{row.label}</li>
+            ))}
+          </ul>
+        </Details>
+      ) : null}
+      {posture.enforce.kind === "not-enforcing" || posture.enforce.kind === "not-pinned" ? (
+        <>
+          <CopyField
+            label="Command to run on the server"
+            value={`mc enforce --org ${owner} ${repo}`}
+          />
+          <p className="hint">
+            Run this on the server. It only prints <code>gh api</code> commands, which a GitHub
+            admin then runs.
+          </p>
+        </>
+      ) : null}
+      {checkButton("Check again")}
+    </Card>
+  );
+}
+
+function EnforceSection({
+  view,
+  doctorStates,
+  onCheckRepo,
+}: {
+  view: PolicyView;
+  doctorStates: Record<string, DoctorRead>;
+  onCheckRepo?: (repo: string) => void;
+}) {
+  const repos = gatedRepoList(view.policy);
+  return (
+    <section
+      className="detail-section posture-enforce"
+      data-testid={TEST_IDS.postureDriftStatus}
+      aria-labelledby="posture-enforce-title"
+    >
+      <h3 id="posture-enforce-title">Does GitHub enforce the gate?</h3>
+      {repos.length === 0 ? (
+        <div className="empty-state">
+          No repos are connected, so there is nothing to check on GitHub.{" "}
+          <Link to="/setup">Open Setup</Link>
+        </div>
+      ) : (
+        <div className="posture-repos">
+          {repos.map((repo) => (
+            <PostureRepoCard
+              key={repo}
+              repo={repo}
+              state={doctorStates[repo] ?? { kind: "idle" }}
+              onCheck={onCheckRepo}
+            />
+          ))}
+        </div>
+      )}
+      <div className="posture-not-checked">
+        <h4>What this page doesn&apos;t check</h4>
+        <ul className="plain-list">
+          <li>
+            Branches other than the default one. Run{" "}
+            <code>mc doctor --org ORG --repo OWNER/REPO --branch NAME</code> for those.
+          </li>
+          <li>
+            The event-log mirror. <code>mc doctor --host</code> checks it from the server.
+          </li>
+          <li>Deploy keys, other Apps with write access, and org owners.</li>
+          <li>Where models run and what rules they meet. The policy has no field for that.</li>
+        </ul>
+      </div>
+    </section>
+  );
+}
+
+function LoadedPosture({
+  view,
+  doctorStates,
+  onCheckRepo,
+}: {
+  view: PolicyView;
+  doctorStates: Record<string, DoctorRead>;
+  onCheckRepo?: (repo: string) => void;
+}) {
   const policy = view.policy;
   const repos = policy.repos ?? [];
   const checks = policy.checks ?? [];
@@ -172,6 +365,8 @@ function LoadedPosture({ view }: { view: PolicyView }) {
 
   return (
     <>
+      <EnforceSection view={view} doctorStates={doctorStates} onCheckRepo={onCheckRepo} />
+
       <div data-testid={TEST_IDS.posturePolicyVersion}>
         <FieldList
           fields={[
@@ -347,32 +542,6 @@ function LoadedPosture({ view }: { view: PolicyView }) {
         )}
       </section>
 
-      <section
-        className="detail-section"
-        data-testid={TEST_IDS.postureDriftStatus}
-        aria-labelledby="posture-unavailable-title"
-      >
-        <h3 id="posture-unavailable-title">Not available yet</h3>
-        <p className="hint">
-          These posture checks are unavailable and not yet implemented (follow-up #127). None of
-          them is reported as OK here.
-        </p>
-        <ul className="plain-list">
-          <li>
-            <strong>Drift:</strong> Unavailable — not yet implemented (follow-up #127). Installed
-            GitHub protections are not compared with this policy.
-          </li>
-          <li>
-            <strong>Doctor host findings:</strong> Unavailable — not yet implemented (follow-up
-            #127). The CLI command mc doctor --host is not shown here.
-          </li>
-          <li>
-            <strong>Jurisdiction / compliance provider checks:</strong> Unavailable — not yet
-            implemented (follow-up #127). The policy has no jurisdiction or compliance-provider
-            field, and no such checks run.
-          </li>
-        </ul>
-      </section>
     </>
   );
 }
@@ -385,10 +554,17 @@ export type PostureViewState =
 
 export interface PostureScreenProps {
   view: PostureViewState;
+  doctorStates?: Record<string, DoctorRead>;
   onRefresh?: () => void;
+  onCheckRepo?: (repo: string) => void;
 }
 
-export function PostureScreen({ view, onRefresh }: PostureScreenProps) {
+export function PostureScreen({
+  view,
+  doctorStates = {},
+  onRefresh,
+  onCheckRepo,
+}: PostureScreenProps) {
   return (
     <section
       className="screen posture-screen"
@@ -399,8 +575,8 @@ export function PostureScreen({ view, onRefresh }: PostureScreenProps) {
         <div>
           <h2 id="posture-title">Posture</h2>
           <p>
-            What the current verified policy gates, which checks run on which models and vendors,
-            and which posture areas are not available yet.
+            Whether GitHub enforces the gate on each connected repo, what the current verified
+            policy gates, and which checks run on which models and vendors.
           </p>
         </div>
         {onRefresh ? (
@@ -421,14 +597,25 @@ export function PostureScreen({ view, onRefresh }: PostureScreenProps) {
           Loading posture…
         </p>
       ) : null}
-      {view.kind === "error" ? <ProblemBanner message={view.message} /> : null}
+      {view.kind === "error" ? (
+        <>
+          <ProblemBanner message={view.message} />
+          <p className="hint">Choose Refresh to try again.</p>
+        </>
+      ) : null}
       {view.kind === "empty" ? (
         <div className="empty-state" data-testid={TEST_IDS.postureEmpty}>
           No policy version has been recorded yet for this organization, so there is no posture to
-          show.
+          show. <Link to="/setup">Open Setup</Link> to see what&apos;s left to do.
         </div>
       ) : null}
-      {view.kind === "loaded" ? <LoadedPosture view={view.view} /> : null}
+      {view.kind === "loaded" ? (
+        <LoadedPosture
+          view={view.view}
+          doctorStates={doctorStates}
+          onCheckRepo={onCheckRepo}
+        />
+      ) : null}
     </section>
   );
 }
@@ -440,6 +627,7 @@ export interface PosturePageProps {
 
 export function PosturePage({ client, onUnauthorized }: PosturePageProps) {
   const [view, setView] = useState<PostureViewState>({ kind: "loading" });
+  const { states, start, checkRepo } = useRepoDoctors({ client, onUnauthorized });
 
   const load = useCallback(async () => {
     setView({ kind: "loading" });
@@ -451,7 +639,7 @@ export function PosturePage({ client, onUnauthorized }: PosturePageProps) {
         onUnauthorized();
         return;
       }
-      setView({ kind: "error", message: errorMessage(err) });
+      setView({ kind: "error", message: overviewErrorMessage(err) });
     }
   }, [client, onUnauthorized]);
 
@@ -459,5 +647,20 @@ export function PosturePage({ client, onUnauthorized }: PosturePageProps) {
     void load();
   }, [load]);
 
-  return <PostureScreen view={view} onRefresh={() => void load()} />;
+  useEffect(() => {
+    if (view.kind === "loaded") {
+      start(gatedRepoList(view.view.policy));
+    } else {
+      start([]);
+    }
+  }, [view, start]);
+
+  return (
+    <PostureScreen
+      view={view}
+      doctorStates={states}
+      onRefresh={() => void load()}
+      onCheckRepo={(repo) => void checkRepo(repo)}
+    />
+  );
 }

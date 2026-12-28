@@ -1370,12 +1370,15 @@ paths.
   now 30 operations / 30 backed / 0 stubs after #195 PR2 added
   `getProposalPolicy`, #259 V6a added `getSetupStatus` and
   `inspectEnrollInvite`, and #201 PR 2 added `listPeople`.
-- The UI `/posture` view also reads `getPolicy` for policy-derived posture
+- The UI `/posture` view reads `getPolicy` for policy-derived posture
   (gated repositories, checks and model/vendor mapping, thresholds, class
-  paths, raw release/governance values, sorted model cards) and explicitly
-  marks drift, doctor host findings and jurisdiction/compliance provider
-  checks unavailable / not yet implemented (follow-up #127); it adds no API
-  change.
+  paths, raw release/governance values, sorted model cards) and `runDoctor`
+  per connected repo for the "Does GitHub enforce the gate?" cards (default
+  branch only; first 10 repos at most two at a time, the rest on demand),
+  listing branches other than the default, the event-log mirror, deploy keys,
+  other Apps with write access, org owners and where models run under "What
+  this page doesn't check" (host doctor findings and jurisdiction facts
+  remain follow-up #127); it adds no API change.
 
 ### Index and queries
 

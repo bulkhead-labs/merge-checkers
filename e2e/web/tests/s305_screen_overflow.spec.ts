@@ -565,17 +565,14 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
         await expect(page.getByTestId("people-form")).toBeVisible({ timeout: 15_000 });
         await fits("people add form", page.getByTestId("people-form"));
 
-        // My keys: list and the last-key revoke dialog. The hints read the
-        // policy separately, so wait for that read before measuring.
-        const keysPolicy = page.waitForResponse(
-          (response) =>
-            new URL(response.url()).pathname === "/v1/policy" &&
-            response.request().method() === "GET",
-        );
+        // My keys: list and the last-key revoke dialog. The hint says
+        // "Checking the release rules…" until the policy read settles, so
+        // wait for that page text instead of an unbounded network wait.
         await page.goto(appOrigin() + "/keys", { waitUntil: "domcontentloaded" });
         await expect(page.getByTestId("keys-table")).toBeVisible({ timeout: 15_000 });
-        await (await keysPolicy).finished();
-        await expect(page.locator(".keys-screen p.hint").first()).toBeVisible({
+        const keysHint = page.locator(".keys-screen p.hint").first();
+        await expect(keysHint).toBeVisible({ timeout: 15_000 });
+        await expect(keysHint).not.toContainText("Checking the release rules…", {
           timeout: 15_000,
         });
         await fits("keys", page.getByTestId("keys-table"), "keys");
@@ -676,6 +673,12 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
         await expect(page.getByTestId("posture-policy-version")).toBeVisible({
           timeout: 15_000,
         });
+        const postureStatus = page.getByTestId("posture-repo-status").first();
+        await expect(postureStatus).not.toContainText("Checking GitHub…", { timeout: 20_000 });
+        await expect(postureStatus).toContainText(
+          /Not enforcing yet|The check is required on GitHub|Couldn't check/,
+          { timeout: 20_000 },
+        );
         await fits("posture", page.getByTestId("posture"), "posture");
 
         await page.goto(appOrigin() + "/audit", { waitUntil: "domcontentloaded" });

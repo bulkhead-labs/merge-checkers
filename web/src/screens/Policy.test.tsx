@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { PolicyView, ProposalSummary } from "../api/client";
+import { firstInstallPolicy } from "../policy/setup";
 import { TEST_IDS } from "../testids";
 import {
   effectiveClassWeight,
@@ -420,5 +421,164 @@ describe("S-195-10 policy proposals effect column", () => {
     );
     expect(html).toContain("<th scope=\"col\">Effect</th>");
     expect(html).toContain("loosening (egress)");
+  });
+});
+
+describe("S-261-6 Policy summary on screen", () => {
+  const PERSON = "per_" + "4".repeat(32);
+
+  it("shows the summary before the details and keeps every old test id", () => {
+    const policy = firstInstallPolicy(PERSON);
+    policy.repos = ["acme/app"];
+    const view: PolicyView = { policy_hash: POLICY_HASH, policy_seq: 7, policy };
+    const html = renderToStaticMarkup(
+      <PolicyScreen
+        view={{ kind: "loaded", view }}
+        names={{ [PERSON]: "alice" }}
+        proposals={[]}
+        proposalsLoading={false}
+        proposalsLoadingMore={false}
+        proposalsError={null}
+        onRefresh={() => undefined}
+      />,
+    );
+    expect(html).toContain(`data-testid="${TEST_IDS.policySummary}"`);
+    expect(html).toContain("Policy summary");
+    expect(html).toContain("1 person is on the release list: alice.");
+    expect(html.indexOf(`data-testid="${TEST_IDS.policySummary}"`)).toBeLessThan(
+      html.indexOf(`data-testid="${TEST_IDS.policyHash}"`),
+    );
+    expect(html.indexOf(`data-testid="${TEST_IDS.policySummary}"`)).toBeLessThan(
+      html.indexOf(`data-testid="${TEST_IDS.policyChecks}"`),
+    );
+    for (const testId of [
+      TEST_IDS.policy,
+      TEST_IDS.policyHash,
+      TEST_IDS.policySeq,
+      TEST_IDS.policyChecks,
+      TEST_IDS.policyModels,
+      TEST_IDS.policyThresholds,
+      TEST_IDS.policyClassPaths,
+      TEST_IDS.policyRepos,
+      TEST_IDS.policyGovernance,
+      TEST_IDS.policyRelease,
+      TEST_IDS.policyProposals,
+      TEST_IDS.policyEditLink,
+      TEST_IDS.policyRefreshButton,
+    ]) {
+      expect(html, testId).toContain(`data-testid="${testId}"`);
+    }
+
+    const withoutNames = renderToStaticMarkup(
+      <PolicyScreen
+        view={{ kind: "loaded", view }}
+        names={null}
+        proposals={[]}
+        proposalsLoading={false}
+        proposalsLoadingMore={false}
+        proposalsError={null}
+      />,
+    );
+    expect(withoutNames).toContain("1 person is on the release list.");
+    expect(withoutNames).not.toContain("is on the release list: alice.");
+  });
+
+  it("shows the warning callout for a policy it cannot put in plain words", () => {
+    const view = policyView();
+    view.policy.checks[0] = { ...view.policy.checks[0]!, mode: "sometimes" as never };
+    const html = renderToStaticMarkup(
+      <PolicyScreen
+        view={{ kind: "loaded", view }}
+        proposals={[]}
+        proposalsLoading={false}
+        proposalsLoadingMore={false}
+        proposalsError={null}
+      />,
+    );
+    expect(html).toContain(`data-testid="${TEST_IDS.policySummary}"`);
+    expect(html).toContain(
+      "This page can&#x27;t put these rules in plain words. Read the details below.",
+    );
+    expect(html).toContain("Policy summary");
+    expect(html).toContain(`data-testid="${TEST_IDS.policyChecks}"`);
+    expect(html).not.toContain("Releasing a pull request");
+  });
+
+  it("keeps hostile summary text as text and preserves backticks in paths", () => {
+    const hostile = '<script>alert("summary")</script><img src=x onerror=alert(1)>';
+    const policy = firstInstallPolicy(PERSON);
+    policy.repos = ["acme/app"];
+    policy.checks[0] = {
+      id: "ci-workflow-edits",
+      mode: "required",
+      weight: 1,
+      class_weights: null,
+      rule: { type: "protected_paths", classes: ["privileged"] },
+    };
+    policy.class_paths = { privileged: ["a`b/c"] };
+    const view: PolicyView = { policy_hash: POLICY_HASH, policy_seq: 7, policy };
+    const html = renderToStaticMarkup(
+      <PolicyScreen
+        view={{ kind: "loaded", view }}
+        names={{ [PERSON]: hostile }}
+        proposals={[]}
+        proposalsLoading={false}
+        proposalsLoadingMore={false}
+        proposalsError={null}
+      />,
+    );
+    expect(html).not.toContain("<script>alert");
+    expect(html).not.toContain("<img src=x");
+    expect(html).toContain("&lt;script&gt;");
+    expect(html).toContain("&lt;img");
+    expect(html).not.toMatch(/\sstyle=/i);
+    expect(html).toContain("1 person is on the release list: &lt;script&gt;");
+    expect(html).toContain("<code>a`b/c</code>");
+  });
+
+  it("shows the empty, error and proposals states with their next step", () => {
+    const empty = renderToStaticMarkup(<PolicyScreen view={{ kind: "empty" }} />);
+    expect(empty).toContain("No policy version has been recorded for this organization yet.");
+    expect(empty).toContain('href="/setup"');
+    expect(empty).toContain("Open Setup");
+    expect(empty).toContain("to see what&#x27;s left to do.");
+
+    const failed = renderToStaticMarkup(
+      <PolicyScreen
+        view={{ kind: "error", message: "The gate had an error." }}
+        proposals={[]}
+        proposalsLoading={false}
+        proposalsLoadingMore={false}
+        proposalsError={null}
+      />,
+    );
+    expect(failed).toContain("The gate had an error.");
+    expect(failed).toContain("Choose Refresh to try again.");
+    expect(failed).not.toContain(`data-testid="${TEST_IDS.policy}"`);
+
+    const proposalsFailed = renderToStaticMarkup(
+      <PolicyScreen
+        view={{ kind: "loaded", view: policyView() }}
+        proposals={[]}
+        proposalsLoading={false}
+        proposalsLoadingMore={false}
+        proposalsError="The gate had an error."
+      />,
+    );
+    expect(proposalsFailed).toContain("The gate had an error.");
+    expect(proposalsFailed).toContain("Choose Refresh to try again.");
+    expect(proposalsFailed).not.toContain("No proposals recorded yet.");
+
+    const noProposals = renderToStaticMarkup(
+      <PolicyScreen
+        view={{ kind: "loaded", view: policyView() }}
+        proposals={[]}
+        proposalsLoading={false}
+        proposalsLoadingMore={false}
+        proposalsError={null}
+      />,
+    );
+    expect(noProposals).toContain("No proposals recorded yet.");
+    expect(noProposals).toContain("Changes made with Edit policy appear here.");
   });
 });

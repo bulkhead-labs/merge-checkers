@@ -89,6 +89,13 @@
   one-line plain text with no links or HTML from untrusted data, there are no
   timestamps (byte-identical for identical input), and unknown findings are
   shown. `mc doctor --format markdown|json|agent` keeps Markdown as the default; other `--format` values exit 2; the report exits 0 only when every finding is `ok`, 1 otherwise.
+- **Posture screen:** `/posture` runs the org/repo report for each connected
+  repo (default branch only) and shows one card per repo: the `MC-D-001` to
+  `005` and `010` to `014` probes including the org-scope `MC-D-012`, a
+  headline, problem and couldn't-check rows with evidence and fix, passing
+  settings in a closed list, and Check again. A missing or unknown probe is
+  never shown as OK, and branches other than the default are listed under
+  "What this page doesn't check".
 - `mc doctor --host` checks the mirror's configuration, that its endpoint is HTTPS and doesn't resolve to a forbidden address (the `EGRESS` finding), that it can be reached, and its bucket. It does not check any network egress rule.
 
 ### Packages
