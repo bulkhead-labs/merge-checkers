@@ -12,6 +12,7 @@ import {
   preflightUI,
   signIn,
 } from "./support/ui";
+import { expectScreenFits } from "./support/overflow";
 
 test.setTimeout(180_000);
 
@@ -43,6 +44,10 @@ test("S-259-T1 key type refused then same invite accepts a hardware key", async 
       enrollment_delay_seconds: 0,
     });
     await approveProposal(hardware, hardwareOnly);
+    await expectScreenFits(hardware.page, {
+      screen: "applied hardware-only policy",
+      loaded: hardware.page.getByTestId("proposal"),
+    });
 
     const enrollProposal = await createProposal({
       type: "key.enroll",
@@ -50,6 +55,10 @@ test("S-259-T1 key type refused then same invite accepts a hardware key", async 
     });
     await approveProposal(hardware, enrollProposal);
     const inviteURL = await createEnrollmentInvite(hardware, enrollProposal);
+    await expectScreenFits(hardware.page, {
+      screen: "key enroll invite panel",
+      loaded: hardware.page.getByTestId("proposal-invite-panel"),
+    });
 
     // Synced passkey refused; the invite stays usable.
     const syncedPage = passkey.page;

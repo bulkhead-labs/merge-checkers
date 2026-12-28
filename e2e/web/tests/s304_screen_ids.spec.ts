@@ -4,6 +4,7 @@ import type { Page, Route } from "playwright";
 import { createProposal, pushPR } from "./support/control";
 import { setUpGate } from "./support/people";
 import { appOrigin, newHuman } from "./support/ui";
+import { expectScreenFits } from "./support/overflow";
 
 test.setTimeout(170_000);
 
@@ -46,6 +47,10 @@ async function expectHeldThenLoadedThenFailed(
     release();
     await expect(page.getByTestId(screenId)).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId(loadingId)).toHaveCount(0);
+    await expectScreenFits(page, {
+      screen: `${screenId} loaded`,
+      loaded: page.getByTestId(screenId),
+    });
   } finally {
     release();
     await page.unroute(matches, holdHandler);
@@ -131,6 +136,10 @@ test("S-304-1 S-304-3 S-304-4 screen test ids appear only once a screen has load
       await expect(page.getByTestId("holds-table")).toContainText(`#${held.pr}`, {
         timeout: 15_000,
       });
+      await expectScreenFits(page, {
+        screen: "holds",
+        loaded: page.getByTestId("holds"),
+      });
 
       const failHandler = async (route: Route) => {
         await route.fulfill(problem500());
@@ -169,6 +178,10 @@ test("S-304-1 S-304-3 S-304-4 screen test ids appear only once a screen has load
     await test.step("S-304-4 waiting only for the screen id is enough for one-shot reads", async () => {
       await page.goto(appOrigin() + releasePath, { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("release-request")).toBeVisible({ timeout: 15_000 });
+      await expectScreenFits(page, {
+        screen: "release request",
+        loaded: page.getByTestId("release-request"),
+      });
       const releaseRows = await page
         .getByTestId("release-request")
         .locator("table.action-fields tbody tr")
@@ -195,6 +208,10 @@ test("S-304-1 S-304-3 S-304-4 screen test ids appear only once a screen has load
         waitUntil: "domcontentloaded",
       });
       await expect(page.getByTestId("proposal")).toBeVisible({ timeout: 15_000 });
+      await expectScreenFits(page, {
+        screen: "proposal",
+        loaded: page.getByTestId("proposal"),
+      });
       const proposalRows = await page
         .getByTestId("proposal")
         .locator("table.action-fields tbody tr")

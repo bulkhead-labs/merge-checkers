@@ -11,6 +11,7 @@ import {
   takeInviteLink,
 } from "./support/people";
 import { enrollKey, newHuman } from "./support/ui";
+import { expectScreenFits } from "./support/overflow";
 
 test.setTimeout(150_000);
 
@@ -22,7 +23,15 @@ test("S-201-10 invite links refuse the wrong account, reuse and age", async ({ b
   const carol = await newHuman(browser);
   try {
     await setUpGate(alice, "alice");
+    await expectScreenFits(alice.page, {
+      screen: "applied starter proposal",
+      loaded: alice.page.getByTestId("proposal"),
+    });
     const bobLink = await addPerson(alice.page, "bob");
+    await expectScreenFits(alice.page, {
+      screen: "applied person add",
+      loaded: alice.page.getByTestId("proposal"),
+    });
 
     // One browser: carol's account first, then the picker again and bob.
     const page = bob.page;
@@ -50,6 +59,10 @@ test("S-201-10 invite links refuse the wrong account, reuse and age", async ({ b
     await expect(invalid).toContainText("Ask an admin for a new link", { timeout: 15_000 });
 
     await openPeople(alice.page);
+    await expectScreenFits(alice.page, {
+      screen: "people",
+      loaded: alice.page.getByTestId("people-table"),
+    });
     const row = personRow(alice.page, "carol");
     await expect(row).toContainText("No open invite link", { timeout: 15_000 });
     await row.getByTestId("people-get-invite-link").click();
@@ -58,16 +71,32 @@ test("S-201-10 invite links refuse the wrong account, reuse and age", async ({ b
       "New invite link on People",
       { timeout: 15_000 },
     );
+    await expectScreenFits(alice.page, {
+      screen: "proposal invite error",
+      loaded: alice.page.getByTestId("error-banner"),
+    });
     await openPeople(alice.page);
     await row.getByTestId("people-new-invite-link").click();
     await expect(alice.page.getByTestId("proposal-people-sentence")).toContainText("carol", {
       timeout: 15_000,
     });
+    await expectScreenFits(alice.page, {
+      screen: "new invite proposal",
+      loaded: alice.page.getByTestId("proposal-people-sentence"),
+    });
     await signChange(alice.page);
+    await expectScreenFits(alice.page, {
+      screen: "applied new invite proposal",
+      loaded: alice.page.getByTestId("proposal"),
+    });
     const newLink = await takeInviteLink(alice.page);
     await enrollKey(carol, newLink, "carol", "Hardware or device key");
     await openPeople(alice.page);
     await expect(row).toContainText("Active", { timeout: 15_000 });
+    await expectScreenFits(alice.page, {
+      screen: "people after enrolling carol",
+      loaded: alice.page.getByTestId("people-table"),
+    });
   } finally {
     await alice.close();
     await bob.close();

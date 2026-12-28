@@ -5,7 +5,7 @@
 // tokens.
 
 import { expect } from "playwright/test";
-import type { Browser, BrowserContext, Locator, Page } from "playwright";
+import type { Browser, BrowserContext, Page } from "playwright";
 
 import {
   type MergeResult,
@@ -616,21 +616,6 @@ export function assertMergeAllowed(result: MergeResult, pr: number): void {
   expect(result.sha).toBeTruthy();
   expect(result.main_after).toBe(result.sha);
   expect(result.main_after).not.toBe(result.main_before);
-}
-
-/**
- * Checks that the page fits its window once `loaded` shows. A screen test id now
- * appears only once its data shows, so callers may pass the screen id or any loaded element.
- */
-export async function expectNoSidewaysOverflow(page: Page, label: string, loaded: Locator): Promise<void> {
-  await expect(loaded, `${label} loaded`).toBeVisible({ timeout: 15_000 });
-  const sizes = await page.evaluate(() => ({
-    innerWidth: window.innerWidth,
-    docWidth: document.documentElement.scrollWidth,
-    bodyWidth: document.body.scrollWidth,
-  }));
-  expect(sizes.docWidth, `${label} document width`).toBeLessThanOrEqual(sizes.innerWidth);
-  expect(sizes.bodyWidth, `${label} body width`).toBeLessThanOrEqual(sizes.innerWidth);
 }
 
 /** Every main menu link is inside a 390 by 844 window. */

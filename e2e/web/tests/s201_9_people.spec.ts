@@ -9,13 +9,13 @@ import {
   assertMergeAllowed,
   enrollKey,
   expectNavInView,
-  expectNoSidewaysOverflow,
   newHuman,
   openHeldPR,
   openReleaseRequest,
   signIn,
   startRelease,
 } from "./support/ui";
+import { expectScreenFits } from "./support/overflow";
 
 test.setTimeout(170_000);
 
@@ -112,22 +112,26 @@ test("S-201-9 add a teammate who then releases a pull request", async ({ browser
         const badge = await danaRow.locator(".status-badge").boundingBox();
         expect(badge!.x + badge!.width).toBeLessThanOrEqual(card!.x + card!.width);
         await bobRow.getByTestId("people-keys-button").click();
-        await expectNoSidewaysOverflow(page, `people ${colorScheme}`, page.getByTestId("people-keys"));
+        await expectScreenFits(page, {
+          screen: `people ${colorScheme}`,
+          loaded: page.getByTestId("people-keys"),
+        });
         await page.getByTestId("people-add-button").click();
-        await expectNoSidewaysOverflow(
-          page,
-          `add person ${colorScheme}`,
-          page.getByTestId("people-form-submit"),
-        );
+        await expectScreenFits(page, {
+          screen: `add person ${colorScheme}`,
+          loaded: page.getByTestId("people-form-submit"),
+        });
         await page.goto(appOrigin() + "/policy/edit", { waitUntil: "domcontentloaded" });
-        await expectNoSidewaysOverflow(page, `policy editor ${colorScheme}`, picker);
+        await expectScreenFits(page, {
+          screen: `policy editor ${colorScheme}`,
+          loaded: picker,
+        });
         await page.goto(appOrigin() + "/keys", { waitUntil: "domcontentloaded" });
         await page.getByTestId("keys-revoke-button").click();
-        await expectNoSidewaysOverflow(
-          page,
-          `last key ${colorScheme}`,
-          page.getByTestId("revoke-key-dialog"),
-        );
+        await expectScreenFits(page, {
+          screen: `last key ${colorScheme}`,
+          loaded: page.getByTestId("revoke-key-dialog"),
+        });
       }
     });
   } finally {

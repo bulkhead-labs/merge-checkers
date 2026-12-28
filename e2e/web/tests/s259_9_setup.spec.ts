@@ -15,6 +15,7 @@ import {
   preflightUI,
   startRelease,
 } from "./support/ui";
+import { expectScreenFits } from "./support/overflow";
 
 test.setTimeout(180_000);
 
@@ -69,12 +70,20 @@ test("S-259-9 fresh stack setup to a released PR without opening the policy edit
     });
     await expect(page.getByTestId("setup")).toBeVisible({ timeout: 15_000 });
     expect(new URL(page.url()).pathname).toBe("/setup");
+    await expectScreenFits(page, {
+      screen: "setup before a repo",
+      loaded: page.getByTestId("setup"),
+    });
 
     // Step 4: connect the repo, keep No wait and working alone off, sign.
     await page.getByTestId("setup-repo-input").fill("app");
     await page.getByTestId("setup-repo-check-button").click();
     await expect(page.getByTestId("setup-repo-results")).toBeVisible({
       timeout: 15_000,
+    });
+    await expectScreenFits(page, {
+      screen: "setup with a repo listed",
+      loaded: page.getByTestId("setup-repo-results"),
     });
     await expect(page.getByTestId("setup-continue-button")).toBeEnabled({
       timeout: 15_000,

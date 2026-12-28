@@ -7,11 +7,11 @@ import {
   approveProposal,
   enrollKey,
   expectNavInView,
-  expectNoSidewaysOverflow,
   newHuman,
   preflightUI,
   signIn,
 } from "./support/ui";
+import { expectScreenFits } from "./support/overflow";
 
 test.setTimeout(170_000);
 
@@ -174,6 +174,10 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       await page.setViewportSize({ width: 1280, height: 720 });
       await page.goto(appOrigin() + "/prs/local/app/1", { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("pr-detail")).toBeVisible({ timeout: 15_000 });
+      await expectScreenFits(page, {
+        screen: "pr detail",
+        loaded: page.getByTestId("pr-detail"),
+      });
       await expect(page.locator("#pr-detail-title")).toContainText("Workflow edit one");
       await expect(page.getByTestId("pr-summary")).toContainText(
         "It edits a workflow. Needs 1 person to release it.",
@@ -203,6 +207,10 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       const approve = page.getByTestId("release-approve-button");
       await expect(approve).toBeVisible();
       await expect(approve).toBeInViewport();
+      await expectScreenFits(page, {
+        screen: "open release request",
+        loaded: approve,
+      });
       await expect(page.getByTestId("release-display")).toContainText('action: "release"');
       await expect(page.getByTestId("release-digest")).toContainText(/^[A-Za-z0-9_-]{43}$/);
       // S-258-9: the exact fields come before the panel button.
@@ -249,8 +257,17 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
         "1 / 1 people approved · satisfied",
       );
       await expectSignersInPanel(page, "signed release 1280x720");
+      await expectScreenFits(page, {
+        screen: "signed release",
+        loaded: page.getByTestId("release-request"),
+      });
       await page.setViewportSize({ width: 1100, height: 600 });
       await expectSignersInPanel(page, "signed release 1100x600");
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expectScreenFits(page, {
+        screen: "signed release narrow",
+        loaded: page.getByTestId("release-request"),
+      });
       await page.setViewportSize({ width: 1280, height: 720 });
       await waitCheck({
         head: pr1.head,
@@ -453,22 +470,27 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       await page.setViewportSize({ width: 390, height: 844 });
       await page.goto(appOrigin() + "/holds", { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("holds")).toBeVisible({ timeout: 15_000 });
-      await expectNoSidewaysOverflow(page, "holds 390", page.getByTestId("holds-table"));
+      await expectScreenFits(page, {
+        screen: "holds",
+        loaded: page.getByTestId("holds-table"),
+      });
       await expectNavInView(page);
 
       await page.goto(appOrigin() + "/prs/local/app/2", { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("pr-detail")).toBeVisible({ timeout: 15_000 });
-      await expectNoSidewaysOverflow(page, "pr detail 390", page.getByTestId("pr-diff"));
+      await expectScreenFits(page, {
+        screen: "pr detail",
+        loaded: page.getByTestId("pr-diff"),
+      });
       const start = page.getByTestId("release-start-button");
       await expect(start).toBeVisible();
       await expect(start).toBeInViewport();
       await start.click();
       await expect(page.getByTestId("release-request")).toBeVisible({ timeout: 15_000 });
-      await expectNoSidewaysOverflow(
-        page,
-        "release request 390",
-        page.getByTestId("release-approve-button"),
-      );
+      await expectScreenFits(page, {
+        screen: "release request",
+        loaded: page.getByTestId("release-approve-button"),
+      });
       const signOrder = await focusOrder(page, ".release-request-screen");
       const viewPR = signOrder.findIndex((entry) => entry.startsWith("href:/prs/local/app/2"));
       const panelBody = signOrder.indexOf("testid:sign-panel-body");
@@ -498,7 +520,10 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
         ["/posture", '[data-testid="posture-policy-version"]'],
       ] as const) {
         await page.goto(appOrigin() + path, { waitUntil: "domcontentloaded" });
-        await expectNoSidewaysOverflow(page, `${path} 390`, page.locator(ready).first());
+        await expectScreenFits(page, {
+          screen: path,
+          loaded: page.locator(ready).first(),
+        });
       }
 
       const pending = await createProposal({
@@ -514,11 +539,10 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       await page.goto(appOrigin() + pending.approve_url, { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("proposal")).toBeVisible({ timeout: 15_000 });
       await expect(page.getByTestId("proposal-digest")).toBeVisible({ timeout: 15_000 });
-      await expectNoSidewaysOverflow(
-        page,
-        "proposal 390",
-        page.getByTestId("proposal-approve-button"),
-      );
+      await expectScreenFits(page, {
+        screen: "proposal",
+        loaded: page.getByTestId("proposal-approve-button"),
+      });
       expect(
         await domBefore(
           page,
