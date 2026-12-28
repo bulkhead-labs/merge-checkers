@@ -654,7 +654,8 @@ export function PolicyPage({ client, onUnauthorized }: PolicyPageProps) {
         onUnauthorized();
         return;
       }
-      setProposals([]);
+      // A failed read is "not known", never an empty list; a retry shows loading.
+      setProposals(null);
       setNextCursor(null);
       setProposalsError(overviewErrorMessage(err));
     } finally {

@@ -162,6 +162,19 @@ function knownStatus(status: string): "ok" | "finding" | "unknown" {
   return status === "ok" || status === "finding" ? status : "unknown";
 }
 
+/** One probe's worst status: finding over unknown over ok; missing when absent. */
+function worstProbe(findings: DoctorFinding[]): {
+  status: "ok" | "finding" | "unknown" | "missing";
+  finding: DoctorFinding | null;
+} {
+  if (findings.length === 0) return { status: "missing", finding: null };
+  const problem = findings.find((finding) => knownStatus(finding.status) === "finding");
+  if (problem) return { status: "finding", finding: problem };
+  const unknown = findings.find((finding) => knownStatus(finding.status) === "unknown");
+  if (unknown) return { status: "unknown", finding: unknown };
+  return { status: "ok", finding: findings[0]! };
+}
+
 function branchFromTargets(findings: DoctorFinding[], repo: string): string | null {
   const prefix = `${repo.toLowerCase()}@`;
   for (const finding of findings) {
@@ -183,6 +196,12 @@ export function repoPosture(report: DoctorReport | null, repo: string): RepoPost
     (finding) => finding && finding.id === PROBE_ORG_REPO_SCOPE && finding.scope === "org",
   );
   const combined = [...repoFindings, ...orgFindings];
+  const byProbe = new Map<string, DoctorFinding[]>();
+  for (const finding of combined) {
+    const list = byProbe.get(finding.id);
+    if (list) list.push(finding);
+    else byProbe.set(finding.id, [finding]);
+  }
   const problems: PostureRow[] = [];
   const couldntCheck: PostureRow[] = [];
   const passing: PosturePassingRow[] = [];
@@ -191,14 +210,13 @@ export function repoPosture(report: DoctorReport | null, repo: string): RepoPost
 
   for (const probe of POSTURE_PROBES) {
     const label = PROBE_LABELS[probe] ?? probe;
-    const finding = combined.find((item) => item.id === probe) ?? null;
-    if (!finding) {
+    const { status, finding } = worstProbe(byProbe.get(probe) ?? []);
+    if (status === "missing") {
       allTenOk = false;
       couldntCheck.push({ id: probe, label, status: "couldnt-check", finding: null });
       continue;
     }
-    if (probe === PROBE_APP_INSTALLATION && finding.status === "finding") appFinding = finding;
-    const status = knownStatus(finding.status);
+    if (probe === PROBE_APP_INSTALLATION && status === "finding") appFinding = finding;
     if (status === "ok") {
       passing.push({ id: probe, label });
       continue;
@@ -207,13 +225,13 @@ export function repoPosture(report: DoctorReport | null, repo: string): RepoPost
     if (status === "finding") problems.push({ id: probe, label, status: "problem", finding });
     else couldntCheck.push({ id: probe, label, status: "couldnt-check", finding });
   }
-  for (const finding of combined) {
-    if ((POSTURE_PROBES as readonly string[]).includes(finding.id)) continue;
-    const status = knownStatus(finding.status);
-    if (status === "ok") passing.push({ id: finding.id, label: finding.id });
+  for (const [id, probeFindings] of byProbe) {
+    if ((POSTURE_PROBES as readonly string[]).includes(id)) continue;
+    const { status, finding } = worstProbe(probeFindings);
+    if (status === "ok") passing.push({ id, label: id });
     else if (status === "finding") {
-      problems.push({ id: finding.id, label: finding.id, status: "problem", finding });
-    } else couldntCheck.push({ id: finding.id, label: finding.id, status: "couldnt-check", finding });
+      problems.push({ id, label: id, status: "problem", finding });
+    } else couldntCheck.push({ id, label: id, status: "couldnt-check", finding });
   }
 
   const enforce = evaluateEnforceDoctor(report, repo);

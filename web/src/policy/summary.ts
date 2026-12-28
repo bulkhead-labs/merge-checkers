@@ -87,6 +87,9 @@ function subjectSegments(policy: PolicyDocument, check: PolicyCheck): SummarySeg
   }
   const sorted = [...paths].sort();
   if (sorted.length === 1 && sorted[0] === ".github/workflows") return [text("Workflow edits")];
+  if (sorted.length === 1) {
+    return [text("Changes to the protected path "), code(sorted[0]!)];
+  }
   const segments: SummarySegment[] = [text("Changes to ")];
   const named = sorted.slice(0, PATHS_NAMED);
   const hasMore = sorted.length > named.length;
@@ -94,11 +97,12 @@ function subjectSegments(policy: PolicyDocument, check: PolicyCheck): SummarySeg
     if (index > 0) segments.push(text(index === named.length - 1 && !hasMore ? " and " : ", "));
     segments.push(code(path));
   });
-  segments.push(
-    hasMore
-      ? text(` and ${sorted.length - named.length} more protected paths`)
-      : text(" protected paths"),
-  );
+  if (hasMore) {
+    const more = sorted.length - named.length;
+    segments.push(text(` and ${more} more protected ${more === 1 ? "path" : "paths"}`));
+  } else {
+    segments.push(text(" protected paths"));
+  }
   return segments;
 }
 
@@ -214,9 +218,18 @@ function checkLines(policy: PolicyDocument): SummaryLine[] {
     return ruleCheckLine(policy, check);
   });
   if (lines.length <= CHECKS_SHOWN) return lines;
+  const more = lines.length - CHECKS_SHOWN;
   return [
     ...lines.slice(0, CHECKS_SHOWN),
-    { segments: [text(`${lines.length - CHECKS_SHOWN} more checks are listed under Checks.`)] },
+    {
+      segments: [
+        text(
+          more === 1
+            ? "1 more check is listed under Checks."
+            : `${more} more checks are listed under Checks.`,
+        ),
+      ],
+    },
   ];
 }
 

@@ -94,8 +94,9 @@
   `005` and `010` to `014` probes including the org-scope `MC-D-012`, a
   headline, problem and couldn't-check rows with evidence and fix, passing
   settings in a closed list, and Check again. A missing or unknown probe is
-  never shown as OK, and branches other than the default are listed under
-  "What this page doesn't check".
+  never shown as OK, repeated findings for a probe count by the worst status
+  (finding, then unknown, then ok), and branches other than the default are
+  listed under "What this page doesn't check".
 - `mc doctor --host` checks the mirror's configuration, that its endpoint is HTTPS and doesn't resolve to a forbidden address (the `EGRESS` finding), that it can be reached, and its bucket. It does not check any network egress rule.
 
 ### Packages

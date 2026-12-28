@@ -293,6 +293,68 @@ describe("S-261-7 Posture per-repo result", () => {
     expect(unknown.couldntCheck.some((row) => row.id === "MC-D-097")).toBe(true);
   });
 
+  it("counts repeated findings for one probe by the worst status", () => {
+    const withFinding = postureReport();
+    withFinding.findings.push(
+      finding({
+        id: "MC-D-004",
+        target: `${REPO}@main`,
+        status: "finding",
+        evidence: "bypass allows admins",
+      }),
+    );
+    const problem = repoPosture(withFinding, REPO);
+    expect(problem.headline).toBe(
+      "The check is required on GitHub, but this repo has 1 problem to fix.",
+    );
+    expect(problem.tone).toBe("warning");
+    expect(problem.allTenOk).toBe(false);
+    expect(problem.problemCount).toBe(1);
+    expect(problem.problems.find((row) => row.id === "MC-D-004")?.finding?.evidence).toBe(
+      "bypass allows admins",
+    );
+    expect(problem.passing.some((row) => row.id === "MC-D-004")).toBe(false);
+    expect(problem.okCount).toBe(9);
+
+    // Order doesn't matter: a finding before an ok still wins.
+    const base = postureReport().findings;
+    const findingFirst = report([
+      finding({ id: "MC-D-004", target: `${REPO}@main`, status: "finding" }),
+      ...base.filter((item) => item.id === "MC-D-004"),
+      ...base.filter((item) => item.id !== "MC-D-004"),
+    ]);
+    const ordered = repoPosture(findingFirst, REPO);
+    expect(ordered.problemCount).toBe(1);
+    expect(ordered.headline).not.toBe(SETUP_COPY.done);
+
+    const withUnknown = postureReport();
+    withUnknown.findings.push(
+      finding({ id: "MC-D-002", target: `${REPO}@main`, status: "unknown", evidence: "read gap" }),
+    );
+    const unknown = repoPosture(withUnknown, REPO);
+    expect(unknown.headline).toBe("Couldn't check whether GitHub enforces the gate here.");
+    expect(unknown.tone).toBe("warning");
+    expect(unknown.allTenOk).toBe(false);
+    expect(unknown.couldntCheckCount).toBe(1);
+    expect(unknown.couldntCheck.find((row) => row.id === "MC-D-002")?.finding?.evidence).toBe(
+      "read gap",
+    );
+    expect(unknown.passing.some((row) => row.id === "MC-D-002")).toBe(false);
+
+    const app = postureReport();
+    app.findings.push(finding({ id: "MC-D-010", target: REPO, status: "finding" }));
+    const appResult = repoPosture(app, REPO);
+    expect(appResult.headline).toBe("The GitHub App isn't set up correctly for this repo.");
+    expect(appResult.tone).toBe("bad");
+
+    const twoOk = postureReport();
+    twoOk.findings.push(finding({ id: "MC-D-001", target: `${REPO}@main`, status: "ok" }));
+    const stillOk = repoPosture(twoOk, REPO);
+    expect(stillOk.headline).toBe(SETUP_COPY.done);
+    expect(stillOk.passing.filter((row) => row.id === "MC-D-001")).toHaveLength(1);
+    expect(stillOk.okCount).toBe(10);
+  });
+
   it("pluralizes counts and leaves branch null without a target @branch", () => {
     const twoProblems = repoPosture(
       postureReport({

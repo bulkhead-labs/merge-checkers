@@ -509,6 +509,56 @@ describe("S-261-2 check lines match decide.go", () => {
     expect(texts.some((line) => line.includes("advisory-one"))).toBe(false);
     expect(texts.some((line) => line.includes("advisory-two"))).toBe(false);
   });
+
+  it("uses singular wording for one path, one more path and one more check", () => {
+    const one = basePolicy({
+      checks: [protectedRuleCheck("paths", ["privileged"], { weight: 2 })],
+      thresholds: {
+        ordinary: { hold: 2, pass: 2 },
+        sensitive: { hold: 2, pass: 2 },
+        privileged: { hold: 2, pass: 2 },
+      },
+      class_paths: { privileged: ["deploy"] },
+    });
+    const oneResult = lines(policySummary(one, null));
+    expect(lineTexts(policySummary(one, null))[0]).toBe(
+      "Changes to the protected path deploy are held.",
+    );
+    expect(oneResult[0]!.segments).toContainEqual({ code: "deploy" });
+
+    const four = basePolicy({
+      checks: [protectedRuleCheck("paths", ["privileged"], { weight: 2 })],
+      thresholds: {
+        ordinary: { hold: 2, pass: 2 },
+        sensitive: { hold: 2, pass: 2 },
+        privileged: { hold: 2, pass: 2 },
+      },
+      class_paths: { privileged: ["a/one", "b/two", "c/three", "d/four"] },
+    });
+    expect(lineTexts(policySummary(four, null))[0]).toBe(
+      "Changes to a/one, b/two, c/three and 1 more protected path are held.",
+    );
+
+    const seven = basePolicy({
+      checks: [
+        protectedRuleCheck("one", ["privileged"]),
+        protectedRuleCheck("two", ["privileged"]),
+        protectedRuleCheck("three", ["privileged"]),
+        protectedRuleCheck("four", ["privileged"]),
+        protectedRuleCheck("five", ["privileged"]),
+        protectedRuleCheck("six", ["privileged"]),
+        protectedRuleCheck("seven", ["privileged"]),
+      ],
+      thresholds: {
+        ordinary: { hold: 1, pass: 1 },
+        sensitive: { hold: 1, pass: 1 },
+        privileged: { hold: 1, pass: 1 },
+      },
+    });
+    expect(lineTexts(policySummary(seven, null))[6]).toBe(
+      "1 more check is listed under Checks.",
+    );
+  });
 });
 
 describe("S-261-3 release lines", () => {

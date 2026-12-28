@@ -1,7 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { PolicyView, ProposalSummary } from "../api/client";
 import { firstInstallPolicy } from "../policy/setup";
+import { FakeGate } from "../testing/gate";
+import { byTestId, click } from "../testing/miniDom";
 import { TEST_IDS } from "../testids";
 import {
   effectiveClassWeight,
@@ -580,5 +582,58 @@ describe("S-261-6 Policy summary on screen", () => {
     );
     expect(noProposals).toContain("No proposals recorded yet.");
     expect(noProposals).toContain("Changes made with Edit policy appear here.");
+  });
+});
+
+describe("S-261-6 Policy proposals retry after a failed read", () => {
+  let gate: FakeGate;
+
+  beforeEach(() => {
+    gate = new FakeGate();
+  });
+
+  afterEach(async () => {
+    await gate.close();
+  });
+
+  it("shows loading, not an empty list, while retrying a failed proposals read", async () => {
+    const view = policyView();
+    const refresh = () =>
+      gate.act(() => click(byTestId(gate.page, TEST_IDS.policyRefreshButton)));
+    await gate.open("/policy");
+    await gate.request("/policy").json(view);
+    await gate.request("/proposals").problem(500, "internal");
+    expect(gate.text).toContain("The gate had an error.");
+    expect(gate.text).toContain("Choose Refresh to try again.");
+    expect(gate.text).not.toContain("No proposals recorded yet.");
+    expect(gate.text).not.toContain("Loading proposals…");
+
+    // Choosing Refresh leaves the failed read "not known" until the retry answers.
+    await refresh();
+    expect(gate.text).toContain("Loading proposals…");
+    expect(gate.text).not.toContain("No proposals recorded yet.");
+    expect(byTestId(gate.page, TEST_IDS.errorBanner)).toBeNull();
+    expect(byTestId(gate.page, TEST_IDS.policyProposalsEmpty)).toBeNull();
+    await gate.request("/policy").json(view);
+    expect(gate.text).toContain("Loading proposals…");
+    expect(gate.text).not.toContain("No proposals recorded yet.");
+
+    // A failed retry shows the error and the hint, never the empty text.
+    await gate.request("/proposals").problem(500, "internal");
+    expect(gate.text).toContain("The gate had an error.");
+    expect(gate.text).toContain("Choose Refresh to try again.");
+    expect(gate.text).not.toContain("Loading proposals…");
+    expect(gate.text).not.toContain("No proposals recorded yet.");
+    expect(byTestId(gate.page, TEST_IDS.policyProposalsEmpty)).toBeNull();
+
+    // A successful retry shows the empty text only once the read answered.
+    await refresh();
+    expect(gate.text).toContain("Loading proposals…");
+    expect(gate.text).not.toContain("No proposals recorded yet.");
+    await gate.request("/policy").json(view);
+    await gate.request("/proposals").json({ items: [], next_cursor: null });
+    expect(gate.text).not.toContain("Loading proposals…");
+    expect(gate.text).toContain("No proposals recorded yet.");
+    expect(gate.text).toContain("Changes made with Edit policy appear here.");
   });
 });
