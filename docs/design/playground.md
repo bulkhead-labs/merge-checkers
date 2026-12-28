@@ -97,11 +97,10 @@ prints plain text with numbered steps, no colour and no JSON.
 
 ### `mc play`
 
-`mc play` is the one-command local clickable playground: it
-runs the real embedded React UI, API, worker, signer, Postgres, ghfake and dev
-fake model as one persistent stack and seeds a synthetic world through real
-product paths, so a person can click through enrollment, proposal approval,
-holds, PR detail, release signing and signer settlement without Docker or real
+`mc play` is the one-command local clickable playground: it runs the real
+embedded React UI, API, worker, signer, Postgres, ghfake and dev fake model as
+one persistent stack and seeds a synthetic world through real product paths,
+then follows the person through the v0.1 demo journey with no Docker or real
 GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
 
 - **Command and preflight:** `mc play [--name NAME] [--fresh] [--no-seed]`
@@ -115,17 +114,16 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   passes flags); `make build && ./bin/mc play` is the same.
 - **Stack and hooks:** foreground `devstack.Run` supervisor with roles
   `serve,worker,signer` plus Postgres, ghfake and the dev fake model under
-  `.mc/<name>/` (`stack.json` has no invite or token fields). It uses
-  the same dev provisioning hooks and `enroll.Bootstrap` hook as `mc dev` with
-  org `acme` (the `devBootstrap(org)` hook takes the org; `mc dev` passes
-  `local`, `mc play` passes `acme`), `github_login=alice`, rp_id `localhost`,
-  origin `http://localhost:<app port>`; the supervisor's ready line is
-  captured in memory (`setup_code` and `invite_url`) and never written to
-  `stack.json`, logs or state. `cmd/mc/play.go` wraps `devstack.Run` with a
-  ready-line capture writer that prints the setup code and link once through
-  `Render`, registers both the code (with and without dashes) and URL as redact
-  secrets, and keeps supervisor output in a bounded buffer for scrubbed failure
-  diagnostics.
+  `.mc/<name>/` (`stack.json` has no invite or token fields). It uses the same
+  dev provisioning hooks and `enroll.Bootstrap` hook as `mc dev` with org
+  `acme` (the `devBootstrap(org)` hook takes the org; `mc dev` passes `local`,
+  `mc play` passes `acme`), `github_login=alice`, rp_id `localhost`, origin
+  `http://localhost:<app port>`; the supervisor's ready line is captured in
+  memory (`setup_code` and `invite_url`) and never written to `stack.json`,
+  logs or state. `cmd/mc/play.go` wraps `devstack.Run` with a ready-line capture
+  writer that prints the setup code and link once through `Render`, registers
+  both the code (with and without dashes) and URL as redact secrets, and keeps
+  supervisor output in a bounded buffer for scrubbed failure diagnostics.
 - **The demo world:** org `acme`, private repo `storefront` with a small
   believable TypeScript codebase (README, package.json, server, cart,
   auth/login, auth/users, auth/sessions, CI and deploy workflows) pushed as
@@ -138,8 +136,8 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   (`bob/faster-login`, `src/auth/login.ts`, held by `first-check` because the
   AI check finds the line that skips the password check) and PR #4 "Deploy
   every night" (`bob/nightly-deploy`, `.github/workflows/deploy.yml`, for
-  bob to open and carol to release in the later browser flow). PR #4 uses a different file
-  from PR #1 so they never conflict.
+  bob to open and carol to release in the later browser flow). PR #4
+  uses a different file from PR #1 so they never conflict.
 - **Seeding through product paths:** `internal/play` is HTTP/SSE/git only (no
   direct gate DB writes or event appends, no seeded credentials/keys; non-test
   imports exclude `devstack`, `tokenadmin`, `sopsage`, `testing`, `ghfake`,
@@ -155,81 +153,123 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   host-only read and propose tokens for org `acme` (owner `play`, 24 h TTL,
   memory only, via `tokenadmin`), registers all tokens and the invite URL for
   redaction, and never prints or stores them.
-- **Human enrollment and setup policy:** the person opens the setup link
-  (which fills in the setup code and removes it from the address bar),
-  continues with GitHub, picks `alice` in ghfake and registers a real WebAuthn
-  key (synced passkey, hardware/device-bound key or Chromium virtual
-  authenticator; new installs allow synced passkeys in the first policy). `mc play`
-  tails `GET /v1/events?after=0` with the in-memory read token, waits for
-  `credential.enrolled` and the latest verified `policy.version` event, builds
-  the setup policy from that base (`checks`: required `ci-workflow-edits` plus
-  `first-check` using the production prompt on the loopback fake model
-  `openai-compatible`/`fake-model` at `http://127.0.0.1:<model port>/v1`,
+- **Following the person (demo steps 1 to 9):** `mc play` tails
+  `GET /v1/events?after=0` with the in-memory read token and every wait is a
+  yes/no question asked of the whole event log, so work done early or while
+  stopped passes at once. It posts nothing before the person finishes Setup:
+  the person opens the one-time setup link (which fills in the setup code and
+  removes it from the address bar), confirms the organization `acme`, continues
+  with GitHub as `alice`, registers a real WebAuthn key (synced passkey,
+  device-bound key or Chromium virtual authenticator), signs in, then on Setup
+  types `storefront`, lets the live doctor checks confirm the App can read
+  `acme/storefront`, keeps No wait and signs the starter rules proposal
+  (`ci-workflow-edits` only, hold 1 / pass 1, repo `acme/storefront`, one
+  approver, synced passkeys allowed, delays 0). `mc play` never signs,
+  approves or creates that proposal; the Setup screen does. State stages in
+  `.mc/<name>/play-state.json` are `world` -> `starter_signed` -> `pr1_opened`
+  -> `pr2_opened` -> `prs_settled` -> `merge_refused` -> `pr1_merged` ->
+  `ai_proposed` -> `ai_applied` -> `pr3_opened` -> `pr3_settled`; later stages
+  for steps 10 to 12 are not built yet. Each stage saves state before printing its
+  line. The latest verified `policy.version` listing `acme/storefront` in
+  `repos` completes `starter_signed` (it also records alice's person id from
+  `person.github_linked` by GitHub login, never the last enrolled person).
+- **PRs, merges and release:** after `starter_signed` bob pushes and opens PR
+  #1 (`bob/ci-cache`) and PR #2 (`bob/readme-setup`) with the storefront head
+  and content; `mc play` waits for both decisions (`ci-workflow-edits` deny /
+  pass, signer failure / success) and their completed check runs on the base
+  commit. Bob then tries to merge PR #1 while held: GitHub refuses with HTTP
+  405, `main` stays at the base commit, and the terminal prints GitHub's
+  message. If the person already released PR #1, the refused attempt is
+  skipped. After any merge, `mc play` takes the decision named by the newest
+  successful check run, loads the event log up to its current head and looks for
+  that decision's `release.recorded`. Without one, it accepts the merge only if
+  the gate approved the PR under a `policy_hash` that differs from the saved
+  starter policy hash; otherwise it stops loudly. `mc play` creates no release request: it asks
+  the gate's read API (`GET /v1/prs/{owner}/{repo}/{number}`) which decision is
+  current for PR #1 and its head (the latest decision by effective order, never
+  a pinned decision id or the newest `decision.opened`, so a base or policy
+  change and a policy rollback A -> B -> A are followed), using the event
+  stream only to wake up and for recorded releases. The read API is ahead of the
+  stream, which the server refreshes once a second, so every PR answer is held
+  until the stream has reached the decision's newest event; no outcome depends
+  on a timer. Both merge stages first read PR #1 from GitHub, so a stop between
+  the merge and the state save is safe. `mc play` then waits for the current
+  decision to pass, for the signer to settle that result and for its check run
+  to be the newest one on GitHub, and merges PR #1 (HTTP 200, `main` equal to
+  the merge commit sha). It asks the gate again after each new event, or every
+  5 s without one. A 405 after release is printed once and tried again when the
+  gate records something new.
+  Outcome and completion lines, live and on resume, describe the gate's current
+  decision for each PR (with `release.recorded` as the release fact), so a
+  later rule change that re-judges a PR or a policy rollback cannot state an
+  old result as current; a PR being judged again is described as waiting for a
+  new decision.
+- **AI review check and PR #3:** `play.BuildAICheckPolicy` clones the current
+  verified policy and changes only the checks (appends `first-check`, a
+  required weight-1 LLM check using the production prompt on the loopback fake
+  model `openai-compatible`/`fake-model` at `http://127.0.0.1:<model port>/v1`,
   `key_name=model_api_key`, zero price, limits 128k/4096, capability v1/tier
-  1/refusals error; thresholds hold 1 / pass 2 in every class; `repos:
-  ["acme/storefront"]`; `class_paths.privileged: [".github/workflows"]`;
-  release required 1, approvers `[alice]`, `allow_initiators` false,
-  `allow_synced_passkeys` true, `aaguids: []`; governance admins `[alice]`,
-  admin quorum 1, enrollment/change delays 0), validates it with
-  `engine.ValidatePolicy`, and creates it with `POST /v1/proposals` using the
-  propose token as the sample policy proposal. It prints the proposal
-  `approve_url` and waits with a bounded timeout for the human to approve it
-  (never auto-approves; approve it from the link printed in the terminal).
-  The non-secret `play-model-script.json` (mode 0600, built by
-  `play.ModelScript()`) is written under the stack directory and passed as
-  `devstack.Config.ModelScript`: it has the same default pass verdict plus one
-  `match` entry that answers `deny` with the finding on the computed line of
-  PR #3 when a request contains the login skip line. The fake model stays a
-  dev-only loopback process (`cmd/mc/dev_model.go` is the only non-test
-  importer of `internal/models/fakemodel`) and the worker, engine and signer
-  are unchanged.
-- **PRs, checks, merges and SSE assertions:** after `proposal.applied`/new
-  `policy.version`, bob pushes and opens PR #1 (`bob/ci-cache`, held:
-  `ci-workflow-edits` deny, `first-check` pass, signer failure check run), PR
-  #2 (`bob/readme-setup`, approved: both checks pass, signer success check
-  run, left open) and PR #3 (`bob/faster-login`, held: `ci-workflow-edits`
-  pass, `first-check` deny with its finding). After PR #1 is confirmed held,
-  bob tries to merge it: GitHub refuses with HTTP 405 and `main` stays
-  unchanged; the terminal prints GitHub's message. `mc play` reads PR #3's
-  content through the API and prints the recorded `first-check` finding path,
-  line and message. It then creates the release request for PR #1's held
-  decision with the propose token, prints its `approve_url` and waits for the
-  human to sign it; SSE must show `release.recorded`, the decision flipping to
-  passes true with signer success and a success check run, and
-  `GET /v1/release-requests/{id}` status `released`. If the originally printed
-  request expired or was superseded while the stack was stopped, a new request
-  signed through Holds -> PR #1 -> Review and release is accepted too: play matches
-  the `release.recorded` action to the `release.requested` event that actually
-  produced the release, verifies that request is `released`, and records its
-  id/URL in state (falling back to the persisted id when no event matches).
-  After release, bob merges PR #1 (GET PR first so a resume after the merge is
-  safe; GitHub accepts with HTTP 200 and `main` equals the merge commit sha)
-  and `mc play` waits for the rechecked decisions on PR #2 (approved) and PR
-  #3 (held by `first-check`) where the decision's head is the PR head and its
-  base is the merge commit sha; if the person changed the policy meanwhile it
-  prints the outcome and does not fail. Only then does it print
-  `Playground ready:` and tail SSE for short progress lines
-  (policy/proposal/decision/signer/release events only; no token dumps).
+  1/refusals error), the models map (adds that model) and the pass threshold
+  (2 in every class); repos, class paths, release rules, approvers, governance
+  and every other field stay as they were. It is posted with the propose token
+  and the terminal prints `approve_url`; the change also appears under Overview
+  -> Needs you. If the policy already has `first-check`, nothing is posted; a
+  superseded or expired (24 h) proposal is rebuilt from the current policy and
+  posted again (posting the same change again is safe). Once the latest
+  verified policy contains `first-check`, bob pushes and opens PR #3
+  (`bob/faster-login`), `mc play` waits for its decision (`ci-workflow-edits`
+  pass, `first-check` deny, signer failure) on the merge base, waits for the
+  completed failure check run, reads PR #3's content through the API and prints
+  the recorded `first-check` finding path, line and message. Nobody releases PR
+  #3; if someone does, `mc play` prints a line and carries on, and if there is no
+  `first-check` finding to print (for example a rule change removed the check)
+  it prints the recorded outcome and continues. The
+  scripted non-secret `play-model-script.json` (mode 0600, built by
+  `play.ModelScript()`)
+  is written under the stack directory and passed as `devstack.Config.ModelScript`:
+  a default pass verdict plus one `match` entry that answers `deny` with the
+  finding on the computed line of PR #3 when a request contains the login skip
+  line. The fake model stays a dev-only loopback process (`cmd/mc/dev_model.go`
+  is the only non-test importer of `internal/models/fakemodel`) and the worker,
+  engine and signer are unchanged.
+- **Timeouts, token expiry and failure:** there is no timeout on waiting for a
+  person (a presenter can leave the stack up as long as needed); infrastructure
+  waits (a decision, its check run, the event stream) keep `DecisionTimeout`
+  (90 s). The read token lasts 24 h; when the read token (the event stream or another read request) is
+  rejected, `mc play` says state is kept and to run it again, while a rejected
+  propose token is a normal failure, not a read-token expiry. A person going
+  off script (changing rules, releasing PR #1 early or PR #3) is printed with
+  the outcome recorded in the events and the run continues; a settled decision
+  that differs from the script is reported and followed, so resume never gets
+  stuck. Removing `acme/storefront` from the rules before PR #3 is judged stops
+  the run after 90 s with a message saying to add `acme/storefront` back to the
+  rules (or run `mc play --fresh`) and run `mc play` again. Apart from that and
+  infrastructure faults, the run does not stop.
+  Failures reuse `demo`'s scrubbed diagnostics (log tails and supervisor
+  buffer) with all tokens and the invite URL redacted; Playwright failure
+  output scrubs the controller token, invite URL and invite fragment token and
+  asserts they are absent.
 - **State, resume and reset:** non-secret progress lives in
-  `.mc/<name>/play-state.json` (version 2, mode 0600: IDs, URLs, hashes, PR
-  numbers and merge sha, stage; no invite, token, secret or key fields) and
-  resume uses that file plus SSE replay (including `demo.AttachWorld` for
-  ghfake and replay from intermediate stages, verified by the browser e2e
-  resume at `proposal_created`); stages run through `ready`. A state file from
-  an older version (version 1 or another org/repo, including the old
-  `local/app` world) fails with `ErrOldState`: `mc play` exits 1 before writing
-  the model script or starting the stack and prints `this playground was made
-  by an older version (<org>/<repo>); run mc play --name <name> --fresh`
-  without deleting anything; an old stack without a state file reaches
-  bootstrap, whose `ErrBootstrapConflict` failure carries the same `--fresh`
-  hint. If the state file is missing after setup (gate events exist) it prints
-  `run mc play --name <name> --fresh`. Ctrl-C or `mc dev stop --name <name>`
-  stops the stack and keeps state; `mc dev stop --name <name> --remove`
-  deletes it. `--fresh` requires a stopped stack (refuses a running lock),
-  removes the previous stack through `devstack.Stop(..., true)` and starts
-  clean with a new invite. `--no-seed` starts only the stack and bootstrap
-  invite (no world, policy, PRs or release request) for debugging and still
-  refuses an old state file.
+  `.mc/<name>/play-state.json` (version 3, mode 0600: IDs, URLs, hashes, PR
+  numbers, proposal expiry and merge sha, stage; no invite, token, secret or
+  key fields) and resume loads the whole event log through its current head
+  before running any stage, then uses SSE replay (including `demo.AttachWorld`
+  for ghfake and replay from every saved stage), so a half-loaded snapshot
+  cannot rebuild a proposal from the starter policy. A state
+  file from an older version (version 1 or 2, or another org/repo, including
+  the old `local/app` world) fails with `ErrOldState`: `mc play` exits 1 before
+  writing the model script or starting the stack and prints `this playground
+  was made by an older version (<org>/<repo>); run mc play --name <name>
+  --fresh` without deleting anything; an old stack without a state file
+  reaches bootstrap, whose `ErrBootstrapConflict` failure carries the same
+  `--fresh` hint. If the state file is missing after setup (gate events exist)
+  it prints `run mc play --name <name> --fresh`. Ctrl-C or `mc dev stop --name
+  <name>` stops the stack and keeps state; `mc dev stop --name <name>
+  --remove` deletes it. `--fresh` requires a stopped stack (refuses a running
+  lock), removes the previous stack through `devstack.Stop(..., true)` and
+  starts clean with a new invite. `--no-seed` starts only the stack and
+  bootstrap invite (no world, policy, PRs or release request) for debugging and
+  still refuses an old state file.
 - **Output and browser guidance:** plain text lists the stack directory, App
   origin `http://localhost:<port>` (not `127.0.0.1`, matching the WebAuthn RP
   origin), ghfake URL, an `ssh -N -L <app>:127.0.0.1:<app> -L
@@ -238,47 +278,63 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   from `stack.json`, loopback URLs only, never `-g`/`0.0.0.0` or the signer,
   model or database ports), the one-time invite URL shown once, personas
   (alice = gate admin/releaser; bob = ghfake author; carol = a GitHub user for
-  now, not a gate person), next steps (including `approve the setup policy
-  from the link printed in the terminal, not from a setup page`), the
-  fake-model note (default pass that "passes everything except the login PR"),
-  stop/reset commands and a pointer to the README's DevTools
+  now, not a gate person), next steps for demo steps 1 to 4 in the browser,
+  the fake-model note (default pass that "passes everything except the login
+  PR"), stop/reset commands and a pointer to the README's DevTools
   virtual-authenticator settings; it does not launch a browser. Full next steps
-  print only on a fresh first start/invite; a resumed or released stack (and
-  `--no-seed` with no new invite) prints a concise status instead, and when no
-  new setup code is issued it tells the person to sign in with an existing key
-  instead of pointing at an old code. No credential or key is seeded in
-  product paths; normal browsers use a synced passkey, a device-bound passkey
-  or a hardware key, and Chromium DevTools can add a
+  print only on a fresh first start/invite; a resumed stack prints a concise
+  status instead, and when no new setup code is issued it tells the person to
+  sign in with an existing key instead of pointing at an old code. Resuming
+  before anyone enrolled prints the new setup link once (the previous code is
+  closed) and never says no new link was issued. No credential or key is
+  seeded in product paths; normal browsers use a synced passkey, a
+  device-bound passkey or a hardware key, and Chromium DevTools can add a
   CTAP2/internal/resident/UV virtual authenticator with backup
-  eligibility/state off. Failures reuse `demo`'s scrubbed diagnostics (log
-  tails and supervisor buffer) with all tokens and the invite URL redacted;
-  Playwright failure output scrubs the controller token, invite URL and invite
-  fragment token and asserts they are absent.
-- **Tests:** `cmd/mc/s123_test.go` and `cmd/mc/s275_test.go` (CLI flags,
-  preflight, fresh lock/remove lifecycle, old playground refused),
-  `internal/play/s123_test.go` and `internal/play/s275_test.go` (setup
-  policy, model script, login finding anchored on its computed line, merge
-  attempts against ghfake, state, output, `ssh -L` and redaction) plus
-  `internal/play/release_resume_test.go` (expired/replaced release request
-  matching), `internal/models/fakemodel/s275_test.go` (the `match` option),
+  eligibility/state off.
+- **Tests:** `cmd/mc/s123_test.go`, `cmd/mc/s275_test.go` and
+  `cmd/mc/s260_shutdown_test.go` (CLI flags, preflight, fresh lock/remove
+  lifecycle, old playground refused, real-stack serve stopping fast with an
+  open event stream), `internal/play/s123_test.go`, `internal/play/s275_test.go`,
+  `internal/play/s275_runner_test.go`, `internal/play/s260_test.go`,
+  `internal/play/s260_fix_test.go` and `internal/play/s260_sync_test.go`
+  (scripted model and login finding, state, output, `ssh -L` and redaction,
+  BuildAICheckPolicy only changing checks/models/pass threshold, nothing
+  posted before starter rules signed and no release request, resume from every
+  stage repeating no push/merge/proposal, already-satisfied stages passing at
+  once, release before the refused attempt and a 200 without release failing
+  under the unchanged starter policy (and accepted under changed rules), a new
+  decision for the same head and a policy rollback A -> B -> A with a release
+  on A both followed to the merge, superseded/expired AI proposal rebuilt and
+  an already applied one not repeated, v2 state refused and kept,
+  resumed-before-enrollment message, the whole event log loaded on resume
+  through `Run` (with a gap between events), off-script settled decisions
+  printed and followed, completion and resumed lines using the current
+  decision after a later rule change, a 405 after release printed once and
+  waiting for a new event, a stream more than a second behind the read API, a
+  stop between a merge, push or new PR and the state save, no polling while
+  waiting for a person, a clear message when the repo was removed from the
+  rules, read-token expiry distinct from a rejected propose token),
+  `internal/api/httpapi`
+  shutdown tests (open streams end at once and in-progress requests finish),
+  `internal/models/fakemodel/s275_test.go` (the `match` option),
   `internal/repotest/s123_test.go` and `internal/repotest/s275_test.go`
   (docs/Makefile/import/boundary checks, fake model dev-only), plus the
-  browser/real-stack click-through `e2e/stack/s123_test.go` +
-  `e2e/web/tests/s123_play.spec.ts` (behind `make e2e`, never `make check`),
-  reusing the virtual-authenticator helpers and verifying held/approved PRs,
-  the PR #3 finding from the content API, proposal approval, release/signer
-  success, merge refusal and success, `mc audit verify`, invite/token absence
-  in state/logs/`stack.json`, mid-flow resume at `proposal_created` (stop,
-  restart and continue the same browser), Ctrl-C state retention and `--remove`
-  cleanup.
+  browser/real-stack journey test `e2e/stack/s123_test.go` +
+  `e2e/web/tests/s260_journey.spec.ts` (behind `make e2e`, never `make check`):
+  demo steps 1 to 9 in a real browser with the virtual authenticator, PR lists
+  filling in live, restart at `merge_refused` with tabs open, release of PR #1,
+  the AI review check proposal, PR #3 held with its diff finding, plus
+  `mc audit verify`, invite/token absence in state/logs/`stack.json`, event
+  order and first-check run counts, 2x screenshots, Ctrl-C state retention,
+  resume and `--remove` cleanup.
 
 ### Packages
 
 - `internal/demo/`: `mc demo` walkthrough: ghfake world setup (generalized org/repo/users/per-user clients), person-side REST client, git pushes, SSE tail, narration and redaction
-- `internal/play/`: `mc play` local UI playground: storefront demo world and four PR contents, scripted model script, ghfake world setup, enrollment/policy proposal wait, bob PRs, held merge attempt and post-release merge, recheck on the new main, release request, SSE waits/progress, non-secret state (version 2), output, `ssh -L` and redaction (HTTP/SSE/git only)
+- `internal/play/`: `mc play` local UI playground: storefront demo world and four PR contents, scripted model script, ghfake world setup, following the person through demo steps 1 to 9 (starter rules signed on Setup, bob's PRs, held merge attempt, release and merge, AI review check proposal, PR #3 finding), SSE waits/progress, non-secret state (version 3), output, `ssh -L` and redaction (HTTP/SSE/git only)
 
 ## Not built yet
 
-- `mc play` following the person through the whole journey, with a full browser test and the fourth PR ("Deploy every night"), opened by bob and released by carol; that PR's contents are written now but it waits for #260 (#260).
+- Demo steps 10 to 12 in `mc play` and the journey browser test: Carol's onboarding, the fourth PR ("Deploy every night") opened by bob and released by carol, and the Audit screen check; that PR's contents are written now and wait for #321.
 
 - Running `mc demo` or `mc play` outside a Linux checkout. It needs the system `git`, which a distroless image would not have (#152).

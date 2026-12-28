@@ -176,48 +176,56 @@ What it seeds through the real product paths:
   it from the address bar). Open the link (`http://localhost:<port>`, not
   `127.0.0.1`, so the WebAuthn RP ID matches), choose Continue with GitHub, pick
   `alice` in ghfake and create a real passkey or hardware key.
-- After enrollment, `mc play` creates a setup policy proposal from the latest
-  verified `policy.version`: required checks `ci-workflow-edits` and
+- `mc play` follows your browser instead of leading. It posts nothing while
+  you create the organization, enroll and work through Setup: type `storefront`
+  under the org `acme`, let the live checks confirm the App can read it, keep No
+  wait and sign the starter rules (`ci-workflow-edits`, hold 1 / pass 1, repo
+  `acme/storefront`, one approver) with a fresh signature on the proposal page.
+  `mc play` never signs or approves for you.
+- Once the starter rules are applied, it pushes and opens two PRs as bob: PR #1
+  "Cache npm packages in CI" edits `.github/workflows/ci.yml` and is held by
+  `ci-workflow-edits` (signer failure); PR #2 "Explain how to run the store
+  locally" edits `README.md` and is approved (signer success, left open and
+  mergeable). Bob tries to merge PR #1 while it is held and GitHub refuses
+  (HTTP 405).
+- It waits for you to start and sign the release for PR #1 in the UI (Holds ->
+  PR #1 -> Review and release, or Overview -> Needs you). It creates no
+  release request; the decision passes, the signer posts success, and `mc play`
+  merges PR #1 (HTTP 200).
+- Then it proposes one policy change through the API: add the AI review check
   `first-check` using the production prompt on the loopback dev fake model
   (scripted default `pass` verdict that passes everything except the login PR,
-  not a real model; script `.mc/play/play-model-script.json`, mode 0600), repo
-  `acme/storefront`, privileged path `.github/workflows`, release 1 approver
-  alice, delays 0. It prints the proposal `approve_url` and waits for you
-  to approve it with a fresh signature; it never approves for you. Approve the
-  setup policy from the link printed in the terminal, not from a setup page.
-- After the policy applies, it pushes and opens three PRs as bob: PR #1 "Cache
-  npm packages in CI" edits `.github/workflows/ci.yml` and is held
-  (`ci-workflow-edits` deny, `first-check` pass, signer failure); PR #2
-  "Explain how to run the store locally" edits `README.md` and is approved
-  with both checks passing (signer success, left open and mergeable); PR #3
-  "Speed up login" edits `src/auth/login.ts` and is held by `first-check`,
-  whose finding points at the line that skips the password check. Bob tries
-  to merge PR #1 while it is held and GitHub refuses (HTTP 405). The contents
-  of a fourth PR ("Deploy every night") are ready for the later browser flow,
-  where bob opens it and carol releases it; it is not opened yet. It then
-  prints a release request `approve_url` for PR #1's held
-  decision; sign it in the UI, the decision passes and the signer posts
-  success, `mc play` merges PR #1 (HTTP 200) and rechecks PR #2 and PR #3
-  against the new `main`.
+  not a real model; script `.mc/play/play-model-script.json`, mode 0600) and
+  set the pass threshold to 2. The change appears under Overview -> Needs you;
+  the terminal prints its `approve_url`. Review it and sign it: you see exactly
+  what changes and where code will be sent.
+- After the AI review check applies, it pushes and opens PR #3 "Speed up login"
+  (`src/auth/login.ts`, held by `first-check` whose finding points at the line
+  that skips the password check) and prints the finding. Nobody releases PR #3.
+  The contents of a fourth PR ("Deploy every night") are ready for the later
+  browser flow (#321), not opened yet.
 
-The click-through: open the setup link and enroll; open the proposal
-`approve_url` and approve it; open My keys, Holds and PR detail for PR #1 and
-PR #3; start or open the release request and approve it; the terminal shows
-`mc play` merging PR #1. Reload Holds: PR #1 left Holds once it was released
-and All (`/prs`) shows it as released (the decision status stays `held`); PR
-#3 stays in Holds, and PR #1's page says it was released for this commit; open
-PR #2 from its URL to see it approved. Progress lines appear in the terminal
-as events are recorded, and `mc play` stays running until Ctrl-C. `mc play`
-prints an `ssh -N -L` command for showing the playground from another
-computer (same port on both sides, `http://localhost:<port>` and `127.0.0.1`).
+The journey (demo steps 1 to 9): open the setup link and confirm the org acme;
+enroll with a real passkey; on Setup connect `storefront` and sign the starter
+rules; open My keys, Pull requests and Holds while you wait, and the Pull
+requests and Holds tabs fill in live with PR #1 (held) and PR #2 (approved)
+without a reload; the terminal shows GitHub refusing to merge PR #1; open Holds
+and PR detail for PR #1, start the release and sign it, and the terminal shows
+`mc play` merging PR #1; Overview -> Needs you shows the AI review check
+change, which you review and sign; PR #3 stays in Holds held by the AI check,
+with its finding on the line that skips the password check, and is not
+released. Progress lines appear in the terminal as events are recorded, and
+`mc play` stays running until Ctrl-C. `mc play` prints an `ssh -N -L` command
+for showing the playground from another computer (same port on both sides,
+`http://localhost:<port>` and `127.0.0.1`).
 
 ### Passkeys: normal browser vs Chromium virtual authenticator
 
 - **Normal browser:** open `http://localhost:<port>` and use a synced passkey
   (iCloud Keychain, Google Password Manager), a device-bound platform passkey
   or a USB security key (localhost is a secure context). New installs allow
-  synced passkeys by default in the first policy; the existing setup proposal
-  also allows them.
+  synced passkeys by default in the first policy; the starter rules keep them
+  allowed.
 - **Chromium virtual authenticator (Linux VM with no authenticator):** open
   DevTools (F12) → More tools (⋮ → More tools) → WebAuthn, enable **Enable
   virtual authenticator environment**, and click **Add** to add an
@@ -249,10 +257,15 @@ rules as `mc dev`/`mc demo`).
   concise status instead of the full next steps). A setup code and link are
   shown only when the stack issues one (first start, or a restart before the
   first key finishes; once a key exists it tells you to sign in instead); if
-  state is lost after setup it prints `run mc play --name play --fresh`. If
-  the printed release request expires while stopped, open Holds -> PR #1 ->
-  Review and release and sign the new request; `mc play` accepts the released
-  decision.
+  state is lost after setup it prints `run mc play --name play --fresh`.
+  Releases are started and signed in the UI, so an expired or superseded
+  release request is simply started again there; `mc play` follows the gate's
+  current decision for the same head (including a base or policy change and a
+  policy rollback A -> B -> A, which the gate answers through its read API). The starter-rules proposal is created by Setup
+  and the AI review check proposal is created by `mc play` through the API, so
+  an expired or superseded AI proposal is rebuilt by `mc play` from the
+  current policy (there is nothing to start again in the UI; approve the new
+  one under Overview -> Needs you). The state file is version 3.
 - A playground with a saved state file from an older version (including the old
   `local/app` world) is refused before anything is written or started: stop it
   and run `mc play --name NAME --fresh`; nothing is deleted without `--fresh`.

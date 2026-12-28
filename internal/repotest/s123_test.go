@@ -27,7 +27,7 @@ func TestS_123_4_PlayBoundariesDocsAndMake(t *testing.T) {
 		filepath.Join("internal", "play", "narrate.go"),
 		filepath.Join("internal", "play", "s123_test.go"),
 		filepath.Join("e2e", "stack", "s123_test.go"),
-		filepath.Join("e2e", "web", "tests", "s123_play.spec.ts"),
+		filepath.Join("e2e", "web", "tests", "s260_journey.spec.ts"),
 		filepath.Join("internal", "repotest", "s123_test.go"),
 	} {
 		if _, err := os.Stat(filepath.Join(root, rel)); err != nil {
@@ -208,6 +208,8 @@ func TestS_123_4_PlayBoundariesDocsAndMake(t *testing.T) {
 		"play-model-script.json", "not a real model",
 		"approve_url", "PR #1", "PR #2", "release request",
 		"My keys", "Holds", "PR detail",
+		"follows your browser", "Setup", "starter rules", "Overview -> Needs you",
+		"AI review check", "PR #3",
 		"normal browser", "virtual authenticator",
 		"DevTools", "More tools", "WebAuthn", "Enable virtual authenticator environment",
 		"Add", "CTAP2", "internal", "resident keys", "user verification",
@@ -235,7 +237,7 @@ func TestS_123_4_PlayBoundariesDocsAndMake(t *testing.T) {
 		"make play", "UI is not built; run make play (or make build)",
 		"play-state.json",
 		"one-time bootstrap invite", "real WebAuthn",
-		"approve a setup policy", "PR #1", "PR #2", "release request",
+		"sign the starter rules", "PR #1", "PR #2", "release request",
 		"Ctrl-C/`mc dev stop`", "`--fresh` requires a stopped stack", "`--no-seed`",
 		"Docker-free and browser-free", "no bypass or seeded credentials",
 		"Chromium virtual authenticator",
@@ -353,13 +355,13 @@ func TestS_123_4_PlayBoundariesDocsAndMake(t *testing.T) {
 		}
 	}
 	e2eSrc := readRepoFile(t, filepath.Join("e2e", "stack", "s123_test.go"))
-	specSrc := readRepoFile(t, filepath.Join("e2e", "web", "tests", "s123_play.spec.ts"))
-	for _, src := range []struct{ name, text string }{{"e2e/stack/s123_test.go", e2eSrc}, {"e2e/web/tests/s123_play.spec.ts", specSrc}} {
-		if !strings.Contains(src.text, "S-123-3") {
-			t.Errorf("%s missing scenario id S-123-3", src.name)
+	specSrc := readRepoFile(t, filepath.Join("e2e", "web", "tests", "s260_journey.spec.ts"))
+	for _, src := range []struct{ name, text string }{{"e2e/stack/s123_test.go", e2eSrc}, {"e2e/web/tests/s260_journey.spec.ts", specSrc}} {
+		if !strings.Contains(src.text, "S-260-1") {
+			t.Errorf("%s missing scenario id S-260-1", src.name)
 		}
 	}
-	for _, src := range []struct{ name, text string }{{"e2e/stack/s123_test.go", e2eSrc}, {"e2e/web/tests/s123_play.spec.ts", specSrc}} {
+	for _, src := range []struct{ name, text string }{{"e2e/stack/s123_test.go", e2eSrc}, {"e2e/web/tests/s260_journey.spec.ts", specSrc}} {
 		for _, banned := range []string{"MC_E2E_INVITE_URL", "insecure", "InsecureSkipVerify", "bypass"} {
 			if strings.Contains(src.text, banned) {
 				t.Errorf("%s contains forbidden bypass/invite-env surface %q", src.name, banned)

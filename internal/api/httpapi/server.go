@@ -147,6 +147,30 @@ type Server struct {
 
 	streamsMu     sync.Mutex
 	activeStreams int
+
+	streamsClosed    chan struct{}
+	closeStreamsOnce sync.Once
+}
+
+// CloseStreams ends every open event stream so a server shutdown does not wait
+// for them. Ordinary requests already in progress are unaffected. It is safe
+// to call more than once.
+func (s *Server) CloseStreams() {
+	if s == nil {
+		return
+	}
+	s.closeStreamsOnce.Do(func() {
+		if s.streamsClosed != nil {
+			close(s.streamsClosed)
+		}
+	})
+}
+
+func (s *Server) streamClosed() <-chan struct{} {
+	if s == nil {
+		return nil
+	}
+	return s.streamsClosed
 }
 
 // NewServer returns a Server backed by pool.
@@ -168,6 +192,7 @@ func NewServer(pool *pgxpool.Pool, opts Options) *Server {
 		authenticator: api.NewAuthenticatorWithClock(pool, opts.Now),
 		csrf:          http.NewCrossOriginProtection(),
 		opts:          opts,
+		streamsClosed: make(chan struct{}),
 	}
 }
 

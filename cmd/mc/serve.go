@@ -447,6 +447,9 @@ func runServeRole(ctx context.Context, s settings.Settings, stdout, stderr io.Wr
 		MaxHeaderBytes:    1 << 20,
 		// No global WriteTimeout: SSE streams manage per-write deadlines.
 	}
+	// End open event streams as shutdown starts so an open browser tab does
+	// not hold Shutdown for its whole timeout. Other requests still finish.
+	server.RegisterOnShutdown(apiServer.CloseStreams)
 	url := "http://" + listener.Addr().String()
 	line, err := json.Marshal(struct {
 		Event string `json:"event"`

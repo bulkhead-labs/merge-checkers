@@ -372,26 +372,25 @@ func TestS_275_3_MergeAttempts(t *testing.T) {
 func TestS_275_4_StateAndOutput(t *testing.T) {
 	dir := t.TempDir()
 	state := &play.State{
-		V:                  play.StateVersion,
-		Stage:              play.StageReady,
-		Org:                "acme",
-		Repo:               "storefront",
-		WorldReady:         true,
-		BaseSHA:            strings.Repeat("a", 40),
-		RulesetID:          7,
-		PersonID:           testAlice,
-		PolicyHash:         strings.Repeat("b", 64),
-		ProposalID:         "prp_0123456789abcdef0123456789abcdef",
-		ProposalApproveURL: "http://localhost:20001/proposals/prp_0123456789abcdef0123456789abcdef",
-		PR1:                1, PR1Head: strings.Repeat("c", 40), PR1DecisionID: strings.Repeat("d", 64),
+		V:             play.StateVersion,
+		Stage:         play.StagePR3Settled,
+		Org:           "acme",
+		Repo:          "storefront",
+		WorldReady:    true,
+		BaseSHA:       strings.Repeat("a", 40),
+		RulesetID:     7,
+		PersonID:      testAlice,
+		StarterHash:   strings.Repeat("0", 64),
+		PolicyHash:    strings.Repeat("b", 64),
+		AIProposalID:  "prp_0123456789abcdef0123456789abcdef",
+		AIProposalURL: "http://localhost:20001/proposals/prp_0123456789abcdef0123456789abcdef",
+		PR1:           1, PR1Head: strings.Repeat("c", 40), PR1DecisionID: strings.Repeat("d", 64),
 		PR2: 2, PR2Head: strings.Repeat("e", 40), PR2DecisionID: strings.Repeat("f", 64),
 		PR3: 3, PR3Head: strings.Repeat("1", 40), PR3DecisionID: strings.Repeat("2", 64),
-		ReleaseRequestID:  "rrq_0123456789abcdef0123456789abcdef",
-		ReleaseApproveURL: "http://localhost:20001/release-requests/rrq_0123456789abcdef0123456789abcdef",
-		PR1MergeSHA:       strings.Repeat("3", 40),
+		PR1MergeSHA: strings.Repeat("3", 40),
 	}
-	if play.StateVersion != 2 {
-		t.Fatalf("StateVersion = %d, want 2", play.StateVersion)
+	if play.StateVersion != 3 {
+		t.Fatalf("StateVersion = %d, want 3", play.StateVersion)
 	}
 	if err := play.SaveState(dir, state); err != nil {
 		t.Fatalf("SaveState: %v", err)
@@ -403,7 +402,7 @@ func TestS_275_4_StateAndOutput(t *testing.T) {
 	got, _ := json.Marshal(loaded)
 	want, _ := json.Marshal(state)
 	if !bytes.Equal(got, want) {
-		t.Errorf("v2 state round-trip mismatch\n got %s\nwant %s", got, want)
+		t.Errorf("v3 state round-trip mismatch\n got %s\nwant %s", got, want)
 	}
 	raw, err := os.ReadFile(play.StatePath(dir))
 	if err != nil {
@@ -423,7 +422,8 @@ func TestS_275_4_StateAndOutput(t *testing.T) {
 	}{
 		{"version 1 local/app", `{"v":1,"stage":"world","org":"local","repo":"app","world_ready":true}`, "local", "app"},
 		{"version 1 empty org", `{"v":1,"stage":"world"}`, "local", "app"},
-		{"version 2 other org", `{"v":2,"stage":"world","org":"other","repo":"shop","world_ready":true}`, "other", "shop"},
+		{"version 2 acme/storefront", `{"v":2,"stage":"ready","org":"acme","repo":"storefront","world_ready":true}`, "acme", "storefront"},
+		{"version 3 other org", `{"v":3,"stage":"world","org":"other","repo":"shop","world_ready":true}`, "other", "shop"},
 	}
 	for _, tc := range oldStates {
 		t.Run(tc.name, func(t *testing.T) {
@@ -448,7 +448,7 @@ func TestS_275_4_StateAndOutput(t *testing.T) {
 		})
 	}
 	missingOrg := t.TempDir()
-	if err := os.WriteFile(play.StatePath(missingOrg), []byte(`{"v":2,"stage":"world","world_ready":true}`), 0o600); err != nil {
+	if err := os.WriteFile(play.StatePath(missingOrg), []byte(`{"v":3,"stage":"world","world_ready":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := play.LoadState(missingOrg); err == nil || errors.Is(err, play.ErrOldState) || errors.Is(err, play.ErrNoState) {
@@ -471,11 +471,11 @@ func TestS_275_4_StateAndOutput(t *testing.T) {
 		ModelScriptPath: "/work/.mc/play/play-model-script.json",
 	})
 	for _, want := range []string{
-		"carol", "a GitHub user for now, not a gate person",
+		"carol", "a GitHub user for now, not a gate person", "does not use her",
 		"PR #1", "PR #2", "PR #3",
+		"starter rules", "Setup", "AI review check",
 		"ssh -N -L", sshLine,
 		"passes everything except the login PR",
-		"not from a setup page",
 	} {
 		if !strings.Contains(fresh, want) {
 			t.Errorf("fresh output missing %q\n%s", want, fresh)
@@ -494,17 +494,17 @@ func TestS_275_4_StateAndOutput(t *testing.T) {
 		GhfakeAPIURL: ghfakeAPI,
 		GhfakeGitURL: "http://127.0.0.1:21002/",
 		Resumed:      true,
-		Stage:        play.StageReady,
+		Stage:        play.StagePR3Settled,
 	})
-	for _, want := range []string{"Playground status", "PR #1 was released and merged", "PR #2 was approved", "PR #3 was held by first-check", "not rechecked on resume", "carol", sshLine} {
+	for _, want := range []string{"Playground status", "PR #1 was released and merged", "PR #2 was approved", "PR #3 was held by first-check", "carol", sshLine} {
 		if !strings.Contains(resumed, want) {
-			t.Errorf("resumed ready output missing %q\n%s", want, resumed)
+			t.Errorf("resumed output missing %q\n%s", want, resumed)
 		}
 	}
 	if strings.Contains(resumed, "Next steps:") {
-		t.Errorf("resumed ready output printed next steps\n%s", resumed)
+		t.Errorf("resumed output printed next steps\n%s", resumed)
 	}
-	released := play.Render(play.Output{
+	mid := play.Render(play.Output{
 		Name:         "play",
 		StackDir:     "/work/.mc/play",
 		AppOrigin:    "http://localhost:21001",
@@ -512,10 +512,10 @@ func TestS_275_4_StateAndOutput(t *testing.T) {
 		GhfakeAPIURL: ghfakeAPI,
 		GhfakeGitURL: "http://127.0.0.1:21002/",
 		Resumed:      true,
-		Stage:        play.StageReleased,
+		Stage:        play.StagePR1Merged,
 	})
-	if !strings.Contains(released, "PR #1 is released") || !strings.Contains(released, sshLine) {
-		t.Errorf("resumed released output missing release status or ssh line\n%s", released)
+	if !strings.Contains(mid, "PR #1 is released and merged") || !strings.Contains(mid, sshLine) {
+		t.Errorf("resumed mid-journey output missing status or ssh line\n%s", mid)
 	}
 	noSeed := play.Render(play.Output{
 		Name:         "play",
