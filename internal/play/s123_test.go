@@ -243,8 +243,12 @@ func TestS_123_2_OutputAndRedaction(t *testing.T) {
 		GhfakeGitURL:    "http://127.0.0.1:20002/",
 		InviteURL:       inviteURL,
 		ModelScriptPath: "/work/.mc/play/play-model-script.json",
+		SetupCode:       "ABCD-EFGH-JKMN-PQRS-TVWX",
 		NoSeed:          true,
 	})
+	if !strings.Contains(noSeed, "run mc play --name play --no-seed again for a new code and link") {
+		t.Errorf("--no-seed output does not say how to replace an expired code\n%s", noSeed)
+	}
 	if !strings.Contains(noSeed, "--no-seed") || !strings.Contains(noSeed, "Next steps (--no-seed):") {
 		t.Error("--no-seed output missing note or next steps")
 	}

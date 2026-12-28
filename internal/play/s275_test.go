@@ -488,6 +488,7 @@ func TestS_275_4_StateAndOutput(t *testing.T) {
 		"starter rules", "Setup", "AI review check",
 		"ssh -N -L", sshLine,
 		"passes everything except the login PR",
+		"If it expires first, press Ctrl-C and run mc play --name play again",
 	} {
 		if !strings.Contains(fresh, want) {
 			t.Errorf("fresh output missing %q\n%s", want, fresh)

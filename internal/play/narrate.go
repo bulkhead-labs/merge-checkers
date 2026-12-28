@@ -115,6 +115,11 @@ func Render(o Output) string {
 		if code != "" {
 			fmt.Fprintln(&b, "One-time setup code (shown once; expires after 15 minutes; works once for the named GitHub login):")
 			fmt.Fprintf(&b, "  %s\n", code)
+			again := "mc play --name " + name
+			if o.NoSeed {
+				again += " --no-seed"
+			}
+			fmt.Fprintf(&b, "If it expires first, press Ctrl-C and run %s again for a new code and link.\n", again)
 		}
 		fmt.Fprintln(&b, "Setup link (fills in the code; the code stays in the fragment and is removed from the address bar):")
 		fmt.Fprintf(&b, "  %s\n", o.InviteURL)

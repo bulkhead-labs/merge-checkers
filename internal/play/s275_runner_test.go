@@ -78,6 +78,8 @@ type stageWorld struct {
 	checkClient *github.Client
 	github      *githubLog
 	ahead       *atomic.Int64 // how far GitHub's clock is moved ahead
+	installID   int64
+	secrets     *demo.SecretSet
 }
 
 func newStageWorld(t *testing.T, ctx context.Context) *stageWorld {
@@ -85,10 +87,9 @@ func newStageWorld(t *testing.T, ctx context.Context) *stageWorld {
 	const controlToken = "s260-runner-control-token"
 	log := &githubLog{}
 	ahead := new(atomic.Int64)
-	env := ghfaketest.StartWithHandler(t, ghfake.Config{
-		ControlToken: controlToken,
-		Now:          func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) },
-	}, log.wrap)
+	now := func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) }
+	secrets := demo.NewSecretSet()
+	env := ghfaketest.StartWithHandler(t, ghfake.Config{ControlToken: controlToken, Now: now}, log.wrap)
 	app := env.NewApp(t, ghfaketest.DesignPermissions())
 	world, err := demo.SetupWorld(ctx, demo.WorldConfig{
 		GhfakeAPIURL: env.APIURL,
@@ -96,7 +97,8 @@ func newStageWorld(t *testing.T, ctx context.Context) *stageWorld {
 		ControlToken: controlToken,
 		AppID:        fmt.Sprintf("%d", app.ID),
 		WorkRoot:     t.TempDir(),
-		Secrets:      demo.NewSecretSet(),
+		Secrets:      secrets,
+		Now:          now,
 		Org:          Org,
 		Repo:         Repo,
 		Users: []demo.WorldUser{
@@ -132,7 +134,35 @@ func newStageWorld(t *testing.T, ctx context.Context) *stageWorld {
 		checkClient: env.Client(t, instTok.GetToken()),
 		github:      log,
 		ahead:       ahead,
+		installID:   inst.ID,
+		secrets:     secrets,
 	}
+}
+
+// expireTokens moves GitHub's clock past the one hour an installation token
+// lasts, and gives the gate's side a new one, as the signer mints its own.
+func (w *stageWorld) expireTokens(ctx context.Context) {
+	w.t.Helper()
+	w.ahead.Add(int64(61 * time.Minute))
+	tok, _, err := w.env.Client(w.t, ghfaketest.AppJWT(w.app, w.env.Fake.Now())).Apps.CreateInstallationToken(ctx, w.installID, &github.InstallationTokenOptions{
+		Permissions: &github.InstallationPermissions{Checks: github.String("write")},
+	})
+	if err != nil {
+		w.t.Fatalf("new gate token: %v", err)
+	}
+	w.checkClient = w.env.Client(w.t, tok.GetToken())
+}
+
+// observerTokens counts the installation tokens mc play has registered for
+// redaction, which is every one it was given.
+func (w *stageWorld) observerTokens() int {
+	n := 0
+	for _, s := range w.secrets.Values() {
+		if strings.HasPrefix(s, "ghs_") {
+			n++
+		}
+	}
+	return n
 }
 
 // later moves GitHub's clock on, as when the gate posts a check run on a head

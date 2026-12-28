@@ -295,18 +295,23 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   is the only non-test importer of `internal/models/fakemodel`) and the worker,
   engine and signer are unchanged.
 - **Timeouts, token expiry and failure:** there is no timeout on waiting for a
-  person (a presenter can leave the stack up as long as needed); infrastructure
-  waits (a decision, its check run, the event stream) keep `DecisionTimeout`
-  (90 s). The read token lasts 24 h; when the read token (the event stream or another read request) is
-  rejected, `mc play` says state is kept and to run it again, while a rejected
-  propose token is a normal failure, not a read-token expiry. A person going
+  person, so a presenter can leave the stack up for up to 24 h per run;
+  infrastructure waits (a decision, its check run, the event stream) keep
+  `DecisionTimeout` (90 s). The read token lasts 24 h: when it is rejected (the
+  event stream or another read request), `mc play` says state is kept and to
+  run it again, and stops the stack. A rejected propose token (issued just
+  after it, also 24 h) is a normal failure, not a read-token expiry. The token
+  that reads check runs lasts an hour; on a 401 `mc play` registers the
+  observer App again, as a resume does, with the same permission and
+  repository, and tries once more. The ghfake user tokens last 30 days. The
+  setup code lasts 15 minutes; the output says how to get a new one. A person going
   off script (changing rules, releasing PR #1 early, PR #3 or PR #4, or
   removing Carol from the release list) is printed with the outcome recorded
   in the events and the run continues; a settled decision that differs from
   the script is reported and followed, so resume never gets stuck. Removing `acme/storefront` from the rules before PR #3 is judged stops
   the run after 90 s with a message saying to add `acme/storefront` back to the
   rules (or run `mc play --fresh`) and run `mc play` again. Apart from that and
-  infrastructure faults, the run does not stop.
+  infrastructure faults, the run does not stop within those 24 h.
   Failures reuse `demo`'s scrubbed diagnostics (log tails and supervisor
   buffer) with all tokens and the invite URL redacted; Playwright failure
   output scrubs the controller token, invite URL and invite fragment token and
@@ -379,7 +384,8 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   waiting for a new event, a stream more than a second behind the read API, a
   stop between a merge, push or new PR and the state save, no polling while
   waiting for a person, a clear message when the repo was removed from the
-  rules, read-token expiry distinct from a rejected propose token, Carol's
+  rules, read-token expiry distinct from a rejected propose token, the check-run
+  token expiring while waiting for a person at PR #1 and PR #4, Carol's
   status rows from the read API including alice's key not counting and a
   waiting key becoming usable (including a revoked key with an open new
   link), resume at each new stage (and the steps 1 to 9 line at

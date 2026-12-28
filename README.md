@@ -178,7 +178,8 @@ What it seeds through the real product paths:
   NAME --fresh`.
 - A one-time bootstrap invite, issued as a setup code and link for alice
   (shown once, expires after 15 minutes; the link fills in the code and removes
-  it from the address bar). Open the link (`http://localhost:<port>`, not
+  it from the address bar). If the code expires before you use it, press Ctrl-C
+  and run `mc play` again for a new one. Open the link (`http://localhost:<port>`, not
   `127.0.0.1`, so the WebAuthn RP ID matches), choose Continue with GitHub, pick
   `alice` in ghfake and create a real passkey or hardware key.
 - `mc play` follows your browser instead of leading. It posts nothing while

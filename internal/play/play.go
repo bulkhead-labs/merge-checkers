@@ -620,8 +620,8 @@ func (r *runner) waitDecisionWatch(ctx context.Context, timeout time.Duration, p
 				key, accepted = k, time.Now()
 			}
 			if time.Since(accepted) > r.opts.DecisionTimeout {
-				return nil, fmt.Errorf("timed out waiting for the %s check run of decision %s on %s; newest is %s:%s (%v)",
-					conclusion, short(d.DecisionId), short(head), short(run.ExternalIDValue()), run.ConclusionValue(), err)
+				return nil, fmt.Errorf("timed out waiting for the %s check run of decision %s on %s; newest is %s:%s (%v); state is kept: run mc play --name %s again to continue",
+					conclusion, short(d.DecisionId), short(head), short(run.ExternalIDValue()), run.ConclusionValue(), err, r.stackName())
 			}
 		}
 		select {

@@ -2337,3 +2337,63 @@ func TestS_321_22_TailNamesAReleaseOfPR3sNewerDecision(t *testing.T) {
 		t.Errorf("PR #3 release lines = %d, want 1\n%s", n, out.String())
 	}
 }
+
+// The observer's installation token lasts an hour. When it expires while mc
+// play waits for a person, the next check-run read renews it and the run goes
+// on, however often that happens.
+func TestS_321_23_ExpiredCheckTokenIsRenewed(t *testing.T) {
+	t.Run("waiting for carol to release PR #4", func(t *testing.T) {
+		ctx := testCtx(t)
+		policy := pr4Policy(unitAlice, unitCarol)
+		id := strings.Repeat("a", 64)
+		e := newS321Env(t, ctx, StagePR4Settled, 4, policy)
+		e.r.opts.DecisionTimeout = 5 * time.Second
+		e.setupHeldPR4(ctx, policy, id)
+		done := e.start(ctx)
+		e.app.waitPRReads(t, 1)
+		e.w.expireTokens(ctx)
+		e.pass(ctx, id, testCredCarol, true)
+		e.wantPR4Merged(<-done, "Step 11 complete: PR #4 was released by carol and merged")
+		if n := e.w.observerTokens(); n != 2 {
+			t.Errorf("observer tokens = %d, want the first and one renewal", n)
+		}
+		// The renewed token still only reads checks.
+		if _, err := e.w.world.Checks.CreatePR(ctx, Org, Repo, "x", storefrontPR(1).Branch, "main"); err == nil || !strings.Contains(err.Error(), "HTTP 403") {
+			t.Errorf("open a PR with the renewed token = %v, want HTTP 403", err)
+		}
+	})
+
+	t.Run("waiting for alice to release PR #1, and once more after it", func(t *testing.T) {
+		ctx := testCtx(t)
+		f := newPR1Fixture(t, ctx, StageMergeRefused)
+		f.r.opts.DecisionTimeout = 5 * time.Second
+		done := f.start(ctx)
+		f.app.waitPRReads(t, 1)
+		f.w.expireTokens(ctx)
+		f.pass(ctx, true)
+		f.wantMerged(t, <-done, "Step 7 complete: PR #1 is released and merged")
+
+		f.w.expireTokens(ctx)
+		if _, err := f.r.newestCheckRun(ctx, f.state.PR1Head, "", time.Time{}); err != nil {
+			t.Errorf("check runs after a second expiry: %v", err)
+		}
+		if n := f.w.observerTokens(); n != 3 {
+			t.Errorf("observer tokens = %d, want the first and two renewals", n)
+		}
+	})
+}
+
+// A PR head can have more check runs than GitHub's default page of 30.
+func TestS_321_24_NewestCheckRunBeyondTheDefaultPage(t *testing.T) {
+	ctx := testCtx(t)
+	f := newPR1Fixture(t, ctx, StageMergeRefused)
+	for range 30 {
+		f.w.postCheckRun(ctx, f.state.PR1Head, "failure", f.id)
+	}
+	last := strings.Repeat("b", 64)
+	f.w.postCheckRun(ctx, f.state.PR1Head, "success", last)
+	run, err := f.r.newestCheckRun(ctx, f.state.PR1Head, "", time.Time{})
+	if err != nil || run.ExternalIDValue() != last {
+		t.Errorf("newest check run = %s, %v; want %s", run.ExternalIDValue(), err, last)
+	}
+}

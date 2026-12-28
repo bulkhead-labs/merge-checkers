@@ -47,6 +47,9 @@ type WorldConfig struct {
 	WorkRoot string
 	Secrets  *SecretSet
 	Client   *http.Client
+	// Now dates the observer App's sign-in. Nil means time.Now; tests set it
+	// to ghfake's clock.
+	Now func() time.Time
 	// Org, Repo and Users generalize the world beyond the demo defaults.
 	Org   string
 	Repo  string
@@ -249,11 +252,14 @@ func SetupWorld(ctx context.Context, cfg WorldConfig) (*World, error) {
 	}, http.StatusCreated, nil); err != nil {
 		return nil, err
 	}
-	checkToken, err := registerObserver(ctx, control, cfg, org, repo, hc, secrets)
+	renew := func(ctx context.Context) (string, error) {
+		return registerObserver(ctx, control, cfg, org, repo, hc, secrets)
+	}
+	checkToken, err := renew(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return buildWorld(cfg, org, repo, appID, hc, secrets, order, userTokens, checkToken), nil
+	return buildWorld(cfg, org, repo, appID, hc, secrets, order, userTokens, checkToken, renew), nil
 }
 
 // AttachWorld returns clients for a world SetupWorld already created in
@@ -299,11 +305,27 @@ func AttachWorld(ctx context.Context, cfg WorldConfig) (*World, error) {
 		userTokens[u.Login] = tokResp.Token
 		order = append(order, u.Login)
 	}
-	checkToken, err := registerObserver(ctx, control, cfg, org, repo, hc, secrets)
+	renew := func(ctx context.Context) (string, error) {
+		return registerObserver(ctx, control, cfg, org, repo, hc, secrets)
+	}
+	checkToken, err := renew(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return buildWorld(cfg, org, repo, appID, hc, secrets, order, userTokens, checkToken), nil
+	return buildWorld(cfg, org, repo, appID, hc, secrets, order, userTokens, checkToken, renew), nil
+}
+
+// clockSigner signs App JWTs at now, when set, instead of the caller's time.
+type clockSigner struct {
+	github.AppJWTSigner
+	now func() time.Time
+}
+
+func (s clockSigner) SignAppJWT(ctx context.Context, appID string, at time.Time) (string, error) {
+	if s.now != nil {
+		at = s.now()
+	}
+	return s.AppJWTSigner.SignAppJWT(ctx, appID, at)
 }
 
 func registerObserver(ctx context.Context, control *controlClient, cfg WorldConfig, org, repo string, hc *http.Client, secrets *SecretSet) (string, error) {
@@ -353,7 +375,7 @@ func registerObserver(ctx context.Context, control *controlClient, cfg WorldConf
 	if err != nil {
 		return "", err
 	}
-	appClient, err := ghClient.NewAppClient(signer, strconv.FormatInt(obsApp.ID, 10))
+	appClient, err := ghClient.NewAppClient(clockSigner{signer, cfg.Now}, strconv.FormatInt(obsApp.ID, 10))
 	if err != nil {
 		return "", err
 	}
@@ -369,13 +391,13 @@ func registerObserver(ctx context.Context, control *controlClient, cfg WorldConf
 	return checkToken, nil
 }
 
-func buildWorld(cfg WorldConfig, org, repo string, appID int64, hc *http.Client, secrets *SecretSet, order []string, userTokens map[string]string, checkToken string) *World {
+func buildWorld(cfg WorldConfig, org, repo string, appID int64, hc *http.Client, secrets *SecretSet, order []string, userTokens map[string]string, checkToken string, renew func(context.Context) (string, error)) *World {
 	baseURL := strings.TrimRight(cfg.GhfakeAPIURL, "/")
 	w := &World{
 		Org:     org,
 		Repo:    repo,
 		AppID:   appID,
-		Checks:  &PersonClient{baseURL: baseURL, token: checkToken, http: hc},
+		Checks:  &PersonClient{baseURL: baseURL, token: checkToken, renew: renew, http: hc},
 		Persons: make(map[string]*PersonClient, len(order)),
 		Gits:    make(map[string]*GitPusher, len(order)),
 	}
@@ -399,9 +421,27 @@ type PersonClient struct {
 	baseURL string
 	token   string
 	http    *http.Client
+	// renew, when set, returns a new token after a 401. A client that has it
+	// is not safe for concurrent use.
+	renew func(context.Context) (string, error)
 }
 
+// do sends one request. When GitHub rejects a token that can be renewed, it
+// renews it and tries once more.
 func (c *PersonClient) do(ctx context.Context, method, path string, body any) (int, []byte, error) {
+	status, data, err := c.send(ctx, method, path, body)
+	if err != nil || status != http.StatusUnauthorized || c.renew == nil {
+		return status, data, err
+	}
+	token, err := c.renew(ctx)
+	if err != nil {
+		return 0, nil, fmt.Errorf("renew expired token: %w", err)
+	}
+	c.token = token
+	return c.send(ctx, method, path, body)
+}
+
+func (c *PersonClient) send(ctx context.Context, method, path string, body any) (int, []byte, error) {
 	var reader io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -618,7 +658,7 @@ func (r CheckRun) ExternalIDValue() string {
 // ListCheckRuns lists every check run for ref using the checks:read observer
 // token.
 func (c *PersonClient) ListCheckRuns(ctx context.Context, owner, repo, ref string) ([]CheckRun, error) {
-	status, data, err := c.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/%s/commits/%s/check-runs?filter=all", owner, repo, ref), nil)
+	status, data, err := c.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/%s/commits/%s/check-runs?filter=all&per_page=100", owner, repo, ref), nil)
 	if err != nil {
 		return nil, fmt.Errorf("list check runs for %s: %w", ShortSHA(ref), err)
 	}
