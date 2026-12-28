@@ -23,7 +23,7 @@ import {
 import { AuditPage } from "./screens/Audit";
 import { CreateOrganizationPage } from "./screens/CreateOrganization";
 import { EnrollPage } from "./screens/Enroll";
-import { HoldsPage } from "./screens/Holds";
+import { HoldsPage, prDetailPath } from "./screens/Holds";
 import { KeysPage } from "./screens/Keys";
 import { PolicyPage } from "./screens/Policy";
 import { PolicyEditPage } from "./screens/PolicyEdit";
@@ -343,6 +343,7 @@ function routeContent(ctx: RouteContext) {
     if (route.kind === "pr") {
       return (
         <PRDetailPage
+          key={prDetailPath(route.owner, route.repo, route.number)}
           client={client}
           owner={route.owner}
           repo={route.repo}
@@ -355,6 +356,7 @@ function routeContent(ctx: RouteContext) {
     if (route.kind === "release-request") {
       return (
         <ReleaseRequestPage
+          key={route.id}
           client={client}
           webauthn={webauthn}
           storage={props.storage}
@@ -367,6 +369,7 @@ function routeContent(ctx: RouteContext) {
     if (route.kind === "proposal") {
       return (
         <ProposalPage
+          key={route.id}
           client={client}
           webauthn={webauthn}
           storage={props.storage}
@@ -463,6 +466,17 @@ export default function App(props: AppProps) {
       setPathname(target);
     },
     [props.initialPath],
+  );
+
+  // A page may navigate when a request it started answers. If the reader has
+  // moved on by then, that answer must not pull them to another page.
+  const navigateFromPage = useCallback(
+    (to: string) => {
+      if (pathnameRef.current === pathname) {
+        go(to);
+      }
+    },
+    [go, pathname],
   );
 
   useEffect(() => {
@@ -610,9 +624,9 @@ export default function App(props: AppProps) {
   }, [signOut, go]);
 
   const handleUnauthorized = useCallback(() => {
-    markUnauthorized(pathname);
+    markUnauthorized(pathnameRef.current);
     setSignInError(null);
-  }, [markUnauthorized, pathname]);
+  }, [markUnauthorized]);
 
   const onSwitchKey = useCallback(async () => {
     if (shellLocked(inviteBusyRef.current)) {
@@ -662,7 +676,7 @@ export default function App(props: AppProps) {
     onUnauthorized: handleUnauthorized,
     onRetrySession: retrySession,
     onSwitchKey: () => void onSwitchKey(),
-    navigate: go,
+    navigate: navigateFromPage,
     onInviteBusyChange,
     onRepoListedChange: setSetupRepoListed,
   });

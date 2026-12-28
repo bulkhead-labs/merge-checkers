@@ -1549,7 +1549,7 @@ describe("S-258-5 signing failure copy and signing page loads", () => {
       const failure = signingFailure(err);
       expect(failure.kind).toBe("unconfirmed");
       expect(failure.message).toBe(
-        "We couldn't confirm that your signature arrived. The latest state is shown.",
+        "We couldn't confirm that your signature arrived.",
       );
       expect(failure.message.toLowerCase()).not.toContain("nothing was signed");
     }

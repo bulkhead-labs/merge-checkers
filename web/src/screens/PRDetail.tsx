@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ApiClient, DecisionRun, ExplainHold, PRContent, PRDetail } from "../api/client";
 import {
   errorMessage,
@@ -13,6 +13,7 @@ import {
   startReleaseRequest,
 } from "../auth/flows";
 import { CheckContext } from "../components/CheckContext";
+import { CodeText } from "../components/CodeText";
 import { Details } from "../components/Details";
 import { DiffView } from "../components/DiffView";
 import { LiveStatus } from "../components/LiveStatus";
@@ -21,9 +22,10 @@ import { ProblemBanner } from "../components/ProblemBanner";
 import { ReleasePanel } from "../components/ReleasePanel";
 import { StatusBadge } from "../components/StatusBadge";
 import { TextBlock } from "../components/TextBlock";
-import { parseDiff, placeFindings } from "../lib/diff";
+import { parseDiff, placeFindings, visibleDiffLimit } from "../lib/diff";
 import { useEvents } from "../lib/useEvents";
 import { checkKindLabel, prBadgeStatus, prSummarySentence } from "../lib/prwords";
+import { textHasHiddenCharacters } from "../lib/text";
 import { TEST_IDS } from "../testids";
 import { shortSha } from "./Holds";
 
@@ -121,9 +123,12 @@ export function PRDetailScreen({
               <StatusBadge status={detail.decision ? prBadgeStatus(detail) : "not_checked"} label={detail.decision ? undefined : "Not checked"} />
             </div>
           ) : null}
+          {textHasHiddenCharacters(title) ? (
+            <p className="hint">The title has hidden or direction-changing characters.</p>
+          ) : null}
           {loaded ? (
             <p className="pr-summary" data-testid={TEST_IDS.prSummary}>
-              {prSummarySentence(loaded.detail, loaded.content, explain)}
+              <CodeText text={prSummarySentence(loaded.detail, loaded.content, explain)} />
             </p>
           ) : null}
         </div>
@@ -200,6 +205,61 @@ function LoadedPRDetail({
     () => (parsedDiff && markingsEnabled ? placeFindings(parsedDiff, allFindings) : []),
     [parsedDiff, markingsEnabled, allFindings],
   );
+  const [showAll, setShowAll] = useState(false);
+  const shownLines = parsedDiff
+    ? visibleDiffLimit(
+        parsedDiff.lines.length,
+        placement.filter((index) => index >= 0),
+        showAll,
+      )
+    : 0;
+  /** Links a finding to its marker, or says truthfully why there is none. */
+  const findingPlace = (finding: { line: number }, index: number): ReactNode => {
+    const name = finding.line === 0 ? "whole file" : `line ${finding.line}`;
+    const placed = placement[index] ?? -1;
+    if (placed >= 0 && placed < shownLines) {
+      return <a href={`#finding-${index}`}>{name[0]!.toUpperCase() + name.slice(1)}</a>;
+    }
+    let why: string;
+    if (!parsedDiff) {
+      why = "No diff is shown";
+    } else if (!markingsEnabled) {
+      why = "Not marked on this diff";
+    } else if (!parsedDiff.ok) {
+      why = "Can't be marked on this diff";
+    } else if (placed >= 0) {
+      why = "Past the lines shown. Use Show all in the diff.";
+    } else {
+      why = "Not in the diff shown";
+    }
+    return (
+      <>
+        <span className="held-finding-line">{name}</span>
+        <span className="hint">{why}</span>
+      </>
+    );
+  };
+  const findingsOf = (check: string) => {
+    const entries = allFindings
+      .map((finding, index) => ({ finding, index }))
+      .filter((entry) => entry.finding.check === check);
+    if (entries.length === 0) {
+      return null;
+    }
+    return (
+      <ul className="held-findings">
+        {entries.map(({ finding, index }) => (
+          <li className="held-finding" key={`${finding.path}-${finding.line}-${index}`}>
+            <div className="held-finding-meta">
+              <span className="mono break-all">{finding.path}</span>
+              {findingPlace(finding, index)}
+            </div>
+            <p className="held-finding-message">{finding.message}</p>
+          </li>
+        ))}
+      </ul>
+    );
+  };
   const markingsWarning =
     decision && content && content.head !== decision.head_sha
       ? "This diff is for a different commit, so findings aren't marked on lines."
@@ -228,9 +288,7 @@ function LoadedPRDetail({
           ) : (
             heldVerdicts.map((verdict) => {
               const runContent = content?.runs.find((item) => item.check === verdict.check);
-              const checkFindings = allFindings
-                .map((finding, index) => ({ finding, index }))
-                .filter((entry) => entry.finding.check === verdict.check);
+              const checkFindings = findingsOf(verdict.check);
               const checkWord =
                 verdict.kind === "deny"
                   ? "This check objected."
@@ -244,30 +302,10 @@ function LoadedPRDetail({
                     <span className="check-kind-tag">{checkKindLabel(detail, verdict.check)}</span>
                     <StatusBadge status={verdict.kind} />
                   </div>
-                  {checkFindings.length === 0 ? (
-                    <p className="status-text">{checkWord} No findings were recorded for this check.</p>
-                  ) : (
-                    <ul className="held-findings">
-                      {checkFindings.map(({ finding, index }) => {
-                        const placed = markingsEnabled && index < placement.length ? placement[index]! : -1;
-                        return (
-                          <li className="held-finding" key={`${finding.path}-${finding.line}-${index}`}>
-                            <div className="held-finding-meta">
-                              <span className="mono break-all">{finding.path}</span>
-                              <span className="held-finding-line">line {finding.line}</span>
-                              {placed >= 0 ? (
-                                <a href={`#finding-${index}`}>Line {finding.line}</a>
-                              ) : markingsEnabled ? (
-                                <span className="hint">Not in the diff shown</span>
-                              ) : (
-                                <span className="hint">Not marked on this diff</span>
-                              )}
-                            </div>
-                            <p className="held-finding-message">{finding.message}</p>
-                          </li>
-                        );
-                      })}
-                    </ul>
+                  {checkFindings ?? (
+                    <p className="status-text">
+                      {checkWord} No findings were recorded for this check.
+                    </p>
                   )}
                   {runContent?.findings_truncated ? (
                     <p className="hint">Findings were capped for display at 200 entries.</p>
@@ -288,6 +326,11 @@ function LoadedPRDetail({
         <Details summary="Author's description (untrusted)">
           {content ? (
             <>
+              {textHasHiddenCharacters(content.body) ? (
+                <p className="warning-banner" role="status">
+                  The description has hidden or direction-changing characters.
+                </p>
+              ) : null}
               {content.title_truncated ? <p className="hint">Title was truncated for display.</p> : null}
               <TextBlock text={content.body} label="Body" />
               {content.body_truncated ? <p className="hint">Body was truncated for display.</p> : null}
@@ -305,9 +348,7 @@ function LoadedPRDetail({
         {content ? (
           <>
             <p className="hint">
-              Recorded input <span className="mono break-all">{content.input_hash}</span> for commit{" "}
-              <span className="mono break-all">{content.head}</span> (base{" "}
-              <span className="mono break-all">{content.base}</span>).
+              Commit <span className="mono">{shortSha(content.head)}</span>
             </p>
             <DiffStateMessage state={content.diff.state} />
             {content.diff.state === "ok" ? (
@@ -316,6 +357,8 @@ function LoadedPRDetail({
                 findings={allFindings}
                 markingsEnabled={markingsEnabled}
                 markingsWarning={markingsWarning}
+                showAll={showAll}
+                onShowAll={() => setShowAll(true)}
               />
             ) : null}
             {content.diff.truncated ? (
@@ -339,9 +382,12 @@ function LoadedPRDetail({
           <ul className="passing-checks">
             {passingVerdicts.map((verdict) => (
               <li key={verdict.check} className="passing-check">
-                <span>{verdict.check}</span>
-                <span className="check-kind-tag">{checkKindLabel(detail, verdict.check)}</span>
-                <StatusBadge status={verdict.kind} />
+                <div className="check-card-heading">
+                  <span>{verdict.check}</span>
+                  <span className="check-kind-tag">{checkKindLabel(detail, verdict.check)}</span>
+                  <StatusBadge status={verdict.kind} />
+                </div>
+                {findingsOf(verdict.check)}
               </li>
             ))}
           </ul>
@@ -357,13 +403,10 @@ function LoadedPRDetail({
             <table className="data-table">
               <thead>
                 <tr>
-                  <th scope="col">Decision</th>
+                  <th scope="col">Commit</th>
                   <th scope="col">Status</th>
                   <th scope="col">Class</th>
-                  <th scope="col">Head / Base</th>
-                  <th scope="col">Check</th>
-                  <th scope="col">Opened</th>
-                  <th scope="col">Marker</th>
+                  <th scope="col">Order</th>
                 </tr>
               </thead>
               <tbody>
@@ -371,22 +414,12 @@ function LoadedPRDetail({
                   const latest = decision?.decision_id === item.decision_id;
                   return (
                     <tr key={item.decision_id}>
-                      <td className="mono break-all">{item.decision_id}</td>
+                      <td className="mono">{shortSha(item.head_sha)}</td>
                       <td>
                         <StatusBadge status={item.status} />
                       </td>
                       <td>
                         <StatusBadge status={item.class} />
-                      </td>
-                      <td className="mono">
-                        {shortSha(item.head_sha)} / {shortSha(item.base_sha)}
-                      </td>
-                      <td>
-                        <CheckContext baseRef={item.base_ref} baseSha={item.base_sha} />
-                      </td>
-                      <td>
-                        #{item.opened_seq}
-                        {item.recorded_seq === null ? " · deciding" : ` · recorded seq ${item.recorded_seq}`}
                       </td>
                       <td>{latest ? (detail.current ? "current" : "latest (stale)") : "older"}</td>
                     </tr>
@@ -475,6 +508,53 @@ function LoadedPRDetail({
           ) : null}
         </div>
 
+        {content ? (
+          <FieldList
+            fields={[
+              { label: "Shown input hash", value: content.input_hash, mono: true },
+              { label: "Shown commit", value: content.head, mono: true },
+              { label: "Shown base", value: content.base, mono: true },
+            ]}
+          />
+        ) : null}
+
+        {detail.history.length > 0 ? (
+          <>
+            <h4>Decision records</h4>
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Decision</th>
+                    <th scope="col">Head / Base</th>
+                    <th scope="col">Check</th>
+                    <th scope="col">Events</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {detail.history.map((item) => (
+                    <tr key={item.decision_id}>
+                      <td className="mono break-all">{item.decision_id}</td>
+                      <td className="mono">
+                        {shortSha(item.head_sha)} / {shortSha(item.base_sha)}
+                      </td>
+                      <td>
+                        <CheckContext baseRef={item.base_ref} baseSha={item.base_sha} />
+                      </td>
+                      <td>
+                        #{item.opened_seq}
+                        {item.recorded_seq === null
+                          ? " · deciding"
+                          : ` · recorded seq ${item.recorded_seq}`}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ) : null}
+
         {decision?.reasons && decision.reasons.length > 0 ? (
           <>
             <h4>Decision reasons</h4>
@@ -557,7 +637,7 @@ function LoadedPRDetail({
                                   {runContent.findings.map((finding, index) => (
                                     <tr key={`${finding.kind}-${finding.path}-${finding.side}-${index}`}>
                                       <td className="mono break-all">{finding.path}</td>
-                                      <td>{finding.line}</td>
+                                      <td>{finding.line === 0 ? "whole file" : finding.line}</td>
                                       <td>{finding.side || "—"}</td>
                                       <td>{finding.status || "—"}</td>
                                       <td>{finding.kind}</td>
@@ -607,6 +687,21 @@ function LoadedPRDetail({
   );
 }
 
+/** Changes exactly when the recorded content of a pull request may have changed. */
+function contentKey(detail: PRDetail): string {
+  return JSON.stringify({
+    input: detail.input?.input_hash ?? null,
+    decision: detail.decision?.decision_id ?? null,
+    verdicts: (detail.decision?.verdicts ?? []).map((verdict) => ({
+      check: verdict.check,
+      kind: verdict.kind,
+      seq: verdict.seq,
+      run: verdict.run?.run_id ?? null,
+    })),
+    current: detail.current,
+  });
+}
+
 export interface PRDetailPageProps {
   client: ApiClient;
   owner: string;
@@ -628,87 +723,116 @@ export function PRDetailPage({
   const [releaseBusy, setReleaseBusy] = useState(false);
   const [releaseError, setReleaseError] = useState<string | null>(null);
   const [changedNotice, setChangedNotice] = useState<string | null>(null);
+  const viewRef = useRef<PRDetailView>(view);
+  // Every load takes a number and only the newest may change the page.
+  const seqRef = useRef(0);
+  const missedRef = useRef(false);
+  /** The recorded input the content on screen was read for; null to reread it. */
+  const contentKeyRef = useRef<string | null>(null);
+  const quietRef = useRef<() => Promise<void>>(async () => undefined);
 
-  const load = useCallback(async () => {
-    setView({ kind: "loading" });
+  const show = useCallback((next: PRDetailView) => {
+    viewRef.current = next;
+    setView(next);
+  }, []);
+
+  /** Loads the whole page; true when it is on screen. */
+  const load = useCallback(async (): Promise<boolean> => {
+    const seq = ++seqRef.current;
+    missedRef.current = false;
+    show({ kind: "loading" });
     setChangedNotice(null);
+    setReleaseError(null);
     try {
       const [result, explain, names] = await Promise.all([
         loadPRDetailContent(client, { owner, repo, number }),
         loadExplain(client, { owner, repo, number }).catch(() => null),
         loadPeopleNames(client).catch(() => null),
       ]);
-      setView({
+      if (seq !== seqRef.current) {
+        return false;
+      }
+      // An event during the load may be newer than the content just read.
+      contentKeyRef.current = missedRef.current ? null : contentKey(result.detail);
+      show({
         kind: "loaded",
         detail: result.detail,
         content: result.content,
         explain,
         names,
       });
+      if (missedRef.current) {
+        void quietRef.current();
+      }
+      return true;
     } catch (error) {
+      if (seq !== seqRef.current) {
+        return false;
+      }
       if (error instanceof FlowError && error.status === 401) {
         onUnauthorized();
-        return;
+        return false;
       }
-      setView({ kind: "error", message: gateErrorMessage(error) });
+      show({ kind: "error", message: gateErrorMessage(error) });
+      return false;
     }
-  }, [client, owner, repo, number, onUnauthorized]);
+  }, [client, owner, repo, number, onUnauthorized, show]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const quietRefresh = useCallback(async () => {
-    if (view.kind !== "loaded") {
+  quietRef.current = async () => {
+    const previous = viewRef.current;
+    if (previous.kind === "loading") {
+      missedRef.current = true;
       return;
     }
-    const previous = view;
+    if (previous.kind !== "loaded") {
+      return;
+    }
+    const seq = ++seqRef.current;
     try {
       const [detail, explain, names] = await Promise.all([
         loadPRDetail(client, { owner, repo, number }),
         loadExplain(client, { owner, repo, number }).catch(() => null),
         loadPeopleNames(client).catch(() => null),
       ]);
-      const signature = (value: PRDetail) =>
-        JSON.stringify({
-          input: value.input?.input_hash ?? null,
-          decision: value.decision?.decision_id ?? null,
-          verdicts: (value.decision?.verdicts ?? []).map((verdict) => ({
-            check: verdict.check,
-            kind: verdict.kind,
-            seq: verdict.seq,
-            run: verdict.run?.run_id ?? null,
-          })),
-          current: value.current,
-        });
       let content = previous.content;
-      if (signature(previous.detail) !== signature(detail)) {
+      let nextKey = contentKeyRef.current;
+      if (nextKey !== contentKey(detail)) {
         try {
           content = await loadPRContent(client, { owner, repo, number });
+          nextKey = contentKey(detail);
         } catch (error) {
           if (error instanceof FlowError && error.status === 401) {
-            onUnauthorized();
-            return;
+            throw error;
           }
-          // Keep the old content if loading the new content failed.
-          content = previous.content;
+          // Keep the old content and its key, so the next refetch tries again.
         }
       }
+      if (seq !== seqRef.current) {
+        return;
+      }
+      contentKeyRef.current = nextKey;
       const previousDecision = previous.detail.decision?.decision_id;
       const nextDecision = detail.decision?.decision_id;
+      if (previousDecision !== nextDecision) {
+        setReleaseError(null);
+      }
       if (previousDecision && nextDecision && previousDecision !== nextDecision && detail.decision) {
         setChangedNotice(
           `This pull request changed while you were reading. You're now looking at commit ${shortSha(detail.decision.head_sha)}.`,
         );
       }
-      setView({ kind: "loaded", detail, content, explain, names });
+      show({ kind: "loaded", detail, content, explain, names: names ?? previous.names });
     } catch (error) {
-      if (error instanceof FlowError && error.status === 401) {
+      if (seq === seqRef.current && error instanceof FlowError && error.status === 401) {
         onUnauthorized();
       }
       // Keep the old view when a quiet refresh fails.
     }
-  }, [view, client, owner, repo, number, onUnauthorized]);
+  };
 
   const liveStatus = useEvents({
     client,
@@ -723,7 +847,7 @@ export function PRDetailPage({
       "release.requested",
       "signer.settled",
     ],
-    onRefresh: quietRefresh,
+    onRefresh: () => quietRef.current(),
   });
 
   const onStartRelease = useCallback(async () => {
@@ -743,8 +867,10 @@ export function PRDetailPage({
       }
       const message = errorMessage(error);
       if (error instanceof FlowError && error.status === 409) {
-        setReleaseError(`This decision is no longer releasable; the state was refreshed. ${message}`);
-        await load();
+        // A failed reload replaces the page with its own error.
+        if (await load()) {
+          setReleaseError(`This decision is no longer releasable; the state was refreshed. ${message}`);
+        }
       } else {
         setReleaseError(message);
       }

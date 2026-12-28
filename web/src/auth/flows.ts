@@ -324,17 +324,27 @@ export interface SigningFailure {
   status?: number;
 }
 
+/** Added to a failure message once the reload that follows it has settled. */
+export const LATEST_STATE_SHOWN = "The latest state is shown.";
+export const LATEST_STATE_NOT_LOADED =
+  "We couldn't load the latest state. Use Refresh before you try again.";
+
+export function withReloadResult(message: string, reloaded: boolean): string {
+  return `${message} ${reloaded ? LATEST_STATE_SHOWN : LATEST_STATE_NOT_LOADED}`;
+}
+
 /**
  * Shared failure copy for a signing attempt. Cancelled/timed-out key prompts
  * say nothing was signed; a network failure or 5xx after the prompt says the
- * signature could not be confirmed and never claims nothing was signed.
+ * signature could not be confirmed and never claims nothing was signed. It
+ * says nothing about the state on screen: callers add withReloadResult.
  */
 export function signingFailure(error: unknown): SigningFailure {
   const flow = toFlowError(error, "Signing failed. Try again.");
   const status = flow.status;
   const code = flow.code;
   if (status === 401) {
-    return { kind: "unauthorized", message: flow.message, status, };
+    return { kind: "unauthorized", message: flow.message, status };
   }
   if (code === "webauthn_cancelled") {
     return {
@@ -360,7 +370,7 @@ export function signingFailure(error: unknown): SigningFailure {
   if (status === undefined || status === 0 || status >= 500) {
     return {
       kind: "unconfirmed",
-      message: "We couldn't confirm that your signature arrived. The latest state is shown.",
+      message: "We couldn't confirm that your signature arrived.",
       status,
     };
   }

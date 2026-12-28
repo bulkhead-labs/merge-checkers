@@ -9,6 +9,7 @@ import {
   placeFindings,
   visibleDiffLimit,
 } from "./diff";
+import { hiddenCharacterCount, textHasHiddenCharacters } from "./text";
 
 const SIMPLE_DIFF = [
   "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml",
@@ -230,6 +231,159 @@ describe("S-258-3 diff parser and placements", () => {
 });
 
 describe("S-258-10 hostile diff text stays text and loses no line", () => {
+  const file = (header: string[], body: string[]) => [...header, ...body];
+  const LOGIN = file(
+    ["diff --git a/src/login.ts b/src/login.ts", "index 1..2 100644", "--- a/src/login.ts", "+++ b/src/login.ts"],
+    ["@@ -1 +1,2 @@", " keep", "+steal()"],
+  );
+  const FINDINGS = [
+    { path: "src/login.ts", line: 2 },
+    { path: "src/login.ts", line: 0 },
+  ];
+
+  it("does not let a crafted file name take another file's findings", () => {
+    // Git quotes none of these names, and sorts them before src/login.ts.
+    const decoys = [
+      // An empty file named "a src/login.ts".
+      ["diff --git a/a src/login.ts b/a src/login.ts", "new file mode 100644", "index 0..e69de29"],
+      // The same name with content: git ends the path with a tab.
+      [
+        "diff --git a/a src/login.ts b/a src/login.ts",
+        "--- a/a src/login.ts\t",
+        "+++ b/a src/login.ts\t",
+        "@@ -1 +1,2 @@",
+        " keep",
+        "+decoy",
+      ],
+      // A trailing space, which trimming would remove.
+      [
+        "diff --git a/src/login.ts  b/src/login.ts ",
+        "--- a/src/login.ts \t",
+        "+++ b/src/login.ts \t",
+        "@@ -1 +1,2 @@",
+        " keep",
+        "+decoy",
+      ],
+      // A name that contains " b/" can be split in more than one place.
+      ["diff --git a/x b/src/login.ts b/x b/src/login.ts", "new file mode 100644", "index 0..e69de29"],
+      // Quoted names.
+      ['diff --git "a/\\tb/src/login.ts" "b/\\tb/src/login.ts"', "new file mode 100644", "index 0..e69de29"],
+    ];
+    for (const decoy of decoys) {
+      const diff = parseDiff([...decoy, ...LOGIN, ""].join("\n"));
+      expect(diff.ok, decoy[0]).toBe(true);
+      if (!diff.ok) continue;
+      expect(diff.files[0]!.path, decoy[0]).not.toBe("src/login.ts");
+      expect(diff.files[1]!.path).toBe("src/login.ts");
+      const [line, whole] = placeFindings(diff, FINDINGS);
+      expect(diff.lines[line!]!.text, decoy[0]).toBe("+steal()");
+      expect(whole, decoy[0]).toBe(decoy.length);
+    }
+    const spaced = parseDiff([...decoys[1]!, ""].join("\n"));
+    expect(spaced.ok && spaced.files[0]!.path).toBe("a src/login.ts");
+    const empty = parseDiff([...decoys[0]!, ""].join("\n"));
+    expect(empty.ok && empty.files[0]!.path).toBe("a src/login.ts");
+  });
+
+  it("finds the line when a file has two entries because its type changed", () => {
+    const raw = [
+      "diff --git a/src/login.ts b/src/login.ts",
+      "deleted file mode 120000",
+      "--- a/src/login.ts",
+      "+++ /dev/null",
+      "@@ -1 +0,0 @@",
+      "-target",
+      "\\ No newline at end of file",
+      "diff --git a/src/login.ts b/src/login.ts",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/src/login.ts",
+      "@@ -0,0 +1,2 @@",
+      "+keep",
+      "+steal()",
+      "",
+    ].join("\n");
+    const diff = parseDiff(raw);
+    expect(diff.ok).toBe(true);
+    const [line, whole] = placeFindings(diff, FINDINGS);
+    expect(diff.lines[line!]!.text).toBe("+steal()");
+    expect(whole).toBe(0);
+  });
+
+  it("marks a whole-file finding on a renamed file by its old path", () => {
+    const diff = parseDiff(
+      [
+        "diff --git a/.github/workflows/ci.yml b/moved here.yml",
+        "similarity index 100%",
+        "rename from .github/workflows/ci.yml",
+        "rename to moved here.yml",
+        "",
+      ].join("\n"),
+    );
+    expect(diff.ok && diff.files[0]!.path).toBe("moved here.yml");
+    expect(placeFindings(diff, [{ path: ".github/workflows/ci.yml", line: 0 }])).toEqual([0]);
+  });
+
+  it("refuses a second path header that would rename the file being shown", () => {
+    const raw = [...LOGIN, "--- a/other.ts", "+++ b/other.ts", ""].join("\n");
+    expect(parseDiff(raw).ok).toBe(false);
+    expect(lineTexts(parseDiff(raw))).toBe(raw);
+  });
+
+  it("marks hidden characters and keeps the warnings on the plain fallback", () => {
+    const raw = ["diff --git a/x b/x", "--- a/x", "+++ b/x", "@@ -0,0 +1,9 @@", "+safe", "+a\u202eb"].join("\n");
+    expect(parseDiff(raw).ok).toBe(false);
+    const html = renderToStaticMarkup(
+      <DiffView
+        text={raw}
+        findings={[{ path: "x", line: 1 }]}
+        markingsEnabled={false}
+        markingsWarning="This diff is for a different commit."
+      />,
+    );
+    expect(html).toContain("Line numbers aren&#x27;t available for this diff. Findings can&#x27;t be marked on it.");
+    expect(html).toContain("This diff is for a different commit.");
+    expect(html).toContain("1 line has hidden or direction-changing characters and is marked.");
+    expect(html.match(/data-hidden="true"/g)).toHaveLength(1);
+    expect(html).toMatch(/data-hidden="true".*<span class="diff-line-text">\+a\u202eb<\/span>/);
+    for (const line of raw.split("\n")) {
+      expect(html).toContain(`<span class="diff-line-text">${line}</span>`);
+    }
+  });
+
+  it("does not claim to mark hidden characters on lines that are not shown", () => {
+    const lines = Array.from({ length: 2500 }, (_, i) => (i === 10 || i > 2400 ? "+\u200bx" : "+x"));
+    for (const count of [2500, 9999]) {
+      const raw = ["diff --git a/x b/x", "--- a/x", "+++ b/x", `@@ -0,0 +1,${count} @@`, ...lines].join("\n");
+      const html = renderToStaticMarkup(<DiffView text={raw} />);
+      expect(html).toContain("100 lines have hidden or direction-changing characters and are marked. 99 of them are past the lines shown.");
+      expect(html).toContain("Show all");
+    }
+  });
+
+  it("flags a carriage return inside a line and blank fillers, not CRLF", () => {
+    for (const text of ["// note\rsteal()", "a\u2800", "a\u115f", "a\u1160", "a\uffa0", "a\u200b"]) {
+      expect(textHasHiddenCharacters(text), JSON.stringify(text)).toBe(true);
+      expect(hiddenCharacterCount(text), JSON.stringify(text)).toBe(1);
+    }
+    for (const text of ["plain\r", "one\r\ntwo\r\n", "tab\there", "caf\u00e9"]) {
+      expect(textHasHiddenCharacters(text), JSON.stringify(text)).toBe(false);
+      expect(hiddenCharacterCount(text), JSON.stringify(text)).toBe(0);
+    }
+  });
+
+  it("names each marker for screen readers, as text", () => {
+    const html = renderToStaticMarkup(
+      <DiffView
+        text={[...LOGIN, ""].join("\n")}
+        findings={[{ path: "src/login.ts", line: 2, check: "first-check", message: "<b>steals</b>" }]}
+      />,
+    );
+    expect(html).toContain(
+      '<span class="visually-hidden">Finding from first-check: &lt;b&gt;steals&lt;/b&gt;</span>',
+    );
+  });
+
   it("keeps script tags, fake headers and a very long line as escaped text", () => {
     const longLine = `+${"a".repeat(1_000_000)}`;
     const raw = [

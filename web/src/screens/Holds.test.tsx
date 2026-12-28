@@ -77,7 +77,7 @@ describe("S-59-1 holds list screen", () => {
     expect(html).toContain("app #7");
     expect(html).toContain("other #9");
     expect(html).toContain("held");
-    expect(html).toContain("Check `ci-workflow-edits` objected.");
+    expect(html).toContain("Check <code>ci-workflow-edits</code> objected.");
     expect(html).toContain(`data-testid="${TEST_IDS.prRowReason}"`);
     expect(html).toContain("Review and release");
     expect(html).toContain('aria-label="Review and release app #7"');

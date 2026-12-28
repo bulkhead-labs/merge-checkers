@@ -135,7 +135,7 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       await expect(holds).toContainText("#1", { timeout: 15_000 });
       await expect(holds).toContainText("Workflow edit one");
       await expect(holds).toContainText("held");
-      await expect(holds).toContainText("Rule `ci-workflow-edits` objected.");
+      await expect(holds).toContainText("Rule ci-workflow-edits objected.");
       await expect(
         page.locator('[data-testid="holds-table"] a[aria-label="Review and release app #1"]'),
       ).toBeVisible();
@@ -211,6 +211,28 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
           '[data-testid="sign-panel"]',
         ),
       ).toBe(true);
+
+      // S-258-6: a refetch that would sign something else never replaces the text.
+      const digest = await page.getByTestId("release-digest").textContent();
+      const requestURL = `**/v1${releasePath}`;
+      await page.route(requestURL, async (route) => {
+        const response = await route.fetch();
+        const body = (await response.json()) as Record<string, unknown>;
+        await route.fulfill({ response, json: { ...body, digest: "Z".repeat(43) } });
+      });
+      await pushPR({
+        branch: "s258-event",
+        files: { ".github/workflows/ci.yml": "name: ci-four\non: [push]\njobs: {}\n" },
+        title: "Live PR four",
+        author: "carol",
+      });
+      await expect(page.getByTestId("release-request-changed")).toBeVisible({ timeout: 20_000 });
+      await expect(approve).toBeDisabled();
+      await expect(page.getByTestId("release-digest")).toHaveText(digest!);
+      await page.unroute(requestURL);
+      await page.getByRole("button", { name: "Refresh" }).click();
+      await expect(approve).toBeEnabled({ timeout: 15_000 });
+      await expect(page.getByTestId("release-digest")).toHaveText(digest!);
 
       await approve.click();
       await expect(page.getByText("Release complete:")).toBeVisible({ timeout: 15_000 });
@@ -380,6 +402,9 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
           page.locator('[data-testid="pr-held-reasons"] a[href="#finding-1"]'),
         ).toBeVisible();
         await expect(page.locator('#finding-1')).toBeVisible();
+        await expect(
+          page.locator('[data-testid="pr-held-reasons"] a[href="#finding-0"]'),
+        ).toHaveText("Whole file");
         const markerLine = page.locator(".diff-line-finding", { has: page.locator("#finding-1") });
         await expect(markerLine).toContainText("+run: evil");
         const markerBackground = await markerLine.evaluate(

@@ -396,6 +396,29 @@ describe("S-258-6 refresh gate", () => {
     expect(applied).toHaveLength(1);
   });
 
+  it("resolves refresh only when the refetch settles and drops answers on invalidate", async () => {
+    let finish: () => void = () => undefined;
+    let current: boolean | null = null;
+    const gate = createRefreshGate(async (token) => {
+      await new Promise<void>((done) => {
+        finish = done;
+      });
+      current = gate.isCurrent(token);
+      throw new Error("a failed refetch never rejects");
+    });
+    let settled = false;
+    void gate.refresh().then(() => {
+      settled = true;
+    });
+    await flush();
+    expect(settled).toBe(false);
+    gate.invalidate();
+    finish();
+    await flush();
+    expect(settled).toBe(true);
+    expect(current).toBe(false);
+  });
+
   it("does not refetch on unlock while an invite is showing", async () => {
     const run = vi.fn();
     let showing = false;

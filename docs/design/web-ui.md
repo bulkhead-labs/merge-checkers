@@ -142,113 +142,131 @@ stays browser-free.
 
 ### Screens
 
-- **Pull request lists and release screens:** the nav has one Pull requests item
-  to `/holds`, current on `/holds`, `/prs`, `/prs/*` and
-  `/release-requests/*` (no All PRs item, no count badges). Both lists are
-  titled "Pull requests" and share `PRTabs` (`<nav
-  aria-label="Pull request lists">` with Needs release `/holds` and All
-  `/prs`, using `aria-current="page"`). `/holds` uses
-  `GET /v1/prs?status=needs_release` so a released PR leaves it, and keeps its
-  footer hint that the gate does not record when a pull request is closed;
-  `/prs` stays the full decision list. Each list is a `<ul>` with testids
-  `holds-table` / `prs-table` and a row key of `owner/repo/number`, with DOM
-  order title link (`<bdi>` title clamped to 2 lines, fallback "Pull request
-  #n", then `repo #n`), `StatusBadge` (Held, Waiting, Approved, Checking, or
-  Released with the key icon when held/pending `passes: true`), reason in words
-  (`pr-row-reason`) on every row, and a button-style "Review and release" link
-  (orange primary, grey secondary when an AI check objected, `aria-label`
-  "Review and release {repo} #{n}") when the PR needs a release. Reasons list
-  objecting checks AI first then rules using `getPolicy` only when
-  `policy_hash` matches the row's (`AI check `x` objected.`, `Rule `x`
-  objected.`, plain `Check `x` objected.` otherwise; grey "wasn't sure",
-  error "couldn't finish", show 3 then "and N more"), otherwise "Not enough
-  checks approved it.", "Passed its checks.", "Released with a key." or
-  "Checks are still running.". Lists never call `getPRContent` per row, and a
-  failed policy load never fails the page. Empty `/holds` says "Nothing needs
-  a release. New holds appear here.". PR detail (`/`, `/prs` and `/holds`
-  redirect to `/holds` when signed in) has the planned DOM order: heading
-  (`<h2><bdi>title</bdi></h2>` clamped to 3 lines, `repo #n`, badge, one
-  sentence `pr-summary`, Refresh and live status) then `ReleasePanel`, then
-  the main column: Why it's held (`pr-held-reasons`, one card per non-passing
-  check with a Rule/AI check tag — AI when the verdict's run carries a
-  provider — path, line, message and a link to the marked diff line or "Not in
-  the diff shown"), the author's description in a closed untrusted Details,
-  Diff, Passing checks (`pr-passing-checks`), History, and closed Technical
-  details. The sentence gives the cause (every rule finding protected under
-  `.github/workflows` → "it edits a workflow"; other protected path → "it
-  changes a protected file"; `irregular-path` → "it has an unusual file
-  path"; AI findings → "`first-check` found N problems") and "Needs N
-  person/people to release it.". Technical details keeps hashes, ids,
-  snapshot, input, decision reasons and `pr-verdicts` with each check's raw
-  kind/model/cost/tokens/output (closed `<details>` text still readable by
-  `toContainText`). The release panel (`release-panel`, `data-state` first
-  match wins: none, released with "GitHub hasn't been updated yet." when
-  settlement is not success and the released line replacing `per_` ids from
-  `listPeople` with logins or falling back to "Released with a key.",
-  approved, deciding, stale, invalid, can_sign, already_signed, key_waiting
-  with a link to `/keys`, key_type_refused, not_on_release_list, worked_on_pr,
-  authors_unknown, unknown) says why in words from the `explainHold` viewer
-  hint but never locks Sign; every button keeps testid
-  `release-start-button`. `explainHold`, `listPeople` and `getPolicy` failures
-  never fail the page or sign anyone out; only the main request's 401 does.
-  Wide (1100 px and up) puts the panel in column 2 (320 px, sticky, top 16px)
-  with no CSS order; below 1100 px it is a fixed bottom bar (starting at
-  `--rail-width` from 960 px, at most 40vh) with matching bottom padding and
-  scroll-margin so it never covers content or focus. `DiffView` (`pr-diff`)
-  parses unified diffs by the `@@` line counts (quoted paths, `/dev/null`,
-  renames, binary and mode-only files and "\ No newline" handled; a count
-  mismatch shows the whole diff plain with "Line numbers aren't available for
-  this diff."), never drops a line, shows old/new line numbers and `+`/`-`
-  tints with each line its own `unicode-bidi: isolate` pre-wrap text node,
-  places findings on exact new-file lines or line 0 on the file header with
-  ids from indexes only (`finding-0`), disables markers with a warning when
-  `content.head` differs from the decision head, shows the first 2,000 lines
-  with a "Showing X of Y lines" notice above and below and Show all
-  (stretching to reach a marked line up to 10,000), and warns about hidden or
-  direction-changing characters marking those lines; finding markers are
-  amber on a neutral background, never the deleted-line tint. Release
-  confirmation (`/release-requests/{request_id}`) keeps the main column first
-  in the DOM then `SignPanel`: main has what you're approving with a link to
-  the pull request, the exact signed action fields table with Created and
-  Expires, and closed Technical details with the request id and approval
-  credential ids/sequence numbers; the panel body scrolls (focusable, signed
-  text at least 12rem) with `release-quorum` and a signers table by login and
-  signed-at, and its fixed footer has the digest (`release-digest`), callouts,
-  the exact signed text (`release-display`), the Sign button and request
-  states (open, released with "Release complete:", expired with "This request
-  expired. Nothing was released." and "Back to the pull request", or
-  superseded); expiry refetches just after `expires_at`. `SignPanel` is
-  sticky in column 2 at 1100 px and up with a bounded max-height, and normal
-  flow below so evidence precedes the button on narrow screens.
-- **Proposal approval screen:** the proposal approval UI at
-  `/proposals/{proposal_id}`, the route the API returns as `approve_url`. It
-  uses the shared signing layout (main column first in DOM, then `SignPanel`
-  sticky with a scrolling body and fixed footer on wide screens, normal flow
-  on narrow ones): main has what you're approving with the action type,
-  status badge and a View policy link for policy changes, the policy change diff and
-  Full text unchanged, the starter summary when it matches, the exact signed
-  action fields (`action`, `org`, `base_policy_hash`, `applies_at`, `nonce`,
-  `expires` plus the type fields `policy_hash` for `policy.change`,
-  `github_login`+`roles`+`first_key` when true for `person.add`, `person_id`
-  for `key.enroll` and `credential_id` for `key.revoke`) as a labelled table
-  and visible plain JSON `<pre class="action-json">` with Created, Applies at
-  and Expires at, then the unchanged invite section, and closed Technical
-  details with the proposal id and approval credential ids/sequence numbers.
-  The panel body has `proposal-quorum` and signers by login with signed-at,
-  the server's defensive `display` text (`proposal-display`, plain text, no
-  policy HTML re-rendering), and the fixed footer has `proposal-digest`, the
-  loosening callout directly above Approve, the Approve-block warning and
-  Retry, notices and status messages, the "different key" sign-out link and
-  the delay note when approved; each important string and `error-banner`
-  appears once. While pending it
-  requests a fresh WebAuthn assertion over the digest bytes with UV required
-  (session credential from sign-in as `allowCredentials`, else discoverable),
-  posts only `{assertion}` to `approveProposal`, shows the returned updated
-  proposal (pending/approved/applied, quorum and approvals) and handles `409
-  invalid_state` with refresh, `409 conflict` replay, `403 forbidden` with a
-  refusal and hint to sign in with a different key, and the `401` session gate;
-  a link signs out on the same route so a different key can sign in. Hostile action/display/approval/problem
-  strings are rendered as React text nodes only.
+**Pull request lists** (`/holds` and `/prs`)
+
+- The nav has one Pull requests item, to `/holds`. It is current on `/holds`,
+  `/prs`, `/prs/*` and `/release-requests/*`. It has no counts.
+- Both lists are titled "Pull requests" and share two tabs, `PRTabs`: Needs
+  release (`/holds`) and All (`/prs`).
+- `/holds` reads `GET /v1/prs?status=needs_release`, so a released PR leaves
+  it. The gate does not record when a PR is closed, so a closed one can stay;
+  the page says so.
+- `/prs` reads `GET /v1/prs` with no filter. It has no open or closed state and
+  omits PRs without a decision.
+- Every row shows the title, `repo #n`, a status badge and the reason in words
+  (`pr-row-reason`). A PR without a title shows "Pull request #n". Missing or
+  partial decision fields never break the list.
+- The badge says Released when a held or pending PR passes.
+- The reason names the checks that objected, AI checks first, three at most
+  and then "and N more". Grey reads "wasn't sure" and error "couldn't finish".
+  Check names are `<code>`.
+- A check is called an AI check or a rule only when the current policy is the
+  one the row was decided under; otherwise it is just "Check".
+- A row that needs a release has a "Review and release" link. It is orange, or
+  grey when an AI check objected.
+- Load more adds a page and skips PRs already listed. Lists never read PR
+  content per row, and a failed policy read never fails the page.
+
+**Pull request page** (`/prs/{owner}/{repo}/{number}`)
+
+- Order in the page: title, badge and one sentence; the release panel; Why it's
+  held; the author's description (closed, labelled untrusted); Diff; Passing
+  checks; History; Technical details (closed).
+- The sentence gives the cause and how many people are needed, for example "It
+  edits a workflow. Needs 1 person to release it."
+- Why it's held has one card per check that didn't pass, tagged Rule check or
+  AI check, with each finding's path, message and place in the diff. Passing
+  checks lists their findings the same way.
+- A finding about a line links to it as "Line 12"; one about the whole file
+  (line 0) links to the file's header as "Whole file". When there is no marker
+  to link to, the card says why: not in the diff shown, past the lines shown,
+  can't be marked on this diff, or a diff of another commit.
+- The main view shows commits as 7 characters. Full hashes, ids, event numbers,
+  decision reasons, costs, tokens and raw output are in Technical details.
+- The page warns when the title or description has hidden or
+  direction-changing characters. Titles in the lists have no such warning.
+- A failed `explainHold`, `listPeople` or `getPolicy` never fails the page or
+  signs anyone out. Only the main request's 401 does.
+
+**Release panel** (`release-panel`)
+
+- It says in words whether the PR can be released, and why not. `data-state`
+  names the first state that matches: none, released, approved, deciding,
+  stale, invalid, then the `explainHold` viewer hint (can_sign, already_signed,
+  key_waiting, key_type_refused, not_on_release_list, worked_on_pr,
+  authors_unknown) or unknown.
+- The hint never locks signing; the server decides. Someone who can't sign can
+  still open a request for someone else, except when the authors are unknown.
+- A released PR says who released it by login, using the summary only when it
+  is for the decision shown, or "Released with a key." It adds "GitHub hasn't
+  been updated yet." until the check run is settled as a success.
+- From 1100 px it is a sticky second column. Below that it is a bar fixed to
+  the bottom, at most 40vh, with padding so it never covers content or focus.
+  The order in the page is the same at every width.
+
+**Diff** (`DiffView`, `pr-diff`)
+
+- `lib/diff.ts` reads each hunk by the line counts in its `@@` header, never by
+  line prefix, and drops no line. Lines have old and new numbers, `+` or `-`,
+  and a tint, and each is its own isolated text node.
+- File names come from the `---`/`+++` and rename lines, and from the `diff
+  --git` line only when both halves name the same path. Git does not quote
+  spaces, so an ambiguous name stays unknown rather than being guessed: a PR
+  author could otherwise pick a file name that takes another file's findings.
+- A finding is matched to an exact path and new-file line, in any entry for that
+  path. Marker ids come from the finding's index only. Markers are amber on a
+  neutral background, and name the check and message for screen readers.
+- When the counts don't add up, which includes most diffs cut at the 1 MiB cap,
+  the lines are shown without numbers and the page says findings can't be
+  marked.
+- Findings aren't marked, and the page says why, when the recorded content is
+  for another commit than the decision.
+- The first 2,000 lines show, or as many as needed to reach a marked line up to
+  10,000, with a notice above and below and Show all.
+- Lines with hidden or direction-changing characters are counted and marked,
+  including a carriage return inside a line and blank fillers.
+
+**Signing pages** (release confirmation and proposal approval)
+
+- Both use one layout: what is being approved first, then `SignPanel`. From
+  1100 px the panel is a sticky second column with a scrolling body; below
+  that it follows the evidence.
+- The panel's scrolling body has the quorum, the signers by login and the exact
+  signed text. Its footer, always in view on wide screens, has the digest,
+  messages and the Sign or Approve button.
+- The button asks for a fresh WebAuthn assertion over the digest on screen with
+  user verification, and posts only `{assertion}`.
+- Technical details has the request or proposal id and each approval's
+  credential id and event number.
+- Each request, proposal and PR has its own page state: moving to another one,
+  with Back or Forward too, starts clean. An answer that arrives after the
+  reader has left changes nothing and opens no page.
+
+**Release confirmation** (`/release-requests/{request_id}`)
+
+- The main column links to the PR and shows the exact signed fields with
+  Created and Expires.
+- States: open, released ("Release complete:"), expired ("This request expired.
+  Nothing was released." with a link back to the PR) and superseded. Expiry
+  sends no event, so the page refetches just after `expires_at`.
+
+**Proposal approval** (`/proposals/{proposal_id}`, the `approve_url` the API
+returns)
+
+- The main column shows the action type, the policy changes and full text for a
+  policy change, the starter summary when it matches, the exact signed fields
+  as a table and as plain JSON, and the invite section.
+- Signed fields are `action`, `org`, `base_policy_hash`, `applies_at`, `nonce`
+  and `expires`, plus `policy_hash` for `policy.change`, `github_login`,
+  `roles` and `first_key` (when true) for `person.add`, `person_id` for
+  `key.enroll` and `credential_id` for `key.revoke`.
+- The panel's footer adds the loosening callout above Approve, the reason
+  Approve is blocked with Retry, the delay note, and a link to sign out and use
+  a different key on the same page.
+- A 403 says the account or key may not approve and suggests a different key.
+
+**Other screens**
+
 - **Approval screen:** it adds "What changes" (default wording
   "May loosen the gate: N changes in all. Applies as soon as enough admins
   approve."; closing wording for applied/expired/superseded proposals; group
@@ -373,13 +391,6 @@ stays browser-free.
   "Next: require the check on GitHub" -> `/setup`; key labels are shared in
   `components/KeyType.tsx` (Synced passkey / Hardware or device key, plus
   Approved key model when allowlisted).
-- **PRs screen:** the protected `/prs` screen is the All tab of the shared
-  pull request lists described above, using `GET /v1/prs` (`listPRs`) with no
-  status filter and `loadPRsPage`; the list has no open/closed state and omits
-  PRs without a decision, uses rows with title, state, reason and Review and
-  release, Refresh, cursor Load more, loading/empty/error states and stable
-  `prs*` testids, and renders missing/partial decision fields safely as text.
-  All untrusted strings render as React text nodes only.
 - **Posture screen:** the protected `/posture` UI screen derives posture
   from the verified `GET /v1/policy` (`getPolicy`), reusing its `PolicyView` types and `loadPolicy` helper. It adds a
   `Posture` nav link and shows the policy hash/seq; gated repositories with a
@@ -431,8 +442,8 @@ stays browser-free.
   plain selectable `<pre>` text with invite id, person and UTC expiry plus an
   explicit shown-once/not-stored-or-logged/15-minute warning, never puts it
   in storage, cookies, URL/history, console/logs, analytics or error text,
-  and handles 401, 403 refusal, 404, 409 `invalid_state` (refresh proposal
-  and "invite already issued or not applied"), 409/500/network failures with
+  and handles 401, 403 refusal, 404, 409 (reload the proposal
+  and "invite already issued or not applied"), 500/network failures with
   invite URL/token material redacted from error text. On `/keys`, each active
   own-key row has a "Revoke key" action (revoked rows show no action) that
   calls `revokeKey` with the encoded credential id and navigates only to the
@@ -501,13 +512,12 @@ stays browser-free.
   per-active-key "Revoke key" action that starts a `key.revoke` proposal via
   `revokeKey` and navigates only to the sanitized same-origin `approve_url`
   or `/proposals/{id}` fallback, with busy/disabled and 401/403/404/409/500
-  handling and no direct revocation path), Holds (held list newest
-  first, cursor Load more) and PR detail (exact decision state, untrusted PR
-  text/diff/findings, release start only for releasable current decisions)
+  handling and no direct revocation path), the pull request lists and PR detail (release start only for releasable
+  current decisions)
   render all untrusted strings as text only; release confirmation shows the
   exact signed action fields, digest, display text, quorum and approvals, posts
   only the fresh assertion over the digest, updates quorum/released state and
-  refreshes on 409 with 403/401 handling, supporting two-person quorum across
+  reloads on 409 with 403/401 handling, supporting two-person quorum across
   sessions; proposal approval shows the exact signed action fields for all four
   action types (table and plain JSON), digest, plain display text, UTC times,
   quorum and approvals, applies any delay note for approved proposals, posts
@@ -536,53 +546,67 @@ stays browser-free.
 
 ### Live updates and screen states
 
-- **Live updates:** the five screens (both lists, PR detail, release
-  confirmation and proposal approval) use one small hook over the existing
-  event stream: read the head with `GET /v1/events?after=0&limit=1`, open a
-  same-origin `EventSource(client.eventsUrl(head))`, and refetch once on every
-  open to cover the gap. Only event `type` is read, never payloads. Relevant
-  types: lists `decision.*`, `verdict.recorded`, `release.recorded`,
-  `policy.version`, `pr.input`; PR page adds `pr.snapshot`, `run.recorded`,
-  `release.requested`, `signer.settled`; release page `release.recorded`,
-  `decision.*`, `pr.snapshot`, `policy.version`; proposal page `proposal.*`,
-  `policy.version`. Refetches wait 250 ms (at most 1 s), run one at a time and
-  queue one more; lists reload the pages already shown up to 4; the PR page
-  refetches content only when the input hash, decision id or verdicts
-  changed, and says "This pull request changed while you were reading. You're
-  now looking at commit abc1234." when the decision moves. The stream closes
-  while the tab is hidden and reopens when visible; a closed stream retries at
-  5 s doubling to 60 s, 403/insufficient_scope stops, the browser's error
-  event is told from the server's terminal `event: error` by `data`, and
-  `chain_invalid` stops the feed and shows the unhealthy state. `LiveStatus`
-  (`live-status`) reads "Live updates are off. Use Refresh." when off and the
-  chain-invalid warning when unhealthy; Refresh always remains. Quiet
-  refetches never set loading, never clear a notice and keep old data on
-  failure. A refresh gate is security-critical on signing pages: it locks
-  before the key prompt and until the answer is applied, and while an invite
-  is being created or on screen; while locked nothing starts and answers
-  already in flight are discarded by generation token, then one refetch runs
-  on unlock unless an invite is showing. Signing pages never swap what is
-  being signed: a refetch applies only when `digest`, `display` and `action`
-  are identical, otherwise the old view stays, Sign is disabled and "This
-  request changed. Reload the page before signing." shows.
-- **Screen states and API limits:** no release needed shows the empty list
-  "Nothing needs a release. New holds appear here."; the Overview's "Needs
-  you" is not built yet. Gate failures show only errors: `chain_invalid` says
-  "The gate's event log failed its check. Don't release anything until an
-  admin has looked at it.", other 5xx "The gate had an error.", and no answer
-  "Can't reach the gate.", each with Refresh. GitHub being unreachable has no
-  dedicated field, so a missing `settlement` after a pass only says "GitHub
-  hasn't been updated yet." without a cause. Not being on the release list or
-  a refused key type comes from the `explainHold` viewer hint on the PR page;
-  on the request page it is shown with a 403 only when the PR's latest
-  decision matches. Signing failures use shared copy: cancelled/timed-out
-  prompts say "Nothing was signed. The key prompt was cancelled or timed out.
-  Try again when you're ready.", other key errors prefix "Nothing was
-  signed.", a 403 on a release says "Nothing was released. You're not allowed
-  to release this." plus the fresh viewer reason, 409 shows today's text and
-  reloads, and a network failure or 5xx after the key prompt says "We
-  couldn't confirm that your signature arrived. The latest state is shown."
-  and reloads without retrying.
+Both lists, the PR page and both signing pages update themselves through one
+hook, `lib/useEvents.ts`, over the existing event stream.
+
+- **Stream:** the page reads the head with `GET /v1/events?after=0&limit=1`,
+  opens a same-origin `EventSource` from there, and refetches once on every
+  open to cover the gap. It reads only an event's `type` and `seq`.
+- **Events that refetch:** lists use `decision.*`, `verdict.recorded`,
+  `release.recorded`, `policy.version` and `pr.input`. The PR page adds
+  `pr.snapshot`, `run.recorded`, `release.requested` and `signer.settled`. The
+  release page uses `release.recorded`, `decision.*`, `pr.snapshot` and
+  `policy.version`; the proposal page `proposal.*` and `policy.version`.
+- **Pace:** a refetch waits 250 ms (at most 1 s). One runs at a time, and events
+  that arrive meanwhile cause one more after it.
+- **Connection:** the stream closes while the tab is hidden. A closed stream
+  retries after 5 s, doubling to 60 s. A 403 stops it. `chain_invalid` stops it
+  and shows the unhealthy warning. `LiveStatus` says "Live updates are off. Use
+  Refresh." when it is off, and Refresh always works.
+- **Quiet:** a live refetch never shows a loading state, and a failed one keeps
+  the old data.
+- **Overlaps:** only the newest request may change a page. An event that
+  arrives during a load, or during Load more, causes a refetch after it.
+- **Lists** reload the pages already shown, up to 4; Load more brings back the
+  rest.
+- **PR page:** the content (up to 1 MiB of diff) is reread only when the input,
+  decision or verdicts changed since it was last read, and again after a failed
+  read. When the decision moves, the page says "This pull request changed while
+  you were reading. You're now looking at commit abc1234."
+
+Signing pages have a refresh gate, which is security-critical:
+
+- It locks before the key prompt until the answer is applied, and while an
+  invite is being created or on screen.
+- While it is locked, no refetch starts and answers already in flight are
+  dropped, those of an explicit Refresh too. One refetch runs when it unlocks, or
+  when the invite is dismissed.
+- The page never swaps what is being signed. A refetch, or the reload after a
+  failed signature, applies only when `digest`, `display` and `action` are
+  identical. Otherwise the old view stays, Sign is disabled and the page says
+  "This request changed. Reload the page before signing."
+
+What a failed signature says:
+
+| Case | Text |
+| --- | --- |
+| Prompt cancelled or timed out | "Nothing was signed. The key prompt was cancelled or timed out. Try again when you're ready." |
+| Other key error | "Nothing was signed." and the reason |
+| 403 on a release | "Nothing was released. You're not allowed to release this." and the viewer reason, when the PR's latest decision is the one being signed |
+| 409, replay or changed state | What the server said, then a reload |
+| No answer or 5xx after the prompt | "We couldn't confirm that your signature arrived.", then a reload; it never retries by itself |
+
+After a reload the message adds "The latest state is shown." only if the reload
+worked, and otherwise "We couldn't load the latest state. Use Refresh before you
+try again."
+
+When a page can't load:
+
+- `chain_invalid`: "The gate's event log failed its check. Don't release
+  anything until an admin has looked at it."
+- Any other 5xx: "The gate had an error." No answer: "Can't reach the gate."
+- The API has no field for GitHub being unreachable. A missing `settlement`
+  after a pass only says "GitHub hasn't been updated yet."
 
 ### Packages
 

@@ -360,6 +360,110 @@ describe("S-258-3 PR page order, copy and objections", () => {
   });
 });
 
+describe("S-258-3 what the page says about findings and ids", () => {
+  const render = (overrides: Partial<PRContent>, detailOverrides: Partial<PRDetail> = {}) =>
+    renderToStaticMarkup(
+      <PRDetailScreen
+        view={{
+          kind: "loaded",
+          detail: detail(detailOverrides),
+          content: content(overrides),
+          explain: explain(),
+        }}
+      />,
+    );
+  /** The page without its closed Technical details. */
+  const mainView = (html: string) => html.slice(0, html.indexOf('data-testid="pr-technical-details"'));
+
+  it("keeps full hashes, ids and event numbers in Technical details", () => {
+    const html = render({ input_hash: "e".repeat(64) });
+    const main = mainView(html);
+    for (const value of [
+      "e".repeat(64),
+      "1".repeat(40),
+      "2".repeat(40),
+      DECISION_ID,
+      "a".repeat(64),
+      "recorded seq 15",
+      "#12",
+    ]) {
+      expect(main, value).not.toContain(value);
+      expect(html, value).toContain(value);
+    }
+    expect(main).not.toMatch(/[0-9a-f]{40}/);
+    expect(main).toContain('Commit <span class="mono">1111111</span>');
+  });
+
+  it("says whole file once instead of line 0", () => {
+    const html = render({});
+    expect(html).toContain('<a href="#finding-0">Whole file</a>');
+    expect(html).toContain('<a href="#finding-1">Line 2</a>');
+    expect(html.toLowerCase()).not.toContain("line 0");
+  });
+
+  it("shows check names as code, not with backticks", () => {
+    const html = render({ runs: [content().runs[1]!] });
+    expect(html).toContain("<code>first-check</code> found 1 problem.");
+  });
+
+  it("says findings can't be marked on a diff without line numbers", () => {
+    const html = render({
+      head: "1".repeat(40),
+      diff: { state: "ok", text: DIFF_TEXT.replace("+1,3", "+1,9"), truncated: true },
+    });
+    expect(html).toContain("Can&#x27;t be marked on this diff");
+    expect(html).not.toContain("Not in the diff shown");
+    expect(html).not.toContain('href="#finding-');
+  });
+
+  it("links to a marker only when it is rendered", () => {
+    const body = Array.from({ length: 11000 }, (_, i) => `+line ${i + 1}`);
+    const text = ["diff --git a/big.txt b/big.txt", "--- a/big.txt", "+++ b/big.txt", "@@ -0,0 +1,11000 @@", ...body, ""].join("\n");
+    const finding = { ...content().runs[1]!.findings[0]!, path: "big.txt" };
+    const html = render({
+      diff: { state: "ok", text, truncated: false },
+      runs: [{ ...content().runs[1]!, findings: [{ ...finding, line: 2500 }, { ...finding, line: 10500 }] }],
+    });
+    expect(html).toContain('<a href="#finding-0">Line 2500</a>');
+    expect(html).toContain('id="finding-0"');
+    expect(html).not.toContain('id="finding-1"');
+    expect(html).not.toContain('href="#finding-1"');
+    expect(html).toContain("Past the lines shown. Use Show all in the diff.");
+  });
+
+  it("shows the findings of a check that passed next to it", () => {
+    const passing = decision({
+      verdicts: [{ ...decision().verdicts[1]!, kind: "pass" }],
+    });
+    const html = mainView(render({}, { decision: passing }));
+    const section = html.slice(html.indexOf('data-testid="pr-passing-checks"'));
+    expect(section).toContain("workflow runs untrusted code");
+    expect(section).toContain('href="#finding-1"');
+  });
+
+  it("warns about hidden characters in the title and description", () => {
+    const html = render({ title: "Fix\u202e typo", body: "a\u2800b" });
+    expect(html).toContain("The title has hidden or direction-changing characters.");
+    expect(html).toContain("The description has hidden or direction-changing characters.");
+    expect(render({})).not.toContain("hidden or direction-changing");
+  });
+
+  it("ignores a released summary that belongs to another decision", () => {
+    const html = renderToStaticMarkup(
+      <PRDetailScreen
+        view={{
+          kind: "loaded",
+          detail: detail({ decision: decision({ passes: true }) }),
+          content: content(),
+          explain: explain({ decision_id: "e".repeat(64), summary: "Released: by someone else." }),
+        }}
+      />,
+    );
+    expect(html).toContain("Released with a key.");
+    expect(html).not.toContain("by someone else");
+  });
+});
+
 function escaped(text: string): string {
   return text.replace(/'/g, "&#x27;");
 }

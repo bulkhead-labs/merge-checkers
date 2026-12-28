@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type {
   ApiClient,
   EnrollmentInvite,
@@ -20,6 +20,7 @@ import {
   loadProposal,
   loadProposalPolicy,
   signingFailure,
+  withReloadResult,
   type StorageLike,
 } from "../auth/flows";
 import type { WebAuthnClient } from "../auth/webauthn";
@@ -34,6 +35,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { TextBlock } from "../components/TextBlock";
 import { matchStarterChange } from "../policy/setup";
 import { personName } from "../lib/prwords";
+import { sameSigning } from "../lib/signing";
 import { textHasHiddenCharacters } from "../lib/text";
 import { createRefreshGate, useEvents } from "../lib/useEvents";
 import { TEST_IDS } from "../testids";
@@ -1208,8 +1210,8 @@ export function ProposalPage({
   const [view, setView] = useState<ProposalView>({ kind: "loading" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [invite, dispatchInvite] = useReducer(proposalInviteReducer, { kind: "idle" });
+  const [signed, setSigned] = useState(false);
+  const [invite, setInvite] = useState<ProposalInviteState>({ kind: "idle" });
   const [policyState, setPolicyState] = useState<ProposalPolicyState>({ kind: "idle" });
   const [names, setNames] = useState<Record<string, string> | null>(null);
   const [changed, setChanged] = useState(false);
@@ -1218,7 +1220,8 @@ export function ProposalPage({
   const loadSeq = useRef(0);
   const proposalRef = useRef<Proposal | null>(null);
   const inviteRef = useRef<ProposalInviteState>(invite);
-  inviteRef.current = invite;
+  const loadingRef = useRef(false);
+  const missedRef = useRef(false);
   const quietRef = useRef<(token: number) => Promise<void>>(async () => undefined);
 
   const gate = useMemo(
@@ -1228,6 +1231,12 @@ export function ProposalPage({
       }),
     [],
   );
+
+  // The ref moves with the state, so the gate sees an invite before it renders.
+  const dispatchInvite = useCallback((action: ProposalInviteAction) => {
+    inviteRef.current = proposalInviteReducer(inviteRef.current, action);
+    setInvite(inviteRef.current);
+  }, []);
 
   const inviteBusy = proposalInviteBusy(invite);
 
@@ -1241,16 +1250,6 @@ export function ProposalPage({
     },
     [onInviteBusyChange],
   );
-
-  // Lock live updates while an invite is being created or on screen, and
-  // while a signing answer is being applied.
-  useEffect(() => {
-    if (invite.kind === "busy" || invite.kind === "created" || busy) {
-      gate.lock();
-    } else {
-      gate.unlock();
-    }
-  }, [invite.kind, busy, gate]);
 
   const loadPolicy = useCallback(
     async (proposal: Proposal, seq: number) => {
@@ -1285,11 +1284,20 @@ export function ProposalPage({
   }, []);
 
   const load = useCallback(async () => {
+    if (gate.isLocked()) {
+      return;
+    }
     const seq = ++loadSeq.current;
+    gate.invalidate();
+    proposalRef.current = null;
+    loadingRef.current = true;
+    missedRef.current = false;
     inviteSeq.current += 1;
     dispatchInvite({ type: "reset" });
     setView({ kind: "loading" });
     setChanged(false);
+    setError(null);
+    setSigned(false);
     setPolicyState({ kind: "idle" });
     try {
       const [proposal, loadedNames] = await Promise.all([
@@ -1299,26 +1307,36 @@ export function ProposalPage({
       if (seq !== loadSeq.current) {
         return;
       }
+      loadingRef.current = false;
       setNames(loadedNames);
       applyProposal(proposal);
+      if (missedRef.current) {
+        void gate.refresh();
+      }
       await loadPolicy(proposal, seq);
     } catch (err) {
       if (seq !== loadSeq.current) {
         return;
       }
+      loadingRef.current = false;
       if (err instanceof FlowError && err.status === 401) {
         onUnauthorized();
         return;
       }
       setView({ kind: "error", message: gateErrorMessage(err) });
     }
-  }, [client, proposalId, onUnauthorized, loadPolicy, applyProposal]);
+  }, [client, proposalId, onUnauthorized, loadPolicy, applyProposal, dispatchInvite, gate]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   quietRef.current = async (token: number) => {
+    if (loadingRef.current) {
+      // The load may already have read older state; refetch when it settles.
+      missedRef.current = true;
+      return;
+    }
     const current = proposalRef.current;
     if (!current) {
       return;
@@ -1331,12 +1349,7 @@ export function ProposalPage({
       if (!gate.isCurrent(token)) {
         return;
       }
-      const sameSigning =
-        next.proposal_id === current.proposal_id &&
-        next.digest === current.digest &&
-        next.display === current.display &&
-        JSON.stringify(next.action) === JSON.stringify(current.action);
-      if (!sameSigning) {
+      if (!sameSigning(current, next)) {
         // Never swap what is being signed; keep the old view and block Sign.
         setChanged(true);
         return;
@@ -1359,19 +1372,51 @@ export function ProposalPage({
     onRefresh: () => gate.refresh(),
   });
 
+  /** Reloads after a refused action; true only when the latest state is on screen. */
+  const reloadAfterFailure = useCallback(
+    async (current: Proposal): Promise<boolean> => {
+      const seq = ++loadSeq.current;
+      try {
+        const fresh = await loadProposal(proposalId, { client });
+        if (seq !== loadSeq.current) {
+          return false;
+        }
+        if (!sameSigning(current, fresh)) {
+          setChanged(true);
+          return false;
+        }
+        applyProposal(fresh);
+        await loadPolicy(fresh, seq);
+        return true;
+      } catch (reloadErr) {
+        if (classifyProposalApprovalFailure(reloadErr) === "unauthorized") {
+          onUnauthorized();
+        }
+        return false;
+      }
+    },
+    [client, proposalId, onUnauthorized, applyProposal, loadPolicy],
+  );
+
   const onApprove = useCallback(async () => {
-    if (view.kind !== "loaded" || busy || changed || view.proposal.status !== "pending") {
+    if (
+      view.kind !== "loaded" ||
+      busy ||
+      changed ||
+      gate.isLocked() ||
+      view.proposal.status !== "pending"
+    ) {
       return;
     }
     const current = view.proposal;
+    gate.lock();
     setBusy(true);
     setError(null);
-    setNotice(null);
-    gate.lock();
+    setSigned(false);
     try {
       const updated = await approveProposalFlow(current, { client, webauthn, storage });
       applyProposal(updated);
-      setNotice(proposalApprovalNotice(updated));
+      setSigned(true);
     } catch (err) {
       const failure = classifyProposalApprovalFailure(err);
       if (failure === "unauthorized") {
@@ -1379,38 +1424,27 @@ export function ProposalPage({
         return;
       }
       const sf = signingFailure(err);
-      const reloadFresh = async () => {
-        try {
-          const seq = ++loadSeq.current;
-          const fresh = await loadProposal(proposalId, { client });
-          if (seq !== loadSeq.current) {
-            return;
-          }
-          applyProposal(fresh);
-          await loadPolicy(fresh, seq);
-        } catch (reloadErr) {
-          if (classifyProposalApprovalFailure(reloadErr) === "unauthorized") {
-            onUnauthorized();
-          }
-        }
+      // Says "the latest state is shown" only once it is.
+      const failAndReload = async (message: string) => {
+        setError(message);
+        setError(withReloadResult(message, await reloadAfterFailure(current)));
       };
       if (sf.kind === "unconfirmed") {
-        setError(sf.message);
-        await reloadFresh();
+        await failAndReload(sf.message);
       } else if (sf.kind === "refused") {
         setError(
           `${sf.message} Your account or key is not allowed to approve this proposal. Sign out and sign in with a different key that can approve it.`,
         );
       } else if (sf.kind === "conflict") {
-        setError(`This approval was already submitted (replay refused). ${sf.message}`);
+        await failAndReload(`This approval was already submitted (replay refused). ${sf.message}`);
       } else if (sf.kind === "invalid_state") {
-        setError(`This proposal changed or is no longer open; the latest state is shown. ${sf.message}`);
-        await reloadFresh();
+        await failAndReload(`This proposal changed or is no longer open. ${sf.message}`);
       } else {
         setError(sf.message);
       }
     } finally {
       setBusy(false);
+      gate.unlock();
     }
   }, [
     view,
@@ -1419,10 +1453,9 @@ export function ProposalPage({
     client,
     webauthn,
     storage,
-    proposalId,
     onUnauthorized,
-    loadPolicy,
     applyProposal,
+    reloadAfterFailure,
     gate,
   ]);
 
@@ -1464,23 +1497,17 @@ export function ProposalPage({
           message: `Your account is not allowed to create an enrollment invite for this proposal. ${message}`,
         });
       } else if (failure === "invalid-state") {
+        const reloaded = await reloadAfterFailure(current);
+        if (seq !== inviteSeq.current) {
+          return;
+        }
         dispatchInvite({
           type: "failed",
-          message: `No invite was created: an invite was already issued or used, the link expired, or this proposal is not applied. A new key.enroll approval is needed for a replacement link. The proposal was refreshed. ${message}`,
+          message: withReloadResult(
+            `No invite was created: an invite was already issued or used, the link expired, or this proposal is not applied. A new key.enroll approval is needed for a replacement link. ${message}`,
+            reloaded,
+          ),
         });
-        try {
-          const fresh = await loadProposal(proposalId, { client });
-          if (seq === inviteSeq.current) {
-            applyProposal(fresh);
-          }
-        } catch (reloadErr) {
-          if (
-            seq === inviteSeq.current &&
-            classifyProposalInviteFailure(reloadErr) === "unauthorized"
-          ) {
-            onUnauthorized();
-          }
-        }
       } else if (failure === "not-found") {
         dispatchInvite({
           type: "failed",
@@ -1491,20 +1518,21 @@ export function ProposalPage({
       }
     } finally {
       inviteInFlight.current = false;
+      gate.unlock();
     }
-  }, [view, invite.kind, client, proposalId, onUnauthorized, applyProposal, gate]);
+  }, [view, invite.kind, client, onUnauthorized, dispatchInvite, reloadAfterFailure, gate]);
 
   const onDismissInvite = useCallback(() => {
     inviteSeq.current += 1;
     dispatchInvite({ type: "dismiss" });
-  }, []);
+    // Updates were held back while the invite was on screen.
+    void gate.refresh();
+  }, [dispatchInvite, gate]);
 
   const onRefresh = useCallback(async () => {
     if (busy || proposalInviteBusy(invite) || inviteInFlight.current) {
       return;
     }
-    setError(null);
-    setNotice(null);
     await load();
   }, [busy, invite, load]);
 
@@ -1537,7 +1565,7 @@ export function ProposalPage({
       names={names}
       busy={busy}
       error={error}
-      notice={notice}
+      notice={signed && view.kind === "loaded" ? proposalApprovalNotice(view.proposal) : null}
       changed={changed}
       inviteState={invite}
       policyState={policyState}

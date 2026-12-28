@@ -365,7 +365,7 @@ export function createEventFeed(options: EventFeedOptions): EventFeed {
         return;
       }
     }
-    openSource(lastSeq ?? head?? 0);
+    openSource(lastSeq ?? head ?? 0);
   };
 
   return {
@@ -406,7 +406,10 @@ export interface RefreshGateOptions {
 export interface RefreshGate {
   lock(): void;
   unlock(): void;
-  refresh(): void;
+  /** Resolves when the refetch it started (if any) has settled; never rejects. */
+  refresh(): Promise<void>;
+  /** Drops answers already in flight without locking, for an explicit reload. */
+  invalidate(): void;
   isLocked(): boolean;
   token(): number;
   isCurrent(token: number): boolean;
@@ -414,9 +417,9 @@ export interface RefreshGate {
 
 /**
  * Security-critical refresh gate: while locked (key prompt, answer being
- * applied, invite being created or on screen) no live refetch starts and
- * answers already in flight are discarded by generation token. Unlocking
- * refetches once unless an invite is showing.
+ * applied, invite being created) or while an invite is on screen, no live
+ * refetch starts and answers already in flight are discarded by generation
+ * token. Unlocking refetches once unless an invite is showing.
  */
 export function createRefreshGate(
   run: (token: number) => void | Promise<void>,
@@ -426,15 +429,16 @@ export function createRefreshGate(
   let generation = 0;
   const isInviteShowing = options.isInviteShowing ?? (() => false);
 
-  const start = () => {
-    if (locked) {
-      return;
-    }
-    if (isInviteShowing()) {
-      return;
+  const blocked = () => locked || isInviteShowing();
+
+  const start = (): Promise<void> => {
+    if (blocked()) {
+      return Promise.resolve();
     }
     const token = ++generation;
-    void Promise.resolve().then(() => run(token)).catch(() => undefined);
+    return Promise.resolve()
+      .then(() => run(token))
+      .catch(() => undefined);
   };
 
   return {
@@ -448,13 +452,13 @@ export function createRefreshGate(
       }
       locked = false;
       generation += 1;
-      if (isInviteShowing()) {
-        return;
-      }
-      start();
+      void start();
     },
     refresh() {
-      start();
+      return start();
+    },
+    invalidate() {
+      generation += 1;
     },
     isLocked() {
       return locked;
@@ -463,7 +467,7 @@ export function createRefreshGate(
       return generation;
     },
     isCurrent(token: number) {
-      return !locked && token === generation;
+      return !blocked() && token === generation;
     },
   };
 }

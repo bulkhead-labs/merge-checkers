@@ -14,6 +14,7 @@ import {
   loadPeopleNames,
   loadReleaseRequest,
   signingFailure,
+  withReloadResult,
   type StorageLike,
 } from "../auth/flows";
 import type { WebAuthnClient } from "../auth/webauthn";
@@ -27,6 +28,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { TEST_IDS } from "../testids";
 import { checkContextFor } from "../lib/checkname";
 import { personName, viewerReasonText } from "../lib/prwords";
+import { sameSigning } from "../lib/signing";
 import { createRefreshGate, useEvents } from "../lib/useEvents";
 import { formatTimestamp } from "./Keys";
 import { prDetailPath } from "./Holds";
@@ -71,6 +73,9 @@ export function releaseActionRows(action: ReleaseAction): ReleaseActionRow[] {
 export function releaseApprovalNotice(updated: ReleaseRequest): string {
   if (updated.status === "released" || updated.quorum.satisfied) {
     return "Release recorded.";
+  }
+  if (updated.status === "expired" || updated.status === "superseded") {
+    return "Approval recorded — the request is no longer open.";
   }
   const remaining = Math.max(0, updated.quorum.required_people - updated.quorum.approved_people);
   return `Approval recorded — waiting for ${remaining} more people.`;
@@ -410,9 +415,12 @@ export function ReleaseRequestPage({
   const [names, setNames] = useState<Record<string, string> | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [signed, setSigned] = useState(false);
   const [changed, setChanged] = useState(false);
   const requestRef = useRef<ReleaseRequest | null>(null);
+  const loadSeq = useRef(0);
+  const loadingRef = useRef(false);
+  const missedRef = useRef(false);
   const quietRef = useRef<(token: number) => Promise<void>>(async () => undefined);
 
   const gate = useMemo(
@@ -426,47 +434,76 @@ export function ReleaseRequestPage({
   }, []);
 
   const load = useCallback(async () => {
+    if (gate.isLocked()) {
+      return;
+    }
+    const seq = ++loadSeq.current;
+    // Only the newest load may render, and never under an open key prompt.
+    const superseded = () => seq !== loadSeq.current || gate.isLocked();
+    gate.invalidate();
+    requestRef.current = null;
+    loadingRef.current = true;
+    missedRef.current = false;
     setView({ kind: "loading" });
     setChanged(false);
+    setError(null);
+    setSigned(false);
     try {
       const [request, loadedNames] = await Promise.all([
         loadReleaseRequest(requestId, { client }),
         loadPeopleNames(client).catch(() => null),
       ]);
+      if (superseded()) {
+        return;
+      }
+      loadingRef.current = false;
       setNames(loadedNames);
       applyLoaded(request);
+      if (missedRef.current) {
+        void gate.refresh();
+      }
     } catch (err) {
+      if (superseded()) {
+        return;
+      }
+      loadingRef.current = false;
       if (err instanceof FlowError && err.status === 401) {
         onUnauthorized();
         return;
       }
       setView({ kind: "error", message: gateErrorMessage(err) });
     }
-  }, [client, requestId, onUnauthorized, applyLoaded]);
+  }, [client, requestId, onUnauthorized, applyLoaded, gate]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   quietRef.current = async (token: number) => {
+    if (loadingRef.current) {
+      // The load may already have read older state; refetch when it settles.
+      missedRef.current = true;
+      return;
+    }
     const current = requestRef.current;
     if (!current) {
       return;
     }
     try {
-      const next = await loadReleaseRequest(requestId, { client });
+      const [next, loadedNames] = await Promise.all([
+        loadReleaseRequest(requestId, { client }),
+        loadPeopleNames(client).catch(() => null),
+      ]);
       if (!gate.isCurrent(token)) {
         return;
       }
-      const sameSigning =
-        next.release_request_id === current.release_request_id &&
-        next.digest === current.digest &&
-        next.display === current.display &&
-        JSON.stringify(next.action) === JSON.stringify(current.action);
-      if (!sameSigning) {
+      if (!sameSigning(current, next)) {
         // Never swap what is being signed; keep the old view and block Sign.
         setChanged(true);
         return;
+      }
+      if (loadedNames) {
+        setNames(loadedNames);
       }
       applyLoaded(next);
     } catch (err) {
@@ -488,7 +525,7 @@ export function ReleaseRequestPage({
     }
     const delay = Math.min(Math.max(0, expires - Date.now()) + 1000, 2_000_000_000);
     const timer = setTimeout(() => {
-      gate.refresh();
+      void gate.refresh();
     }, delay);
     return () => clearTimeout(timer);
   }, [view, gate]);
@@ -499,30 +536,40 @@ export function ReleaseRequestPage({
     onRefresh: () => gate.refresh(),
   });
 
-  const reloadNow = useCallback(async () => {
-    try {
-      const fresh = await loadReleaseRequest(requestId, { client });
-      applyLoaded(fresh);
-    } catch (reloadErr) {
-      if (reloadErr instanceof FlowError && reloadErr.status === 401) {
-        onUnauthorized();
+  /** Reloads after a failed signature; true only when the latest state is on screen. */
+  const reloadAfterFailure = useCallback(
+    async (current: ReleaseRequest): Promise<boolean> => {
+      try {
+        const fresh = await loadReleaseRequest(requestId, { client });
+        if (!sameSigning(current, fresh)) {
+          setChanged(true);
+          return false;
+        }
+        applyLoaded(fresh);
+        return true;
+      } catch (reloadErr) {
+        if (reloadErr instanceof FlowError && reloadErr.status === 401) {
+          onUnauthorized();
+        }
+        return false;
       }
-    }
-  }, [client, requestId, onUnauthorized, applyLoaded]);
+    },
+    [client, requestId, onUnauthorized, applyLoaded],
+  );
 
   const onApprove = useCallback(async () => {
-    if (view.kind !== "loaded" || busy || changed) {
+    if (view.kind !== "loaded" || busy || changed || gate.isLocked()) {
       return;
     }
     const current = view.request;
+    gate.lock();
     setBusy(true);
     setError(null);
-    setNotice(null);
-    gate.lock();
+    setSigned(false);
     try {
       const updated = await approveReleaseRequestFlow(current, { client, webauthn, storage });
       applyLoaded(updated);
-      setNotice(releaseApprovalNotice(updated));
+      setSigned(true);
     } catch (err) {
       const failure = signingFailure(err);
       if (failure.kind === "unauthorized") {
@@ -550,14 +597,17 @@ export function ReleaseRequestPage({
         setError(releaseRefusalMessage(viewerReason));
         return;
       }
-      if (failure.kind === "conflict" || failure.kind === "invalid_state") {
-        setError(`This release request changed; the latest state is shown. ${failure.message}`);
-        await reloadNow();
-        return;
-      }
-      if (failure.kind === "unconfirmed") {
-        setError(failure.message);
-        await reloadNow();
+      if (
+        failure.kind === "conflict" ||
+        failure.kind === "invalid_state" ||
+        failure.kind === "unconfirmed"
+      ) {
+        const message =
+          failure.kind === "unconfirmed"
+            ? failure.message
+            : `This release request changed. ${failure.message}`;
+        setError(message);
+        setError(withReloadResult(message, await reloadAfterFailure(current)));
         return;
       }
       setError(failure.message);
@@ -575,14 +625,8 @@ export function ReleaseRequestPage({
     onUnauthorized,
     gate,
     applyLoaded,
-    reloadNow,
+    reloadAfterFailure,
   ]);
-
-  const onRefresh = useCallback(async () => {
-    setError(null);
-    setNotice(null);
-    await load();
-  }, [load]);
 
   return (
     <ReleaseRequestScreen
@@ -591,10 +635,10 @@ export function ReleaseRequestPage({
       names={names}
       busy={busy}
       error={error}
-      notice={notice}
+      notice={signed && view.kind === "loaded" ? releaseApprovalNotice(view.request) : null}
       changed={changed}
       onApprove={() => void onApprove()}
-      onRefresh={() => void onRefresh()}
+      onRefresh={() => void load()}
       liveSlot={<LiveStatus status={liveStatus} />}
     />
   );

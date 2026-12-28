@@ -1,18 +1,12 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { ApiClient, PRSummary } from "../api/client";
-import {
-  FlowError,
-  gateErrorMessage,
-  loadHoldsPage,
-  loadHoldsPages,
-  loadPolicy,
-} from "../auth/flows";
+import { loadHoldsPage, loadHoldsPages } from "../auth/flows";
 import { LiveStatus } from "../components/LiveStatus";
 import { PRRow } from "../components/PRRow";
 import { PRTabs } from "../components/PRTabs";
 import { ProblemBanner } from "../components/ProblemBanner";
-import { policyKinds, type PolicyKinds } from "../lib/prwords";
-import { useEvents } from "../lib/useEvents";
+import type { PolicyKinds } from "../lib/prwords";
+import { usePRList } from "../lib/usePRList";
 import { TEST_IDS } from "../testids";
 
 export function shortSha(sha: string): string {
@@ -129,97 +123,23 @@ export interface HoldsPageProps {
 }
 
 export function HoldsPage({ client, onUnauthorized }: HoldsPageProps) {
-  const [items, setItems] = useState<PRSummary[] | null>(null);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [policy, setPolicy] = useState<PolicyKinds | null>(null);
-  const [loadedPages, setLoadedPages] = useState(1);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [page, view] = await Promise.all([
-        loadHoldsPage(client),
-        loadPolicy(client).catch(() => null),
-      ]);
-      setItems(page.items);
-      setNextCursor(page.nextCursor);
-      setPolicy(policyKinds(view));
-      setLoadedPages(1);
-    } catch (err) {
-      if (err instanceof FlowError && err.status === 401) {
-        onUnauthorized();
-        return;
-      }
-      setError(gateErrorMessage(err));
-    } finally {
-      setLoading(false);
-    }
-  }, [client, onUnauthorized]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const quietRefresh = useCallback(async () => {
-    try {
-      const [page, view] = await Promise.all([
-        loadHoldsPages(client, loadedPages),
-        loadPolicy(client).catch(() => null),
-      ]);
-      setItems(page.items);
-      setNextCursor(page.nextCursor);
-      setPolicy(policyKinds(view));
-    } catch (err) {
-      if (err instanceof FlowError && err.status === 401) {
-        onUnauthorized();
-      }
-      // Keep the old data on a quiet refresh failure.
-    }
-  }, [client, loadedPages, onUnauthorized]);
-
-  const liveStatus = useEvents({
+  const list = usePRList({
     client,
-    eventTypes: ["decision.*", "verdict.recorded", "release.recorded", "policy.version", "pr.input"],
-    onRefresh: quietRefresh,
+    loadPage: loadHoldsPage,
+    loadPages: loadHoldsPages,
+    onUnauthorized,
   });
-
-  const loadMore = useCallback(async () => {
-    if (!nextCursor || loadingMore) {
-      return;
-    }
-    setLoadingMore(true);
-    setError(null);
-    try {
-      const page = await loadHoldsPage(client, nextCursor);
-      setItems((prev) => (prev ? [...prev, ...page.items] : page.items));
-      setNextCursor(page.nextCursor);
-      setLoadedPages((prev) => prev + 1);
-    } catch (err) {
-      if (err instanceof FlowError && err.status === 401) {
-        onUnauthorized();
-        return;
-      }
-      setError(gateErrorMessage(err));
-    } finally {
-      setLoadingMore(false);
-    }
-  }, [client, nextCursor, loadingMore, onUnauthorized]);
-
   return (
     <HoldsScreen
-      items={items}
-      nextCursor={nextCursor}
-      loading={loading}
-      loadingMore={loadingMore}
-      error={error}
-      policy={policy}
-      liveSlot={<LiveStatus status={liveStatus} />}
-      onLoadMore={() => void loadMore()}
-      onRefresh={() => void load()}
+      items={list.items}
+      nextCursor={list.nextCursor}
+      loading={list.loading}
+      loadingMore={list.loadingMore}
+      error={list.error}
+      policy={list.policy}
+      liveSlot={<LiveStatus status={list.liveStatus} />}
+      onLoadMore={() => void list.loadMore()}
+      onRefresh={() => void list.load()}
     />
   );
 }

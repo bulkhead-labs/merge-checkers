@@ -78,7 +78,7 @@ describe("S-124-1 PRs list screen", () => {
     expect(html).toContain("Update docs");
     expect(html).toContain("held");
     expect(html).toContain("approved");
-    expect(html).toContain("Check `ci-workflow-edits` objected.");
+    expect(html).toContain("Check <code>ci-workflow-edits</code> objected.");
     expect(html).toContain("Passed its checks.");
     expect(html).toContain("Review and release");
     expect(html).toContain("Load more");
@@ -197,6 +197,51 @@ describe("S-124-1 PRs list screen", () => {
     expect(html).toContain("&lt;script&gt;");
     expect(html).toContain("Pull request #3");
     expect(html).toContain("Checks are still running.");
+  });
+
+  it("handles missing or partial decision fields without crashing", () => {
+    const partial = {
+      owner: "acme",
+      repo: "app",
+      number: 3,
+      decision: {
+        decision_id: "",
+        head_sha: "",
+        base_sha: "",
+        base_ref: "main",
+        class: "",
+        status: "",
+        verdicts: undefined,
+      },
+    } as unknown as PRSummary;
+    const list = (item: PRSummary) =>
+      renderToStaticMarkup(
+        <PRsScreen
+          items={[item]}
+          nextCursor={null}
+          loading={false}
+          loadingMore={false}
+          error={null}
+        />,
+      );
+    const html = list(partial);
+    expect(html).toContain(`data-testid="${TEST_IDS.prsTable}"`);
+    expect(html).toContain("unknown");
+    expect(html).toContain("Pull request #3");
+    expect(html).toContain("Checks are still running.");
+    expect(html).toContain('href="/prs/acme/app/3"');
+    expect(html).not.toContain("Review and release");
+
+    // Held without verdicts, and with no decision object at all.
+    const held = list({
+      ...partial,
+      passes: false,
+      decision: { ...partial.decision, status: "held" },
+    });
+    expect(held).toContain("Not enough checks approved it.");
+    const none = list({ ...partial, decision: undefined } as unknown as PRSummary);
+    expect(none).toContain("unknown");
+    expect(none).toContain('href="/prs/acme/app/3"');
   });
 
   it("keeps stable PRs testids and deterministic short helpers", () => {

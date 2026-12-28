@@ -43,7 +43,10 @@ export function ReleasePanel({
         <p className="release-panel-text">{state.text}</p>
       )}
       {released ? (
-        <p className="release-panel-released">{releasedLine(explain?.summary, names)}</p>
+        <p className="release-panel-released">{releasedLine(
+            explain?.decision_id === detail.decision?.decision_id ? explain?.summary : null,
+            names,
+          )}</p>
       ) : null}
       {notice ? (
         <p className="hint release-panel-notice" role="status">

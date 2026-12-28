@@ -47,8 +47,7 @@ export interface ParsedDiffFallback {
 
 export type ParsedDiff = ParsedDiffOk | ParsedDiffFallback;
 
-function unquoteGitPath(raw: string): string {
-  const value = raw.trim();
+function unquoteGitPath(value: string): string {
   if (!(value.startsWith('"') && value.endsWith('"')) || value.length < 2) {
     return value;
   }
@@ -114,48 +113,38 @@ function stripPrefix(path: string, prefix: "a/" | "b/"): string {
   return path.startsWith(prefix) ? path.slice(prefix.length) : path;
 }
 
+const QUOTED_PAIR = /^("(?:[^"\\]|\\.)*") ("(?:[^"\\]|\\.)*")$/;
+
+/**
+ * Reads the paths of a `diff --git` line. Git does not quote spaces, so an
+ * unquoted header is ambiguous: a file named `a src/login.ts` would read as
+ * `src/login.ts` if it were split on spaces. An unquoted header is accepted
+ * only when both halves name the same path; otherwise the paths stay unknown
+ * and only the unambiguous ---/+++ or rename lines can supply them.
+ */
 function parseDiffGitHeader(line: string): { oldPath: string | null; newPath: string | null } {
+  const unknown = { oldPath: null, newPath: null };
   const rest = line.slice("diff --git ".length);
-  const tokens: string[] = [];
-  let i = 0;
-  while (i < rest.length && tokens.length < 2) {
-    while (i < rest.length && rest[i] === " ") {
-      i++;
-    }
-    if (i >= rest.length) {
-      break;
-    }
-    const start = i;
-    if (rest[i] === '"') {
-      i++;
-      while (i < rest.length) {
-        if (rest[i] === "\\") {
-          i += 2;
-          continue;
-        }
-        if (rest[i] === '"') {
-          i++;
-          break;
-        }
-        i++;
-      }
-    } else {
-      while (i < rest.length && rest[i] !== " ") {
-        i++;
-      }
-    }
-    tokens.push(rest.slice(start, i));
+  const quoted = QUOTED_PAIR.exec(rest);
+  if (quoted) {
+    const oldRaw = unquoteGitPath(quoted[1]!);
+    const newRaw = unquoteGitPath(quoted[2]!);
+    return oldRaw.startsWith("a/") && newRaw.startsWith("b/")
+      ? { oldPath: oldRaw.slice(2), newPath: newRaw.slice(2) }
+      : unknown;
   }
-  const decode = (raw: string | undefined, prefix: "a/" | "b/") =>
-    raw === undefined ? null : stripPrefix(unquoteGitPath(raw), prefix);
-  return {
-    oldPath: decode(tokens[0], "a/"),
-    newPath: decode(tokens[1], "b/"),
-  };
+  // "a/" + path + " b/" + path: the two equal halves fix where the split is.
+  const length = (rest.length - "a/ b/".length) / 2;
+  if (!Number.isInteger(length) || length < 1) {
+    return unknown;
+  }
+  const path = rest.slice(2, 2 + length);
+  return rest === `a/${path} b/${path}` ? { oldPath: path, newPath: path } : unknown;
 }
 
+/** Path of a ---, +++ or rename line. Only git's own trailing tab is removed. */
 function pathFromHeader(raw: string, strip: "" | "a/" | "b/"): string | null {
-  const token = unquoteGitPath(raw);
+  const token = unquoteGitPath(raw.endsWith("\t") ? raw.slice(0, -1) : raw);
   if (token === "" || token === "/dev/null") {
     return null;
   }
@@ -189,6 +178,7 @@ interface WorkingFile extends DiffFileInfo {
   gitNew: string | null;
   sawOldHeader: boolean;
   sawNewHeader: boolean;
+  sawHunk: boolean;
   newPath: string | null;
 }
 
@@ -226,6 +216,7 @@ export function parseDiff(raw: string): ParsedDiff {
       gitNew: git.newPath,
       sawOldHeader: false,
       sawNewHeader: false,
+      sawHunk: false,
       newPath: null,
     };
     files.push(file);
@@ -268,6 +259,7 @@ export function parseDiff(raw: string): ParsedDiff {
         mismatch = true;
         break;
       }
+      current.sawHunk = true;
       push(line, "hunk", current.index);
       i++;
       let oldLine = oldStart;
@@ -329,6 +321,7 @@ export function parseDiff(raw: string): ParsedDiff {
           gitNew: null,
           sawOldHeader: false,
           sawNewHeader: false,
+          sawHunk: false,
           newPath: null,
         };
         files.push(file);
@@ -344,6 +337,14 @@ export function parseDiff(raw: string): ParsedDiff {
       continue;
     }
     const file = current;
+    if (
+      (line.startsWith("--- ") && (file.sawOldHeader || file.sawHunk)) ||
+      (line.startsWith("+++ ") && (file.sawNewHeader || file.sawHunk))
+    ) {
+      // A second path header would silently rename the file being shown.
+      mismatch = true;
+      break;
+    }
     if (line.startsWith("--- ")) {
       file.oldPath = pathFromHeader(line.slice(4), "a/");
       file.sawOldHeader = true;
@@ -412,12 +413,17 @@ export function parseDiff(raw: string): ParsedDiff {
 export interface DiffFindingRef {
   path: string;
   line: number;
+  /** Shown to screen readers on the marker, as text only. */
+  check?: string;
+  message?: string;
 }
 
 /**
  * Returns, per finding, the index of the diff line it marks, or -1 when it
  * does not match. line > 0 matches the exact path and new-file line; line 0
- * matches the file header.
+ * is about the whole file and matches its header, by the old path too when the
+ * file was renamed. Every entry for the path is searched: git writes two when a
+ * file changes type.
  */
 export function placeFindings(diff: ParsedDiff, findings: DiffFindingRef[]): number[] {
   return findings.map((finding) => findPlacement(diff, finding));
@@ -427,21 +433,19 @@ export function findPlacement(diff: ParsedDiff, finding: DiffFindingRef): number
   if (!diff.ok) {
     return -1;
   }
-  const file = diff.files.find((item) => item.path !== null && item.path === finding.path);
-  if (!file) {
-    return -1;
-  }
+  const files = diff.files.filter((item) => item.path !== null && item.path === finding.path);
   if (finding.line === 0) {
-    return file.headerIndex >= 0 && file.headerIndex < diff.lines.length
-      ? file.headerIndex
-      : -1;
+    const file = files[0] ?? diff.files.find((item) => item.oldPath === finding.path);
+    return file ? file.headerIndex : -1;
   }
-  if (!Number.isSafeInteger(finding.line) || finding.line < 1) {
+  if (files.length === 0 || !Number.isSafeInteger(finding.line) || finding.line < 1) {
     return -1;
   }
+  const indexes = new Set(files.map((file) => file.index));
   return diff.lines.findIndex(
     (line) =>
-      line.fileIndex === file.index &&
+      line.fileIndex !== null &&
+      indexes.has(line.fileIndex) &&
       line.newLine === finding.line &&
       (line.kind === "context" || line.kind === "add"),
   );

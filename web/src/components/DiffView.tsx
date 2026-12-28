@@ -16,6 +16,24 @@ export interface DiffViewProps {
   markingsEnabled?: boolean;
   /** Shown above the diff instead of markers when markings are off. */
   markingsWarning?: string | null;
+  /** Set by the page when it needs to know which lines are rendered. */
+  showAll?: boolean;
+  onShowAll?: () => void;
+}
+
+/** Warns about hidden characters, without claiming marks on lines not shown. */
+function HiddenWarning({ total, shown }: { total: number; shown: number }) {
+  if (total === 0) {
+    return null;
+  }
+  const rest = total - shown;
+  return (
+    <p className="warning-banner diff-hidden-warning" role="status">
+      {total === 1 ? "1 line has" : `${total} lines have`} hidden or direction-changing characters
+      and {total === 1 ? "is" : "are"} marked.
+      {rest > 0 ? ` ${rest} of them ${rest === 1 ? "is" : "are"} past the lines shown.` : null}
+    </p>
+  );
 }
 
 function lineClass(line: DiffLineInfo, marked: boolean): string {
@@ -34,6 +52,8 @@ export function DiffView({
   findings = [],
   markingsEnabled = true,
   markingsWarning = null,
+  showAll: showAllProp,
+  onShowAll,
 }: DiffViewProps) {
   const diff = useMemo(() => parseDiff(text), [text]);
   const placement = useMemo(
@@ -55,31 +75,15 @@ export function DiffView({
     });
     return map;
   }, [placement]);
-  const [showAll, setShowAll] = useState(false);
-
-  if (!diff.ok) {
-    const hidden = diffHiddenLineCount(diff);
-    return (
-      <div className="diff-view" data-testid={TEST_IDS.prDiff}>
-        <p className="hint">Line numbers aren&apos;t available for this diff.</p>
-        {hidden > 0 ? (
-          <p className="warning-banner diff-hidden-warning" role="status">
-            {hidden === 1 ? "1 line has" : `${hidden} lines have`} hidden or direction-changing
-            characters and {hidden === 1 ? "is" : "are"} marked.
-          </p>
-        ) : null}
-        <pre className="diff-fallback text-block">
-          {diff.lines.map((line) => line.text).join("\n")}
-        </pre>
-      </div>
-    );
-  }
+  const [showAllState, setShowAllState] = useState(false);
+  const showAll = showAllProp ?? showAllState;
 
   const markedIndexes = placement.filter((index) => index >= 0);
   const limit = visibleDiffLimit(diff.lines.length, markedIndexes, showAll);
   const visible = diff.lines.slice(0, limit);
   const truncated = limit < diff.lines.length;
   const hidden = diffHiddenLineCount(diff);
+  const hiddenShown = visible.filter((line) => line.hidden).length;
 
   return (
     <div className="diff-view" data-testid={TEST_IDS.prDiff}>
@@ -88,12 +92,13 @@ export function DiffView({
           {markingsWarning}
         </p>
       ) : null}
-      {hidden > 0 ? (
-        <p className="warning-banner diff-hidden-warning" role="status">
-          {hidden === 1 ? "1 line has" : `${hidden} lines have`} hidden or direction-changing
-          characters and {hidden === 1 ? "is" : "are"} marked.
+      {diff.ok ? null : (
+        <p className="hint">
+          Line numbers aren&apos;t available for this diff.
+          {findings.length > 0 ? " Findings can't be marked on it." : null}
         </p>
-      ) : null}
+      )}
+      <HiddenWarning total={hidden} shown={hiddenShown} />
       {truncated ? (
         <p className="hint diff-truncation">
           Showing {limit.toLocaleString("en-US")} of {diff.lines.length.toLocaleString("en-US")}{" "}
@@ -101,7 +106,7 @@ export function DiffView({
           <button
             type="button"
             className="button button-secondary"
-            onClick={() => setShowAll(true)}
+            onClick={onShowAll ?? (() => setShowAllState(true))}
           >
             Show all
           </button>
@@ -131,7 +136,11 @@ export function DiffView({
                     className="diff-finding-marker"
                     data-finding-index={findingIndex}
                   >
-                    !
+                    <span aria-hidden="true">!</span>
+                    <span className="visually-hidden">
+                      Finding{findings[findingIndex]?.check ? ` from ${findings[findingIndex].check}` : ""}
+                      {findings[findingIndex]?.message ? `: ${findings[findingIndex].message}` : ""}
+                    </span>
                   </span>
                 ))}
                 {line.hidden ? (
@@ -139,7 +148,8 @@ export function DiffView({
                     className="diff-hidden-mark"
                     title="Hidden or direction-changing characters"
                   >
-                    !
+                    <span aria-hidden="true">!</span>
+                    <span className="visually-hidden">Hidden characters</span>
                   </span>
                 ) : null}
               </span>

@@ -9,6 +9,7 @@ import {
   rowTitle,
   type PolicyKinds,
 } from "../lib/prwords";
+import { CodeText } from "./CodeText";
 import { Link } from "./Link";
 import { StatusBadge } from "./StatusBadge";
 
@@ -44,7 +45,7 @@ export function PRRow({ item, href, policy = null }: PRRowProps) {
           <StatusBadge status={rowBadgeStatus(item)} />
         </span>
         <p className="pr-row-reason" data-testid={TEST_IDS.prRowReason}>
-          {reason}
+          <CodeText text={reason} />
         </p>
       </div>
       {needsRelease ? (
