@@ -359,7 +359,7 @@ returns)
   key and says that they can approve a link, or that there are not enough. It
   says that it depends on admins when the rules or people didn't load, or when
   enough admins have a key that is only waiting.
-- It is advice; the server still allows the change (#198).
+- It is advice; the server still allows the change.
 
 **Other screens**
 
