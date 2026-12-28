@@ -28,8 +28,10 @@ jobs:
     if: github.event.pull_request.draft != true
     name: ${{ github.event.pull_request.draft == true && 'check-draft-skipped' || 'check' }}
     runs-on: ubuntu-latest
-    # Warm main pushes take about 17-22m (check ~5m + race 11-16m). The 36m cap
-    # covers the worst-case 10m check step plus the 22m race cap + setup.
+    # Warm main pushes take about 18-26m for the whole job (make check steps
+    # about 5.5-8m + make race step about 10.5-16.5m + setup 1-2m). The 36m cap
+    # covers the worst-case single 10m make check step plus the 22m make race
+    # step cap plus 3m setup headroom.
     timeout-minutes: 36
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -88,8 +90,8 @@ jobs:
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         name: Race
         run: make race
-        # Warm main runs finish in 11-16m; 22m leaves headroom for test growth
-        # without trimming race coverage (#227).
+        # Warm main-push make race steps take about 10.5-16.5m; 22m leaves
+        # headroom for test growth without trimming race coverage (#227).
         timeout-minutes: 22
       - name: Save Go modules and build cache
         if: success() && steps.go-cache.outputs.cache-hit != 'true'

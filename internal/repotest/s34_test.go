@@ -180,7 +180,7 @@ func TestS_34_3_DocsExplainSplit(t *testing.T) {
 	if row == "" {
 		t.Fatal("docs/design/build-and-ci.md Where the work runs has no make check on every PR and push to main row")
 	}
-	for _, want := range []string{"`make race`", "pushes to `main`", "36-minute cap", "22 minutes on `make race`", "about 17-22 minutes"} {
+	for _, want := range []string{"`make race`", "pushes to `main`", "36-minute cap", "22 minutes on `make race`", "about 18-26 minutes"} {
 		if !strings.Contains(row, want) {
 			t.Errorf("Where the work runs row missing %q: %s", want, row)
 		}

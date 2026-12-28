@@ -363,7 +363,7 @@ func TestS_97_3_DocsAndAgentsDescribeSplitAndCache(t *testing.T) {
 		"36-minute cap",
 		"10-minute caps on the make check steps",
 		"22 minutes on `make race`",
-		"about 17-22 minutes",
+		"about 18-26 minutes",
 		"three bounded steps",
 		"`make fmt-check vet`",
 		"`make test`",
