@@ -5,6 +5,7 @@ import {
   newHuman,
   preflightUI,
 } from "./support/ui";
+import { expectScreenFits } from "./support/overflow";
 
 test.setTimeout(180_000);
 
@@ -111,12 +112,20 @@ test("S-259-10 setup errors, reloads and the 24-hour choice", async ({ browser }
     });
     await expect(page.getByTestId("setup")).toBeVisible({ timeout: 15_000 });
     expect(new URL(page.url()).pathname).toBe("/setup");
+    await expectScreenFits(page, {
+      screen: "setup before a repo",
+      loaded: page.getByTestId("setup"),
+    });
 
     // Step 4: connect the repo, choose 24 hours, keep working alone off.
     await page.getByTestId("setup-repo-input").fill("app");
     await page.getByTestId("setup-repo-check-button").click();
     await expect(page.getByTestId("setup-repo-results")).toBeVisible({
       timeout: 15_000,
+    });
+    await expectScreenFits(page, {
+      screen: "setup with a repo listed",
+      loaded: page.getByTestId("setup-repo-results"),
     });
     await expect(page.getByTestId("setup-continue-button")).toBeEnabled({
       timeout: 15_000,
@@ -134,19 +143,39 @@ test("S-259-10 setup errors, reloads and the 24-hour choice", async ({ browser }
     await expect(approvalSummary).toBeVisible({ timeout: 15_000 });
     await expect(approvalSummary).toContainText("24 hours");
     await expect(approvalSummary).toContainText("I work alone: off");
+    await expectScreenFits(page, {
+      screen: "setup starter proposal",
+      loaded: page.getByTestId("proposal-approve-button"),
+    });
     await page.getByTestId("proposal-approve-button").click();
     await expect(page.getByText("Proposal applied.", { exact: true })).toBeVisible({
       timeout: 15_000,
     });
     // 24 hours is still in words after applying.
     await expect(approvalSummary).toContainText("24 hours");
+    await expectScreenFits(page, {
+      screen: "applied setup starter proposal",
+      loaded: page.getByTestId("proposal"),
+    });
     const next = page.getByRole("link", { name: "Next: require the check on GitHub" });
     await expect(next).toBeVisible({ timeout: 15_000 });
     await next.click();
     await expect(page.getByTestId("setup")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("setup-enforce-status")).toContainText(
+      /Not enforcing yet|The check is required on GitHub/,
+      { timeout: 15_000 },
+    );
+    await expectScreenFits(page, {
+      screen: "setup after applying",
+      loaded: page.getByTestId("setup"),
+    });
     await page.goto(setupURL.origin + "/policy", { waitUntil: "domcontentloaded" });
     await expect(page.getByTestId("policy")).toContainText("24 hours", {
       timeout: 15_000,
+    });
+    await expectScreenFits(page, {
+      screen: "policy",
+      loaded: page.getByTestId("policy"),
     });
   } finally {
     await alice.close();

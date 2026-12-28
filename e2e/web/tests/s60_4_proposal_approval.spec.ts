@@ -13,6 +13,7 @@ import {
   signIn,
   signOut,
 } from "./support/ui";
+import { expectScreenFits } from "./support/overflow";
 
 test.setTimeout(120_000);
 
@@ -46,6 +47,10 @@ test("S-60-4 policy proposal approval in the browser", async ({ browser }) => {
     await expect(alice.page.getByTestId("signed-in-user")).toContainText(
       "alice",
     );
+    await expectScreenFits(alice.page, {
+      screen: "applied proposal after reload",
+      loaded: alice.page.getByTestId("proposal"),
+    });
 
     const pr = await pushPR({
       branch: "s60-4-ci",

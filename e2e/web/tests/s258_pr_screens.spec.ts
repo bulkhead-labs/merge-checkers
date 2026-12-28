@@ -207,6 +207,10 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       const approve = page.getByTestId("release-approve-button");
       await expect(approve).toBeVisible();
       await expect(approve).toBeInViewport();
+      await expectScreenFits(page, {
+        screen: "open release request",
+        loaded: approve,
+      });
       await expect(page.getByTestId("release-display")).toContainText('action: "release"');
       await expect(page.getByTestId("release-digest")).toContainText(/^[A-Za-z0-9_-]{43}$/);
       // S-258-9: the exact fields come before the panel button.

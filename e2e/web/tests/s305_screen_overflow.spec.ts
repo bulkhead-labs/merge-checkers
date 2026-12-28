@@ -139,6 +139,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
     let keyEnrollPath = "";
     let keyRevokePath = "";
     let releasePath = "";
+    let openReleasePath = "";
     let pr1: PRInfo;
     let pr2: PRInfo;
 
@@ -228,6 +229,14 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
       await expect(page.getByText("Release complete:")).toBeVisible({
         timeout: 15_000,
       });
+
+      // An open, unsigned release request for PR2, swept at both viewports.
+      await page.goto(appOrigin() + `/prs/local/app/${pr2.pr}`, {
+        waitUntil: "domcontentloaded",
+      });
+      await expect(page.getByTestId("pr-detail")).toBeVisible({ timeout: 15_000 });
+      const openRequest = await startRelease(alice, pr2, 1, 0);
+      openReleasePath = openRequest.path;
     });
 
     // ---- S-305-1: fails on real faults, names element and screen -----------
@@ -425,6 +434,38 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
       await page.evaluate(() =>
         document.getElementById("s305-ellipsis-other")?.remove(),
       );
+
+      // Any other line clamp is not allowlisted either.
+      const clampState = await page.evaluate(() => {
+        const host = document.querySelector(".app-main") ?? document.body;
+        const el = document.createElement("div");
+        el.id = "s305-clamp-other";
+        el.style.cssText =
+          "width:120px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:16px;line-height:20px";
+        el.textContent =
+          "this line clamp was not on the short list and must fail the screen check even though it has more than two lines of text to shorten at the end";
+        host.appendChild(el);
+        const style = getComputedStyle(el);
+        return {
+          clamp: style.getPropertyValue("-webkit-line-clamp").trim(),
+          scroll: el.scrollHeight,
+          client: el.clientHeight,
+        };
+      });
+      expect(clampState.clamp).toBe("2");
+      expect(clampState.scroll).toBeGreaterThan(clampState.client);
+      const clamped = await failureMessage(
+        expectScreenFits(page, {
+          screen: "holds with an unlisted line clamp",
+          loaded: page.getByTestId("holds"),
+        }),
+      );
+      expect(clamped).toContain("div#s305-clamp-other");
+      expect(clamped).toContain("clips its content vertically");
+      expect(clamped).toContain("[R2]");
+      await page.evaluate(() =>
+        document.getElementById("s305-clamp-other")?.remove(),
+      );
       await expectScreenFits(page, {
         screen: "holds after allowlist checks",
         loaded: page.getByTestId("holds"),
@@ -444,7 +485,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
         ): Promise<void> => {
           await expectScreenFits(page, { screen: `${screen} (${vp.name})`, loaded });
           if (routeKind) {
-            swept.add(routeKind);
+            swept.add(`${vp.name}:${routeKind}`);
           }
         };
 
@@ -461,6 +502,15 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
           page.getByTestId("release-request"),
           "release-request",
         );
+
+        // The open, unsigned release request for PR2.
+        await page.goto(appOrigin() + openReleasePath, {
+          waitUntil: "domcontentloaded",
+        });
+        await expect(page.getByTestId("release-approve-button")).toBeVisible({
+          timeout: 15_000,
+        });
+        await fits("open release request", page.getByTestId("release-approve-button"));
 
         // Pull request page, released.
         await page.goto(appOrigin() + `/prs/local/app/${pr1.pr}`, {
@@ -496,9 +546,19 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
         await expect(page.getByTestId("people-form")).toBeVisible({ timeout: 15_000 });
         await fits("people add form", page.getByTestId("people-form"));
 
-        // My keys: list and the last-key revoke dialog.
+        // My keys: list and the last-key revoke dialog. The hints read the
+        // policy separately, so wait for that read before measuring.
+        const keysPolicy = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === "/v1/policy" &&
+            response.request().method() === "GET",
+        );
         await page.goto(appOrigin() + "/keys", { waitUntil: "domcontentloaded" });
         await expect(page.getByTestId("keys-table")).toBeVisible({ timeout: 15_000 });
+        await (await keysPolicy).finished();
+        await expect(page.locator(".keys-screen p.hint").first()).toBeVisible({
+          timeout: 15_000,
+        });
         await fits("keys", page.getByTestId("keys-table"), "keys");
         await page.getByTestId("keys-revoke-button").first().click();
         await expect(page.getByTestId("revoke-key-dialog")).toBeVisible({
@@ -514,6 +574,9 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
           waitUntil: "domcontentloaded",
         });
         await expect(page.getByText("Proposal applied.", { exact: true })).toBeVisible({
+          timeout: 15_000,
+        });
+        await expect(page.getByTestId("proposal-diff")).toBeVisible({
           timeout: 15_000,
         });
         await fits("applied starter proposal", page.getByTestId("proposal"), "proposal");
@@ -606,10 +669,19 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
 
         await page.goto(appOrigin() + "/setup", { waitUntil: "domcontentloaded" });
         await expect(page.getByTestId("setup-steps")).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByTestId("setup-enforce-status")).toContainText(
+          /Not enforcing yet|The check is required on GitHub/,
+          { timeout: 15_000 },
+        );
         await fits("setup", page.getByTestId("setup"), "setup");
       }
 
-      // The applied person.add invite panel once a one-time link is created.
+      // The applied person.add invite panel once a one-time link is created,
+      // checked at both viewports.
+      await page.setViewportSize({
+        width: VIEWPORTS[0].width,
+        height: VIEWPORTS[0].height,
+      });
       await page.goto(appOrigin() + personAddPath, { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("proposal-invite-create-button")).toBeVisible({
         timeout: 15_000,
@@ -618,10 +690,13 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
       await expect(page.getByTestId("proposal-invite-panel")).toBeVisible({
         timeout: 15_000,
       });
-      await expectScreenFits(page, {
-        screen: "person add invite panel (390x844)",
-        loaded: page.getByTestId("proposal-invite-panel"),
-      });
+      for (const vp of VIEWPORTS) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        await expectScreenFits(page, {
+          screen: `person add invite panel (${vp.name})`,
+          loaded: page.getByTestId("proposal-invite-panel"),
+        });
+      }
       await page.getByTestId("proposal-invite-dismiss-button").click();
       await expect(page.getByTestId("proposal-invite-panel")).toHaveCount(0);
     });
@@ -704,7 +779,10 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
       for (const kind of Object.keys(SWEEP)) {
         expect(kinds, `sweep row "${kind}" is a protected route`).toContain(kind);
       }
-      expect([...swept].sort()).toEqual(Object.keys(SWEEP).sort());
+      const expectedSweeps = Object.keys(SWEEP).flatMap((kind) =>
+        VIEWPORTS.map((vp) => `${vp.name}:${kind}`),
+      );
+      expect([...swept].sort()).toEqual(expectedSweeps.sort());
 
       const testidsSrc = readFileSync(
         new URL("../../../web/src/testids.ts", import.meta.url),

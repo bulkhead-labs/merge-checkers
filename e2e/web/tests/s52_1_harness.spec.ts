@@ -336,6 +336,7 @@ test("S-52-1 Playwright harness loads the real stack UI with security headers", 
     // B2: at 390 px the page itself does not overflow sideways and nothing
     // is cut off; the table scrolls inside its wrapper.
     await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => window.innerWidth)).toBe(390);
     await expectScreenFits(page, {
       screen: "holds",
       loaded: page.getByTestId("holds-table"),

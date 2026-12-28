@@ -22,6 +22,7 @@ import {
   signIn,
   startRelease,
 } from "./support/ui";
+import { expectScreenFits } from "./support/overflow";
 
 const FAKE_AAGUID = "01020304050607080102030405060708";
 const WRONG_AAGUID = "ffffffffffffffffffffffffffffffff";
@@ -54,6 +55,10 @@ test("S-60-2 backup-flag policies and AAGUID allowlist", async ({ browser }) => 
       enrollment_delay_seconds: 0,
     });
     await approveProposal(hardware, setupPolicy);
+    await expectScreenFits(hardware.page, {
+      screen: "applied setup policy",
+      loaded: hardware.page.getByTestId("proposal"),
+    });
 
     const aliceSecond = await createProposal({
       type: "key.enroll",
@@ -61,6 +66,10 @@ test("S-60-2 backup-flag policies and AAGUID allowlist", async ({ browser }) => 
     });
     await approveProposal(hardware, aliceSecond);
     const inviteURL = await createEnrollmentInvite(hardware, aliceSecond);
+    await expectScreenFits(hardware.page, {
+      screen: "key enroll invite panel",
+      loaded: hardware.page.getByTestId("proposal-invite-panel"),
+    });
     await enrollKey(passkey, inviteURL, "alice", "Synced passkey");
     await signIn(passkey, "alice");
 
@@ -77,6 +86,10 @@ test("S-60-2 backup-flag policies and AAGUID allowlist", async ({ browser }) => 
       enrollment_delay_seconds: 0,
     });
     await approveProposal(hardware, policy1);
+    await expectScreenFits(hardware.page, {
+      screen: "applied hardware-only policy",
+      loaded: hardware.page.getByTestId("proposal"),
+    });
 
     const pr1 = await pushPR({
       branch: "s60-2-ci-1",
@@ -85,14 +98,34 @@ test("S-60-2 backup-flag policies and AAGUID allowlist", async ({ browser }) => 
       author: "carol",
     });
     await openHeldPR(passkey, pr1);
+    await expectScreenFits(passkey.page, {
+      screen: "held pr detail",
+      loaded: passkey.page.getByTestId("pr-detail"),
+    });
     const req1 = await startRelease(passkey, pr1, 1, 0);
+    await expectScreenFits(passkey.page, {
+      screen: "open release request",
+      loaded: passkey.page.getByTestId("release-request"),
+    });
     const refusal = await approveReleaseRefusal(passkey, 0, 1, 0);
     expect(refusal).toContain("allowed");
+    await expectScreenFits(passkey.page, {
+      screen: "refused release request",
+      loaded: passkey.page.getByTestId("release-request"),
+    });
     const refused1 = await mergePR({ pr: pr1.pr, author: "alice" });
     assertMergeRefused(refused1, pr1.pr);
 
     await openReleaseRequest(hardware, req1.path);
+    await expectScreenFits(hardware.page, {
+      screen: "open release request from another approver",
+      loaded: hardware.page.getByTestId("release-request"),
+    });
     await approveReleaseSuccess(hardware, 1);
+    await expectScreenFits(hardware.page, {
+      screen: "signed release",
+      loaded: hardware.page.getByTestId("release-request"),
+    });
     await waitCheck({
       head: pr1.head,
       decision_id: pr1.decision_id,
@@ -113,6 +146,10 @@ test("S-60-2 backup-flag policies and AAGUID allowlist", async ({ browser }) => 
       enrollment_delay_seconds: 0,
     });
     await approveProposal(hardware, policy2);
+    await expectScreenFits(hardware.page, {
+      screen: "applied allowlist policy",
+      loaded: hardware.page.getByTestId("proposal"),
+    });
 
     const pr2 = await pushPR({
       branch: "s60-2-ci-2",
@@ -124,6 +161,10 @@ test("S-60-2 backup-flag policies and AAGUID allowlist", async ({ browser }) => 
     await openHeldPR(passkey, pr2);
     const req2 = await startRelease(passkey, pr2, 1, 0);
     await approveReleaseSuccess(passkey, 1);
+    await expectScreenFits(passkey.page, {
+      screen: "signed release by synced passkey",
+      loaded: passkey.page.getByTestId("release-request"),
+    });
     await waitCheck({
       head: pr2.head,
       decision_id: pr2.decision_id,
@@ -146,6 +187,10 @@ test("S-60-2 backup-flag policies and AAGUID allowlist", async ({ browser }) => 
       enrollment_delay_seconds: 0,
     });
     await approveProposal(hardware, policy3);
+    await expectScreenFits(hardware.page, {
+      screen: "applied wrong-aaguid policy",
+      loaded: hardware.page.getByTestId("proposal"),
+    });
 
     const pr3 = await pushPR({
       branch: "s60-2-ci-3",
@@ -155,9 +200,17 @@ test("S-60-2 backup-flag policies and AAGUID allowlist", async ({ browser }) => 
     });
     expect(pr3.policy_hash).not.toBe(pr2.policy_hash);
     await openHeldPR(hardware, pr3);
+    await expectScreenFits(hardware.page, {
+      screen: "held pr detail with wrong aaguid",
+      loaded: hardware.page.getByTestId("pr-detail"),
+    });
     await startRelease(hardware, pr3, 1, 0);
     const refusal3 = await approveReleaseRefusal(hardware, 0, 1, 0);
     expect(refusal3).toContain("allowed");
+    await expectScreenFits(hardware.page, {
+      screen: "refused release request with wrong aaguid",
+      loaded: hardware.page.getByTestId("release-request"),
+    });
     const refused3 = await mergePR({ pr: pr3.pr, author: "alice" });
     assertMergeRefused(refused3, pr3.pr);
   } finally {

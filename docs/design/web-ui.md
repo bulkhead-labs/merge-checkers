@@ -92,7 +92,8 @@ lower-case, the 208 px rail, the screen-fit check below, the person menu closes,
 and the policy editor error summary stacks. The shared screen-fit check
 (`e2e/web/tests/support/overflow.ts`, `expectScreenFits`) waits for loaded
 content (fonts, layout frames, no visible loading view) and fails when the page
-scrolls sideways (R1), a container that cannot scroll clips its content (R2), a
+scrolls sideways or a fixed or sticky element escapes the window (R1), a
+container that cannot scroll clips its content (R2), a
 scrolling container is too short for one line of text or collapsed to its
 border (R3), or visible content with text collapsed to no size (R4). Each
 failure names the screen, the viewport, the element and the rule. Content
@@ -162,12 +163,14 @@ screen that puts its id directly on a screen container or lacks its loading id
 or loading view, so waiting for a screen id means the screen has loaded. Enroll
 has no screen id and later, separate loads (people's names, People's keys and
 policy facts, the Policy proposals list, the policy diff, invite and roster,
-Setup's enforce check and Keys' hints) stay separate. Every protected route
-kind and every signed-in screen test id has a row in the S-305 screen sweep
+Setup's enforce check and Keys' hints) stay separate. Every e2e spec that
+renders a signed-in screen calls the shared screen-fit helper at a loaded
+state, including states the sweep does not reach. Every protected route kind
+and every signed-in screen test id has a row in the S-305 screen sweep
 (`e2e/web/tests/s305_screen_overflow.spec.ts`), which runs the check on each
-screen at 1280x720 and 390x844 and reads `web/src/routes.ts` and
-`web/src/screens/*.tsx` so a new route or screen fails `make e2e` until it is
-swept.
+screen at 1280x720 and 390x844 and reads `web/src/routes.ts`,
+`web/src/testids.ts` and `web/src/screens/*.tsx` so a new route or screen
+fails `make e2e` until it is swept at both widths.
 
 ### Screens
 
