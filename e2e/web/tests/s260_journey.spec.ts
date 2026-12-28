@@ -316,17 +316,32 @@ test("S-260-1 mc play follows the person through demo steps 1 to 12", async ({ b
       await expect(page.getByTestId("audit")).toBeVisible();
       const rows = page.getByTestId("audit-row");
       await expect(rows.first()).toBeVisible();
+      const older = page.getByTestId("audit-load-older-button");
       for (let i = 0; i < 50; i += 1) {
-        const older = page.getByTestId("audit-load-older-button");
         if ((await older.count()) === 0) {
           break;
         }
+        const before = await rows.count();
         await older.click();
+        // The screen removes the button once the first page is showing, so
+        // read it and the rows in one evaluation instead of looking the
+        // button up again after it can be gone. A load is done when the
+        // button disappears or comes back enabled with more rows.
         await expect
           .poll(
-            async () =>
-              (await older.count()) === 0 ||
-              (await older.getAttribute("aria-disabled")) !== "true",
+            async () => {
+              const state = await older.evaluateAll((buttons) =>
+                buttons.length === 0
+                  ? "gone"
+                  : buttons[0]?.getAttribute("aria-disabled") === "true"
+                    ? "busy"
+                    : "idle",
+              );
+              if (state === "gone") {
+                return true;
+              }
+              return state === "idle" && (await rows.count()) > before;
+            },
             { timeout: WAIT },
           )
           .toBe(true);
