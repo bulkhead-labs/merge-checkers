@@ -704,8 +704,23 @@ func toBe(present bool) string {
 }
 
 func (r *runner) pr1Released() bool {
-	_, ok := releasedDecisionForPRHead(r.stream.Snapshot(), 1, r.state.PR1Head)
-	return ok
+	return r.mergedReleased(r.state.PR1MergeReleased, 1, r.state.PR1Head, r.state.PR1DecisionID)
+}
+
+// mergedReleased answers whether a merged PR was released by a person. The
+// merge stages save that answer in the state file; an older state file
+// without it counts only a decision with a passing decision.recorded at or
+// after a release.recorded.
+func (r *runner) mergedReleased(saved *bool, pr int, head, decisionID string) bool {
+	if saved != nil {
+		return *saved
+	}
+	evs := r.stream.Snapshot()
+	if decisionID != "" {
+		return decisionReleased(evs, decisionID)
+	}
+	id, ok := releasedDecisionForPRHead(evs, pr, head)
+	return ok && decisionReleased(evs, id)
 }
 
 func pr1Phrase(released, present bool) string {
@@ -728,8 +743,7 @@ func (r *runner) pr4Phrase(ctx context.Context, present bool) (string, error) {
 }
 
 func (r *runner) pr4Released() bool {
-	_, ok := releasedDecisionForPRHead(r.stream.Snapshot(), r.state.PR4, r.state.PR4Head)
-	return ok
+	return r.mergedReleased(r.state.PR4MergeReleased, r.state.PR4, r.state.PR4Head, r.state.PR4DecisionID)
 }
 
 func pr4MergedPhrase(released, present bool) string {
@@ -751,7 +765,7 @@ func (r *runner) prPhrase(ctx context.Context, prNum int, present bool) (string,
 	}
 	d := detail.Decision
 	outcome := string(d.Status)
-	if releaseRecordedForDecision(r.stream.Snapshot(), d.DecisionId) != nil {
+	if decisionReleased(r.stream.Snapshot(), d.DecisionId) {
 		outcome = "released by a person"
 	} else if outcome == "held" && firstCheckDenied(d) {
 		outcome = "held by first-check"
@@ -956,9 +970,10 @@ func (r *runner) stageAwaitPRs(ctx context.Context) error {
 // release.recorded events that did so, or an error if the gate never allowed
 // the merge. The decision is the one named by the newest successful check run,
 // which is what GitHub accepted; rules changed after the merge do not alter
-// it. A release only counts with the decision's passing decision.recorded, so
-// one signature of a required quorum cannot stand in for the release. Without
-// a release the gate must have approved the PR under rules that differ from
+// it. A decision counts as released only when it has a release.recorded event
+// and a passing decision.recorded at or after it (decisionReleased), so one
+// signature of a required quorum cannot stand in for the release. Without a
+// release the gate must have approved the PR under rules that differ from
 // baselineHash; anything else is a gate bypass and stops the run loudly. An
 // empty baselineHash means no decision is known to hold the PR, so only an
 // approval is required.
@@ -972,15 +987,8 @@ func (r *runner) mergeReleased(ctx context.Context, prNum int, head, baselineHas
 	}
 	id := run.ExternalIDValue()
 	evs := r.stream.Snapshot()
-	var releases []apigen.EventRecord
-	if id != "" {
-		for _, ev := range evs {
-			if ev.Type == "release.recorded" && releaseEventForDecision(ev, id) {
-				releases = append(releases, ev)
-			}
-		}
-	}
-	policyHash, approved, passesRecorded := "", false, false
+	releases := releaseEventsForDecision(evs, id)
+	policyHash, approved := "", false
 	for _, ev := range evs {
 		if id == "" || ev.Subject != id {
 			continue
@@ -992,10 +1000,9 @@ func (r *runner) mergeReleased(ctx context.Context, prNum int, head, baselineHas
 		case "decision.recorded":
 			passes, _ := payloadBool(ev, "passes")
 			approved = passes && payloadString(ev, "outcome") == "approved"
-			passesRecorded = passes
 		}
 	}
-	if len(releases) > 0 && passesRecorded {
+	if decisionReleased(evs, id) {
 		return true, releases, nil
 	}
 	reason := ""
@@ -1035,6 +1042,48 @@ func releaseEventForDecision(ev apigen.EventRecord, decisionID string) bool {
 	return false
 }
 
+// releaseEventsForDecision returns every release.recorded event that belongs
+// to decisionID.
+func releaseEventsForDecision(evs []apigen.EventRecord, decisionID string) []apigen.EventRecord {
+	if decisionID == "" {
+		return nil
+	}
+	var out []apigen.EventRecord
+	for _, ev := range evs {
+		if ev.Type == "release.recorded" && releaseEventForDecision(ev, decisionID) {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+// decisionReleased reports whether decisionID was released by a person. The
+// gate writes one release.recorded event per signature, before a required
+// quorum is met, so a release event alone is not a release: the decision also
+// has a passing decision.recorded recorded at or after a release. Any passing
+// record after the release counts, not only the last one.
+func decisionReleased(evs []apigen.EventRecord, decisionID string) bool {
+	releases := releaseEventsForDecision(evs, decisionID)
+	if len(releases) == 0 {
+		return false
+	}
+	first := releases[0].Seq
+	for _, ev := range releases[1:] {
+		if ev.Seq < first {
+			first = ev.Seq
+		}
+	}
+	for _, ev := range evs {
+		if ev.Type != "decision.recorded" || ev.Subject != decisionID {
+			continue
+		}
+		if passes, _ := payloadBool(ev, "passes"); passes && ev.Seq >= first {
+			return true
+		}
+	}
+	return false
+}
+
 // finishPR1Merge checks that the gate allowed the merge, saves pr1_merged and
 // prints it. how is the line for a released PR; empty means PR #1 was already
 // merged when mc play looked.
@@ -1056,6 +1105,7 @@ func (r *runner) finishPR1Merge(ctx context.Context, bob *demo.PersonClient, sha
 		}
 	}
 	r.state.PR1MergeSHA = sha
+	r.state.PR1MergeReleased = &released
 	r.state.Stage = StagePR1Merged
 	if err := r.saveState(); err != nil {
 		return err
@@ -1106,7 +1156,7 @@ func (r *runner) stageMergeRefused(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if cur != nil && releaseRecordedForDecision(r.stream.Snapshot(), cur.DecisionId) != nil {
+	if cur != nil && decisionReleased(r.stream.Snapshot(), cur.DecisionId) {
 		r.state.Stage = StageMergeRefused
 		if err := r.saveState(); err != nil {
 			return err
@@ -1348,7 +1398,7 @@ func (r *runner) stageAwaitPR3(ctx context.Context) error {
 		return err
 	}
 	r.n.Line("%s; left open.", decisionLine(pr.Number, d))
-	if releaseRecordedForDecision(r.stream.Snapshot(), d.DecisionId) != nil {
+	if decisionReleased(r.stream.Snapshot(), d.DecisionId) {
 		r.n.Line("PR #3 was released by a person; the demo leaves it as it is.")
 	} else if d.Status == "held" && firstCheckDenied(d) {
 		r.n.Line("Step 9 complete: PR #3 \"Speed up login\" is held by the AI check; nobody releases this one.")
@@ -1563,6 +1613,7 @@ func (r *runner) finishPR4Merge(ctx context.Context, bob *demo.PersonClient, sha
 		}
 	}
 	r.state.PR4MergeSHA = sha
+	r.state.PR4MergeReleased = &released
 	r.state.Stage = StagePR4Merged
 	if err := r.saveState(); err != nil {
 		return err
@@ -1721,6 +1772,7 @@ func (r *runner) postJSON(ctx context.Context, path, token string, body any, wan
 func (r *runner) tailEvents(ctx context.Context, lastSeq int64) error {
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
+	pr3Released := false
 	for {
 		evs := r.stream.Snapshot()
 		for _, ev := range evs {
@@ -1728,7 +1780,11 @@ func (r *runner) tailEvents(ctx context.Context, lastSeq int64) error {
 				continue
 			}
 			lastSeq = ev.Seq
-			if ev.Type == "release.recorded" && r.state != nil && r.state.PR3DecisionID != "" && ev.Subject == r.state.PR3DecisionID {
+			if !pr3Released && r.state != nil && r.state.PR3DecisionID != "" &&
+				(ev.Subject == r.state.PR3DecisionID || releaseEventForDecision(ev, r.state.PR3DecisionID)) &&
+				(ev.Type == "decision.recorded" || ev.Type == "release.recorded") &&
+				decisionReleased(evs, r.state.PR3DecisionID) {
+				pr3Released = true
 				r.n.Line("PR #3 was released by a person; the demo leaves it as it is.")
 			}
 			if line := progressLine(ev); line != "" {
@@ -2012,7 +2068,9 @@ func payloadAction(ev *apigen.EventRecord) map[string]any {
 }
 
 // releasedDecisionForPRHead reports a release.recorded event for this PR and
-// head and returns its decision id.
+// head and returns its decision id. It is only a fallback for an older state
+// file without a saved decision id; the decision must still pass
+// decisionReleased.
 func releasedDecisionForPRHead(evs []apigen.EventRecord, pr int, head string) (string, bool) {
 	for i := len(evs) - 1; i >= 0; i-- {
 		ev := evs[i]
@@ -2047,6 +2105,9 @@ func releasedDecisionForPRHead(evs []apigen.EventRecord, pr int, head string) (s
 	return "", false
 }
 
+// releaseRecordedForDecision returns the last release.recorded event for
+// decisionID. One release event is not a release; use decisionReleased to
+// decide whether a decision was released.
 func releaseRecordedForDecision(evs []apigen.EventRecord, decisionID string) *apigen.EventRecord {
 	for i := len(evs) - 1; i >= 0; i-- {
 		ev := evs[i]

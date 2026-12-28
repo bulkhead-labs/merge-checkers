@@ -203,8 +203,9 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   login, held by `first-check` with a finding) and prints the finding; it
   creates no release request. In steps 10 and 11 it follows Carol's status
   from the read API (`/v1/people`, `/v1/keys`, `/v1/policy`), opens PR #4
-  (nightly deploy, held by `ci-workflow-edits`) once alice has added,
-  enrolled and allowed her, waits for her signed release, merges PR #4 and
+  (nightly deploy, held by `ci-workflow-edits`) once alice has added and
+  allowed her and she has enrolled her own key, waits for her signed release,
+  merges PR #4 and
   prints Step 11 naming the releasers; it then prints the closing line for
   steps 1 to 11 and points at step 12 (`Audit`). It prints an `ssh -N -L`
   forward command for another computer on every start. Tokens and the invite

@@ -1604,6 +1604,10 @@ func TestS_321_12_Steps9ResumeLine(t *testing.T) {
 		"head": head1, "base": base, "decision": id1,
 	}}})
 	seq++
+	evs = append(evs, apigen.EventRecord{Seq: seq, Type: "decision.recorded", Subject: id1, Payload: map[string]any{
+		"decision_id": id1, "outcome": "held", "passes": true,
+	}})
+	seq++
 	d2, next := testDecisionEvents(seq, 2, head2, base, starterHash, id2, "approved", true, "success",
 		map[string]string{"ci-workflow-edits": "pass"})
 	evs = append(evs, d2...)
@@ -1656,5 +1660,410 @@ func TestS_321_8_AliceReleasesPR4NamesAlice(t *testing.T) {
 	}
 	if strings.Contains(line, "carol") {
 		t.Errorf("Step 11 line = %q, must not name carol when alice released", line)
+	}
+}
+
+// Two people required, one signature on PR #4, then rules that approve PR #4:
+// the merge has no release, and Step 11 and the closing line agree, live and
+// on resume.
+func TestS_321_13_PR4OneSignatureThenRulesApprove(t *testing.T) {
+	policyA := pr4Policy(unitAlice, unitCarol)
+	policyA.Release.Required = 2
+	policyB := pr4ApproveDespiteDenyPolicy(unitAlice, unitCarol)
+	if engine.HashPolicy(policyA) == engine.HashPolicy(policyB) {
+		t.Fatal("policy hashes are equal")
+	}
+	idA, idB := strings.Repeat("a", 64), strings.Repeat("b", 64)
+
+	live := func(t *testing.T) *s321Env {
+		t.Helper()
+		ctx := testCtx(t)
+		e := newS321Env(t, ctx, StagePR4Settled, 4, policyA)
+		e.setupHeldPR4(ctx, policyA, idA)
+		done := e.start(ctx)
+		e.app.waitPRReads(t, 1)
+		e.release(testCredCarol, idA) // one of two people; no passing decision.recorded
+		e.setPolicy(policyB)
+		e.judge(ctx, policyB, idB, "approved", true, map[string]string{"ci-workflow-edits": "pass", "first-check": "pass"})
+		if err := <-done; err != nil {
+			t.Fatalf("runStage: %v\n%s", err, e.out.String())
+		}
+		return e
+	}
+
+	t.Run("live", func(t *testing.T) {
+		e := live(t)
+		ctx := testCtx(t)
+		e.wantPR4Merged(nil, "Step 11 complete: PR #4 was merged without a release")
+		got, err := e.r.closingLine(ctx, true)
+		if err != nil {
+			t.Fatalf("closingLine: %v", err)
+		}
+		seg := pr4Segment(got)
+		if !strings.HasPrefix(seg, "PR #4 was merged without a release") {
+			t.Errorf("closing line PR #4 = %q, want merged without a release", seg)
+		}
+		if strings.Contains(seg, "released and merged") {
+			t.Errorf("closing line PR #4 = %q, claims a release", seg)
+		}
+		raw, err := os.ReadFile(StatePath(e.dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), `"pr4_merge_released": false`) {
+			t.Errorf("state did not save the merge answer false:\n%s", raw)
+		}
+	})
+
+	t.Run("resume from the saved answer", func(t *testing.T) {
+		e := live(t)
+		ctx := testCtx(t)
+		loaded, err := LoadState(e.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loaded.Stage != StagePR4Merged || loaded.PR4MergeSHA == "" {
+			t.Fatalf("state = %+v, want pr4_merged with merge sha", loaded)
+		}
+		r, _ := newStageRunner(t, ctx, e.dir, e.feed, e.app, e.w, loaded)
+		waitFeedEvents(t, e.feed, r.stream, int(e.log.next-1))
+		summary, err := r.resumedSummary(ctx)
+		if err != nil {
+			t.Fatalf("resumedSummary: %v", err)
+		}
+		seg := pr4Segment(summary)
+		if !strings.HasPrefix(seg, "PR #4 was merged without a release") {
+			t.Errorf("resumed status PR #4 = %q, want merged without a release", seg)
+		}
+		if strings.Contains(seg, "released and merged") {
+			t.Errorf("resumed status PR #4 = %q, claims a release", seg)
+		}
+	})
+
+	t.Run("resume from an older state file without the field", func(t *testing.T) {
+		head4, base := strings.Repeat("4", 40), strings.Repeat("d", 40)
+		evs := []apigen.EventRecord{testPolicyVersion(1, policyA)}
+		d1, next := testDecisionEvents(2, 4, head4, base, engine.HashPolicy(policyA), idA, "held", false, "failure",
+			map[string]string{"ci-workflow-edits": "deny", "first-check": "pass"})
+		evs = append(evs, d1...)
+		seq := next
+		evs = append(evs, apigen.EventRecord{Seq: seq, Type: "release.recorded", Subject: idA, Payload: map[string]any{"action": map[string]any{
+			"action": "release", "org": Org, "repo": Repo, "pr": float64(4), "head": head4, "base": base, "decision": idA,
+		}}})
+		seq++
+		evs = append(evs, testPolicyVersion(seq, policyB))
+		seq++
+		d2, _ := testDecisionEvents(seq, 4, head4, base, engine.HashPolicy(policyB), idB, "approved", true, "success",
+			map[string]string{"ci-workflow-edits": "pass", "first-check": "pass"})
+		evs = append(evs, d2...)
+		app := newRunTestApp(t, evs)
+		dir := t.TempDir()
+		if err := SaveState(dir, &State{
+			V: StateVersion, Stage: StagePR4Merged, Org: Org, Repo: Repo, WorldReady: true,
+			BaseSHA: base, RulesetID: 1,
+			PR1: 1, PR2: 2, PR3: 3,
+			PR4: 4, PR4Head: head4, PR4DecisionID: idA, PR4MergeSHA: strings.Repeat("e", 40),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		out := runPlayThroughTail(t, app, dir)
+		line := closingLineText(out)
+		seg := pr4Segment(line)
+		if !strings.HasPrefix(seg, "PR #4 was merged without a release") {
+			t.Errorf("closing line = %q, want PR #4 merged without a release", line)
+		}
+		if strings.Contains(seg, "released and merged") {
+			t.Errorf("closing line = %q, claims a release", line)
+		}
+	})
+}
+
+// One of two signatures on PR #3 is never called released at any call site:
+// prPhrase, stageAwaitPR3 and the event tail.
+func TestS_321_14_OneSignaturePR3(t *testing.T) {
+	starter := starterUnitPolicy()
+	aiPolicy := testAIPolicy(starter)
+	aiHash := engine.HashPolicy(aiPolicy)
+	base := strings.Repeat("d", 40)
+	head3 := strings.Repeat("c", 40)
+	id3 := strings.Repeat("3", 64)
+
+	t.Run("prPhrase", func(t *testing.T) {
+		ctx := testCtx(t)
+		feed := newTestFeed(t)
+		app := newFakeStageApp(t, feed)
+		evs := []apigen.EventRecord{testPolicyVersion(1, aiPolicy)}
+		d3, next := testDecisionEvents(2, 3, head3, base, aiHash, id3, "held", false, "failure",
+			map[string]string{"ci-workflow-edits": "pass", "first-check": "deny"})
+		evs = append(evs, d3...)
+		seq := next
+		evs = append(evs, apigen.EventRecord{Seq: seq, Type: "release.recorded", Subject: id3, Payload: map[string]any{"action": map[string]any{
+			"action": "release", "org": Org, "repo": Repo, "pr": float64(3), "head": head3, "base": base, "decision": id3,
+		}}})
+		seq++
+		feed.add(evs...)
+		state := &State{
+			V: StateVersion, Stage: StagePR3Settled, Org: Org, Repo: Repo, WorldReady: true,
+			BaseSHA: base, RulesetID: 1, PolicyHash: aiHash, StarterHash: engine.HashPolicy(starter),
+			PR3: 3, PR3Head: head3, PR3DecisionID: id3,
+		}
+		r, _ := newStageRunner(t, ctx, t.TempDir(), feed, app, nil, state)
+		waitFeedEvents(t, feed, r.stream, len(evs))
+		got, err := r.prPhrase(ctx, 3, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != "PR #3 is held by first-check" {
+			t.Errorf("prPhrase with one signature = %q, want held by first-check", got)
+		}
+		// A genuine release still reads released by a person.
+		feed.add(
+			apigen.EventRecord{Seq: seq, Type: "release.recorded", Subject: id3, Payload: map[string]any{"action": map[string]any{
+				"action": "release", "org": Org, "repo": Repo, "pr": float64(3), "head": head3, "base": base, "decision": id3,
+			}}},
+			apigen.EventRecord{Seq: seq + 1, Type: "decision.recorded", Subject: id3, Payload: map[string]any{"decision_id": id3, "outcome": "held", "passes": true}},
+		)
+		waitFeedEvents(t, feed, r.stream, len(evs)+2)
+		got, err = r.prPhrase(ctx, 3, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != "PR #3 is released by a person" {
+			t.Errorf("prPhrase with a released decision = %q, want released by a person", got)
+		}
+	})
+
+	t.Run("stageAwaitPR3", func(t *testing.T) {
+		ctx := testCtx(t)
+		w := newStageWorld(t, ctx)
+		feed := newTestFeed(t)
+		app := newFakeStageApp(t, feed)
+		w.pushPR(ctx, 1)
+		w.pushPR(ctx, 2)
+		h3 := w.pushPR(ctx, 3)
+		evs := []apigen.EventRecord{testPolicyVersion(1, aiPolicy)}
+		d3, next := testDecisionEvents(2, 3, h3, w.baseSHA, aiHash, id3, "held", false, "failure",
+			map[string]string{"ci-workflow-edits": "pass", "first-check": "deny"})
+		evs = append(evs, d3...)
+		evs = append(evs, apigen.EventRecord{Seq: next, Type: "release.recorded", Subject: id3, Payload: map[string]any{"action": map[string]any{
+			"action": "release", "org": Org, "repo": Repo, "pr": float64(3), "head": h3, "base": w.baseSHA, "decision": id3,
+		}}})
+		feed.add(evs...)
+		w.postCheckRun(ctx, h3, "failure", id3)
+		state := &State{
+			V: StateVersion, Stage: StagePR3Opened, Org: Org, Repo: Repo, WorldReady: true,
+			BaseSHA: w.baseSHA, RulesetID: w.rulesetID, PolicyHash: aiHash,
+			PR1: 1, PR2: 2, PR3: 3, PR3Head: h3,
+		}
+		r, out := newStageRunner(t, ctx, t.TempDir(), feed, app, w, state)
+		waitFeedEvents(t, feed, r.stream, len(evs))
+		if err := r.runStage(ctx, StagePR3Opened); err != nil {
+			t.Fatalf("runStage: %v\n%s", err, out.String())
+		}
+		if state.Stage != StagePR3Settled || state.PR3DecisionID != id3 {
+			t.Errorf("state = %+v, want pr3_settled", state)
+		}
+		if !strings.Contains(out.String(), "Step 9 complete: PR #3 \"Speed up login\" is held by the AI check; nobody releases this one.") {
+			t.Errorf("output missing the held step 9 line:\n%s", out.String())
+		}
+		if strings.Contains(out.String(), "PR #3 was released by a person") {
+			t.Errorf("one signature was called a release:\n%s", out.String())
+		}
+	})
+
+	t.Run("tailEvents", func(t *testing.T) {
+		head4 := strings.Repeat("4", 40)
+		id4 := strings.Repeat("4", 64)
+		evs := []apigen.EventRecord{testPolicyVersion(1, aiPolicy)}
+		d3, next := testDecisionEvents(2, 3, head3, base, aiHash, id3, "held", false, "failure",
+			map[string]string{"ci-workflow-edits": "pass", "first-check": "deny"})
+		evs = append(evs, d3...)
+		d4, next := testDecisionEvents(next, 4, head4, base, aiHash, id4, "approved", true, "success",
+			map[string]string{"ci-workflow-edits": "pass", "first-check": "pass"})
+		evs = append(evs, d4...)
+		seq := next
+		app := newRunTestApp(t, evs)
+		dir := t.TempDir()
+		if err := SaveState(dir, &State{
+			V: StateVersion, Stage: StagePR4Merged, Org: Org, Repo: Repo, WorldReady: true,
+			BaseSHA: base, RulesetID: 1,
+			PR1: 1, PR2: 2, PR3: 3, PR3Head: head3, PR3DecisionID: id3,
+			PR4: 4, PR4Head: head4, PR4DecisionID: id4, PR4MergeSHA: strings.Repeat("e", 40),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var out syncBuffer
+		ctx, cancel := context.WithCancel(testCtx(t))
+		done := make(chan error, 1)
+		go func() { done <- Run(ctx, testRunOptions(dir, app.srv.URL, &out)) }()
+		waitOutput(t, &out, done, "Leave this running to click around")
+		app.add(apigen.EventRecord{Seq: seq, Type: "release.recorded", Subject: id3, Payload: map[string]any{"action": map[string]any{
+			"action": "release", "org": Org, "repo": Repo, "pr": float64(3), "head": head3, "base": base, "decision": id3,
+		}}})
+		seq++
+		waitOutput(t, &out, done, "event: release recorded for decision")
+		app.add(apigen.EventRecord{Seq: seq, Type: "proposal.created", Subject: "prp_new"})
+		waitOutput(t, &out, done, "event: proposal created")
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("Run: %v\n%s", err, out.String())
+		}
+		if strings.Contains(out.String(), "PR #3 was released by a person") {
+			t.Errorf("one signature was called a release in the tail:\n%s", out.String())
+		}
+	})
+}
+
+// One of two signatures on PR #1 is never called released: the refused merge
+// attempt is not skipped and the phrases stay unreleased, live and on resume.
+func TestS_321_15_OneSignaturePR1(t *testing.T) {
+	releaseEvent := func(f *pr1Fixture, seq int64) apigen.EventRecord {
+		return apigen.EventRecord{Seq: seq, Type: "release.recorded", Subject: f.id, Payload: map[string]any{"action": map[string]any{
+			"action": "release", "org": Org, "repo": Repo, "pr": float64(1), "head": f.state.PR1Head, "base": f.w.baseSHA, "decision": f.id,
+		}}}
+	}
+
+	t.Run("refused merge attempt is not skipped", func(t *testing.T) {
+		ctx := testCtx(t)
+		f := newPR1Fixture(t, ctx, StagePRSSettled)
+		f.feed.add(releaseEvent(f, f.next))
+		f.next++
+		waitFeedEvents(t, f.feed, f.r.stream, int(f.next-1))
+		if err := <-f.start(ctx); err != nil {
+			t.Fatalf("runStage: %v\n%s", err, f.out.String())
+		}
+		if f.state.Stage != StageMergeRefused {
+			t.Errorf("stage = %q, want merge_refused", f.state.Stage)
+		}
+		if got := len(f.w.github.mergeAttempts()); got != 1 {
+			t.Errorf("merge attempts = %d, want 1 (the refused attempt must not be skipped)", got)
+		}
+		if !strings.Contains(f.out.String(), "GitHub refuses (HTTP 405)") {
+			t.Errorf("output missing the refused attempt:\n%s", f.out.String())
+		}
+		if strings.Contains(f.out.String(), "already released before") {
+			t.Errorf("one signature skipped the refused attempt:\n%s", f.out.String())
+		}
+	})
+
+	t.Run("live merge under changed rules is unreleased in Step 7 and the phrases", func(t *testing.T) {
+		ctx := testCtx(t)
+		idB := strings.Repeat("b", 64)
+		f := newPR1Fixture(t, ctx, StagePRSSettled)
+		f.state.PR2, f.state.PR3 = 2, 3
+		f.feed.add(releaseEvent(f, f.next)) // one signature, no passing decision.recorded
+		f.next++
+		f.setPolicy(f.changed)
+		f.judge(ctx, f.changed, idB, "approved", true)
+		waitFeedEvents(t, f.feed, f.r.stream, int(f.next-1))
+		if err := <-f.start(ctx); err != nil {
+			t.Fatalf("runStage: %v\n%s", err, f.out.String())
+		}
+		f.wantMerged(t, nil, "Step 7 complete: PR #1 is merged without a release")
+		raw, err := os.ReadFile(StatePath(f.r.opts.Stack.Dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), `"pr1_merge_released": false`) {
+			t.Errorf("state did not save the merge answer false:\n%s", raw)
+		}
+		if f.r.pr1Released() {
+			t.Error("saved merge answer says PR #1 was released")
+		}
+		line, err := f.r.steps9CompleteLine(ctx, false)
+		if err != nil {
+			t.Fatalf("steps9CompleteLine: %v", err)
+		}
+		if !strings.HasPrefix(line, "Demo steps 1 to 9 are complete: PR #1 was merged without a release;") {
+			t.Errorf("steps 1 to 9 line = %q, want PR #1 merged without a release", line)
+		}
+	})
+
+	t.Run("older state without the field counts only a released decision", func(t *testing.T) {
+		ctx := testCtx(t)
+		f := newPR1Fixture(t, ctx, StagePR1Merged)
+		f.state.PR1DecisionID = f.id
+		f.state.PR2, f.state.PR3 = 2, 3
+		f.feed.add(releaseEvent(f, f.next))
+		f.next++
+		waitFeedEvents(t, f.feed, f.r.stream, int(f.next-1))
+		if f.r.pr1Released() {
+			t.Error("one signature on an older state counted as a release")
+		}
+		line, err := f.r.steps9CompleteLine(ctx, false)
+		if err != nil {
+			t.Fatalf("steps9CompleteLine: %v", err)
+		}
+		if !strings.HasPrefix(line, "Demo steps 1 to 9 are complete: PR #1 was merged without a release;") {
+			t.Errorf("steps 1 to 9 line = %q, want PR #1 merged without a release", line)
+		}
+		f.feed.add(
+			apigen.EventRecord{Seq: f.next, Type: "decision.recorded", Subject: f.id, Payload: map[string]any{"decision_id": f.id, "outcome": "held", "passes": true}},
+			apigen.EventRecord{Seq: f.next + 1, Type: "signer.settled", Subject: f.id, Payload: map[string]any{"decision_id": f.id, "conclusion": "success"}},
+		)
+		f.next += 2
+		waitFeedEvents(t, f.feed, f.r.stream, int(f.next-1))
+		if !f.r.pr1Released() {
+			t.Error("a released decision was not counted on an older state file")
+		}
+	})
+}
+
+// A genuine two-signature release on PR #4 is still called released, names
+// both signers and saves true.
+func TestS_321_16_GenuineTwoSignatureReleaseCounts(t *testing.T) {
+	ctx := testCtx(t)
+	policy := pr4Policy(unitAlice, unitCarol)
+	policy.Release.Required = 2
+	id := strings.Repeat("n", 64)
+	e := newS321Env(t, ctx, StagePR4Settled, 4, policy)
+	e.setupHeldPR4(ctx, policy, id)
+	e.release(testCredAlice, id)
+	e.sync()
+	if e.r.pr4Released() {
+		t.Fatal("one of two signatures counted as a release")
+	}
+	e.release(testCredCarol, id)
+	e.recordPass(ctx, id)
+	e.sync()
+	if !e.r.pr4Released() {
+		t.Fatal("two signatures with the passing decision.recorded were not a release")
+	}
+	if err := e.r.runStage(ctx, StagePR4Settled); err != nil {
+		t.Fatalf("runStage: %v\n%s", err, e.out.String())
+	}
+	e.wantPR4Merged(nil, "Step 11 complete: PR #4 was released by alice, carol and merged")
+	line, err := e.r.closingLine(ctx, true)
+	if err != nil {
+		t.Fatalf("closingLine: %v", err)
+	}
+	seg := pr4Segment(line)
+	if !strings.HasPrefix(seg, "PR #4 was released and merged") {
+		t.Errorf("closing line PR #4 = %q, want released and merged", seg)
+	}
+	raw, err := os.ReadFile(StatePath(e.dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"pr4_merge_released": true`) {
+		t.Errorf("state did not save the merge answer true:\n%s", raw)
+	}
+}
+
+// A passing decision.recorded recorded at or after the release counts even if
+// a later decision.recorded does not pass, so a real release is not reported
+// missing.
+func TestS_321_17_LaterFailingRecordDoesNotHideRelease(t *testing.T) {
+	ctx := testCtx(t)
+	policy := pr4Policy(unitAlice, unitCarol)
+	id := strings.Repeat("p", 64)
+	e := newS321Env(t, ctx, StagePR4Settled, 4, policy)
+	e.setupHeldPR4(ctx, policy, id)
+	e.pass(ctx, id, testCredCarol, true)
+	e.log.emit("decision.recorded", id, map[string]any{"decision_id": id, "outcome": "held", "passes": false})
+	e.sync()
+	released, releases, err := e.r.mergeReleased(ctx, 4, e.state.PR4Head, engine.HashPolicy(policy))
+	if err != nil || !released || len(releases) == 0 {
+		t.Fatalf("mergeReleased = %v, %d releases, %v; want released", released, len(releases), err)
 	}
 }

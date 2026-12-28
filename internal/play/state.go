@@ -63,9 +63,9 @@ func (e *OldStateError) Error() string {
 // Unwrap returns ErrOldState so callers test errors.Is(err, ErrOldState).
 func (e *OldStateError) Unwrap() error { return ErrOldState }
 
-// State is the persisted non-secret playground progress: IDs, URLs, hashes and
-// PR numbers only. It never carries an invite URL or token, API token, user
-// token or any other secret.
+// State is the persisted non-secret playground progress: IDs, URLs, hashes,
+// PR numbers and merge facts only. It never carries an invite URL or token,
+// API token, user token or any other secret.
 type State struct {
 	V                 int    `json:"v"`
 	Stage             string `json:"stage,omitempty"`
@@ -95,6 +95,10 @@ type State struct {
 	PR4HeldPolicyHash string `json:"pr4_held_policy_hash,omitempty"`
 	PR4MergeSHA       string `json:"pr4_merge_sha,omitempty"`
 	PR1MergeSHA       string `json:"pr1_merge_sha,omitempty"`
+	// Merge answers saved by the merge stages: whether the merged PR was
+	// released by a person. Absent means an older state file without them.
+	PR1MergeReleased *bool `json:"pr1_merge_released,omitempty"`
+	PR4MergeReleased *bool `json:"pr4_merge_released,omitempty"`
 }
 
 // StatePath returns <stackDir>/play-state.json.

@@ -217,8 +217,9 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   `release.recorded` to `/v1/keys`), and prints the closing line for steps 1
   to 11 followed by `Step 12: open Audit`; it cannot see Audit, so it never
   says step 12 is done. The closing line describes merged PR #4 from the
-  merge fact (`released and merged` or `merged without a release`), as it
-  does PR #1, because the gate never judges a merged PR again.
+  merge fact (`released and merged` or `merged without a release`), saved as
+  `pr4_merge_released` in state, as it does PR #1 (`pr1_merge_released`),
+  because the gate never judges a merged PR again.
 - **PRs, merges and release:** after `starter_signed` bob pushes and opens PR
   #1 (`bob/ci-cache`) and PR #2 (`bob/readme-setup`) with the storefront head
   and content; `mc play` waits for both decisions (`ci-workflow-edits` deny /
@@ -228,7 +229,9 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   message. If the person already released PR #1, the refused attempt is
   skipped. After any merge, `mc play` takes the decision named by the newest
   successful check run, loads the event log up to its current head and looks for
-  that decision's `release.recorded`. Without one, it accepts the merge only if
+  that decision's release: a `release.recorded` event and the decision's passing
+  `decision.recorded` at or after it (the gate writes one release event per
+  signature, before a required quorum is met). Without a release, it accepts the merge only if
   the gate approved the PR under a `policy_hash` that differs from the saved
   starter policy hash; otherwise it stops loudly. `mc play` creates no release request: it asks
   the gate's read API (`GET /v1/prs/{owner}/{repo}/{number}`) which decision is
@@ -247,12 +250,16 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   gate records something new. The same release-and-merge wait runs for PR #4
   in `pr4_settled`, with `pr4` / `pr4_head` / `pr4_decision_id` /
   `pr4_held_policy_hash` / `pr4_merge_sha` in state; the PR #1 baseline stays
-  `starter_hash`.
+  `starter_hash`. Both merge stages save the merge answer (`pr1_merge_released`,
+  `pr4_merge_released`) in state; a state file without it falls back to the
+  event log, where a decision counts as released only with a passing
+  `decision.recorded` at or after a `release.recorded`.
   Outcome and completion lines, live and on resume, describe open PRs by the
-  gate's current decision (with `release.recorded` as the release fact), so a
-  later rule change that re-judges a PR or a policy rollback cannot state an
-  old result as current; an open PR being judged again is described as waiting
-  for a new decision. Merged PR #1 and PR #4 are described from their merge
+  gate's current decision (a release counts only with its passing
+  `decision.recorded` at or after a `release.recorded`), so a later rule change
+  that re-judges a PR or a policy rollback cannot state an old result as
+  current; an open PR being judged again is described as waiting for a new
+  decision. Merged PR #1 and PR #4 are described from their merge
   (`released and merged` or `merged without a release`), since the gate never
   judges a merged PR again.
 - **AI review check and PR #3:** `play.BuildAICheckPolicy` clones the current
@@ -302,8 +309,8 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   asserts they are absent.
 - **State, resume and reset:** non-secret progress lives in
   `.mc/<name>/play-state.json` (version 3, mode 0600: IDs, URLs, hashes, PR
-  numbers, proposal expiry and merge shas, stage; no invite, token, secret or
-  key fields). Version 3 already names the steps 10 to 11 stages, so a file
+  numbers, proposal expiry, merge shas and release answers, stage; no invite,
+  token, secret or key fields). Version 3 already names the steps 10 to 11 stages, so a file
   saved by the steps 1 to 9 build continues at step 10. Resume loads the whole
   event log through its current head before running any stage, then uses SSE
   replay (including `demo.AttachWorld` for ghfake and replay from every saved
@@ -375,7 +382,10 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   `pr3_settled`), PR #4's rules rollback, merge without a release baseline
   and two-person release, approval despite a deny both live and from an old
   state file, one signature without a passing decision not counting as a
-  release, Alice releasing PR #4, an early or slow-stream PR #4 release, PR
+  release for PR #1, PR #3 and PR #4 (including Step 11 and the closing line
+  live and on resume, the refused-attempt skip and every phrase), a genuine
+  two-signature release and a release followed by a later failing record still
+  counting, Alice releasing PR #4, an early or slow-stream PR #4 release, PR
   #4's closing phrase after a later rule change live and on resume, and the
   wait line after Carol is removed and allowed again),
   `internal/api/httpapi`
