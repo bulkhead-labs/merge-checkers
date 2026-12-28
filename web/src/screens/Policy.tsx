@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import type {
   ApiClient,
   PolicyCheck,
@@ -7,45 +7,33 @@ import type {
   PolicyView,
   ProposalSummary,
 } from "../api/client";
-import { errorMessage, FlowError, loadPolicy, loadPolicyProposals } from "../auth/flows";
+import { FlowError, loadPolicy, loadPolicyProposals } from "../auth/flows";
+import { Callout } from "../components/Callout";
 import { FieldList } from "../components/FieldList";
 import { Link } from "../components/Link";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { StatusBadge } from "../components/StatusBadge";
 import { TextBlock } from "../components/TextBlock";
+import { overviewErrorMessage } from "../lib/overview";
+import { usePeopleNames } from "../lib/usePeopleNames";
+import {
+  POLICY_CLASSES,
+  policySummary,
+  requiredWeightTotal,
+  type SummaryLine,
+  type SummarySegment,
+} from "../policy/summary";
 import { proposalPath } from "../routes";
 import { screenTestId, TEST_IDS } from "../testids";
 import { shortId } from "./Holds";
 import { formatTimestamp } from "./Keys";
 
-export type PolicyClassName = "ordinary" | "sensitive" | "privileged";
-
-export const POLICY_CLASSES: readonly PolicyClassName[] = [
-  "ordinary",
-  "sensitive",
-  "privileged",
-];
-
-export function effectiveClassWeight(check: PolicyCheck, cls: PolicyClassName): number {
-  const overrides = check.class_weights;
-  if (overrides) {
-    const value = overrides[cls];
-    if (value !== undefined) {
-      return value;
-    }
-  }
-  return check.weight;
-}
-
-export function requiredWeightTotal(policy: PolicyDocument, cls: PolicyClassName): number {
-  let total = 0;
-  for (const check of policy.checks) {
-    if (check.mode === "required") {
-      total += effectiveClassWeight(check, cls);
-    }
-  }
-  return total;
-}
+export {
+  effectiveClassWeight,
+  POLICY_CLASSES,
+  requiredWeightTotal,
+} from "../policy/summary";
+export type { PolicyClassName } from "../policy/summary";
 
 export function formatClassWeights(check: PolicyCheck): string {
   const overrides = check.class_weights;
@@ -123,6 +111,7 @@ export type PolicyViewState =
 
 export interface PolicyScreenProps {
   view: PolicyViewState;
+  names?: Record<string, string> | null;
   proposals?: ProposalSummary[] | null;
   proposalsNextCursor?: string | null;
   proposalsLoading?: boolean;
@@ -217,7 +206,47 @@ function ModelCard({ modelRef, endpoint }: { modelRef: string; endpoint: PolicyM
   );
 }
 
-function LoadedPolicy({ view }: { view: PolicyView }) {
+function SummarySegmentView({ segment }: { segment: SummarySegment }) {
+  if ("code" in segment) {
+    return <code>{segment.code}</code>;
+  }
+  if ("link" in segment) {
+    return <Link to={segment.link.to}>{segment.link.label}</Link>;
+  }
+  return <>{segment.text}</>;
+}
+
+function SummaryLineView({ line }: { line: SummaryLine }) {
+  const body = line.segments.map((segment, index) => (
+    <Fragment key={index}>
+      <SummarySegmentView segment={segment} />
+    </Fragment>
+  ));
+  if (line.tone === "warning") {
+    return <Callout tone="warning">{body}</Callout>;
+  }
+  return <p className="policy-summary-line">{body}</p>;
+}
+
+function PolicySummary({ policy, names }: { policy: PolicyDocument; names: Record<string, string> | null }) {
+  const summary = policySummary(policy, names);
+  return (
+    <section
+      className="detail-section policy-summary"
+      data-testid={TEST_IDS.policySummary}
+      aria-labelledby="policy-summary-title"
+    >
+      <h3 id="policy-summary-title">Policy summary</h3>
+      {summary.kind === "warning" ? (
+        <Callout tone="warning">{summary.message}</Callout>
+      ) : (
+        summary.lines.map((line, index) => <SummaryLineView key={index} line={line} />)
+      )}
+    </section>
+  );
+}
+
+function LoadedPolicy({ view, names }: { view: PolicyView; names: Record<string, string> | null }) {
   const policy = view.policy;
   const models = Object.entries(policy.models ?? {}).sort(([a], [b]) => a.localeCompare(b));
   const classPaths = Object.entries(policy.class_paths ?? {}).sort(([a], [b]) => a.localeCompare(b));
@@ -229,6 +258,8 @@ function LoadedPolicy({ view }: { view: PolicyView }) {
 
   return (
     <>
+      <PolicySummary policy={policy} names={names} />
+
       <FieldList
         fields={[
           {
@@ -441,6 +472,7 @@ function ProposalsSection({
         and approve it with keys.
       </p>
       <ProblemBanner message={error} />
+      {error ? <p className="hint">Choose Refresh to try again.</p> : null}
       {proposals === null ? (
         loading ? (
           <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
@@ -448,9 +480,11 @@ function ProposalsSection({
           </p>
         ) : null
       ) : proposals.length === 0 ? (
-        <div className="empty-state" data-testid={TEST_IDS.policyProposalsEmpty}>
-          No proposals recorded yet.
-        </div>
+        error ? null : (
+          <div className="empty-state" data-testid={TEST_IDS.policyProposalsEmpty}>
+            No proposals recorded yet. Changes made with Edit policy appear here.
+          </div>
+        )
       ) : (
         <>
           <div className="table-wrap">
@@ -509,6 +543,7 @@ function ProposalsSection({
 
 export function PolicyScreen({
   view,
+  names = null,
   proposals = null,
   proposalsNextCursor = null,
   proposalsLoading = false,
@@ -552,13 +587,19 @@ export function PolicyScreen({
           Loading policy…
         </p>
       ) : null}
-      {view.kind === "error" ? <ProblemBanner message={view.message} /> : null}
+      {view.kind === "error" ? (
+        <>
+          <ProblemBanner message={view.message} />
+          <p className="hint">Choose Refresh to try again.</p>
+        </>
+      ) : null}
       {view.kind === "empty" ? (
         <div className="empty-state" data-testid={TEST_IDS.policyEmpty}>
-          No policy version has been recorded for this organization yet.
+          No policy version has been recorded for this organization yet.{" "}
+          <Link to="/setup">Open Setup</Link> to see what&apos;s left to do.
         </div>
       ) : null}
-      {view.kind === "loaded" ? <LoadedPolicy view={view.view} /> : null}
+      {view.kind === "loaded" ? <LoadedPolicy view={view.view} names={names} /> : null}
 
       <ProposalsSection
         proposals={proposals}
@@ -578,6 +619,7 @@ export interface PolicyPageProps {
 }
 
 export function PolicyPage({ client, onUnauthorized }: PolicyPageProps) {
+  const { names, refreshNames } = usePeopleNames(client);
   const [view, setView] = useState<PolicyViewState>({ kind: "loading" });
   const [proposals, setProposals] = useState<ProposalSummary[] | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -589,15 +631,16 @@ export function PolicyPage({ client, onUnauthorized }: PolicyPageProps) {
     setView({ kind: "loading" });
     try {
       const loaded = await loadPolicy(client);
+      refreshNames();
       setView(loaded ? { kind: "loaded", view: loaded } : { kind: "empty" });
     } catch (err) {
       if (err instanceof FlowError && err.status === 401) {
         onUnauthorized();
         return;
       }
-      setView({ kind: "error", message: errorMessage(err) });
+      setView({ kind: "error", message: overviewErrorMessage(err) });
     }
-  }, [client, onUnauthorized]);
+  }, [client, onUnauthorized, refreshNames]);
 
   const loadProposalsPage = useCallback(async () => {
     setProposalsLoading(true);
@@ -611,9 +654,10 @@ export function PolicyPage({ client, onUnauthorized }: PolicyPageProps) {
         onUnauthorized();
         return;
       }
-      setProposals([]);
+      // A failed read is "not known", never an empty list; a retry shows loading.
+      setProposals(null);
       setNextCursor(null);
-      setProposalsError(errorMessage(err));
+      setProposalsError(overviewErrorMessage(err));
     } finally {
       setProposalsLoading(false);
     }
@@ -647,7 +691,7 @@ export function PolicyPage({ client, onUnauthorized }: PolicyPageProps) {
         onUnauthorized();
         return;
       }
-      setProposalsError(errorMessage(err));
+      setProposalsError(overviewErrorMessage(err));
     } finally {
       setProposalsLoadingMore(false);
     }
@@ -656,6 +700,7 @@ export function PolicyPage({ client, onUnauthorized }: PolicyPageProps) {
   return (
     <PolicyScreen
       view={view}
+      names={names}
       proposals={proposals}
       proposalsNextCursor={nextCursor}
       proposalsLoading={proposalsLoading}

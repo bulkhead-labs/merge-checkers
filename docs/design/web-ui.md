@@ -497,8 +497,9 @@ returns)
 
 - The signed-in person's keys with their state. "Add another key" starts
   `key.enroll` for them; the page tells members that an admin must approve,
-  says how long new keys wait, and suggests two keys while fewer than two are
-  usable.
+  says how long new keys wait (the hint says "Checking the release rules…"
+  until the policy read settles), and suggests two keys while fewer than two
+  are usable.
 - Revoke asks first (`RevokeKeyDialog`) when there is a last-key warning.
 
 **Last-key warning** (My keys, People and the approval page; `lastKeyWarning` in
@@ -544,6 +545,41 @@ returns)
   and base URLs as plain text, thresholds with effective ranges, defaults for
   omitted governance/release fields, proposals list with cursor Load more
   linking to `/proposals/{id}`, loading/empty/error states, stable testids).
+  A plain-words summary section (`policy-summary`, `policy/summary.ts`
+  `policySummary(policy, names)`) comes first, above the hash/seq and the
+  detail sections, which stay in their order and are never folded.
+  `validatePolicyDocument` runs inside a try: a throw or any issue shows only
+  the warning callout "This page can't put these rules in plain words. Read
+  the details below.". Otherwise each line is text and code segments rendered
+  as React text nodes (links are React Links): one line per check in policy
+  order, required rules then required AI checks then advisory, first six then
+  "N more checks are listed under Checks." ("1 more check is listed" for one);
+  a protected_paths rule covers the
+  classes its rule names (sensitive includes privileged), while legacy
+  `ci-workflow-edits` without a rule and AI checks can object in all three
+  classes; the subject is "Workflow edits" when the protected paths are
+  exactly `.github/workflows`, otherwise "Changes to `a`, `b`, `c` and N more
+  protected paths" (singular "the protected path `p`" and "1 more protected
+  path" when there is one). A required check is held (`w >= hold` in every applicable
+  class), needs a person (not held, but `w >= hold` or the other checks cannot
+  reach `pass` in every applicable class) or counts (anything else), matching
+  `engine.Decide`; an advisory line says its findings don't hold a pull
+  request; an AI line adds endpoint host and model; an old rule check without
+  a rule and id other than `ci-workflow-edits` gets its own "This page
+  doesn't know what rule check ID does" line. Release lines give the required
+  count, the release list (up to five names from `usePeopleNames`, none while
+  loading or failed, `personName` for unknown ids), the People link and
+  working-key note, the initiator rule, and the one-person or
+  everyone-on-list nobody-can-release cases when `allow_initiators` is off
+  and `required` equals the list length. Closing lines say when no release is
+  needed and that a check that can't finish holds the PR, name one or several
+  repos (first five then "and N more"), and link Posture; with no repos a
+  warning line comes first with an Open Setup link. Empty adds an Open Setup
+  link, error uses `overviewErrorMessage` plus "Choose Refresh to try
+  again.", proposals empty adds "Changes made with Edit policy appear here.",
+  and a proposals error shows the error plus that hint and no empty text: a
+  failed proposals read is unknown, not an empty list, so Refresh shows
+  "Loading proposals…" until the retry answers.
 - **Policy editor:** the protected `/policy/edit` screen creates `policy.change` proposals and is linked from the `/policy` read view.
   A structured form covers the full policy document: checks (id, mode, weight,
   per-class weights, kind, and LLM prompt/model ref/bounds/rate/spend/fallback),
@@ -651,22 +687,52 @@ returns)
   "Next: require the check on GitHub" -> `/setup`; key labels are shared in
   `components/KeyType.tsx` (Synced passkey / Hardware or device key, plus
   Approved key model when allowlisted).
-- **Posture screen:** the protected `/posture` UI screen derives posture
-  from the verified `GET /v1/policy` (`getPolicy`), reusing its `PolicyView` types and `loadPolicy` helper. It adds a
-  `Posture` nav link and shows the policy hash/seq; gated repositories with a
-  note that repositories not listed are not gated and no full repository
-  inventory exists yet; checks with mode, kind, weight, class weights, model
-  ref, resolved vendor and endpoint host, and LLM prompts as plain `<pre>`
-  text; thresholds; class paths; raw release quorum/rules and governance
-  values (omitted fields show "Not set", never client-invented defaults);
-  sorted model/vendor cards with provider, model, endpoint host parsed from
-  `base_url` (safe fallback), key name only, price/limits/capability and the
-  checks that use each model; and an explicit "Not available yet" section for
-  drift, doctor host findings and jurisdiction/compliance provider checks
-  marked unavailable / not yet implemented, with no fake OK.
-  Refresh, loading, no-policy (`404`) empty and escaped error states are
-  included with stable `posture*` testids. All policy/model strings render as
-  React text nodes only (no data-built links).
+- **Posture screen:** the protected `/posture` UI screen opens with "Does
+  GitHub enforce the gate?" (`posture-drift-status`), one card per repo in
+  `gatedRepoList` (`posture-repo`) from `GET /v1/doctor` (`runDoctor`), default
+  branch only. `useRepoDoctors` runs doctor after the policy loads and on
+  Refresh for the first 10 repos, at most two at a time with a 60 s timeout,
+  leaving the rest for Check now; a newer run, Refresh or leaving the page
+  drops older answers, a re-check clears the old answer first, a 401 signs
+  out, and one repo failing never affects another. Each card (`repoPosture`
+  in `setup/doctor.ts`) reads the repo's findings plus the org-scope
+  `MC-D-012` and expects all ten probes (`MC-D-001` to `005`, `010` to
+  `014`): a missing probe or a status other than `ok`, `finding` or `unknown`
+  counts as "Couldn't check", repeated findings for one probe count by the
+  worst status (`finding`, then `unknown`, then `ok`), an unknown probe id
+  shows by its id, and the result is only good when all ten are ok. The headline picks the first of
+  `evaluateEnforceDoctor` cannot-enforce, not-enforcing or not-pinned, an
+  `MC-D-010` finding, done with problems, problems found so far, done with
+  settings that couldn't be checked, couldn't check whether GitHub enforces
+  it, or done when all ten are ok. Each card shows the repo name, the
+  headline in `posture-repo-status`, "Checked YYYY-MM-DD HH:MM UTC.", "Only
+  the default branch, main, was checked." when targets carry `@branch`,
+  problem and couldn't-check rows (badge, probe label, evidence, Fix, and
+  "Only a person can fix this." when `person_only`), passing probes in a
+  closed Details ("N settings are OK"), the `mc enforce --org OWNER
+  OWNER/REPO` command and Setup's `gh api` sentence for not-enforcing and
+  not-pinned, and Check again (`posture-repo-check-button`) or Check now.
+  Other states: Checking GitHub…, not checked yet after the first 10,
+  Couldn't check with `overviewErrorMessage` and "Choose Check again. If it
+  keeps failing, check that the gate and its signer are running." (never
+  "GitHub didn't answer"), and a 403 "Your role can't see this. Ask an
+  Admin.". No repos shows "No repos are connected, so there is nothing to
+  check on GitHub." with an Open Setup link; no policy keeps its empty text
+  and adds the Setup link; a policy error uses `overviewErrorMessage` plus
+  "Choose Refresh to try again.". Under the cards "What this page doesn't
+  check" lists branches other than the default (`mc doctor --org ORG --repo
+  OWNER/REPO --branch NAME`), the event-log mirror (`mc doctor --host`),
+  deploy keys, other Apps with write access and org owners, and where models
+  run. Below it stays the policy-derived detail from `GET /v1/policy`
+  (`loadPolicy`): hash/seq, gated repositories with the not-gated note, checks
+  with mode, kind, weight, class weights, model ref, vendor and endpoint host
+  and LLM prompts as plain `<pre>` text; thresholds; class paths; raw release
+  quorum/rules and governance values (omitted fields show "Not set", never
+  client-invented defaults); and sorted model/vendor cards with provider,
+  model, endpoint host (safe fallback), key name only, price/limits/capability
+  and the checks using each model. Loading, no-policy (404) empty and escaped
+  error states are included with stable `posture*` testids. All policy, model
+  and doctor strings render as React text nodes only (no data-built links).
 - **Audit screen:** the protected `/audit` UI screen shows
   the event log read-only using the verified `GET /v1/events` JSON page form (SSE and stream slots are not used). It adds an `Audit` nav link and `loadEventsPage` in
   `web/src/auth/flows.ts`. It probes `after=0&limit=1` for the head, loads the
@@ -894,8 +960,8 @@ When a page can't load:
 
 - Removing people and changing roles (#236), and a server check that refuses to
   revoke a key the gate can't do without (#198).
-- Plainer Policy, Posture and Audit screens, and an accessibility pass (#261).
-- Drift, host doctor and jurisdiction facts on the Posture screen (#127).
+- Grouped policy editor sections, Audit in words and the accessibility pass (#307).
+- Host doctor findings and jurisdiction facts on the Posture screen, and Posture checks of branches other than the default one (#127).
 - Showing price, limits and capability of added or removed models in the policy diff (#254).
 - A link from the GitHub check to the gate (#266).
 - Requesting direct attestation in the browser. `web/src/auth/webauthn.ts` always asks for `none`, so a key model on the allowlist that FIDO metadata knows is refused (#281).

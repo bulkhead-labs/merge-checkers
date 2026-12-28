@@ -72,6 +72,8 @@ export interface KeysScreenProps {
   onRevoke?: (credentialId: string) => void;
   /** The current rules; undefined until they load. */
   policy?: PolicyView | null;
+  /** True while the policy read for the hints has not settled. */
+  checkingRules?: boolean;
   isAdmin?: boolean;
   addBusy?: boolean;
   onAddKey?: () => void;
@@ -107,6 +109,7 @@ export function KeysScreen({
   onRefresh,
   onRevoke,
   policy,
+  checkingRules = false,
   isAdmin = false,
   addBusy = false,
   onAddKey,
@@ -145,7 +148,10 @@ export function KeysScreen({
       </div>
       <ProblemBanner message={error} />
       {onAddKey && items !== null ? (
-        <p className="hint">{addKeyHint(items, policy, isAdmin, now)}</p>
+        <p className="hint">
+          {addKeyHint(items, policy, isAdmin, now)}
+          {checkingRules ? " Checking the release rules…" : ""}
+        </p>
       ) : null}
       {canRevoke ? (
         <p className="hint">
@@ -264,6 +270,7 @@ export function KeysPage({
   const [error, setError] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [policy, setPolicy] = useState<PolicyView | null | undefined>(undefined);
+  const [checkingRules, setCheckingRules] = useState(true);
   const [adding, setAdding] = useState(false);
   const [question, setQuestion] = useState<RevokeQuestion | null>(null);
   const items = useMemo(
@@ -291,7 +298,17 @@ export function KeysPage({
 
   // The rules and people only add hints here, so the keys never wait for them.
   const readHints = useCallback(() => {
-    loadPolicy(client).then(setPolicy, () => setPolicy(undefined));
+    setCheckingRules(true);
+    loadPolicy(client).then(
+      (value) => {
+        setPolicy(value);
+        setCheckingRules(false);
+      },
+      () => {
+        setPolicy(undefined);
+        setCheckingRules(false);
+      },
+    );
     loadPeople(client).then(setPeople, () => setPeople(null));
   }, [client]);
 
@@ -402,6 +419,7 @@ export function KeysPage({
         }}
         onRevoke={askOrRevoke}
         policy={policy}
+        checkingRules={checkingRules}
         isAdmin={isAdminSession(session)}
         addBusy={adding}
         onAddKey={() => void onAddKey()}

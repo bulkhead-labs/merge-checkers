@@ -3,8 +3,9 @@ import { errorMessage, FlowError, runDoctorFlow } from "../auth/flows";
 import { evaluateEnforceDoctor, type EnforceDoctorState } from "./doctor";
 
 /**
- * Shared setup and overview copy. Step 5 of Setup and the Overview checklist
- * and health block all use these strings so the two screens cannot disagree.
+ * Shared setup and overview copy. Step 5 of Setup, the Overview checklist
+ * and health block, and the Posture cards all use these strings so the
+ * screens cannot disagree.
  */
 export const SETUP_COPY = {
   repoNotReadable: "We can't find that repo, or the App isn't installed on it.",
