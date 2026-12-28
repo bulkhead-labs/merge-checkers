@@ -434,6 +434,9 @@ describe("S-258-6 an open invite survives live updates", () => {
   const createInvite = () =>
     gate.pending.find((request) => request.method === "POST") as PendingRequest;
 
+  const shownInvite = () =>
+    byTestId(gate.page, TEST_IDS.proposalInviteUrl)?.value ?? null;
+
   it("drops an answer in flight when the invite is created, then holds updates until it is dismissed", async () => {
     await gate.open(path);
     await gate.request(path).json(applied);
@@ -442,16 +445,17 @@ describe("S-258-6 an open invite survives live updates", () => {
     await clickId(TEST_IDS.proposalInviteCreateButton);
     await inFlight.json(gone);
     await createInvite().json(invite, 201);
-    expect(textOf(TEST_IDS.proposalInviteUrl)).toBe(INVITE_URL);
+    expect(shownInvite()).toBe(INVITE_URL);
 
     await event("proposal.superseded");
     expect(gate.waiting(path)).toHaveLength(0);
-    expect(textOf(TEST_IDS.proposalInviteUrl)).toBe(INVITE_URL);
+    expect(shownInvite()).toBe(INVITE_URL);
 
     await clickId(TEST_IDS.proposalInviteDismissButton);
     await gate.request(path).json(gone);
     expect(gate.text).toContain("This proposal was superseded");
-    expect(gate.text).not.toContain(INVITE_URL);
+    expect(shownInvite()).toBeNull();
+    expect(findAll(gate.page, (el) => el.value === INVITE_URL)).toEqual([]);
   });
 
   it("says the proposal was reloaded after a refused invite only when it was", async () => {

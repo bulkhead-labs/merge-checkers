@@ -168,7 +168,14 @@ describe("S-259 V6b setup screen safety guards", () => {
 
 describe("S-126-3 key invite and revoke UI safety guards", () => {
   it("keeps invite and revoke screens free of storage, console, cookie and history writes", () => {
-    for (const file of ["screens/Proposal.tsx", "screens/Keys.tsx"]) {
+    for (const file of [
+      "screens/Proposal.tsx",
+      "screens/Keys.tsx",
+      "screens/People.tsx",
+      "components/ChangePeople.tsx",
+      "components/CopyField.tsx",
+      "components/RevokeKeyDialog.tsx",
+    ]) {
       const text = readFileSync(join(SRC_ROOT, file), "utf8");
       for (const [name, pattern] of [
         ["sessionStorage", /\bsessionStorage\b/],
@@ -184,7 +191,13 @@ describe("S-126-3 key invite and revoke UI safety guards", () => {
   });
 
   it("adds no new UI routes for invite creation or key revocation", () => {
-    for (const path of ["/keys/revoke", "/keys/abc/revoke", "/enroll/invites"]) {
+    for (const path of [
+      "/keys/revoke",
+      "/keys/abc/revoke",
+      "/enroll/invites",
+      "/people/add",
+      "/people/invite",
+    ]) {
       expect(parseRoute(path), path).toEqual({ kind: "not-found" });
     }
     expect(parseRoute("/keys")).toEqual({ kind: "keys" });
@@ -203,6 +216,10 @@ describe("S-258 V3 PR screens safety guards", () => {
       "screens/Holds.tsx",
       "screens/PRs.tsx",
       "screens/Proposal.tsx",
+      "screens/People.tsx",
+      "components/ChangePeople.tsx",
+      "components/PersonPicker.tsx",
+      "components/RevokeKeyDialog.tsx",
       "components/DiffView.tsx",
       "components/CodeText.tsx",
       "components/ReleasePanel.tsx",
@@ -215,9 +232,11 @@ describe("S-258 V3 PR screens safety guards", () => {
       "lib/usePeopleNames.ts",
       "lib/signing.ts",
       "lib/diff.ts",
+      "lib/keystate.ts",
       "lib/prcontent.ts",
       "lib/prwords.ts",
       "lib/text.ts",
+      "policy/people.ts",
     ]) {
       let text = readFileSync(join(SRC_ROOT, file), "utf8");
       if (file === "screens/PRDetail.tsx") {

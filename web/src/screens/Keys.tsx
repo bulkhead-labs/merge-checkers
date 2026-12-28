@@ -1,14 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
-import { ApiClient, ProblemError, type CredentialSummary, type Session } from "../api/client";
+import { ApiClient, ProblemError, type CredentialSummary, type PolicyView, type Session } from "../api/client";
 import {
+  createKeyEnrollProposalFlow,
   errorMessage,
   FlowError,
   keyRevokeStartPath,
+  loadPolicy,
+  proposalStartPath,
   requestKeyRevokeFlow,
 } from "../auth/flows";
+import { Button } from "../components/Button";
 import { backupKind } from "../components/KeyType";
 import { ProblemBanner } from "../components/ProblemBanner";
+import { RevokeKeyDialog, type RevokeQuestion } from "../components/RevokeKeyDialog";
 import { StatusBadge } from "../components/StatusBadge";
+import { hasOtherActiveKey, isLastUsableKey, keyIsRefused, keyState } from "../lib/keystate";
+import { formatWait } from "../policy/setup";
+import { isAdminSession } from "../setup/steps";
 import { TEST_IDS } from "../testids";
 
 export type KeyRevokeFailure =
@@ -54,6 +62,32 @@ export interface KeysScreenProps {
   revokeBusyId?: string | null;
   onRefresh?: () => void;
   onRevoke?: (credentialId: string) => void;
+  /** The current rules; undefined until they load. */
+  policy?: PolicyView | null;
+  isAdmin?: boolean;
+  addBusy?: boolean;
+  onAddKey?: () => void;
+}
+
+/** What to know before adding a key, in the reader's own situation. */
+export function addKeyHint(
+  items: CredentialSummary[],
+  policy: PolicyView | null | undefined,
+  isAdmin: boolean,
+  now: number,
+): string {
+  const release = policy?.policy.release ?? null;
+  const usable = items.filter((item) => keyState(item, release, now) === "usable").length;
+  const lead =
+    usable < 2
+      ? "Keep at least two keys, so losing one doesn't lock you out. "
+      : "";
+  const how = isAdmin
+    ? "Adding a key starts a change that admins sign. Then the approval page gives you an invite link for the new key."
+    : "Adding a key starts a change that an admin must approve. The admin then sends you an invite link for the new key.";
+  const seconds = policy ? (policy.policy.governance?.enrollment_delay_seconds ?? 86400) : 0;
+  const wait = seconds > 0 ? ` The new key can release or approve ${formatWait(seconds)} after you create it.` : "";
+  return `${lead}${how}${wait}`;
 }
 
 export function KeysScreen({
@@ -64,6 +98,10 @@ export function KeysScreen({
   revokeBusyId = null,
   onRefresh,
   onRevoke,
+  policy,
+  isAdmin = false,
+  addBusy = false,
+  onAddKey,
 }: KeysScreenProps) {
   const canRevoke = Boolean(onRevoke);
   return (
@@ -73,19 +111,34 @@ export function KeysScreen({
           <h2 id="keys-title">My keys</h2>
           <p>Passkeys and hardware keys enrolled for your account on this gate.</p>
         </div>
-        {onRefresh ? (
-          <button
-            type="button"
-            className="button-secondary"
-            data-testid={TEST_IDS.keysRefreshButton}
-            onClick={onRefresh}
-            disabled={loading}
-          >
-            {loading ? "Refreshing…" : "Refresh"}
-          </button>
-        ) : null}
+        <div className="screen-actions">
+          {onRefresh ? (
+            <button
+              type="button"
+              className="button-secondary"
+              data-testid={TEST_IDS.keysRefreshButton}
+              onClick={onRefresh}
+              disabled={loading}
+            >
+              {loading ? "Refreshing…" : "Refresh"}
+            </button>
+          ) : null}
+          {onAddKey ? (
+            <Button
+              variant="primary"
+              data-testid={TEST_IDS.keysAddButton}
+              onClick={onAddKey}
+              disabled={addBusy || revokeBusyId !== null}
+            >
+              {addBusy ? "Opening…" : "Add another key"}
+            </Button>
+          ) : null}
+        </div>
       </div>
       <ProblemBanner message={error} />
+      {onAddKey && items !== null ? (
+        <p className="hint">{addKeyHint(items, policy, isAdmin, now)}</p>
+      ) : null}
       {canRevoke ? (
         <p className="hint">
           Revoking a key starts a key.revoke proposal. The key stays active until admins approve the proposal with
@@ -122,6 +175,8 @@ export function KeysScreen({
             <tbody>
               {items.map((item) => {
                 const usableAfterMs = Date.parse(item.usable_after);
+                const refused =
+                  item.status === "active" && keyIsRefused(item, policy?.policy.release ?? null);
                 const notYetUsable =
                   item.status === "active" &&
                   !Number.isNaN(usableAfterMs) &&
@@ -133,6 +188,9 @@ export function KeysScreen({
                       {notYetUsable ? (
                         <div className="hint">Not yet usable until {formatTimestamp(item.usable_after)}</div>
                       ) : null}
+                      {refused ? (
+                        <div className="hint">Refused by the release rules</div>
+                      ) : null}
                     </td>
                     <td>{backupKind(item.backup_eligible)}</td>
                     <td>{item.algorithm}</td>
@@ -141,7 +199,7 @@ export function KeysScreen({
                     <td>{formatTimestamp(item.enrolled_at)}</td>
                     <td>
                       {formatTimestamp(item.usable_after)}
-                      {item.status === "active" && !notYetUsable && usableAfterMs <= now ? (
+                      {item.status === "active" && !refused && !notYetUsable && usableAfterMs <= now ? (
                         <div className="hint">Usable now</div>
                       ) : null}
                     </td>
@@ -195,6 +253,9 @@ export function KeysPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [policy, setPolicy] = useState<PolicyView | null | undefined>(undefined);
+  const [adding, setAdding] = useState(false);
+  const [question, setQuestion] = useState<RevokeQuestion | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -214,9 +275,19 @@ export function KeysPage({
     }
   }, [client, onUnauthorized, session.person.person_id]);
 
+  // The rules only add hints here, so the keys never wait for them.
+  const readPolicy = useCallback(async () => {
+    try {
+      setPolicy(await loadPolicy(client));
+    } catch {
+      setPolicy(undefined);
+    }
+  }, [client]);
+
   useEffect(() => {
     void load();
-  }, [load]);
+    void readPolicy();
+  }, [load, readPolicy]);
 
   const reloadAfterRevokeConflict = useCallback(async (): Promise<boolean> => {
     try {
@@ -275,15 +346,69 @@ export function KeysPage({
     [client, navigate, onUnauthorized, reloadAfterRevokeConflict, revokingId],
   );
 
+  const askOrRevoke = (credentialId: string) => {
+    const release = policy?.policy.release ?? null;
+    if (isLastUsableKey(items ?? [], credentialId, release, now())) {
+      setQuestion({
+        credentialId,
+        owner: null,
+        certain: release !== null,
+        canStillSignIn: hasOtherActiveKey(items ?? [], credentialId),
+      });
+      return;
+    }
+    void onRevoke(credentialId);
+  };
+
+  const onAddKey = async () => {
+    if (adding) {
+      return;
+    }
+    setAdding(true);
+    setError(null);
+    try {
+      const proposal = await createKeyEnrollProposalFlow(session.person.person_id, { client });
+      navigate(proposalStartPath(proposal));
+    } catch (err) {
+      if (err instanceof FlowError && err.status === 401) {
+        setItems(null);
+        onUnauthorized();
+        return;
+      }
+      setError(errorMessage(err));
+    } finally {
+      setAdding(false);
+    }
+  };
+
   return (
-    <KeysScreen
-      items={items}
-      loading={loading}
-      error={error}
-      now={now()}
-      revokeBusyId={revokingId}
-      onRefresh={() => void load()}
-      onRevoke={(credentialId) => void onRevoke(credentialId)}
-    />
+    <>
+      <KeysScreen
+        items={items}
+        loading={loading}
+        error={error}
+        now={now()}
+        revokeBusyId={revokingId}
+        onRefresh={() => {
+          void load();
+          void readPolicy();
+        }}
+        onRevoke={askOrRevoke}
+        policy={policy}
+        isAdmin={isAdminSession(session)}
+        addBusy={adding}
+        onAddKey={() => void onAddKey()}
+      />
+      <RevokeKeyDialog
+        question={question}
+        busy={revokingId !== null}
+        onClose={() => setQuestion(null)}
+        onConfirm={() => {
+          if (question) {
+            void onRevoke(question.credentialId).finally(() => setQuestion(null));
+          }
+        }}
+      />
+    </>
   );
 }

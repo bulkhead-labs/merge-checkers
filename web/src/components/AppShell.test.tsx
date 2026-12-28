@@ -14,7 +14,7 @@ const SESSION = {
   expires_at: "2026-12-21T00:00:00Z",
 };
 
-const NAV_PATHS = ["/holds", "/policy", "/posture", "/audit", "/keys"];
+const NAV_PATHS = ["/holds", "/people", "/policy", "/posture", "/audit", "/keys"];
 
 function anchor(html: string, href: string): string {
   const index = html.indexOf(`href="${href}"`);

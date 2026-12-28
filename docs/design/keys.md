@@ -140,7 +140,9 @@ Every release, approval and settings change is a WebAuthn signature over the exa
   paths: propose-bearer proposals (including `key.enroll`), ghfake
   pushes/PRs/merges and check-run observation; browser specs create enrollment
   invites through the real proposal approval page's "Create enrollment
-  invite" button (the controller has no invite prepare/finish routes). Every controller route
+  invite" button (the controller has no invite prepare/finish routes; its
+  `/expire-invite` route makes a login's newest unused invite run out, for the
+  expired-link test). Every controller route
   requires a per-run 32-byte random bearer token checked in constant time
   before method, content-type or body handling (401 JSON `{"error":"unauthorized"}`,
   no CORS or echo); the token reaches Playwright only through the allowlisted

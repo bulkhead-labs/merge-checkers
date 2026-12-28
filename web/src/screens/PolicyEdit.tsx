@@ -1,18 +1,31 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { ApiClient, PolicyDocument, PolicyView, Proposal } from "../api/client";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import type {
+  ApiClient,
+  CredentialSummary,
+  PersonEntry,
+  PolicyDocument,
+  PolicyView,
+  Proposal,
+} from "../api/client";
 import {
   errorMessage,
   FlowError,
+  loadKeys,
+  loadPeople,
   loadPolicy,
   policyChangeStartPath,
   submitPolicyChangeFlow,
 } from "../auth/flows";
+import { Details } from "../components/Details";
 import { FieldList } from "../components/FieldList";
 import { Link } from "../components/Link";
+import { PersonPicker } from "../components/PersonPicker";
 import { ProblemBanner } from "../components/ProblemBanner";
 import {
   addCheck,
   addModel,
+  parseLines,
   policyDocumentsEqual,
   policyToForm,
   removeCheck,
@@ -143,7 +156,16 @@ export interface StaleNotice {
   message: string;
 }
 
+/** People for the pickers. Null keys means they didn't load. */
+export interface PolicyEditRoster {
+  people: PersonEntry[];
+  keys: CredentialSummary[] | null;
+}
+
 export interface PolicyEditScreenProps {
+  /** Undefined while loading, null when the People list failed: raw ids only. */
+  roster?: PolicyEditRoster | null;
+  now?: number;
   view: PolicyEditLoadState;
   form: PolicyFormState | null;
   issues: PolicyIssue[];
@@ -980,6 +1002,42 @@ function ModelEditor({
   );
 }
 
+/**
+ * The exact ids behind a picker. They stay out of the way while the picker
+ * works, open when they hold a mistake, and stand alone when it has no people.
+ */
+function RawIds({
+  roster,
+  hasErrors,
+  children,
+}: {
+  roster: PolicyEditRoster | null | undefined;
+  hasErrors: boolean;
+  children: ReactNode;
+}) {
+  if (roster === null) {
+    return (
+      <>
+        <p className="hint">The People list didn&apos;t load, so enter person ids here.</p>
+        {children}
+      </>
+    );
+  }
+  return (
+    <>
+      {roster === undefined ? <p className="hint">Loading people…</p> : null}
+      <Details
+        key={hasErrors ? "errors" : "closed"}
+        summary="Person ids"
+        className="raw-ids"
+        defaultOpen={hasErrors}
+      >
+        {children}
+      </Details>
+    </>
+  );
+}
+
 export function PolicyEditScreen({
   view,
   form,
@@ -992,7 +1050,19 @@ export function PolicyEditScreen({
   onChange,
   onSubmit,
   onReload,
+  roster,
+  now = Date.now(),
 }: PolicyEditScreenProps) {
+  const setAdmins = (admins: string) => {
+    if (form) {
+      onChange?.({ ...form, governance: { ...form.governance, admins } });
+    }
+  };
+  const setApprovers = (approvers: string) => {
+    if (form) {
+      onChange?.({ ...form, release: { ...form.release, approvers } });
+    }
+  };
   return (
     <section
       className="screen policy-edit-screen"
@@ -1319,23 +1389,36 @@ export function PolicyEditScreen({
                 Leave a field blank to omit it and use the default; enter 0 explicitly to send 0.
                 Omitted admin_quorum or 0 means all effective admins.
               </p>
-              <TextAreaField
-                label="Admins (person ids, one per line; blank uses people with the admin role)"
-                path="governance.admins"
-                value={form.governance.admins}
-                onChange={(value) =>
-                  onChange?.({
-                    ...form,
-                    governance: { ...form.governance, admins: value },
-                  })
-                }
-                testId={TEST_IDS.policyEditGovernanceAdmins}
-                issues={issues}
-                showErrors={showErrors}
-                disabled={busy}
-                mono
-                hint="Raw person ids (per_…), sorted and de-duplicated on submit."
-              />
+              {roster ? (
+                <PersonPicker
+                  legend="Admins who approve changes"
+                  hint="Tick nobody to let every Admin approve. Only people with the Admin role are listed."
+                  people={roster.people}
+                  keys={roster.keys}
+                  release={view.base.policy.release}
+                  now={now}
+                  selected={parseLines(form.governance.admins)}
+                  loaded={view.base.policy.governance?.admins ?? []}
+                  adminsOnly
+                  disabled={busy}
+                  testId={TEST_IDS.policyEditAdminsPicker}
+                  onChange={(ids) => setAdmins(ids.join("\n"))}
+                />
+              ) : null}
+              <RawIds roster={roster} hasErrors={showErrors && issuesAt(issues, "governance.admins").length > 0}>
+                <TextAreaField
+                  label="Admins (person ids, one per line; blank uses people with the admin role)"
+                  path="governance.admins"
+                  value={form.governance.admins}
+                  onChange={setAdmins}
+                  testId={TEST_IDS.policyEditGovernanceAdmins}
+                  issues={issues}
+                  showErrors={showErrors}
+                  disabled={busy}
+                  mono
+                  hint="Raw person ids (per_…), sorted and de-duplicated on submit."
+                />
+              </RawIds>
               <div className="form-grid">
                 <TextField
                   label="Admin quorum"
@@ -1449,20 +1532,35 @@ export function PolicyEditScreen({
                   inputMode="numeric"
                 />
               </div>
-              <TextAreaField
-                label="Approvers (person ids, one per line)"
-                path="release.approvers"
-                value={form.release.approvers}
-                onChange={(value) =>
-                  onChange?.({ ...form, release: { ...form.release, approvers: value } })
-                }
-                testId={TEST_IDS.policyEditReleaseApprovers}
-                issues={issues}
-                showErrors={showErrors}
-                disabled={busy}
-                mono
-                hint="Raw person ids; order preserved; duplicates are rejected."
-              />
+              {roster ? (
+                <PersonPicker
+                  legend="People who can release"
+                  hint="Someone without a usable key can be ticked, but can't release until they have one."
+                  people={roster.people}
+                  keys={roster.keys}
+                  release={view.base.policy.release}
+                  now={now}
+                  selected={parseLines(form.release.approvers)}
+                  loaded={view.base.policy.release.approvers}
+                  disabled={busy}
+                  testId={TEST_IDS.policyEditApproversPicker}
+                  onChange={(ids) => setApprovers(ids.join("\n"))}
+                />
+              ) : null}
+              <RawIds roster={roster} hasErrors={showErrors && issuesAt(issues, "release.approvers").length > 0}>
+                <TextAreaField
+                  label="Approvers (person ids, one per line)"
+                  path="release.approvers"
+                  value={form.release.approvers}
+                  onChange={setApprovers}
+                  testId={TEST_IDS.policyEditReleaseApprovers}
+                  issues={issues}
+                  showErrors={showErrors}
+                  disabled={busy}
+                  mono
+                  hint="Raw person ids; order preserved; duplicates are rejected."
+                />
+              </RawIds>
               <div className="form-grid">
                 <CheckboxField
                   label="Allow PR authors, pushers and approvers to release their own PR"
@@ -1547,8 +1645,26 @@ export function PolicyEditPage({ client, onUnauthorized, navigate }: PolicyEditP
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState<StaleNotice | null>(null);
+  const [roster, setRoster] = useState<PolicyEditRoster | null | undefined>(undefined);
+  const rosterSeq = useRef(0);
+
+  // People and keys only label the pickers; the editor never waits for them.
+  const loadRoster = useCallback(async () => {
+    const seq = ++rosterSeq.current;
+    setRoster(undefined);
+    const [people, keys] = await Promise.allSettled([loadPeople(client), loadKeys(client)]);
+    if (seq !== rosterSeq.current) {
+      return;
+    }
+    setRoster(
+      people.status === "fulfilled"
+        ? { people: people.value, keys: keys.status === "fulfilled" ? keys.value : null }
+        : null,
+    );
+  }, [client]);
 
   const load = useCallback(async () => {
+    void loadRoster();
     setView({ kind: "loading" });
     setForm(null);
     setShowErrors(false);
@@ -1569,7 +1685,7 @@ export function PolicyEditPage({ client, onUnauthorized, navigate }: PolicyEditP
       }
       setView({ kind: "error", message: errorMessage(err) });
     }
-  }, [client, onUnauthorized]);
+  }, [client, onUnauthorized, loadRoster]);
 
   useEffect(() => {
     void load();
@@ -1637,6 +1753,7 @@ export function PolicyEditPage({ client, onUnauthorized, navigate }: PolicyEditP
       error={error}
       stale={stale}
       canSubmit={canSubmit}
+      roster={roster}
       onChange={(next) => {
         setForm(next);
         setError(null);

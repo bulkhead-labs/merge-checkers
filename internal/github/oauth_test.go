@@ -32,12 +32,12 @@ func TestS_54_1_GitHubOAuthClientNoScopesPKCEAndTokenDiscard(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := u.Query()
-	if q.Get("scope") != "" {
+	if q.Has("scope") {
 		t.Errorf("authorize URL requests scopes: %q", authURL)
 	}
 	if q.Get("client_id") != clientID || q.Get("redirect_uri") != redirect ||
 		q.Get("state") != "state-1" || q.Get("code_challenge") != challenge ||
-		q.Get("code_challenge_method") != "S256" {
+		q.Get("code_challenge_method") != "S256" || q.Get("prompt") != "select_account" {
 		t.Errorf("authorize query = %v", q)
 	}
 	callback := env.OAuthSignIn(t, authURL, "alice")

@@ -91,6 +91,7 @@
 }
 
 .choice-group legend {
+  padding: 0;
   margin-bottom: 0.35rem;
   font-weight: 700;
 }
@@ -1003,6 +1004,91 @@ fieldset.check-card.nested {
   }
 }
 
+.people-screen {
+  max-width: 72rem;
+}
+
+.people-form {
+  margin: 1rem 0;
+}
+
+.people-table .cell-label {
+  display: none;
+}
+
+.people-login {
+  overflow-wrap: anywhere;
+}
+
+.people-table .link-button {
+  text-align: left;
+}
+
+/* A status with a date wraps instead of leaving its cell. */
+.people-table .status-badge {
+  max-width: 100%;
+  white-space: normal;
+}
+
+.people-table .hint {
+  margin: 0.35rem 0 0;
+}
+
+.cell-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.cell-actions .hint {
+  flex-basis: 100%;
+}
+
+.data-table .people-keys-row > td {
+  background: var(--color-sunken);
+}
+
+.people-keys {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.people-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.people-key-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.people-key-text .hint {
+  margin: 0;
+}
+
+.person-option {
+  padding: 6px 0;
+}
+
+.person-option > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.person-option-tags {
+  color: var(--color-muted);
+}
+
 .live-status {
   color: var(--color-muted);
   font-size: 0.875rem;
@@ -1022,5 +1108,69 @@ fieldset.check-card.nested {
 
   .table-wrap {
     border-radius: var(--radius-md);
+  }
+
+  /* Each person is a card; every value carries its own label. */
+  .people-wrap {
+    border: 0;
+    background: transparent;
+  }
+
+  .people-table,
+  .people-table tbody,
+  .people-table tr,
+  .people-table td {
+    display: block;
+  }
+
+  .people-table thead {
+    display: none;
+  }
+
+  .people-table tr {
+    overflow: hidden;
+    margin-bottom: 12px;
+    border: 1px solid var(--color-divider);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+  }
+
+  .people-table td {
+    display: grid;
+    grid-template-columns: 7rem minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .data-table.people-table tbody tr > td {
+    border-bottom: 1px solid var(--color-divider);
+  }
+
+  .data-table.people-table tbody tr > td:last-child {
+    border-bottom: 0;
+  }
+
+  .people-table .cell-label {
+    display: block;
+    color: var(--color-muted);
+  }
+
+  .people-table .people-keys-row {
+    margin-top: -6px;
+  }
+
+  .people-table .people-keys-row > td {
+    display: block;
+  }
+}
+
+@media (min-width: 721px) {
+  .people-table th,
+  .people-table .link-button {
+    white-space: nowrap;
+  }
+
+  .people-table .people-login {
+    display: inline-block;
+    min-width: 6rem;
   }
 }

@@ -16,6 +16,8 @@ import {
   errorMessage,
   FlowError,
   gateErrorMessage,
+  loadKeys,
+  loadPolicy as loadCurrentPolicy,
   loadProposal,
   loadProposalPolicy,
   signingFailure,
@@ -24,6 +26,8 @@ import {
   type StorageLike,
 } from "../auth/flows";
 import type { WebAuthnClient } from "../auth/webauthn";
+import { ChangePeople, type KeyContext } from "../components/ChangePeople";
+import { CopyField } from "../components/CopyField";
 import { Details } from "../components/Details";
 import { FieldList } from "../components/FieldList";
 import { Link } from "../components/Link";
@@ -709,6 +713,8 @@ export interface ProposalScreenProps {
   changed?: boolean;
   inviteState?: ProposalInviteState;
   policyState?: ProposalPolicyState;
+  keyContext?: KeyContext;
+  now?: number;
   onApprove?: () => void;
   onCreateInvite?: () => void;
   onDismissInvite?: () => void;
@@ -728,6 +734,8 @@ export function ProposalScreen({
   changed = false,
   inviteState = { kind: "idle" },
   policyState = { kind: "idle" },
+  keyContext = { kind: "idle" },
+  now = Date.now(),
   onApprove,
   onCreateInvite,
   onDismissInvite,
@@ -780,6 +788,8 @@ export function ProposalScreen({
           changed={changed}
           inviteState={inviteState}
           policyState={policyState}
+          keyContext={keyContext}
+          now={now}
           onApprove={onApprove}
           onCreateInvite={onCreateInvite}
           onDismissInvite={onDismissInvite}
@@ -801,6 +811,8 @@ function LoadedProposal({
   changed,
   inviteState,
   policyState,
+  keyContext,
+  now,
   onApprove,
   onCreateInvite,
   onDismissInvite,
@@ -816,6 +828,8 @@ function LoadedProposal({
   changed: boolean;
   inviteState: ProposalInviteState;
   policyState: ProposalPolicyState;
+  keyContext: KeyContext;
+  now: number;
   onApprove?: () => void;
   onCreateInvite?: () => void;
   onDismissInvite?: () => void;
@@ -830,14 +844,13 @@ function LoadedProposal({
     proposal.action.action === "person.add" && proposal.action.first_key === true;
   const canApprove = proposal.status === "pending" && Boolean(onApprove);
   const approveBlock = proposalApproveBlock(proposal, policyState);
-  const starterChoices =
+  const fullPolicy =
     policyState.kind === "loaded" && proposalPolicyMatches(proposal, policyState.policy)
-      ? matchStarterChange(
-          policyState.policy.base,
-          policyState.policy.proposed,
-          session.person.person_id,
-        )
+      ? policyState.policy
       : null;
+  const starterChoices = fullPolicy
+    ? matchStarterChange(fullPolicy.base, fullPolicy.proposed, session.person.person_id)
+    : null;
   const loadedDiff = proposalPolicyDiffLoaded(proposal);
   const effectSentence = loadedDiff
     ? formatProposalEffectSentence(
@@ -1023,7 +1036,89 @@ function LoadedProposal({
                 <Link to="/policy">View policy</Link>
               ) : null}
             </div>
+            <ChangePeople
+              proposal={proposal}
+              policy={fullPolicy}
+              names={names}
+              keyContext={keyContext}
+              session={session}
+              now={now}
+            />
+            {actionType === "person.add" && proposal.status === "applied" && !includesFirstKey ? (
+              <p>
+                There is no invite link yet. Use New invite link on{" "}
+                <Link to="/people">People</Link> to start one.
+              </p>
+            ) : null}
           </section>
+
+          {canCreateInvite ? (
+            <section className="detail-section" aria-labelledby="proposal-invite-title">
+              <h3 id="proposal-invite-title">Enrollment invite</h3>
+              {invite ? (
+                <div className="invite-panel" data-testid={TEST_IDS.proposalInvitePanel}>
+                  <div className="warning-banner" role="status">
+                    This invite URL is shown once and is not stored or logged. Select and copy it
+                    now; it expires at {formatTimestamp(invite.expires_at)} (15 minutes after
+                    creation) and cannot be shown again.
+                  </div>
+                  <CopyField
+                    value={invite.url}
+                    label="One-time enrollment invite URL"
+                    inputTestId={TEST_IDS.proposalInviteUrl}
+                  />
+                  <FieldList
+                    fields={[
+                      { label: "Invite ID", value: invite.invite_id, mono: true },
+                      {
+                        label: "Person",
+                        value: invite.person.github_login || invite.person.person_id,
+                      },
+                      { label: "Expires (UTC)", value: formatTimestamp(invite.expires_at) },
+                    ]}
+                  />
+                  <button
+                    type="button"
+                    className="button button-secondary"
+                    data-testid={TEST_IDS.proposalInviteDismissButton}
+                    onClick={onDismissInvite}
+                    disabled={busy}
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <ProblemBanner message={inviteState.kind === "error" ? inviteState.message : null} />
+                  <p>
+                    {includesFirstKey
+                      ? "This applied person proposal includes one first-key enrollment invite. The link works once and expires in 15 minutes. Create it when they are ready."
+                      : "This applied key enrollment proposal can authorize one enrollment invite. The link works once and expires in 15 minutes. Create it when they are ready."}
+                  </p>
+                  <p className="hint">
+                    The invite is shown once and is never stored or logged. If the link was already
+                    used or expired, a new key.enroll approval is needed. Start it with New invite link
+                    on {inviteBusy ? "People" : <Link to="/people">People</Link>}.
+                  </p>
+                  {inviteBusy ? (
+                    <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+                      Enrollment invite creation is in progress. Refresh, sign out and navigation
+                      are locked until it finishes so the one-time invite URL is not lost.
+                    </p>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="button button-primary"
+                    data-testid={TEST_IDS.proposalInviteCreateButton}
+                    onClick={onCreateInvite}
+                    disabled={busy || inviteBusy}
+                  >
+                    {inviteBusy ? "Creating invite…" : "Create enrollment invite"}
+                  </button>
+                </>
+              )}
+            </section>
+          ) : null}
 
           <PolicyChangeDetails proposal={proposal} policyState={policyState} />
 
@@ -1070,73 +1165,6 @@ function LoadedProposal({
               ]}
             />
           </section>
-
-          {canCreateInvite ? (
-            <section className="detail-section" aria-labelledby="proposal-invite-title">
-              <h3 id="proposal-invite-title">Enrollment invite</h3>
-              {invite ? (
-                <div className="invite-panel" data-testid={TEST_IDS.proposalInvitePanel}>
-                  <div className="warning-banner" role="status">
-                    This invite URL is shown once and is not stored or logged. Select and copy it
-                    now; it expires at {formatTimestamp(invite.expires_at)} (15 minutes after
-                    creation) and cannot be shown again.
-                  </div>
-                  <TextBlock
-                    text={invite.url}
-                    label="One-time enrollment invite URL"
-                    testId={TEST_IDS.proposalInviteUrl}
-                  />
-                  <FieldList
-                    fields={[
-                      { label: "Invite ID", value: invite.invite_id, mono: true },
-                      {
-                        label: "Person",
-                        value: invite.person.github_login || invite.person.person_id,
-                      },
-                      { label: "Expires (UTC)", value: formatTimestamp(invite.expires_at) },
-                    ]}
-                  />
-                  <button
-                    type="button"
-                    className="button button-secondary"
-                    data-testid={TEST_IDS.proposalInviteDismissButton}
-                    onClick={onDismissInvite}
-                    disabled={busy}
-                  >
-                    Dismiss
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <ProblemBanner message={inviteState.kind === "error" ? inviteState.message : null} />
-                  <p>
-                    {includesFirstKey
-                      ? "This applied person proposal includes one first-key enrollment invite. The link works once and expires in 15 minutes. Create it when they are ready."
-                      : "This applied key enrollment proposal can authorize one enrollment invite. The link works once and expires in 15 minutes. Create it when they are ready."}
-                  </p>
-                  <p className="hint">
-                    The invite is shown once and is never stored or logged. If the link was already
-                    used or expired, a new key.enroll approval is needed.
-                  </p>
-                  {inviteBusy ? (
-                    <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
-                      Enrollment invite creation is in progress. Refresh, sign out and navigation
-                      are locked until it finishes so the one-time invite URL is not lost.
-                    </p>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="button button-primary"
-                    data-testid={TEST_IDS.proposalInviteCreateButton}
-                    onClick={onCreateInvite}
-                    disabled={busy || inviteBusy}
-                  >
-                    {inviteBusy ? "Creating invite…" : "Create enrollment invite"}
-                  </button>
-                </>
-              )}
-            </section>
-          ) : null}
 
           <Details summary="Technical details">
             <FieldList
@@ -1216,6 +1244,7 @@ export function ProposalPage({
   const [signed, setSigned] = useState(false);
   const [invite, setInvite] = useState<ProposalInviteState>({ kind: "idle" });
   const [policyState, setPolicyState] = useState<ProposalPolicyState>({ kind: "idle" });
+  const [keyContext, setKeyContext] = useState<KeyContext>({ kind: "idle" });
   const liveClient = useMemo(() => client.withTimeout(LIVE_REQUEST_TIMEOUT_MS), [client]);
   const { names, refreshNames } = usePeopleNames(client);
   const [changed, setChanged] = useState(false);
@@ -1254,6 +1283,37 @@ export function ProposalPage({
     },
     [onInviteBusyChange],
   );
+
+  // Whose key goes and whether it is their last one. Hints beside the signed
+  // ids, so nothing waits for them and a failure only says so.
+  const revoking =
+    view.kind === "loaded" &&
+    view.proposal.action.action === "key.revoke" &&
+    view.proposal.status === "pending";
+  useEffect(() => {
+    if (!revoking) {
+      return;
+    }
+    let cancelled = false;
+    setKeyContext({ kind: "loading" });
+    void Promise.allSettled([loadKeys(client), loadCurrentPolicy(client)]).then(([keys, policy]) => {
+      if (cancelled) {
+        return;
+      }
+      setKeyContext(
+        keys.status === "fulfilled"
+          ? {
+              kind: "loaded",
+              keys: keys.value,
+              release: policy.status === "fulfilled" ? (policy.value?.policy.release ?? null) : null,
+            }
+          : { kind: "error" },
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, revoking]);
 
   const loadPolicy = useCallback(
     async (proposal: Proposal, seq: number) => {
@@ -1509,7 +1569,7 @@ export function ProposalPage({
         dispatchInvite({
           type: "failed",
           message: withReloadResult(
-            `No invite was created: an invite was already issued or used, the link expired, or this proposal is not applied. A new key.enroll approval is needed for a replacement link. ${message}`,
+            `No invite was created: an invite was already issued or used, the link expired, or this proposal is not applied. A new key.enroll approval is needed for a replacement link: start it with New invite link on People. ${message}`,
             reloaded,
           ),
         });
@@ -1574,6 +1634,7 @@ export function ProposalPage({
       changed={changed}
       inviteState={invite}
       policyState={policyState}
+      keyContext={keyContext}
       onApprove={() => void onApprove()}
       onCreateInvite={() => void onCreateInvite()}
       onDismissInvite={onDismissInvite}

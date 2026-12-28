@@ -64,7 +64,8 @@ A key should be tied to the right person before it can sign anything, starting w
   approval. Every proposal-bound link re-verifies the applied proposal and
   re-derives the expected login on GitHub link; `finishEnroll` re-checks the
   first-key rule under the org lock (`409 conflict`). Error text is fixed:
-  wrong account is `403` without naming the expected login, expired/used/
+  wrong account is `403` without naming the expected login (GitHub always shows
+  its account picker, so the next try can use the right one), expired/used/
   unknown links share one `401`, and failed/cancelled GitHub sign-in another.
   `internal/keys.VerifyAndRecordAssertion` is the one shared
   assertion verification/counter path for sign-in and enrollment.
@@ -169,7 +170,7 @@ A key should be tied to the right person before it can sign anything, starting w
 
 - `mc keys recover` for lost keys and the quorum guard (#198).
 - The browser asking for direct attestation when the server does, so an AAGUID allowlist works with models in the FIDO metadata (#281).
-- A person adding their own later key with a key they already have (#201).
+- A person adding their own later key with a key they already have, without an admin (#240).
 - Approvals that bind the numeric GitHub id (#263).
 - A certification-level rule for key models, and attestation formats other than packed (after v0.1).
 - A reminder that the operator's FIDO metadata file is about to expire. Today expired metadata refuses enrollment when an allowlist is set.

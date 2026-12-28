@@ -363,7 +363,7 @@ const SESSION = {
 };
 
 describe("S-257-3 shell", () => {
-  it("renders the wide/narrow rail markup with Pull requests, Policy, Posture and Audit only", () => {
+  it("renders the wide/narrow rail markup with Pull requests, People, Policy, Posture and Audit only", () => {
     const html = renderToStaticMarkup(
       <AppShell session={SESSION} currentPath="/holds">
         <p>content</p>
@@ -377,7 +377,9 @@ describe("S-257-3 shell", () => {
     expect(html).toContain('href="/posture"');
     expect(html).toContain('href="/audit"');
     expect(html).not.toContain(">Overview<");
-    expect(html).not.toContain(">People<");
+    expect(html).toContain(">People<");
+    expect(html.indexOf('href="/holds"')).toBeLessThan(html.indexOf('href="/people"'));
+    expect(html.indexOf('href="/people"')).toBeLessThan(html.indexOf('href="/policy"'));
     expect(html).toContain('aria-current="page"');
     expect(html).toContain("My keys");
     expect(html).toContain(TEST_IDS.personMenu);

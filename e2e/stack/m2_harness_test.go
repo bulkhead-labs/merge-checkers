@@ -748,6 +748,7 @@ func (c *m2Controller) handler() http.Handler {
 	mux.HandleFunc("/wait-check", c.handleWaitCheck)
 	mux.HandleFunc("/ruleset", c.handleRuleset)
 	mux.HandleFunc("/state", c.handleState)
+	mux.HandleFunc("/expire-invite", c.handleExpireInvite)
 	return c.requireBearerAuth(mux)
 }
 
@@ -1365,6 +1366,41 @@ func (c *m2Controller) handleRuleset(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	if err := c.fx.createRulesetCtx(ctx); err != nil {
 		c.writeErr(w, http.StatusBadGateway, fmt.Errorf("create required-check ruleset: %w", err))
+		return
+	}
+	c.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// handleExpireInvite makes the newest unused invite of one login run out, so a
+// spec can meet an expired link without waiting 15 minutes. It changes the row
+// as mc_app from this test process; the product has no such route.
+func (c *m2Controller) handleExpireInvite(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		GitHubLogin string `json:"github_login"`
+	}
+	if err := decodeControlJSON(w, r, &req); err != nil {
+		c.writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if req.GitHubLogin == "" {
+		c.writeErr(w, http.StatusBadRequest, fmt.Errorf("github_login is required"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	tag, err := c.fx.appPool.Exec(ctx, `
+		UPDATE public.enroll_invites SET expires_at = created_at + interval '1 microsecond'
+		WHERE org_id = $1 AND invite_id = (
+			SELECT invite_id FROM public.enroll_invites
+			WHERE org_id = $1 AND kind = 'enroll' AND consumed_at IS NULL
+			  AND lower(approved_github_login) = lower($2)
+			ORDER BY created_at DESC LIMIT 1)`, m2Org, req.GitHubLogin)
+	if err != nil {
+		c.writeErr(w, http.StatusInternalServerError, fmt.Errorf("expire invite: %w", err))
+		return
+	}
+	if tag.RowsAffected() != 1 {
+		c.writeErr(w, http.StatusConflict, fmt.Errorf("expired %d invites, want 1", tag.RowsAffected()))
 		return
 	}
 	c.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
