@@ -34,6 +34,9 @@ type Output struct {
 	Resumed bool
 	// Stage is the last completed playground stage on resume.
 	Stage string
+	// StageSummary, when set, is the resumed status built from the recorded
+	// events instead of the fixed stage wording.
+	StageSummary string
 }
 
 // SSHForward returns the two-line ssh -L command for showing the playground
@@ -139,14 +142,18 @@ func Render(o Output) string {
 			fmt.Fprintln(&b, "Playground status: waiting for alice to finish setup in the browser with the new setup link above (the previous setup code was closed when the stack restarted).")
 		} else {
 			fmt.Fprintln(&b, "Playground status: stack already seeded; no new invite URL was issued.")
-			switch o.Stage {
-			case StagePR3Settled:
-				fmt.Fprintln(&b, "Demo steps 1 to 9 are complete: PR #1 was released and merged; PR #2 was approved; PR #3 was held by first-check.")
-			case StagePR1Merged:
-				fmt.Fprintln(&b, "PR #1 is released and merged; mc play will propose the AI review check next.")
-			case "":
-			default:
-				fmt.Fprintf(&b, "Last completed stage: %s; mc play will replay the event stream and continue from there.\n", o.Stage)
+			if o.StageSummary != "" {
+				fmt.Fprintln(&b, o.StageSummary)
+			} else {
+				switch o.Stage {
+				case StagePR3Settled:
+					fmt.Fprintln(&b, "Demo steps 1 to 9 are complete: PR #1 was released and merged; PR #2 was approved; PR #3 was held by first-check.")
+				case StagePR1Merged:
+					fmt.Fprintln(&b, "PR #1 is released and merged; mc play will propose the AI review check next.")
+				case "":
+				default:
+					fmt.Fprintf(&b, "Last completed stage: %s; mc play will replay the event stream and continue from there.\n", o.Stage)
+				}
 			}
 		}
 		fmt.Fprintln(&b, "Personas: alice (gate admin/releaser), bob (ghfake author) and carol (a GitHub user for now, not a gate person); open the App URL to click around.")

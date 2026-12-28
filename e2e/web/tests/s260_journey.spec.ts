@@ -187,7 +187,9 @@ test("S-260-1 mc play follows the person through demo steps 1 to 9", async ({ br
       });
       await releaseApprove.click();
       await expect(page.getByText("Release complete:")).toBeVisible({ timeout: 15_000 });
-      await expect(page.getByTestId("release-quorum")).toContainText("satisfied");
+      await expect(page.getByTestId("release-quorum")).toContainText(
+        "1 / 1 people approved · satisfied",
+      );
       await screenshot(page, "04-release-complete.png");
       await waitPlayStage("pr1_merged");
       await page.goto(appOrigin() + `/prs/${ORG}/${REPO}/1`, {
@@ -238,7 +240,10 @@ test("S-260-1 mc play follows the person through demo steps 1 to 9", async ({ br
         waitUntil: "domcontentloaded",
       });
       await expect(page.getByTestId("pr-detail")).toBeVisible({ timeout: 15_000 });
-      await expect(page.getByTestId("pr-held-reasons")).toBeVisible({ timeout: 15_000 });
+      const heldReasons = page.getByTestId("pr-held-reasons");
+      await expect(heldReasons).toBeVisible({ timeout: 15_000 });
+      await expect(heldReasons).toContainText("AI check", { timeout: 15_000 });
+      await expect(heldReasons).toContainText("src/auth/login.ts", { timeout: 15_000 });
       const findingLine = page
         .getByTestId("pr-diff")
         .locator("[data-finding-index]")

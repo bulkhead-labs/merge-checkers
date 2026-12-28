@@ -181,14 +181,18 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   405, `main` stays at the base commit, and the terminal prints GitHub's
   message. If the person already released PR #1, the refused attempt is
   skipped; if a merge attempt returns HTTP 200, `mc play` looks for a matching
-  `release.recorded` for a few seconds and stops loudly if none appears. `mc
+  `release.recorded` for a few seconds (or a passing decision from changed
+  rules without a release) and stops loudly if neither appears. `mc
   play` creates no release request: it waits for the person to start and sign
   the release in the UI, following the newest `decision.opened` for PR #1 and
   its head (never a pinned decision id, so a base or policy change is followed)
   whose latest `decision.recorded` has `passes=true` and whose signer settled
   `success`. It waits for the completed success check run, reads the PR first
   (a resume after the merge is safe), merges PR #1 (HTTP 200, `main` equal to
-  the merge commit sha), and a 405 after release goes back to waiting.
+  the merge commit sha); a 405 after release is printed once and goes back to
+  waiting for a new release or decision. Outcome lines are built from the
+  recorded decision and release events (a merge that passed under changed rules
+  without a release says so).
 - **AI review check and PR #3:** `play.BuildAICheckPolicy` clones the current
   verified policy and changes only the checks (appends `first-check`, a
   required weight-1 LLM check using the production prompt on the loopback fake
@@ -206,8 +210,11 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   pass, `first-check` deny, signer failure) on the merge base, waits for the
   completed failure check run, reads PR #3's content through the API and prints
   the recorded `first-check` finding path, line and message. Nobody releases PR
-  #3; if someone does, `mc play` prints a line and carries on. The scripted
-  non-secret `play-model-script.json` (mode 0600, built by `play.ModelScript()`)
+  #3; if someone does, `mc play` prints a line and carries on, and if the
+  recorded decision has no `first-check` finding to print (for example a rule
+  change removed the check) it prints the recorded outcome and continues. The
+  scripted non-secret `play-model-script.json` (mode 0600, built by
+  `play.ModelScript()`)
   is written under the stack directory and passed as `devstack.Config.ModelScript`:
   a default pass verdict plus one `match` entry that answers `deny` with the
   finding on the computed line of PR #3 when a request contains the login skip
@@ -217,9 +224,13 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
 - **Timeouts, token expiry and failure:** there is no timeout on waiting for a
   person (a presenter can leave the stack up as long as needed); infrastructure
   waits keep `DecisionTimeout` (90 s) and `CheckTimeout` (30 s). The read token
-  lasts 24 h; when the stream reports it expired, `mc play` says state is kept
-  and to run it again. A person going off script (changing rules, releasing PR
-  #3) is printed and the run continues; only infrastructure faults stop it.
+  lasts 24 h; when the read token (the event stream or another read request) is
+  rejected, `mc play` says state is kept and to run it again, while a rejected
+  propose token is a normal failure, not a read-token expiry. A person going
+  off script (changing rules, releasing PR #1 early or PR #3) is printed with
+  the outcome recorded in the events and the run continues; a settled decision
+  that differs from the script is reported and followed, so resume never gets
+  stuck. Only infrastructure faults stop it.
   Failures reuse `demo`'s scrubbed diagnostics (log tails and supervisor
   buffer) with all tokens and the invite URL redacted; Playwright failure
   output scrubs the controller token, invite URL and invite fragment token and
@@ -227,8 +238,10 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
 - **State, resume and reset:** non-secret progress lives in
   `.mc/<name>/play-state.json` (version 3, mode 0600: IDs, URLs, hashes, PR
   numbers, proposal expiry and merge sha, stage; no invite, token, secret or
-  key fields) and resume uses that file plus SSE replay (including
-  `demo.AttachWorld` for ghfake and replay from every saved stage). A state
+  key fields) and resume loads the whole event log through its current head
+  before running any stage, then uses SSE replay (including `demo.AttachWorld`
+  for ghfake and replay from every saved stage), so a half-loaded snapshot
+  cannot rebuild a proposal from the starter policy. A state
   file from an older version (version 1 or 2, or another org/repo, including
   the old `local/app` world) fails with `ErrOldState`: `mc play` exits 1 before
   writing the model script or starting the stack and prints `this playground
@@ -276,7 +289,11 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   once, release before the refused attempt and a 200 without release failing,
   new decision for the same head followed to its merge, superseded/expired AI
   proposal rebuilt and an already applied one not repeated, v2 state refused
-  and kept, resumed-before-enrollment message), `internal/api/httpapi`
+  and kept, resumed-before-enrollment message, the whole event log loaded on
+  resume through `Run`, off-script settled decisions printed and followed,
+  outcome lines built from events, a 405 after release printed once and waiting
+  for a new event, read-token expiry distinct from a rejected propose token),
+  `internal/api/httpapi`
   shutdown tests (open streams end and in-progress requests finish under 3 s),
   `internal/models/fakemodel/s275_test.go` (the `match` option),
   `internal/repotest/s123_test.go` and `internal/repotest/s275_test.go`

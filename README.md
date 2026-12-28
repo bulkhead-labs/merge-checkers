@@ -255,9 +255,13 @@ rules as `mc dev`/`mc demo`).
   shown only when the stack issues one (first start, or a restart before the
   first key finishes; once a key exists it tells you to sign in instead); if
   state is lost after setup it prints `run mc play --name play --fresh`.
-  Releases and proposals are created and signed in the UI, so an expired or
-  superseded one is simply started again there; `mc play` follows the newest
-  decision for the same head. The state file is version 3.
+  Releases are started and signed in the UI, so an expired or superseded
+  release request is simply started again there; `mc play` follows the newest
+  decision for the same head. The starter-rules proposal is created by Setup
+  and the AI review check proposal is created by `mc play` through the API, so
+  an expired or superseded AI proposal is rebuilt by `mc play` from the
+  current policy (there is nothing to start again in the UI; approve the new
+  one under Overview -> Needs you). The state file is version 3.
 - A playground with a saved state file from an older version (including the old
   `local/app` world) is refused before anything is written or started: stop it
   and run `mc play --name NAME --fresh`; nothing is deleted without `--fresh`.
