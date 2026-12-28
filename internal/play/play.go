@@ -688,7 +688,7 @@ func (r *runner) closingLine(ctx context.Context, present bool) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	p4, err := r.prPhrase(ctx, r.state.PR4, present)
+	p4, err := r.pr4Phrase(ctx, false)
 	if err != nil {
 		return "", err
 	}
@@ -713,6 +713,30 @@ func pr1Phrase(released, present bool) string {
 		return "PR #1 " + toBe(present) + " released and merged"
 	}
 	return "PR #1 " + toBe(present) + " merged without a release"
+}
+
+// pr4Phrase describes merged PR #4 from the merge fact, like pr1Phrase: the
+// gate never judges a merged PR again, so a later rule change cannot make it
+// "waiting for a new decision".
+func (r *runner) pr4Phrase(ctx context.Context, present bool) (string, error) {
+	// The read API can be ahead of the event stream; wait for PR #4's newest
+	// decision events before reading release events, as prPhrase does.
+	if _, err := r.prDetail(ctx, r.state.PR4); err != nil {
+		return "", err
+	}
+	return pr4MergedPhrase(r.pr4Released(), present), nil
+}
+
+func (r *runner) pr4Released() bool {
+	_, ok := releasedDecisionForPRHead(r.stream.Snapshot(), r.state.PR4, r.state.PR4Head)
+	return ok
+}
+
+func pr4MergedPhrase(released, present bool) string {
+	if released {
+		return "PR #4 " + toBe(present) + " released and merged"
+	}
+	return "PR #4 " + toBe(present) + " merged without a release"
 }
 
 // prPhrase describes an open PR by the gate's latest decision for it.
@@ -932,10 +956,12 @@ func (r *runner) stageAwaitPRs(ctx context.Context) error {
 // release.recorded events that did so, or an error if the gate never allowed
 // the merge. The decision is the one named by the newest successful check run,
 // which is what GitHub accepted; rules changed after the merge do not alter
-// it. Without a release the gate must have approved the PR under rules that
-// differ from baselineHash; anything else is a gate bypass and stops the run
-// loudly. An empty baselineHash means no decision is known to hold the PR, so
-// only an approval is required.
+// it. A release only counts with the decision's passing decision.recorded, so
+// one signature of a required quorum cannot stand in for the release. Without
+// a release the gate must have approved the PR under rules that differ from
+// baselineHash; anything else is a gate bypass and stops the run loudly. An
+// empty baselineHash means no decision is known to hold the PR, so only an
+// approval is required.
 func (r *runner) mergeReleased(ctx context.Context, prNum int, head, baselineHash string) (bool, []apigen.EventRecord, error) {
 	run, err := r.newestCheckRun(ctx, head, "success")
 	if err != nil {
@@ -954,10 +980,7 @@ func (r *runner) mergeReleased(ctx context.Context, prNum int, head, baselineHas
 			}
 		}
 	}
-	if len(releases) > 0 {
-		return true, releases, nil
-	}
-	policyHash, approved := "", false
+	policyHash, approved, passesRecorded := "", false, false
 	for _, ev := range evs {
 		if id == "" || ev.Subject != id {
 			continue
@@ -969,7 +992,11 @@ func (r *runner) mergeReleased(ctx context.Context, prNum int, head, baselineHas
 		case "decision.recorded":
 			passes, _ := payloadBool(ev, "passes")
 			approved = passes && payloadString(ev, "outcome") == "approved"
+			passesRecorded = passes
 		}
+	}
+	if len(releases) > 0 && passesRecorded {
+		return true, releases, nil
 	}
 	reason := ""
 	switch {
@@ -1348,9 +1375,10 @@ func (r *runner) bobAndPR(ctx context.Context, number int) (*demo.PersonClient, 
 }
 
 // stageAwaitPR4 waits for the gate's settled decision for PR #4 and its check
-// run, then saves pr4_settled. If the check ci-workflow-edits denied PR #4,
-// its policy hash becomes the baseline a merge without a release must differ
-// from.
+// run, then saves pr4_settled. If the decision held PR #4 and the check
+// ci-workflow-edits denied it, its policy hash becomes the baseline a merge
+// without a release must differ from. Rules that approve the PR despite a
+// deny did not hold it, so they set no baseline.
 func (r *runner) stageAwaitPR4(ctx context.Context) error {
 	pr := storefrontPR(4)
 	bob, info, err := r.bobAndPR(ctx, pr.Number)
@@ -1366,7 +1394,7 @@ func (r *runner) stageAwaitPR4(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if checkDenied(d, "ci-workflow-edits") {
+	if d.Status == "held" && checkDenied(d, "ci-workflow-edits") {
 		r.state.PR4HeldPolicyHash = d.PolicyHash
 	}
 	r.state.PR4DecisionID = d.DecisionId
@@ -1376,6 +1404,37 @@ func (r *runner) stageAwaitPR4(ctx context.Context) error {
 	}
 	r.n.Line("%s; left open.", decisionLine(pr.Number, d))
 	return nil
+}
+
+// normalizePR4Baseline drops a saved held-policy baseline that never held PR
+// #4. An older run saved it whenever ci-workflow-edits denied, even when the
+// rules approved the PR despite the deny; such a merge without a release is
+// an allowed approval under changed rules, not a merge under the policy that
+// held PR #4. A held decision (including one released early, whose recorded
+// outcome stays held) keeps its baseline.
+func (r *runner) normalizePR4Baseline() error {
+	if r.state.PR4HeldPolicyHash == "" || r.state.PR4DecisionID == "" {
+		return nil
+	}
+	outcome, ok := decisionOutcomeFor(r.stream.Snapshot(), r.state.PR4DecisionID)
+	if !ok || outcome == "held" {
+		return nil
+	}
+	r.state.PR4HeldPolicyHash = ""
+	return r.saveState()
+}
+
+// decisionOutcomeFor returns the outcome of the last decision.recorded event
+// for decisionID.
+func decisionOutcomeFor(evs []apigen.EventRecord, decisionID string) (string, bool) {
+	for i := len(evs) - 1; i >= 0; i-- {
+		ev := evs[i]
+		if ev.Type != "decision.recorded" || ev.Subject != decisionID {
+			continue
+		}
+		return payloadString(ev, "outcome"), true
+	}
+	return "", false
 }
 
 func checkDenied(d *apigen.Decision, checkID string) bool {
@@ -1403,6 +1462,9 @@ func checkDenied(d *apigen.Decision, checkID string) bool {
 // longer release.
 func (r *runner) stageReleaseAndMergePR4(ctx context.Context) error {
 	r.setStep("wait for PR #4 release")
+	if err := r.normalizePR4Baseline(); err != nil {
+		return err
+	}
 	bob, info, err := r.bobAndPR(ctx, 4)
 	if err != nil {
 		return err
@@ -1410,17 +1472,13 @@ func (r *runner) stageReleaseAndMergePR4(ctx context.Context) error {
 	if info.Merged {
 		return r.finishPR4Merge(ctx, bob, info.MergeCommitSHA, "")
 	}
-	lastStatus := ""
-	if st, err := r.carolStatus(ctx); err != nil {
+	alreadyPasses := false
+	if d, err := r.currentDecision(ctx, 4, r.state.PR4Head); err != nil {
 		return err
-	} else {
-		lastStatus = st.key
-		if st.ready {
-			r.n.Line("Waiting for %s to release PR #4 in the browser (Holds -> PR #4 -> Review and release, or Overview -> Needs you).", SecondReviewerLogin)
-		} else {
-			r.n.Line("%s", st.line)
-		}
+	} else if d != nil && decisionSettled(d) && decisionPasses(d) {
+		alreadyPasses = true
 	}
+	lastStatus := ""
 	onAsk := func(ctx context.Context) error {
 		st, err := r.carolStatus(ctx)
 		if err != nil {
@@ -1430,10 +1488,25 @@ func (r *runner) stageReleaseAndMergePR4(ctx context.Context) error {
 			return nil
 		}
 		lastStatus = st.key
-		if !st.ready {
+		if st.ready {
+			r.n.Line("Waiting for %s to release PR #4 in the browser (Holds -> PR #4 -> Review and release, or Overview -> Needs you).", SecondReviewerLogin)
+		} else {
 			r.n.Line("%s", st.line)
 		}
 		return nil
+	}
+	if alreadyPasses {
+		r.n.Line("PR #4 already passed; merging it now.")
+		onAsk = nil
+	} else if st, err := r.carolStatus(ctx); err != nil {
+		return err
+	} else {
+		lastStatus = st.key
+		if st.ready {
+			r.n.Line("Waiting for %s to release PR #4 in the browser (Holds -> PR #4 -> Review and release, or Overview -> Needs you).", SecondReviewerLogin)
+		} else {
+			r.n.Line("%s", st.line)
+		}
 	}
 	refusedID := ""
 	for {
@@ -1455,7 +1528,7 @@ func (r *runner) stageReleaseAndMergePR4(ctx context.Context) error {
 		}
 		if refusedID != d.DecisionId {
 			refusedID = d.DecisionId
-			r.n.Line("GitHub refused to merge PR #4 again (HTTP 405): %s. Trying again when the gate records something new.", body)
+			r.n.Line("GitHub refused to merge PR #4 (HTTP 405): %s. Trying again when the gate records something new.", body)
 		}
 		if _, err := waitEvents(ctx, r.stream, wakeFallback, func(evs []apigen.EventRecord) bool { return lastSeq(evs) > seen }); err != nil {
 			return err

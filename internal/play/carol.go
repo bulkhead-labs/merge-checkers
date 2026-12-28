@@ -11,14 +11,15 @@ import (
 
 // Carol status keys, one per row of the status table in the #321 plan.
 const (
-	carolStatusNotOnGate   = "not_on_gate"
-	carolStatusLinkOpen    = "link_open"
-	carolStatusNoOpenLink  = "no_open_link"
-	carolStatusNoActiveKey = "no_active_key"
-	carolStatusKeyWaiting  = "key_waiting"
-	carolStatusKeyRefused  = "key_refused"
-	carolStatusNotOnList   = "not_on_list"
-	carolStatusReady       = "ready"
+	carolStatusNotOnGate           = "not_on_gate"
+	carolStatusLinkOpen            = "link_open"
+	carolStatusNoOpenLink          = "no_open_link"
+	carolStatusNoActiveKey         = "no_active_key"
+	carolStatusNoActiveKeyLinkOpen = "no_active_key_link_open"
+	carolStatusKeyWaiting          = "key_waiting"
+	carolStatusKeyRefused          = "key_refused"
+	carolStatusNotOnList           = "not_on_list"
+	carolStatusReady               = "ready"
 )
 
 // carolState is Carol's standing on the gate as the read API reports it. A
@@ -132,6 +133,11 @@ func (r *runner) carolStatus(ctx context.Context) (carolState, error) {
 	}
 	if len(active) == 0 {
 		st.key = carolStatusNoActiveKey
+		if carol.OpenInviteExpiresAt != nil {
+			st.key = carolStatusNoActiveKeyLinkOpen
+			st.line = "Step 10: carol has no active key and an open invite link. Next: carol opens the link in a second browser profile, picks carol and creates her key."
+			return st, nil
+		}
 		st.line = "Step 10: carol has no active key. Next: alice makes a new invite link in People."
 		return st, nil
 	}

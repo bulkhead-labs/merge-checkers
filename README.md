@@ -172,7 +172,10 @@ What it seeds through the real product paths:
   App installation, a `checks:read` observer App and the `merge-checkers/main`
   ruleset for exact `refs/heads/main` with branch deletion and force pushes
   blocked, the check pinned to the dev App id and an empty bypass list, so
-  Posture shows no problem for `acme/storefront`.
+  Posture shows no problem for `acme/storefront`. A playground created before
+  the ruleset gained branch deletion and force-push rules keeps its old
+  ruleset, so Posture shows a problem until you reset with `mc play --name
+  NAME --fresh`.
 - A one-time bootstrap invite, issued as a setup code and link for alice
   (shown once, expires after 15 minutes; the link fills in the code and removes
   it from the address bar). Open the link (`http://localhost:<port>`, not
@@ -215,8 +218,10 @@ What it seeds through the real product paths:
   opens PR #4 from Holds, starts the release and signs; `mc play` merges PR #4
   and prints Step 11 naming her as the releaser (any allowed person's release
   counts). It never creates a release request or signs for you.
-- It prints the closing line for steps 1 to 11 and `Step 12: open Audit`, which
-  you check in the browser: Audit shows the whole log in words, including
+- It prints the closing line for steps 1 to 11 (PR #4 is described from the
+  merge itself: released and merged, or merged without a release) and
+  `Step 12: open Audit`, which you check in the browser: Audit shows the whole
+  log in words, including
   carol signing the release of `storefront #4`, and Posture shows no problem
   for `acme/storefront`.
 

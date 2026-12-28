@@ -151,7 +151,9 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   creates the `merge-checkers/main` ruleset for exact `refs/heads/main` with
   branch deletion and force pushes blocked, the check pinned to the dev App id
   and an empty bypass list (same shape `mc enforce` emits), so Posture shows no
-  problem for `acme/storefront`. The generalized `internal/demo` world/git helpers support
+  problem for `acme/storefront`; a playground created before the ruleset
+  gained those rules keeps its old ruleset and shows a Posture problem until
+  `mc play --fresh`. The generalized `internal/demo` world/git helpers support
   org/repo/users/owner/roles and per-user REST/git clients (plus `GetPR` for
   the merged state and merge commit sha) while keeping `mc demo` defaults
   (`acme`/`app`/`alice`), flags and golden output unchanged. `cmd/mc` issues
@@ -183,30 +185,40 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   the gate's read API (`GET /v1/people`, then `/v1/keys`, then `/v1/policy`)
   about Carol after each new event and every 5 s, because a key's start time
   and an invite's expiry make no event. It prints one line when Carol's status
-  changes: not on the gate; added with an open invite link; no open link or
-  linked with no active key; a key waiting until `usable_after` (with the
-  time); a key type the release rules refuse (synced passkey not allowed or
-  AAGUID not allowed); a usable key but not on the release list; or ready
-  (linked as `carol`, an active key the release rules accept whose
-  `usable_after` has passed, and her person id in `release.approvers`, matched
-  by person id so alice's key never counts). When ready it waits for the event
-  stream to reach `policy_seq`, saves the policy hash and `carol_ready`, and
-  opens PR #4 (`bob/nightly-deploy`). It waits for PR #4's decision (script:
-  held, `ci-workflow-edits` deny, `first-check` pass), records the decision's
-  policy hash as the held-merge baseline when `ci-workflow-edits` denied it,
-  and prints the decision. It then waits for a passing decision for PR #4:
-  any allowed person's release counts, and while waiting it keeps Carol's
-  status current and prints her status line instead of the wait line when she
-  can no longer release (removed from the list or her key revoked). It reads
-  PR #4 from GitHub first in both later stages, so a stop after the merge is
-  safe. On merge it checks the merge the way PR #1 is checked, except that a
-  merge without a release is accepted only when the decision was approved
-  under a policy hash that differs from `pr4_held_policy_hash`; a merge under
-  that held policy hash or without approval stops loudly. It saves
-  `pr4_merged`, prints Step 11 naming everyone whose key signed the release
-  (matching `credential_id` in `release.recorded` to `/v1/keys`), and prints
-  the closing line for steps 1 to 11 followed by `Step 12: open Audit`; it
-  cannot see Audit, so it never says step 12 is done.
+  changes: not on the gate; added with an open invite link; no open link; a
+  linked person with no active key (with an open invite link, carol opens
+  that link; without one, alice makes a new link); a key waiting until
+  `usable_after` (with the time); a key type the release rules refuse (synced
+  passkey not allowed or AAGUID not allowed); a usable key but not on the
+  release list; or ready (linked as `carol`, an active key the release rules
+  accept whose `usable_after` has passed, and her person id in
+  `release.approvers`, matched by person id so alice's key never counts). When
+  ready it waits for the event stream to reach `policy_seq`, saves the policy
+  hash and `carol_ready`, and opens PR #4 (`bob/nightly-deploy`). It waits for
+  PR #4's decision (script: held, `ci-workflow-edits` deny, `first-check`
+  pass), records the decision's policy hash as the held-merge baseline only
+  when the decision held PR #4 and `ci-workflow-edits` denied it (rules that
+  approve PR #4 despite the deny set no baseline; a baseline an older run
+  saved for an approved decision is dropped on resume), and prints the
+  decision. It then waits for a passing decision for PR #4: any allowed
+  person's release counts, a release counts only with the decision's passing
+  `decision.recorded` (the gate still enforces the quorum), and while waiting
+  it keeps Carol's status current and prints her status line instead of the
+  wait line when she can no longer release (removed from the list or her key
+  revoked), and the wait line again if she becomes ready again. If PR #4
+  already passed when the wait starts, it prints that instead of waiting for
+  Carol. It reads PR #4 from GitHub first in both later stages, so a stop
+  after the merge is safe. On merge it checks the merge the way PR #1 is
+  checked, except that a merge without a release is accepted only when the
+  decision was approved under a policy hash that differs from
+  `pr4_held_policy_hash`; a merge under that held policy hash or without
+  approval stops loudly. It saves `pr4_merged`, prints Step 11 naming everyone
+  whose key signed the release (matching `credential_id` in
+  `release.recorded` to `/v1/keys`), and prints the closing line for steps 1
+  to 11 followed by `Step 12: open Audit`; it cannot see Audit, so it never
+  says step 12 is done. The closing line describes merged PR #4 from the
+  merge fact (`released and merged` or `merged without a release`), as it
+  does PR #1, because the gate never judges a merged PR again.
 - **PRs, merges and release:** after `starter_signed` bob pushes and opens PR
   #1 (`bob/ci-cache`) and PR #2 (`bob/readme-setup`) with the storefront head
   and content; `mc play` waits for both decisions (`ci-workflow-edits` deny /
@@ -236,11 +248,13 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   in `pr4_settled`, with `pr4` / `pr4_head` / `pr4_decision_id` /
   `pr4_held_policy_hash` / `pr4_merge_sha` in state; the PR #1 baseline stays
   `starter_hash`.
-  Outcome and completion lines, live and on resume, describe the gate's current
-  decision for each PR (with `release.recorded` as the release fact), so a
+  Outcome and completion lines, live and on resume, describe open PRs by the
+  gate's current decision (with `release.recorded` as the release fact), so a
   later rule change that re-judges a PR or a policy rollback cannot state an
-  old result as current; a PR being judged again is described as waiting for a
-  new decision.
+  old result as current; an open PR being judged again is described as waiting
+  for a new decision. Merged PR #1 and PR #4 are described from their merge
+  (`released and merged` or `merged without a release`), since the gate never
+  judges a merged PR again.
 - **AI review check and PR #3:** `play.BuildAICheckPolicy` clones the current
   verified policy and changes only the checks (appends `first-check`, a
   required weight-1 LLM check using the production prompt on the loopback fake
@@ -318,7 +332,7 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   model or database ports), the one-time invite URL shown once, personas
   (alice = gate admin/releaser; bob = ghfake author; carol = second GitHub
   user, added in People and allowed to release PR #4 in steps 10 and 11), next
-  steps for demo steps 1 to 12 in the browser, the fake-model note (default
+  steps for demo steps 1 to 12 (merges show in the terminal), the fake-model note (default
   pass that "passes everything except the login PR"), stop/reset commands and
   a pointer to the README's DevTools virtual-authenticator settings; it does
   not launch a browser. Full next steps
@@ -356,9 +370,14 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   waiting for a person, a clear message when the repo was removed from the
   rules, read-token expiry distinct from a rejected propose token, Carol's
   status rows from the read API including alice's key not counting and a
-  waiting key becoming usable, resume at each new stage, PR #4's rules
-  rollback, merge without a release baseline and two-person release, Alice
-  releasing PR #4, and an early or slow-stream PR #4 release),
+  waiting key becoming usable (including a revoked key with an open new
+  link), resume at each new stage (and the steps 1 to 9 line at
+  `pr3_settled`), PR #4's rules rollback, merge without a release baseline
+  and two-person release, approval despite a deny both live and from an old
+  state file, one signature without a passing decision not counting as a
+  release, Alice releasing PR #4, an early or slow-stream PR #4 release, PR
+  #4's closing phrase after a later rule change live and on resume, and the
+  wait line after Carol is removed and allowed again),
   `internal/api/httpapi`
   shutdown tests (open streams end at once and in-progress requests finish),
   `internal/models/fakemodel/s275_test.go` (the `match` option),

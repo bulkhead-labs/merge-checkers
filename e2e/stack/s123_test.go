@@ -969,6 +969,7 @@ func TestS_123_3_PlayJourneyAndLifecycle(t *testing.T) {
 		"Step 10 complete: carol can release",
 		"Step 11 complete: PR #4 was released by carol and merged",
 		"Demo steps 1 to 11 are complete:",
+		"PR #4 was released and merged",
 		"Step 12: open Audit",
 	} {
 		if !strings.Contains(stdout2, want) {
@@ -1050,6 +1051,19 @@ func TestS_123_3_PlayJourneyAndLifecycle(t *testing.T) {
 	}
 	if !strings.Contains(resumedStdout, "Playground status: stack already seeded") {
 		t.Errorf("resumed run did not print concise status:\n%s", scrubS123(resumed, resumed.out.snapshot()))
+	}
+	closing := ""
+	for _, line := range strings.Split(resumedStdout, "\n") {
+		if strings.HasPrefix(line, "Demo steps 1 to 11 are complete:") {
+			closing = line
+			break
+		}
+	}
+	if !strings.Contains(closing, "PR #4 was released and merged") {
+		t.Errorf("resumed closing line = %q, want PR #4 released and merged:\n%s", closing, scrubS123(resumed, resumed.out.snapshot()))
+	}
+	if i := strings.Index(closing, "PR #4 "); i >= 0 && strings.Contains(closing[i:], "waiting for a new decision") {
+		t.Errorf("resumed closing line = %q, describes merged PR #4 as waiting", closing)
 	}
 	if strings.Contains(resumedStdout, "Next steps:") || strings.Contains(resumedStdout, "Open the App URL") {
 		t.Errorf("resumed run printed the fresh next steps block")

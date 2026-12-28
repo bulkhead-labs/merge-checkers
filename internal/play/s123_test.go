@@ -172,7 +172,8 @@ func TestS_123_2_OutputAndRedaction(t *testing.T) {
 	for _, want := range []string{
 		appOrigin,
 		"alice", "bob", "ghfake",
-		"Next steps (steps 1 to 12 in your browser):",
+		"Next steps (steps 1 to 12; merges show in this terminal):",
+		"GitHub refusing and accepting merges shows in this terminal",
 		"setup link", "confirm the organization acme",
 		"Setup", "storefront", "starter rules",
 		"PR #1", "PR #2", "PR #3", "PR #4",

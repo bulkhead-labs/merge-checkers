@@ -447,6 +447,24 @@ func TestS_321_1_CarolStatusRows(t *testing.T) {
 		}
 	})
 
+	t.Run("revoked key with an open new link offers the link", func(t *testing.T) {
+		c := newCarolTest(t, testCtx(t))
+		c.log.policy(pr4Policy(unitAlice, unitCarol))
+		c.log.personAdded(unitCarol, []string{"member"})
+		c.log.personLinked(unitCarol, SecondReviewerLogin)
+		c.log.credentialEnrolled(testCredCarol, unitCarol, "aaguid-carol", false, time.Now().Add(-time.Hour))
+		c.log.credentialRevoked(testCredCarol)
+		c.app.setOpenInvite(unitCarol, time.Now().Add(15*time.Minute))
+		c.sync()
+		st := c.status()
+		if st.ready || st.key != carolStatusNoActiveKeyLinkOpen {
+			t.Fatalf("status = %+v, want no active key with an open link", st)
+		}
+		if !strings.Contains(st.line, "second browser profile") || strings.Contains(st.line, "alice makes a new invite link") {
+			t.Fatalf("line = %q, want carol to open the existing link", st.line)
+		}
+	})
+
 	t.Run("key waiting", func(t *testing.T) {
 		c := newCarolTest(t, testCtx(t))
 		c.log.policy(pr4Policy(unitAlice, unitCarol))
@@ -1086,6 +1104,32 @@ func TestS_321_4_PR4RulesChanges(t *testing.T) {
 			t.Errorf("state advanced while carol could not release: %+v", e.state)
 		}
 	})
+
+	t.Run("carol allowed again after removal prints the wait line", func(t *testing.T) {
+		ctx := testCtx(t)
+		policyA := pr4Policy(unitAlice, unitCarol)
+		policyC := pr4Policy(unitAlice)
+		idA := strings.Repeat("a", 64)
+		e := newS321Env(t, ctx, StagePR4Settled, 4, policyA)
+		e.setupHeldPR4(ctx, policyA, idA)
+		runCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		done := e.start(runCtx)
+		e.app.waitPRReads(t, 1)
+		e.setPolicy(policyC)
+		waitOutput(t, e.out, done, "not on the release list")
+		before := strings.Count(e.out.String(), "Waiting for carol to release PR #4 in the browser")
+		e.setPolicy(policyA)
+		waitForCondition(t, "the wait line after carol is allowed again", func() bool {
+			wantRunning(t, e.out, done)
+			return strings.Count(e.out.String(), "Waiting for carol to release PR #4 in the browser") > before
+		})
+		wantRunning(t, e.out, done)
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("runStage = %v, want canceled while waiting", err)
+		}
+	})
 }
 
 // PR #4 released before mc play expects it, and while it looks up the check
@@ -1113,6 +1157,12 @@ func TestS_321_5_PR4ReleasedEarly(t *testing.T) {
 			t.Fatalf("stageReleaseAndMergePR4: %v\n%s", err, e.out.String())
 		}
 		e.wantPR4Merged(nil, "Step 11 complete: PR #4 was released by carol and merged")
+		if strings.Contains(e.out.String(), "Waiting for carol to release PR #4") {
+			t.Errorf("printed the waiting line although PR #4 already passed:\n%s", e.out.String())
+		}
+		if !strings.Contains(e.out.String(), "PR #4 already passed; merging it now.") {
+			t.Errorf("output missing the already-passed line:\n%s", e.out.String())
+		}
 	})
 
 	t.Run("released while mc play looks up the check run is followed", func(t *testing.T) {
@@ -1160,7 +1210,7 @@ func TestS_321_6_MergeRefusedAfterPR4Release(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := e.start(runCtx)
-	waitOutput(t, e.out, done, "GitHub refused to merge PR #4 again (HTTP 405)")
+	waitOutput(t, e.out, done, "GitHub refused to merge PR #4 (HTTP 405)")
 	// A second refusal for the same decision prints nothing new.
 	e.setPolicy(policy)
 	waitForCondition(t, "a second merge attempt", func() bool {
@@ -1178,8 +1228,11 @@ func TestS_321_6_MergeRefusedAfterPR4Release(t *testing.T) {
 		t.Fatalf("runStage: %v\n%s", err, e.out.String())
 	}
 	e.wantPR4Merged(nil, "Step 11 complete: PR #4 was released by carol and merged")
-	if got := strings.Count(e.out.String(), "GitHub refused to merge PR #4 again (HTTP 405)"); got != 1 {
+	if got := strings.Count(e.out.String(), "GitHub refused to merge PR #4 (HTTP 405)"); got != 1 {
 		t.Errorf("405 refusal lines = %d, want 1\n%s", got, e.out.String())
+	}
+	if strings.Contains(e.out.String(), "refused to merge PR #4 again") {
+		t.Errorf("first refusal was called again:\n%s", e.out.String())
 	}
 }
 
@@ -1248,18 +1301,18 @@ func TestS_321_7_StreamLagNeverHidesPR4Release(t *testing.T) {
 		e.wantPR4Merged(nil, "Step 11 complete: PR #4 was released by carol and merged")
 	})
 
-	t.Run("completion phrase names a release the stream has not delivered yet", func(t *testing.T) {
+	t.Run("closing line names a release the stream has not delivered yet", func(t *testing.T) {
 		ctx := testCtx(t)
 		e := newS321Env(t, ctx, StagePR4Merged, 4, policy)
 		e.setupHeldPR4(ctx, policy, id)
 		e.lagStream()
 		e.pass(ctx, id, testCredCarol, true)
-		got, err := e.r.prPhrase(ctx, 4, true)
+		got, err := e.r.closingLine(ctx, true)
 		if err != nil {
-			t.Fatalf("prPhrase: %v", err)
+			t.Fatalf("closingLine: %v", err)
 		}
-		if got != "PR #4 is released by a person" {
-			t.Errorf("prPhrase = %q, want the release once the stream catches up", got)
+		if !strings.Contains(got, "PR #4 was released and merged") {
+			t.Errorf("closingLine = %q, want the release once the stream catches up", got)
 		}
 	})
 
@@ -1278,6 +1331,310 @@ func TestS_321_7_StreamLagNeverHidesPR4Release(t *testing.T) {
 			t.Errorf("state advanced on a merge without release: %+v", e.state)
 		}
 	})
+}
+
+func pr4ApproveDespiteDenyPolicy(approvers ...string) engine.Policy {
+	p := pr4Policy(approvers...)
+	th := p.Thresholds[engine.ClassPrivileged]
+	th.Hold, th.Pass = 2, 1
+	p.Thresholds[engine.ClassPrivileged] = th
+	return p
+}
+
+// closingLineText returns the closing line text from out, or "" if absent.
+func closingLineText(out string) string {
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "Demo steps 1 to 11 are complete:") {
+			return line
+		}
+	}
+	return ""
+}
+
+func pr4Segment(line string) string {
+	i := strings.Index(line, "PR #4 ")
+	if i < 0 {
+		return ""
+	}
+	return line[i:]
+}
+
+// S-260-4/S-260-3: after PR #4 is merged and the rules change again, the
+// closing line still describes PR #4 from the merge fact, live and on resume,
+// with or without a release.
+func TestS_321_9_ClosingLineNamesMergedPR4AfterRuleChange(t *testing.T) {
+	t.Run("live: released then rules change", func(t *testing.T) {
+		ctx := testCtx(t)
+		policy := pr4Policy(unitAlice, unitCarol)
+		id := strings.Repeat("g", 64)
+		e := newS321Env(t, ctx, StagePR4Settled, 4, policy)
+		e.setupHeldPR4(ctx, policy, id)
+		e.pass(ctx, id, testCredCarol, true)
+		e.sync()
+		if err := e.r.runStage(ctx, StagePR4Settled); err != nil {
+			t.Fatalf("runStage: %v\n%s", err, e.out.String())
+		}
+		changed := pr4Policy(unitAlice, unitCarol)
+		changed.Release.RequestTTLSeconds = 7200
+		e.setPolicy(changed)
+		e.sync()
+		got, err := e.r.closingLine(ctx, true)
+		if err != nil {
+			t.Fatalf("closingLine: %v", err)
+		}
+		seg := pr4Segment(got)
+		if !strings.HasPrefix(seg, "PR #4 was released and merged") {
+			t.Errorf("closing line PR #4 = %q, want released and merged", seg)
+		}
+		if strings.Contains(seg, "waiting for a new decision") || strings.Contains(seg, "released by a person") {
+			t.Errorf("closing line PR #4 = %q, describes a merged PR by its superseded decision", seg)
+		}
+	})
+
+	t.Run("resume: released then rules change", func(t *testing.T) {
+		policy := pr4Policy(unitAlice, unitCarol)
+		changed := pr4Policy(unitAlice, unitCarol)
+		changed.Release.RequestTTLSeconds = 7200
+		hash := engine.HashPolicy(policy)
+		id := strings.Repeat("9", 64)
+		head4, base := strings.Repeat("4", 40), strings.Repeat("d", 40)
+		evs := []apigen.EventRecord{testPolicyVersion(1, policy)}
+		d, next := testDecisionEvents(2, 4, head4, base, hash, id, "held", false, "failure",
+			map[string]string{"ci-workflow-edits": "deny", "first-check": "pass"})
+		evs = append(evs, d...)
+		seq := next
+		evs = append(evs,
+			apigen.EventRecord{Seq: seq, Type: "release.recorded", Subject: id, Payload: map[string]any{"action": map[string]any{
+				"action": "release", "org": Org, "repo": Repo, "pr": float64(4),
+				"head": head4, "base": base, "decision": id,
+			}}},
+			apigen.EventRecord{Seq: seq + 1, Type: "decision.recorded", Subject: id, Payload: map[string]any{"decision_id": id, "outcome": "held", "passes": true}},
+			apigen.EventRecord{Seq: seq + 2, Type: "signer.settled", Subject: id, Payload: map[string]any{"decision_id": id, "conclusion": "success"}},
+		)
+		seq += 3
+		evs = append(evs, testPolicyVersion(seq, changed))
+		app := newRunTestApp(t, evs)
+		dir := t.TempDir()
+		if err := SaveState(dir, &State{
+			V: StateVersion, Stage: StagePR4Merged, Org: Org, Repo: Repo, WorldReady: true,
+			BaseSHA: base, RulesetID: 1,
+			PR1: 1, PR2: 2, PR3: 3,
+			PR4: 4, PR4Head: head4, PR4DecisionID: id, PR4MergeSHA: strings.Repeat("e", 40),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		out := runPlayThroughTail(t, app, dir)
+		line := closingLineText(out)
+		seg := pr4Segment(line)
+		if !strings.HasPrefix(seg, "PR #4 was released and merged") {
+			t.Errorf("closing line = %q, want PR #4 released and merged", line)
+		}
+		if strings.Contains(seg, "waiting for a new decision") || strings.Contains(seg, "released by a person") {
+			t.Errorf("closing line = %q, describes merged PR #4 by its superseded decision", line)
+		}
+	})
+
+	t.Run("resume: merged without a release then rules change", func(t *testing.T) {
+		policy := pr4Policy(unitAlice, unitCarol)
+		approving := pr4ApproveDespiteDenyPolicy(unitAlice, unitCarol)
+		changed := pr4Policy(unitAlice, unitCarol)
+		changed.Release.RequestTTLSeconds = 9000
+		hashP, hashQ := engine.HashPolicy(policy), engine.HashPolicy(approving)
+		if hashP == hashQ {
+			t.Fatal("policy hashes are equal")
+		}
+		idHeld, idApproved := strings.Repeat("7", 64), strings.Repeat("8", 64)
+		head4, base := strings.Repeat("4", 40), strings.Repeat("d", 40)
+		evs := []apigen.EventRecord{testPolicyVersion(1, policy)}
+		d1, next := testDecisionEvents(2, 4, head4, base, hashP, idHeld, "held", false, "failure",
+			map[string]string{"ci-workflow-edits": "deny", "first-check": "pass"})
+		evs = append(evs, d1...)
+		seq := next
+		evs = append(evs, testPolicyVersion(seq, approving))
+		seq++
+		d2, next := testDecisionEvents(seq, 4, head4, base, hashQ, idApproved, "approved", true, "success",
+			map[string]string{"ci-workflow-edits": "deny", "first-check": "pass"})
+		evs = append(evs, d2...)
+		seq = next
+		evs = append(evs, testPolicyVersion(seq, changed))
+		app := newRunTestApp(t, evs)
+		dir := t.TempDir()
+		if err := SaveState(dir, &State{
+			V: StateVersion, Stage: StagePR4Merged, Org: Org, Repo: Repo, WorldReady: true,
+			BaseSHA: base, RulesetID: 1,
+			PR1: 1, PR2: 2, PR3: 3,
+			PR4: 4, PR4Head: head4, PR4DecisionID: idApproved, PR4MergeSHA: strings.Repeat("e", 40),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		out := runPlayThroughTail(t, app, dir)
+		line := closingLineText(out)
+		seg := pr4Segment(line)
+		if !strings.HasPrefix(seg, "PR #4 was merged without a release") {
+			t.Errorf("closing line = %q, want PR #4 merged without a release", line)
+		}
+		if strings.Contains(seg, "waiting for a new decision") {
+			t.Errorf("closing line = %q, describes merged PR #4 as waiting", line)
+		}
+	})
+}
+
+// S-260-4/S-260-3: rules that approve PR #4 despite a ci-workflow-edits deny
+// did not hold it, so no held-policy baseline is saved and the merge without
+// a release succeeds, live and from a state file an older run saved.
+func TestS_321_10_PR4ApprovedDespiteDeny(t *testing.T) {
+	t.Run("live: approved despite deny saves no baseline and merges without a release", func(t *testing.T) {
+		ctx := testCtx(t)
+		policy := pr4ApproveDespiteDenyPolicy(unitAlice, unitCarol)
+		id := strings.Repeat("h", 64)
+		e := newS321Env(t, ctx, StagePR4Opened, 4, policy)
+		e.judge(ctx, policy, id, "approved", true, map[string]string{"ci-workflow-edits": "deny", "first-check": "pass"})
+		e.sync()
+		if err := e.r.runStage(ctx, StagePR4Opened); err != nil {
+			t.Fatalf("stageAwaitPR4: %v\n%s", err, e.out.String())
+		}
+		if e.state.Stage != StagePR4Settled || e.state.PR4DecisionID != id {
+			t.Fatalf("state = %+v, want pr4_settled with decision %s", e.state, id)
+		}
+		if e.state.PR4HeldPolicyHash != "" {
+			t.Fatalf("saved held baseline %q for an approved decision", e.state.PR4HeldPolicyHash)
+		}
+		if err := e.r.runStage(ctx, StagePR4Settled); err != nil {
+			t.Fatalf("stageReleaseAndMergePR4: %v\n%s", err, e.out.String())
+		}
+		e.wantPR4Merged(nil,
+			"PR #4 passed under the current policy; GitHub accepted the merge (HTTP 200) without a release.",
+			"Step 11 complete: PR #4 was merged without a release")
+	})
+
+	t.Run("resume: old saved baseline for an approved decision is dropped", func(t *testing.T) {
+		ctx := testCtx(t)
+		policy := pr4ApproveDespiteDenyPolicy(unitAlice, unitCarol)
+		hash := engine.HashPolicy(policy)
+		id := strings.Repeat("i", 64)
+		e := newS321Env(t, ctx, StagePR4Settled, 4, policy)
+		e.judge(ctx, policy, id, "approved", true, map[string]string{"ci-workflow-edits": "deny", "first-check": "pass"})
+		e.state.PR4DecisionID = id
+		e.state.PR4HeldPolicyHash = hash // as the old build saved it
+		e.sync()
+		if err := e.r.runStage(ctx, StagePR4Settled); err != nil {
+			t.Fatalf("stageReleaseAndMergePR4: %v\n%s", err, e.out.String())
+		}
+		e.wantPR4Merged(nil, "Step 11 complete: PR #4 was merged without a release")
+		if e.state.PR4HeldPolicyHash != "" {
+			t.Errorf("state kept the bogus baseline %q", e.state.PR4HeldPolicyHash)
+		}
+	})
+
+	t.Run("a held decision still saves the baseline", func(t *testing.T) {
+		ctx := testCtx(t)
+		policy := pr4Policy(unitAlice, unitCarol)
+		hash := engine.HashPolicy(policy)
+		id := strings.Repeat("j", 64)
+		e := newS321Env(t, ctx, StagePR4Opened, 4, policy)
+		e.judge(ctx, policy, id, "held", false, map[string]string{"ci-workflow-edits": "deny", "first-check": "pass"})
+		e.sync()
+		if err := e.r.runStage(ctx, StagePR4Opened); err != nil {
+			t.Fatalf("stageAwaitPR4: %v\n%s", err, e.out.String())
+		}
+		if e.state.Stage != StagePR4Settled || e.state.PR4HeldPolicyHash != hash {
+			t.Errorf("state = %+v, want pr4_settled with held baseline %s", e.state, hash)
+		}
+	})
+
+	t.Run("a held decision released early still keeps the baseline", func(t *testing.T) {
+		ctx := testCtx(t)
+		policy := pr4Policy(unitAlice, unitCarol)
+		hash := engine.HashPolicy(policy)
+		id := strings.Repeat("m", 64)
+		e := newS321Env(t, ctx, StagePR4Opened, 4, policy)
+		e.judge(ctx, policy, id, "held", false, map[string]string{"ci-workflow-edits": "deny", "first-check": "pass"})
+		e.pass(ctx, id, testCredCarol, true)
+		e.sync()
+		if err := e.r.runStage(ctx, StagePR4Opened); err != nil {
+			t.Fatalf("stageAwaitPR4: %v\n%s", err, e.out.String())
+		}
+		if e.state.Stage != StagePR4Settled || e.state.PR4HeldPolicyHash != hash {
+			t.Errorf("state = %+v, want pr4_settled with held baseline %s for an early release", e.state, hash)
+		}
+	})
+}
+
+// S-260-4: one release.recorded signature with a success check run but no
+// passing decision.recorded is not a release.
+func TestS_321_11_OneSignatureIsNotARelease(t *testing.T) {
+	ctx := testCtx(t)
+	policy := pr4Policy(unitAlice, unitCarol)
+	hash := engine.HashPolicy(policy)
+	id := strings.Repeat("k", 64)
+	e := newS321Env(t, ctx, StagePR4Settled, 4, policy)
+	e.setupHeldPR4(ctx, policy, id)
+	e.release(testCredCarol, id)
+	e.w.postCheckRun(ctx, e.state.PR4Head, "success", id)
+	e.sync()
+	released, _, err := e.r.mergeReleased(ctx, 4, e.state.PR4Head, hash)
+	if err == nil || released {
+		t.Fatalf("mergeReleased under the held policy = %v, %v; want an error, the decision never passed", released, err)
+	}
+	if !strings.Contains(err.Error(), "no release.recorded event appeared") || !strings.Contains(err.Error(), "rules never changed from the policy that held PR #4") {
+		t.Errorf("error = %v, want the held-policy no-release failure", err)
+	}
+	released, _, err = e.r.mergeReleased(ctx, 4, e.state.PR4Head, "")
+	if err == nil || released {
+		t.Fatalf("mergeReleased without a baseline = %v, %v; want an error, the gate did not approve it", released, err)
+	}
+	if !strings.Contains(err.Error(), "the gate did not approve it") {
+		t.Errorf("error = %v, want the not-approved failure", err)
+	}
+}
+
+// S-260-3: a resume at pr3_settled still prints the steps 1 to 9 line from
+// the gate's current decisions.
+func TestS_321_12_Steps9ResumeLine(t *testing.T) {
+	starter := starterUnitPolicy()
+	aiPolicy := testAIPolicy(starter)
+	starterHash, aiHash := engine.HashPolicy(starter), engine.HashPolicy(aiPolicy)
+	head1, head2, head3 := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
+	base := strings.Repeat("d", 40)
+	id1, id2, id3, id4 := strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Repeat("3", 64), strings.Repeat("4", 64)
+	evs := []apigen.EventRecord{testPolicyVersion(1, starter)}
+	seq := int64(2)
+	evs = append(evs, apigen.EventRecord{Seq: seq, Type: "release.recorded", Subject: id1, Payload: map[string]any{"action": map[string]any{
+		"action": "release", "org": Org, "repo": Repo, "pr": float64(1),
+		"head": head1, "base": base, "decision": id1,
+	}}})
+	seq++
+	d2, next := testDecisionEvents(seq, 2, head2, base, starterHash, id2, "approved", true, "success",
+		map[string]string{"ci-workflow-edits": "pass"})
+	evs = append(evs, d2...)
+	seq = next
+	evs = append(evs, testPolicyVersion(seq, aiPolicy))
+	seq++
+	d3, next := testDecisionEvents(seq, 3, head3, base, aiHash, id3, "held", false, "failure",
+		map[string]string{"ci-workflow-edits": "pass", "first-check": "deny"})
+	evs = append(evs, d3...)
+	seq = next
+	evs = append(evs, testPolicyVersion(seq, starter))
+	seq++
+	d4, _ := testDecisionEvents(seq, 3, head3, base, starterHash, id4, "approved", true, "success",
+		map[string]string{"ci-workflow-edits": "pass"})
+	evs = append(evs, d4...)
+	app := newRunTestApp(t, evs)
+	dir := t.TempDir()
+	if err := SaveState(dir, &State{
+		V: StateVersion, Stage: StagePR3Settled, Org: Org, Repo: Repo, WorldReady: true,
+		BaseSHA: base, RulesetID: 1,
+		PolicyHash: aiHash, StarterHash: starterHash,
+		PR1: 1, PR1Head: head1, PR1DecisionID: id1, PR1MergeSHA: strings.Repeat("e", 40),
+		PR2: 2, PR2Head: head2, PR2DecisionID: id2,
+		PR3: 3, PR3Head: head3, PR3DecisionID: id3,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out := runPlayUntil(t, app, dir, "Demo steps 1 to 9 are complete: PR #1 was released and merged; PR #2 was approved; PR #3 was approved.")
+	if strings.Contains(out, "held by first-check") {
+		t.Errorf("steps 1 to 9 line described PR #3 with its superseded decision:\n%s", out)
+	}
 }
 
 // Alice releases PR #4: the Step 11 line names alice.

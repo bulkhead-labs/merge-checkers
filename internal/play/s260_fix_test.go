@@ -549,7 +549,7 @@ func TestS_260_14_OutcomeLinesFollowEvents(t *testing.T) {
 				t.Errorf("output missing %q:\n%s", want, out.String())
 			}
 		}
-		if strings.Contains(out.String(), "released and merged") {
+		if strings.Contains(out.String(), "PR #1 was released") || strings.Contains(out.String(), "PR #1 is released") {
 			t.Errorf("output claimed PR #1 was released:\n%s", out.String())
 		}
 	})
@@ -582,7 +582,7 @@ func TestS_260_14_OutcomeLinesFollowEvents(t *testing.T) {
 		if !strings.Contains(out.String(), "Step 7 complete: PR #1 is merged without a release; main is now ") {
 			t.Errorf("output missing unreleased merge line:\n%s", out.String())
 		}
-		if strings.Contains(out.String(), "released and merged") {
+		if strings.Contains(out.String(), "PR #1 was released") || strings.Contains(out.String(), "PR #1 is released") {
 			t.Errorf("output claimed PR #1 was released:\n%s", out.String())
 		}
 	})
@@ -637,10 +637,9 @@ func TestS_260_14_OutcomeLinesFollowEvents(t *testing.T) {
 			"PR #1 was merged without a release",
 			"PR #2 is approved",
 			"PR #3 was released by a person",
-			"PR #4 is released by a person",
+			"PR #4 was released and merged",
 			"PR #2 was approved",
 			"PR #3 was released by a person",
-			"PR #4 was released by a person",
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("output missing %q:\n%s", want, out)
@@ -649,7 +648,7 @@ func TestS_260_14_OutcomeLinesFollowEvents(t *testing.T) {
 		if strings.Contains(out, "held by first-check") {
 			t.Errorf("output claimed PR #3 is held by first-check after it was released:\n%s", out)
 		}
-		if strings.Contains(out, "released and merged") {
+		if strings.Contains(out, "PR #1 was released") || strings.Contains(out, "PR #1 is released") {
 			t.Errorf("output claimed PR #1 was released:\n%s", out)
 		}
 		if strings.Count(out, "event: ") != 1 {
@@ -818,12 +817,14 @@ func TestS_260_18_CompletionLinesUseTheCurrentDecision(t *testing.T) {
 		"PR #2 was approved",
 		"PR #3 is approved",
 		"PR #3 was approved",
-		"PR #4 is approved",
-		"PR #4 was approved",
+		"PR #4 was merged without a release",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "PR #4 is approved") || strings.Contains(out, "PR #4 was approved") {
+		t.Errorf("output described merged PR #4 by its decision:\n%s", out)
 	}
 	if strings.Contains(out, "held by first-check") {
 		t.Errorf("output still described PR #3 with its superseded decision:\n%s", out)
