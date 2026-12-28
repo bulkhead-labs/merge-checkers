@@ -8,11 +8,16 @@ import { getBootstrapInvite } from "./control";
 import { appOrigin, type M2Human } from "./ui";
 
 /** A new gate to signed starter rules, with "No wait" and one person to release. */
-export async function setUpGate(human: M2Human, login: string): Promise<void> {
+export async function setUpGate(
+  human: M2Human,
+  login: string,
+  options: { inviteURL?: string; repo?: string } = {},
+): Promise<void> {
   const page = human.page;
-  const boot = await getBootstrapInvite();
+  const inviteURL = options.inviteURL ?? (await getBootstrapInvite()).invite_url;
+  const repo = options.repo ?? "app";
   try {
-    await page.goto(boot.invite_url, { waitUntil: "domcontentloaded" });
+    await page.goto(inviteURL, { waitUntil: "domcontentloaded" });
   } catch {
     throw new Error("setup page failed to load");
   }
@@ -23,7 +28,7 @@ export async function setUpGate(human: M2Human, login: string): Promise<void> {
   await expect(page.getByTestId("enroll-success")).toBeVisible({ timeout: 15_000 });
   await page.getByTestId("enroll-sign-in-link").click();
   await expect(page.getByTestId("setup")).toBeVisible({ timeout: 15_000 });
-  await page.getByTestId("setup-repo-input").fill("app");
+  await page.getByTestId("setup-repo-input").fill(repo);
   await page.getByTestId("setup-repo-check-button").click();
   await expect(page.getByTestId("setup-continue-button")).toBeEnabled({ timeout: 15_000 });
   await page.getByTestId("setup-continue-button").click();

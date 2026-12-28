@@ -246,11 +246,11 @@ export function expireInvite(login: string): Promise<{ ok: boolean }> {
   return control<{ ok: boolean }>("/expire-invite", { github_login: login });
 }
 
-// waitPlayField long-polls the mc play scenario controller for a URL or ready
-// marker. The controller requires the same per-run bearer token as the M2
-// routes and returns the value once mc play has printed it.
+// waitPlayField long-polls the mc play scenario controller for a value mc
+// play printed. The controller requires the same per-run bearer token as the
+// M2 routes and returns the value once mc play has printed it.
 export async function waitPlayField(
-  field: "invite_url" | "proposal_url" | "release_url" | "done",
+  field: "invite_url",
   timeoutMs = 120_000,
 ): Promise<string> {
   const url = `${controlBase()}/wait?field=${encodeURIComponent(field)}&timeout_ms=${timeoutMs}`;
@@ -271,6 +271,41 @@ export async function waitPlayField(
     throw new Error(`control wait ${field} returned no value`);
   }
   return body.value;
+}
+
+export type PlayStage =
+  | "world"
+  | "starter_signed"
+  | "pr1_opened"
+  | "pr2_opened"
+  | "prs_settled"
+  | "merge_refused"
+  | "pr1_merged"
+  | "ai_proposed"
+  | "ai_applied"
+  | "pr3_opened"
+  | "pr3_settled";
+
+// waitPlayStage waits until mc play's saved play-state.json has reached stage
+// or a later one. It polls the scenario controller, which reads the state
+// file, with the same per-run bearer token.
+export async function waitPlayStage(
+  stage: PlayStage,
+  timeoutMs = 120_000,
+): Promise<void> {
+  const url = `${controlBase()}/wait?field=stage&stage=${encodeURIComponent(stage)}&timeout_ms=${timeoutMs}`;
+  let resp: Response;
+  try {
+    resp = await fetch(url, {
+      headers: { Authorization: `Bearer ${controlToken()}` },
+      signal: AbortSignal.timeout(timeoutMs + 10_000),
+    });
+  } catch {
+    throw new Error(`control wait stage ${stage} request failed`);
+  }
+  if (!resp.ok) {
+    throw new Error(`control wait stage ${stage} failed (${resp.status})`);
+  }
 }
 
 // restartPlay asks the Go e2e harness to stop and resume mc play on the same

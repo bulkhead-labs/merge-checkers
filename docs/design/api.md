@@ -58,7 +58,9 @@ The API is the product: the UI, the CLI and the MCP server should all be its cli
   event-log trigger is untouched; every poll re-checks the token; expiry or
   revocation ends the stream with a terminal `event: error` (`unauthenticated`),
   and a row failing chain verification ends it with `chain_invalid` and is
-  never sent; at most 64 concurrent streams. Bearer tokens are `mct_` plus
+  never sent; at most 64 concurrent streams; server shutdown closes every open
+  stream at once so it does not wait for them while requests in progress still
+  finish. Bearer tokens are `mct_` plus
   base64url of 32 random bytes, strict-parsed before lookup, stored only as
   SHA-256 in `api_tokens`, scoped `read` or `propose` (propose includes read;
   no token can release, approve, enroll or change settings), and bound to one

@@ -189,22 +189,26 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   runs the real devstack roles, Postgres, ghfake and dev fake model under
   `.mc/<name>/`, seeds the `acme/storefront` ghfake world with alice (owner),
   bob (write) and carol (write), the required ruleset and a one-time bootstrap
-  invite, then waits for a human to enroll with real WebAuthn and approve a
-  setup policy proposal (`ci-workflow-edits` + `first-check` on the loopback
-  fake model with the production prompt and a scripted default pass plus a
-  match that denies PR #3), pushes PR #1 (workflow edit, held), PR #2 (docs
-  edit, approved, left open) and PR #3 (speed up login, held by `first-check`
-  with a finding) as bob, tries to merge PR #1 while held (GitHub refuses),
-  creates the release request for the held decision for the human to sign,
-  then merges PR #1 after release and rechecks the open PRs (PR #4's contents
-  wait for #260). It prints an `ssh -N -L` forward command for another
-  computer on every start. Tokens and the invite URL stay in memory only;
-  state is non-secret `.mc/<name>/play-state.json` (0600, version 2); an old
-  playground needs `--fresh`; Ctrl-C/`mc dev stop` keeps state and resumes,
-  `--fresh` requires a stopped stack and resets, `--no-seed` starts only the
-  stack and invite. No Docker, no real GitHub, no bypass or seeded credentials;
-  `make check` stays Docker-free and browser-free; README "Try it: `mc play`"
-  covers the normal browser vs Chromium virtual authenticator settings.
+  invite, then follows the person instead of leading: demo steps 1 to 4 happen
+  in the real UI (create the org, enroll with real WebAuthn, connect
+  `storefront` on Setup and sign the starter rules), and `mc play` posts
+  nothing until the starter rules are signed. It then pushes PR #1 (workflow
+  edit, held) and PR #2 (docs edit, approved, left open) as bob, tries to merge
+  PR #1 while held (GitHub refuses), waits for the person to release PR #1 in
+  Holds, merges it after the signed release, proposes adding the AI review
+  check (`first-check` on the loopback fake model with the production prompt
+  and a scripted default pass plus a match that denies PR #3), waits for that
+  change to be signed, then pushes PR #3 (speed up login, held by `first-check`
+  with a finding) and prints the finding; it creates no release request. Steps
+  10 to 12 (Carol, PR #4 and Audit) wait for #321. It prints an `ssh -N -L`
+  forward command for another computer on every start. Tokens and the invite
+  URL stay in memory only; state is non-secret `.mc/<name>/play-state.json`
+  (0600, version 3); an old playground needs `--fresh`; Ctrl-C/`mc dev stop`
+  keeps state and resumes, `--fresh` requires a stopped stack and resets,
+  `--no-seed` starts only the stack and invite. No Docker, no real GitHub, no
+  bypass or seeded credentials; `make check` stays Docker-free and
+  browser-free; README "Try it: `mc play`" covers the normal browser vs
+  Chromium virtual authenticator settings.
 - `mc demo [--keep] [--name NAME]` runs the M1 walkthrough from a Linux
   checkout (Go and system `git` 2.40+) against ghfake in `.mc/<name>/`
   (default `demo`), narrating a held workflow PR and a clean merged PR and

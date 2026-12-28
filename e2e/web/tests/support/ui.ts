@@ -372,7 +372,13 @@ export async function approveProposal(
   }
 }
 
-export async function openHeldPR(human: M2Human, pr: PRInfo): Promise<void> {
+export async function openHeldPR(
+  human: M2Human,
+  pr: PRInfo,
+  options: { org?: string; repo?: string } = {},
+): Promise<void> {
+  const org = options.org ?? "local";
+  const repo = options.repo ?? "app";
   const page = human.page;
   await page.goto(appOrigin() + "/holds", { waitUntil: "domcontentloaded" });
   const table = page.getByTestId("holds-table");
@@ -384,7 +390,7 @@ export async function openHeldPR(human: M2Human, pr: PRInfo): Promise<void> {
   await expect(link).toBeVisible({ timeout: 15_000 });
   await link.click();
   await expect(page.getByTestId("pr-detail")).toBeVisible({ timeout: 15_000 });
-  expect(new URL(page.url()).pathname).toBe(`/prs/local/app/${pr.pr}`);
+  expect(new URL(page.url()).pathname).toBe(`/prs/${org}/${repo}/${pr.pr}`);
   await expect(page.getByTestId("pr-diff")).toContainText(
     ".github/workflows/ci.yml",
   );
@@ -410,7 +416,10 @@ export async function startRelease(
   pr: PRInfo,
   expectedRequired: number,
   expectedApproved = 0,
+  options: { org?: string; repo?: string } = {},
 ): Promise<ReleaseRequestView> {
+  const org = options.org ?? "local";
+  const repo = options.repo ?? "app";
   const page = human.page;
   const start = page.getByTestId("release-start-button");
   await expect(start).toBeVisible({ timeout: 15_000 });
@@ -423,8 +432,8 @@ export async function startRelease(
   const fields = await readActionTable(page, "release-request", "release");
   const expected: Record<string, string> = {
     action: "release",
-    org: "local",
-    repo: "app",
+    org,
+    repo,
     pr: String(pr.pr),
     head: pr.head,
     base: pr.base,
@@ -453,8 +462,8 @@ export async function startRelease(
     "A new push, moved base or new policy holds again and needs a new release.",
   );
   expect(display).toContain('action: "release"');
-  expect(display).toContain('org: "local"');
-  expect(display).toContain('repo: "app"');
+  expect(display).toContain(`org: "${org}"`);
+  expect(display).toContain(`repo: "${repo}"`);
   expect(display).toContain(`pr: ${pr.pr}`);
   expect(display).toContain(`head: "${pr.head}"`);
   expect(display).toContain(`base: "${pr.base}"`);
