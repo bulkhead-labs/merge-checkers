@@ -60,7 +60,9 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
    reviewer starts, run `make pr-ready PR=<n>` on the draft's exact head (on
    the shared build VM under the heavy lock: `mc-heavy make pr-ready PR=<n>`):
    it checks the working tree is clean and matches the PR head, no conflict
-   with the base, and no negated closing keyword, runs `make check`,
+   with the base, no negated closing keyword, and that every changed watched
+   docs or screen file has a `Claims checked` row in the PR body with existing
+   evidence, runs `make check`,
    `make build` and, when a changed path matches the
    `.github/workflows/e2e.yml` filter, `make e2e`, and prints the block to
    paste into the PR description. Mark the PR ready (`gh pr ready`) once the code is final, local
