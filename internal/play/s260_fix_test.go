@@ -1,7 +1,6 @@
 package play
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,14 +21,17 @@ import (
 )
 
 // runTestApp is a small fake app for Run() tests: it serves the JSON event
-// page, an SSE stream that can be delayed or fail with a problem, and the
-// proposal and PR content endpoints mc play uses.
+// page, an SSE stream that lags behind it or fails with a problem, and the
+// proposal and PR content endpoints mc play uses. The stream sends only its
+// first event until the JSON page was read, so a runner that skips loading the
+// log never sees the rest.
 type runTestApp struct {
 	t        *testing.T
 	srv      *httptest.Server
 	mu       sync.Mutex
 	events   []apigen.EventRecord
-	sseDelay time.Duration
+	changed  chan struct{} // closed when events or pageRead change
+	pageRead bool
 	sseGap   time.Duration
 	sseError string
 	postCode int
@@ -39,24 +41,38 @@ type runTestApp struct {
 
 func newRunTestApp(t *testing.T, events []apigen.EventRecord) *runTestApp {
 	t.Helper()
-	a := &runTestApp{t: t, events: append([]apigen.EventRecord(nil), events...), content: stagePR3Content(t)}
+	a := &runTestApp{t: t, changed: make(chan struct{}), events: append([]apigen.EventRecord(nil), events...), content: stagePR3Content(t)}
 	a.srv = httptest.NewServer(http.HandlerFunc(a.serve))
 	t.Cleanup(a.srv.Close)
 	return a
+}
+
+// signal wakes the open streams; a.mu is held.
+func (a *runTestApp) signal() {
+	close(a.changed)
+	a.changed = make(chan struct{})
+}
+
+func (a *runTestApp) add(ev apigen.EventRecord) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.events = append(a.events, ev)
+	a.signal()
 }
 
 func (a *runTestApp) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && r.URL.Path == "/v1/events" && strings.Contains(r.Header.Get("Accept"), "application/json") {
 		a.mu.Lock()
 		evs := append([]apigen.EventRecord(nil), a.events...)
+		a.pageRead = true
+		a.signal()
 		a.mu.Unlock()
 		serveEventsPage(w, evs)
 		return
 	}
 	if r.Method == http.MethodGet && r.URL.Path == "/v1/events" {
 		a.mu.Lock()
-		evs := append([]apigen.EventRecord(nil), a.events...)
-		delay, gap, sseErr := a.sseDelay, a.sseGap, a.sseError
+		gap, sseErr := a.sseGap, a.sseError
 		a.mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -64,13 +80,6 @@ func (a *runTestApp) serve(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "retry: 1000\n\n")
 		if flusher != nil {
 			flusher.Flush()
-		}
-		if delay > 0 {
-			select {
-			case <-time.After(delay):
-			case <-r.Context().Done():
-				return
-			}
 		}
 		if sseErr != "" {
 			fmt.Fprintf(w, "event: error\ndata: %s\n\n", sseErr)
@@ -80,25 +89,36 @@ func (a *runTestApp) serve(w http.ResponseWriter, r *http.Request) {
 			<-r.Context().Done()
 			return
 		}
-		for _, ev := range evs {
-			data, err := json.Marshal(ev)
-			if err != nil {
-				return
+		for sent := 0; ; {
+			a.mu.Lock()
+			evs, changed := append([]apigen.EventRecord(nil), a.events...), a.changed
+			if !a.pageRead && len(evs) > 1 {
+				evs = evs[:1]
 			}
-			fmt.Fprintf(w, "id: %d\ndata: %s\n\n", ev.Seq, data)
-			if flusher != nil {
-				flusher.Flush()
-			}
-			if gap > 0 {
-				select {
-				case <-time.After(gap):
-				case <-r.Context().Done():
+			a.mu.Unlock()
+			for ; sent < len(evs); sent++ {
+				if sent > 0 && gap > 0 {
+					select {
+					case <-time.After(gap):
+					case <-r.Context().Done():
+						return
+					}
+				}
+				data, err := json.Marshal(evs[sent])
+				if err != nil {
 					return
 				}
+				fmt.Fprintf(w, "id: %d\ndata: %s\n\n", evs[sent].Seq, data)
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+			select {
+			case <-changed:
+			case <-r.Context().Done():
+				return
 			}
 		}
-		<-r.Context().Done()
-		return
 	}
 	if r.Method == http.MethodPost && r.URL.Path == "/v1/proposals" {
 		a.mu.Lock()
@@ -158,19 +178,13 @@ func (a *runTestApp) serve(w http.ResponseWriter, r *http.Request) {
 	http.NotFound(w, r)
 }
 
-func (a *runTestApp) proposalCount() int {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return len(a.posted)
-}
-
 func (a *runTestApp) postedPolicies() []engine.Policy {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return append([]engine.Policy(nil), a.posted...)
 }
 
-func testRunOptions(dir, appURL string, out *bytes.Buffer) Options {
+func testRunOptions(dir, appURL string, out *syncBuffer) Options {
 	return Options{
 		Stack: Stack{
 			Name:     "play",
@@ -183,19 +197,44 @@ func testRunOptions(dir, appURL string, out *bytes.Buffer) Options {
 		ProposeToken:    "test-propose-token",
 		Stdout:          out,
 		Stderr:          out,
-		DecisionTimeout: 2 * time.Second,
+		DecisionTimeout: safetyNet,
 	}
 }
 
-func waitForCondition(t *testing.T, timeout time.Duration, desc string, fn func() bool) {
+// runPlayUntil runs mc play on app until it has printed want, then stops it
+// and returns its whole output.
+func runPlayUntil(t *testing.T, app *runTestApp, dir, want string) string {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for !fn() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", desc)
-		}
-		time.Sleep(10 * time.Millisecond)
+	var out syncBuffer
+	ctx, cancel := context.WithCancel(testCtx(t))
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, testRunOptions(dir, app.srv.URL, &out)) }()
+	waitOutput(t, &out, done, want)
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run: %v\n%s", err, out.String())
 	}
+	return out.String()
+}
+
+// runPlayThroughTail runs mc play from a finished state until it has printed
+// one new event, so anything it reprints from the old log is in the output.
+func runPlayThroughTail(t *testing.T, app *runTestApp, dir string) string {
+	t.Helper()
+	var out syncBuffer
+	ctx, cancel := context.WithCancel(testCtx(t))
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, testRunOptions(dir, app.srv.URL, &out)) }()
+	waitOutput(t, &out, done, "Leave this running to click around")
+	app.add(apigen.EventRecord{Seq: int64(len(app.events)) + 1, Type: "proposal.created", Subject: "prp_new"})
+	waitOutput(t, &out, done, "event: proposal created")
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run: %v\n%s", err, out.String())
+	}
+	return out.String()
 }
 
 func TestS_260_12_ResumeLoadsWholeEventLogBeforeStages(t *testing.T) {
@@ -209,7 +248,6 @@ func TestS_260_12_ResumeLoadsWholeEventLogBeforeStages(t *testing.T) {
 
 	t.Run("pr1_merged builds the proposal from the full log", func(t *testing.T) {
 		app := newRunTestApp(t, events)
-		app.sseDelay = 80 * time.Millisecond
 		app.sseGap = 150 * time.Millisecond
 		dir := t.TempDir()
 		if err := SaveState(dir, &State{
@@ -220,16 +258,8 @@ func TestS_260_12_ResumeLoadsWholeEventLogBeforeStages(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		var out bytes.Buffer
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		done := make(chan error, 1)
-		go func() { done <- Run(ctx, testRunOptions(dir, app.srv.URL, &out)) }()
-		waitForCondition(t, 2*time.Second, "AI check proposal", func() bool { return app.proposalCount() == 1 })
-		cancel()
-		if err := <-done; err != nil {
-			t.Fatalf("Run: %v\n%s", err, out.String())
-		}
+		// Printed after the proposal is saved.
+		runPlayUntil(t, app, dir, "Step 8: proposed adding the AI review check")
 		posted := app.postedPolicies()
 		if len(posted) != 1 || !policyHasCheck(posted[0], firstcheck.CheckID) {
 			t.Fatalf("posted policies = %+v, want one with first-check", posted)
@@ -248,7 +278,6 @@ func TestS_260_12_ResumeLoadsWholeEventLogBeforeStages(t *testing.T) {
 
 	t.Run("ai_proposed with an expired proposal rebuilds from the full log", func(t *testing.T) {
 		app := newRunTestApp(t, events)
-		app.sseDelay = 80 * time.Millisecond
 		app.sseGap = 150 * time.Millisecond
 		dir := t.TempDir()
 		if err := SaveState(dir, &State{
@@ -261,22 +290,11 @@ func TestS_260_12_ResumeLoadsWholeEventLogBeforeStages(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		var out bytes.Buffer
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		done := make(chan error, 1)
-		go func() { done <- Run(ctx, testRunOptions(dir, app.srv.URL, &out)) }()
-		waitForCondition(t, 2*time.Second, "rebuilt AI check proposal", func() bool { return app.proposalCount() == 1 })
-		cancel()
-		if err := <-done; err != nil {
-			t.Fatalf("Run: %v\n%s", err, out.String())
-		}
+		// Printed after the rebuilt proposal is saved.
+		runPlayUntil(t, app, dir, "was expired; rebuilt it")
 		posted := app.postedPolicies()
 		if len(posted) != 1 || !reflect.DeepEqual(posted[0].Repos, []string{Org + "/" + Repo}) {
 			t.Fatalf("posted policies = %+v, want one cloned from starter repos", posted)
-		}
-		if !strings.Contains(out.String(), "was expired; rebuilt it") {
-			t.Errorf("output missing expired rebuild line:\n%s", out.String())
 		}
 		saved, err := LoadState(dir)
 		if err != nil {
@@ -289,8 +307,6 @@ func TestS_260_12_ResumeLoadsWholeEventLogBeforeStages(t *testing.T) {
 }
 
 func TestS_260_13_OffScriptSettledDecisionsContinue(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	starter := starterUnitPolicy()
 	starterHash := engine.HashPolicy(starter)
 	aiPolicy, err := BuildAICheckPolicy(starter, unitModelBase)
@@ -300,6 +316,7 @@ func TestS_260_13_OffScriptSettledDecisionsContinue(t *testing.T) {
 	aiHash := engine.HashPolicy(aiPolicy)
 
 	t.Run("PR #1 released before prs_settled is saved", func(t *testing.T) {
+		ctx := testCtx(t)
 		w := newStageWorld(t, ctx)
 		feed := newTestFeed(t)
 		app := newFakeStageApp(t, feed)
@@ -343,6 +360,7 @@ func TestS_260_13_OffScriptSettledDecisionsContinue(t *testing.T) {
 	})
 
 	t.Run("PR #1 approved under changed rules says mc play will merge it next", func(t *testing.T) {
+		ctx := testCtx(t)
 		w := newStageWorld(t, ctx)
 		feed := newTestFeed(t)
 		app := newFakeStageApp(t, feed)
@@ -381,6 +399,7 @@ func TestS_260_13_OffScriptSettledDecisionsContinue(t *testing.T) {
 	})
 
 	t.Run("PR #3 approved with no first-check finding continues", func(t *testing.T) {
+		ctx := testCtx(t)
 		w := newStageWorld(t, ctx)
 		feed := newTestFeed(t)
 		app := newFakeStageApp(t, feed)
@@ -423,6 +442,7 @@ func TestS_260_13_OffScriptSettledDecisionsContinue(t *testing.T) {
 	})
 
 	t.Run("PR #3 approved with a first-check deny still prints the finding", func(t *testing.T) {
+		ctx := testCtx(t)
 		w := newStageWorld(t, ctx)
 		feed := newTestFeed(t)
 		app := newFakeStageApp(t, feed)
@@ -462,10 +482,8 @@ func TestS_260_13_OffScriptSettledDecisionsContinue(t *testing.T) {
 }
 
 func TestS_260_14_OutcomeLinesFollowEvents(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
 	t.Run("refused-attempt stage accepts a PR that passed under changed rules without a release", func(t *testing.T) {
+		ctx := testCtx(t)
 		w := newStageWorld(t, ctx)
 		feed := newTestFeed(t)
 		app := newFakeStageApp(t, feed)
@@ -503,6 +521,7 @@ func TestS_260_14_OutcomeLinesFollowEvents(t *testing.T) {
 	})
 
 	t.Run("merge without a release is not called released", func(t *testing.T) {
+		ctx := testCtx(t)
 		w := newStageWorld(t, ctx)
 		feed := newTestFeed(t)
 		app := newFakeStageApp(t, feed)
@@ -558,7 +577,6 @@ func TestS_260_14_OutcomeLinesFollowEvents(t *testing.T) {
 			{Seq: 15, Type: "signer.settled", Subject: id3, Payload: map[string]any{"decision_id": id3, "conclusion": "success"}},
 		}
 		app := newRunTestApp(t, evs)
-		app.sseDelay = 10 * time.Millisecond
 		dir := t.TempDir()
 		if err := SaveState(dir, &State{
 			V: StateVersion, Stage: StagePR3Settled, Org: Org, Repo: Repo, WorldReady: true,
@@ -569,12 +587,7 @@ func TestS_260_14_OutcomeLinesFollowEvents(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		var out bytes.Buffer
-		runCtx, runCancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
-		defer runCancel()
-		if err := Run(runCtx, testRunOptions(dir, app.srv.URL, &out)); err != nil {
-			t.Fatalf("Run: %v\n%s", err, out.String())
-		}
+		out := runPlayThroughTail(t, app, dir)
 		for _, want := range []string{
 			"PR #1 was merged without a release",
 			"PR #2 is approved",
@@ -582,34 +595,26 @@ func TestS_260_14_OutcomeLinesFollowEvents(t *testing.T) {
 			"PR #2 was approved",
 			"PR #3 was released by a person",
 		} {
-			if !strings.Contains(out.String(), want) {
-				t.Errorf("output missing %q:\n%s", want, out.String())
+			if !strings.Contains(out, want) {
+				t.Errorf("output missing %q:\n%s", want, out)
 			}
 		}
-		if strings.Contains(out.String(), "held by first-check") {
-			t.Errorf("output claimed PR #3 is held by first-check after it was released:\n%s", out.String())
+		if strings.Contains(out, "held by first-check") {
+			t.Errorf("output claimed PR #3 is held by first-check after it was released:\n%s", out)
 		}
-		if strings.Contains(out.String(), "released and merged") {
-			t.Errorf("output claimed PR #1 was released:\n%s", out.String())
+		if strings.Contains(out, "released and merged") {
+			t.Errorf("output claimed PR #1 was released:\n%s", out)
 		}
-		if strings.Contains(out.String(), "event: ") {
-			t.Errorf("resume at pr3_settled reprinted old events in the tail:\n%s", out.String())
+		if strings.Count(out, "event: ") != 1 {
+			t.Errorf("resume at pr3_settled reprinted old events in the tail:\n%s", out)
 		}
 	})
 }
 
 func TestS_260_15_MergeRefusalBacksOffAndPrintsOnce(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
-	defer cancel()
-	w := newStageWorld(t, ctx)
-	feed := newTestFeed(t)
-	app := newFakeStageApp(t, feed)
-	head1 := w.pushPR(ctx, 1)
-	id1 := strings.Repeat("1", 64)
-	starterHash := engine.HashPolicy(starterUnitPolicy())
-	evs, _ := releasedEvents(1, 1, head1, w.baseSHA, starterHash, id1, map[string]string{"ci-workflow-edits": "deny"})
-	feed.add(evs...)
-	w.postCheckRun(ctx, head1, "success", id1)
+	ctx := testCtx(t)
+	f := newPR1Fixture(t, ctx, StageMergeRefused)
+	f.pass(ctx, true)
 	// Move PR #1's head after the check run so GitHub keeps refusing the merge
 	// with 405 while the release event still points at the old head path.
 	pr1 := storefrontPR(1)
@@ -617,26 +622,38 @@ func TestS_260_15_MergeRefusalBacksOffAndPrintsOnce(t *testing.T) {
 	for k, v := range pr1.Files {
 		files[k] = v + "\n# moved\n"
 	}
-	if _, err := w.bobGit.Push(ctx, Org, Repo, pr1.Branch, files, "move head after check run"); err != nil {
+	if _, err := f.w.bobGit.Push(ctx, Org, Repo, pr1.Branch, files, "move head after check run"); err != nil {
 		t.Fatalf("move PR #1 head: %v", err)
 	}
-	state := &State{
-		V: StateVersion, Stage: StageMergeRefused, Org: Org, Repo: Repo, WorldReady: true,
-		BaseSHA: w.baseSHA, RulesetID: w.rulesetID, PolicyHash: starterHash,
-		PR1: 1, PR1Head: head1, PR1DecisionID: id1,
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := f.start(runCtx)
+	attempts := func(n int) []time.Time {
+		waitForCondition(t, fmt.Sprintf("merge attempt %d", n), func() bool {
+			wantRunning(t, f.out, done)
+			return len(f.w.github.mergeAttempts()) >= n
+		})
+		return f.w.github.mergeAttempts()
 	}
-	dir := t.TempDir()
-	r, out := newStageRunner(t, ctx, dir, feed, app, w, state)
-	waitFeedEvents(t, feed, r.stream, len(evs))
-	err := r.runStage(ctx, StageMergeRefused)
-	if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
-		t.Fatalf("runStage = %v, want context deadline while waiting for a new release", err)
+	// Without a new event the second attempt comes only from the fallback. A
+	// slow machine makes the gap longer, never shorter.
+	tries := attempts(2)
+	if gap := tries[1].Sub(tries[0]); gap < wakeFallback {
+		t.Errorf("tried to merge again after %s without a new event, want at least %s", gap, wakeFallback)
 	}
-	if got := strings.Count(out.String(), "GitHub refused to merge PR #1 again (HTTP 405)"); got != 1 {
-		t.Errorf("405 refusal lines = %d, want 1\n%s", got, out.String())
+	// A new event brings the third attempt. By then the second refusal has been
+	// handled, so a second line would be in the output.
+	f.setPolicy(f.starter)
+	attempts(3)
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("runStage = %v, want canceled while waiting for a new release", err)
 	}
-	if state.Stage != StageMergeRefused || state.PR1MergeSHA != "" {
-		t.Errorf("state advanced on refused merge: %+v", state)
+	if got := strings.Count(f.out.String(), "GitHub refused to merge PR #1 again (HTTP 405)"); got != 1 {
+		t.Errorf("405 refusal lines = %d, want 1\n%s", got, f.out.String())
+	}
+	if f.state.Stage != StageMergeRefused || f.state.PR1MergeSHA != "" {
+		t.Errorf("state advanced on refused merge: %+v", f.state)
 	}
 }
 
@@ -651,9 +668,8 @@ func TestS_260_16_ReadTokenExpiryIsAccurate(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		var out bytes.Buffer
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
+		var out syncBuffer
+		ctx := testCtx(t)
 		if err := Run(ctx, testRunOptions(dir, app.srv.URL, &out)); err != nil {
 			t.Fatalf("Run: %v\n%s", err, out.String())
 		}
@@ -676,9 +692,8 @@ func TestS_260_16_ReadTokenExpiryIsAccurate(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		var out bytes.Buffer
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
+		var out syncBuffer
+		ctx := testCtx(t)
 		err := Run(ctx, testRunOptions(dir, app.srv.URL, &out))
 		var failure *demo.Failure
 		if !errors.As(err, &failure) {
@@ -731,7 +746,6 @@ func TestS_260_18_CompletionLinesUseTheCurrentDecision(t *testing.T) {
 	evs = append(evs, d4...)
 
 	app := newRunTestApp(t, evs)
-	app.sseDelay = 10 * time.Millisecond
 	dir := t.TempDir()
 	if err := SaveState(dir, &State{
 		V: StateVersion, Stage: StagePR3Settled, Org: Org, Repo: Repo, WorldReady: true,
@@ -742,12 +756,7 @@ func TestS_260_18_CompletionLinesUseTheCurrentDecision(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	var out bytes.Buffer
-	runCtx, runCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer runCancel()
-	if err := Run(runCtx, testRunOptions(dir, app.srv.URL, &out)); err != nil {
-		t.Fatalf("Run: %v\n%s", err, out.String())
-	}
+	out := runPlayThroughTail(t, app, dir)
 	for _, want := range []string{
 		"PR #1 was merged without a release",
 		"PR #2 is approved",
@@ -755,11 +764,11 @@ func TestS_260_18_CompletionLinesUseTheCurrentDecision(t *testing.T) {
 		"PR #3 is approved",
 		"PR #3 was approved",
 	} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("output missing %q:\n%s", want, out.String())
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out.String(), "held by first-check") {
-		t.Errorf("output still described PR #3 with its superseded decision:\n%s", out.String())
+	if strings.Contains(out, "held by first-check") {
+		t.Errorf("output still described PR #3 with its superseded decision:\n%s", out)
 	}
 }

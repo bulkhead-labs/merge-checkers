@@ -1,7 +1,6 @@
 package play
 
 import (
-	"bytes"
 	"context"
 	"strings"
 	"testing"
@@ -21,7 +20,7 @@ type pr1Fixture struct {
 	feed    *testFeed
 	app     *fakeStageApp
 	r       *runner
-	out     *bytes.Buffer
+	out     *syncBuffer
 	state   *State
 	starter engine.Policy
 	changed engine.Policy
@@ -117,20 +116,13 @@ func (f *pr1Fixture) wantMerged(t *testing.T, err error, lines ...string) {
 	}
 }
 
-func testCtx(t *testing.T) context.Context {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	t.Cleanup(cancel)
-	return ctx
-}
-
 func TestS_260_21_StreamBehindAPINeverHidesARelease(t *testing.T) {
 	t.Run("released while waiting is merged as released", func(t *testing.T) {
 		ctx := testCtx(t)
 		f := newPR1Fixture(t, ctx, StageMergeRefused)
 		f.lagStream()
 		done := f.start(ctx)
-		time.Sleep(100 * time.Millisecond)
+		f.app.waitPRReads(t, 1)
 		f.pass(ctx, true)
 		f.wantMerged(t, <-done, "Bob merges PR #1 again. GitHub accepts (HTTP 200)", "Step 7 complete: PR #1 is released and merged")
 	})
@@ -249,10 +241,13 @@ func TestS_260_24_PhraseWhileJudgedAgain(t *testing.T) {
 func TestS_260_25_WaitingForAPersonDoesNotPoll(t *testing.T) {
 	ctx := testCtx(t)
 	f := newPR1Fixture(t, ctx, StageMergeRefused)
+	// Without a new event the second call comes only from the fallback. A slow
+	// machine makes the gap longer, never shorter.
+	started := time.Now()
 	done := f.start(ctx)
-	time.Sleep(1500 * time.Millisecond)
-	if got := f.app.prReads.Load(); got < 1 || got > 2 {
-		t.Errorf("getPR calls in 1.5 s without events = %d, want 1 or 2", got)
+	f.app.waitPRReads(t, 2)
+	if gap := f.app.prReadTimes()[1].Sub(started); gap < wakeFallback {
+		t.Errorf("getPR was called again after %s without a new event, want at least %s", gap, wakeFallback)
 	}
 	f.pass(ctx, true)
 	f.wantMerged(t, <-done)
@@ -273,7 +268,7 @@ func TestS_260_26_ReleaseDuringCheckRunLookupIsFollowed(t *testing.T) {
 		d, err := f.r.awaitDecision(ctx, 1, f.state.PR1Head, "held", false, "failure", nil, "waiting")
 		done <- result{d, err}
 	}()
-	time.Sleep(200 * time.Millisecond)
+	f.app.waitPRReads(t, 1)
 	f.pass(ctx, true)
 	got := <-done
 	if got.err != nil || !decisionPasses(got.d) {
@@ -290,11 +285,12 @@ func TestS_260_27_RollbackWaitsForTheRepostedCheckRun(t *testing.T) {
 	f.setPolicy(f.starter)
 	done := f.start(ctx)
 	// The released decision is current again, but GitHub's newest check run is
-	// still the other decision's until the signer posts again.
-	select {
-	case err := <-done:
-		t.Fatalf("runStage ended before the check run was posted again: %v\n%s", err, f.out.String())
-	case <-time.After(300 * time.Millisecond):
+	// still the other decision's until the signer posts again. The second read
+	// of the check runs shows that the first one did not end the wait.
+	waitForCondition(t, "a second check run read", func() bool { return f.w.github.checkRunReads() >= 2 })
+	wantRunning(t, f.out, done)
+	if n := len(f.w.github.mergeAttempts()); n != 0 {
+		t.Errorf("merge attempts before the check run was posted again = %d, want 0", n)
 	}
 	f.w.postCheckRun(ctx, f.state.PR1Head, "success", f.id)
 	f.wantMerged(t, <-done, "Step 7 complete: PR #1 is released and merged")

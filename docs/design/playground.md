@@ -315,7 +315,7 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   waiting for a person, a clear message when the repo was removed from the
   rules, read-token expiry distinct from a rejected propose token),
   `internal/api/httpapi`
-  shutdown tests (open streams end and in-progress requests finish under 3 s),
+  shutdown tests (open streams end at once and in-progress requests finish),
   `internal/models/fakemodel/s275_test.go` (the `match` option),
   `internal/repotest/s123_test.go` and `internal/repotest/s275_test.go`
   (docs/Makefile/import/boundary checks, fake model dev-only), plus the

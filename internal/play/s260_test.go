@@ -167,18 +167,9 @@ func (f *testFeed) stream(t *testing.T) *demo.EventStream {
 	return s
 }
 
-func waitFeedEvents(t *testing.T, feed *testFeed, stream *demo.EventStream, n int) {
+func waitFeedEvents(t *testing.T, _ *testFeed, stream *demo.EventStream, n int) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		if len(stream.Snapshot()) >= n {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("stream saw %d events, want %d", len(stream.Snapshot()), n)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitForCondition(t, fmt.Sprintf("%d events on the stream", n), func() bool { return len(stream.Snapshot()) >= n })
 }
 
 func TestS_260_7_BuildAICheckPolicyChangesOnlyChecksModelsAndPass(t *testing.T) {
@@ -321,11 +312,15 @@ func TestS_260_2_NoPostBeforeStarterSigned(t *testing.T) {
 		state:     &State{V: StateVersion, Org: Org, Repo: Repo, WorldReady: true, Stage: StageWorld},
 		step:      "test",
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	ctx, cancel := context.WithCancel(testCtx(t))
 	defer cancel()
-	err := r.stageAwaitStarter(ctx)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("stageAwaitStarter = %v, want deadline exceeded while waiting", err)
+	waiting := &waitCountCtx{Context: ctx}
+	done := make(chan error, 1)
+	go func() { done <- r.stageAwaitStarter(waiting) }()
+	waiting.waitForWaits(t, done, 3)
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("stageAwaitStarter = %v, want canceled while waiting", err)
 	}
 	mu.Lock()
 	got := append([]string(nil), requests...)
@@ -421,7 +416,7 @@ func TestS_260_6_AICheckProposalRebuildAndNoRepeat(t *testing.T) {
 			AIProposalExpiry: time.Now().Add(-time.Minute).UTC().Format(time.RFC3339),
 		}
 		r := &runner{
-			opts:    Options{Stack: Stack{Dir: dir}, DecisionTimeout: 3 * time.Second},
+			opts:    Options{Stack: Stack{Dir: dir}, DecisionTimeout: safetyNet},
 			secrets: demo.NewSecretSet(),
 			stdout:  &out, stderr: &out,
 			n:         NewNarrator(&out),
@@ -433,18 +428,11 @@ func TestS_260_6_AICheckProposalRebuildAndNoRepeat(t *testing.T) {
 			state:     state,
 			step:      "test",
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		ctx := testCtx(t)
 		done := make(chan error, 1)
 		go func() { done <- r.stageAwaitAICheck(ctx) }()
 		// Wait for the rebuilt proposal to be posted, then apply a policy with first-check.
-		deadline := time.Now().Add(2 * time.Second)
-		for posts(srvp) != 1 {
-			if time.Now().After(deadline) {
-				t.Fatal("expired proposal was not rebuilt")
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		waitForCondition(t, "the expired proposal to be rebuilt", func() bool { return posts(srvp) > 0 })
 		feed.add(testPolicyVersion(2, aiPolicy))
 		if err := <-done; err != nil {
 			t.Fatalf("stageAwaitAICheck: %v\n%s", err, out.String())
@@ -483,7 +471,7 @@ func TestS_260_6_AICheckProposalRebuildAndNoRepeat(t *testing.T) {
 		dir := t.TempDir()
 		var out bytes.Buffer
 		r := &runner{
-			opts: Options{Stack: Stack{Dir: dir}, DecisionTimeout: 3 * time.Second}, secrets: demo.NewSecretSet(),
+			opts: Options{Stack: Stack{Dir: dir}, DecisionTimeout: safetyNet}, secrets: demo.NewSecretSet(),
 			stdout: &out, stderr: &out, n: NewNarrator(&out), client: srvp.srv.Client(),
 			appURL: srvp.srv.URL, appOrigin: "http://localhost:20001", modelBase: modelBase,
 			stream: stream, step: "test",
@@ -498,17 +486,10 @@ func TestS_260_6_AICheckProposalRebuildAndNoRepeat(t *testing.T) {
 			Seq: 2, Type: "proposal.superseded", Subject: "prp_00000000000000000000000000000000",
 			Payload: map[string]any{"proposal_id": "prp_00000000000000000000000000000000", "reason": "stale_base"},
 		})
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		ctx := testCtx(t)
 		done := make(chan error, 1)
 		go func() { done <- r.stageAwaitAICheck(ctx) }()
-		deadline := time.Now().Add(2 * time.Second)
-		for posts(srvp) == 0 {
-			if time.Now().After(deadline) {
-				t.Fatal("superseded proposal was not rebuilt")
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		waitForCondition(t, "the superseded proposal to be rebuilt", func() bool { return posts(srvp) > 0 })
 		feed.add(testPolicyVersion(3, aiPolicy))
 		if err := <-done; err != nil {
 			t.Fatalf("stageAwaitAICheck: %v\n%s", err, out.String())
@@ -530,14 +511,13 @@ func TestS_260_6_AICheckProposalRebuildAndNoRepeat(t *testing.T) {
 		dir := t.TempDir()
 		var out bytes.Buffer
 		r := &runner{
-			opts: Options{Stack: Stack{Dir: dir}, DecisionTimeout: 3 * time.Second}, secrets: demo.NewSecretSet(),
+			opts: Options{Stack: Stack{Dir: dir}, DecisionTimeout: safetyNet}, secrets: demo.NewSecretSet(),
 			stdout: &out, stderr: &out, n: NewNarrator(&out), client: srvp.srv.Client(),
 			appURL: srvp.srv.URL, appOrigin: "http://localhost:20001", modelBase: modelBase,
 			stream: stream, step: "test",
 			state: &State{V: StateVersion, Org: Org, Repo: Repo, WorldReady: true, Stage: StagePR1Merged},
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
+		ctx := testCtx(t)
 		if err := r.stageProposeAICheck(ctx); err != nil {
 			t.Fatalf("stageProposeAICheck: %v\n%s", err, out.String())
 		}

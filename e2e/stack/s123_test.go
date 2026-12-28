@@ -29,6 +29,7 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/api/apitest"
 	"github.com/bulkhead-labs/merge-checkers/internal/checks/firstcheck"
 	"github.com/bulkhead-labs/merge-checkers/internal/devstack"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
@@ -564,6 +565,10 @@ func bounceS123Play(t *testing.T, ctrl *s123Controller, name string) error {
 	if st.Stage != play.StageMergeRefused {
 		return fmt.Errorf("play state stage before mid-flow restart = %q, want %q", st.Stage, play.StageMergeRefused)
 	}
+	streamEnded, err := openS123EventStream(stackDir)
+	if err != nil {
+		return fmt.Errorf("open event stream before mid-flow restart: %w", err)
+	}
 	started := time.Now()
 	code, err := old.interruptErr(45 * time.Second)
 	if err != nil {
@@ -572,8 +577,15 @@ func bounceS123Play(t *testing.T, ctrl *s123Controller, name string) error {
 	if code != 0 {
 		return fmt.Errorf("mc play interrupt exit = %d before mid-flow restart, want 0", code)
 	}
-	if elapsed := time.Since(started); elapsed > 8*time.Second {
-		return fmt.Errorf("mc play stop with open browser event streams took %s, want under 8s", elapsed)
+	// serve ends open streams itself as shutdown starts, which is a clean end.
+	// A stream that held shutdown until its timeout is cut off instead.
+	select {
+	case err := <-streamEnded:
+		if err != nil {
+			return fmt.Errorf("event stream was cut off when mc play stopped, want serve to end it: %w", err)
+		}
+	case <-time.After(60 * time.Second):
+		return errors.New("event stream did not end when mc play stopped")
 	}
 	t.Logf("mid-flow resume: stopped mc play at stage %s in %s; restarting", st.Stage, time.Since(started))
 	resumed, err := startPlayErr(t, name)
@@ -592,6 +604,55 @@ func bounceS123Play(t *testing.T, ctrl *s123Controller, name string) error {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// openS123EventStream opens an event stream like the browser tabs hold and
+// returns how it ended: nil when the server ended it, an error when it was cut
+// off. The read token stays in memory.
+func openS123EventStream(stackDir string) (<-chan error, error) {
+	sf, err := devstack.ReadStack(stackDir)
+	if err != nil {
+		return nil, err
+	}
+	if sf.App == nil {
+		return nil, errors.New("stack.json has no app URL")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	appDSN, err := store.DSNAs(sf.DatabaseURL, store.RoleApp)
+	if err != nil {
+		return nil, err
+	}
+	pool, err := pgxpool.New(ctx, appDSN)
+	if err != nil {
+		return nil, err
+	}
+	defer pool.Close()
+	token, err := apitest.IssueToken(ctx, pool, playOrg, api.ScopeRead, "s123-stream", time.Hour)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequest(http.MethodGet, strings.TrimRight(sf.App.URL, "/")+"/v1/events?after=0", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("event stream status = %d, want 200", resp.StatusCode)
+	}
+	ended := make(chan error, 1)
+	go func() {
+		defer resp.Body.Close()
+		_, err := io.Copy(io.Discard, resp.Body)
+		ended <- err
+	}()
+	return ended, nil
 }
 
 // TestS_123_3_PlayJourneyAndLifecycle starts mc play with the seeded world and
@@ -793,7 +854,7 @@ func TestS_123_3_PlayJourneyAndLifecycle(t *testing.T) {
 	}
 
 	// ---- Event log verification ----
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	appDSN, err := store.DSNAs(sf.DatabaseURL, store.RoleApp)
 	if err != nil {
@@ -919,7 +980,7 @@ func TestS_123_3_PlayJourneyAndLifecycle(t *testing.T) {
 	}
 
 	// --fresh refuses a running stack and leaves its state alone.
-	freshCtx, freshCancel := context.WithTimeout(context.Background(), 20*time.Second)
+	freshCtx, freshCancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer freshCancel()
 	fresh := exec.CommandContext(freshCtx, mcBin, "play", "--name", name, "--fresh")
 	fresh.Dir = root

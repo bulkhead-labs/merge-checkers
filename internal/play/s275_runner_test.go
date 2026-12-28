@@ -1,7 +1,6 @@
 package play
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -77,12 +75,14 @@ type stageWorld struct {
 	baseSHA     string
 	rulesetID   int64
 	checkClient *github.Client
+	github      *githubLog
 }
 
 func newStageWorld(t *testing.T, ctx context.Context) *stageWorld {
 	t.Helper()
 	const controlToken = "s260-runner-control-token"
-	env := ghfaketest.StartWithConfig(t, ghfake.Config{ControlToken: controlToken})
+	log := &githubLog{}
+	env := ghfaketest.StartWithHandler(t, ghfake.Config{ControlToken: controlToken}, log.wrap)
 	app := env.NewApp(t, ghfaketest.DesignPermissions())
 	world, err := demo.SetupWorld(ctx, demo.WorldConfig{
 		GhfakeAPIURL: env.APIURL,
@@ -124,6 +124,7 @@ func newStageWorld(t *testing.T, ctx context.Context) *stageWorld {
 		t: t, env: env, app: app, world: world, bob: bob, bobGit: bobGit,
 		alice: alice, baseSHA: baseSHA, rulesetID: rulesetID,
 		checkClient: env.Client(t, instTok.GetToken()),
+		github:      log,
 	}
 }
 
@@ -187,8 +188,21 @@ type fakeStageApp struct {
 	post []string
 	pols []engine.Policy
 	feed *testFeed
-	// prReads counts getPR calls.
-	prReads atomic.Int64
+	// prReads is when each getPR call arrived.
+	prReads []time.Time
+}
+
+func (a *fakeStageApp) prReadTimes() []time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]time.Time(nil), a.prReads...)
+}
+
+// waitPRReads waits for the runner's nth getPR call. The runner has then acted
+// on every earlier answer.
+func (a *fakeStageApp) waitPRReads(t *testing.T, n int) {
+	t.Helper()
+	waitForCondition(t, fmt.Sprintf("getPR call %d", n), func() bool { return len(a.prReadTimes()) >= n })
 }
 
 // serveEventsPage answers the JSON form of GET /v1/events, which is never
@@ -220,7 +234,9 @@ func newFakeStageApp(t *testing.T, feed *testFeed) *fakeStageApp {
 				http.Error(w, "bad pr", http.StatusBadRequest)
 				return
 			}
-			a.prReads.Add(1)
+			a.mu.Lock()
+			a.prReads = append(a.prReads, time.Now())
+			a.mu.Unlock()
 			detail, ok := fakePRDetail(a.feed.snapshot(), num)
 			if !ok {
 				http.Error(w, `{"type":"about:blank","title":"Not Found","status":404,"code":"not_found"}`, http.StatusNotFound)
@@ -482,11 +498,11 @@ func (a *fakeStageApp) snapshot() (posts []string, policies []engine.Policy) {
 	return append([]string(nil), a.post...), append([]engine.Policy(nil), a.pols...)
 }
 
-func newStageRunner(t *testing.T, ctx context.Context, dir string, feed *testFeed, app *fakeStageApp, w *stageWorld, state *State) (*runner, *bytes.Buffer) {
+func newStageRunner(t *testing.T, ctx context.Context, dir string, feed *testFeed, app *fakeStageApp, w *stageWorld, state *State) (*runner, *syncBuffer) {
 	t.Helper()
-	var out bytes.Buffer
+	var out syncBuffer
 	r := &runner{
-		opts:    Options{Stack: Stack{Dir: dir}, DecisionTimeout: 3 * time.Second},
+		opts:    Options{Stack: Stack{Dir: dir}, DecisionTimeout: safetyNet},
 		secrets: demo.NewSecretSet(),
 		stdout:  &out, stderr: &out,
 		n:         NewNarrator(&out),
@@ -530,8 +546,7 @@ func releasedEvents(seq int64, pr int, head, base, policyHash, id string, checks
 }
 
 func TestS_260_2_RunnerPostsNothingEarlyAndNoReleaseRequest(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+	ctx := testCtx(t)
 	w := newStageWorld(t, ctx)
 	feed := newTestFeed(t)
 	app := newFakeStageApp(t, feed)
@@ -545,8 +560,9 @@ func TestS_260_2_RunnerPostsNothingEarlyAndNoReleaseRequest(t *testing.T) {
 
 	// Nothing is posted while the starter rules are not signed yet.
 	done := make(chan error, 1)
-	go func() { done <- r.runStage(ctx, StageWorld) }()
-	time.Sleep(150 * time.Millisecond)
+	waiting := &waitCountCtx{Context: ctx}
+	go func() { done <- r.runStage(waiting, StageWorld) }()
+	waiting.waitForWaits(t, done, 3)
 	if posts, _ := app.snapshot(); len(posts) != 0 {
 		t.Fatalf("requests before starter rules signed: %v", posts)
 	}
@@ -605,8 +621,6 @@ func TestS_260_2_RunnerPostsNothingEarlyAndNoReleaseRequest(t *testing.T) {
 }
 
 func TestS_260_3_ResumeFromEveryStageRepeatsNothing(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
 	starter := starterUnitPolicy()
 	starterHash := engine.HashPolicy(starter)
 	aiPolicy, err := BuildAICheckPolicy(starter, unitModelBase)
@@ -618,11 +632,11 @@ func TestS_260_3_ResumeFromEveryStageRepeatsNothing(t *testing.T) {
 	rows := []struct {
 		name  string
 		stage string
-		run   func(t *testing.T)
+		run   func(t *testing.T, ctx context.Context)
 	}{
 		{
 			name: "world passes already satisfied starter rules at once", stage: StageWorld,
-			run: func(t *testing.T) {
+			run: func(t *testing.T, ctx context.Context) {
 				w := newStageWorld(t, ctx)
 				feed := newTestFeed(t)
 				app := newFakeStageApp(t, feed)
@@ -631,12 +645,12 @@ func TestS_260_3_ResumeFromEveryStageRepeatsNothing(t *testing.T) {
 				dir := t.TempDir()
 				r, out := newStageRunner(t, ctx, dir, feed, app, w, state)
 				waitFeedEvents(t, feed, r.stream, 2)
-				start := time.Now()
-				if err := r.runStage(ctx, StageWorld); err != nil {
+				counted := &waitCountCtx{Context: ctx}
+				if err := r.runStage(counted, StageWorld); err != nil {
 					t.Fatalf("runStage: %v\n%s", err, out.String())
 				}
-				if elapsed := time.Since(start); elapsed > time.Second {
-					t.Errorf("already satisfied stage took %s", elapsed)
+				if n := counted.waits.Load(); n != 0 {
+					t.Errorf("already satisfied stage waited %d times", n)
 				}
 				if state.Stage != StageStarterSigned {
 					t.Errorf("stage = %q, want %q", state.Stage, StageStarterSigned)
@@ -649,7 +663,7 @@ func TestS_260_3_ResumeFromEveryStageRepeatsNothing(t *testing.T) {
 		},
 		{
 			name: "starter_signed opens only PR #1", stage: StageStarterSigned,
-			run: func(t *testing.T) {
+			run: func(t *testing.T, ctx context.Context) {
 				w := newStageWorld(t, ctx)
 				feed := newTestFeed(t)
 				app := newFakeStageApp(t, feed)
@@ -673,7 +687,7 @@ func TestS_260_3_ResumeFromEveryStageRepeatsNothing(t *testing.T) {
 		},
 		{
 			name: "pr1_opened opens only PR #2 and keeps PR #1", stage: StagePR1Opened,
-			run: func(t *testing.T) {
+			run: func(t *testing.T, ctx context.Context) {
 				w := newStageWorld(t, ctx)
 				feed := newTestFeed(t)
 				app := newFakeStageApp(t, feed)
@@ -698,7 +712,7 @@ func TestS_260_3_ResumeFromEveryStageRepeatsNothing(t *testing.T) {
 		},
 		{
 			name: "pr2_opened passes on already settled decisions", stage: StagePR2Opened,
-			run: func(t *testing.T) {
+			run: func(t *testing.T, ctx context.Context) {
 				w := newStageWorld(t, ctx)
 				feed := newTestFeed(t)
 				app := newFakeStageApp(t, feed)
@@ -715,12 +729,11 @@ func TestS_260_3_ResumeFromEveryStageRepeatsNothing(t *testing.T) {
 				dir := t.TempDir()
 				r, out := newStageRunner(t, ctx, dir, feed, app, w, state)
 				waitFeedEvents(t, feed, r.stream, len(evs1)+len(evs2))
-				start := time.Now()
 				if err := r.runStage(ctx, StagePR2Opened); err != nil {
 					t.Fatalf("runStage: %v\n%s", err, out.String())
 				}
-				if elapsed := time.Since(start); elapsed > 2*time.Second {
-					t.Errorf("already settled decisions took %s", elapsed)
+				if n := len(app.prReadTimes()); n != 2 {
+					t.Errorf("getPR calls = %d, want one for each already settled decision", n)
 				}
 				if state.Stage != StagePRSSettled || state.PR1DecisionID != id1 || state.PR2DecisionID != id2 {
 					t.Errorf("state = %+v", state)
@@ -736,7 +749,7 @@ func TestS_260_3_ResumeFromEveryStageRepeatsNothing(t *testing.T) {
 		},
 		{
 			name: "prs_settled tries the refused merge only", stage: StagePRSSettled,
-			run: func(t *testing.T) {
+			run: func(t *testing.T, ctx context.Context) {
 				w := newStageWorld(t, ctx)
 				feed := newTestFeed(t)
 				app := newFakeStageApp(t, feed)
@@ -768,7 +781,7 @@ func TestS_260_3_ResumeFromEveryStageRepeatsNothing(t *testing.T) {
 		},
 		{
 			name: "merge_refused follows the release to the merge", stage: StageMergeRefused,
-			run: func(t *testing.T) {
+			run: func(t *testing.T, ctx context.Context) {
 				w := newStageWorld(t, ctx)
 				feed := newTestFeed(t)
 				app := newFakeStageApp(t, feed)
@@ -805,7 +818,7 @@ func TestS_260_3_ResumeFromEveryStageRepeatsNothing(t *testing.T) {
 		},
 		{
 			name: "pr1_merged posts one AI proposal", stage: StagePR1Merged,
-			run: func(t *testing.T) {
+			run: func(t *testing.T, ctx context.Context) {
 				feed := newTestFeed(t)
 				app := newFakeStageApp(t, feed)
 				feed.add(testPolicyVersion(1, starter))
@@ -833,7 +846,7 @@ func TestS_260_3_ResumeFromEveryStageRepeatsNothing(t *testing.T) {
 		},
 		{
 			name: "ai_proposed passes when first-check already applied", stage: StageAIProposed,
-			run: func(t *testing.T) {
+			run: func(t *testing.T, ctx context.Context) {
 				feed := newTestFeed(t)
 				app := newFakeStageApp(t, feed)
 				feed.add(testPolicyVersion(1, aiPolicy))
@@ -858,7 +871,7 @@ func TestS_260_3_ResumeFromEveryStageRepeatsNothing(t *testing.T) {
 		},
 		{
 			name: "ai_applied opens only PR #3", stage: StageAIApplied,
-			run: func(t *testing.T) {
+			run: func(t *testing.T, ctx context.Context) {
 				w := newStageWorld(t, ctx)
 				feed := newTestFeed(t)
 				app := newFakeStageApp(t, feed)
@@ -885,7 +898,7 @@ func TestS_260_3_ResumeFromEveryStageRepeatsNothing(t *testing.T) {
 		},
 		{
 			name: "pr3_opened settles on the recorded finding", stage: StagePR3Opened,
-			run: func(t *testing.T) {
+			run: func(t *testing.T, ctx context.Context) {
 				w := newStageWorld(t, ctx)
 				feed := newTestFeed(t)
 				app := newFakeStageApp(t, feed)
@@ -928,7 +941,7 @@ func TestS_260_3_ResumeFromEveryStageRepeatsNothing(t *testing.T) {
 		},
 		{
 			name: "pr3_settled does nothing", stage: StagePR3Settled,
-			run: func(t *testing.T) {
+			run: func(t *testing.T, ctx context.Context) {
 				feed := newTestFeed(t)
 				app := newFakeStageApp(t, feed)
 				state := &State{V: StateVersion, Stage: StagePR3Settled, Org: Org, Repo: Repo, WorldReady: true}
@@ -950,16 +963,15 @@ func TestS_260_3_ResumeFromEveryStageRepeatsNothing(t *testing.T) {
 		t.Fatalf("table has %d rows, want one per part 1 stage (11)", len(rows))
 	}
 	for _, row := range rows {
-		t.Run(row.name, func(t *testing.T) { row.run(t) })
+		t.Run(row.name, func(t *testing.T) { row.run(t, testCtx(t)) })
 	}
 }
 
 func TestS_260_5_ReleaseBeforeRefusedAttemptAndNoReleaseFailure(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	starterHash := engine.HashPolicy(starterUnitPolicy())
 
 	t.Run("releasing before the refused attempt skips the attempt", func(t *testing.T) {
+		ctx := testCtx(t)
 		w := newStageWorld(t, ctx)
 		feed := newTestFeed(t)
 		app := newFakeStageApp(t, feed)
@@ -990,6 +1002,7 @@ func TestS_260_5_ReleaseBeforeRefusedAttemptAndNoReleaseFailure(t *testing.T) {
 	})
 
 	t.Run("a 200 without a release fails loudly", func(t *testing.T) {
+		ctx := testCtx(t)
 		w := newStageWorld(t, ctx)
 		feed := newTestFeed(t)
 		app := newFakeStageApp(t, feed)
@@ -1014,8 +1027,7 @@ func TestS_260_5_ReleaseBeforeRefusedAttemptAndNoReleaseFailure(t *testing.T) {
 }
 
 func TestS_260_8_RunnerFollowsNewDecisionForSameHeadToMerge(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testCtx(t)
 	w := newStageWorld(t, ctx)
 	feed := newTestFeed(t)
 	app := newFakeStageApp(t, feed)
@@ -1047,20 +1059,22 @@ func TestS_260_8_RunnerFollowsNewDecisionForSameHeadToMerge(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- r.runStage(ctx, StageMergeRefused) }()
 	// The old released decision is superseded by the new decision for the same
-	// head, which is not released yet: mc play must wait, not merge.
-	time.Sleep(200 * time.Millisecond)
+	// head, which is not released yet: mc play must wait, not merge. An event
+	// that changes nothing makes it ask again, after it acted on that answer.
+	app.waitPRReads(t, 1)
+	feed.add(testPersonLinked(next+1, unitAlice, OwnerLogin))
+	app.waitPRReads(t, 2)
+	if n := len(w.github.mergeAttempts()); n != 0 {
+		t.Fatalf("merge attempts before the new decision was released = %d, want 0", n)
+	}
 	if got := w.mainSHA(ctx); got != w.baseSHA {
 		t.Fatalf("merged using the superseded decision: main moved to %s", got)
 	}
-	select {
-	case err := <-done:
-		t.Fatalf("runStage finished before the new decision was released: %v\n%s", err, out.String())
-	default:
-	}
+	wantRunning(t, out, done)
 
 	// Release the new decision and post its success check run.
 	w.postCheckRun(ctx, head1, "success", id2)
-	seq := next + 1
+	seq := next + 2
 	feed.add(
 		apigen.EventRecord{Seq: seq, Type: "verdict.recorded", Subject: id2, Payload: map[string]any{"decision_id": id2, "check": "ci-workflow-edits", "kind": "deny"}},
 		apigen.EventRecord{Seq: seq + 2, Type: "decision.recorded", Subject: id2, Payload: map[string]any{"decision_id": id2, "outcome": "held", "passes": true}},
@@ -1085,8 +1099,7 @@ func TestS_260_8_RunnerFollowsNewDecisionForSameHeadToMerge(t *testing.T) {
 }
 
 func TestS_260_17_PolicyRollbackReleaseOfEarlierDecisionMerges(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testCtx(t)
 	w := newStageWorld(t, ctx)
 	feed := newTestFeed(t)
 	app := newFakeStageApp(t, feed)
@@ -1132,9 +1145,7 @@ func TestS_260_17_PolicyRollbackReleaseOfEarlierDecisionMerges(t *testing.T) {
 	dir := t.TempDir()
 	r, out := newStageRunner(t, ctx, dir, feed, app, w, state)
 	waitFeedEvents(t, feed, r.stream, int(seq)+2)
-	runCtx, runCancel := context.WithTimeout(ctx, 5*time.Second)
-	defer runCancel()
-	if err := r.runStage(runCtx, StageMergeRefused); err != nil {
+	if err := r.runStage(ctx, StageMergeRefused); err != nil {
 		t.Fatalf("runStage: %v\n%s", err, out.String())
 	}
 	if state.Stage != StagePR1Merged || state.PR1MergeSHA == "" {
@@ -1161,11 +1172,10 @@ func TestS_260_17_PolicyRollbackReleaseOfEarlierDecisionMerges(t *testing.T) {
 }
 
 func TestS_260_19_MergeWithoutReleaseRequiresChangedRules(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	starterHash := engine.HashPolicy(starterUnitPolicy())
 
 	t.Run("refused-attempt stage fails loudly under the unchanged starter policy", func(t *testing.T) {
+		ctx := testCtx(t)
 		w := newStageWorld(t, ctx)
 		feed := newTestFeed(t)
 		app := newFakeStageApp(t, feed)
@@ -1193,6 +1203,7 @@ func TestS_260_19_MergeWithoutReleaseRequiresChangedRules(t *testing.T) {
 	})
 
 	t.Run("later merge stage fails loudly under the unchanged starter policy", func(t *testing.T) {
+		ctx := testCtx(t)
 		w := newStageWorld(t, ctx)
 		feed := newTestFeed(t)
 		app := newFakeStageApp(t, feed)
@@ -1221,8 +1232,7 @@ func TestS_260_19_MergeWithoutReleaseRequiresChangedRules(t *testing.T) {
 }
 
 func TestS_260_20_RepoRemovedMessageOnDecisionTimeout(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	ctx := testCtx(t)
 	feed := newTestFeed(t)
 	app := newFakeStageApp(t, feed)
 	feed.add(testPolicyVersion(1, starterPolicyWithRepos(nil)))

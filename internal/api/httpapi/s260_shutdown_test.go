@@ -7,12 +7,16 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/httpapi"
 )
+
+// shutdownNet only stops a hung test; no assertion depends on it.
+const shutdownNet = 30 * time.Second
 
 func TestS_260_11_CloseStreamsEndsStreamsOnShutdownAndKeepsRequests(t *testing.T) {
 	_, app, ctx := testDB(t)
@@ -50,10 +54,9 @@ func TestS_260_11_CloseStreamsEndsStreamsOnShutdownAndKeepsRequests(t *testing.T
 		}
 		serveErr <- err
 	}()
-	released := false
+	var released atomic.Bool
 	releaseInProgress := func() {
-		if !released {
-			released = true
+		if released.CompareAndSwap(false, true) {
 			close(releaseSlow)
 		}
 	}
@@ -65,9 +68,7 @@ func TestS_260_11_CloseStreamsEndsStreamsOnShutdownAndKeepsRequests(t *testing.T
 
 	// Open an SSE stream and read until the first event so the handler is
 	// active, like an open browser tab.
-	streamCtx, cancelStream := context.WithTimeout(ctx, 10*time.Second)
-	defer cancelStream()
-	streamReq, err := http.NewRequestWithContext(streamCtx, http.MethodGet, base+"/v1/events?after=0", nil)
+	streamReq, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/events?after=0", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,16 +108,20 @@ func TestS_260_11_CloseStreamsEndsStreamsOnShutdownAndKeepsRequests(t *testing.T
 	}()
 	select {
 	case <-slowStarted:
-	case <-time.After(2 * time.Second):
+	case <-time.After(shutdownNet):
 		t.Fatal("slow request did not start")
 	}
 
-	shutdownDone := make(chan error, 1)
-	start := time.Now()
+	type shutdownResult struct {
+		err   error
+		early bool // returned before the in-progress request could finish
+	}
+	shutdownDone := make(chan shutdownResult, 1)
 	go func() {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*shutdownNet)
 		defer cancel()
-		shutdownDone <- srv.Shutdown(shutdownCtx)
+		err := srv.Shutdown(shutdownCtx)
+		shutdownDone <- shutdownResult{err: err, early: !released.Load()}
 	}()
 
 	// The open stream must not hold Shutdown: it ends at once even while the
@@ -128,14 +133,12 @@ func TestS_260_11_CloseStreamsEndsStreamsOnShutdownAndKeepsRequests(t *testing.T
 		streamEnded <- err
 	}()
 	select {
-	case <-streamEnded:
-	case <-time.After(3 * time.Second):
-		t.Fatal("open event stream held shutdown past 3 seconds")
-	}
-	select {
-	case err := <-shutdownDone:
-		t.Fatalf("Shutdown returned (%v) before the in-progress request finished", err)
-	case <-time.After(100 * time.Millisecond):
+	case err := <-streamEnded:
+		if err != nil {
+			t.Errorf("event stream was cut off, want a clean end: %v", err)
+		}
+	case <-time.After(shutdownNet):
+		t.Fatal("open event stream did not end while a request was in progress")
 	}
 	releaseInProgress()
 	select {
@@ -143,19 +146,19 @@ func TestS_260_11_CloseStreamsEndsStreamsOnShutdownAndKeepsRequests(t *testing.T
 		if got != "finished" {
 			t.Errorf("in-progress request body = %q, want finished", got)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(shutdownNet):
 		t.Fatal("in-progress request did not finish during shutdown")
 	}
 	select {
-	case err := <-shutdownDone:
-		if err != nil {
-			t.Errorf("Shutdown: %v", err)
+	case got := <-shutdownDone:
+		if got.err != nil {
+			t.Errorf("Shutdown: %v", got.err)
 		}
-	case <-time.After(3 * time.Second):
+		if got.early {
+			t.Error("Shutdown returned before the in-progress request finished")
+		}
+	case <-time.After(shutdownNet):
 		t.Fatal("Shutdown did not return after the request finished")
-	}
-	if elapsed := time.Since(start); elapsed > 3*time.Second {
-		t.Errorf("Shutdown took %s with an open event stream, want under 3s", elapsed)
 	}
 	if err := <-serveErr; err != nil {
 		t.Errorf("Serve: %v", err)
