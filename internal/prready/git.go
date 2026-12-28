@@ -16,8 +16,21 @@ type commit struct {
 	Message string
 }
 
+// gitHardening pins config that would otherwise change git's output format or
+// behavior from user or repo config.
+var gitHardening = []string{
+	"--no-pager",
+	"-c", "color.ui=never",
+	"-c", "diff.interHunkContext=0",
+	"-c", "diff.suppressBlankEmpty=false",
+	"-c", "log.showSignature=false",
+}
+
 func (r *runner) git(args ...string) (stdout, stderr string, code int, err error) {
-	return r.run("git", args...)
+	full := make([]string, 0, len(gitHardening)+len(args))
+	full = append(full, gitHardening...)
+	full = append(full, args...)
+	return r.run("git", full...)
 }
 
 func (r *runner) headSHA() (string, error) {
@@ -44,7 +57,7 @@ func (r *runner) localBranch() string {
 }
 
 func (r *runner) gitStatus() ([]string, error) {
-	out, errOut, code, err := r.git("status", "--porcelain", "-z")
+	out, errOut, code, err := r.git("status", "--porcelain", "-z", "--untracked-files=normal")
 	if err != nil {
 		return nil, fmt.Errorf("run git status: %w", err)
 	}
@@ -114,7 +127,7 @@ func (r *runner) commitMessages(base string) ([]commit, error) {
 	}
 	var commits []commit
 	for _, sha := range strings.Fields(out) {
-		msg, errOut, code, err := r.git("show", "-s", "--format=%B", sha)
+		msg, errOut, code, err := r.git("show", "-s", "--no-notes", "--no-show-signature", "--encoding=UTF-8", "--format=%B", sha)
 		if err != nil {
 			return nil, fmt.Errorf("run git show %s: %w", sha, err)
 		}
@@ -194,7 +207,7 @@ func parseMergeTreeConflicts(out string) []string {
 }
 
 func (r *runner) changedFiles(base string) ([]string, error) {
-	out, errOut, code, err := r.git("diff", "--name-only", "--no-renames", "-z", base+"..HEAD")
+	out, errOut, code, err := r.git("diff", "--name-only", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "-z", base+"..HEAD")
 	if err != nil {
 		return nil, fmt.Errorf("run git diff: %w", err)
 	}

@@ -1,6 +1,8 @@
 package prready
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -105,13 +107,71 @@ func TestS_295_1_ClaimsRequiredForWatchedFilesBeforeLongChecks(t *testing.T) {
 		}
 	})
 
-	t.Run("only removed lines need no row", func(t *testing.T) {
+	t.Run("only removed lines needs a row and prints removed lines", func(t *testing.T) {
 		f := newFixture(t)
 		sha := f.commitFiles(map[string]string{"README.md": ""}, "Empty readme")
 		f.setGH(f.defaultView(sha))
 		stdout, stderr, err := f.run(nil)
+		if err == nil {
+			t.Fatal("Run succeeded when a watched file only lost lines")
+		}
+		for _, want := range []string{"README.md", "only removes lines", "-# test"} {
+			if !strings.Contains(stderr, want) {
+				t.Errorf("stderr missing %q:\n%s", want, stderr)
+			}
+		}
+		if calls := f.makeCalls(); len(calls) != 0 {
+			t.Errorf("make calls = %v, want none", calls)
+		}
+		requireNoBlock(t, stdout)
+	})
+
+	t.Run("only removed lines passes with a row", func(t *testing.T) {
+		f := newFixture(t)
+		sha := f.commitFiles(map[string]string{"README.md": ""}, "Empty readme")
+		view := f.defaultView(sha)
+		view.Body = claimsBodyWithRows("| `README.md` | removal only | `shared.txt:1` |")
+		f.setGH(view)
+		stdout, stderr, err := f.run(nil)
 		if err != nil {
-			t.Fatalf("Run failed for a watched file that only loses lines: %v\n%s", err, stderr)
+			t.Fatalf("Run failed with a row for a watched file that only lost lines: %v\n%s", err, stderr)
+		}
+		if calls := f.makeCalls(); !equalStrings(calls, []string{"check", "build"}) {
+			t.Errorf("make calls = %v, want [check build]", calls)
+		}
+		if !strings.Contains(stdout, "pr-ready: PR #5 at "+sha) {
+			t.Errorf("stdout missing paste block:\n%s", stdout)
+		}
+	})
+
+	t.Run("mode-only change needs no row", func(t *testing.T) {
+		f := newFixture(t)
+		if err := os.Chmod(filepath.Join(f.dir, "README.md"), 0o755); err != nil {
+			t.Fatalf("chmod README.md: %v", err)
+		}
+		gitCmd(t, f.dir, "add", "-A")
+		gitCmd(t, f.dir, "commit", "-q", "-m", "Make readme executable")
+		sha := f.head()
+		f.setGH(f.defaultView(sha))
+		stdout, stderr, err := f.run(nil)
+		if err != nil {
+			t.Fatalf("Run failed for a mode-only watched change: %v\n%s", err, stderr)
+		}
+		if calls := f.makeCalls(); !equalStrings(calls, []string{"check", "build"}) {
+			t.Errorf("make calls = %v, want [check build]", calls)
+		}
+		if !strings.Contains(stdout, "pr-ready: PR #5 at "+sha) {
+			t.Errorf("stdout missing paste block:\n%s", stdout)
+		}
+	})
+
+	t.Run("empty added watched file needs no row", func(t *testing.T) {
+		f := newFixture(t)
+		sha := f.commitFiles(map[string]string{"docs/product.md": ""}, "Add empty product doc")
+		f.setGH(f.defaultView(sha))
+		stdout, stderr, err := f.run(nil)
+		if err != nil {
+			t.Fatalf("Run failed for an empty added watched file: %v\n%s", err, stderr)
 		}
 		if calls := f.makeCalls(); !equalStrings(calls, []string{"check", "build"}) {
 			t.Errorf("make calls = %v, want [check build]", calls)
@@ -360,7 +420,7 @@ func TestS_295_2_MissingEvidenceFailsAndNamesRow(t *testing.T) {
 		})
 
 		t.Run("template with no data rows parses cleanly", func(t *testing.T) {
-			body := "Refs #295\n\n## Claims checked\n\nFor each changed watched file, add a row.\n\n| File | What the text now claims | Evidence |\n| --- | --- | --- |\n"
+			body := "Refs #295\n\n## Claims checked\n\nFor each watched file whose lines are added or removed, add a row.\n\n| File | What the text now claims | Evidence |\n| --- | --- | --- |\n"
 			sec := parseClaimsSection(body)
 			if !sec.Found || len(sec.Rows) != 0 || len(sec.Problems) != 0 {
 				t.Fatalf("parse = %+v, want found with no rows or problems", sec)
@@ -547,7 +607,7 @@ func TestS_295_4_RowsResolveAndContinueAsToday(t *testing.T) {
 	}
 }
 
-func TestS_295_ParseAddedLines(t *testing.T) {
+func TestS_295_ParseDiffLines(t *testing.T) {
 	diff := "diff --git a/README.md b/README.md\n" +
 		"index 1111111..2222222 100644\n" +
 		"--- a/README.md\n" +
@@ -559,14 +619,223 @@ func TestS_295_ParseAddedLines(t *testing.T) {
 		"@@ -10 +11 @@\n" +
 		"--double dash deleted\n" +
 		"+added\n"
-	got := parseAddedLines(diff)
-	want := []addedLine{{Line: 3, Text: "++plus"}, {Line: 11, Text: "added"}}
-	if len(got) != len(want) {
-		t.Fatalf("parseAddedLines = %+v, want %+v", got, want)
+	got := parseDiffLines(diff)
+	wantAdded := []changedLine{{Line: 3, Text: "++plus"}, {Line: 11, Text: "added"}}
+	wantRemoved := []changedLine{{Line: 10, Text: "-double dash deleted"}}
+	if len(got.Added) != len(wantAdded) {
+		t.Fatalf("added = %+v, want %+v", got.Added, wantAdded)
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("line %d = %+v, want %+v", i, got[i], want[i])
+	for i := range wantAdded {
+		if got.Added[i] != wantAdded[i] {
+			t.Errorf("added line %d = %+v, want %+v", i, got.Added[i], wantAdded[i])
 		}
 	}
+	if len(got.Removed) != len(wantRemoved) {
+		t.Fatalf("removed = %+v, want %+v", got.Removed, wantRemoved)
+	}
+	for i := range wantRemoved {
+		if got.Removed[i] != wantRemoved[i] {
+			t.Errorf("removed line %d = %+v, want %+v", i, got.Removed[i], wantRemoved[i])
+		}
+	}
+}
+
+func TestS_295_5_GitConfigDoesNotChangeClaimsCheck(t *testing.T) {
+	t.Run("color.ui always", func(t *testing.T) {
+		f := newFixture(t)
+		gitCmd(t, f.dir, "config", "--local", "color.ui", "always")
+		sha := f.commitFiles(map[string]string{"README.md": "changed\n"}, "Update readme")
+		f.setGH(f.defaultView(sha))
+		stdout, stderr, err := f.run(nil)
+		if err == nil {
+			t.Fatal("Run succeeded without a row under color.ui=always")
+		}
+		for _, want := range []string{"README.md", "changed"} {
+			if !strings.Contains(stderr, want) {
+				t.Errorf("stderr missing %q:\n%s", want, stderr)
+			}
+		}
+		if calls := f.makeCalls(); len(calls) != 0 {
+			t.Errorf("make calls = %v, want none", calls)
+		}
+		requireNoBlock(t, stdout)
+	})
+
+	t.Run("color.diff always", func(t *testing.T) {
+		f := newFixture(t)
+		gitCmd(t, f.dir, "config", "--local", "color.diff", "always")
+		sha := f.commitFiles(map[string]string{"README.md": "changed\n"}, "Update readme")
+		f.setGH(f.defaultView(sha))
+		_, stderr, err := f.run(nil)
+		if err == nil {
+			t.Fatal("Run succeeded without a row under color.diff=always")
+		}
+		if !strings.Contains(stderr, "README.md") {
+			t.Errorf("stderr missing README.md:\n%s", stderr)
+		}
+	})
+
+	t.Run("GIT_EXTERNAL_DIFF that prints nothing", func(t *testing.T) {
+		f := newFixture(t)
+		ext := filepath.Join(f.binDir, "extdiff")
+		writeExecutable(t, ext, "#!/bin/sh\necho EXTERNAL-DIFF\n")
+		sha := f.commitFiles(map[string]string{"README.md": "changed\n"}, "Update readme")
+		f.setGH(f.defaultView(sha))
+		stdout, stderr, err := f.run(map[string]string{"GIT_EXTERNAL_DIFF": ext})
+		if err == nil {
+			t.Fatal("Run succeeded without a row under GIT_EXTERNAL_DIFF")
+		}
+		for _, want := range []string{"README.md", "changed"} {
+			if !strings.Contains(stderr, want) {
+				t.Errorf("stderr missing %q:\n%s", want, stderr)
+			}
+		}
+		if calls := f.makeCalls(); len(calls) != 0 {
+			t.Errorf("make calls = %v, want none", calls)
+		}
+		requireNoBlock(t, stdout)
+	})
+
+	t.Run("GIT_EXTERNAL_DIFF that fails does not block an honest PR", func(t *testing.T) {
+		f := newFixture(t)
+		ext := filepath.Join(f.binDir, "extdiff-fail")
+		writeExecutable(t, ext, "#!/bin/sh\nexit 1\n")
+		sha := f.commitFiles(map[string]string{"README.md": "changed\n"}, "Update readme")
+		view := f.defaultView(sha)
+		view.Body = readmeClaimsBody()
+		f.setGH(view)
+		_, stderr, err := f.run(map[string]string{"GIT_EXTERNAL_DIFF": ext})
+		if err != nil {
+			t.Fatalf("Run failed with a valid row under a failing GIT_EXTERNAL_DIFF: %v\n%s", err, stderr)
+		}
+		if calls := f.makeCalls(); !equalStrings(calls, []string{"check", "build"}) {
+			t.Errorf("make calls = %v, want [check build]", calls)
+		}
+	})
+
+	t.Run("diff.external config", func(t *testing.T) {
+		f := newFixture(t)
+		ext := filepath.Join(f.binDir, "extdiff-config")
+		writeExecutable(t, ext, "#!/bin/sh\nexit 1\n")
+		gitCmd(t, f.dir, "config", "--local", "diff.external", ext)
+		sha := f.commitFiles(map[string]string{"README.md": "changed\n"}, "Update readme")
+		view := f.defaultView(sha)
+		view.Body = readmeClaimsBody()
+		f.setGH(view)
+		_, stderr, err := f.run(nil)
+		if err != nil {
+			t.Fatalf("Run failed with a valid row under diff.external: %v\n%s", err, stderr)
+		}
+		if calls := f.makeCalls(); !equalStrings(calls, []string{"check", "build"}) {
+			t.Errorf("make calls = %v, want [check build]", calls)
+		}
+	})
+
+	t.Run("gitattributes -diff and binary", func(t *testing.T) {
+		for _, attr := range []string{"README.md -diff\n", "README.md binary\n"} {
+			t.Run(strings.TrimSpace(attr), func(t *testing.T) {
+				f := newFixture(t)
+				sha := f.commitFiles(map[string]string{
+					".gitattributes": attr,
+					"README.md":      "changed\n",
+				}, "Update readme with attributes")
+				f.setGH(f.defaultView(sha))
+				stdout, stderr, err := f.run(nil)
+				if err == nil {
+					t.Fatal("Run succeeded without a row for a watched file marked binary/-diff")
+				}
+				for _, want := range []string{"README.md", "changed"} {
+					if !strings.Contains(stderr, want) {
+						t.Errorf("stderr missing %q:\n%s", want, stderr)
+					}
+				}
+				if calls := f.makeCalls(); len(calls) != 0 {
+					t.Errorf("make calls = %v, want none", calls)
+				}
+				requireNoBlock(t, stdout)
+			})
+		}
+	})
+
+	t.Run("textconv attribute", func(t *testing.T) {
+		f := newFixture(t)
+		tc := filepath.Join(f.binDir, "textconv")
+		writeExecutable(t, tc, "#!/bin/sh\necho same\n")
+		gitCmd(t, f.dir, "config", "--local", "diff.evil.textconv", tc)
+		sha := f.commitFiles(map[string]string{
+			".gitattributes": "README.md diff=evil\n",
+			"README.md":      "changed\n",
+		}, "Update readme with textconv")
+		f.setGH(f.defaultView(sha))
+		stdout, stderr, err := f.run(nil)
+		if err == nil {
+			t.Fatal("Run succeeded without a row under a textconv attribute")
+		}
+		if !strings.Contains(stderr, "README.md") || !strings.Contains(stderr, "changed") {
+			t.Errorf("stderr missing README.md or added line:\n%s", stderr)
+		}
+		if calls := f.makeCalls(); len(calls) != 0 {
+			t.Errorf("make calls = %v, want none", calls)
+		}
+		requireNoBlock(t, stdout)
+	})
+
+	t.Run("inter-hunk context and blank-line config", func(t *testing.T) {
+		f := newFixture(t)
+		gitCmd(t, f.dir, "config", "--local", "diff.interHunkContext", "5")
+		gitCmd(t, f.dir, "config", "--local", "diff.suppressBlankEmpty", "true")
+		sha := f.commitFiles(map[string]string{"README.md": "# test\n\nadded\n"}, "Update readme")
+		f.setGH(f.defaultView(sha))
+		_, stderr, err := f.run(nil)
+		if err == nil {
+			t.Fatal("Run succeeded without a row under inter-hunk context config")
+		}
+		if !strings.Contains(stderr, "README.md") || !strings.Contains(stderr, "added") {
+			t.Errorf("stderr missing README.md or added line:\n%s", stderr)
+		}
+	})
+
+	t.Run("status.showUntrackedFiles=no still sees untracked files", func(t *testing.T) {
+		f := newFixture(t)
+		gitCmd(t, f.dir, "config", "--local", "status.showUntrackedFiles", "no")
+		sha := f.commitFiles(map[string]string{"shared.txt": "line1\nchanged\nline3\n"}, "Change shared")
+		f.setGH(f.defaultView(sha))
+		if err := os.WriteFile(filepath.Join(f.dir, "untracked.txt"), []byte("new\n"), 0o644); err != nil {
+			t.Fatalf("write untracked.txt: %v", err)
+		}
+		stdout, stderr, err := f.run(nil)
+		if err == nil {
+			t.Fatal("Run succeeded with an untracked file under status.showUntrackedFiles=no")
+		}
+		if !strings.Contains(stderr, "untracked.txt") {
+			t.Errorf("stderr missing untracked file:\n%s", stderr)
+		}
+		if calls := f.makeCalls(); len(calls) != 0 {
+			t.Errorf("make calls = %v, want none", calls)
+		}
+		requireNoBlock(t, stdout)
+	})
+
+	t.Run("template itself never satisfies the check", func(t *testing.T) {
+		template, err := os.ReadFile(filepath.Join("..", "..", ".github", "pull_request_template.md"))
+		if err != nil {
+			t.Fatalf("read PR template: %v", err)
+		}
+		f := newFixture(t)
+		sha := f.commitFiles(map[string]string{"README.md": "changed\n"}, "Update readme")
+		view := f.defaultView(sha)
+		view.Body = string(template)
+		f.setGH(view)
+		stdout, stderr, err := f.run(nil)
+		if err == nil {
+			t.Fatal("Run succeeded with only the PR template as the body")
+		}
+		if !strings.Contains(stderr, "README.md") {
+			t.Errorf("stderr missing README.md:\n%s", stderr)
+		}
+		if calls := f.makeCalls(); len(calls) != 0 {
+			t.Errorf("make calls = %v, want none", calls)
+		}
+		requireNoBlock(t, stdout)
+	})
 }

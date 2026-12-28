@@ -7,9 +7,9 @@ import (
 	"strings"
 )
 
-// claimsWatchedFiles is the single list of paths whose added lines need a
-// `Claims checked` row in the PR description. Patterns use the same glob
-// matcher as the e2e path filter.
+// claimsWatchedFiles is the single list of paths whose added or removed lines
+// need a `Claims checked` row in the PR description. Patterns use the same
+// glob matcher as the e2e path filter.
 var claimsWatchedFiles = []string{
 	"README.md",
 	"docs/product.md",
@@ -25,12 +25,13 @@ const claimsHeading = "## Claims checked"
 var (
 	goTestNameRE    = regexp.MustCompile(`^Test[A-Za-z0-9_]+$`)
 	separatorCellRE = regexp.MustCompile(`^:?-+:?$`)
-	hunkHeaderRE    = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
+	hunkHeaderRE    = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
 	markdownLinkRE  = regexp.MustCompile(`^\[[^\]]*\]\((.*)\)$`)
 )
 
-// isWatchedClaimFile reports whether path needs a `Claims checked` row when it
-// gains lines. Test files under web/src/screens are not user-visible screens.
+// isWatchedClaimFile reports whether path needs a `Claims checked` row when
+// its lines are added or removed and it exists at HEAD. Test files under
+// web/src/screens are not user-visible screens.
 func isWatchedClaimFile(path string) bool {
 	if strings.HasPrefix(path, "web/src/screens/") {
 		base := path[strings.LastIndexByte(path, '/')+1:]
@@ -46,40 +47,63 @@ func isWatchedClaimFile(path string) bool {
 	return false
 }
 
-type addedLine struct {
+// changedLine is one added or removed line from a zero-context diff. Line is
+// the line number in the new file for added lines and in the old file for
+// removed lines.
+type changedLine struct {
 	Line int
 	Text string
 }
 
-// addedClaimLines returns the lines the PR adds to path, read from a
-// zero-context diff at the head commit. The path is passed as a literal
-// pathspec so glob characters in a file name cannot widen the diff.
-func (r *runner) addedClaimLines(base, path string) ([]addedLine, error) {
-	out, errOut, code, err := r.git("--literal-pathspecs", "diff", "--no-renames", "--unified=0", base+"..HEAD", "--", path)
-	if err != nil {
-		return nil, fmt.Errorf("run git diff for %s: %w", path, err)
-	}
-	if code != 0 {
-		return nil, fmt.Errorf("git diff for %s failed (exit %d): %s", path, code, strings.TrimSpace(errOut))
-	}
-	return parseAddedLines(out), nil
+type claimDiff struct {
+	Added   []changedLine
+	Removed []changedLine
 }
 
-// parseAddedLines reads added lines from a unified diff hunk by hunk, so a
-// content line that itself starts with "++" (shown as "+++...") still counts
-// and only the file header before the first hunk is ignored.
-func parseAddedLines(diff string) []addedLine {
-	var out []addedLine
+// claimDiff returns the lines the PR adds to and removes from path, read from
+// a zero-context diff at the head commit. Flags and config overrides pin the
+// output format so user or repo git config, attributes or environment cannot
+// change what is parsed. The path is passed as a literal pathspec so glob
+// characters in a file name cannot widen the diff.
+func (r *runner) claimDiff(base, path string) (claimDiff, error) {
+	out, errOut, code, err := r.git(
+		"--literal-pathspecs",
+		"diff",
+		"--no-renames",
+		"--no-color",
+		"--no-ext-diff",
+		"--no-textconv",
+		"--text",
+		"--no-relative",
+		"--unified=0",
+		"--inter-hunk-context=0",
+		base+"..HEAD", "--", path,
+	)
+	if err != nil {
+		return claimDiff{}, fmt.Errorf("run git diff for %s: %w", path, err)
+	}
+	if code != 0 {
+		return claimDiff{}, fmt.Errorf("git diff for %s failed (exit %d): %s", path, code, strings.TrimSpace(errOut))
+	}
+	return parseDiffLines(out), nil
+}
+
+// parseDiffLines reads added and removed lines from a unified diff hunk by
+// hunk, so a content line that itself starts with "++" (shown as "+++...") or
+// "--" still counts and only the file header before the first hunk is ignored.
+func parseDiffLines(diff string) claimDiff {
+	var out claimDiff
 	inHunk := false
-	newLine := 0
+	oldLine, newLine := 0, 0
 	for _, line := range strings.Split(diff, "\n") {
 		if m := hunkHeaderRE.FindStringSubmatch(line); m != nil {
-			n, err := strconv.Atoi(m[1])
-			if err != nil {
+			oldStart, errOld := strconv.Atoi(m[1])
+			newStart, errNew := strconv.Atoi(m[2])
+			if errOld != nil || errNew != nil {
 				inHunk = false
 				continue
 			}
-			newLine = n
+			oldLine, newLine = oldStart, newStart
 			inHunk = true
 			continue
 		}
@@ -88,11 +112,13 @@ func parseAddedLines(diff string) []addedLine {
 		}
 		switch line[0] {
 		case '+':
-			out = append(out, addedLine{Line: newLine, Text: line[1:]})
+			out.Added = append(out.Added, changedLine{Line: newLine, Text: line[1:]})
 			newLine++
 		case '-':
-			// Deleted lines do not advance the new file line number.
+			out.Removed = append(out.Removed, changedLine{Line: oldLine, Text: line[1:]})
+			oldLine++
 		case ' ':
+			oldLine++
 			newLine++
 		case '\\':
 			// "\ No newline at end of file"
@@ -469,7 +495,7 @@ func (c *claimsResolver) loadTree() error {
 	if c.treeLoaded {
 		return nil
 	}
-	out, errOut, code, err := c.r.git("ls-tree", "-r", "-z", "--name-only", "HEAD")
+	out, errOut, code, err := c.r.git("ls-tree", "-r", "--full-tree", "-z", "--name-only", "HEAD")
 	if err != nil {
 		return fmt.Errorf("run git ls-tree: %w", err)
 	}
@@ -650,21 +676,32 @@ func (c *claimsResolver) buildWebFiles() error {
 // watched files and the head commit. It returns every problem at once.
 func (r *runner) claimsProblems(base, body string, changed []string) ([]string, error) {
 	type required struct {
-		path  string
-		added []addedLine
+		path string
+		diff claimDiff
 	}
+	res := &claimsResolver{r: r}
 	var req []required
 	for _, path := range changed {
 		if !isWatchedClaimFile(path) {
 			continue
 		}
-		added, err := r.addedClaimLines(base, path)
+		if err := res.loadTree(); err != nil {
+			return nil, err
+		}
+		// A deleted watched file, including the old side of a rename, is not
+		// at HEAD and needs no row.
+		if !res.tracked[path] {
+			continue
+		}
+		diff, err := r.claimDiff(base, path)
 		if err != nil {
 			return nil, err
 		}
-		if len(added) > 0 {
-			req = append(req, required{path: path, added: added})
+		// A mode-only change or an empty new file adds and removes no lines.
+		if len(diff.Added) == 0 && len(diff.Removed) == 0 {
+			continue
 		}
+		req = append(req, required{path: path, diff: diff})
 	}
 
 	sec := parseClaimsSection(body)
@@ -685,14 +722,20 @@ func (r *runner) claimsProblems(base, body string, changed []string) ([]string, 
 			continue
 		}
 		var b strings.Builder
-		fmt.Fprintf(&b, "%s: missing a `Claims checked` row in the PR description; added lines:", want.path)
-		for _, line := range want.added {
-			fmt.Fprintf(&b, "\n  line %d: +%s", line.Line, line.Text)
+		if len(want.diff.Added) > 0 {
+			fmt.Fprintf(&b, "%s: missing a `Claims checked` row in the PR description; added lines:", want.path)
+			for _, line := range want.diff.Added {
+				fmt.Fprintf(&b, "\n  line %d: +%s", line.Line, line.Text)
+			}
+		} else {
+			fmt.Fprintf(&b, "%s: missing a `Claims checked` row in the PR description; the change only removes lines:", want.path)
+			for _, line := range want.diff.Removed {
+				fmt.Fprintf(&b, "\n  line %d: -%s", line.Line, line.Text)
+			}
 		}
 		problems = append(problems, b.String())
 	}
 
-	res := &claimsResolver{r: r}
 	for _, row := range sec.Rows {
 		if row.Evidence == "" {
 			continue
@@ -735,5 +778,5 @@ func (r *runner) checkClaims(base, body string, changed []string) error {
 			fmt.Fprintf(r.stderr, "pr-ready: %s\n", line)
 		}
 	}
-	return r.fail("found %d claims problem(s); fix the `Claims checked` rows in the PR description and rerun", len(problems))
+	return r.fail("found %d claims problem(s); fix the `Claims checked` rows in the PR description (a watched file whose lines are added or removed needs a row; deleted files and mode-only changes need none) and rerun", len(problems))
 }
