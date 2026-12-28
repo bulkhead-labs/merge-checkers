@@ -72,8 +72,9 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
    after it was ready, and mark it ready again once the fix is final, local
    checks pass and the next review is ready. Merge only once CI is green on
    that head and the review passes: a skipped, missing, pending, cancelled or
-   red run is not green, so merge only when the `check` run (and `e2e` where
-   its path filter matches) on the exact head has conclusion `success`. Until
+   red run is not green, so merge only when the `check` and `e2e` runs on the
+   exact head have conclusion `success`; both run on every ready PR, and
+   `e2e` passes without a browser when no listed path is touched. Until
    CI exists, `make check` must pass locally; before `make check` exists, the
    review alone gates. This rule changes when Merge Checkers gates this repo.
 5. **The technical design is part of every PR.** Each PR links the files
@@ -111,8 +112,8 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   keyed on OS, arch, Go version and `go.mod`/`go.sum` with a prefix
   restore-key and a main-only bootstrap restore of the old setup-go cache;
   local `make check` is unchanged.
-- **Draft-first PRs skip CI until ready (#268):** `check` and path-filtered
-  `e2e` workflows trigger on `pull_request` `types: [opened, synchronize,
+- **Draft-first PRs skip CI until ready (#268):** `check` and `e2e` workflows
+  trigger on `pull_request` `types: [opened, synchronize,
   reopened, ready_for_review]` and both jobs carry `if:
   github.event.pull_request.draft != true`, so pushes to a draft spend no
   Actions minutes. A skipped run is not green: GitHub reports a skipped draft
@@ -126,9 +127,10 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   Mark ready with
   `gh pr ready` only when the code is final, local `make check`/`make build`
   pass and review is ready, which runs CI once on that head; return to draft
-  with `gh pr ready --undo` for fix rounds; merge only when the `check` run
-  (and `e2e` where its path filter matches) on the exact head has conclusion
-  `success`. `cancel-in-progress` is
+  with `gh pr ready --undo` for fix rounds; merge only when the `check` and
+  `e2e` runs on the exact head have conclusion `success` (both run on every
+  ready PR; `e2e` passes without a browser when no listed path is touched,
+  and pushes to `main` stay path-filtered). `cancel-in-progress` is
   `${{ github.event_name == 'pull_request' }}` and the concurrency group is
   `${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}`:
   PR runs supersede each other per PR, while every `main` push or manual run
@@ -232,11 +234,15 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   browser UI and virtual authenticator for enrollment,
   sign-in, Holds/PR detail, release confirmation and proposal approval. It
   needs Node and the cached Chromium revision 1260 locally. CI runs the same
-  loop in `.github/workflows/e2e.yml` on path-filtered non-draft `pull_request`s
-  (CI runs when marked ready for review), pushes to `main` and
+  loop in `.github/workflows/e2e.yml` on every non-draft `pull_request` (CI
+  runs when marked ready for review), path-filtered pushes to `main` and
   `workflow_dispatch` (Node from `.nvmrc`, Go from `go.mod`, cached Chromium
   revision 1260 headless shell, `TMPDIR=/var/tmp`, 45-minute job cap,
-  `contents: read`, pinned action SHAs) and uploads only allowlisted,
+  `contents: read`, pinned action SHAs). A `scope` step on PRs compares the
+  PR's changed paths (`HEAD^1..HEAD`) with the single `on.push.paths` list
+  using the base branch's copy of `internal/tools/e2escope`, skips the browser
+  steps when no listed path changed, and runs them on any doubt or error. It
+  uploads only allowlisted,
   secret-scanned `.mc/e2e-artifacts/` evidence for 14 days; `make check` stays
   fast and browser-free, and nightly/live-model/compose e2e runs wait for
   M4/#153. `e2e/` is behind `//go:build e2e`: `make check` only vets it
@@ -265,8 +271,9 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   `.github/workflows/mirror-e2e.yml`.
 - `make pr-ready PR=<n>` is the readiness check for a PR on its exact head. It
   reads GitHub only through `gh pr view` and never marks a PR ready, edits it
-  or merges it; it reads the e2e path filter from `.github/workflows/e2e.yml`
-  at runtime, needs git 2.38 or newer for `git merge-tree --write-tree`, and
+  or merges it; it reads the e2e path list (`on.push.paths`) from
+  `.github/workflows/e2e.yml` at runtime, needs git 2.38 or newer for
+  `git merge-tree --write-tree`, and
   has no skip or bypass flag or environment override.
 - Milestones M1 to M7 on GitHub follow the build order in the technical
   design.

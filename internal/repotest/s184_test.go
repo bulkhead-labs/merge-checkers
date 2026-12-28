@@ -117,14 +117,21 @@ func TestS_184_1_E2EWorkflowTriggersPathsPermissionsConcurrency(t *testing.T) {
 		wantKeys := 2
 		if name == "pull_request" {
 			requirePRTypes(t, config, "on."+name)
-			wantKeys = 3
+			for _, forbidden := range []string{"paths", "paths-ignore"} {
+				if _, ok := config[forbidden]; ok {
+					t.Errorf("on.pull_request must not filter %s: every ready PR reports e2e", forbidden)
+				}
+			}
 		}
 		if len(config) != wantKeys {
-			t.Errorf("on.%s has keys %v, want %d (branches, paths and pull_request types)", name, mapKeys(config), wantKeys)
+			t.Errorf("on.%s has keys %v, want %d (branches and paths on push; branches and types on pull_request)", name, mapKeys(config), wantKeys)
 		}
 		branches := stringList(t, config["branches"], "on."+name+".branches")
 		if len(branches) != 1 || branches[0] != "main" {
 			t.Errorf("on.%s.branches = %v, want [main]", name, branches)
+		}
+		if name != "push" {
+			continue
 		}
 		paths := stringList(t, config["paths"], "on."+name+".paths")
 		requireStringSet(t, paths, e2eWorkflowPaths, "on."+name+".paths")
@@ -225,8 +232,10 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 	pinned := regexp.MustCompile(`^[^@\s]+@[0-9a-f]{40}$`)
 	foundCheckout, foundSetupNode, foundSetupGo, foundPostgresCache, foundPlaywrightCache := false, false, false, false, false
 	foundUpload := false
-	foundRunDeps, foundRunInstall, foundRunE2E := false, false, false
+	foundRunScope, foundRunDeps, foundRunInstall, foundRunE2E := false, false, false, false
 	firstRunIndex := -1
+	scopeIndex, setupNodeIndex, goCacheRestoreIndex, depsIndex, playwrightCacheIndex := -1, -1, -1, -1, -1
+	scopeScript := ""
 	var runCommands []string
 	seenUpload := false
 	for i, step := range steps {
@@ -251,8 +260,12 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 				if persist, ok := with["persist-credentials"].(bool); !ok || persist {
 					t.Errorf("actions/checkout persist-credentials = %v, want false", with["persist-credentials"])
 				}
+				if depth, ok := with["fetch-depth"].(int); !ok || depth != 2 {
+					t.Errorf("actions/checkout fetch-depth = %v, want 2 for HEAD^1", with["fetch-depth"])
+				}
 			case "actions/setup-node":
 				foundSetupNode = true
+				setupNodeIndex = i
 				if v, ok := with["node-version-file"].(string); !ok || v != ".nvmrc" {
 					t.Errorf("actions/setup-node node-version-file = %v, want .nvmrc", with["node-version-file"])
 				}
@@ -290,9 +303,7 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 					if restoreKeys, ok := with["restore-keys"].(string); !ok || !strings.Contains(restoreKeys, "1260") {
 						t.Errorf("Playwright restore-keys = %v, want revision 1260 prefix", with["restore-keys"])
 					}
-					if firstRunIndex >= 0 && i > firstRunIndex {
-						t.Errorf("Playwright cache step (%d) must come before the first run step (%d)", i, firstRunIndex)
-					}
+					playwrightCacheIndex = i
 				case strings.Contains(path, "~/.cache/mc/postgres"):
 					foundPostgresCache = true
 					wantKey := "mc-pg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/pgcluster/pins.go') }}"
@@ -308,6 +319,7 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 						t.Errorf("Go cache step key = %v, want %s", with["key"], wantKey)
 					}
 					if strings.Contains(uses, "actions/cache/restore") {
+						goCacheRestoreIndex = i
 						if id, _ := step["id"].(string); id != "go-cache" {
 							t.Errorf("Go cache restore id = %v, want go-cache", step["id"])
 						}
@@ -399,9 +411,42 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 		if !ok || timeout < 1 || timeout > 30 {
 			t.Errorf("run step %q timeout-minutes = %v, want 1..30", run, step["timeout-minutes"])
 		}
+		id, _ := step["id"].(string)
 		switch {
+		case id == "scope":
+			if firstRunIndex != i {
+				t.Errorf("scope step (%d) must be the first run step (%d)", i, firstRunIndex)
+			}
+			if foundRunScope {
+				t.Error("workflow has more than one scope step")
+			}
+			foundRunScope = true
+			scopeIndex = i
+			scopeScript = run
+			if timeout != 5 {
+				t.Errorf("scope timeout-minutes = %d, want 5", timeout)
+			}
+			if ifExpr, ok := step["if"].(string); !ok || ifExpr != "github.event_name == 'pull_request'" {
+				t.Errorf("scope if = %v, want github.event_name == 'pull_request'", step["if"])
+			}
+			scopeEnv, ok := step["env"].(map[string]any)
+			if !ok || len(scopeEnv) != 1 || scopeEnv["PR_HEAD_SHA"] != "${{ github.event.pull_request.head.sha }}" {
+				t.Errorf("scope env = %v, want only PR_HEAD_SHA=${{ github.event.pull_request.head.sha }}", step["env"])
+			}
+			for _, want := range []string{
+				`verdict=run`,
+				`git worktree add --quiet --detach "$RUNNER_TEMP/base" HEAD^1`,
+				`timeout 180 go run ./internal/tools/e2escope --repo "$GITHUB_WORKSPACE" --head "$PR_HEAD_SHA"`,
+				`[ "$out" = skip ]`,
+				`echo "verdict=$verdict" >> "$GITHUB_OUTPUT"`,
+			} {
+				if !strings.Contains(run, want) {
+					t.Errorf("scope script missing %q", want)
+				}
+			}
 		case run == "make web-e2e-deps":
 			foundRunDeps = true
+			depsIndex = i
 		case strings.Contains(run, "npx --no-install playwright install") && strings.Contains(run, "--only-shell chromium") && strings.Contains(run, "--with-deps"):
 			foundRunInstall = true
 		case run == "make e2e":
@@ -410,7 +455,7 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 				t.Errorf("make e2e timeout-minutes = %d, want 30", timeout)
 			}
 		default:
-			t.Errorf("unexpected run step %q; want make web-e2e-deps, Playwright headless-shell install then make e2e", run)
+			t.Errorf("unexpected run step %q; want the PR scope step, make web-e2e-deps, Playwright headless-shell install then make e2e", run)
 		}
 	}
 	if !foundCheckout {
@@ -431,10 +476,20 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 	if !foundUpload {
 		t.Error("e2e job has no allowlisted artifact upload")
 	}
-	if !foundRunDeps || !foundRunInstall || !foundRunE2E {
-		t.Errorf("missing required run steps: deps=%v install=%v e2e=%v", foundRunDeps, foundRunInstall, foundRunE2E)
+	if !foundRunScope || !foundRunDeps || !foundRunInstall || !foundRunE2E {
+		t.Errorf("missing required run steps: scope=%v deps=%v install=%v e2e=%v", foundRunScope, foundRunDeps, foundRunInstall, foundRunE2E)
+	}
+	if scopeIndex < 0 || setupNodeIndex < 0 || scopeIndex > setupNodeIndex {
+		t.Errorf("scope step (%d) must come before setup-node (%d)", scopeIndex, setupNodeIndex)
+	}
+	if scopeIndex < 0 || goCacheRestoreIndex < 0 || scopeIndex > goCacheRestoreIndex {
+		t.Errorf("scope step (%d) must come before the Go cache restore (%d)", scopeIndex, goCacheRestoreIndex)
+	}
+	if playwrightCacheIndex < 0 || depsIndex < 0 || playwrightCacheIndex > depsIndex {
+		t.Errorf("Playwright cache step (%d) must come before make web-e2e-deps (%d)", playwrightCacheIndex, depsIndex)
 	}
 	wantRuns := []string{
+		scopeScript,
 		"make web-e2e-deps",
 		"cd e2e/web && npx --no-install playwright install --with-deps --only-shell chromium",
 		"make e2e",

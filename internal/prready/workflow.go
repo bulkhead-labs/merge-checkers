@@ -10,12 +10,14 @@ import (
 )
 
 // E2EWorkflowPath is the repository-relative path of the workflow whose
-// on.pull_request.paths list decides whether `make e2e` runs.
+// on.push.paths list is the single e2e path filter.
 const E2EWorkflowPath = ".github/workflows/e2e.yml"
 
-// ParsePathFilter reads on.pull_request.paths from the e2e workflow document.
-// Only the pull_request list is used; the duplicated push list is ignored.
-// Every pattern must be one the matcher supports, otherwise it fails closed.
+// ParsePathFilter reads on.push.paths from the e2e workflow document. That is
+// the only copy of the path list: pull_request runs on every PR and uses the
+// same list to decide whether the browser tests are needed, and pushes to main
+// are filtered by GitHub from it. Every pattern must be one the matcher
+// supports, otherwise it fails closed.
 func ParsePathFilter(data []byte) ([]string, error) {
 	var raw any
 	if err := yaml.Unmarshal(data, &raw); err != nil {
@@ -33,30 +35,30 @@ func ParsePathFilter(data []byte) ([]string, error) {
 	if !ok {
 		return nil, errors.New("on trigger is not a mapping")
 	}
-	prRaw, ok := onMap["pull_request"]
+	pushRaw, ok := onMap["push"]
 	if !ok {
-		return nil, errors.New("missing on.pull_request trigger")
+		return nil, errors.New("missing on.push trigger")
 	}
-	prMap, ok := prRaw.(map[string]any)
+	pushMap, ok := pushRaw.(map[string]any)
 	if !ok {
-		return nil, errors.New("on.pull_request is not a mapping")
+		return nil, errors.New("on.push is not a mapping")
 	}
-	pathsRaw, ok := prMap["paths"]
+	pathsRaw, ok := pushMap["paths"]
 	if !ok {
-		return nil, errors.New("missing on.pull_request.paths")
+		return nil, errors.New("missing on.push.paths")
 	}
 	list, ok := pathsRaw.([]any)
 	if !ok {
-		return nil, errors.New("on.pull_request.paths is not a list")
+		return nil, errors.New("on.push.paths is not a list")
 	}
 	if len(list) == 0 {
-		return nil, errors.New("on.pull_request.paths is empty")
+		return nil, errors.New("on.push.paths is empty")
 	}
 	patterns := make([]string, 0, len(list))
 	for i, item := range list {
 		s, ok := item.(string)
 		if !ok {
-			return nil, fmt.Errorf("on.pull_request.paths[%d] is not a string", i)
+			return nil, fmt.Errorf("on.push.paths[%d] is not a string", i)
 		}
 		if err := ValidatePattern(s); err != nil {
 			return nil, err

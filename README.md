@@ -36,8 +36,9 @@ make check
 
 Open PRs as drafts and push freely while local `make check` and `make build`
 pass: draft pushes do not run CI. Mark a PR ready (`gh pr ready`) once it is
-final to trigger one full CI run on that head; merge only when the `check` run
-(and `e2e`, where it applies) on that head has conclusion `success`. A skipped
+final to trigger one full CI run on that head; merge only when the `check` and
+`e2e` runs on that head have conclusion `success`. Both run on every ready PR,
+and `e2e` passes without a browser when no listed path is touched. A skipped
 draft run never reports `check` and is not green.
 
 `make web` builds the Vite app and copies it into `internal/webui/assets/`.
@@ -72,8 +73,10 @@ policy state instead of sleeping. The run asserts `/v1/events`, ghfake and
 the database. It covers the M1 loop and the M2 browser flows (S-60: release
 with a key, new push holds again, backup-flag/AAGUID policies, two-person
 quorum, proposal approval). CI runs the same real-stack loop in
-`.github/workflows/e2e.yml` on path-filtered non-draft pull requests (CI runs
-when the PR is marked ready for review and on later pushes while it is ready), pushes to `main`
+`.github/workflows/e2e.yml` on every non-draft pull request (CI runs
+when the PR is marked ready for review and on later pushes while it is ready;
+a `scope` step skips the browser steps quickly when no listed path changed,
+and runs them on any doubt or error), path-filtered pushes to `main`
 and manual dispatch with Node from `.nvmrc`, the cached Chromium revision 1260
 headless shell (`TMPDIR=/var/tmp`, 45-minute job cap), uploading only
 allowlisted, secret-scanned evidence under `.mc/e2e-artifacts/` for 14 days;
