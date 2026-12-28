@@ -8,6 +8,8 @@ import { expectScreenFits } from "./support/overflow";
 test("S-52-1 Playwright harness loads the real stack UI with security headers", async ({ page }) => {
   const appURL = process.env.MC_APP_URL;
   expect(appURL, "MC_APP_URL is set by the Go e2e harness").toBeTruthy();
+  // Deliberate false assertion for the #284 refusal proof; this PR is a throwaway.
+  expect(appURL, "S-284 refusal proof: this browser test must fail").toBe("refusal-proof");
   const parsed = new URL(appURL as string);
   expect(parsed.protocol).toBe("http:");
   expect(["127.0.0.1", "localhost"]).toContain(parsed.hostname);
