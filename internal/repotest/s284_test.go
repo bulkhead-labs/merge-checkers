@@ -622,3 +622,39 @@ func TestS_284_3_DraftRunIsSkippedAndNeverNamedE2E(t *testing.T) {
 	requireDraftGuard(t, job, "e2e.jobs.e2e")
 	requireDraftSafeJobName(t, job, "e2e.jobs.e2e", workflowE2EJobName, workflowDraftE2ESkippedName, "e2e")
 }
+
+func TestS_284_2_DocsSayE2EIsRequired(t *testing.T) {
+	normalized := func(rel string) string {
+		return strings.ToLower(strings.Join(strings.Fields(readRepoFile(t, rel)), " "))
+	}
+	for _, tc := range []struct {
+		file string
+		want string
+	}{
+		{"AGENTS.md", "the `main` ruleset requires both `check` and `e2e`"},
+		{"docs/process.md", "the `main` ruleset requires both `check` and `e2e`"},
+		{"README.md", "github's `main` ruleset requires both `check` and `e2e`"},
+		{".github/pull_request_template.md", "github's `main` ruleset requires both `check` and `e2e`"},
+		{"docs/design/build-and-ci.md", "`check` and `e2e` are both required by ruleset `main`"},
+	} {
+		if text := normalized(tc.file); !strings.Contains(text, tc.want) {
+			t.Errorf("%s missing %q", tc.file, tc.want)
+		}
+	}
+
+	design := readRepoFile(t, "docs/design/build-and-ci.md")
+	for _, stale := range []string{"requires only `check`", "will be reused", "under a minute"} {
+		if strings.Contains(design, stale) {
+			t.Errorf("docs/design/build-and-ci.md still says %q", stale)
+		}
+	}
+	if notBuilt := sectionText(design, "## Not built yet"); strings.Contains(notBuilt, "#284") {
+		t.Error("docs/design/build-and-ci.md Not built yet still carries #284")
+	}
+	if process := readRepoFile(t, "docs/process.md"); strings.Contains(process, "ruleset requires the `check` job") {
+		t.Error("docs/process.md still says the ruleset requires only the check job")
+	}
+	if agents := readRepoFile(t, "AGENTS.md"); strings.Contains(agents, "satisfy the required `check` context") {
+		t.Error("AGENTS.md still says only check is required")
+	}
+}

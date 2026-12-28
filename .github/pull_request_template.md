@@ -29,7 +29,7 @@ For each watched file whose lines are added or removed (`README.md`, `docs/produ
 - [ ] Critical design outside the milestone brief: label `needs-abdul` + `critical-design`
 - [ ] User experience outside the milestone brief: label `needs-abdul` + `ux`
 - [ ] Blocker, or on the always-stop list: label `needs-abdul` + `blocker`
-- [ ] None of the above: agents may merge once the PR is ready and the `check` and `e2e` runs on the exact head have conclusion `success` (`e2e` runs on every ready PR and passes without a browser when no listed path is touched); a skipped, missing, pending, cancelled or red run is not green (draft pushes run no CI, and the draft-guarded jobs' conditional name (`check-draft-skipped` / `check`) is not evaluated for a skipped job, so a draft run never reports `check`)
+- [ ] None of the above: agents may merge once the PR is ready and the `check` and `e2e` runs on the exact head have conclusion `success` (GitHub's `main` ruleset requires both `check` and `e2e`; `e2e` runs on every ready PR and passes without a browser when no listed path is touched); a skipped, missing, pending, cancelled or red run is not green (draft pushes run no CI, and the draft-guarded jobs' conditional name (`check-draft-skipped` / `check`) is not evaluated for a skipped job, so a draft run never reports `check`)
 
 ## Checks
 - [ ] Opened as a draft; returned to draft (`gh pr ready --undo`) for fix rounds; marked ready once the code is final, local checks pass and review is ready

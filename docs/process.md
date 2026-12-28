@@ -102,12 +102,12 @@ the draft-guarded jobs carry a conditional name
 and the same with `e2e-draft-skipped` / `e2e`), which GitHub does not evaluate
 for a skipped job: a draft run reports some other name and never `check` or
 `e2e`, and only a real non-draft run, a push to `main` or a manual run reports
-`check` or `e2e`. The `main` ruleset requires the `check` job, so a draft head
-has no successful `check` and stays blocked; merge only when the `check` and
-`e2e` runs on the exact head have conclusion `success`, never a skipped,
-missing, pending, cancelled or red run. Both run on every ready PR, and `e2e`
-passes without a browser when no listed path is touched (pushes to `main` stay
-path-filtered).
+`check` or `e2e`. The `main` ruleset requires both `check` and `e2e`, so a
+draft head has no successful `check` or `e2e` and stays blocked; merge only
+when the `check` and `e2e` runs on the exact head have conclusion `success`,
+never a skipped, missing, pending, cancelled or red run. Both run on every
+ready PR, and `e2e` passes without a browser when no listed path is touched
+(pushes to `main` stay path-filtered).
 A PR labelled `needs-abdul` waits for Abdul. The branch is deleted on merge.
 Afterwards, close the issue if the PR didn't, and update the status tables in
 `docs/design/` if the PR didn't.

@@ -73,8 +73,9 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
    checks pass and the next review is ready. Merge only once CI is green on
    that head and the review passes: a skipped, missing, pending, cancelled or
    red run is not green, so merge only when the `check` and `e2e` runs on the
-   exact head have conclusion `success`; both run on every ready PR, and
-   `e2e` passes without a browser when no listed path is touched. Until
+   exact head have conclusion `success` (GitHub's `main` ruleset requires both
+   `check` and `e2e`); both run on every ready PR, and `e2e` passes without a
+   browser when no listed path is touched. Until
    CI exists, `make check` must pass locally; before `make check` exists, the
    review alone gates. This rule changes when Merge Checkers gates this repo.
 5. **The technical design is part of every PR.** Each PR links the files
@@ -117,8 +118,8 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   reopened, ready_for_review]` and both jobs carry `if:
   github.event.pull_request.draft != true`, so pushes to a draft spend no
   Actions minutes. A skipped run is not green: GitHub reports a skipped draft
-  job as success, which would satisfy the required `check` context on an
-  untested head, so the jobs carry a conditional name
+  job as success, which would satisfy the required `check` or `e2e` context on
+  an untested head, so the jobs carry a conditional name
   (`${{ github.event.pull_request.draft == true && 'check-draft-skipped' || 'check' }}`
   for `check`, and the same with `e2e-draft-skipped` / `e2e` for `e2e`):
   GitHub does not evaluate the conditional name for a skipped job, so a draft
@@ -128,9 +129,10 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   `gh pr ready` only when the code is final, local `make check`/`make build`
   pass and review is ready, which runs CI once on that head; return to draft
   with `gh pr ready --undo` for fix rounds; merge only when the `check` and
-  `e2e` runs on the exact head have conclusion `success` (both run on every
-  ready PR; `e2e` passes without a browser when no listed path is touched,
-  and pushes to `main` stay path-filtered). `cancel-in-progress` is
+  `e2e` runs on the exact head have conclusion `success` (the `main` ruleset
+  requires both `check` and `e2e`, and both run on every ready PR; `e2e`
+  passes without a browser when no listed path is touched, and pushes to
+  `main` stay path-filtered). `cancel-in-progress` is
   `${{ github.event_name == 'pull_request' }}` and the concurrency group is
   `${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}`:
   PR runs supersede each other per PR, while every `main` push or manual run
