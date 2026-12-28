@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"github.com/bulkhead-labs/merge-checkers/internal/checks/firstcheck"
 	"github.com/bulkhead-labs/merge-checkers/internal/demo"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
@@ -26,17 +27,18 @@ import (
 // first event until the JSON page was read, so a runner that skips loading the
 // log never sees the rest.
 type runTestApp struct {
-	t        *testing.T
-	srv      *httptest.Server
-	mu       sync.Mutex
-	events   []apigen.EventRecord
-	changed  chan struct{} // closed when events or pageRead change
-	pageRead bool
-	sseGap   time.Duration
-	sseError string
-	postCode int
-	posted   []engine.Policy
-	content  map[string]any
+	t           *testing.T
+	srv         *httptest.Server
+	mu          sync.Mutex
+	events      []apigen.EventRecord
+	changed     chan struct{} // closed when events or pageRead change
+	pageRead    bool
+	sseGap      time.Duration
+	sseError    string
+	postCode    int
+	posted      []engine.Policy
+	content     map[string]any
+	openInvites map[string]time.Time
 }
 
 func newRunTestApp(t *testing.T, events []apigen.EventRecord) *runTestApp {
@@ -151,6 +153,39 @@ func (a *runTestApp) serve(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if r.Method == http.MethodGet && r.URL.Path == "/v1/people" {
+		a.mu.Lock()
+		invites := make(map[string]time.Time, len(a.openInvites))
+		for k, v := range a.openInvites {
+			invites[k] = v
+		}
+		evs := append([]apigen.EventRecord(nil), a.events...)
+		a.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(fakePeople(evs, invites))
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Path == "/v1/keys" {
+		a.mu.Lock()
+		evs := append([]apigen.EventRecord(nil), a.events...)
+		a.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(fakeKeys(evs))
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Path == "/v1/policy" {
+		a.mu.Lock()
+		evs := append([]apigen.EventRecord(nil), a.events...)
+		a.mu.Unlock()
+		view, ok := fakePolicyView(evs)
+		if !ok {
+			http.Error(w, `{"type":"about:blank","title":"Not Found","status":404,"code":"not_found"}`, http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(view)
+		return
+	}
 	if r.Method == http.MethodGet && r.URL.Path == "/v1/prs/"+Org+"/"+Repo+"/3/content" {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(a.content)
@@ -175,7 +210,60 @@ func (a *runTestApp) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(detail)
 		return
 	}
+	if a.serveGitHub(w, r) {
+		return
+	}
 	http.NotFound(w, r)
+}
+
+// serveGitHub answers for a GitHub where every PR is merged: the calls that
+// attach mc play to its ghfake world, the PR, and its head's check runs. Like
+// the signer, it has one check run for each decision.recorded event.
+func (a *runTestApp) serveGitHub(w http.ResponseWriter, r *http.Request) bool {
+	const at = "2026-01-02T03:04:05Z"
+	path, status, out := r.URL.Path, http.StatusOK, map[string]any{}
+	repoPath := "/api/v3/repos/" + Org + "/" + Repo
+	switch {
+	case strings.HasPrefix(path, "/_ghfake/v1/"), strings.HasSuffix(path, "/access_tokens"):
+		status = http.StatusCreated
+		out["id"], out["token"] = 1, "test-github-token"
+		out["permissions"] = map[string]string{"checks": "read"}
+		out["repository_selection"], out["repositories"] = "selected", []map[string]any{{"id": 1, "name": Repo}}
+		out["expires_at"] = time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	case strings.HasPrefix(path, repoPath+"/pulls/"):
+		out["merged"], out["merged_at"], out["state"] = true, at, "closed"
+	case strings.HasPrefix(path, repoPath+"/commits/") && strings.HasSuffix(path, "/check-runs"):
+		head := strings.TrimSuffix(strings.TrimPrefix(path, repoPath+"/commits/"), "/check-runs")
+		a.mu.Lock()
+		evs := append([]apigen.EventRecord(nil), a.events...)
+		a.mu.Unlock()
+		heads, runs := map[string]string{}, []map[string]any{}
+		for _, ev := range evs {
+			for _, field := range []string{"key", "action"} {
+				if m, ok := ev.Payload[field].(map[string]any); ok && m["head"] != nil {
+					heads[ev.Subject], _ = m["head"].(string)
+				}
+			}
+			if ev.Type != "decision.recorded" || heads[ev.Subject] != head {
+				continue
+			}
+			conclusion := "failure"
+			if passes, _ := payloadBool(ev, "passes"); passes {
+				conclusion = "success"
+			}
+			runs = append(runs, map[string]any{
+				"id": ev.Seq, "name": checkname.ContextFor("main"), "head_sha": head, "status": "completed",
+				"conclusion": conclusion, "external_id": ev.Subject, "completed_at": at,
+			})
+		}
+		out["check_runs"] = runs
+	default:
+		return false
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(out)
+	return true
 }
 
 func (a *runTestApp) postedPolicies() []engine.Policy {
@@ -187,10 +275,12 @@ func (a *runTestApp) postedPolicies() []engine.Policy {
 func testRunOptions(dir, appURL string, out *syncBuffer) Options {
 	return Options{
 		Stack: Stack{
-			Name:     "play",
-			Dir:      dir,
-			AppURL:   appURL,
-			ModelURL: "http://127.0.0.1:24567",
+			Name:         "play",
+			Dir:          dir,
+			AppURL:       appURL,
+			AppID:        "1",
+			GhfakeAPIURL: appURL + "/api/v3/",
+			ModelURL:     "http://127.0.0.1:24567",
 		},
 		ControlToken:    "test-control-token",
 		ReadToken:       "test-read-token",
@@ -254,7 +344,7 @@ func TestS_260_12_ResumeLoadsWholeEventLogBeforeStages(t *testing.T) {
 			V: StateVersion, Stage: StagePR1Merged, Org: Org, Repo: Repo, WorldReady: true,
 			BaseSHA: strings.Repeat("a", 40), RulesetID: 1,
 			PolicyHash: starterHash, StarterHash: starterHash,
-			PR1: 1, PR1MergeSHA: strings.Repeat("b", 40),
+			PR1: 1, PR1MergeSHA: strings.Repeat("b", 40), PR1MergeReleased: new(bool),
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -515,7 +605,7 @@ func TestS_260_14_OutcomeLinesFollowEvents(t *testing.T) {
 				t.Errorf("output missing %q:\n%s", want, out.String())
 			}
 		}
-		if strings.Contains(out.String(), "released and merged") {
+		if strings.Contains(out.String(), "PR #1 was released") || strings.Contains(out.String(), "PR #1 is released") {
 			t.Errorf("output claimed PR #1 was released:\n%s", out.String())
 		}
 	})
@@ -548,7 +638,7 @@ func TestS_260_14_OutcomeLinesFollowEvents(t *testing.T) {
 		if !strings.Contains(out.String(), "Step 7 complete: PR #1 is merged without a release; main is now ") {
 			t.Errorf("output missing unreleased merge line:\n%s", out.String())
 		}
-		if strings.Contains(out.String(), "released and merged") {
+		if strings.Contains(out.String(), "PR #1 was released") || strings.Contains(out.String(), "PR #1 is released") {
 			t.Errorf("output claimed PR #1 was released:\n%s", out.String())
 		}
 	})
@@ -557,8 +647,10 @@ func TestS_260_14_OutcomeLinesFollowEvents(t *testing.T) {
 		id1 := strings.Repeat("1", 64)
 		id2 := strings.Repeat("2", 64)
 		id3 := strings.Repeat("3", 64)
+		id4 := strings.Repeat("4", 64)
 		head1 := strings.Repeat("a", 40)
 		head3 := strings.Repeat("c", 40)
+		head4 := strings.Repeat("4", 40)
 		evs := []apigen.EventRecord{
 			{Seq: 1, Type: "decision.opened", Subject: id1, Payload: map[string]any{"decision_id": id1, "pr": float64(1), "key": map[string]any{"org": Org, "repo": Repo, "head": head1, "base": strings.Repeat("b", 40), "policy_hash": strings.Repeat("d", 64)}}},
 			{Seq: 2, Type: "decision.recorded", Subject: id1, Payload: map[string]any{"decision_id": id1, "outcome": "approved", "passes": true}},
@@ -575,23 +667,33 @@ func TestS_260_14_OutcomeLinesFollowEvents(t *testing.T) {
 			{Seq: 13, Type: "release.recorded", Subject: id3, Payload: map[string]any{"action": map[string]any{"action": "release", "org": Org, "repo": Repo, "pr": float64(3), "head": head3, "base": strings.Repeat("b", 40), "decision": id3}}},
 			{Seq: 14, Type: "decision.recorded", Subject: id3, Payload: map[string]any{"decision_id": id3, "outcome": "held", "passes": true}},
 			{Seq: 15, Type: "signer.settled", Subject: id3, Payload: map[string]any{"decision_id": id3, "conclusion": "success"}},
+			{Seq: 16, Type: "decision.opened", Subject: id4, Payload: map[string]any{"decision_id": id4, "pr": float64(4), "key": map[string]any{"org": Org, "repo": Repo, "head": head4, "base": strings.Repeat("b", 40), "policy_hash": strings.Repeat("d", 64)}}},
+			{Seq: 17, Type: "decision.recorded", Subject: id4, Payload: map[string]any{"decision_id": id4, "outcome": "held", "passes": false}},
+			{Seq: 18, Type: "signer.settled", Subject: id4, Payload: map[string]any{"decision_id": id4, "conclusion": "failure"}},
+			{Seq: 19, Type: "release.recorded", Subject: id4, Payload: map[string]any{"action": map[string]any{"action": "release", "org": Org, "repo": Repo, "pr": float64(4), "head": head4, "base": strings.Repeat("b", 40), "decision": id4}}},
+			{Seq: 20, Type: "decision.recorded", Subject: id4, Payload: map[string]any{"decision_id": id4, "outcome": "held", "passes": true}},
+			{Seq: 21, Type: "signer.settled", Subject: id4, Payload: map[string]any{"decision_id": id4, "conclusion": "success"}},
 		}
 		app := newRunTestApp(t, evs)
 		dir := t.TempDir()
 		if err := SaveState(dir, &State{
-			V: StateVersion, Stage: StagePR3Settled, Org: Org, Repo: Repo, WorldReady: true,
+			V: StateVersion, Stage: StagePR4Merged, Org: Org, Repo: Repo, WorldReady: true,
 			BaseSHA: strings.Repeat("b", 40), RulesetID: 1,
 			PR1: 1, PR1Head: head1, PR1DecisionID: id1, PR1MergeSHA: strings.Repeat("e", 40),
 			PR2: 2, PR2DecisionID: id2,
 			PR3: 3, PR3Head: head3, PR3DecisionID: id3,
+			PR4: 4, PR4Head: head4, PR4DecisionID: id4, PR4MergeSHA: strings.Repeat("f", 40),
 		}); err != nil {
 			t.Fatal(err)
 		}
 		out := runPlayThroughTail(t, app, dir)
 		for _, want := range []string{
+			"Demo steps 1 to 11 are complete:",
+			"Step 12: open Audit",
 			"PR #1 was merged without a release",
 			"PR #2 is approved",
 			"PR #3 was released by a person",
+			"PR #4 was released and merged",
 			"PR #2 was approved",
 			"PR #3 was released by a person",
 		} {
@@ -602,11 +704,11 @@ func TestS_260_14_OutcomeLinesFollowEvents(t *testing.T) {
 		if strings.Contains(out, "held by first-check") {
 			t.Errorf("output claimed PR #3 is held by first-check after it was released:\n%s", out)
 		}
-		if strings.Contains(out, "released and merged") {
+		if strings.Contains(out, "PR #1 was released") || strings.Contains(out, "PR #1 is released") {
 			t.Errorf("output claimed PR #1 was released:\n%s", out)
 		}
 		if strings.Count(out, "event: ") != 1 {
-			t.Errorf("resume at pr3_settled reprinted old events in the tail:\n%s", out)
+			t.Errorf("resume at pr4_merged reprinted old events in the tail:\n%s", out)
 		}
 	})
 }
@@ -688,7 +790,7 @@ func TestS_260_16_ReadTokenExpiryIsAccurate(t *testing.T) {
 			V: StateVersion, Stage: StagePR1Merged, Org: Org, Repo: Repo, WorldReady: true,
 			BaseSHA: strings.Repeat("a", 40), RulesetID: 1,
 			PolicyHash: starterHash, StarterHash: starterHash,
-			PR1: 1, PR1MergeSHA: strings.Repeat("b", 40),
+			PR1: 1, PR1MergeSHA: strings.Repeat("b", 40), PR1MergeReleased: new(bool),
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -720,9 +822,11 @@ func TestS_260_18_CompletionLinesUseTheCurrentDecision(t *testing.T) {
 	id2 := strings.Repeat("2", 64)
 	id3 := strings.Repeat("3", 64)
 	id4 := strings.Repeat("4", 64)
+	id5 := strings.Repeat("5", 64)
 	head1 := strings.Repeat("a", 40)
 	head2 := strings.Repeat("b", 40)
 	head3 := strings.Repeat("c", 40)
+	head4 := strings.Repeat("4", 40)
 	base := strings.Repeat("d", 40)
 	seq := int64(1)
 	evs := []apigen.EventRecord{testPolicyVersion(seq, starter)}
@@ -742,31 +846,41 @@ func TestS_260_18_CompletionLinesUseTheCurrentDecision(t *testing.T) {
 	// gate re-judges PR #3 under the reinstated starter policy and approves it.
 	evs = append(evs, testPolicyVersion(seq, starter))
 	seq++
-	d4, _ := testDecisionEvents(seq, 3, head3, base, starterHash, id4, "approved", true, "success", map[string]string{"ci-workflow-edits": "pass"})
+	d4, next := testDecisionEvents(seq, 3, head3, base, starterHash, id4, "approved", true, "success", map[string]string{"ci-workflow-edits": "pass"})
+	seq = next
 	evs = append(evs, d4...)
+	d5, _ := testDecisionEvents(seq, 4, head4, base, starterHash, id5, "approved", true, "success", map[string]string{"ci-workflow-edits": "pass"})
+	evs = append(evs, d5...)
 
 	app := newRunTestApp(t, evs)
 	dir := t.TempDir()
 	if err := SaveState(dir, &State{
-		V: StateVersion, Stage: StagePR3Settled, Org: Org, Repo: Repo, WorldReady: true,
+		V: StateVersion, Stage: StagePR4Merged, Org: Org, Repo: Repo, WorldReady: true,
 		BaseSHA: base, RulesetID: 1,
 		PR1: 1, PR1Head: head1, PR1DecisionID: id1, PR1MergeSHA: strings.Repeat("e", 40),
 		PR2: 2, PR2Head: head2, PR2DecisionID: id2,
 		PR3: 3, PR3Head: head3, PR3DecisionID: id3,
+		PR4: 4, PR4Head: head4, PR4DecisionID: id5, PR4MergeSHA: strings.Repeat("6", 40),
 	}); err != nil {
 		t.Fatal(err)
 	}
 	out := runPlayThroughTail(t, app, dir)
 	for _, want := range []string{
+		"Demo steps 1 to 11 are complete:",
+		"Step 12: open Audit",
 		"PR #1 was merged without a release",
 		"PR #2 is approved",
 		"PR #2 was approved",
 		"PR #3 is approved",
 		"PR #3 was approved",
+		"PR #4 was merged without a release",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "PR #4 is approved") || strings.Contains(out, "PR #4 was approved") {
+		t.Errorf("output described merged PR #4 by its decision:\n%s", out)
 	}
 	if strings.Contains(out, "held by first-check") {
 		t.Errorf("output still described PR #3 with its superseded decision:\n%s", out)

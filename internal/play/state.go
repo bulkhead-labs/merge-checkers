@@ -21,7 +21,7 @@ const StateVersion = 3
 // Playground stages, in order. State records the last completed stage so a
 // resumed mc play run replays the verified event stream and continues from
 // there. Stages through pr3_settled are the demo steps 1 to 9; the rest are
-// steps 10 to 12.
+// steps 10 and 11 (step 12 is the Audit screen, which mc play cannot see).
 const (
 	StageWorld         = "world"
 	StageStarterSigned = "starter_signed"
@@ -63,9 +63,9 @@ func (e *OldStateError) Error() string {
 // Unwrap returns ErrOldState so callers test errors.Is(err, ErrOldState).
 func (e *OldStateError) Unwrap() error { return ErrOldState }
 
-// State is the persisted non-secret playground progress: IDs, URLs, hashes and
-// PR numbers only. It never carries an invite URL or token, API token, user
-// token or any other secret.
+// State is the persisted non-secret playground progress: IDs, URLs, hashes,
+// PR numbers and merge facts only. It never carries an invite URL or token,
+// API token, user token or any other secret.
 type State struct {
 	V                int    `json:"v"`
 	Stage            string `json:"stage,omitempty"`
@@ -90,6 +90,17 @@ type State struct {
 	PR3Head          string `json:"pr3_head,omitempty"`
 	PR3DecisionID    string `json:"pr3_decision_id,omitempty"`
 	PR1MergeSHA      string `json:"pr1_merge_sha,omitempty"`
+
+	PR4               int    `json:"pr4,omitempty"`
+	PR4Head           string `json:"pr4_head,omitempty"`
+	PR4DecisionID     string `json:"pr4_decision_id,omitempty"`
+	PR4HeldPolicyHash string `json:"pr4_held_policy_hash,omitempty"`
+	PR4MergeSHA       string `json:"pr4_merge_sha,omitempty"`
+	// Merge answers saved by the merge stages: whether the merged PR was
+	// released by a person. A state file from before steps 10 to 12 lacks them;
+	// resume fills them in once.
+	PR1MergeReleased *bool `json:"pr1_merge_released,omitempty"`
+	PR4MergeReleased *bool `json:"pr4_merge_released,omitempty"`
 }
 
 // StatePath returns <stackDir>/play-state.json.

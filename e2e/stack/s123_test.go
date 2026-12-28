@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -50,14 +51,17 @@ const (
 )
 
 var (
-	playInvitePattern   = regexp.MustCompile(s123InviteRe)
-	playProposalPattern = regexp.MustCompile(s123ProposalRe)
-	playAppPattern      = regexp.MustCompile(s123AppRe)
-	playTokenPattern    = regexp.MustCompile(`(mct_|ghp_|ghs_)[A-Za-z0-9_-]{20,}`)
-	playStageOrder      = []string{
+	playInvitePattern     = regexp.MustCompile(s123InviteRe)
+	playProposalPattern   = regexp.MustCompile(s123ProposalRe)
+	playAppPattern        = regexp.MustCompile(s123AppRe)
+	playTokenPattern      = regexp.MustCompile(`(mct_|ghp_|ghs_)[A-Za-z0-9_-]{20,}`)
+	playEnrollURLPattern  = regexp.MustCompile(`http://localhost:\d+/enroll#token=[A-Za-z0-9_-]+`)
+	playEnrollTokenRegexp = regexp.MustCompile(`#token=[A-Za-z0-9_-]+`)
+	playStageOrder        = []string{
 		play.StageWorld, play.StageStarterSigned, play.StagePR1Opened, play.StagePR2Opened,
 		play.StagePRSSettled, play.StageMergeRefused, play.StagePR1Merged, play.StageAIProposed,
-		play.StageAIApplied, play.StagePR3Opened, play.StagePR3Settled,
+		play.StageAIApplied, play.StagePR3Opened, play.StagePR3Settled, play.StageCarolReady,
+		play.StagePR4Opened, play.StagePR4Settled, play.StagePR4Merged,
 	}
 )
 
@@ -274,6 +278,7 @@ func (p *playRun) waitFor(desc string, timeout time.Duration, pred func(playSnap
 type s123Controller struct {
 	mu      sync.Mutex
 	p       *playRun
+	runs    []*playRun
 	token   string
 	url     string
 	restart func() error
@@ -285,7 +290,7 @@ func newS123Controller(t *testing.T, p *playRun) *s123Controller {
 	if _, err := rand.Read(raw); err != nil {
 		t.Fatal(err)
 	}
-	c := &s123Controller{p: p, token: base64.RawURLEncoding.EncodeToString(raw)}
+	c := &s123Controller{p: p, runs: []*playRun{p}, token: base64.RawURLEncoding.EncodeToString(raw)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/wait", c.handleWait)
 	mux.HandleFunc("/state", c.handleState)
@@ -306,6 +311,13 @@ func (c *s123Controller) setPlay(p *playRun) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.p = p
+	c.runs = append(c.runs, p)
+}
+
+func (c *s123Controller) snapshotRuns() []*playRun {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]*playRun(nil), c.runs...)
 }
 
 func (c *s123Controller) setRestart(fn func() error) {
@@ -549,12 +561,13 @@ func TestS_123_1_PlayNoSeedLifecycleAndFresh(t *testing.T) {
 	}
 }
 
-// bounceS123Play proves mid-flow resume: once mc play has saved the
-// merge_refused stage, stop it with Ctrl-C semantics while alice's browser
-// tabs hold event streams open, start it again on the same stack so
-// internal/play attaches the ghfake world and continues from the saved stage,
-// and update the controller to the resumed run. It runs from the controller
-// route handler, so it returns errors instead of calling t.Fatalf.
+// bounceS123Play proves mid-flow resume: once mc play has saved an expected
+// intermediate stage, stop it with Ctrl-C semantics while browser tabs hold
+// event streams open, start it again on the same stack so internal/play
+// attaches the ghfake world and continues from the saved stage, and update the
+// controller to the resumed run. The fixed table names the stage and the line
+// the resumed run must print while waiting. It runs from the controller route
+// handler, so it returns errors instead of calling t.Fatalf.
 func bounceS123Play(t *testing.T, ctrl *s123Controller, name string) error {
 	old := ctrl.current()
 	stackDir := filepath.Join(repoRootDir, ".mc", name)
@@ -562,8 +575,13 @@ func bounceS123Play(t *testing.T, ctrl *s123Controller, name string) error {
 	if err != nil {
 		return fmt.Errorf("load play state before mid-flow restart: %w", err)
 	}
-	if st.Stage != play.StageMergeRefused {
-		return fmt.Errorf("play state stage before mid-flow restart = %q, want %q", st.Stage, play.StageMergeRefused)
+	waitLines := map[string]string{
+		play.StageMergeRefused: "Waiting for alice to release PR #1",
+		play.StagePR3Settled:   "carol has a key",
+	}
+	waitLine, ok := waitLines[st.Stage]
+	if !ok {
+		return fmt.Errorf("unexpected play state stage before mid-flow restart = %q", st.Stage)
 	}
 	streamEnded, err := openS123EventStream(stackDir)
 	if err != nil {
@@ -596,11 +614,11 @@ func bounceS123Play(t *testing.T, ctrl *s123Controller, name string) error {
 	deadline := time.Now().Add(120 * time.Second)
 	for {
 		stdout, _ := resumed.out.text()
-		if strings.Contains(stdout, "Resuming playground stack") && strings.Contains(stdout, "Waiting for alice to release PR #1") {
+		if strings.Contains(stdout, "Resuming playground stack") && strings.Contains(stdout, waitLine) {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("timed out waiting for resumed mc play to print its resume and wait lines")
+			return fmt.Errorf("timed out waiting for resumed mc play to print its resume line and %q", waitLine)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -656,9 +674,9 @@ func openS123EventStream(stackDir string) (<-chan error, error) {
 }
 
 // TestS_123_3_PlayJourneyAndLifecycle starts mc play with the seeded world and
-// drives demo steps 1 to 9 in a real browser (S-260-1), restarting mc play at
-// merge_refused, then verifies the live stack, event log, evidence and stack
-// lifecycle.
+// drives demo steps 1 to 12 in a real browser (S-260-1), restarting mc play at
+// merge_refused and pr3_settled, then verifies the live stack, event log,
+// evidence and stack lifecycle.
 func TestS_123_3_PlayJourneyAndLifecycle(t *testing.T) {
 	t.Helper()
 	root := repoRootDir
@@ -692,45 +710,89 @@ func TestS_123_3_PlayJourneyAndLifecycle(t *testing.T) {
 		t.Fatalf("invite URL printed %d times before browser, want 1\nstdout:\n%s", snap.inviteCount, scrubS123(run, snap))
 	}
 
-	// The real browser journey spec covers demo steps 1 to 9 and restarts
-	// mc play at merge_refused through the controller.
+	// The real browser journey spec covers demo steps 1 to 12 and restarts
+	// mc play at merge_refused and again at pr3_settled through the controller.
 	runS123Playwright(t, snap, snap.appOrigin, ctrl.url, ctrl.token)
 
-	live := ctrl.current()
-	if live == initialRun {
-		t.Fatalf("mid-flow resume did not replace the mc play run")
+	runs := ctrl.snapshotRuns()
+	if len(runs) != 3 {
+		t.Fatalf("mc play runs = %d, want 3 (initial, resumed at merge_refused, resumed at pr3_settled)", len(runs))
 	}
-	midResumedStdout, midResumedStderr := live.out.text()
+	if runs[0] != initialRun || runs[2] != ctrl.current() {
+		t.Fatalf("controller run history does not match the initial and current runs")
+	}
+	resumed1, resumed2 := runs[1], runs[2]
+	resumed1Stdout, resumed1Stderr := resumed1.out.text()
 	for _, want := range []string{
 		"Resuming playground stack", "stage merge_refused", "Playground status: stack already seeded",
 	} {
-		if !strings.Contains(midResumedStdout, want) {
-			t.Errorf("mid-flow resumed stdout missing %q\n%s", want, scrubS123(live, snap))
+		if !strings.Contains(resumed1Stdout, want) {
+			t.Errorf("first resumed stdout missing %q\n%s", want, scrubS123(resumed1, snap))
 		}
 	}
 	for _, banned := range []string{"Next steps:", "Open the App URL", "/create-organization#code="} {
-		if strings.Contains(midResumedStdout, banned) {
-			t.Errorf("mid-flow resumed stdout should not contain %q:\n%s", banned, scrubS123(live, snap))
+		if strings.Contains(resumed1Stdout, banned) {
+			t.Errorf("first resumed stdout should not contain %q:\n%s", banned, scrubS123(resumed1, snap))
 		}
 	}
-	if snap.inviteToken != "" && (strings.Contains(midResumedStdout, snap.inviteToken) || strings.Contains(midResumedStderr, snap.inviteToken) ||
-		strings.Contains(midResumedStdout, strings.ReplaceAll(snap.inviteToken, "-", "")) || strings.Contains(midResumedStderr, strings.ReplaceAll(snap.inviteToken, "-", ""))) {
-		t.Errorf("mid-flow resumed output repeated the invite token")
+	resumed2Stdout, resumed2Stderr := resumed2.out.text()
+	for _, want := range []string{
+		"Resuming playground stack", "stage pr3_settled", "Playground status: stack already seeded",
+		"carol has a key", "Step 10 complete: carol can release",
+	} {
+		if !strings.Contains(resumed2Stdout, want) {
+			t.Errorf("second resumed stdout missing %q\n%s", want, scrubS123(resumed2, snap))
+		}
 	}
-	run = live
-	waitOutputContains(t, run, "Step 9 complete", 90*time.Second)
-	liveSnap := run.out.snapshot()
-	if liveSnap.inviteCount != 0 {
-		t.Fatalf("mid-flow resumed run printed an invite URL %d times, want 0", liveSnap.inviteCount)
+	for _, banned := range []string{"Next steps:", "Open the App URL", "/create-organization#code=", "/enroll#token=", "#token="} {
+		if strings.Contains(resumed2Stdout, banned) || strings.Contains(resumed2Stderr, banned) {
+			t.Errorf("second resumed stdout/stderr should not contain %q:\n%s", banned, scrubS123(resumed2, snap))
+		}
+	}
+	for name, out := range map[string]string{"resumed1 stdout": resumed1Stdout, "resumed2 stdout": resumed2Stdout} {
+		stderr := resumed1Stderr
+		if name == "resumed2 stdout" {
+			stderr = resumed2Stderr
+		}
+		for _, banned := range []string{"#token=", "/enroll#token="} {
+			if strings.Contains(out, banned) || strings.Contains(stderr, banned) {
+				t.Errorf("%s/stderr contains %q", name, banned)
+			}
+		}
+	}
+	for _, out := range []struct {
+		name   string
+		text   string
+		stderr string
+	}{
+		{"resumed1", resumed1Stdout, resumed1Stderr},
+		{"resumed2", resumed2Stdout, resumed2Stderr},
+	} {
+		if snap.inviteToken != "" && (strings.Contains(out.text, snap.inviteToken) || strings.Contains(out.stderr, snap.inviteToken) ||
+			strings.Contains(out.text, strings.ReplaceAll(snap.inviteToken, "-", "")) || strings.Contains(out.stderr, strings.ReplaceAll(snap.inviteToken, "-", ""))) {
+			t.Errorf("%s output repeated the invite token", out.name)
+		}
 	}
 	if snap.inviteCount != 1 {
 		t.Fatalf("invite URL printed %d times on the first run, want exactly 1", snap.inviteCount)
 	}
-	if liveSnap.appOrigin != "" && liveSnap.appOrigin != snap.appOrigin {
-		t.Errorf("resumed app origin = %q, want %q", liveSnap.appOrigin, snap.appOrigin)
+	run = resumed2
+	waitOutputContains(t, resumed1, "Step 9 complete", 90*time.Second)
+	waitOutputContains(t, resumed2, "Step 11 complete", 90*time.Second)
+	waitOutputContains(t, resumed2, "Demo steps 1 to 11 are complete", 90*time.Second)
+	waitOutputContains(t, resumed2, "Step 12: open Audit", 90*time.Second)
+	snap1 := resumed1.out.snapshot()
+	snap2 := resumed2.out.snapshot()
+	for name, got := range map[string]playSnap{"resumed1": snap1, "resumed2": snap2} {
+		if got.inviteCount != 0 {
+			t.Errorf("%s printed an invite URL %d times, want 0", name, got.inviteCount)
+		}
+		if got.appOrigin != "" && got.appOrigin != snap.appOrigin {
+			t.Errorf("%s app origin = %q, want %q", name, got.appOrigin, snap.appOrigin)
+		}
 	}
-	if liveSnap.proposalURL != "" {
-		snap.proposalURL = liveSnap.proposalURL
+	if snap1.proposalURL != "" {
+		snap.proposalURL = snap1.proposalURL
 	}
 
 	// ---- Live stack checks ----
@@ -744,6 +806,7 @@ func TestS_123_3_PlayJourneyAndLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	if bytes.Contains(rawStack, []byte("invite_url")) || bytes.Contains(rawStack, []byte("setup_code")) || bytes.Contains(rawStack, []byte("#code=")) ||
+		bytes.Contains(rawStack, []byte("#token=")) || bytes.Contains(rawStack, []byte("/enroll#token=")) ||
 		bytes.Contains(rawStack, []byte(snap.inviteToken)) || bytes.Contains(rawStack, []byte(strings.ReplaceAll(snap.inviteToken, "-", ""))) ||
 		bytes.Contains(rawStack, []byte(ctrl.token)) {
 		t.Errorf("stack.json contains invite or test-controller secret material")
@@ -765,7 +828,7 @@ func TestS_123_3_PlayJourneyAndLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, banned := range []string{snap.inviteURL, snap.inviteToken, strings.ReplaceAll(snap.inviteToken, "-", ""), "#code=", ctrl.token, "mct_", "ghp_", "ghs_"} {
+	for _, banned := range []string{snap.inviteURL, snap.inviteToken, strings.ReplaceAll(snap.inviteToken, "-", ""), "#code=", "#token=", "/enroll#token=", ctrl.token, "mct_", "ghp_", "ghs_"} {
 		if banned != "" && bytes.Contains(rawState, []byte(banned)) {
 			t.Errorf("play-state.json contains secret %q", banned)
 		}
@@ -774,13 +837,13 @@ func TestS_123_3_PlayJourneyAndLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadState: %v", err)
 	}
-	if state.V != 3 || state.Stage != play.StagePR3Settled || !state.WorldReady || state.Org != playOrg || state.Repo != playRepo {
-		t.Errorf("state = %+v, want pr3_settled version-3 non-secret %s/%s state", state, playOrg, playRepo)
+	if state.V != 3 || state.Stage != play.StagePR4Merged || !state.WorldReady || state.Org != playOrg || state.Repo != playRepo {
+		t.Errorf("state = %+v, want pr4_merged version-3 non-secret %s/%s state", state, playOrg, playRepo)
 	}
-	if state.PR1 != 1 || state.PR2 != 2 || state.PR3 != 3 ||
-		state.PR1DecisionID == "" || state.PR2DecisionID == "" || state.PR3DecisionID == "" ||
-		state.PR1Head == "" || state.PR2Head == "" || state.PR3Head == "" || state.PR1MergeSHA == "" ||
-		state.AIProposalID == "" || state.AIProposalURL == "" || state.AIProposalExpiry == "" ||
+	if state.PR1 != 1 || state.PR2 != 2 || state.PR3 != 3 || state.PR4 != 4 ||
+		state.PR1DecisionID == "" || state.PR2DecisionID == "" || state.PR3DecisionID == "" || state.PR4DecisionID == "" ||
+		state.PR1Head == "" || state.PR2Head == "" || state.PR3Head == "" || state.PR4Head == "" || state.PR1MergeSHA == "" || state.PR4MergeSHA == "" ||
+		state.PR4HeldPolicyHash == "" || state.AIProposalID == "" || state.AIProposalURL == "" || state.AIProposalExpiry == "" ||
 		state.PolicyHash == "" || state.StarterHash == "" || state.PolicyHash == state.StarterHash ||
 		state.PersonID == "" || state.BaseSHA == "" {
 		t.Errorf("state missing journey ids: %+v", state)
@@ -872,8 +935,9 @@ func TestS_123_3_PlayJourneyAndLifecycle(t *testing.T) {
 
 	// ---- Evidence files (redacted transcript, screenshots) ----
 	initialStdout, initialStderr := initialRun.out.text()
-	stdoutText, stderrText := run.out.text()
-	for name, out := range map[string]string{"initial": initialStdout, "resumed": stdoutText} {
+	stdout1, stderr1 := resumed1.out.text()
+	stdout2, stderr2 := resumed2.out.text()
+	for name, out := range map[string]string{"initial": initialStdout, "resumed1": stdout1, "resumed2": stdout2} {
 		for _, want := range []string{"ssh -N -L ", "carol"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("%s stdout missing %q", name, want)
@@ -896,18 +960,36 @@ func TestS_123_3_PlayJourneyAndLifecycle(t *testing.T) {
 		fmt.Sprintf("AI check on PR #3: %s line %d: %s", wantFinding.Path, wantFinding.Line, wantFinding.Message),
 		"Step 9 complete",
 	} {
-		if !strings.Contains(stdoutText, want) {
-			t.Errorf("resumed stdout missing %q\n%s", want, scrubS123(run, snap))
+		if !strings.Contains(stdout1, want) {
+			t.Errorf("first resumed stdout missing %q\n%s", want, scrubS123(resumed1, snap))
 		}
 	}
-	transcript := scrubS123Text(
-		initialStdout+"\n--- initial stderr ---\n"+initialStderr+
-			"\n--- resumed stdout ---\n"+stdoutText+"\n--- resumed stderr ---\n"+stderrText,
-		snapsecrets(snap, ctrl.token))
+	for _, want := range []string{
+		"carol has a key",
+		"Step 10 complete: carol can release",
+		"Step 11 complete: PR #4 was released by carol and merged",
+		"Demo steps 1 to 11 are complete:",
+		"PR #4 was released and merged",
+		"Step 12: open Audit",
+	} {
+		if !strings.Contains(stdout2, want) {
+			t.Errorf("second resumed stdout missing %q\n%s", want, scrubS123(resumed2, snap))
+		}
+	}
+	rawTranscript := initialStdout + "\n--- initial stderr ---\n" + initialStderr +
+		"\n--- resumed1 stdout ---\n" + stdout1 + "\n--- resumed1 stderr ---\n" + stderr1 +
+		"\n--- resumed2 stdout ---\n" + stdout2 + "\n--- resumed2 stderr ---\n" + stderr2
+	if strings.Contains(rawTranscript, "#token=") || strings.Contains(rawTranscript, "/enroll#token=") {
+		t.Errorf("transcript contains enroll invite material")
+	}
+	transcript := scrubS123Text(rawTranscript, snapsecrets(snap, ctrl.token))
 	for _, secret := range append(snapsecrets(snap, ctrl.token), ctrl.token) {
 		if secret != "" && strings.Contains(transcript, secret) {
 			t.Errorf("transcript leaked secret")
 		}
+	}
+	if strings.Contains(transcript, "#token=") || (playEnrollURLPattern.FindString(rawTranscript) != "" && strings.Contains(transcript, playEnrollURLPattern.FindString(rawTranscript))) {
+		t.Errorf("transcript was not scrubbed of enroll invite material")
 	}
 	if err := os.WriteFile(filepath.Join(evidenceDir, "transcript.txt"), []byte(transcript), 0o600); err != nil {
 		t.Fatal(err)
@@ -961,19 +1043,33 @@ func TestS_123_3_PlayJourneyAndLifecycle(t *testing.T) {
 			resumed.cleanup()
 		}
 	})
-	waitOutputContains(t, resumed, "Demo steps 1 to 9 are complete", 120*time.Second)
-	resumedStdout, _ := resumed.out.text()
+	waitOutputContains(t, resumed, "Demo steps 1 to 11 are complete", 120*time.Second)
+	waitOutputContains(t, resumed, "Step 12: open Audit", 30*time.Second)
+	resumedStdout, resumedStderr := resumed.out.text()
 	if !strings.Contains(resumedStdout, "Resuming playground stack") {
 		t.Errorf("resumed mc play did not print resume line:\n%s", scrubS123(resumed, resumed.out.snapshot()))
 	}
 	if !strings.Contains(resumedStdout, "Playground status: stack already seeded") {
 		t.Errorf("resumed run did not print concise status:\n%s", scrubS123(resumed, resumed.out.snapshot()))
 	}
+	closing := ""
+	for _, line := range strings.Split(resumedStdout, "\n") {
+		if strings.HasPrefix(line, "Demo steps 1 to 11 are complete:") {
+			closing = line
+			break
+		}
+	}
+	if !strings.Contains(closing, "PR #4 was released and merged") {
+		t.Errorf("resumed closing line = %q, want PR #4 released and merged:\n%s", closing, scrubS123(resumed, resumed.out.snapshot()))
+	}
+	if i := strings.Index(closing, "PR #4 "); i >= 0 && strings.Contains(closing[i:], "waiting for a new decision") {
+		t.Errorf("resumed closing line = %q, describes merged PR #4 as waiting", closing)
+	}
 	if strings.Contains(resumedStdout, "Next steps:") || strings.Contains(resumedStdout, "Open the App URL") {
 		t.Errorf("resumed run printed the fresh next steps block")
 	}
-	if strings.Contains(resumedStdout, "/create-organization#code=") {
-		t.Errorf("resumed mc play printed a setup link")
+	if strings.Contains(resumedStdout, "/create-organization#code=") || strings.Contains(resumedStdout, "#token=") || strings.Contains(resumedStderr, "#token=") {
+		t.Errorf("resumed mc play printed a setup or enroll link")
 	}
 	if rawAfter, err := os.ReadFile(statePath); err != nil || !bytes.Equal(rawAfter, stateBefore) {
 		t.Errorf("play-state.json changed after resume: %v", err)
@@ -1050,6 +1146,8 @@ func scrubS123Text(text string, secrets []string) string {
 			text = strings.ReplaceAll(text, secret, "[REDACTED]")
 		}
 	}
+	text = playEnrollURLPattern.ReplaceAllString(text, "[REDACTED]")
+	text = playEnrollTokenRegexp.ReplaceAllString(text, "[REDACTED]")
 	text = playTokenPattern.ReplaceAllString(text, "[REDACTED]")
 	return text
 }
@@ -1068,6 +1166,14 @@ func runS123Playwright(t *testing.T, snap playSnap, appOrigin, ctrlURL, ctrlToke
 	// Scrub every fixture secret (controller token, invite URL and invite
 	// fragment token), matching the M2 harness scrub hygiene.
 	secrets := snapsecrets(snap, ctrlToken)
+	shiftMS := 0
+	if raw := strings.TrimSpace(os.Getenv("MC_E2E_RELEASE_SHIFT_MS")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 || n > 999 {
+			t.Fatalf("MC_E2E_RELEASE_SHIFT_MS = %q, want an integer from 0 to 999", raw)
+		}
+		shiftMS = n
+	}
 	stdout := newBoundedBuffer(playwrightStdoutLimit)
 	stderr := newBoundedBuffer(playwrightStderrLimit)
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
@@ -1079,6 +1185,7 @@ func runS123Playwright(t *testing.T, snap playSnap, appOrigin, ctrlURL, ctrlToke
 	env = append(env,
 		"MC_E2E_CONTROL_URL="+ctrlURL,
 		"MC_E2E_CONTROL_TOKEN="+ctrlToken,
+		"MC_E2E_RELEASE_SHIFT_MS="+strconv.Itoa(shiftMS),
 	)
 	cmd.Env = env
 	cmd.Stdout = stdout
@@ -1119,6 +1226,10 @@ func runS123Playwright(t *testing.T, snap playSnap, appOrigin, ctrlURL, ctrlToke
 	if strings.Contains(stdout.String(), "/create-organization#code=") || strings.Contains(stderr.String(), "/create-organization#code=") ||
 		strings.Contains(stdout.String(), "#code=") || strings.Contains(stderr.String(), "#code=") {
 		t.Error("S-123 Playwright output contains setup material")
+	}
+	if strings.Contains(stdout.String(), "#token=") || strings.Contains(stderr.String(), "#token=") ||
+		strings.Contains(stdout.String(), "/enroll#token=") || strings.Contains(stderr.String(), "/enroll#token=") {
+		t.Error("S-123 Playwright output contains enroll invite material")
 	}
 	if playTokenPattern.Match(stdout.Bytes()) || playTokenPattern.Match(stderr.Bytes()) {
 		t.Error("S-123 Playwright output contains a token pattern")
@@ -1161,7 +1272,7 @@ func validateS123PlaywrightCmd(cmd *exec.Cmd, token, inviteURL, inviteToken stri
 		if strings.Contains(arg, token) {
 			return errors.New("Playwright argv contains the controller token")
 		}
-		if strings.Contains(arg, "/create-organization#code=") || (inviteURL != "" && strings.Contains(arg, inviteURL)) ||
+		if strings.Contains(arg, "/create-organization#code=") || strings.Contains(arg, "#token=") || strings.Contains(arg, "/enroll#token=") || (inviteURL != "" && strings.Contains(arg, inviteURL)) ||
 			(inviteToken != "" && (strings.Contains(arg, inviteToken) || strings.Contains(arg, strings.ReplaceAll(inviteToken, "-", "")))) {
 			return errors.New("Playwright argv contains invite material")
 		}
@@ -1175,7 +1286,7 @@ func validateS123PlaywrightCmd(cmd *exec.Cmd, token, inviteURL, inviteToken stri
 		if strings.Contains(entry, token) {
 			return errors.New("Playwright env contains the controller token outside MC_E2E_CONTROL_TOKEN")
 		}
-		if strings.Contains(entry, "/create-organization#code=") || strings.HasPrefix(entry, "MC_INVITE_URL=") ||
+		if strings.Contains(entry, "/create-organization#code=") || strings.Contains(entry, "#token=") || strings.Contains(entry, "/enroll#token=") || strings.HasPrefix(entry, "MC_INVITE_URL=") ||
 			(inviteURL != "" && strings.Contains(entry, inviteURL)) ||
 			(inviteToken != "" && (strings.Contains(entry, inviteToken) || strings.Contains(entry, strings.ReplaceAll(inviteToken, "-", "")))) {
 			return errors.New("Playwright env contains invite material")
@@ -1241,61 +1352,79 @@ func verifyPlayContentFinding(t *testing.T, ctx context.Context, sf *devstack.St
 		t.Fatalf("issue read token: %v", err)
 	}
 	u := strings.TrimRight(sf.App.URL, "/") + "/v1/prs/" + playOrg + "/" + playRepo + "/3/content"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+issued.Token)
-	req.Header.Set("Accept", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("GET PR #3 content: %v", err)
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET PR #3 content status = %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
-	}
-	var content apigen.PRContent
-	if err := json.Unmarshal(data, &content); err != nil {
-		t.Fatalf("decode PR #3 content: %v", err)
-	}
 	want := play.LoginFinding()
-	found := false
-	for _, run := range content.Runs {
-		if run.Check != "first-check" {
-			continue
+	deadline := time.Now().Add(90 * time.Second)
+	last := "no response"
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			t.Fatal(err)
 		}
-		var record struct {
-			Verdict *struct {
-				Verdict  string `json:"verdict"`
-				Findings []struct {
-					Path    string `json:"path"`
-					Line    int64  `json:"line"`
-					Message string `json:"message"`
-				} `json:"findings"`
-			} `json:"verdict"`
+		req.Header.Set("Authorization", "Bearer "+issued.Token)
+		req.Header.Set("Accept", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET PR #3 content: %v", err)
 		}
-		if err := json.Unmarshal([]byte(run.Output), &record); err != nil || record.Verdict == nil {
-			t.Fatalf("decode first-check output: %v (%s)", err, run.Output)
+		data, rerr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if rerr != nil {
+			t.Fatal(rerr)
 		}
-		if record.Verdict.Verdict != "deny" {
-			t.Errorf("PR #3 first-check verdict = %q, want deny", record.Verdict.Verdict)
-		}
-		for _, f := range record.Verdict.Findings {
-			if f.Path == want.Path && f.Line == want.Line && f.Message == want.Message {
-				found = true
+		if resp.StatusCode != http.StatusOK {
+			if resp.StatusCode != http.StatusNotFound {
+				t.Fatalf("GET PR #3 content status = %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+			}
+			last = "content still 404"
+		} else {
+			var content apigen.PRContent
+			if err := json.Unmarshal(data, &content); err != nil {
+				t.Fatalf("decode PR #3 content: %v", err)
+			}
+			found := false
+			for _, run := range content.Runs {
+				if run.Check != "first-check" {
+					continue
+				}
+				var record struct {
+					Verdict *struct {
+						Verdict  string `json:"verdict"`
+						Findings []struct {
+							Path    string `json:"path"`
+							Line    int64  `json:"line"`
+							Message string `json:"message"`
+						} `json:"findings"`
+					} `json:"verdict"`
+				}
+				if err := json.Unmarshal([]byte(run.Output), &record); err != nil || record.Verdict == nil {
+					t.Fatalf("decode first-check output: %v (%s)", err, run.Output)
+				}
+				if record.Verdict.Verdict != "deny" {
+					t.Errorf("PR #3 first-check verdict = %q, want deny", record.Verdict.Verdict)
+				}
+				for _, f := range record.Verdict.Findings {
+					if f.Path == want.Path && f.Line == want.Line && f.Message == want.Message {
+						found = true
+					}
+				}
+			}
+			if found && strings.Contains(content.Diff.Text, play.LoginBypassLine) {
+				return
+			}
+			if found {
+				last = "finding present but diff lacks the login change line"
+			} else {
+				last = fmt.Sprintf("first-check run not recorded yet for PR #3's current decision (runs=%d)", len(content.Runs))
 			}
 		}
-	}
-	if !found {
-		t.Errorf("PR #3 content first-check output has no finding %+v: runs=%+v", want, content.Runs)
-	}
-	if !strings.Contains(content.Diff.Text, play.LoginBypassLine) {
-		t.Errorf("PR #3 content diff does not contain the login change line")
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for PR #3's current decision first-check finding %+v: %s", want, last)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("waiting for PR #3 content: %v (%s)", ctx.Err(), last)
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
 }
 
@@ -1304,36 +1433,54 @@ func verifyPlayEvents(t *testing.T, evs []apigen.EventRecord, state *play.State,
 	countType := func(typ string) int { return len(eventsOfType(evs, typ)) }
 	for typ, want := range map[string]int{
 		facts.TypeGateRPConfigured:   1,
-		facts.TypePersonGitHubLinked: 1,
-		facts.TypeCredentialEnrolled: 1,
-		facts.TypePolicyVersion:      3,
-		facts.TypeProposalCreated:    2,
-		facts.TypeProposalApproved:   2,
-		facts.TypeProposalApplied:    2,
-		"decision.opened":            5,
-		facts.TypeReleaseRequested:   1,
-		facts.TypeReleaseRecorded:    1,
+		facts.TypePersonGitHubLinked: 2,
+		facts.TypeCredentialEnrolled: 2,
+		facts.TypePolicyVersion:      4,
+		facts.TypeProposalCreated:    4,
+		facts.TypeProposalApproved:   4,
+		facts.TypeProposalApplied:    4,
+		facts.TypeReleaseRequested:   2,
+		facts.TypeReleaseRecorded:    2,
 	} {
 		if got := countType(typ); got != want {
 			t.Errorf("event %s count = %d, want %d; events=%v", typ, got, want, eventTypes(evs))
 		}
 	}
 
-	enrolled := credentialEnrolledByID(t, evs)
-	if len(enrolled) != 1 {
-		t.Fatalf("credential.enrolled = %d, want 1", len(enrolled))
+	// Two linked people and one enrolled key each.
+	personIDs := map[string]string{}
+	for _, ev := range eventsOfType(evs, facts.TypePersonGitHubLinked) {
+		login := payloadString(ev, "github_login")
+		id := payloadString(ev, "person_id")
+		if id == "" {
+			id = ev.Subject
+		}
+		personIDs[login] = id
 	}
-	var aliceID string
-	for _, cred := range enrolled {
-		aliceID = cred.PersonID
-	}
+	aliceID, carolID := personIDs[play.OwnerLogin], personIDs[play.SecondReviewerLogin]
 	if aliceID == "" || aliceID != state.PersonID {
 		t.Errorf("alice person id = %q, state %q", aliceID, state.PersonID)
 	}
+	if carolID == "" || carolID == aliceID {
+		t.Errorf("carol person id = %q, want a distinct linked person (alice %q)", carolID, aliceID)
+	}
+	enrolled := credentialEnrolledByID(t, evs)
+	if len(enrolled) != 2 {
+		t.Fatalf("credential.enrolled = %d, want 2", len(enrolled))
+	}
+	credByPerson := map[string][]string{}
+	for credID, cred := range enrolled {
+		credByPerson[cred.PersonID] = append(credByPerson[cred.PersonID], credID)
+	}
+	aliceCreds, carolCreds := credByPerson[aliceID], credByPerson[carolID]
+	if len(aliceCreds) != 1 || len(carolCreds) != 1 {
+		t.Fatalf("keys per person = alice %v carol %v, want one each", aliceCreds, carolCreds)
+	}
+	aliceCred, carolCred := aliceCreds[0], carolCreds[0]
 
 	policies := eventsOfType(evs, facts.TypePolicyVersion)
-	if len(policies) != 3 {
-		t.Fatalf("policy.version = %d, want 3 (bootstrap, starter rules, AI review check)", len(policies))
+	if len(policies) != 4 {
+		t.Fatalf("policy.version = %d, want 4 (bootstrap, starter rules, AI review check, allow Carol)", len(policies))
 	}
 	bootstrap := decodeEventPayload[facts.PolicyVersion](t, policies[0])
 	if got := bootstrap.Policy.Release.Approvers; len(got) != 1 || got[0] != aliceID {
@@ -1385,8 +1532,8 @@ func verifyPlayEvents(t *testing.T, evs []apigen.EventRecord, state *play.State,
 	// changes.
 	ai := decodeEventPayload[facts.PolicyVersion](t, policies[2])
 	aiHash := policies[2].Subject
-	if aiHash != state.PolicyHash || engine.HashPolicy(ai.Policy) != aiHash {
-		t.Errorf("AI policy.subject=%q hash=%q state=%q", aiHash, engine.HashPolicy(ai.Policy), state.PolicyHash)
+	if engine.HashPolicy(ai.Policy) != aiHash {
+		t.Errorf("AI policy.subject=%q hash=%q", aiHash, engine.HashPolicy(ai.Policy))
 	}
 	if err := engine.ValidatePolicy(ai.Policy); err != nil {
 		t.Errorf("AI policy invalid: %v", err)
@@ -1421,11 +1568,35 @@ func verifyPlayEvents(t *testing.T, evs []apigen.EventRecord, state *play.State,
 		t.Errorf("AI policy model = %+v, want loopback openai-compatible fake-model config", ep)
 	}
 
+	// The allow-Carol change adds carol to the release list; nothing else
+	// changes. state.PolicyHash is this policy, not the AI policy.
+	allow := decodeEventPayload[facts.PolicyVersion](t, policies[3])
+	allowHash := policies[3].Subject
+	if allowHash != state.PolicyHash || engine.HashPolicy(allow.Policy) != allowHash || allowHash == aiHash {
+		t.Errorf("allow policy.subject=%q hash=%q state=%q ai=%q", allowHash, engine.HashPolicy(allow.Policy), state.PolicyHash, aiHash)
+	}
+	if err := engine.ValidatePolicy(allow.Policy); err != nil {
+		t.Errorf("allow policy invalid: %v", err)
+	}
+	if !reflect.DeepEqual(allow.Policy.Checks, ai.Policy.Checks) ||
+		!reflect.DeepEqual(allow.Policy.Thresholds, ai.Policy.Thresholds) ||
+		!reflect.DeepEqual(allow.Policy.Models, ai.Policy.Models) ||
+		!reflect.DeepEqual(allow.Policy.Repos, starter.Policy.Repos) ||
+		!reflect.DeepEqual(allow.Policy.ClassPaths, starter.Policy.ClassPaths) ||
+		!reflect.DeepEqual(allow.Policy.Governance, starter.Policy.Governance) {
+		t.Errorf("allow policy changed fields outside release approvers: %+v", allow.Policy)
+	}
+	arel := allow.Policy.Release
+	if arel.Required != 1 || !reflect.DeepEqual(arel.Approvers, []string{aliceID, carolID}) ||
+		arel.AllowInitiators || !arel.AllowSyncedPasskeys || len(arel.AAGUIDs) != 0 {
+		t.Errorf("allow release = %+v, want approvers [%s %s] and otherwise the starter release rule", arel, aliceID, carolID)
+	}
+
 	created := eventsOfType(evs, facts.TypeProposalCreated)
 	approved := eventsOfType(evs, facts.TypeProposalApproved)
 	applied := eventsOfType(evs, facts.TypeProposalApplied)
-	if len(created) != 2 || len(approved) != 2 || len(applied) != 2 {
-		t.Fatalf("proposal events created=%d approved=%d applied=%d, want 2 each", len(created), len(approved), len(applied))
+	if len(created) != 4 || len(approved) != 4 || len(applied) != 4 {
+		t.Fatalf("proposal events created=%d approved=%d applied=%d, want 4 each", len(created), len(approved), len(applied))
 	}
 	starterProposal := decodeEventPayload[facts.ProposalCreated](t, created[0])
 	if starterProposal.Action.Action != "policy.change" || starterProposal.Action.BasePolicyHash != policies[0].Subject ||
@@ -1437,6 +1608,16 @@ func verifyPlayEvents(t *testing.T, evs []apigen.EventRecord, state *play.State,
 		aiProposal.Action.PolicyHash != aiHash || aiProposal.ProposerPersonID != "" {
 		t.Errorf("AI proposal.created action = %+v proposer=%q", aiProposal.Action, aiProposal.ProposerPersonID)
 	}
+	carolProposal := decodeEventPayload[facts.ProposalCreated](t, created[2])
+	if carolProposal.Action.Action != "person.add" || carolProposal.Action.GitHubLogin != play.SecondReviewerLogin ||
+		carolProposal.ProposerPersonID != aliceID {
+		t.Errorf("add Carol proposal.created action = %+v proposer=%q, want person.add carol by alice", carolProposal.Action, carolProposal.ProposerPersonID)
+	}
+	allowProposal := decodeEventPayload[facts.ProposalCreated](t, created[3])
+	if allowProposal.Action.Action != "policy.change" || allowProposal.Action.BasePolicyHash != aiHash ||
+		allowProposal.Action.PolicyHash != allowHash || allowProposal.ProposerPersonID != aliceID {
+		t.Errorf("allow Carol proposal.created action = %+v proposer=%q", allowProposal.Action, allowProposal.ProposerPersonID)
+	}
 	for i, ev := range approved {
 		a := decodeEventPayload[facts.ProposalApproved](t, ev)
 		if a.PersonID != aliceID || a.ProposalID != created[i].Subject {
@@ -1445,28 +1626,47 @@ func verifyPlayEvents(t *testing.T, evs []apigen.EventRecord, state *play.State,
 	}
 	for i, ev := range applied {
 		a := decodeEventPayload[facts.ProposalApplied](t, ev)
-		wantHash := []string{starterHash, aiHash}[i]
-		if a.ProposalID != created[i].Subject || a.PolicyHash != wantHash {
-			t.Errorf("proposal.applied[%d] = %+v, want proposal %s policy %s", i, a, created[i].Subject, wantHash)
+		wantHash := []string{starterHash, aiHash, "", allowHash}[i]
+		wantPerson := ""
+		if i == 2 {
+			wantPerson = carolID
+		}
+		if a.ProposalID != created[i].Subject || a.PolicyHash != wantHash || a.PersonID != wantPerson {
+			t.Errorf("proposal.applied[%d] = %+v, want proposal %s policy %q person %q", i, a, created[i].Subject, wantHash, wantPerson)
 		}
 	}
 	if created[1].Subject != state.AIProposalID || snap.proposalURL == "" || !strings.HasSuffix(snap.proposalURL, state.AIProposalID) {
 		t.Errorf("AI proposal id = %q state %q printed url %q", created[1].Subject, state.AIProposalID, snap.proposalURL)
 	}
 	if !(created[0].Seq < approved[0].Seq && approved[0].Seq < applied[0].Seq &&
-		applied[0].Seq < created[1].Seq && created[1].Seq < approved[1].Seq && approved[1].Seq < applied[1].Seq) {
+		applied[0].Seq < created[1].Seq && created[1].Seq < approved[1].Seq && approved[1].Seq < applied[1].Seq &&
+		applied[1].Seq < created[2].Seq && created[2].Seq < approved[2].Seq && approved[2].Seq < applied[2].Seq &&
+		applied[2].Seq < created[3].Seq && created[3].Seq < approved[3].Seq && approved[3].Seq < applied[3].Seq) {
 		t.Errorf("proposal events out of order; events=%v", eventTypes(evs))
 	}
 
+	// Decisions: today's five plus PR #4, with the known rechecks allowed on
+	// policy or base changes and no duplicates.
 	opens := eventsOfType(evs, "decision.opened")
-	if len(opens) != 5 {
-		t.Fatalf("decision.opened = %d, want 5 (#1, #2 on base; #2 recheck on merge base under starter and AI; #3 on merge base under AI)", len(opens))
-	}
 	type openInfo struct {
 		id, head, base, policy string
 		seq                    int64
 	}
+	keyOf := func(pr int64, base, policy string) string { return fmt.Sprintf("%d/%s/%s", pr, base, policy) }
+	allowed := map[string]bool{
+		keyOf(1, state.BaseSHA, starterHash):     true,
+		keyOf(2, state.BaseSHA, starterHash):     true,
+		keyOf(2, state.PR1MergeSHA, starterHash): true,
+		keyOf(2, state.PR1MergeSHA, aiHash):      true,
+		keyOf(2, state.PR1MergeSHA, allowHash):   true,
+		keyOf(2, state.PR4MergeSHA, allowHash):   true,
+		keyOf(3, state.PR1MergeSHA, aiHash):      true,
+		keyOf(3, state.PR1MergeSHA, allowHash):   true,
+		keyOf(3, state.PR4MergeSHA, allowHash):   true,
+		keyOf(4, state.PR1MergeSHA, allowHash):   true,
+	}
 	byKey := map[string]openInfo{}
+	heads := map[int64]string{1: state.PR1Head, 2: state.PR2Head, 3: state.PR3Head, 4: state.PR4Head}
 	for _, open := range opens {
 		id := open.Subject
 		if id == "" {
@@ -1476,44 +1676,54 @@ func verifyPlayEvents(t *testing.T, evs []apigen.EventRecord, state *play.State,
 		if repo != playRepo {
 			t.Errorf("decision.opened %s repo=%q, want %s", id, repo, playRepo)
 		}
-		if policyHash != starterHash && policyHash != aiHash {
-			t.Errorf("decision.opened %s policy=%q, want starter %s or AI %s", id, policyHash, starterHash, aiHash)
-		}
-		if base != state.BaseSHA && base != state.PR1MergeSHA {
-			t.Errorf("decision.opened %s base=%q, want %s or merge %s", id, base, state.BaseSHA, state.PR1MergeSHA)
-		}
 		pr := payloadInt64(open, "pr")
-		key := fmt.Sprintf("%d/%s/%s", pr, base, policyHash)
+		if want := heads[pr]; want == "" || head != want {
+			t.Errorf("decision.opened PR #%d head=%q, want %q", pr, head, want)
+		}
+		key := keyOf(pr, base, policyHash)
 		if _, dup := byKey[key]; dup {
 			t.Errorf("duplicate decision.opened for PR #%d base %s policy %s", pr, base, policyHash)
 		}
+		if !allowed[key] {
+			t.Errorf("unexpected decision.opened for PR #%d base %s policy %s; allowed=%v", pr, base, policyHash, allowed)
+		}
 		byKey[key] = openInfo{id: id, head: head, base: base, policy: policyHash, seq: open.Seq}
 	}
-	initialPR1, ok := byKey[fmt.Sprintf("1/%s/%s", state.BaseSHA, starterHash)]
+	if len(opens) < 6 {
+		t.Errorf("decision.opened = %d, want at least 6 (today's five plus PR #4)", len(opens))
+	}
+	initialPR1, ok := byKey[keyOf(1, state.BaseSHA, starterHash)]
 	if !ok || initialPR1.id != state.PR1DecisionID || initialPR1.head != state.PR1Head {
 		t.Errorf("initial PR #1 decision = %+v, want %s/%s under starter policy", initialPR1, state.PR1DecisionID, state.PR1Head)
 	}
-	initialPR2, ok := byKey[fmt.Sprintf("2/%s/%s", state.BaseSHA, starterHash)]
+	initialPR2, ok := byKey[keyOf(2, state.BaseSHA, starterHash)]
 	if !ok || initialPR2.id != state.PR2DecisionID || initialPR2.head != state.PR2Head {
 		t.Errorf("initial PR #2 decision = %+v, want head %s id %s", initialPR2, state.PR2Head, state.PR2DecisionID)
 	}
-	recheckPR2Starter, ok := byKey[fmt.Sprintf("2/%s/%s", state.PR1MergeSHA, starterHash)]
+	recheckPR2Starter, ok := byKey[keyOf(2, state.PR1MergeSHA, starterHash)]
 	if !ok || recheckPR2Starter.head != state.PR2Head {
 		t.Errorf("PR #2 recheck on new main under starter policy = %+v, want head %s", recheckPR2Starter, state.PR2Head)
 	}
-	recheckPR2AI, ok := byKey[fmt.Sprintf("2/%s/%s", state.PR1MergeSHA, aiHash)]
+	recheckPR2AI, ok := byKey[keyOf(2, state.PR1MergeSHA, aiHash)]
 	if !ok || recheckPR2AI.head != state.PR2Head {
 		t.Errorf("PR #2 recheck under AI policy = %+v, want head %s", recheckPR2AI, state.PR2Head)
 	}
-	initialPR3, ok := byKey[fmt.Sprintf("3/%s/%s", state.PR1MergeSHA, aiHash)]
+	initialPR3, ok := byKey[keyOf(3, state.PR1MergeSHA, aiHash)]
 	if !ok || initialPR3.id != state.PR3DecisionID || initialPR3.head != state.PR3Head {
 		t.Errorf("PR #3 decision = %+v, want %s/%s", initialPR3, state.PR3DecisionID, state.PR3Head)
+	}
+	initialPR4, ok := byKey[keyOf(4, state.PR1MergeSHA, allowHash)]
+	if !ok || initialPR4.id != state.PR4DecisionID || initialPR4.head != state.PR4Head {
+		t.Errorf("PR #4 decision = %+v, want %s/%s under allow-Carol policy", initialPR4, state.PR4DecisionID, state.PR4Head)
 	}
 	if !(applied[0].Seq < initialPR1.seq && applied[0].Seq < initialPR2.seq) {
 		t.Errorf("PR #1/#2 decisions opened before the starter rules were applied")
 	}
 	if !(applied[1].Seq < initialPR3.seq) {
 		t.Errorf("PR #3 decision opened before the AI review check was applied")
+	}
+	if !(applied[3].Seq < initialPR4.seq) {
+		t.Errorf("PR #4 decision opened before carol was allowed to release")
 	}
 
 	// PR #1: held then released; ci-workflow-edits deny and no first-check run
@@ -1587,37 +1797,128 @@ func verifyPlayEvents(t *testing.T, evs []apigen.EventRecord, state *play.State,
 	assertNoFirstCheck("PR #2 recheck under starter policy", recheckPR2Starter.id)
 	verifyDecision("PR #2 recheck under AI policy", recheckPR2AI.id, "approved", true, "success", aiPass)
 	verifyDecision("PR #3", initialPR3.id, "held", false, "failure", aiDeny)
+	verifyRecheck := func(label, decisionID, outcome string, passes bool, conclusion string, checks map[string]string) {
+		t.Helper()
+		if len(decisionsRecordedForID(evs, decisionID)) == 0 || len(signerSettledForID(evs, decisionID)) == 0 {
+			return // known recheck still being judged; it may finish after the test ends
+		}
+		verifyDecision(label, decisionID, outcome, passes, conclusion, checks)
+	}
+	if recheck, ok := byKey[keyOf(2, state.PR1MergeSHA, allowHash)]; ok {
+		verifyRecheck("PR #2 recheck under allow-Carol policy", recheck.id, "approved", true, "success", aiPass)
+	}
+	if recheck, ok := byKey[keyOf(2, state.PR4MergeSHA, allowHash)]; ok {
+		verifyRecheck("PR #2 recheck after PR #4 merged", recheck.id, "approved", true, "success", aiPass)
+	}
+	if recheck, ok := byKey[keyOf(3, state.PR1MergeSHA, allowHash)]; ok {
+		verifyRecheck("PR #3 recheck under allow-Carol policy", recheck.id, "held", false, "failure", aiDeny)
+	}
+	if recheck, ok := byKey[keyOf(3, state.PR4MergeSHA, allowHash)]; ok {
+		verifyRecheck("PR #3 recheck after PR #4 merged", recheck.id, "held", false, "failure", aiDeny)
+	}
 
-	// Release: one request and one recorded release, both for PR #1's decision;
-	// PR #3 is never released.
+	// PR #4: held by ci-workflow-edits, then released by carol and merged. Its
+	// first-check run passed.
+	pr4Recs := decisionsRecordedForID(evs, state.PR4DecisionID)
+	if len(pr4Recs) != 2 {
+		t.Errorf("PR #4 decision.recorded count = %d, want 2 (held, released)", len(pr4Recs))
+	} else {
+		if payloadString(pr4Recs[0], "outcome") != "held" || payloadBoolValue(pr4Recs[0], "passes") {
+			t.Errorf("PR #4 initial decision.recorded = outcome %q passes %v, want held/false", payloadString(pr4Recs[0], "outcome"), payloadBoolValue(pr4Recs[0], "passes"))
+		}
+		if payloadString(pr4Recs[1], "outcome") != "held" || !payloadBoolValue(pr4Recs[1], "passes") {
+			t.Errorf("PR #4 released decision.recorded = outcome %q passes %v, want held/true", payloadString(pr4Recs[1], "outcome"), payloadBoolValue(pr4Recs[1], "passes"))
+		}
+	}
+	pr4Settles := signerSettledForID(evs, state.PR4DecisionID)
+	if len(pr4Settles) != 2 || payloadString(pr4Settles[0], "conclusion") != "failure" || payloadString(pr4Settles[1], "conclusion") != "success" {
+		t.Errorf("PR #4 signer.settled = %d, want failure then success", len(pr4Settles))
+	}
+	if verdict := verdictForCheck(evs, state.PR4DecisionID, "ci-workflow-edits"); verdict == nil || payloadString(*verdict, "kind") != "deny" {
+		t.Errorf("PR #4 ci-workflow-edits verdict = %v, want deny", verdict)
+	}
+	if run := runForCheck(evs, state.PR4DecisionID, "ci-workflow-edits"); run == nil || payloadString(*run, "outcome") != "deny" || payloadString(*run, "error") != "" {
+		t.Errorf("PR #4 ci-workflow-edits run = %v, want deny with no error", run)
+	}
+	if verdict := verdictForCheck(evs, state.PR4DecisionID, "first-check"); verdict == nil || payloadString(*verdict, "kind") != "pass" {
+		t.Errorf("PR #4 first-check verdict = %v, want pass", verdict)
+	}
+	if run := runForCheck(evs, state.PR4DecisionID, "first-check"); run == nil || payloadString(*run, "outcome") != "pass" || payloadString(*run, "error") != "" {
+		t.Errorf("PR #4 first-check run = %v, want pass with no error", run)
+	}
+
+	// Releases: PR #1 with alice's key and PR #4 with carol's; none for PR #3.
 	reqs := eventsOfType(evs, facts.TypeReleaseRequested)
 	recs := eventsOfType(evs, facts.TypeReleaseRecorded)
-	if len(reqs) != 1 || len(recs) != 1 {
-		t.Fatalf("release.requested=%d release.recorded=%d, want 1 each", len(reqs), len(recs))
+	if len(reqs) != 2 || len(recs) != 2 {
+		t.Fatalf("release.requested=%d release.recorded=%d, want 2 each", len(reqs), len(recs))
 	}
-	req := decodeEventPayload[facts.ReleaseRequested](t, reqs[0])
-	if req.ReleaseRequestID == "" || req.Action.Decision != state.PR1DecisionID || req.Action.PR != 1 ||
-		req.Action.Head != state.PR1Head || req.Action.Base != state.BaseSHA || req.Action.PolicyHash != starterHash {
-		t.Errorf("release.requested = %+v state=%q pr1=%s", req, state.PR1DecisionID, state.PR1Head)
+	type releaseWant struct {
+		label, decision, head, base, policy, cred string
+		pr                                        int64
 	}
-	rec := decodeEventPayload[facts.ReleaseRecorded](t, recs[0])
-	if recs[0].Subject != state.PR1DecisionID || rec.Action != req.Action || len(rec.Assertions) != 1 {
-		t.Errorf("release.recorded subject=%q action=%+v assertions=%d, want %s matching action and one assertion", recs[0].Subject, rec.Action, len(rec.Assertions), state.PR1DecisionID)
+	releaseWants := []releaseWant{
+		{"PR #1", state.PR1DecisionID, state.PR1Head, state.BaseSHA, starterHash, aliceCred, 1},
+		{"PR #4", state.PR4DecisionID, state.PR4Head, state.PR1MergeSHA, allowHash, carolCred, 4},
 	}
-	if recs[0].Subject == state.PR3DecisionID {
+	for _, want := range releaseWants {
+		var reqEvent, recEvent *apigen.EventRecord
+		for i := range reqs {
+			req := decodeEventPayload[facts.ReleaseRequested](t, reqs[i])
+			if req.Action.PR == want.pr {
+				reqEvent = &reqs[i]
+				if req.ReleaseRequestID == "" || req.Action.Decision != want.decision || req.Action.PR != want.pr ||
+					req.Action.Head != want.head || req.Action.Base != want.base || req.Action.PolicyHash != want.policy {
+					t.Errorf("%s release.requested = %+v, want decision %s head %s base %s policy %s", want.label, req, want.decision, want.head, want.base, want.policy)
+				}
+			}
+		}
+		for i := range recs {
+			if recs[i].Subject == want.decision {
+				recEvent = &recs[i]
+				rec := decodeEventPayload[facts.ReleaseRecorded](t, recs[i])
+				if rec.Action.PR != want.pr || rec.Action.Decision != want.decision || rec.Action.Head != want.head ||
+					rec.Action.Base != want.base || rec.Action.PolicyHash != want.policy || len(rec.Assertions) != 1 {
+					t.Errorf("%s release.recorded subject=%q action=%+v assertions=%d", want.label, recs[i].Subject, rec.Action, len(rec.Assertions))
+				} else {
+					assertion, err := facts.DecodeReleaseAssertion(rec.Assertions[0])
+					if err != nil || assertion.CredentialID != want.cred {
+						t.Errorf("%s release assertion = %+v (%v), want credential %s", want.label, assertion, err, want.cred)
+					}
+				}
+			}
+		}
+		if reqEvent == nil || recEvent == nil {
+			t.Errorf("%s missing release.requested (%v) or release.recorded (%v)", want.label, reqEvent != nil, recEvent != nil)
+		}
+	}
+	if recs[0].Subject == state.PR3DecisionID || recs[1].Subject == state.PR3DecisionID {
 		t.Errorf("PR #3 was released; the demo leaves PR #3 held")
 	}
+
 	purposeProposal, purposeRelease := 0, 0
+	releaseByCred := map[string]int{}
 	for _, ev := range eventsOfType(evs, facts.TypeCredentialAsserted) {
+		credID := payloadString(ev, "credential_id")
+		if credID == "" {
+			credID = ev.Subject
+		}
 		switch payloadString(ev, "purpose") {
 		case facts.PurposeProposal:
 			purposeProposal++
+			if credID != aliceCred {
+				t.Errorf("proposal assertion credential = %q, want alice's %q", credID, aliceCred)
+			}
 		case facts.PurposeRelease:
 			purposeRelease++
+			releaseByCred[credID]++
 		}
 	}
-	if purposeProposal != 2 || purposeRelease != 1 {
-		t.Errorf("credential.asserted purposes proposal=%d release=%d, want 2 proposals and 1 release", purposeProposal, purposeRelease)
+	if purposeProposal != 4 || purposeRelease != 2 {
+		t.Errorf("credential.asserted purposes proposal=%d release=%d, want 4 proposals and 2 releases", purposeProposal, purposeRelease)
+	}
+	if releaseByCred[aliceCred] != 1 || releaseByCred[carolCred] != 1 || len(releaseByCred) != 2 {
+		t.Errorf("release assertions by credential = %v, want one alice (%s) and one carol (%s)", releaseByCred, aliceCred, carolCred)
 	}
 
 	// S-260-13: first-check runs are bounded per PR and never rate limited.
@@ -1647,8 +1948,8 @@ func verifyPlayEvents(t *testing.T, evs []apigen.EventRecord, state *play.State,
 			t.Errorf("first-check runs for PR #%d = %d, want at most 4", pr, firstRuns[pr])
 		}
 	}
-	if firstRuns[1] != 0 || firstRuns[2] != 1 || firstRuns[3] != 1 {
-		t.Errorf("first-check runs by PR = %v, want #1 0, #2 1, #3 1 in demo steps 1 to 9", firstRuns)
+	if firstRuns[1] != 0 || firstRuns[2] > 3 || firstRuns[3] > 3 || firstRuns[4] != 1 {
+		t.Errorf("first-check runs by PR = %v, want #1 0, #2 <=3, #3 <=3, #4 1", firstRuns)
 	}
 }
 

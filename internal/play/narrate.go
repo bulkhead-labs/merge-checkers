@@ -115,6 +115,11 @@ func Render(o Output) string {
 		if code != "" {
 			fmt.Fprintln(&b, "One-time setup code (shown once; expires after 15 minutes; works once for the named GitHub login):")
 			fmt.Fprintf(&b, "  %s\n", code)
+			again := "mc play --name " + name
+			if o.NoSeed {
+				again += " --no-seed"
+			}
+			fmt.Fprintf(&b, "If it expires first, press Ctrl-C and run %s again for a new code and link.\n", again)
 		}
 		fmt.Fprintln(&b, "Setup link (fills in the code; the code stays in the fragment and is removed from the address bar):")
 		fmt.Fprintf(&b, "  %s\n", o.InviteURL)
@@ -156,16 +161,16 @@ func Render(o Output) string {
 				}
 			}
 		}
-		fmt.Fprintln(&b, "Personas: alice (gate admin/releaser), bob (ghfake author) and carol (a GitHub user for now, not a gate person); open the App URL to click around.")
+		fmt.Fprintln(&b, "Personas: alice (gate admin/releaser), bob (ghfake author) and carol (second GitHub user, added and allowed to release PR #4 in steps 10 and 11); open the App URL to click around.")
 	} else {
 		fmt.Fprintln(&b, "Personas:")
 		fmt.Fprintln(&b, "  alice - gate admin, first key holder and releaser; enrolls with the invite URL and signs proposals and releases.")
 		fmt.Fprintln(&b, "  bob   - ghfake repository author (write role); played by mc play to push and open PRs, not a gate person.")
-		fmt.Fprintln(&b, "  carol - a GitHub user for now, not a gate person; this version of the demo does not use her.")
+		fmt.Fprintln(&b, "  carol - a second GitHub user; in steps 10 and 11 alice adds her in People, invites her, allows her to release, and she releases PR #4.")
 		fmt.Fprintln(&b)
-		fmt.Fprintln(&b, "mc play follows your browser: steps 1 to 4 happen in the UI, and mc play moves on when the gate records each event.")
+		fmt.Fprintln(&b, "mc play follows your browser: most steps happen in the UI, GitHub refusing and accepting merges shows in this terminal, and mc play moves on when the gate records each event.")
 		fmt.Fprintln(&b)
-		fmt.Fprintln(&b, "Next steps (steps 1 to 4 in your browser):")
+		fmt.Fprintln(&b, "Next steps (steps 1 to 12; merges show in this terminal):")
 		fmt.Fprintln(&b, "  1. Open the setup link above, confirm the organization acme, choose Continue with GitHub, pick alice and create a passkey or hardware key.")
 		fmt.Fprintln(&b, "     Synced passkeys are allowed by default on new installs; a hardware/device-bound key or the Chromium")
 		fmt.Fprintln(&b, "     virtual authenticator also works.")
@@ -176,6 +181,11 @@ func Render(o Output) string {
 		fmt.Fprintln(&b, "  4. Open Holds -> PR #1 (or Overview -> Needs you), start the release and sign it with alice's key. mc play then merges PR #1.")
 		fmt.Fprintln(&b, "  5. In Overview -> Needs you, review and sign the proposed AI review check change; mc play then opens PR #3 (speed up login),")
 		fmt.Fprintln(&b, "     which the AI check holds with a finding on the line that skips the password check. Nobody releases PR #3.")
+		fmt.Fprintln(&b, "  6. In People, add carol and sign, then give her the invite link. In a second browser profile she opens the link,")
+		fmt.Fprintln(&b, "     picks carol and creates her key, signs in, and then in People you click Allow to release on her row and sign.")
+		fmt.Fprintln(&b, "  7. mc play then opens PR #4 \"Deploy every night\" (held by ci-workflow-edits). In Holds -> PR #4, carol starts")
+		fmt.Fprintln(&b, "     the release and signs with her key; mc play merges PR #4.")
+		fmt.Fprintln(&b, "  8. Step 12: open Audit to read the whole log in words, and Posture to see no problems for acme/storefront.")
 		fmt.Fprintln(&b)
 		fmt.Fprintln(&b, "First-check runs on the local scripted fake model (not a real model): the production prompt with a")
 		fmt.Fprintln(&b, "scripted default pass verdict that passes everything except the login PR.")

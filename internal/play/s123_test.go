@@ -172,17 +172,19 @@ func TestS_123_2_OutputAndRedaction(t *testing.T) {
 	for _, want := range []string{
 		appOrigin,
 		"alice", "bob", "ghfake",
-		"Next steps (steps 1 to 4 in your browser):",
+		"Next steps (steps 1 to 12; merges show in this terminal):",
+		"GitHub refusing and accepting merges shows in this terminal",
 		"setup link", "confirm the organization acme",
 		"Setup", "storefront", "starter rules",
-		"PR #1", "PR #2", "PR #3",
+		"PR #1", "PR #2", "PR #3", "PR #4",
+		"People", "Allow to release", "Audit", "Posture",
 		"Holds", "Overview -> Needs you", "AI review check",
 		"Stop and keep state", "Ctrl-C", "mc dev stop --name play",
 		"Reset", "mc play --name play --fresh",
 		"Delete all state", "mc dev stop --name play --remove",
 		"fake model", "not a real model", "play-model-script.json",
 		"does not open a browser",
-		"carol", "a GitHub user for now, not a gate person",
+		"carol", "a second GitHub user", "releases PR #4",
 		"passes everything except the login PR",
 		"ssh -N -L 20001:127.0.0.1:20001 -L 20002:127.0.0.1:20002 YOU@THIS-COMPUTER",
 	} {
@@ -241,8 +243,12 @@ func TestS_123_2_OutputAndRedaction(t *testing.T) {
 		GhfakeGitURL:    "http://127.0.0.1:20002/",
 		InviteURL:       inviteURL,
 		ModelScriptPath: "/work/.mc/play/play-model-script.json",
+		SetupCode:       "ABCD-EFGH-JKMN-PQRS-TVWX",
 		NoSeed:          true,
 	})
+	if !strings.Contains(noSeed, "run mc play --name play --no-seed again for a new code and link") {
+		t.Errorf("--no-seed output does not say how to replace an expired code\n%s", noSeed)
+	}
 	if !strings.Contains(noSeed, "--no-seed") || !strings.Contains(noSeed, "Next steps (--no-seed):") {
 		t.Error("--no-seed output missing note or next steps")
 	}

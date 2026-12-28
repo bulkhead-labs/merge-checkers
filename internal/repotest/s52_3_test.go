@@ -224,9 +224,10 @@ func TestS_52_3_PinnedPlaywrightProjectAndCDPHelper(t *testing.T) {
 	}
 
 	// No experimental Playwright WebAuthn API, and only non-secret loopback
-	// settings (MC_APP_URL and the in-memory invite endpoint URL) are read
-	// from the browser test environment.
-	allowedEnv := map[string]bool{"MC_APP_URL": true, "MC_E2E_INVITE_URL": true}
+	// settings (MC_APP_URL, the in-memory invite endpoint URL, and the
+	// test-only release click shift in milliseconds) are read from the browser
+	// test environment.
+	allowedEnv := map[string]bool{"MC_APP_URL": true, "MC_E2E_INVITE_URL": true, "MC_E2E_RELEASE_SHIFT_MS": true}
 	tsFiles := []string{config, helper}
 	entries, err := os.ReadDir(filepath.Join(root, "e2e", "web", "tests"))
 	if err != nil {

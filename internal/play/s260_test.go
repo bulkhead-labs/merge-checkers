@@ -538,15 +538,15 @@ func TestS_260_8_NewDecisionForSameHeadIsFollowed(t *testing.T) {
 	newID := strings.Repeat("2", 64)
 
 	oldEvs, seq := testDecisionEvents(1, 1, head, base, policyHash, oldID, "held", false, "failure", map[string]string{"ci-workflow-edits": "deny"})
-	// Release the old decision: passes=true, signer success and release.recorded.
+	// Release the old decision: release.recorded, passes=true and signer success.
 	oldEvs = append(oldEvs,
-		apigen.EventRecord{Seq: seq, Type: "decision.recorded", Subject: oldID, Payload: map[string]any{"decision_id": oldID, "outcome": "held", "passes": true}},
-		apigen.EventRecord{Seq: seq + 1, Type: "signer.settled", Subject: oldID, Payload: map[string]any{"decision_id": oldID, "conclusion": "success"}},
-		apigen.EventRecord{Seq: seq + 2, Type: "release.recorded", Subject: oldID, Payload: map[string]any{"action": map[string]any{"action": "release", "org": Org, "repo": Repo, "pr": float64(1), "head": head, "base": base, "decision": oldID}}},
+		apigen.EventRecord{Seq: seq, Type: "release.recorded", Subject: oldID, Payload: map[string]any{"action": map[string]any{"action": "release", "org": Org, "repo": Repo, "pr": float64(1), "head": head, "base": base, "decision": oldID}}},
+		apigen.EventRecord{Seq: seq + 1, Type: "decision.recorded", Subject: oldID, Payload: map[string]any{"decision_id": oldID, "outcome": "held", "passes": true}},
+		apigen.EventRecord{Seq: seq + 2, Type: "signer.settled", Subject: oldID, Payload: map[string]any{"decision_id": oldID, "conclusion": "success"}},
 	)
 	seq += 3
 	detail, ok := fakePRDetail(oldEvs, 1)
-	if !ok || detail.Decision == nil || detail.Decision.DecisionId != oldID || releaseRecordedForDecision(oldEvs, detail.Decision.DecisionId) == nil {
+	if !ok || detail.Decision == nil || detail.Decision.DecisionId != oldID || !decisionReleased(oldEvs, detail.Decision.DecisionId) {
 		t.Fatalf("released old decision = %+v, want %s released", detail.Decision, oldID)
 	}
 	// A policy or base move opens a new decision for the same head; until it
@@ -563,18 +563,18 @@ func TestS_260_8_NewDecisionForSameHeadIsFollowed(t *testing.T) {
 	if !ok || detail.Decision == nil || detail.Decision.DecisionId != newID {
 		t.Fatalf("latest decision = %+v, want new decision %s", detail.Decision, newID)
 	}
-	if releaseRecordedForDecision(evs, detail.Decision.DecisionId) != nil {
+	if decisionReleased(evs, detail.Decision.DecisionId) {
 		t.Fatalf("followed superseded decision %s before the new one was released", detail.Decision.DecisionId)
 	}
 	// Once the new decision is released, it is followed.
 	evs = append(evs,
 		apigen.EventRecord{Seq: seq + 10, Type: "verdict.recorded", Subject: newID, Payload: map[string]any{"decision_id": newID, "check": "ci-workflow-edits", "kind": "deny"}},
-		apigen.EventRecord{Seq: seq + 11, Type: "decision.recorded", Subject: newID, Payload: map[string]any{"decision_id": newID, "outcome": "held", "passes": true}},
-		apigen.EventRecord{Seq: seq + 12, Type: "signer.settled", Subject: newID, Payload: map[string]any{"decision_id": newID, "conclusion": "success"}},
-		apigen.EventRecord{Seq: seq + 13, Type: "release.recorded", Subject: newID, Payload: map[string]any{"action": map[string]any{"action": "release", "org": Org, "repo": Repo, "pr": float64(1), "head": head, "base": strings.Repeat("d", 40), "decision": newID}}},
+		apigen.EventRecord{Seq: seq + 11, Type: "release.recorded", Subject: newID, Payload: map[string]any{"action": map[string]any{"action": "release", "org": Org, "repo": Repo, "pr": float64(1), "head": head, "base": strings.Repeat("d", 40), "decision": newID}}},
+		apigen.EventRecord{Seq: seq + 12, Type: "decision.recorded", Subject: newID, Payload: map[string]any{"decision_id": newID, "outcome": "held", "passes": true}},
+		apigen.EventRecord{Seq: seq + 13, Type: "signer.settled", Subject: newID, Payload: map[string]any{"decision_id": newID, "conclusion": "success"}},
 	)
 	detail, ok = fakePRDetail(evs, 1)
-	if !ok || detail.Decision == nil || detail.Decision.DecisionId != newID || releaseRecordedForDecision(evs, detail.Decision.DecisionId) == nil {
+	if !ok || detail.Decision == nil || detail.Decision.DecisionId != newID || !decisionReleased(evs, detail.Decision.DecisionId) {
 		t.Fatalf("released new decision = %+v, want new decision %s released", detail.Decision, newID)
 	}
 }
