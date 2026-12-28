@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { PolicyView } from "../api/client";
+import type { DoctorFinding, DoctorReport, PolicyView } from "../api/client";
+import type { DoctorRead } from "../lib/overview";
+import { SETUP_COPY } from "../setup/enforce";
 import { TEST_IDS } from "../testids";
 import { endpointHost, PostureScreen, UNPARSEABLE_ENDPOINT_HOST } from "./Posture";
 
@@ -192,14 +194,19 @@ describe("S-124-2 Posture screen", () => {
     expect(modelsSection).toContain("first-check");
     expect(modelsSection).toContain("No checks reference this model");
 
-    // Explicit unavailable notes; never fake OK.
-    expect(html).toContain("Not available yet");
-    expect(html).toContain("unavailable and not yet implemented (follow-up #127)");
-    expect(html).toContain("None of them is reported as OK here");
-    expect(html).toContain("Drift:");
-    expect(html).toContain("Doctor host findings:");
-    expect(html).toContain("Jurisdiction / compliance provider checks:");
-    expect(html.match(/not yet implemented \(follow-up #127\)/g)?.length).toBeGreaterThanOrEqual(4);
+    // The Posture results section comes first and says what it does not check.
+    expect(html).toContain("Does GitHub enforce the gate?");
+    expect(html).toContain("What this page doesn&#x27;t check");
+    expect(html).toContain("Branches other than the default one.");
+    expect(html).toContain("mc doctor --org ORG --repo OWNER/REPO --branch NAME");
+    expect(html).toContain("The event-log mirror.");
+    expect(html).toContain("mc doctor --host");
+    expect(html).toContain("Deploy keys, other Apps with write access, and org owners.");
+    expect(html).toContain("Where models run and what rules they meet.");
+    expect(html).not.toContain("Not available yet");
+    expect(html.indexOf(`data-testid="${TEST_IDS.postureDriftStatus}"`)).toBeLessThan(
+      html.indexOf(`data-testid="${TEST_IDS.posturePolicyVersion}"`),
+    );
   });
 
   it("shows honest empty sections and the not-gated note when policy lists are empty", () => {
@@ -225,7 +232,9 @@ describe("S-124-2 Posture screen", () => {
     expect(html).toContain("No class paths are configured in this policy.");
     expect(html).toContain("No model endpoints are configured in this policy.");
     expect(html).toContain(`data-testid="${TEST_IDS.postureDriftStatus}"`);
-    expect(html).not.toContain("href=");
+    expect(html).toContain("No repos are connected, so there is nothing to check on GitHub.");
+    const hrefs = html.match(/href="[^"]*"/g) ?? [];
+    expect(hrefs).toEqual(['href="/setup"']);
   });
 
   it("renders raw omitted release and governance values without inventing defaults", () => {
@@ -429,5 +438,261 @@ describe("S-124-2 Posture screen", () => {
     expect(endpointHost("javascript:alert(1)")).toBe(UNPARSEABLE_ENDPOINT_HOST);
     expect(endpointHost("not a url")).toBe(UNPARSEABLE_ENDPOINT_HOST);
     expect(endpointHost("")).toBe(UNPARSEABLE_ENDPOINT_HOST);
+  });
+});
+
+
+function doctorFinding(
+  id: string,
+  repo: string,
+  overrides: Partial<DoctorFinding> = {},
+): DoctorFinding {
+  if (id === "MC-D-010" || id === "MC-D-011") {
+    return {
+      id,
+      scope: "repo",
+      target: repo,
+      severity: "high",
+      status: "ok",
+      evidence: "",
+      expected: "",
+      fix: "",
+      person_only: false,
+      ...overrides,
+    };
+  }
+  if (id === "MC-D-012") {
+    return {
+      id,
+      scope: "org",
+      target: repo.split("/")[0] ?? "acme",
+      severity: "low",
+      status: "ok",
+      evidence: "",
+      expected: "",
+      fix: "",
+      person_only: false,
+      ...overrides,
+    };
+  }
+  return {
+    id,
+    scope: "repo",
+    target: `${repo}@main`,
+    severity: "high",
+    status: "ok",
+    evidence: "",
+    expected: "",
+    fix: "",
+    person_only: false,
+    ...overrides,
+  };
+}
+
+const TEN_PROBES = [
+  "MC-D-001",
+  "MC-D-002",
+  "MC-D-003",
+  "MC-D-004",
+  "MC-D-005",
+  "MC-D-010",
+  "MC-D-011",
+  "MC-D-012",
+  "MC-D-013",
+  "MC-D-014",
+];
+
+function postureReport(
+  repo: string,
+  overrides: Record<string, Partial<DoctorFinding> | null> = {},
+): DoctorReport {
+  const findings: DoctorFinding[] = [];
+  for (const id of TEN_PROBES) {
+    if (id in overrides) {
+      const override = overrides[id];
+      if (override === null) {
+        continue;
+      }
+      findings.push(doctorFinding(id, repo, override));
+    } else {
+      findings.push(doctorFinding(id, repo));
+    }
+  }
+  return { schema: "mc-doctor-report-v1", findings };
+}
+
+function repoView(repos: string[]): PolicyView {
+  const view = policyView();
+  view.policy.repos = repos;
+  return view;
+}
+
+function renderPosture(
+  doctorStates: Record<string, DoctorRead>,
+  repos: string[] = ["acme/app"],
+): string {
+  return renderToStaticMarkup(
+    <PostureScreen
+      view={{ kind: "loaded", view: repoView(repos) }}
+      doctorStates={doctorStates}
+      onRefresh={() => undefined}
+      onCheckRepo={() => undefined}
+    />,
+  );
+}
+
+function doneState(report: DoctorReport, checkedAt = Date.UTC(2026, 11, 28, 12, 0)): DoctorRead {
+  return { kind: "done", report, checkedAt };
+}
+
+describe("S-261-9 Posture cards", () => {
+  it("shows every card state", () => {
+    const checking = renderPosture({ "acme/app": { kind: "checking" } });
+    expect(checking).toContain(`data-testid="${TEST_IDS.postureRepo}"`);
+    expect(checking).toContain(`data-testid="${TEST_IDS.postureRepoStatus}"`);
+    expect(checking).toContain(`data-testid="${TEST_IDS.postureRepoCheckButton}"`);
+    expect(checking).toContain("Checking GitHub…");
+    expect(checking).toMatch(/<button[^>]*data-testid="posture-repo-check-button"[^>]*disabled/);
+
+    const idle = renderPosture({ "acme/app": { kind: "idle" } });
+    expect(idle).toContain("Not checked yet. This page checks the first 10 repos by itself.");
+    expect(idle).toContain("Check now");
+    expect(idle).not.toContain("disabled");
+
+    const failed = renderPosture({
+      "acme/app": { kind: "error", message: "The gate had an error.", forbidden: false },
+    });
+    expect(failed).toContain("Couldn&#x27;t check");
+    expect(failed).toContain("The gate had an error.");
+    expect(failed).toContain(
+      "Choose Check again. If it keeps failing, check that the gate and its signer are running.",
+    );
+    expect(failed).not.toContain("GitHub didn&#x27;t answer");
+    expect(failed).toContain("Check again");
+
+    const forbidden = renderPosture({
+      "acme/app": {
+        kind: "error",
+        message: "Your role can't see this.",
+        forbidden: true,
+      },
+    });
+    expect(forbidden).toContain("Your role can&#x27;t see this. Ask an Admin.");
+    expect(forbidden).not.toContain("Choose Check again.");
+
+    const done = renderPosture({
+      "acme/app": doneState(postureReport("acme/app")),
+    });
+    expect(done).toContain(SETUP_COPY.done);
+    expect(done).toContain("Checked 2026-12-28 12:00 UTC.");
+    expect(done).toContain("Only the default branch, <code>main</code>, was checked.");
+    expect(done).toContain("10 settings are OK");
+    expect(done).toContain("Check again");
+
+    const noBranch = renderPosture({
+      "acme/app": doneState({
+        schema: "mc-doctor-report-v1",
+        findings: [],
+      }),
+    });
+    expect(noBranch).toContain("Couldn&#x27;t check whether GitHub enforces the gate here.");
+    expect(noBranch).not.toContain("Only the default branch");
+    expect(noBranch).not.toContain("settings are OK");
+  });
+
+  it("shows problems, couldn't-check rows, person_only and passing rows closed", () => {
+    const report = postureReport("acme/app", {
+      "MC-D-001": { status: "unknown", evidence: "read gap" },
+      "MC-D-005": {
+        status: "finding",
+        person_only: true,
+        evidence: "force pushes allowed",
+        fix: "run mc enforce",
+      },
+    });
+    const html = renderPosture({ "acme/app": doneState(report) });
+    expect(html).toContain("The check is required on GitHub, but this repo has 1 problem to fix.");
+    expect(html).toContain("Problem");
+    expect(html).toContain("Force pushes and branch deletion");
+    expect(html).toContain("force pushes allowed");
+    expect(html).toContain("Fix: run mc enforce");
+    expect(html).toContain("Only a person can fix this.");
+    expect(html).toContain("Couldn&#x27;t check");
+    expect(html).toContain("Branch protection");
+    expect(html).toContain("read gap");
+    expect(html).toContain("8 settings are OK");
+    expect(html).toMatch(/<details class="details">/);
+    expect(html).not.toMatch(/<details class="details" open/);
+    expect(html.indexOf("Force pushes and branch deletion")).toBeLessThan(
+      html.indexOf("8 settings are OK"),
+    );
+  });
+
+  it("shows the enforce command only when the check is not enforcing or not pinned", () => {
+    const notEnforcing = renderPosture({
+      "acme/app": doneState(
+        postureReport("acme/app", { "MC-D-002": { status: "finding" } }),
+      ),
+    });
+    expect(notEnforcing).toContain("Not enforcing yet: holds warn but don&#x27;t block");
+    expect(notEnforcing).toContain("mc enforce --org acme acme/app");
+    expect(notEnforcing).toContain("It only prints <code>gh api</code> commands, which a GitHub admin then runs.");
+
+    const notPinned = renderPosture({
+      "acme/app": doneState(
+        postureReport("acme/app", { "MC-D-003": { status: "finding" } }),
+      ),
+    });
+    expect(notPinned).toContain("Not enforcing yet: the check is required but not pinned to this App");
+    expect(notPinned).toContain("mc enforce --org acme acme/app");
+
+    const done = renderPosture({ "acme/app": doneState(postureReport("acme/app")) });
+    expect(done).not.toContain("mc enforce --org");
+    expect(done).not.toContain("It only prints");
+  });
+
+  it("shows one card per repo and only links to /setup in the empty states", () => {
+    const html = renderPosture(
+      {
+        "acme/app": doneState(postureReport("acme/app")),
+        "acme/api": { kind: "checking" },
+      },
+      ["acme/app", "acme/api"],
+    );
+    expect(html.match(/data-testid="posture-repo"/g)).toHaveLength(2);
+    expect(html).toContain("acme/app");
+    expect(html).toContain("acme/api");
+    expect(html).toContain("Checking GitHub…");
+
+    const noRepos = renderPosture({}, []);
+    expect(noRepos.match(/href="[^"]*"/g) ?? []).toEqual(['href="/setup"']);
+    expect(noRepos).toContain("No repos are connected, so there is nothing to check on GitHub.");
+    expect(noRepos).toContain("Open Setup");
+
+    const empty = renderToStaticMarkup(<PostureScreen view={{ kind: "empty" }} />);
+    expect(empty.match(/href="[^"]*"/g) ?? []).toEqual(['href="/setup"']);
+    expect(empty).toContain("No policy version has been recorded yet");
+    expect(empty).toContain("Open Setup");
+
+    const error = renderToStaticMarkup(
+      <PostureScreen view={{ kind: "error", message: "The gate had an error." }} />,
+    );
+    expect(error).toContain("The gate had an error.");
+    expect(error).toContain("Choose Refresh to try again.");
+    expect(error).not.toContain(`data-testid="${TEST_IDS.posture}"`);
+  });
+
+  it("keeps hostile evidence as text only", () => {
+    const hostile = '<script>alert("posture")</script><img src=x onerror=alert(1)>';
+    const report = postureReport("acme/app", {
+      "MC-D-005": { status: "finding", evidence: hostile, fix: hostile },
+    });
+    const html = renderPosture({ "acme/app": doneState(report) });
+    expect(html).not.toContain("<script>alert");
+    expect(html).not.toContain("<img src=x");
+    expect(html).toContain("&lt;script&gt;");
+    expect(html).toContain("&lt;img");
+    expect(html).not.toMatch(/\sstyle=/i);
+    expect(html).not.toContain("href=");
   });
 });

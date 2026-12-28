@@ -248,7 +248,9 @@ describe("S-276-2 and S-276-3 My keys page", () => {
   it("starts another key for the signed-in person", async () => {
     await gate.open("/keys");
     await gate.request("/keys").json({ items: [credential()] });
+    expect(gate.text).toContain("Checking the release rules…");
     await gate.request("/policy").json(rules);
+    expect(gate.text).not.toContain("Checking the release rules…");
     expect(gate.text).toContain("Keep at least two keys");
     await clickId(TEST_IDS.keysAddButton);
     const post = gate.request("/proposals", "POST");
