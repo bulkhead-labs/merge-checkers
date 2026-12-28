@@ -343,7 +343,9 @@ func TestS_278_1_LocalHeadNotPRHead(t *testing.T) {
 func TestS_278_1_PRHeadMovesDuringChecks(t *testing.T) {
 	f := newFixture(t)
 	sha := f.commitFiles(map[string]string{"README.md": "changed\n"}, "Update readme")
-	f.setGH(f.defaultView(sha))
+	view := f.defaultView(sha)
+	view.Body = readmeClaimsBody()
+	f.setGH(view)
 	moved := strings.Repeat("b", 40)
 
 	stdout, stderr, err := f.run(map[string]string{
@@ -370,7 +372,9 @@ func TestS_278_1_PRHeadMovesDuringChecks(t *testing.T) {
 func TestS_278_1_NewFileDuringChecks(t *testing.T) {
 	f := newFixture(t)
 	sha := f.commitFiles(map[string]string{"README.md": "changed\n"}, "Update readme")
-	f.setGH(f.defaultView(sha))
+	view := f.defaultView(sha)
+	view.Body = readmeClaimsBody()
+	f.setGH(view)
 	stray := filepath.Join(f.dir, "stray.txt")
 
 	stdout, stderr, err := f.run(map[string]string{"PRREADY_STRAY_FILE": stray})
@@ -577,7 +581,9 @@ func TestS_278_4_ScriptedE2EDecision(t *testing.T) {
 	t.Run("unmatched path skips only e2e", func(t *testing.T) {
 		f := newFixture(t)
 		sha := f.commitFiles(map[string]string{"README.md": "changed\n"}, "Update readme")
-		f.setGH(f.defaultView(sha))
+		view := f.defaultView(sha)
+		view.Body = readmeClaimsBody()
+		f.setGH(view)
 		stdout, stderr, err := f.run(nil)
 		if err != nil {
 			t.Fatalf("Run failed: %v\n%s", err, stderr)
@@ -735,7 +741,9 @@ func TestS_278_5_FullPassAndFailures(t *testing.T) {
 	t.Run("skipped e2e block", func(t *testing.T) {
 		f := newFixture(t)
 		sha := f.commitFiles(map[string]string{"README.md": "changed\n"}, "Update readme")
-		f.setGH(f.defaultView(sha))
+		view := f.defaultView(sha)
+		view.Body = readmeClaimsBody()
+		f.setGH(view)
 		stdout, stderr, err := f.run(nil)
 		if err != nil {
 			t.Fatalf("Run failed: %v\n%s", err, stderr)
