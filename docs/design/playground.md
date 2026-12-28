@@ -227,8 +227,11 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   commit. Bob then tries to merge PR #1 while held: GitHub refuses with HTTP
   405, `main` stays at the base commit, and the terminal prints GitHub's
   message. If the person already released PR #1, the refused attempt is
-  skipped. After any merge, `mc play` takes the decision named by the newest
-  successful check run, loads the event log up to its current head and looks for
+  skipped. After any merge, `mc play` takes the decision GitHub accepted: the one
+  named by the newest successful check run completed by the PR's `merged_at`. A
+  later run does not count, because the gate posts a check run again on the same
+  head, merged or not, when a rule change makes another decision current. It
+  loads the event log up to its current head and looks for
   that decision's release: a `release.recorded` event and the decision's passing
   `decision.recorded` at or after it (the gate writes one release event per
   signature, before a required quorum is met). Without a release, it accepts the merge only if
@@ -251,9 +254,10 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   in `pr4_settled`, with `pr4` / `pr4_head` / `pr4_decision_id` /
   `pr4_held_policy_hash` / `pr4_merge_sha` in state; the PR #1 baseline stays
   `starter_hash`. Both merge stages save the merge answer (`pr1_merge_released`,
-  `pr4_merge_released`) in state; a state file without it falls back to the
-  event log, where a decision counts as released only with a passing
-  `decision.recorded` at or after a `release.recorded`.
+  `pr4_merge_released`) in state, and every line about a merged PR reads that
+  answer. A file saved by the steps 1 to 9 build after PR #1's merge has no
+  answer: resume makes the same check once, before it prints anything, and
+  saves the answer, or stops as the merge itself would have.
   Outcome and completion lines, live and on resume, describe open PRs by the
   gate's current decision (a release counts only with its passing
   `decision.recorded` at or after a `release.recorded`), so a later rule change
@@ -383,7 +387,12 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   and two-person release, approval despite a deny both live and from an old
   state file, one signature without a passing decision not counting as a
   release for PR #1, PR #3 and PR #4 (including Step 11 and the closing line
-  live and on resume, the refused-attempt skip and every phrase), a genuine
+  live and on resume, the refused-attempt skip and every phrase), state
+  files without a merge answer at every stage from `pr1_merged` to
+  `pr3_settled` (a second decision released, A -> B -> A with a check run posted
+  again after the merge, a held PR merged without a release still stopping, one
+  lookup only), a check run posted between the merge and the state save, a
+  release of PR #3's newer decision named in the event tail, a genuine
   two-signature release and a release followed by a later failing record still
   counting, Alice releasing PR #4, an early or slow-stream PR #4 release, PR
   #4's closing phrase after a later rule change live and on resume, and the

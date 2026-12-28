@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -704,11 +705,7 @@ func (e *s321Env) lagStream() {
 
 func (e *s321Env) mergePR4(ctx context.Context) string {
 	e.t.Helper()
-	status, sha, body, err := e.w.bob.MergePR(ctx, Org, Repo, 4)
-	if err != nil || status != 200 || sha == "" {
-		e.t.Fatalf("merge PR #4 = %d %q %q, %v", status, sha, body, err)
-	}
-	return sha
+	return e.w.merge(ctx, 4)
 }
 
 func (e *s321Env) wantPR4Merged(err error, lines ...string) {
@@ -1307,6 +1304,10 @@ func TestS_321_7_StreamLagNeverHidesPR4Release(t *testing.T) {
 		e.setupHeldPR4(ctx, policy, id)
 		e.lagStream()
 		e.pass(ctx, id, testCredCarol, true)
+		e.state.PR4MergeSHA = e.mergePR4(ctx)
+		if err := e.r.fillMergeAnswers(ctx); err != nil {
+			t.Fatalf("fillMergeAnswers: %v", err)
+		}
 		got, err := e.r.closingLine(ctx, true)
 		if err != nil {
 			t.Fatalf("closingLine: %v", err)
@@ -1572,6 +1573,7 @@ func TestS_321_11_OneSignatureIsNotARelease(t *testing.T) {
 	e.release(testCredCarol, id)
 	e.w.postCheckRun(ctx, e.state.PR4Head, "success", id)
 	e.sync()
+	e.mergePR4(ctx)
 	released, _, err := e.r.mergeReleased(ctx, 4, e.state.PR4Head, hash)
 	if err == nil || released {
 		t.Fatalf("mergeReleased under the held policy = %v, %v; want an error, the decision never passed", released, err)
@@ -1967,7 +1969,7 @@ func TestS_321_15_OneSignaturePR1(t *testing.T) {
 		if !strings.Contains(string(raw), `"pr1_merge_released": false`) {
 			t.Errorf("state did not save the merge answer false:\n%s", raw)
 		}
-		if f.r.pr1Released() {
+		if f.state.PR1MergeReleased == nil || *f.state.PR1MergeReleased {
 			t.Error("saved merge answer says PR #1 was released")
 		}
 		line, err := f.r.steps9CompleteLine(ctx, false)
@@ -1979,32 +1981,38 @@ func TestS_321_15_OneSignaturePR1(t *testing.T) {
 		}
 	})
 
+	// The merged decision has one signature of two on the first decision; the
+	// rules that then approved PR #1 merged it, or the second signature did.
 	t.Run("older state without the field counts only a released decision", func(t *testing.T) {
-		ctx := testCtx(t)
-		f := newPR1Fixture(t, ctx, StagePR1Merged)
-		f.state.PR1DecisionID = f.id
-		f.state.PR2, f.state.PR3 = 2, 3
-		f.feed.add(releaseEvent(f, f.next))
-		f.next++
-		waitFeedEvents(t, f.feed, f.r.stream, int(f.next-1))
-		if f.r.pr1Released() {
-			t.Error("one signature on an older state counted as a release")
-		}
-		line, err := f.r.steps9CompleteLine(ctx, false)
-		if err != nil {
-			t.Fatalf("steps9CompleteLine: %v", err)
-		}
-		if !strings.HasPrefix(line, "Demo steps 1 to 9 are complete: PR #1 was merged without a release;") {
-			t.Errorf("steps 1 to 9 line = %q, want PR #1 merged without a release", line)
-		}
-		f.feed.add(
-			apigen.EventRecord{Seq: f.next, Type: "decision.recorded", Subject: f.id, Payload: map[string]any{"decision_id": f.id, "outcome": "held", "passes": true}},
-			apigen.EventRecord{Seq: f.next + 1, Type: "signer.settled", Subject: f.id, Payload: map[string]any{"decision_id": f.id, "conclusion": "success"}},
-		)
-		f.next += 2
-		waitFeedEvents(t, f.feed, f.r.stream, int(f.next-1))
-		if !f.r.pr1Released() {
-			t.Error("a released decision was not counted on an older state file")
+		for _, second := range []bool{false, true} {
+			ctx := testCtx(t)
+			f := newPR1Fixture(t, ctx, StagePR1Merged)
+			f.state.PR1DecisionID = f.id
+			f.state.PR2, f.state.PR3 = 2, 3
+			f.feed.add(releaseEvent(f, f.next))
+			f.next++
+			want := "merged without a release"
+			if second {
+				f.pass(ctx, true)
+				want = "released and merged"
+			} else {
+				f.setPolicy(f.changed)
+				f.judge(ctx, f.changed, strings.Repeat("b", 64), "approved", true)
+			}
+			f.state.PR1MergeSHA = f.w.merge(ctx, 1)
+			if err := f.r.fillMergeAnswers(ctx); err != nil {
+				t.Fatalf("fillMergeAnswers: %v", err)
+			}
+			if got := f.state.PR1MergeReleased; got == nil || *got != second {
+				t.Errorf("merge answer = %v, want %v", got, second)
+			}
+			line, err := f.r.steps9CompleteLine(ctx, false)
+			if err != nil {
+				t.Fatalf("steps9CompleteLine: %v", err)
+			}
+			if !strings.HasPrefix(line, "Demo steps 1 to 9 are complete: PR #1 was "+want+";") {
+				t.Errorf("steps 1 to 9 line = %q, want PR #1 %s", line, want)
+			}
 		}
 	})
 }
@@ -2020,13 +2028,13 @@ func TestS_321_16_GenuineTwoSignatureReleaseCounts(t *testing.T) {
 	e.setupHeldPR4(ctx, policy, id)
 	e.release(testCredAlice, id)
 	e.sync()
-	if e.r.pr4Released() {
+	if decisionReleased(e.r.stream.Snapshot(), id) {
 		t.Fatal("one of two signatures counted as a release")
 	}
 	e.release(testCredCarol, id)
 	e.recordPass(ctx, id)
 	e.sync()
-	if !e.r.pr4Released() {
+	if !decisionReleased(e.r.stream.Snapshot(), id) {
 		t.Fatal("two signatures with the passing decision.recorded were not a release")
 	}
 	if err := e.r.runStage(ctx, StagePR4Settled); err != nil {
@@ -2062,8 +2070,270 @@ func TestS_321_17_LaterFailingRecordDoesNotHideRelease(t *testing.T) {
 	e.pass(ctx, id, testCredCarol, true)
 	e.log.emit("decision.recorded", id, map[string]any{"decision_id": id, "outcome": "held", "passes": false})
 	e.sync()
+	e.mergePR4(ctx)
 	released, releases, err := e.r.mergeReleased(ctx, 4, e.state.PR4Head, engine.HashPolicy(policy))
 	if err != nil || !released || len(releases) == 0 {
 		t.Fatalf("mergeReleased = %v, %d releases, %v; want released", released, len(releases), err)
+	}
+}
+
+// oldState is PR #1's part of a state file saved at stage by the build before
+// steps 10 to 12: held by the first decision, merged, and no saved answer.
+func (f *pr1Fixture) oldState(t *testing.T, ctx context.Context, stage string) {
+	t.Helper()
+	f.state.Stage = stage
+	f.state.PR1DecisionID = f.id
+	f.state.PR1MergeSHA = f.w.merge(ctx, 1)
+	f.state.PR2, f.state.PR2Head = 2, f.w.pushPR(ctx, 2)
+	if stage == StagePR3Opened || stage == StagePR3Settled {
+		f.state.PR3, f.state.PR3Head = 3, f.w.pushPR(ctx, 3)
+	}
+	if err := SaveState(f.r.opts.Stack.Dir, f.state); err != nil {
+		t.Fatal(err)
+	}
+	if raw := f.savedState(t); strings.Contains(raw, "merge_released") {
+		t.Fatalf("older state already has a merge answer:\n%s", raw)
+	}
+}
+
+func (f *pr1Fixture) savedState(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(StatePath(f.r.opts.Stack.Dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// resume runs mc play from the saved state until it has printed the resumed
+// status, and returns its output.
+func (f *pr1Fixture) resume(t *testing.T, ctx context.Context) string {
+	t.Helper()
+	r, out := newStageRunner(t, ctx, f.r.opts.Stack.Dir, f.feed, f.app, f.w, nil)
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- r.runSeeded(runCtx) }()
+	waitOutput(t, out, done, "Resuming playground stack")
+	cancel()
+	<-done // the stage it was in ends with whatever the cancel interrupted
+	return out.String()
+}
+
+// passOther releases decision id, which is not the first one, and posts its
+// success check run.
+func (f *pr1Fixture) passOther(ctx context.Context, id string) {
+	first := f.id
+	f.id = id
+	f.pass(ctx, true)
+	f.id = first
+}
+
+// S-260-3: resuming a playground of the build before steps 10 to 12, which
+// saved no merge answer, describes PR #1 by the decision GitHub merged, not by
+// the first decision saved, a later one or one the gate posted again.
+func TestS_321_18_OlderStateAnswersFromTheMergedDecision(t *testing.T) {
+	const released, unreleased = "PR #1 is released and merged", "PR #1 is merged without a release"
+	idB := strings.Repeat("b", 64)
+	rows := []struct {
+		name, want string
+		// before runs up to the merge, after between the merge and the resume.
+		before, after func(ctx context.Context, f *pr1Fixture)
+	}{
+		{"a second decision is the one released", released,
+			func(ctx context.Context, f *pr1Fixture) {
+				f.setPolicy(f.changed)
+				f.judge(ctx, f.changed, idB, "held", false)
+				f.passOther(ctx, idB)
+			}, nil},
+		{"A to B to A: A is released, then B's approval is posted again", released,
+			func(ctx context.Context, f *pr1Fixture) {
+				f.setPolicy(f.changed)
+				f.judge(ctx, f.changed, idB, "approved", true)
+				f.setPolicy(f.starter)
+				f.w.postCheckRun(ctx, f.state.PR1Head, "failure", f.id)
+				f.pass(ctx, true)
+			},
+			func(ctx context.Context, f *pr1Fixture) {
+				f.setPolicy(f.changed)
+				f.w.postCheckRun(ctx, f.state.PR1Head, "success", idB)
+			}},
+		{"A to B, B approves, then A is released after the merge", unreleased,
+			func(ctx context.Context, f *pr1Fixture) {
+				f.setPolicy(f.changed)
+				f.judge(ctx, f.changed, idB, "approved", true)
+			},
+			func(ctx context.Context, f *pr1Fixture) {
+				f.setPolicy(f.starter)
+				f.w.postCheckRun(ctx, f.state.PR1Head, "failure", f.id)
+				f.pass(ctx, true)
+			}},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			ctx := testCtx(t)
+			f := newPR1Fixture(t, ctx, StagePR1Merged)
+			row.before(ctx, f)
+			f.oldState(t, ctx, StagePR1Merged)
+			f.w.later()
+			if row.after != nil {
+				row.after(ctx, f)
+			}
+			f.lagStream()
+			if out := f.resume(t, ctx); !strings.Contains(out, row.want+"; mc play will propose") {
+				t.Errorf("resumed status does not say %q:\n%s", row.want, out)
+			}
+			if want := fmt.Sprintf(`"pr1_merge_released": %v`, row.want == released); !strings.Contains(f.savedState(t), want) {
+				t.Errorf("state lacks %s:\n%s", want, f.savedState(t))
+			}
+		})
+	}
+}
+
+// Every stage such a state file can have gets the answer on its first resume,
+// and the next resume does not look again.
+func TestS_321_19_OlderStateIsAnsweredOnceAtEveryStage(t *testing.T) {
+	idB := strings.Repeat("b", 64)
+	for _, stage := range []string{StagePR1Merged, StageAIProposed, StageAIApplied, StagePR3Opened, StagePR3Settled} {
+		t.Run(stage, func(t *testing.T) {
+			ctx := testCtx(t)
+			f := newPR1Fixture(t, ctx, stage)
+			f.setPolicy(f.changed)
+			f.judge(ctx, f.changed, idB, "held", false)
+			f.passOther(ctx, idB)
+			f.oldState(t, ctx, stage)
+			out := f.resume(t, ctx)
+			if stage == StagePR3Settled && !strings.Contains(out, "Demo steps 1 to 9 are complete: PR #1 was released and merged;") {
+				t.Errorf("resumed status lacks the released PR #1:\n%s", out)
+			}
+			if !strings.Contains(f.savedState(t), `"pr1_merge_released": true`) {
+				t.Errorf("state did not save the merge answer:\n%s", f.savedState(t))
+			}
+			r, _ := newStageRunner(t, ctx, f.r.opts.Stack.Dir, f.feed, f.app, f.w, nil)
+			var err error
+			if r.state, err = LoadState(f.r.opts.Stack.Dir); err != nil {
+				t.Fatal(err)
+			}
+			reads := f.w.github.checkRunReads()
+			if err := r.fillMergeAnswers(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.w.github.checkRunReads(); got != reads {
+				t.Errorf("check run reads = %d, want %d: the saved answer was looked up again", got, reads)
+			}
+		})
+	}
+}
+
+// The missing answer never excuses a held PR merged without a release: the
+// resume stops as the merge itself would have, and saves nothing.
+func TestS_321_20_OlderStateWithUnreleasedHeldMergeStops(t *testing.T) {
+	idB := strings.Repeat("b", 64)
+	for name, pass := range map[string]func(ctx context.Context, f *pr1Fixture){
+		"held under the starter policy": func(ctx context.Context, f *pr1Fixture) { f.pass(ctx, false) },
+		"held under changed rules, first decision released after the merge": func(ctx context.Context, f *pr1Fixture) {
+			f.setPolicy(f.changed)
+			f.judge(ctx, f.changed, idB, "held", true)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := testCtx(t)
+			f := newPR1Fixture(t, ctx, StagePR1Merged)
+			pass(ctx, f)
+			f.oldState(t, ctx, StagePR1Merged)
+			f.w.later()
+			if strings.Contains(name, "after the merge") {
+				f.setPolicy(f.starter)
+				f.pass(ctx, true)
+			}
+			r, out := newStageRunner(t, ctx, f.r.opts.Stack.Dir, f.feed, f.app, f.w, nil)
+			err := r.runSeeded(ctx)
+			if err == nil || !strings.Contains(err.Error(), "merge of PR #1 was accepted but no release.recorded event appeared") {
+				t.Fatalf("runSeeded = %v, want a loud no-release failure\n%s", err, out.String())
+			}
+			if raw := f.savedState(t); strings.Contains(raw, "merge_released") || !strings.Contains(raw, `"stage": "pr1_merged"`) {
+				t.Errorf("state changed on a refused answer:\n%s", raw)
+			}
+			if posts, _ := f.app.snapshot(); len(posts) != 0 {
+				t.Errorf("posts = %v, want none", posts)
+			}
+		})
+	}
+}
+
+// mc play stopped between the merge and the save: a rule change since then
+// posted another decision's success on the merged head, which is not the
+// decision GitHub merged.
+func TestS_321_21_CheckRunPostedAfterTheMergeIsNotTheMergedOne(t *testing.T) {
+	idB := strings.Repeat("b", 64)
+	t.Run("PR #1", func(t *testing.T) {
+		ctx := testCtx(t)
+		f := newPR1Fixture(t, ctx, StageMergeRefused)
+		f.setPolicy(f.changed)
+		f.judge(ctx, f.changed, idB, "approved", true)
+		f.setPolicy(f.starter)
+		f.pass(ctx, true)
+		f.w.merge(ctx, 1)
+		f.w.later()
+		f.setPolicy(f.changed)
+		f.w.postCheckRun(ctx, f.state.PR1Head, "success", idB)
+		f.wantMerged(t, <-f.start(ctx), "Step 7 complete: PR #1 is released and merged")
+	})
+	t.Run("PR #4", func(t *testing.T) {
+		ctx := testCtx(t)
+		policy, other := pr4Policy(unitAlice, unitCarol), pr4ApproveDespiteDenyPolicy(unitAlice, unitCarol)
+		id := strings.Repeat("a", 64)
+		e := newS321Env(t, ctx, StagePR4Settled, 4, policy)
+		e.setupHeldPR4(ctx, policy, id)
+		e.setPolicy(other)
+		e.judge(ctx, other, idB, "approved", true, map[string]string{"ci-workflow-edits": "deny", "first-check": "pass"})
+		e.setPolicy(policy)
+		e.pass(ctx, id, testCredCarol, true)
+		e.mergePR4(ctx)
+		e.w.later()
+		e.setPolicy(other)
+		e.w.postCheckRun(ctx, e.state.PR4Head, "success", idB)
+		e.sync()
+		e.wantPR4Merged(e.r.runStage(ctx, StagePR4Settled), "Step 11 complete: PR #4 was released by carol and merged")
+	})
+}
+
+// PR #3 is judged again after later rule changes; releasing that newer
+// decision prints the PR #3 line in the event tail, once.
+func TestS_321_22_TailNamesAReleaseOfPR3sNewerDecision(t *testing.T) {
+	first, newer := testAIPolicy(starterUnitPolicy()), pr4Policy(unitAlice, unitCarol)
+	head, base := strings.Repeat("c", 40), strings.Repeat("d", 40)
+	id, idNew := strings.Repeat("3", 64), strings.Repeat("5", 64)
+	checks := map[string]string{"ci-workflow-edits": "pass", "first-check": "deny"}
+	evs := []apigen.EventRecord{testPolicyVersion(1, first)}
+	d, next := testDecisionEvents(2, 3, head, base, engine.HashPolicy(first), id, "held", false, "failure", checks)
+	evs = append(append(evs, d...), testPolicyVersion(next, newer))
+	d, next = testDecisionEvents(next+1, 3, head, base, engine.HashPolicy(newer), idNew, "held", false, "failure", checks)
+	app := newRunTestApp(t, append(evs, d...))
+	dir := t.TempDir()
+	if err := SaveState(dir, &State{
+		V: StateVersion, Stage: StagePR4Merged, Org: Org, Repo: Repo, WorldReady: true, BaseSHA: base, RulesetID: 1,
+		PR1: 1, PR2: 2, PR3: 3, PR3Head: head, PR3DecisionID: id, PR4: 4,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var out syncBuffer
+	ctx, cancel := context.WithCancel(testCtx(t))
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, testRunOptions(dir, app.srv.URL, &out)) }()
+	waitOutput(t, &out, done, "Leave this running to click around")
+	rel, _ := releasedEvents(next, 3, head, base, engine.HashPolicy(newer), idNew, nil)
+	for i, ev := range rel[len(rel)-3:] {
+		ev.Seq = next + int64(i)
+		app.add(ev)
+	}
+	waitOutput(t, &out, done, "event: signer settled "+short(idNew)+" conclusion=success")
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run: %v\n%s", err, out.String())
+	}
+	if n := strings.Count(out.String(), "PR #3 was released by a person; the demo leaves it as it is."); n != 1 {
+		t.Errorf("PR #3 release lines = %d, want 1\n%s", n, out.String())
 	}
 }

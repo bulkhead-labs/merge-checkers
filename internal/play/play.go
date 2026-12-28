@@ -353,6 +353,10 @@ func (r *runner) runSeeded(ctx context.Context) error {
 	if fresh && r.opts.InviteURL == "" {
 		return errors.New("stack printed no bootstrap invite URL; run mc play --fresh to reset")
 	}
+	r.setStep("check how merged PRs were released")
+	if err := r.fillMergeAnswers(ctx); err != nil {
+		return err
+	}
 	summary, err := r.resumedSummary(ctx)
 	if err != nil {
 		return err
@@ -608,7 +612,7 @@ func (r *runner) waitDecisionWatch(ctx context.Context, timeout time.Duration, p
 			}
 		} else {
 			conclusion := string(d.Settlement.Conclusion)
-			run, err := r.newestCheckRun(ctx, head, "")
+			run, err := r.newestCheckRun(ctx, head, "", time.Time{})
 			if err == nil && run.ExternalIDValue() == d.DecisionId && run.ConclusionValue() == conclusion {
 				return d, nil
 			}
@@ -629,9 +633,10 @@ func (r *runner) waitDecisionWatch(ctx context.Context, timeout time.Duration, p
 }
 
 // newestCheckRun returns the newest completed required check run on head, with
-// the given conclusion unless it is empty. GitHub judges a merge by the newest
-// one; older runs stay listed. The zero value means there is none.
-func (r *runner) newestCheckRun(ctx context.Context, head, conclusion string) (demo.CheckRun, error) {
+// the given conclusion unless it is empty and completed no later than until
+// unless it is zero. GitHub judges a merge by the newest one; older runs stay
+// listed. The zero value means there is none.
+func (r *runner) newestCheckRun(ctx context.Context, head, conclusion string, until time.Time) (demo.CheckRun, error) {
 	var newest demo.CheckRun
 	world, err := r.ensureWorld(ctx)
 	if err != nil {
@@ -643,7 +648,8 @@ func (r *runner) newestCheckRun(ctx context.Context, head, conclusion string) (d
 	}
 	for _, run := range runs {
 		if run.Name == checkname.ContextFor("main") && run.Status == "completed" && run.ID > newest.ID &&
-			(conclusion == "" || run.ConclusionValue() == conclusion) {
+			(conclusion == "" || run.ConclusionValue() == conclusion) &&
+			(until.IsZero() || !run.CompletedAt.After(until)) {
 			newest = run
 		}
 	}
@@ -659,7 +665,7 @@ func (r *runner) resumedSummary(ctx context.Context) (string, error) {
 	case StagePR3Settled:
 		return r.steps9CompleteLine(ctx, false)
 	case StagePR1Merged:
-		return fmt.Sprintf("%s; mc play will propose the AI review check next.", pr1Phrase(r.pr1Released(), true)), nil
+		return fmt.Sprintf("%s; mc play will propose the AI review check next.", mergedPhrase(1, r.state.PR1MergeReleased, true)), nil
 	default:
 		return "", nil
 	}
@@ -674,7 +680,7 @@ func (r *runner) steps9CompleteLine(ctx context.Context, present bool) (string, 
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Demo steps 1 to 9 are complete: %s; %s; %s.", pr1Phrase(r.pr1Released(), false), p2, p3), nil
+	return fmt.Sprintf("Demo steps 1 to 9 are complete: %s; %s; %s.", mergedPhrase(1, r.state.PR1MergeReleased, false), p2, p3), nil
 }
 
 // closingLine ends demo steps 1 to 11 and points at step 12, which mc play
@@ -688,12 +694,8 @@ func (r *runner) closingLine(ctx context.Context, present bool) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	p4, err := r.pr4Phrase(ctx, false)
-	if err != nil {
-		return "", err
-	}
 	return fmt.Sprintf("Demo steps 1 to 11 are complete: %s; %s; %s; %s.\nStep 12: open Audit to read the whole log in words.",
-		pr1Phrase(r.pr1Released(), false), p2, p3, p4), nil
+		mergedPhrase(1, r.state.PR1MergeReleased, false), p2, p3, mergedPhrase(4, r.state.PR4MergeReleased, false)), nil
 }
 
 func toBe(present bool) string {
@@ -703,54 +705,15 @@ func toBe(present bool) string {
 	return "was"
 }
 
-func (r *runner) pr1Released() bool {
-	return r.mergedReleased(r.state.PR1MergeReleased, 1, r.state.PR1Head, r.state.PR1DecisionID)
-}
-
-// mergedReleased answers whether a merged PR was released by a person. The
-// merge stages save that answer in the state file; an older state file
-// without it counts only a decision with a passing decision.recorded at or
-// after a release.recorded.
-func (r *runner) mergedReleased(saved *bool, pr int, head, decisionID string) bool {
-	if saved != nil {
-		return *saved
+// mergedPhrase describes merged PR #1 or #4 by its saved merge answer, never
+// by a decision: the gate does not judge a merged PR again, so later rules say
+// nothing about it. runSeeded fills in a missing answer before any line.
+func mergedPhrase(prNum int, released *bool, present bool) string {
+	how := "merged without a release"
+	if released != nil && *released {
+		how = "released and merged"
 	}
-	evs := r.stream.Snapshot()
-	if decisionID != "" {
-		return decisionReleased(evs, decisionID)
-	}
-	id, ok := releasedDecisionForPRHead(evs, pr, head)
-	return ok && decisionReleased(evs, id)
-}
-
-func pr1Phrase(released, present bool) string {
-	if released {
-		return "PR #1 " + toBe(present) + " released and merged"
-	}
-	return "PR #1 " + toBe(present) + " merged without a release"
-}
-
-// pr4Phrase describes merged PR #4 from the merge fact, like pr1Phrase: the
-// gate never judges a merged PR again, so a later rule change cannot make it
-// "waiting for a new decision".
-func (r *runner) pr4Phrase(ctx context.Context, present bool) (string, error) {
-	// The read API can be ahead of the event stream; wait for PR #4's newest
-	// decision events before reading release events, as prPhrase does.
-	if _, err := r.prDetail(ctx, r.state.PR4); err != nil {
-		return "", err
-	}
-	return pr4MergedPhrase(r.pr4Released(), present), nil
-}
-
-func (r *runner) pr4Released() bool {
-	return r.mergedReleased(r.state.PR4MergeReleased, r.state.PR4, r.state.PR4Head, r.state.PR4DecisionID)
-}
-
-func pr4MergedPhrase(released, present bool) string {
-	if released {
-		return "PR #4 " + toBe(present) + " released and merged"
-	}
-	return "PR #4 " + toBe(present) + " merged without a release"
+	return fmt.Sprintf("PR #%d %s %s", prNum, toBe(present), how)
 }
 
 // prPhrase describes an open PR by the gate's latest decision for it.
@@ -966,19 +929,56 @@ func (r *runner) stageAwaitPRs(ctx context.Context) error {
 	return nil
 }
 
+// fillMergeAnswers saves the merge answer a state file lacks: the build before
+// steps 10 to 12 saved the merge without it. It asks mergeReleased, the check
+// that build made at the merge, so a merge it accepted gets its answer and a
+// merge the gate never allowed still stops the run.
+func (r *runner) fillMergeAnswers(ctx context.Context) error {
+	for _, m := range []struct {
+		pr                   int
+		mergeSHA, head, held string
+		released             **bool
+	}{
+		{1, r.state.PR1MergeSHA, r.state.PR1Head, r.state.StarterHash, &r.state.PR1MergeReleased},
+		{4, r.state.PR4MergeSHA, r.state.PR4Head, r.state.PR4HeldPolicyHash, &r.state.PR4MergeReleased},
+	} {
+		if m.mergeSHA == "" || *m.released != nil {
+			continue
+		}
+		released, _, err := r.mergeReleased(ctx, m.pr, m.head, m.held)
+		if err != nil {
+			return err
+		}
+		*m.released = &released
+		if err := r.saveState(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // mergeReleased reports whether a merged PR was released by a person, the
 // release.recorded events that did so, or an error if the gate never allowed
-// the merge. The decision is the one named by the newest successful check run,
-// which is what GitHub accepted; rules changed after the merge do not alter
-// it. A decision counts as released only when it has a release.recorded event
-// and a passing decision.recorded at or after it (decisionReleased), so one
-// signature of a required quorum cannot stand in for the release. Without a
-// release the gate must have approved the PR under rules that differ from
-// baselineHash; anything else is a gate bypass and stops the run loudly. An
-// empty baselineHash means no decision is known to hold the PR, so only an
-// approval is required.
+// the merge. Only this function answers that; every line reads the answer saved
+// from it. The decision is the one GitHub accepted: the newest successful check
+// run completed by the time of the merge (GitHub's times are whole seconds).
+// Later runs do not count: a rule change that makes another decision current
+// has the gate post that one's check run again, on a merged PR too. A decision
+// counts as released only when it has a release.recorded event and a passing
+// decision.recorded at or after it (decisionReleased), so one signature of a
+// required quorum cannot stand in for the release. Without a release the gate
+// must have approved the PR under rules that differ from baselineHash; anything
+// else is a gate bypass and stops the run loudly. An empty baselineHash means no
+// decision is known to hold the PR, so only an approval is required.
 func (r *runner) mergeReleased(ctx context.Context, prNum int, head, baselineHash string) (bool, []apigen.EventRecord, error) {
-	run, err := r.newestCheckRun(ctx, head, "success")
+	_, info, err := r.bobAndPR(ctx, prNum)
+	if err != nil {
+		return false, nil, err
+	}
+	if !info.Merged || info.MergedAt.IsZero() {
+		return false, nil, fmt.Errorf("GitHub does not show when PR #%d was merged", prNum)
+	}
+	run, err := r.newestCheckRun(ctx, head, "success", info.MergedAt)
 	if err != nil {
 		return false, nil, err
 	}
@@ -1021,11 +1021,6 @@ func (r *runner) mergeReleased(ctx context.Context, prNum int, head, baselineHas
 		return false, nil, nil
 	}
 	return false, nil, fmt.Errorf("merge of PR #%d was accepted but no release.recorded event appeared for its decision %s and %s; stopping", prNum, short(id), reason)
-}
-
-func (r *runner) pr1MergeReleased(ctx context.Context) (bool, error) {
-	released, _, err := r.mergeReleased(ctx, 1, r.state.PR1Head, r.state.StarterHash)
-	return released, err
 }
 
 // releaseEventForDecision reports whether a release.recorded event belongs to
@@ -1091,7 +1086,7 @@ func (r *runner) finishPR1Merge(ctx context.Context, bob *demo.PersonClient, sha
 	if sha == "" {
 		return errors.New("merged PR #1 has no merge commit sha")
 	}
-	released, err := r.pr1MergeReleased(ctx)
+	released, _, err := r.mergeReleased(ctx, 1, r.state.PR1Head, r.state.StarterHash)
 	if err != nil {
 		return err
 	}
@@ -1118,15 +1113,15 @@ func (r *runner) finishPR1Merge(ctx context.Context, bob *demo.PersonClient, sha
 	default:
 		r.n.Line("PR #1 passed under the current policy; GitHub accepted the merge (HTTP 200) without a release. main is now %s.", short(sha))
 	}
-	r.n.Line("Step 7 complete: %s; main is now %s.", pr1Phrase(released, true), short(sha))
+	r.n.Line("Step 7 complete: %s; main is now %s.", mergedPhrase(1, &released, true), short(sha))
 	r.n.Line("Next: mc play proposes adding an AI review check through the API. Watch Overview -> Needs you.")
 	return nil
 }
 
-// bobAndPR1 returns bob's client and PR #1 as GitHub has it now. Both merge
+// bobAndPR returns bob's client and the PR as GitHub has it now. The merge
 // stages start here: mc play may have been stopped between a merge and the
 // state save, and the gate never judges a merged PR again.
-func (r *runner) bobAndPR1(ctx context.Context) (*demo.PersonClient, demo.PRInfo, error) {
+func (r *runner) bobAndPR(ctx context.Context, number int) (*demo.PersonClient, demo.PRInfo, error) {
 	world, err := r.ensureWorld(ctx)
 	if err != nil {
 		return nil, demo.PRInfo{}, err
@@ -1135,7 +1130,7 @@ func (r *runner) bobAndPR1(ctx context.Context) (*demo.PersonClient, demo.PRInfo
 	if err != nil {
 		return nil, demo.PRInfo{}, err
 	}
-	pr, err := bob.GetPR(ctx, Org, Repo, r.state.PR1)
+	pr, err := bob.GetPR(ctx, Org, Repo, number)
 	return bob, pr, err
 }
 
@@ -1145,7 +1140,7 @@ func (r *runner) bobAndPR1(ctx context.Context) (*demo.PersonClient, demo.PRInfo
 // finishPR1Merge checks that the gate allowed it.
 func (r *runner) stageMergeRefused(ctx context.Context) error {
 	r.setStep("try merging PR #1 while held")
-	bob, pr, err := r.bobAndPR1(ctx)
+	bob, pr, err := r.bobAndPR(ctx, r.state.PR1)
 	if err != nil {
 		return err
 	}
@@ -1205,7 +1200,7 @@ func (r *runner) stageMergeRefused(ctx context.Context) error {
 // gate records something new.
 func (r *runner) stageReleaseAndMergePR1(ctx context.Context) error {
 	r.setStep("wait for PR #1 release")
-	bob, pr, err := r.bobAndPR1(ctx)
+	bob, pr, err := r.bobAndPR(ctx, r.state.PR1)
 	if err != nil {
 		return err
 	}
@@ -1406,22 +1401,6 @@ func (r *runner) stageAwaitPR3(ctx context.Context) error {
 		r.n.Line("Step 9 complete: PR #3 \"Speed up login\" settled %s; nobody releases this one.", d.Status)
 	}
 	return nil
-}
-
-// bobAndPR returns bob's client and the PR as GitHub has it now. The PR #4
-// stages start here: mc play may have been stopped between a merge and the
-// state save, and the gate never judges a merged PR again.
-func (r *runner) bobAndPR(ctx context.Context, number int) (*demo.PersonClient, demo.PRInfo, error) {
-	world, err := r.ensureWorld(ctx)
-	if err != nil {
-		return nil, demo.PRInfo{}, err
-	}
-	bob, err := world.PersonFor(AuthorLogin)
-	if err != nil {
-		return nil, demo.PRInfo{}, err
-	}
-	pr, err := bob.GetPR(ctx, Org, Repo, number)
-	return bob, pr, err
 }
 
 // stageAwaitPR4 waits for the gate's settled decision for PR #4 and its check
@@ -1780,10 +1759,10 @@ func (r *runner) tailEvents(ctx context.Context, lastSeq int64) error {
 				continue
 			}
 			lastSeq = ev.Seq
-			if !pr3Released && r.state != nil && r.state.PR3DecisionID != "" &&
-				(ev.Subject == r.state.PR3DecisionID || releaseEventForDecision(ev, r.state.PR3DecisionID)) &&
-				(ev.Type == "decision.recorded" || ev.Type == "release.recorded") &&
-				decisionReleased(evs, r.state.PR3DecisionID) {
+			// PR #3 stays open, so any of its decisions can be the released
+			// one; the record that makes it pass follows the release.
+			if !pr3Released && ev.Type == "decision.recorded" &&
+				decisionPR(evs, ev.Subject) == 3 && decisionReleased(evs, ev.Subject) {
 				pr3Released = true
 				r.n.Line("PR #3 was released by a person; the demo leaves it as it is.")
 			}
@@ -1800,6 +1779,16 @@ func (r *runner) tailEvents(ctx context.Context, lastSeq int64) error {
 		case <-ticker.C:
 		}
 	}
+}
+
+// decisionPR returns the number of the PR decisionID was opened for, or 0.
+func decisionPR(evs []apigen.EventRecord, decisionID string) int64 {
+	for _, ev := range evs {
+		if ev.Type == "decision.opened" && ev.Subject == decisionID {
+			return payloadInt(ev, "pr")
+		}
+	}
+	return 0
 }
 
 func progressLine(ev apigen.EventRecord) string {
@@ -2057,73 +2046,6 @@ func proposalSuperseded(evs []apigen.EventRecord, id string) bool {
 		}
 	}
 	return false
-}
-
-func payloadAction(ev *apigen.EventRecord) map[string]any {
-	if ev == nil || ev.Payload == nil {
-		return nil
-	}
-	action, _ := ev.Payload["action"].(map[string]any)
-	return action
-}
-
-// releasedDecisionForPRHead reports a release.recorded event for this PR and
-// head and returns its decision id. It is only a fallback for an older state
-// file without a saved decision id; the decision must still pass
-// decisionReleased.
-func releasedDecisionForPRHead(evs []apigen.EventRecord, pr int, head string) (string, bool) {
-	for i := len(evs) - 1; i >= 0; i-- {
-		ev := evs[i]
-		if ev.Type != "release.recorded" {
-			continue
-		}
-		action := payloadAction(&ev)
-		if action == nil {
-			continue
-		}
-		var actionPR int64
-		switch v := action["pr"].(type) {
-		case float64:
-			actionPR = int64(v)
-		case int64:
-			actionPR = v
-		}
-		if actionPR != int64(pr) {
-			continue
-		}
-		h, _ := action["head"].(string)
-		if h != head {
-			continue
-		}
-		if d, _ := action["decision"].(string); d != "" {
-			return d, true
-		}
-		if ev.Subject != "" {
-			return ev.Subject, true
-		}
-	}
-	return "", false
-}
-
-// releaseRecordedForDecision returns the last release.recorded event for
-// decisionID. One release event is not a release; use decisionReleased to
-// decide whether a decision was released.
-func releaseRecordedForDecision(evs []apigen.EventRecord, decisionID string) *apigen.EventRecord {
-	for i := len(evs) - 1; i >= 0; i-- {
-		ev := evs[i]
-		if ev.Type != "release.recorded" {
-			continue
-		}
-		if ev.Subject == decisionID {
-			return &ev
-		}
-		if action, ok := ev.Payload["action"].(map[string]any); ok {
-			if d, _ := action["decision"].(string); d == decisionID {
-				return &ev
-			}
-		}
-	}
-	return nil
 }
 
 func short(s string) string {

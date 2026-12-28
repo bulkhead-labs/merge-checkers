@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/checkname"
 	"github.com/bulkhead-labs/merge-checkers/internal/checks/firstcheck"
 	"github.com/bulkhead-labs/merge-checkers/internal/demo"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
@@ -209,7 +210,60 @@ func (a *runTestApp) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(detail)
 		return
 	}
+	if a.serveGitHub(w, r) {
+		return
+	}
 	http.NotFound(w, r)
+}
+
+// serveGitHub answers for a GitHub where every PR is merged: the calls that
+// attach mc play to its ghfake world, the PR, and its head's check runs. Like
+// the signer, it has one check run for each decision.recorded event.
+func (a *runTestApp) serveGitHub(w http.ResponseWriter, r *http.Request) bool {
+	const at = "2026-01-02T03:04:05Z"
+	path, status, out := r.URL.Path, http.StatusOK, map[string]any{}
+	repoPath := "/api/v3/repos/" + Org + "/" + Repo
+	switch {
+	case strings.HasPrefix(path, "/_ghfake/v1/"), strings.HasSuffix(path, "/access_tokens"):
+		status = http.StatusCreated
+		out["id"], out["token"] = 1, "test-github-token"
+		out["permissions"] = map[string]string{"checks": "read"}
+		out["repository_selection"], out["repositories"] = "selected", []map[string]any{{"id": 1, "name": Repo}}
+		out["expires_at"] = time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	case strings.HasPrefix(path, repoPath+"/pulls/"):
+		out["merged"], out["merged_at"], out["state"] = true, at, "closed"
+	case strings.HasPrefix(path, repoPath+"/commits/") && strings.HasSuffix(path, "/check-runs"):
+		head := strings.TrimSuffix(strings.TrimPrefix(path, repoPath+"/commits/"), "/check-runs")
+		a.mu.Lock()
+		evs := append([]apigen.EventRecord(nil), a.events...)
+		a.mu.Unlock()
+		heads, runs := map[string]string{}, []map[string]any{}
+		for _, ev := range evs {
+			for _, field := range []string{"key", "action"} {
+				if m, ok := ev.Payload[field].(map[string]any); ok && m["head"] != nil {
+					heads[ev.Subject], _ = m["head"].(string)
+				}
+			}
+			if ev.Type != "decision.recorded" || heads[ev.Subject] != head {
+				continue
+			}
+			conclusion := "failure"
+			if passes, _ := payloadBool(ev, "passes"); passes {
+				conclusion = "success"
+			}
+			runs = append(runs, map[string]any{
+				"id": ev.Seq, "name": checkname.ContextFor("main"), "head_sha": head, "status": "completed",
+				"conclusion": conclusion, "external_id": ev.Subject, "completed_at": at,
+			})
+		}
+		out["check_runs"] = runs
+	default:
+		return false
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(out)
+	return true
 }
 
 func (a *runTestApp) postedPolicies() []engine.Policy {
@@ -221,10 +275,12 @@ func (a *runTestApp) postedPolicies() []engine.Policy {
 func testRunOptions(dir, appURL string, out *syncBuffer) Options {
 	return Options{
 		Stack: Stack{
-			Name:     "play",
-			Dir:      dir,
-			AppURL:   appURL,
-			ModelURL: "http://127.0.0.1:24567",
+			Name:         "play",
+			Dir:          dir,
+			AppURL:       appURL,
+			AppID:        "1",
+			GhfakeAPIURL: appURL + "/api/v3/",
+			ModelURL:     "http://127.0.0.1:24567",
 		},
 		ControlToken:    "test-control-token",
 		ReadToken:       "test-read-token",
@@ -288,7 +344,7 @@ func TestS_260_12_ResumeLoadsWholeEventLogBeforeStages(t *testing.T) {
 			V: StateVersion, Stage: StagePR1Merged, Org: Org, Repo: Repo, WorldReady: true,
 			BaseSHA: strings.Repeat("a", 40), RulesetID: 1,
 			PolicyHash: starterHash, StarterHash: starterHash,
-			PR1: 1, PR1MergeSHA: strings.Repeat("b", 40),
+			PR1: 1, PR1MergeSHA: strings.Repeat("b", 40), PR1MergeReleased: new(bool),
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -734,7 +790,7 @@ func TestS_260_16_ReadTokenExpiryIsAccurate(t *testing.T) {
 			V: StateVersion, Stage: StagePR1Merged, Org: Org, Repo: Repo, WorldReady: true,
 			BaseSHA: strings.Repeat("a", 40), RulesetID: 1,
 			PolicyHash: starterHash, StarterHash: starterHash,
-			PR1: 1, PR1MergeSHA: strings.Repeat("b", 40),
+			PR1: 1, PR1MergeSHA: strings.Repeat("b", 40), PR1MergeReleased: new(bool),
 		}); err != nil {
 			t.Fatal(err)
 		}

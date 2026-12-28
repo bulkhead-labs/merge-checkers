@@ -460,6 +460,8 @@ type PRInfo struct {
 	Merged         bool
 	MergeCommitSHA string
 	State          string
+	// MergedAt is zero while the PR is not merged.
+	MergedAt time.Time
 }
 
 // GetPR reads one pull request's merged state and merge commit sha.
@@ -477,6 +479,8 @@ func (c *PersonClient) GetPR(ctx context.Context, owner, repo string, number int
 		Merged         bool   `json:"merged"`
 		MergeCommitSHA string `json:"merge_commit_sha"`
 		State          string `json:"state"`
+
+		MergedAt time.Time `json:"merged_at"`
 	}
 	if err := json.Unmarshal(data, &out); err != nil {
 		return PRInfo{}, fmt.Errorf("get PR #%d: invalid response: %s", number, strings.TrimSpace(string(data)))
@@ -486,6 +490,7 @@ func (c *PersonClient) GetPR(ctx context.Context, owner, repo string, number int
 		Title:          out.Title,
 		Merged:         out.Merged,
 		MergeCommitSHA: out.MergeCommitSHA,
+		MergedAt:       out.MergedAt,
 		State:          out.State,
 	}, nil
 }
@@ -590,6 +595,8 @@ type CheckRun struct {
 	Status     string  `json:"status"`
 	Conclusion *string `json:"conclusion"`
 	ExternalID *string `json:"external_id"`
+	// CompletedAt is zero while the run is not completed.
+	CompletedAt time.Time `json:"completed_at"`
 }
 
 // ConclusionValue returns the run conclusion or "".

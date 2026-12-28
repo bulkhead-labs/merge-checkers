@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -76,13 +77,18 @@ type stageWorld struct {
 	rulesetID   int64
 	checkClient *github.Client
 	github      *githubLog
+	ahead       *atomic.Int64 // how far GitHub's clock is moved ahead
 }
 
 func newStageWorld(t *testing.T, ctx context.Context) *stageWorld {
 	t.Helper()
 	const controlToken = "s260-runner-control-token"
 	log := &githubLog{}
-	env := ghfaketest.StartWithHandler(t, ghfake.Config{ControlToken: controlToken}, log.wrap)
+	ahead := new(atomic.Int64)
+	env := ghfaketest.StartWithHandler(t, ghfake.Config{
+		ControlToken: controlToken,
+		Now:          func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) },
+	}, log.wrap)
 	app := env.NewApp(t, ghfaketest.DesignPermissions())
 	world, err := demo.SetupWorld(ctx, demo.WorldConfig{
 		GhfakeAPIURL: env.APIURL,
@@ -125,7 +131,21 @@ func newStageWorld(t *testing.T, ctx context.Context) *stageWorld {
 		alice: alice, baseSHA: baseSHA, rulesetID: rulesetID,
 		checkClient: env.Client(t, instTok.GetToken()),
 		github:      log,
+		ahead:       ahead,
 	}
+}
+
+// later moves GitHub's clock on, as when the gate posts a check run on a head
+// some time after its PR was merged.
+func (w *stageWorld) later() { w.ahead.Add(int64(time.Minute)) }
+
+func (w *stageWorld) merge(ctx context.Context, number int) string {
+	w.t.Helper()
+	status, sha, body, err := w.bob.MergePR(ctx, Org, Repo, number)
+	if err != nil || status != http.StatusOK || sha == "" {
+		w.t.Fatalf("merge PR #%d = %d %q %q, %v", number, status, sha, body, err)
+	}
+	return sha
 }
 
 func (w *stageWorld) pushPR(ctx context.Context, number int) string {
