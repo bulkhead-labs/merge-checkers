@@ -156,6 +156,8 @@ test("S-52-1 Playwright harness loads the real stack UI with security headers", 
       owner: "acme",
       repo: "storefront",
       number: 7,
+      title: "Update storefront workflow",
+      passes: false,
       decision: {
         decision_id: "d".repeat(64),
         head_sha: "1".repeat(40),
@@ -301,6 +303,11 @@ test("S-52-1 Playwright harness loads the real stack UI with security headers", 
     });
     await expect(page.getByTestId("proposal")).toBeVisible({ timeout: 15_000 });
     const fieldNames = page.locator("table.action-fields th[scope=row]");
+    // The proposal test id is also on the loading screen, so wait for the
+    // loaded fields before the one-shot reads below.
+    await expect(fieldNames.filter({ hasText: /^base_policy_hash$/ })).toBeVisible({
+      timeout: 15_000,
+    });
     const renderedNames = (await fieldNames.allInnerTexts()).map((text) => text.trim());
     expect(renderedNames).toContain("base_policy_hash");
     expect(renderedNames).toContain("applies_at");

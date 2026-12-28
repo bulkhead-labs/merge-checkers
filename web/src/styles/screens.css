@@ -235,6 +235,7 @@
 .field-row dd {
   min-width: 0;
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .field-label {
@@ -266,6 +267,13 @@
   margin: 1.75rem 0;
   padding-top: 14px;
   border-top: 1px solid var(--color-divider);
+}
+
+/* The section already draws the rule above a disclosure it holds directly. */
+.detail-section > .details {
+  margin: 0;
+  padding-top: 0;
+  border-top: 0;
 }
 
 .detail-section h3 {
@@ -485,6 +493,525 @@ fieldset.check-card.nested {
 .problem-banner p:last-child,
 .warning-banner p:last-child {
   margin-bottom: 0;
+}
+
+.pr-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 0 0 16px;
+  border-bottom: 1px solid var(--color-divider);
+}
+
+.pr-tabs a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 7px 12px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--color-muted);
+  text-decoration: none;
+}
+
+.pr-tabs a:hover {
+  color: var(--color-text);
+  background: var(--color-hover);
+}
+
+.pr-tabs a[aria-current="page"] {
+  color: var(--color-text);
+  border-bottom-color: var(--color-accent-text);
+  font-weight: 700;
+}
+
+.pr-list {
+  display: grid;
+  gap: 10px;
+  margin: 0.75rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pr-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.pr-row-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+
+.pr-row-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.pr-row-title:hover .pr-row-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.pr-row-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-weight: 700;
+}
+
+.pr-row-repo {
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.pr-row-state {
+  justify-self: end;
+}
+
+.pr-row-reason {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.pr-row > .button {
+  flex: none;
+}
+
+.pr-detail-screen {
+  max-width: 72rem;
+}
+
+.pr-detail-heading {
+  align-items: flex-start;
+}
+
+.pr-detail-heading-text {
+  min-width: 0;
+}
+
+.pr-detail-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  /* The clamp clips at the box edge; keep room for descenders. */
+  padding-bottom: 0.15em;
+  overflow-wrap: anywhere;
+}
+
+.pr-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 4px;
+  color: var(--color-muted);
+}
+
+.pr-summary {
+  margin: 4px 0 0;
+  max-width: 48rem;
+  overflow-wrap: anywhere;
+}
+
+.pr-detail-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.pr-detail-main {
+  min-width: 0;
+}
+
+.release-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.release-panel-title {
+  margin: 0;
+  font-size: 0.9375rem;
+}
+
+.release-panel-text,
+.release-panel-released {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.release-panel-released {
+  color: var(--color-muted);
+}
+
+.release-panel .button {
+  width: 100%;
+  white-space: normal;
+}
+
+.check-kind-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-xs);
+  background: var(--color-sunken);
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.check-card-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.held-findings,
+.passing-checks {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.held-finding-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.held-finding-message {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.passing-check {
+  padding: 8px 10px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.diff-view {
+  min-width: 0;
+  margin: 0.75rem 0;
+}
+
+.diff-lines {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.diff-line {
+  display: grid;
+  grid-template-columns: 3.5rem 3.5rem 1.25rem minmax(0, 1fr);
+  align-items: start;
+  min-width: 0;
+}
+
+.diff-lnum {
+  padding: 0 6px;
+  color: var(--color-muted);
+  text-align: right;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.diff-markers {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.diff-line-text {
+  display: block;
+  min-width: 0;
+  padding: 0 8px 0 2px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+
+.diff-line-add {
+  background: color-mix(in srgb, var(--color-good) 10%, var(--color-surface));
+}
+
+.diff-line-del {
+  background: color-mix(in srgb, var(--color-bad) 10%, var(--color-surface));
+}
+
+.diff-line-hunk,
+.diff-line-header {
+  background: var(--color-sunken);
+}
+
+.diff-line-header {
+  font-weight: 700;
+}
+
+.diff-line-hunk,
+.diff-line-meta,
+.diff-line-note {
+  color: var(--color-muted);
+}
+
+.diff-line-finding {
+  background: var(--color-sunken);
+}
+
+.diff-line-hidden .diff-line-text {
+  text-decoration: underline wavy var(--color-warning);
+}
+
+.diff-finding-marker,
+.diff-hidden-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-xs);
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.diff-finding-marker {
+  background: color-mix(in srgb, var(--color-warning) 18%, var(--color-surface));
+  color: var(--color-warning);
+}
+
+.diff-hidden-mark {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+@media (max-width: 1099px) {
+  .pr-detail-layout {
+    padding-bottom: 44vh;
+  }
+
+  .release-panel {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 15;
+    max-height: 40vh;
+    overflow-y: auto;
+    gap: 6px;
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    border-top: 1px solid var(--color-divider);
+  }
+
+  .release-panel-title {
+    display: none;
+  }
+
+  /* A long reason scrolls behind the button, not the button out of the bar. */
+  .release-panel .button {
+    position: sticky;
+    bottom: 0;
+    flex: none;
+  }
+
+  .pr-detail-main :where(a, button, summary, input, [tabindex]) {
+    scroll-margin-bottom: 44vh;
+  }
+}
+
+@media (min-width: 960px) and (max-width: 1099px) {
+  .release-panel {
+    left: var(--rail-width);
+  }
+}
+
+@media (min-width: 1100px) {
+  .pr-detail-layout {
+    grid-template-columns: minmax(0, 1fr) 320px;
+    align-items: start;
+  }
+
+  .pr-detail-layout .release-panel {
+    grid-column: 2;
+    grid-row: 1;
+    position: sticky;
+    top: 16px;
+  }
+
+  .pr-detail-layout .pr-detail-main {
+    grid-column: 1;
+    grid-row: 1;
+  }
+}
+
+.signing-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.signing-main {
+  min-width: 0;
+}
+
+.sign-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.sign-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  /* Gives way before the footer does, down to a height that still scrolls. */
+  flex: 1 9999 auto;
+  min-height: 6rem;
+  padding: 12px 14px;
+  overflow-y: auto;
+}
+
+/* The body scrolls. Its children keep their height: a table wrapper clips its
+   own overflow, so as a shrinkable flex item it would collapse to its border. */
+.sign-panel-body > * {
+  flex: none;
+  margin: 0;
+}
+
+.sign-panel-body:focus-visible {
+  outline: 2px solid var(--color-accent-text);
+  outline-offset: -2px;
+}
+
+.sign-panel-signed .text-block {
+  min-height: 12rem;
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.sign-panel-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-height: 0;
+  padding: 12px 14px;
+  border-top: 1px solid var(--color-divider);
+  background: var(--color-surface);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+}
+
+/* Only the callouts give way when the panel is short. */
+.sign-panel-footer > * {
+  flex: none;
+  margin: 0;
+}
+
+.sign-panel-footer > .sign-panel-callouts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-height: 3rem;
+  overflow-y: auto;
+}
+
+.sign-panel-footer > .sign-panel-callouts:empty {
+  display: none;
+}
+
+.sign-panel-callouts > * {
+  flex: none;
+  margin: 0;
+}
+
+.sign-panel-footer .button {
+  width: 100%;
+  white-space: normal;
+}
+
+@media (min-width: 1100px) {
+  .signing-layout {
+    grid-template-columns: minmax(0, 1fr) 380px;
+    align-items: start;
+  }
+
+  .sign-panel {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .signing-main {
+    grid-column: 1;
+    grid-row: 1;
+  }
+}
+
+/* A window too short to hold the footer and some of the body scrolls as a page. */
+@media (min-width: 1100px) and (min-height: 600px) {
+  .sign-panel {
+    position: sticky;
+    top: 16px;
+    max-height: calc(100vh - 10rem);
+  }
+}
+
+.live-status {
+  color: var(--color-muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.live-status-off,
+.live-status-unhealthy {
+  color: var(--color-warning);
 }
 
 @media (max-width: 720px) {

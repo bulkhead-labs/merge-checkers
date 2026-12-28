@@ -1,0 +1,216 @@
+import { miniDocument, miniWindow, type MiniElement } from "./miniDom";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import App from "../App";
+import { ApiClient, type Session, type WebAuthnAssertion } from "../api/client";
+import type { StorageLike } from "../auth/flows";
+import { WebAuthnError, type WebAuthnClient } from "../auth/webauthn";
+
+export const PERSON_ID = "per_" + "a".repeat(32);
+export const SESSION: Session = {
+  org: "acme",
+  person: { person_id: PERSON_ID, github_login: "alice", github_id: 42, roles: ["admin"] },
+  expires_at: "2030-01-01T00:00:00Z",
+};
+
+/** One request the page made, answered by the test when it chooses. */
+export interface PendingRequest {
+  method: string;
+  path: string;
+  body: unknown;
+  json(value: unknown, status?: number): Promise<void>;
+  problem(status: number, code: string): Promise<void>;
+  drop(): Promise<void>;
+}
+
+class PageEventSource {
+  static open: PageEventSource[] = [];
+  readyState = 0;
+  private listeners = new Map<string, Array<(event: unknown) => void>>();
+
+  constructor(readonly url: string) {
+    PageEventSource.open.push(this);
+  }
+
+  addEventListener(type: string, listener: (event: unknown) => void): void {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+  }
+
+  removeEventListener(): void {
+    // The feed closes streams instead of removing listeners.
+  }
+
+  close(): void {
+    this.readyState = 2;
+    PageEventSource.open = PageEventSource.open.filter((source) => source !== this);
+  }
+
+  emit(type: string, event: unknown): void {
+    for (const listener of this.listeners.get(type) ?? []) {
+      listener(event);
+    }
+  }
+}
+
+const EMPTY_ANSWERS: Record<string, unknown> = {
+  "/people": { items: [{ person_id: PERSON_ID, github_login: "alice", roles: ["admin"] }] },
+  "/events": { events: [], head: 5, next_after: 5 },
+};
+
+/**
+ * The real App against a gate the test plays by hand: requests wait in
+ * `pending` until answered, the key prompt waits until `touchKey`, and `event`
+ * sends one live event through the page's own feed.
+ */
+export class FakeGate {
+  pending: PendingRequest[] = [];
+  prompts: Array<{ digest: string; touchKey(): Promise<void>; cancel(): Promise<void> }> = [];
+  /** Makes /people wait in `pending` like any other request. */
+  holdPeople = false;
+  private root: Root | null = null;
+  private container: MiniElement;
+  private seq = 5;
+
+  constructor() {
+    PageEventSource.open = [];
+    Object.defineProperty(globalThis, "EventSource", {
+      value: PageEventSource,
+      configurable: true,
+      writable: true,
+    });
+    this.container = miniDocument.createElement("div");
+    miniDocument.body.appendChild(this.container);
+  }
+
+  private readonly fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input).replace(/^\/v1/, "");
+    const path = url.split("?")[0]!;
+    const respond = (value: unknown, status = 200) =>
+      new Response(JSON.stringify(value), {
+        status,
+        headers: {
+          "Content-Type": status < 400 ? "application/json" : "application/problem+json",
+        },
+      });
+    if (path in EMPTY_ANSWERS && !(this.holdPeople && path === "/people")) {
+      return Promise.resolve(respond(EMPTY_ANSWERS[path]));
+    }
+    return new Promise((resolve, reject) => {
+      const settle = async (finish: () => void) => {
+        this.pending = this.pending.filter((request) => request !== entry);
+        await act(async () => {
+          finish();
+          await flush();
+        });
+      };
+      const entry: PendingRequest = {
+        method: init?.method ?? "GET",
+        path: url,
+        body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        json: (value, status) => settle(() => resolve(respond(value, status))),
+        problem: (status, code) =>
+          settle(() =>
+            resolve(respond({ type: "about:blank", title: `problem ${code}`, status, code }, status)),
+          ),
+        drop: () => settle(() => reject(new TypeError("failed to fetch"))),
+      };
+      // Like a browser, a request that its caller gives up on fails.
+      init?.signal?.addEventListener("abort", () => {
+        this.pending = this.pending.filter((request) => request !== entry);
+        reject(init.signal!.reason);
+      });
+      this.pending.push(entry);
+    });
+  };
+
+  private readonly webauthn = {
+    freshAssertion: ({ digest }: { digest: string }) =>
+      new Promise<WebAuthnAssertion>((resolve, reject) => {
+        const settle = (finish: () => void) =>
+          act(async () => {
+            finish();
+            await flush();
+          });
+        this.prompts.push({
+          digest,
+          touchKey: () => settle(() => resolve({ signed: digest } as unknown as WebAuthnAssertion)),
+          cancel: () => settle(() => reject(new WebAuthnError("cancelled", "cancelled"))),
+        });
+      }),
+  } as unknown as WebAuthnClient;
+
+  async open(path: string): Promise<void> {
+    miniWindow.open(path);
+    const storage: StorageLike = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined };
+    this.root = createRoot(this.container as unknown as Element);
+    await act(async () => {
+      this.root!.render(
+        <App
+          client={new ApiClient({ fetch: this.fetch as typeof fetch })}
+          webauthn={this.webauthn}
+          storage={storage}
+          initialSession={SESSION}
+        />,
+      );
+      await flush();
+    });
+  }
+
+  async close(): Promise<void> {
+    await act(async () => this.root?.unmount());
+    miniDocument.body.removeChild(this.container);
+  }
+
+  get page(): MiniElement {
+    return this.container;
+  }
+
+  get text(): string {
+    return this.container.textContent;
+  }
+
+  /** Runs a user action and lets the page settle. */
+  async act(action: () => void): Promise<void> {
+    await act(async () => {
+      action();
+      await flush();
+    });
+  }
+
+  /** The oldest unanswered request for a path, which must exist. */
+  request(path: string, method = "GET"): PendingRequest {
+    const found = this.waiting(path, method)[0];
+    if (!found) {
+      throw new Error(
+        `no pending ${method} ${path}; pending: ${this.pending.map((r) => `${r.method} ${r.path}`).join(", ")}`,
+      );
+    }
+    return found;
+  }
+
+  waiting(path: string, method = "GET"): PendingRequest[] {
+    return this.pending.filter((request) => request.path === path && request.method === method);
+  }
+
+  /** Sends one live event and waits out the feed's 250 ms pace (fake timers). */
+  async event(type: string, wait: (ms: number) => Promise<unknown>): Promise<void> {
+    await act(async () => {
+      this.seq += 1;
+      for (const source of PageEventSource.open) {
+        source.emit("message", { data: JSON.stringify({ seq: this.seq, type }) });
+      }
+      await wait(300);
+      await flush();
+    });
+  }
+}
+
+// Kept from before any test installs fake timers.
+const realSetImmediate = globalThis.setImmediate;
+
+/** Lets promises, response bodies and React settle without advancing timers. */
+export async function flush(): Promise<void> {
+  for (let i = 0; i < 4; i++) {
+    await new Promise<void>((done) => realSetImmediate(done));
+  }
+}

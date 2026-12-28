@@ -18,7 +18,7 @@ export function FieldList({ fields, className }: FieldListProps): ReactNode {
       {fields.map((field) => (
         <div className="field-row" key={field.label}>
           <dt>{field.label}</dt>
-          <dd className={field.mono ? "mono" : undefined} data-testid={field.testId}>
+          <dd className={field.mono ? "mono break-all" : undefined} data-testid={field.testId}>
             {field.value}
           </dd>
         </div>

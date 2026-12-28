@@ -10,7 +10,11 @@ The API is the product: the UI, the CLI and the MCP server should all be its cli
   with stable codes an agent can act on; the main writes take idempotency keys; the PR
   and proposal lists page by cursor.
 - **Live updates:** `GET /v1/events?after=<seq>` streams the event log over
-  SSE.
+  SSE. The UI reads the head once (`after=0&limit=1`) and opens one
+  same-origin `EventSource` at that cursor, refetching its screen on relevant
+  event types (never rendering payloads), closing the stream while the tab is
+  hidden, retrying a closed stream at 5 s..60 s, and falling back to Refresh
+  when updates are off or the log fails its check.
 - **Two credentials.** A browser session, created by a WebAuthn sign-in.
   Scoped API tokens for the CLI and agents: `read`, or `read` + `propose`. No
   token can release, approve, enroll a key or change a setting.
@@ -119,7 +123,11 @@ The API is the product: the UI, the CLI and the MCP server should all be its cli
   verification. Output is bounded (title/body 64 KiB each, diff 1 MiB, run
   output 64 KiB, findings 200 entries) with `*_truncated` flags; invalid UTF-8
   is replaced with U+FFFD for display; path-rule output is strictly decoded
-  into typed plain findings, with raw output as the generic fallback. Missing
+  into typed plain findings and an AI check's `llm-run-output-v1` record is
+  decoded into `kind: "model"` findings when its outcome matches the recorded
+  verdict (a mismatch, malformed or oversized output keeps an empty list and
+  the raw output, never an error); `explainHold?detail=true` stays path-rule
+  only. Missing
   PR input is `404 not_found`, malformed parameters `400 invalid_parameter`,
   and any missing, mismatched or tampered fact, projection row, manifest or
   blob is `500 chain_invalid`; responses are `Cache-Control: no-store`. Blob

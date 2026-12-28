@@ -7,8 +7,23 @@ A held PR should be released for one exact commit by the people the policy names
 ## How it works today
 
 - **What a release signs:** `sha256(JCS({action, org, repo, pr, head, base,
-  decision, policy_hash, nonce, expires}))`. The screen shows the same fields;
-  the sign counter is checked (0 means the authenticator keeps none).
+  decision, policy_hash, nonce, expires}))`. The release screen puts the exact
+  signed action fields and Created/Expires in the main column, and a signing
+  panel beside them (sticky when the window is wide
+  and high enough, below the fields on narrow ones)
+  with the quorum, signers by login (credential ids and sequence numbers stay
+  in closed Technical details), the exact signed text, the digest, callouts
+  and the Sign button; the sign counter is checked (0 means the authenticator
+  keeps none). Request states are open, released, expired ("This request
+  expired. Nothing was released." with a link back to the pull request) and
+  superseded; expiry refetches just after `expires_at`. A 403 adds the fresh
+  `explainHold` viewer hint when its `decision_id` matches, a cancelled or
+  timed-out prompt says nothing was signed, and a network failure or 5xx after
+  the key prompt says the signature could not be confirmed and reloads without
+  retrying. Live updates lock while a signing answer is applied, discard
+  in-flight answers, never swap what is being signed, and show "This request
+  changed. Reload the page before signing." when the digest, display or action
+  changes.
 - **Release requests and approvals:** `createReleaseRequest` returns
   the exact action fields, digest, defensive display text and
   `approve_url` for a held decision, or the existing current unexpired open

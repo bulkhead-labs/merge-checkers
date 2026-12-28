@@ -1436,7 +1436,10 @@ type PRContentDiff struct {
 // PRContentDiffState defines model for PRContentDiff.State.
 type PRContentDiffState string
 
-// PRContentFinding One path-rule finding decoded from a run's raw output.
+// PRContentFinding One finding decoded from a run's raw output: a path-rule finding for
+// rule checks, or a model finding (`kind: "model"`) for AI checks (with
+// side, status, normalized and protected empty). Display only; untrusted
+// text.
 type PRContentFinding struct {
 	Check      string `json:"check"`
 	Kind       string `json:"kind"`
@@ -1449,7 +1452,7 @@ type PRContentFinding struct {
 	Status     string `json:"status"`
 }
 
-// PRContentRun One verified check run's output and decoded findings.
+// PRContentRun One verified check run's output and decoded findings (path-rule or model).
 type PRContentRun struct {
 	Check             string             `json:"check"`
 	Findings          []PRContentFinding `json:"findings"`
@@ -3238,11 +3241,15 @@ type ClientInterface interface {
 	//
 	// Returns the latest verified PR input's untrusted title/body text,
 	// diff text (or its state when binary/too large/unavailable), and the
-	// latest decision's check run output and decoded path-rule findings.
-	// Every fact and blob is verified and digest-checked; any missing or
-	// tampered fact or blob is 500 chain_invalid. Invalid UTF-8 is replaced
-	// for display and output is bounded (title/body 64 KiB each, run output
-	// 64 KiB, diff 1 MiB, findings capped). Missing PR input is 404.
+	// latest decision's check run output and decoded findings: path-rule
+	// findings for rule checks and model findings for AI checks whose
+	// llm-run-output-v1 record matches the recorded verdict outcome. An AI
+	// output that does not decode exactly keeps an empty findings list and
+	// its raw output. Every fact and blob is verified and digest-checked;
+	// any missing or tampered fact or blob is 500 chain_invalid. Invalid
+	// UTF-8 is replaced for display and output is bounded (title/body 64 KiB
+	// each, run output 64 KiB, diff 1 MiB, findings capped at 200 per run).
+	// Missing PR input is 404.
 	//
 	// Corresponds with GET /prs/{owner}/{repo}/{number}/content (the `GetPRContent` operationId).
 	GetPRContent(ctx context.Context, owner string, repo string, number int64, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -4114,11 +4121,15 @@ func (c *Client) GetPR(ctx context.Context, owner string, repo string, number in
 //
 // Returns the latest verified PR input's untrusted title/body text,
 // diff text (or its state when binary/too large/unavailable), and the
-// latest decision's check run output and decoded path-rule findings.
-// Every fact and blob is verified and digest-checked; any missing or
-// tampered fact or blob is 500 chain_invalid. Invalid UTF-8 is replaced
-// for display and output is bounded (title/body 64 KiB each, run output
-// 64 KiB, diff 1 MiB, findings capped). Missing PR input is 404.
+// latest decision's check run output and decoded findings: path-rule
+// findings for rule checks and model findings for AI checks whose
+// llm-run-output-v1 record matches the recorded verdict outcome. An AI
+// output that does not decode exactly keeps an empty findings list and
+// its raw output. Every fact and blob is verified and digest-checked;
+// any missing or tampered fact or blob is 500 chain_invalid. Invalid
+// UTF-8 is replaced for display and output is bounded (title/body 64 KiB
+// each, run output 64 KiB, diff 1 MiB, findings capped at 200 per run).
+// Missing PR input is 404.
 //
 // Corresponds with GET /prs/{owner}/{repo}/{number}/content (the `GetPRContent` operationId).
 func (c *Client) GetPRContent(ctx context.Context, owner string, repo string, number int64, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -6358,11 +6369,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Returns the latest verified PR input's untrusted title/body text,
 	// diff text (or its state when binary/too large/unavailable), and the
-	// latest decision's check run output and decoded path-rule findings.
-	// Every fact and blob is verified and digest-checked; any missing or
-	// tampered fact or blob is 500 chain_invalid. Invalid UTF-8 is replaced
-	// for display and output is bounded (title/body 64 KiB each, run output
-	// 64 KiB, diff 1 MiB, findings capped). Missing PR input is 404.
+	// latest decision's check run output and decoded findings: path-rule
+	// findings for rule checks and model findings for AI checks whose
+	// llm-run-output-v1 record matches the recorded verdict outcome. An AI
+	// output that does not decode exactly keeps an empty findings list and
+	// its raw output. Every fact and blob is verified and digest-checked;
+	// any missing or tampered fact or blob is 500 chain_invalid. Invalid
+	// UTF-8 is replaced for display and output is bounded (title/body 64 KiB
+	// each, run output 64 KiB, diff 1 MiB, findings capped at 200 per run).
+	// Missing PR input is 404.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -8602,11 +8617,15 @@ func (c *ClientWithResponses) GetPRWithResponse(ctx context.Context, owner strin
 //
 // Returns the latest verified PR input's untrusted title/body text,
 // diff text (or its state when binary/too large/unavailable), and the
-// latest decision's check run output and decoded path-rule findings.
-// Every fact and blob is verified and digest-checked; any missing or
-// tampered fact or blob is 500 chain_invalid. Invalid UTF-8 is replaced
-// for display and output is bounded (title/body 64 KiB each, run output
-// 64 KiB, diff 1 MiB, findings capped). Missing PR input is 404.
+// latest decision's check run output and decoded findings: path-rule
+// findings for rule checks and model findings for AI checks whose
+// llm-run-output-v1 record matches the recorded verdict outcome. An AI
+// output that does not decode exactly keeps an empty findings list and
+// its raw output. Every fact and blob is verified and digest-checked;
+// any missing or tampered fact or blob is 500 chain_invalid. Invalid
+// UTF-8 is replaced for display and output is bounded (title/body 64 KiB
+// each, run output 64 KiB, diff 1 MiB, findings capped at 200 per run).
+// Missing PR input is 404.
 //
 // Returns a wrapper object for the known response body format(s).
 //

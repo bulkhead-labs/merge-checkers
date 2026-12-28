@@ -302,10 +302,18 @@
 .copy-field-row {
   display: flex;
   align-items: stretch;
-  overflow: hidden;
   border: 1px solid var(--color-input-border);
   border-radius: var(--radius-sm);
   background: var(--color-sunken);
+}
+
+.copy-field-row:focus-within {
+  outline: 2px solid var(--color-accent-text);
+  outline-offset: 2px;
+}
+
+.copy-field-input:focus-visible {
+  outline: 0;
 }
 
 .copy-field-input {
@@ -404,7 +412,7 @@
 .check-context-base {
   display: block;
   margin: 0;
-  font-size: 0.875rem;
+  font-size: 12px;
 }
 
 @media (prefers-reduced-motion: reduce) {

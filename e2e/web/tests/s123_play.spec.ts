@@ -2,7 +2,7 @@ import { expect, test } from "playwright/test";
 import type { Page } from "playwright";
 import path from "node:path";
 
-import { enrollKey, newHuman, preflightUI, appOrigin } from "./support/ui";
+import { enrollKey, newHuman, preflightUI, appOrigin, signInOnPath } from "./support/ui";
 import { restartPlay, waitPlayField } from "./support/control";
 
 test.setTimeout(240_000);
@@ -29,15 +29,9 @@ test("S-123-3 mc play click-through with real UI and virtual authenticator", asy
     const proposalURLAfterResume = await waitPlayField("proposal_url");
     expect(new URL(proposalURLAfterResume).pathname).toBe(new URL(proposalURL).pathname);
 
-    await page.goto(proposalURL, { waitUntil: "domcontentloaded" });
-    const signIn = page.getByTestId("sign-in-button");
-    if (await signIn.isVisible().catch(() => false)) {
-      await signIn.click();
-      await expect(page.getByTestId("signed-in-user")).toContainText("alice", {
-        timeout: 15_000,
-      });
-      expect(new URL(page.url()).pathname).toBe(new URL(proposalURL).pathname);
-    }
+    // Nobody is signed in yet here, so the shared sign-in helper can wait for
+    // the button and click it (#252).
+    await signInOnPath(alice, new URL(proposalURL).pathname, "alice");
     await expect(page.getByTestId("proposal")).toBeVisible({ timeout: 15_000 });
     const digest = await page.getByTestId("proposal-digest").innerText();
     expect(digest).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -112,12 +106,16 @@ test("S-123-3 mc play click-through with real UI and virtual authenticator", asy
     await expect(page.getByTestId("pr-detail")).toContainText("approved");
     await screenshot(page, "06-clean-pr-approved.png");
 
-    // Holds still lists PR #1's held (released) decision and PR #3's held
-    // decision, and not the approved clean PR #2.
+    // PR #1 was released, so it left Needs release (/holds); PR #3 is still
+    // held there, and All (/prs) shows PR #1 as released.
     await page.goto(appOrigin() + "/holds", { waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("holds-table")).toContainText("#1", { timeout: 15_000 });
-    await expect(page.getByTestId("holds-table")).toContainText("#3");
+    await expect(page.getByTestId("holds")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("holds-table")).toContainText("#3", { timeout: 15_000 });
+    await expect(page.getByTestId("holds-table")).not.toContainText("#1");
     await expect(page.getByTestId("holds-table")).not.toContainText("#2");
+    await page.goto(appOrigin() + "/prs", { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("prs-table")).toContainText("#1", { timeout: 15_000 });
+    await expect(page.getByTestId("prs-table")).toContainText("released");
 
     // PR #3 "Speed up login" is held by first-check, whose finding points at
     // the line that skips the password check (shown under Raw output).
@@ -129,8 +127,16 @@ test("S-123-3 mc play click-through with real UI and virtual authenticator", asy
     await expect(loginVerdicts).toContainText("deny");
     const firstCheckCard = loginVerdicts.locator("article.check-card").filter({ hasText: "first-check" });
     await expect(firstCheckCard).toContainText("deny");
+    // Technical details start closed in V3, so open them before Raw output.
+    await page.getByTestId("pr-technical-details").locator("summary").first().click();
     await firstCheckCard.locator("details.raw-output summary").first().click();
     await expect(firstCheckCard.locator("details.raw-output pre").first()).toContainText("src/auth/login.ts");
+    // V3 decodes the AI finding and marks it on the diff line.
+    const heldReasons = page.getByTestId("pr-held-reasons");
+    await expect(heldReasons).toContainText("AI check");
+    await expect(heldReasons).toContainText("src/auth/login.ts");
+    await expect(heldReasons.locator('a[href^="#finding-"]').first()).toBeVisible();
+    await expect(page.getByTestId("pr-diff").locator('[id^="finding-"]').first()).toBeVisible();
     await screenshot(page, "07-login-pr-held.png");
   } finally {
     await alice.close();

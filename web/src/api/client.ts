@@ -57,6 +57,10 @@ export type PolicyReleaseRule = components["schemas"]["PolicyReleaseRule"];
 export type PolicyGovernance = components["schemas"]["PolicyGovernance"];
 export type EventRecord = components["schemas"]["EventRecord"];
 export type EventsPage = components["schemas"]["EventsPage"];
+export type ExplainHold = components["schemas"]["ExplainHold"];
+export type ExplainHoldViewer = components["schemas"]["ExplainHoldViewer"];
+export type PersonList = components["schemas"]["PersonList"];
+export type PersonEntry = components["schemas"]["PersonEntry"];
 
 export class ProblemError extends Error {
   readonly status: number;
@@ -89,6 +93,8 @@ export interface ClientOptions {
   token?: string;
   /** Test seam; defaults to the global fetch. */
   fetch?: typeof fetch;
+  /** Gives up on a request without a full answer after this long; default never. */
+  timeoutMs?: number;
 }
 
 type Methods = "get" | "post" | "delete";
@@ -223,11 +229,23 @@ export class ApiClient {
   private readonly baseUrl: string;
   private readonly token?: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly timeoutMs?: number;
 
   constructor(options: ClientOptions = {}) {
     this.baseUrl = (options.baseUrl ?? "/v1").replace(/\/+$/, "");
     this.token = options.token;
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
+    this.timeoutMs = options.timeoutMs;
+  }
+
+  /** The same client, giving up on any request that takes longer. */
+  withTimeout(timeoutMs: number): ApiClient {
+    return new ApiClient({
+      baseUrl: this.baseUrl,
+      token: this.token,
+      fetch: this.fetchImpl,
+      timeoutMs,
+    });
   }
 
   get<P extends PathsWith<"get">>(
@@ -253,7 +271,30 @@ export class ApiClient {
     return this.request("delete", path, options);
   }
 
+  /** Same-origin SSE URL that resumes after the given event seq. */
+  eventsUrl(after: number): string {
+    const cursor = Number.isFinite(after) && after > 0 ? Math.floor(after) : 0;
+    return `${this.baseUrl}/events?after=${cursor}`;
+  }
+
   private async request<M extends Methods, P extends PathsWith<M>>(
+    method: M,
+    path: P,
+    options?: RequestOptions<M, P>,
+  ): Promise<JsonResponse<M, P>> {
+    if (this.timeoutMs === undefined || options?.signal) {
+      return this.send(method, path, options);
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      return await this.send(method, path, { ...options, signal: controller.signal } as RequestOptions<M, P>);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async send<M extends Methods, P extends PathsWith<M>>(
     method: M,
     path: P,
     options?: RequestOptions<M, P>,

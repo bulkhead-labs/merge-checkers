@@ -15,7 +15,7 @@ function heldPR(overrides: Partial<PRSummary> = {}): PRSummary {
       decision_id: "d".repeat(64),
       head_sha: "1".repeat(40),
       base_sha: "2".repeat(40),
-            base_ref: "main",
+      base_ref: "main",
       policy_hash: "p".repeat(64),
       class: "ordinary",
       status: "held",
@@ -29,8 +29,8 @@ function heldPR(overrides: Partial<PRSummary> = {}): PRSummary {
   };
 }
 
-describe("S-59-1 holds screen", () => {
-  it("renders held rows, links, verdicts and load more", () => {
+describe("S-59-1 holds list screen", () => {
+  it("renders rows with title, repo, state, reason and review link", () => {
     const html = renderToStaticMarkup(
       <HoldsScreen
         items={[
@@ -38,13 +38,15 @@ describe("S-59-1 holds screen", () => {
           heldPR({
             repo: "other",
             number: 9,
+            title: "Docs",
+            passes: false,
             decision: {
               ...heldPR().decision,
               decision_id: "e".repeat(64),
               head_sha: "a".repeat(40),
               base_sha: "b".repeat(40),
-            base_ref: "main",
-              class: "privileged",
+              base_ref: "main",
+              class: "ordinary",
               verdicts: [
                 { check: "ci-workflow-edits", kind: "deny" },
                 { check: "review", kind: "pass" },
@@ -57,33 +59,47 @@ describe("S-59-1 holds screen", () => {
         loadingMore={false}
         error={null}
         onLoadMore={() => undefined}
+        onRefresh={() => undefined}
       />,
     );
+    expect(html).toContain(`data-testid="${TEST_IDS.holds}"`);
     expect(html).toContain(`data-testid="${TEST_IDS.holdsTable}"`);
+    expect(html).toContain(`data-testid="${TEST_IDS.prTabs}"`);
+    expect(html).toContain('aria-label="Pull request lists"');
+    expect(html).toContain('href="/holds"');
+    expect(html).toContain('href="/prs"');
+    expect(html).toContain("Needs release");
+    expect(html).toContain(">All<");
     expect(html).toContain('href="/prs/acme/app/7"');
     expect(html).toContain('href="/prs/acme/other/9"');
+    expect(html).toContain("Edit CI");
+    expect(html).toContain("Docs");
+    expect(html).toContain("app #7");
+    expect(html).toContain("other #9");
     expect(html).toContain("held");
-    expect(html).toContain("ordinary");
-    expect(html).toContain("privileged");
-    expect(html).toContain("1111111 / 2222222");
-    expect(html).toContain("ci-workflow-edits: deny");
-    expect(html).toContain("review: pass");
-    expect(html).toContain(shortId("d".repeat(64)));
+    expect(html).toContain("Check <code>ci-workflow-edits</code> objected.");
+    expect(html).toContain(`data-testid="${TEST_IDS.prRowReason}"`);
+    expect(html).toContain("Review and release");
+    expect(html).toContain('aria-label="Review and release app #7"');
+    expect(html).toContain("The gate doesn&#x27;t record when a pull request is closed, so closed ones can stay here.");
     expect(html).toContain("Load more");
-    expect(html).not.toContain("disabled");
     expect(html).not.toMatch(/\sstyle=/i);
+  });
 
-    const more = renderToStaticMarkup(
+  it("shows Released instead of held for a released row and no review link", () => {
+    const html = renderToStaticMarkup(
       <HoldsScreen
-        items={[heldPR()]}
-        nextCursor="next"
+        items={[heldPR({ passes: true })]}
+        nextCursor={null}
         loading={false}
-        loadingMore={true}
+        loadingMore={false}
         error={null}
       />,
     );
-    expect(more).toContain("Loading more…");
-    expect(more).toContain("disabled");
+    expect(html).toContain("Released with a key.");
+    expect(html).toContain("status-badge-released");
+    expect(html).not.toContain("status-badge-held");
+    expect(html).not.toContain("Review and release");
   });
 
   it("renders loading, empty and escaped error states", () => {
@@ -91,13 +107,13 @@ describe("S-59-1 holds screen", () => {
       <HoldsScreen items={null} nextCursor={null} loading={true} loadingMore={false} error={null} />,
     );
     expect(loading).toContain(TEST_IDS.statusBanner);
-    expect(loading).toContain("Loading held pull requests");
+    expect(loading).toContain("Loading pull requests that need a release");
 
     const empty = renderToStaticMarkup(
       <HoldsScreen items={[]} nextCursor={null} loading={false} loadingMore={false} error={null} />,
     );
-    expect(empty).toContain(`data-testid="${TEST_IDS.emptyState}"`);
-    expect(empty).toContain("No held PRs");
+    expect(empty).toContain(`data-testid="${TEST_IDS.holdsEmpty}"`);
+    expect(empty).toContain("Nothing needs a release. New holds appear here.");
     expect(empty).not.toContain(TEST_IDS.holdsTable);
 
     const failed = renderToStaticMarkup(
@@ -114,18 +130,20 @@ describe("S-59-1 holds screen", () => {
     expect(failed).toContain("&lt;script&gt;");
   });
 
-  it("escapes hostile PR metadata as text only", () => {
+  it("escapes hostile PR metadata as text only and falls back for a null title", () => {
     const html = renderToStaticMarkup(
       <HoldsScreen
         items={[
           heldPR({
-            repo: '<img src=x onerror=alert(1)>',
+            title: '<img src=x onerror=alert(1)>',
+            repo: '<img src=x onerror=alert(12)>',
             decision: {
               ...heldPR().decision,
               decision_id: '"><script>alert(2)</script>',
-              verdicts: [{ check: "<svg onload=alert(3)>", kind: "deny" }],
+              verdicts: [{ check: "<script>alert(3)</script>", kind: "deny" }],
             },
           }),
+          heldPR({ number: 8, title: null }),
         ]}
         nextCursor={null}
         loading={false}
@@ -135,9 +153,9 @@ describe("S-59-1 holds screen", () => {
     );
     expect(html).not.toContain("<img src=x");
     expect(html).not.toContain("<script>");
-    expect(html).not.toMatch(/<svg[^>]*onload/i);
     expect(html).toContain("&lt;img");
     expect(html).toContain("&lt;script&gt;");
+    expect(html).toContain("Pull request #8");
   });
 
   it("shortens SHAs and ids deterministically", () => {

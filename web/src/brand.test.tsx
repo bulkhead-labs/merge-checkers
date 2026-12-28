@@ -370,9 +370,9 @@ describe("S-257-3 shell", () => {
       </AppShell>,
     );
     expect(html).toContain("Pull requests");
-    expect(html).toContain("All PRs");
     expect(html).toContain('href="/holds"');
-    expect(html).toContain('href="/prs"');
+    expect(html).not.toContain("All PRs");
+    expect(html).not.toContain('href="/prs"');
     expect(html).toContain('href="/policy"');
     expect(html).toContain('href="/posture"');
     expect(html).toContain('href="/audit"');

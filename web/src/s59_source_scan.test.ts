@@ -194,3 +194,60 @@ describe("S-126-3 key invite and revoke UI safety guards", () => {
     });
   });
 });
+
+describe("S-258 V3 PR screens safety guards", () => {
+  it("keeps the new screens, hooks and components free of storage, console, cookie, history, location and fetch", () => {
+    for (const file of [
+      "screens/ReleaseRequest.tsx",
+      "screens/PRDetail.tsx",
+      "screens/Holds.tsx",
+      "screens/PRs.tsx",
+      "screens/Proposal.tsx",
+      "components/DiffView.tsx",
+      "components/CodeText.tsx",
+      "components/ReleasePanel.tsx",
+      "components/SignPanel.tsx",
+      "components/PRRow.tsx",
+      "components/PRTabs.tsx",
+      "components/LiveStatus.tsx",
+      "lib/useEvents.ts",
+      "lib/usePRList.ts",
+      "lib/usePeopleNames.ts",
+      "lib/signing.ts",
+      "lib/diff.ts",
+      "lib/prcontent.ts",
+      "lib/prwords.ts",
+      "lib/text.ts",
+    ]) {
+      let text = readFileSync(join(SRC_ROOT, file), "utf8");
+      if (file === "screens/PRDetail.tsx") {
+        // getPR's own `history` field, not window.history.
+        text = text.replace(/\bdetail\.history\b/g, "detail.decisions");
+      }
+      for (const [name, pattern] of [
+        ["sessionStorage", /\bsessionStorage\b/],
+        ["localStorage", /\blocalStorage\b/],
+        ["document.cookie", /\bdocument\s*\.\s*cookie\b/],
+        ["console", /\bconsole\s*\./],
+        ["window.history", /\bhistory\s*\./],
+        ["window.location", /\blocation\s*\./],
+        ["fetch", /\bfetch\s*\(/],
+        ["dangerouslySetInnerHTML", /dangerouslySetInnerHTML/],
+        ["innerHTML", /\binnerHTML\b/],
+        ["eval", /\beval\s*\(/],
+        ["inline style", /\bstyle\s*=/],
+      ] as const) {
+        expect(pattern.test(text), `${file} contains ${name}`).toBe(false);
+      }
+    }
+  });
+
+  it("keeps event payloads out of the UI and EventSource same-origin", () => {
+    const useEvents = readFileSync(join(SRC_ROOT, "lib/useEvents.ts"), "utf8");
+    expect(useEvents).toContain("client.eventsUrl(after)");
+    expect(useEvents).not.toMatch(/JSON\.parse\(data\)[\s\S]{0,200}payload/);
+    const client = readFileSync(join(SRC_ROOT, "api/client.ts"), "utf8");
+    expect(client).toContain("eventsUrl(after: number): string");
+    expect(client).toContain("return `${this.baseUrl}/events?after=${cursor}`;");
+  });
+});

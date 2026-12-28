@@ -160,7 +160,7 @@ func Render(o Output) string {
 		fmt.Fprintln(&b, "     Approve the setup policy from the link printed in the terminal, not from a setup page. mc play never approves for you.")
 		fmt.Fprintln(&b, "  3. PR #1 (workflow edit) is held by ci-workflow-edits; PR #2 (docs edit) is approved; PR #3")
 		fmt.Fprintln(&b, "     (speed up login) is held by first-check. Bob tries to merge PR #1 while held and GitHub refuses.")
-		fmt.Fprintln(&b, "  4. Open the release approve_url (or Holds -> PR #1 -> Start release) and sign it with alice's key.")
+		fmt.Fprintln(&b, "  4. Open the release approve_url (or Holds -> PR #1 -> Review and release) and sign it with alice's key.")
 		fmt.Fprintln(&b, "     mc play then merges PR #1 and rechecks PR #2 and PR #3 against the new main.")
 		fmt.Fprintln(&b, "  5. Leave this running to click around; short progress lines appear here as events are recorded.")
 		fmt.Fprintln(&b)

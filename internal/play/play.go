@@ -816,7 +816,7 @@ func (r *runner) stageAwaitRelease(ctx context.Context) error {
 	if r.state.ReleaseRequestID != "" {
 		if status, err := r.releaseRequestStatus(ctx, r.state.ReleaseRequestID); err == nil &&
 			(status == "expired" || status == "superseded") {
-			r.n.Line("Release request %s is %s; open Holds -> PR #%d -> Start release to create and sign a new request.",
+			r.n.Line("Release request %s is %s; open Holds -> PR #%d -> Review and release to create and sign a new request.",
 				r.state.ReleaseRequestID, status, r.state.PR1)
 		}
 	}

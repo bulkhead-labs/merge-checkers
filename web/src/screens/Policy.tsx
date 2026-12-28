@@ -540,7 +540,7 @@ export function PolicyScreen({
             </button>
           ) : null}
           {view.kind === "loaded" ? (
-            <Link to="/policy/edit" className="button-secondary" data-testid={TEST_IDS.policyEditLink}>
+            <Link to="/policy/edit" className="button button-secondary" data-testid={TEST_IDS.policyEditLink}>
               Edit policy
             </Link>
           ) : null}

@@ -198,7 +198,7 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   passes true with signer success and a success check run, and
   `GET /v1/release-requests/{id}` status `released`. If the originally printed
   request expired or was superseded while the stack was stopped, a new request
-  signed through Holds -> PR #1 -> Start release is accepted too: play matches
+  signed through Holds -> PR #1 -> Review and release is accepted too: play matches
   the `release.recorded` action to the `release.requested` event that actually
   produced the release, verifies that request is `released`, and records its
   id/URL in state (falling back to the persisted id when no event matches).
