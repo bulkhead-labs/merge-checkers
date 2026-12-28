@@ -25,6 +25,7 @@ import { CreateOrganizationPage } from "./screens/CreateOrganization";
 import { EnrollPage } from "./screens/Enroll";
 import { HoldsPage, prDetailPath } from "./screens/Holds";
 import { KeysPage } from "./screens/Keys";
+import { PeoplePage } from "./screens/People";
 import { PolicyPage } from "./screens/Policy";
 import { PolicyEditPage } from "./screens/PolicyEdit";
 import { PosturePage } from "./screens/Posture";
@@ -301,6 +302,17 @@ function routeContent(ctx: RouteContext) {
           onUnauthorized={onUnauthorized}
           navigate={navigate}
           onRepoListedChange={onRepoListedChange}
+          now={props.now}
+        />
+      );
+    }
+    if (route.kind === "people") {
+      return (
+        <PeoplePage
+          client={client}
+          session={session}
+          onUnauthorized={onUnauthorized}
+          navigate={navigate}
           now={props.now}
         />
       );

@@ -103,7 +103,7 @@ export function AppShell({
         </div>
         {session && showMenu ? (
           <nav className="app-nav" aria-label="Primary" data-testid={TEST_IDS.appNav}>
-            {/* Overview and People links arrive with their screens (V6 and V5). */}
+            {/* The Overview link arrives with its screen (#277). */}
             <Link
               to="/holds"
               className="nav-link"
@@ -112,6 +112,14 @@ export function AppShell({
               title={lockTitle}
             >
               Pull requests
+            </Link>
+            <Link
+              to="/people"
+              current={isActivePath(currentPath, "/people")}
+              disabled={navigationLocked}
+              title={lockTitle}
+            >
+              People
             </Link>
             <Link
               to="/policy"

@@ -94,7 +94,8 @@ func (o *OAuth) DeriveKey(label string) []byte {
 }
 
 // AuthorizeURL returns the GitHub App user authorize URL with state and PKCE
-// S256 and no scopes. The redirect URI must be exact.
+// S256 and no scopes. The redirect URI must be exact. It always asks GitHub to
+// show the account picker, so a wrong account can be changed on a second try.
 func (o *OAuth) AuthorizeURL(redirectURI, state, codeChallenge string) string {
 	u, _ := url.Parse(o.webBase + "/login/oauth/authorize")
 	q := url.Values{}
@@ -103,6 +104,7 @@ func (o *OAuth) AuthorizeURL(redirectURI, state, codeChallenge string) string {
 	q.Set("state", state)
 	q.Set("code_challenge", codeChallenge)
 	q.Set("code_challenge_method", "S256")
+	q.Set("prompt", "select_account")
 	u.RawQuery = q.Encode()
 	return u.String()
 }

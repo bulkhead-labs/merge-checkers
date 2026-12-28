@@ -50,7 +50,7 @@ Each team gets its own GitHub App and one required check per protected branch
   large to `ErrDiffTooLarge`, and response-cap hits stay typed
   `ErrResponseTooLarge`. It remains the only package that creates GitHub HTTP
   clients; ingest and blob do not import go-github.
-  `internal/github/oauth.go` is the only OAuth client: authorize URL from `MC_GITHUB_WEB_URL` + `/login/oauth/{authorize,access_token}` with no scopes, PKCE S256, explicit redirect URI, no redirects, response caps, client secret in the token form body only, `GET /user` with the `ghu_` token, and the token cleared/discarded after use; `NewOAuth` validates the web URL (http allowed only for localhost/loopback) and `DeriveKey` derives the OAuth-cookie key.
+  `internal/github/oauth.go` is the only OAuth client: authorize URL from `MC_GITHUB_WEB_URL` + `/login/oauth/{authorize,access_token}` with no scopes, `prompt=select_account` so GitHub always shows its account picker, PKCE S256, explicit redirect URI, no redirects, response caps, client secret in the token form body only, `GET /user` with the `ghu_` token, and the token cleared/discarded after use; `NewOAuth` validates the web URL (http allowed only for localhost/loopback) and `DeriveKey` derives the OAuth-cookie key.
   It also has the read methods doctor and onboarding use, all on the explicit API
   base with no redirects and the 4 MiB response cap: `GetOrg` (plan only when
   the token can see it), `GetRepo`, `ListRepoRulesets` with

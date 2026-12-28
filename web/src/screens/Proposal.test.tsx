@@ -467,6 +467,8 @@ describe("S-126-3 proposal enrollment invite action", () => {
       />,
     );
     expect(oldPersonAdd).not.toContain(TEST_IDS.proposalInviteCreateButton);
+    expect(oldPersonAdd).toContain("There is no invite link yet");
+    expect(oldPersonAdd).toContain('href="/people"');
 
     const cases: Array<{ label: string; item: Proposal; withHandler: boolean }> = [
       { label: "pending key.enroll", item: proposal({ status: "pending" }), withHandler: true },

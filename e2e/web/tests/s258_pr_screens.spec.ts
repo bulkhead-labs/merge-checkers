@@ -2,7 +2,16 @@ import { expect, test } from "playwright/test";
 import type { Locator, Page } from "playwright";
 
 import { createProposal, getBootstrapInvite, pushPR, waitCheck } from "./support/control";
-import { appOrigin, approveProposal, enrollKey, newHuman, preflightUI, signIn } from "./support/ui";
+import {
+  appOrigin,
+  approveProposal,
+  enrollKey,
+  expectNavInView,
+  expectNoSidewaysOverflow,
+  newHuman,
+  preflightUI,
+  signIn,
+} from "./support/ui";
 
 test.setTimeout(170_000);
 
@@ -13,21 +22,6 @@ const LONG_WORKFLOW = (() => {
   }
   return lines.join("\n") + "\n";
 })();
-
-/**
- * Measures the page once `loaded` shows. Screen test ids are also on the
- * loading screen, which never overflows, so pass content only a loaded page has.
- */
-async function expectNoSidewaysOverflow(page: Page, label: string, loaded: Locator): Promise<void> {
-  await expect(loaded, `${label} loaded`).toBeVisible({ timeout: 15_000 });
-  const sizes = await page.evaluate(() => ({
-    innerWidth: window.innerWidth,
-    docWidth: document.documentElement.scrollWidth,
-    bodyWidth: document.body.scrollWidth,
-  }));
-  expect(sizes.docWidth, `${label} document width`).toBeLessThanOrEqual(sizes.innerWidth);
-  expect(sizes.bodyWidth, `${label} body width`).toBeLessThanOrEqual(sizes.innerWidth);
-}
 
 /**
  * A clipped row still counts as visible to toBeVisible, so this measures the
@@ -63,33 +57,6 @@ async function expectSignersInPanel(page: Page, label: string): Promise<void> {
   }
   expect(m.footer.top, `${label} footer below the body`).toBeGreaterThanOrEqual(m.body.bottom - 1);
   expect(m.footer.bottom, `${label} footer in the window`).toBeLessThanOrEqual(m.windowHeight);
-}
-
-async function expectNavInView(page: Page): Promise<void> {
-  const navLinks = page.locator('[data-testid="app-nav"] a');
-  await expect(navLinks.first()).toBeVisible({ timeout: 15_000 });
-  const count = await navLinks.count();
-  expect(count).toBeGreaterThanOrEqual(4);
-  const boxes = await navLinks.evaluateAll((links) =>
-    links.map((link) => {
-      const rect = link.getBoundingClientRect();
-      return {
-        text: (link.textContent ?? "").trim(),
-        left: rect.left,
-        right: rect.right,
-        top: rect.top,
-        bottom: rect.bottom,
-        visible: rect.width > 0 && rect.height > 0,
-      };
-    }),
-  );
-  for (const box of boxes) {
-    expect(box.visible, `${box.text} visible`).toBe(true);
-    expect(box.left, `${box.text} left`).toBeGreaterThanOrEqual(0);
-    expect(box.right, `${box.text} right`).toBeLessThanOrEqual(390);
-    expect(box.top, `${box.text} top`).toBeGreaterThanOrEqual(0);
-    expect(box.bottom, `${box.text} bottom`).toBeLessThanOrEqual(844);
-  }
 }
 
 async function domBefore(page: Page, first: string, second: string): Promise<boolean> {

@@ -5,7 +5,7 @@
 // tokens.
 
 import { expect } from "playwright/test";
-import type { Browser, BrowserContext, Page } from "playwright";
+import type { Browser, BrowserContext, Locator, Page } from "playwright";
 
 import {
   type MergeResult,
@@ -199,7 +199,7 @@ export async function createEnrollmentInvite(
   await button.click();
   const urlBlock = page.getByTestId("proposal-invite-url");
   await expect(urlBlock).toBeVisible({ timeout: 15_000 });
-  const url = ((await urlBlock.textContent()) ?? "").trim();
+  const url = (await urlBlock.inputValue()).trim();
   if (!url) {
     throw new Error("enrollment invite URL is empty");
   }
@@ -625,4 +625,47 @@ export function assertMergeAllowed(result: MergeResult, pr: number): void {
   expect(result.sha).toBeTruthy();
   expect(result.main_after).toBe(result.sha);
   expect(result.main_after).not.toBe(result.main_before);
+}
+
+/**
+ * Checks that the page fits its window once `loaded` shows. Screen test ids are also on the
+ * loading screen, which never overflows, so pass content only a loaded page has.
+ */
+export async function expectNoSidewaysOverflow(page: Page, label: string, loaded: Locator): Promise<void> {
+  await expect(loaded, `${label} loaded`).toBeVisible({ timeout: 15_000 });
+  const sizes = await page.evaluate(() => ({
+    innerWidth: window.innerWidth,
+    docWidth: document.documentElement.scrollWidth,
+    bodyWidth: document.body.scrollWidth,
+  }));
+  expect(sizes.docWidth, `${label} document width`).toBeLessThanOrEqual(sizes.innerWidth);
+  expect(sizes.bodyWidth, `${label} body width`).toBeLessThanOrEqual(sizes.innerWidth);
+}
+
+/** Every main menu link is inside a 390 by 844 window. */
+export async function expectNavInView(page: Page): Promise<void> {
+  const navLinks = page.locator('[data-testid="app-nav"] a');
+  await expect(navLinks.first()).toBeVisible({ timeout: 15_000 });
+  const count = await navLinks.count();
+  expect(count).toBeGreaterThanOrEqual(4);
+  const boxes = await navLinks.evaluateAll((links) =>
+    links.map((link) => {
+      const rect = link.getBoundingClientRect();
+      return {
+        text: (link.textContent ?? "").trim(),
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+        bottom: rect.bottom,
+        visible: rect.width > 0 && rect.height > 0,
+      };
+    }),
+  );
+  for (const box of boxes) {
+    expect(box.visible, `${box.text} visible`).toBe(true);
+    expect(box.left, `${box.text} left`).toBeGreaterThanOrEqual(0);
+    expect(box.right, `${box.text} right`).toBeLessThanOrEqual(390);
+    expect(box.top, `${box.text} top`).toBeGreaterThanOrEqual(0);
+    expect(box.bottom, `${box.text} bottom`).toBeLessThanOrEqual(844);
+  }
 }

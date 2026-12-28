@@ -94,6 +94,7 @@ test("S-54-4 Browser bootstrap enrollment through ghfake OAuth and virtual authe
   const beginJSON = begin.json as { authorize_url: string };
   const authorize = new URL(beginJSON.authorize_url);
   expect(authorize.searchParams.get("scope")).toBeNull();
+  expect(authorize.searchParams.get("prompt")).toBe("select_account");
   expect(authorize.searchParams.get("code_challenge_method")).toBe("S256");
   expect(authorize.searchParams.get("state")).toBeTruthy();
   expect(authorize.searchParams.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);

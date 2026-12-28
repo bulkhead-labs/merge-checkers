@@ -58,6 +58,7 @@ export function CopyField({
           type="text"
           className="copy-field-input mono"
           readOnly
+          autoComplete="off"
           value={value}
           aria-label={inputLabel}
           data-testid={inputTestId}

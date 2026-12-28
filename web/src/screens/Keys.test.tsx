@@ -1,9 +1,13 @@
+import { byTestId, click, miniWindow } from "../testing/miniDom";
+import { FakeGate, PERSON_ID } from "../testing/gate";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import type { CredentialSummary } from "../api/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CredentialSummary, PolicyDocument, PolicyView } from "../api/client";
 import { FlowError } from "../auth/flows";
+import firstPolicy from "../policy/firstPolicy.json";
 import { TEST_IDS } from "../testids";
 import {
+  addKeyHint,
   classifyKeyRevokeFailure,
   KeysScreen,
   backupKind,
@@ -208,5 +212,140 @@ describe("S-126-3 My keys revoke action", () => {
     );
     expect(classifyKeyRevokeFailure(new FlowError("boom", 500, "internal"))).toBe("error");
     expect(classifyKeyRevokeFailure(new Error("network"))).toBe("error");
+  });
+});
+
+describe("S-276-2 and S-276-3 My keys page", () => {
+  let gate: FakeGate;
+  const NEXT = "prp_" + "d".repeat(32);
+  const change = { proposal_id: NEXT, approve_url: `/proposals/${NEXT}` };
+  const clickId = (id: string) => gate.act(() => click(byTestId(gate.page, id)));
+  const pathname = () => (miniWindow.location as unknown as { pathname: string }).pathname;
+  const dialogText = () => byTestId(gate.page, TEST_IDS.revokeKeyDialog)?.textContent ?? null;
+  const base = firstPolicy as unknown as PolicyDocument;
+  const rules: PolicyView = {
+    policy: { ...base, release: { ...base.release, allow_synced_passkeys: false, aaguids: null } },
+    policy_hash: "a".repeat(64),
+    policy_seq: 3,
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    gate = new FakeGate();
+  });
+
+  afterEach(async () => {
+    await gate.close();
+    vi.useRealTimers();
+  });
+
+  it("starts another key for the signed-in person", async () => {
+    await gate.open("/keys");
+    await gate.request("/keys").json({ items: [credential()] });
+    await gate.request("/policy").json(rules);
+    expect(gate.text).toContain("Keep at least two keys");
+    await clickId(TEST_IDS.keysAddButton);
+    const post = gate.request("/proposals", "POST");
+    expect(post.body).toEqual({ action: { type: "key.enroll", person_id: PERSON_ID } });
+    await post.json(change, 201);
+    expect(pathname()).toBe(`/proposals/${NEXT}`);
+  });
+
+  it("tells members that an admin must approve, and how long a new key waits", () => {
+    const waits = { ...rules, policy: { ...rules.policy, governance: {} } };
+    const none = { ...rules, policy: { ...rules.policy, governance: { enrollment_delay_seconds: 0 } } };
+    expect(addKeyHint([credential()], waits, false, NOW)).toContain("an admin must approve");
+    expect(addKeyHint([credential()], waits, false, NOW)).toContain("24 hours after you create it");
+    const two = [credential(), credential({ credential_id: "Second" })];
+    expect(addKeyHint(two, none, true, NOW)).not.toMatch(/at least two|after you create/);
+  });
+
+  const BOB = "per_" + "b".repeat(32);
+  const main = credential({ credential_id: "Main" });
+  const bobKey = credential({
+    credential_id: "BobKey",
+    person: { person_id: BOB, github_login: "bob" },
+  });
+  const person = (person_id: string, github_login: string, role: string) => ({ person_id, github_login, roles: [role] });
+  /** Opens My keys as alice, whose first key row is asked about. */
+  async function askFirst(items: CredentialSummary[], roles: [string, string], governance: PolicyDocument["governance"]) {
+    gate.holdPeople = true;
+    await gate.open("/keys");
+    await gate.request("/keys").json({ items });
+    await gate.request("/policy").json({ ...rules, policy: { ...rules.policy, governance } });
+    await gate
+      .request("/people")
+      .json({ items: [person(PERSON_ID, "alice", roles[0]), person(BOB, "bob", roles[1])] });
+    await clickId(TEST_IDS.keysRevokeButton);
+  }
+  const NOT_ENOUGH = "Not enough other admins have a usable key to approve a new invite link now.";
+
+  it.each<[string, [string, string], PolicyDocument["governance"], string]>([
+    ["a member", ["member", "admin"], {}, "a new invite link that another admin approves"],
+    ["an admin with a second effective admin", ["admin", "admin"], { admin_quorum: 1 }, "that another admin approves"],
+    ["an admin when every admin must sign", ["admin", "admin"], {}, NOT_ENOUGH],
+    ["the sole admin", ["admin", "member"], { admin_quorum: 1 }, NOT_ENOUGH],
+  ])("tells %s the truth about getting back in", async (_name, roles, governance, words) => {
+    await askFirst([main, bobKey], roles, governance);
+    expect(gate.waiting("/keys/Main/revoke", "POST")).toHaveLength(0);
+    expect(dialogText()).toContain("This is your last usable key.");
+    expect(dialogText()).toContain("you can't sign in, release or approve anything");
+    expect(dialogText()).toContain(words);
+    expect(dialogText()!.includes(NOT_ENOUGH)).toBe(words === NOT_ENOUGH);
+    expect(gate.text).not.toMatch(/no way to recover/);
+    await clickId(TEST_IDS.revokeKeyConfirm);
+    await gate.request("/keys/Main/revoke", "POST").json(change, 201);
+    expect(pathname()).toBe(`/proposals/${NEXT}`);
+  });
+
+  it("says when a waiting key takes over, and that a refused one never does", async () => {
+    const waiting = credential({ credential_id: "Other", usable_after: "2026-12-29T12:00:00Z" });
+    await askFirst([main, waiting], ["admin", "member"], { admin_quorum: 1 });
+    // A waiting or refused key still signs in.
+    expect(dialogText()).toContain(
+      "you can't release or approve anything until another key becomes usable at 2026-12-29 12:00 UTC",
+    );
+    expect(dialogText()).not.toMatch(/sign in|invite link/);
+    await gate.close();
+    gate = new FakeGate();
+    const refused = credential({ credential_id: "Other", backup_eligible: true });
+    await askFirst([main, refused], ["admin", "member"], { admin_quorum: 1 });
+    expect(dialogText()).toContain("This is your last usable key. Without it you can't release or approve anything.");
+    expect(dialogText()).toContain(NOT_ENOUGH);
+  });
+
+  it.each([
+    ["waiting", { usable_after: "2026-12-29T12:00:00Z" }],
+    ["refused", { backup_eligible: true }],
+  ])("never calls a %s key the last usable one", async (_name, state) => {
+    await askFirst([{ ...main, ...state }, bobKey], ["admin", "admin"], { admin_quorum: 1 });
+    expect(dialogText()).toContain("This is your only active key.");
+    expect(gate.text).not.toContain("last usable key");
+  });
+
+  it("revokes a refused key without a question while another key waits", async () => {
+    const waiting = credential({ credential_id: "Other", usable_after: "2026-12-29T12:00:00Z" });
+    await askFirst([{ ...main, backup_eligible: true }, waiting], ["admin", "member"], {});
+    expect(dialogText()).toBeNull();
+    expect(gate.waiting("/keys/Main/revoke", "POST")).toHaveLength(1);
+  });
+
+  it("asks when the rules didn't load, and doesn't ask with another usable key", async () => {
+    await gate.open("/keys");
+    const items = [credential({ credential_id: "Main" }), credential({ credential_id: "Other" })];
+    await gate.request("/keys").json({ items });
+    await gate.request("/policy").problem(500, "internal");
+    await clickId(TEST_IDS.keysRevokeButton);
+    expect(dialogText()).toContain("can't tell whether your other keys can release or approve");
+    expect(dialogText()).toContain("depends on other admins being able to approve a new invite link");
+    await clickId(TEST_IDS.revokeKeyCancel);
+    expect(dialogText()).toBeNull();
+
+    await clickId(TEST_IDS.keysRefreshButton);
+    await gate.request("/keys").json({ items });
+    await gate.request("/policy").json(rules);
+    await clickId(TEST_IDS.keysRevokeButton);
+    expect(dialogText()).toBeNull();
+    expect(gate.waiting("/keys/Main/revoke", "POST")).toHaveLength(1);
   });
 });

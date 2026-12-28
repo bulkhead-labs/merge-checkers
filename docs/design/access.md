@@ -112,7 +112,7 @@ Every action should be tied to a known person or token with one named permission
 
 - Different rights for the seven roles, changing or removing a person's roles, and roles limited in time or to some repositories (#231, #236).
 - Tokens tied to people, and a separate App for sign-in (#231).
-- The People screen (#276) and self-service later keys (#201).
+- Removing people (#236), and adding your own later key without an admin (#240).
 - Backtest operations behind the reserved permissions (#200).
 - Signing a person's numeric GitHub id. Today approvals name the login, so a renamed account's old login could be linked by whoever takes it (#263).
 - A faster duplicate check when adding a person (#273).

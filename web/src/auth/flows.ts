@@ -2,6 +2,7 @@ import {
   ApiClient,
   ApiError,
   ProblemError,
+  type CredentialSummary,
   type DoctorReport,
   type EnrollGitHubFinishResponse,
   type EnrollInviteInspection,
@@ -10,6 +11,7 @@ import {
   type EnrollmentInvite,
   type EventRecord,
   type ExplainHold,
+  type PersonEntry,
   type PolicyDocument,
   type PolicyView,
   type PRContent,
@@ -707,7 +709,7 @@ export async function submitPolicyChangeFlow(
 
 /** Resolves a proposal's approve_url to a same-origin known path (/proposals/{id} fallback). */
 export function policyChangeStartPath(proposal: Proposal): string {
-  return resolveApproveUrl(proposal.approve_url, proposalPath(proposal.proposal_id));
+  return proposalStartPath(proposal);
 }
 
 export interface PolicyProposalsPageResult {
@@ -740,6 +742,59 @@ export async function loadExplain(
   } catch (error) {
     throw toFlowError(error, "Could not explain this pull request.");
   }
+}
+
+/** Loads everyone on this gate with their link and invite state. */
+export async function loadPeople(client: ApiClient): Promise<PersonEntry[]> {
+  try {
+    return (await client.get("/people")).items;
+  } catch (error) {
+    throw toFlowError(error, "Could not load people.");
+  }
+}
+
+/** Loads every enrolled key of the org, revoked ones included. */
+export async function loadKeys(client: ApiClient): Promise<CredentialSummary[]> {
+  try {
+    return (await client.get("/keys")).items;
+  } catch (error) {
+    throw toFlowError(error, "Could not load keys.");
+  }
+}
+
+/** Starts a person.add change; nobody is added until admins sign it. */
+export async function createPersonAddProposalFlow(
+  person: { githubLogin: string; role: "member" | "admin" },
+  deps: { client: ApiClient },
+): Promise<Proposal> {
+  try {
+    return await deps.client.post("/proposals", {
+      body: {
+        action: { type: "person.add", github_login: person.githubLogin, roles: [person.role] },
+      },
+    });
+  } catch (error) {
+    throw toFlowError(error, "Could not start adding this person.");
+  }
+}
+
+/** Starts a key.enroll change, which admins sign before a new invite link exists. */
+export async function createKeyEnrollProposalFlow(
+  personId: string,
+  deps: { client: ApiClient },
+): Promise<Proposal> {
+  try {
+    return await deps.client.post("/proposals", {
+      body: { action: { type: "key.enroll", person_id: personId } },
+    });
+  } catch (error) {
+    throw toFlowError(error, "Could not start a new invite link.");
+  }
+}
+
+/** Resolves a change's approve_url to a same-origin known UI path. */
+export function proposalStartPath(proposal: Proposal): string {
+  return resolveApproveUrl(proposal.approve_url, proposalPath(proposal.proposal_id));
 }
 
 /** Loads person id -> GitHub login for the org; failures yield an empty map. */
@@ -929,7 +984,7 @@ export async function requestKeyRevokeFlow(
 
 /** Resolves a key.revoke proposal's approve_url to a same-origin known path. */
 export function keyRevokeStartPath(proposal: Proposal): string {
-  return resolveApproveUrl(proposal.approve_url, proposalPath(proposal.proposal_id));
+  return proposalStartPath(proposal);
 }
 
 /** Loads one proposal. */

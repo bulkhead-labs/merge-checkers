@@ -149,6 +149,8 @@ export class MiniNode extends MiniEventTarget {
 export class MiniElement extends MiniNode {
   readonly tagName: string;
   readonly attributes = new Map<string, string>();
+  /** What a form field holds; React sets it as a property, not an attribute. */
+  value = "";
   /** React only probes this for vendor prefixes; the app sets no inline styles. */
   get style(): object {
     return {};
@@ -179,6 +181,18 @@ export class MiniElement extends MiniNode {
     return this.attributes.has(name);
   }
 
+  /** A textarea keeps its starting text as its content, where React reads it back. */
+  set defaultValue(value: string) {
+    if (this.tagName === "TEXTAREA") {
+      this.textContent = value;
+    }
+  }
+
+  /** The choices of a <select>, which React reads to pick one. */
+  get options(): MiniElement[] {
+    return descendants(this).filter((el) => el.tagName === "OPTION");
+  }
+
   focus(): void {
     // No focus model.
   }
@@ -190,6 +204,8 @@ class MiniDocument extends MiniNode {
   readonly hidden = false;
   readonly visibilityState = "visible";
   defaultView: unknown = null;
+  /** React looks for this before it listens for typing. */
+  readonly oninput = null;
 
   constructor() {
     super(9, "#document", null);
@@ -313,7 +329,27 @@ export function click(element: MiniElement | null): void {
   if (element.hasAttribute("disabled")) {
     return;
   }
-  const event = miniEvent("click", element, { button: 0, detail: 1 });
+  dispatch(element, miniEvent("click", element, { button: 0, detail: 1 }));
+}
+
+/** Replaces what a text field holds, as typing over it does. */
+export function typeInto(element: MiniElement | null, text: string): void {
+  if (!element || element.hasAttribute("disabled")) {
+    throw new Error("typeInto: no enabled field");
+  }
+  element.value = text;
+  dispatch(element, miniEvent("input", element));
+}
+
+/** Submits a form; the mini DOM has no default action for a submit button. */
+export function submit(form: MiniElement | null): void {
+  if (!form) {
+    throw new Error("submit: form not found");
+  }
+  dispatch(form, miniEvent("submit", form));
+}
+
+function dispatch(element: MiniElement, event: MiniEvent): void {
   const path: MiniNode[] = [];
   for (let node: MiniNode | null = element; node; node = node.parentNode) {
     path.push(node);

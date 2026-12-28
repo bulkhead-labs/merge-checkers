@@ -322,7 +322,8 @@ repo public instead is the person's own choice, and it can't be undone.
 | Overview (V6c) | Needs you (pull requests to release and changes to approve), setup progress, gate health and recent activity in words |
 | Sign-in | Discoverable passkey or hardware-key sign-in; no password or API token in the browser |
 | Enroll | One-time invite: link GitHub, create a key, enrollment-delay note; "Join acme" for ordinary invites (also after the GitHub redirect), and a clear refusal when a synced key isn't accepted |
-| My keys | Your enrolled keys with status, key type, algorithm, AAGUID, sign count, enrolled, usable-after and revoked times |
+| People | Everyone on the gate with role, status, keys and who can release; admins add a person, get or renew an invite link, allow someone to release and revoke a key, each as a signed change |
+| My keys | Add another key; revoke one, with a question before the last usable or only active one; your enrolled keys with status, key type, algorithm, AAGUID, sign count, enrolled, usable-after and revoked times |
 | Pull requests | One nav item with Needs release (/holds) and All (/prs) tabs; each row shows the title, state, reason in words and Review and release when it needs a release; live updates; no open/closed filter yet |
 | PR detail | Title and status; one sentence what happened or is needed; why it's held with findings marked on diff lines; release panel with viewer-aware state; passing checks; history; live updates; technical details closed |
 | Holds | Every held or pending PR that needs a release, newest first; released PRs leave it; release history with who and why and merge freeze (v0.2) |

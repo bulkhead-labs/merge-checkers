@@ -69,7 +69,7 @@ the content policy stays `default-src 'self'; frame-ancestors 'none'`.
 ones with one Pull requests item (`/holds`, current on `/holds`, `/prs`,
 `/prs/*` and `/release-requests/*`; the nav wraps without clipping focus
 rings at 390 px and has no count badges),
-Policy, Posture and Audit, the org line when the session carries one, My keys
+People, Policy, Posture and Audit, the org line when the session carries one, My keys
 and (for admins) Setup in the person menu (which closes on navigation, Escape
 and an outside click), and a Local label on `localhost`; the narrow shell grid
 uses `minmax(0, 1fr)` so table pages scroll inside their wrapper instead of
@@ -95,7 +95,7 @@ and the policy editor error summary stacks.
 
 `web/src/routes.ts` parses `window.location.pathname` and uses
 `history.pushState`/`popstate` for `/sign-in`, `/create-organization`, protected
-`/setup`, `/enroll`, `/enroll/github/callback`, `/keys`, the protected `/prs`
+`/setup`, `/enroll`, `/enroll/github/callback`, protected `/people` and `/keys`, the protected `/prs`
 (PRs list), `/policy` (Policy read view) and `/policy/edit` (Policy editor),
 `/posture` (Posture), `/audit` (Audit) and `/holds`, PR detail
 (`/prs/{owner}/{repo}/{number}`) and release confirmation
@@ -271,9 +271,10 @@ stays browser-free.
 **Proposal approval** (`/proposals/{proposal_id}`, the `approve_url` the API
 returns)
 
-- The main column shows the action type, the policy changes and full text for a
-  policy change, the starter summary when it matches, the exact signed fields
-  as a table and as plain JSON, and the invite section.
+- The main column shows the action type, the invite section when a link can be
+  made, the policy changes and full text for a policy change, the starter
+  summary when it matches, and the exact signed fields as a table and as plain
+  JSON.
 - Signed fields are `action`, `org`, `base_policy_hash`, `applies_at`, `nonce`
   and `expires`, plus `policy_hash` for `policy.change`, `github_login`,
   `roles` and `first_key` (when true) for `person.add`, `person_id` for
@@ -282,6 +283,83 @@ returns)
   Approve is blocked with Retry, the delay note, and a link to sign out and use
   a different key on the same page.
 - A 403 says the account or key may not approve and suggests a different key.
+- Under "What you're approving" a plain sentence says who the change is about
+  (`ChangePeople`): the signed login for `person.add`, and the login behind the
+  id for `key.enroll` and `key.revoke`. When the release or admin list changes,
+  a list shows the login next to each id. Logins found by id come from
+  `listPeople` and `listKeys`, so the page says they are not part of what is
+  signed. The list also says who is added to, removed from or stays on each
+  changed list; it leaves that out when the lists were shortened and the full
+  policies didn't load. The signed ids stay below as they are.
+- A pending `key.revoke` shows the last-key warning (below), a short "Checking"
+  line until the keys, rules and people load, and a line saying it can't tell
+  when the keys fail. The page rereads all three on every live refresh
+  (`useRevokeFacts`), because another change can make this the last key while
+  the page is open. The last answer stays until the next one arrives, and a
+  failed read replaces it. The warning never blocks Approve.
+- An applied `person.add` without a first key points to New invite link on
+  People, as do the invite help text and the 409 message.
+
+**People** (`/people`)
+
+- Everyone on the gate, by GitHub login, with role, status, keys and whether
+  they can release. The list, the keys and the rules (`listPeople`, `listKeys`,
+  `getPolicy`) load separately, and only a 401 on the list signs out. When the
+  keys or rules fail, the list still shows and every action is off.
+- Status is one of Active, "Key waiting until …", "Invite open until …", "No
+  open invite link" and "No usable key". `lib/keystate.ts` decides what a key
+  can do from the facts on the page: usable, waiting, refused by the release
+  rules, or revoked. These are hints. The gate decides when a key is used.
+- Opening a person's keys shows each key's type, state, date and credential id.
+- Actions show only for a person with the Admin role. Members see the same list
+  without them. Hiding them protects nothing; the server checks every request.
+  An Admin whom the rules leave out of the admin list is marked "Can't approve
+  changes yet".
+- Every action starts a change and opens its approval page through the
+  sanitized same-origin `approve_url`. Nothing on this page signs or applies
+  anything.
+- **Add person** takes a GitHub username and Member or Admin. It checks the
+  username like the server and that nobody on the list has it, then starts
+  `person.add`. A refetch never changes an open form.
+- **Get invite link** opens the `person.add` change that brought the person in,
+  where the first link is made. It shows while they have not linked GitHub and
+  no link is open, unless the rules ask for two approval rounds. **New invite
+  link** starts `key.enroll`; it also shows for a linked person with no usable
+  or waiting key.
+- **Allow to release** shows for someone with a usable key who is not on the
+  release list. It adds them at the end and leaves the rest of the policy as it
+  is. It reads the policy again first, and stops when it changed.
+- **Revoke** starts `key.revoke`. It asks first when there is a last-key warning.
+- At 720 px or less each person is a card and every value has a visible label.
+- People can't be removed, roles can't be changed and an open invite link can't
+  be cancelled; the page says so.
+
+**My keys** (`/keys`)
+
+- The signed-in person's keys with their state. "Add another key" starts
+  `key.enroll` for them; the page tells members that an admin must approve,
+  says how long new keys wait, and suggests two keys while fewer than two are
+  usable.
+- Revoke asks first (`RevokeKeyDialog`) when there is a last-key warning.
+
+**Last-key warning** (My keys, People and the approval page; `lastKeyWarning` in
+`lib/keystate.ts`)
+
+- It shows for the last usable key, for the only active key, for a waiting key
+  when the release rules refuse the others, and when the rules didn't load and
+  the person has other active keys. A waiting or refused key is never called
+  usable. There is no warning when another usable key stays, or for a refused
+  key when another active key stays.
+- It says what the person can't do without the key. They can still sign in with
+  a waiting or refused key, but not release or approve.
+- It then says how they get a new key. When another key is only waiting, it says
+  when that key becomes usable. Otherwise it depends on the other admins: a new
+  invite link takes `governance.admin_quorum` of them, or every effective admin
+  when that is not set. The page counts the other effective admins with a usable
+  key and says that they can approve a link, or that there are not enough. It
+  says that it depends on admins when the rules or people didn't load, or when
+  enough admins have a key that is only waiting.
+- It is advice; the server still allows the change.
 
 **Other screens**
 
@@ -312,9 +390,14 @@ returns)
   per-class weights, kind, and LLM prompt/model ref/bounds/rate/spend/fallback),
   model endpoints (ref, provider, model id, base URL, `key_name` only — never a
   secret key value, price, limits, capability), thresholds, class paths, gated
-  repos, governance (raw person ids sorted/de-duplicated on submit,
-  omitted-vs-explicit-0 quorum and delays) and release rules (required, raw
-  approver person ids, allow flags, aaguids and optional request TTL). Client
+  repos, governance (admins sorted/de-duplicated on submit,
+  omitted-vs-explicit-0 quorum and delays) and release rules (required,
+  approvers in order, allow flags, aaguids and optional request TTL). Admins and
+  approvers are ticked by GitHub login (`PersonPicker`), with each person's role
+  and "no usable key yet". The admin picker lists people with the Admin role and
+  says that ticking nobody lets every Admin approve. An id that is not on the
+  People list stays visible and is kept. The exact ids stay in a closed "Person
+  ids" section, and are the only fields when the People list fails. Client
   validation (`web/src/policy/validate.ts`, `web/src/policy/form.ts`) mirrors
   `engine.ValidatePolicy` and its model/LLM/class-path/repo/governance/release
   helpers with the same regexes and bounds, plus `checks.ValidateNewPolicy`
@@ -336,7 +419,7 @@ returns)
   `policy_hash`/`policy_seq` differ from the loaded base rather than
   overwriting or proposing against a newer policy; it then sends only
   `POST /v1/proposals` `{action: {type: "policy.change", policy}}` (no direct
-  mutation, no idempotency key, no person.add/key UI), accepts 200/201, navigates only through the sanitized same-origin
+  mutation, no idempotency key), accepts 200/201, navigates only through the sanitized same-origin
   `approve_url` (`/proposals/{id}` fallback), and maps 401 to the session gate,
   403 refusal, 404 not-found, 409 `invalid_state`/`conflict` to a reload
   prompt without overwriting edits, 400/422 server policy rejection and
@@ -456,8 +539,8 @@ returns)
   with only `{proposal_id}` (session cookie, same-origin credentials and the
   server's exact-Origin CSRF gate), keeps the returned invite URL in
   component-only React state (a reducer that drops it on dismiss, refresh,
-  unmount, proposal change, a new attempt or failure), renders it once as
-  plain selectable `<pre>` text with invite id, person and UTC expiry plus an
+  unmount, proposal change, a new attempt or failure), renders it once in a
+  read-only field with a Copy button, with invite id, person and UTC expiry plus an
   explicit shown-once/not-stored-or-logged/15-minute warning, never puts it
   in storage, cookies, URL/history, console/logs, analytics or error text,
   and handles 401, 403 refusal, 404, 409 (reload the proposal
@@ -526,7 +609,7 @@ returns)
   the click handler, retry with a fresh redeem, same key-type-refused state),
   the Setup screen and the approval page's starter-rules summary described
   above, My keys
-  (filtered to the signed-in person; read-only status display plus a
+  (filtered to the signed-in person; status, "Add another key" and a
   per-active-key "Revoke key" action that starts a `key.revoke` proposal via
   `revokeKey` and navigates only to the sanitized same-origin `approve_url`
   or `/proposals/{id}` fallback, with busy/disabled and 401/403/404/409/500
@@ -552,7 +635,7 @@ returns)
   screen offers "Create enrollment invite" (with "Includes first key: yes, one
   invite link" and the 15-minute help text), calls `createEnrollInvite` with
   only `{proposal_id}`,
-  shows the returned one-time invite URL once as plain `<pre>` text in
+  shows the returned one-time invite URL once in a read-only field with Copy, in
   component-only state with a shown-once/15-minute expiry warning, and clears
   it on dismiss, refresh, unmount, proposal change or failure (never written
   to storage, cookies, URL/history, console/logs or error text; errors redact
@@ -564,7 +647,7 @@ returns)
 
 ### Live updates and screen states
 
-Both lists, the PR page and both signing pages update themselves through one
+Both lists, the PR page, People and both signing pages update themselves through one
 hook, `lib/useEvents.ts`, over the existing event stream.
 
 - **Stream:** the page reads the head with `GET /v1/events?after=0&limit=1`,
@@ -574,7 +657,10 @@ hook, `lib/useEvents.ts`, over the existing event stream.
   `release.recorded`, `policy.version` and `pr.input`. The PR page adds
   `pr.snapshot`, `run.recorded`, `release.requested` and `signer.settled`. The
   release page uses `release.recorded`, `decision.*`, `pr.snapshot` and
-  `policy.version`; the proposal page `proposal.*` and `policy.version`.
+  `policy.version`; the proposal page `proposal.*` and `policy.version`. People
+  uses `person.*`, `credential.enrolled`, `credential.revoked`,
+  `proposal.applied` and `policy.version`, and also refetches when the next open
+  invite runs out or waiting key becomes usable, which has no event.
 - **Pace:** a refetch waits 250 ms, so a burst of events causes one. One runs at a time, and events
   that arrive meanwhile cause one more after it.
 - **Connection:** the stream closes while the tab is hidden. A closed stream
@@ -641,7 +727,9 @@ When a page can't load:
 
 ## Not built yet
 
-- The People screen (#276) and the Overview screen (#259).
+- The Overview screen (#277).
+- Removing people and changing roles (#236), and a server check that refuses to
+  revoke a key the gate can't do without (#198).
 - Plainer Policy, Posture and Audit screens, and an accessibility pass (#261).
 - Drift, host doctor and jurisdiction facts on the Posture screen (#127).
 - Showing price, limits and capability of added or removed models in the policy diff (#254).

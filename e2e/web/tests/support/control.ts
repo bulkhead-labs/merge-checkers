@@ -241,6 +241,11 @@ export function createRuleset(): Promise<{ ok: boolean }> {
   return control<{ ok: boolean }>("/ruleset", {});
 }
 
+/** Runs out the newest unused invite of a login; only this test controller can. */
+export function expireInvite(login: string): Promise<{ ok: boolean }> {
+  return control<{ ok: boolean }>("/expire-invite", { github_login: login });
+}
+
 // waitPlayField long-polls the mc play scenario controller for a URL or ready
 // marker. The controller requires the same per-run bearer token as the M2
 // routes and returns the value once mc play has printed it.

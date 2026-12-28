@@ -1,5 +1,7 @@
+import { byTestId, click, findAll, submit, typeInto } from "../testing/miniDom";
+import { FakeGate } from "../testing/gate";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiClient, type PolicyDocument, type PolicyView, type Proposal } from "../api/client";
 import { FlowError } from "../auth/flows";
 import { policyToForm, type PolicyFormState } from "../policy/form";
@@ -552,5 +554,100 @@ describe("S-125-3 policy change submission flow", () => {
         }
       }
     }
+  });
+});
+
+describe("S-276-4 people pickers in the policy editor", () => {
+  const BOB = "per_" + "b".repeat(32);
+  const GONE = "per_" + "9".repeat(32);
+  const people = [
+    { person_id: PERSON_A, github_login: "alice", roles: ["admin"] },
+    { person_id: BOB, github_login: "bob", roles: ["member"] },
+  ];
+  const base = view();
+  base.policy.release.approvers = [GONE, PERSON_A];
+  let gate: FakeGate;
+
+  beforeEach(() => {
+    gate = new FakeGate();
+    gate.holdPeople = true;
+  });
+  afterEach(() => gate.close());
+
+  const boxes = (testId: string) =>
+    findAll(byTestId(gate.page, testId)!, (el) => el.tagName === "INPUT");
+  const rawText = (testId: string) => byTestId(gate.page, testId)!.value;
+  const option = (testId: string, id: string) => boxes(testId).find((el) => el.value === id)!;
+  const labels = (testId: string) =>
+    findAll(byTestId(gate.page, testId)!, (el) => el.tagName === "LABEL").map((el) => el.textContent);
+
+  async function open(peopleWork: boolean, keysWork = true) {
+    await gate.open("/policy/edit");
+    await gate.request("/policy").json(base);
+    if (peopleWork) {
+      await gate.request("/people").json({ items: people });
+    } else {
+      await gate.request("/people").problem(500, "internal");
+    }
+    if (keysWork) {
+      await gate.request("/keys").json({ items: [] });
+    } else {
+      await gate.request("/keys").problem(500, "internal");
+    }
+  }
+
+  it("ticks people by login, keeps unknown ids and the order", async () => {
+    await open(true);
+    const picker = TEST_IDS.policyEditApproversPicker;
+    expect(labels(picker)).toEqual([
+      "alice Admin · no usable key yet",
+      "bob Member · no usable key yet",
+      "Unknown person (per_9999…) not on the People list",
+    ]);
+    await gate.act(() => click(option(picker, BOB)));
+    expect(rawText(TEST_IDS.policyEditReleaseApprovers)).toBe([GONE, PERSON_A, BOB].join("\n"));
+    await gate.act(() => click(option(picker, GONE)));
+    await gate.act(() => click(option(picker, BOB)));
+    expect(rawText(TEST_IDS.policyEditReleaseApprovers)).toBe(PERSON_A);
+    expect(option(picker, GONE)).toBeDefined();
+    await gate.act(() => click(option(picker, GONE)));
+    expect(rawText(TEST_IDS.policyEditReleaseApprovers)).toBe([GONE, PERSON_A].join("\n"));
+    // Back where it started: nothing to submit.
+    expect(byTestId(gate.page, TEST_IDS.policyEditSubmitButton)!.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("offers only Admins as admins and says what ticking nobody means", async () => {
+    await open(true, false);
+    const picker = TEST_IDS.policyEditAdminsPicker;
+    expect(labels(picker)).toEqual(["alice Admin"]);
+    expect(byTestId(gate.page, picker)!.textContent).toContain("Tick nobody to let every Admin approve");
+    await gate.act(() => click(option(picker, PERSON_A)));
+    expect(rawText(TEST_IDS.policyEditGovernanceAdmins)).toBe("");
+  });
+
+  it("keeps the ids open and the field in place while a mistake is fixed", async () => {
+    await open(true);
+    const field = () => byTestId(gate.page, TEST_IDS.policyEditReleaseApprovers)!;
+    const isOpen = () =>
+      findAll(gate.page, (el) => el.tagName === "DETAILS").some(
+        (el) => el.contains(field()) && el.hasAttribute("open"),
+      );
+    const before = field();
+    expect(isOpen()).toBe(false);
+    await gate.act(() => typeInto(field(), `${PERSON_A}\n${PERSON_A}`));
+    await gate.act(() => submit(findAll(gate.page, (el) => el.tagName === "FORM")[0]!));
+    expect(isOpen()).toBe(true);
+    await gate.act(() => typeInto(field(), PERSON_A));
+    expect(isOpen()).toBe(true);
+    // The same element, so the cursor stays in it.
+    expect(field()).toBe(before);
+  });
+
+  it("falls back to the id boxes when the People list fails", async () => {
+    await open(false);
+    expect(byTestId(gate.page, TEST_IDS.policyEditApproversPicker)).toBeNull();
+    expect(gate.text).toContain("The People list didn't load");
+    expect(rawText(TEST_IDS.policyEditReleaseApprovers)).toBe([GONE, PERSON_A].join("\n"));
+    expect(findAll(gate.page, (el) => el.tagName === "DETAILS" && el.textContent.includes("Person ids"))).toEqual([]);
   });
 });

@@ -528,7 +528,7 @@ base64url) are `400 invalid_parameter`.
   `EnrollGitHubStartResponse = {authorize_url}`. The URL targets the App's
   OAuth authorize endpoint at `MC_GITHUB_WEB_URL` (`/login/oauth/authorize`)
   with exact redirect URI `<origin>/enroll/github/callback`, random state,
-  PKCE `S256` and **no scopes**. The response sets `__Host-mc_oauth` (sealed
+  PKCE `S256`, `prompt=select_account` and **no scopes**. The response sets `__Host-mc_oauth` (sealed
   AES-256-GCM with a key derived from the App OAuth client secret; `Secure;
   HttpOnly; SameSite=Lax; Path=/`; no `Domain`; 10m default TTL) containing
   state, verifier, invite hash and expiry; the plaintext invite token is not
@@ -599,8 +599,8 @@ base64url) are `400 invalid_parameter`.
   invite" for an applied `key.enroll` proposal or an applied `person.add` with
   signed `first_key: true` (with "Includes first key: yes, one invite link"
   and the 15-minute help text, explaining that an already-used/expired link
-  needs a new `key.enroll` approval); the returned URL is rendered once as
-  plain text in component-only state, cleared on
+  needs a new `key.enroll` approval); the returned URL is rendered once in
+  a read-only field from component-only state, cleared on
   dismiss/refresh/unmount/proposal change/failure, and never stored, logged,
   navigated to or echoed in errors (errors redact invite fragment/token
   material). Every proposal-bound invite is re-verified with `LoadVerified`
