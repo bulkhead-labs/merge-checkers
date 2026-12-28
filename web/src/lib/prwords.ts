@@ -1,10 +1,10 @@
 import type {
   ExplainHold,
-  PRContent,
   PRDetail,
   PRSummary,
   PolicyView,
 } from "../api/client";
+import type { MatchedContent } from "./prcontent";
 
 /** How many non-passing check phrases a list row shows before "and N more". */
 export const ROW_REASON_LIMIT = 3;
@@ -181,7 +181,8 @@ export function releasedLine(
   summary: string | null | undefined,
   names: Record<string, string> | null | undefined,
 ): string {
-  if (!summary) {
+  // An explanation read before the release still describes the hold.
+  if (!summary?.startsWith("Released")) {
     return "Released with a key.";
   }
   const ids = summary.match(PERSON_ID_RE) ?? [];
@@ -218,22 +219,16 @@ interface PRFindingWithCheck {
   message: string;
 }
 
-/** Findings from checks that did not pass, in run order. */
-export function heldFindings(detail: PRDetail, content: PRContent | null): PRFindingWithCheck[] {
-  if (!content || !detail.decision) {
-    return [];
-  }
-  const passing = new Set(
-    detail.decision.verdicts.filter((verdict) => verdict.kind === "pass").map((verdict) => verdict.check),
-  );
+/** Findings from this decision's checks that did not pass, in verdict order. */
+export function heldFindings(detail: PRDetail, content: MatchedContent): PRFindingWithCheck[] {
   const out: PRFindingWithCheck[] = [];
-  for (const run of content.runs) {
-    if (passing.has(run.check)) {
+  for (const verdict of detail.decision?.verdicts ?? []) {
+    if (verdict.kind === "pass") {
       continue;
     }
-    for (const finding of run.findings) {
+    for (const finding of content.runs.get(verdict.check)?.findings ?? []) {
       out.push({
-        check: run.check,
+        check: verdict.check,
         kind: finding.kind,
         protected: finding.protected,
         path: finding.path,
@@ -245,7 +240,7 @@ export function heldFindings(detail: PRDetail, content: PRContent | null): PRFin
   return out;
 }
 
-export function prCause(detail: PRDetail, content: PRContent | null): string | null {
+export function prCause(detail: PRDetail, content: MatchedContent): string | null {
   const findings = heldFindings(detail, content);
   if (findings.length === 0) {
     return null;
@@ -280,7 +275,7 @@ export function prCause(detail: PRDetail, content: PRContent | null): string | n
 /** One sentence on the PR page saying what happened or what is needed. */
 export function prSummarySentence(
   detail: PRDetail,
-  content: PRContent | null,
+  content: MatchedContent,
   explain: ExplainHold | null,
 ): string {
   const decision = detail.decision;
@@ -484,7 +479,13 @@ export function prBadgeStatus(detail: PRDetail): string {
   return decision.status || "unknown";
 }
 
-/** One check card: AI when the verdict's run carries a provider, else a rule. */
-export function checkKindLabel(detail: PRDetail, check: string): "AI check" | "Rule check" {
+/** One check card: AI when the verdict's run carries a provider; unknown without a run. */
+export function checkKindLabel(
+  detail: PRDetail,
+  check: string,
+): "AI check" | "Rule check" | "Check" {
+  if (!detail.decision?.verdicts.find((entry) => entry.check === check)?.run) {
+    return "Check";
+  }
   return checkIsAI(detail, check) ? "AI check" : "Rule check";
 }

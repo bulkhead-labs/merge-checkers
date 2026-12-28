@@ -22,8 +22,9 @@ import { ReleasePanel } from "../components/ReleasePanel";
 import { StatusBadge } from "../components/StatusBadge";
 import { TextBlock } from "../components/TextBlock";
 import { parseDiff, placeFindings, visibleDiffLimit } from "../lib/diff";
-import { useEvents } from "../lib/useEvents";
+import { LIVE_REQUEST_TIMEOUT_MS, useEvents } from "../lib/useEvents";
 import { usePeopleNames } from "../lib/usePeopleNames";
+import { contentIsComplete, matchContent, notLoadedNotice, type MatchedContent } from "../lib/prcontent";
 import { checkKindLabel, prBadgeStatus, prSummarySentence } from "../lib/prwords";
 import { textHasHiddenCharacters } from "../lib/text";
 import { TEST_IDS } from "../testids";
@@ -62,7 +63,8 @@ export interface PRDetailScreenProps {
   releaseBusy?: boolean;
   releaseError?: string | null;
   releaseNotice?: string | null;
-  changedNotice?: string | null;
+  /** The decision changed while the reader had the page open. */
+  changed?: boolean;
   onStartRelease?: () => void;
   onRefresh?: () => void;
   liveSlot?: ReactNode;
@@ -81,11 +83,21 @@ function DiffStateMessage({ state }: { state: PRContent["diff"]["state"] }) {
   }
 }
 
-function prTitle(detail: PRDetail, content: PRContent | null): string {
-  if (content && typeof content.title === "string" && content.title !== "") {
-    return content.title;
+function prTitle(detail: PRDetail, content: MatchedContent | null): string {
+  const title = content?.text?.title;
+  return typeof title === "string" && title !== "" ? title : `Pull request #${detail.number}`;
+}
+
+/** Says the reader is looking at a commit only when its diff is on the page. */
+function changedText(detail: PRDetail, content: MatchedContent): string | null {
+  const decision = detail.decision;
+  if (!decision) {
+    return null;
   }
-  return `Pull request #${detail.number}`;
+  const shown = contentIsComplete(content) && content.diff?.head === decision.head_sha;
+  return `This pull request changed while you were reading. ${
+    shown ? "You're now looking at" : "The decision shown is for"
+  } commit ${shortSha(decision.head_sha)}.`;
 }
 
 export function PRDetailScreen({
@@ -93,14 +105,20 @@ export function PRDetailScreen({
   releaseBusy = false,
   releaseError = null,
   releaseNotice = null,
-  changedNotice = null,
+  changed = false,
   onStartRelease,
   onRefresh,
   liveSlot,
 }: PRDetailScreenProps) {
   const loaded = view.kind === "loaded" ? view : null;
   const detail = loaded?.detail ?? null;
-  const content = loaded?.content ?? null;
+  const rawContent = loaded?.content ?? null;
+  const content = useMemo(
+    () => (detail ? matchContent(detail, rawContent) : null),
+    [detail, rawContent],
+  );
+  const changedNotice = changed && detail && content ? changedText(detail, content) : null;
+  const notLoaded = content ? notLoadedNotice(content) : null;
   const explain = loaded?.explain ?? null;
   const names = loaded?.names ?? null;
   const title = detail ? prTitle(detail, content) : "Pull request";
@@ -126,9 +144,9 @@ export function PRDetailScreen({
           {textHasHiddenCharacters(title) ? (
             <p className="hint">The title has hidden or direction-changing characters.</p>
           ) : null}
-          {loaded ? (
+          {loaded && content ? (
             <p className="pr-summary" data-testid={TEST_IDS.prSummary}>
-              <CodeText text={prSummarySentence(loaded.detail, loaded.content, explain)} />
+              <CodeText text={prSummarySentence(loaded.detail, content, explain)} />
             </p>
           ) : null}
         </div>
@@ -147,6 +165,11 @@ export function PRDetailScreen({
           {changedNotice}
         </div>
       ) : null}
+      {notLoaded ? (
+        <div className="warning-banner" role="status" data-testid="pr-content-not-loaded">
+          {notLoaded}
+        </div>
+      ) : null}
       {view.kind === "loading" ? (
         <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
           Loading pull request…
@@ -154,7 +177,7 @@ export function PRDetailScreen({
       ) : null}
       {view.kind === "error" ? <ProblemBanner message={view.message} /> : null}
 
-      {loaded ? (
+      {loaded && content ? (
         <div className="pr-detail-layout">
           <ReleasePanel
             detail={loaded.detail}
@@ -168,7 +191,7 @@ export function PRDetailScreen({
           <div className="pr-detail-main">
             <LoadedPRDetail
               detail={loaded.detail}
-              content={loaded.content}
+              content={content}
             />
           </div>
         </div>
@@ -182,25 +205,31 @@ function LoadedPRDetail({
   content,
 }: {
   detail: PRDetail;
-  content: PRContent | null;
+  content: MatchedContent;
 }) {
+  const { text, diff } = content;
   const decision = detail.decision;
   const inputReasons = detail.input?.reasons ?? [];
 
-  const allFindings = useMemo(() => {
-    if (!content) {
-      return [];
-    }
-    return content.runs.flatMap((run) =>
-      run.findings.map((finding) => ({ ...finding, check: run.check })),
-    );
-  }, [content]);
-
-  const parsedDiff = useMemo(
-    () => (content && content.diff.state === "ok" ? parseDiff(content.diff.text) : null),
+  const allFindings = useMemo(
+    () =>
+      [...content.runs].flatMap(([check, run]) =>
+        run.findings.map((finding) => ({ ...finding, check })),
+      ),
     [content],
   );
-  const markingsEnabled = Boolean(decision && content && content.head === decision.head_sha);
+
+  const parsedDiff = useMemo(
+    () => (diff && diff.diff.state === "ok" ? parseDiff(diff.diff.text) : null),
+    [diff],
+  );
+  let markingsWarning: string | null = null;
+  if (decision && diff && diff.head !== decision.head_sha) {
+    markingsWarning = "This diff is for a different commit, so findings aren't marked on lines.";
+  } else if (decision && diff && diff.base !== decision.base_sha) {
+    markingsWarning = "This diff is against a different base, so findings aren't marked on lines.";
+  }
+  const markingsEnabled = Boolean(decision && diff && !markingsWarning);
   const placement = useMemo(
     () => (parsedDiff && markingsEnabled ? placeFindings(parsedDiff, allFindings) : []),
     [parsedDiff, markingsEnabled, allFindings],
@@ -260,11 +289,6 @@ function LoadedPRDetail({
       </ul>
     );
   };
-  const markingsWarning =
-    decision && content && content.head !== decision.head_sha
-      ? "This diff is for a different commit, so findings aren't marked on lines."
-      : null;
-
   const heldVerdicts = decision
     ? decision.verdicts.filter((verdict) => verdict.kind !== "pass")
     : [];
@@ -287,7 +311,7 @@ function LoadedPRDetail({
             <p className="status-text">No check objected.</p>
           ) : (
             heldVerdicts.map((verdict) => {
-              const runContent = content?.runs.find((item) => item.check === verdict.check);
+              const runContent = content.runs.get(verdict.check);
               const checkFindings = findingsOf(verdict.check);
               const checkWord =
                 verdict.kind === "deny"
@@ -304,7 +328,10 @@ function LoadedPRDetail({
                   </div>
                   {checkFindings ?? (
                     <p className="status-text">
-                      {checkWord} No findings were recorded for this check.
+                      {checkWord}{" "}
+                      {content.missingRuns.has(verdict.check)
+                        ? "Its findings aren't loaded. Use Refresh."
+                        : "No findings were recorded for this check."}
                     </p>
                   )}
                   {runContent?.findings_truncated ? (
@@ -324,20 +351,22 @@ function LoadedPRDetail({
           Author&#x27;s description
         </h3>
         <Details summary="Author's description (untrusted)">
-          {content ? (
+          {text ? (
             <>
-              {textHasHiddenCharacters(content.body) ? (
+              {textHasHiddenCharacters(text.body) ? (
                 <p className="warning-banner" role="status">
                   The description has hidden or direction-changing characters.
                 </p>
               ) : null}
-              {content.title_truncated ? <p className="hint">Title was truncated for display.</p> : null}
-              <TextBlock text={content.body} label="Body" />
-              {content.body_truncated ? <p className="hint">Body was truncated for display.</p> : null}
+              {text.title_truncated ? <p className="hint">Title was truncated for display.</p> : null}
+              <TextBlock text={text.body} label="Body" />
+              {text.body_truncated ? <p className="hint">Body was truncated for display.</p> : null}
             </>
           ) : (
             <div className="empty-state" data-testid={TEST_IDS.emptyState}>
-              No recorded input for this pull request.
+              {content.inputLoaded
+                ? "No recorded input for this pull request."
+                : "The description isn't loaded. Use Refresh."}
             </div>
           )}
         </Details>
@@ -345,15 +374,15 @@ function LoadedPRDetail({
 
       <section className="detail-section" aria-labelledby="pr-diff-title">
         <h3 id="pr-diff-title">Diff</h3>
-        {content ? (
+        {diff ? (
           <>
             <p className="hint">
-              Commit <span className="mono">{shortSha(content.head)}</span>
+              Commit <span className="mono">{shortSha(diff.head)}</span>
             </p>
-            <DiffStateMessage state={content.diff.state} />
-            {content.diff.state === "ok" ? (
+            <DiffStateMessage state={diff.diff.state} />
+            {diff.diff.state === "ok" ? (
               <DiffView
-                text={content.diff.text}
+                text={diff.diff.text}
                 findings={allFindings}
                 markingsEnabled={markingsEnabled}
                 markingsWarning={markingsWarning}
@@ -361,12 +390,16 @@ function LoadedPRDetail({
                 onShowAll={() => setShowAll(true)}
               />
             ) : null}
-            {content.diff.truncated ? (
+            {diff.diff.truncated ? (
               <p className="hint">The diff was truncated for display at the gate&apos;s 1 MiB cap.</p>
             ) : null}
           </>
         ) : (
-          <p className="status-text">No recorded input for this pull request.</p>
+          <p className="status-text">
+            {content.inputLoaded
+              ? "No recorded input for this pull request."
+              : "The diff isn't loaded. Use Refresh."}
+          </p>
         )}
       </section>
 
@@ -388,6 +421,9 @@ function LoadedPRDetail({
                   <StatusBadge status={verdict.kind} />
                 </div>
                 {findingsOf(verdict.check)}
+                {content.missingRuns.has(verdict.check) ? (
+                  <p className="hint">Its findings aren&apos;t loaded. Use Refresh.</p>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -508,12 +544,12 @@ function LoadedPRDetail({
           ) : null}
         </div>
 
-        {content ? (
+        {diff ? (
           <FieldList
             fields={[
-              { label: "Shown input hash", value: content.input_hash, mono: true },
-              { label: "Shown commit", value: content.head, mono: true },
-              { label: "Shown base", value: content.base, mono: true },
+              { label: "Shown input hash", value: diff.input_hash, mono: true },
+              { label: "Shown commit", value: diff.head, mono: true },
+              { label: "Shown base", value: diff.base, mono: true },
             ]}
           />
         ) : null}
@@ -593,7 +629,7 @@ function LoadedPRDetail({
               ) : (
                 decision.verdicts.map((verdict) => {
                   const run = verdict.run;
-                  const runContent = content?.runs.find((item) => item.check === verdict.check);
+                  const runContent = content.runs.get(verdict.check);
                   return (
                     <article className="check-card" key={verdict.check}>
                       <div className="check-card-heading">
@@ -659,24 +695,30 @@ function LoadedPRDetail({
                             <p className="hint">Raw output was truncated for display at 64 KiB.</p>
                           ) : null}
                         </div>
+                      ) : content.missingRuns.has(verdict.check) ? (
+                        <p className="hint">
+                          This run&apos;s findings and output aren&apos;t loaded. Use Refresh.
+                        </p>
                       ) : null}
                     </article>
                   );
                 })
               )}
-              {content?.runs
-                .filter((item) => !decision.verdicts.some((verdict) => verdict.check === item.check))
-                .map((item) => (
-                  <article className="check-card" key={`extra-${item.check}`}>
-                    <div className="check-card-heading">
-                      <h4>{item.check}</h4>
-                    </div>
-                    <details className="raw-output">
-                      <summary>Raw output</summary>
-                      <pre className="text-block">{item.output}</pre>
-                    </details>
-                  </article>
-                ))}
+              {content.otherRuns.map((item) => (
+                <article className="check-card" key={`extra-${item.check}`}>
+                  <div className="check-card-heading">
+                    <h4>{item.check}</h4>
+                  </div>
+                  <p className="hint">
+                    This decision has no verdict from this check. The output may be from another
+                    decision.
+                  </p>
+                  <details className="raw-output">
+                    <summary>Raw output</summary>
+                    <pre className="text-block">{item.output}</pre>
+                  </details>
+                </article>
+              ))}
             </>
           ) : (
             <p className="status-text">No decision yet.</p>
@@ -702,6 +744,11 @@ function contentKey(detail: PRDetail): string {
   });
 }
 
+/** The key to keep for content just read; null when it isn't what getPR names. */
+function contentKeyFor(detail: PRDetail, content: PRContent | null): string | null {
+  return contentIsComplete(matchContent(detail, content)) ? contentKey(detail) : null;
+}
+
 export interface PRDetailPageProps {
   client: ApiClient;
   owner: string;
@@ -720,15 +767,16 @@ export function PRDetailPage({
   navigate,
 }: PRDetailPageProps) {
   const [view, setView] = useState<PRDetailView>({ kind: "loading" });
+  const liveClient = useMemo(() => client.withTimeout(LIVE_REQUEST_TIMEOUT_MS), [client]);
   const { names, refreshNames } = usePeopleNames(client);
   const [releaseBusy, setReleaseBusy] = useState(false);
   const [releaseError, setReleaseError] = useState<string | null>(null);
-  const [changedNotice, setChangedNotice] = useState<string | null>(null);
+  const [changed, setChanged] = useState(false);
   const viewRef = useRef<PRDetailView>(view);
   // Every load takes a number and only the newest may change the page.
   const seqRef = useRef(0);
   const missedRef = useRef(false);
-  /** The recorded input the content on screen was read for; null to reread it. */
+  /** What the content was read for; null when it doesn't match, to reread it. */
   const contentKeyRef = useRef<string | null>(null);
   const quietRef = useRef<() => Promise<void>>(async () => undefined);
 
@@ -743,7 +791,7 @@ export function PRDetailPage({
     missedRef.current = false;
     refreshNames();
     show({ kind: "loading" });
-    setChangedNotice(null);
+    setChanged(false);
     setReleaseError(null);
     try {
       const [result, explain] = await Promise.all([
@@ -753,8 +801,11 @@ export function PRDetailPage({
       if (seq !== seqRef.current) {
         return false;
       }
-      // An event during the load may be newer than the content just read.
-      contentKeyRef.current = missedRef.current ? null : contentKey(result.detail);
+      // An event during the load may be newer than the content just read, and
+      // the content may have been read before what getPR names was recorded.
+      contentKeyRef.current = missedRef.current
+        ? null
+        : contentKeyFor(result.detail, result.content);
       show({
         kind: "loaded",
         detail: result.detail,
@@ -795,20 +846,21 @@ export function PRDetailPage({
     refreshNames();
     try {
       const [detail, explain] = await Promise.all([
-        loadPRDetail(client, { owner, repo, number }),
-        loadExplain(client, { owner, repo, number }).catch(() => null),
+        loadPRDetail(liveClient, { owner, repo, number }),
+        loadExplain(liveClient, { owner, repo, number }).catch(() => null),
       ]);
       let content = previous.content;
       let nextKey = contentKeyRef.current;
       if (nextKey !== contentKey(detail)) {
         try {
-          content = await loadPRContent(client, { owner, repo, number });
-          nextKey = contentKey(detail);
+          content = await loadPRContent(liveClient, { owner, repo, number });
+          nextKey = contentKeyFor(detail, content);
         } catch (error) {
           if (error instanceof FlowError && error.status === 401) {
             throw error;
           }
-          // Keep the old content and its key, so the next refetch tries again.
+          // Keep the old key, so the next refetch tries again. The page shows
+          // only the parts of the old content that match the new detail.
         }
       }
       if (seq !== seqRef.current) {
@@ -820,10 +872,8 @@ export function PRDetailPage({
       if (previousDecision !== nextDecision) {
         setReleaseError(null);
       }
-      if (previousDecision && nextDecision && previousDecision !== nextDecision && detail.decision) {
-        setChangedNotice(
-          `This pull request changed while you were reading. You're now looking at commit ${shortSha(detail.decision.head_sha)}.`,
-        );
+      if (previousDecision && nextDecision && previousDecision !== nextDecision) {
+        setChanged(true);
       }
       show({ kind: "loaded", detail, content, explain });
     } catch (error) {
@@ -884,7 +934,7 @@ export function PRDetailPage({
       view={view.kind === "loaded" ? { ...view, names } : view}
       releaseBusy={releaseBusy}
       releaseError={releaseError}
-      changedNotice={changedNotice}
+      changed={changed}
       onStartRelease={() => void onStartRelease()}
       onRefresh={() => void load()}
       liveSlot={<LiveStatus status={liveStatus} />}

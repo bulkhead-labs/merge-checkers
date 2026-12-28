@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApiClient, PRSummary } from "../api/client";
 import { FlowError, gateErrorMessage, loadPolicy, type PRsPageResult } from "../auth/flows";
 import { policyKinds, type PolicyKinds } from "./prwords";
-import { useEvents, type LiveFeedStatus } from "./useEvents";
+import { LIVE_REQUEST_TIMEOUT_MS, useEvents, type LiveFeedStatus } from "./useEvents";
 
 /** How many already loaded pages a live refetch reloads. */
 export const LIVE_PAGES_MAX = 4;
@@ -55,13 +55,14 @@ export function usePRList({ client, loadPage, loadPages, onUnauthorized }: PRLis
   const quietRef = useRef<() => Promise<void>>(async () => undefined);
 
   // A failed policy load (undefined) keeps the kinds already known.
-  const readPolicy = useCallback(async () => {
+  const readPolicy = useCallback(async (from: ApiClient) => {
     try {
-      return await loadPolicy(client);
+      return await loadPolicy(from);
     } catch {
       return undefined;
     }
-  }, [client]);
+  }, []);
+  const liveClient = useMemo(() => client.withTimeout(LIVE_REQUEST_TIMEOUT_MS), [client]);
 
   const settle = useCallback(() => {
     busyRef.current = false;
@@ -80,7 +81,7 @@ export function usePRList({ client, loadPage, loadPages, onUnauthorized }: PRLis
     setLoadingMore(false);
     setError(null);
     try {
-      const [page, view] = await Promise.all([loadPage(client), readPolicy()]);
+      const [page, view] = await Promise.all([loadPage(client), readPolicy(client)]);
       if (seq !== seqRef.current) {
         return;
       }
@@ -118,7 +119,7 @@ export function usePRList({ client, loadPage, loadPages, onUnauthorized }: PRLis
     const seq = ++seqRef.current;
     const pages = Math.min(pagesRef.current, LIVE_PAGES_MAX);
     try {
-      const [page, view] = await Promise.all([loadPages(client, pages), readPolicy()]);
+      const [page, view] = await Promise.all([loadPages(liveClient, pages), readPolicy(liveClient)]);
       if (seq !== seqRef.current) {
         // A Refresh or Load more started meanwhile: refetch after it.
         await quietRef.current();

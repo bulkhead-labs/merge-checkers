@@ -335,6 +335,37 @@ describe("S-258-3 PR page order, copy and objections", () => {
     expect(html).toContain("Not marked on this diff");
   });
 
+  it("shows a warning and no markers when the diff is against a different base", () => {
+    const html = renderToStaticMarkup(
+      <PRDetailScreen
+        view={{
+          kind: "loaded",
+          detail: detail(),
+          content: content({ base: "9".repeat(40) }),
+          explain: explain(),
+        }}
+      />,
+    );
+    expect(html).not.toContain('id="finding-0"');
+    expect(html).toContain("This diff is against a different base, so findings aren&#x27;t marked on lines.");
+  });
+
+  it("says no findings were recorded only for a run that was loaded without any", () => {
+    const render = (runs: PRContent["runs"]) =>
+      renderToStaticMarkup(
+        <PRDetailScreen
+          view={{ kind: "loaded", detail: detail(), content: content({ runs }), explain: explain() }}
+        />,
+      );
+    const empty = render(content().runs.map((run) => ({ ...run, findings: [] })));
+    expect(empty).toContain("No findings were recorded for this check.");
+    expect(empty).not.toContain("loaded. Use Refresh.");
+    const partial = render([content().runs[0]!]);
+    expect(partial).not.toContain("No findings were recorded for this check.");
+    expect(partial).toContain("Its findings aren&#x27;t loaded. Use Refresh.");
+    expect(partial).toContain("path matches protected path");
+  });
+
   it("says when a finding has no line in the diff shown", () => {
     const html = renderToStaticMarkup(
       <PRDetailScreen
@@ -433,7 +464,7 @@ describe("S-258-3 what the page says about findings and ids", () => {
 
   it("shows the findings of a check that passed next to it", () => {
     const passing = decision({
-      verdicts: [{ ...decision().verdicts[1]!, kind: "pass" }],
+      verdicts: [decision().verdicts[0]!, { ...decision().verdicts[1]!, kind: "pass" }],
     });
     const html = mainView(render({}, { decision: passing }));
     const section = html.slice(html.indexOf('data-testid="pr-passing-checks"'));
@@ -776,9 +807,17 @@ describe("S-258-10 hostile PR page text stays text", () => {
       expect(html).not.toContain(`data-testid="${TEST_IDS.prDiff}"`);
     }
     const missing = renderToStaticMarkup(
-      <PRDetailScreen view={{ kind: "loaded", detail: detail(), content: null }} />,
+      <PRDetailScreen
+        view={{ kind: "loaded", detail: detail({ input: null, decision: null }), content: null }}
+      />,
     );
     expect(missing).toContain("No recorded input for this pull request.");
+    // getPR names an input, so a missing content read is not "no input".
+    const notLoaded = renderToStaticMarkup(
+      <PRDetailScreen view={{ kind: "loaded", detail: detail(), content: null }} />,
+    );
+    expect(notLoaded).not.toContain("No recorded input for this pull request.");
+    expect(notLoaded).toContain("The diff isn&#x27;t loaded. Use Refresh.");
   });
 
   it("renders loading and escaped error states", () => {

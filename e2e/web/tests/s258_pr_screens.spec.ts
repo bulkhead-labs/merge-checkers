@@ -287,6 +287,13 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
         runs: unknown[];
       };
       const decision = detail.decision;
+      const ruleRunId = (
+        decision.verdicts.find((verdict) => verdict.check === "ci-workflow-edits")?.run as
+          | { run_id: string }
+          | null
+          | undefined
+      )?.run_id;
+      expect(ruleRunId).toBeTruthy();
       decision.verdicts.push({
         check: "first-check",
         kind: "deny",
@@ -323,7 +330,8 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       content.runs = [
         {
           check: "ci-workflow-edits",
-          run_id: "r".repeat(64),
+          // Findings count only for the run behind the decision's verdict.
+          run_id: ruleRunId!,
           output: "{}",
           truncated: false,
           findings: [
@@ -343,7 +351,7 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
         },
         {
           check: "first-check",
-          run_id: "s".repeat(64),
+          run_id: "a".repeat(64),
           output: "{}",
           truncated: false,
           findings: [

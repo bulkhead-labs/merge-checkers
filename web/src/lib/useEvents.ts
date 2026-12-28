@@ -2,6 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import type { ApiClient } from "../api/client";
 import { loadEventHead } from "../auth/flows";
 
+/**
+ * How long one request of a live refetch may take. Refetches run one at a
+ * time, so one that never answers would stop live updates for good. Pages use
+ * it through client.withTimeout for live refetches only, never for signing.
+ */
+export const LIVE_REQUEST_TIMEOUT_MS = 60_000;
+
 export type LiveFeedStatus = "connecting" | "live" | "off" | "unhealthy";
 
 export interface EventSourceLike {

@@ -177,6 +177,17 @@ stays browser-free.
 - Why it's held has one card per check that didn't pass, tagged Rule check or
   AI check, with each finding's path, message and place in the diff. Passing
   checks lists their findings the same way.
+- The decision (`getPR`) and the content (`getPRContent`: title, description,
+  diff, findings and output) are separate reads, so either can be older.
+  `lib/prcontent.ts` decides what the page may show together. A run's findings
+  and output show only under the verdict with the same run id. The title and
+  description show only when the input hash is the one `getPR` names; the diff
+  also when it is for the decision's exact head and base.
+- Anything that doesn't match is left out, and the page says it isn't loaded,
+  for example "The latest findings aren't loaded. Use Refresh." "No
+  findings were recorded" and "No recorded input" mean the gate recorded none.
+- Output of a check that has no verdict in the decision is only in Technical
+  details, with a note that it may be from another decision.
 - A finding about a line links to it as "Line 12"; one about the whole file
   (line 0) links to the file's header as "Whole file". When there is no marker
   to link to, the card says why: not in the diff shown, past the lines shown,
@@ -201,7 +212,7 @@ stays browser-free.
 - The hint never locks signing; the server decides. Someone who can't sign can
   still open a request for someone else, except when the authors are unknown.
 - A released PR says who released it by login, using the summary only when it
-  is for the decision shown, or "Released with a key." It adds "GitHub hasn't
+  is for the decision shown and describes a release, or "Released with a key." It adds "GitHub hasn't
   been updated yet." until the check run is settled as a success.
 - From 1100 px it is a sticky second column. Below that it is a bar fixed to
   the bottom, at most 40vh, with padding so it never covers content or focus.
@@ -223,7 +234,7 @@ stays browser-free.
   the lines are shown without numbers and the page says findings can't be
   marked.
 - Findings aren't marked, and the page says why, when the recorded content is
-  for another commit than the decision.
+  for another commit or base than the decision.
 - The first 2,000 lines show, or as many as needed to reach a marked line up to
   10,000, with a notice above and below and Show all.
 - Lines with hidden or direction-changing characters are counted and marked,
@@ -567,15 +578,20 @@ hook, `lib/useEvents.ts`, over the existing event stream.
   and shows the unhealthy warning. `LiveStatus` says "Live updates are off. Use
   Refresh." when it is off, and Refresh always works.
 - **Quiet:** a live refetch never shows a loading state, and a failed one keeps
-  the old data.
+  the old data. A request of a live refetch without a full answer after 60 s
+  counts as failed, so it can't hold up later ones. Signing and other actions
+  have no such limit.
 - **Overlaps:** only the newest request may change a page. An event that
   arrives during a load, or during Load more, causes a refetch after it.
 - **Lists** reload the pages already shown, up to 4; Load more brings back the
   rest.
 - **PR page:** the content (up to 1 MiB of diff) is reread only when the input,
-  decision or verdicts changed since it was last read, and again after a failed
-  read. When the decision moves, the page says "This pull request changed while
-  you were reading. You're now looking at commit abc1234."
+  decision or verdicts changed since it was last read. After a failed read, or
+  one that doesn't match the decision, the next refetch reads it again; the page
+  never retries by itself. When the decision moves, the page says "This pull
+  request changed while you were reading. You're now looking at commit abc1234."
+  Until that commit's diff and findings are on the page it says "The decision
+  shown is for commit abc1234." instead.
 
 Signing pages have a refresh gate, which is security-critical:
 
@@ -600,8 +616,9 @@ What a failed signature says:
 | No answer or 5xx after the prompt | "We couldn't confirm that your signature arrived.", then a reload; it never retries by itself |
 
 After a reload the message adds "The latest state is shown." only if the reload
-worked, and otherwise "We couldn't load the latest state. Use Refresh before you
-try again."
+worked, and "We couldn't load the latest state. Use Refresh before you try
+again." if it didn't. If the reload found something else to sign, the message
+adds neither, because the page says the request changed.
 
 When a page can't load:
 

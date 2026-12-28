@@ -14,6 +14,7 @@ import {
   loadReleaseRequest,
   signingFailure,
   withReloadResult,
+  type ReloadResult,
   type StorageLike,
 } from "../auth/flows";
 import type { WebAuthnClient } from "../auth/webauthn";
@@ -28,7 +29,7 @@ import { TEST_IDS } from "../testids";
 import { checkContextFor } from "../lib/checkname";
 import { personName, viewerReasonText } from "../lib/prwords";
 import { sameSigning } from "../lib/signing";
-import { createRefreshGate, useEvents } from "../lib/useEvents";
+import { createRefreshGate, LIVE_REQUEST_TIMEOUT_MS, useEvents } from "../lib/useEvents";
 import { usePeopleNames } from "../lib/usePeopleNames";
 import { formatTimestamp } from "./Keys";
 import { prDetailPath } from "./Holds";
@@ -412,6 +413,7 @@ export function ReleaseRequestPage({
   onUnauthorized,
 }: ReleaseRequestPageProps) {
   const [view, setView] = useState<ReleaseRequestView>({ kind: "loading" });
+  const liveClient = useMemo(() => client.withTimeout(LIVE_REQUEST_TIMEOUT_MS), [client]);
   const { names, refreshNames } = usePeopleNames(client);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -488,7 +490,7 @@ export function ReleaseRequestPage({
     }
     refreshNames();
     try {
-      const next = await loadReleaseRequest(requestId, { client });
+      const next = await loadReleaseRequest(requestId, { client: liveClient });
       if (!gate.isCurrent(token)) {
         return;
       }
@@ -528,22 +530,22 @@ export function ReleaseRequestPage({
     onRefresh: () => gate.refresh(),
   });
 
-  /** Reloads after a failed signature; true only when the latest state is on screen. */
+  /** Reloads after a failed signature and says what is on screen now. */
   const reloadAfterFailure = useCallback(
-    async (current: ReleaseRequest): Promise<boolean> => {
+    async (current: ReleaseRequest): Promise<ReloadResult> => {
       try {
         const fresh = await loadReleaseRequest(requestId, { client });
         if (!sameSigning(current, fresh)) {
           setChanged(true);
-          return false;
+          return "changed";
         }
         applyLoaded(fresh);
-        return true;
+        return "shown";
       } catch (reloadErr) {
         if (reloadErr instanceof FlowError && reloadErr.status === 401) {
           onUnauthorized();
         }
-        return false;
+        return "failed";
       }
     },
     [client, requestId, onUnauthorized, applyLoaded],

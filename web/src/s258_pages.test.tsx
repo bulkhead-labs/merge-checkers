@@ -7,6 +7,7 @@ import { byTestId, buttonNamed, click, findAll, miniWindow } from "./testing/min
 import { FakeGate, PERSON_ID, type PendingRequest } from "./testing/gate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PRContent, PRDetail, PRSummary, Proposal, ReleaseRequest } from "./api/client";
+import { LIVE_REQUEST_TIMEOUT_MS } from "./lib/useEvents";
 import { TEST_IDS } from "./testids";
 
 let gate: FakeGate;
@@ -359,6 +360,27 @@ describe.each(SIGNING_PAGES)("S-258-6 $name never swaps what is being signed", (
     expect(byTestId(gate.page, page.changed)).not.toBeNull();
     expect(signDisabled()).toBe(true);
     expect(gate.text).not.toContain("The latest state is shown.");
+    // It did load: the page says what changed instead.
+    expect(gate.text).not.toContain("We couldn't load the latest state.");
+  });
+
+  it("gives up on a live refetch that never answers, but never on a signature", async () => {
+    await openLoaded();
+    await event(page.event);
+    await gate.act(() => void vi.advanceTimersByTime(LIVE_REQUEST_TIMEOUT_MS));
+    expect(gate.waiting(path("a"))).toHaveLength(0);
+    showsUnchanged("a");
+    await event(page.event);
+    await gate.request(path("a")).json(record("a", ONE_OF_TWO));
+    expect(gate.text).toContain("1 / 2 people approved");
+
+    await clickId(page.sign);
+    await gate.prompts[0]!.touchKey();
+    await gate.act(() => void vi.advanceTimersByTime(10 * LIVE_REQUEST_TIMEOUT_MS));
+    const twoOfTwo = { quorum: { required_people: 2, approved_people: 2, satisfied: true } };
+    await gate.request(`${path("a")}/approve`, "POST").json(record("a", twoOfTwo));
+    expect(gate.text).toContain("2 / 2 people approved");
+    expect(byTestId(gate.page, TEST_IDS.errorBanner)).toBeNull();
   });
 
   it("refetches after a load that an event overlapped", async () => {
@@ -561,12 +583,18 @@ describe("S-258-2 the pull request page shows only the pull request in the URL",
     await answer(1, "Old title");
     await refetch(1, "9");
     await gate.request(`${api(1)}/content`).drop();
-    expect(gate.text).toContain("Old title");
-    expect(gate.text).toContain("You're now looking at commit 9999999.");
+    // The old title belongs to the old input, and nothing of the new commit is here yet.
+    expect(gate.text).not.toContain("Old title");
+    expect(gate.text).toContain("Pull request #1");
+    expect(gate.text).not.toContain("You're now looking at");
+    expect(gate.text).toContain("The decision shown is for commit 9999999.");
+    expect(gate.text).toContain("The latest title, description and diff aren't loaded. Use Refresh.");
 
     await refetch(1, "9");
     await gate.request(`${api(1)}/content`).json(prContent(1, "New title", "9"));
     expect(gate.text).toContain("New title");
+    expect(gate.text).toContain("You're now looking at commit 9999999.");
+    expect(gate.text).not.toContain("aren't loaded");
 
     // Nothing changed since, so the content (up to 1 MiB) is not read again.
     await refetch(1, "9");
@@ -599,6 +627,285 @@ describe("S-258-2 the pull request page shows only the pull request in the URL",
     }
     expect(gate.text).toContain("Can't reach the gate.");
     expect(gate.text).not.toContain("the state was refreshed");
+  });
+});
+
+/** Adds first-check's verdict, and the run behind it, to a decision. */
+function withVerdict(detail: PRDetail, runId: string, kind = "deny"): PRDetail {
+  detail.decision!.verdicts = [
+    {
+      check: "first-check",
+      kind,
+      at: 1,
+      seq: 3,
+      run: {
+        run_id: runId,
+        attempts: 1,
+        outcome: kind,
+        error: "",
+        provider: "p",
+        model: "m",
+        output_digest: "o".repeat(64),
+        cost_micros: 1,
+        tokens_in: 1,
+        tokens_out: 1,
+        latency_ms: 1,
+      },
+    },
+  ] as NonNullable<PRDetail["decision"]>["verdicts"];
+  return detail;
+}
+
+/** Content whose diff adds a line that only this commit has, and one finding on it. */
+function withRun(content: PRContent, runId: string, message: string): PRContent {
+  const text = [
+    "diff --git a/a.txt b/a.txt",
+    "--- a/a.txt",
+    "+++ b/a.txt",
+    "@@ -1 +1,2 @@",
+    " one",
+    `+added by ${content.title}`,
+    "",
+  ].join("\n");
+  return {
+    ...content,
+    diff: { state: "ok", text, truncated: false },
+    runs: [
+      {
+        check: "first-check",
+        run_id: runId,
+        output: `output of ${runId}`,
+        truncated: false,
+        findings: [
+          {
+            check: "first-check",
+            kind: "model",
+            side: "",
+            status: "",
+            path: "a.txt",
+            normalized: "",
+            protected: "",
+            line: 2,
+            message,
+          },
+        ],
+        findings_truncated: false,
+      },
+    ],
+  };
+}
+
+describe("S-258-3 evidence is only shown for the decision it belongs to", () => {
+  const api = "/prs/acme/app/1";
+  const NONE_RECORDED = "No findings were recorded for this check.";
+  const FOUND = "first-check found 1 problem.";
+  const oldDetail = () => withVerdict(prDetail(1), "run-old");
+  const newDetail = () => withVerdict(prDetail(1, "9"), "run-new");
+  const oldContent = () => withRun(prContent(1, "Old title"), "run-old", "old finding");
+  const newContent = () => withRun(prContent(1, "New title", "9"), "run-new", "new finding");
+  const detailAndExplain = async (detail: PRDetail) => {
+    await gate.request(api).json(detail);
+    await gate.request(`${api}/explain`).problem(500, "internal");
+  };
+  const open = async (detail: PRDetail, content: PRContent) => {
+    await gate.open(api);
+    await detailAndExplain(detail);
+    await gate.request(`${api}/content`).json(content);
+  };
+  const refetch = async (detail: PRDetail) => {
+    await event("decision.recorded");
+    await detailAndExplain(detail);
+  };
+  const contentReads = () => gate.waiting(`${api}/content`);
+  const showsOnlyNew = () => {
+    expect(textOf(TEST_IDS.prSummary)).toContain(FOUND);
+    expect(textOf(TEST_IDS.prHeldReasons)).toContain("new finding");
+    expect(gate.text).toContain("added by New title");
+    expect(gate.text).not.toContain("old finding");
+    expect(gate.text).not.toContain("Old title");
+    expect(gate.text).not.toContain("aren't loaded");
+  };
+
+  it.each(["problem", "drop"] as const)(
+    "shows nothing of the old commit after a new push when the content read fails (%s)",
+    async (failure) => {
+      await open(oldDetail(), oldContent());
+      expect(textOf(TEST_IDS.prHeldReasons)).toContain("old finding");
+      expect(textOf(TEST_IDS.prSummary)).toContain(FOUND);
+
+      await refetch(newDetail());
+      const read = gate.request(`${api}/content`);
+      await (failure === "drop" ? read.drop() : read.problem(500, "internal"));
+      expect(gate.text).not.toContain("old finding");
+      expect(gate.text).not.toContain("Old title");
+      expect(gate.text).not.toContain("output of run-old");
+      expect(textOf(TEST_IDS.prSummary)).not.toContain("found");
+      expect(gate.text).not.toContain(NONE_RECORDED);
+      expect(gate.text).not.toContain("No recorded input");
+      expect(gate.text).not.toContain("You're now looking at");
+      expect(gate.text).toContain("The decision shown is for commit 9999999.");
+      expect(gate.text).toContain(
+        "The latest findings, title, description and diff aren't loaded. Use Refresh.",
+      );
+      expect(textOf(TEST_IDS.prHeldReasons)).toContain("Its findings aren't loaded. Use Refresh.");
+      // It waits for the next event instead of retrying by itself.
+      await gate.act(() => void vi.advanceTimersByTime(30_000));
+      expect(contentReads()).toHaveLength(0);
+
+      await refetch(newDetail());
+      await gate.request(`${api}/content`).json(newContent());
+      showsOnlyNew();
+      expect(gate.text).toContain("You're now looking at commit 9999999.");
+    },
+  );
+
+  it("says findings aren't loaded, not that none exist, when a check objects and the read fails", async () => {
+    const waiting = prDetail(1);
+    Object.assign(waiting.decision!, { status: "deciding", recorded_seq: null, passes: null });
+    await open(waiting, { ...oldContent(), runs: [] });
+    await refetch(oldDetail());
+    await gate.request(`${api}/content`).problem(500, "internal");
+    expect(textOf(TEST_IDS.prHeldReasons)).toContain(
+      "This check objected. Its findings aren't loaded. Use Refresh.",
+    );
+    expect(gate.text).not.toContain(NONE_RECORDED);
+    expect(gate.text).toContain("The latest findings aren't loaded. Use Refresh.");
+    // The commit is the same, so its title and diff are still right.
+    expect(gate.text).toContain("Old title");
+    expect(gate.text).toContain("added by Old title");
+
+    await refetch(oldDetail());
+    await gate.request(`${api}/content`).json(oldContent());
+    expect(textOf(TEST_IDS.prHeldReasons)).toContain("old finding");
+    expect(gate.text).not.toContain("aren't loaded");
+  });
+
+  it("rereads content that a first load read before the run was recorded", async () => {
+    await open(oldDetail(), { ...oldContent(), runs: [] });
+    expect(textOf(TEST_IDS.prHeldReasons)).toContain("Its findings aren't loaded. Use Refresh.");
+    expect(gate.text).not.toContain(NONE_RECORDED);
+    expect(contentReads()).toHaveLength(0);
+
+    await refetch(oldDetail());
+    await gate.request(`${api}/content`).json(oldContent());
+    expect(textOf(TEST_IDS.prHeldReasons)).toContain("old finding");
+    expect(gate.text).not.toContain("aren't loaded");
+    await refetch(oldDetail());
+    expect(contentReads()).toHaveLength(0);
+  });
+
+  it("does the same when the first load's content is for the commit before", async () => {
+    await open(newDetail(), oldContent());
+    expect(gate.text).not.toContain("old finding");
+    expect(gate.text).not.toContain("Old title");
+    expect(gate.text).not.toContain(NONE_RECORDED);
+    expect(gate.text).toContain("The latest findings, title, description and diff aren't loaded.");
+    await refetch(newDetail());
+    await gate.request(`${api}/content`).json(newContent());
+    showsOnlyNew();
+  });
+
+  it("says nothing was loaded when the content was read before any input", async () => {
+    await gate.open(api);
+    await detailAndExplain(oldDetail());
+    await gate.request(`${api}/content`).problem(404, "not_found");
+    expect(gate.text).not.toContain("No recorded input");
+    expect(gate.text).toContain("The diff isn't loaded. Use Refresh.");
+    await refetch(oldDetail());
+    await gate.request(`${api}/content`).json(oldContent());
+    expect(textOf(TEST_IDS.prHeldReasons)).toContain("old finding");
+  });
+
+  it("doesn't use a newer content read either, and rereads it once per event only", async () => {
+    await open(oldDetail(), oldContent());
+    // A push lands between the two reads of a refetch, over and over.
+    await refetch(withVerdict(prDetail(1), "run-old", "grey"));
+    for (let i = 0; i < 3; i++) {
+      await gate.request(`${api}/content`).json(newContent());
+      expect(gate.text).not.toContain("new finding");
+      expect(gate.text).not.toContain("New title");
+      expect(gate.text).not.toContain(NONE_RECORDED);
+      await gate.act(() => void vi.advanceTimersByTime(30_000));
+      expect(gate.pending).toHaveLength(0);
+      await refetch(oldDetail());
+      expect(contentReads()).toHaveLength(1);
+    }
+    await contentReads()[0]!.json(oldContent());
+    expect(textOf(TEST_IDS.prHeldReasons)).toContain("old finding");
+  });
+
+  it("doesn't pass another decision's output off as this one's", async () => {
+    // A policy change decides the same commit again; its checks haven't answered.
+    const again = prDetail(1);
+    Object.assign(again.decision!, { decision_id: "8".repeat(64) });
+    await open(oldDetail(), oldContent());
+    await refetch(again);
+    await gate.request(`${api}/content`).drop();
+    expect(textOf(TEST_IDS.prSummary)).not.toContain("found");
+    expect(textOf(TEST_IDS.prHeldReasons)).not.toContain("old finding");
+    expect(textOf(TEST_IDS.prVerdicts)).toContain("The output may be from another decision.");
+
+    // The new decision's run has another id, even for the same check and commit.
+    await refetch(withVerdict(again, "run-again"));
+    await gate.request(`${api}/content`).drop();
+    expect(textOf(TEST_IDS.prHeldReasons)).toContain("Its findings aren't loaded. Use Refresh.");
+    expect(gate.text).not.toContain("You're now looking at");
+    expect(gate.text).toContain("The decision shown is for commit 1111111.");
+    expect(gate.text).not.toContain("old finding");
+    expect(gate.text).not.toContain("output of run-old");
+  });
+
+  it("says a passing check's findings aren't loaded", async () => {
+    await open(withVerdict(prDetail(1), "run-new", "pass"), oldContent());
+    expect(textOf(TEST_IDS.prPassingChecks)).toContain("Its findings aren't loaded. Use Refresh.");
+    expect(gate.text).not.toContain("old finding");
+  });
+
+  it("ignores a live answer that is older than a Refresh", async () => {
+    await open(oldDetail(), oldContent());
+    await event("decision.recorded");
+    const older = gate.request(api);
+    const olderExplain = gate.request(`${api}/explain`);
+    await clickNamed("Refresh");
+    await gate.waiting(api)[1]!.json(newDetail());
+    await gate.waiting(`${api}/explain`)[1]!.problem(500, "internal");
+    await gate.request(`${api}/content`).json(newContent());
+    await older.json(oldDetail());
+    await olderExplain.problem(500, "internal");
+    for (const read of contentReads()) {
+      await read.json(oldContent());
+    }
+    showsOnlyNew();
+  });
+
+  it("doesn't describe a hold in a released decision's panel", async () => {
+    const released = oldDetail();
+    Object.assign(released.decision!, { passes: true });
+    await gate.open(api);
+    await gate.request(api).json(released);
+    await gate.request(`${api}/content`).json(oldContent());
+    // Read just before the release was recorded.
+    await gate.request(`${api}/explain`).json({
+      decision_id: "1".repeat(64),
+      summary: "Held: the change does not pass the gate.",
+    });
+    expect(textOf(TEST_IDS.releasePanel)).toContain("Released with a key.");
+    expect(textOf(TEST_IDS.releasePanel)).not.toContain("Held:");
+  });
+
+  it("keeps updating after a refetch that never answers", async () => {
+    await open(oldDetail(), oldContent());
+    await event("decision.recorded");
+    await event("decision.recorded");
+    expect(gate.waiting(api)).toHaveLength(1);
+    await gate.act(() => void vi.advanceTimersByTime(LIVE_REQUEST_TIMEOUT_MS));
+    expect(gate.waiting(api)).toHaveLength(0);
+    expect(textOf(TEST_IDS.prHeldReasons)).toContain("old finding");
+    // The event that waited behind it refetches.
+    await gate.act(() => void vi.advanceTimersByTime(300));
+    await detailAndExplain(newDetail());
+    await gate.request(`${api}/content`).json(newContent());
+    showsOnlyNew();
   });
 });
 
@@ -644,6 +951,19 @@ describe.each([
     await gate.request(url("c2")).json(page([2, 1], null));
     await policy();
     expect(shown()).toEqual(["Title 4", "Title 3", "Title 2", "Title 1"]);
+  });
+
+  it("keeps updating after a refetch that never answers", async () => {
+    await gate.open(path);
+    await gate.request(url()).json(page([1], null));
+    await policy();
+    await event("decision.recorded");
+    await gate.act(() => void vi.advanceTimersByTime(LIVE_REQUEST_TIMEOUT_MS));
+    expect(gate.pending).toHaveLength(0);
+    await event("decision.recorded");
+    await gate.request(url()).json(page([2], null));
+    await policy();
+    expect(shown()).toEqual(["Title 2"]);
   });
 
   it("clears a load error once a live refetch works", async () => {

@@ -329,8 +329,14 @@ export const LATEST_STATE_SHOWN = "The latest state is shown.";
 export const LATEST_STATE_NOT_LOADED =
   "We couldn't load the latest state. Use Refresh before you try again.";
 
-export function withReloadResult(message: string, reloaded: boolean): string {
-  return `${message} ${reloaded ? LATEST_STATE_SHOWN : LATEST_STATE_NOT_LOADED}`;
+/** "changed": the reload worked but signs something else, which the page says itself. */
+export type ReloadResult = "shown" | "changed" | "failed";
+
+export function withReloadResult(message: string, reloaded: ReloadResult): string {
+  if (reloaded === "changed") {
+    return message;
+  }
+  return `${message} ${reloaded === "shown" ? LATEST_STATE_SHOWN : LATEST_STATE_NOT_LOADED}`;
 }
 
 /**

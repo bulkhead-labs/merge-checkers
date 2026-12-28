@@ -114,6 +114,11 @@ export class FakeGate {
           ),
         drop: () => settle(() => reject(new TypeError("failed to fetch"))),
       };
+      // Like a browser, a request that its caller gives up on fails.
+      init?.signal?.addEventListener("abort", () => {
+        this.pending = this.pending.filter((request) => request !== entry);
+        reject(init.signal!.reason);
+      });
       this.pending.push(entry);
     });
   };

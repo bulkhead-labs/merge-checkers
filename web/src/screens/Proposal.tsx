@@ -20,6 +20,7 @@ import {
   loadProposalPolicy,
   signingFailure,
   withReloadResult,
+  type ReloadResult,
   type StorageLike,
 } from "../auth/flows";
 import type { WebAuthnClient } from "../auth/webauthn";
@@ -36,7 +37,7 @@ import { matchStarterChange } from "../policy/setup";
 import { personName } from "../lib/prwords";
 import { sameSigning } from "../lib/signing";
 import { textHasHiddenCharacters } from "../lib/text";
-import { createRefreshGate, useEvents } from "../lib/useEvents";
+import { createRefreshGate, LIVE_REQUEST_TIMEOUT_MS, useEvents } from "../lib/useEvents";
 import { usePeopleNames } from "../lib/usePeopleNames";
 import { TEST_IDS } from "../testids";
 import { formatTimestamp } from "./Keys";
@@ -1213,6 +1214,7 @@ export function ProposalPage({
   const [signed, setSigned] = useState(false);
   const [invite, setInvite] = useState<ProposalInviteState>({ kind: "idle" });
   const [policyState, setPolicyState] = useState<ProposalPolicyState>({ kind: "idle" });
+  const liveClient = useMemo(() => client.withTimeout(LIVE_REQUEST_TIMEOUT_MS), [client]);
   const { names, refreshNames } = usePeopleNames(client);
   const [changed, setChanged] = useState(false);
   const inviteSeq = useRef(0);
@@ -1349,7 +1351,7 @@ export function ProposalPage({
     }
     refreshNames();
     try {
-      const next = await loadProposal(proposalId, { client });
+      const next = await loadProposal(proposalId, { client: liveClient });
       if (!gate.isCurrent(token)) {
         return;
       }
@@ -1373,27 +1375,27 @@ export function ProposalPage({
     onRefresh: () => gate.refresh(),
   });
 
-  /** Reloads after a refused action; true only when the latest state is on screen. */
+  /** Reloads after a refused action and says what is on screen now. */
   const reloadAfterFailure = useCallback(
-    async (current: Proposal): Promise<boolean> => {
+    async (current: Proposal): Promise<ReloadResult> => {
       const seq = ++loadSeq.current;
       try {
         const fresh = await loadProposal(proposalId, { client });
         if (seq !== loadSeq.current) {
-          return false;
+          return "failed";
         }
         if (!sameSigning(current, fresh)) {
           setChanged(true);
-          return false;
+          return "changed";
         }
         applyProposal(fresh);
         await loadPolicy(fresh, seq);
-        return true;
+        return "shown";
       } catch (reloadErr) {
         if (classifyProposalApprovalFailure(reloadErr) === "unauthorized") {
           onUnauthorized();
         }
-        return false;
+        return "failed";
       }
     },
     [client, proposalId, onUnauthorized, applyProposal, loadPolicy],
