@@ -10,7 +10,7 @@ One Go binary, `mc`, runs every server role and the CLI; the UI is a React SPA b
 
 | Layer | Choice | Why |
 | --- | --- | --- |
-| Server and CLI | Go; one binary with roles `serve`, `worker`, `signer`, `egress` and optional `mirror`, and commands `mirror` (env-only optional role), `init`, `enforce`, `doctor`, `eval`, `models probe`, `mcp`, `unseal`, `secrets`, `migrate`, `backup`, `audit verify` (with `--mirror`), `token`, `demo`, `dev`, `play`; `egress`, `unseal`, `migrate` and `backup` are registered and answer "not implemented" | One static binary to ship; agents write Go well and the compiler catches what tests miss |
+| Server and CLI | Go; one binary with roles `serve`, `worker`, `signer`, `egress` and optional `mirror`, and commands `mirror` (env-only optional role), `init`, `enforce`, `doctor`, `eval`, `models probe`, `mcp`, `unseal`, `secrets`, `migrate`, `backup`, `audit verify` (with `--mirror`), `token`, `demo`, `dev`, `play`, `version`; `egress`, `unseal`, `migrate` and `backup` are registered and answer "not implemented" | One static binary to ship; agents write Go well and the compiler catches what tests miss |
 | UI | React + TypeScript (Vite), built with `make web`, embedded with `go:embed` | Talks only to the public API through a generated client |
 | Contract | OpenAPI 3.1 in `api/openapi.yaml`, written first; oapi-codegen (Go), openapi-typescript (UI) | One source of truth for UI, CLI, MCP and agents |
 | Database | Postgres; sqlc for typed queries, goose for migrations | Needed for the managed tier anyway; the queue lives in it too |

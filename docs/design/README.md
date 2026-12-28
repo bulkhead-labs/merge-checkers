@@ -43,7 +43,10 @@ Read the area you are changing, and edit only that file. Change a row here only 
 
 Status values: Planned, In progress, Done, Deviated (the area file says how).
 
-## Milestones for v0.1
+## Milestones
+
+v0.1 is the complete product running locally on the fake GitHub (M1-M3 and
+MCP); M4, M5, M7 and the Slack alerts in M6 are v0.2, run it for real.
 
 | # | Milestone | Done when | Status |
 | --- | --- | --- | --- |

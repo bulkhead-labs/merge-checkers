@@ -129,8 +129,9 @@ default.
 **Repeated tries.** Earlier findings on a PR feed later runs, runs are
 rate-limited, and a PR that goes deny, deny, then pass raises an alert.
 
-**Input a model can't read** (oversized diffs, binaries, vendored code) means
-waiting, never approved.
+**Input a model can't read** (oversized diffs, binaries) means waiting, never
+approved. Recognizing vendored code as input a model can't judge is not built
+yet.
 
 ## After a deny
 
@@ -238,10 +239,12 @@ optional (v0.4), and a change made in git still needs keys.
   the org's plan.
 - **Advisory mode** is where every install starts, and it changes nothing in
   GitHub's settings. It reviews the protections the org already has on the
-  team's protected branches (`main`, or a chain such as
-  `dev → stage → main`), which `mc init` proposes from the default branch
-  plus every branch that already has a ruleset or branch protection, and the
-  person confirms. Each hole is a finding with its fix, in doctor's format.
+  team's protected branches. Today `mc init` reviews the default branch, every
+  concrete branch named in an existing ruleset, and any `--branch` value. Not
+  built yet: proposing the team's protected branches (`main`, or a chain such
+  as `dev → stage → main`) from the default branch plus every branch that
+  already has a ruleset or classic branch protection, and asking the person to
+  confirm that list. Each hole is a finding with its fix, in doctor's format.
   The gate judges PRs and posts its check, but the check isn't required, so a
   hold warns and doesn't block. It uses no ruleset and no "Evaluate" status,
   so it works on every
@@ -336,7 +339,7 @@ brand typography and colours, and shows a Local label when opened on
 ## Alerts
 
 Every event that needs a person goes out as a signed webhook in one documented
-JSON format. Slack comes built in for v0.1; PagerDuty and email follow.
+JSON format. Slack comes in v0.2; PagerDuty and email follow.
 
 | Event | Tells the team |
 | --- | --- |
@@ -375,14 +378,16 @@ is never used to train anything without its consent.
 
 ## Roadmap, by feature
 
-- **v0.1, MVP: gate a repo, diagnose an org.** API and MCP first, with the UI
+- **v0.1: the complete product, run locally.** API and MCP first, with the UI
   and CLI on them. Own App and required check. Rules and prompts on two
   providers, weights and thresholds. Approve or deny with passkeys or keys.
-  Config in the database, changed with keys. Webhook and Slack alerts. Compose
-  deploy. The doctor report. Open-sourced at the end, after it gates Bulkhead's
-  own repos and holds every seeded PR.
-- **v0.2: denies and signals.** Lockdown toggles (sticky deny, author hold,
-  merge freeze), re-review requests, behaviour signals.
+  Config in the database, changed with keys. Setup, People and the doctor
+  report. It runs on the team's own machine against the fake GitHub and has no
+  supported deployment; it does not gate real repositories yet.
+- **v0.2: run it for real.** Gate real GitHub repositories, webhook and Slack
+  alerts, Compose deploy on one VM, and open-sourcing once it gates Bulkhead's
+  own repos and holds every seeded PR. Also lockdown toggles (sticky deny,
+  author hold, merge freeze), re-review requests and behaviour signals.
 - **v0.3: managed tier.** Signed governance record, SSO, orgs and teams, one
   isolated cell per customer with its own App and keys in KMS or an HSM.
 - **v0.4: evals and models.** The replay set and per-model rates,
