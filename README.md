@@ -200,7 +200,7 @@ The click-through: open the setup link and enroll; open the proposal
 PR #3; start or open the release request and approve it; the terminal shows
 `mc play` merging PR #1. Reload Holds: PR #1 left Holds once it was released
 and All (`/prs`) shows it as released (the decision status stays `held`); PR
-#3 stays in Holds, and PR #1's page shows that the decision now passes; open
+#3 stays in Holds, and PR #1's page says it was released for this commit; open
 PR #2 from its URL to see it approved. Progress lines appear in the terminal
 as events are recorded, and `mc play` stays running until Ctrl-C. `mc play`
 prints an `ssh -N -L` command for showing the playground from another
@@ -246,7 +246,7 @@ rules as `mc dev`/`mc demo`).
   first key finishes; once a key exists it tells you to sign in instead); if
   state is lost after setup it prints `run mc play --name play --fresh`. If
   the printed release request expires while stopped, open Holds -> PR #1 ->
-  Start release and sign the new request; `mc play` accepts the released
+  Review and release and sign the new request; `mc play` accepts the released
   decision.
 - A playground with a saved state file from an older version (including the old
   `local/app` world) is refused before anything is written or started: stop it

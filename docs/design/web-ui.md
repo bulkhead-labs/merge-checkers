@@ -175,7 +175,7 @@ stays browser-free.
 - The sentence gives the cause and how many people are needed, for example "It
   edits a workflow. Needs 1 person to release it."
 - Why it's held has one card per check that didn't pass, tagged Rule check or
-  AI check, with each finding's path, message and place in the diff. Passing
+  AI check (Check when it has no run), with each finding's path, message and place in the diff. Passing
   checks lists their findings the same way.
 - The decision (`getPR`) and the content (`getPRContent`: title, description,
   diff, findings and output) are separate reads, so either can be older.
@@ -190,14 +190,14 @@ stays browser-free.
   details, with a note that it may be from another decision.
 - A finding about a line links to it as "Line 12"; one about the whole file
   (line 0) links to the file's header as "Whole file". When there is no marker
-  to link to, the card says why: not in the diff shown, past the lines shown,
-  can't be marked on this diff, or a diff of another commit.
+  to link to, the card says why: no diff, not in the diff shown,
+  past the lines shown, or not marked on this diff.
 - The main view shows commits as 7 characters. Full hashes, ids, event numbers,
   decision reasons, costs, tokens and raw output are in Technical details.
 - The page warns when the title or description has hidden or
   direction-changing characters. Titles in the lists have no such warning.
-- A failed `explainHold`, `listPeople` or `getPolicy` never fails the page or
-  signs anyone out. Only the main request's 401 does.
+- A failed `explainHold` or `listPeople` never fails the page or signs anyone
+  out. A 401 on the PR or its content does.
 - People's names load beside the PR, release and proposal pages
   (`usePeopleNames`), one request at a time. No page or live refetch waits for
   them. Until they arrive a person shows as "Unknown person" with a short id.
@@ -215,7 +215,8 @@ stays browser-free.
   is for the decision shown and describes a release, or "Released with a key." It adds "GitHub hasn't
   been updated yet." until the check run is settled as a success.
 - From 1100 px it is a sticky second column. Below that it is a bar fixed to
-  the bottom, at most 40vh, with padding so it never covers content or focus.
+  the bottom, at most 40vh, with padding so it never covers content or focus. A
+  long reason scrolls and the button stays in view.
   The order in the page is the same at every width.
 
 **Diff** (`DiffView`, `pr-diff`)
@@ -224,15 +225,15 @@ stays browser-free.
   line prefix, and drops no line. Lines have old and new numbers, `+` or `-`,
   and a tint, and each is its own isolated text node.
 - File names come from the `---`/`+++` and rename lines, and from the `diff
-  --git` line only when both halves name the same path. Git does not quote
+  --git` line only when both halves are quoted or name the same path. Git does not quote
   spaces, so an ambiguous name stays unknown rather than being guessed: a PR
   author could otherwise pick a file name that takes another file's findings.
 - A finding is matched to an exact path and new-file line, in any entry for that
   path. Marker ids come from the finding's index only. Markers are amber on a
   neutral background, and name the check and message for screen readers.
 - When the counts don't add up, which includes most diffs cut at the 1 MiB cap,
-  the lines are shown without numbers and the page says findings can't be
-  marked.
+  the lines are shown without numbers and the page says so, and that any
+  findings can't be marked.
 - Findings aren't marked, and the page says why, when the recorded content is
   for another commit or base than the decision.
 - The first 2,000 lines show, or as many as needed to reach a marked line up to
@@ -256,7 +257,8 @@ stays browser-free.
   credential id and event number.
 - Each request, proposal and PR has its own page state: moving to another one,
   with Back or Forward too, starts clean. An answer that arrives after the
-  reader has left changes nothing and opens no page.
+  reader has left changes nothing and opens no page, except that a 401 still
+  asks for sign-in.
 
 **Release confirmation** (`/release-requests/{request_id}`)
 
@@ -573,22 +575,24 @@ hook, `lib/useEvents.ts`, over the existing event stream.
   `pr.snapshot`, `run.recorded`, `release.requested` and `signer.settled`. The
   release page uses `release.recorded`, `decision.*`, `pr.snapshot` and
   `policy.version`; the proposal page `proposal.*` and `policy.version`.
-- **Pace:** a refetch waits 250 ms (at most 1 s). One runs at a time, and events
+- **Pace:** a refetch waits 250 ms, so a burst of events causes one. One runs at a time, and events
   that arrive meanwhile cause one more after it.
 - **Connection:** the stream closes while the tab is hidden. A closed stream
-  retries after 5 s, doubling to 60 s. A 403 stops it. `chain_invalid` stops it
-  and shows the unhealthy warning. `LiveStatus` says "Live updates are off. Use
+  retries after 5 s, doubling to 60 s. A 403 on reading the head, or the server
+  ending the stream for lack of access, stops it. `chain_invalid` stops it and
+  shows the unhealthy warning. `LiveStatus` says "Live updates are off. Use
   Refresh." when it is off, and Refresh always works.
 - **Quiet:** a live refetch never shows a loading state, and a failed one keeps
   the old data. A request of a live refetch without a full answer after 60 s
-  counts as failed, so it can't hold up later ones. Signing and other actions
-  have no such limit.
+  counts as failed, so it can't hold up later ones. Signing, other
+  actions and people's names have no such limit.
 - **Overlaps:** only the newest request may change a page. An event that
   arrives during a load, or during Load more, causes a refetch after it.
 - **Lists** reload the pages already shown, up to 4; Load more brings back the
   rest.
 - **PR page:** the content (up to 1 MiB of diff) is reread only when the input,
-  decision or verdicts changed since it was last read. After a failed read, or
+  the decision, its verdicts or whether it is current changed since it was last
+  read. After a failed read, or
   one that doesn't match the decision, the next refetch reads it again; the page
   never retries by itself. When the decision moves, the page says "This pull
   request changed while you were reading. You're now looking at commit abc1234."
@@ -599,8 +603,8 @@ Signing pages have a refresh gate, which is security-critical:
 
 - It locks before the key prompt until the answer is applied, and while an
   invite is being created or on screen.
-- While it is locked, no refetch starts and answers already in flight are
-  dropped, those of an explicit Refresh too. One refetch runs when it unlocks, or
+- While it is locked, no refetch starts and request or proposal answers already in
+  flight are dropped, those of an explicit Refresh too. One refetch runs when it unlocks, or
   when the invite is dismissed.
 - The page never swaps what is being signed. A refetch, or the reload after a
   failed signature, applies only when `digest`, `display` and `action` are

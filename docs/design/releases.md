@@ -9,7 +9,8 @@ A held PR should be released for one exact commit by the people the policy names
 - **What a release signs:** `sha256(JCS({action, org, repo, pr, head, base,
   decision, policy_hash, nonce, expires}))`. The release screen puts the exact
   signed action fields and Created/Expires in the main column, and a signing
-  panel beside them (sticky on wide screens, below the fields on narrow ones)
+  panel beside them (sticky when the window is wide
+  and high enough, below the fields on narrow ones)
   with the quorum, signers by login (credential ids and sequence numbers stay
   in closed Technical details), the exact signed text, the digest, callouts
   and the Sign button; the sign counter is checked (0 means the authenticator
