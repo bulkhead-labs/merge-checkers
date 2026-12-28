@@ -1,5 +1,7 @@
 import { test, expect } from "playwright/test";
 
+import { expectScreenFits } from "./support/overflow";
+
 // S-52-1: the Playwright harness runs against the real stack started by the Go
 // e2e test. It receives only the non-secret loopback app URL, never tokens,
 // keys or the database DSN.
@@ -331,18 +333,13 @@ test("S-52-1 Playwright harness loads the real stack UI with security headers", 
       await page.locator(".app-rail").evaluate((el) => Math.round(el.getBoundingClientRect().width)),
     ).toBe(208);
 
-    // B2: at 390 px the page itself does not overflow sideways; the table
-    // scrolls inside its wrapper.
+    // B2: at 390 px the page itself does not overflow sideways and nothing
+    // is cut off; the table scrolls inside its wrapper.
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.getByTestId("holds-table")).toBeVisible({ timeout: 15_000 });
-    const overflow = await page.evaluate(() => ({
-      innerWidth: window.innerWidth,
-      docWidth: document.documentElement.scrollWidth,
-      bodyWidth: document.body.scrollWidth,
-    }));
-    expect(overflow.innerWidth).toBe(390);
-    expect(overflow.docWidth).toBeLessThanOrEqual(overflow.innerWidth);
-    expect(overflow.bodyWidth).toBeLessThanOrEqual(overflow.innerWidth);
+    await expectScreenFits(page, {
+      screen: "holds",
+      loaded: page.getByTestId("holds-table"),
+    });
 
     // Person menu closes on navigation, Escape and outside pointer down.
     const menu = page.locator("details.person-menu");
