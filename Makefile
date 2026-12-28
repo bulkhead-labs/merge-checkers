@@ -89,7 +89,7 @@ web-e2e-check: web-e2e-deps
 
 test:
 	@echo "==> test"
-	@go test -json ./... | go run ./internal/tools/noskip
+	@go test -json ./... | go run ./internal/tools/noskip -max-test-time 120s
 
 e2e: web web-e2e-deps
 	@echo "==> e2e"

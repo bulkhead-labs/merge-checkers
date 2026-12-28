@@ -90,12 +90,14 @@ experimental WebAuthn API and no third-party WebAuthn or CBOR library.
    drift check, `web-check` (openapi-typescript drift, `tsc --noEmit` and
    Vitest unit tests, after `npm ci --ignore-scripts`), `web-e2e-check`
    (`npm ci --ignore-scripts` in `e2e/web` then `tsc --noEmit` only; no
-   Playwright test or browser) and tests (failing on any skipped test),
-   including the engine property tests and the database-backed tests.
+   Playwright test or browser) and tests (failing on any skipped test, and on
+   any top-level test over 120 s when `-max-test-time 120s` is passed,
+   printing the five slowest top-level tests), including the engine property
+   tests and the database-backed tests.
 3. **Stack loop, minutes:** `make e2e` depends on `web` (builds the real Vite
    UI into the embedded assets) and `web-e2e-deps` (`npm ci --ignore-scripts`
    in `e2e/web`), then runs `go test -tags e2e -count=1 -timeout 20m -json
-   ./e2e/...` through noskip, bringing stacks up through `mc dev` and driving the main scenario through `GET /v1/events` and ghfake, including the
+   ./e2e/...` through noskip with no time limit, bringing stacks up through `mc dev` and driving the main scenario through `GET /v1/events` and ghfake, including the
    restart-after-SIGKILL scenario, plus the browser scenarios through
    the real UI and virtual authenticator; the Go stack tests run
    `npx --no-install playwright test --reporter=json` in `e2e/web` as a
