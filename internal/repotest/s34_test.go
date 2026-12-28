@@ -141,8 +141,8 @@ func TestS_34_2_MainPushRunsRaceWithHeadroom(t *testing.T) {
 		}
 	}
 	raceCap, ok := raceStep["timeout-minutes"].(int)
-	if !ok || raceCap != 18 {
-		t.Errorf("make race timeout-minutes = %v, want 18", raceStep["timeout-minutes"])
+	if !ok || raceCap != 22 {
+		t.Errorf("make race timeout-minutes = %v, want 22", raceStep["timeout-minutes"])
 	}
 	jobCap, ok := job["timeout-minutes"].(int)
 	if !ok {
@@ -161,6 +161,10 @@ func TestS_34_2_MainPushRunsRaceWithHeadroom(t *testing.T) {
 	if jobCap < raceCap+headroomMinutes {
 		t.Errorf("job timeout-minutes = %d, want at least make race cap %d plus %d minutes headroom", jobCap, raceCap, headroomMinutes)
 	}
+	const setupMinutes = 3
+	if jobCap < maxCheckCap+raceCap+setupMinutes {
+		t.Errorf("job timeout-minutes = %d, want at least the worst-case check step %d plus race %d plus %d minutes setup = %d", jobCap, maxCheckCap, raceCap, setupMinutes, maxCheckCap+raceCap+setupMinutes)
+	}
 }
 
 func TestS_34_3_DocsExplainSplit(t *testing.T) {
@@ -176,7 +180,7 @@ func TestS_34_3_DocsExplainSplit(t *testing.T) {
 	if row == "" {
 		t.Fatal("docs/design/build-and-ci.md Where the work runs has no make check on every PR and push to main row")
 	}
-	for _, want := range []string{"`make race`", "pushes to `main`", "30-minute cap", "18 minutes on `make race`", "about 10-12 minutes"} {
+	for _, want := range []string{"`make race`", "pushes to `main`", "36-minute cap", "22 minutes on `make race`", "about 18-26 minutes"} {
 		if !strings.Contains(row, want) {
 			t.Errorf("Where the work runs row missing %q: %s", want, row)
 		}
