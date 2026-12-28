@@ -42,7 +42,7 @@ import { textHasHiddenCharacters } from "../lib/text";
 import { createRefreshGate, LIVE_REQUEST_TIMEOUT_MS, useEvents } from "../lib/useEvents";
 import { usePeopleNames } from "../lib/usePeopleNames";
 import { useRevokeFacts, type KeyContext } from "../lib/useRevokeFacts";
-import { TEST_IDS } from "../testids";
+import { screenTestId, TEST_IDS } from "../testids";
 import { formatTimestamp } from "./Keys";
 import { formatExpiresUnix } from "./ReleaseRequest";
 
@@ -747,7 +747,7 @@ export function ProposalScreen({
   return (
     <section
       className="screen proposal-screen"
-      data-testid={TEST_IDS.proposal}
+      data-testid={screenTestId(TEST_IDS.proposal, view.kind === "loaded")}
       aria-labelledby="proposal-title"
     >
       <div className="screen-heading">
@@ -770,7 +770,7 @@ export function ProposalScreen({
       </div>
 
       {view.kind === "loading" ? (
-        <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+        <p className="status-text" role="status" data-testid={TEST_IDS.proposalLoading}>
           Loading proposal…
         </p>
       ) : null}

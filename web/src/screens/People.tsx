@@ -30,7 +30,7 @@ import { LIVE_REQUEST_TIMEOUT_MS, useEvents } from "../lib/useEvents";
 import { allowToRelease, hasAdminRole, isEffectiveAdmin } from "../policy/people";
 import { isAdminSession } from "../setup/steps";
 import { proposalPath } from "../routes";
-import { TEST_IDS } from "../testids";
+import { screenTestId, TEST_IDS } from "../testids";
 import { describePolicySubmitFailure, submitPolicyChange } from "./PolicyEdit";
 
 export type NewPersonRole = "member" | "admin";
@@ -483,7 +483,7 @@ export function PeopleScreen({
   };
 
   return (
-    <section className="screen people-screen" data-testid={TEST_IDS.people} aria-labelledby="people-title">
+    <section className="screen people-screen" data-testid={screenTestId(TEST_IDS.people, people !== null)} aria-labelledby="people-title">
       <PageHeader
         id="people-title"
         title="People"
@@ -520,7 +520,7 @@ export function PeopleScreen({
       ) : null}
       {people === null ? (
         loading ? (
-          <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+          <p className="status-text" role="status" data-testid={TEST_IDS.peopleLoading}>
             Loading people…
           </p>
         ) : onRefresh ? (

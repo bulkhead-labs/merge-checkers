@@ -306,14 +306,16 @@ describe("S-125-3 policy editor screen", () => {
     const loading = renderToStaticMarkup(
       <PolicyEditScreen {...base} view={{ kind: "loading" }} />,
     );
-    expect(loading).toContain(`data-testid="${TEST_IDS.policyEdit}"`);
-    expect(loading).toContain(`data-testid="${TEST_IDS.statusBanner}"`);
+    expect(loading).toContain(`data-testid="${TEST_IDS.policyEditLoading}"`);
+    expect(loading).not.toContain(`data-testid="${TEST_IDS.policyEdit}"`);
+    expect(loading).not.toContain(`data-testid="${TEST_IDS.statusBanner}"`);
     expect(loading).toContain("Loading policy editor");
     expect(loading).not.toContain(`data-testid="${TEST_IDS.policyEditForm}"`);
 
     const empty = renderToStaticMarkup(
       <PolicyEditScreen {...base} view={{ kind: "empty" }} />,
     );
+    expect(empty).toContain(`data-testid="${TEST_IDS.policyEdit}"`);
     expect(empty).toContain(`data-testid="${TEST_IDS.policyEditEmpty}"`);
     expect(empty).toContain('href="/policy"');
     expect(empty).not.toContain(`data-testid="${TEST_IDS.policyEditForm}"`);
@@ -325,6 +327,7 @@ describe("S-125-3 policy editor screen", () => {
       />,
     );
     expect(failed).toContain(`data-testid="${TEST_IDS.errorBanner}"`);
+    expect(failed).not.toContain(`data-testid="${TEST_IDS.policyEdit}"`);
     expect(failed).not.toContain("<script>");
     expect(failed).toContain("&lt;script&gt;");
   });

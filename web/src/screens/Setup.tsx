@@ -40,7 +40,7 @@ import {
 } from "../setup/doctor";
 import { firstGatedRepo, gatedRepoList, isAdminSession, setupSteps } from "../setup/steps";
 import { proposalPath, resolveApproveUrl } from "../routes";
-import { TEST_IDS } from "../testids";
+import { screenTestId, TEST_IDS } from "../testids";
 
 export const SETUP_COPY = {
   repoNotReadable: "We can't find that repo, or the App isn't installed on it.",
@@ -239,7 +239,7 @@ export function SetupScreen({
       : [];
 
   return (
-    <section className="screen setup-screen" data-testid={TEST_IDS.setup} aria-labelledby="setup-title">
+    <section className="screen setup-screen" data-testid={screenTestId(TEST_IDS.setup, policyState.kind === "loaded" || policyState.kind === "empty")} aria-labelledby="setup-title">
       <header className="page-header">
         <div className="page-header-text">
           <h2 id="setup-title">Set up your gate</h2>
@@ -257,7 +257,7 @@ export function SetupScreen({
       ) : null}
 
       {policyState.kind === "loading" ? (
-        <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+        <p className="status-text" role="status" data-testid={TEST_IDS.setupLoading}>
           Loading the current policy…
         </p>
       ) : null}

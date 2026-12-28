@@ -219,34 +219,12 @@ function actionDisplayValue(value: unknown): string {
   return JSON.stringify(value) ?? "";
 }
 
-async function waitForActionRow(
-  page: Page,
-  containerTestId: string,
-  expectedAction?: string,
-): Promise<void> {
-  // The screen test id is rendered even while the request is loading, so wait
-  // for the action-fields table's action row (and its value when expected)
-  // before any non-retrying read such as evaluateAll.
-  const actionRow = page
-    .getByTestId(containerTestId)
-    .locator("table.action-fields tbody tr")
-    .filter({ has: page.locator("th", { hasText: /^action$/ }) });
-  await expect(actionRow).toHaveCount(1, { timeout: 15_000 });
-  await expect(actionRow).toBeVisible({ timeout: 15_000 });
-  if (expectedAction !== undefined) {
-    await expect(actionRow.locator("td")).toHaveText(expectedAction, {
-      timeout: 15_000,
-    });
-  }
-}
-
 async function readActionTable(
   page: Page,
   containerTestId: string,
   expectedAction?: string,
 ): Promise<Record<string, string>> {
-  await waitForActionRow(page, containerTestId, expectedAction);
-  return page
+  const rows = await page
     .getByTestId(containerTestId)
     .locator("table.action-fields tbody tr")
     .evaluateAll((rows) => {
@@ -260,6 +238,10 @@ async function readActionTable(
       }
       return out;
     });
+  if (expectedAction !== undefined) {
+    expect(rows["action"], `${containerTestId} signed action`).toBe(expectedAction);
+  }
+  return rows;
 }
 
 async function readFieldRows(
@@ -521,7 +503,6 @@ export async function openReleaseRequest(
   await expect(human.page.getByTestId("release-request")).toBeVisible({
     timeout: 15_000,
   });
-  await waitForActionRow(human.page, "release-request", "release");
 }
 
 export async function approveReleaseWaiting(
@@ -628,8 +609,8 @@ export function assertMergeAllowed(result: MergeResult, pr: number): void {
 }
 
 /**
- * Checks that the page fits its window once `loaded` shows. Screen test ids are also on the
- * loading screen, which never overflows, so pass content only a loaded page has.
+ * Checks that the page fits its window once `loaded` shows. A screen test id now
+ * appears only once its data shows, so callers may pass the screen id or any loaded element.
  */
 export async function expectNoSidewaysOverflow(page: Page, label: string, loaded: Locator): Promise<void> {
   await expect(loaded, `${label} loaded`).toBeVisible({ timeout: 15_000 });

@@ -822,12 +822,16 @@ describe("S-258-10 hostile PR page text stays text", () => {
 
   it("renders loading and escaped error states", () => {
     const loading = renderToStaticMarkup(<PRDetailScreen view={{ kind: "loading" }} />);
-    expect(loading).toContain(TEST_IDS.statusBanner);
+    expect(loading).toContain(`data-testid="${TEST_IDS.prDetailLoading}"`);
+    expect(loading).not.toContain(`data-testid="${TEST_IDS.prDetail}"`);
+    expect(loading).not.toContain(TEST_IDS.statusBanner);
     expect(loading).toContain("Loading pull request");
     const failed = renderToStaticMarkup(
       <PRDetailScreen view={{ kind: "error", message: '<script>alert("x")</script>' }} />,
     );
     expect(failed).toContain(TEST_IDS.errorBanner);
+    expect(failed).not.toContain(`data-testid="${TEST_IDS.prDetail}"`);
+    expect(failed).not.toContain(`data-testid="${TEST_IDS.prDetailLoading}"`);
     expect(failed).not.toContain("<script>alert");
     expect(failed).toContain("&lt;script&gt;");
   });

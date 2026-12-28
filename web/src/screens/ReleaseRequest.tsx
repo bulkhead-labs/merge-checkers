@@ -25,7 +25,7 @@ import { LiveStatus } from "../components/LiveStatus";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { SignPanel } from "../components/SignPanel";
 import { StatusBadge } from "../components/StatusBadge";
-import { TEST_IDS } from "../testids";
+import { screenTestId, TEST_IDS } from "../testids";
 import { checkContextFor } from "../lib/checkname";
 import { personName, viewerReasonText } from "../lib/prwords";
 import { sameSigning } from "../lib/signing";
@@ -137,7 +137,7 @@ export function ReleaseRequestScreen({
   return (
     <section
       className="screen release-request-screen"
-      data-testid={TEST_IDS.releaseRequest}
+      data-testid={screenTestId(TEST_IDS.releaseRequest, view.kind === "loaded")}
       aria-labelledby="release-request-title"
     >
       <div className="screen-heading">
@@ -160,7 +160,7 @@ export function ReleaseRequestScreen({
       </div>
 
       {view.kind === "loading" ? (
-        <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+        <p className="status-text" role="status" data-testid={TEST_IDS.releaseRequestLoading}>
           Loading release request…
         </p>
       ) : null}

@@ -106,12 +106,15 @@ describe("S-59-1 holds list screen", () => {
     const loading = renderToStaticMarkup(
       <HoldsScreen items={null} nextCursor={null} loading={true} loadingMore={false} error={null} />,
     );
-    expect(loading).toContain(TEST_IDS.statusBanner);
+    expect(loading).toContain(`data-testid="${TEST_IDS.holdsLoading}"`);
+    expect(loading).not.toContain(`data-testid="${TEST_IDS.holds}"`);
+    expect(loading).not.toContain(TEST_IDS.statusBanner);
     expect(loading).toContain("Loading pull requests that need a release");
 
     const empty = renderToStaticMarkup(
       <HoldsScreen items={[]} nextCursor={null} loading={false} loadingMore={false} error={null} />,
     );
+    expect(empty).toContain(`data-testid="${TEST_IDS.holds}"`);
     expect(empty).toContain(`data-testid="${TEST_IDS.holdsEmpty}"`);
     expect(empty).toContain("Nothing needs a release. New holds appear here.");
     expect(empty).not.toContain(TEST_IDS.holdsTable);
@@ -126,6 +129,8 @@ describe("S-59-1 holds list screen", () => {
       />,
     );
     expect(failed).toContain(TEST_IDS.errorBanner);
+    expect(failed).not.toContain(`data-testid="${TEST_IDS.holds}"`);
+    expect(failed).not.toContain(`data-testid="${TEST_IDS.holdsLoading}"`);
     expect(failed).not.toContain("<script>");
     expect(failed).toContain("&lt;script&gt;");
   });

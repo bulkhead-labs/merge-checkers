@@ -25,7 +25,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { keyIsRefused, keyState, lastKeyWarning } from "../lib/keystate";
 import { formatWait } from "../policy/setup";
 import { isAdminSession } from "../setup/steps";
-import { TEST_IDS } from "../testids";
+import { screenTestId, TEST_IDS } from "../testids";
 
 export type KeyRevokeFailure =
   | "unauthorized"
@@ -113,7 +113,7 @@ export function KeysScreen({
 }: KeysScreenProps) {
   const canRevoke = Boolean(onRevoke);
   return (
-    <section className="screen keys-screen" aria-labelledby="keys-title">
+    <section className="screen keys-screen" data-testid={screenTestId(TEST_IDS.keys, items !== null)} aria-labelledby="keys-title">
       <div className="screen-heading">
         <div>
           <h2 id="keys-title">My keys</h2>
@@ -155,7 +155,7 @@ export function KeysScreen({
       ) : null}
       {items === null ? (
         loading ? (
-          <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+          <p className="status-text" role="status" data-testid={TEST_IDS.keysLoading}>
             Loading keys…
           </p>
         ) : null

@@ -386,7 +386,9 @@ describe("S-59-1 proposal approval screen", () => {
     const loading = renderToStaticMarkup(
       <ProposalScreen view={{ kind: "loading" }} session={SESSION} />,
     );
-    expect(loading).toContain(`data-testid="${TEST_IDS.statusBanner}"`);
+    expect(loading).toContain(`data-testid="${TEST_IDS.proposalLoading}"`);
+    expect(loading).not.toContain(`data-testid="${TEST_IDS.proposal}"`);
+    expect(loading).not.toContain(`data-testid="${TEST_IDS.statusBanner}"`);
     expect(loading).toContain("Loading proposal…");
 
     const error = renderToStaticMarkup(
@@ -396,6 +398,8 @@ describe("S-59-1 proposal approval screen", () => {
       />,
     );
     expect(error).toContain("no such proposal");
+    expect(error).not.toContain(`data-testid="${TEST_IDS.proposal}"`);
+    expect(error).not.toContain(`data-testid="${TEST_IDS.proposalLoading}"`);
 
     expect(classifyProposalApprovalFailure(new FlowError("gone", 401, "unauthenticated"))).toBe(
       "unauthorized",

@@ -7,7 +7,7 @@ import { PRTabs } from "../components/PRTabs";
 import { ProblemBanner } from "../components/ProblemBanner";
 import type { PolicyKinds } from "../lib/prwords";
 import { usePRList } from "../lib/usePRList";
-import { TEST_IDS } from "../testids";
+import { screenTestId, TEST_IDS } from "../testids";
 
 export function shortSha(sha: string): string {
   return sha.length > 7 ? sha.slice(0, 7) : sha;
@@ -47,7 +47,7 @@ export function HoldsScreen({
   return (
     <section
       className="screen holds-screen"
-      data-testid={TEST_IDS.holds}
+      data-testid={screenTestId(TEST_IDS.holds, items !== null)}
       aria-labelledby="holds-title"
     >
       <div className="screen-heading">
@@ -76,7 +76,7 @@ export function HoldsScreen({
       <ProblemBanner message={error} />
       {items === null ? (
         loading ? (
-          <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+          <p className="status-text" role="status" data-testid={TEST_IDS.holdsLoading}>
             Loading pull requests that need a release…
           </p>
         ) : null
