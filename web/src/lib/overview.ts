@@ -118,7 +118,7 @@ export type PolicyRead =
 
 export type ListRead<T> =
   | { kind: "loading" }
-  | { kind: "ok"; value: T }
+  | { kind: "ok"; value: T; error?: string | null }
   | { kind: "error"; message: string };
 
 export type DoctorRead =
@@ -136,6 +136,8 @@ export interface SetupStepView {
   checkAgain?: boolean;
   detail?: string;
   fix?: string;
+  /** When doctor last answered, for every completed answer (also in the closed summary). */
+  checkedAt?: string;
 }
 
 export interface SetupOptionalView {
@@ -143,6 +145,8 @@ export interface SetupOptionalView {
   label: string;
   done: boolean;
   text: string;
+  /** The latest read failed; done and text are the last known answer. */
+  error?: string;
 }
 
 export interface SetupView {
@@ -165,6 +169,11 @@ export interface SetupInput {
   keys: ListRead<CredentialSummary[]>;
 }
 
+function failedOptionalText(message: string, lastKnown: string): string {
+  const reason = message === ROLE_CANNOT_SEE ? ROLE_CANNOT_SEE : SETUP_COPY.couldntCheck;
+  return `${reason} (last known: ${lastKnown})`;
+}
+
 function secondPersonItem(session: Session, people: ListRead<PersonEntry[]>): SetupOptionalView {
   const label = "Second person";
   if (people.kind === "loading") {
@@ -182,28 +191,35 @@ function secondPersonItem(session: Session, people: ListRead<PersonEntry[]>): Se
     (person) => person && person.person_id !== session.person.person_id,
   );
   const linked = others.filter((person) => person.link_status === "linked");
+  let item: SetupOptionalView;
   if (linked.length > 0) {
     const logins = linked.map((person) => person.github_login || "Someone").join(", ");
-    return {
+    item = {
       key: "person",
       label,
       done: true,
       text: `${logins} ${linked.length === 1 ? "is" : "are"} on the gate`,
     };
+  } else {
+    const invited = others.filter(
+      (person) => person.link_status !== "linked" && person.github_login !== "",
+    );
+    if (invited.length > 0) {
+      const logins = invited.map((person) => person.github_login).join(", ");
+      item = {
+        key: "person",
+        label,
+        done: false,
+        text: `${logins} ${invited.length === 1 ? "is" : "are"} invited`,
+      };
+    } else {
+      item = { key: "person", label, done: false, text: "No one else yet" };
+    }
   }
-  const invited = others.filter(
-    (person) => person.link_status !== "linked" && person.github_login !== "",
-  );
-  if (invited.length > 0) {
-    const logins = invited.map((person) => person.github_login).join(", ");
-    return {
-      key: "person",
-      label,
-      done: false,
-      text: `${logins} ${invited.length === 1 ? "is" : "are"} invited`,
-    };
+  if (people.error) {
+    return { ...item, error: people.error, text: failedOptionalText(people.error, item.text) };
   }
-  return { key: "person", label, done: false, text: "No one else yet" };
+  return item;
 }
 
 function secondKeyItem(
@@ -231,7 +247,11 @@ function secondKeyItem(
   ).length;
   const done = active >= 2;
   const text = active === 0 ? "No active keys" : active === 1 ? "1 active key" : `${active} active keys`;
-  return { key: "key", label, done, text };
+  const item: SetupOptionalView = { key: "key", label, done, text };
+  if (keys.error) {
+    return { ...item, error: keys.error, text: failedOptionalText(keys.error, text) };
+  }
+  return item;
 }
 
 /** The Overview setup checklist: five counted steps and two optional items. */
@@ -267,6 +287,8 @@ export function setupView(input: SetupInput): SetupView {
   let checkDone = false;
   let enforce: EnforceDoctorState | null = null;
   let step5: Partial<SetupStepView> = {};
+  const doctorCheckedAt =
+    doctor.kind === "done" ? formatWhen(new Date(doctor.checkedAt).toISOString()) : null;
 
   if (repo !== null) {
     if (doctor.kind === "idle" || doctor.kind === "checking") {
@@ -308,6 +330,7 @@ export function setupView(input: SetupInput): SetupView {
       } else {
         step5 = { text: headline, tone: "warning", checkAgain: true };
       }
+      step5 = { ...step5, checkedAt: doctorCheckedAt ?? undefined };
     }
   }
 
@@ -332,18 +355,24 @@ export function setupView(input: SetupInput): SetupView {
       }
     }
     if (index === 4 && repo !== null) {
-      return { ...out, ...step5 };
+      const step5View: SetupStepView = { ...out, ...step5 };
+      if (step5View.state !== "done") {
+        step5View.link = { to: "/setup", label: "Open Setup" };
+      }
+      return step5View;
     }
     return out;
   });
 
   const doneCount = steps.filter((step) => step.state === "done").length;
-  const collapsed = doneCount === 5 && !policyFailed;
+  const optionalFailed = optional.some((item) => item.error !== undefined);
+  const collapsed = doneCount === 5 && !policyFailed && !optionalFailed;
   const optionalLeft = optional.filter((item) => !item.done).map((item) => item.label);
-  const summary =
-    collapsed && optionalLeft.length > 0
-      ? `${doneCount} of 5 done. Optional left: ${optionalLeft.join(", ")}.`
-      : `${doneCount} of 5 done.`;
+  const summary = collapsed
+    ? `${doneCount} of 5 done.${doctorCheckedAt ? ` Checked ${doctorCheckedAt}.` : ""}${
+        optionalLeft.length > 0 ? ` Optional left: ${optionalLeft.join(", ")}.` : ""
+      }`
+    : `${doneCount} of 5 done.`;
 
   return { pending: false, doneCount, steps, optional, collapsed, summary, enforce };
 }
@@ -367,6 +396,10 @@ export interface GateHealthView {
   summary: string;
   /** The AI line shown beside "Healthy" when it is green or grey, never amber or red. */
   aiNote: string | null;
+  /** When doctor last answered, shown beside "Healthy". */
+  checkedAt: string | null;
+  /** The repo the doctor answer covers, shown beside the checked time. */
+  checkedRepo: string | null;
   rows: HealthRowView[];
 }
 
@@ -391,26 +424,12 @@ function stringField(obj: Record<string, unknown> | null, key: string): string |
   return typeof value === "string" && value !== "" ? value : null;
 }
 
-/** Relative time for the last AI run, from a server timestamp and the page clock. */
-export function formatAgo(at: string, now: number): string {
-  const time = Date.parse(at);
-  if (!Number.isFinite(time)) {
-    return "at an unknown time";
+/** An absolute UTC time for an event, or null when its timestamp is unusable. */
+function eventTime(at: string): string | null {
+  if (typeof at !== "string" || at === "" || Number.isNaN(Date.parse(at))) {
+    return null;
   }
-  const seconds = Math.max(0, Math.floor((now - time) / 1000));
-  if (seconds < 60) {
-    return "just now";
-  }
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) {
-    return `${minutes} min ago`;
-  }
-  const hours = Math.floor(minutes / 60);
-  if (hours < 48) {
-    return `${hours} h ago`;
-  }
-  const days = Math.floor(hours / 24);
-  return `${days} d ago`;
+  return formatWhen(at);
 }
 
 function appHealthRow(policy: PolicyRead, doctor: DoctorRead): HealthRowView {
@@ -446,13 +465,14 @@ function appHealthRow(policy: PolicyRead, doctor: DoctorRead): HealthRowView {
     };
   }
   const result = evaluateRepoDoctor(doctor.report, repo);
+  const checkedAt = formatWhen(new Date(doctor.checkedAt).toISOString());
   if (result.status === "ok") {
     return {
       key: "app",
       label,
       tone: "good",
       text: `The signer answered and the App can read ${repo}`,
-      checkedAt: formatWhen(new Date(doctor.checkedAt).toISOString()),
+      checkedAt,
     };
   }
   if (result.status === "not-readable") {
@@ -463,9 +483,10 @@ function appHealthRow(policy: PolicyRead, doctor: DoctorRead): HealthRowView {
       text: SETUP_COPY.repoNotReadable,
       detail: result.appFinding?.evidence || undefined,
       fix: result.appFinding?.fix || undefined,
+      checkedAt,
     };
   }
-  return { key: "app", label, tone: "warning", text: SETUP_COPY.couldntCheck };
+  return { key: "app", label, tone: "warning", text: SETUP_COPY.couldntCheck, checkedAt };
 }
 
 function aiHealthRow(input: HealthInput): HealthRowView {
@@ -525,23 +546,20 @@ function aiHealthRow(input: HealthInput): HealthRowView {
   }
   const payload = isRecord(newest.payload) ? newest.payload : null;
   const outcome = stringField(payload, "outcome");
+  const at = eventTime(newest.at);
   if (outcome === "error") {
     const code = stringField(payload, "error");
-    return {
-      key: "ai",
-      label,
-      tone: "warning",
-      text: code
-        ? `The last AI check couldn't finish (${code})`
-        : "The last AI check couldn't finish",
-    };
+    const text = code
+      ? `The last AI check couldn't finish (${code})`
+      : "The last AI check couldn't finish";
+    return { key: "ai", label, tone: "warning", text: at ? `${text} at ${at}` : text };
   }
   if (outcome === "pass" || outcome === "deny" || outcome === "grey") {
     return {
       key: "ai",
       label,
       tone: "good",
-      text: `Last AI check finished ${formatAgo(newest.at, input.now)}`,
+      text: at ? `Last AI check finished ${at}` : "Last AI check finished at an unknown time",
     };
   }
   return { key: "ai", label, tone: "warning", text: SETUP_COPY.couldntCheck };
@@ -562,10 +580,16 @@ export function gateHealth(input: HealthInput): GateHealthView {
   const rows: HealthRowView[] = event ? [app, ai, event] : [app, ai];
   const amberOrRed = rows.some((row) => row.tone === "warning" || row.tone === "bad");
   const collapsed = app.tone === "good" && !amberOrRed;
+  const checkedRepo =
+    app.checkedAt && input.policy.kind === "ok"
+      ? firstGatedRepo(input.policy.view?.policy)
+      : null;
   return {
     collapsed,
     summary: collapsed ? "Healthy" : "Gate health",
     aiNote: collapsed && (ai.tone === "grey" || ai.tone === "good") ? ai.text : null,
+    checkedAt: app.checkedAt ?? null,
+    checkedRepo,
     rows,
   };
 }
@@ -650,22 +674,21 @@ export function pendingChanges(items: readonly ProposalSummary[]): ProposalSumma
   return items.filter((item) => item && item.status === "pending");
 }
 
-/** The effect sentence for a change row. */
+/** The effect sentence for a change row, naming both a gate effect and egress when present. */
 export function changeEffectText(effect: ProposalEffect | null | undefined): string {
   if (!effect || typeof effect !== "object") {
     return "A change is waiting for approval.";
   }
+  const parts: string[] = [];
+  if (effect.kind === "loosening") {
+    parts.push("May loosen the gate.");
+  } else if (effect.kind === "tightening") {
+    parts.push("Tightens the gate.");
+  }
   if (effect.egress === true) {
-    return "Sends code or keys somewhere new.";
+    parts.push("Sends code or keys somewhere new.");
   }
-  switch (effect.kind) {
-    case "loosening":
-      return "May loosen the gate.";
-    case "tightening":
-      return "Tightens the gate.";
-    default:
-      return "No proven gate effect.";
-  }
+  return parts.length > 0 ? parts.join(" ") : "No proven gate effect.";
 }
 
 export interface ChangeRowView {
@@ -703,7 +726,9 @@ export function changeRow(input: {
     action.action === "key.revoke"
       ? (keys ?? []).find((item) => item.credential_id === action.credential_id) ?? null
       : null;
-  const actionText = peopleSentence(summary, names, session, key);
+  const actionText =
+    peopleSentence(summary, names, session, key) ??
+    (action.action === "policy.change" ? "Rules change:" : null);
   const effectText = changeEffectText(summary.effect);
   const sentence = actionText ? `${actionText} ${effectText}` : effectText;
   const quorum = summary.quorum;
@@ -741,7 +766,7 @@ export function changeRow(input: {
     approvedNote,
     blockerText: null,
     buttonLabel: "Review change",
-    buttonVariant: "primary",
+    buttonVariant: approvedNote ? "secondary" : "primary",
   };
 }
 

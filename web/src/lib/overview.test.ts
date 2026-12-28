@@ -17,7 +17,6 @@ import { SETUP_STEP_LABELS } from "../setup/steps";
 import {
   changeEffectText,
   changeRow,
-  formatAgo,
   gateHealth,
   hasSeeAll,
   heldHint,
@@ -170,20 +169,24 @@ describe("S-259-11a Overview checklist", () => {
     const checking = step5(setupInput({ doctor: { kind: "checking" } }));
     expect(checking.step.state).toBe("current");
     expect(checking.step.text).toBe("Checking GitHub…");
+    expect(checking.step.link).toEqual({ to: "/setup", label: "Open Setup" });
+    expect(checking.step.checkedAt).toBeUndefined();
     expect(checking.view.collapsed).toBe(false);
 
-    const notEnforcing = step5(
-      setupInput({
-        doctor: doctorDone([
-          finding({ id: "MC-D-002", target: "acme/app@main", status: "finding", evidence: "not configured", fix: "run mc enforce" }),
-          finding({ id: "MC-D-003", target: "acme/app@main", status: "finding", evidence: "not pinned" }),
-        ]),
-      }),
+    const checkedEarlier = doctorDone(
+      [
+        finding({ id: "MC-D-002", target: "acme/app@main", status: "finding", evidence: "not configured", fix: "run mc enforce" }),
+        finding({ id: "MC-D-003", target: "acme/app@main", status: "finding", evidence: "not pinned" }),
+      ],
+      NOW - 9 * 3600_000,
     );
+    const notEnforcing = step5(setupInput({ doctor: checkedEarlier }));
     expect(notEnforcing.view.doneCount).toBe(4);
     expect(notEnforcing.step.text).toBe("Not enforcing yet: holds warn but don't block");
     expect(notEnforcing.step.tone).toBe("warning");
     expect(notEnforcing.step.checkAgain).toBe(true);
+    expect(notEnforcing.step.link).toEqual({ to: "/setup", label: "Open Setup" });
+    expect(notEnforcing.step.checkedAt).toBe("2026-12-28 03:00 UTC");
     expect(notEnforcing.view.collapsed).toBe(false);
 
     const notPinned = step5(
@@ -235,11 +238,14 @@ describe("S-259-11a Overview checklist", () => {
     expect(failed.step.text).toBe("Couldn't check");
     expect(failed.step.detail).toBe("The gate had an error.");
     expect(failed.step.checkAgain).toBe(true);
+    expect(failed.step.link).toEqual({ to: "/setup", label: "Open Setup" });
+    expect(failed.step.checkedAt).toBeUndefined();
 
     const forbidden = step5(
       setupInput({ doctor: { kind: "error", message: "Your role can't see this.", forbidden: true } }),
     );
     expect(forbidden.step.text).toBe("Your role can't see this.");
+    expect(forbidden.step.link).toEqual({ to: "/setup", label: "Open Setup" });
   });
 
   it("names the checked repo when more than one is gated and leaves step 5 open", () => {
@@ -256,6 +262,7 @@ describe("S-259-11a Overview checklist", () => {
     expect(step.state).toBe("current");
     expect(step.text).toContain("acme/app");
     expect(step.text).toContain("acme/other");
+    expect(step.link).toEqual({ to: "/setup", label: "Open Setup" });
     expect(view.collapsed).toBe(false);
   });
 
@@ -335,6 +342,47 @@ describe("S-259-11a Overview checklist", () => {
       people: { kind: "error", message: "Your role can't see this." },
     });
     expect(forbidden.optional[0]).toMatchObject({ done: false, text: "Your role can't see this." });
+
+    const stale = setupView({
+      ...base,
+      people: {
+        kind: "ok",
+        value: [
+          ...(base.people.kind === "ok" ? base.people.value : []),
+          {
+            person_id: PERSON_B,
+            roles: ["member"],
+            added_at: "2026-12-20T12:00:00Z",
+            github_login: "bob",
+            github_id: 43,
+            link_status: "linked",
+            linked_at: "2026-12-20T13:00:00Z",
+            added_by_proposal_id: null,
+            open_invite_expires_at: null,
+          },
+        ],
+        error: "The gate had an error.",
+      },
+    });
+    expect(stale.optional[0]).toMatchObject({
+      done: true,
+      error: "The gate had an error.",
+      text: "Couldn't check (last known: bob is on the gate)",
+    });
+
+    const staleRole = setupView({
+      ...base,
+      people: {
+        kind: "ok",
+        value: base.people.kind === "ok" ? base.people.value : [],
+        error: "Your role can't see this.",
+      },
+    });
+    expect(staleRole.optional[0]).toMatchObject({
+      done: false,
+      error: "Your role can't see this.",
+      text: "Your role can't see this. (last known: No one else yet)",
+    });
   });
 
   it("handles the optional second key item in every state", () => {
@@ -367,6 +415,18 @@ describe("S-259-11a Overview checklist", () => {
       }),
     );
     expect(forbidden.optional[1]).toMatchObject({ done: false, text: "Your role can't see this." });
+
+    const stale = setupView(
+      setupInput({
+        doctor: { kind: "checking" },
+        keys: { kind: "ok", value: [key()], error: "The gate had an error." },
+      }),
+    );
+    expect(stale.optional[1]).toMatchObject({
+      done: false,
+      error: "The gate had an error.",
+      text: "Couldn't check (last known: 1 active key)",
+    });
   });
 
   it("closes at 5 of 5 into one line and names any optional item left", () => {
@@ -379,9 +439,24 @@ describe("S-259-11a Overview checklist", () => {
     expect(complete.doneCount).toBe(5);
     expect(complete.collapsed).toBe(true);
     expect(complete.steps[4]!.text).toBe("The check is required on GitHub and pinned to this App.");
+    expect(complete.steps[4]!.checkedAt).toBe("2026-12-28 12:00 UTC");
+    expect(complete.steps[4]!.link).toBeUndefined();
     expect(complete.summary).toBe(
-      "5 of 5 done. Optional left: Second person, Second key.",
+      "5 of 5 done. Checked 2026-12-28 12:00 UTC. Optional left: Second person, Second key.",
     );
+
+    const staleOptional = setupView(
+      setupInput({
+        people: { kind: "ok", value: [] },
+        keys: {
+          kind: "ok",
+          value: [key(), key({ credential_id: "KeyTwo" })],
+          error: "The gate had an error.",
+        },
+      }),
+    );
+    expect(staleOptional.doneCount).toBe(5);
+    expect(staleOptional.collapsed).toBe(false);
 
     const allDone = setupView(
       setupInput({
@@ -414,7 +489,7 @@ describe("S-259-11a Overview checklist", () => {
         },
       }),
     );
-    expect(allDone.summary).toBe("5 of 5 done.");
+    expect(allDone.summary).toBe("5 of 5 done. Checked 2026-12-28 12:00 UTC.");
   });
 });
 
@@ -542,10 +617,16 @@ describe("S-259-11b Needs you rules", () => {
       "May loosen the gate.",
     );
     expect(changeEffectText({ kind: "loosening", egress: true, waits: false, delay_seconds: 0 })).toBe(
-      "Sends code or keys somewhere new.",
+      "May loosen the gate. Sends code or keys somewhere new.",
     );
     expect(changeEffectText({ kind: "tightening", egress: false, waits: false, delay_seconds: 0 })).toBe(
       "Tightens the gate.",
+    );
+    expect(changeEffectText({ kind: "tightening", egress: true, waits: false, delay_seconds: 0 })).toBe(
+      "Tightens the gate. Sends code or keys somewhere new.",
+    );
+    expect(changeEffectText({ kind: "neutral", egress: true, waits: false, delay_seconds: 0 })).toBe(
+      "Sends code or keys somewhere new.",
     );
     expect(changeEffectText({ kind: "neutral", egress: false, waits: false, delay_seconds: 0 })).toBe(
       "No proven gate effect.",
@@ -560,7 +641,7 @@ describe("S-259-11b Needs you rules", () => {
       admin: true,
       approvals: [],
     });
-    expect(row.sentence).toBe("May loosen the gate.");
+    expect(row.sentence).toBe("Rules change: May loosen the gate.");
     expect(row.quorumText).toBe("0 of 1 people approved");
     expect(row.blockerText).toBeNull();
     expect(row.buttonLabel).toBe("Review change");
@@ -584,6 +665,8 @@ describe("S-259-11b Needs you rules", () => {
       ],
     });
     expect(already.approvedNote).toBe("You've approved it. Waiting for someone else.");
+    expect(already.buttonLabel).toBe("Review change");
+    expect(already.buttonVariant).toBe("secondary");
 
     const member = changeRow({
       summary: base,
@@ -700,12 +783,28 @@ describe("S-259-11d Overview health and activity", () => {
     const ok = gateHealth(healthInput());
     expect(ok.collapsed).toBe(true);
     expect(ok.summary).toBe("Healthy");
+    expect(ok.checkedAt).toBe("2026-12-28 12:00 UTC");
+    expect(ok.checkedRepo).toBe("acme/app");
     expect(ok.rows[0]).toMatchObject({
       key: "app",
       tone: "good",
       text: "The signer answered and the App can read acme/app",
     });
     expect(ok.rows[0]!.checkedAt).toBe("2026-12-28 12:00 UTC");
+
+    const nineHoursOld = gateHealth(
+      healthInput({
+        doctor: doctorDone(
+          [
+            finding({ id: "MC-D-010", status: "ok" }),
+            finding({ id: "MC-D-002", target: "acme/app@main", status: "ok" }),
+            finding({ id: "MC-D-003", target: "acme/app@main", status: "ok" }),
+          ],
+          NOW - 9 * 3600_000,
+        ),
+      }),
+    );
+    expect(nineHoursOld.checkedAt).toBe("2026-12-28 03:00 UTC");
 
     const noRepo = gateHealth(healthInput({ policy: { kind: "ok", view: policyView({ repos: [] }) } }));
     expect(noRepo.collapsed).toBe(false);
@@ -729,6 +828,7 @@ describe("S-259-11d Overview health and activity", () => {
       text: "We can't find that repo, or the App isn't installed on it.",
       detail: "the App is not installed on acme/app",
       fix: "Install the App on the repository.",
+      checkedAt: "2026-12-28 12:00 UTC",
     });
 
     const unknown = gateHealth(
@@ -739,7 +839,11 @@ describe("S-259-11d Overview health and activity", () => {
       }),
     );
     expect(unknown.collapsed).toBe(false);
-    expect(unknown.rows[0]).toMatchObject({ tone: "warning", text: "Couldn't check" });
+    expect(unknown.rows[0]).toMatchObject({
+      tone: "warning",
+      text: "Couldn't check",
+      checkedAt: "2026-12-28 12:00 UTC",
+    });
 
     const failed = gateHealth(healthInput({ doctor: { kind: "error", message: "The gate had an error." } }));
     expect(failed.rows[0]).toMatchObject({
@@ -772,10 +876,10 @@ describe("S-259-11d Overview health and activity", () => {
       healthInput({ events: runEvent(9, { check: "review", outcome: "pass", provider: "", error: "" }) }),
     );
     expect(finished.collapsed).toBe(true);
-    expect(finished.aiNote).toBe("Last AI check finished 12 min ago");
+    expect(finished.aiNote).toBe("Last AI check finished 2026-12-28 11:48 UTC");
     expect(finished.rows[1]).toMatchObject({
       tone: "good",
-      text: "Last AI check finished 12 min ago",
+      text: "Last AI check finished 2026-12-28 11:48 UTC",
     });
 
     const failedRun = gateHealth(
@@ -786,7 +890,7 @@ describe("S-259-11d Overview health and activity", () => {
     expect(failedRun.collapsed).toBe(false);
     expect(failedRun.rows[1]).toMatchObject({
       tone: "warning",
-      text: "The last AI check couldn't finish (run_lost)",
+      text: "The last AI check couldn't finish (run_lost) at 2026-12-28 11:48 UTC",
     });
 
     const byProvider = gateHealth(
@@ -797,7 +901,7 @@ describe("S-259-11d Overview health and activity", () => {
     );
     expect(byProvider.rows[1]).toMatchObject({
       tone: "good",
-      text: "Last AI check finished 12 min ago",
+      text: "Last AI check finished 2026-12-28 11:48 UTC",
     });
 
     const eventsFailed = gateHealth(healthInput({ events: { kind: "error" } }));
@@ -827,6 +931,33 @@ describe("S-259-11d Overview health and activity", () => {
       }),
     );
     expect(malformed.rows[1]).toMatchObject({ tone: "grey", text: "No AI check ran in the last 100 events" });
+
+    const badTime = gateHealth(
+      healthInput({
+        events: {
+          kind: "ok",
+          events: [
+            {
+              v: 1,
+              org: "acme",
+              seq: 5,
+              at: "not a time",
+              type: "run.recorded",
+              actor: "mc_worker",
+              subject: "d1",
+              writer: "mc_worker",
+              payload: { check: "review", outcome: "pass", provider: "" },
+              prev_hash: "a",
+              hash: "b",
+            },
+          ],
+        },
+      }),
+    );
+    expect(badTime.rows[1]).toMatchObject({
+      tone: "good",
+      text: "Last AI check finished at an unknown time",
+    });
   });
 
   it("shows the event log row only when the chain is invalid or the feed is unhealthy", () => {
@@ -842,13 +973,7 @@ describe("S-259-11d Overview health and activity", () => {
     expect(feed.rows.find((row) => row.key === "event")).toMatchObject({ tone: "bad" });
   });
 
-  it("formats relative times and reports the role error for a 403", () => {
-    expect(formatAgo(new Date(NOW - 30_000).toISOString(), NOW)).toBe("just now");
-    expect(formatAgo(new Date(NOW - 12 * 60_000).toISOString(), NOW)).toBe("12 min ago");
-    expect(formatAgo(new Date(NOW - 3 * 3600_000).toISOString(), NOW)).toBe("3 h ago");
-    expect(formatAgo(new Date(NOW - 3 * 86400_000).toISOString(), NOW)).toBe("3 d ago");
-    expect(formatAgo("not a date", NOW)).toBe("at an unknown time");
-
+  it("reports the role error for a 403", () => {
     expect(overviewErrorMessage(new FlowError("no", 403, "forbidden"))).toBe(
       "Your role can't see this.",
     );

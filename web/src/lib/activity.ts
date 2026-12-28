@@ -115,23 +115,22 @@ function decisionRecorded(
 ): Omit<ActivityRow, "seq" | "at"> | null {
   const id = textField(event.subject) ?? field(payload, "decision_id");
   const pr = id ? opened.get(id) : undefined;
-  if (!pr) {
-    return { text: "A pull request was held", warning: false };
-  }
   const outcome = field(payload, "outcome");
   const passes = boolField(payload, "passes");
-  const name = `${pr.repo} #${pr.pr}`;
-  let text: string;
-  if ((outcome === "held" || outcome === "pending") && passes === true) {
-    text = `${name} was released`;
-  } else if (outcome === "held") {
-    text = `${name} was held`;
-  } else if (outcome === "pending") {
-    text = `${name} is waiting for a release`;
+  let phrase: string | null = null;
+  if (passes === true && (outcome === "held" || outcome === "pending")) {
+    phrase = "was released";
   } else if (outcome === "approved") {
-    text = `${name} passed its checks`;
-  } else {
-    return { text: "A pull request was held", warning: false };
+    phrase = passes === false ? null : "passed its checks";
+  } else if (outcome === "pending") {
+    phrase = "is waiting for a release";
+  } else if (outcome === "held") {
+    phrase = "was held";
+  }
+  const subject = pr ? `${pr.repo} #${pr.pr}` : "A pull request";
+  const text = phrase ? `${subject} ${phrase}` : `${subject} had a decision recorded`;
+  if (!pr) {
+    return { text, warning: false };
   }
   const link = prLink(textField(event.org), pr.repo, pr.pr);
   return link ? { text, warning: false, link } : { text, warning: false };

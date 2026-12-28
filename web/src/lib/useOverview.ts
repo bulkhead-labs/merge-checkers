@@ -36,11 +36,37 @@ import {
 } from "./overview";
 import { LIVE_REQUEST_TIMEOUT_MS, useEvents, type LiveFeedStatus } from "./useEvents";
 
+export type ChainSource =
+  | "held"
+  | "changes"
+  | "policy"
+  | "people"
+  | "keys"
+  | "events"
+  | "doctor"
+  | "hints";
+
+/** Which sources returned chain_invalid and have not answered successfully since. */
+export type ChainInvalidBySource = Record<ChainSource, boolean>;
+
+function noChainInvalid(): ChainInvalidBySource {
+  return {
+    held: false,
+    changes: false,
+    policy: false,
+    people: false,
+    keys: false,
+    events: false,
+    doctor: false,
+    hints: false,
+  };
+}
+
 export interface OverviewReads extends OverviewSourceBundle {
   doctor: DoctorRead;
   hints: Record<string, ExplainHold>;
   approvals: Record<string, Approval[]>;
-  chainInvalid: boolean;
+  chainInvalid: ChainInvalidBySource;
   refreshing: boolean;
 }
 
@@ -59,7 +85,7 @@ export function initialOverviewReads(): OverviewReads {
     doctor: { kind: "idle" },
     hints: {},
     approvals: {},
-    chainInvalid: false,
+    chainInvalid: noChainInvalid(),
     refreshing: false,
   };
 }
@@ -141,6 +167,7 @@ export function useOverview({
         setReads((prev) => ({
           ...prev,
           held: { data: value, error: null, settled: true },
+          chainInvalid: { ...prev.chainInvalid, held: false },
         }));
         return value;
       } catch (error) {
@@ -152,7 +179,7 @@ export function useOverview({
           return undefined;
         }
         if (isChainInvalid(error)) {
-          setReads((prev) => ({ ...prev, chainInvalid: true }));
+          setReads((prev) => ({ ...prev, chainInvalid: { ...prev.chainInvalid, held: true } }));
         }
         setReads((prev) => {
           if (quiet && prev.held.settled) {
@@ -184,6 +211,7 @@ export function useOverview({
         setReads((prev) => ({
           ...prev,
           changes: { data: value, error: null, settled: true },
+          chainInvalid: { ...prev.chainInvalid, changes: false },
         }));
         return value;
       } catch (error) {
@@ -195,7 +223,7 @@ export function useOverview({
           return undefined;
         }
         if (isChainInvalid(error)) {
-          setReads((prev) => ({ ...prev, chainInvalid: true }));
+          setReads((prev) => ({ ...prev, chainInvalid: { ...prev.chainInvalid, changes: true } }));
         }
         setReads((prev) => {
           if (quiet && prev.changes.settled) {
@@ -223,6 +251,7 @@ export function useOverview({
         setReads((prev) => ({
           ...prev,
           policy: { data: view, error: null, settled: true },
+          chainInvalid: { ...prev.chainInvalid, policy: false },
         }));
         return view;
       } catch (error) {
@@ -234,7 +263,7 @@ export function useOverview({
           return undefined;
         }
         if (isChainInvalid(error)) {
-          setReads((prev) => ({ ...prev, chainInvalid: true }));
+          setReads((prev) => ({ ...prev, chainInvalid: { ...prev.chainInvalid, policy: true } }));
         }
         setReads((prev) => {
           if (quiet && prev.policy.settled) {
@@ -262,6 +291,7 @@ export function useOverview({
         setReads((prev) => ({
           ...prev,
           people: { data: items, error: null, settled: true },
+          chainInvalid: { ...prev.chainInvalid, people: false },
         }));
         return items;
       } catch (error) {
@@ -273,7 +303,7 @@ export function useOverview({
           return undefined;
         }
         if (isChainInvalid(error)) {
-          setReads((prev) => ({ ...prev, chainInvalid: true }));
+          setReads((prev) => ({ ...prev, chainInvalid: { ...prev.chainInvalid, people: true } }));
         }
         setReads((prev) => {
           if (quiet && prev.people.settled) {
@@ -301,6 +331,7 @@ export function useOverview({
         setReads((prev) => ({
           ...prev,
           keys: { data: items, error: null, settled: true },
+          chainInvalid: { ...prev.chainInvalid, keys: false },
         }));
         return items;
       } catch (error) {
@@ -312,7 +343,7 @@ export function useOverview({
           return undefined;
         }
         if (isChainInvalid(error)) {
-          setReads((prev) => ({ ...prev, chainInvalid: true }));
+          setReads((prev) => ({ ...prev, chainInvalid: { ...prev.chainInvalid, keys: true } }));
         }
         setReads((prev) => {
           if (quiet && prev.keys.settled) {
@@ -349,6 +380,7 @@ export function useOverview({
         setReads((prev) => ({
           ...prev,
           events: { data: value, error: null, settled: true },
+          chainInvalid: { ...prev.chainInvalid, events: false },
         }));
         return value;
       } catch (error) {
@@ -360,7 +392,7 @@ export function useOverview({
           return undefined;
         }
         if (isChainInvalid(error)) {
-          setReads((prev) => ({ ...prev, chainInvalid: true }));
+          setReads((prev) => ({ ...prev, chainInvalid: { ...prev.chainInvalid, events: true } }));
         }
         setReads((prev) => {
           if (quiet && prev.events.settled) {
@@ -378,7 +410,7 @@ export function useOverview({
   );
 
   const inspectHintErrors = useCallback(
-    (results: readonly PromiseSettledResult<unknown>[]) => {
+    (results: readonly PromiseSettledResult<unknown>[]): boolean => {
       let unauthorized = false;
       let invalid = false;
       for (const result of results) {
@@ -395,9 +427,7 @@ export function useOverview({
       if (unauthorized) {
         onUnauthorized();
       }
-      if (invalid) {
-        setReads((prev) => ({ ...prev, chainInvalid: true }));
-      }
+      return invalid;
     },
     [onUnauthorized],
   );
@@ -450,7 +480,10 @@ export function useOverview({
       if (seq !== seqRef.current.hints) {
         return;
       }
-      inspectHintErrors([...explainResults, ...approvalResults]);
+      const allHintResults = [...explainResults, ...approvalResults];
+      const hintChainInvalid = inspectHintErrors(allHintResults);
+      const hintsAllFulfilled =
+        allHintResults.length > 0 && allHintResults.every((result) => result.status === "fulfilled");
       const explainById = new Map<string, ExplainHold>();
       for (const result of explainResults) {
         if (
@@ -474,11 +507,9 @@ export function useOverview({
         const hints: Record<string, ExplainHold> = {};
         for (const { decisionId } of wantExplains) {
           const next = explainById.get(decisionId);
-          const old = prev.hints[decisionId];
+          // A failed or stale re-read drops the hint rather than showing old advice.
           if (next) {
             hints[decisionId] = next;
-          } else if (old) {
-            hints[decisionId] = old;
           }
         }
         const approvals: Record<string, Approval[]> = {};
@@ -491,7 +522,17 @@ export function useOverview({
             approvals[item.proposal_id] = old;
           }
         }
-        return { ...prev, hints, approvals };
+        const hintsInvalid = hintChainInvalid
+          ? true
+          : hintsAllFulfilled
+            ? false
+            : prev.chainInvalid.hints;
+        return {
+          ...prev,
+          hints,
+          approvals,
+          chainInvalid: { ...prev.chainInvalid, hints: hintsInvalid },
+        };
       });
     },
     [inspectHintErrors, liveClient],
@@ -500,7 +541,7 @@ export function useOverview({
   const loadAll = useCallback(
     async (quiet: boolean): Promise<void> => {
       if (!quiet) {
-        setReads((prev) => ({ ...prev, refreshing: true, chainInvalid: false }));
+        setReads((prev) => ({ ...prev, refreshing: true }));
       }
       const [heldResult, changesResult] = await Promise.all([
         readHeld(quiet),
@@ -536,6 +577,7 @@ export function useOverview({
         setReads((prev) => ({
           ...prev,
           doctor: { kind: "done", report, checkedAt: clockRef.current() },
+          chainInvalid: { ...prev.chainInvalid, doctor: false },
         }));
       } catch (error) {
         if (seq !== seqRef.current.doctor) {
@@ -546,7 +588,7 @@ export function useOverview({
           return;
         }
         if (isChainInvalid(error)) {
-          setReads((prev) => ({ ...prev, chainInvalid: true }));
+          setReads((prev) => ({ ...prev, chainInvalid: { ...prev.chainInvalid, doctor: true } }));
         }
         const message = overviewErrorMessage(error);
         setReads((prev) => ({

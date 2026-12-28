@@ -83,7 +83,7 @@ export function peopleSentence(
     case "key.revoke":
       return key
         ? `Revokes a key of ${personName(key.person.person_id, { [key.person.person_id]: key.person.github_login, ...names }, you)}: ${backupKind(key.backup_eligible)}, added ${formatWhen(key.enrolled_at)}.`
-        : "Revokes the key below for good.";
+        : "Revokes a key for good.";
     default:
       return null;
   }

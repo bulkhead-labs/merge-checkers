@@ -48,7 +48,7 @@ function policyReadFrom(read: OverviewReads["policy"]): PolicyRead {
 
 function listReadFrom<T>(read: { data: T | undefined; error: string | null }): ListRead<T> {
   if (read.data !== undefined) {
-    return { kind: "ok", value: read.data };
+    return { kind: "ok", value: read.data, error: read.error };
   }
   if (read.error !== null) {
     return { kind: "error", message: read.error };
@@ -75,19 +75,26 @@ function stepDescription(
   step: SetupStepView,
   onCheckAgain?: () => void,
 ): ReactNode {
-  if (!step.text && !step.link && !step.checkAgain && !step.detail && !step.fix) {
+  if (
+    !step.text &&
+    !step.link &&
+    !step.checkAgain &&
+    !step.detail &&
+    !step.fix &&
+    !step.checkedAt
+  ) {
     return undefined;
   }
   const toneClass = step.tone ? ` overview-tone-${step.tone}` : "";
   return (
     <span className={`overview-step-desc${toneClass}`}>
-      {step.link ? (
-        <Link to={step.link.to}>{step.link.label}</Link>
-      ) : step.text ? (
-        <span>{step.text}</span>
-      ) : null}
+      {step.text ? <span>{step.text}</span> : null}
+      {step.link ? <Link to={step.link.to}>{step.link.label}</Link> : null}
       {step.detail ? <span className="overview-step-detail">{step.detail}</span> : null}
       {step.fix ? <span className="overview-step-fix">Fix: {step.fix}</span> : null}
+      {step.checkedAt ? (
+        <span className="overview-step-checked">Checked {step.checkedAt}</span>
+      ) : null}
       {step.checkAgain ? (
         <button
           type="button"
@@ -165,7 +172,7 @@ export function OverviewScreen({
     policy,
     doctor: reads.doctor,
     events: eventInput,
-    chainInvalid: reads.chainInvalid,
+    chainInvalid: Object.values(reads.chainInvalid).some(Boolean),
     feedUnhealthy: liveStatus === "unhealthy",
     now,
   });
@@ -341,7 +348,7 @@ export function OverviewScreen({
                     <ul className="plain-list overview-optional">
                       {setup.optional.map((item) => (
                         <li key={item.key}>
-                          <strong>{item.label}:</strong> {item.text}
+                          <strong>{item.label} (optional):</strong> {item.text}
                         </li>
                       ))}
                     </ul>
@@ -361,6 +368,12 @@ export function OverviewScreen({
               {health.collapsed ? (
                 <p className="overview-health-line">
                   <strong>{health.summary}</strong>
+                  {health.checkedRepo ? (
+                    <span className="overview-health-repo"> · {health.checkedRepo}</span>
+                  ) : null}
+                  {health.checkedAt ? (
+                    <span className="overview-health-line-checked"> · Checked {health.checkedAt}</span>
+                  ) : null}
                   {health.aiNote ? (
                     <span className="overview-health-ai"> · {health.aiNote}</span>
                   ) : null}

@@ -248,6 +248,42 @@ describe("S-259-11a Setup and Overview agree on doctor text", () => {
     expect(SETUP_COPY).toEqual(SETUP_COPY_FROM_ENFORCE);
   });
 
+  it("links step 5 to Setup while it is open, and shows the checked time there or in the closed line", () => {
+    const open = renderToStaticMarkup(
+      <OverviewScreen
+        session={SESSION}
+        now={NOW}
+        reads={loadedReads({
+          doctor: {
+            kind: "done",
+            report: doctorNotEnforcingReport(),
+            checkedAt: NOW - 9 * 3600_000,
+          },
+        })}
+      />,
+    );
+    expect(open).toContain(textHtml("Not enforcing yet: holds warn but don't block"));
+    expect(open).toMatch(/<a[^>]*href="\/setup"[^>]*>Open Setup<\/a>/);
+    expect(open).toContain("Checked 2026-12-28 03:00 UTC");
+    expect(open).toContain("Second key (optional):");
+
+    const closed = renderToStaticMarkup(
+      <OverviewScreen
+        session={SESSION}
+        now={NOW}
+        reads={loadedReads({
+          doctor: {
+            kind: "done",
+            report: doctorOkReport(),
+            checkedAt: NOW - 9 * 3600_000,
+          },
+        })}
+      />,
+    );
+    expect(closed).toContain("5 of 5 done. Checked 2026-12-28 03:00 UTC.");
+    expect(closed).not.toContain('href="/setup"');
+  });
+
   it("shows the same text as Setup for each doctor answer", () => {
     const reports: Array<[string, DoctorReport, SetupScreenProps["enforce"]]> = [
       [
@@ -501,6 +537,7 @@ describe("S-259-11b Needs you rows", () => {
     expect(adminHtml).toContain("1 of 2 people approved");
     expect(adminHtml).toContain(textHtml("You've approved it. Waiting for someone else."));
     expect(adminHtml).toContain("Review change");
+    expect(adminHtml).toMatch(/class="button button-secondary"[^>]*>Review change</);
     expect(adminHtml).toContain(`href="/proposals/${change.proposal_id}"`);
 
     const egress = pendingChange({
@@ -540,6 +577,8 @@ describe("S-259-11d Overview health and activity on screen", () => {
       <OverviewScreen session={SESSION} now={NOW} reads={loadedReads()} />,
     );
     expect(healthy).toContain("Healthy");
+    expect(healthy).toContain("acme/app");
+    expect(healthy).toContain("Checked 2026-12-28 12:00 UTC");
     expect(healthy).toContain("No AI checks in the rules");
     expect(healthy).not.toContain("GitHub App and signer:");
 
@@ -603,6 +642,71 @@ describe("S-259-11d Overview health and activity on screen", () => {
     );
     expect(failedAi).toContain(textHtml("The last AI check couldn't finish (run_lost)"));
     expect(failedAi).not.toContain("<strong>Healthy</strong>");
+  });
+
+  it("shows an old doctor checked time and an absolute time for the last AI check on screen", () => {
+    const oldDoctor = renderToStaticMarkup(
+      <OverviewScreen
+        session={SESSION}
+        now={NOW}
+        reads={loadedReads({
+          doctor: { kind: "done", report: doctorOkReport(), checkedAt: NOW - 9 * 3600_000 },
+        })}
+      />,
+    );
+    expect(oldDoctor).toContain("<strong>Healthy</strong>");
+    expect(oldDoctor).toContain("acme/app");
+    expect(oldDoctor).toContain("Checked 2026-12-28 03:00 UTC");
+
+    const withAi = renderToStaticMarkup(
+      <OverviewScreen
+        session={SESSION}
+        now={NOW}
+        reads={loadedReads({
+          policy: {
+            data: (() => {
+              const view = policyView();
+              return {
+                ...view,
+                policy: {
+                  ...view.policy,
+                  checks: [
+                    { id: "review", kind: "llm", mode: "required", weight: 1, class_weights: null },
+                  ] as unknown as PolicyDocument["checks"],
+                },
+              };
+            })(),
+            error: null,
+            settled: true,
+          },
+          events: {
+            data: {
+              events: [
+                {
+                  v: 1,
+                  org: "acme",
+                  seq: 9,
+                  at: new Date(NOW - 12 * 60_000).toISOString(),
+                  type: "run.recorded",
+                  actor: "mc_worker",
+                  subject: "d1",
+                  writer: "mc_worker",
+                  payload: { check: "review", outcome: "pass", provider: "" },
+                  prev_hash: "a",
+                  hash: "b",
+                },
+              ],
+              head: 9,
+            },
+            error: null,
+            settled: true,
+          },
+        })}
+      />,
+    );
+    expect(withAi).toContain("Last AI check finished 2026-12-28 11:48 UTC");
+    expect(withAi).not.toContain("just now");
+    expect(withAi).not.toContain("12 min ago");
   });
 
   it("shows activity rows, hostile text escaped, and the empty texts", () => {
@@ -917,6 +1021,57 @@ describe("S-259-11c one failing source leaves the rest working", () => {
     expect(g.text).toContain(LIVE_UNHEALTHY_MESSAGE);
     expect(g.text).toContain("Event log:");
   });
+
+  it("keeps the event-log warning until the source that reported chain_invalid answers successfully", async () => {
+    gate = new FakeGate();
+    const g = gate;
+    await g.open("/");
+    await answerExact(g, HELD_URL, { items: [], next_cursor: null });
+    await g.request(CHANGES_URL).problem(500, "chain_invalid");
+    await answerExact(g, "/keys", { items: [key()] });
+    await answerExact(g, "/policy", policyView());
+    await flushGate();
+    const doctor = g.pending.find((request) => request.path.startsWith("/doctor"));
+    if (doctor) {
+      await doctor.json(doctorOkReport());
+    }
+    await flushGate();
+    expect(g.text).toContain(LIVE_UNHEALTHY_MESSAGE);
+
+    // Refresh: changes now fails with a plain 500, which proves nothing about the chain.
+    await g.act(() => click(byTestId(g.page, TEST_IDS.overviewRefreshButton)));
+    await flushGate();
+    await answerExact(g, HELD_URL, { items: [], next_cursor: null });
+    await g.request(CHANGES_URL).problem(500, "internal");
+    await answerExact(g, "/keys", { items: [key()] });
+    await answerExact(g, "/policy", policyView());
+    await flushGate();
+    const doctorAgain = g.pending.find((request) => request.path.startsWith("/doctor"));
+    if (doctorAgain) {
+      await doctorAgain.json(doctorOkReport());
+    }
+    await flushGate();
+    expect(byTestId(g.page, TEST_IDS.errorBanner)).not.toBeNull();
+    expect(g.text).toContain(LIVE_UNHEALTHY_MESSAGE);
+    expect(g.text).toContain("Event log:");
+    expect(g.text).not.toContain("Healthy · acme/app");
+
+    // The next Refresh answers changes successfully, which clears the warning.
+    await g.act(() => click(byTestId(g.page, TEST_IDS.overviewRefreshButton)));
+    await flushGate();
+    await answerExact(g, HELD_URL, { items: [], next_cursor: null });
+    await answerExact(g, CHANGES_URL, { items: [], next_cursor: null });
+    await answerExact(g, "/keys", { items: [key()] });
+    await answerExact(g, "/policy", policyView());
+    await flushGate();
+    const doctorThird = g.pending.find((request) => request.path.startsWith("/doctor"));
+    if (doctorThird) {
+      await doctorThird.json(doctorOkReport());
+    }
+    await flushGate();
+    expect(g.text).not.toContain(LIVE_UNHEALTHY_MESSAGE);
+    expect(g.text).toContain("Healthy · acme/app");
+  });
 });
 
 describe("S-259-11d Overview health from a chain_invalid read and an unhealthy feed", () => {
@@ -1120,6 +1275,91 @@ describe("S-259-11e refresh, check again and live refetch", () => {
     await flushGate();
     expect(g.text).toContain("Newer title");
     expect(byTestId(g.page, TEST_IDS.errorBanner)).not.toBeNull();
+  });
+
+  it("says Couldn't check beside the second key when Refresh of keys fails alone", async () => {
+    gate = new FakeGate();
+    const g = gate;
+    await g.open("/");
+    await answerExact(g, HELD_URL, { items: [], next_cursor: null });
+    await answerExact(g, CHANGES_URL, { items: [], next_cursor: null });
+    await answerExact(g, "/keys", { items: [key(), key({ credential_id: "KeyTwo" })] });
+    await answerExact(g, "/policy", policyView());
+    await flushGate();
+    const doctor = g.pending.find((request) => request.path.startsWith("/doctor"));
+    if (doctor) {
+      await doctor.json(doctorOkReport());
+    }
+    await flushGate();
+    const setupText = () => byTestId(g.page, TEST_IDS.overviewSetup)!.textContent;
+    expect(setupText()).toContain("2 active keys");
+    expect(setupText()).not.toContain("Couldn't check (last known");
+
+    await g.act(() => click(byTestId(g.page, TEST_IDS.overviewRefreshButton)));
+    await flushGate();
+    await answerExact(g, HELD_URL, { items: [], next_cursor: null });
+    await answerExact(g, CHANGES_URL, { items: [], next_cursor: null });
+    await answerExact(g, "/policy", policyView());
+    await g.request("/keys").problem(500, "internal");
+    await flushGate();
+    const doctorAgain = g.pending.find((request) => request.path.startsWith("/doctor"));
+    if (doctorAgain) {
+      await doctorAgain.json(doctorOkReport());
+    }
+    await flushGate();
+    expect(setupText()).toContain("Couldn't check (last known: 2 active keys)");
+  });
+
+  it("says Couldn't check beside the second person when Refresh of people fails alone", async () => {
+    gate = new FakeGate();
+    const g = gate;
+    g.holdPeople = true;
+    await g.open("/");
+    await answerExact(g, HELD_URL, { items: [], next_cursor: null });
+    await answerExact(g, CHANGES_URL, { items: [], next_cursor: null });
+    await answerExact(g, "/keys", { items: [key()] });
+    await answerExact(g, "/policy", policyView());
+    await g
+      .request("/people")
+      .json({
+        items: [
+          {
+            person_id: PERSON_B,
+            roles: ["member"],
+            added_at: "2026-12-20T12:00:00Z",
+            github_login: "bob",
+            github_id: 43,
+            link_status: "linked",
+            linked_at: "2026-12-20T13:00:00Z",
+            added_by_proposal_id: null,
+            open_invite_expires_at: null,
+          },
+        ],
+      });
+    await flushGate();
+    const doctor = g.pending.find((request) => request.path.startsWith("/doctor"));
+    if (doctor) {
+      await doctor.json(doctorOkReport());
+    }
+    await flushGate();
+    const setupText = () => byTestId(g.page, TEST_IDS.overviewSetup)!.textContent;
+    expect(setupText()).toContain("bob is on the gate");
+    expect(setupText()).not.toContain("Couldn't check (last known");
+
+    await g.act(() => click(byTestId(g.page, TEST_IDS.overviewRefreshButton)));
+    await flushGate();
+    await answerExact(g, HELD_URL, { items: [], next_cursor: null });
+    await answerExact(g, CHANGES_URL, { items: [], next_cursor: null });
+    await answerExact(g, "/keys", { items: [key()] });
+    await answerExact(g, "/policy", policyView());
+    await g.request("/people").problem(500, "internal");
+    await flushGate();
+    const doctorAgain = g.pending.find((request) => request.path.startsWith("/doctor"));
+    if (doctorAgain) {
+      await doctorAgain.json(doctorOkReport());
+    }
+    await flushGate();
+    expect(setupText()).toContain("Couldn't check (last known: bob is on the gate)");
   });
 });
 

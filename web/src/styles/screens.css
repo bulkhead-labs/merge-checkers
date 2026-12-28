@@ -1234,6 +1234,7 @@ fieldset.check-card.nested {
 
 .overview-step-detail,
 .overview-step-fix,
+.overview-step-checked,
 .overview-health-detail,
 .overview-health-fix,
 .overview-health-checked {
@@ -1292,7 +1293,9 @@ fieldset.check-card.nested {
   color: var(--color-good);
 }
 
-.overview-health-ai {
+.overview-health-ai,
+.overview-health-repo,
+.overview-health-line-checked {
   color: var(--color-muted);
 }
 

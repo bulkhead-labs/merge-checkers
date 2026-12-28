@@ -174,7 +174,9 @@ stay separate.
   `explainHold` per shown PR row, and `getProposal` for a shown change only
   when `quorum.approved_people > 0`) are separate later loads; doctor runs on
   load, on Refresh, on Check again and when the first gated repo changes, and
-  shows when it last ran.
+  every completed answer shows when it last ran (on the Healthy line or the
+  App row, and beside step 5 or in the closed 5 of 5 line). A failed hint
+  re-read drops that hint instead of keeping old advice.
 - The screen id `overview` appears once all six reads have settled and at
   least one succeeded; until then `overview-loading` shows and blocks appear
   as their own data arrives. If all six fail, one error banner shows with
@@ -186,13 +188,15 @@ stay separate.
   `viewerReasonText`; no hint without an answer or `viewer`), with the row
   button grey when the hint says this person can't sign (and when an AI check
   objected), and the newest five pending changes with the action sentence
-  (`peopleSentence` for person and key actions) and an effect sentence from
-  `effect` ("May loosen the gate.", "Sends code or keys somewhere new.",
-  "Tightens the gate.", "No proven gate effect."), quorum ("0 of 1 people
-  approved"), "You've approved it. Waiting for someone else." when the
-  viewer's approval is on the change, and Review change (or, when
-  `isEffectiveAdmin` is false, "An admin has to approve this." with a grey
-  View change) to the sanitized `approve_url`. Changes with status `approved`
+  (`peopleSentence` for person and key actions, `Rules change:` for policy
+  changes) and an effect sentence from `effect` ("May loosen the gate.",
+  "Tightens the gate.", "Sends code or keys somewhere new." when egress is
+  true, both where they apply, or "No proven gate effect."), quorum ("0 of 1
+  people approved"), "You've approved it. Waiting for someone else." when the
+  viewer's approval is on the change, and Review change (orange, or grey when
+  the reader has already approved it; or, when `isEffectiveAdmin` is false,
+  "An admin has to approve this." with a grey View change) to the sanitized
+  `approve_url`. Changes with status `approved`
   are left out. More than five rows adds See all to `/holds` or `/policy`.
   "Nothing needs you. New holds and changes appear here." shows only when both
   lists answered, neither failed and both are empty; one failed list shows its
@@ -206,34 +210,47 @@ stay separate.
   Overview use the same copy for every doctor answer: amber "Not enforcing
   yet: holds warn but don't block", the not-pinned text, "Couldn't check" (never "Not enforcing" or done), the cannot-enforce text
   with evidence and fix, "Checking GitHub…" while doctor runs, or, with more
-  than one gated repo, the checked repo named and step 5 left open. Check
-  again runs doctor. Optional, not counted: Second person (another linked
-  person; an awaiting-link person reads "carol is invited") and Second key
-  (two of the reader's active keys); a failed read says "Couldn't check". At
-  5 of 5 Setup is one closed line that names any optional item left; it is
-  open otherwise. The `mc enforce` command stays on Setup; Overview links
-  there.
+  than one gated repo, the checked repo named and step 5 left open. Step 5
+  links to `/setup` while it is not done, and a completed doctor answer shows
+  `Checked YYYY-MM-DD HH:MM UTC` beside step 5. Check
+  again runs doctor. Optional, not counted, and labelled optional:
+  Second person (another linked person; an awaiting-link person reads "carol
+  is invited") and Second key (two of the reader's active keys); a failed read
+  says "Couldn't check", and a failed refresh keeps the last value as
+  "Couldn't check (last known: …)" (or "Your role can't see this. (last
+  known: …)") and keeps Setup open. At 5 of 5 Setup is one closed line that
+  names the checked time and any optional item left; it is open otherwise. The
+  `mc enforce` command stays on Setup; Overview links there.
 - Gate health: **GitHub App and signer** from doctor MC-D-010
   (`evaluateRepoDoctor`): "The signer answered and the App can read
   ORG/REPO" with the time checked; a finding is red with its evidence and
-  fix; unknown, missing or a failed call is "Couldn't check"; no gated repo
-  says "Connect a repo to check this". **AI model** from the newest AI
-  `run.recorded` in the last 100 events (matched by the policy's `kind:
-  "llm"` check or a non-empty `provider`, so failed runs with an empty
-  provider still match): "Last AI check finished N min ago", amber "The last
-  AI check couldn't finish" with the code, grey "No AI check ran in the last
+  fix; unknown or missing in a completed answer is "Couldn't check" with the
+  time checked, and a failed call is "Couldn't check" with no time; no gated
+  repo says "Connect a repo to check this". Every completed doctor answer
+  shows `Checked YYYY-MM-DD HH:MM UTC` on its row. **AI model** from the
+  newest AI `run.recorded` in the last 100 events (matched by the policy's
+  `kind: "llm"` check or a non-empty `provider`, so failed runs with an empty
+  provider still match): "Last AI check finished YYYY-MM-DD HH:MM UTC" (or
+  "at an unknown time"), amber "The last AI check couldn't finish" with the
+  code and the run's time, grey "No AI check ran in the last
   100 events", or grey "No AI checks in the rules". **Event log** has no row
-  unless any read (live refetches included) returns `chain_invalid` or the
-  live feed says `unhealthy`, then it is red with the existing "Don't release
-  anything…" text. Healthy is one "Healthy" line only when the App row is ok
-  and nothing is amber or red, with the green or grey AI line beside it;
-  otherwise the block opens with its rows.
+  unless any read (live refetches included), doctor or row hint returns
+  `chain_invalid` or the live feed says `unhealthy`, then it is red with the
+  existing "Don't release anything…" text; a source's `chain_invalid` warning
+  stays until that source answers successfully, and a later plain error from
+  it does not clear it. Healthy is one "Healthy" line only when the App row
+  is ok and nothing is amber or red, with the checked repo, the checked time
+  and the green or grey AI line beside it; otherwise the block opens with its
+  rows.
 - Recent activity: up to eight rows from the same 100 events, newest first,
   each with its time, and Open audit log to `/audit`. `decision.recorded`
-  reads "storefront #3 was held", "is waiting for a release", "passed its
-  checks" or "was released" when `passes` is true on a held or pending one,
-  taking the repo and PR number from `decision.opened` in the same page (with
-  no link and "A pull request was held" without it); `release.recorded` says
+  takes its words from `outcome` and `passes` first: "was released" when
+  `passes` is true on a held or pending decision, "passed its checks" for
+  `approved`, "is waiting for a release" for `pending`, "was held" for
+  `held`, and "had a decision recorded" for an unknown or inconsistent
+  outcome. With `decision.opened` in the same page the subject is "storefront
+  #3" and it links to the PR; without it the subject is "A pull request" and
+  there is no link. `release.recorded` says
   "<login> signed a release of storefront #2" (one event per signature, never
   "released"), with the login from the assertion's `credential_id` in
   `listKeys`; `proposal.created` says "<login> proposed a rules change" with

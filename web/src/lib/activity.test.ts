@@ -37,7 +37,7 @@ const CONTEXT: ActivityContext = {
 };
 
 describe("S-259-11d Overview recent activity words", () => {
-  it("words decision.recorded with and without its decision.opened row", () => {
+  it("words decision.recorded from its outcome and passes, with and without decision.opened", () => {
     const opened = event(
       "decision.opened",
       { decision_id: "d1", pr: 3, key: { repo: "storefront" } },
@@ -64,10 +64,11 @@ describe("S-259-11d Overview recent activity words", () => {
       { subject: "d1", seq: 5 },
     );
     const rows = activityRows([opened, held, pending, approved, released], CONTEXT, 8);
+    // The outcome words don't depend on decision.opened; only the name and link do.
     expect(rows.map((row) => row.text)).toEqual([
       "storefront #3 was released",
-      "A pull request was held",
-      "A pull request was held",
+      "A pull request passed its checks",
+      "A pull request is waiting for a release",
       "storefront #3 was held",
     ]);
     expect(rows[3]!.link).toEqual({
@@ -75,9 +76,11 @@ describe("S-259-11d Overview recent activity words", () => {
       label: "Open pull request",
     });
     expect(rows[0]!.link?.to).toBe("/prs/acme/storefront/3");
+    expect(rows[1]!.link).toBeUndefined();
+    expect(rows[2]!.link).toBeUndefined();
     expect(rows.every((row) => !row.warning)).toBe(true);
 
-    const pendingRows = activityRows(
+    const named = activityRows(
       [
         opened,
         pending,
@@ -90,16 +93,11 @@ describe("S-259-11d Overview recent activity words", () => {
       ],
       CONTEXT,
     );
-    expect(pendingRows.map((row) => row.text)).toEqual([
+    expect(named.map((row) => row.text)).toEqual([
       "storefront #4 passed its checks",
-      "A pull request was held",
+      "A pull request is waiting for a release",
     ]);
 
-    const pendingWithOpened = activityRows(
-      [opened, pending],
-      CONTEXT,
-    );
-    expect(pendingWithOpened[0]!.text).toBe("A pull request was held");
     const pendingNamed = activityRows(
       [
         event("decision.opened", { decision_id: "d2", pr: 2, key: { repo: "storefront" } }, { subject: "d2" }),
@@ -108,6 +106,47 @@ describe("S-259-11d Overview recent activity words", () => {
       CONTEXT,
     );
     expect(pendingNamed[0]!.text).toBe("storefront #2 is waiting for a release");
+
+    const releasedUnknown = activityRows(
+      [
+        event(
+          "decision.recorded",
+          { decision_id: "d9", outcome: "pending", passes: true },
+          { subject: "d9", seq: 1 },
+        ),
+      ],
+      CONTEXT,
+    );
+    expect(releasedUnknown[0]!.text).toBe("A pull request was released");
+    expect(releasedUnknown[0]!.link).toBeUndefined();
+
+    const unknown = activityRows(
+      [
+        opened,
+        event(
+          "decision.recorded",
+          { decision_id: "d1", outcome: "reopened", passes: false },
+          { subject: "d1", seq: 2 },
+        ),
+        event(
+          "decision.recorded",
+          { decision_id: "d8", outcome: "reopened", passes: false },
+          { subject: "d8", seq: 3 },
+        ),
+        event(
+          "decision.recorded",
+          { decision_id: "d10", outcome: "approved", passes: false },
+          { subject: "d10", seq: 4 },
+        ),
+      ],
+      CONTEXT,
+    );
+    expect(unknown.map((row) => row.text)).toEqual([
+      "A pull request had a decision recorded",
+      "A pull request had a decision recorded",
+      "storefront #3 had a decision recorded",
+    ]);
+    expect(unknown[2]!.link?.to).toBe("/prs/acme/storefront/3");
   });
 
   it("never says released for release.recorded and words each signature event", () => {
