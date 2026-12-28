@@ -64,6 +64,7 @@ func (s *Server) StreamEvents(w http.ResponseWriter, r *http.Request, params api
 	cursor := after
 	nextPoll := time.Now().Add(s.opts.PollInterval)
 	nextKeepAlive := time.Now().Add(s.opts.KeepAliveInterval)
+	closed := s.streamClosed()
 
 	for {
 		if len(page.Events) > 0 {
@@ -80,6 +81,11 @@ func (s *Server) StreamEvents(w http.ResponseWriter, r *http.Request, params api
 					writeStreamError(w, r, s.opts, err)
 					return
 				}
+				select {
+				case <-closed:
+					return
+				default:
+				}
 				continue
 			}
 		}
@@ -95,6 +101,9 @@ func (s *Server) StreamEvents(w http.ResponseWriter, r *http.Request, params api
 		timer := time.NewTimer(wait)
 		select {
 		case <-r.Context().Done():
+			timer.Stop()
+			return
+		case <-closed:
 			timer.Stop()
 			return
 		case <-timer.C:
