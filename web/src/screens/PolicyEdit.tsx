@@ -41,7 +41,7 @@ import {
   type PolicyFormState,
 } from "../policy/form";
 import type { PolicyIssue } from "../policy/validate";
-import { TEST_IDS } from "../testids";
+import { screenTestId, TEST_IDS } from "../testids";
 
 export type PolicySubmitFailure =
   | "unauthorized"
@@ -1061,7 +1061,7 @@ export function PolicyEditScreen({
   return (
     <section
       className="screen policy-edit-screen"
-      data-testid={TEST_IDS.policyEdit}
+      data-testid={screenTestId(TEST_IDS.policyEdit, view.kind === "loaded" || view.kind === "empty")}
       aria-labelledby="policy-edit-title"
     >
       <div className="screen-heading">
@@ -1086,7 +1086,7 @@ export function PolicyEditScreen({
       </div>
 
       {view.kind === "loading" ? (
-        <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+        <p className="status-text" role="status" data-testid={TEST_IDS.policyEditLoading}>
           Loading policy editor…
         </p>
       ) : null}

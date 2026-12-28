@@ -138,7 +138,21 @@ redirected GitHub authorize URLs must be http(s), and API `approve_url`s
 resolve only to same-origin known UI paths with the
 `/release-requests/{id}`/`/proposals/{id}` fallback. Stable `data-testid`
 hooks live in `web/src/testids.ts`; `make check`
-stays browser-free.
+stays browser-free. A screen's own test id (`holds`, `prs`, `keys`, `people`,
+`policy`, `policy-edit`, `posture`, `audit`, `pr-detail`, `release-request`,
+`proposal`, `setup`, `create-org`) is on the page only once its data is shown
+(loaded or a loaded empty state), set with `screenTestId(TEST_IDS.x, loaded)`;
+while the first load runs or has failed the screen id is absent and the loading
+view carries `<screen>-loading` (for example `release-request-loading`). A
+quiet or live refresh, or a Refresh that keeps the old content, keeps the
+screen id; screens whose Refresh replaces the page (Policy, Policy editor,
+Posture, Setup, PR detail, release confirmation and proposal) hide it while
+that loading view shows. A Vitest source check in `make check` fails naming any
+screen that puts its id directly on a screen container or lacks its loading id
+or loading view, so waiting for a screen id means the screen has loaded. Enroll
+has no screen id and later, separate loads (people's names, People's keys and
+policy facts, the Policy proposals list, the policy diff, invite and roster,
+Setup's enforce check and Keys' hints) stay separate.
 
 ### Screens
 
@@ -531,8 +545,9 @@ returns)
   indicator/banner and never appends bad rows. Loading, empty, error and 401
   states are handled; all event fields and payloads render as React text
   nodes only (no data-built links). Stable testids are
-  `audit`, `audit-table`, `audit-chain-status`, `audit-refresh-button`,
-  `audit-load-older-button`, `audit-load-newer-button` and `audit-empty`.
+  `audit`, `audit-loading`, `audit-table`, `audit-chain-status`,
+  `audit-refresh-button`, `audit-load-older-button`, `audit-load-newer-button`
+  and `audit-empty`.
 - **Invites and key revocation:** on `/proposals/{proposal_id}`, an applied `key.enroll` or
   `person.add` proposal with signed `first_key: true` shows "Create enrollment invite" when status is
   `applied` and shows "Includes first key: yes, one invite link" while pending; the invite help text says the link works once and expires in 15 minutes and that an already-used/expired link needs a new `key.enroll` approval. Clicking calls `createEnrollInvite`
@@ -553,7 +568,8 @@ returns)
   and existing active/revoked status display preserved. Shared additions:
   `createEnrollInviteFlow`, `requestKeyRevokeFlow`, `keyRevokeStartPath` and
   `redactInviteMaterial` in `web/src/auth/flows.ts`; `EnrollmentInvite` type
-  in `web/src/api/client.ts`; stable testids `keys-revoke-button`,
+  in `web/src/api/client.ts`; stable testids `keys`, `keys-loading`,
+  `keys-revoke-button`,
   `proposal-invite-panel`, `proposal-invite-url`,
   `proposal-invite-create-button`, `proposal-invite-dismiss-button`; minimal
   `.invite-panel` CSS; `navigate` passed from `App.tsx` to `KeysPage`. The

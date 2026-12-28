@@ -11,7 +11,7 @@ import { FieldList } from "../components/FieldList";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { StatusBadge } from "../components/StatusBadge";
 import { TextBlock } from "../components/TextBlock";
-import { TEST_IDS } from "../testids";
+import { screenTestId, TEST_IDS } from "../testids";
 import { formatClassWeights, POLICY_CLASSES } from "./Policy";
 
 export const UNPARSEABLE_ENDPOINT_HOST = "Unparseable base URL";
@@ -392,7 +392,7 @@ export function PostureScreen({ view, onRefresh }: PostureScreenProps) {
   return (
     <section
       className="screen posture-screen"
-      data-testid={TEST_IDS.posture}
+      data-testid={screenTestId(TEST_IDS.posture, view.kind === "loaded" || view.kind === "empty")}
       aria-labelledby="posture-title"
     >
       <div className="screen-heading">
@@ -417,7 +417,7 @@ export function PostureScreen({ view, onRefresh }: PostureScreenProps) {
       </div>
 
       {view.kind === "loading" ? (
-        <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+        <p className="status-text" role="status" data-testid={TEST_IDS.postureLoading}>
           Loading posture…
         </p>
       ) : null}

@@ -254,14 +254,16 @@ describe("S-124-2 Posture screen", () => {
     const loading = renderToStaticMarkup(
       <PostureScreen view={{ kind: "loading" }} onRefresh={() => undefined} />,
     );
-    expect(loading).toContain(`data-testid="${TEST_IDS.posture}"`);
-    expect(loading).toContain(`data-testid="${TEST_IDS.statusBanner}"`);
+    expect(loading).toContain(`data-testid="${TEST_IDS.postureLoading}"`);
+    expect(loading).not.toContain(`data-testid="${TEST_IDS.posture}"`);
+    expect(loading).not.toContain(`data-testid="${TEST_IDS.statusBanner}"`);
     expect(loading).toContain("Loading posture…");
     expect(loading).toContain("Refreshing…");
     expect(loading).toContain("disabled");
     expect(loading).not.toContain(`data-testid="${TEST_IDS.postureChecks}"`);
 
     const empty = renderToStaticMarkup(<PostureScreen view={{ kind: "empty" }} />);
+    expect(empty).toContain(`data-testid="${TEST_IDS.posture}"`);
     expect(empty).toContain(`data-testid="${TEST_IDS.postureEmpty}"`);
     expect(empty).toContain("No policy version has been recorded yet");
     expect(empty).not.toContain(`data-testid="${TEST_IDS.postureChecks}"`);
@@ -271,6 +273,7 @@ describe("S-124-2 Posture screen", () => {
       <PostureScreen view={{ kind: "error", message: '<script>alert("posture")</script>' }} />,
     );
     expect(failed).toContain(`data-testid="${TEST_IDS.errorBanner}"`);
+    expect(failed).not.toContain(`data-testid="${TEST_IDS.posture}"`);
     expect(failed).not.toContain("<script>");
     expect(failed).toContain("&lt;script&gt;");
   });

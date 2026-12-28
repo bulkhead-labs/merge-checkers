@@ -8,7 +8,7 @@ import {
 } from "../auth/flows";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { TextBlock } from "../components/TextBlock";
-import { TEST_IDS } from "../testids";
+import { screenTestId, TEST_IDS } from "../testids";
 import { shortId } from "./Holds";
 
 export const AUDIT_PAGE_SIZE = 100;
@@ -259,7 +259,7 @@ export function AuditScreen({
   const chain = events ? auditChainStatus(events, head) : null;
 
   return (
-    <section className="screen audit-screen" data-testid={TEST_IDS.audit} aria-labelledby="audit-title">
+    <section className="screen audit-screen" data-testid={screenTestId(TEST_IDS.audit, events !== null)} aria-labelledby="audit-title">
       <div className="screen-heading">
         <div>
           <h2 id="audit-title">Audit</h2>
@@ -300,7 +300,7 @@ export function AuditScreen({
 
       {events === null ? (
         loading ? (
-          <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+          <p className="status-text" role="status" data-testid={TEST_IDS.auditLoading}>
             Loading event log…
           </p>
         ) : null

@@ -282,12 +282,14 @@ describe("S-125-2 policy read view", () => {
     const loading = renderToStaticMarkup(
       <PolicyScreen view={{ kind: "loading" }} onRefresh={() => undefined} />,
     );
-    expect(loading).toContain(`data-testid="${TEST_IDS.policy}"`);
-    expect(loading).toContain(`data-testid="${TEST_IDS.statusBanner}"`);
+    expect(loading).toContain(`data-testid="${TEST_IDS.policyLoading}"`);
+    expect(loading).not.toContain(`data-testid="${TEST_IDS.policy}"`);
+    expect(loading).not.toContain(`data-testid="${TEST_IDS.statusBanner}"`);
     expect(loading).toContain("Loading policy…");
     expect(loading).toContain("Refreshing…");
 
     const empty = renderToStaticMarkup(<PolicyScreen view={{ kind: "empty" }} />);
+    expect(empty).toContain(`data-testid="${TEST_IDS.policy}"`);
     expect(empty).toContain(`data-testid="${TEST_IDS.policyEmpty}"`);
     expect(empty).toContain("No policy version has been recorded");
     expect(empty).not.toContain(`data-testid="${TEST_IDS.policyChecks}"`);
@@ -302,6 +304,7 @@ describe("S-125-2 policy read view", () => {
       />,
     );
     expect(failed).toContain(`data-testid="${TEST_IDS.errorBanner}"`);
+    expect(failed).not.toContain(`data-testid="${TEST_IDS.policy}"`);
     expect(failed).not.toContain("<script>");
     expect(failed).not.toContain("<img src=x");
     expect(failed).toContain("&lt;script&gt;");

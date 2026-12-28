@@ -119,12 +119,15 @@ describe("S-124-1 PRs list screen", () => {
     const loading = renderToStaticMarkup(
       <PRsScreen items={null} nextCursor={null} loading={true} loadingMore={false} error={null} />,
     );
-    expect(loading).toContain(TEST_IDS.statusBanner);
+    expect(loading).toContain(`data-testid="${TEST_IDS.prsLoading}"`);
+    expect(loading).not.toContain(`data-testid="${TEST_IDS.prs}"`);
+    expect(loading).not.toContain(TEST_IDS.statusBanner);
     expect(loading).toContain("Loading pull requests");
 
     const empty = renderToStaticMarkup(
       <PRsScreen items={[]} nextCursor={null} loading={false} loadingMore={false} error={null} />,
     );
+    expect(empty).toContain(`data-testid="${TEST_IDS.prs}"`);
     expect(empty).toContain(`data-testid="${TEST_IDS.prsEmpty}"`);
     expect(empty).toContain("No pull requests with a decision yet");
     expect(empty).not.toContain(TEST_IDS.prsTable);
@@ -139,6 +142,8 @@ describe("S-124-1 PRs list screen", () => {
       />,
     );
     expect(failed).toContain(TEST_IDS.errorBanner);
+    expect(failed).not.toContain(`data-testid="${TEST_IDS.prs}"`);
+    expect(failed).not.toContain(`data-testid="${TEST_IDS.prsLoading}"`);
     expect(failed).not.toContain("<script>");
     expect(failed).toContain("&lt;script&gt;");
   });

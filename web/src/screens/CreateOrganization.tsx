@@ -48,7 +48,7 @@ import {
   replaceUrlSilently,
 } from "../routes";
 import { setupSteps } from "../setup/steps";
-import { TEST_IDS } from "../testids";
+import { screenTestId, TEST_IDS } from "../testids";
 import {
   ENROLL_SIGNIN_FAILED_MESSAGE,
   KEY_TYPE_REFUSED_TITLE,
@@ -601,7 +601,7 @@ export function CreateOrganizationPage({
   const shell = (content: ReactNode) => (
     <section
       className="screen create-org-screen"
-      data-testid={TEST_IDS.createOrg}
+      data-testid={screenTestId(TEST_IDS.createOrg, stage.kind !== "callback-loading")}
       aria-labelledby="create-org-title"
     >
       <PageHeader
@@ -706,7 +706,7 @@ export function CreateOrganizationPage({
   if (stage.kind === "callback-loading") {
     return shell(
       <Card>
-        <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+        <p className="status-text" role="status" data-testid={TEST_IDS.createOrgLoading}>
           Linking your GitHub account…
         </p>
       </Card>,

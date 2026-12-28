@@ -7,7 +7,7 @@ import { PRTabs } from "../components/PRTabs";
 import { ProblemBanner } from "../components/ProblemBanner";
 import type { PolicyKinds } from "../lib/prwords";
 import { usePRList } from "../lib/usePRList";
-import { TEST_IDS } from "../testids";
+import { screenTestId, TEST_IDS } from "../testids";
 import { prDetailPath } from "./Holds";
 
 export interface PRsScreenProps {
@@ -34,7 +34,7 @@ export function PRsScreen({
   liveSlot,
 }: PRsScreenProps) {
   return (
-    <section className="screen prs-screen" data-testid={TEST_IDS.prs} aria-labelledby="prs-title">
+    <section className="screen prs-screen" data-testid={screenTestId(TEST_IDS.prs, items !== null)} aria-labelledby="prs-title">
       <div className="screen-heading">
         <div>
           <h2 id="prs-title">Pull requests</h2>
@@ -63,7 +63,7 @@ export function PRsScreen({
       <ProblemBanner message={error} />
       {items === null ? (
         loading ? (
-          <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+          <p className="status-text" role="status" data-testid={TEST_IDS.prsLoading}>
             Loading pull requests…
           </p>
         ) : null

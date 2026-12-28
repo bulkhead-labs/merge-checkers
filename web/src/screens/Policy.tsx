@@ -14,7 +14,7 @@ import { ProblemBanner } from "../components/ProblemBanner";
 import { StatusBadge } from "../components/StatusBadge";
 import { TextBlock } from "../components/TextBlock";
 import { proposalPath } from "../routes";
-import { TEST_IDS } from "../testids";
+import { screenTestId, TEST_IDS } from "../testids";
 import { shortId } from "./Holds";
 import { formatTimestamp } from "./Keys";
 
@@ -518,7 +518,7 @@ export function PolicyScreen({
   onLoadMore,
 }: PolicyScreenProps) {
   return (
-    <section className="screen policy-screen" data-testid={TEST_IDS.policy} aria-labelledby="policy-title">
+    <section className="screen policy-screen" data-testid={screenTestId(TEST_IDS.policy, view.kind === "loaded" || view.kind === "empty")} aria-labelledby="policy-title">
       <div className="screen-heading">
         <div>
           <h2 id="policy-title">Policy</h2>
@@ -548,7 +548,7 @@ export function PolicyScreen({
       </div>
 
       {view.kind === "loading" ? (
-        <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+        <p className="status-text" role="status" data-testid={TEST_IDS.policyLoading}>
           Loading policy…
         </p>
       ) : null}

@@ -27,7 +27,7 @@ import { usePeopleNames } from "../lib/usePeopleNames";
 import { contentIsComplete, matchContent, notLoadedNotice, type MatchedContent } from "../lib/prcontent";
 import { checkKindLabel, prBadgeStatus, prSummarySentence } from "../lib/prwords";
 import { textHasHiddenCharacters } from "../lib/text";
-import { TEST_IDS } from "../testids";
+import { screenTestId, TEST_IDS } from "../testids";
 import { shortSha } from "./Holds";
 
 export function formatCostMicros(micros: number): string {
@@ -125,7 +125,7 @@ export function PRDetailScreen({
   return (
     <section
       className="screen pr-detail-screen"
-      data-testid={TEST_IDS.prDetail}
+      data-testid={screenTestId(TEST_IDS.prDetail, view.kind === "loaded")}
       aria-labelledby="pr-detail-title"
     >
       <div className="screen-heading pr-detail-heading">
@@ -171,7 +171,7 @@ export function PRDetailScreen({
         </div>
       ) : null}
       {view.kind === "loading" ? (
-        <p className="status-text" role="status" data-testid={TEST_IDS.statusBanner}>
+        <p className="status-text" role="status" data-testid={TEST_IDS.prDetailLoading}>
           Loading pull request…
         </p>
       ) : null}

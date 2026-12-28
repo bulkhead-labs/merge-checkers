@@ -154,11 +154,18 @@ describe("S-201-8 people list", () => {
   });
 
   it("shows loading, error, only-you and half-loaded states", () => {
-    expect(screen({ people: null, loading: true })).toContain("Loading people…");
+    const loading = screen({ people: null, loading: true });
+    expect(loading).toContain("Loading people…");
+    expect(loading).toContain(`data-testid="${TEST_IDS.peopleLoading}"`);
+    expect(loading).not.toContain(`data-testid="${TEST_IDS.people}"`);
     const failed = screen({ people: null, error: "The gate is down." });
     expect(failed).toContain("The gate is down.");
     expect(failed).toContain("Try again");
-    expect(screen()).toContain("It&#x27;s only you so far");
+    expect(failed).not.toContain(`data-testid="${TEST_IDS.people}"`);
+    expect(failed).not.toContain(`data-testid="${TEST_IDS.peopleLoading}"`);
+    const loaded = screen();
+    expect(loaded).toContain("It&#x27;s only you so far");
+    expect(loaded).toContain(`data-testid="${TEST_IDS.people}"`);
     const half = screen({
       people: [alice, waitingBob],
       facts: { keys: undefined, policy: undefined },

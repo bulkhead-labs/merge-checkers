@@ -1,3 +1,6 @@
+import { findAll, miniDocument } from "../testing/miniDom";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ApiClient } from "../api/client";
@@ -107,5 +110,47 @@ describe("S-259 setup status and stored invites", () => {
     forgetInviteToken(TOKEN, storage);
     expect(loadStoredInviteToken(storage)).toBeNull();
     expect(loadGitHubDone(storage)).toBe(false);
+  });
+});
+
+describe("S-304-1 create organization callback-loading stage", () => {
+  it("keeps the screen id off the loading stage and shows create-org-loading", async () => {
+    const storage = memoryStorage();
+    storeInviteToken(CODE.replace(/-/g, ""), storage);
+    const client = {
+      post: () => new Promise<never>(() => undefined),
+    } as unknown as ApiClient;
+    const container = miniDocument.createElement("div");
+    miniDocument.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+    try {
+      await act(async () => {
+        root.render(
+          <CreateOrganizationPage
+            client={client}
+            webauthn={{} as WebAuthnClient}
+            storage={storage}
+            hash=""
+            search="?code=abc&state=xyz"
+            pathname="/create-organization/callback"
+            gateClaimed={false}
+            callbackMode={true}
+          />,
+        );
+        for (let i = 0; i < 4; i++) {
+          await new Promise<void>((done) => setImmediate(done));
+        }
+      });
+      expect(
+        findAll(container, (el) => el.getAttribute("data-testid") === TEST_IDS.createOrgLoading),
+      ).toHaveLength(1);
+      expect(
+        findAll(container, (el) => el.getAttribute("data-testid") === TEST_IDS.createOrg),
+      ).toEqual([]);
+      expect(container.textContent).toContain("Linking your GitHub account…");
+    } finally {
+      await act(async () => root.unmount());
+      miniDocument.body.removeChild(container);
+    }
   });
 });

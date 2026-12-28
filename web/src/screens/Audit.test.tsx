@@ -219,7 +219,9 @@ describe("S-124-3 Audit screen", () => {
         onRefresh={() => undefined}
       />,
     );
-    expect(loading).toContain(`data-testid="${TEST_IDS.statusBanner}"`);
+    expect(loading).toContain(`data-testid="${TEST_IDS.auditLoading}"`);
+    expect(loading).not.toContain(`data-testid="${TEST_IDS.audit}"`);
+    expect(loading).not.toContain(`data-testid="${TEST_IDS.statusBanner}"`);
     expect(loading).toContain("Loading event log…");
     expect(loading).toContain("Refreshing…");
     expect(loading).not.toContain(`data-testid="${TEST_IDS.auditTable}"`);
@@ -237,6 +239,7 @@ describe("S-124-3 Audit screen", () => {
         onRefresh={() => undefined}
       />,
     );
+    expect(empty).toContain(`data-testid="${TEST_IDS.audit}"`);
     expect(empty).toContain(`data-testid="${TEST_IDS.auditEmpty}"`);
     expect(empty).toContain("No events recorded yet.");
     expect(empty).toContain("No events recorded yet; nothing to verify (head #0).");
@@ -256,6 +259,7 @@ describe("S-124-3 Audit screen", () => {
       />,
     );
     expect(failed).toContain(`data-testid="${TEST_IDS.errorBanner}"`);
+    expect(failed).not.toContain(`data-testid="${TEST_IDS.audit}"`);
     expect(failed).not.toContain("<script>");
     expect(failed).toContain("&lt;script&gt;");
   });

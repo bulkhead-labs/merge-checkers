@@ -379,4 +379,22 @@ describe("S-259-8 setup screen render states", () => {
     const result = await fresh;
     expect(result).toMatchObject({ kind: "done", repo: "acme/new" });
   });
+
+  it("shows the setup screen id only once the policy loaded or is a loaded empty state (S-304-1)", () => {
+    const loading = render({ policyState: { kind: "loading" } });
+    expect(loading).toContain(`data-testid="${TEST_IDS.setupLoading}"`);
+    expect(loading).not.toContain(`data-testid="${TEST_IDS.setup}"`);
+
+    const failed = render({ policyState: { kind: "error", message: "The gate is down." } });
+    expect(failed).toContain(`data-testid="${TEST_IDS.errorBanner}"`);
+    expect(failed).not.toContain(`data-testid="${TEST_IDS.setup}"`);
+    expect(failed).not.toContain(`data-testid="${TEST_IDS.setupLoading}"`);
+
+    const empty = render({ policyState: { kind: "empty" } });
+    expect(empty).toContain(`data-testid="${TEST_IDS.setup}"`);
+    expect(empty).not.toContain(`data-testid="${TEST_IDS.setupLoading}"`);
+
+    const loaded = render();
+    expect(loaded).toContain(`data-testid="${TEST_IDS.setup}"`);
+  });
 });

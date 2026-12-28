@@ -56,6 +56,7 @@ describe("S-59-1 my keys screen", () => {
         onRefresh={() => undefined}
       />,
     );
+    expect(html).toContain(`data-testid="${TEST_IDS.keys}"`);
     expect(html).toContain(`data-testid="${TEST_IDS.keysTable}"`);
     expect(html).toContain(TEST_IDS.keysRefreshButton);
     expect(html).toContain("Hardware or device key");
@@ -77,13 +78,16 @@ describe("S-59-1 my keys screen", () => {
     const empty = renderToStaticMarkup(
       <KeysScreen items={[]} loading={false} error={null} now={NOW} />,
     );
+    expect(empty).toContain(`data-testid="${TEST_IDS.keys}"`);
     expect(empty).toContain(`data-testid="${TEST_IDS.keysEmpty}"`);
     expect(empty).not.toContain(TEST_IDS.keysTable);
 
     const loading = renderToStaticMarkup(
       <KeysScreen items={null} loading={true} error={null} now={NOW} />,
     );
-    expect(loading).toContain(TEST_IDS.statusBanner);
+    expect(loading).toContain(`data-testid="${TEST_IDS.keysLoading}"`);
+    expect(loading).not.toContain(`data-testid="${TEST_IDS.keys}"`);
+    expect(loading).not.toContain(TEST_IDS.statusBanner);
     expect(loading).toContain("Loading keys");
 
     const failed = renderToStaticMarkup(
@@ -95,6 +99,8 @@ describe("S-59-1 my keys screen", () => {
       />,
     );
     expect(failed).toContain(TEST_IDS.errorBanner);
+    expect(failed).not.toContain(`data-testid="${TEST_IDS.keys}"`);
+    expect(failed).not.toContain(`data-testid="${TEST_IDS.keysLoading}"`);
     expect(failed).not.toContain("<script>");
     expect(failed).toContain("&lt;script&gt;");
   });

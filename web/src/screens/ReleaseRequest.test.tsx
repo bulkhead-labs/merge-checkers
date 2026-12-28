@@ -195,7 +195,9 @@ describe("S-59-1 release confirmation screen", () => {
     const loading = renderToStaticMarkup(
       <ReleaseRequestScreen view={{ kind: "loading" }} session={SESSION} />,
     );
-    expect(loading).toContain(TEST_IDS.statusBanner);
+    expect(loading).toContain(`data-testid="${TEST_IDS.releaseRequestLoading}"`);
+    expect(loading).not.toContain(`data-testid="${TEST_IDS.releaseRequest}"`);
+    expect(loading).not.toContain(TEST_IDS.statusBanner);
     expect(loading).toContain("Loading release request");
     const error = renderToStaticMarkup(
       <ReleaseRequestScreen
@@ -204,6 +206,8 @@ describe("S-59-1 release confirmation screen", () => {
       />,
     );
     expect(error).toContain("no such request");
+    expect(error).not.toContain(`data-testid="${TEST_IDS.releaseRequest}"`);
+    expect(error).not.toContain(`data-testid="${TEST_IDS.releaseRequestLoading}"`);
 
     expect(classifyReleaseApprovalFailure(new FlowError("gone", 401, "unauthenticated"))).toBe(
       "unauthorized",
