@@ -28,6 +28,7 @@ import { KeysPage } from "./screens/Keys";
 import { PeoplePage } from "./screens/People";
 import { PolicyPage } from "./screens/Policy";
 import { PolicyEditPage } from "./screens/PolicyEdit";
+import { OverviewPage } from "./screens/Overview";
 import { PosturePage } from "./screens/Posture";
 import { PRDetailPage } from "./screens/PRDetail";
 import { PRsPage } from "./screens/PRs";
@@ -73,17 +74,25 @@ export function isGateClaimed(setupRequired: boolean | null): boolean {
   return setupRequired === false;
 }
 
-/** What the home route shows for the session/setup state. */
+/**
+ * What the home route shows for the session/setup state. A signed-in reader
+ * sees Overview, unless a sign-in is still finishing (then the sign-in screen
+ * stays up so Overview never flashes or starts its reads).
+ */
 export function homeRouteKind(
   sessionStatus: "loading" | "ready" | "error",
   hasSession: boolean,
   setupGate: boolean,
-): "session-error" | "create-organization" | "sign-in" | "redirecting" {
+  signInFinishing = false,
+): "session-error" | "create-organization" | "sign-in" | "overview" | "redirecting" {
   if (sessionStatus === "error") {
     return "session-error";
   }
   if (setupGate) {
     return "create-organization";
+  }
+  if (sessionStatus === "ready" && hasSession) {
+    return signInFinishing ? "sign-in" : "overview";
   }
   if (sessionStatus === "ready" && !hasSession) {
     return "sign-in";
@@ -91,10 +100,10 @@ export function homeRouteKind(
   return "redirecting";
 }
 
-/** Signed-in landing without an explicit returnTo: admins with no repo go to Setup. */
+/** Signed-in landing without an explicit returnTo: admins with no repo go to Setup, everyone else to Overview. */
 export async function postSignInTarget(session: Session, client: ApiClient): Promise<string> {
   if (!isAdminSession(session)) {
-    return "/holds";
+    return "/";
   }
   try {
     const view = await loadPolicy(client);
@@ -104,7 +113,7 @@ export async function postSignInTarget(session: Session, client: ApiClient): Pro
   } catch {
     // Fall back to the normal landing if the policy cannot be read now.
   }
-  return "/holds";
+  return "/";
 }
 
 export interface AppProps {
@@ -222,7 +231,7 @@ function routeContent(ctx: RouteContext) {
       </p>
     ) : null;
   if (route.kind === "home") {
-    const home = homeRouteKind(sessionStatus, Boolean(session), setupGate);
+    const home = homeRouteKind(sessionStatus, Boolean(session), setupGate, signInBusy);
     if (home === "session-error") {
       return sessionNotice;
     }
@@ -231,6 +240,16 @@ function routeContent(ctx: RouteContext) {
     }
     if (home === "sign-in") {
       return <SignInScreen busy={signInBusy} error={signInError} onSignIn={onSignIn} />;
+    }
+    if (home === "overview" && session) {
+      return (
+        <OverviewPage
+          client={client}
+          session={session}
+          onUnauthorized={onUnauthorized}
+          now={props.now}
+        />
+      );
     }
     return (
       <p className="status-text" role="status">
@@ -541,27 +560,6 @@ export default function App(props: AppProps) {
       cancelled = true;
     };
   }, [client, pathname, props.initialSession, routeKind, session, sessionStatus, setupCallback]);
-
-  // Signed in at / with no returnTo: admins whose policy lists no repo go to Setup.
-  useEffect(() => {
-    if (props.initialPath !== undefined) {
-      return;
-    }
-    if (pathname !== "/" || sessionStatus !== "ready" || !session) {
-      return;
-    }
-    let cancelled = false;
-    void postSignInTarget(session, client).then((target) => {
-      if (cancelled) {
-        return;
-      }
-      replacePath(target);
-      setPathname(target);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [client, pathname, props.initialPath, session, sessionStatus]);
 
   useEffect(() => {
     if (routeKind !== "setup") {

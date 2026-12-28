@@ -66,9 +66,9 @@ licence texts under `/assets/licenses/`, and `internal/webui/handler.go`
 serves `.woff2` as `font/woff2` with the existing immutable `assets/` caching;
 the content policy stays `default-src 'self'; frame-ancestors 'none'`.
 `AppShell` renders a 208 px left rail on wide screens and a top bar on narrow
-ones with one Pull requests item (`/holds`, current on `/holds`, `/prs`,
-`/prs/*` and `/release-requests/*`; the nav wraps without clipping focus
-rings at 390 px and has no count badges),
+ones with Overview (`/`, current on `/`), one Pull requests item (`/holds`,
+current on `/holds`, `/prs`, `/prs/*` and `/release-requests/*`; the nav
+wraps without clipping focus rings at 390 px and has no count badges),
 People, Policy, Posture and Audit, the org line when the session carries one, My keys
 and (for admins) Setup in the person menu (which closes on navigation, Escape
 and an outside click), and a Local label on `localhost`; the narrow shell grid
@@ -104,13 +104,16 @@ and the policy editor error summary stacks.
 visits to `/`, `/sign-in` or a protected route ask `getSetupStatus` and show
 Create organization when setup is still required, otherwise sign-in; a
 session-check failure on `/` shows the retryable session error instead of
-staying on "Redirecting…"; `/create-organization` (also while signed in) and
+staying on "Redirecting…", and a signed-in `/` shows Overview (while a sign-in
+started on `/` is still finishing, the sign-in screen stays up so Overview
+never flashes or starts its reads); `/create-organization` (also while signed in) and
 the GitHub callback of a setup code ask `getSetupStatus` too, so a claimed gate
 shows "This gate is already set up." rather than the code form or the rerun
 command. Only a real `false` means claimed: a failed call or an answer without
 a boolean stays unknown, which shows sign-in on `/`, `/sign-in` and protected
-routes and the code form on `/create-organization`; signed-in `/` and sign-in with no explicit `returnTo` send
-an admin whose policy lists no repo to `/setup` and everyone else to `/holds`
+routes and the code form on `/create-organization`; `/` stays outside the
+protected-route list because it has its own setup and sign-in handling; sign-in with no explicit `returnTo` sends
+an admin whose policy lists no repo to `/setup` and everyone else to `/`
 (an explicit `returnTo` wins), and unknown routes show a plain not-found. `web/src/api/client.ts` is a typed
 `get`/`post`/`delete` client over the generated OpenAPI paths (same-origin
 cookie credentials, JSON 200/201 and 204 void responses, optional
@@ -138,7 +141,7 @@ redirected GitHub authorize URLs must be http(s), and API `approve_url`s
 resolve only to same-origin known UI paths with the
 `/release-requests/{id}`/`/proposals/{id}` fallback. Stable `data-testid`
 hooks live in `web/src/testids.ts`; `make check`
-stays browser-free. A screen's own test id (`holds`, `prs`, `keys`, `people`,
+stays browser-free. A screen's own test id (`overview`, `holds`, `prs`, `keys`, `people`,
 `policy`, `policy-edit`, `posture`, `audit`, `pr-detail`, `release-request`,
 `proposal`, `setup`, `create-org`) is on the page only once its data is shown
 (loaded or a loaded empty state), set with `screenTestId(TEST_IDS.x, loaded)`;
@@ -152,9 +155,103 @@ screen that puts its id directly on a screen container or lacks its loading id
 or loading view, so waiting for a screen id means the screen has loaded. Enroll
 has no screen id and later, separate loads (people's names, People's keys and
 policy facts, the Policy proposals list, the policy diff, invite and roster,
-Setup's enforce check and Keys' hints) stay separate.
+Setup's enforce check, Overview's doctor check and row hints, and Keys' hints)
+stay separate.
 
 ### Screens
+
+**Overview** (`/`, signed in)
+
+- Four blocks: Needs you, Setup, Gate health and Recent activity. Six reads
+  load, fail and refresh on their own: held PRs (`listPRs`
+  `status=needs_release&limit=100`), pending changes (`listProposals`
+  `status=pending&limit=100`), the policy (`getPolicy`; 404 is no policy),
+  people (`listPeople`), keys (`listKeys`) and the last 100 verified events
+  (`streamEvents` as JSON: `loadEventHead` then
+  `initialPageQuery`). Every read uses `withTimeout(60 s)`, a 401 signs out, a
+  403 shows "Your role can't see this." in that block without signing out,
+  and a failed live refetch keeps the old data. Doctor and row hints (one
+  `explainHold` per shown PR row, and `getProposal` for a shown change only
+  when `quorum.approved_people > 0`) are separate later loads; doctor runs on
+  load, on Refresh, on Check again and when the first gated repo changes, and
+  shows when it last ran.
+- The screen id `overview` appears once all six reads have settled and at
+  least one succeeded; until then `overview-loading` shows and blocks appear
+  as their own data arrives. If all six fail, one error banner shows with
+  Refresh, no blocks and no `overview` id.
+- Needs you: a count line ("2 pull requests need a release, 1 change needs
+  approval"; `+` past one page of 100), the newest five held PR rows as on
+  `/holds` with a hint from `explainHold` only when its `decision_id` is the
+  row's ("Needs N people to release it." and "You can release it." or
+  `viewerReasonText`; no hint without an answer or `viewer`), with the row
+  button grey when the hint says this person can't sign (and when an AI check
+  objected), and the newest five pending changes with the action sentence
+  (`peopleSentence` for person and key actions) and an effect sentence from
+  `effect` ("May loosen the gate.", "Sends code or keys somewhere new.",
+  "Tightens the gate.", "No proven gate effect."), quorum ("0 of 1 people
+  approved"), "You've approved it. Waiting for someone else." when the
+  viewer's approval is on the change, and Review change (or, when
+  `isEffectiveAdmin` is false, "An admin has to approve this." with a grey
+  View change) to the sanitized `approve_url`. Changes with status `approved`
+  are left out. More than five rows adds See all to `/holds` or `/policy`.
+  "Nothing needs you. New holds and changes appear here." shows only when both
+  lists answered, neither failed and both are empty; one failed list shows its
+  error beside the other list's rows.
+- Setup: the same five step labels as Setup and Create organization, built by
+  `setupSteps`: steps 1 to 3 done when signed in, step 4 when
+  `gatedRepoList(policy)` is not empty (admin: Finish setup link to `/setup`;
+  others: Ask an admin; policy read failed: "Couldn't check" with step 5 left
+  open) and step 5 when MC-D-002 and MC-D-003 are `ok` and only one repo is
+  gated. Step 5 shows `enforceHeadline` from `setup/enforce.ts` so Setup and
+  Overview use the same copy for every doctor answer: amber "Not enforcing
+  yet: holds warn but don't block", the not-pinned text, "Couldn't check" (never "Not enforcing" or done), the cannot-enforce text
+  with evidence and fix, "Checking GitHub…" while doctor runs, or, with more
+  than one gated repo, the checked repo named and step 5 left open. Check
+  again runs doctor. Optional, not counted: Second person (another linked
+  person; an awaiting-link person reads "carol is invited") and Second key
+  (two of the reader's active keys); a failed read says "Couldn't check". At
+  5 of 5 Setup is one closed line that names any optional item left; it is
+  open otherwise. The `mc enforce` command stays on Setup; Overview links
+  there.
+- Gate health: **GitHub App and signer** from doctor MC-D-010
+  (`evaluateRepoDoctor`): "The signer answered and the App can read
+  ORG/REPO" with the time checked; a finding is red with its evidence and
+  fix; unknown, missing or a failed call is "Couldn't check"; no gated repo
+  says "Connect a repo to check this". **AI model** from the newest AI
+  `run.recorded` in the last 100 events (matched by the policy's `kind:
+  "llm"` check or a non-empty `provider`, so failed runs with an empty
+  provider still match): "Last AI check finished N min ago", amber "The last
+  AI check couldn't finish" with the code, grey "No AI check ran in the last
+  100 events", or grey "No AI checks in the rules". **Event log** has no row
+  unless any read (live refetches included) returns `chain_invalid` or the
+  live feed says `unhealthy`, then it is red with the existing "Don't release
+  anything…" text. Healthy is one "Healthy" line only when the App row is ok
+  and nothing is amber or red, with the green or grey AI line beside it;
+  otherwise the block opens with its rows.
+- Recent activity: up to eight rows from the same 100 events, newest first,
+  each with its time, and Open audit log to `/audit`. `decision.recorded`
+  reads "storefront #3 was held", "is waiting for a release", "passed its
+  checks" or "was released" when `passes` is true on a held or pending one,
+  taking the repo and PR number from `decision.opened` in the same page (with
+  no link and "A pull request was held" without it); `release.recorded` says
+  "<login> signed a release of storefront #2" (one event per signature, never
+  "released"), with the login from the assertion's `credential_id` in
+  `listKeys`; `proposal.created` says "<login> proposed a rules change" with
+  a link; `policy.version` "New rules took effect"; person and credential
+  events say "carol was added", "carol linked GitHub", "carol created a key",
+  "A key of carol was revoked"; `credential.counter_regression` is amber; API
+  token events say issued or revoked; every other event type is left out.
+  Payloads are read field by field with type checks, a missing field uses a
+  general sentence, and every string is a React text node. No rows reads "No
+  activity yet." at head 0, otherwise "Nothing to show from the last 100
+  events.".
+- Live updates: one feed refetches the six reads and row hints on
+  `decision.*`, `release.recorded`, `policy.version`, `pr.input`,
+  `run.recorded`, `proposal.*`, `person.*`, `credential.enrolled` and
+  `credential.revoked`. Doctor is not live.
+- The page has `overview`, `overview-loading`, `overview-needs`,
+  `overview-setup`, `overview-health`, `overview-activity`,
+  `overview-refresh-button` and `overview-check-button`.
 
 **Pull request lists** (`/holds` and `/prs`)
 
@@ -676,7 +773,11 @@ hook, `lib/useEvents.ts`, over the existing event stream.
   `policy.version`; the proposal page `proposal.*` and `policy.version`. People
   uses `person.*`, `credential.enrolled`, `credential.revoked`,
   `proposal.applied` and `policy.version`, and also refetches when the next open
-  invite runs out or waiting key becomes usable, which has no event.
+  invite runs out or waiting key becomes usable, which has no event. Overview
+  refetches its six reads and row hints on `decision.*`, `release.recorded`,
+  `policy.version`, `pr.input`, `run.recorded`, `proposal.*`, `person.*`,
+  `credential.enrolled` and `credential.revoked`; its doctor check is not
+  live.
 - **Pace:** a refetch waits 250 ms, so a burst of events causes one. One runs at a time, and events
   that arrive meanwhile cause one more after it.
 - **Connection:** the stream closes while the tab is hidden. A closed stream
@@ -743,7 +844,6 @@ When a page can't load:
 
 ## Not built yet
 
-- The Overview screen (#277).
 - Removing people and changing roles (#236), and a server check that refuses to
   revoke a key the gate can't do without (#198).
 - Plainer Policy, Posture and Audit screens, and an accessibility pass (#261).

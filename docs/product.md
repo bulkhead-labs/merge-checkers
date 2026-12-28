@@ -319,7 +319,7 @@ repo public instead is the person's own choice, and it can't be undone.
 | --- | --- |
 | Create organization | First-run setup code: confirm the org, sign in with GitHub, create the first key; the setup link fills the code from the fragment and is removed from the address bar; an already set-up gate says so |
 | Setup | One checklist everywhere: connect a repo and sign the starter rules (workflow edits need a person, one person to release, new-key wait choice, optional working-alone opt-out; plain summary only when the current rules are exactly the first-install rules for the reader), and require the check on GitHub for the first gated repo, naming any other repos it does not check |
-| Overview (V6c) | Needs you (pull requests to release and changes to approve), setup progress, gate health and recent activity in words |
+| Overview | What needs you (pull requests to release and changes to approve), setup progress (the five steps plus optional second person and second key), gate health (the App and signer from doctor, the last AI check from the event log, and an event-log warning only when a read or the live feed reports a bad chain; no signer heartbeat) and recent activity in words from the last 100 events |
 | Sign-in | Discoverable passkey or hardware-key sign-in; no password or API token in the browser |
 | Enroll | One-time invite: link GitHub, create a key, enrollment-delay note; "Join acme" for ordinary invites (also after the GitHub redirect), and a clear refusal when a synced key isn't accepted |
 | People | Everyone on the gate with role, status, keys and who can release; admins add a person, get or renew an invite link, allow someone to release and revoke a key, each as a signed change |

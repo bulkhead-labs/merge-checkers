@@ -11,8 +11,8 @@ test("S-52-1 Playwright harness loads the real stack UI with security headers", 
   expect(["127.0.0.1", "localhost"]).toContain(parsed.hostname);
 
   // /sign-in is a public route with no client-side root redirect, so the URL
-  // stays stable once the real SPA is embedded (unlike / which redirects to
-  // /holds).
+  // stays stable once the real SPA is embedded (unlike / which shows Overview
+  // once signed in).
   await page.addInitScript(() => {
     const target = window as unknown as { __mcCspViolations: string[] };
     target.__mcCspViolations = [];

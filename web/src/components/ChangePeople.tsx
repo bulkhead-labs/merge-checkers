@@ -66,7 +66,7 @@ export function changedPeople(proposal: Proposal, policy: ProposalPolicy | null)
 
 /** One plain sentence for a change to a person or a key; null for a policy change. */
 export function peopleSentence(
-  proposal: Proposal,
+  proposal: Pick<Proposal, "action">,
   names: Names,
   session: Session,
   key: CredentialSummary | null,

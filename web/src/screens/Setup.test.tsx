@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { ApiClient, DoctorReport, PolicyDocument, ProposalSummary, Session } from "../api/client";
 import { firstInstallPolicy } from "../policy/setup";
 import { TEST_IDS } from "../testids";
-import { SETUP_COPY, SetupScreen, checkRepo, type SetupScreenProps } from "./Setup";
+import { SETUP_COPY } from "../setup/enforce";
+import { SetupScreen, checkRepo, type SetupScreenProps } from "./Setup";
 
 const PERSON_A = "per_" + "a".repeat(32);
 const PERSON_B = "per_" + "b".repeat(32);

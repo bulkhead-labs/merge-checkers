@@ -1174,3 +1174,197 @@ fieldset.check-card.nested {
     min-width: 6rem;
   }
 }
+
+/* Overview (#277): two columns from 1100 px, one below. */
+.overview-screen {
+  max-width: 72rem;
+}
+
+.overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (min-width: 1100px) {
+  .overview-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.overview-block {
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+.overview-block-title {
+  margin: 0 0 12px;
+  font-size: 1.0625rem;
+  font-weight: 700;
+}
+
+.overview-count {
+  margin: 0 0 10px;
+  font-weight: 700;
+}
+
+.overview-see-all {
+  margin: 8px 0 0;
+}
+
+.overview-see-all a,
+.overview-audit-link a,
+.overview-step-desc a,
+.change-row .button {
+  overflow-wrap: anywhere;
+}
+
+.overview-step-desc {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 4px;
+  color: var(--color-muted);
+}
+
+.overview-step-detail,
+.overview-step-fix,
+.overview-health-detail,
+.overview-health-fix,
+.overview-health-checked {
+  display: block;
+  color: var(--color-muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.overview-step-desc .button {
+  min-height: 28px;
+  padding: 3px 9px;
+  font-size: 13px;
+}
+
+.overview-optional {
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-divider);
+  color: var(--color-muted);
+}
+
+.overview-optional strong {
+  color: var(--color-text);
+}
+
+.overview-tone-good {
+  color: var(--color-good);
+}
+
+.overview-tone-warning {
+  color: var(--color-warning);
+}
+
+.overview-tone-bad {
+  color: var(--color-bad);
+}
+
+.overview-tone-muted,
+.overview-tone-grey {
+  color: var(--color-muted);
+}
+
+.overview-step-desc.overview-tone-good > span,
+.overview-step-desc.overview-tone-warning > span,
+.overview-step-desc.overview-tone-bad > span {
+  color: inherit;
+}
+
+.overview-health-line {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.overview-health-line strong {
+  color: var(--color-good);
+}
+
+.overview-health-ai {
+  color: var(--color-muted);
+}
+
+.overview-health-rows,
+.activity-list,
+.change-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.overview-health-row,
+.activity-row {
+  overflow-wrap: anywhere;
+}
+
+.overview-health-row + .overview-health-row,
+.activity-row + .activity-row,
+.change-row + .change-row {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-divider);
+}
+
+.activity-time {
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+}
+
+.change-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.change-row-main {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.change-row-sentence {
+  margin: 0 0 2px;
+  overflow-wrap: anywhere;
+}
+
+.change-row-quorum,
+.change-row-approved,
+.change-row-blocker {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
+}
+
+.pr-row-hint {
+  margin: 2px 0 0;
+  color: var(--color-muted);
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
+}
+
+.overview-audit-link {
+  margin: 12px 0 0;
+}
+
+.overview-screen .details {
+  margin: 0;
+}
+
+.overview-screen .stepper {
+  margin: 0 0 4px;
+}
