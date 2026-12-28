@@ -150,8 +150,9 @@ Posture, Setup, PR detail, release confirmation and proposal) hide it while
 that loading view shows. A Vitest source check in `make check` fails naming any
 screen that puts its id directly on a screen container or lacks its loading id
 or loading view, so waiting for a screen id means the screen has loaded. Enroll
-has no screen id and later, separate loads (people's names, policy diff, invite
-and roster) stay separate.
+has no screen id and later, separate loads (people's names, People's keys and
+policy facts, the Policy proposals list, the policy diff, invite and roster,
+Setup's enforce check and Keys' hints) stay separate.
 
 ### Screens
 

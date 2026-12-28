@@ -224,7 +224,20 @@ async function readActionTable(
   containerTestId: string,
   expectedAction?: string,
 ): Promise<Record<string, string>> {
-  const rows = await page
+  const actionRow = page
+    .getByTestId(containerTestId)
+    .locator("table.action-fields tbody tr")
+    .filter({ has: page.locator("th", { hasText: /^action$/ }) });
+  await expect(actionRow, `${containerTestId} action row`).toHaveCount(1, {
+    timeout: 15_000,
+  });
+  if (expectedAction !== undefined) {
+    await expect(actionRow.locator("td"), `${containerTestId} signed action`).toHaveText(
+      expectedAction,
+      { timeout: 15_000 },
+    );
+  }
+  return page
     .getByTestId(containerTestId)
     .locator("table.action-fields tbody tr")
     .evaluateAll((rows) => {
@@ -238,10 +251,6 @@ async function readActionTable(
       }
       return out;
     });
-  if (expectedAction !== undefined) {
-    expect(rows["action"], `${containerTestId} signed action`).toBe(expectedAction);
-  }
-  return rows;
 }
 
 async function readFieldRows(
@@ -503,6 +512,7 @@ export async function openReleaseRequest(
   await expect(human.page.getByTestId("release-request")).toBeVisible({
     timeout: 15_000,
   });
+  await readActionTable(human.page, "release-request", "release");
 }
 
 export async function approveReleaseWaiting(

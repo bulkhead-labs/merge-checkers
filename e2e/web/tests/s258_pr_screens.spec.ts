@@ -513,6 +513,7 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       });
       await page.goto(appOrigin() + pending.approve_url, { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("proposal")).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId("proposal-digest")).toBeVisible({ timeout: 15_000 });
       await expectNoSidewaysOverflow(
         page,
         "proposal 390",
@@ -538,6 +539,7 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       await page.setViewportSize({ width: 390, height: 844 });
       await page.goto(appOrigin() + "/policy", { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("policy")).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId("policy-hash")).toBeVisible({ timeout: 15_000 });
       const editStyle = await page.getByTestId("policy-edit-link").evaluate((el) => {
         const style = getComputedStyle(el);
         const rect = el.getBoundingClientRect();
