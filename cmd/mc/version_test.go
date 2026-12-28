@@ -95,8 +95,8 @@ func TestS_303_1_VersionCommand(t *testing.T) {
 	bin := filepath.Join(dir, "mc")
 	novcs := filepath.Join(dir, "mc-novcs")
 	for _, args := range [][]string{
-		{"build", "-trimpath", "-o", bin, "."},
-		{"build", "-trimpath", "-buildvcs=false", "-o", novcs, "."},
+		{"build", "-o", bin, "."},
+		{"build", "-buildvcs=false", "-o", novcs, "."},
 	} {
 		cmd := exec.Command("go", args...)
 		if out, err := cmd.CombinedOutput(); err != nil {
