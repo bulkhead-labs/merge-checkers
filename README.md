@@ -103,6 +103,21 @@ allowlisted, secret-scanned evidence under `.mc/e2e-artifacts/` for 14 days;
 nightly/live-model runs wait for M4/#153. `make check` stays browser-free and
 only typechecks `e2e/web`.
 
+Other browsers: `MC_E2E_BROWSER` selects `chromium` (the default, full suite),
+`firefox`, `webkit` or `brave`. Firefox and WebKit cover the passkey-free
+specs listed for them in `e2e/web/browser-matrix.json` (no CDP virtual
+authenticator there; passkey specs are left out, never skipped; WebKit also
+leaves out the enrollment contract because it rejects `__Host-` Secure cookies
+on `http://localhost`), while Chromium keeps the full suite. Run them with `make e2e MC_E2E_BROWSER=firefox` or
+`make e2e-browser MC_E2E_BROWSER=webkit`; CI runs Firefox and WebKit on pushes
+to `main` and manual dispatch only, never on pull requests. Brave is not a
+Playwright built-in browser: point `MC_E2E_BRAVE_PATH` at an absolute Brave
+executable, for example
+`MC_E2E_BROWSER=brave MC_E2E_BRAVE_PATH=/path/to/brave make e2e`; it is
+launched as Chromium and runs the full Chromium list locally only. On a real
+Brave 1.101.68 run every listed spec passed except S-357-4/5/7 in
+`s357_lost_invite.spec.ts`, tracked with #357.
+
 `make e2e-mirror` is the optional, Docker-required full event-log mirror
 pipeline (pinned `pgsty/silo` MinIO-compatible object store + pinned
 `pgsty/mc` + pinned ClickHouse): real bucket object-lock/Compliance init,

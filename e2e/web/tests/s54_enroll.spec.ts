@@ -1,11 +1,5 @@
 import { test, expect } from "playwright/test";
 
-import {
-  CdpWebAuthn,
-  PINNED_AUTHENTICATOR_OPTIONS,
-  createCredential,
-} from "./support/webauthn";
-
 type SameOriginResult = { status: number; text: string; json: unknown };
 
 async function postSameOrigin(
@@ -34,20 +28,18 @@ async function postSameOrigin(
   );
 }
 
-// S-54-4: the browser drives the public enrollment contract end to end:
-// invite token in the fragment, GitHub App OAuth through ghfake with the
-// sealed __Host-mc_oauth cookie, WebAuthn registration through Chrome's
-// virtual authenticator, and refusal paths.
-test("S-54-4 Browser bootstrap enrollment through ghfake OAuth and virtual authenticator", async ({
-  page,
-}) => {
+// S-54-4: the browser drives the passkey-free part of the public enrollment
+// contract end to end: invite token in the fragment, refusal paths, GitHub App
+// OAuth through ghfake with the sealed __Host-mc_oauth cookie, wrong state and
+// the GitHub link finish. The virtual-authenticator registration half lives in
+// s54_enroll_register.spec.ts so non-Chromium browsers can run this file.
+test("S-54-4 Browser bootstrap enrollment contract through ghfake OAuth", async ({ page }) => {
   const appURL = process.env.MC_APP_URL;
   const inviteEndpoint = process.env.MC_E2E_INVITE_URL;
   expect(appURL).toBeTruthy();
   expect(inviteEndpoint).toBeTruthy();
   const parsedApp = new URL(appURL!);
   const origin = `http://localhost:${parsedApp.port}`;
-  const rpId = "localhost";
 
   const inviteResp = await fetch(inviteEndpoint!);
   expect(inviteResp.status).toBe(200);
@@ -167,101 +159,4 @@ test("S-54-4 Browser bootstrap enrollment through ghfake OAuth and virtual authe
   expect(finishJSON.person.github_login).toBe("alice");
   expect(finishJSON.person.github_id).toBeGreaterThan(0);
   expect(finishJSON.person.roles).toEqual(["admin"]);
-
-  // Redeem the invite and create the first key through the virtual
-  // authenticator.
-  const redeem = await postSameOrigin(page, "/v1/enroll/redeem", { invite_token: inviteToken });
-  expect(redeem.status).toBe(200);
-  const redeemJSON = redeem.json as {
-    challenge_id: string;
-    expires_at: string;
-    options: {
-      challenge: string;
-      rp_id: string;
-      rp_name: string;
-      user_id: string;
-      user_name: string;
-      user_display_name: string;
-      timeout_ms: number;
-      attestation: string;
-      resident_key: string;
-      user_verification: string;
-      exclude_credential_ids: string[];
-    };
-  };
-  expect(redeemJSON.options.rp_id).toBe(rpId);
-  expect(redeemJSON.options.attestation).toBe("none");
-  expect(redeemJSON.options.resident_key).toBe("required");
-  expect(redeemJSON.options.user_verification).toBe("required");
-  expect(redeemJSON.options.exclude_credential_ids).toEqual([]);
-
-  const cdp = await CdpWebAuthn.enable(page);
-  try {
-    const auth = await cdp.addAuthenticator(PINNED_AUTHENTICATOR_OPTIONS);
-    const created = await createCredential(page, {
-      rpId: redeemJSON.options.rp_id,
-      rpName: redeemJSON.options.rp_name,
-      userId: redeemJSON.options.user_id,
-      userName: redeemJSON.options.user_name,
-      userDisplayName: redeemJSON.options.user_display_name,
-      challenge: redeemJSON.options.challenge,
-      residentKey: "required",
-      userVerification: "required",
-      attestation: "none",
-      alg: -7,
-    });
-    expect(created.ok, `${created.errorName} ${created.errorMessage}`).toBe(true);
-    const cred = created.credential!;
-    const register = await postSameOrigin(page, "/v1/enroll/register", {
-      invite_token: inviteToken,
-      challenge_id: redeemJSON.challenge_id,
-      attestation: {
-        credential_id: cred.id,
-        client_data_json: cred.clientDataJSON,
-        attestation_object: cred.attestationObject,
-      },
-    });
-    expect(register.status).toBe(201);
-    const regJSON = register.json as {
-      person: { person_id: string; github_login: string };
-      credential: {
-        credential_id: string;
-        algorithm: string;
-        enrolled_at: string;
-        usable_after: string;
-        status: string;
-        sign_count: number;
-        backup_eligible: boolean;
-      };
-    };
-    expect(regJSON.credential.credential_id).toBe(cred.id);
-    expect(regJSON.credential.algorithm).toBe("ES256");
-    expect(regJSON.credential.status).toBe("active");
-    // usable_after is Unix seconds; the first key is usable at enrollment.
-    expect(Date.parse(regJSON.credential.usable_after)).toBe(
-      Math.floor(Date.parse(regJSON.credential.enrolled_at) / 1000) * 1000,
-    );
-    expect(regJSON.person.github_login).toBe("alice");
-    const stored = await auth.getCredentials();
-    expect(stored).toHaveLength(1);
-    expect(stored[0]?.rpId).toBe(rpId);
-    expect(stored[0]?.isResidentCredential).toBe(true);
-
-    // Reused invite and reused challenge/token are refused; duplicate
-    // credential paths are covered by the Go enrollment tests.
-    const replay = await postSameOrigin(page, "/v1/enroll/register", {
-      invite_token: inviteToken,
-      challenge_id: redeemJSON.challenge_id,
-      attestation: {
-        credential_id: cred.id,
-        client_data_json: cred.clientDataJSON,
-        attestation_object: cred.attestationObject,
-      },
-    });
-    expect(replay.status).toBe(401);
-    const reuse = await postSameOrigin(page, "/v1/enroll/redeem", { invite_token: inviteToken });
-    expect(reuse.status).toBe(401);
-  } finally {
-    await cdp.close();
-  }
 });

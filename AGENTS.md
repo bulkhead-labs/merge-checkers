@@ -171,7 +171,15 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   download) and `make web-e2e-check` only runs `tsc --noEmit`. Browser tests
   drive Chrome's virtual authenticator directly through the CDP WebAuthn
   domain in `e2e/web/tests/support/webauthn.ts`; no third-party WebAuthn or
-  CBOR library and no experimental Playwright WebAuthn API.
+  CBOR library and no experimental Playwright WebAuthn API. `MC_E2E_BROWSER`
+  selects the browser (`chromium` default, `firefox`, `webkit`, `brave`);
+  Chromium keeps the full suite, Firefox and WebKit run only the passkey-free
+  specs listed for them in `e2e/web/browser-matrix.json`, and Brave needs
+  `MC_E2E_BRAVE_PATH=/abs/path/to/brave` and runs the full Chromium list
+  locally only. `e2e/web/browser-matrix.json` is the single source of truth
+  for each browser's spec files and expected test-title ids and for classifying
+  every `e2e/stack` Go test; `make check` guards it, and a test a browser
+  cannot run is left out of its list, never skipped at run time.
 - `mc dev [--name NAME] [--roles serve,worker,signer|none]` runs a task's
   stack under `.mc/<name>/`: Postgres, ghfake and, by default, all three
   roles; `--roles` picks a subset and `--roles none` runs Postgres and ghfake
@@ -244,7 +252,15 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   state with a bounded timeout instead of sleeping. The M2 specs (S-60) drive the real
   browser UI and virtual authenticator for enrollment,
   sign-in, Holds/PR detail, release confirmation and proposal approval. It
-  needs Node and the cached Chromium revision 1260 locally. CI runs the same
+  needs Node and the cached Chromium revision 1260 locally. `MC_E2E_BROWSER`
+  (default `chromium`) selects `chromium`, `firefox`, `webkit` or `brave`;
+  `make e2e-browser` runs only the browser tests listed for the selected
+  browser in `e2e/web/browser-matrix.json`, and `make e2e MC_E2E_BROWSER=…`
+  runs browser-free tests plus that browser's tests. Brave needs
+  `MC_E2E_BRAVE_PATH=/abs/path/to/brave`; Firefox and WebKit are not installed
+  on the build VM, and their missing-browser run fails clearly with no
+  Chromium fallback. CI runs the extra Firefox and WebKit runs on pushes to
+  `main` and `workflow_dispatch` only (never on pull requests). CI runs the same
   loop in `.github/workflows/e2e.yml` on every non-draft `pull_request` (CI
   runs when marked ready for review), path-filtered pushes to `main` and
   `workflow_dispatch` (Node from `.nvmrc`, Go from `go.mod`, cached Chromium
