@@ -121,19 +121,19 @@ the full deployment and e2e runbook.
 `mc dev` runs one task's stack as local processes, with no Docker or root:
 Postgres through the pinned harness, ghfake and the roles. By default it runs
 all three roles (`serve`, `worker`, `signer`), which run the M1 flow;
-`--roles` picks a subset, and `mc dev --roles none` runs Postgres and ghfake
-only. Each stack lives in `.mc/<name>/` (gitignored); `mc dev` prints a ready
-line pointing at `.mc/<name>/stack.json`, which holds the loopback URLs, the
-database DSN and, when the signer role runs, the dev App id (`app_id`). Fields
-for roles that don't run are left out. Tests read `stack.json` and never
-assume a port. Stop the stack with `mc dev stop [--name NAME]`; add `--remove`
-to delete its state directory.
+`--roles` picks a subset, and `./bin/mc dev --roles none` runs Postgres and
+ghfake only. Each stack lives in `.mc/<name>/` (gitignored); `mc dev` prints a
+ready line pointing at `.mc/<name>/stack.json`, which holds the loopback URLs,
+the database DSN and, when the signer role runs, the dev App id (`app_id`).
+Fields for roles that don't run are left out. Tests read `stack.json` and
+never assume a port. Stop the stack with `./bin/mc dev stop` (add `--name NAME`
+for another stack); add `--remove` to delete its state directory.
 
 ## Evals
 
-`mc eval --set seeded --config evals/configs/seeded-offline.json` runs the
+`./bin/mc eval --set seeded --config evals/configs/seeded-offline.json` runs the
 seeded malicious-PR corpus through the real rule check, an offline fixture
-model and `engine.Decide`, printing a deterministic report. `mc eval --set
+model and `engine.Decide`, printing a deterministic report. `./bin/mc eval --set
 replay --config evals/configs/seeded-offline.json --replay
 evals/replay/example.json --mirrors .mc/eval/repos` backtests allowlisted
 public open-source PRs from read-only local mirrors, and `--save-baseline`/
@@ -152,7 +152,7 @@ production prompt hash. See [`evals/README.md`](evals/README.md) and
 
 ## Model providers
 
-`mc models probe` builds a strict deterministic `model-profile-v1` capability
+`./bin/mc models probe` builds a strict deterministic `model-profile-v1` capability
 profile for an OpenAI-compatible or Anthropic endpoint (tier support,
 reasoning output, fixed refusal handling, operator-supplied limits). The key
 is read only from the worker SOPS bundle via `--secrets-dir` and
@@ -193,12 +193,12 @@ What it seeds through the real product paths:
   blocked, the check pinned to the dev App id and an empty bypass list, so
   Posture shows no problem for `acme/storefront`. A playground created before
   the ruleset gained branch deletion and force-push rules keeps its old
-  ruleset, so Posture shows a problem until you reset with `mc play --name
-  NAME --fresh`.
+  ruleset, so Posture shows a problem until you reset with
+  `./bin/mc play --name NAME --fresh`.
 - A one-time bootstrap invite, issued as a setup code and link for alice
   (shown once, expires after 15 minutes; the link fills in the code and removes
   it from the address bar). If the code expires before you use it, press Ctrl-C
-  and run `mc play` again for a new one. Open the link (`http://localhost:<port>`, not
+  and run `./bin/mc play` again for a new one. Open the link (`http://localhost:<port>`, not
   `127.0.0.1`, so the WebAuthn RP ID matches), choose Continue with GitHub, pick
   `alice` in ghfake and create a real passkey or hardware key.
 - `mc play` follows your browser instead of leading. It posts nothing while
@@ -278,7 +278,9 @@ browser journey test, this is the release gate for the v0.1.0 tag.
   resident keys checked, Supports user verification checked, Is user verified
   checked, Automatic presence simulation checked, and Default backup
   eligibility / Default backup state both unchecked (off). Keep DevTools open
-  for enrollment, sign-in, proposal approval and release approval.
+  for enrollment, sign-in, proposal approval and release approval. A virtual
+  authenticator belongs to one tab: create each person's keys and sign only in
+  the tab where you added it; other tabs can watch but have no key.
 
 `mc play` prints the App origin, ghfake URL, an `ssh -N -L` forward command for
 every start, the one-time setup code and link once, personas (alice is the gate
@@ -295,10 +297,10 @@ assertion is real and verified by the product.
 ### Resume, reset and flags
 
 `mc play [--name NAME] [--fresh] [--no-seed]` (default name `play`; same name
-rules as `mc dev`/`mc demo`).
+rules as `mc dev`/`mc demo`). From a checkout, run it as `./bin/mc play ...`.
 
-- Ctrl-C or `mc dev stop --name play` stops the stack and keeps state (database,
-  ghfake repos, keys, logs); run `mc play` again to resume from
+- Ctrl-C or `./bin/mc dev stop --name play` stops the stack and keeps state
+  (database, ghfake repos, keys, logs); run `./bin/mc play` again to resume from
   `.mc/play/play-state.json` and verified event replay (a resumed run prints a
   concise status instead of the full next steps). A setup code and link are
   shown only when the stack issues one (first start, or a restart before the
@@ -314,15 +316,15 @@ rules as `mc dev`/`mc demo`).
   one under Overview -> Needs you). The state file is version 3.
 - A playground with a saved state file from an older version (including the old
   `local/app` world) is refused before anything is written or started: stop it
-  and run `mc play --name NAME --fresh`; nothing is deleted without `--fresh`.
+  and run `./bin/mc play --name NAME --fresh`; nothing is deleted without `--fresh`.
   An old stack with no state file is not refused up front: it starts and fails
   at bootstrap with an error that adds the same `--fresh` hint, and nothing is
   deleted there either.
-- `mc play --fresh` requires a stopped stack (it refuses a running one), removes
-  the previous stack through `devstack.Stop(..., true)` and starts clean with a
-  new invite.
-- `mc dev stop --name play --remove` deletes `.mc/play/`; `mc dev stop --name
-  play` alone keeps it.
+- `./bin/mc play --fresh` requires a stopped stack (it refuses a running one),
+  removes the previous stack through `devstack.Stop(..., true)` and starts
+  clean with a new invite.
+- `./bin/mc dev stop --name play --remove` deletes `.mc/play/`;
+  `./bin/mc dev stop --name play` alone keeps it.
 - `--no-seed` starts only the stack and the setup code for debugging (no
   ghfake world, policy, PRs or release request; the GitHub picker has no
   persona, so it is not the click-through path).
