@@ -29,29 +29,15 @@ import {
   click,
   findAll,
   miniWindow,
-  MiniElement,
-  MiniNode,
+  visibleText,
+  type MiniElement,
+  type MiniNode,
 } from "../testing/miniDom";
 import { OverviewScreen } from "./Overview";
 import { SetupScreen, type SetupScreenProps } from "./Setup";
 
 function currentPath(): string {
   return (miniWindow.location as unknown as { pathname: string }).pathname;
-}
-
-/** Text a person can see: text inside a closed <details> is hidden. */
-function visibleText(node: MiniNode): string {
-  if (node.nodeType === 3) {
-    return node.nodeValue ?? "";
-  }
-  if (node instanceof MiniElement && node.tagName === "DETAILS" && !node.hasAttribute("open")) {
-    // The summary stays visible; the rest of a closed <details> is hidden.
-    return node.childNodes
-      .filter((child) => child instanceof MiniElement && child.tagName === "SUMMARY")
-      .map((child) => child.textContent)
-      .join("");
-  }
-  return node.childNodes.map((child) => visibleText(child)).join("");
 }
 
 function setupDetails(root: MiniNode): MiniElement {

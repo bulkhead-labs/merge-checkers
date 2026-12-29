@@ -50,6 +50,7 @@ describe("S-59-1 my keys screen", () => {
             revoked_at: "2026-12-21T01:02:03Z",
           }),
         ]}
+        policy={null}
         loading={false}
         error={null}
         now={NOW}
@@ -257,6 +258,29 @@ describe("S-276-2 and S-276-3 My keys page", () => {
     expect(post.body).toEqual({ action: { type: "key.enroll", person_id: PERSON_ID } });
     await post.json(change, 201);
     expect(pathname()).toBe(`/proposals/${NEXT}`);
+  });
+
+  it("S-331-4 never calls a key usable before the rules answered", async () => {
+    const refused = credential({ backup_eligible: true });
+    await gate.open("/keys");
+    await gate.request("/keys").json({ items: [refused] });
+    expect(gate.text).not.toContain("Usable now");
+    await gate.request("/policy").problem(500, "internal");
+    expect(gate.text).not.toContain("Usable now");
+    expect(gate.text).toContain("Couldn't check the release rules.");
+  });
+
+  it("S-331-4 keeps a failed key list apart from a failed Add", async () => {
+    await gate.open("/keys");
+    await gate.request("/keys").json({ items: [] });
+    await gate.request("/policy").json(rules);
+    await clickId(TEST_IDS.keysRefreshButton);
+    await gate.request("/keys").problem(500, "internal");
+    await clickId(TEST_IDS.keysAddButton);
+    await gate.request("/proposals", "POST").problem(403, "forbidden");
+    expect(gate.text).toContain("problem internal");
+    expect(gate.text).toContain("problem forbidden");
+    expect(byTestId(gate.page, TEST_IDS.keysEmpty)).toBeNull();
   });
 
   it("tells members that an admin must approve, and how long a new key waits", () => {

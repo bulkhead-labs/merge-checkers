@@ -74,6 +74,10 @@ function keysOf(person: PersonEntry, keys: CredentialSummary[]): CredentialSumma
 export function personStatus(person: PersonEntry, facts: GateFacts, now: number): PersonStatus {
   const release = facts.policy?.policy.release ?? null;
   const own = keysOf(person, facts.keys ?? []);
+  if (facts.policy === undefined && own.some((key) => key.status === "active")) {
+    // The rules may refuse this key, so nothing about it is known yet.
+    return { kind: "unknown", badge: "unknown", label: "Rules not loaded" };
+  }
   if (own.some((key) => keyState(key, release, now) === "usable")) {
     return { kind: "active", badge: "active", label: "Active" };
   }
@@ -138,6 +142,9 @@ export function nextChangeAt(
 }
 
 function keyWords(key: CredentialSummary, facts: GateFacts, now: number): string {
+  if (facts.policy === undefined && key.status === "active") {
+    return "Rules not loaded";
+  }
   switch (keyState(key, facts.policy?.policy.release ?? null, now)) {
     case "usable":
       return "Usable now";
@@ -181,6 +188,7 @@ function AddPersonForm({
   form,
   rounds,
   busy,
+  canSubmit,
   onChange,
   onSubmit,
   onClose,
@@ -188,6 +196,7 @@ function AddPersonForm({
   form: PersonForm;
   rounds: number;
   busy: boolean;
+  canSubmit: boolean;
   onChange?: (form: PersonForm) => void;
   onSubmit?: () => void;
   onClose?: () => void;
@@ -215,7 +224,9 @@ function AddPersonForm({
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          onSubmit?.();
+          if (canSubmit) {
+            onSubmit?.();
+          }
         }}
       >
         <div className="form-field">
@@ -273,7 +284,7 @@ function AddPersonForm({
           <Button
             type="submit"
             variant="primary"
-            disabled={busy}
+            disabled={busy || !canSubmit}
             data-testid={TEST_IDS.peopleFormSubmit}
           >
             {busy ? "Opening…" : "Review and sign"}
@@ -513,6 +524,7 @@ export function PeopleScreen({
           form={form}
           rounds={rounds}
           busy={busy}
+          canSubmit={canAct}
           onChange={onFormChange}
           onSubmit={onSubmitForm}
           onClose={onCloseForm}
@@ -542,7 +554,7 @@ export function PeopleScreen({
               <tbody>{rows.map(row)}</tbody>
             </table>
           </div>
-          {people.length === 1 && !form ? (
+          {people.length === 1 && !form && !error ? (
             <EmptyState title="It's only you so far">
               {isAdmin
                 ? "Add a teammate so someone else can release your pull requests."
@@ -589,7 +601,7 @@ export function PeoplePage({
   const [facts, setFacts] = useState<GateFacts>({ keys: undefined, policy: undefined });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [factsFailed, setFactsFailed] = useState(false);
+  const [failed, setFailed] = useState({ keys: false, policy: false });
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState<PersonForm | null>(null);
@@ -605,7 +617,9 @@ export function PeoplePage({
 
   // The list, the keys and the rules each show as soon as they arrive. Only
   // the newest read may change the page. A quiet read keeps what is shown when
-  // it fails; only a refused list means the session ended.
+  // it fails. After a failed first load or Refresh the keys or rules are not
+  // loaded, which turns every action off. Only a refused list means the session
+  // ended.
   const read = useCallback(
     async (from: ApiClient, quiet: boolean) => {
       const seq = ++seqRef.current;
@@ -628,21 +642,22 @@ export function PeoplePage({
           }
         },
       );
-      const keys = loadKeys(from).then((items) => {
-        if (current()) {
-          setFacts((prev) => ({ ...prev, keys: items }));
-        }
-      });
-      const policy = loadPolicy(from).then((view) => {
-        if (current()) {
-          setFacts((prev) => ({ ...prev, policy: view }));
-        }
-      });
-      const [, keysDone, policyDone] = await Promise.allSettled([list, keys, policy]);
-      if (current()) {
-        const failed = keysDone.status === "rejected" || policyDone.status === "rejected";
-        setFactsFailed((prev) => (quiet ? prev && failed : failed));
-      }
+      const fact = <K extends keyof GateFacts>(name: K, loaded: Promise<GateFacts[K]>) =>
+        loaded.then(
+          (value) => {
+            if (current()) {
+              setFacts((prev) => ({ ...prev, [name]: value }));
+              setFailed((prev) => ({ ...prev, [name]: false }));
+            }
+          },
+          () => {
+            if (current() && !quiet) {
+              setFacts((prev) => ({ ...prev, [name]: undefined }));
+              setFailed((prev) => ({ ...prev, [name]: true }));
+            }
+          },
+        );
+      await Promise.all([list, fact("keys", loadKeys(from)), fact("policy", loadPolicy(from))]);
       return current();
     },
     [onUnauthorized],
@@ -818,7 +833,7 @@ export function PeoplePage({
         facts={facts}
         loading={loading}
         error={error}
-        factsError={factsFailed ? "The keys or the rules didn't load, so some of this is missing." : null}
+        factsError={failed.keys || failed.policy ? "The keys or the rules didn't load, so some of this is missing." : null}
         actionError={actionError}
         now={now()}
         busy={busy}

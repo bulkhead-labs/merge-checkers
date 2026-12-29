@@ -1,0 +1,110 @@
+/**
+ * S-331-1 and S-331-2: the read-facts check catches the two mistakes that
+ * reviews found on #261 and #277. Each mock repeats the mistake in the data
+ * behind the screen, so these tests don't depend on how the screen is built.
+ * The last test breaks rows on purpose: a check that passes for nothing is
+ * worse than none.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type * as Flows from "./auth/flows";
+import type * as OverviewData from "./lib/overview";
+import { READ_FACT_ROWS, ROWS_NOW } from "./testing/readFactRows";
+import { readFactProblems, type ReadFacts, type ReadFactsRow } from "./testing/readFacts";
+
+const undone = vi.hoisted(() => ({ proposals: false, optional: false }));
+
+vi.mock("./auth/flows", async (original) => {
+  const real = await original<typeof Flows>();
+  return {
+    ...real,
+    loadPolicyProposals: async (...args: Parameters<typeof real.loadPolicyProposals>) => {
+      try {
+        return await real.loadPolicyProposals(...args);
+      } catch (error) {
+        if (undone.proposals) {
+          return { items: [], nextCursor: null };
+        }
+        throw error;
+      }
+    },
+  };
+});
+
+vi.mock("./lib/overview", async (original) => {
+  const real = await original<typeof OverviewData>();
+  type Input = Parameters<typeof real.setupView>[0];
+  const asEmpty = <T,>(list: T): T =>
+    (undone.optional && (list as { kind: string }).kind === "error" ? { kind: "ok", value: [] } : list) as T;
+  return {
+    ...real,
+    setupView: (input: Input) =>
+      real.setupView({ ...input, people: asEmpty(input.people), keys: asEmpty(input.keys) }),
+  };
+});
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: ROWS_NOW });
+});
+afterEach(() => {
+  undone.proposals = false;
+  undone.optional = false;
+  vi.useRealTimers();
+});
+
+function rowCase(kind: string, name: string) {
+  const row = READ_FACT_ROWS[kind]!;
+  const facts = row.cases.find((one) => one.name === name)!;
+  return { row, facts };
+}
+
+describe("the read-facts check fails when it should", () => {
+  it("S-331-1 names Policy, the proposals read and its sentence when a failure looks empty", async () => {
+    const { row, facts } = rowCase("policy", "no proposals");
+    expect(await readFactProblems(row, facts)).toEqual([]);
+    undone.proposals = true;
+    expect(await readFactProblems(row, facts)).toContain(
+      'Policy (/policy), case "no proposals", GET /proposals, 500 on first load: says "No proposals recorded yet."',
+    );
+  });
+
+  it("S-331-2 names Overview, each read and its sentence when a failure looks empty", async () => {
+    const { row, facts } = rowCase("home", "empty");
+    expect(await readFactProblems(row, facts)).toEqual([]);
+    undone.optional = true;
+    const problems = await readFactProblems(row, facts);
+    for (const read of ["/people", "/keys"]) {
+      expect(problems).toContain(
+        `Overview (/), case "empty", GET ${read}, 500 on first load: says "Optional left"`,
+      );
+    }
+  });
+
+  it("reports a row that would make it pass for nothing", async () => {
+    const { row, facts } = rowCase("holds", "empty");
+    const check = async (reads: Record<string, ReadFacts>): Promise<string> => {
+      const broken = { ...facts, reads };
+      const only: ReadFactsRow = { ...row, cases: [broken] };
+      return (await readFactProblems(only, broken)).join("\n");
+    };
+    const { "/policy": policy, "/prs": prs, ...rest } = facts.reads;
+    const reads = { ...rest, "/policy": policy!, "/prs": prs! };
+    expect(await check(reads)).toBe("");
+    expect(await check({ ...rest, "/prs": prs! })).toContain("asks for GET /policy, which the case doesn't list");
+    expect(await check({ ...reads, "/keys": { answer: {}, needs: ["Usable now"] } })).toContain(
+      "GET /keys, is never asked",
+    );
+    expect(await check({ ...reads, "/prs": { ...prs!, needs: [...prs!.needs, "Nobody is waiting."] } })).toContain(
+      `good load: doesn't say "Nobody is waiting."`,
+    );
+    const unlisted = await check({ ...reads, "/prs": { ...prs!, needs: [] } });
+    expect(unlisted).toContain('says "Nothing needs a release. New holds appear here.", which no read\'s needs lists');
+    expect(unlisted).toContain("GET /prs lists no sentence that needs it");
+    expect(await check({ ...reads, "/policy": { answer: policy!.answer, needs: [], noNeeds: "none" } })).toContain(
+      "GET /policy, 500 on first load: shows no error",
+    );
+    expect(await check({ ...reads, "/prs": { ...prs!, refresh: "Try again" } })).toContain('has no "Try again" button');
+    expect(await check({ ...reads, "/prs": { ...prs!, refresh: { none: "none" } } })).toContain(
+      `"Refresh" asks again, but the case says it doesn't`,
+    );
+  });
+});

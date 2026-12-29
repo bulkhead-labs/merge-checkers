@@ -262,8 +262,9 @@ fails `make e2e` until it is swept at both widths.
   answered, Setup is one closed line that names the checked time and any
   optional item left; it is open otherwise, so a failed or loading optional
   read is never named as left. A failed policy refresh keeps the last-known
-  checklist open with "Couldn't check (last known: N of 5 done.)". The
-  `mc enforce` command stays on Setup; Overview links there.
+  checklist open with "Couldn't check (last known: N of 5 done.)". When the
+  policy has never loaded there is no count, only "Couldn't check" or "Your
+  role can't see this.". The `mc enforce` command stays on Setup; Overview links there.
 - Gate health: **GitHub App and signer** from doctor MC-D-010
   (`evaluateRepoDoctor`): "The signer answered and the App can read
   ORG/REPO" with the time checked; a finding is red with its evidence and
@@ -496,6 +497,11 @@ returns)
   open invite link" and "No usable key". `lib/keystate.ts` decides what a key
   can do from the facts on the page: usable, waiting, refused by the release
   rules, or revoked. These are hints. The gate decides when a key is used.
+- When the keys or the release rules didn't load, the status says "Keys not
+  loaded" or, for someone with an active key, "Rules not loaded", because the
+  rules may refuse that key. A notice says which actions wait for them, and
+  every action is off, Review and sign in an open form included. A failed first
+  load or Refresh does this; a failed live update keeps the last answer.
 - Opening a person's keys shows each key's type, state, date and credential id.
 - Actions show only for a person with the Admin role. Members see the same list
   without them. Hiding them protects nothing; the server checks every request.
@@ -524,9 +530,11 @@ returns)
 
 - The signed-in person's keys with their state. "Add another key" starts
   `key.enroll` for them; the page tells members that an admin must approve,
-  says how long new keys wait (the hint says "Checking the release rules…"
-  until the policy read settles), and suggests two keys while fewer than two
-  are usable.
+  says how long new keys wait, and suggests two keys while fewer than two are
+  usable. The hint says "Checking the release rules…" until the policy read
+  settles, and "Couldn't check the release rules." when it failed.
+- "Usable now" shows only once the rules answered, because they may refuse the
+  key. A failed key list and a failed Revoke or Add have separate errors.
 - Revoke asks first (`RevokeKeyDialog`) when there is a last-key warning.
 
 **Last-key warning** (My keys, People and the approval page; `lastKeyWarning` in
@@ -831,7 +839,12 @@ returns)
   failure alert saying the gate's event log failed its check, not to release
   anything until an admin has looked at it, that the requested events aren't
   shown, and to run `mc audit verify`, and never appends bad rows; rows
-  already loaded stay. Loading, empty, error and 401 states are handled (a
+  already loaded stay. That alert stays until the button whose read failed
+  (Refresh, Load older or Check for new events) gets a good answer: the server
+  checks only the events it returns, so another button's answer proves nothing
+  about them. A plain error never removes it. A plain error stays until its own
+  button or Refresh succeeds, and meanwhile no chain status and no empty text
+  shows. Loading, empty, error and 401 states are handled (a
   401 signs out), and all event fields and payloads render as React text
   nodes only (no data-built links). Stable testids are `audit`,
   `audit-loading`, `audit-table`, `audit-row`, `audit-raw-json`,
@@ -981,6 +994,16 @@ hook, `lib/useEvents.ts`, over the existing event stream.
   the old data. A request of a live refetch without a full answer after 60 s
   counts as failed, so it can't hold up later ones. Signing, other
   actions and people's names have no such limit.
+- **Failed or unanswered reads:** what a read would have said is unknown until
+  it answers. A sentence that calls something empty, healthy, usable or done
+  shows only when the last first load or Refresh behind it succeeded. The page
+  says that it is loading or what went wrong, and that error stays until a retry
+  succeeds, not until one starts. Rows already loaded may stay beside the
+  error. Reads that only add names are silent when they fail.
+  `web/src/s331_read_facts.test.tsx` checks this for every signed-in screen:
+  each read has no answer, fails (500, 403, no connection, `chain_invalid`) on
+  the first load and on Refresh, and is asked again. The sentences and the
+  exceptions are in `web/src/testing/readFactRows.ts`.
 - **Overlaps:** only the newest request may change a page. An event that
   arrives during a load, or during Load more, causes a refetch after it.
 - **Lists** reload the pages already shown, up to 4; Load more brings back the

@@ -278,6 +278,8 @@ describe("S-259-11a Overview checklist", () => {
     expect(step4.tone).toBe("warning");
     expect(step.state).toBe("upcoming");
     expect(view.doneCount).toBe(3);
+    // Three steps are known, but it may be five: no count.
+    expect(view.summary).toBe("Couldn't check");
   });
 
   it("handles the optional second person item in every state", () => {

@@ -68,9 +68,11 @@ export function PRsScreen({
           </p>
         ) : null
       ) : items.length === 0 ? (
-        <div className="empty-state" data-testid={TEST_IDS.prsEmpty}>
-          No pull requests with a decision yet.
-        </div>
+        error ? null : (
+          <div className="empty-state" data-testid={TEST_IDS.prsEmpty}>
+            No pull requests with a decision yet.
+          </div>
+        )
       ) : (
         <>
           <ul className="pr-list" data-testid={TEST_IDS.prsTable}>

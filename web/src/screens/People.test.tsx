@@ -1,4 +1,4 @@
-import { byTestId, click, findAll, miniWindow, submit, typeInto, type MiniElement } from "../testing/miniDom";
+import { buttonNamed, byTestId, click, findAll, miniWindow, submit, typeInto, type MiniElement } from "../testing/miniDom";
 import { FakeGate, PERSON_ID as ALICE, SESSION } from "../testing/gate";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -118,6 +118,11 @@ describe("S-201-8 people list", () => {
     expect(label(bob, [key(bob, "K", { backup_eligible: true })])).toBe("No usable key");
     expect(label(bob, [key(alice, "K")])).toBe("No usable key");
     expect(label(bob, undefined)).toBe("Keys not loaded");
+    // Until the rules answer, they may refuse the only key.
+    const noRules = { keys: [key(bob, "K")], policy: undefined };
+    expect(personStatus(bob, noRules, NOW).label).toBe("Rules not loaded");
+    const opened = screen({ people: [alice, bob], facts: noRules, expanded: new Set([BOB]) });
+    expect(opened).not.toContain("Usable now");
     expect(nextChangeAt([{ ...waitingBob, open_invite_expires_at: SOON }], [soon], NOW)).toBe(
       Date.parse(SOON),
     );
@@ -308,6 +313,52 @@ describe("the People page", () => {
     await clickId(TEST_IDS.peopleRefreshButton);
     await gate.request("/people").problem(401, "unauthenticated");
     expect(byTestId(gate.page, TEST_IDS.signInButton)).not.toBeNull();
+  });
+
+  it.each(["/keys", "/policy"])("S-331-4 turns every action off when %s fails on Refresh", async (path) => {
+    const open = async () => {
+      await clickId(TEST_IDS.peopleRefreshButton);
+      await gate.request("/people").json({ items: [alice, bob] });
+      const other = path === "/keys" ? "/policy" : "/keys";
+      await gate.request(other).json(other === "/keys" ? { items: [key(alice, "KeyA"), key(bob, "K")] } : rules());
+    };
+    const off = () => {
+      expect(gate.text).toContain("You can't make changes here until it loads");
+      expect(el(TEST_IDS.peopleFormSubmit).hasAttribute("disabled")).toBe(true);
+      expect(byTestId(gate.page, TEST_IDS.peopleAllowButton)).toBeNull();
+    };
+    await gate.open("/people");
+    await answer([alice, bob], [key(alice, "KeyA"), key(bob, "K")]);
+    await clickId(TEST_IDS.peopleAddButton);
+    await gate.act(() => typeInto(el(TEST_IDS.peopleFormLogin), "carol"));
+    await open();
+    await gate.request(path).problem(500, "internal");
+    off();
+    await gate.act(() => submit(el(TEST_IDS.peopleForm)));
+    expect(gate.waiting("/proposals", "POST")).toHaveLength(0);
+    // The notice stays while the next try runs.
+    await open();
+    off();
+    await gate.request(path).json(path === "/keys" ? { items: [key(alice, "KeyA"), key(bob, "K")] } : rules());
+    expect(gate.text).not.toContain("until it loads");
+    expect(el(TEST_IDS.peopleFormSubmit).hasAttribute("disabled")).toBe(false);
+    expect(el(TEST_IDS.peopleFormLogin).value).toBe("carol");
+    await gate.act(() => click(buttonNamed(gate.page, "Cancel")));
+    expect(el(TEST_IDS.peopleAddButton).hasAttribute("disabled")).toBe(false);
+    await open();
+    await gate.request(path).problem(500, "internal");
+    expect(el(TEST_IDS.peopleAddButton).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("S-201-8 keeps what is shown when a live update's keys or rules fail", async () => {
+    await gate.open("/people");
+    await answer([alice, bob], [key(alice, "KeyA"), key(bob, "K")]);
+    await gate.event("person.added", (ms) => vi.advanceTimersByTimeAsync(ms));
+    await gate.request("/people").json({ items: [alice, bob] });
+    await gate.request("/keys").problem(500, "internal");
+    await gate.request("/policy").problem(500, "internal");
+    expect(gate.text).not.toContain("not loaded");
+    expect(el(TEST_IDS.peopleAddButton).hasAttribute("disabled")).toBe(false);
   });
 
   it("S-201-8 reloads by itself when an open invite runs out", async () => {

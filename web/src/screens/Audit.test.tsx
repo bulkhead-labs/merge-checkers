@@ -805,6 +805,84 @@ describe("S-307-5 Audit empty and error next steps", () => {
     }
   });
 
+  it("S-331-4 keeps the event-log warning until the read that failed succeeds", async () => {
+    const rows = eventsInRange(51, 150);
+    const warning = (gate: FakeGate) => textOf(gate, TEST_IDS.auditChainStatus);
+    for (const action of ["refresh", "older", "newer"] as const) {
+      const others = (["refresh", "older", "newer"] as const).filter((other) => other !== action);
+      const gate = new FakeGate();
+      try {
+        await openAudit(gate, rows, 150);
+        await answerNames(gate, [], []);
+        expect(warning(gate)).toContain("The gate checked");
+        await clickAction(gate, action);
+        await gate.request(ACTION_PATH[action]).problem(500, "chain_invalid");
+        await answerNames(gate, [], []);
+        expect(warning(gate), action).toBe(CHAIN_INVALID_MESSAGE);
+
+        // Asking again, or a plain error on any button, takes nothing back.
+        for (const next of [action, ...others]) {
+          await clickAction(gate, next);
+          await answerNames(gate, [], []);
+          expect(warning(gate), `${action}, ${next} running`).toBe(CHAIN_INVALID_MESSAGE);
+          await gate.request(ACTION_PATH[next]).problem(500, "internal");
+          expect(warning(gate), `${action}, ${next} failed`).toBe(CHAIN_INVALID_MESSAGE);
+          expect(textOf(gate, TEST_IDS.errorBanner)).toContain("The gate had an error.");
+        }
+
+        // The gate checks only the events it returns, so another button's good
+        // answer doesn't clear this one's warning.
+        const answer = async (which: AuditAction) => {
+          await clickAction(gate, which);
+          await answerNames(gate, [], []);
+          if (which === "refresh") {
+            await gate.request(PROBE_PATH).json(emptyPage(150));
+            await gate.request("/events?after=50&limit=100").json(eventsPage(rows, 150));
+          } else {
+            await gate.request(ACTION_PATH[which]).json(eventsPage([], 150));
+          }
+        };
+        for (const other of others) {
+          await answer(other);
+          expect(warning(gate), `${action}, ${other} answered`).toBe(CHAIN_INVALID_MESSAGE);
+        }
+        await answer(action);
+        expect(warning(gate), `${action} answered`).not.toBe(CHAIN_INVALID_MESSAGE);
+      } finally {
+        await gate.close();
+      }
+    }
+  });
+
+  it("S-331-4 keeps a plain error, and shows no chain line, until that button or Refresh succeeds", async () => {
+    const rows = eventsInRange(51, 150);
+    for (const action of ["older", "newer"] as const) {
+      const gate = new FakeGate();
+      try {
+        await openAudit(gate, rows, 150);
+        await answerNames(gate, [], []);
+        await clickAction(gate, action);
+        await gate.request(ACTION_PATH[action]).problem(500, "internal");
+        await clickAction(gate, action);
+        expect(textOf(gate, TEST_IDS.errorBanner), action).toContain("The gate had an error.");
+        expect(gate.text).not.toContain("The gate checked");
+        expect(rowCount(gate)).toBe(100);
+        await gate.request(ACTION_PATH[action]).json(eventsPage([], 150));
+        expect(byTestId(gate.page, TEST_IDS.errorBanner)).toBeNull();
+        expect(gate.text).toContain("The gate checked");
+
+        await clickAction(gate, action);
+        await gate.request(ACTION_PATH[action]).problem(500, "internal");
+        await clickAction(gate, "refresh");
+        await gate.request(PROBE_PATH).json(emptyPage(150));
+        await gate.request("/events?after=50&limit=100").json(eventsPage(rows, 150));
+        expect(byTestId(gate.page, TEST_IDS.errorBanner)).toBeNull();
+      } finally {
+        await gate.close();
+      }
+    }
+  });
+
   it("uses overviewErrorMessage plus the failing button in auditErrorMessage", () => {
     const actions: Array<[AuditAction, string]> = [
       ["refresh", "Refresh"],

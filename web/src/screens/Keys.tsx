@@ -65,7 +65,9 @@ export { backupKind };
 export interface KeysScreenProps {
   items: CredentialSummary[] | null;
   loading: boolean;
+  /** The last failed read of the keys; the page then claims nothing about them. */
   error: string | null;
+  actionError?: string | null;
   now?: number;
   revokeBusyId?: string | null;
   onRefresh?: () => void;
@@ -104,6 +106,7 @@ export function KeysScreen({
   items,
   loading,
   error,
+  actionError = null,
   now = Date.now(),
   revokeBusyId = null,
   onRefresh,
@@ -147,10 +150,15 @@ export function KeysScreen({
         </div>
       </div>
       <ProblemBanner message={error} />
+      <ProblemBanner message={actionError} />
       {onAddKey && items !== null ? (
         <p className="hint">
           {addKeyHint(items, policy, isAdmin, now)}
-          {checkingRules ? " Checking the release rules…" : ""}
+          {checkingRules
+            ? " Checking the release rules…"
+            : policy === undefined
+              ? " Couldn't check the release rules."
+              : ""}
         </p>
       ) : null}
       {canRevoke ? (
@@ -166,9 +174,11 @@ export function KeysScreen({
           </p>
         ) : null
       ) : items.length === 0 ? (
-        <div className="empty-state" data-testid={TEST_IDS.keysEmpty}>
-          No keys are enrolled for your account yet.
-        </div>
+        error ? null : (
+          <div className="empty-state" data-testid={TEST_IDS.keysEmpty}>
+            No keys are enrolled for your account yet.
+          </div>
+        )
       ) : (
         <div className="table-wrap">
           <table className="data-table" data-testid={TEST_IDS.keysTable}>
@@ -213,7 +223,11 @@ export function KeysScreen({
                     <td>{formatTimestamp(item.enrolled_at)}</td>
                     <td>
                       {formatTimestamp(item.usable_after)}
-                      {item.status === "active" && !refused && !notYetUsable && usableAfterMs <= now ? (
+                      {policy !== undefined &&
+                      item.status === "active" &&
+                      !refused &&
+                      !notYetUsable &&
+                      usableAfterMs <= now ? (
                         <div className="hint">Usable now</div>
                       ) : null}
                     </td>
@@ -268,6 +282,7 @@ export function KeysPage({
   const [people, setPeople] = useState<PersonEntry[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [policy, setPolicy] = useState<PolicyView | null | undefined>(undefined);
   const [checkingRules, setCheckingRules] = useState(true);
@@ -280,10 +295,11 @@ export function KeysPage({
 
   const load = useCallback(async () => {
     setLoading(true);
-    setError(null);
+    setActionError(null);
     try {
       const list = await client.get("/keys");
       setKeys(list.items);
+      setError(null);
     } catch (err) {
       if (err instanceof ProblemError && err.status === 401) {
         setKeys(null);
@@ -321,6 +337,7 @@ export function KeysPage({
     try {
       const list = await client.get("/keys");
       setKeys(list.items);
+      setError(null);
       return true;
     } catch (err) {
       if (err instanceof ProblemError && err.status === 401) {
@@ -339,7 +356,7 @@ export function KeysPage({
         return;
       }
       setRevokingId(credentialId);
-      setError(null);
+      setActionError(null);
       try {
         const proposal = await requestKeyRevokeFlow(credentialId, { client });
         navigate(keyRevokeStartPath(proposal));
@@ -358,14 +375,14 @@ export function KeysPage({
               : "This key is already revoked or cannot be revoked; the list was refreshed.";
           const refreshed = await reloadAfterRevokeConflict();
           if (refreshed) {
-            setError(`${prefix} ${message}`);
+            setActionError(`${prefix} ${message}`);
           }
         } else if (failure === "refused") {
-          setError(
+          setActionError(
             `Your account is not allowed to revoke this key or the request was refused. ${message}`,
           );
         } else {
-          setError(message);
+          setActionError(message);
         }
       } finally {
         setRevokingId(null);
@@ -389,7 +406,7 @@ export function KeysPage({
       return;
     }
     setAdding(true);
-    setError(null);
+    setActionError(null);
     try {
       const proposal = await createKeyEnrollProposalFlow(session.person.person_id, { client });
       navigate(proposalStartPath(proposal));
@@ -399,7 +416,7 @@ export function KeysPage({
         onUnauthorized();
         return;
       }
-      setError(errorMessage(err));
+      setActionError(errorMessage(err));
     } finally {
       setAdding(false);
     }
@@ -411,6 +428,7 @@ export function KeysPage({
         items={items}
         loading={loading}
         error={error}
+        actionError={actionError}
         now={now()}
         revokeBusyId={revokingId}
         onRefresh={() => {
