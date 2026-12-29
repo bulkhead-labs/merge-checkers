@@ -287,7 +287,7 @@ const list = (...items: unknown[]) => ({ items, next_cursor: null });
 const names: ReadFacts = {
   answer: list(),
   needs: [],
-  quiet: "web-ui.md: names are extra, and the id shows until they load",
+  quiet: "web-ui.md: reads that only add names are silent when they fail",
 };
 
 /** The live feed's first read, made by every live screen. */
@@ -302,7 +302,7 @@ const feed: ReadFacts = {
 const listRules: ReadFacts = {
   answer: policyView(),
   needs: [],
-  quiet: "web-ui.md: it only picks the wording of a reason, and a failed read never fails the page",
+  quiet: "web-ui.md: a failed policy read never fails the page; the row then says \"Check\"",
 };
 
 const HELD_URL = "/prs?status=needs_release&limit=100";
@@ -576,14 +576,14 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
             answer: policyView(),
             needs: ["Base policy seq"],
             refresh: EDITOR,
-            noRetry: "web-ui.md: the editor is replaced by the error; reload the browser page",
+            noRetry: "the error replaces the editor and its button; reload the browser page",
           },
           "/people": { answer: list(ALICE, BEN), needs: ["alice Admin"], refresh: EDITOR },
           "/keys": {
             answer: list(key("KeyOne", ALICE)),
             needs: ["no usable key yet"],
             refresh: EDITOR,
-            quiet: "web-ui.md: the key note beside a name is extra",
+            quiet: "web-ui.md: the note beside a name is left out while the keys aren't loaded",
           },
         },
       },

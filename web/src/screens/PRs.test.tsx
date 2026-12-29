@@ -1,3 +1,5 @@
+import { byTestId, click } from "../testing/miniDom";
+import { FakeGate } from "../testing/gate";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { PRSummary } from "../api/client";
@@ -256,5 +258,37 @@ describe("S-124-1 PRs list screen", () => {
     expect(TEST_IDS.prsEmpty).toBe("prs-empty");
     expect(shortSha("0123456789abcdef")).toBe("0123456");
     expect(shortId("1234567890abcdef")).toBe("1234567890ab");
+  });
+});
+
+describe("S-331-4 a failed Load more", () => {
+  it("keeps its error until Load more or Refresh succeeds", async () => {
+    const gate = new FakeGate();
+    const clickId = (id: string) => gate.act(() => click(byTestId(gate.page, id)));
+    const error = () => byTestId(gate.page, TEST_IDS.errorBanner)?.textContent ?? null;
+    const first = { items: [prWithDecision()], next_cursor: "next" };
+    try {
+      await gate.open("/prs");
+      await gate.request("/prs").json(first);
+      await gate.request("/policy").problem(404, "not_found");
+      await clickId(TEST_IDS.prsLoadMoreButton);
+      await gate.request("/prs?cursor=next").problem(500, "internal");
+      expect(error()).toContain("The gate had an error.");
+
+      await clickId(TEST_IDS.prsLoadMoreButton);
+      expect(error()).toContain("The gate had an error.");
+      await gate.request("/prs?cursor=next").json({ items: [prWithDecision({ number: 6 })], next_cursor: "more" });
+      expect(error()).toBeNull();
+
+      await clickId(TEST_IDS.prsLoadMoreButton);
+      await gate.request("/prs?cursor=more").problem(500, "internal");
+      await clickId(TEST_IDS.prsRefreshButton);
+      expect(error()).toContain("The gate had an error.");
+      await gate.request("/prs").json(first);
+      await gate.request("/policy").problem(404, "not_found");
+      expect(error()).toBeNull();
+    } finally {
+      await gate.close();
+    }
   });
 });

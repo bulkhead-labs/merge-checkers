@@ -624,7 +624,7 @@ returns)
   omitted-vs-explicit-0 quorum and delays) and release rules (required,
   approvers in order, allow flags, aaguids and optional request TTL). Admins and
   approvers are ticked by GitHub login (`PersonPicker`), with each person's role
-  and "no usable key yet". The admin picker lists people with the Admin role and
+  and "no usable key yet", which is left out while the keys aren't loaded. The admin picker lists people with the Admin role and
   says that ticking nobody lets every Admin approve. An id that is not on the
   People list stays visible and is kept. The exact ids stay in a closed "Person
   ids" section, and are the only fields when the People list fails. Client
