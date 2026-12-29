@@ -1,8 +1,19 @@
+import { byTestId, click, miniDocument, type MiniElement } from "../testing/miniDom";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { EnrollRedeemResponse, EnrollRegisterResponse } from "../api/client";
+import {
+  ProblemError,
+  type ApiClient,
+  type EnrollRedeemResponse,
+  type EnrollRegisterResponse,
+} from "../api/client";
+import { storeInviteToken, type StorageLike } from "../auth/flows";
+import type { WebAuthnClient } from "../auth/webauthn";
 import { TEST_IDS } from "../testids";
 import {
+  EnrollPage,
   EnrollScreen,
   enrollFailureMessage,
   enrollFragmentPlan,
@@ -230,5 +241,162 @@ describe("S-59-1 enrollment screens", () => {
     });
     expect(hostile).not.toContain("<script>");
     expect(hostile).toContain("&lt;script&gt;");
+  });
+});
+
+describe("S-357 enrollment when the browser lost the invite", () => {
+  const TOKEN = "A".repeat(43);
+  const LOST =
+    "GitHub sign-in came back, but this browser no longer has your setup code or invite. That doesn't mean it has expired. Open the same link again to continue. If this keeps happening, let this site keep cookies and site data, or try another browser.";
+  const NO_INVITE =
+    "There's no invite open in this tab. Open your invite link again. If that link was refused, ask an admin for a new one.";
+  const REFUSED =
+    "This link has expired, was already used or isn't valid. Ask an admin for a new link.";
+
+  function memoryStorage(token?: string): StorageLike {
+    const values = new Map<string, string>();
+    const storage: StorageLike = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => void values.set(key, value),
+      removeItem: (key) => void values.delete(key),
+    };
+    if (token) {
+      storeInviteToken(token, storage);
+    }
+    return storage;
+  }
+
+  /** Mounts the page, runs `check`, and returns the address-bar replacements. */
+  async function withPage(
+    props: {
+      route: "enroll" | "enroll-callback";
+      storage: StorageLike | null;
+      hash?: string;
+      search?: string;
+      post?: (path: string) => Promise<unknown>;
+      navigateExternal?: (url: string) => void;
+    },
+    check: (container: MiniElement, settle: () => Promise<void>) => Promise<void> | void,
+  ): Promise<string[]> {
+    const replaced: string[] = [];
+    const container = miniDocument.createElement("div");
+    miniDocument.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+    const settle = async () => {
+      for (let i = 0; i < 6; i++) {
+        await new Promise<void>((done) => setImmediate(done));
+      }
+    };
+    const post = props.post ?? (() => Promise.reject(new Error("no request expected")));
+    try {
+      await act(async () => {
+        root.render(
+          <EnrollPage
+            client={{ post } as unknown as ApiClient}
+            webauthn={{} as WebAuthnClient}
+            route={props.route}
+            storage={props.storage}
+            hash={props.hash ?? ""}
+            search={props.search ?? ""}
+            replaceUrl={(path) => replaced.push(path)}
+            navigateExternal={props.navigateExternal}
+          />,
+        );
+        await settle();
+      });
+      await check(container, settle);
+    } finally {
+      await act(async () => root.unmount());
+      miniDocument.body.removeChild(container);
+    }
+    return replaced;
+  }
+
+  it("S-357-1 says the invite was lost, asks the server nothing and cleans the address", async () => {
+    const calls: string[] = [];
+    const replaced = await withPage(
+      {
+        route: "enroll-callback",
+        storage: memoryStorage(),
+        search: "?code=oauth-code&state=oauth-state",
+        post: (path) => {
+          calls.push(path);
+          return Promise.reject(new Error("unexpected"));
+        },
+      },
+      (container) => {
+        expect(byTestId(container, TEST_IDS.enrollInvalid)?.textContent).toBe(LOST);
+      },
+    );
+    expect(replaced).toEqual(["/enroll"]);
+    expect(calls).toEqual([]);
+  });
+
+  it("S-357-4 keeps the refusal text and cleans the address when the server refuses", async () => {
+    const storage = memoryStorage(TOKEN);
+    const replaced = await withPage(
+      {
+        route: "enroll-callback",
+        storage,
+        search: "?code=oauth-code&state=oauth-state",
+        post: () =>
+          Promise.reject(
+            new ProblemError(401, {
+              type: "about:blank",
+              title: "Unauthorized",
+              status: 401,
+              code: "unauthenticated",
+              detail: REFUSED,
+            }),
+          ),
+      },
+      (container) => {
+        expect(byTestId(container, TEST_IDS.enrollInvalid)?.textContent).toBe(REFUSED);
+      },
+    );
+    expect(replaced).toEqual(["/enroll"]);
+
+    // The reload lands on /enroll with nothing stored.
+    await withPage({ route: "enroll", storage }, (container) => {
+      expect(byTestId(container, TEST_IDS.enrollInvalid)?.textContent).toBe(NO_INVITE);
+    });
+  });
+
+  it("S-357-6 tells no invite in this tab apart from a malformed link", async () => {
+    await withPage({ route: "enroll", storage: memoryStorage() }, (container) => {
+      expect(byTestId(container, TEST_IDS.enrollInvalid)?.textContent).toBe(NO_INVITE);
+    });
+    for (const hash of ["#token=short", "#code=short"]) {
+      await withPage({ route: "enroll", storage: memoryStorage(), hash }, (container) => {
+        expect(byTestId(container, TEST_IDS.enrollInvalid)?.textContent, hash).toBe(REFUSED);
+      });
+    }
+  });
+
+  it("S-357-3 says storage is blocked instead of leaving for GitHub", async () => {
+    const left: string[] = [];
+    await withPage(
+      {
+        route: "enroll",
+        storage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
+        hash: `#token=${TOKEN}`,
+        post: (path) =>
+          path === "/enroll/github/start"
+            ? Promise.resolve({ authorize_url: "https://github.example/oauth?state=abc" })
+            : Promise.reject(new Error("no inspect answer")),
+        navigateExternal: (url) => left.push(url),
+      },
+      async (container, settle) => {
+        await act(async () => {
+          click(byTestId(container, TEST_IDS.enrollGitHubButton));
+          await settle();
+        });
+        expect(container.textContent).toContain(
+          "This browser isn't letting this site save data, so GitHub sign-in can't finish.",
+        );
+        expect(container.textContent).not.toContain(TOKEN);
+      },
+    );
+    expect(left).toEqual([]);
   });
 });

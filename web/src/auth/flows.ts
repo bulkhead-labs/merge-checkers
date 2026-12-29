@@ -26,6 +26,7 @@ import {
 } from "../api/client";
 import { isValidInviteToken, normalizeSetupCode } from "../lib/base64url";
 import { proposalPath, releaseRequestPath, resolveApproveUrl } from "../routes";
+import type { Attempt } from "./attempt";
 import { WebAuthnError, type WebAuthnClient } from "./webauthn";
 
 export const SESSION_CREDENTIAL_KEY = "mc.sessionCredentialId";
@@ -483,19 +484,80 @@ export function httpAuthorizeUrl(raw: string): string | null {
   }
 }
 
+/** GitHub came back, but this tab no longer holds the setup code or invite. */
+export const ENROLL_LOST_MESSAGE =
+  "GitHub sign-in came back, but this browser no longer has your setup code or invite. That doesn't mean it has expired. Open the same link again to continue. If this keeps happening, let this site keep cookies and site data, or try another browser.";
+export const ENROLL_STORAGE_BLOCKED_MESSAGE =
+  "This browser isn't letting this site save data, so GitHub sign-in can't finish. Allow cookies and site data for this site, then open your link again.";
+
+export function wrongOriginMessage(pageOrigin: string, gateOrigin: string): string {
+  return `This page is open at ${pageOrigin}, but this gate signs in at ${gateOrigin}. Open your link again with ${gateOrigin} at the start.`;
+}
+
+/** FlowError codes for a browser that could not finish the GitHub redirect. */
+export const ENROLL_WRONG_ORIGIN_CODE = "enroll_wrong_origin";
+export const ENROLL_STORAGE_BLOCKED_CODE = "enroll_storage_blocked";
+
+/** True when leaving for GitHub was stopped here, before any answer from GitHub. */
+export function isGitHubStartBlocked(error: FlowError): boolean {
+  return error.code === ENROLL_WRONG_ORIGIN_CODE || error.code === ENROLL_STORAGE_BLOCKED_CODE;
+}
+
+/** Origin GitHub will return to, or null when the authorize URL names none. */
+function callbackOrigin(authorizeUrl: string): string | null {
+  const redirect = new URL(authorizeUrl).searchParams.get("redirect_uri");
+  const url = redirect ? httpAuthorizeUrl(redirect) : null;
+  return url ? new URL(url).origin : null;
+}
+
+function currentOrigin(): string | null {
+  return typeof window !== "undefined" ? (window.location?.origin ?? null) : null;
+}
+
+/**
+ * Leaves for GitHub only when this tab can finish on return: GitHub comes back
+ * to this same origin, and the invite really is in storage. Both checks only
+ * guide the person; the server still decides everything. If another link was
+ * opened meanwhile, it neither stores this invite over that one nor leaves.
+ */
 export async function startGitHubLink(
   inviteToken: string,
-  deps: FlowDeps & { navigate: (url: string) => void },
+  deps: FlowDeps & {
+    navigate: (url: string) => void;
+    pageOrigin?: string | null;
+    attempt?: Attempt;
+  },
 ): Promise<void> {
   try {
     const resp = await deps.client.post("/enroll/github/start", {
       body: { invite_token: inviteToken },
+      signal: deps.attempt?.signal,
     });
+    if (deps.attempt && !deps.attempt.isCurrent()) {
+      return;
+    }
     const url = httpAuthorizeUrl(resp.authorize_url);
     if (!url) {
       throw new FlowError("The GitHub authorization URL was not valid.");
     }
-    storeInviteToken(inviteToken, deps.storage ?? defaultStorage());
+    const pageOrigin = deps.pageOrigin === undefined ? currentOrigin() : deps.pageOrigin;
+    const gateOrigin = callbackOrigin(url);
+    if (pageOrigin && gateOrigin && pageOrigin !== gateOrigin) {
+      throw new FlowError(
+        wrongOriginMessage(pageOrigin, gateOrigin),
+        undefined,
+        ENROLL_WRONG_ORIGIN_CODE,
+      );
+    }
+    const storage = deps.storage ?? defaultStorage();
+    storeInviteToken(inviteToken, storage);
+    if (readStorage(storage) !== inviteToken) {
+      throw new FlowError(
+        ENROLL_STORAGE_BLOCKED_MESSAGE,
+        undefined,
+        ENROLL_STORAGE_BLOCKED_CODE,
+      );
+    }
     deps.navigate(url);
   } catch (error) {
     throw toFlowError(error, "Could not start GitHub linking.", inviteToken);
@@ -506,11 +568,12 @@ export async function finishGitHubLink(
   inviteToken: string,
   code: string,
   state: string,
-  deps: FlowDeps,
+  deps: FlowDeps & { attempt?: Attempt },
 ): Promise<EnrollGitHubFinishResponse> {
   try {
     return await deps.client.post("/enroll/github/finish", {
       body: { invite_token: inviteToken, code, state },
+      signal: deps.attempt?.signal,
     });
   } catch (error) {
     throw toFlowError(error, "GitHub linking did not complete.", inviteToken);
