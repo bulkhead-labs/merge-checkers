@@ -25,72 +25,71 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
 )
 
-func runS54Playwright(t *testing.T, appURL, inviteEndpoint string) {
+func runS54Playwright(t *testing.T, appURL, inviteEndpoint string) []string {
 	t.Helper()
 	webDir := filepath.Join(repoRootDir, "e2e", "web")
 	if _, err := os.Stat(filepath.Join(webDir, "node_modules", "playwright")); err != nil {
 		t.Fatalf("e2e/web dependencies missing (run make web-e2e-deps): %v", err)
 	}
-	stdout := newBoundedBuffer(playwrightStdoutLimit)
-	stderr := newBoundedBuffer(playwrightStderrLimit)
-	ctx, cancel := context.WithTimeout(context.Background(), playwrightTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "npx", "--no-install", "playwright", "test",
-		"tests/s54_enroll.spec.ts", "--reporter=json")
-	cmd.Dir = webDir
-	env := playwrightSubprocessEnv(appURL)
-	env = append(env, "MC_E2E_INVITE_URL="+inviteEndpoint)
-	cmd.Env = env
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	err := cmd.Run()
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		t.Fatalf("S-54 Playwright timed out after %s\nstderr:\n%s", playwrightTimeout, scrubTrace(tailString(stderr.String(), playwrightFailureBytes)))
-	}
-	exitCode := 0
+	files, err := browserMatrix.SelectSpecFiles(activeBrowser, []string{
+		"s54_enroll.spec.ts",
+		"s54_enroll_register.spec.ts",
+	})
 	if err != nil {
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) {
-			t.Fatalf("run S-54 Playwright: %v\nstderr:\n%s", err, scrubTrace(tailString(stderr.String(), playwrightFailureBytes)))
+		t.Fatalf("select s54 specs: %v", err)
+	}
+	if len(files) == 0 {
+		t.Fatalf("no s54 spec is listed for browser %s", activeBrowser)
+	}
+	// The contract half runs before the registration half on the same invite
+	// and stack, so each listed file is invoked in order rather than relying
+	// on Playwright's file ordering.
+	for _, file := range files {
+		expectedIDs, err := browserMatrix.ExpectedIDs(activeBrowser, file)
+		if err != nil {
+			t.Fatalf("expected s54 ids for %s: %v", file, err)
 		}
-		exitCode = exitErr.ExitCode()
-	}
-	if exitCode != 0 {
-		t.Fatalf("S-54 Playwright exit = %d\nstdout:\n%s\nstderr:\n%s",
-			exitCode, scrubTrace(tailString(stdout.String(), playwrightFailureBytes)),
-			scrubTrace(tailString(stderr.String(), playwrightFailureBytes)))
-	}
-	if stdout.Truncated() {
-		t.Fatalf("S-54 Playwright JSON report exceeded %d bytes", playwrightStdoutLimit)
-	}
-	var report playwrightReport
-	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
-		t.Fatalf("parse S-54 Playwright report: %v\nstdout:\n%s", err, scrubTrace(tailString(stdout.String(), playwrightFailureBytes)))
-	}
-	if len(report.Errors) != 0 || report.Stats.Skipped != 0 || report.Stats.Unexpected != 0 || report.Stats.Flaky != 0 || report.Stats.Expected != 1 {
-		t.Fatalf("S-54 Playwright stats = %+v errors=%d, want expected=1 skipped=0 unexpected=0 flaky=0", report.Stats, len(report.Errors))
-	}
-	var specs []playwrightSpec
-	collectPlaywrightSpecs(report.Suites, &specs)
-	found := false
-	for _, spec := range specs {
-		if !strings.Contains(spec.Title, "S-54-4") {
-			t.Errorf("unexpected S-54 Playwright test %q", spec.Title)
-			continue
+		stdout := newBoundedBuffer(playwrightStdoutLimit)
+		stderr := newBoundedBuffer(playwrightStderrLimit)
+		ctx, cancel := context.WithTimeout(context.Background(), playwrightTimeout)
+		args := []string{"--no-install", "playwright", "test", "tests/" + file, "--reporter=json"}
+		cmd := exec.CommandContext(ctx, "npx", args...)
+		cmd.Dir = webDir
+		env := playwrightSubprocessEnv(appURL)
+		env = append(env, "MC_E2E_INVITE_URL="+inviteEndpoint)
+		cmd.Env = env
+		cmd.Stdout = stdout
+		cmd.Stderr = stderr
+		err = cmd.Run()
+		timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
+		cancel()
+		if timedOut {
+			t.Fatalf("S-54 Playwright %s timed out after %s\nstderr:\n%s", file, playwrightTimeout, scrubTrace(tailString(stderr.String(), playwrightFailureBytes)))
 		}
-		found = true
-		if !spec.Ok {
-			t.Errorf("S-54-4 Playwright test is not ok")
-		}
-		for _, test := range spec.Tests {
-			if test.Status != "expected" || test.ExpectedStatus != "passed" {
-				t.Errorf("S-54-4 test status=%q expected=%q", test.Status, test.ExpectedStatus)
+		exitCode := 0
+		if err != nil {
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) {
+				t.Fatalf("run S-54 Playwright %s: %v\nstderr:\n%s", file, err, scrubTrace(tailString(stderr.String(), playwrightFailureBytes)))
 			}
+			exitCode = exitErr.ExitCode()
 		}
+		if exitCode != 0 {
+			t.Fatalf("S-54 Playwright %s exit = %d%s\nstdout:\n%s\nstderr:\n%s",
+				file, exitCode, browserInstallHint(),
+				scrubTrace(tailString(stdout.String(), playwrightFailureBytes)),
+				scrubTrace(tailString(stderr.String(), playwrightFailureBytes)))
+		}
+		if stdout.Truncated() {
+			t.Fatalf("S-54 Playwright %s JSON report exceeded %d bytes", file, playwrightStdoutLimit)
+		}
+		var report playwrightReport
+		if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+			t.Fatalf("parse S-54 Playwright report for %s: %v\nstdout:\n%s", file, err, scrubTrace(tailString(stdout.String(), playwrightFailureBytes)))
+		}
+		assertPlaywrightReport(t, report, expectedIDs)
 	}
-	if !found {
-		t.Errorf("S-54 Playwright report has no S-54-4 test")
-	}
+	return files
 }
 
 func TestS_54_4_BrowserEnrollmentAndDevStack(t *testing.T) {
@@ -164,7 +163,13 @@ func TestS_54_4_BrowserEnrollmentAndDevStack(t *testing.T) {
 	}))
 	defer inviteServer.Close()
 
-	runS54Playwright(t, sf.App.URL, inviteServer.URL+"/invite")
+	ranFiles := runS54Playwright(t, sf.App.URL, inviteServer.URL+"/invite")
+	fullRegistration := false
+	for _, file := range ranFiles {
+		if file == "s54_enroll_register.spec.ts" {
+			fullRegistration = true
+		}
+	}
 
 	// Verify the browser flow left the expected verified state in the dev
 	// stack's org local.
@@ -193,11 +198,15 @@ func TestS_54_4_BrowserEnrollmentAndDevStack(t *testing.T) {
 	if got := eventCount(facts.TypePersonGitHubLinked); got != 1 {
 		t.Errorf("person.github_linked events = %d, want 1", got)
 	}
-	if got := eventCount(facts.TypeCredentialEnrolled); got != 1 {
-		t.Errorf("credential.enrolled events = %d, want 1", got)
+	wantEnrolled, wantPolicy := 0, 0
+	if fullRegistration {
+		wantEnrolled, wantPolicy = 1, 1
 	}
-	if got := eventCount(facts.TypePolicyVersion); got != 1 {
-		t.Errorf("policy.version events = %d, want 1 first policy seeded", got)
+	if got := eventCount(facts.TypeCredentialEnrolled); got != wantEnrolled {
+		t.Errorf("credential.enrolled events = %d, want %d", got, wantEnrolled)
+	}
+	if got := eventCount(facts.TypePolicyVersion); got != wantPolicy {
+		t.Errorf("policy.version events = %d, want %d first policy seeded", got, wantPolicy)
 	}
 	var rpID, origin string
 	if err := pool.QueryRow(ctx, `SELECT rp_id, origin FROM public.gate_rp WHERE org_id='local'`).Scan(&rpID, &origin); err != nil {
@@ -214,40 +223,42 @@ func TestS_54_4_BrowserEnrollmentAndDevStack(t *testing.T) {
 	if githubID != alice.ID || login != "alice" {
 		t.Errorf("linked person = id %d login %q, want %d alice", githubID, login, alice.ID)
 	}
-	var enrolledBody []byte
-	if err := pool.QueryRow(ctx, `SELECT body FROM public.events WHERE org_id='local' AND type=$1`, facts.TypeCredentialEnrolled).Scan(&enrolledBody); err != nil {
-		t.Fatal(err)
-	}
-	enrolled, err := facts.DecodeCredentialEnrolled(enrolledBody)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var enrolledAt int64
-	if err := pool.QueryRow(ctx, `SELECT floor(extract(epoch FROM enrolled_at))::bigint FROM public.credentials WHERE org_id='local' AND credential_id=$1`, enrolled.CredentialID).Scan(&enrolledAt); err != nil {
-		t.Fatal(err)
-	}
-	if enrolled.UsableAfter != enrolledAt {
-		t.Errorf("first browser key usable_after=%d enrolled_at=%d, want equal", enrolled.UsableAfter, enrolledAt)
-	}
-	var policyBody []byte
-	if err := pool.QueryRow(ctx, `SELECT body FROM public.events WHERE org_id='local' AND type=$1`, facts.TypePolicyVersion).Scan(&policyBody); err != nil {
-		t.Fatal(err)
-	}
-	var env struct {
-		Payload facts.PolicyVersion `json:"payload"`
-	}
-	if err := json.Unmarshal(policyBody, &env); err != nil {
-		t.Fatal(err)
-	}
-	var personID string
-	if err := pool.QueryRow(ctx, `SELECT person_id FROM public.persons WHERE org_id='local'`).Scan(&personID); err != nil {
-		t.Fatal(err)
-	}
-	if len(env.Payload.Policy.Release.Approvers) != 1 || env.Payload.Policy.Release.Approvers[0] != personID ||
-		env.Payload.Policy.Governance == nil || len(env.Payload.Policy.Governance.Admins) != 1 ||
-		env.Payload.Policy.Governance.Admins[0] != personID || env.Payload.Policy.EnrollmentDelay() != 24*60*60 ||
-		!env.Payload.Policy.Release.AllowSyncedPasskeys {
-		t.Errorf("first policy = %+v, want approver/admin %s, default 24h delay and synced passkeys allowed", env.Payload.Policy, personID)
+	if fullRegistration {
+		var enrolledBody []byte
+		if err := pool.QueryRow(ctx, `SELECT body FROM public.events WHERE org_id='local' AND type=$1`, facts.TypeCredentialEnrolled).Scan(&enrolledBody); err != nil {
+			t.Fatal(err)
+		}
+		enrolled, err := facts.DecodeCredentialEnrolled(enrolledBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var enrolledAt int64
+		if err := pool.QueryRow(ctx, `SELECT floor(extract(epoch FROM enrolled_at))::bigint FROM public.credentials WHERE org_id='local' AND credential_id=$1`, enrolled.CredentialID).Scan(&enrolledAt); err != nil {
+			t.Fatal(err)
+		}
+		if enrolled.UsableAfter != enrolledAt {
+			t.Errorf("first browser key usable_after=%d enrolled_at=%d, want equal", enrolled.UsableAfter, enrolledAt)
+		}
+		var policyBody []byte
+		if err := pool.QueryRow(ctx, `SELECT body FROM public.events WHERE org_id='local' AND type=$1`, facts.TypePolicyVersion).Scan(&policyBody); err != nil {
+			t.Fatal(err)
+		}
+		var env struct {
+			Payload facts.PolicyVersion `json:"payload"`
+		}
+		if err := json.Unmarshal(policyBody, &env); err != nil {
+			t.Fatal(err)
+		}
+		var personID string
+		if err := pool.QueryRow(ctx, `SELECT person_id FROM public.persons WHERE org_id='local'`).Scan(&personID); err != nil {
+			t.Fatal(err)
+		}
+		if len(env.Payload.Policy.Release.Approvers) != 1 || env.Payload.Policy.Release.Approvers[0] != personID ||
+			env.Payload.Policy.Governance == nil || len(env.Payload.Policy.Governance.Admins) != 1 ||
+			env.Payload.Policy.Governance.Admins[0] != personID || env.Payload.Policy.EnrollmentDelay() != 24*60*60 ||
+			!env.Payload.Policy.Release.AllowSyncedPasskeys {
+			t.Errorf("first policy = %+v, want approver/admin %s, default 24h delay and synced passkeys allowed", env.Payload.Policy, personID)
+		}
 	}
 
 	// The invite token is absent from stack.json and logs.

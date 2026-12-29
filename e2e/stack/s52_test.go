@@ -18,6 +18,7 @@ import (
 	"github.com/google/go-github/v93/github"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
+	"github.com/bulkhead-labs/merge-checkers/internal/e2eweb"
 )
 
 const (
@@ -93,6 +94,7 @@ func playwrightSubprocessEnv(appURL string) []string {
 			env = append(env, name+"="+value)
 		}
 	}
+	env = append(env, e2eweb.PlaywrightEnv(activeBrowser, activeBravePath)...)
 	return env
 }
 
@@ -190,13 +192,31 @@ func runPlaywrightTests(t *testing.T, fx *fixture) map[string]any {
 
 	ctx, cancel := context.WithTimeout(context.Background(), playwrightTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "npx", "--no-install", "playwright", "test",
-		"tests/s52_1_harness.spec.ts", "tests/s52_2_virtual_authenticator.spec.ts", "--reporter=json")
+	files, err := browserMatrix.SelectSpecFiles(activeBrowser, []string{
+		"s52_1_harness.spec.ts",
+		"s52_2_virtual_authenticator.spec.ts",
+	})
+	if err != nil {
+		t.Fatalf("select s52 specs: %v", err)
+	}
+	if len(files) == 0 {
+		t.Fatalf("no s52 spec is listed for browser %s", activeBrowser)
+	}
+	expectedIDs, err := browserMatrix.ExpectedIDsFor(activeBrowser, files)
+	if err != nil {
+		t.Fatalf("expected s52 ids: %v", err)
+	}
+	args := []string{"--no-install", "playwright", "test"}
+	for _, file := range files {
+		args = append(args, "tests/"+file)
+	}
+	args = append(args, "--reporter=json")
+	cmd := exec.CommandContext(ctx, "npx", args...)
 	cmd.Dir = webDir
 	cmd.Env = playwrightSubprocessEnv(fx.sf.App.URL)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		t.Fatalf("playwright test timed out after %s\nstderr:\n%s", playwrightTimeout, scrubTrace(tailString(stderr.String(), playwrightFailureBytes)))
 	}
@@ -209,8 +229,8 @@ func runPlaywrightTests(t *testing.T, fx *fixture) map[string]any {
 		exitCode = exitErr.ExitCode()
 	}
 	if exitCode != 0 {
-		t.Fatalf("playwright test exit = %d (stdout truncated=%v stderr truncated=%v)\nstdout:\n%s\nstderr:\n%s",
-			exitCode, stdout.Truncated(), stderr.Truncated(),
+		t.Fatalf("playwright test exit = %d%s (stdout truncated=%v stderr truncated=%v)\nstdout:\n%s\nstderr:\n%s",
+			exitCode, browserInstallHint(), stdout.Truncated(), stderr.Truncated(),
 			scrubTrace(tailString(stdout.String(), playwrightFailureBytes)),
 			scrubTrace(tailString(stderr.String(), playwrightFailureBytes)))
 	}
@@ -224,50 +244,15 @@ func runPlaywrightTests(t *testing.T, fx *fixture) map[string]any {
 			err, scrubTrace(tailString(stdout.String(), playwrightFailureBytes)),
 			scrubTrace(tailString(stderr.String(), playwrightFailureBytes)))
 	}
-	if len(report.Errors) != 0 {
-		t.Errorf("Playwright report has %d top-level errors", len(report.Errors))
-	}
-	if report.Stats.Expected != 2 || report.Stats.Skipped != 0 || report.Stats.Unexpected != 0 || report.Stats.Flaky != 0 {
-		t.Errorf("Playwright stats = %+v, want expected=2 skipped=0 unexpected=0 flaky=0", report.Stats)
-	}
-	var specs []playwrightSpec
-	collectPlaywrightSpecs(report.Suites, &specs)
-	found := map[string]bool{}
-	for _, spec := range specs {
-		if !strings.Contains(spec.Title, "S-52-1") && !strings.Contains(spec.Title, "S-52-2") {
-			t.Errorf("unexpected Playwright test %q", spec.Title)
-			continue
-		}
-		if !spec.Ok {
-			t.Errorf("Playwright test %q is not ok", spec.Title)
-		}
-		if strings.Contains(spec.Title, "S-52-1") {
-			found["S-52-1"] = true
-		}
-		if strings.Contains(spec.Title, "S-52-2") {
-			found["S-52-2"] = true
-		}
-		if len(spec.Tests) == 0 {
-			t.Errorf("Playwright test %q has no test results", spec.Title)
-		}
-		for _, test := range spec.Tests {
-			if test.Status != "expected" || test.ExpectedStatus != "passed" {
-				t.Errorf("Playwright test %q status = %q expectedStatus = %q", spec.Title, test.Status, test.ExpectedStatus)
-			}
-			if len(test.Results) == 0 {
-				t.Errorf("Playwright test %q has no results", spec.Title)
-			}
-			for _, result := range test.Results {
-				if result.Status != "passed" {
-					t.Errorf("Playwright test %q result status = %q, want passed", spec.Title, result.Status)
-				}
-			}
+	specs := assertPlaywrightReport(t, report, expectedIDs)
+	hasS522 := false
+	for _, file := range files {
+		if file == "s52_2_virtual_authenticator.spec.ts" {
+			hasS522 = true
 		}
 	}
-	for _, id := range []string{"S-52-1", "S-52-2"} {
-		if !found[id] {
-			t.Errorf("Playwright report has no passing test carrying %s", id)
-		}
+	if !hasS522 {
+		return nil
 	}
 
 	findings := parsePlaywrightFindings(specs)
