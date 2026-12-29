@@ -1,4 +1,4 @@
-import { findAll, miniDocument } from "../testing/miniDom";
+import { byTestId, click, findAll, miniDocument } from "../testing/miniDom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -152,5 +152,87 @@ describe("S-304-1 create organization callback-loading stage", () => {
       await act(async () => root.unmount());
       miniDocument.body.removeChild(container);
     }
+  });
+});
+
+describe("S-357 create organization when the browser cannot finish the redirect", () => {
+  const ORIGIN = "https://gate.example"; // the mini DOM's window.location.origin
+
+  /** Opens a setup link, clicks Continue with GitHub and returns the error shown. */
+  async function continueWithGitHub(
+    storage: StorageLike,
+    authorizeUrl: string,
+  ): Promise<{ error: string; left: string[] }> {
+    const left: string[] = [];
+    const client = {
+      post: async (path: string) =>
+        path === "/enroll/inspect"
+          ? { kind: "create_organization", org: "acme", expires_at: "2099-01-01T00:00:00Z" }
+          : { authorize_url: authorizeUrl },
+    } as unknown as ApiClient;
+    const container = miniDocument.createElement("div");
+    miniDocument.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+    const settle = async () => {
+      for (let i = 0; i < 6; i++) {
+        await new Promise<void>((done) => setImmediate(done));
+      }
+    };
+    try {
+      await act(async () => {
+        root.render(
+          <CreateOrganizationPage
+            client={client}
+            webauthn={{} as WebAuthnClient}
+            storage={storage}
+            hash={`#code=${CODE}`}
+            search=""
+            pathname="/create-organization"
+            replaceUrl={() => undefined}
+            navigateExternal={(url) => left.push(url)}
+          />,
+        );
+        await settle();
+      });
+      await act(async () => {
+        click(byTestId(container, TEST_IDS.enrollGitHubButton));
+        await settle();
+      });
+      return {
+        error: byTestId(container, TEST_IDS.createOrgError)?.textContent ?? "",
+        left,
+      };
+    } finally {
+      await act(async () => root.unmount());
+      miniDocument.body.removeChild(container);
+    }
+  }
+
+  it("S-357-3 says storage is blocked, not that GitHub didn't answer", async () => {
+    const dropping: StorageLike = {
+      getItem: () => null,
+      setItem: () => undefined,
+      removeItem: () => undefined,
+    };
+    const { error, left } = await continueWithGitHub(
+      dropping,
+      "https://github.example/oauth?state=abc",
+    );
+    expect(error).toBe(
+      "This browser isn't letting this site save data, so GitHub sign-in can't finish. Allow cookies and site data for this site, then open your link again.",
+    );
+    expect(left).toEqual([]);
+  });
+
+  it("S-357-2 names both origins, not that GitHub didn't answer", async () => {
+    const callback = encodeURIComponent("https://other.example/enroll/github/callback");
+    const { error, left } = await continueWithGitHub(
+      memoryStorage(),
+      `https://github.example/oauth?state=abc&redirect_uri=${callback}`,
+    );
+    expect(error).toBe(
+      `This page is open at ${ORIGIN}, but this gate signs in at https://other.example. Open your link again with https://other.example at the start.`,
+    );
+    expect(left).toEqual([]);
   });
 });

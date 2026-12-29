@@ -19,7 +19,14 @@ A key should be tied to the right person before it can sign anything, starting w
   `/enroll` also strips every `#code=`/`#token=` fragment on later `hashchange`
   events and route changes, starting a valid new invite (also after the GitHub
   redirect) or showing the invalid-link state, and
-  keeps "Join ORG" through the GitHub callback route. On an already claimed
+  keeps "Join ORG" through the GitHub callback route. If the browser no longer
+  has the setup code or invite when GitHub returns, `/enroll` says that and to
+  open the same link again, not that the link expired: nothing is sent to the
+  server, so the code or invite stays usable until it is used or expires. If a
+  new link is opened while a request for an earlier one is still waiting, that
+  answer changes nothing for the new one. A page opened at
+  another origin than the gate's, or a browser that won't store the invite, is
+  told so before it leaves for GitHub. On an already claimed
   gate (setup status false; a failed check is unknown, never claimed) a used,
   invalid or malformed setup code shows "This gate is already set up." instead
   of the rerun command, also on the GitHub callback route. The browser drops a

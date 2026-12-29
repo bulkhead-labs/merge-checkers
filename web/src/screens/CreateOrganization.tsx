@@ -6,16 +6,19 @@ import type {
   EnrollRegisterResponse,
   PersonSummary,
 } from "../api/client";
+import { useAttempts, type Attempt } from "../auth/attempt";
 import {
   classifyEnrollmentFragment,
   clearEnrollmentState,
   clearGitHubDone,
   currentEnrollmentHash,
   defaultStorage,
+  ENROLL_LOST_MESSAGE,
   errorMessage,
   finishGitHubLink,
   forgetInviteToken,
   inspectEnrollInviteFlow,
+  isGitHubStartBlocked,
   isSetupCodeInvite,
   loadGitHubDone,
   loadStoredInviteToken,
@@ -148,8 +151,11 @@ export interface CreateOrganizationPageProps {
   replaceUrl?: (path: string) => void;
   navigateExternal?: (url: string) => void;
   navigate?: (path: string) => void;
-  /** Signs in with the new key and lands on /setup. */
-  onSignedIn?: () => Promise<void>;
+  /**
+   * Signs in with the new key and lands on /setup, unless isLatest says another
+   * link was opened meanwhile.
+   */
+  onSignedIn?: (isLatest: () => boolean) => Promise<void>;
 }
 
 function cancellationMessage(error: unknown): string | null {
@@ -193,6 +199,7 @@ export function CreateOrganizationPage({
   const gateClaimedRef = useRef(gateClaimed);
   gateClaimedRef.current = gateClaimed;
   const startedRef = useRef(false);
+  const attempts = useAttempts();
   const deps = { client, webauthn, storage };
 
   const showCodeError = useCallback((message: string) => {
@@ -211,7 +218,7 @@ export function CreateOrganizationPage({
   );
 
   const runRedeem = useCallback(
-    async (currentToken: string, person: PersonSummary | null) => {
+    async (currentToken: string, person: PersonSummary | null, attempt: Attempt) => {
       setStage({
         kind: "key",
         person,
@@ -224,6 +231,9 @@ export function CreateOrganizationPage({
       });
       try {
         const redeem = await redeemEnrollInvite(currentToken, deps);
+        if (!attempt.isCurrent()) {
+          return;
+        }
         setStage((prev) =>
           prev.kind === "key"
             ? {
@@ -236,6 +246,9 @@ export function CreateOrganizationPage({
             : prev,
         );
       } catch (error) {
+        if (!attempt.isCurrent()) {
+          return;
+        }
         const flowErr = toFlowError(error, "Could not open enrollment.", currentToken);
         if (flowErr.status === 401) {
           // Proof cookie missing or expired (for example after a reload):
@@ -244,10 +257,16 @@ export function CreateOrganizationPage({
           setStage({ kind: "callback-loading" });
           try {
             const inspection = await inspectEnrollInviteFlow(currentToken, { client });
+            if (!attempt.isCurrent()) {
+              return;
+            }
             setOrg(inspection.org);
             setInviteKind(inspection.kind);
             setStage({ kind: "confirm", error: null, busy: false });
           } catch (inspectError) {
+            if (!attempt.isCurrent()) {
+              return;
+            }
             const inspectFlow = toFlowError(
               inspectError,
               "Could not check this code.",
@@ -278,6 +297,7 @@ export function CreateOrganizationPage({
 
   const inspectCode = useCallback(
     async (rawCode: string, options: { typed?: boolean; error?: string | null } = {}) => {
+      const attempt = attempts.begin();
       const normalized = normalizeSetupCode(rawCode);
       if (!normalized) {
         if (options.typed) {
@@ -301,11 +321,17 @@ export function CreateOrganizationPage({
       setStage({ kind: "code", error: null, busy: true });
       try {
         const inspection = await inspectEnrollInviteFlow(normalized, { client });
+        if (!attempt.isCurrent()) {
+          return;
+        }
         keepCode();
         setOrg(inspection.org);
         setInviteKind(inspection.kind);
         setStage({ kind: "confirm", error: options.error ?? null, busy: false });
       } catch (error) {
+        if (!attempt.isCurrent()) {
+          return;
+        }
         const flowErr = toFlowError(error, "Could not check this code.", normalized);
         // Setup codes stop working once a gate is claimed.
         if (flowErr.status === 401 || gateClaimedRef.current) {
@@ -315,17 +341,23 @@ export function CreateOrganizationPage({
         setStage({ kind: "code", error: CREATE_ORG_COPY.checkFailed, busy: false });
       }
     },
-    [client, rejectCode, showCodeError, storage],
+    [attempts, client, rejectCode, showCodeError, storage],
   );
 
   const restoreConfirm = useCallback(
-    async (currentToken: string, error: string | null) => {
+    async (currentToken: string, error: string | null, attempt: Attempt) => {
       try {
         const inspection = await inspectEnrollInviteFlow(currentToken, { client });
+        if (!attempt.isCurrent()) {
+          return;
+        }
         setOrg(inspection.org);
         setInviteKind(inspection.kind);
         setStage({ kind: "confirm", error, busy: false });
       } catch (inspectError) {
+        if (!attempt.isCurrent()) {
+          return;
+        }
         const inspectFlow = toFlowError(inspectError, "Could not check this code.", currentToken);
         if (inspectFlow.status === 401) {
           rejectCode(currentToken);
@@ -338,20 +370,27 @@ export function CreateOrganizationPage({
   );
 
   const runCallback = useCallback(
-    async (currentToken: string, cb: { code: string; state: string }) => {
+    async (currentToken: string, cb: { code: string; state: string }, attempt: Attempt) => {
       try {
-        const resp = await finishGitHubLink(currentToken, cb.code, cb.state, deps);
+        const resp = await finishGitHubLink(currentToken, cb.code, cb.state, { ...deps, attempt });
+        if (!attempt.isCurrent()) {
+          return;
+        }
         storeGitHubDone(storage);
-        await runRedeem(currentToken, {
-          person_id: resp.person.person_id,
-          github_login: resp.person.github_login,
-        });
+        await runRedeem(
+          currentToken,
+          { person_id: resp.person.person_id, github_login: resp.person.github_login },
+          attempt,
+        );
       } catch (error) {
+        if (!attempt.isCurrent()) {
+          return;
+        }
         const flowErr = toFlowError(error, "GitHub linking did not complete.", currentToken);
         clearGitHubDone(storage);
         if (flowErr.status === 401) {
           if (flowErr.message === ENROLL_SIGNIN_FAILED_MESSAGE) {
-            await restoreConfirm(currentToken, CREATE_ORG_COPY.signInFailed);
+            await restoreConfirm(currentToken, CREATE_ORG_COPY.signInFailed, attempt);
             return;
           }
           rejectCode(currentToken);
@@ -361,14 +400,14 @@ export function CreateOrganizationPage({
           const message = /GitHub account/i.test(flowErr.message)
             ? CREATE_ORG_COPY.wrongAccount
             : flowErr.message;
-          await restoreConfirm(currentToken, message);
+          await restoreConfirm(currentToken, message, attempt);
           return;
         }
         if (flowErr.status === undefined || flowErr.status === 0 || flowErr.status >= 500) {
-          await restoreConfirm(currentToken, CREATE_ORG_COPY.githubDown);
+          await restoreConfirm(currentToken, CREATE_ORG_COPY.githubDown, attempt);
           return;
         }
-        await restoreConfirm(currentToken, flowErr.message);
+        await restoreConfirm(currentToken, flowErr.message, attempt);
       }
     },
     [rejectCode, restoreConfirm, runRedeem, storage, webauthn],
@@ -383,13 +422,14 @@ export function CreateOrganizationPage({
       replace(pathname);
       if (fragment.kind === "invalid" || fragment.kind === "invite-token") {
         // Says nothing about an invite already stored in this tab: keep it.
+        attempts.begin();
         showCodeError(CREATE_ORG_COPY.malformedLink);
         return true;
       }
       void inspectCode(fragment.code, { typed: false });
       return true;
     },
-    [inspectCode, pathname, replace, showCodeError],
+    [attempts, inspectCode, pathname, replace, showCodeError],
   );
 
   // Initial load: fragment code, GitHub callback, stored code/state, or typed entry.
@@ -409,7 +449,7 @@ export function CreateOrganizationPage({
         if (!stored) {
           setStage({
             kind: "code",
-            error: cb ? CREATE_ORG_COPY.signInFailed : CREATE_ORG_COPY.malformedLink,
+            error: ENROLL_LOST_MESSAGE,
             busy: false,
           });
           return;
@@ -417,19 +457,19 @@ export function CreateOrganizationPage({
       }
       if (!cb) {
         setToken(stored);
-        void restoreConfirm(stored, CREATE_ORG_COPY.signInFailed);
+        void restoreConfirm(stored, CREATE_ORG_COPY.signInFailed, attempts.current());
         return;
       }
       setToken(stored);
       setStage({ kind: "callback-loading" });
-      void runCallback(stored, cb);
+      void runCallback(stored, cb, attempts.current());
       return;
     }
     const plan = createOrgBootPlan(stored, gateClaimed, loadGitHubDone(storage));
     if (plan.kind === "redeem") {
       setToken(plan.token);
       setStage({ kind: "callback-loading" });
-      void runRedeem(plan.token, null);
+      void runRedeem(plan.token, null, attempts.current());
       return;
     }
     if (plan.kind === "inspect") {
@@ -446,6 +486,7 @@ export function CreateOrganizationPage({
     }
     setStage({ kind: "code", error: null, busy: false });
   }, [
+    attempts,
     callbackMode,
     gateClaimed,
     handleFragment,
@@ -504,17 +545,22 @@ export function CreateOrganizationPage({
     if (!currentToken || stage.kind !== "confirm" || stage.busy) {
       return;
     }
+    const attempt = attempts.current();
     setStage({ ...stage, busy: true, error: null });
     try {
-      await startGitHubLink(currentToken, { ...deps, navigate: goExternal });
+      await startGitHubLink(currentToken, { ...deps, navigate: goExternal, attempt });
     } catch (error) {
+      if (!attempt.isCurrent()) {
+        return;
+      }
       const flowErr = toFlowError(error, "Could not start GitHub linking.", currentToken);
       if (flowErr.status === 401) {
         rejectCode(currentToken);
         return;
       }
-      const message =
-        flowErr.status === undefined || flowErr.status === 0 || flowErr.status >= 500
+      const message = isGitHubStartBlocked(flowErr)
+        ? flowErr.message
+        : flowErr.status === undefined || flowErr.status === 0 || flowErr.status >= 500
           ? CREATE_ORG_COPY.githubDown
           : flowErr.message;
       setStage((prev) =>
@@ -526,7 +572,7 @@ export function CreateOrganizationPage({
   const onRetryRedeem = () => {
     const currentToken = tokenRef.current;
     if (currentToken && stage.kind === "key") {
-      void runRedeem(currentToken, stage.person);
+      void runRedeem(currentToken, stage.person, attempts.current());
     }
   };
 
@@ -536,26 +582,44 @@ export function CreateOrganizationPage({
       return;
     }
     const redeem = stage.redeem;
+    const attempt = attempts.current();
     setStage((prev) =>
       prev.kind === "key" ? { ...prev, busy: true, error: null, refused: false } : prev,
     );
     try {
       const result = await registerWithPasskey(currentToken, redeem, deps);
+      // Used up either way, and this drops no other code.
       forgetInviteToken(currentToken, storage);
+      if (!attempt.isCurrent()) {
+        if (tokenRef.current !== currentToken) {
+          return;
+        }
+        // The same link was opened again meanwhile: it is the one that finished.
+        attempts.begin();
+      }
       setToken(null);
       setStage({ kind: "success", result, error: null, signingBusy: false });
     } catch (error) {
+      if (!attempt.isCurrent()) {
+        return;
+      }
       const flowErr = toFlowError(error, "Could not create the key.", currentToken);
       let nextRedeem: EnrollRedeemResponse | null = null;
       try {
         nextRedeem = await redeemEnrollInvite(currentToken, deps);
       } catch (redeemErr) {
+        if (!attempt.isCurrent()) {
+          return;
+        }
         const redeemFlow = toFlowError(redeemErr, "Could not open enrollment.", currentToken);
         if (redeemFlow.status === 401) {
           clearGitHubDone(storage);
-          await restoreConfirm(currentToken, CREATE_ORG_COPY.signInFailed);
+          await restoreConfirm(currentToken, CREATE_ORG_COPY.signInFailed, attempt);
           return;
         }
+      }
+      if (!attempt.isCurrent()) {
+        return;
       }
       setStage((prev) =>
         prev.kind === "key"
@@ -576,15 +640,23 @@ export function CreateOrganizationPage({
     if (stage.kind !== "success" || stage.signingBusy) {
       return;
     }
+    // Signing in can itself replace this page, so only another link stops it here;
+    // leaving for another page is checked where the page changes.
+    const attempt = attempts.current();
     setStage({ ...stage, signingBusy: true, error: null });
     try {
       if (onSignedIn) {
-        await onSignedIn();
+        await onSignedIn(attempt.isLatest);
       } else {
         await signInWithPasskey(deps);
-        go("/setup");
+        if (attempt.isLatest()) {
+          go("/setup");
+        }
       }
     } catch (error) {
+      if (!attempt.isCurrent()) {
+        return;
+      }
       const message = cancellationMessage(error) ?? errorMessage(error);
       setStage((prev) =>
         prev.kind === "success" ? { ...prev, signingBusy: false, error: message } : prev,

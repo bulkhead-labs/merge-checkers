@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   ApiClient,
   type PolicyDocument,
@@ -306,6 +306,105 @@ describe("S-59-1 enrollment flows and invite token handling", () => {
     expect(httpAuthorizeUrl("javascript:alert(1)")).toBeNull();
     expect(httpAuthorizeUrl("data:text/html,hi")).toBeNull();
     expect(httpAuthorizeUrl("not a url")).toBeNull();
+  });
+
+  function startClient(authorizeUrl: string): ApiClient {
+    return new ApiClient({
+      fetch: (async () => jsonResponse({ authorize_url: authorizeUrl })) as unknown as typeof fetch,
+    });
+  }
+
+  it("S-357-2 stops before GitHub when it would return to another origin", async () => {
+    const callback = encodeURIComponent("http://localhost:8080/enroll/github/callback");
+    const authorize = `https://github.example/login/oauth/authorize?state=secret-state&redirect_uri=${callback}`;
+    const start = async (authorizeUrl: string, pageOrigin: string | null) => {
+      const navigate = vi.fn();
+      const error = await startGitHubLink(TOKEN, {
+        client: startClient(authorizeUrl),
+        webauthn: fakeWebAuthn(),
+        storage: new MemoryStorage(),
+        navigate,
+        pageOrigin,
+      }).then(
+        () => null,
+        (err: unknown) => err as FlowError,
+      );
+      return { navigate, error };
+    };
+
+    const wrong = await start(authorize, "http://127.0.0.1:8080");
+    expect(wrong.navigate).not.toHaveBeenCalled();
+    // The whole text: two origins, never the authorize URL, state or invite.
+    expect(wrong.error?.message).toBe(
+      "This page is open at http://127.0.0.1:8080, but this gate signs in at http://localhost:8080. Open your link again with http://localhost:8080 at the start.",
+    );
+
+    // Same origin, or nothing to compare: carry on.
+    for (const [url, origin] of [
+      [authorize, "http://localhost:8080"],
+      [authorize, null],
+      ["https://github.example/login/oauth/authorize?state=abc", "http://127.0.0.1:8080"],
+      ["https://github.example/login/oauth/authorize?redirect_uri=nope", "http://127.0.0.1:8080"],
+    ] as const) {
+      const ok = await start(url, origin);
+      expect(ok.error, url).toBeNull();
+      expect(ok.navigate, url).toHaveBeenCalledWith(url);
+    }
+  });
+
+  it("S-357-3 stops before GitHub when storage is blocked, throws or drops writes", async () => {
+    // With all site data blocked, even reading window.sessionStorage throws.
+    const before = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      get: () => {
+        throw new Error("SecurityError");
+      },
+    });
+    onTestFinished(() => {
+      Reflect.deleteProperty(globalThis, "sessionStorage");
+      if (before) {
+        Object.defineProperty(globalThis, "sessionStorage", before);
+      }
+    });
+    const throwing: StorageLike = {
+      getItem: () => {
+        throw new Error("SecurityError");
+      },
+      setItem: () => {
+        throw new Error("SecurityError");
+      },
+      removeItem: () => undefined,
+    };
+    const dropping: StorageLike = {
+      getItem: () => null,
+      setItem: () => undefined,
+      removeItem: () => undefined,
+    };
+    // A full store keeps an older invite and refuses this one.
+    const stale: StorageLike = {
+      getItem: () => "B".repeat(43),
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+      removeItem: () => undefined,
+    };
+    for (const [name, storage] of Object.entries({ throwing, dropping, stale, blocked: null })) {
+      const navigate = vi.fn();
+      const error = await startGitHubLink(TOKEN, {
+        client: startClient("https://github.example/oauth?state=abc"),
+        webauthn: fakeWebAuthn(),
+        storage,
+        navigate,
+      }).then(
+        () => null,
+        (err: unknown) => err as FlowError,
+      );
+      expect(navigate, name).not.toHaveBeenCalled();
+      expect(error?.message, name).toBe(
+        "This browser isn't letting this site save data, so GitHub sign-in can't finish. Allow cookies and site data for this site, then open your link again.",
+      );
+    }
   });
 
   it("finishes GitHub linking and never echoes the token in errors", async () => {
