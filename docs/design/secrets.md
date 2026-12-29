@@ -160,8 +160,8 @@ Real TPM and YubiKey hardware is checked by hand with the release checklist in [
 
 | Planned unlock method | Would boot unattended | Planned for |
 | --- | --- | --- |
-| TPM 2.0 at service start, the default where `/dev/tpmrm0` exists. Proxmox, AWS (NitroTPM), GCP (Shielded VM) and Azure (Trusted Launch) offer virtual TPMs | yes | v0.1 |
-| Passphrase, YubiKey or SSH key through sealed boot | no | v0.1 |
+| TPM 2.0 at service start, the default where `/dev/tpmrm0` exists. Proxmox, AWS (NitroTPM), GCP (Shielded VM) and Azure (Trusted Launch) offer virtual TPMs | yes | v0.2 |
+| Passphrase, YubiKey or SSH key through sealed boot | no | v0.2 or later |
 | Cloud KMS: AWS, GCP, Azure (SOPS native) | yes | v0.3 |
 | OpenBao or Vault transit (SOPS native) | yes | v0.3 |
 | The App key held in KMS; GitHub JWTs signed there, so the key never leaves | yes | v0.5 |
