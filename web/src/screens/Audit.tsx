@@ -609,7 +609,9 @@ export function AuditPage({ client, onUnauthorized }: AuditPageProps) {
    * Refresh starts the page over, so it clears every plain error. The server
    * checks only the events it returns, so one button's answer says nothing
    * about the events another button couldn't show: each chain warning stays
-   * until its own read succeeds.
+   * until the same button succeeds. After a Refresh, Load older can ask for
+   * newer events than the ones that failed, so its warning can end before
+   * those are read; the read that reaches them brings it back.
    */
   const handleSuccess = useCallback((action: AuditAction) => {
     setFailures((prev) =>

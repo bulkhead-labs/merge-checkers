@@ -96,7 +96,8 @@ experimental WebAuthn API and no third-party WebAuthn or CBOR library.
    tests and the database-backed tests. The Vitest tests fail when a signed-in
    screen has no row in `web/src/testing/readFactRows.ts`, or states something
    as fact while the read behind it failed or hasn't answered; a new screen adds
-   a row with its path, its good answers and the sentences that need each read.
+   a row with its path, its good answers, the sentences that need each read and
+   what may stay on the page without it.
 3. **Stack loop, minutes:** `make e2e` depends on `web` (builds the real Vite
    UI into the embedded assets) and `web-e2e-deps` (`npm ci --ignore-scripts`
    in `e2e/web`), then runs `go test -tags e2e -count=1 -timeout 20m -json

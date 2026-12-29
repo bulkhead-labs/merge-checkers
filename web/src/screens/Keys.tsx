@@ -65,7 +65,7 @@ export { backupKind };
 export interface KeysScreenProps {
   items: CredentialSummary[] | null;
   loading: boolean;
-  /** The last failed read of the keys; the page then claims nothing about them. */
+  /** The last failed read of the keys, until one succeeds. The page then says nothing about what a key can do now. */
   error: string | null;
   actionError?: string | null;
   now?: number;
@@ -81,17 +81,17 @@ export interface KeysScreenProps {
   onAddKey?: () => void;
 }
 
-/** What to know before adding a key, in the reader's own situation. */
+/** What to know before adding a key; null items means they aren't known now. */
 export function addKeyHint(
-  items: CredentialSummary[],
+  items: CredentialSummary[] | null,
   policy: PolicyView | null | undefined,
   isAdmin: boolean,
   now: number,
 ): string {
   const release = policy?.policy.release ?? null;
-  const usable = items.filter((item) => keyState(item, release, now) === "usable").length;
+  const usable = items?.filter((item) => keyState(item, release, now) === "usable").length;
   const lead =
-    usable < 2
+    usable !== undefined && usable < 2
       ? "Keep at least two keys, so losing one doesn't lock you out. "
       : "";
   const how = isAdmin
@@ -153,7 +153,7 @@ export function KeysScreen({
       <ProblemBanner message={actionError} />
       {onAddKey && items !== null ? (
         <p className="hint">
-          {addKeyHint(items, policy, isAdmin, now)}
+          {addKeyHint(error === null ? items : null, policy, isAdmin, now)}
           {checkingRules
             ? " Checking the release rules…"
             : policy === undefined
@@ -199,10 +199,12 @@ export function KeysScreen({
             <tbody>
               {items.map((item) => {
                 const usableAfterMs = Date.parse(item.usable_after);
+                // After a failed read the key may have been revoked since.
+                const known = error === null && item.status === "active";
                 const refused =
-                  item.status === "active" && keyIsRefused(item, policy?.policy.release ?? null);
+                  known && keyIsRefused(item, policy?.policy.release ?? null);
                 const notYetUsable =
-                  item.status === "active" &&
+                  known &&
                   !Number.isNaN(usableAfterMs) &&
                   usableAfterMs > now;
                 return (
@@ -224,7 +226,7 @@ export function KeysScreen({
                     <td>
                       {formatTimestamp(item.usable_after)}
                       {policy !== undefined &&
-                      item.status === "active" &&
+                      known &&
                       !refused &&
                       !notYetUsable &&
                       usableAfterMs <= now ? (
@@ -242,7 +244,7 @@ export function KeysScreen({
                             data-testid={TEST_IDS.keysRevokeButton}
                             aria-label={`Revoke key ${item.credential_id}`}
                             onClick={() => onRevoke?.(item.credential_id)}
-                            disabled={revokeBusyId !== null}
+                            disabled={revokeBusyId !== null || error !== null}
                           >
                             {revokeBusyId === item.credential_id ? "Requesting revocation…" : "Revoke key"}
                           </button>
@@ -307,6 +309,7 @@ export function KeysPage({
         return;
       }
       setError(errorMessage(err));
+      setQuestion(null);
     } finally {
       setLoading(false);
     }
@@ -391,9 +394,11 @@ export function KeysPage({
     [client, navigate, onUnauthorized, reloadAfterRevokeConflict, revokingId],
   );
 
+  const warningFor = (credentialId: string) =>
+    lastKeyWarning(credentialId, { keys: keys ?? [], policy: policy?.policy ?? null, people }, now());
+
   const askOrRevoke = (credentialId: string) => {
-    const facts = { keys: keys ?? [], policy: policy?.policy ?? null, people };
-    const warning = lastKeyWarning(credentialId, facts, now());
+    const warning = warningFor(credentialId);
     if (warning) {
       setQuestion({ credentialId, owner: null, warning });
       return;
@@ -443,7 +448,10 @@ export function KeysPage({
         onAddKey={() => void onAddKey()}
       />
       <RevokeKeyDialog
-        question={question}
+        // A failed read of the rules or people changes what the open question may say.
+        question={
+          question && { ...question, warning: warningFor(question.credentialId) ?? question.warning }
+        }
         busy={revokingId !== null}
         onClose={() => setQuestion(null)}
         onConfirm={() => {

@@ -500,8 +500,11 @@ returns)
 - When the keys or the release rules didn't load, the status says "Keys not
   loaded" or, for someone with an active key, "Rules not loaded", because the
   rules may refuse that key. A notice says which actions wait for them, and
-  every action is off, Review and sign in an open form included. A failed first
-  load or Refresh does this; a failed live update keeps the last answer.
+  every action is off, Review and sign in an open form included, and an open
+  Revoke question closes. A failed first load or Refresh does this; a failed
+  live update keeps the last answer. When the People list fails on Refresh, its
+  rows stay, but "No open invite link" becomes "Invite link not loaded" without
+  its buttons, and the last-key warning says that a new link depends on admins.
 - Opening a person's keys shows each key's type, state, date and credential id.
 - Actions show only for a person with the Admin role. Members see the same list
   without them. Hiding them protects nothing; the server checks every request.
@@ -533,8 +536,11 @@ returns)
   says how long new keys wait, and suggests two keys while fewer than two are
   usable. The hint says "Checking the release rules…" until the policy read
   settles, and "Couldn't check the release rules." when it failed.
-- "Usable now" shows only once the rules answered, because they may refuse the
-  key. A failed key list and a failed Revoke or Add have separate errors.
+- "Usable now" shows only once the keys and the rules answered, because the
+  rules may refuse the key. After a failed key list the old rows stay, but until
+  a retry succeeds nothing says whether a key is usable, waiting or refused, the
+  hint doesn't suggest two keys, Revoke is off and an open Revoke question
+  closes. A failed key list and a failed Revoke or Add have separate errors.
 - Revoke asks first (`RevokeKeyDialog`) when there is a last-key warning.
 
 **Last-key warning** (My keys, People and the approval page; `lastKeyWarning` in
@@ -842,7 +848,10 @@ returns)
   already loaded stay. That alert stays until the button whose read failed
   (Refresh, Load older or Check for new events) gets a good answer: the server
   checks only the events it returns, so another button's answer proves nothing
-  about them. A plain error never removes it. A plain error stays until its own
+  about them. After a Refresh, Load older can ask for newer events than the
+  ones that failed; its good answer then ends the alert, and the read that
+  reaches the failed events brings it back. A plain error never removes it. A
+  plain error stays until its own
   button or Refresh succeeds, and meanwhile no chain status and no empty text
   shows. Loading, empty, error and 401 states are handled (a
   401 signs out), and all event fields and payloads render as React text
@@ -1003,7 +1012,10 @@ hook, `lib/useEvents.ts`, over the existing event stream.
   `web/src/s331_read_facts.test.tsx` checks this for every signed-in screen:
   each read has no answer, fails (500, 403, no connection, `chain_invalid`) on
   the first load and on Refresh, and is asked again. The sentences and the
-  exceptions are in `web/src/testing/readFactRows.ts`.
+  exceptions are in `web/src/testing/readFactRows.ts`. A sentence listed under
+  one read is a problem under every other read of that screen too, and so is any
+  line that waited for an answer and outlives its failure, until the row says
+  that it may stand without that read.
 - **Overlaps:** only the newest request may change a page. An event that
   arrives during a load, or during Load more, causes a refetch after it.
 - **Lists** reload the pages already shown, up to 4; Load more brings back the

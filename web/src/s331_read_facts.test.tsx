@@ -25,7 +25,7 @@ describe("S-331-3 every signed-in screen has a read-facts row", () => {
   });
 
   it("says what to add for a new route or screen without one", () => {
-    const routes = ROUTES.replace('    case "setup":\n    case "people":', '    case "reports":\n$&');
+    const routes = ROUTES.replace('  | { kind: "setup" }', '  | { kind: "reports" }\n$&');
     expect(routes).not.toBe(ROUTES);
     const add =
       "has no read-facts row. Add one to web/src/testing/readFactRows.ts: its path, the good " +

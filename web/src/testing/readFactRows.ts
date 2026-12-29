@@ -42,6 +42,11 @@ function policyView(edit: (policy: PolicyDocument) => PolicyDocument = (policy) 
 }
 
 const NO_REPOS = policyView((policy) => ({ ...policy, repos: [] }));
+/** Refuses synced passkeys. */
+const NO_SYNCED = policyView((policy) => ({
+  ...policy,
+  release: { ...policy.release, allow_synced_passkeys: false },
+}));
 
 const ALICE: PersonEntry = {
   person_id: PERSON_ID,
@@ -56,7 +61,19 @@ const ALICE: PersonEntry = {
 };
 const BEN: PersonEntry = { ...ALICE, person_id: BOB, github_login: "ben", github_id: 43, roles: ["member"] };
 
-function key(id: string, person: PersonEntry): CredentialSummary {
+/** Added, but never opened an invite link. */
+const INVITED: PersonEntry = {
+  ...BEN,
+  person_id: "per_" + "c".repeat(32),
+  github_login: "carol",
+  github_id: 44,
+  link_status: "awaiting_link",
+  linked_at: null,
+};
+
+const LATER = "2027-01-02T12:00:00Z";
+
+function key(id: string, person: PersonEntry, change: Partial<CredentialSummary> = {}): CredentialSummary {
   return {
     credential_id: id,
     person: { person_id: person.person_id, github_login: person.github_login ?? "" },
@@ -68,6 +85,7 @@ function key(id: string, person: PersonEntry): CredentialSummary {
     usable_after: "2026-12-20T12:00:00Z",
     status: "active",
     revoked_at: null,
+    ...change,
   };
 }
 
@@ -305,11 +323,74 @@ const listRules: ReadFacts = {
   quiet: "web-ui.md: a failed policy read never fails the page; the row then says \"Check\"",
 };
 
+/** A held pull request's row, which stays beside the error or without the rules. */
+const HELD_ROW = ["Edit CI", "app #7", "held", "Rule ci-workflow-edits objected.", "Review and release"];
+const CLOSED_NOTE =
+  "The gate doesn't record when a pull request is closed, so closed ones can stay here.";
+const NO_HOLDS = "Nothing needs a release.";
+const NO_PRS = "No pull requests with a decision yet.";
+
+const PR_EMPTY = ["No check objected.", "No checks passed yet.", "No decisions recorded yet."];
+const NO_DIFF = "The diff was unavailable when this input was recorded.";
+
 const HELD_URL = "/prs?status=needs_release&limit=100";
 const CHANGES_URL = "/proposals?status=pending&limit=100";
 
 const FEED_STOPPED = "web-ui.md: chain_invalid stops the live feed, whose warning stays until a reload";
 const NOTHING_NEEDS_YOU = "Nothing needs you.";
+const NO_ACTIVITY = "No activity yet.";
+const ALONE = "No one else yet";
+const ONE_KEY = "1 active key";
+/** The setup steps that only the policy decides. */
+const ALL_DONE = "5 of 5 done.";
+const TWO_LEFT = ["3 of 5 done.", "Connect a repo to check this"];
+/** The hint comes from its own read, and names the row it belongs to. */
+const CAN_RELEASE = "You can release it.";
+const COUNTS = "1 pull request needs a release, 1 change needs approval";
+
+const NO_APPROVALS = "No approvals recorded yet.";
+const NOBODY_YET = "0 / 1 people approved";
+const NO_EFFECT = "No proven gate effect: 1 change in all.";
+const LAST_KEY = "This is your last usable key.";
+/** Which key it is comes from the key list; the names come from it too. */
+const WHOSE_KEY = [
+  "Revokes a key of alice (You): Hardware or device key, added 2026-12-20 12:00 UTC.",
+  "Names come from the People list and are not part of what you sign. The ids are.",
+];
+
+const ONLY_YOU = "It's only you so far";
+/** The People table's headings, and the help below it. */
+const PEOPLE_TABLE = ["GitHub login", "Role", "Status", "Keys", "Can release"];
+const PEOPLE_HELP = [
+  "Every change here is signed on the next page. Allowing someone to release changes the rules, so open pull requests are checked again under the new ones.",
+  "People can't be removed and roles can't be changed yet. To stop someone, revoke their keys. An open invite link can't be cancelled and works until it is used or runs out.",
+];
+
+const NO_KEYS = "No keys are enrolled for your account yet.";
+/** My keys' headings and what an old row may still say: nothing about using the key. */
+const KEY_TABLE = [
+  "Status", "Key type", "Algorithm", "AAGUID", "Sign count", "Enrolled", "Usable after", "Revoked",
+  "Credential ID", "Action",
+];
+const KEY_ROW = [
+  "active", "Hardware or device key", "ES256", "01020304050607080102030405060708", "1",
+  "2026-12-20T12:00:00Z", "Not revoked", "KeyOne",
+];
+
+const WAITS = `Not yet usable until ${LATER}`;
+const REFUSED = "Refused by the release rules";
+
+const RULES_TEXT = ["Workflow edits are held.", "No model endpoints configured."];
+const NO_POLICY = "No policy version has been recorded";
+const NO_CHANGES = "No proposals recorded yet.";
+/** Three events' rows. Event 1 starts the log whatever comes later. */
+const EVENT_ROWS = [
+  ...[3, 2, 1].flatMap((seq) => [
+    `2026-12-23T00:00:00Z#${seq}New rules took effect`,
+    `Raw JSON of event ${seq}`,
+  ]),
+  "That's the start of the log.",
+];
 const EDITOR = "Reload policy";
 const NO_EDITOR = "there is no policy to edit, so the page shows neither people nor keys";
 const SETUP_RETRY = "Setup has no retry for this read; #372 redraws the page";
@@ -323,35 +404,85 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
       {
         name: "empty",
         reads: {
-          [HELD_URL]: { answer: list(), needs: [NOTHING_NEEDS_YOU] },
-          [CHANGES_URL]: { answer: list(), needs: [NOTHING_NEEDS_YOU] },
-          "/policy": { answer: policyView(), needs: ["5 of 5 done.", "Healthy"] },
-          "/people": { answer: list(ALICE), needs: ["Optional left"] },
-          "/keys": { answer: list(key("KeyOne", ALICE)), needs: ["Optional left"] },
+          [HELD_URL]: {
+            answer: list(),
+            needs: [NOTHING_NEEDS_YOU],
+            stands: [ALL_DONE, "Healthy", "Optional left", NO_ACTIVITY],
+          },
+          [CHANGES_URL]: {
+            answer: list(),
+            needs: [NOTHING_NEEDS_YOU],
+            stands: [ALL_DONE, "Healthy", "Optional left", NO_ACTIVITY],
+          },
+          "/policy": {
+            answer: policyView(),
+            needs: [ALL_DONE, "Healthy"],
+            stands: [NOTHING_NEEDS_YOU, NO_ACTIVITY, ALONE, ONE_KEY],
+          },
+          "/people": {
+            answer: list(ALICE),
+            needs: ["Optional left"],
+            stands: [NOTHING_NEEDS_YOU, ALL_DONE, "Healthy", NO_ACTIVITY, ONE_KEY],
+          },
+          "/keys": {
+            answer: list(key("KeyOne", ALICE)),
+            needs: ["Optional left"],
+            stands: [NOTHING_NEEDS_YOU, ALL_DONE, "Healthy", NO_ACTIVITY, ALONE],
+          },
           "/events": {
             answer: NO_EVENTS,
-            needs: ["No activity yet.", "Healthy"],
+            needs: [NO_ACTIVITY, "Healthy"],
+            stands: [NOTHING_NEEDS_YOU, ALL_DONE, "Optional left"],
             warningStays: FEED_STOPPED,
           },
-          "/doctor": { answer: DOCTOR_OK, needs: ["5 of 5 done.", "Healthy"] },
+          "/doctor": {
+            answer: DOCTOR_OK,
+            needs: [ALL_DONE, "Healthy"],
+            stands: [NOTHING_NEEDS_YOU, NO_ACTIVITY, ALONE, ONE_KEY],
+          },
         },
       },
       {
         name: "loaded",
         reads: {
-          [HELD_URL]: { answer: list(HELD_PR), needs: [] },
-          [CHANGES_URL]: { answer: list(PENDING_CHANGE), needs: [] },
-          "/policy": { answer: policyView(), needs: ["5 of 5 done.", "Healthy"] },
-          "/people": { answer: list(ALICE, BEN), needs: [] },
+          [HELD_URL]: {
+            answer: list(HELD_PR),
+            needs: [],
+            stands: [ALL_DONE, "Healthy", COUNTS, ...HELD_ROW, CAN_RELEASE],
+          },
+          [CHANGES_URL]: { answer: list(PENDING_CHANGE),
+            needs: [],
+            stands: [
+              ALL_DONE,
+              "Healthy",
+              CAN_RELEASE,
+              COUNTS,
+              "Rules change: No proven gate effect.",
+              "0 of 1 people approved",
+              "Review change",
+            ] },
+          "/policy": {
+            answer: policyView(),
+            needs: [ALL_DONE, "Healthy"],
+            stands: [CAN_RELEASE, "Rule ci-workflow-edits objected."],
+          },
+          "/people": { answer: list(ALICE, BEN), needs: [], stands: [ALL_DONE, "Healthy", CAN_RELEASE] },
           "/keys": {
             answer: list(key("KeyOne", ALICE), key("KeyTwo", ALICE), key("KeyBen", BEN)),
             needs: [],
+            stands: [ALL_DONE, "Healthy", CAN_RELEASE],
           },
-          "/events": { answer: events(2), needs: ["Healthy"], warningStays: FEED_STOPPED },
-          "/doctor": { answer: DOCTOR_OK, needs: ["5 of 5 done.", "Healthy"] },
+          "/events": {
+            answer: events(2),
+            needs: ["Healthy"],
+            stands: [ALL_DONE, CAN_RELEASE, "2026-12-23 00:00 UTC New rules took effect"],
+            warningStays: FEED_STOPPED,
+          },
+          "/doctor": { answer: DOCTOR_OK, needs: [ALL_DONE, "Healthy"], stands: [CAN_RELEASE] },
           "/prs/acme/app/7/explain": {
             answer: EXPLAIN,
-            needs: ["You can release it."],
+            needs: [CAN_RELEASE],
+            stands: [ALL_DONE, "Healthy"],
             quiet: "web-ui.md: a failed hint is dropped instead of keeping old advice",
           },
         },
@@ -359,12 +490,42 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
       {
         name: "no repo connected",
         reads: {
-          [HELD_URL]: { answer: list(), needs: [NOTHING_NEEDS_YOU] },
-          [CHANGES_URL]: { answer: list(), needs: [NOTHING_NEEDS_YOU] },
-          "/policy": { answer: NO_REPOS, needs: ["3 of 5 done.", "Connect a repo to check this"] },
-          "/people": { answer: list(ALICE), needs: ["No one else yet"] },
-          "/keys": { answer: list(key("KeyOne", ALICE)), needs: ["1 active key"] },
-          "/events": { answer: NO_EVENTS, needs: ["No activity yet."] },
+          [HELD_URL]: {
+            answer: list(),
+            needs: [NOTHING_NEEDS_YOU],
+            stands: [NO_ACTIVITY, ...TWO_LEFT, ALONE, ONE_KEY],
+          },
+          [CHANGES_URL]: {
+            answer: list(),
+            needs: [NOTHING_NEEDS_YOU],
+            stands: [NO_ACTIVITY, ...TWO_LEFT, ALONE, ONE_KEY],
+          },
+          "/policy": { answer: NO_REPOS, needs: TWO_LEFT,
+            stands: [
+              NOTHING_NEEDS_YOU,
+              NO_ACTIVITY,
+              ALONE,
+              ONE_KEY,
+              "Create your organization (completed)",
+              "Sign in with GitHub (completed)",
+              "Create your key (completed)",
+              "5Require the check on GitHub",
+            ] },
+          "/people": {
+            answer: list(ALICE),
+            needs: [ALONE],
+            stands: [NOTHING_NEEDS_YOU, NO_ACTIVITY, ...TWO_LEFT, ONE_KEY],
+          },
+          "/keys": {
+            answer: list(key("KeyOne", ALICE)),
+            needs: [ONE_KEY],
+            stands: [NOTHING_NEEDS_YOU, NO_ACTIVITY, ...TWO_LEFT, ALONE],
+          },
+          "/events": {
+            answer: NO_EVENTS,
+            needs: [NO_ACTIVITY],
+            stands: [NOTHING_NEEDS_YOU, ...TWO_LEFT, ALONE, ONE_KEY],
+          },
         },
       },
     ],
@@ -377,14 +538,18 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
       {
         name: "empty",
         reads: {
-          "/prs": { answer: list(), needs: ["Nothing needs a release."] },
-          "/policy": listRules,
+          "/prs": { answer: list(), needs: [NO_HOLDS] },
+          "/policy": { ...listRules, stands: [NO_HOLDS] },
           "/events": feed,
         },
       },
       {
         name: "loaded",
-        reads: { "/prs": { answer: list(HELD_PR), needs: [] }, "/policy": listRules, "/events": feed },
+        reads: {
+          "/prs": { answer: list(HELD_PR), needs: [], stands: [...HELD_ROW, CLOSED_NOTE] },
+          "/policy": { ...listRules, stands: [...HELD_ROW, CLOSED_NOTE] },
+          "/events": feed,
+        },
       },
     ],
   },
@@ -396,14 +561,18 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
       {
         name: "empty",
         reads: {
-          "/prs": { answer: list(), needs: ["No pull requests with a decision yet."] },
-          "/policy": listRules,
+          "/prs": { answer: list(), needs: [NO_PRS] },
+          "/policy": { ...listRules, stands: [NO_PRS] },
           "/events": feed,
         },
       },
       {
         name: "loaded",
-        reads: { "/prs": { answer: list(HELD_PR), needs: [] }, "/policy": listRules, "/events": feed },
+        reads: {
+          "/prs": { answer: list(HELD_PR), needs: [], stands: HELD_ROW },
+          "/policy": { ...listRules, stands: HELD_ROW },
+          "/events": feed,
+        },
       },
     ],
   },
@@ -417,15 +586,32 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
         reads: {
           "/prs/acme/app/7": {
             answer: DETAIL,
-            needs: ["No check objected.", "No checks passed yet.", "No decisions recorded yet."],
+            needs: PR_EMPTY,
           },
           "/prs/acme/app/7/content": {
             answer: CONTENT,
-            needs: ["The diff was unavailable when this input was recorded."],
+            needs: [NO_DIFF],
           },
           "/prs/acme/app/7/explain": {
             answer: EXPLAIN,
-            needs: ["You can release it."],
+            needs: [CAN_RELEASE],
+            // The page waits for this read, then shows everything else without it.
+            stands: [
+              ...PR_EMPTY,
+              NO_DIFF,
+              "Add workflow",
+              "app #7",
+              "held",
+              "Release",
+              "Why it's held",
+              "Author's description",
+              "Author's description (untrusted)",
+              "Diff",
+              "Commit 1111111",
+              "Passing checks",
+              "History",
+              "Technical details",
+            ],
             quiet: "#365 (S-365-5) adds words for a failed explainHold; the gate still decides",
           },
           "/people": names,
@@ -444,7 +630,7 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
         reads: {
           [`/release-requests/${RELEASE}`]: {
             answer: RELEASE_REQUEST,
-            needs: ["No approvals recorded yet.", "0 / 1 people approved"],
+            needs: [NO_APPROVALS, NOBODY_YET],
           },
           "/people": names,
           "/events": feed,
@@ -462,11 +648,7 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
         reads: {
           [`/proposals/${PROPOSAL}`]: {
             answer: RULE_CHANGE,
-            needs: [
-              "No approvals recorded yet.",
-              "0 / 1 people approved",
-              "No proven gate effect: 1 change in all.",
-            ],
+            needs: [NO_APPROVALS, NOBODY_YET, NO_EFFECT],
           },
           [`/proposals/${PROPOSAL}/policy`]: {
             answer: {
@@ -476,8 +658,9 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
               proposed: NEW_RULE.policy,
             },
             needs: ["Old value (full)"],
+            stands: [NO_APPROVALS, NOBODY_YET, NO_EFFECT],
           },
-          "/people": names,
+          "/people": { ...names, stands: [NO_APPROVALS, NOBODY_YET, NO_EFFECT, "Old value (full)"] },
           "/events": feed,
         },
       },
@@ -486,11 +669,23 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
         reads: {
           [`/proposals/${PROPOSAL}`]: {
             answer: proposal({ action: "key.revoke", credential_id: "KeyOne" }),
-            needs: ["No approvals recorded yet."],
+            needs: [NO_APPROVALS, NOBODY_YET],
           },
-          "/keys": { answer: list(key("KeyOne", ALICE)), needs: ["This is your last usable key."] },
-          "/policy": { answer: policyView(), needs: ["This is your last usable key."] },
-          "/people": { answer: list(ALICE), needs: ["Not enough other admins have a usable key"] },
+          "/keys": {
+            answer: list(key("KeyOne", ALICE)),
+            needs: [LAST_KEY],
+            stands: [NO_APPROVALS, NOBODY_YET],
+          },
+          "/policy": {
+            answer: policyView(),
+            needs: [LAST_KEY],
+            stands: [NO_APPROVALS, NOBODY_YET, ...WHOSE_KEY],
+          },
+          "/people": {
+            answer: list(ALICE),
+            needs: ["Not enough other admins have a usable key"],
+            stands: [NO_APPROVALS, NOBODY_YET, LAST_KEY, ...WHOSE_KEY],
+          },
           "/events": feed,
         },
       },
@@ -504,9 +699,46 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
       {
         name: "only you",
         reads: {
-          "/people": { answer: list(ALICE), needs: ["It's only you so far"] },
-          "/keys": { answer: list(key("KeyOne", ALICE)), needs: ["Active", "Show 1 key"] },
-          "/policy": { answer: policyView(), needs: ["Active"] },
+          "/people": {
+            answer: list(ALICE),
+            needs: [ONLY_YOU],
+            // The key and the rules answered, so "Active" and "Yes" are still known.
+            stands: [...PEOPLE_TABLE, "alice (You)", "Admin", "Active", "Show 1 key", "Yes", ...PEOPLE_HELP],
+          },
+          "/keys": {
+            answer: list(key("KeyOne", ALICE)),
+            needs: ["Active", "Show 1 key"],
+            stands: [ONLY_YOU],
+          },
+          "/policy": { answer: policyView(), needs: ["Active"], stands: [ONLY_YOU, "Show 1 key"] },
+          "/events": feed,
+        },
+      },
+      {
+        name: "nobody else ready",
+        reads: {
+          "/people": {
+            answer: list(ALICE, BEN, INVITED),
+            needs: ["No open invite link"],
+            // Ben's key and the rules answered, so what the key can do is still known.
+            stands: [
+              ...PEOPLE_TABLE,
+              ...["alice (You)", "Admin", "Active", "Show 1 key", "Yes"],
+              ...["ben", "Member", "No usable key", "A new link needs a signature first."],
+              ...["carol", "None", "After they have a key"],
+              ...PEOPLE_HELP,
+            ],
+          },
+          "/keys": {
+            answer: list(key("KeyOne", ALICE), key("KeyBen", BEN, { backup_eligible: true })),
+            needs: ["Active", "No usable key"],
+            stands: ["No open invite link"],
+          },
+          "/policy": {
+            answer: NO_SYNCED,
+            needs: ["Active", "No usable key"],
+            stands: ["No open invite link", "Show 1 key"],
+          },
           "/events": feed,
         },
       },
@@ -520,16 +752,36 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
       {
         name: "empty",
         reads: {
-          "/keys": { answer: list(), needs: ["No keys are enrolled for your account yet."] },
-          "/policy": { answer: policyView(), needs: [] },
+          "/keys": { answer: list(), needs: [NO_KEYS] },
+          "/policy": { answer: policyView(), needs: [], stands: [NO_KEYS] },
           "/people": names,
         },
       },
       {
         name: "one key",
         reads: {
-          "/keys": { answer: list(key("KeyOne", ALICE)), needs: [] },
+          "/keys": {
+            answer: list(key("KeyOne", ALICE)),
+            needs: ["Usable now"],
+            stands: [...KEY_TABLE, ...KEY_ROW],
+          },
           "/policy": { answer: policyView(), needs: ["Usable now"] },
+          "/people": names,
+        },
+      },
+      {
+        name: "no usable key",
+        reads: {
+          "/keys": {
+            answer: list(
+              key("KeyOne", ALICE, { usable_after: LATER }),
+              key("KeyTwo", ALICE, { backup_eligible: true }),
+            ),
+            needs: [WAITS, REFUSED],
+            stands: [...KEY_TABLE, ...KEY_ROW, LATER, "Synced passkey", "KeyTwo"],
+          },
+          // Whatever the rules say, a key can't be used before its wait ends.
+          "/policy": { answer: NO_SYNCED, needs: [REFUSED], stands: [WAITS] },
           "/people": names,
         },
       },
@@ -545,10 +797,14 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
         reads: {
           "/policy": {
             answer: policyView(),
-            needs: ["Workflow edits are held.", "No model endpoints configured."],
+            needs: RULES_TEXT,
+            stands: [NO_CHANGES],
           },
-          "/proposals": { answer: list(), needs: ["No proposals recorded yet."] },
-          "/people": names,
+          "/proposals": { answer: list(), needs: [NO_CHANGES], stands: RULES_TEXT },
+          "/people": {
+            ...names,
+            stands: ["1 person is on the release list: Unknown person (per_aaaa…)."],
+          },
         },
       },
       {
@@ -556,9 +812,9 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
         reads: {
           "/policy": {
             answer: new ProblemAnswer(404, "not_found"),
-            needs: ["No policy version has been recorded"],
+            needs: [NO_POLICY],
           },
-          "/proposals": { answer: list(PENDING_CHANGE), needs: [] },
+          "/proposals": { answer: list(PENDING_CHANGE), needs: [], stands: [NO_POLICY] },
           "/people": names,
         },
       },
@@ -578,10 +834,24 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
             refresh: EDITOR,
             noRetry: "the error replaces the editor and its button; reload the browser page",
           },
-          "/people": { answer: list(ALICE, BEN), needs: ["alice Admin"], refresh: EDITOR },
+          "/people": {
+            answer: list(ALICE, BEN),
+            needs: ["alice Admin"],
+            stands: ["Base policy seq"],
+            refresh: EDITOR,
+          },
           "/keys": {
             answer: list(key("KeyOne", ALICE)),
             needs: ["no usable key yet"],
+            // The lists wait for this read, then show without the note.
+            stands: [
+              "Base policy seq",
+              "alice Admin",
+              "Admins who approve changes",
+              "Tick nobody to let every Admin approve. Only people with the Admin role are listed.",
+              "People who can release",
+              "Someone without a usable key can be ticked, but can't release until they have one.",
+            ],
             refresh: EDITOR,
             quiet: "web-ui.md: the note beside a name is left out while the keys aren't loaded",
           },
@@ -592,11 +862,23 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
         reads: {
           "/policy": {
             answer: new ProblemAnswer(404, "not_found"),
-            needs: ["No policy version has been recorded"],
+            needs: [NO_POLICY],
             refresh: { none: "there is no policy to reload" },
           },
-          "/people": { answer: list(ALICE), needs: [], refresh: { none: NO_EDITOR }, quiet: NO_EDITOR },
-          "/keys": { answer: list(), needs: [], refresh: { none: NO_EDITOR }, quiet: NO_EDITOR },
+          "/people": {
+            answer: list(ALICE),
+            needs: [],
+            stands: [NO_POLICY],
+            refresh: { none: NO_EDITOR },
+            quiet: NO_EDITOR,
+          },
+          "/keys": {
+            answer: list(),
+            needs: [],
+            stands: [NO_POLICY],
+            refresh: { none: NO_EDITOR },
+            quiet: NO_EDITOR,
+          },
         },
       },
     ],
@@ -609,10 +891,14 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
       {
         name: "one repo",
         reads: {
-          "/policy": { answer: policyView(), needs: ["No model endpoints are configured in this policy."] },
+          "/policy": {
+            answer: policyView(),
+            needs: ["No model endpoints are configured in this policy."],
+          },
           "/doctor": {
             answer: DOCTOR_OK,
             needs: ["The check is required on GitHub and pinned to this App.", "10 settings are OK"],
+            stands: ["No model endpoints are configured in this policy."],
           },
         },
       },
@@ -634,7 +920,7 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
         reads: {
           "/policy": {
             answer: new ProblemAnswer(404, "not_found"),
-            needs: ["No policy version has been recorded"],
+            needs: [NO_POLICY],
           },
         },
       },
@@ -662,10 +948,12 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
           "/events?after=0&limit=1": {
             answer: { ...events(1), head: 3 },
             needs: ["This is the whole log: 3 events. The gate checked every one"],
+            stands: EVENT_ROWS,
           },
           "/events?after=0&limit=100": {
             answer: events(3),
             needs: ["This is the whole log: 3 events. The gate checked every one"],
+            stands: EVENT_ROWS,
           },
           "/people": names,
           "/keys": names,
@@ -692,6 +980,7 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
               "Require the check on GitHub (completed)",
               "The check is required on GitHub and pinned to this App.",
             ],
+            stands: ["Connect a repo and sign the starter rules (completed)"],
             refresh: "Check again",
           },
           "/proposals": {

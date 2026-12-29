@@ -22,6 +22,13 @@ export interface ReadFacts {
   answer: unknown;
   /** Sentences that are true only if this read's last answer succeeded. */
   needs: string[];
+  /**
+   * What may be on the page while this read is unknown: a listed sentence that
+   * is true without it, or a whole line of a row that was already loaded.
+   * Anything else that outlives this read is a problem, so a sentence that
+   * depends on several reads can't be listed under only one of them.
+   */
+  stands?: string[];
   /** Why no case lists a sentence, although a failure is announced. */
   noNeeds?: string;
   /** The button that asks again, "Refresh" by default, or why Refresh doesn't. */
@@ -64,12 +71,18 @@ const LAST_KNOWN = /\(last known: [^)]*\)/g;
 
 const GOOD_LOAD = "good load";
 
-/** Lines that call something empty, healthy or done; each must be in a `needs`. */
+/** Lines that call something empty, healthy, usable or done; each must be in a `needs`. */
 const CLAIM =
-  /^(?:No |Nothing |Healthy|\d+ of \d+ done|This is the whole log|It['’]s only you)/;
+  /^(?:No |Nothing |Healthy|Usable now|\d+ of \d+ done|This is the whole log|It['’]s only you)/;
 
 function lines(gate: FakeGate, options?: { buttons?: boolean }): string[] {
   return visibleText(gate.page, options).split("\n");
+}
+
+/** The page's lines, and the same without its buttons. */
+interface PageLines {
+  all: Set<string>;
+  text: Set<string>;
 }
 
 const pathname = (url: string) => url.split("?")[0]!;
@@ -128,7 +141,7 @@ async function goodPage(
   row: ReadFactsRow,
   facts: ReadFactsCase,
   report: (problem: string) => void,
-): Promise<Set<string>> {
+): Promise<PageLines> {
   return withGate(row, async (gate) => {
     await settle(gate, facts, null, report);
     if (!byTestId(gate.page, TEST_IDS[row.screenId])) {
@@ -147,7 +160,7 @@ async function goodPage(
         report(`GET ${key} lists no sentence that needs it, in any case`);
       }
     }
-    return new Set(shown);
+    return { all: new Set(shown), text: new Set(lines(gate, { buttons: false })) };
   });
 }
 
@@ -155,7 +168,7 @@ async function readProblems(
   row: ReadFactsRow,
   facts: ReadFactsCase,
   key: string,
-  good: Set<string>,
+  good: PageLines,
   report: (problem: string) => void,
 ): Promise<void> {
   const read = facts.reads[key]!;
@@ -164,6 +177,27 @@ async function readProblems(
   const unlisted = () => undefined; // goodPage reported these already.
   // A sentence for another case's answer is no truer when this read failed.
   const claims = new Set(row.cases.flatMap((other) => other.reads[key]?.needs ?? []));
+  const elsewhere = row.cases
+    .flatMap((other) => Object.values(other.reads).flatMap((one) => one.needs))
+    .filter((sentence) => !claims.has(sentence));
+  const listed = new Set([...claims, ...elsewhere]);
+  const before: PageLines = await withGate(row, async (gate) => {
+    await settle(gate, facts, key, unlisted);
+    return { all: new Set(lines(gate)), text: new Set(lines(gate, { buttons: false })) };
+  });
+  // The row already says why nothing on the page depends on this read.
+  const apart = claims.size === 0 && Boolean(read.quiet ?? read.noNeeds);
+  // Another read's sentence may need this one too, and so may a line that waits
+  // for this answer: each is a problem until the row says that it may stand.
+  const doubtful = [
+    ...new Set(elsewhere.filter((one) => !apart || ![...before.all].some((line) => line.includes(one)))),
+  ];
+  const waits = [...good.text].filter(
+    (line) => !before.text.has(line) && ![...listed].some((sentence) => line.includes(sentence)),
+  );
+  const stands = new Set(read.stands);
+  const stood = new Set<string>();
+  const told = new Set<string>();
 
   /** No sentence may stand, and the page must say it is loading or went wrong. */
   const checkUnknown = (gate: FakeGate, state: string, words: RegExp[], wanted: string) => {
@@ -173,9 +207,22 @@ async function readProblems(
         report(`${state}: says "${sentence}"`);
       }
     }
+    const text = lines(gate, { buttons: false });
+    const left = [
+      ...doubtful.filter((sentence) => shown.some((line) => line.includes(sentence))),
+      ...waits.filter((line) => text.includes(line)),
+    ];
+    for (const line of left) {
+      if (stands.has(line)) {
+        stood.add(line);
+      } else if (!told.has(line)) {
+        told.add(line); // Once is enough to name the screen, read and sentence.
+        report(`${state}: says "${line}", which this read has in neither needs nor stands`);
+      }
+    }
     // A button is an offer, not an announcement: "Refreshing…" says nothing
     // about what the page still shows.
-    const fresh = lines(gate, { buttons: false }).filter((line) => !good.has(line));
+    const fresh = text.filter((line) => !good.all.has(line));
     if (!read.quiet && !fresh.some((line) => words.some((word) => word.test(line)))) {
       report(`${state}: shows no ${wanted}`);
     }
@@ -256,6 +303,11 @@ async function readProblems(
       }
     });
   }
+  for (const text of stands) {
+    if (!stood.has(text)) {
+      report(`stands lists "${text}", which never outlives this read; remove it`);
+    }
+  }
 }
 
 async function withGate<T>(row: ReadFactsRow, run: (gate: FakeGate) => Promise<T>): Promise<T> {
@@ -272,7 +324,8 @@ async function withGate<T>(row: ReadFactsRow, run: (gate: FakeGate) => Promise<T
 
 /**
  * Signed-in routes and screens without a row, from the source itself, so a new
- * screen can't be forgotten. createOrg is the one screen shown signed out.
+ * screen can't be forgotten: every route kind that isPublicRoute doesn't name,
+ * and every screen id. createOrg is the one screen shown signed out.
  */
 export function missingRows(
   routesSource: string,
@@ -282,8 +335,11 @@ export function missingRows(
   const add =
     "has no read-facts row. Add one to web/src/testing/readFactRows.ts: its path, the good " +
     "answer for each GET, and the sentences that need each read.";
-  const guard = /function isProtectedRoute\b[\s\S]*?\n}/.exec(routesSource)?.[0] ?? "";
-  const routes = [...guard.matchAll(/case "([^"]+)":/g)].map((match) => match[1]!);
+  const kinds = /type AppRoute =[\s\S]*?};\n/.exec(routesSource)?.[0] ?? "";
+  const open = /function isPublicRoute\b[\s\S]*?\n}/.exec(routesSource)?.[0] ?? "";
+  const routes = [...kinds.matchAll(/kind: "([^"]+)"/g)]
+    .map((match) => match[1]!)
+    .filter((kind) => kind !== "not-found" && !open.includes(`"${kind}"`));
   const screens = new Set(
     screenSources.flatMap((source) =>
       [...source.matchAll(/screenTestId\(\s*TEST_IDS\.(\w+)/g)].map((match) => match[1]!),
@@ -294,7 +350,7 @@ export function missingRows(
   }
   const covered = new Set<string>(Object.values(rows).map((row) => row.screenId));
   return [
-    ...["home", ...routes].filter((kind) => !(kind in rows)).map((kind) => `Route "${kind}" ${add}`),
+    ...routes.filter((kind) => !(kind in rows)).map((kind) => `Route "${kind}" ${add}`),
     ...[...screens]
       .filter((id) => id !== "createOrg" && !covered.has(id))
       .map((id) => `Screen "${id}" ${add}`),

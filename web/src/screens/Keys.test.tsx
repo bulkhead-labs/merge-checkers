@@ -283,6 +283,45 @@ describe("S-276-2 and S-276-3 My keys page", () => {
     expect(byTestId(gate.page, TEST_IDS.keysEmpty)).toBeNull();
   });
 
+  it("S-331-4 says nothing about using a key once the key list failed, until a retry succeeds", async () => {
+    const items = [credential(), credential({ credential_id: "Later", usable_after: "2026-12-29T12:00:00Z" })];
+    const claims = /Usable now|Not yet usable|at least two keys/;
+    const revoke = () => byTestId(gate.page, TEST_IDS.keysRevokeButton)!.hasAttribute("disabled");
+    await gate.open("/keys");
+    await gate.request("/keys").json({ items });
+    await gate.request("/policy").json(rules);
+    expect(gate.text).toContain("Usable now");
+    expect(gate.text).toContain("Not yet usable until");
+    expect(revoke()).toBe(false);
+    // The question is opened while Refresh runs, so the key list it used may be out of date.
+    await clickId(TEST_IDS.keysRefreshButton);
+    await clickId(TEST_IDS.keysRevokeButton);
+    expect(dialogText()).toContain("This is your last usable key.");
+    await gate.request("/policy").json(rules);
+    await gate.request("/keys").problem(500, "internal");
+    expect(dialogText()).toBeNull();
+    expect(gate.text).not.toMatch(claims);
+    expect(revoke()).toBe(true);
+    await clickId(TEST_IDS.keysRefreshButton);
+    await gate.request("/policy").json(rules);
+    expect(gate.text).not.toMatch(claims);
+    expect(revoke()).toBe(true);
+    await gate.request("/keys").json({ items });
+    expect(gate.text).toContain("Usable now");
+    expect(revoke()).toBe(false);
+  });
+
+  it("S-331-4 corrects an open question when the rules fail", async () => {
+    await gate.open("/keys");
+    await gate.request("/keys").json({ items: [credential()] });
+    await gate.request("/policy").json(rules);
+    await clickId(TEST_IDS.keysRefreshButton);
+    await clickId(TEST_IDS.keysRevokeButton);
+    expect(dialogText()).toContain("This is your last usable key.");
+    await gate.request("/policy").problem(500, "internal");
+    expect(dialogText()).toContain("This is your only active key.");
+  });
+
   it("tells members that an admin must approve, and how long a new key waits", () => {
     const waits = { ...rules, policy: { ...rules.policy, governance: {} } };
     const none = { ...rules, policy: { ...rules.policy, governance: { enrollment_delay_seconds: 0 } } };

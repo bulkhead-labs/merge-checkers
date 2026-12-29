@@ -79,6 +79,31 @@ describe("the read-facts check fails when it should", () => {
     }
   });
 
+  it("S-331-4 reports whatever outlives a read that the row says nothing about", async () => {
+    const without = async (kind: string, name: string, read: string, stands?: string[]) => {
+      const { row, facts } = rowCase(kind, name);
+      const broken = { ...facts, reads: { ...facts.reads, [read]: { ...facts.reads[read]!, stands } } };
+      return readFactProblems(row, broken);
+    };
+    // "Active" is listed under the keys and the rules, and stays when the people fail.
+    const people = READ_FACT_ROWS.people!.cases[0]!.reads["/people"]!.stands!;
+    expect(await without("people", "only you", "/people", people.filter((line) => line !== "Active"))).toEqual([
+      'People (/people), case "only you", GET /people, 500 on Refresh after a good load: says "Active", which this read has in neither needs nor stands',
+    ]);
+    // It waits for the rules, so it may need them.
+    expect(await without("holds", "empty", "/policy")).toEqual([
+      'Needs release (/holds), case "empty", GET /policy, 500 on first load: says "Nothing needs a release.", which this read has in neither needs nor stands',
+    ]);
+    // It never waits for the rules: listing it under the keys alone isn't enough.
+    expect(await without("keys", "empty", "/policy")).toEqual([
+      'My keys (/keys), case "empty", GET /policy, no answer yet: says "No keys are enrolled for your account yet.", which this read has in neither needs nor stands',
+    ]);
+    // No row lists an old pull request's title anywhere else.
+    expect((await without("holds", "loaded", "/prs")).join("\n")).toContain(
+      '500 on Refresh after a good load: says "Edit CI", which this read has in neither needs nor stands',
+    );
+  });
+
   it("reports a row that would make it pass for nothing", async () => {
     const { row, facts } = rowCase("holds", "empty");
     const check = async (reads: Record<string, ReadFacts>): Promise<string> => {
@@ -101,6 +126,9 @@ describe("the read-facts check fails when it should", () => {
     expect(unlisted).toContain("GET /prs lists no sentence that needs it");
     expect(await check({ ...reads, "/policy": { answer: policy!.answer, needs: [], noNeeds: "none" } })).toContain(
       "GET /policy, 500 on first load: shows no error",
+    );
+    expect(await check({ ...reads, "/prs": { ...prs!, stands: ["Edit CI"] } })).toContain(
+      'GET /prs, stands lists "Edit CI", which never outlives this read; remove it',
     );
     expect(await check({ ...reads, "/prs": { ...prs!, refresh: "Try again" } })).toContain('has no "Try again" button');
     expect(await check({ ...reads, "/prs": { ...prs!, refresh: { none: "none" } } })).toContain(

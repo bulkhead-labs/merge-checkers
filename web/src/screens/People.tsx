@@ -426,7 +426,12 @@ export function PeopleScreen({
   const row = (person: PersonEntry) => {
     const own = keysOf(person, facts.keys ?? []);
     const active = own.filter((key) => key.status === "active").length;
-    const status = personStatus(person, facts, now);
+    const found = personStatus(person, facts, now);
+    // Someone may have made a link since the list was last read.
+    const status: PersonStatus =
+      error && found.kind === "no-link"
+        ? { kind: "unknown", badge: "unknown", label: "Invite link not loaded" }
+        : found;
     const standing = releaseStanding(person, facts, now);
     const open = expanded.has(person.person_id) && own.length > 0;
     const cannotApprove =
@@ -618,8 +623,8 @@ export function PeoplePage({
   // The list, the keys and the rules each show as soon as they arrive. Only
   // the newest read may change the page. A quiet read keeps what is shown when
   // it fails. After a failed first load or Refresh the keys or rules are not
-  // loaded, which turns every action off. Only a refused list means the session
-  // ended.
+  // loaded, which turns every action off and closes an open question. Only a
+  // refused list means the session ended.
   const read = useCallback(
     async (from: ApiClient, quiet: boolean) => {
       const seq = ++seqRef.current;
@@ -654,6 +659,7 @@ export function PeoplePage({
             if (current() && !quiet) {
               setFacts((prev) => ({ ...prev, [name]: undefined }));
               setFailed((prev) => ({ ...prev, [name]: true }));
+              setQuestion(null);
             }
           },
         );
@@ -782,7 +788,7 @@ export function PeoplePage({
   const warningFor = (credentialId: string) =>
     lastKeyWarning(
       credentialId,
-      { keys: facts.keys ?? [], policy: facts.policy?.policy ?? null, people },
+      { keys: facts.keys ?? [], policy: facts.policy?.policy ?? null, people: error ? null : people },
       now(),
     );
 

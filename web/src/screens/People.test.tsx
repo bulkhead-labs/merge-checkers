@@ -350,6 +350,33 @@ describe("the People page", () => {
     expect(el(TEST_IDS.peopleAddButton).hasAttribute("disabled")).toBe(true);
   });
 
+  it.each(["/keys", "/policy"])("S-331-4 closes an open question when %s fails on Refresh", async (path) => {
+    await gate.open("/people");
+    await answer([alice], [key(alice, "KeyA")]);
+    await clickId(TEST_IDS.peopleKeysButton);
+    await clickId(TEST_IDS.peopleRefreshButton);
+    await clickId(TEST_IDS.peopleRevokeButton);
+    expect(el(TEST_IDS.revokeKeyDialog).textContent).toContain("last usable key");
+    await gate.request(path).problem(500, "internal");
+    expect(byTestId(gate.page, TEST_IDS.revokeKeyDialog)).toBeNull();
+  });
+
+  it("S-331-4 doesn't count admins or invite links from a list that failed on Refresh", async () => {
+    const all = [alice, waitingBob];
+    await gate.open("/people");
+    await answer(all, [key(alice, "KeyA")]);
+    expect(gate.text).toContain("No open invite link");
+    await clickId(TEST_IDS.peopleKeysButton);
+    await clickId(TEST_IDS.peopleRevokeButton);
+    expect(el(TEST_IDS.revokeKeyDialog).textContent).toContain("Not enough other admins");
+    await clickId(TEST_IDS.peopleRefreshButton);
+    await gate.request("/people").problem(500, "internal");
+    expect(el(TEST_IDS.revokeKeyDialog).textContent).toContain("depends on other admins");
+    expect(gate.text).not.toContain("No open invite link");
+    expect(gate.text).toContain("Invite link not loaded");
+    expect(byTestId(gate.page, TEST_IDS.peopleNewInviteLink)).toBeNull();
+  });
+
   it("S-201-8 keeps what is shown when a live update's keys or rules fail", async () => {
     await gate.open("/people");
     await answer([alice, bob], [key(alice, "KeyA"), key(bob, "K")]);
