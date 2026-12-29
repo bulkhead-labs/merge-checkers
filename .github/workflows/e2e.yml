@@ -142,15 +142,15 @@ jobs:
         run: make e2e
         timeout-minutes: 30
       - name: Install Playwright Firefox and WebKit
-        if: steps.scope.outputs.verdict != 'skip' && (github.event_name != 'pull_request' || github.head_ref == '358-selectable-browser')
+        if: steps.scope.outputs.verdict != 'skip' && github.event_name != 'pull_request'
         run: cd e2e/web && npx --no-install playwright install --with-deps firefox webkit
         timeout-minutes: 15
       - name: Run real-stack e2e (Firefox)
-        if: steps.scope.outputs.verdict != 'skip' && (github.event_name != 'pull_request' || github.head_ref == '358-selectable-browser')
+        if: steps.scope.outputs.verdict != 'skip' && github.event_name != 'pull_request'
         run: make e2e-browser MC_E2E_BROWSER=firefox
         timeout-minutes: 15
       - name: Run real-stack e2e (WebKit)
-        if: steps.scope.outputs.verdict != 'skip' && (github.event_name != 'pull_request' || github.head_ref == '358-selectable-browser')
+        if: steps.scope.outputs.verdict != 'skip' && github.event_name != 'pull_request'
         run: make e2e-browser MC_E2E_BROWSER=webkit
         timeout-minutes: 15
       - name: Upload allowlisted e2e evidence
