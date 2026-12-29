@@ -114,8 +114,9 @@ to `main` and manual dispatch only, never on pull requests. Brave is not a
 Playwright built-in browser: point `MC_E2E_BRAVE_PATH` at an absolute Brave
 executable, for example
 `MC_E2E_BROWSER=brave MC_E2E_BRAVE_PATH=/path/to/brave make e2e`; it is
-launched as Chromium and runs the full Chromium list locally only (verified on
-a real Brave 1.101.68 binary).
+launched as Chromium and runs the full Chromium list locally only. On a real
+Brave 1.101.68 run every listed spec passed except S-357-4/5/7 in
+`s357_lost_invite.spec.ts`, tracked with #357.
 
 `make e2e-mirror` is the optional, Docker-required full event-log mirror
 pipeline (pinned `pgsty/silo` MinIO-compatible object store + pinned

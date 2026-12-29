@@ -122,8 +122,10 @@ naming the browser and `(cd e2e/web && npx --no-install playwright install
 firefox|webkit)`. To run Brave, point `MC_E2E_BRAVE_PATH` at an absolute Brave
 executable: `MC_E2E_BROWSER=brave MC_E2E_BRAVE_PATH=/path/to/brave make e2e`;
 Brave is launched as Chromium with `launchOptions.executablePath` and runs the
-full Chromium list (passkey specs included); that full list was run locally on
-a real Brave binary (v1.101.68) and passed. A missing, relative or
+full Chromium list (passkey specs included). On a local run with a real Brave
+binary (v1.101.68) every listed spec passed except `s357_lost_invite.spec.ts`
+(S-357-4/5/7), which in Brave left the URL at `/enroll/github/callback`
+instead of `/enroll`; that spec and its product flow belong to #357. A missing, relative or
 non-executable path fails before any stack starts, and `MC_E2E_BRAVE_PATH` is
 ignored and not passed on for the other browsers. Brave is local-only, never
 in CI. CI runs Chromium on every ready `pull_request` as before (0 extra
