@@ -237,7 +237,10 @@ func TestS_89_1_M2ControllerRequiresToken(t *testing.T) {
 	// proves the token stays out of argv and enters only MC_E2E_CONTROL_TOKEN.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd := newM2PlaywrightCmd(ctx, fx, "s60_1_release_new_push.spec.ts")
+	cmd, err := newM2PlaywrightCmd(ctx, fx, "s60_1_release_new_push.spec.ts")
+	if err != nil {
+		t.Fatalf("M2 Playwright command: %v", err)
+	}
 	if err := validateM2PlaywrightCmd(fx, cmd); err != nil {
 		t.Fatalf("M2 Playwright command validation: %v", err)
 	}

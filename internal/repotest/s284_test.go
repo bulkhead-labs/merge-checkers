@@ -501,8 +501,9 @@ func TestS_284_1_EveryLaterStepNeedsNonSkipVerdict(t *testing.T) {
 				}
 			}
 		default:
-			if ifExpr != verdictCond {
-				t.Errorf("step %d if = %q, want only %q", i, ifExpr, verdictCond)
+			nonPRCond := verdictCond + " && github.event_name != 'pull_request'"
+			if ifExpr != verdictCond && ifExpr != nonPRCond {
+				t.Errorf("step %d if = %q, want only %q (or %q for main-only extra browser steps)", i, ifExpr, verdictCond, nonPRCond)
 			}
 		}
 		if _, ok := step["continue-on-error"]; ok && !strings.HasPrefix(uses, "actions/cache/save@") {

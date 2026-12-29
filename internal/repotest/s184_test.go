@@ -233,6 +233,7 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 	foundCheckout, foundSetupNode, foundSetupGo, foundPostgresCache, foundPlaywrightCache := false, false, false, false, false
 	foundUpload := false
 	foundRunScope, foundRunDeps, foundRunInstall, foundRunE2E := false, false, false, false
+	foundRunInstallExtra, foundRunFirefox, foundRunWebKit := false, false, false
 	firstRunIndex := -1
 	scopeIndex, setupNodeIndex, goCacheRestoreIndex, depsIndex, playwrightCacheIndex := -1, -1, -1, -1, -1
 	scopeScript := ""
@@ -454,8 +455,26 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 			if timeout != 30 {
 				t.Errorf("make e2e timeout-minutes = %d, want 30", timeout)
 			}
+		case run == "cd e2e/web && npx --no-install playwright install --with-deps firefox webkit":
+			foundRunInstallExtra = true
+			if timeout != 15 {
+				t.Errorf("Firefox/WebKit install timeout-minutes = %d, want 15", timeout)
+			}
+			requireNonPRStepIf(t, step, "Firefox/WebKit install")
+		case run == "make e2e-browser MC_E2E_BROWSER=firefox":
+			foundRunFirefox = true
+			if timeout != 15 {
+				t.Errorf("Firefox e2e timeout-minutes = %d, want 15", timeout)
+			}
+			requireNonPRStepIf(t, step, "Firefox e2e")
+		case run == "make e2e-browser MC_E2E_BROWSER=webkit":
+			foundRunWebKit = true
+			if timeout != 15 {
+				t.Errorf("WebKit e2e timeout-minutes = %d, want 15", timeout)
+			}
+			requireNonPRStepIf(t, step, "WebKit e2e")
 		default:
-			t.Errorf("unexpected run step %q; want the PR scope step, make web-e2e-deps, Playwright headless-shell install then make e2e", run)
+			t.Errorf("unexpected run step %q; want the PR scope step, make web-e2e-deps, Playwright installs, make e2e and the main-only Firefox/WebKit runs", run)
 		}
 	}
 	if !foundCheckout {
@@ -479,6 +498,9 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 	if !foundRunScope || !foundRunDeps || !foundRunInstall || !foundRunE2E {
 		t.Errorf("missing required run steps: scope=%v deps=%v install=%v e2e=%v", foundRunScope, foundRunDeps, foundRunInstall, foundRunE2E)
 	}
+	if !foundRunInstallExtra || !foundRunFirefox || !foundRunWebKit {
+		t.Errorf("missing main-only extra browser steps: install=%v firefox=%v webkit=%v", foundRunInstallExtra, foundRunFirefox, foundRunWebKit)
+	}
 	if scopeIndex < 0 || setupNodeIndex < 0 || scopeIndex > setupNodeIndex {
 		t.Errorf("scope step (%d) must come before setup-node (%d)", scopeIndex, setupNodeIndex)
 	}
@@ -493,6 +515,9 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 		"make web-e2e-deps",
 		"cd e2e/web && npx --no-install playwright install --with-deps --only-shell chromium",
 		"make e2e",
+		"cd e2e/web && npx --no-install playwright install --with-deps firefox webkit",
+		"make e2e-browser MC_E2E_BROWSER=firefox",
+		"make e2e-browser MC_E2E_BROWSER=webkit",
 	}
 	if len(runCommands) != len(wantRuns) {
 		t.Errorf("run commands = %v, want %v", runCommands, wantRuns)
@@ -516,6 +541,15 @@ func TestS_184_2_E2EJobPinnedBoundedAndSecretFree(t *testing.T) {
 		if strings.Contains(lower, forbidden) {
 			t.Errorf("e2e workflow contains forbidden secret/live-model marker %q", forbidden)
 		}
+	}
+}
+
+func requireNonPRStepIf(t *testing.T, step map[string]any, label string) {
+	t.Helper()
+	ifExpr, _ := step["if"].(string)
+	if !strings.Contains(ifExpr, "steps.scope.outputs.verdict != 'skip'") ||
+		!strings.Contains(ifExpr, "github.event_name != 'pull_request'") {
+		t.Errorf("%s if = %q, want the scope verdict guard and github.event_name != 'pull_request' (extra browsers never run on pull requests)", label, ifExpr)
 	}
 }
 

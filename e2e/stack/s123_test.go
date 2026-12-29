@@ -1174,12 +1174,27 @@ func runS123Playwright(t *testing.T, snap playSnap, appOrigin, ctrlURL, ctrlToke
 		}
 		shiftMS = n
 	}
+	files, err := browserMatrix.SelectSpecFiles(activeBrowser, []string{"s260_journey.spec.ts"})
+	if err != nil {
+		t.Fatalf("select journey spec: %v", err)
+	}
+	if len(files) == 0 {
+		t.Fatalf("no journey spec is listed for browser %s", activeBrowser)
+	}
+	expectedIDs, err := browserMatrix.ExpectedIDsFor(activeBrowser, files)
+	if err != nil {
+		t.Fatalf("expected journey ids: %v", err)
+	}
 	stdout := newBoundedBuffer(playwrightStdoutLimit)
 	stderr := newBoundedBuffer(playwrightStderrLimit)
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "npx", "--no-install", "playwright", "test",
-		"tests/s260_journey.spec.ts", "--reporter=json")
+	args := []string{"--no-install", "playwright", "test"}
+	for _, file := range files {
+		args = append(args, "tests/"+file)
+	}
+	args = append(args, "--reporter=json")
+	cmd := exec.CommandContext(ctx, "npx", args...)
 	cmd.Dir = webDir
 	env := playwrightSubprocessEnv(appOrigin)
 	env = append(env,
@@ -1193,7 +1208,7 @@ func runS123Playwright(t *testing.T, snap playSnap, appOrigin, ctrlURL, ctrlToke
 	if err := validateS123PlaywrightCmd(cmd, ctrlToken, snap.inviteURL, snap.inviteToken); err != nil {
 		t.Fatalf("S-123 Playwright boundary: %v", err)
 	}
-	err := cmd.Run()
+	err = cmd.Run()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		t.Fatalf("S-123 Playwright timed out\nstderr:\n%s", scrubS123Text(tailString(stderr.String(), playwrightFailureBytes), secrets))
 	}
@@ -1206,8 +1221,9 @@ func runS123Playwright(t *testing.T, snap playSnap, appOrigin, ctrlURL, ctrlToke
 		exitCode = exitErr.ExitCode()
 	}
 	if exitCode != 0 {
-		t.Fatalf("S-123 Playwright exit = %d\nstdout:\n%s\nstderr:\n%s",
-			exitCode, scrubS123Text(tailString(stdout.String(), playwrightFailureBytes), secrets),
+		t.Fatalf("S-123 Playwright exit = %d%s\nstdout:\n%s\nstderr:\n%s",
+			exitCode, browserInstallHint(),
+			scrubS123Text(tailString(stdout.String(), playwrightFailureBytes), secrets),
 			scrubS123Text(tailString(stderr.String(), playwrightFailureBytes), secrets))
 	}
 	if stdout.Truncated() {
@@ -1238,30 +1254,7 @@ func runS123Playwright(t *testing.T, snap playSnap, appOrigin, ctrlURL, ctrlToke
 	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
 		t.Fatalf("parse S-123 Playwright report: %v\nstdout:\n%s", err, scrubS123Text(tailString(stdout.String(), playwrightFailureBytes), secrets))
 	}
-	if len(report.Errors) != 0 || report.Stats.Skipped != 0 || report.Stats.Unexpected != 0 || report.Stats.Flaky != 0 || report.Stats.Expected != 1 {
-		t.Fatalf("S-123 Playwright stats = %+v errors=%d, want expected=1 skipped=0 unexpected=0 flaky=0", report.Stats, len(report.Errors))
-	}
-	var specs []playwrightSpec
-	collectPlaywrightSpecs(report.Suites, &specs)
-	found := false
-	for _, spec := range specs {
-		if !strings.Contains(spec.Title, "S-260-1") {
-			t.Errorf("unexpected journey Playwright test %q", spec.Title)
-			continue
-		}
-		found = true
-		if !spec.Ok {
-			t.Error("S-260-1 Playwright test is not ok")
-		}
-		for _, test := range spec.Tests {
-			if test.Status != "expected" || test.ExpectedStatus != "passed" {
-				t.Errorf("S-260-1 test status=%q expected=%q", test.Status, test.ExpectedStatus)
-			}
-		}
-	}
-	if !found {
-		t.Error("journey Playwright report has no S-260-1 test")
-	}
+	assertPlaywrightReport(t, report, expectedIDs)
 }
 
 func validateS123PlaywrightCmd(cmd *exec.Cmd, token, inviteURL, inviteToken string) error {

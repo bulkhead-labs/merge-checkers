@@ -1489,12 +1489,23 @@ func m2PlaywrightEnv(fx *m2Fixture) []string {
 	)
 }
 
-func newM2PlaywrightCmd(ctx context.Context, fx *m2Fixture, specFile string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "npx", "--no-install", "playwright", "test",
-		"tests/"+specFile, "--reporter=json")
+func newM2PlaywrightCmd(ctx context.Context, fx *m2Fixture, specFile string) (*exec.Cmd, error) {
+	files, err := browserMatrix.SelectSpecFiles(activeBrowser, []string{specFile})
+	if err != nil {
+		return nil, err
+	}
+	if len(files) == 0 {
+		return nil, fmt.Errorf("spec %s is not listed for browser %s", specFile, activeBrowser)
+	}
+	args := []string{"--no-install", "playwright", "test"}
+	for _, file := range files {
+		args = append(args, "tests/"+file)
+	}
+	args = append(args, "--reporter=json")
+	cmd := exec.CommandContext(ctx, "npx", args...)
 	cmd.Dir = filepath.Join(repoRootDir, "e2e", "web")
 	cmd.Env = m2PlaywrightEnv(fx)
-	return cmd
+	return cmd, nil
 }
 
 func validateM2PlaywrightCmd(fx *m2Fixture, cmd *exec.Cmd) error {
@@ -1540,13 +1551,20 @@ func runM2Playwright(t *testing.T, fx *m2Fixture, specFile, specID string) {
 	fx.stack.RegisterArtifact("playwright-stderr.txt", stderr.Bytes)
 	ctx, cancel := context.WithTimeout(context.Background(), m2Playwright)
 	defer cancel()
-	cmd := newM2PlaywrightCmd(ctx, fx, specFile)
+	expectedIDs, err := browserMatrix.ExpectedIDs(activeBrowser, specFile)
+	if err != nil {
+		t.Fatalf("M2 Playwright expected ids: %v", err)
+	}
+	cmd, err := newM2PlaywrightCmd(ctx, fx, specFile)
+	if err != nil {
+		t.Fatalf("M2 Playwright command: %v", err)
+	}
 	if err := validateM2PlaywrightCmd(fx, cmd); err != nil {
 		t.Fatalf("M2 Playwright command: %v", err)
 	}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	if bytes.Contains(stdout.Bytes(), []byte(fx.m2ControlToken)) {
 		t.Fatal("M2 Playwright JSON report contains the M2 controller token")
 	}
@@ -1567,7 +1585,7 @@ func runM2Playwright(t *testing.T, fx *m2Fixture, specFile, specID string) {
 		exitCode = exitErr.ExitCode()
 	}
 	if exitCode != 0 {
-		t.Fatalf("M2 Playwright %s exit = %d\nstdout:\n%s\nstderr:\n%s", specFile, exitCode,
+		t.Fatalf("M2 Playwright %s exit = %d%s\nstdout:\n%s\nstderr:\n%s", specFile, exitCode, browserInstallHint(),
 			fx.scrub(tailString(stdout.String(), playwrightFailureBytes)),
 			fx.scrub(tailString(stderr.String(), playwrightFailureBytes)))
 	}
@@ -1579,34 +1597,9 @@ func runM2Playwright(t *testing.T, fx *m2Fixture, specFile, specID string) {
 		t.Fatalf("parse M2 Playwright report: %v\nstdout:\n%s", err,
 			fx.scrub(tailString(stdout.String(), playwrightFailureBytes)))
 	}
-	if len(report.Errors) != 0 || report.Stats.Skipped != 0 || report.Stats.Unexpected != 0 || report.Stats.Flaky != 0 || report.Stats.Expected != 1 {
-		t.Fatalf("M2 Playwright stats = %+v errors=%d, want expected=1 skipped=0 unexpected=0 flaky=0",
-			report.Stats, len(report.Errors))
-	}
-	var specs []playwrightSpec
-	collectPlaywrightSpecs(report.Suites, &specs)
+	specs := assertPlaywrightReport(t, report, expectedIDs)
 	if len(specs) != 1 || !strings.Contains(specs[0].Title, specID) {
 		t.Fatalf("M2 Playwright specs = %v, want exactly one carrying %s", specTitles(specs), specID)
-	}
-	spec := specs[0]
-	if !spec.Ok {
-		t.Fatalf("M2 Playwright %s test is not ok", specID)
-	}
-	if len(spec.Tests) == 0 {
-		t.Fatalf("M2 Playwright %s has no tests", specID)
-	}
-	for _, test := range spec.Tests {
-		if test.Status != "expected" || test.ExpectedStatus != "passed" {
-			t.Fatalf("M2 Playwright %s test status=%q expectedStatus=%q", specID, test.Status, test.ExpectedStatus)
-		}
-		if len(test.Results) == 0 {
-			t.Fatalf("M2 Playwright %s has no results", specID)
-		}
-		for _, result := range test.Results {
-			if result.Status != "passed" {
-				t.Fatalf("M2 Playwright %s result status=%q, want passed", specID, result.Status)
-			}
-		}
 	}
 }
 

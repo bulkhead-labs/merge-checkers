@@ -227,7 +227,13 @@ func TestS_52_3_PinnedPlaywrightProjectAndCDPHelper(t *testing.T) {
 	// settings (MC_APP_URL, the in-memory invite endpoint URL, and the
 	// test-only release click shift in milliseconds) are read from the browser
 	// test environment.
-	allowedEnv := map[string]bool{"MC_APP_URL": true, "MC_E2E_INVITE_URL": true, "MC_E2E_RELEASE_SHIFT_MS": true}
+	allowedEnv := map[string]bool{
+		"MC_APP_URL":              true,
+		"MC_E2E_INVITE_URL":       true,
+		"MC_E2E_RELEASE_SHIFT_MS": true,
+		"MC_E2E_BROWSER":          true,
+		"MC_E2E_BRAVE_PATH":       true,
+	}
 	tsFiles := []string{config, helper}
 	entries, err := os.ReadDir(filepath.Join(root, "e2e", "web", "tests"))
 	if err != nil {
@@ -255,7 +261,8 @@ func TestS_52_3_PinnedPlaywrightProjectAndCDPHelper(t *testing.T) {
 	// bounded reports, registered artifacts.
 	harness := readRepoFile(t, "e2e/stack/s52_test.go")
 	for _, want := range []string{
-		`exec.CommandContext(ctx, "npx", "--no-install", "playwright", "test"`,
+		`exec.CommandContext(ctx, "npx", args...)`,
+		`[]string{"--no-install", "playwright", "test"}`,
 		`"--reporter=json"`,
 		`"MC_APP_URL=" + appURL`,
 		"playwrightTimeout",
