@@ -3,7 +3,15 @@ import type { Page } from "playwright";
 
 import { expireInvite } from "./support/control";
 import { expectScreenFits } from "./support/overflow";
-import { addPerson, openInvite, setUpGate } from "./support/people";
+import {
+  addPerson,
+  openInvite,
+  openPeople,
+  personRow,
+  setUpGate,
+  signChange,
+  takeInviteLink,
+} from "./support/people";
 import { newHuman } from "./support/ui";
 
 test.setTimeout(150_000);
@@ -21,7 +29,7 @@ async function expectCleanEnrollAddress(page: Page): Promise<void> {
   expect(url.search === "" && url.hash === "", "clean address").toBe(true);
 }
 
-test("S-357-4 S-357-5 an invite that expired and an invite the browser lost read differently", async ({
+test("S-357-4 S-357-5 S-357-7 expired, lost and replaced invites each say what happened", async ({
   browser,
 }) => {
   const alice = await newHuman(browser);
@@ -45,10 +53,61 @@ test("S-357-4 S-357-5 an invite that expired and an invite the browser lost read
       await expectScreenFits(page, { screen: "no invite in this tab", loaded: message });
     });
 
+    let link = "";
+    await test.step("S-357-7 bob opens a new invite while the expired one still finishes", async () => {
+      const page = bob.page;
+      await openInvite(page, await addPerson(alice.page, "bob"));
+      const picker = page.locator('button[name="login"][value="bob"]');
+      await expect(picker).toBeVisible({ timeout: 15_000 });
+      await expireInvite("bob");
+
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const finishURL = "**/v1/enroll/github/finish";
+      const finishing = page.waitForRequest(finishURL, { timeout: 15_000 });
+      await page.route(finishURL, async (route) => {
+        await released;
+        await route.continue().catch(() => undefined); // the page may have cancelled it
+      });
+      try {
+        await picker.click();
+        const finish = await finishing;
+        await expect(page.getByText("Linking your GitHub account…")).toBeVisible();
+
+        await openPeople(alice.page);
+        await personRow(alice.page, "bob").getByTestId("people-new-invite-link").click();
+        await signChange(alice.page);
+        link = await takeInviteLink(alice.page);
+
+        // Only the fragment differs from the address on screen: no page load.
+        await page.evaluate(() => Object.assign(window, { sameDocument: true }));
+        try {
+          await page.goto(link, { waitUntil: "domcontentloaded" });
+        } catch {
+          throw new Error("the new invite link failed to open");
+        }
+        const next = page.getByTestId("enroll-github-button");
+        await expect(next).toBeEnabled({ timeout: 15_000 });
+        expect(await page.evaluate(() => "sameDocument" in window)).toBe(true);
+
+        release();
+        await finish.response().catch(() => null);
+        await page.unrouteAll({ behavior: "wait" });
+        // Long enough for an answer to reach the screen.
+        await page.waitForTimeout(500);
+        await expect(page.getByTestId("enroll-invalid")).toHaveCount(0);
+        await expect(next).toBeEnabled();
+      } finally {
+        release();
+        await page.unrouteAll({ behavior: "wait" });
+      }
+    });
+
     await test.step("S-357-5 bob's browser loses a good invite", async () => {
       const page = bob.page;
-      const link = await addPerson(alice.page, "bob");
-      await openInvite(page, link);
+      await page.getByTestId("enroll-github-button").click();
       const picker = page.locator('button[name="login"][value="bob"]');
       await expect(picker).toBeVisible({ timeout: 15_000 });
       const wipe = await page.addInitScript(() => sessionStorage.clear());

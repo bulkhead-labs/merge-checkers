@@ -160,7 +160,15 @@ authorize URL is this page's origin (otherwise it names both origins and stays;
 a URL with no readable `redirect_uri` goes on), and the stored code or invite
 reads back (otherwise it says the browser isn't letting this site save data).
 Both checks only guide the person; state, PKCE, the invite and the proof cookie
-still decide on the server. Also,
+still decide on the server. Opening another link in the same tab loads no new
+page, so each opened link or typed code is one attempt (`web/src/auth/attempt.ts`):
+an answer for an earlier attempt, or for a page the person has left, shows
+nothing, stores nothing, drops nothing and opens nothing, and a waiting GitHub
+start or finish call is cancelled so its late answer can't change the sign-in
+cookie. The one exception is a finished key registration: it drops its own
+used-up code or invite, and still shows as done if the same link was opened
+again meanwhile. Signing in with the first key goes to Setup only if the person
+is still on that page. Also,
 redirected GitHub authorize URLs must be http(s), and API `approve_url`s
 resolve only to same-origin known UI paths with the
 `/release-requests/{id}`/`/proposals/{id}` fallback. Stable `data-testid`

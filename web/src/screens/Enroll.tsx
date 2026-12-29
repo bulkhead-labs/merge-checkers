@@ -5,6 +5,7 @@ import type {
   EnrollRegisterResponse,
   PersonSummary,
 } from "../api/client";
+import { useAttempts, type Attempt } from "../auth/attempt";
 import {
   classifyEnrollmentFragment,
   defaultStorage,
@@ -362,6 +363,9 @@ export function EnrollPage({
   const [state, setState] = useState<PageState>(() => initialPageState(route, hash, storage));
   const [joinOrg, setJoinOrg] = useState<string | null>(null);
   const deps = { client, webauthn, storage };
+  const tokenRef = useRef<string | null>(null);
+  tokenRef.current = state.token;
+  const attempts = useAttempts();
   const handledHashRef = useRef<string | null>(null);
   const callbackStartedRef = useRef(false);
 
@@ -374,6 +378,7 @@ export function EnrollPage({
       if (plan.kind === "none") {
         return;
       }
+      attempts.begin();
       replace("/enroll");
       setJoinOrg(null);
       if (plan.kind === "token") {
@@ -383,7 +388,7 @@ export function EnrollPage({
       }
       setState({ token: null, stage: { kind: "invalid" } });
     },
-    [replace, storage],
+    [attempts, replace, storage],
   );
 
   // The fragment can arrive with the first load or with a later route change:
@@ -434,7 +439,7 @@ export function EnrollPage({
   }, [state.token, client]);
 
   const runRedeem = useCallback(
-    async (currentToken: string, person: PersonSummary | null) => {
+    async (currentToken: string, person: PersonSummary | null, attempt: Attempt) => {
       setState((prev) => ({
         token: currentToken,
         stage: {
@@ -450,6 +455,9 @@ export function EnrollPage({
       }));
       try {
         const redeem = await redeemEnrollInvite(currentToken, deps);
+        if (!attempt.isCurrent()) {
+          return;
+        }
         setState((prev) => {
           if (prev.stage.kind !== "key") {
             return prev;
@@ -460,6 +468,9 @@ export function EnrollPage({
           };
         });
       } catch (error) {
+        if (!attempt.isCurrent()) {
+          return;
+        }
         const flowErr = toFlowError(error, "Could not open the enrollment invite.", currentToken);
         if (flowErr.status === 401) {
           const message = enrollFailureMessage(flowErr);
@@ -514,15 +525,23 @@ export function EnrollPage({
       });
       return;
     }
-    const requestDeps = { client, webauthn, storage };
+    const attempt = attempts.current();
+    const requestDeps = { client, webauthn, storage, attempt };
     void (async () => {
       try {
         const resp = await finishGitHubLink(currentToken, callback.code, callback.state, requestDeps);
-        await runRedeem(currentToken, {
-          person_id: resp.person.person_id,
-          github_login: resp.person.github_login,
-        });
+        if (!attempt.isCurrent()) {
+          return;
+        }
+        await runRedeem(
+          currentToken,
+          { person_id: resp.person.person_id, github_login: resp.person.github_login },
+          attempt,
+        );
       } catch (error) {
+        if (!attempt.isCurrent()) {
+          return;
+        }
         const flowErr = toFlowError(error, "GitHub linking did not complete.", currentToken);
         if (flowErr.status === 401) {
           forgetInviteToken(currentToken, storage);
@@ -539,21 +558,25 @@ export function EnrollPage({
         });
       }
     })();
-  }, [route, search, state.token, client, webauthn, storage, replace, runRedeem]);
+  }, [route, search, state.token, client, webauthn, storage, replace, runRedeem, attempts]);
 
   const onStartGitHub = async () => {
     const currentToken = state.token;
     if (!currentToken) {
       return;
     }
+    const attempt = attempts.current();
     setState((prev) =>
       prev.stage.kind === "github"
         ? { ...prev, stage: { ...prev.stage, busy: true, error: null } }
         : prev,
     );
     try {
-      await startGitHubLink(currentToken, { ...deps, navigate });
+      await startGitHubLink(currentToken, { ...deps, navigate, attempt });
     } catch (error) {
+      if (!attempt.isCurrent()) {
+        return;
+      }
       const flowErr = toFlowError(error, "Could not start GitHub linking.", currentToken);
       if (flowErr.status === 401) {
         forgetInviteToken(currentToken, storage);
@@ -573,7 +596,7 @@ export function EnrollPage({
 
   const onRetryRedeem = () => {
     if (state.token && state.stage.kind === "key") {
-      void runRedeem(state.token, state.stage.person);
+      void runRedeem(state.token, state.stage.person, attempts.current());
     }
   };
 
@@ -583,6 +606,7 @@ export function EnrollPage({
       return;
     }
     const redeem = state.stage.redeem;
+    const attempt = attempts.current();
     setState((prev) =>
       prev.stage.kind === "key"
         ? { ...prev, stage: { ...prev.stage, busy: true, error: null } }
@@ -590,14 +614,28 @@ export function EnrollPage({
     );
     try {
       const result = await registerWithPasskey(currentToken, redeem, deps);
+      // Used up either way, and this drops no other invite.
       forgetInviteToken(currentToken, storage);
+      if (!attempt.isCurrent()) {
+        if (tokenRef.current !== currentToken) {
+          return;
+        }
+        // The same link was opened again meanwhile: it is the one that finished.
+        attempts.begin();
+      }
       setState({ token: null, stage: { kind: "success", result } });
     } catch (error) {
+      if (!attempt.isCurrent()) {
+        return;
+      }
       const flowErr = toFlowError(error, "Could not create the key.", currentToken);
       let nextRedeem: EnrollRedeemResponse | null = null;
       try {
         nextRedeem = await redeemEnrollInvite(currentToken, deps);
       } catch (redeemErr) {
+        if (!attempt.isCurrent()) {
+          return;
+        }
         const redeemFlow = toFlowError(redeemErr, "Could not open the enrollment invite.", currentToken);
         if (redeemFlow.status === 401) {
           const message = enrollFailureMessage(redeemFlow);
@@ -612,6 +650,9 @@ export function EnrollPage({
           setState({ token: null, stage: { kind: "invalid", message } });
           return;
         }
+      }
+      if (!attempt.isCurrent()) {
+        return;
       }
       setState((prev) => {
         if (prev.stage.kind !== "key") {

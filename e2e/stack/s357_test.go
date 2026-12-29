@@ -19,7 +19,7 @@ func TestS_357_1_2_3_LostSetupCodeStaysUsable(t *testing.T) {
 	requireEnrolledPeople(t, fx, "alice")
 }
 
-func TestS_357_4_5_ExpiredAndLostInvites(t *testing.T) {
+func TestS_357_4_5_7_ExpiredLostAndReplacedInvites(t *testing.T) {
 	fx := newM2Fixture(t, startM2Stack(t))
 	runM2Playwright(t, fx, "s357_lost_invite.spec.ts", "S-357-4")
 

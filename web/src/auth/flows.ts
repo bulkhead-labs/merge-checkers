@@ -26,6 +26,7 @@ import {
 } from "../api/client";
 import { isValidInviteToken, normalizeSetupCode } from "../lib/base64url";
 import { proposalPath, releaseRequestPath, resolveApproveUrl } from "../routes";
+import type { Attempt } from "./attempt";
 import { WebAuthnError, type WebAuthnClient } from "./webauthn";
 
 export const SESSION_CREDENTIAL_KEY = "mc.sessionCredentialId";
@@ -516,16 +517,25 @@ function currentOrigin(): string | null {
 /**
  * Leaves for GitHub only when this tab can finish on return: GitHub comes back
  * to this same origin, and the invite really is in storage. Both checks only
- * guide the person; the server still decides everything.
+ * guide the person; the server still decides everything. If another link was
+ * opened meanwhile, it neither stores this invite over that one nor leaves.
  */
 export async function startGitHubLink(
   inviteToken: string,
-  deps: FlowDeps & { navigate: (url: string) => void; pageOrigin?: string | null },
+  deps: FlowDeps & {
+    navigate: (url: string) => void;
+    pageOrigin?: string | null;
+    attempt?: Attempt;
+  },
 ): Promise<void> {
   try {
     const resp = await deps.client.post("/enroll/github/start", {
       body: { invite_token: inviteToken },
+      signal: deps.attempt?.signal,
     });
+    if (deps.attempt && !deps.attempt.isCurrent()) {
+      return;
+    }
     const url = httpAuthorizeUrl(resp.authorize_url);
     if (!url) {
       throw new FlowError("The GitHub authorization URL was not valid.");
@@ -558,11 +568,12 @@ export async function finishGitHubLink(
   inviteToken: string,
   code: string,
   state: string,
-  deps: FlowDeps,
+  deps: FlowDeps & { attempt?: Attempt },
 ): Promise<EnrollGitHubFinishResponse> {
   try {
     return await deps.client.post("/enroll/github/finish", {
       body: { invite_token: inviteToken, code, state },
+      signal: deps.attempt?.signal,
     });
   } catch (error) {
     throw toFlowError(error, "GitHub linking did not complete.", inviteToken);

@@ -152,7 +152,7 @@ interface RouteContext {
   setupGate: boolean;
   setupCallback: boolean;
   onSignIn: () => void;
-  onSignedInToSetup: () => Promise<void>;
+  onSignedInToSetup: (isLatest: () => boolean) => Promise<void>;
   onUnauthorized: () => void;
   onRetrySession: () => void;
   onSwitchKey: () => void;
@@ -611,11 +611,19 @@ export default function App(props: AppProps) {
     }
   }, [signIn, returnTo, protectedRoute, pathname, clearReturnTo, go, client]);
 
-  const onSignedInToSetup = useCallback(async () => {
-    await signIn();
-    clearReturnTo();
-    go("/setup");
-  }, [signIn, clearReturnTo, go]);
+  // Lands on Setup only if the person is still where they clicked: not on another
+  // page, and not on another link opened on the same one.
+  const onSignedInToSetup = useCallback(
+    async (isLatest: () => boolean) => {
+      await signIn();
+      if (pathnameRef.current !== pathname || !isLatest()) {
+        return;
+      }
+      clearReturnTo();
+      go("/setup");
+    },
+    [signIn, clearReturnTo, go, pathname],
+  );
 
   const onSignOut = useCallback(async () => {
     if (shellLocked(inviteBusyRef.current)) {
