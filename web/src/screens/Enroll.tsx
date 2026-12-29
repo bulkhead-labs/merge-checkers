@@ -8,6 +8,7 @@ import type {
 import {
   classifyEnrollmentFragment,
   defaultStorage,
+  ENROLL_LOST_MESSAGE,
   finishGitHubLink,
   forgetInviteToken,
   inspectEnrollInviteFlow,
@@ -71,6 +72,8 @@ export const ENROLL_LINK_UNAVAILABLE_MESSAGE =
   "This link has expired, was already used or isn't valid. Ask an admin for a new link.";
 export const ENROLL_SIGNIN_FAILED_MESSAGE =
   "GitHub sign-in didn't finish. Open the invite link again. If it still fails, ask for a new one.";
+export const ENROLL_NO_INVITE_MESSAGE =
+  "There's no invite open in this tab. Open your invite link again. If that link was refused, ask an admin for a new one.";
 
 const INVALID_MESSAGE = ENROLL_LINK_UNAVAILABLE_MESSAGE;
 
@@ -324,13 +327,14 @@ function initialPageState(
     }
     const token = hashToken ?? loadStoredInviteToken(storage);
     if (!token) {
-      return { token: null, stage: { kind: "invalid" } };
+      return { token: null, stage: { kind: "invalid", message: ENROLL_NO_INVITE_MESSAGE } };
     }
     return { token, stage: { kind: "github", error: null, busy: false } };
   }
   const token = loadStoredInviteToken(storage);
   if (!token) {
-    return { token: null, stage: { kind: "invalid" } };
+    // The server refused nothing: the invite just isn't in this tab any more.
+    return { token: null, stage: { kind: "invalid", message: ENROLL_LOST_MESSAGE } };
   }
   return { token, stage: { kind: "callback-loading" } };
 }
@@ -489,32 +493,31 @@ export function EnrollPage({
     [client, webauthn, storage],
   );
 
-  // Complete the GitHub OAuth callback once.
+  // Complete the GitHub OAuth callback once. Its code and state leave the
+  // address bar first, whatever the outcome, so a reload never sends them again.
   useEffect(() => {
     if (route !== "enroll-callback" || callbackStartedRef.current) {
       return;
     }
+    callbackStartedRef.current = true;
+    const callback = parseGitHubCallback(search);
+    replace("/enroll");
     const currentToken = state.token;
     if (!currentToken) {
-      callbackStartedRef.current = true;
-      setState({ token: null, stage: { kind: "invalid" } });
+      setState({ token: null, stage: { kind: "invalid", message: ENROLL_LOST_MESSAGE } });
       return;
     }
-    const callback = parseGitHubCallback(search);
     if (!callback) {
-      callbackStartedRef.current = true;
       setState({
         token: currentToken,
         stage: { kind: "github", error: ENROLL_SIGNIN_FAILED_MESSAGE, busy: false },
       });
       return;
     }
-    callbackStartedRef.current = true;
     const requestDeps = { client, webauthn, storage };
     void (async () => {
       try {
         const resp = await finishGitHubLink(currentToken, callback.code, callback.state, requestDeps);
-        replace("/enroll");
         await runRedeem(currentToken, {
           person_id: resp.person.person_id,
           github_login: resp.person.github_login,

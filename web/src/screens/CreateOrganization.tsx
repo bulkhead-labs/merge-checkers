@@ -12,10 +12,12 @@ import {
   clearGitHubDone,
   currentEnrollmentHash,
   defaultStorage,
+  ENROLL_LOST_MESSAGE,
   errorMessage,
   finishGitHubLink,
   forgetInviteToken,
   inspectEnrollInviteFlow,
+  isGitHubStartBlocked,
   isSetupCodeInvite,
   loadGitHubDone,
   loadStoredInviteToken,
@@ -409,7 +411,7 @@ export function CreateOrganizationPage({
         if (!stored) {
           setStage({
             kind: "code",
-            error: cb ? CREATE_ORG_COPY.signInFailed : CREATE_ORG_COPY.malformedLink,
+            error: ENROLL_LOST_MESSAGE,
             busy: false,
           });
           return;
@@ -513,8 +515,9 @@ export function CreateOrganizationPage({
         rejectCode(currentToken);
         return;
       }
-      const message =
-        flowErr.status === undefined || flowErr.status === 0 || flowErr.status >= 500
+      const message = isGitHubStartBlocked(flowErr)
+        ? flowErr.message
+        : flowErr.status === undefined || flowErr.status === 0 || flowErr.status >= 500
           ? CREATE_ORG_COPY.githubDown
           : flowErr.message;
       setStage((prev) =>

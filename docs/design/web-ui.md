@@ -147,7 +147,20 @@ across the OAuth redirect, removed from the address bar and never rendered
 or not, on both `/create-organization` and `/enroll` (N5); a later `hashchange`
 on `/enroll` starts a valid new invite or shows the invalid-link state; and one
 shared redaction helper hides codes with or without
-dashes in any case (N7));
+dashes in any case (N7)). The GitHub callback's `code` and `state` leave the
+address bar before anything else happens, whatever the outcome. "This link has
+expired, was already used or isn't valid" is only for a value the server
+refused or a malformed link; what the browser itself lost or can't do has its
+own text, decided without asking the server, so it says nothing about whether a
+code is valid: back from GitHub with nothing stored says this browser no longer
+has the code or invite and to open the same link again, and `/enroll` with no
+link and nothing stored says there is no invite open in this tab. Continue with
+GitHub checks two things before it leaves: the `redirect_uri` origin in the
+authorize URL is this page's origin (otherwise it names both origins and stays;
+a URL with no readable `redirect_uri` goes on), and the stored code or invite
+reads back (otherwise it says the browser isn't letting this site save data).
+Both checks only guide the person; state, PKCE, the invite and the proof cookie
+still decide on the server. Also,
 redirected GitHub authorize URLs must be http(s), and API `approve_url`s
 resolve only to same-origin known UI paths with the
 `/release-requests/{id}`/`/proposals/{id}` fallback. Stable `data-testid`
@@ -633,7 +646,10 @@ returns)
   with a non-secret GitHub-done marker; reload with the marker tries redeem
   first and falls back to the GitHub step on 401; wrong account (never naming
   the expected login), GitHub-down, already-set-up and malformed/invalid code
-  copies are distinct, and a used/expired setup code tells the first admin to
+  copies are distinct, as are a setup code the browser lost during the GitHub
+  redirect, a page open at another origin than the gate's and blocked storage
+  (the server still has the code, so opening the same link again continues),
+  and a used/expired setup code tells the first admin to
   run `mc init keys` again (N6; ordinary invites keep "Ask an admin for a new
   link."); on an already claimed gate (from `getSetupStatus` false, signed in
   or out, never from a failed check) any used, invalid or malformed code shows

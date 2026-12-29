@@ -393,6 +393,14 @@ Look at the browser quorum to see who is still needed.
 - **The page says "This gate is already set up."** A key already exists.
   Open the App address and click **Sign in with your key**; or reset with
   `./bin/mc play --fresh` after stopping.
+- **The page says "This page is open at http://127.0.0.1:…, but this gate
+  signs in at http://localhost:…"** Open the link exactly as `mc play` printed
+  it, with `localhost`. The setup code is still unused.
+- **The page says "this browser no longer has your setup code or invite" or
+  "This browser isn't letting this site save data".** Allow cookies and site
+  data for this site, then open the same link again. On a real install with its
+  own hostname, a browser setting that forgets a site when you leave it, such
+  as Brave's "Forget me when I close this site", can also cause the first one.
 - **Wrong GitHub account on the ghfake page.** Use `alice` for the setup link
   and `carol` for Carol's invite link. A setup code works only for its named
   login.
