@@ -104,7 +104,7 @@ classified, and every spec passed by a runner is in the matrix.
 | --- | --- | --- | --- | --- | --- |
 | `s52_1_harness` (S-52-1) | runs | runs | runs | runs | no passkey; static mock session |
 | `s259_11_setup_status_unknown` (S-259-11) | runs | runs | runs | runs | mocked API, sessionStorage and error states, no passkey |
-| `s54_enroll` (S-54-4) | runs | runs | runs | runs | invite, refusal paths, OAuth cookie and GitHub link finish, no passkey |
+| `s54_enroll` (S-54-4) | runs | runs | out | runs | invite, refusal paths, OAuth cookie and GitHub link finish, no passkey; WebKit rejects the required `__Host-` Secure cookies over the dev stack's `http://localhost` origin |
 | `s54_enroll_register` (S-54-4b) | runs | out | out | runs | CDP virtual authenticator registration, replay and reuse refusals |
 | `s52_2_virtual_authenticator` (S-52-2) | runs | out | out | runs | CDP WebAuthn virtual authenticator |
 | all other S-60/S-125/S-195/S-201/S-258/S-259/S-260/S-276/S-277/S-304/S-305/S-307 specs | runs | out | out | runs | passkey sign-in, approval or release through the CDP virtual authenticator |
@@ -112,7 +112,10 @@ classified, and every spec passed by a runner is in the matrix.
 Firefox and WebKit have no CDP virtual authenticator and no other stdlib-free
 WebAuthn fake is allowed, so their lists hold only the passkey-free specs; the
 S-54-4 contract half stays in `s54_enroll.spec.ts` and the virtual-authenticator
-half in `s54_enroll_register.spec.ts`. A missing Firefox or WebKit binary fails
+half in `s54_enroll_register.spec.ts`. WebKit's list leaves out `s54_enroll`
+because WebKit rejects the product's required `__Host-` Secure cookies over
+the local dev stack's `http://localhost` origin (the production gate runs over
+HTTPS). A missing Firefox or WebKit binary fails
 at the first browser spec with Playwright's own message plus the harness's line
 naming the browser and `(cd e2e/web && npx --no-install playwright install
 firefox|webkit)`. To run Brave, point `MC_E2E_BRAVE_PATH` at an absolute Brave

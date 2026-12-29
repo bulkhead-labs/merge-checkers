@@ -64,20 +64,55 @@ func TestS_358_1_BrowserMatrixCoversChromium(t *testing.T) {
 
 func TestS_358_2_BrowserMatrixSelectsListedTests(t *testing.T) {
 	m := loadRepoMatrix(t)
-	wantNonPasskey := []string{
-		"s259_11_setup_status_unknown.spec.ts",
-		"s52_1_harness.spec.ts",
-		"s54_enroll.spec.ts",
+	cases := []struct {
+		browser  string
+		files    []string
+		selected []string
+		ids      []string
+		goTests  []string
+	}{
+		{
+			browser: BrowserFirefox,
+			files: []string{
+				"s259_11_setup_status_unknown.spec.ts",
+				"s52_1_harness.spec.ts",
+				"s54_enroll.spec.ts",
+			},
+			selected: []string{"s52_1_harness.spec.ts", "s54_enroll.spec.ts"},
+			ids:      []string{"S-52-1", "S-54-4"},
+			goTests: []string{
+				"TestS_259_11_UnknownSetupStatusAndStoredInvites",
+				"TestS_52_1_PlaywrightHarnessRealStack",
+				"TestS_54_4_BrowserEnrollmentAndDevStack",
+			},
+		},
+		{
+			browser: BrowserWebKit,
+			// WebKit does not accept the required __Host- Secure cookies over
+			// the dev stack's http://localhost origin, so the S-54-4
+			// enrollment contract is left out of its list.
+			files: []string{
+				"s259_11_setup_status_unknown.spec.ts",
+				"s52_1_harness.spec.ts",
+			},
+			selected: []string{"s52_1_harness.spec.ts"},
+			ids:      []string{"S-52-1"},
+			goTests: []string{
+				"TestS_259_11_UnknownSetupStatusAndStoredInvites",
+				"TestS_52_1_PlaywrightHarnessRealStack",
+			},
+		},
 	}
-	for _, browser := range []string{BrowserFirefox, BrowserWebKit} {
+	for _, tc := range cases {
+		browser := tc.browser
 		var files []string
 		for file := range m.Browsers[browser] {
 			files = append(files, file)
 		}
-		if len(files) != len(wantNonPasskey) {
-			t.Errorf("%s matrix has %v, want only the passkey-free specs %v", browser, files, wantNonPasskey)
+		if len(files) != len(tc.files) {
+			t.Errorf("%s matrix has %v, want only the listed passkey-free specs %v", browser, files, tc.files)
 		}
-		for _, file := range wantNonPasskey {
+		for _, file := range tc.files {
 			if !m.HasSpec(browser, file) {
 				t.Errorf("%s matrix is missing passkey-free spec %s", browser, file)
 			}
@@ -89,20 +124,15 @@ func TestS_358_2_BrowserMatrixSelectsListedTests(t *testing.T) {
 		if err != nil {
 			t.Fatalf("SelectedGoTests(%s, only): %v", browser, err)
 		}
-		wantOnly := []string{
-			"TestS_259_11_UnknownSetupStatusAndStoredInvites",
-			"TestS_52_1_PlaywrightHarnessRealStack",
-			"TestS_54_4_BrowserEnrollmentAndDevStack",
-		}
-		if !reflect.DeepEqual(only, wantOnly) {
-			t.Errorf("SelectedGoTests(%s, only) = %v, want %v", browser, only, wantOnly)
+		if !reflect.DeepEqual(only, tc.goTests) {
+			t.Errorf("SelectedGoTests(%s, only) = %v, want %v", browser, only, tc.goTests)
 		}
 		withFree, err := m.SelectedGoTests(browser, false)
 		if err != nil {
 			t.Fatalf("SelectedGoTests(%s): %v", browser, err)
 		}
 		if len(withFree) != len(only)+len(m.GoTests.BrowserFree) {
-			t.Errorf("SelectedGoTests(%s) = %v, want the three browser tests plus %d browser-free tests", browser, withFree, len(m.GoTests.BrowserFree))
+			t.Errorf("SelectedGoTests(%s) = %v, want the %d browser tests plus %d browser-free tests", browser, withFree, len(only), len(m.GoTests.BrowserFree))
 		}
 		for _, name := range only {
 			found := false
@@ -124,15 +154,15 @@ func TestS_358_2_BrowserMatrixSelectsListedTests(t *testing.T) {
 		if err != nil {
 			t.Fatalf("SelectSpecFiles(%s): %v", browser, err)
 		}
-		if !reflect.DeepEqual(selected, []string{"s52_1_harness.spec.ts", "s54_enroll.spec.ts"}) {
+		if !reflect.DeepEqual(selected, tc.selected) {
 			t.Errorf("SelectSpecFiles(%s) = %v, want only the listed files in order", browser, selected)
 		}
 		ids, err := m.ExpectedIDsFor(browser, selected)
 		if err != nil {
 			t.Fatalf("ExpectedIDsFor(%s): %v", browser, err)
 		}
-		if !reflect.DeepEqual(ids, []string{"S-52-1", "S-54-4"}) {
-			t.Errorf("ExpectedIDsFor(%s) = %v, want [S-52-1 S-54-4]", browser, ids)
+		if !reflect.DeepEqual(ids, tc.ids) {
+			t.Errorf("ExpectedIDsFor(%s) = %v, want %v", browser, ids, tc.ids)
 		}
 	}
 

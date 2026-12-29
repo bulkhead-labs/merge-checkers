@@ -106,8 +106,9 @@ only typechecks `e2e/web`.
 Other browsers: `MC_E2E_BROWSER` selects `chromium` (the default, full suite),
 `firefox`, `webkit` or `brave`. Firefox and WebKit cover the passkey-free
 specs listed for them in `e2e/web/browser-matrix.json` (no CDP virtual
-authenticator there; passkey specs are left out, never skipped), while Chromium
-keeps the full suite. Run them with `make e2e MC_E2E_BROWSER=firefox` or
+authenticator there; passkey specs are left out, never skipped; WebKit also
+leaves out the enrollment contract because it rejects `__Host-` Secure cookies
+on `http://localhost`), while Chromium keeps the full suite. Run them with `make e2e MC_E2E_BROWSER=firefox` or
 `make e2e-browser MC_E2E_BROWSER=webkit`; CI runs Firefox and WebKit on pushes
 to `main` and manual dispatch only, never on pull requests. Brave is not a
 Playwright built-in browser: point `MC_E2E_BRAVE_PATH` at an absolute Brave
