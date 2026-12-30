@@ -574,12 +574,16 @@ describe("S-258-2 the pull request page shows only the pull request in the URL",
     expect(textOf(TEST_IDS.releasePanel)).toContain("Released by alice.");
   });
 
-  it("still opens the release request when the reader stays", async () => {
+  it("S-364-1 opens the confirmation here when the reader stays", async () => {
     await gate.open(api(1));
     await answer(1, "First one");
     await clickId(TEST_IDS.releaseStartButton);
-    await gate.request("/release-requests", "POST").json(release("a"), 201);
-    expect(miniWindow.location).toHaveProperty("pathname", SIGNING_PAGES[0]!.path("a"));
+    const { action } = release("1");
+    await gate
+      .request("/release-requests", "POST")
+      .json(release("1", { action: { ...action, pr: 1 } }), 201);
+    expect(miniWindow.location).toHaveProperty("pathname", api(1));
+    expect(textOf(TEST_IDS.keyConfirmation)).toContain("First one");
   });
 
   it("rereads the content on the next event after a content refetch failed", async () => {

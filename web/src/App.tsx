@@ -378,6 +378,7 @@ function routeContent(ctx: RouteContext) {
           client={client}
           webauthn={webauthn}
           storage={props.storage}
+          session={session}
           owner={route.owner}
           repo={route.repo}
           number={route.number}

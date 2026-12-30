@@ -4,7 +4,7 @@
  * text a person can see: it knows paths, answers, sentences and one button
  * name, never layout. The rows are in readFactRows.ts.
  */
-import { buttonNamed, byTestId, click, visibleText } from "./miniDom";
+import { buttonNamed, byTestId, click, findAll, visibleText } from "./miniDom";
 import { FakeGate, type PendingRequest } from "./gate";
 import { LIVE_UNHEALTHY_MESSAGE } from "../components/LiveStatus";
 import { TEST_IDS } from "../testids";
@@ -45,6 +45,11 @@ export interface ReadFactsCase {
   name: string;
   /** Every GET the page makes, by pathname, or by full URL to tell two apart. */
   reads: Record<string, ReadFacts>;
+  /**
+   * A dialog to open whenever the page has settled without it: the button, and
+   * the good answer to what it asks for. Its lines are held to the same rules.
+   */
+  opens?: { button: string; answer: unknown };
 }
 
 export interface ReadFactsRow {
@@ -104,6 +109,9 @@ async function settle(
   for (let step = 0; step < 200; step++) {
     const next = gate.pending.find((request) => readKey(facts, request.path) !== held || held === null);
     if (!next) {
+      if (facts.opens && (await openDialog(gate, facts.opens, report))) {
+        continue;
+      }
       return;
     }
     const key = next.method === "GET" ? readKey(facts, next.path) : null;
@@ -118,6 +126,28 @@ async function settle(
       : next.json(answer));
   }
   report("never stops asking for more");
+}
+
+/** Presses the button of a dialog that isn't open; false when there is none to press. */
+async function openDialog(
+  gate: FakeGate,
+  { button, answer }: NonNullable<ReadFactsCase["opens"]>,
+  report: (problem: string) => void,
+): Promise<boolean> {
+  const isOpen = () => findAll(gate.page, (el) => el.tagName === "DIALOG" && el.open).length > 0;
+  const pressed = buttonNamed(gate.page, button);
+  if (isOpen() || !pressed) {
+    return false;
+  }
+  await gate.act(() => click(pressed));
+  for (const post of gate.pending.filter((request) => request.method === "POST")) {
+    await post.json(answer, 201);
+  }
+  if (!isOpen()) {
+    report(`"${button}" opens no dialog`);
+    return false;
+  }
+  return true;
 }
 
 const waitingFor = (gate: FakeGate, facts: ReadFactsCase, key: string) =>

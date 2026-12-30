@@ -1,8 +1,15 @@
+import type { Ref } from "react";
 import type { ExplainHold, PRDetail } from "../api/client";
 import { releasedLine, releasePanelState } from "../lib/prwords";
 import { TEST_IDS } from "../testids";
 import { Link } from "./Link";
 import { ProblemBanner } from "./ProblemBanner";
+
+/** A signature made here that the page hasn't read back yet. */
+export interface ReleaseSigned {
+  state: "recorded" | "sent";
+  text: string;
+}
 
 export interface ReleasePanelProps {
   detail: PRDetail;
@@ -11,6 +18,10 @@ export interface ReleasePanelProps {
   busy?: boolean;
   error?: string | null;
   notice?: string | null;
+  /** Takes the place of the state and the button, so nobody signs twice. */
+  signed?: ReleaseSigned | null;
+  panelRef?: Ref<HTMLElement>;
+  buttonRef?: Ref<HTMLButtonElement>;
   onStartRelease?: () => void;
 }
 
@@ -22,6 +33,9 @@ export function ReleasePanel({
   busy = false,
   error = null,
   notice = null,
+  signed = null,
+  panelRef,
+  buttonRef,
   onStartRelease,
 }: ReleasePanelProps) {
   const state = releasePanelState(detail, explain);
@@ -29,13 +43,19 @@ export function ReleasePanel({
   const sameDecision = explain?.decision_id === detail.decision?.decision_id;
   return (
     <aside
+      ref={panelRef}
+      tabIndex={-1}
       className="release-panel"
       data-testid={TEST_IDS.releasePanel}
-      data-state={state.state}
+      data-state={signed ? signed.state : state.state}
       aria-label="Release"
     >
       <h3 className="release-panel-title">Release</h3>
-      {state.keysLink ? (
+      {signed ? (
+        <p className="release-panel-text" role="status">
+          {signed.text}
+        </p>
+      ) : state.keysLink ? (
         <p className="release-panel-text">
           Your key is too new to release yet. See <Link to="/keys">My keys</Link> for when it&apos;s
           ready.
@@ -43,7 +63,7 @@ export function ReleasePanel({
       ) : (
         <p className="release-panel-text">{state.text}</p>
       )}
-      {released ? (
+      {released && !signed ? (
         <p className="release-panel-released">
           {releasedLine(sameDecision ? explain?.summary : null, names)}
         </p>
@@ -54,8 +74,9 @@ export function ReleasePanel({
         </p>
       ) : null}
       <ProblemBanner message={error} />
-      {state.button ? (
+      {state.button && !signed ? (
         <button
+          ref={buttonRef}
           type="button"
           className={state.button.variant === "primary" ? "button button-primary" : "button button-secondary"}
           data-testid={TEST_IDS.releaseStartButton}

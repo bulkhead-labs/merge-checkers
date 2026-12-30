@@ -400,6 +400,49 @@ const EDITOR = "Reload policy";
 const NO_EDITOR = "there are no rules to edit, so the page shows neither people nor keys";
 const SETUP_RETRY = "Setup has no retry for this read; #372 redraws the page";
 
+/** Lines of the key confirmation that come from the request it opened with. */
+const CONFIRMED = [
+  "This covers commit 1111111 only. If the code or the rules change, it is checked again.",
+  "It is recorded as alice.",
+  "Exactly what your key signs",
+];
+
+/** The pull request page's reads; `dialog` is what stands on it from its own request. */
+const prReads = (dialog: string[]): Record<string, ReadFacts> => ({
+  "/prs/acme/app/7": {
+    answer: DETAIL,
+    needs: PR_EMPTY,
+  },
+  "/prs/acme/app/7/content": {
+    answer: CONTENT,
+    needs: [NO_DIFF],
+  },
+  "/prs/acme/app/7/explain": {
+    answer: EXPLAIN,
+    needs: [CAN_RELEASE],
+    // The page waits for this read, then shows everything else without it.
+    stands: [
+      ...PR_EMPTY,
+      NO_DIFF,
+      "Add workflow",
+      "app #7",
+      "held",
+      "Release",
+      "Why it's held",
+      "Author's description",
+      "Author's description (untrusted)",
+      "Diff",
+      "Commit 1111111",
+      "Passing checks",
+      "History",
+      TECHNICAL,
+      ...dialog,
+    ],
+  },
+  "/people": names,
+  "/events": feed,
+});
+
 export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
   home: {
     screen: "Home",
@@ -586,41 +629,32 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
     path: "/prs/acme/app/7",
     screenId: "prDetail",
     cases: [
+      { name: "held", reads: prReads([]) },
       {
-        name: "held",
-        reads: {
-          "/prs/acme/app/7": {
-            answer: DETAIL,
-            needs: PR_EMPTY,
+        name: "release confirmation open",
+        opens: { button: "Review and release", answer: RELEASE_REQUEST },
+        reads: prReads([
+          "Release “Add workflow”?",
+          "You're letting acme/app #7 merge into main.",
+          ...CONFIRMED,
+        ]),
+      },
+      {
+        name: "confirmation, one of two has signed",
+        opens: {
+          button: "Review and release",
+          answer: {
+            ...RELEASE_REQUEST,
+            approvals: [{ person_id: BOB, credential_id: "K", signed_at: "2026-12-28T11:00:00Z", seq: 9 }],
+            quorum: { required_people: 2, approved_people: 1, satisfied: false },
           },
-          "/prs/acme/app/7/content": {
-            answer: CONTENT,
-            needs: [NO_DIFF],
-          },
-          "/prs/acme/app/7/explain": {
-            answer: EXPLAIN,
-            needs: [CAN_RELEASE],
-            // The page waits for this read, then shows everything else without it.
-            stands: [
-              ...PR_EMPTY,
-              NO_DIFF,
-              "Add workflow",
-              "app #7",
-              "held",
-              "Release",
-              "Why it's held",
-              "Author's description",
-              "Author's description (untrusted)",
-              "Diff",
-              "Commit 1111111",
-              "Passing checks",
-              "History",
-              TECHNICAL,
-            ],
-          },
-          "/people": names,
-          "/events": feed,
         },
+        reads: prReads([
+          "Release “Add workflow”?",
+          "You're letting acme/app #7 merge into main.",
+          "1 of 2 people have signed: Unknown person (per_bbbb…)",
+          ...CONFIRMED,
+        ]),
       },
     ],
   },

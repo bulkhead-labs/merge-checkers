@@ -68,6 +68,8 @@ export interface ReleaseSigning {
   /** Exactly what the key signs; only an answer that signs the same replaces it. */
   request: ReleaseRequest | null;
   busy: boolean;
+  /** The key was touched and the signature is on its way; it can't be taken back. */
+  sending: boolean;
   failure: ReleaseSigningFailure | null;
   /** The gate recorded a signature made here. */
   signed: boolean;
@@ -78,9 +80,10 @@ export interface ReleaseSigning {
   /**
    * Takes the request off screen. Late answers about it no longer change
    * anything here. An open key prompt is closed and nothing is sent; a signature
-   * already sent still arrives, and sign() still resolves with its result.
+   * already sent still arrives, and sign() still resolves with its result. Says
+   * which of the two it ended, or null when nobody was signing.
    */
-  reset: () => void;
+  reset: () => "aborted" | "sent" | null;
   sign: () => Promise<SignOutcome>;
 }
 
@@ -99,6 +102,7 @@ export function useReleaseSigning({
 }: UseReleaseSigningOptions): ReleaseSigning {
   const [request, setRequest] = useState<ReleaseRequest | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<ReleaseSigningFailure | null>(null);
   const [signed, setSigned] = useState(false);
   const [changed, setChangedState] = useState(false);
@@ -127,7 +131,7 @@ export function useReleaseSigning({
     setRequest(next);
   }, []);
 
-  const reset = useCallback(() => {
+  const reset = useCallback((): "aborted" | "sent" | null => {
     epochRef.current += 1;
     requestRef.current = null;
     setRequest(null);
@@ -135,16 +139,19 @@ export function useReleaseSigning({
     setFailure(null);
     setSigned(false);
     const attempt = attemptRef.current;
-    if (attempt) {
-      // Don't wait for the prompt or the answer: either may never settle.
-      attemptRef.current = null;
-      if (!attempt.sent) {
-        attempt.controller.abort();
-      }
-      setBusy(false);
-      gate.unlock();
+    if (!attempt) {
+      // The gate stays as it is: the page's own reads use it too.
+      return null;
     }
-    // With no attempt the gate stays as it is: the page's own reads use it too.
+    // Don't wait for the prompt or the answer: either may never settle.
+    attemptRef.current = null;
+    if (!attempt.sent) {
+      attempt.controller.abort();
+    }
+    setBusy(false);
+    setSending(false);
+    gate.unlock();
+    return attempt.sent ? "sent" : "aborted";
   }, [gate, setChanged]);
 
   const show = useCallback(
@@ -304,6 +311,7 @@ export function useReleaseSigning({
         signal: attempt.controller.signal,
         onSending: () => {
           attempt.sent = true;
+          setSending(true);
         },
       });
       if (isCurrent()) {
@@ -342,6 +350,7 @@ export function useReleaseSigning({
       if (isCurrent()) {
         attemptRef.current = null;
         setBusy(false);
+        setSending(false);
         gate.unlock();
       }
     }
@@ -351,6 +360,7 @@ export function useReleaseSigning({
     gate,
     request,
     busy,
+    sending,
     failure,
     signed,
     changed,

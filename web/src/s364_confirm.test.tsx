@@ -1,0 +1,982 @@
+/**
+ * S-364: the key confirmation on the pull request page, through the real App.
+ * The T numbers are the rows of the state table in the #364 plan. The signing
+ * hook alone is in s364_signing_hook.test.tsx; focus, Escape, fit and real keys
+ * are browser tests.
+ */
+import {
+  byTestId,
+  buttonNamed,
+  click,
+  findAll,
+  miniWindow,
+  visibleText,
+} from "./testing/miniDom";
+import { FakeGate, PERSON_ID } from "./testing/gate";
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ExplainHold, PRContent, PRDetail, ReleaseRequest } from "./api/client";
+import { KeyConfirmation } from "./components/KeyConfirmation";
+import { LIVE_UNHEALTHY_MESSAGE } from "./components/LiveStatus";
+import { releaseActionRows, releaseSentence } from "./lib/releasewords";
+import { LIVE_REQUEST_TIMEOUT_MS } from "./lib/useEvents";
+import { TEST_IDS } from "./testids";
+
+const NOW = Date.UTC(2026, 11, 27);
+const BOB = "per_" + "b".repeat(32);
+const DECISION = "d".repeat(64);
+const HEAD = "1".repeat(40);
+const BASE = "2".repeat(40);
+const PR = "/prs/acme/app/7";
+const REQUEST = `/release-requests/rrq_${"a".repeat(32)}`;
+const APPROVE = `${REQUEST}/approve`;
+
+const DETAIL: PRDetail = {
+  owner: "acme",
+  repo: "app",
+  number: 7,
+  snapshot: null,
+  input: { input_hash: "f".repeat(64), readable: true, reasons: [] },
+  current: true,
+  decision: {
+    decision_id: DECISION,
+    repo: "app",
+    number: 7,
+    head_sha: HEAD,
+    base_sha: BASE,
+    base_ref: "main",
+    policy_hash: "p".repeat(64),
+    class: "ordinary",
+    status: "held",
+    complete: true,
+    valid: true,
+    opened_seq: 1,
+    recorded_seq: 2,
+    input_hash: "f".repeat(64),
+    snapshot_seq: 1,
+    passes: false,
+    reasons: [],
+    verdicts: [],
+    settlement: null,
+  },
+  history: [],
+  history_truncated: false,
+};
+const decided = (change: Partial<NonNullable<PRDetail["decision"]>>): PRDetail => ({
+  ...DETAIL,
+  decision: { ...DETAIL.decision!, ...change },
+});
+const PUSHED = decided({ decision_id: "e".repeat(64), head_sha: "9".repeat(40) });
+const RELEASED_PR = decided({ passes: true });
+
+const CONTENT: PRContent = {
+  owner: "acme",
+  repo: "app",
+  number: 7,
+  input_hash: "f".repeat(64),
+  head: HEAD,
+  base: BASE,
+  title: "Edit CI",
+  body: "",
+  title_truncated: false,
+  body_truncated: false,
+  diff: { state: "ok", text: "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-x\n+y\n", truncated: false },
+  runs: [],
+};
+
+const explain = (viewer: string): ExplainHold =>
+  ({ repo: "app", number: 7, decision_id: DECISION, held: true, summary: "Held.", viewer }) as unknown as ExplainHold;
+
+const OPEN: ReleaseRequest = {
+  release_request_id: REQUEST.split("/").pop()!,
+  action: {
+    action: "release",
+    org: "acme",
+    repo: "app",
+    pr: 7,
+    head: HEAD,
+    base: BASE,
+    base_ref: "main",
+    decision: DECISION,
+    policy_hash: "p".repeat(64),
+    nonce: "n".repeat(43),
+    expires: NOW / 1000 + 600,
+  },
+  digest: "A".repeat(43),
+  display: "signed text",
+  approve_url: REQUEST,
+  created_at: "2026-12-26T12:00:00Z",
+  expires_at: new Date(NOW + 600_000).toISOString(),
+  status: "open",
+  approvals: [],
+  quorum: { required_people: 1, approved_people: 0, satisfied: false },
+};
+const signedBy = (person_id: string) => ({
+  person_id,
+  credential_id: "cred",
+  signed_at: "2026-12-26T12:05:00Z",
+  seq: 9,
+});
+const TWO: ReleaseRequest = {
+  ...OPEN,
+  quorum: { required_people: 2, approved_people: 0, satisfied: false },
+};
+const oneOfTwo = (person: string): ReleaseRequest => ({
+  ...TWO,
+  approvals: [signedBy(person)],
+  quorum: { required_people: 2, approved_people: 1, satisfied: false },
+});
+const RELEASED: ReleaseRequest = {
+  ...OPEN,
+  status: "released",
+  approvals: [signedBy(PERSON_ID)],
+  quorum: { required_people: 1, approved_people: 1, satisfied: true },
+};
+const OTHER: ReleaseRequest = { ...OPEN, digest: "Z".repeat(43), display: "another action" };
+
+const CHANGED = "What your key would sign has changed. Close this and start again.";
+const MOVED_ON =
+  "This pull request changed, so this can't be signed any more. Close this and read what changed.";
+const HINT = "Couldn't check for changes. The gate checks again when you sign.";
+const LIVE_OFF =
+  "Live updates are off, so this page may not notice a change. The gate checks again when you sign.";
+const NOTHING_SIGNED =
+  "Nothing was signed. The key prompt was cancelled or timed out. Try again when you're ready.";
+const UNCONFIRMED = "We couldn't confirm that your signature arrived.";
+const SENT = "Your signature was sent. Waiting for the gate's answer.";
+
+let gate: FakeGate;
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: NOW });
+  gate = new FakeGate();
+});
+
+afterEach(async () => {
+  await gate.close();
+  vi.useRealTimers();
+});
+
+const event = (type = "decision.recorded") =>
+  gate.event(type, (ms) => vi.advanceTimersByTimeAsync(ms));
+const advance = (ms: number) => gate.act(() => void vi.advanceTimersByTime(ms));
+const byId = (id: string) => byTestId(gate.page, id);
+const clickId = (id: string) => gate.act(() => click(byId(id)));
+const dialog = () => byId(TEST_IDS.keyConfirmation);
+/** What a person can read in the dialog, one line per block. */
+const said = () => (dialog() ? visibleText(dialog()!, { buttons: false }).split("\n") : []);
+const keyButton = () => byId(TEST_IDS.keyConfirmationConfirm);
+const closeButton = () => byId(TEST_IDS.keyConfirmationClose);
+const panel = () => visibleText(byId(TEST_IDS.releasePanel)!, { buttons: false });
+const panelState = () => byId(TEST_IDS.releasePanel)?.getAttribute("data-state");
+const releaseButton = () => byId(TEST_IDS.releaseStartButton);
+const path = () => (miniWindow.location as unknown as { pathname: string }).pathname;
+const visit = (to: string) =>
+  gate.act(() => {
+    miniWindow.history.pushState({}, "", to);
+    miniWindow.history.go(0);
+  });
+
+async function answerPage(
+  { detail = DETAIL, content = CONTENT, viewer = "can_sign" as string | null } = {},
+): Promise<void> {
+  await gate.request(PR).json(detail);
+  await (viewer
+    ? gate.request(`${PR}/explain`).json(explain(viewer))
+    : gate.request(`${PR}/explain`).problem(500, "internal"));
+  for (const read of gate.waiting(`${PR}/content`)) {
+    await read.json(content);
+  }
+}
+
+async function openPage(answers?: Parameters<typeof answerPage>[0]): Promise<void> {
+  await gate.open(PR);
+  await answerPage(answers);
+}
+
+/** Opens the page and its dialog, as a person does. */
+async function openDialog(
+  request: ReleaseRequest = OPEN,
+  answers?: Parameters<typeof answerPage>[0],
+): Promise<void> {
+  await openPage(answers);
+  await clickId(TEST_IDS.releaseStartButton);
+  await gate.request("/release-requests", "POST").json(request, 201);
+  expect(dialog()?.open).toBe(true);
+}
+
+/** Answers one live reread of the page and the request. */
+async function answerReread(
+  request: ReleaseRequest | null,
+  answers?: Parameters<typeof answerPage>[0],
+): Promise<void> {
+  if (request) {
+    await gate.request(REQUEST).json(request);
+  }
+  await answerPage(answers);
+}
+
+const sign = () => clickId(TEST_IDS.keyConfirmationConfirm);
+const touch = () => gate.prompts.at(-1)!.touchKey();
+async function signAndSend(): Promise<void> {
+  await sign();
+  await touch();
+  expect(gate.waiting(APPROVE, "POST")).toHaveLength(1);
+}
+
+/** The key button is gone or dead, the reason shows, and no click opens a prompt. */
+async function expectBlocked(text: string): Promise<void> {
+  const prompts = gate.prompts.length;
+  expect(said()).toContain(text);
+  const others = [CHANGED, MOVED_ON, HINT, LIVE_OFF].filter((other) => other !== text);
+  expect(said().filter((line) => others.includes(line))).toEqual([]);
+  expect(keyButton()).toBeNull();
+  expect(closeButton()?.textContent).toBe("Close");
+  // What was being signed stays on screen; it is never swapped.
+  expect(byId(TEST_IDS.keyConfirmationDigest)?.textContent).toBe(OPEN.digest);
+  expect(byId(TEST_IDS.keyConfirmationText)?.textContent).toBe(OPEN.display);
+  expect(gate.prompts).toHaveLength(prompts);
+}
+
+describe("S-364-1 Release opens the confirmation on the page", () => {
+  it("stays on the pull request and signs the same bytes as the separate page", async () => {
+    const attempts: unknown[] = [];
+    await openDialog();
+    expect(path()).toBe(PR);
+    await signAndSend();
+    attempts.push([gate.prompts[0]!.digest, gate.request(APPROVE, "POST").body]);
+    await gate.close();
+
+    gate = new FakeGate();
+    await gate.open(REQUEST);
+    await gate.request(REQUEST).json(OPEN);
+    await clickId(TEST_IDS.releaseApproveButton);
+    await touch();
+    attempts.push([gate.prompts[0]!.digest, gate.request(APPROVE, "POST").body]);
+
+    expect(attempts[0]).toEqual([OPEN.digest, { assertion: { signed: OPEN.digest } }]);
+    expect(attempts[1]).toEqual(attempts[0]);
+  });
+
+  it.each(["already_signed", "key_waiting", "not_on_release_list", "worked_on_pr"])(
+    "opens the page to share, not the dialog, for %s",
+    async (viewer) => {
+      await openPage({ viewer });
+      await clickId(TEST_IDS.releaseStartButton);
+      await gate.request("/release-requests", "POST").json(OPEN, 201);
+      expect(path()).toBe(REQUEST);
+      expect(dialog()).toBeNull();
+    },
+  );
+});
+
+describe("S-364-2 the sentence is built from what is signed", () => {
+  const words = ({ lead, pull, branch, commit }: ReturnType<typeof releaseSentence>) =>
+    [lead, pull, branch, commit].join("|");
+
+  it.each([
+    { org: "other" },
+    { repo: "other" },
+    { pr: 8 },
+    { base_ref: "other" },
+    { head: "7".repeat(40) },
+  ])("changes with %o", (change) => {
+    expect(words(releaseSentence({ ...OPEN.action, ...change }, false))).not.toBe(
+      words(releaseSentence(OPEN.action, false)),
+    );
+  });
+
+  it("says what happens, and keeps the exact text one click away", async () => {
+    await openDialog();
+    expect(said()).toEqual([
+      "Release “Edit CI”?",
+      "You're letting acme/app #7 merge into main.",
+      "This covers commit 1111111 only. If the code or the rules change, it is checked again.",
+      "It is recorded as alice.",
+      "Exactly what your key signs",
+    ]);
+    const section = byId(TEST_IDS.keyConfirmationSigns)!;
+    expect(section.hasAttribute("open")).toBe(false);
+    section.setAttribute("open", "");
+    const cells = findAll(section, (el) => el.tagName === "TR").slice(1).map((row) =>
+      row.childNodes.map((cell) => cell.textContent),
+    );
+    expect(cells).toEqual(
+      releaseActionRows(OPEN.action).map((row) => [row.label, row.value + (row.hint ?? "")]),
+    );
+    expect(byId(TEST_IDS.keyConfirmationText)?.textContent).toBe(OPEN.display);
+    expect(byId(TEST_IDS.keyConfirmationDigest)?.textContent).toBe(OPEN.digest);
+    expect(said().join(" ")).toContain("Signing uses a fresh WebAuthn assertion over the digest above");
+  });
+
+  it("doesn't change with the pull request behind it", async () => {
+    await openDialog();
+    const before = said().slice(0, 4);
+    await event();
+    await answerReread(OPEN, { detail: decided({ base_ref: "other", policy_hash: "q".repeat(64) }) });
+    expect(said().slice(0, 4)).toEqual(before);
+  });
+
+  it("says a signature isn't enough when more people must sign after it", async () => {
+    await openDialog(TWO);
+    expect(said()).toContain("You're agreeing to let acme/app #7 merge into main.");
+    expect(said()).toContain("0 of 2 people have signed.");
+    await event();
+    await answerReread(oneOfTwo(BOB));
+    expect(said()).toContain("You're letting acme/app #7 merge into main.");
+  });
+});
+
+describe("S-364-3 nothing is signed once it isn't what the dialog says", () => {
+  it.each([
+    { name: "another digest", next: { ...OPEN, digest: OTHER.digest } },
+    { name: "another text", next: { ...OPEN, display: OTHER.display } },
+    { name: "another action", next: { ...OPEN, action: { ...OPEN.action, nonce: "m".repeat(43) } } },
+  ])("S-364-T6 $name", async ({ next }) => {
+    await openDialog();
+    await event();
+    await answerReread(next);
+    await expectBlocked(CHANGED);
+  });
+
+  it("S-364-T2 the request is superseded, or the page's decision moves on", async () => {
+    const moves: Array<[ReleaseRequest, PRDetail]> = [
+      [{ ...OPEN, status: "superseded" }, DETAIL],
+      [OPEN, PUSHED],
+      [OPEN, { ...DETAIL, current: false }],
+    ];
+    for (const [request, detail] of moves) {
+      await openDialog();
+      await event();
+      await answerReread(request, { detail, viewer: null });
+      await expectBlocked(MOVED_ON);
+      await gate.close();
+      gate = new FakeGate();
+    }
+  });
+
+  it("S-364-T2 a decision that arrived but isn't drawn yet stops the click", async () => {
+    await openDialog();
+    await event();
+    await gate.request(PR).json(PUSHED);
+    await gate.request(`${PR}/explain`).problem(500, "internal");
+    await gate.request(REQUEST).json(OPEN);
+    const button = keyButton()!;
+    await act(async () => {
+      await gate.request(`${PR}/content`).json(CONTENT);
+      // React draws the answer only after this click.
+      expect(keyButton()).toBe(button);
+      click(button);
+    });
+    expect(said()).toContain(MOVED_ON);
+    expect(gate.prompts).toHaveLength(0);
+  });
+
+  it("S-364-T2 the page says it is released before the request was reread", async () => {
+    await openDialog();
+    await event("release.recorded");
+    await gate.request(REQUEST).drop();
+    await answerPage({ detail: RELEASED_PR });
+    await expectBlocked("This is already released. There's nothing left to sign.");
+  });
+
+  it("S-364-T7 the request expires", async () => {
+    await openDialog();
+    await advance(601_000);
+    await answerReread({ ...OPEN, status: "expired" });
+    await expectBlocked("This request expired. Nothing was released. Close this and start again.");
+  });
+
+  it("names one reason, the one that matters most", async () => {
+    await openDialog();
+    await event();
+    await answerReread({ ...OTHER, status: "expired" }, { detail: PUSHED, viewer: null });
+    await expectBlocked(CHANGED);
+  });
+});
+
+describe("S-364-4 closing the key prompt, and a lost answer", () => {
+  it("S-364-T12 says nothing was signed, posts nothing, and lets the person try again", async () => {
+    await openDialog();
+    await sign();
+    await gate.prompts[0]!.cancel();
+    expect(said()).toContain(NOTHING_SIGNED);
+    expect(gate.waiting(APPROVE, "POST")).toHaveLength(0);
+    expect(keyButton()?.textContent).toBe("Release with your key");
+    await sign();
+    expect(gate.prompts).toHaveLength(2);
+    expect(said()).not.toContain(NOTHING_SIGNED);
+  });
+
+  it("S-364-T12 says the result isn't known when the answer is lost", async () => {
+    await openDialog(TWO);
+    await signAndSend();
+    await gate.request(APPROVE, "POST").drop();
+    expect(said()).toContain(UNCONFIRMED);
+    // The gate did get it.
+    await gate.request(REQUEST).json(oneOfTwo(PERSON_ID));
+    expect(said()).toContain(UNCONFIRMED);
+    expect(said()).toContain("You've signed. Waiting for someone else.");
+    expect(keyButton()).toBeNull();
+    expect(gate.text).not.toContain("Nothing was signed");
+    // The page itself wasn't reread, so the dialog doesn't claim it was.
+    expect(gate.text).not.toContain("The latest state is shown.");
+  });
+
+  it.each([
+    { name: "fails", then: () => gate.request(REQUEST).problem(500, "internal") },
+    { name: "never answers", then: () => advance(LIVE_REQUEST_TIMEOUT_MS) },
+  ])("S-364-T12 says so when the reload after it $name", async ({ then }) => {
+    await openDialog();
+    await signAndSend();
+    await gate.request(APPROVE, "POST").drop();
+    await then();
+    const text = `${UNCONFIRMED} We couldn't load the latest state. Close this and use Refresh before you try again.`;
+    expect(said()).toContain(text);
+    // It stays when the reread after it works.
+    await answerReread(OPEN);
+    expect(said()).toContain(text);
+    expect(said()).not.toContain(HINT);
+  });
+
+  it("S-364-T12 gives the reason for a refusal, and never swaps what a reload found", async () => {
+    await openDialog();
+    await signAndSend();
+    await gate.request(APPROVE, "POST").problem(403, "forbidden");
+    await gate.request(`${PR}/explain`).json(explain("worked_on_pr"));
+    expect(said()).toContain(
+      "Nothing was released. You're not allowed to release this. You worked on this pull request, so someone else has to release it.",
+    );
+    await answerReread(OPEN);
+
+    await signAndSend();
+    await gate.request(APPROVE, "POST").problem(409, "invalid_state");
+    await gate.request(REQUEST).json(OTHER);
+    expect(said()).toContain("This release request changed. problem invalid_state");
+    await expectBlocked(CHANGED);
+  });
+
+  it("never gives up on the signature itself", async () => {
+    await openDialog({ ...OPEN, expires_at: "2030-01-01T00:00:00Z" });
+    await signAndSend();
+    await advance(10 * LIVE_REQUEST_TIMEOUT_MS);
+    expect(keyButton()?.textContent).toBe("Sending your signature…");
+    await gate.request(APPROVE, "POST").json(RELEASED);
+    expect(panel()).toContain("Release recorded.");
+  });
+});
+
+describe("S-364-5 warnings about what can't be read show without opening anything", () => {
+  const BIDI = "\u202e";
+  const HIDDEN = "hidden or direction-changing characters.";
+  const withContent = (change: Partial<PRContent>) => ({ content: { ...CONTENT, ...change } });
+  const diff = (state: string, truncated = false) =>
+    withContent({ diff: { ...CONTENT.diff, state, truncated } as PRContent["diff"] });
+  // Each is also on the page behind the dialog, in the same words.
+  const onPage: Array<[string, Parameters<typeof answerPage>[0]]> = [
+    [`The title has ${HIDDEN}`, withContent({ title: `Edit${BIDI} CI` })],
+    ["Title was truncated for display.", withContent({ title_truncated: true })],
+    ["The diff was unavailable when this input was recorded.", diff("unavailable")],
+    ["The diff is binary and is not shown as readable review text.", diff("binary")],
+    ["The diff was too large to record; a person must review the input without it.", diff("too_large")],
+    ["The diff was truncated for display at the gate's 1 MiB cap.", diff("ok", true)],
+    ["This diff is for a different commit, so findings aren't marked on lines.", withContent({ head: "8".repeat(40) })],
+    ["This diff is against a different base, so findings aren't marked on lines.", withContent({ base: "8".repeat(40) })],
+  ];
+
+  it.each(onPage)("%s", async (warning, answers) => {
+    await openDialog(OPEN, answers);
+    expect(byId(TEST_IDS.keyConfirmationSigns)!.hasAttribute("open")).toBe(false);
+    expect(said()).toContain(warning);
+    expect(gate.text.split(warning)).toHaveLength(3);
+    expect(keyButton()).not.toBeNull();
+  });
+
+  it.each([
+    ["repository", { repo: `a${BIDI}pp` }],
+    ["branch", { base_ref: `ma${BIDI}in` }],
+  ])("hidden characters in the %s name", async (name, change) => {
+    const detail = "repo" in change ? { ...DETAIL, ...change } : DETAIL;
+    await openDialog({ ...OPEN, action: { ...OPEN.action, ...change } }, { detail });
+    expect(said()).toContain(`The ${name} name has ${HIDDEN}`);
+  });
+
+  it("S-364-T3 names what the page couldn't load, and shows no stale title", async () => {
+    await openDialog(OPEN, withContent({ input_hash: "0".repeat(64), head: "8".repeat(40) }));
+    expect(said()[0]).toBe("Release app #7?");
+    expect(said()).toContain("The latest title, description and diff aren't loaded on this page.");
+  });
+
+  it("S-364-T3 keeps the title it was opened with", async () => {
+    await openDialog();
+    await event("pr.input");
+    await answerReread(OPEN, {
+      detail: { ...DETAIL, input: { ...DETAIL.input!, input_hash: "0".repeat(64) } },
+      content: { ...CONTENT, input_hash: "0".repeat(64), title: "Another title" },
+    });
+    expect(byId("pr-detail")!.textContent).toContain("Another title");
+    expect(said()[0]).toBe("Release “Edit CI”?");
+    expect(keyButton()).not.toBeNull();
+  });
+
+  it("shows markup in names as text", async () => {
+    const title = '<img src=x onerror="alert(1)">';
+    await openDialog(OPEN, withContent({ title }));
+    expect(said()[0]).toBe(`Release “${title}”?`);
+    expect(findAll(gate.page, (el) => el.tagName === "IMG")).toEqual([]);
+  });
+});
+
+describe("S-364-T1 the session ends", () => {
+  it("on a reread: the dialog goes, the prompt closes, nothing is posted", async () => {
+    await openDialog();
+    await event();
+    await gate.request(PR).problem(401, "unauthenticated");
+    expect(dialog()).toBeNull();
+    expect(byId(TEST_IDS.signInButton)).not.toBeNull();
+  });
+
+  it("on the approve call, also after the dialog was closed", async () => {
+    for (const close of [false, true]) {
+      await openDialog();
+      await signAndSend();
+      if (close) {
+        await clickId(TEST_IDS.keyConfirmationClose);
+      }
+      await gate.request(APPROVE, "POST").problem(401, "unauthenticated");
+      expect(dialog()).toBeNull();
+      expect(byId(TEST_IDS.signInButton)).not.toBeNull();
+      await gate.close();
+      gate = new FakeGate();
+    }
+  });
+});
+
+describe("S-364-T2, T6 and T10 a live reread that fails", () => {
+  const FAILURES = [
+    { name: "500", fail: (at: string) => gate.request(at).problem(500, "internal"), line: HINT },
+    { name: "403", fail: (at: string) => gate.request(at).problem(403, "forbidden"), line: HINT },
+    { name: "no answer", fail: (at: string) => gate.request(at).drop(), line: HINT },
+    {
+      name: "chain_invalid",
+      fail: (at: string) => gate.request(at).problem(500, "chain_invalid"),
+      line: LIVE_UNHEALTHY_MESSAGE,
+    },
+  ];
+  const READS = [
+    { read: "the page", at: PR, other: REQUEST, good: OPEN as unknown },
+    { read: "the request", at: REQUEST, other: PR, good: DETAIL as unknown },
+  ];
+
+  it.each(FAILURES.flatMap((failure) => READS.map((read) => ({ ...failure, ...read }))))(
+    "$name for $read: keeps the dialog, says so, and takes it back once it works",
+    async ({ fail, line, at, other, good }) => {
+      await openDialog();
+      expect(said()).not.toContain(line);
+      await event();
+      await fail(at);
+      if (at === REQUEST) {
+        // Known at once, before the slower read answers.
+        expect(said()).toContain(line);
+      }
+      await gate.request(other).json(good);
+      await gate.request(`${PR}/explain`).json(explain("can_sign"));
+      expect(said()).toContain(line);
+      expect(keyButton()).not.toBeNull();
+      await event();
+      await answerReread(OPEN);
+      expect(said()).not.toContain(line);
+    },
+  );
+
+  it("S-364-T10 says that live updates are off, or that the log is unhealthy", async () => {
+    await openDialog();
+    expect(said()).not.toContain(LIVE_OFF);
+    await gate.feedError("internal");
+    expect(said()).toContain(LIVE_OFF);
+    await gate.close();
+    gate = new FakeGate();
+    await openDialog();
+    await gate.feedError("chain_invalid");
+    expect(said()).toContain(LIVE_UNHEALTHY_MESSAGE);
+  });
+});
+
+it("S-364-T4 opens when the page couldn't check who can release", async () => {
+  await openDialog(OPEN, { viewer: null });
+  expect(panel()).toContain("Couldn't check who can release it. Use Refresh.");
+  await signAndSend();
+});
+
+describe("S-364-T5 creating the request", () => {
+  const start = async () => {
+    await clickId(TEST_IDS.releaseStartButton);
+    return gate.request("/release-requests", "POST");
+  };
+
+  it("asks once for two clicks, and shows no dialog until there is something to sign", async () => {
+    await openPage();
+    await gate.act(() => {
+      const button = releaseButton();
+      click(button);
+      click(button);
+    });
+    expect(gate.waiting("/release-requests", "POST")).toHaveLength(1);
+    expect(releaseButton()?.textContent).toBe("Starting release…");
+    expect(dialog()).toBeNull();
+  });
+
+  it.each([
+    { org: "other" },
+    { repo: "other" },
+    { pr: 8 },
+    { decision: "e".repeat(64) },
+    { head: "9".repeat(40) },
+  ])("doesn't open for a request that isn't for this page: %o", async (change) => {
+    await openPage();
+    await (await start()).json({ ...OPEN, action: { ...OPEN.action, ...change } }, 201);
+    expect(dialog()).toBeNull();
+    expect(panel()).toContain("This pull request changed while the release was starting.");
+    expect(releaseButton()?.textContent).toBe("Review and release");
+  });
+
+  it("doesn't open when the page moved on before the answer", async () => {
+    await openPage();
+    const create = await start();
+    await event();
+    await answerPage({ detail: PUSHED, viewer: null });
+    await create.json(OPEN, 201);
+    expect(dialog()).toBeNull();
+    expect(panel()).toContain("This pull request changed while the release was starting.");
+  });
+
+  it("rereads once after opening when an event came first", async () => {
+    await openPage();
+    const create = await start();
+    await event();
+    await answerPage();
+    await create.json(OPEN, 201);
+    expect(gate.waiting(REQUEST)).toHaveLength(1);
+    await answerReread(OPEN);
+    expect(gate.pending).toHaveLength(0);
+  });
+
+  it("drops the answer when the reader used Refresh meanwhile", async () => {
+    await openPage();
+    const create = await start();
+    await gate.act(() => click(buttonNamed(gate.page, "Refresh")));
+    await answerPage();
+    expect(releaseButton()?.hasAttribute("disabled")).toBe(false);
+    await create.json(OPEN, 201);
+    expect(dialog()).toBeNull();
+    expect(panel()).not.toContain("changed");
+    // Pressing again works.
+    await (await start()).json(OPEN, 201);
+    expect(dialog()).not.toBeNull();
+  });
+});
+
+describe("S-364-T8 and T9 who has signed", () => {
+  it("counts a second person, by name once names have loaded", async () => {
+    gate.holdPeople = true;
+    await openDialog(TWO);
+    await event("release.recorded");
+    await answerReread(oneOfTwo(BOB));
+    expect(said()).toContain("1 of 2 people have signed: Unknown person (per_bbbb…)");
+    const people = { items: [{ person_id: BOB, github_login: "bob", roles: [] }] };
+    await gate.request("/people").json(people);
+    expect(said()).toContain("1 of 2 people have signed: bob");
+    expect(keyButton()).not.toBeNull();
+    // A failed reread keeps the names.
+    await gate.request("/people").problem(500, "internal");
+    expect(said()).toContain("1 of 2 people have signed: bob");
+  });
+
+  it("offers no key once enough people, or this one, have signed", async () => {
+    for (const [request, text] of [
+      [RELEASED, "Release complete: 1 of 1 people approved this exact action."],
+      [oneOfTwo(PERSON_ID), "You've signed. Waiting for someone else."],
+    ] as const) {
+      await openDialog();
+      await event("release.recorded");
+      await answerReread(request);
+      await expectBlocked(text);
+      await gate.close();
+      gate = new FakeGate();
+    }
+  });
+});
+
+describe("S-364-T11 under the key prompt", () => {
+  it("drops the page's and the request's answers in flight, starts none, then rereads once", async () => {
+    await openDialog();
+    await event();
+    const late = [gate.request(PR), gate.request(REQUEST), gate.request(`${PR}/explain`)];
+    await sign();
+    expect(keyButton()?.textContent).toBe("Waiting for your key…");
+    await late[0]!.json(PUSHED);
+    await late[1]!.json(OTHER);
+    await late[2]!.problem(500, "internal");
+    for (const read of gate.waiting(`${PR}/content`)) {
+      await read.json(CONTENT);
+    }
+    expect(said()).not.toContain(MOVED_ON);
+    expect(said()).not.toContain(CHANGED);
+    expect(gate.text).not.toContain("changed while you were reading");
+    await event();
+    await event();
+    expect(gate.pending).toHaveLength(0);
+
+    await gate.prompts[0]!.cancel();
+    expect(gate.waiting(PR)).toHaveLength(1);
+    expect(gate.waiting(REQUEST)).toHaveLength(1);
+  });
+
+  it("opens one prompt and sends one signature for many clicks", async () => {
+    await openDialog();
+    await gate.act(() => {
+      const button = keyButton();
+      click(button);
+      click(button);
+    });
+    await sign();
+    expect(gate.prompts).toHaveLength(1);
+    await touch();
+    await sign();
+    expect(gate.prompts).toHaveLength(1);
+    expect(gate.waiting(APPROVE, "POST")).toHaveLength(1);
+  });
+});
+
+describe("S-364-T13 the panel after signing", () => {
+  it("says what was recorded, without a button, until the page shows the release", async () => {
+    await openDialog();
+    await signAndSend();
+    await gate.request(APPROVE, "POST").json(RELEASED);
+    expect(dialog()).toBeNull();
+    expect(panel()).toBe("Release\nRelease recorded.");
+    expect(panelState()).toBe("recorded");
+    expect(releaseButton()).toBeNull();
+    // A failed reread takes nothing back.
+    await gate.request(PR).problem(500, "internal");
+    await gate.request(`${PR}/explain`).problem(500, "internal");
+    expect(panelState()).toBe("recorded");
+    await event("release.recorded");
+    await answerPage({ detail: RELEASED_PR, viewer: null });
+    expect(panelState()).toBe("released");
+    expect(gate.text).not.toContain("Release recorded.");
+  });
+
+  it.each([
+    { name: "you've signed", answers: { viewer: "already_signed" }, state: "already_signed" },
+    { name: "a new decision", answers: { detail: PUSHED, viewer: null }, state: "unknown" },
+  ])("counts who is missing, until a reread shows $name", async ({ answers, state }) => {
+    await openDialog(TWO);
+    await signAndSend();
+    await gate.request(APPROVE, "POST").json(oneOfTwo(PERSON_ID));
+    expect(panel()).toContain("Approval recorded — waiting for 1 more people.");
+    expect(releaseButton()).toBeNull();
+    await answerPage(answers);
+    expect(gate.text).not.toContain("Approval recorded");
+    expect(panelState()).toBe(state);
+  });
+
+  it("keeps the button when the request ran out as it was signed", async () => {
+    await openDialog(TWO);
+    await signAndSend();
+    await gate.request(APPROVE, "POST").json({ ...oneOfTwo(PERSON_ID), status: "expired" });
+    expect(panel()).toContain("Approval recorded — the request is no longer open.");
+    expect(releaseButton()).not.toBeNull();
+  });
+});
+
+describe("S-364-T14 closing and leaving", () => {
+  const close = () => clickId(TEST_IDS.keyConfirmationClose);
+
+  it("before the prompt: nothing is signed and nothing is said", async () => {
+    await openDialog();
+    expect(closeButton()?.textContent).toBe("Cancel");
+    await close();
+    expect(dialog()).toBeNull();
+    expect(panel()).toBe("Release\nYou can release it.");
+  });
+
+  it.each(["the button", "Escape or the browser"])(
+    "during the prompt, by %s: closes it and sends nothing",
+    async (how) => {
+      gate.ignoreAbort = true;
+      await openDialog();
+      await sign();
+      await (how === "the button" ? close() : gate.act(() => dialog()!.close()));
+      expect(dialog()).toBeNull();
+      expect(gate.prompts[0]!.aborted).toBe(true);
+      expect(panel()).toContain("Nothing was signed.");
+      expect(releaseButton()).not.toBeNull();
+      // Touched just as it was cancelled.
+      await touch();
+      expect(gate.waiting(APPROVE, "POST")).toHaveLength(0);
+      expect(panel()).toContain("Nothing was signed.");
+      // It goes with the next attempt.
+      await answerPage();
+      await clickId(TEST_IDS.releaseStartButton);
+      expect(panel()).not.toContain("Nothing was signed.");
+    },
+  );
+
+  describe("after the signature was sent", () => {
+    const closeSent = async (request = OPEN) => {
+      await openDialog(request);
+      await signAndSend();
+      expect(closeButton()?.textContent).toBe("Close");
+      await close();
+      expect(dialog()).toBeNull();
+      expect(panel()).toBe(`Release\n${SENT}`);
+      expect(releaseButton()).toBeNull();
+      // The page updates again at once.
+      await answerPage();
+      expect(panel()).toBe(`Release\n${SENT}`);
+    };
+
+    it.each([
+      {
+        name: "recorded",
+        answer: () => gate.request(APPROVE, "POST").json(RELEASED),
+        text: "Release recorded.",
+        button: false,
+      },
+      {
+        name: "lost",
+        answer: () => gate.request(APPROVE, "POST").drop(),
+        text: UNCONFIRMED,
+        button: true,
+      },
+      {
+        name: "refused",
+        answer: () => gate.request(APPROVE, "POST").problem(403, "forbidden"),
+        text: "Nothing was released. You're not allowed to release this.",
+        button: true,
+      },
+      {
+        name: "too late",
+        answer: () => gate.request(APPROVE, "POST").problem(409, "conflict"),
+        text: "This release request changed. problem conflict",
+        button: true,
+      },
+    ])("the panel says the answer: $name", async ({ answer, text, button }) => {
+      await closeSent();
+      await answer();
+      expect(panel()).toContain(text);
+      expect(panel()).not.toContain(SENT);
+      expect(gate.text).not.toContain("Nothing was signed");
+      expect(releaseButton() !== null).toBe(button);
+      expect(dialog()).toBeNull();
+      // And the page rereads.
+      expect(gate.waiting(PR)).toHaveLength(1);
+    });
+
+    it("lets a reread that shows the release speak instead", async () => {
+      await closeSent();
+      await event("release.recorded");
+      await answerPage({ detail: RELEASED_PR, viewer: null });
+      expect(panelState()).toBe("released");
+      await gate.request(APPROVE, "POST").drop();
+      expect(panelState()).toBe("released");
+      expect(gate.text).not.toContain(UNCONFIRMED);
+    });
+
+    it("keeps waiting through a Refresh, and says nothing about a newer decision", async () => {
+      await closeSent();
+      await gate.act(() => click(buttonNamed(gate.page, "Refresh")));
+      await answerPage();
+      expect(panel()).toBe(`Release\n${SENT}`);
+      await event();
+      await answerPage({ detail: PUSHED, viewer: null });
+      expect(panelState()).toBe("unknown");
+      await gate.request(APPROVE, "POST").json(oneOfTwo(PERSON_ID));
+      expect(gate.text).not.toContain("recorded —");
+      expect(releaseButton()).not.toBeNull();
+    });
+
+    it("changes nothing on the next page", async () => {
+      await closeSent();
+      await visit("/prs/acme/app/8");
+      const before = gate.pending.length;
+      await gate.request(APPROVE, "POST").json(RELEASED);
+      expect(gate.text).not.toContain("Release recorded.");
+      expect(gate.pending).toHaveLength(before - 1);
+      expect(gate.waiting(PR)).toHaveLength(0);
+    });
+  });
+
+  it("leaving during the prompt closes it and sends nothing", async () => {
+    gate.ignoreAbort = true;
+    await openDialog();
+    await sign();
+    await visit("/prs/acme/app/8");
+    expect(gate.prompts[0]!.aborted).toBe(true);
+    await touch();
+    expect(gate.waiting(APPROVE, "POST")).toHaveLength(0);
+  });
+
+  it("an explicit Refresh ends it and never reads under the lock", async () => {
+    await openDialog();
+    await sign();
+    // A person can't reach it behind the dialog.
+    await gate.act(() => click(buttonNamed(gate.page, "Refresh")));
+    expect(dialog()).toBeNull();
+    expect(gate.prompts[0]!.aborted).toBe(true);
+    expect(gate.waiting(PR)).toHaveLength(1);
+    await answerPage();
+    expect(panel()).toBe("Release\nYou can release it.");
+    expect(gate.pending).toHaveLength(0);
+  });
+
+  it("carries nothing into the next request", async () => {
+    await openDialog();
+    await sign();
+    await gate.prompts[0]!.cancel();
+    await answerReread(OTHER);
+    expect(said()).toContain(NOTHING_SIGNED);
+    expect(said()).toContain(CHANGED);
+    await close();
+    await clickId(TEST_IDS.releaseStartButton);
+    await gate.request("/release-requests", "POST").json(OTHER, 201);
+    expect(said()).not.toContain(NOTHING_SIGNED);
+    expect(said()).not.toContain(CHANGED);
+    expect(byId(TEST_IDS.keyConfirmationDigest)?.textContent).toBe(OTHER.digest);
+    await sign();
+    expect(gate.prompts.at(-1)!.digest).toBe(OTHER.digest);
+  });
+});
+
+it("the shared confirmation takes several warnings and its own content, all in view", async () => {
+  const items = Array.from({ length: 10 }, (_, index) => `Denied by person ${index}`);
+  await gate.mount(() => (
+    <KeyConfirmation
+      title="Sure?"
+      sentence="Something happens."
+      warnings={[
+        { id: "a", tone: "bad", content: "First warning" },
+        { id: "b", tone: "warning", content: "Second warning" },
+      ]}
+      signs={{ rows: [], text: "signed text", digest: "digest" }}
+      phase="ready"
+      actionLabel="Do it"
+      onConfirm={() => undefined}
+      onClose={() => undefined}
+    >
+      <ul>
+        {items.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+    </KeyConfirmation>
+  ));
+  const shown = said();
+  const closed = shown.indexOf("Exactly what your key signs");
+  for (const line of ["First warning", "Second warning", ...items]) {
+    expect(shown.indexOf(line), line).toBeGreaterThan(0);
+    expect(shown.indexOf(line), line).toBeLessThan(closed);
+  }
+  expect(shown).not.toContain("signed text");
+});
