@@ -41,10 +41,23 @@ func ExpiresAt(p engine.Policy, at time.Time) int64 {
 // Display renders the defensive confirmation text for action. Every string
 // value is quoted with strconv.Quote so hostile repository names or other
 // untrusted text cannot inject lines or control characters; expires is
-// rendered as RFC3339 UTC.
+// rendered as RFC3339 UTC. A release that overrules denies says how many and
+// names each one by its id, which is the hash of the signed deny, its reason
+// included; the reason itself is not in this text.
 func Display(action engine.ReleaseAction) string {
 	var b strings.Builder
-	b.WriteString("Release held decision for one commit only.\n")
+	var overrules []string
+	if action.Overrules != "" {
+		overrules = strings.Split(action.Overrules, ",")
+		denies := "denies"
+		if len(overrules) == 1 {
+			denies = "deny"
+		}
+		b.WriteString("Release denied decision for one commit only.\n")
+		fmt.Fprintf(&b, "This overrules %d %s.\n", len(overrules), denies)
+	} else {
+		b.WriteString("Release held decision for one commit only.\n")
+	}
 	b.WriteString("A new push, moved base or new policy holds again and needs a new release.\n")
 	b.WriteString("\n")
 	fmt.Fprintf(&b, "action: %s\n", strconv.Quote(action.Action))
@@ -60,5 +73,8 @@ func Display(action engine.ReleaseAction) string {
 	fmt.Fprintf(&b, "policy_hash: %s\n", strconv.Quote(action.PolicyHash))
 	fmt.Fprintf(&b, "nonce: %s\n", strconv.Quote(action.Nonce))
 	fmt.Fprintf(&b, "expires: %s\n", time.Unix(action.Expires, 0).UTC().Format(time.RFC3339))
+	for _, id := range overrules {
+		fmt.Fprintf(&b, "overrules: %s\n", strconv.Quote(id))
+	}
 	return b.String()
 }

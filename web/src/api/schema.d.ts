@@ -590,10 +590,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Create or fetch a release request for a held decision
+         * Create or fetch a release request for a held or denied decision
          * @description Creates a pending release request for a decision (or returns the
          *     existing one) with the exact action, digest, display text and
-         *     approve_url. Only approving the request with a fresh WebAuthn
+         *     approve_url. The action lists every deny on the commit, and an
+         *     existing request that misses one is replaced. Only approving the request with a fresh WebAuthn
          *     assertion releases. A bearer token can start a request but never
          *     approve it.
          */
@@ -853,6 +854,63 @@ export interface components {
             /** @enum {string} */
             kind: "pass" | "deny" | "grey" | "error";
         };
+        /**
+         * @description What people's denies do to a commit. `none`: nobody denied it.
+         *     `below`: fewer people denied it than the policy needs, so it isn't
+         *     stopped. `stops`: denied; only a release that overrules every deny
+         *     passes it. `overruled`: a counted release overrules the denies. A
+         *     decision keeps its `status`, so it can be `approved` and `stops`.
+         * @enum {string}
+         */
+        DenyState: "none" | "below" | "stops" | "overruled";
+        /**
+         * @description The verified denies on a commit, from every PR that has pointed at it,
+         *     read from the event log now. One that can't be verified fails the
+         *     whole read with `chain_invalid`; it is never left out.
+         */
+        DenyView: {
+            state: components["schemas"]["DenyState"];
+            /**
+             * @description How many people must deny to stop this commit: the lowest number
+             *     required since the first of these denies. 0 when there are none.
+             */
+            needed: number;
+            /** @description How many different people denied. */
+            people: number;
+            /** @description Oldest first. */
+            items: components["schemas"]["DenyItem"][];
+        };
+        DenyItem: {
+            deny_id: string;
+            /**
+             * Format: int64
+             * @description The PR it was made on, which may be another one on the same commit.
+             */
+            pr: number;
+            person_id: string;
+            /**
+             * @description Untrusted text written by the person who denied. Render it as text
+             *     only, never as HTML, Markdown or instructions.
+             */
+            reason: string;
+            /** Format: date-time */
+            at: string;
+            /** @description Whether a counted release lists this deny. */
+            overruled: boolean;
+        };
+        OverruledDeny: {
+            deny_id: string;
+            /** Format: int64 */
+            pr: number;
+            person_id: string;
+            /**
+             * @description Untrusted text written by the person who denied. Render it as text
+             *     only, never as HTML, Markdown or instructions.
+             */
+            reason: string;
+            /** Format: date-time */
+            at: string;
+        };
         DecisionSummary: {
             decision_id: string;
             head_sha: string;
@@ -870,6 +928,7 @@ export interface components {
             /** Format: int64 */
             recorded_seq: number | null;
             verdicts: components["schemas"]["VerdictSummary"][];
+            deny_state: components["schemas"]["DenyState"];
         };
         PRSummary: {
             owner: string;
@@ -886,8 +945,11 @@ export interface components {
             title: string | null;
             /**
              * @description Whether the latest decision passes, from its verified
-             *     decision.recorded fact; null while deciding. A held or pending
-             *     decision with `passes: true` was released by a person.
+             *     decision.recorded fact; null while deciding. Read
+             *     `decision.deny_state` first: the record follows a deny a moment
+             *     later, so `passes` can still be true while `deny_state` is
+             *     `stops`. Otherwise a held or pending decision with
+             *     `passes: true` was released by a person.
              */
             passes: boolean | null;
             decision: components["schemas"]["DecisionSummary"];
@@ -973,10 +1035,15 @@ export interface components {
             input_hash: string;
             /** Format: int64 */
             snapshot_seq: number;
+            /**
+             * @description What decision.recorded says. Read `denies.state` first: the
+             *     record follows a deny a moment later.
+             */
             passes: boolean | null;
             reasons: components["schemas"]["Reason"][] | null;
             verdicts: components["schemas"]["DecisionVerdict"][];
             settlement: components["schemas"]["Settlement"] | null;
+            denies: components["schemas"]["DenyView"];
         };
         PRDetail: {
             owner: string;
@@ -989,6 +1056,11 @@ export interface components {
             decision: components["schemas"]["Decision"] | null;
             history: components["schemas"]["DecisionSummary"][];
             history_truncated: boolean;
+            /**
+             * @description The denies on the latest snapshot's commit, present even when the
+             *     PR has no decision, for example a second PR on a denied commit.
+             */
+            denies: components["schemas"]["DenyView"];
         };
         /** @description One policy check's effective verdict and weight for the decision. */
         ExplainHoldReason: {
@@ -1039,6 +1111,7 @@ export interface components {
             pending_checks: string[];
             requires_person: boolean;
             release: components["schemas"]["ExplainHoldRelease"];
+            denies: components["schemas"]["DenyView"];
             viewer?: components["schemas"]["ExplainHoldViewer"];
             summary: string;
             /** @description Present only when detail=true; decoded path-rule findings from the latest decision's check runs. */
@@ -1385,6 +1458,12 @@ export interface components {
             nonce: string;
             /** Format: int64 */
             expires: number;
+            /**
+             * @description The ids of the denies this release overrules, sorted and joined
+             *     by `,`. Empty when there are none, and then not part of what is
+             *     signed.
+             */
+            overrules: string;
         };
         /** @description A two-phase release request; approving with a fresh assertion records a release. */
         ReleaseRequest: {
@@ -1400,10 +1479,17 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             expires_at: string;
-            /** @enum {string} */
+            /**
+             * @description `superseded` means a new commit, base or policy replaced the
+             *     decision, or a deny came that the request doesn't list. It can't
+             *     be signed any more.
+             * @enum {string}
+             */
             status: "open" | "released" | "expired" | "superseded";
             approvals: components["schemas"]["Approval"][];
             quorum: components["schemas"]["QuorumState"];
+            /** @description The denies in `action.overrules`, oldest first. */
+            overrules: components["schemas"]["OverruledDeny"][];
         };
         /** @description One check entry in engine.Policy. */
         PolicyCheck: {
@@ -1856,8 +1942,11 @@ export interface operations {
                 /**
                  * @description Filter by gate state (`deciding` while no outcome is recorded).
                  *     `held` and `pending` include PRs that were released.
-                 *     `needs_release` is every held or pending PR that has not been
-                 *     released yet (recorded `passes` is false).
+                 *     `needs_release` is every PR whose recorded decision doesn't pass
+                 *     and is not `deciding`, denied ones included: a PR can be
+                 *     `approved` by its checks and still be denied by a person. It
+                 *     follows the record, which is written a moment after a deny;
+                 *     `deny_state` shows the deny at once.
                  */
                 status?: "deciding" | "held" | "pending" | "approved" | "needs_release";
             };

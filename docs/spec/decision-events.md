@@ -44,6 +44,11 @@ on any mismatch (never skips a row):
 5. the payload has exactly the fields below, decoded with
    `DisallowUnknownFields` and no trailing data.
 
+One read is looser: to find the last thing written about a check, the signer
+takes only the type and decision id of a `signer.posting` row
+(`facts.LastPostOnCommit`). Such a row only makes the signer judge that decision
+again, so a damaged one can't lead to a success.
+
 A settle does not walk the whole chain; `mc audit verify` walks and checks the
 chain and head. In v0.1 the signer is a key and process boundary, not yet a
 boundary against a database writer.

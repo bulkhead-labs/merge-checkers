@@ -14,10 +14,10 @@ import (
 )
 
 // buildDecision assembles the full Decision body from the decisions
-// projection and verified facts: decision.recorded for passes/reasons and the
-// latest signer.settled for settlement. A fact that fails verification is
-// ErrChainInvalid, never a partial body.
-func (s *Service) buildDecision(ctx context.Context, tx pgx.Tx, q *queries.Queries, org string, row queries.Decision) (apigen.Decision, error) {
+// projection and verified facts: decision.recorded for passes/reasons, the
+// latest signer.settled for settlement and the denies now on its commit. A fact
+// that fails verification is ErrChainInvalid, never a partial body.
+func (s *Service) buildDecision(ctx context.Context, tx pgx.Tx, q *queries.Queries, views *denyViews, org string, row queries.Decision) (apigen.Decision, error) {
 	summaryStatus, status, err := outcomeStatus(rowOutcome(row))
 	if err != nil {
 		return apigen.Decision{}, err
@@ -107,6 +107,11 @@ func (s *Service) buildDecision(ctx context.Context, tx pgx.Tx, q *queries.Queri
 		return apigen.Decision{}, err
 	}
 
+	denies, _, err := views.decision(ctx, row)
+	if err != nil {
+		return apigen.Decision{}, err
+	}
+
 	return apigen.Decision{
 		DecisionId:  row.DecisionID,
 		Repo:        row.Repo,
@@ -127,6 +132,7 @@ func (s *Service) buildDecision(ctx context.Context, tx pgx.Tx, q *queries.Queri
 		Reasons:     reasons,
 		Verdicts:    verdicts,
 		Settlement:  settlement,
+		Denies:      denies,
 	}, nil
 }
 
@@ -156,5 +162,9 @@ func (s *Service) GetDecision(ctx context.Context, p Principal, decisionID strin
 		}
 		return apigen.Decision{}, fmt.Errorf("api: get decision: %w", err)
 	}
-	return s.buildDecision(ctx, tx, q, p.Org, row)
+	views, err := newDenyViews(ctx, tx, p.Org, s.now())
+	if err != nil {
+		return apigen.Decision{}, err
+	}
+	return s.buildDecision(ctx, tx, q, views, p.Org, row)
 }

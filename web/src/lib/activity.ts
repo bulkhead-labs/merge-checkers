@@ -301,7 +301,7 @@ function credentialOwnedEvent(
 
 /**
  * The sentence for one of the shared (Overview) event types, or null for any
- * other type. Audit calls this for its shared rows and adds the other 17.
+ * other type. Audit calls this for its shared rows and adds the other 19.
  */
 export function sharedEventSentence(
   event: EventRecord,

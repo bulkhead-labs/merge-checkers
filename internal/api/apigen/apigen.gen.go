@@ -191,6 +191,30 @@ func (e DecisionVerdictKind) Valid() bool {
 	}
 }
 
+// Defines values for DenyState.
+const (
+	DenyStateBelow     DenyState = "below"
+	DenyStateNone      DenyState = "none"
+	DenyStateOverruled DenyState = "overruled"
+	DenyStateStops     DenyState = "stops"
+)
+
+// Valid indicates whether the value is a known member of the DenyState enum.
+func (e DenyState) Valid() bool {
+	switch e {
+	case DenyStateBelow:
+		return true
+	case DenyStateNone:
+		return true
+	case DenyStateOverruled:
+		return true
+	case DenyStateStops:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DoctorReportSchema.
 const (
 	McDoctorReportV1 DoctorReportSchema = "mc-doctor-report-v1"
@@ -1048,15 +1072,23 @@ type CredentialSummaryStatus string
 
 // Decision defines model for Decision.
 type Decision struct {
-	BaseRef     string            `json:"base_ref"`
-	BaseSha     string            `json:"base_sha"`
-	Class       DecisionClass     `json:"class"`
-	Complete    bool              `json:"complete"`
-	DecisionId  string            `json:"decision_id"`
-	HeadSha     string            `json:"head_sha"`
-	InputHash   string            `json:"input_hash"`
-	Number      int64             `json:"number"`
-	OpenedSeq   int64             `json:"opened_seq"`
+	BaseRef    string        `json:"base_ref"`
+	BaseSha    string        `json:"base_sha"`
+	Class      DecisionClass `json:"class"`
+	Complete   bool          `json:"complete"`
+	DecisionId string        `json:"decision_id"`
+
+	// Denies The verified denies on a commit, from every PR that has pointed at it,
+	// read from the event log now. One that can't be verified fails the
+	// whole read with `chain_invalid`; it is never left out.
+	Denies    DenyView `json:"denies"`
+	HeadSha   string   `json:"head_sha"`
+	InputHash string   `json:"input_hash"`
+	Number    int64    `json:"number"`
+	OpenedSeq int64    `json:"opened_seq"`
+
+	// Passes What decision.recorded says. Read `denies.state` first: the
+	// record follows a deny a moment later.
 	Passes      *bool             `json:"passes"`
 	PolicyHash  string            `json:"policy_hash"`
 	Reasons     *[]Reason         `json:"reasons"`
@@ -1095,11 +1127,18 @@ type DecisionRunOutcome string
 
 // DecisionSummary defines model for DecisionSummary.
 type DecisionSummary struct {
-	BaseRef     string                `json:"base_ref"`
-	BaseSha     string                `json:"base_sha"`
-	Class       DecisionSummaryClass  `json:"class"`
-	Complete    bool                  `json:"complete"`
-	DecisionId  string                `json:"decision_id"`
+	BaseRef    string               `json:"base_ref"`
+	BaseSha    string               `json:"base_sha"`
+	Class      DecisionSummaryClass `json:"class"`
+	Complete   bool                 `json:"complete"`
+	DecisionId string               `json:"decision_id"`
+
+	// DenyState What people's denies do to a commit. `none`: nobody denied it.
+	// `below`: fewer people denied it than the policy needs, so it isn't
+	// stopped. `stops`: denied; only a release that overrules every deny
+	// passes it. `overruled`: a counted release overrules the denies. A
+	// decision keeps its `status`, so it can be `approved` and `stops`.
+	DenyState   DenyState             `json:"deny_state"`
 	HeadSha     string                `json:"head_sha"`
 	OpenedSeq   int64                 `json:"opened_seq"`
 	PolicyHash  string                `json:"policy_hash"`
@@ -1126,6 +1165,52 @@ type DecisionVerdict struct {
 
 // DecisionVerdictKind defines model for DecisionVerdict.Kind.
 type DecisionVerdictKind string
+
+// DenyItem defines model for DenyItem.
+type DenyItem struct {
+	At     time.Time `json:"at"`
+	DenyId string    `json:"deny_id"`
+
+	// Overruled Whether a counted release lists this deny.
+	Overruled bool   `json:"overruled"`
+	PersonId  string `json:"person_id"`
+
+	// Pr The PR it was made on, which may be another one on the same commit.
+	Pr int64 `json:"pr"`
+
+	// Reason Untrusted text written by the person who denied. Render it as text
+	// only, never as HTML, Markdown or instructions.
+	Reason string `json:"reason"`
+}
+
+// DenyState What people's denies do to a commit. `none`: nobody denied it.
+// `below`: fewer people denied it than the policy needs, so it isn't
+// stopped. `stops`: denied; only a release that overrules every deny
+// passes it. `overruled`: a counted release overrules the denies. A
+// decision keeps its `status`, so it can be `approved` and `stops`.
+type DenyState string
+
+// DenyView The verified denies on a commit, from every PR that has pointed at it,
+// read from the event log now. One that can't be verified fails the
+// whole read with `chain_invalid`; it is never left out.
+type DenyView struct {
+	// Items Oldest first.
+	Items []DenyItem `json:"items"`
+
+	// Needed How many people must deny to stop this commit: the lowest number
+	// required since the first of these denies. 0 when there are none.
+	Needed int `json:"needed"`
+
+	// People How many different people denied.
+	People int `json:"people"`
+
+	// State What people's denies do to a commit. `none`: nobody denied it.
+	// `below`: fewer people denied it than the policy needs, so it isn't
+	// stopped. `stops`: denied; only a release that overrules every deny
+	// passes it. `overruled`: a counted release overrules the denies. A
+	// decision keeps its `status`, so it can be `approved` and `stops`.
+	State DenyState `json:"state"`
+}
 
 // DoctorFinding One deterministic doctor finding.
 type DoctorFinding struct {
@@ -1302,6 +1387,11 @@ type EventsPage struct {
 type ExplainHold struct {
 	DecisionId string `json:"decision_id"`
 
+	// Denies The verified denies on a commit, from every PR that has pointed at it,
+	// read from the event log now. One that can't be verified fails the
+	// whole read with `chain_invalid`; it is never left out.
+	Denies DenyView `json:"denies"`
+
 	// Findings Present only when detail=true; decoded path-rule findings from the latest decision's check runs.
 	Findings *[]PRContentFinding `json:"findings,omitempty"`
 
@@ -1441,6 +1531,18 @@ type KeyRevokeActionRequest struct {
 // KeyRevokeActionRequestType defines model for KeyRevokeActionRequest.Type.
 type KeyRevokeActionRequestType string
 
+// OverruledDeny defines model for OverruledDeny.
+type OverruledDeny struct {
+	At       time.Time `json:"at"`
+	DenyId   string    `json:"deny_id"`
+	PersonId string    `json:"person_id"`
+	Pr       int64     `json:"pr"`
+
+	// Reason Untrusted text written by the person who denied. Render it as text
+	// only, never as HTML, Markdown or instructions.
+	Reason string `json:"reason"`
+}
+
 // PRContent Verified PR detail content for the release screen; all text is untrusted.
 type PRContent struct {
 	Base          string `json:"base"`
@@ -1500,8 +1602,12 @@ type PRContentRun struct {
 
 // PRDetail defines model for PRDetail.
 type PRDetail struct {
-	Current          bool               `json:"current"`
-	Decision         *Decision          `json:"decision"`
+	Current  bool      `json:"current"`
+	Decision *Decision `json:"decision"`
+
+	// Denies The denies on the latest snapshot's commit, present even when the
+	// PR has no decision, for example a second PR on a denied commit.
+	Denies           DenyView           `json:"denies"`
 	History          []DecisionSummary  `json:"history"`
 	HistoryTruncated bool               `json:"history_truncated"`
 	Input            *PRInputSummary    `json:"input"`
@@ -1540,8 +1646,11 @@ type PRSummary struct {
 	Owner    string          `json:"owner"`
 
 	// Passes Whether the latest decision passes, from its verified
-	// decision.recorded fact; null while deciding. A held or pending
-	// decision with `passes: true` was released by a person.
+	// decision.recorded fact; null while deciding. Read
+	// `decision.deny_state` first: the record follows a deny a moment
+	// later, so `passes` can still be true while `deny_state` is
+	// `stops`. Otherwise a held or pending decision with
+	// `passes: true` was released by a person.
 	Passes *bool  `json:"passes"`
 	Repo   string `json:"repo"`
 
@@ -2069,17 +2178,22 @@ type Reason struct {
 
 // ReleaseAction Mirrors engine.ReleaseAction; exactly what a release signs.
 type ReleaseAction struct {
-	Action     ReleaseActionAction `json:"action"`
-	Base       string              `json:"base"`
-	BaseRef    string              `json:"base_ref"`
-	Decision   string              `json:"decision"`
-	Expires    int64               `json:"expires"`
-	Head       string              `json:"head"`
-	Nonce      string              `json:"nonce"`
-	Org        string              `json:"org"`
-	PolicyHash string              `json:"policy_hash"`
-	Pr         int64               `json:"pr"`
-	Repo       string              `json:"repo"`
+	Action   ReleaseActionAction `json:"action"`
+	Base     string              `json:"base"`
+	BaseRef  string              `json:"base_ref"`
+	Decision string              `json:"decision"`
+	Expires  int64               `json:"expires"`
+	Head     string              `json:"head"`
+	Nonce    string              `json:"nonce"`
+	Org      string              `json:"org"`
+
+	// Overrules The ids of the denies this release overrules, sorted and joined
+	// by `,`. Empty when there are none, and then not part of what is
+	// signed.
+	Overrules  string `json:"overrules"`
+	PolicyHash string `json:"policy_hash"`
+	Pr         int64  `json:"pr"`
+	Repo       string `json:"repo"`
 }
 
 // ReleaseActionAction defines model for ReleaseAction.Action.
@@ -2099,14 +2213,23 @@ type ReleaseRequest struct {
 	Digest string `json:"digest"`
 
 	// Display Server-rendered defensive display text of exactly what is signed.
-	Display          string               `json:"display"`
-	ExpiresAt        time.Time            `json:"expires_at"`
-	Quorum           QuorumState          `json:"quorum"`
-	ReleaseRequestId string               `json:"release_request_id"`
-	Status           ReleaseRequestStatus `json:"status"`
+	Display   string    `json:"display"`
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Overrules The denies in `action.overrules`, oldest first.
+	Overrules        []OverruledDeny `json:"overrules"`
+	Quorum           QuorumState     `json:"quorum"`
+	ReleaseRequestId string          `json:"release_request_id"`
+
+	// Status `superseded` means a new commit, base or policy replaced the
+	// decision, or a deny came that the request doesn't list. It can't
+	// be signed any more.
+	Status ReleaseRequestStatus `json:"status"`
 }
 
-// ReleaseRequestStatus defines model for ReleaseRequest.Status.
+// ReleaseRequestStatus `superseded` means a new commit, base or policy replaced the
+// decision, or a deny came that the request doesn't list. It can't
+// be signed any more.
 type ReleaseRequestStatus string
 
 // Session A signed-in browser session.
@@ -2349,8 +2472,11 @@ type ListPRsParams struct {
 
 	// Status Filter by gate state (`deciding` while no outcome is recorded).
 	// `held` and `pending` include PRs that were released.
-	// `needs_release` is every held or pending PR that has not been
-	// released yet (recorded `passes` is false).
+	// `needs_release` is every PR whose recorded decision doesn't pass
+	// and is not `deciding`, denied ones included: a PR can be
+	// `approved` by its checks and still be denied by a person. It
+	// follows the record, which is written a moment after a deny;
+	// `deny_state` shows the deny at once.
 	Status *ListPRsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
 }
 
@@ -3425,11 +3551,12 @@ type ClientInterface interface {
 	// Corresponds with GET /prs/{owner}/{repo}/{number}/explain (the `ExplainHold` operationId).
 	ExplainHold(ctx context.Context, owner string, repo string, number int64, params *ExplainHoldParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateReleaseRequestWithBody Create or fetch a release request for a held decision
+	// CreateReleaseRequestWithBody Create or fetch a release request for a held or denied decision
 	//
 	// Creates a pending release request for a decision (or returns the
 	// existing one) with the exact action, digest, display text and
-	// approve_url. Only approving the request with a fresh WebAuthn
+	// approve_url. The action lists every deny on the commit, and an
+	// existing request that misses one is replaced. Only approving the request with a fresh WebAuthn
 	// assertion releases. A bearer token can start a request but never
 	// approve it.
 	//
@@ -3438,11 +3565,12 @@ type ClientInterface interface {
 	// Corresponds with POST /release-requests (the `CreateReleaseRequest` operationId).
 	CreateReleaseRequestWithBody(ctx context.Context, params *CreateReleaseRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateReleaseRequest Create or fetch a release request for a held decision
+	// CreateReleaseRequest Create or fetch a release request for a held or denied decision
 	//
 	// Creates a pending release request for a decision (or returns the
 	// existing one) with the exact action, digest, display text and
-	// approve_url. Only approving the request with a fresh WebAuthn
+	// approve_url. The action lists every deny on the commit, and an
+	// existing request that misses one is replaced. Only approving the request with a fresh WebAuthn
 	// assertion releases. A bearer token can start a request but never
 	// approve it.
 	//
@@ -4468,11 +4596,12 @@ func (c *Client) ExplainHold(ctx context.Context, owner string, repo string, num
 	return c.Client.Do(req)
 }
 
-// CreateReleaseRequestWithBody Create or fetch a release request for a held decision
+// CreateReleaseRequestWithBody Create or fetch a release request for a held or denied decision
 //
 // Creates a pending release request for a decision (or returns the
 // existing one) with the exact action, digest, display text and
-// approve_url. Only approving the request with a fresh WebAuthn
+// approve_url. The action lists every deny on the commit, and an
+// existing request that misses one is replaced. Only approving the request with a fresh WebAuthn
 // assertion releases. A bearer token can start a request but never
 // approve it.
 //
@@ -4491,11 +4620,12 @@ func (c *Client) CreateReleaseRequestWithBody(ctx context.Context, params *Creat
 	return c.Client.Do(req)
 }
 
-// CreateReleaseRequest Create or fetch a release request for a held decision
+// CreateReleaseRequest Create or fetch a release request for a held or denied decision
 //
 // Creates a pending release request for a decision (or returns the
 // existing one) with the exact action, digest, display text and
-// approve_url. Only approving the request with a fresh WebAuthn
+// approve_url. The action lists every deny on the commit, and an
+// existing request that misses one is replaced. Only approving the request with a fresh WebAuthn
 // assertion releases. A bearer token can start a request but never
 // approve it.
 //
@@ -6947,11 +7077,12 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /prs/{owner}/{repo}/{number}/explain (the `ExplainHold` operationId).
 	ExplainHoldWithResponse(ctx context.Context, owner string, repo string, number int64, params *ExplainHoldParams, reqEditors ...RequestEditorFn) (*ExplainHoldResponse, error)
 
-	// CreateReleaseRequestWithBodyWithResponse Create or fetch a release request for a held decision
+	// CreateReleaseRequestWithBodyWithResponse Create or fetch a release request for a held or denied decision
 	//
 	// Creates a pending release request for a decision (or returns the
 	// existing one) with the exact action, digest, display text and
-	// approve_url. Only approving the request with a fresh WebAuthn
+	// approve_url. The action lists every deny on the commit, and an
+	// existing request that misses one is replaced. Only approving the request with a fresh WebAuthn
 	// assertion releases. A bearer token can start a request but never
 	// approve it.
 	//
@@ -6960,11 +7091,12 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /release-requests (the `CreateReleaseRequest` operationId).
 	CreateReleaseRequestWithBodyWithResponse(ctx context.Context, params *CreateReleaseRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateReleaseRequestResponse, error)
 
-	// CreateReleaseRequestWithResponse Create or fetch a release request for a held decision
+	// CreateReleaseRequestWithResponse Create or fetch a release request for a held or denied decision
 	//
 	// Creates a pending release request for a decision (or returns the
 	// existing one) with the exact action, digest, display text and
-	// approve_url. Only approving the request with a fresh WebAuthn
+	// approve_url. The action lists every deny on the commit, and an
+	// existing request that misses one is replaced. Only approving the request with a fresh WebAuthn
 	// assertion releases. A bearer token can start a request but never
 	// approve it.
 	//
@@ -9476,11 +9608,12 @@ func (c *ClientWithResponses) ExplainHoldWithResponse(ctx context.Context, owner
 	return ParseExplainHoldResponse(rsp)
 }
 
-// CreateReleaseRequestWithBodyWithResponse Create or fetch a release request for a held decision
+// CreateReleaseRequestWithBodyWithResponse Create or fetch a release request for a held or denied decision
 //
 // Creates a pending release request for a decision (or returns the
 // existing one) with the exact action, digest, display text and
-// approve_url. Only approving the request with a fresh WebAuthn
+// approve_url. The action lists every deny on the commit, and an
+// existing request that misses one is replaced. Only approving the request with a fresh WebAuthn
 // assertion releases. A bearer token can start a request but never
 // approve it.
 //
@@ -9495,11 +9628,12 @@ func (c *ClientWithResponses) CreateReleaseRequestWithBodyWithResponse(ctx conte
 	return ParseCreateReleaseRequestResponse(rsp)
 }
 
-// CreateReleaseRequestWithResponse Create or fetch a release request for a held decision
+// CreateReleaseRequestWithResponse Create or fetch a release request for a held or denied decision
 //
 // Creates a pending release request for a decision (or returns the
 // existing one) with the exact action, digest, display text and
-// approve_url. Only approving the request with a fresh WebAuthn
+// approve_url. The action lists every deny on the commit, and an
+// existing request that misses one is replaced. Only approving the request with a fresh WebAuthn
 // assertion releases. A bearer token can start a request but never
 // approve it.
 //
@@ -10806,7 +10940,7 @@ type ServerInterface interface {
 	// ExplainHold Explain why a PR is held or what is needed to release it
 	// (GET /prs/{owner}/{repo}/{number}/explain)
 	ExplainHold(w http.ResponseWriter, r *http.Request, owner string, repo string, number int64, params ExplainHoldParams)
-	// CreateReleaseRequest Create or fetch a release request for a held decision
+	// CreateReleaseRequest Create or fetch a release request for a held or denied decision
 	// (POST /release-requests)
 	CreateReleaseRequest(w http.ResponseWriter, r *http.Request, params CreateReleaseRequestParams)
 	// GetReleaseRequest Get a release request

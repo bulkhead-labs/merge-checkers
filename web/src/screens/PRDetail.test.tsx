@@ -72,6 +72,7 @@ function decision(overrides: Partial<Decision> = {}): Decision {
       },
     ],
     settlement: null,
+    denies: { state: "none", needed: 0, people: 0, items: [] },
     ...overrides,
   };
 }
@@ -93,6 +94,7 @@ function detail(overrides: Partial<PRDetail> = {}): PRDetail {
     decision: decision(),
     history: [
       {
+        deny_state: "none",
         decision_id: DECISION_ID,
         head_sha: "1".repeat(40),
         base_sha: "2".repeat(40),
@@ -107,6 +109,7 @@ function detail(overrides: Partial<PRDetail> = {}): PRDetail {
         verdicts: [{ check: "ci-workflow-edits", kind: "deny" }],
       },
       {
+        deny_state: "none",
         decision_id: "a".repeat(64),
         head_sha: "3".repeat(40),
         base_sha: "2".repeat(40),
@@ -122,6 +125,7 @@ function detail(overrides: Partial<PRDetail> = {}): PRDetail {
       },
     ],
     history_truncated: true,
+    denies: { state: "none", needed: 0, people: 0, items: [] },
     ...overrides,
   };
 }
@@ -210,6 +214,7 @@ function explain(overrides: Partial<ExplainHold> = {}): ExplainHold {
     requires_person: true,
     release: { allowed: true, required_approvals: 2, initiator_rule: "initiators_allowed" },
     viewer: "can_sign",
+    denies: { state: "none", needed: 0, people: 0, items: [] },
     summary: "Held: the change does not pass the gate.",
     ...overrides,
   };

@@ -2,6 +2,7 @@ package release
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"time"
@@ -12,6 +13,10 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/webauthn"
 )
+
+// ErrKeyRevoked says that a release was signed with a key that has been revoked, so
+// it can't count any more. The release itself is not damaged.
+var ErrKeyRevoked = errors.New("credential was revoked before settle")
 
 // Approval is one verified signature from a release.recorded event: the
 // person and credential from the matching credential.asserted entry, the
@@ -158,7 +163,7 @@ func verifyAssertion(ctx context.Context, tx pgx.Tx, org string, rp facts.GateRP
 		return engine.Signature{}, fmt.Errorf("load credential state: %w", err)
 	}
 	if in.seq == 0 && state.Revoked && (in.countedAt == 0 || state.RevokedSeq < in.countedAt) {
-		return engine.Signature{}, fmt.Errorf("credential was revoked before settle")
+		return engine.Signature{}, ErrKeyRevoked
 	}
 	if in.seq != 0 && state.Revoked && state.RevokedSeq <= in.seq {
 		return engine.Signature{}, fmt.Errorf("credential was revoked before signing")

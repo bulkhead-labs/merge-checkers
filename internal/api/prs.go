@@ -14,6 +14,7 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/authz"
+	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
@@ -30,8 +31,8 @@ const (
 	maxPRLimit     = 100
 	prHistoryLimit = 20
 
-	// statusNeedsRelease is the listPRs status filter for held or pending
-	// decisions that no release has passed yet.
+	// statusNeedsRelease is the listPRs status filter for recorded decisions that
+	// don't pass: held, pending or denied by a person, and not released.
 	statusNeedsRelease = "needs_release"
 )
 
@@ -115,7 +116,7 @@ func verdictSummaryKind(kind string) apigen.VerdictSummaryKind {
 	return apigen.VerdictSummaryKind(kind)
 }
 
-func buildDecisionSummary(ctx context.Context, q *queries.Queries, org string, row queries.Decision) (apigen.DecisionSummary, error) {
+func buildDecisionSummary(ctx context.Context, q *queries.Queries, views *denyViews, org string, row queries.Decision) (apigen.DecisionSummary, error) {
 	summaryStatus, _, err := outcomeStatus(rowOutcome(row))
 	if err != nil {
 		return apigen.DecisionSummary{}, err
@@ -139,6 +140,10 @@ func buildDecisionSummary(ctx context.Context, q *queries.Queries, org string, r
 		v := row.RecordedSeq.Int64
 		recordedSeq = &v
 	}
+	denyState, err := views.state(ctx, row)
+	if err != nil {
+		return apigen.DecisionSummary{}, err
+	}
 	return apigen.DecisionSummary{
 		DecisionId:  row.DecisionID,
 		HeadSha:     row.HeadSha,
@@ -152,6 +157,7 @@ func buildDecisionSummary(ctx context.Context, q *queries.Queries, org string, r
 		OpenedSeq:   row.OpenedSeq,
 		RecordedSeq: recordedSeq,
 		Verdicts:    verdicts,
+		DenyState:   denyState,
 	}, nil
 }
 
@@ -256,6 +262,10 @@ func (s *Service) ListPRs(ctx context.Context, p Principal, params ListPRsParams
 		}
 		return apigen.PRList{}, fmt.Errorf("api: list latest decisions: %w", err)
 	}
+	views, err := newDenyViews(ctx, tx, p.Org, s.now())
+	if err != nil {
+		return apigen.PRList{}, err
+	}
 	hasMore := len(rows) > params.Limit
 	if hasMore {
 		rows = rows[:params.Limit]
@@ -271,7 +281,7 @@ func (s *Service) ListPRs(ctx context.Context, p Principal, params ListPRsParams
 		if params.Status == statusNeedsRelease && (passes == nil || *passes) {
 			return apigen.PRList{}, ErrChainInvalid
 		}
-		summary, err := buildDecisionSummary(ctx, q, p.Org, decision)
+		summary, err := buildDecisionSummary(ctx, q, views, p.Org, decision)
 		if err != nil {
 			return apigen.PRList{}, err
 		}
@@ -417,6 +427,19 @@ func (s *Service) GetPR(ctx context.Context, p Principal, params GetPRParams) (a
 		return apigen.PRDetail{}, err
 	}
 
+	views, err := newDenyViews(ctx, tx, p.Org, s.now())
+	if err != nil {
+		return apigen.PRDetail{}, err
+	}
+	denyKey := rowKey(latestDecision)
+	if hasSnap {
+		denyKey = engine.Key{Org: p.Org, Repo: canonicalRepo, Head: snap.Head, Base: snap.Base, BaseRef: snap.BaseRef, PolicyHash: policyHash}
+	}
+	denies, err := views.commit(ctx, denyKey)
+	if err != nil {
+		return apigen.PRDetail{}, err
+	}
+
 	current := hasSnap && hasDecision && hasPolicy &&
 		latestDecision.HeadSha == snap.Head &&
 		latestDecision.BaseSha == snap.Base &&
@@ -428,6 +451,7 @@ func (s *Service) GetPR(ctx context.Context, p Principal, params GetPRParams) (a
 		Repo:    canonicalRepo,
 		Number:  params.Number,
 		Current: current,
+		Denies:  denies,
 		History: make([]apigen.DecisionSummary, 0),
 	}
 	if hasSnap {
@@ -451,7 +475,7 @@ func (s *Service) GetPR(ctx context.Context, p Principal, params GetPRParams) (a
 		}
 	}
 	if hasDecision {
-		full, err := s.buildDecision(ctx, tx, q, p.Org, latestDecision)
+		full, err := s.buildDecision(ctx, tx, q, views, p.Org, latestDecision)
 		if err != nil {
 			return apigen.PRDetail{}, err
 		}
@@ -472,7 +496,7 @@ func (s *Service) GetPR(ctx context.Context, p Principal, params GetPRParams) (a
 		detail.HistoryTruncated = true
 	}
 	for _, row := range historyRows {
-		summary, err := buildDecisionSummary(ctx, q, p.Org, row)
+		summary, err := buildDecisionSummary(ctx, q, views, p.Org, row)
 		if err != nil {
 			return apigen.PRDetail{}, err
 		}

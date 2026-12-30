@@ -164,7 +164,7 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 	if row.OrgID != p.Org || row.Pr != params.Number || row.Repo == "" || !strings.EqualFold(row.Repo, params.Repo) {
 		return apigen.ExplainHold{}, ErrChainInvalid
 	}
-	key := engine.Key{Org: p.Org, Repo: row.Repo, Head: row.HeadSha, Base: row.BaseSha, BaseRef: row.BaseRef, PolicyHash: row.PolicyHash}
+	key := rowKey(row)
 	if engine.DecisionID(key) != row.DecisionID {
 		return apigen.ExplainHold{}, ErrChainInvalid
 	}
@@ -237,7 +237,16 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 			passSeq = row.RecordedSeq.Int64
 		}
 	}
-	denies, err := loadDenies(ctx, tx, p.Org, row.Repo, row.HeadSha, deniesBefore)
+	recordedDenies, err := loadDenies(ctx, tx, p.Org, row.Repo, row.HeadSha, deniesBefore)
+	if err != nil {
+		return apigen.ExplainHold{}, err
+	}
+	denies := release.EngineDenies(recordedDenies)
+	views, err := newDenyViews(ctx, tx, p.Org, now)
+	if err != nil {
+		return apigen.ExplainHold{}, err
+	}
+	denyView, judged, err := views.decision(ctx, row)
 	if err != nil {
 		return apigen.ExplainHold{}, err
 	}
@@ -303,14 +312,17 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 	case !recorded.Passes && current && latest.Passes() && latest.Released:
 		// Enough people have signed and combine will record the pass.
 		d, verified, passes = latest, latestVerified, true
-	case recorded.Passes && current && latest.Deny == engine.DenyStops:
-		// Someone denied it since and combine will record that.
-		d, passes = latest, false
+	case recorded.Passes && denyView.State == apigen.DenyStateStops && judged == nil:
+		passes = false
+	case recorded.Passes && (denyView.State == apigen.DenyStateStops || denyView.State == apigen.DenyStateOverruled):
+		// Someone denied it, and maybe released it, since the pass was recorded.
+		// The record follows, or for a decision that is no longer current only
+		// the check on GitHub does.
+		d, verified, passes = judged.decision, judged.verified, judged.decision.Passes()
 	}
 
 	requiresPerson := recorded != nil && d.Releasable && !passes
-	// No request can list a deny yet, so a release of a denied PR never counts.
-	releaseAllowed := requiresPerson && current && latest.Releasable && !latest.Passes() && latest.Deny != engine.DenyStops
+	releaseAllowed := requiresPerson && current && latest.Releasable && !latest.Passes()
 
 	reasons := make([]apigen.ExplainHoldReason, 0, len(d.Verdicts))
 	pending := make([]string, 0)
@@ -363,6 +375,16 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 		return apigen.ExplainHold{}, fmt.Errorf("api: load latest release request: %w", lerr)
 	}
 
+	summary := explainSummary(outcome, d, policy.Release.Required, requiresPerson, releaseAllowed, pending,
+		!current && requiresPerson, explainReleasedSummary(d, verified.Approvals))
+	switch {
+	case passes && d.Released && denyView.State == apigen.DenyStateOverruled:
+		summary = explainOverruledSummary(summary)
+	case !passes && (denyView.State == apigen.DenyStateStops || d.Deny == engine.DenyStops):
+		// d can still say it is stopped when a release came after the decision
+		// stopped being current: nothing records that release any more.
+		summary = explainDeniedSummary(policy.Release.Required, releaseAllowed, !current, recorded == nil || len(pending) > 0)
+	}
 	out := apigen.ExplainHold{
 		Repo:           row.Repo,
 		Number:         row.Pr,
@@ -374,11 +396,11 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 		PendingChecks:  pending,
 		RequiresPerson: requiresPerson,
 		Release:        releaseInfo,
-		Summary: explainSummary(outcome, d, policy.Release.Required, requiresPerson, releaseAllowed, pending,
-			!current && requiresPerson, explainReleasedSummary(d, verified.Approvals)),
+		Denies:         denyView,
+		Summary:        summary,
 	}
 	if releaseAllowed {
-		viewer, err := releaseViewer(ctx, tx, p, row, policy, openAction, now)
+		viewer, err := releaseViewer(ctx, tx, p, row, policy, views, openAction, now)
 		if err != nil {
 			return apigen.ExplainHold{}, err
 		}
@@ -394,19 +416,6 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 		out.FindingsTruncated = &truncated
 	}
 	return out, nil
-}
-
-// loadDenies loads the verified denies on a commit before seq. One that can't be
-// verified is ErrChainInvalid, never "no deny".
-func loadDenies(ctx context.Context, tx pgx.Tx, org, repo, head string, before int64) ([]engine.Deny, error) {
-	denies, err := release.LoadDenies(ctx, tx, org, repo, head, before)
-	if errors.Is(err, release.ErrUnverified) {
-		return nil, ErrChainInvalid
-	}
-	if err != nil {
-		return nil, fmt.Errorf("api: load denies: %w", err)
-	}
-	return denies, nil
 }
 
 func snapshotMatches(snap facts.PRSnapshot, row queries.Decision) bool {
@@ -464,7 +473,7 @@ func checkRecordedDecision(ctx context.Context, tx pgx.Tx, key engine.Key, row q
 // approval never reads it. It returns nil for bearer tokens and whenever
 // approval would refuse for a reason the enum does not describe, and it always
 // answers for the session's own person.
-func releaseViewer(ctx context.Context, tx pgx.Tx, p Principal, row queries.Decision, policy engine.Policy, openAction *engine.ReleaseAction, now time.Time) (*apigen.ExplainHoldViewer, error) {
+func releaseViewer(ctx context.Context, tx pgx.Tx, p Principal, row queries.Decision, policy engine.Policy, views *denyViews, openAction *engine.ReleaseAction, now time.Time) (*apigen.ExplainHoldViewer, error) {
 	if p.Kind != KindSession {
 		return nil, nil
 	}
@@ -472,8 +481,11 @@ func releaseViewer(ctx context.Context, tx pgx.Tx, p Principal, row queries.Deci
 	if openAction != nil {
 		action = *openAction
 	} else {
-		var err error
-		if action, err = newReleaseAction(row, policy, now); err != nil {
+		denies, err := views.rowDenies(ctx, row)
+		if err != nil {
+			return nil, err
+		}
+		if action, err = newReleaseAction(row, policy, denies, now); err != nil {
 			return nil, err
 		}
 	}

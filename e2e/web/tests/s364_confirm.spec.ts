@@ -44,9 +44,12 @@ async function readRequest(page: Page, path: string): Promise<ApiRequest> {
   return (await response.json()) as ApiRequest;
 }
 
-/** SHA-256 over the canonical JSON; the values here are plain text and whole numbers. */
+/**
+ * SHA-256 over the canonical JSON of the signed fields; the values here are plain
+ * text and whole numbers. Without denies `overrules` is empty and isn't signed.
+ */
 function digestOf(action: ApiRequest["action"]): string {
-  const canonical = JSON.stringify(action, Object.keys(action).sort());
+  const canonical = JSON.stringify(action, SIGNED_KEYS);
   return createHash("sha256").update(canonical).digest("base64url");
 }
 
@@ -90,7 +93,8 @@ test("S-364-1 S-364-3 S-364-4 a release signed on the pull request page", async 
       const path = await openReleaseDialog(page);
       const asked = await readRequest(page, path);
 
-      expect(Object.keys(asked.action).sort()).toEqual(SIGNED_KEYS);
+      expect(Object.keys(asked.action).sort()).toEqual([...SIGNED_KEYS, "overrules"].sort());
+      expect(asked.action["overrules"]).toBe("");
       expect(asked.action).toMatchObject({
         action: "release",
         org: "local",

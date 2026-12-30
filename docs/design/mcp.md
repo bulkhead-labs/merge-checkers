@@ -100,6 +100,14 @@ An agent can read why a PR is held and propose a change, and must never be able 
   WebAuthn assertion and the change delay elapses and applies, and no MCP
   path mutates GitHub.
 
+### Denies
+
+`list_prs` and `get_decision` return `deny_state` in their small form, and
+`explain_hold` returns `denies` with who denied and why. The tool texts tell
+agents to read it first, because a decision can be `approved` by its checks and
+still be denied by a person. The reason is untrusted text. No tool can deny a
+PR or release a denied one.
+
 ### Packages
 
 - `internal/mcp/`: streamable HTTP `/mcp` handler + tool registry + bearer-only auth/Origin middleware + bounded small/detail formatters: core tools `list_prs`, `get_decision`, `list_events` (JSON page, never SSE), `get_policy`, `propose_change` map one-to-one to API operations/service methods; `explain_hold` and `run_doctor` map to additive `explainHold`/`runDoctor`; MCP error codes, 1 MiB output bound; `mc mcp` env-only stdio bridge; specs in `docs/spec/mcp.md`

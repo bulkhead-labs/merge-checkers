@@ -275,6 +275,7 @@ function heldPR(number = 7, title = "Edit CI"): PRSummary {
     title,
     passes: false,
     decision: {
+      deny_state: "none",
       decision_id: "d".repeat(64),
       head_sha: "1".repeat(40),
       base_sha: "2".repeat(40),
@@ -293,6 +294,7 @@ function heldPR(number = 7, title = "Edit CI"): PRSummary {
 
 function decision(): Decision {
   return {
+    denies: { state: "none", needed: 0, people: 0, items: [] },
     decision_id: "d".repeat(64),
     repo: "app",
     number: 7,
@@ -332,6 +334,7 @@ function detail(): PRDetail {
     decision: decision(),
     history: [],
     history_truncated: false,
+    denies: { state: "none", needed: 0, people: 0, items: [] },
   };
 }
 
@@ -357,6 +360,7 @@ function releaseRequest(): ReleaseRequest {
   return {
     release_request_id: id,
     action: {
+      overrules: "",
       action: "release",
       org: "acme",
       repo: "app",
@@ -377,6 +381,7 @@ function releaseRequest(): ReleaseRequest {
     status: "open",
     approvals: [],
     quorum: { required_people: 2, approved_people: 0, satisfied: false },
+    overrules: [],
   };
 }
 

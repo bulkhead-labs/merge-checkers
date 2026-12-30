@@ -155,6 +155,7 @@ function heldPR(number = 7, title = "Edit CI", decisionId = "d".repeat(64)): PRS
     title,
     passes: false,
     decision: {
+      deny_state: "none",
       decision_id: decisionId,
       head_sha: "1".repeat(40),
       base_sha: "2".repeat(40),
@@ -211,6 +212,7 @@ function explain(overrides: Partial<ExplainHold> = {}): ExplainHold {
     requires_person: true,
     release: { allowed: true, required_approvals: 1, initiator_rule: "initiators_excluded" },
     viewer: "can_sign",
+    denies: { state: "none", needed: 0, people: 0, items: [] },
     summary: "held",
     ...overrides,
   };

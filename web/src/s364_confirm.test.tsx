@@ -32,6 +32,7 @@ const REQUEST = `/release-requests/rrq_${"a".repeat(32)}`;
 const APPROVE = `${REQUEST}/approve`;
 
 const DETAIL: PRDetail = {
+  denies: { state: "none", needed: 0, people: 0, items: [] },
   owner: "acme",
   repo: "app",
   number: 7,
@@ -39,6 +40,7 @@ const DETAIL: PRDetail = {
   input: { input_hash: "f".repeat(64), readable: true, reasons: [] },
   current: true,
   decision: {
+    denies: { state: "none", needed: 0, people: 0, items: [] },
     decision_id: DECISION,
     repo: "app",
     number: 7,
@@ -88,8 +90,10 @@ const explain = (viewer: string): ExplainHold =>
   ({ repo: "app", number: 7, decision_id: DECISION, held: true, summary: "Held.", viewer }) as unknown as ExplainHold;
 
 const OPEN: ReleaseRequest = {
+  overrules: [],
   release_request_id: REQUEST.split("/").pop()!,
   action: {
+    overrules: "",
     action: "release",
     org: "acme",
     repo: "app",

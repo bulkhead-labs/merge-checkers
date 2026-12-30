@@ -575,14 +575,15 @@ func TestS356_2_ExplainHoldCountsTheDeny(t *testing.T) {
 	explain := func() (apigen.ExplainHold, error) {
 		return api.NewServiceWithClock(e.appPool, time.Now).ExplainHold(ctx, p, api.ExplainHoldParams{Owner: e.org, Repo: e.repo, Number: int64(pr)})
 	}
+	// A PR can be released exactly when it doesn't pass.
 	want := func(when string, passes bool) {
 		t.Helper()
 		got, err := explain()
 		if err != nil {
 			t.Fatalf("%s: %v", when, err)
 		}
-		if got.Passes != passes || got.Release.Allowed {
-			t.Errorf("%s: passes = %v, release allowed = %v, want %v and false", when, got.Passes, got.Release.Allowed, passes)
+		if got.Passes != passes || got.Release.Allowed == passes {
+			t.Errorf("%s: passes = %v, release allowed = %v, want %v and %v", when, got.Passes, got.Release.Allowed, passes, !passes)
 		}
 	}
 	want("before the deny", true)

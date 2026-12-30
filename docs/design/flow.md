@@ -99,9 +99,9 @@ One pass takes a PR from ingest through one run per check to a combined decision
     fails never holds back the others. For each commit it enqueues:
     - `settle` for every GitHub check on the commit, one per base branch the gate
       has a decision for, whether or not that decision is still current. A check
-      is left alone only when the log proves that it is failing, or when the last
-      success the signer wrote down still counts ([the signer](signer.md) says what
-      proves it). It never waits for combine, which may be unable
+      is left alone only when the log proves that it is failing, when the denies
+      on the commit don't stop it, or when the last success the signer wrote down
+      still counts ([the signer](signer.md) says what proves it). It never waits for combine, which may be unable
       to record anything. The one exception is a current decision that verifies
       and passes on its latest facts, because the signer would pass it again; and
     - `decision.combine` for the current decisions, so the record says what the

@@ -57,9 +57,9 @@ SELECT DISTINCT org_id FROM public.policy_versions ORDER BY org_id;
 -- A decision's effective order is the later of its opened_seq and the newest
 -- policy.version seq for its policy hash, so reinstalling a historical policy
 -- hash (A -> B -> A) makes the existing decision under A the latest one again.
--- needs_release keeps held or pending decisions whose recorded passes is not
--- true. A missing event counts as not passing, so the caller still sees the row
--- and rejects it.
+-- needs_release keeps recorded decisions whose passes is not true: held, pending
+-- and denied ones, whose outcome may be approved. A missing event counts as not
+-- passing, so the caller still sees the row and rejects it.
 WITH latest AS (
     SELECT DISTINCT ON (d.repo, d.pr)
         d.org_id, d.decision_id, d.repo, d.pr, d.head_sha, d.base_sha, d.policy_hash,
@@ -83,7 +83,7 @@ WHERE ($2::bigint = 0 OR opened_seq < $2::bigint)
   AND ($3::text = '' OR lower(repo) = lower($3::text))
   AND CASE $4::text
         WHEN '' THEN true
-        WHEN 'needs_release' THEN outcome IN ('held', 'pending') AND NOT COALESCE((
+        WHEN 'needs_release' THEN outcome IS NOT NULL AND NOT COALESCE((
             SELECT convert_from(e.body, 'UTF8')::jsonb -> 'payload' ->> 'passes' = 'true'
             FROM public.events e
             WHERE e.org_id = latest.org_id AND e.seq = latest.recorded_seq

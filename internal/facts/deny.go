@@ -161,22 +161,15 @@ func decodeDenyRow(row queries.Event, org string) (DenyRecord, error) {
 	return DenyRecord{ID: id, Action: rec.Action, Assertion: assertion, Seq: row.Seq, At: row.At.UTC()}, nil
 }
 
-// DeniesForCommit finds the denies that cover head in repo: those made on any
-// PR the gate has recorded pointing at head, open or not, on any base branch.
-// Only events before seq count. Every deny of the org must verify, and so must
-// every snapshot of a denied PR in repo that names head. A snapshot of those PRs
-// whose hash is wrong is an error whatever it names, because it could be the one
-// that matters. Repository names match without case, as on GitHub.
-func DeniesForCommit(ctx context.Context, tx pgx.Tx, org, repo, head string, before int64) ([]DenyRecord, error) {
-	q := queries.New(tx)
-	rows, err := q.EventsByTypeBefore(ctx, queries.EventsByTypeBeforeParams{OrgID: org, Type: TypeDenyRecorded, Seq: before})
+// LoadOrgDenies loads every deny of the org made before seq, oldest first. All of
+// them must verify, whatever repository they name.
+func LoadOrgDenies(ctx context.Context, tx pgx.Tx, org string, before int64) ([]DenyRecord, error) {
+	rows, err := queries.New(tx).EventsByTypeBefore(ctx, queries.EventsByTypeBeforeParams{OrgID: org, Type: TypeDenyRecorded, Seq: before})
 	if err != nil {
 		return nil, fmt.Errorf("facts: load deny.recorded: %w", err)
 	}
-	inRepo := make([]DenyRecord, 0)
+	out := make([]DenyRecord, 0, len(rows))
 	seen := make(map[string]bool, len(rows))
-	var subjects []string
-	listed := map[int64]bool{}
 	for _, row := range rows {
 		rec, err := decodeDenyRow(row, org)
 		if err != nil {
@@ -186,6 +179,22 @@ func DeniesForCommit(ctx context.Context, tx pgx.Tx, org, repo, head string, bef
 			return nil, fmt.Errorf("%w: facts: deny.recorded seq %d repeats an earlier deny", ErrInvalid, rec.Seq)
 		}
 		seen[rec.ID] = true
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+// DeniesCovering picks the denies in all that cover head in repo: those made on
+// any PR the gate has recorded pointing at head, open or not, on any base branch.
+// all is what LoadOrgDenies returned for the same org and seq. Every snapshot of a
+// denied PR in repo that names head must verify. A snapshot of those PRs whose
+// hash is wrong is an error whatever it names, because it could be the one that
+// matters. Repository names match without case, as on GitHub.
+func DeniesCovering(ctx context.Context, tx pgx.Tx, org, repo, head string, before int64, all []DenyRecord) ([]DenyRecord, error) {
+	inRepo := make([]DenyRecord, 0)
+	var subjects []string
+	listed := map[int64]bool{}
+	for _, rec := range all {
 		if !strings.EqualFold(rec.Action.Repo, repo) {
 			continue
 		}
@@ -199,7 +208,7 @@ func DeniesForCommit(ctx context.Context, tx pgx.Tx, org, repo, head string, bef
 	if len(inRepo) == 0 {
 		return out, nil
 	}
-	snapshots, err := q.SnapshotsNamingHead(ctx, queries.SnapshotsNamingHeadParams{OrgID: org, Subjects: subjects, Before: before, Head: head})
+	snapshots, err := queries.New(tx).SnapshotsNamingHead(ctx, queries.SnapshotsNamingHeadParams{OrgID: org, Subjects: subjects, Before: before, Head: head})
 	if err != nil {
 		return nil, fmt.Errorf("facts: load pr.snapshot: %w", err)
 	}

@@ -96,6 +96,7 @@ const HELD_PR: PRSummary = {
   title: "Edit CI",
   passes: false,
   decision: {
+    deny_state: "none",
     decision_id: DECISION,
     head_sha: HEAD,
     base_sha: BASE,
@@ -112,6 +113,7 @@ const HELD_PR: PRSummary = {
 };
 
 const HELD_DECISION: Decision = {
+  denies: { state: "none", needed: 0, people: 0, items: [] },
   decision_id: DECISION,
   repo: "app",
   number: 7,
@@ -134,6 +136,7 @@ const HELD_DECISION: Decision = {
 };
 
 const DETAIL: PRDetail = {
+  denies: { state: "none", needed: 0, people: 0, items: [] },
   owner: "acme",
   repo: "app",
   number: 7,
@@ -161,6 +164,7 @@ const CONTENT: PRContent = {
 };
 
 const EXPLAIN: ExplainHold = {
+  denies: { state: "none", needed: 0, people: 0, items: [] },
   repo: "app",
   number: 7,
   decision_id: DECISION,
@@ -176,8 +180,10 @@ const EXPLAIN: ExplainHold = {
 };
 
 const RELEASE_REQUEST: ReleaseRequest = {
+  overrules: [],
   release_request_id: RELEASE,
   action: {
+    overrules: "",
     action: "release",
     org: "acme",
     repo: "app",

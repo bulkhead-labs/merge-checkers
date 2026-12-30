@@ -22,8 +22,10 @@ const NOW = Date.UTC(2026, 11, 27);
 const DECISION = "d".repeat(64);
 const PATH = `/release-requests/rrq_${"a".repeat(32)}`;
 const OPEN: ReleaseRequest = {
+  overrules: [],
   release_request_id: PATH.split("/").pop()!,
   action: {
+    overrules: "",
     action: "release",
     org: "acme",
     repo: "app",

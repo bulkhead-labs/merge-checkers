@@ -39,6 +39,7 @@ function release(letter: string, overrides: Partial<ReleaseRequest> = {}): Relea
   return {
     release_request_id: "rrq_" + letter.repeat(32),
     action: {
+      overrules: "",
       action: "release",
       org: "acme",
       repo: "app",
@@ -59,6 +60,7 @@ function release(letter: string, overrides: Partial<ReleaseRequest> = {}): Relea
     status: "open",
     approvals: [],
     quorum: NO_APPROVALS,
+    overrules: [],
     ...overrides,
   };
 }

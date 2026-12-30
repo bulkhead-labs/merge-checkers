@@ -61,6 +61,13 @@ func s356Nonce(t *testing.T) string {
 
 func (e *s356Env) deny(req SettleRequest) string {
 	e.t.Helper()
+	id, drafts := e.denyDrafts(req)
+	e.appendDrafts(drafts...)
+	return id
+}
+
+func (e *s356Env) denyDrafts(req SettleRequest) (string, []events.Draft) {
+	e.t.Helper()
 	now := s57Time(time.Now().Unix())
 	a := engine.DenyAction{
 		Action: engine.ActionDeny, Org: req.Org, Repo: req.Repo, PR: req.PR, Head: req.Head, Base: req.Base, BaseRef: req.BaseRef,
@@ -72,12 +79,11 @@ func (e *s356Env) deny(req SettleRequest) string {
 	}
 	digest, _ := a.Digest()
 	signed, raw := s57Sign(e.t, e.cred, digest, webauthntest.Mutate{})
-	e.appendDrafts(
+	return id, []events.Draft{
 		s57DraftAsserted(e.cred.CredentialID, e.cred.PersonID, a.Nonce, s57Count(signed), facts.PurposeDeny, id),
 		events.Draft{Type: facts.TypeDenyRecorded, Actor: "app", Subject: facts.DenySubject(a.Repo, a.PR), At: now,
 			Payload: facts.DenyRecorded{Action: a, Assertions: []json.RawMessage{raw}}},
-	)
-	return id
+	}
 }
 
 func (e *s356Env) release(req SettleRequest, overrules string, signedAt time.Time, expires int64) {

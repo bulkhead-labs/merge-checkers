@@ -15,7 +15,7 @@ import {
 
 /**
  * Plain words for every event type the gate records, for the Audit screen.
- * The 11 Overview types share activity.ts wording; the other 18 are here.
+ * The 11 Overview types share activity.ts wording; the other 19 are here.
  * Every sentence contains only checked repos, logins, check ids, addresses,
  * numbers and fixed words. A missing or malformed field falls back to a
  * general sentence, and an unknown type is named as text, never guessed.

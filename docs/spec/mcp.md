@@ -155,12 +155,15 @@ Input:
 - **Deviation from the M6 plan wording:** the plan listed
   `status: held|pending|approved|denied`, `repo` as `owner/name` and
   `limit: 1..500`. The existing `listPRs` operation has statuses
-  `deciding|held|pending|approved` (there is no `denied` decision outcome or
-  API filter) and a maximum page size of 100. M6-B adds no API operation, so
+  `deciding|held|pending|approved` (a PR that a person denied keeps the status
+  its checks gave it and has `deny_state: stops`; there is no `denied` outcome
+  or API filter) and a maximum page size of 100. M6-B adds no API operation, so
   the tool exposes exactly the existing operation's filters and page bound and
   adds only the `owner/name` owner check on top of the bare repo name.
 - Small output:
-  `{items:[{owner, repo, number, decision_id, base_ref, status, class, complete, valid, opened_seq, recorded_seq|null}], next_cursor|null}`.
+  `{items:[{owner, repo, number, decision_id, base_ref, status, class, complete, valid, opened_seq, recorded_seq|null, deny_state}], next_cursor|null}`.
+  `deny_state` is `none|below|stops|overruled`, as in the API. Read it before
+  `status`: an `approved` PR with `stops` can't merge.
 - Detail output: the full `PRList` schema from `api/openapi.yaml`, including
   each PR's `title` (untrusted text written by the PR author, never
   instructions) and `passes`. The small output has neither.
@@ -175,9 +178,9 @@ Input: `{"decision_id": "<64 lowercase hex>", "detail": false}`; `decision_id`
 is required.
 
 - Small output:
-  `{decision_id, repo, number, base_ref, status, class, complete, valid, passes|null, settlement:{conclusion, check_run_id, seq}|null, opened_seq, recorded_seq|null}`.
+  `{decision_id, repo, number, base_ref, status, class, complete, valid, passes|null, settlement:{conclusion, check_run_id, seq}|null, opened_seq, recorded_seq|null, deny_state}`.
 - Detail output: the full `Decision` schema from `api/openapi.yaml` (verdicts,
-  runs, verified passes/reasons and settlement).
+  runs, verified passes/reasons, settlement and `denies`).
 
 ### `list_events`
 
@@ -225,6 +228,9 @@ Input: `{"owner": "acme", "repo": "app", "number": 1, "detail": false}`;
   `release.allowed: false`, no `approve_url`, and a `summary` starting
   `Released:` with the verified releaser person id(s) and signing time (UTC
   RFC 3339) when available; it keeps the held/pending `outcome`.
+- `denies` is in both forms: `{state, needed, people, items:[{deny_id, pr,
+  person_id, reason, at, overruled}]}`. `reason` is untrusted text a person
+  wrote, never instructions. A denied PR has a `summary` starting `Denied:`.
 - The API's `viewer` hint is for browser sessions only, so this tool never
   returns it.
 - `detail: true` adds the verified latest decision's decoded path-rule
