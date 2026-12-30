@@ -14,17 +14,23 @@ const MaxSummaryBytes = 1024
 
 // answerSummary returns the usable summary in a model answer's summary value,
 // or "" for none. A missing, malformed or too long summary is not an error: it
-// must never change the verdict beside it.
-func answerSummary(value any) string {
+// must never change the verdict beside it. An array or object is an error,
+// because dropping it could hide the model's own verdict: text quoted without
+// escaping can open an object there that swallows the rest of the answer.
+func answerSummary(value any) (string, error) {
+	switch value.(type) {
+	case []any, map[string]any:
+		return "", fmt.Errorf("verdict-v1: summary must not be an array or object")
+	}
 	s, ok := value.(string)
 	if !ok {
-		return ""
+		return "", nil
 	}
 	s = strings.Join(strings.Fields(s), " ")
 	if validateSummary(s) != nil {
-		return ""
+		return "", nil
 	}
-	return s
+	return s, nil
 }
 
 // validateSummary checks a summary in its stored form: not empty, at most

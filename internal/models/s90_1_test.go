@@ -86,7 +86,7 @@ func TestS_90_1_OpenAICompatibleAdapter(t *testing.T) {
 		}{
 			{"tier1 json schema", 1, "json_schema", verdict, verdict},
 			{"tier2 json object", 2, "json_object", verdict, verdict},
-			{"tier3 plain extraction", 3, "", "Here is the verdict:\n" + verdict + "\nDone.", verdict},
+			{"tier3 fenced answer", 3, "", "```json\n" + verdict + "\n```", verdict},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				srv, ts := startFakeModel(t, `{"v":1,"default":{"kind":"ok","content":`+jsonString(tc.content)+`,"usage":{"prompt_tokens":12,"completion_tokens":3}}}`)
@@ -132,11 +132,11 @@ func TestS_90_1_OpenAICompatibleAdapter(t *testing.T) {
 		}
 	})
 
-	t.Run("tier 1 and 2 do not extract JSON from prose", func(t *testing.T) {
+	t.Run("no tier takes JSON out of prose", func(t *testing.T) {
 		content := "prose before " + verdict + " prose after"
 		_, ts := startFakeModel(t, `{"v":1,"default":{"kind":"ok","content":`+jsonString(content)+`}}`)
 		a := newTestOpenAIAdapter(t, ts.URL+"/v1", AdapterOptions{})
-		for _, tier := range []int{1, 2} {
+		for _, tier := range []int{1, 2, 3} {
 			resp, err := a.Complete(context.Background(), Request{
 				Model: "m1", Prompt: "p", MaxOutputTokens: 64, StructuredOutputTier: tier, JSONSchema: probeTestSchema,
 			})
@@ -164,15 +164,16 @@ func TestS_90_1_OpenAICompatibleAdapter(t *testing.T) {
 			t.Errorf("think response = %+v", resp)
 		}
 
-		// Case-insensitive multiple think blocks plus an unclosed tail fail closed.
+		// Tags are case-insensitive, and only a block before the answer is
+		// reasoning: one after it stays, so the decoder refuses the answer.
 		_, ts2 := startFakeModel(t, `{"v":1,"default":{"kind":"ok","content":`+jsonString("<THINK>one</THINK>{\"verdict\":\"grey\",\"findings\":[]}<think>two</think>")+`}}`)
 		a2 := newTestOpenAIAdapter(t, ts2.URL+"/v1", AdapterOptions{})
 		resp, err = a2.Complete(context.Background(), Request{Model: "m1", Prompt: "p", MaxOutputTokens: 64, StructuredOutputTier: 3})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if resp.Text != `{"verdict":"grey","findings":[]}` || !resp.SawThinkTags ||
-			!strings.Contains(resp.ReasoningText, "one") || !strings.Contains(resp.ReasoningText, "two") {
+		if resp.Text != `{"verdict":"grey","findings":[]}<think>two</think>` || !resp.SawThinkTags ||
+			!strings.Contains(resp.ReasoningText, "one") || strings.Contains(resp.ReasoningText, "two") {
 			t.Errorf("multi think response = %+v", resp)
 		}
 	})
@@ -671,11 +672,11 @@ func TestS_90_1_AnthropicAdapter(t *testing.T) {
 		}
 	})
 
-	t.Run("tier 3 extraction and reasoning blocks", func(t *testing.T) {
-		_, ts := startFakeModel(t, `{"v":1,"default":{"kind":"ok","content":`+jsonString("prefix "+verdict+" suffix")+`}}`)
+	t.Run("tier 3 code fence and reasoning blocks", func(t *testing.T) {
+		_, ts := startFakeModel(t, `{"v":1,"default":{"kind":"ok","content":`+jsonString("```json\n"+verdict+"\n```")+`}}`)
 		a := newTestAnthropicAdapter(t, ts.URL, AdapterOptions{})
 		resp, err := a.Complete(context.Background(), Request{Model: "claude-test", Prompt: "p", MaxOutputTokens: 64, StructuredOutputTier: 3})
-		if err != nil || resp.Text != verdict || !strings.Contains(resp.RawText, "prefix") {
+		if err != nil || resp.Text != verdict || !strings.Contains(resp.RawText, "```json") {
 			t.Errorf("tier3 response = %+v err=%v", resp, err)
 		}
 		_, ts2 := startFakeModel(t, `{"v":1,"default":{"kind":"think","content":`+jsonString(verdict)+`,"think":"tag reason","reasoning_content":"block reason"}}`)

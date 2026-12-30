@@ -61,8 +61,11 @@ A pure function turns a policy, the verdicts and the releases into a decision, s
   short explanation of the change. `checkrun` builds the check's
   `engine.Verdict` from the outcome alone, and that type has no field for the
   text, so `Decide` never sees it. The signer doesn't load it, and no release or
-  deny action contains it. A missing or unusable summary changes no verdict: it
-  can't turn an answer into a pass or a pass into a hold.
+  deny action contains it. A missing or unusable summary changes no verdict.
+  A summary that breaks the answer's JSON, or that is an array or object, makes
+  the whole answer invalid: it gets one repair retry and then holds. So a
+  summary can turn a pass into a hold that way, but it can't turn a deny or a
+  hold into a pass ([`models.md`](models.md), "Whole answers only").
 - **Denies:** the subject also carries the verified denies on the commit
   (`Subject.Denies`: deny id, person and the number of people needed) and
   whether they are known. A deny never changes the outcome, which comes from the

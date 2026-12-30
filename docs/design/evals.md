@@ -68,7 +68,8 @@ Evals answer two questions: is this team ready to enforce, and did a policy, pro
   request (including retries) and regenerates it on collision. `verdict-v1`
   is strict JSON `{"verdict":"pass|deny|grey","findings":[{"path":...,
   "line":>=0,"message":...}],"summary":"..."}`. `summary` is optional and an
-  unusable one is dropped without changing the verdict; invalid output, missing usage, refusal,
+  unusable one is dropped without changing the verdict, except an array or object,
+  which makes the answer invalid; invalid output, missing usage, refusal,
   timeout, provider faults and oversized (>1 MiB) responses become `error`
   verdicts (never pass), with one repair retry for invalid/malformed output
   and one infrastructure retry for error/timeout (refusal fails immediately),

@@ -421,14 +421,10 @@ func finishAnthropicResponse(req Request, tier int, model, stopReason string, re
 		}
 		reasoning += tagReasoning
 	}
-	text := stripped
-	if tier == StructuredTierText {
-		text = ExtractStructuredText(text)
-	}
 	return attemptResult{
 		resp: Response{
 			Kind:                KindOK,
-			Text:                text,
+			Text:                answerText(stripped, stopReason, tier == StructuredTierText),
 			RawText:             rawText,
 			ReasoningText:       reasoning,
 			Usage:               usage,

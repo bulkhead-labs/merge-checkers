@@ -86,7 +86,8 @@ func ValidateVerdict(v Verdict) error {
 // strict: exact fields, pass|deny|grey, findings <= 50, path <= 1024 bytes
 // valid UTF-8, message <= 4 KiB valid UTF-8, line >= 0, no floats, unknown
 // fields or trailing data. summary is the one optional field, and an unusable
-// one is dropped without an error (see answerSummary).
+// one is dropped without an error, unless it is an array or object (see
+// answerSummary).
 func ParseVerdict(data []byte) (Verdict, error) {
 	obj, err := parseStrictObject(data, MaxOutputBytes, VerdictSchemaV1)
 	if err != nil {
@@ -97,7 +98,9 @@ func ParseVerdict(data []byte) (Verdict, error) {
 	if err != nil {
 		return Verdict{}, err
 	}
-	v.Summary = answerSummary(summary)
+	if v.Summary, err = answerSummary(summary); err != nil {
+		return Verdict{}, err
+	}
 	return v, nil
 }
 

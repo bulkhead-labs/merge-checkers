@@ -78,7 +78,7 @@ func TestS_90_2_ProbeTierFallbackAndProfile(t *testing.T) {
 	})
 
 	t.Run("openai tiers 1 and 2 unsupported falls back to tier 3", func(t *testing.T) {
-		srv, ts := startFakeModel(t, `{"v":1,"default":{"kind":"ok","content":`+jsonString("noise "+probeOKJSON+" more")+`,"unsupported_tiers":[1,2]}}`)
+		srv, ts := startFakeModel(t, `{"v":1,"default":{"kind":"ok","content":`+jsonString("```\n"+probeOKJSON+"\n```")+`,"unsupported_tiers":[1,2]}}`)
 		p, err := Probe(context.Background(), optsFor(ProviderOpenAICompatible, ts.URL+"/v1", "probe-model"))
 		if err != nil {
 			t.Fatalf("Probe: %v", err)
@@ -277,5 +277,40 @@ func TestS_90_2_ProfileStrictSchema(t *testing.T) {
 		Capability: CapabilityProfile{V: 1, StructuredOutputTier: 9, Refusals: RefusalHandlingError}}
 	if _, err := EncodeProfile(p); err == nil {
 		t.Error("EncodeProfile accepted invalid profile")
+	}
+}
+
+// The probe reads a plain-text reply by the same rule as a check: the whole
+// reply, or one code fence around it, and never a value inside other text.
+func TestS_370_3_ProbeReadsOnlyTheWholeReply(t *testing.T) {
+	for _, tc := range []struct {
+		name, content, finish string
+		ok                    bool
+	}{
+		{"whole reply", probeOKJSON, "", true},
+		{"code fence", "```json\n" + probeOKJSON + "\n```", "", true},
+		{"reasoning first", "<think>why</think>" + probeOKJSON, "", true},
+		{"prose around it", "Here you go: " + probeOKJSON, "", false},
+		{"broken value around it", `{"ok":"` + probeOKJSON + `"}`, "", false},
+		{"cut off", probeOKJSON, "length", false},
+	} {
+		for _, provider := range []string{ProviderOpenAICompatible, ProviderAnthropic} {
+			_, ts := startFakeModel(t, `{"v":1,"default":{"kind":"ok","content":`+jsonString(tc.content)+`,"finish_reason":`+jsonString(tc.finish)+`,"unsupported_tiers":[1,2]}}`)
+			baseURL := ts.URL
+			if provider == ProviderOpenAICompatible {
+				baseURL += "/v1"
+			}
+			p, err := Probe(context.Background(), ProbeOptions{
+				Provider: provider, BaseURL: baseURL, Model: "m1", KeyName: "model_api_key",
+				KeySource: testKeySource("model_api_key"), ContextTokens: 8192, MaxOutputTokens: 256, Timeout: 2 * time.Second,
+			})
+			if tc.ok {
+				if err != nil || p.Capability.StructuredOutputTier != 3 {
+					t.Errorf("%s, %s: profile = %+v, error %v, want tier 3", tc.name, provider, p, err)
+				}
+			} else if me, ok := AsError(err); !ok || me.Code != CodeInvalidOutput {
+				t.Errorf("%s, %s: error = %v, want invalid_output", tc.name, provider, err)
+			}
+		}
 	}
 }

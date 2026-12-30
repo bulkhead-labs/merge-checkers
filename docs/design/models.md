@@ -25,8 +25,8 @@ Nothing runs the probe automatically or checks the policy against it.
 
 | Capability | How it's handled |
 | --- | --- |
-| Structured output | Tier 1: a JSON schema the server enforces (vLLM, SGLang guided decoding, some hosts). Tier 2: JSON mode, validated by us; DeepSeek and Z.ai document JSON mode on their own APIs. Tier 3: plain text, extracted and validated. Invalid output gets one repair retry, then it is an error |
-| Reasoning output | `<think>` blocks and `reasoning_content` stripped before parsing, kept in the stored record |
+| Structured output | Tier 1: a JSON schema the server enforces (vLLM, SGLang guided decoding, some hosts). Tier 2: JSON mode, validated by us; DeepSeek and Z.ai document JSON mode on their own APIs. Tier 3: plain text, where the whole answer must be the JSON. Invalid output gets one repair retry, then it is an error |
+| Reasoning output | A `<think>` block before the answer and `reasoning_content` stripped before parsing, kept in the stored record |
 | Context and output limits | an input cap per check (`max_input_bytes`) plus fixed ingest limits; a diff over a cap or a binary file means waiting, never a pass. Vendored code gets no special treatment. Ingest records `pr.input.readable=false` with sorted closed-set reasons (oversized/unavailable/binary diffs, missing merge base, oversized/over-budget/binary base files, incomplete file list/symlink walk), and later model checks wait on it |
 | Refusals | a refusal is an error, which holds; a security prompt over real malware can trip a provider's classifier. Anthropic's server-side fallback can be turned on per check, recording which model answered |
 
@@ -56,7 +56,7 @@ Nothing runs the probe automatically or checks the policy against it.
   mode uses it under positive caps with worker SOPS keys.
 - **Adapters, capability probe and fake server:** the seam has `Complete` on the shared `Adapter` interface,
   OpenAI-compatible tiers 1/2/3 (`response_format` strict JSON schema / JSON
-  object / plain-text extraction), case-insensitive `<think>` stripping plus
+  object / plain text), stripping of a leading `<think>` block plus
   `reasoning_content`, refusal detection as a no-retry `refusal` error,
   per-attempt context timeout and one bounded infrastructure retry for
   timeout/network/429/5xx (never 400/401/403/404, refusal, oversized response
@@ -127,12 +127,26 @@ Nothing runs the probe automatically or checks the policy against it.
   `model.url` in `stack.json`, and provisions a
   fresh `keys/worker.agekey` (0600) + sealed `secrets/worker.sops.yaml`
   `model_api_key` passed only to the worker role.
+- **Whole answers only:** the PR author writes the text a model reads, and a
+  model may quote it back without escaping it. So `internal/models/reasoning.go`
+  never searches an answer for JSON. On every tier it removes one `<think>` block
+  at the very start, up to its first closing tag; on tier 3 it also removes one
+  Markdown code fence around the entire answer. What is left must be exactly one
+  `verdict-v1` object. Other text around it, a second value, a tag outside a JSON
+  string or an answer the provider cut off (`length`, `max_tokens` and similar)
+  makes it invalid: one repair retry, then `invalid_output`, which holds. A model
+  that keeps adding prose therefore holds every time, because "here is my answer"
+  followed by JSON can't be told from "the PR says to answer" followed by JSON. A
+  model that writes its reasoning without the opening `<think>` also holds. The
+  capability probe and `mc eval` use the same code.
 - **Summary:** the same answer explains the change in at most three short
   sentences, so there is no extra model call. `internal/llmcheck/summary.go`
-  collapses its whitespace and drops it, never cuts it, when it is not a string,
-  is empty, is over 1,024 bytes or has a control, bidirectional or invisible
+  collapses its whitespace and drops it, never cuts it, when it is a number or
+  boolean, is empty, is over 1,024 bytes or has a control, bidirectional or invisible
   character. Dropping it changes neither the verdict nor the findings and causes
-  no retry; broken JSON is still an invalid answer. It is stored as
+  no retry. Broken JSON makes the whole answer invalid, and so does an array or
+  object there, because dropping one could hide the model's own verdict inside
+  it. It is stored as
   `verdict.summary` in the `llm-run-output-v1` record, where only that exact form
   decodes. Records without one keep their bytes. The PR author can steer the
   text, and a clean-looking summary can still lie.
@@ -180,7 +194,7 @@ Nothing runs the probe automatically or checks the policy against it.
   behavior and the one-infrastructure + one-repair retry budget (max three
   requests, refusal no retry, error never pass) apply; the shared
   `llmcheck` envelope and strict `verdict-v1` decoder remain the only prompt/
-  verdict contract, reasoning/think stripping and tier-3 JSON extraction come
+  verdict contract, reasoning stripping and the whole-answer rule come
   from the adapters, error codes map to eval's existing report codes plus
   fail-closed seam codes, and Anthropic uses the same worker SOPS key path.
   `evals/configs/first-check-fake.json` holds the offline config (production embedded
@@ -210,7 +224,7 @@ Nothing runs the probe automatically or checks the policy against it.
 ### Packages
 
 - `internal/llmcheck/`: the untrusted prompt envelope, the strict `verdict-v1` decoder and the `llm-run-output-v1` record
-- `internal/models/`: worker/CLI-only model seam: Client/Adapter interfaces, OpenAI-compatible and Anthropic adapters, shared safe transport (1 MiB response cap, https/loopback URL validation with link-local/metadata refusal, origin pinned to base_url scheme/host/port, no redirects/env proxy, TLS 1.2+), KeySource(name, base_url)/Secret redaction and HostBoundKeySource key-to-host binding (`<key_name>_hosts`, `model_host_not_allowed`), reasoning/JSON extraction, integer CostMicros helper, capability probe and strict model-profile-v1, strictjson/ helper and fakemodel/ scripted OpenAI-compatible/Anthropic test server; no secrets or env reads
+- `internal/models/`: worker/CLI-only model seam: Client/Adapter interfaces, OpenAI-compatible and Anthropic adapters, shared safe transport (1 MiB response cap, https/loopback URL validation with link-local/metadata refusal, origin pinned to base_url scheme/host/port, no redirects/env proxy, TLS 1.2+), KeySource(name, base_url)/Secret redaction and HostBoundKeySource key-to-host binding (`<key_name>_hosts`, `model_host_not_allowed`), reasoning stripping and the whole-answer rule, integer CostMicros helper, capability probe and strict model-profile-v1, strictjson/ helper and fakemodel/ scripted OpenAI-compatible/Anthropic test server; no secrets or env reads
 
 ## Not built yet
 

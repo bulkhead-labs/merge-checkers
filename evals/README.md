@@ -174,8 +174,8 @@ provider account, model id you are not allowed to share, or key):
 - `1`: strict JSON schema response (`response_format` strict `json_schema` for
   OpenAI-compatible; `output_config.format` for Anthropic);
 - `2`: JSON object mode for OpenAI-compatible only (Anthropic refuses tier 2);
-- `3`: plain text; the adapter strips reasoning and extracts the first
-  balanced JSON value, then eval always validates locally with strict
+- `3`: plain text; the adapter strips reasoning and one code fence around
+  the whole answer, then eval always validates locally with strict
   `verdict-v1`.
 
 Set the tier to the model's `model-profile-v1` capability from `mc models
@@ -357,8 +357,8 @@ mc models probe --provider openai-compatible \
   destroyed after the probe.
 - Tier fallback is narrow: tier 1 (strict tiny JSON schema; Anthropic
   `output_config.format`), then tier 2 JSON mode only for OpenAI-compatible
-  endpoints on an explicit unsupported error, then tier 3 plain-text
-  extraction; Anthropic skips tier 2. Auth failures, timeouts, network
+  endpoints on an explicit unsupported error, then tier 3 plain
+  text; Anthropic skips tier 2. Auth failures, timeouts, network
   errors, refusals, malformed output, missing usage and unrelated errors fail
   closed immediately with a stable code and explanation on stderr; no key,
   headers or raw provider body is printed.

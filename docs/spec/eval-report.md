@@ -487,9 +487,9 @@ Runner retry and accounting rules:
   configured structured-output tier (1 strict JSON schema
   `response_format: {json_schema, strict: true}` for OpenAI-compatible /
   `output_config.format` for Anthropic, 2 `response_format: {json_object}`
-  for OpenAI-compatible only, 3 plain text where the adapter strips reasoning
-  and extracts the first balanced JSON value). The shared adapter strips
-  `<think>` blocks and `reasoning_content` before eval's strict local
+  for OpenAI-compatible only, 3 plain text where the whole answer must be
+  the JSON, with or without one code fence around it). The shared adapter strips
+  a leading `<think>` block and `reasoning_content` before eval's strict local
   `verdict-v1` decoder runs; server schema enforcement is never trusted. The
   request context carries `--call-timeout` per attempt. The response body is
   capped at 1 MiB before parsing (`response_too_large`); usage is required.
@@ -624,8 +624,8 @@ passed; cases are sorted by case id (`<repo>#<pr>`).
 
 Markdown lists the summaries under "AI check summaries" when there are any, and
 escapes untrusted text (findings, paths, messages, summaries) for tables and
-lists (`&`, `<`, `>`, `|`, backticks and newlines) so hostile strings remain
-text.
+lists (`&`, `<`, `>`, `|`, `[`, `]`, `://`, `www.`, backticks and newlines), so
+hostile strings remain text and don't become links or images.
 
 ## Baseline, comparison and budgets (`eval-baseline-v1`)
 
