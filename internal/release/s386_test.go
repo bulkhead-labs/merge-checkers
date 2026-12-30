@@ -139,11 +139,14 @@ func TestS386_8_ReaderMatchesLoadDenies(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			for _, h := range append(slices.Clone(heads), heads...) {
-				want, err := release.LoadDenies(ctx, tx, w.org, testRepo, h, before)
-				if err != nil {
+			wants := map[string][]engine.Deny{}
+			for _, h := range heads {
+				if wants[h], err = release.LoadDenies(ctx, tx, w.org, testRepo, h, before); err != nil {
 					return err
 				}
+			}
+			for _, h := range append(slices.Clone(heads), heads...) {
+				want := wants[h]
 				got, err := reader.Commit(ctx, strings.ToUpper(testRepo), h)
 				if err != nil {
 					return err

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/blob"
 	"github.com/bulkhead-labs/merge-checkers/internal/checks/firstcheck"
 	"github.com/bulkhead-labs/merge-checkers/internal/checks/modelcheck"
+	"github.com/bulkhead-labs/merge-checkers/internal/checks/pathrule"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
@@ -135,6 +137,16 @@ func waitDecisionForHead(t *testing.T, e *flowEnv, head string) (string, []event
 		t.Fatalf("no decision.opened for head %s", head)
 	}
 	return op.Subject, evs
+}
+
+// waitChecksForHead is waitDecisionForHead for tests that read more than the first
+// recorded result: a deny is recorded and settled while other checks still run.
+func waitChecksForHead(t *testing.T, e *flowEnv, head string, checkIDs ...string) (string, []eventRow) {
+	t.Helper()
+	id, _ := waitDecisionForHead(t, e, head)
+	return id, e.waitEvents("every check for head "+head, func(evs []eventRow) bool {
+		return !slices.ContainsFunc(checkIDs, func(check string) bool { return verdictForCheck(evs, id, check) == "" })
+	})
 }
 
 func runForCheck(t *testing.T, evs []eventRow, decisionID, check string) *eventRow {
@@ -499,8 +511,11 @@ func TestS_90_3_FlowModelCheckDenyPassError(t *testing.T) {
 	})
 
 	t.Run("replay reproduces LLM policy and run projections", func(t *testing.T) {
-		mf, _, _, _ := runBudgetFlow(t, `{"v":1,"default":{"kind":"ok","verdict":"deny"}}`, nil, "replay pr")
+		mf := newModelFlow(t, `{"v":1,"default":{"kind":"ok","verdict":"deny"}}`, nil, nil)
 		e := mf.e
+		_, head, _ := e.createPR(map[string]any{"docs/a.md": "a\n"}, "replay pr")
+		// Nothing may still be written between the two dumps.
+		waitChecksForHead(t, e, head, pathrule.CheckName, firstcheck.CheckID)
 		ctx := context.Background()
 		dump := func() map[string][]string {
 			out := map[string][]string{}
