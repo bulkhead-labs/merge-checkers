@@ -350,20 +350,18 @@ export function ReleaseRequestPage({
     webauthn,
     storage,
     onUnauthorized,
-    refetch: async (token) => {
+    refetch: async (readRequest) => {
       if (loadingRef.current) {
         // The load may already have read older state; refetch when it settles.
         missedRef.current = true;
         return;
       }
-      if (signingRef.current.hasRequest()) {
+      if (readRequest) {
         refreshNames();
-        await signingRef.current.refetchRequest(token);
+        await readRequest();
       }
     },
   });
-  const signingRef = useRef(signing);
-  signingRef.current = signing;
   const { gate, request, busy, failure, signed, changed, show, reset } = signing;
 
   const load = useCallback(async () => {

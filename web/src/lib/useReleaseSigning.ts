@@ -26,8 +26,11 @@ export interface UseReleaseSigningOptions {
   webauthn: WebAuthnClient;
   storage?: StorageLike | null;
   onUnauthorized: () => void;
-  /** Runs for every live refetch the gate lets through. */
-  refetch: (token: number) => Promise<void>;
+  /**
+   * Runs for every live refetch the gate lets through. `readRequest` rereads
+   * the request; it is null when there is none on screen.
+   */
+  refetch: (readRequest: (() => Promise<void>) | null) => Promise<void>;
 }
 
 export interface ReleaseSigning {
@@ -40,17 +43,15 @@ export interface ReleaseSigning {
   signed: boolean;
   /** A read found that the request would now sign something else. */
   changed: boolean;
-  hasRequest: () => boolean;
   show: (request: ReleaseRequest) => void;
   reset: () => void;
-  refetchRequest: (token: number) => Promise<void>;
   sign: () => Promise<void>;
 }
 
 /**
- * Signs one release request. Both places a person can release use this, so
- * there is one refresh gate and one set of rules: what is on screen is what is
- * signed, and it is never swapped for something else.
+ * Signs one release request. What is on screen is what is signed: while the key
+ * prompt is open nothing is refetched, and an answer that would sign something
+ * else never replaces it.
  */
 export function useReleaseSigning({
   client,
@@ -66,8 +67,7 @@ export function useReleaseSigning({
   const [changed, setChanged] = useState(false);
   const requestRef = useRef<ReleaseRequest | null>(null);
   const liveClient = useMemo(() => client.withTimeout(LIVE_REQUEST_TIMEOUT_MS), [client]);
-  const refetchRef = useRef(refetch);
-  refetchRef.current = refetch;
+  const refetchRef = useRef<(token: number) => Promise<void>>(async () => undefined);
 
   const gate = useMemo(() => createRefreshGate((token) => refetchRef.current(token)), []);
 
@@ -84,32 +84,29 @@ export function useReleaseSigning({
     setSigned(false);
   }, []);
 
-  const refetchRequest = useCallback(
-    async (token: number) => {
-      const current = requestRef.current;
-      if (!current) {
+  const refetchRequest = async (current: ReleaseRequest, token: number): Promise<void> => {
+    try {
+      const next = await loadReleaseRequest(current.release_request_id, { client: liveClient });
+      if (!gate.isCurrent(token)) {
         return;
       }
-      try {
-        const next = await loadReleaseRequest(current.release_request_id, { client: liveClient });
-        if (!gate.isCurrent(token)) {
-          return;
-        }
-        if (!sameSigning(current, next)) {
-          // Never swap what is being signed; keep the old view and block Sign.
-          setChanged(true);
-          return;
-        }
-        show(next);
-      } catch (err) {
-        if (err instanceof FlowError && err.status === 401 && gate.isCurrent(token)) {
-          onUnauthorized();
-        }
-        // Keep the old data on a quiet refresh failure.
+      if (!sameSigning(current, next)) {
+        // Never swap what is being signed; keep the old view and block Sign.
+        setChanged(true);
+        return;
       }
-    },
-    [gate, liveClient, onUnauthorized, show],
-  );
+      show(next);
+    } catch (err) {
+      if (err instanceof FlowError && err.status === 401 && gate.isCurrent(token)) {
+        onUnauthorized();
+      }
+      // Keep the old data on a quiet refresh failure.
+    }
+  };
+  refetchRef.current = (token) => {
+    const current = requestRef.current;
+    return refetch(current ? () => refetchRequest(current, token) : null);
+  };
 
   // Expiry sends no event, so refetch once just after expires_at.
   useEffect(() => {
@@ -208,10 +205,8 @@ export function useReleaseSigning({
     failure,
     signed,
     changed,
-    hasRequest: () => requestRef.current !== null,
     show,
     reset,
-    refetchRequest,
     sign,
   };
 }
