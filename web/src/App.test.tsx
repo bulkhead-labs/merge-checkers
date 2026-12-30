@@ -101,7 +101,7 @@ describe("S-59-1 app shell and public/protected routing", () => {
     const policy = renderToStaticMarkup(<App initialPath="/policy" initialSession={session} />);
     expect(policy).not.toContain('data-testid="policy"');
     expect(policy).toContain('data-testid="policy-loading"');
-    expect(policy).toContain("Loading policy");
+    expect(policy).toContain("Loading rules");
     expect(policy).not.toContain("not-built");
 
     const pr = renderToStaticMarkup(<App initialPath="/prs/acme/app/1" initialSession={session} />);
@@ -127,20 +127,20 @@ describe("S-59-1 app shell and public/protected routing", () => {
     expect(proposal).not.toContain("not-built");
   });
 
-  it("shows the Overview, Pull requests, Policy, Posture and Audit navigation links and renders Overview at home", () => {
+  it("shows the Home, Pull requests, Rules, Status and Activity log navigation links and renders Home at /", () => {
     const html = renderToStaticMarkup(<App initialPath="/keys" initialSession={session} />);
     expect(html).toContain('href="/"');
-    expect(html).toContain(">Overview<");
+    expect(html).toContain("Home</a>");
     expect(html).toContain('href="/holds"');
     expect(html).toContain("Pull requests");
     expect(html).not.toContain("All PRs");
     expect(html).not.toContain('href="/prs"');
     expect(html).toContain('href="/policy"');
-    expect(html).toContain("Policy");
+    expect(html).toContain("Rules</a>");
     expect(html).toContain('href="/posture"');
-    expect(html).toContain("Posture");
+    expect(html).toContain("Status</a>");
     expect(html).toContain('href="/audit"');
-    expect(html).toContain("Audit");
+    expect(html).toContain("Activity log</a>");
     expect(html.indexOf('href="/"')).toBeLessThan(html.indexOf('href="/holds"'));
     expect(html.indexOf('href="/posture"')).toBeLessThan(html.indexOf('href="/audit"'));
     expect(html.indexOf('href="/audit"')).toBeLessThan(html.indexOf('href="/keys"'));
@@ -167,7 +167,7 @@ describe("S-59-1 app shell and public/protected routing", () => {
     const signedIn = renderToStaticMarkup(<App initialPath="/posture" initialSession={session} />);
     expect(signedIn).not.toContain('data-testid="posture"');
     expect(signedIn).toContain('data-testid="posture-loading"');
-    expect(signedIn).toContain("Loading posture");
+    expect(signedIn).toContain("Loading status");
     expect(signedIn).not.toContain("not-built");
 
     const signedOut = renderToStaticMarkup(<App initialPath="/posture" initialSession={null} />);
@@ -179,7 +179,7 @@ describe("S-59-1 app shell and public/protected routing", () => {
     const signedIn = renderToStaticMarkup(<App initialPath="/audit" initialSession={session} />);
     expect(signedIn).not.toContain('data-testid="audit"');
     expect(signedIn).toContain('data-testid="audit-loading"');
-    expect(signedIn).toContain("Loading event log");
+    expect(signedIn).toContain("Loading the activity log");
     expect(signedIn).not.toContain("not-built");
 
     const signedOut = renderToStaticMarkup(<App initialPath="/audit" initialSession={null} />);
@@ -191,7 +191,7 @@ describe("S-59-1 app shell and public/protected routing", () => {
     const signedIn = renderToStaticMarkup(<App initialPath="/policy/edit" initialSession={session} />);
     expect(signedIn).not.toContain('data-testid="policy-edit"');
     expect(signedIn).toContain('data-testid="policy-edit-loading"');
-    expect(signedIn).toContain("Loading policy editor");
+    expect(signedIn).toContain("Loading the rules editor");
     expect(signedIn).not.toContain("not-built");
 
     const signedOut = renderToStaticMarkup(<App initialPath="/policy/edit" initialSession={null} />);

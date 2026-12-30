@@ -102,8 +102,8 @@ The API is the product: the UI, the CLI and the MCP server should all be its cli
 - **Per-base fields and UI:** `DecisionSummary`, `Decision`,
   `PRSnapshotSummary` and `ReleaseAction` carry a required `base_ref`; the
   release display text and signed action include `base_ref`; superseded and
-  current checks compare `base_ref`. PRs, Holds, PR detail and release
-  confirmation show the base branch, the per-base GitHub check name
+  current checks compare `base_ref`. PR detail (in Technical details) and
+  release confirmation show the base branch, the per-base GitHub check name
   `merge-checkers/<branch>` and the short base commit hash under it in smaller
   text; MCP `list_prs`/`get_decision` small outputs include `base_ref`.
 - **`getPRContent` (spec in [`docs/spec/api.md`](../spec/api.md)):** `GET

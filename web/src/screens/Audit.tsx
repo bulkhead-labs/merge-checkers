@@ -392,7 +392,7 @@ export function AuditScreen({
     >
       <div className="screen-heading">
         <div>
-          <h2 id="audit-title">Audit</h2>
+          <h2 id="audit-title">Activity log</h2>
           <p>
             The event log in plain words, newest first, read-only. Each page shown here is checked
             by the server against the hash chain before it is returned. Choose Check for new
@@ -434,7 +434,7 @@ export function AuditScreen({
       {events === null ? (
         loading ? (
           <p className="status-text" role="status" data-testid={TEST_IDS.auditLoading}>
-            Loading event log…
+            Loading the activity log…
           </p>
         ) : null
       ) : events.length === 0 ? (

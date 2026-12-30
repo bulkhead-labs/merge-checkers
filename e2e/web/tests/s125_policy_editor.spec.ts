@@ -6,6 +6,7 @@ import {
   approveProposal,
   enrollKey,
   newHuman,
+  openTechnicalDetails,
   preflightUI,
   signIn,
 } from "./support/ui";
@@ -54,6 +55,8 @@ test("S-125-4 policy editor to proposal approval roundtrip in the browser", asyn
 
     await page.goto(appOrigin() + "/policy", { waitUntil: "domcontentloaded" });
     await expect(page.getByTestId("policy")).toBeVisible({ timeout: 15_000 });
+    await openTechnicalDetails(page);
+    await expect(page.getByTestId("policy-hash")).toBeVisible();
     await expect(page.getByTestId("policy-hash")).toContainText(baseHash);
     await expect(page.getByTestId("policy-repos")).toContainText("local/app");
     await expectScreenFits(page, {
@@ -64,6 +67,8 @@ test("S-125-4 policy editor to proposal approval roundtrip in the browser", asyn
     await page.getByTestId("policy-edit-link").click();
     await expect(page.getByTestId("policy-edit")).toBeVisible({ timeout: 15_000 });
     expect(new URL(page.url()).pathname).toBe("/policy/edit");
+    await openTechnicalDetails(page);
+    await expect(page.getByTestId("policy-edit-base-hash")).toBeVisible();
     await expect(page.getByTestId("policy-edit-base-hash")).toContainText(baseHash);
     await expect(page.getByTestId("policy-edit-submit-button")).toBeDisabled();
     await expectScreenFits(page, {
@@ -113,6 +118,7 @@ test("S-125-4 policy editor to proposal approval roundtrip in the browser", asyn
     await page.goto(appOrigin() + "/policy", { waitUntil: "domcontentloaded" });
     await expect(page.getByTestId("policy")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("policy-repos")).toContainText("local/staging");
+    await openTechnicalDetails(page);
     const updatedHash = (await page.getByTestId("policy-hash").innerText()).trim();
     expect(updatedHash).toMatch(/^[0-9a-f]{64}$/);
     expect(updatedHash).not.toBe(baseHash);

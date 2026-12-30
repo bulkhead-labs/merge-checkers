@@ -69,7 +69,7 @@ test("S-201-9 add a teammate who then releases a pull request", async ({ browser
     await mergeReleased(first);
 
     // Two people, through the pickers.
-    await page.getByRole("link", { name: "Policy", exact: true }).click();
+    await page.getByRole("link", { name: "Rules", exact: true }).click();
     await page.getByTestId("policy-edit-link").click();
     const picker = page.getByTestId("policy-edit-approvers-picker");
     const bobBox = picker.getByRole("checkbox", { name: /^bob/ });

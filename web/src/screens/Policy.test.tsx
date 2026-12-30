@@ -145,7 +145,7 @@ describe("S-125-2 policy read view", () => {
     expect(html).toContain(`data-testid="${TEST_IDS.policyRefreshButton}"`);
     expect(html).toContain(`data-testid="${TEST_IDS.policyEditLink}"`);
     expect(html).toContain('href="/policy/edit"');
-    expect(html).toContain("Edit policy");
+    expect(html).toContain("Edit rules");
     expect(html).toContain(POLICY_HASH);
     expect(html).toContain(">7<");
 
@@ -288,13 +288,13 @@ describe("S-125-2 policy read view", () => {
     expect(loading).toContain(`data-testid="${TEST_IDS.policyLoading}"`);
     expect(loading).not.toContain(`data-testid="${TEST_IDS.policy}"`);
     expect(loading).not.toContain(`data-testid="${TEST_IDS.statusBanner}"`);
-    expect(loading).toContain("Loading policy…");
+    expect(loading).toContain("Loading rules…");
     expect(loading).toContain("Refreshing…");
 
     const empty = renderToStaticMarkup(<PolicyScreen view={{ kind: "empty" }} />);
     expect(empty).toContain(`data-testid="${TEST_IDS.policy}"`);
     expect(empty).toContain(`data-testid="${TEST_IDS.policyEmpty}"`);
-    expect(empty).toContain("No policy version has been recorded");
+    expect(empty).toContain("No rules have been recorded");
     expect(empty).not.toContain(`data-testid="${TEST_IDS.policyChecks}"`);
     expect(empty).not.toContain(`data-testid="${TEST_IDS.policyEditLink}"`);
     expect(loading).not.toContain(`data-testid="${TEST_IDS.policyEditLink}"`);
@@ -445,7 +445,7 @@ describe("S-261-6 Policy summary on screen", () => {
       />,
     );
     expect(html).toContain(`data-testid="${TEST_IDS.policySummary}"`);
-    expect(html).toContain("Policy summary");
+    expect(html).toContain("Rules in plain words");
     expect(html).toContain("1 person is on the release list: alice.");
     expect(html.indexOf(`data-testid="${TEST_IDS.policySummary}"`)).toBeLessThan(
       html.indexOf(`data-testid="${TEST_IDS.policyHash}"`),
@@ -501,7 +501,7 @@ describe("S-261-6 Policy summary on screen", () => {
     expect(html).toContain(
       "This page can&#x27;t put these rules in plain words. Read the details below.",
     );
-    expect(html).toContain("Policy summary");
+    expect(html).toContain("Rules in plain words");
     expect(html).toContain(`data-testid="${TEST_IDS.policyChecks}"`);
     expect(html).not.toContain("Releasing a pull request");
   });
@@ -540,7 +540,7 @@ describe("S-261-6 Policy summary on screen", () => {
 
   it("shows the empty, error and proposals states with their next step", () => {
     const empty = renderToStaticMarkup(<PolicyScreen view={{ kind: "empty" }} />);
-    expect(empty).toContain("No policy version has been recorded for this organization yet.");
+    expect(empty).toContain("No rules have been recorded for this organization yet.");
     expect(empty).toContain('href="/setup"');
     expect(empty).toContain("Open Setup");
     expect(empty).toContain("to see what&#x27;s left to do.");
@@ -581,7 +581,7 @@ describe("S-261-6 Policy summary on screen", () => {
       />,
     );
     expect(noProposals).toContain("No proposals recorded yet.");
-    expect(noProposals).toContain("Changes made with Edit policy appear here.");
+    expect(noProposals).toContain("Changes made with Edit rules appear here.");
   });
 });
 
@@ -634,6 +634,6 @@ describe("S-261-6 Policy proposals retry after a failed read", () => {
     await gate.request("/proposals").json({ items: [], next_cursor: null });
     expect(gate.text).not.toContain("Loading proposals…");
     expect(gate.text).toContain("No proposals recorded yet.");
-    expect(gate.text).toContain("Changes made with Edit policy appear here.");
+    expect(gate.text).toContain("Changes made with Edit rules appear here.");
   });
 });

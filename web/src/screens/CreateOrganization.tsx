@@ -37,11 +37,13 @@ import type { WebAuthnClient } from "../auth/webauthn";
 import { Button } from "../components/Button";
 import { Callout } from "../components/Callout";
 import { Card } from "../components/Card";
+import { FieldList } from "../components/FieldList";
 import { KeyType } from "../components/KeyType";
 import { Link } from "../components/Link";
 import { PageHeader } from "../components/PageHeader";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { Stepper } from "../components/Stepper";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { normalizeSetupCode } from "../lib/base64url";
 import {
   currentPathname,
@@ -843,14 +845,6 @@ export function CreateOrganizationPage({
         </p>
         <dl className="field-list">
           <div className="field-row">
-            <dt>Person</dt>
-            <dd>{result.person.person_id}</dd>
-          </div>
-          <div className="field-row">
-            <dt>Credential ID</dt>
-            <dd className="mono break-all">{result.credential.credential_id}</dd>
-          </div>
-          <div className="field-row">
             <dt>Key type</dt>
             <dd>
               <KeyType backupEligible={result.credential.backup_eligible} />
@@ -861,6 +855,14 @@ export function CreateOrganizationPage({
             <dd>{formatTimestamp(result.credential.enrolled_at)}</dd>
           </div>
         </dl>
+        <TechnicalDetails>
+          <FieldList
+            fields={[
+              { label: "Person ID", value: result.person.person_id, mono: true },
+              { label: "Credential ID", value: result.credential.credential_id, mono: true },
+            ]}
+          />
+        </TechnicalDetails>
       </Card>
       <ProblemBanner message={stage.error} testId={TEST_IDS.createOrgError} />
       <div className="enroll-actions">

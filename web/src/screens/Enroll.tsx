@@ -29,11 +29,13 @@ import type { WebAuthnClient } from "../auth/webauthn";
 import { Button } from "../components/Button";
 import { Callout } from "../components/Callout";
 import { Card } from "../components/Card";
+import { FieldList } from "../components/FieldList";
 import { KeyType } from "../components/KeyType";
 import { Link } from "../components/Link";
 import { PageHeader } from "../components/PageHeader";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { Stepper } from "../components/Stepper";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { replaceUrlSilently } from "../routes";
 import { TEST_IDS } from "../testids";
 import { formatTimestamp } from "./Keys";
@@ -216,26 +218,10 @@ export function EnrollScreen({
         </p>
         <dl className="field-list">
           <div className="field-row">
-            <dt>Person</dt>
-            <dd>{result.person.person_id}</dd>
-          </div>
-          <div className="field-row">
-            <dt>Credential ID</dt>
-            <dd className="mono break-all">{result.credential.credential_id}</dd>
-          </div>
-          <div className="field-row">
             <dt>Key type</dt>
             <dd>
               <KeyType backupEligible={result.credential.backup_eligible} />
             </dd>
-          </div>
-          <div className="field-row">
-            <dt>Algorithm</dt>
-            <dd>{result.credential.algorithm}</dd>
-          </div>
-          <div className="field-row">
-            <dt>AAGUID</dt>
-            <dd className="mono break-all">{result.credential.aaguid}</dd>
           </div>
           <div className="field-row">
             <dt>Enrolled</dt>
@@ -251,6 +237,16 @@ export function EnrollScreen({
             ? "Later keys wait out the team's enrollment delay before they can release. This key can act after the usable-after time above."
             : "This key is usable immediately; it is not subject to an enrollment delay."}
         </p>
+        <TechnicalDetails>
+          <FieldList
+            fields={[
+              { label: "Person ID", value: result.person.person_id, mono: true },
+              { label: "Credential ID", value: result.credential.credential_id, mono: true },
+              { label: "Algorithm", value: result.credential.algorithm },
+              { label: "AAGUID", value: result.credential.aaguid, mono: true },
+            ]}
+          />
+        </TechnicalDetails>
       </Card>
       <p>
         <Link to="/sign-in" data-testid={TEST_IDS.enrollSignInLink}>

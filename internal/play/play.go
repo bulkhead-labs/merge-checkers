@@ -694,7 +694,7 @@ func (r *runner) closingLine(ctx context.Context, present bool) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Demo steps 1 to 11 are complete: %s; %s; %s; %s.\nStep 12: open Audit to read the whole log in words.",
+	return fmt.Sprintf("Demo steps 1 to 11 are complete: %s; %s; %s; %s.\nStep 12: open Activity log to read the whole log in words.",
 		mergedPhrase(1, r.state.PR1MergeReleased, false), p2, p3, mergedPhrase(4, r.state.PR4MergeReleased, false)), nil
 }
 
@@ -801,7 +801,7 @@ func (r *runner) stageAwaitStarter(ctx context.Context) error {
 		return err
 	}
 	r.n.Line("Step 4 complete: %s signed the starter rules (policy %s) for %s/%s.", OwnerLogin, short(hash), Org, Repo)
-	r.n.Line("Next: mc play pushes PR #1 (workflow edit) and PR #2 (docs edit) as %s, then tries to merge PR #1 while it is held. Watch Overview and Pull requests fill in.", AuthorLogin)
+	r.n.Line("Next: mc play pushes PR #1 (workflow edit) and PR #2 (docs edit) as %s, then tries to merge PR #1 while it is held. Watch Home and Pull requests fill in.", AuthorLogin)
 	return nil
 }
 
@@ -925,7 +925,7 @@ func (r *runner) stageAwaitPRs(ctx context.Context) error {
 	if decisionPasses(d1) {
 		next = "PR #1 already passed, so mc play will merge it next."
 	}
-	r.n.Line("Step 5 complete: both PRs from %s appeared and were judged. Next: open Holds and Pull requests to see them; %s", AuthorLogin, next)
+	r.n.Line("Step 5 complete: both PRs from %s appeared and were judged. Next: open Pull requests to see them; %s", AuthorLogin, next)
 	return nil
 }
 
@@ -1114,7 +1114,7 @@ func (r *runner) finishPR1Merge(ctx context.Context, bob *demo.PersonClient, sha
 		r.n.Line("PR #1 passed under the current policy; GitHub accepted the merge (HTTP 200) without a release. main is now %s.", short(sha))
 	}
 	r.n.Line("Step 7 complete: %s; main is now %s.", mergedPhrase(1, &released, true), short(sha))
-	r.n.Line("Next: mc play proposes adding an AI review check through the API. Watch Overview -> Needs you.")
+	r.n.Line("Next: mc play proposes adding an AI review check through the API. Watch Home -> Needs you.")
 	return nil
 }
 
@@ -1188,7 +1188,7 @@ func (r *runner) stageMergeRefused(ctx context.Context) error {
 			return err
 		}
 		r.n.Line("Bob tries to merge PR #1. GitHub refuses (HTTP 405): %s. main is still %s.", reply.Message, short(mainSHA))
-		r.n.Line("Step 6 complete: GitHub refused the merge; main is still %s. Next: open Holds -> PR #1 (or Overview -> Needs you), click Review and release (or Start release) and sign with %s's key.", short(mainSHA), OwnerLogin)
+		r.n.Line("Step 6 complete: GitHub refused the merge; main is still %s. Next: open Pull requests -> PR #1 (or Home -> Needs you), click Review and release (or Start release) and sign with %s's key.", short(mainSHA), OwnerLogin)
 		return nil
 	default:
 		return fmt.Errorf("merge of PR #1: HTTP %d: %s", status, body)
@@ -1207,7 +1207,7 @@ func (r *runner) stageReleaseAndMergePR1(ctx context.Context) error {
 	if pr.Merged {
 		return r.finishPR1Merge(ctx, bob, pr.MergeCommitSHA, "")
 	}
-	r.n.Line("Waiting for %s to release PR #1 in the browser (Holds -> PR #1 -> Review and release, or Overview -> Needs you).", OwnerLogin)
+	r.n.Line("Waiting for %s to release PR #1 in the browser (Pull requests -> PR #1 -> Review and release, or Home -> Needs you).", OwnerLogin)
 	refusedID := ""
 	for {
 		d, err := r.waitDecision(ctx, 0, r.state.PR1, r.state.PR1Head, decisionPasses)
@@ -1309,7 +1309,7 @@ func (r *runner) postAICheckProposal(ctx context.Context, current engine.Policy,
 		r.n.Line("Step 8: proposed adding the AI review check first-check to policy %s (production prompt on the loopback fake model). Proposal %s.",
 			short(engine.HashPolicy(current)), proposal.ProposalID)
 	}
-	r.n.Line("Next: %s reviews and signs it in Overview -> Needs you: %s", OwnerLogin, approve)
+	r.n.Line("Next: %s reviews and signs it in Home -> Needs you: %s", OwnerLogin, approve)
 	return nil
 }
 
@@ -1518,7 +1518,7 @@ func (r *runner) stageReleaseAndMergePR4(ctx context.Context) error {
 		}
 		lastStatus = st.key
 		if st.ready {
-			r.n.Line("Waiting for %s to release PR #4 in the browser (Holds -> PR #4 -> Review and release, or Overview -> Needs you).", SecondReviewerLogin)
+			r.n.Line("Waiting for %s to release PR #4 in the browser (Pull requests -> PR #4 -> Review and release, or Home -> Needs you).", SecondReviewerLogin)
 		} else {
 			r.n.Line("%s", st.line)
 		}
@@ -1532,7 +1532,7 @@ func (r *runner) stageReleaseAndMergePR4(ctx context.Context) error {
 	} else {
 		lastStatus = st.key
 		if st.ready {
-			r.n.Line("Waiting for %s to release PR #4 in the browser (Holds -> PR #4 -> Review and release, or Overview -> Needs you).", SecondReviewerLogin)
+			r.n.Line("Waiting for %s to release PR #4 in the browser (Pull requests -> PR #4 -> Review and release, or Home -> Needs you).", SecondReviewerLogin)
 		} else {
 			r.n.Line("%s", st.line)
 		}
@@ -1613,7 +1613,7 @@ func (r *runner) finishPR4Merge(ctx context.Context, bob *demo.PersonClient, sha
 	default:
 		r.n.Line("Step 11 complete: PR #4 was merged without a release; main is now %s.", short(sha))
 	}
-	r.n.Line("Next: open Audit in the browser to read the whole log in words (step 12).")
+	r.n.Line("Next: open Activity log in the browser to read the whole log in words (step 12).")
 	return nil
 }
 

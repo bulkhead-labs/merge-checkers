@@ -14,7 +14,7 @@ const SESSION = {
   expires_at: "2026-12-21T00:00:00Z",
 };
 
-const NAV_PATHS = ["/", "/holds", "/people", "/policy", "/posture", "/audit", "/keys"];
+const NAV_PATHS = ["/", "/holds", "/people", "/policy", "/posture", "/audit", "/keys", "/setup"];
 
 function anchor(html: string, href: string): string {
   const index = html.indexOf(`href="${href}"`);
@@ -24,7 +24,7 @@ function anchor(html: string, href: string): string {
   return html.slice(start, end + 1);
 }
 
-describe("S-147-1 shell invite-busy lock", () => {
+describe("S-147-1 S-363-4 (lock) shell invite-busy lock", () => {
   it("locks nav links and header sign-out while navigationLocked with an explanation", () => {
     const html = renderToStaticMarkup(
       <AppShell
@@ -45,7 +45,9 @@ describe("S-147-1 shell invite-busy lock", () => {
         `<button[^>]*data-testid="${TEST_IDS.signOutButton}"[^>]*disabled=""[^>]*title="${INVITE_BUSY_SHELL_MESSAGE}"[^>]*>Sign out</button>`,
       ),
     );
-    expect(html).toContain(INVITE_BUSY_SHELL_MESSAGE);
+    // Every link the shell shows is one of these, so none misses the lock.
+    expect(html.match(/<a /g)).toHaveLength(NAV_PATHS.length);
+    expect(html.match(/aria-disabled="true"/g)).toHaveLength(NAV_PATHS.length + 1);
     expect(html).not.toMatch(/\sstyle=/i);
   });
 

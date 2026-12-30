@@ -266,7 +266,7 @@ describe("S-124-2 Posture screen", () => {
     expect(loading).toContain(`data-testid="${TEST_IDS.postureLoading}"`);
     expect(loading).not.toContain(`data-testid="${TEST_IDS.posture}"`);
     expect(loading).not.toContain(`data-testid="${TEST_IDS.statusBanner}"`);
-    expect(loading).toContain("Loading posture…");
+    expect(loading).toContain("Loading status…");
     expect(loading).toContain("Refreshing…");
     expect(loading).toContain("disabled");
     expect(loading).not.toContain(`data-testid="${TEST_IDS.postureChecks}"`);
@@ -274,7 +274,7 @@ describe("S-124-2 Posture screen", () => {
     const empty = renderToStaticMarkup(<PostureScreen view={{ kind: "empty" }} />);
     expect(empty).toContain(`data-testid="${TEST_IDS.posture}"`);
     expect(empty).toContain(`data-testid="${TEST_IDS.postureEmpty}"`);
-    expect(empty).toContain("No policy version has been recorded yet");
+    expect(empty).toContain("No rules have been recorded for this organization yet");
     expect(empty).not.toContain(`data-testid="${TEST_IDS.postureChecks}"`);
     expect(empty).not.toContain(`data-testid="${TEST_IDS.postureModels}"`);
 
@@ -671,7 +671,7 @@ describe("S-261-9 Posture cards", () => {
 
     const empty = renderToStaticMarkup(<PostureScreen view={{ kind: "empty" }} />);
     expect(empty.match(/href="[^"]*"/g) ?? []).toEqual(['href="/setup"']);
-    expect(empty).toContain("No policy version has been recorded yet");
+    expect(empty).toContain("No rules have been recorded for this organization yet");
     expect(empty).toContain("Open Setup");
 
     const error = renderToStaticMarkup(

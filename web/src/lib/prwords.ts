@@ -176,6 +176,14 @@ export function personName(
   return sessionPersonId && id === sessionPersonId ? `${base} (You)` : base;
 }
 
+/** Names for a list of ids, or only how many while no names have loaded. */
+export function peopleLine(ids: readonly string[], names: Record<string, string> | null): string {
+  if (names === null) {
+    return `${ids.length} ${ids.length === 1 ? "person" : "people"}`;
+  }
+  return ids.map((id) => personName(id, names)).join(", ");
+}
+
 /** Replaces per_ ids in the released summary with logins; unresolved ids fall back. */
 export function releasedLine(
   summary: string | null | undefined,

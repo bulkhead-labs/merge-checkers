@@ -142,10 +142,12 @@ describe("S-126-3 My keys revoke action", () => {
           credential(),
           credential({
             credential_id: "DelayedActiveKey",
+            enrolled_at: "2026-12-20T13:00:00Z",
             usable_after: "2026-12-22T12:00:00Z",
           }),
           credential({
             credential_id: "RevokedKeyId",
+            enrolled_at: "2026-12-20T14:00:00Z",
             status: "revoked",
             revoked_at: "2026-12-21T01:02:03Z",
           }),
@@ -160,9 +162,9 @@ describe("S-126-3 My keys revoke action", () => {
     expect(html).toContain("Revoke key");
     expect(html).toContain("key.revoke proposal");
     expect(html.match(new RegExp(TEST_IDS.keysRevokeButton, "g"))).toHaveLength(2);
-    expect(html).toContain('aria-label="Revoke key ZVoJ9f0_ykKAzlHb2WA5piQs3OXP-NgTbTT6Z8U7WLg"');
-    expect(html).toContain('aria-label="Revoke key DelayedActiveKey"');
-    expect(html).not.toContain('aria-label="Revoke key RevokedKeyId"');
+    expect(html).toContain('aria-label="Revoke key: Hardware or device key, added 2026-12-20T12:00:00Z"');
+    expect(html).toContain('aria-label="Revoke key: Hardware or device key, added 2026-12-20T13:00:00Z"');
+    expect(html).not.toContain('aria-label="Revoke key: Hardware or device key, added 2026-12-20T14:00:00Z"');
     expect(html).toContain("revoked");
     expect(html).toContain("2026-12-21T01:02:03Z");
     expect(html).not.toMatch(/\sstyle=/i);

@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import type { Session } from "../api/client";
 import { TEST_IDS } from "../testids";
 import { Link } from "./Link";
+import { NavIcon, type NavIconName } from "./NavIcon";
 
 /** Shown on locked shell controls while an enrollment invite request is in flight. */
 export const INVITE_BUSY_SHELL_MESSAGE =
@@ -22,6 +22,24 @@ export interface AppShellProps {
   variant?: "full" | "plain";
 }
 
+interface NavItem {
+  to: string;
+  label: string;
+  icon: NavIconName;
+}
+
+const MAIN_ITEMS: NavItem[] = [
+  { to: "/", label: "Home", icon: "home" },
+  { to: "/holds", label: "Pull requests", icon: "pull-requests" },
+  { to: "/policy", label: "Rules", icon: "rules" },
+  { to: "/people", label: "People", icon: "people" },
+];
+
+const GATE_ITEMS: NavItem[] = [
+  { to: "/posture", label: "Status", icon: "status" },
+  { to: "/audit", label: "Activity log", icon: "activity" },
+];
+
 export function isLocalHostname(hostname: string): boolean {
   return hostname === "localhost";
 }
@@ -31,7 +49,11 @@ function isActivePath(currentPath: string | undefined, to: string): boolean {
     return false;
   }
   if (to === "/policy") {
-    return currentPath === "/policy" || currentPath === "/policy/edit";
+    return (
+      currentPath === "/policy" ||
+      currentPath === "/policy/edit" ||
+      currentPath.startsWith("/proposals/")
+    );
   }
   if (to === "/holds") {
     return (
@@ -63,32 +85,19 @@ export function AppShell({
     hostname ?? (typeof window !== "undefined" ? window.location.hostname : "");
   const local = isLocalHostname(host);
   const lockTitle = navigationLocked ? INVITE_BUSY_SHELL_MESSAGE : undefined;
-  const menuRef = useRef<HTMLDetailsElement>(null);
-
-  const closeMenu = useCallback(() => {
-    if (menuRef.current?.open) {
-      menuRef.current.open = false;
-    }
-  }, []);
-
-  useEffect(() => {
-    closeMenu();
-  }, [currentPath, closeMenu]);
-
-  useEffect(() => {
-    const onPointerDown = (event: Event) => {
-      const menu = menuRef.current;
-      if (!menu?.open) {
-        return;
-      }
-      const target = event.target;
-      if (target instanceof Node && !menu.contains(target)) {
-        menu.open = false;
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, []);
+  // Every link in the shell goes through here, so none can miss the invite lock.
+  const shellLink = (to: string) => ({
+    to,
+    current: isActivePath(currentPath, to),
+    disabled: navigationLocked,
+    title: lockTitle,
+  });
+  const navItem = ({ to, label, icon }: NavItem) => (
+    <Link key={to} {...shellLink(to)}>
+      <NavIcon name={icon} />
+      {label}
+    </Link>
+  );
 
   return (
     <div className="app-shell">
@@ -103,56 +112,13 @@ export function AppShell({
         </div>
         {session && showMenu ? (
           <nav className="app-nav" aria-label="Primary" data-testid={TEST_IDS.appNav}>
-            <Link
-              to="/"
-              className="nav-link"
-              current={isActivePath(currentPath, "/")}
-              disabled={navigationLocked}
-              title={lockTitle}
-            >
-              Overview
-            </Link>
-            <Link
-              to="/holds"
-              className="nav-link"
-              current={isActivePath(currentPath, "/holds")}
-              disabled={navigationLocked}
-              title={lockTitle}
-            >
-              Pull requests
-            </Link>
-            <Link
-              to="/people"
-              current={isActivePath(currentPath, "/people")}
-              disabled={navigationLocked}
-              title={lockTitle}
-            >
-              People
-            </Link>
-            <Link
-              to="/policy"
-              current={isActivePath(currentPath, "/policy")}
-              disabled={navigationLocked}
-              title={lockTitle}
-            >
-              Policy
-            </Link>
-            <Link
-              to="/posture"
-              current={isActivePath(currentPath, "/posture")}
-              disabled={navigationLocked}
-              title={lockTitle}
-            >
-              Posture
-            </Link>
-            <Link
-              to="/audit"
-              current={isActivePath(currentPath, "/audit")}
-              disabled={navigationLocked}
-              title={lockTitle}
-            >
-              Audit
-            </Link>
+            {MAIN_ITEMS.map(navItem)}
+            <div className="nav-group" role="group" aria-labelledby="nav-gate-label">
+              <span id="nav-gate-label" className="nav-group-label">
+                Gate
+              </span>
+              {GATE_ITEMS.map(navItem)}
+            </div>
           </nav>
         ) : null}
         {session ? (
@@ -162,51 +128,24 @@ export function AppShell({
                 {org}
               </div>
             ) : null}
-            <details
-              ref={menuRef}
-              className="person-menu"
-              data-testid={TEST_IDS.personMenu}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && menuRef.current?.open) {
-                  event.preventDefault();
-                  closeMenu();
-                  menuRef.current.querySelector("summary")?.focus();
-                }
-              }}
-            >
-              <summary className="person-menu-summary">
-                <span className="avatar" aria-hidden="true">
-                  {initial}
-                </span>
-                <span className="signed-in-user" data-testid={TEST_IDS.signedInUser}>
-                  {login}
-                </span>
-              </summary>
-              <div className="person-menu-list" onClick={closeMenu}>
-                <Link
-                  to="/keys"
-                  className="person-menu-link"
-                  data-testid={TEST_IDS.myKeysLink}
-                  current={isActivePath(currentPath, "/keys")}
-                  disabled={navigationLocked}
-                  title={lockTitle}
-                >
-                  My keys
+            <div className="app-person">
+              <span className="avatar" aria-hidden="true">
+                {initial}
+              </span>
+              <span className="signed-in-user" data-testid={TEST_IDS.signedInUser}>
+                {login}
+              </span>
+            </div>
+            <nav className="account-links" aria-label="Account" data-testid={TEST_IDS.accountMenu}>
+              <Link {...shellLink("/keys")} data-testid={TEST_IDS.myKeysLink}>
+                My keys
+              </Link>
+              {isAdmin ? (
+                <Link {...shellLink("/setup")} data-testid={TEST_IDS.setupLink}>
+                  Setup
                 </Link>
-                {isAdmin ? (
-                  <Link
-                    to="/setup"
-                    className="person-menu-link"
-                    data-testid={TEST_IDS.setupLink}
-                    current={isActivePath(currentPath, "/setup")}
-                    disabled={navigationLocked}
-                    title={lockTitle}
-                  >
-                    Setup
-                  </Link>
-                ) : null}
-              </div>
-            </details>
+              ) : null}
+            </nav>
             {onSignOut ? (
               <button
                 type="button"

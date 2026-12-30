@@ -150,9 +150,9 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   `checks:read` observer App; bob pushes the base files to `main`; alice
   creates the `merge-checkers/main` ruleset for exact `refs/heads/main` with
   branch deletion and force pushes blocked, the check pinned to the dev App id
-  and an empty bypass list (same shape `mc enforce` emits), so Posture shows no
+  and an empty bypass list (same shape `mc enforce` emits), so Status shows no
   problem for `acme/storefront`; a playground created before the ruleset
-  gained those rules keeps its old ruleset and shows a Posture problem until
+  gained those rules keeps its old ruleset and shows a problem on Status until
   `mc play --fresh`. The generalized `internal/demo` world/git helpers support
   org/repo/users/owner/roles and per-user REST/git clients (plus `GetPR` for
   the merged state and merge commit sha) while keeping `mc demo` defaults
@@ -215,7 +215,7 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   approval stops loudly. It saves `pr4_merged`, prints Step 11 naming everyone
   whose key signed the release (matching `credential_id` in
   `release.recorded` to `/v1/keys`), and prints the closing line for steps 1
-  to 11 followed by `Step 12: open Audit`; it cannot see Audit, so it never
+  to 11 followed by `Step 12: open Activity log`; it cannot see that page, so it never
   says step 12 is done. The closing line describes merged PR #4 from the
   merge fact (`released and merged` or `merged without a release`), saved as
   `pr4_merge_released` in state, as it does PR #1 (`pr1_merge_released`),
@@ -274,7 +274,7 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   1/refusals error), the models map (adds that model) and the pass threshold
   (2 in every class); repos, class paths, release rules, approvers, governance
   and every other field stay as they were. It is posted with the propose token
-  and the terminal prints `approve_url`; the change also appears under Overview
+  and the terminal prints `approve_url`; the change also appears under Home
   -> Needs you. If the policy already has `first-check`, nothing is posted; a
   superseded or expired (24 h) proposal is rebuilt from the current policy and
   posted again (posting the same change again is safe). Once the latest
@@ -415,8 +415,8 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   PR #1, the AI review check proposal, PR #3 held with its diff finding, then
   step 10 (alice adds carol, carol enrolls with a hardware key, a second restart at
   `pr3_settled`, and alice allows her to release), step 11 (PR #4 held, carol
-  releases it, `mc play` merges it), step 12 (Audit shows carol releasing
-  `storefront #4`, Posture shows no problem) and `mc audit verify`;
+  releases it, `mc play` merges it), step 12 (Activity log shows carol releasing
+  `storefront #4`, Status shows no problem) and `mc audit verify`;
   invite/enroll/token absence in state/logs/`stack.json`/output, event order,
   first-check run bounds, 2x screenshots, Ctrl-C state retention, resume and
   `--remove` cleanup. With all 12 steps passing, this journey is the release

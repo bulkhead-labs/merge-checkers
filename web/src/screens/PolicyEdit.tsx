@@ -22,6 +22,7 @@ import { FieldList } from "../components/FieldList";
 import { Link } from "../components/Link";
 import { PersonPicker } from "../components/PersonPicker";
 import { ProblemBanner } from "../components/ProblemBanner";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import {
   addCheck,
   addModel,
@@ -1066,7 +1067,7 @@ export function PolicyEditScreen({
     >
       <div className="screen-heading">
         <div>
-          <h2 id="policy-edit-title">Edit policy</h2>
+          <h2 id="policy-edit-title">Edit rules</h2>
           <p>
             Changes are submitted as a policy.change proposal and take effect only after admin-quorum
             approval with fresh keys. Nothing is changed directly.
@@ -1087,35 +1088,19 @@ export function PolicyEditScreen({
 
       {view.kind === "loading" ? (
         <p className="status-text" role="status" data-testid={TEST_IDS.policyEditLoading}>
-          Loading policy editor…
+          Loading the rules editor…
         </p>
       ) : null}
       {view.kind === "error" ? <ProblemBanner message={view.message} /> : null}
       {view.kind === "empty" ? (
         <div className="empty-state" data-testid={TEST_IDS.policyEditEmpty}>
-          No policy version has been recorded for this organization yet, so there is no policy to
-          edit. <Link to="/policy">Back to policy</Link>
+          No rules have been recorded for this organization yet, so there is nothing to edit.{" "}
+          <Link to="/policy">Back to Rules</Link>
         </div>
       ) : null}
 
       {view.kind === "loaded" && form ? (
         <>
-          <FieldList
-            fields={[
-              {
-                label: "Base policy hash",
-                value: view.base.policy_hash,
-                mono: true,
-                testId: TEST_IDS.policyEditBaseHash,
-              },
-              {
-                label: "Base policy seq",
-                value: String(view.base.policy_seq),
-                mono: true,
-                testId: TEST_IDS.policyEditBaseSeq,
-              },
-            ]}
-          />
           {stale ? (
             <div className="warning-banner" role="alert" data-testid={TEST_IDS.policyEditStale}>
               {stale.message}
@@ -1621,6 +1606,25 @@ export function PolicyEditScreen({
               </p>
             </div>
           </form>
+
+          <TechnicalDetails>
+            <FieldList
+              fields={[
+                {
+                  label: "Based on fingerprint",
+                  value: view.base.policy_hash,
+                  mono: true,
+                  testId: TEST_IDS.policyEditBaseHash,
+                },
+                {
+                  label: "Based on version",
+                  value: String(view.base.policy_seq),
+                  mono: true,
+                  testId: TEST_IDS.policyEditBaseSeq,
+                },
+              ]}
+            />
+          </TechnicalDetails>
         </>
       ) : null}
     </section>

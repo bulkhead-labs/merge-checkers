@@ -17,7 +17,8 @@ import { Button } from "../components/Button";
 import { Callout } from "../components/Callout";
 import { Card } from "../components/Card";
 import { EmptyState } from "../components/EmptyState";
-import { KeyType } from "../components/KeyType";
+import { KeyTechnicalDetails } from "../components/KeyTechnicalDetails";
+import { keyLabel, KeyType } from "../components/KeyType";
 import { Link } from "../components/Link";
 import { LiveStatus } from "../components/LiveStatus";
 import { PageHeader } from "../components/PageHeader";
@@ -409,13 +410,12 @@ export function PeopleScreen({
                 </strong>
                 <span>{keyWords(key, facts, now)}</span>
                 <span className="hint">Added {formatWhen(key.enrolled_at)}</span>
-                <span className="hint mono break-all">{key.credential_id}</span>
               </div>
               {canAct && key.status === "active" ? (
                 <Button
                   onClick={() => onRevoke?.(person, key)}
                   disabled={busy}
-                  aria-label={`Revoke key ${key.credential_id} of ${nameOf(person)}`}
+                  aria-label={`Revoke key of ${nameOf(person)}: ${keyLabel(key)}`}
                   data-testid={TEST_IDS.peopleRevokeButton}
                 >
                   Revoke
@@ -424,6 +424,7 @@ export function PeopleScreen({
             </li>
           ))}
         </ul>
+        <KeyTechnicalDetails keys={own} />
       </td>
     </tr>
   );
@@ -455,7 +456,7 @@ export function PeopleScreen({
             {hasAdminRole(person) ? "Admin" : "Member"}
             {cannotApprove ? (
               <p className="hint">
-                Can&apos;t approve changes yet. Add them under <Link to="/policy/edit">Policy</Link>.
+                Can&apos;t approve changes yet. Add them under <Link to="/policy/edit">Rules</Link>.
               </p>
             ) : null}
           </Cell>

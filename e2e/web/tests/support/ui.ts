@@ -627,12 +627,20 @@ export function assertMergeAllowed(result: MergeResult, pr: number): void {
   expect(result.main_after).not.toBe(result.main_before);
 }
 
-/** Every main menu link is inside a 390 by 844 window. */
+/** Opens the page's "Technical details", which must start closed. */
+export async function openTechnicalDetails(page: Page): Promise<void> {
+  const section = page.getByTestId("technical-details");
+  await expect(section).toHaveJSProperty("open", false, { timeout: 15_000 });
+  await section.locator("summary").click();
+  await expect(section).toHaveJSProperty("open", true);
+}
+
+/** Every menu and account link, and Sign out, is inside a 390 by 844 window. */
 export async function expectNavInView(page: Page): Promise<void> {
-  const navLinks = page.locator('[data-testid="app-nav"] a');
+  const navLinks = page.locator(".app-rail a, .app-rail button");
   await expect(navLinks.first()).toBeVisible({ timeout: 15_000 });
   const count = await navLinks.count();
-  expect(count).toBeGreaterThanOrEqual(4);
+  expect(count).toBeGreaterThanOrEqual(8);
   const boxes = await navLinks.evaluateAll((links) =>
     links.map((link) => {
       const rect = link.getBoundingClientRect();

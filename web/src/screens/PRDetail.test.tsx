@@ -310,7 +310,7 @@ describe("S-258-3 PR page order, copy and objections", () => {
     expect(html).toContain('id="finding-1"');
     expect(html).toContain("diff-line-finding");
     // Technical details and the author's description start closed.
-    expect(html).toContain('<details class="details" data-testid="pr-technical-details">');
+    expect(html).toContain('<details class="details technical-details" data-testid="pr-technical-details">');
     expect(html).not.toContain('data-testid="pr-technical-details" open');
     expect(html).toMatch(/<details class="details">\s*<summary class="details-summary">Author&#x27;s description \(untrusted\)/);
     // The panel is first in the DOM after the heading and before the evidence.

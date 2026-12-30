@@ -21,7 +21,7 @@ const StateVersion = 3
 // Playground stages, in order. State records the last completed stage so a
 // resumed mc play run replays the verified event stream and continues from
 // there. Stages through pr3_settled are the demo steps 1 to 9; the rest are
-// steps 10 and 11 (step 12 is the Audit screen, which mc play cannot see).
+// steps 10 and 11 (step 12 is the Activity log screen, which mc play cannot see).
 const (
 	StageWorld         = "world"
 	StageStarterSigned = "starter_signed"
