@@ -10,7 +10,9 @@ import {
   loadPRDetailContent,
   releaseStartPath,
   startReleaseRequest,
+  type StorageLike,
 } from "../auth/flows";
+import type { WebAuthnClient } from "../auth/webauthn";
 import { CheckContext } from "../components/CheckContext";
 import { CodeText } from "../components/CodeText";
 import { Details } from "../components/Details";
@@ -25,6 +27,7 @@ import { TextBlock } from "../components/TextBlock";
 import { parseDiff, placeFindings, visibleDiffLimit } from "../lib/diff";
 import { LIVE_REQUEST_TIMEOUT_MS, useEvents } from "../lib/useEvents";
 import { usePeopleNames } from "../lib/usePeopleNames";
+import { useReleaseSigning } from "../lib/useReleaseSigning";
 import { contentIsComplete, matchContent, notLoadedNotice, type MatchedContent } from "../lib/prcontent";
 import { checkKindLabel, prBadgeStatus, prSummarySentence } from "../lib/prwords";
 import { textHasHiddenCharacters } from "../lib/text";
@@ -752,6 +755,8 @@ function contentKeyFor(detail: PRDetail, content: PRContent | null): string | nu
 
 export interface PRDetailPageProps {
   client: ApiClient;
+  webauthn: WebAuthnClient;
+  storage?: StorageLike | null;
   owner: string;
   repo: string;
   number: number;
@@ -761,6 +766,8 @@ export interface PRDetailPageProps {
 
 export function PRDetailPage({
   client,
+  webauthn,
+  storage,
   owner,
   repo,
   number,
@@ -779,16 +786,86 @@ export function PRDetailPage({
   const missedRef = useRef(false);
   /** What the content was read for; null when it doesn't match, to reread it. */
   const contentKeyRef = useRef<string | null>(null);
-  const quietRef = useRef<() => Promise<void>>(async () => undefined);
 
   const show = useCallback((next: PRDetailView) => {
     viewRef.current = next;
     setView(next);
   }, []);
 
+  /** Rereads the page in place. It keeps the old view when that fails. */
+  const reread = async (isCurrent: () => boolean) => {
+    const previous = viewRef.current;
+    if (!isCurrent()) {
+      return;
+    }
+    if (previous.kind === "loading") {
+      missedRef.current = true;
+      return;
+    }
+    if (previous.kind !== "loaded") {
+      return;
+    }
+    const seq = ++seqRef.current;
+    const dropped = () => seq !== seqRef.current || !isCurrent();
+    refreshNames();
+    try {
+      const [detail, explain] = await Promise.all([
+        loadPRDetail(liveClient, { owner, repo, number }),
+        loadExplain(liveClient, { owner, repo, number }).catch(() => null),
+      ]);
+      let content = previous.content;
+      let nextKey = contentKeyRef.current;
+      if (nextKey !== contentKey(detail)) {
+        try {
+          content = await loadPRContent(liveClient, { owner, repo, number });
+          nextKey = contentKeyFor(detail, content);
+        } catch (error) {
+          if (error instanceof FlowError && error.status === 401) {
+            throw error;
+          }
+          // Keep the old key, so the next refetch tries again. The page shows
+          // only the parts of the old content that match the new detail.
+        }
+      }
+      if (dropped()) {
+        return;
+      }
+      contentKeyRef.current = nextKey;
+      const previousDecision = previous.detail.decision?.decision_id;
+      const nextDecision = detail.decision?.decision_id;
+      if (previousDecision !== nextDecision) {
+        setReleaseError(null);
+      }
+      if (previousDecision && nextDecision && previousDecision !== nextDecision) {
+        setChanged(true);
+      }
+      show({ kind: "loaded", detail, content, explain });
+    } catch (error) {
+      if (!dropped() && error instanceof FlowError && error.status === 401) {
+        onUnauthorized();
+      }
+      // Keep the old view when a quiet refresh fails.
+    }
+  };
+
+  // The page's own reads go through the gate that signing locks, so nothing on
+  // the page changes while the key prompt is open.
+  const signing = useReleaseSigning({
+    client,
+    webauthn,
+    storage,
+    onUnauthorized,
+    refetch: (_readRequest, isCurrent) => reread(isCurrent),
+  });
+  const { gate, reset } = signing;
+
   /** Loads the whole page; true when it is on screen. */
   const load = useCallback(async (): Promise<boolean> => {
     const seq = ++seqRef.current;
+    // Ends any signing first: a load never runs under a locked gate. The load
+    // covers the refetch that unlocking starts.
+    reset();
+    gate.invalidate();
     missedRef.current = false;
     refreshNames();
     show({ kind: "loading" });
@@ -814,7 +891,7 @@ export function PRDetailPage({
         explain,
       });
       if (missedRef.current) {
-        void quietRef.current();
+        void gate.refresh();
       }
       return true;
     } catch (error) {
@@ -828,62 +905,11 @@ export function PRDetailPage({
       show({ kind: "error", message: gateErrorMessage(error) });
       return false;
     }
-  }, [client, owner, repo, number, onUnauthorized, show, refreshNames]);
+  }, [client, owner, repo, number, onUnauthorized, show, refreshNames, gate, reset]);
 
   useEffect(() => {
     void load();
   }, [load]);
-
-  quietRef.current = async () => {
-    const previous = viewRef.current;
-    if (previous.kind === "loading") {
-      missedRef.current = true;
-      return;
-    }
-    if (previous.kind !== "loaded") {
-      return;
-    }
-    const seq = ++seqRef.current;
-    refreshNames();
-    try {
-      const [detail, explain] = await Promise.all([
-        loadPRDetail(liveClient, { owner, repo, number }),
-        loadExplain(liveClient, { owner, repo, number }).catch(() => null),
-      ]);
-      let content = previous.content;
-      let nextKey = contentKeyRef.current;
-      if (nextKey !== contentKey(detail)) {
-        try {
-          content = await loadPRContent(liveClient, { owner, repo, number });
-          nextKey = contentKeyFor(detail, content);
-        } catch (error) {
-          if (error instanceof FlowError && error.status === 401) {
-            throw error;
-          }
-          // Keep the old key, so the next refetch tries again. The page shows
-          // only the parts of the old content that match the new detail.
-        }
-      }
-      if (seq !== seqRef.current) {
-        return;
-      }
-      contentKeyRef.current = nextKey;
-      const previousDecision = previous.detail.decision?.decision_id;
-      const nextDecision = detail.decision?.decision_id;
-      if (previousDecision !== nextDecision) {
-        setReleaseError(null);
-      }
-      if (previousDecision && nextDecision && previousDecision !== nextDecision) {
-        setChanged(true);
-      }
-      show({ kind: "loaded", detail, content, explain });
-    } catch (error) {
-      if (seq === seqRef.current && error instanceof FlowError && error.status === 401) {
-        onUnauthorized();
-      }
-      // Keep the old view when a quiet refresh fails.
-    }
-  };
 
   const liveStatus = useEvents({
     client,
@@ -898,7 +924,7 @@ export function PRDetailPage({
       "release.requested",
       "signer.settled",
     ],
-    onRefresh: () => quietRef.current(),
+    onRefresh: () => gate.refresh(),
   });
 
   const onStartRelease = useCallback(async () => {

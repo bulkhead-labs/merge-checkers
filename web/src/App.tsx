@@ -376,6 +376,8 @@ function routeContent(ctx: RouteContext) {
         <PRDetailPage
           key={prDetailPath(route.owner, route.repo, route.number)}
           client={client}
+          webauthn={webauthn}
+          storage={props.storage}
           owner={route.owner}
           repo={route.repo}
           number={route.number}
