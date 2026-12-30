@@ -22,6 +22,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
 	"github.com/bulkhead-labs/merge-checkers/internal/checks"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
+	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/keys"
 	"github.com/bulkhead-labs/merge-checkers/internal/mds3"
@@ -78,19 +79,9 @@ func (s *Service) Redeem(ctx context.Context, inviteToken, proofCookie string) (
 	if err != nil {
 		return apigen.EnrollRedeemResponse{}, err
 	}
-	attestation := apigen.None
-	policy, _, err := facts.LatestPolicy(ctx, tx, inv.OrgID)
-	switch {
-	case err == nil:
-		if len(policy.Release.AAGUIDs) > 0 {
-			attestation = apigen.Direct
-		}
-	case errors.Is(err, facts.ErrNotFound):
-		// Bootstrap and default installs have no policy yet: attestation none.
-	case errors.Is(err, facts.ErrInvalid):
-		return apigen.EnrollRedeemResponse{}, ErrChainInvalid
-	default:
-		return apigen.EnrollRedeemResponse{}, fmt.Errorf("enroll: load policy: %w", err)
+	attestation, err := creationAttestation(ctx, tx, inv.OrgID)
+	if err != nil {
+		return apigen.EnrollRedeemResponse{}, err
 	}
 	q := queries.New(tx)
 	challengeID, err := newChallengeID()
@@ -119,40 +110,72 @@ func (s *Service) Redeem(ctx context.Context, inviteToken, proofCookie string) (
 	}); err != nil {
 		return apigen.EnrollRedeemResponse{}, fmt.Errorf("enroll: mark invite redeemed: %w", err)
 	}
-	exclude, err := q.ListActiveCredentialsForPerson(ctx, queries.ListActiveCredentialsForPersonParams{
-		OrgID:    inv.OrgID,
-		PersonID: inv.PersonID,
-	})
+	options, err := creationOptions(ctx, tx, inv.OrgID, inv.PersonID, link, rp, attestation, challenge)
 	if err != nil {
-		return apigen.EnrollRedeemResponse{}, fmt.Errorf("enroll: list active credentials: %w", err)
-	}
-	if exclude == nil {
-		exclude = []string{}
+		return apigen.EnrollRedeemResponse{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return apigen.EnrollRedeemResponse{}, fmt.Errorf("enroll: commit redeem: %w", err)
-	}
-	userName := inv.PersonID
-	if link != nil {
-		userName = link.GitHubLogin
 	}
 	return apigen.EnrollRedeemResponse{
 		Person:      personSummary(inv.PersonID, added, link),
 		ExpiresAt:   expiresAt.UTC(),
 		ChallengeId: challengeID,
-		Options: apigen.WebAuthnCreationOptions{
-			Challenge:            base64.RawURLEncoding.EncodeToString(challenge),
-			RpId:                 rp.RPID,
-			RpName:               "Merge Checkers",
-			UserId:               base64.RawURLEncoding.EncodeToString([]byte(inv.PersonID)),
-			UserName:             userName,
-			UserDisplayName:      userName,
-			TimeoutMs:            60000,
-			Attestation:          attestation,
-			ResidentKey:          apigen.WebAuthnCreationOptionsResidentKeyRequired,
-			UserVerification:     apigen.WebAuthnCreationOptionsUserVerificationRequired,
-			ExcludeCredentialIds: exclude,
-		},
+		Options:     options,
+	}, nil
+}
+
+// creationAttestation is the attestation a new key must be created with:
+// direct when the verified policy has an AAGUID allowlist, none otherwise.
+func creationAttestation(ctx context.Context, tx pgx.Tx, org string) (apigen.WebAuthnCreationOptionsAttestation, error) {
+	attestation := apigen.None
+	policy, _, err := facts.LatestPolicy(ctx, tx, org)
+	switch {
+	case err == nil:
+		if len(policy.Release.AAGUIDs) > 0 {
+			attestation = apigen.Direct
+		}
+	case errors.Is(err, facts.ErrNotFound):
+		// Bootstrap and default installs have no policy yet: attestation none.
+	case errors.Is(err, facts.ErrInvalid):
+		return "", ErrChainInvalid
+	default:
+		return "", fmt.Errorf("enroll: load policy: %w", err)
+	}
+	return attestation, nil
+}
+
+// creationOptions builds the WebAuthn creation options for one new key of a
+// person: discoverable, user verification required and excluding the person's
+// active credentials. It reads only; the caller keeps the challenge and checks
+// the answer against it.
+func creationOptions(ctx context.Context, tx pgx.Tx, org, personID string, link *facts.PersonGitHubLinked, rp facts.GateRPConfigured, attestation apigen.WebAuthnCreationOptionsAttestation, challenge []byte) (apigen.WebAuthnCreationOptions, error) {
+	exclude, err := queries.New(tx).ListActiveCredentialsForPerson(ctx, queries.ListActiveCredentialsForPersonParams{
+		OrgID:    org,
+		PersonID: personID,
+	})
+	if err != nil {
+		return apigen.WebAuthnCreationOptions{}, fmt.Errorf("enroll: list active credentials: %w", err)
+	}
+	if exclude == nil {
+		exclude = []string{}
+	}
+	userName := personID
+	if link != nil {
+		userName = link.GitHubLogin
+	}
+	return apigen.WebAuthnCreationOptions{
+		Challenge:            base64.RawURLEncoding.EncodeToString(challenge),
+		RpId:                 rp.RPID,
+		RpName:               "Merge Checkers",
+		UserId:               base64.RawURLEncoding.EncodeToString([]byte(personID)),
+		UserName:             userName,
+		UserDisplayName:      userName,
+		TimeoutMs:            60000,
+		Attestation:          attestation,
+		ResidentKey:          apigen.WebAuthnCreationOptionsResidentKeyRequired,
+		UserVerification:     apigen.WebAuthnCreationOptionsUserVerificationRequired,
+		ExcludeCredentialIds: exclude,
 	}, nil
 }
 
@@ -340,57 +363,10 @@ func (s *Service) FinishEnroll(ctx context.Context, in RegisterInput) (apigen.En
 	if err := s.verifyProof(in.ProofCookie, in.InviteToken, invRow, link, at); err != nil {
 		return apigen.EnrollRegisterResponse{}, err
 	}
-	if _, err := qw.GetCredential(ctx, queries.GetCredentialParams{OrgID: inv.OrgID, CredentialID: in.CredentialID}); err == nil {
-		return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: credential already enrolled", ErrConflict)
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: check credential: %w", err)
-	}
-	count, err := qw.CountCredentialsForOrg(ctx, inv.OrgID)
-	if err != nil {
-		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: count credentials: %w", err)
-	}
-	first := count == 0
-	policy, _, policyErr := facts.LatestPolicy(ctx, tx, inv.OrgID)
-	hasPolicy := policyErr == nil
-	if policyErr != nil && !errors.Is(policyErr, facts.ErrNotFound) {
-		if errors.Is(policyErr, facts.ErrInvalid) {
-			return apigen.EnrollRegisterResponse{}, ErrChainInvalid
-		}
-		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: load policy: %w", policyErr)
-	}
-	var usableAfter int64
-	if first {
-		usableAfter = at.Unix()
-	} else {
-		if !hasPolicy {
-			return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: policy is required for later keys", ErrInternal)
-		}
-		delay := policy.EnrollmentDelay()
-		if delay < 0 || delay > engine.MaxDelaySeconds || at.Unix() > facts.MaxSafeInteger-delay {
-			return apigen.EnrollRegisterResponse{}, fmt.Errorf("%w: enrollment delay out of range", ErrInternal)
-		}
-		usableAfter = at.Unix() + delay
-	}
-	if hasPolicy && verified.BackupEligible && !policy.Release.AllowSyncedPasskeys {
-		return apigen.EnrollRegisterResponse{}, ErrSyncedPasskeyNotAllowed
-	}
-	if hasPolicy && len(policy.Release.AAGUIDs) > 0 {
-		if err := s.checkEnrollAttestation(at, policy.Release.AAGUIDs, verified); err != nil {
-			return apigen.EnrollRegisterResponse{}, err
-		}
-	}
 	log := newFullLog(at)
-	kw := keys.NewWriter(log)
-	if _, err := kw.EnrollCredential(ctx, tx, inv.OrgID, actorApp, facts.CredentialEnrolled{
-		CredentialID:   in.CredentialID,
-		PersonID:       inv.PersonID,
-		Alg:            facts.AlgES256,
-		PublicKey:      verified.PublicKeySPKI,
-		AAGUID:         verified.AAGUID,
-		BackupEligible: verified.BackupEligible,
-		UsableAfter:    usableAfter,
-	}); err != nil {
-		return apigen.EnrollRegisterResponse{}, fmt.Errorf("enroll: append credential.enrolled: %w", err)
+	usableAfter, first, err := s.enrollKeyTx(ctx, tx, log, at, inv.OrgID, inv.PersonID, in.CredentialID, verified)
+	if err != nil {
+		return apigen.EnrollRegisterResponse{}, err
 	}
 	if inv.Kind == "bootstrap" && first {
 		policy := checks.M1Policy([]string{inv.PersonID}, nil)
@@ -442,6 +418,70 @@ func (s *Service) FinishEnroll(ctx context.Context, in RegisterInput) (apigen.En
 			RevokedAt:      nil,
 		},
 	}, nil
+}
+
+// enrollKeyTx is the registration step inside the caller's transaction: it
+// checks a verified registration against the current policy (unused credential,
+// enrollment delay, synced passkeys, AAGUID allowlist) and then appends
+// credential.enrolled. It returns when the key becomes usable, and first when
+// it is the first key ever enrolled in the org, which has no delay.
+//
+// The caller must hold the org head lock in tx, must have proven that personID
+// may add this key, must use up whatever allowed it in the same tx, and commits
+// or rolls back. A caller that never enrolls a first key must refuse first.
+func (s *Service) enrollKeyTx(ctx context.Context, tx pgx.Tx, log *events.Log, at time.Time, org, personID, credentialID string, verified verifiedRegistration) (usableAfter int64, first bool, err error) {
+	qw := queries.New(tx)
+	if _, err := qw.GetCredential(ctx, queries.GetCredentialParams{OrgID: org, CredentialID: credentialID}); err == nil {
+		return 0, false, fmt.Errorf("%w: credential already enrolled", ErrConflict)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, fmt.Errorf("enroll: check credential: %w", err)
+	}
+	count, err := qw.CountCredentialsForOrg(ctx, org)
+	if err != nil {
+		return 0, false, fmt.Errorf("enroll: count credentials: %w", err)
+	}
+	first = count == 0
+	policy, _, policyErr := facts.LatestPolicy(ctx, tx, org)
+	hasPolicy := policyErr == nil
+	if policyErr != nil && !errors.Is(policyErr, facts.ErrNotFound) {
+		if errors.Is(policyErr, facts.ErrInvalid) {
+			return 0, false, ErrChainInvalid
+		}
+		return 0, false, fmt.Errorf("enroll: load policy: %w", policyErr)
+	}
+	if first {
+		usableAfter = at.Unix()
+	} else {
+		if !hasPolicy {
+			return 0, false, fmt.Errorf("%w: policy is required for later keys", ErrInternal)
+		}
+		delay := policy.EnrollmentDelay()
+		if delay < 0 || delay > engine.MaxDelaySeconds || at.Unix() > facts.MaxSafeInteger-delay {
+			return 0, false, fmt.Errorf("%w: enrollment delay out of range", ErrInternal)
+		}
+		usableAfter = at.Unix() + delay
+	}
+	if hasPolicy && verified.BackupEligible && !policy.Release.AllowSyncedPasskeys {
+		return 0, false, ErrSyncedPasskeyNotAllowed
+	}
+	if hasPolicy && len(policy.Release.AAGUIDs) > 0 {
+		if err := s.checkEnrollAttestation(at, policy.Release.AAGUIDs, verified); err != nil {
+			return 0, false, err
+		}
+	}
+	kw := keys.NewWriter(log)
+	if _, err := kw.EnrollCredential(ctx, tx, org, actorApp, facts.CredentialEnrolled{
+		CredentialID:   credentialID,
+		PersonID:       personID,
+		Alg:            facts.AlgES256,
+		PublicKey:      verified.PublicKeySPKI,
+		AAGUID:         verified.AAGUID,
+		BackupEligible: verified.BackupEligible,
+		UsableAfter:    usableAfter,
+	}); err != nil {
+		return 0, false, fmt.Errorf("enroll: append credential.enrolled: %w", err)
+	}
+	return usableAfter, first, nil
 }
 
 func (s *Service) checkEnrollAttestation(at time.Time, allowlist []string, verified verifiedRegistration) error {
