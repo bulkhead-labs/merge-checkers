@@ -11,6 +11,7 @@ import {
 import { claimsNothing, type SigningFailureLine } from "../lib/signing";
 import { textHasHiddenCharacters } from "../lib/text";
 import type { LiveFeedStatus } from "../lib/useEvents";
+import type { SigningStage } from "../lib/useReleaseSigning";
 import { KeyConfirmation, type KeyWarning } from "./KeyConfirmation";
 import { LIVE_UNHEALTHY_MESSAGE } from "./LiveStatus";
 
@@ -31,8 +32,7 @@ export interface ReleaseConfirmationProps {
   /** The worse of the page's and the request's last reread. */
   reread: "ok" | "failed" | "chain_invalid";
   live: LiveFeedStatus;
-  busy: boolean;
-  sending: boolean;
+  stage: SigningStage | null;
   failure: SigningFailureLine | null;
   /** An answer was lost and the request hasn't been read since. */
   unconfirmed: boolean;
@@ -52,8 +52,7 @@ export function ReleaseConfirmation({
   changed,
   reread,
   live,
-  busy,
-  sending,
+  stage,
   failure,
   unconfirmed,
   onConfirm,
@@ -101,7 +100,9 @@ export function ReleaseConfirmation({
   const message = (
     <>
       {block ? (
-        <p className={`key-confirmation-block tone-${block.tone}`}>{block.text}</p>
+        <p className={`key-confirmation-block tone-${block.tone}`}>
+          {[block.text, block.advice].filter(Boolean).join(" ")}
+        </p>
       ) : (
         <>
           {live === "off" ? (
@@ -184,17 +185,7 @@ export function ReleaseConfirmation({
       }}
       error={error}
       message={message}
-      phase={
-        block
-          ? "blocked"
-          : sending
-            ? "sending"
-            : busy
-              ? "prompt"
-              : unconfirmed
-                ? "blocked"
-                : "ready"
-      }
+      phase={block ? "blocked" : (stage ?? (unconfirmed ? "blocked" : "ready"))}
       actionLabel="Release with your key"
       onConfirm={onConfirm}
       onClose={onClose}

@@ -35,6 +35,8 @@ export type SignOutcome =
   | { kind: "unconfirmed"; message: string }
   | { kind: "none" };
 
+export type SigningStage = "prompt" | "sending" | "checking";
+
 /** One key prompt and the signature it sends. */
 interface SigningAttempt {
   controller: AbortController;
@@ -70,8 +72,11 @@ export interface ReleaseSigning {
   /** Exactly what the key signs; only an answer that signs the same replaces it. */
   request: ReleaseRequest | null;
   busy: boolean;
-  /** The key was touched and the signature is on its way; it can't be taken back. */
-  sending: boolean;
+  /**
+   * What busy waits for: the key, the gate's answer to the signature, which can't
+   * be taken back any more, or the reads after an answer that was a failure.
+   */
+  stage: SigningStage | null;
   failure: SigningFailureLine | null;
   /**
    * A signature was sent and its answer was lost, and no read of the request has
@@ -84,6 +89,8 @@ export interface ReleaseSigning {
   changed: boolean;
   /** Puts a request on screen as a new start: nothing from before carries over. */
   show: (request: ReleaseRequest) => void;
+  /** What is known right now, which may be newer than what was last rendered. */
+  latest: () => Pick<ReleaseSigning, "request" | "changed" | "failure">;
   /**
    * Takes the request off screen. Late answers about it no longer change
    * anything here. An open key prompt is closed and nothing is sent; a signature
@@ -110,14 +117,14 @@ export function useReleaseSigning({
   canSign,
 }: UseReleaseSigningOptions): ReleaseSigning {
   const [request, setRequest] = useState<ReleaseRequest | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [failure, setFailure] = useState<SigningFailureLine | null>(null);
+  const [stage, setStage] = useState<SigningStage | null>(null);
+  const [failure, setFailureState] = useState<SigningFailureLine | null>(null);
   const [unconfirmed, setUnconfirmedState] = useState(false);
   const [signed, setSigned] = useState(false);
   const [changed, setChangedState] = useState(false);
   // sign() and late answers read these, never what was last rendered.
   const requestRef = useRef<ReleaseRequest | null>(null);
+  const failureRef = useRef<SigningFailureLine | null>(null);
   const changedRef = useRef(false);
   const unconfirmedRef = useRef(false);
   const attemptRef = useRef<SigningAttempt | null>(null);
@@ -130,6 +137,11 @@ export function useReleaseSigning({
   canSignRef.current = canSign;
 
   const gate = useMemo(() => createRefreshGate((token) => refetchRef.current(token)), []);
+
+  const setFailure = useCallback((next: SigningFailureLine | null) => {
+    failureRef.current = next;
+    setFailureState(next);
+  }, []);
 
   const setChanged = useCallback((next: boolean) => {
     changedRef.current = next;
@@ -146,6 +158,15 @@ export function useReleaseSigning({
     requestRef.current = next;
     setRequest(next);
   }, []);
+
+  const latest = useCallback(
+    () => ({
+      request: requestRef.current,
+      changed: changedRef.current,
+      failure: failureRef.current,
+    }),
+    [],
+  );
 
   const reset = useCallback((): "aborted" | "sent" | "unconfirmed" | null => {
     const unknown = unconfirmedRef.current;
@@ -167,11 +188,10 @@ export function useReleaseSigning({
       attempt.controller.abort();
     }
     attempt.end();
-    setBusy(false);
-    setSending(false);
+    setStage(null);
     gate.unlock();
     return attempt.sent ? "sent" : "aborted";
-  }, [gate, setChanged, setUnconfirmed]);
+  }, [gate, setChanged, setFailure, setUnconfirmed]);
 
   const show = useCallback(
     (next: ReleaseRequest) => {
@@ -204,7 +224,7 @@ export function useReleaseSigning({
     apply(next);
     // The signature is on it or it isn't: the result is known now.
     setUnconfirmed(false);
-    setFailure((failure) => failureAfterRead(failure, "shown", settled));
+    setFailure(failureAfterRead(failureRef.current, "shown", settled));
   };
 
   const refetchRequest = async (
@@ -224,7 +244,7 @@ export function useReleaseSigning({
       if (!sameSigning(current, next)) {
         // Never swap what is being signed; keep the old view and block Sign.
         setChanged(true);
-        setFailure((failure) => failureAfterRead(failure, "changed", false));
+        setFailure(failureAfterRead(failureRef.current, "changed", false));
         return "changed";
       }
       applyRead(current, next);
@@ -237,7 +257,7 @@ export function useReleaseSigning({
       if (dropped()) {
         return "dropped";
       }
-      setFailure((failure) => failureAfterRead(failure, "failed", false));
+      setFailure(failureAfterRead(failureRef.current, "failed", false));
       return err instanceof FlowError && err.code === "chain_invalid" ? "chain_invalid" : "failed";
     }
   };
@@ -340,7 +360,7 @@ export function useReleaseSigning({
       return { kind: kind === "unconfirmed" ? kind : "failed", message };
     };
     gate.lock();
-    setBusy(true);
+    setStage("prompt");
     setFailure(null);
     setSigned(false);
     try {
@@ -351,7 +371,7 @@ export function useReleaseSigning({
         signal: attempt.controller.signal,
         onSending: () => {
           attempt.sent = true;
-          setSending(true);
+          setStage("sending");
         },
       });
       if (isCurrent()) {
@@ -361,6 +381,9 @@ export function useReleaseSigning({
       return { kind: "recorded", request: updated };
     } catch (err) {
       const failed = signingFailure(err);
+      if (isCurrent() && attempt.sent) {
+        setStage("checking");
+      }
       if (failed.kind === "unauthorized") {
         // The session is over, whatever is on screen by now.
         onUnauthorized();
@@ -394,8 +417,7 @@ export function useReleaseSigning({
     } finally {
       if (isCurrent()) {
         attemptRef.current = null;
-        setBusy(false);
-        setSending(false);
+        setStage(null);
         gate.unlock();
       }
     }
@@ -404,13 +426,14 @@ export function useReleaseSigning({
   return {
     gate,
     request,
-    busy,
-    sending,
+    busy: stage !== null,
+    stage,
     failure,
     unconfirmed,
     signed,
     changed,
     show,
+    latest,
     reset,
     sign,
   };

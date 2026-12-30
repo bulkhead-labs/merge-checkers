@@ -91,15 +91,26 @@ export const REQUEST_EXPIRED = "This request expired before enough people signed
 /** True when the request, or a decision the page read, shows that this was released. */
 export function isReleased(request: ReleaseRequest, detail: PRDetail): boolean {
   return (
-    request.status === "released" ||
-    request.quorum.satisfied ||
+    isComplete(request) ||
     (detail.decision?.decision_id === request.action.decision && detail.decision.passes === true)
   );
+}
+
+/** True when enough people signed it, whatever happened to the pull request since. */
+export function isComplete({ status, quorum }: ReleaseRequest): boolean {
+  return status === "released" || quorum.satisfied;
 }
 
 export interface ReleaseBlock {
   tone: "good" | "warning";
   text: string;
+  /** What to do about it while the confirmation is open. */
+  advice?: string;
+  /**
+   * What the release panel makes of it once the confirmation is closed. "recorded"
+   * and "stale" leave nothing to sign; after a "notice" the reader can start again.
+   */
+  panel: "recorded" | "stale" | "notice";
 }
 
 /**
@@ -116,33 +127,48 @@ export function releaseBlock(
   if (page.changed) {
     return {
       tone: "warning",
-      text: "What your key would sign has changed. Close this and start again.",
+      text: "What your key would sign has changed.",
+      advice: "Close this and start again.",
+      panel: "notice",
     };
   }
   const movedOn = status === "superseded" || !requestMatchesPage(request.action, page.detail);
-  if (status === "released" || quorum.satisfied) {
+  if (isComplete(request)) {
     const complete = `Release complete: ${quorum.approved_people} of ${quorum.required_people} people approved this exact action.`;
     return movedOn
       ? {
           tone: "warning",
-          text: `${complete} The pull request has changed since. Close this and read what changed.`,
+          text: `${complete} The pull request has changed since.`,
+          advice: "Close this and read what changed.",
+          panel: "recorded",
         }
-      : { tone: "good", text: complete };
+      : { tone: "good", text: complete, panel: "recorded" };
   }
   if (movedOn) {
     return {
       tone: "warning",
-      text: "This pull request changed, so this can't be signed any more. Close this and read what changed.",
+      text: "This pull request changed, so this can't be signed any more.",
+      advice: "Close this and read what changed.",
+      panel: "stale",
     };
   }
   if (isReleased(request, page.detail)) {
-    return { tone: "good", text: "This is already released. There's nothing left to sign." };
+    return {
+      tone: "good",
+      text: "This is already released. There's nothing left to sign.",
+      panel: "recorded",
+    };
   }
   if (status === "expired") {
-    return { tone: "warning", text: `${REQUEST_EXPIRED} Close this and start again.` };
+    return {
+      tone: "warning",
+      text: REQUEST_EXPIRED,
+      advice: "Close this and start again.",
+      panel: "notice",
+    };
   }
   if (hasSigned(request, page.personId)) {
-    return { tone: "good", text: "You've signed. Waiting for someone else." };
+    return { tone: "good", text: "You've signed. Waiting for someone else.", panel: "recorded" };
   }
   return null;
 }

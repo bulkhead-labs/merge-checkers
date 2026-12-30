@@ -30,8 +30,11 @@ export interface KeyConfirmationProps {
   error?: string | null;
   /** The state, below the error. */
   message?: ReactNode;
-  /** "blocked": this can't be signed any more, so there is no key button. */
-  phase: "ready" | "prompt" | "sending" | "blocked";
+  /**
+   * "checking": signing failed and the page looks up what is true now. "blocked":
+   * this can't be signed any more, so there is no key button.
+   */
+  phase: "ready" | "prompt" | "sending" | "checking" | "blocked";
   actionLabel: string;
   onConfirm: () => void;
   onClose: () => void;
@@ -58,7 +61,7 @@ export function KeyConfirmation({
   returnFocus,
 }: KeyConfirmationProps) {
   const closeRef = useRef<HTMLButtonElement>(null);
-  const busy = phase === "prompt" || phase === "sending";
+  const busy = phase !== "ready" && phase !== "blocked";
 
   useEffect(() => {
     // The key button is gone; if it had the focus, nothing has it now.
@@ -97,7 +100,9 @@ export function KeyConfirmation({
                 ? "Waiting for your key…"
                 : phase === "sending"
                   ? "Sending your signature…"
-                  : actionLabel}
+                  : phase === "checking"
+                    ? "Checking the latest state…"
+                    : actionLabel}
             </Button>
           )}
         </>

@@ -5,9 +5,9 @@ import { TEST_IDS } from "../testids";
 import { Link } from "./Link";
 import { ProblemBanner } from "./ProblemBanner";
 
-/** A signature made here that the page hasn't read back yet. */
+/** Why there is nothing to sign now, when the page hasn't read that back yet. */
 export interface ReleaseSigned {
-  state: "recorded" | "sent";
+  state: "recorded" | "sent" | "stale";
   text: string;
 }
 

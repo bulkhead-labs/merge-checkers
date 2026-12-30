@@ -221,6 +221,13 @@ async function answerReread(
   await answerPage(answers);
 }
 
+const close = () => clickId(TEST_IDS.keyConfirmationClose);
+const refresh = () => gate.act(() => click(buttonNamed(gate.page, "Refresh")));
+async function failPage(): Promise<void> {
+  await gate.request(PR).problem(500, "internal");
+  await gate.request(`${PR}/explain`).problem(500, "internal");
+}
+
 const sign = () => clickId(TEST_IDS.keyConfirmationConfirm);
 const touch = () => gate.prompts.at(-1)!.touchKey();
 async function signAndSend(): Promise<void> {
@@ -481,15 +488,15 @@ describe("S-364-4 closing the key prompt, and a lost answer", () => {
     await gate.request(PR).problem(500, "internal");
     await gate.request(`${PR}/explain`).problem(500, "internal");
   };
-  const close = () => clickId(TEST_IDS.keyConfirmationClose);
   const start = () => clickId(TEST_IDS.releaseStartButton);
-  const refresh = () => gate.act(() => click(buttonNamed(gate.page, "Refresh")));
 
   it("offers no key while the result isn't known, and the panel keeps saying so", async () => {
     await loseEverything();
     expect(keyButton()).toBeNull();
     expect(closeButton()?.textContent).toBe("Close");
     await close();
+    // Closing reads the page again.
+    await failPage();
     expect(panel()).toContain(UNCONFIRMED);
 
     // Neither a failed new start nor a failed Refresh makes it known.
@@ -529,6 +536,7 @@ describe("S-364-4 closing the key prompt, and a lost answer", () => {
   ])("the panel lets $name speak once the page shows it", async ({ answers, state }) => {
     await loseEverything();
     await close();
+    await failPage();
     await event("release.recorded");
     await answerPage(answers);
     expect(panelState()).toBe(state);
@@ -1172,9 +1180,303 @@ describe("S-364-T13 the panel after signing", () => {
   });
 });
 
-describe("S-364-T14 closing and leaving", () => {
-  const close = () => clickId(TEST_IDS.keyConfirmationClose);
+describe("S-364-4 closing never makes the panel say something older", () => {
+  const SIGNED = "You've signed. Waiting for someone else.";
+  const NOT_CHECKED = "Couldn't check who can release it. Use Refresh.";
+  const CAN_SIGN = "You can release it.";
+  const LOST: ReleaseRequest = oneOfTwo(PERSON_ID);
+  /** The request is read and the page's own read of the same moment fails. */
+  const learn = async (request: ReleaseRequest) => {
+    await event("release.recorded");
+    await gate.request(REQUEST).json(request);
+    await failPage();
+  };
+  /** Signs; the gate answers with a failure, and the request read after it says `reload`. */
+  const failWith = async (answer: () => Promise<void>, reload: ReleaseRequest | null) => {
+    await signAndSend();
+    await answer();
+    for (let reads = 0; reads < 2; reads += 1) {
+      await (reload ? gate.request(REQUEST).json(reload) : gate.request(REQUEST).problem(500, "internal"));
+    }
+    await failPage();
+  };
+  const lost = () => gate.request(APPROVE, "POST").drop();
+  const conflict = () => gate.request(APPROVE, "POST").problem(409, "conflict");
 
+  /** Lines that take the place of the page's own state: there is nothing to sign. */
+  const NOTHING_TO_SIGN = [
+    { name: "a lost answer that did count", learned: () => failWith(lost, LOST), line: SIGNED },
+    { name: "a lost answer that released it", learned: () => failWith(lost, RELEASED), line: COMPLETE },
+    { name: "a 409 whose reload has the signature", learned: () => failWith(conflict, LOST), line: SIGNED },
+    { name: "the reader's signature", learned: () => learn(LOST), line: SIGNED },
+    { name: "someone else's release", learned: () => learn(RELEASED), line: COMPLETE },
+    {
+      name: "superseded",
+      learned: () => learn({ ...OPEN, status: "superseded" }),
+      line: "This pull request changed, so this can't be signed any more. Use Refresh to see what changed.",
+      state: "stale",
+    },
+    {
+      name: "released, then superseded",
+      learned: () => learn({ ...RELEASED, status: "superseded" }),
+      line: `${COMPLETE} The pull request has changed since.`,
+    },
+  ];
+  it.each(NOTHING_TO_SIGN)("$name: says so until a later read of the page", async ({ learned, line, state = "recorded" }) => {
+    const expectLine = () => {
+      expect(panel()).toBe(`Release\n${line}`);
+      expect(panelState()).toBe(state);
+      expect(releaseButton()).toBeNull();
+    };
+    for (const settle of ["a live reread", "Refresh"]) {
+      await openDialog();
+      await learned();
+      await close();
+      expectLine();
+      // Closing reads the page again, and a failure takes nothing back.
+      await failPage();
+      expectLine();
+      // While a release is being recorded the gate gives no hint. That isn't news.
+      await event();
+      await gate.request(PR).json(DETAIL);
+      await gate.request(`${PR}/explain`).json({ ...explain(""), viewer: undefined });
+      expectLine();
+      // Nobody is left without a way to sign once the gate says they can.
+      await (settle === "Refresh" ? refresh() : event());
+      await answerPage();
+      expect(panel()).toBe(`Release\n${CAN_SIGN}`);
+      expect(releaseButton()).not.toBeNull();
+      await gate.close();
+      gate = new FakeGate();
+    }
+  });
+
+  /** Lines about one attempt or request, after which the reader can start again. */
+  const START_AGAIN = [
+    { name: "expired", learned: () => learn({ ...OPEN, status: "expired" }), line: EXPIRED.replace(" Close this and start again.", "") },
+    { name: "would sign something else", learned: () => learn(OTHER), line: CHANGED.replace(" Close this and start again.", "") },
+    { name: "a lost answer", learned: () => failWith(lost, null), line: UNCONFIRMED },
+    { name: "a 409", learned: () => failWith(conflict, null), line: "This release request changed. problem conflict" },
+    {
+      name: "refused",
+      learned: async () => {
+        await signAndSend();
+        await gate.request(APPROVE, "POST").problem(403, "forbidden");
+        await gate.request(`${PR}/explain`).json(explain("worked_on_pr"));
+        await gate.request(REQUEST).json(OPEN);
+        await failPage();
+      },
+      line: `${REFUSED} You worked on this pull request, so someone else has to release it.`,
+    },
+    {
+      name: "a cancelled prompt",
+      learned: async () => {
+        await sign();
+        await gate.prompts[0]!.cancel();
+        await gate.request(REQUEST).json(OPEN);
+        await failPage();
+      },
+      line: NOTHING_SIGNED,
+    },
+  ];
+  it.each(START_AGAIN)("$name: says so, and never that the reader can release it", async ({ learned, line }) => {
+    await openDialog();
+    await learned();
+    await close();
+    const expectLine = (state: string) => {
+      expect(panel()).toBe(`Release\n${state}\n${line}`);
+      expect(releaseButton()?.textContent).toBe("Review and release");
+    };
+    expectLine(NOT_CHECKED);
+    await failPage();
+    expectLine(NOT_CHECKED);
+    // A later read of the page brings its own state back, and Refresh ends the line.
+    await event();
+    await answerPage();
+    expectLine(CAN_SIGN);
+    await refresh();
+    await answerPage();
+    expect(panel()).toBe(`Release\n${CAN_SIGN}`);
+  });
+
+  it.each(["before", "after"])(
+    "a refusal beats an older 'You can release it.' at once, closed %s the answer",
+    async (closed) => {
+      await openDialog();
+      await signAndSend();
+      if (closed === "before") {
+        await close();
+        await answerPage();
+      }
+      await gate.request(APPROVE, "POST").problem(403, "forbidden");
+      if (closed === "after") {
+        await close();
+      }
+      // The page's reread hasn't answered yet.
+      expect(gate.waiting(PR)).not.toHaveLength(0);
+      expect(panel()).toBe(`Release\n${NOT_CHECKED}\n${REFUSED}`);
+    },
+  );
+
+  it("a page that couldn't be reread no longer says who can release", async () => {
+    await openDialog();
+    await learn(OPEN);
+    await close();
+    expect(panel()).toBe(`Release\n${NOT_CHECKED}`);
+    await event();
+    await answerPage();
+    expect(panel()).toBe(`Release\n${CAN_SIGN}`);
+  });
+
+  it("a page read that began before the line doesn't replace it", async () => {
+    await openDialog();
+    await event("release.recorded");
+    await gate.request(REQUEST).json(LOST);
+    await close();
+    expect(gate.waiting(PR)).toHaveLength(2);
+    await answerPage();
+    expect(panel()).toBe(`Release\n${SIGNED}`);
+    await answerPage({ viewer: "already_signed" });
+    expect(panelState()).toBe("already_signed");
+  });
+
+  it("a release beats the page's older 'You've signed'", async () => {
+    await openDialog(TWO);
+    await event("release.recorded");
+    await answerReread(LOST, { viewer: "already_signed" });
+    await learn({ ...RELEASED, quorum: { required_people: 2, approved_people: 2, satisfied: true } });
+    await close();
+    expect(panel()).toBe("Release\nRelease complete: 2 of 2 people approved this exact action.");
+    // The page's own line does when it knows as much, with its link to the request.
+    await event();
+    await answerPage({ viewer: "already_signed" });
+    await answerPage({ viewer: "already_signed" });
+    expect(panelState()).toBe("already_signed");
+    expect(releaseButton()?.textContent).toBe("Open the request");
+  });
+
+  it("the page's own line comes first when it knows as much", async () => {
+    await openDialog(TWO);
+    await event("release.recorded");
+    await answerReread(LOST, { viewer: "already_signed" });
+    await close();
+    expect(panelState()).toBe("already_signed");
+    await gate.close();
+    gate = new FakeGate();
+    await openDialog();
+    await event();
+    await answerReread({ ...OPEN, status: "superseded" }, { detail: { ...DETAIL, current: false }, viewer: null });
+    await close();
+    expect(panel()).toBe("Release\nThere's a newer commit, base or policy. Wait for the new checks.");
+  });
+
+  it("a Refresh that began before the answer doesn't settle it", async () => {
+    await openDialog();
+    await signAndSend();
+    await close();
+    await answerPage();
+    await refresh();
+    await gate.request(APPROVE, "POST").json(RELEASED);
+    await answerPage();
+    expect(panel()).toBe("Release\nRelease recorded.");
+    // The answer came during the load, so the page is read once more.
+    await answerPage();
+    expect(panel()).toBe(`Release\n${CAN_SIGN}`);
+  });
+
+  it("offers nothing to sign when the pull request changed as the signature was recorded", async () => {
+    await openDialog(TWO);
+    await signAndSend();
+    await gate.request(APPROVE, "POST").json({ ...LOST, status: "superseded" });
+    expect(panel()).toBe(
+      "Release\nApproval recorded — the request is no longer open. Use Refresh to see what changed.",
+    );
+    expect(panelState()).toBe("stale");
+    expect(releaseButton()).toBeNull();
+  });
+
+  it.each([REQUEST, PR])("keeps the event-log warning from %s until a Refresh that works", async (at) => {
+    await openDialog();
+    await event();
+    await gate.request(at).problem(500, "chain_invalid");
+    if (at === REQUEST) {
+      await answerPage();
+    } else {
+      await gate.request(REQUEST).json(OPEN);
+      await gate.request(`${PR}/explain`).json(explain("can_sign"));
+    }
+    await close();
+    expect(panel()).toContain(LIVE_UNHEALTHY_MESSAGE);
+    await refresh();
+    await answerPage({ viewer: null });
+    expect(panel()).toContain(LIVE_UNHEALTHY_MESSAGE);
+    await refresh();
+    await answerPage();
+    expect(panel()).toBe(`Release\n${CAN_SIGN}`);
+  });
+
+  describe("a late answer after a new decision", () => {
+    const NEXT: ReleaseRequest = {
+      ...OPEN,
+      digest: "N".repeat(43),
+      release_request_id: `rrq_${"c".repeat(32)}`,
+      action: { ...OPEN.action, decision: PUSHED.decision!.decision_id, head: PUSHED.decision!.head_sha },
+    };
+    const openNext = async () => {
+      await openDialog();
+      await signAndSend();
+      await close();
+      await answerPage({ detail: PUSHED, viewer: null });
+      await clickId(TEST_IDS.releaseStartButton);
+      await gate.request("/release-requests", "POST").json(NEXT, 201);
+      expect(byId(TEST_IDS.keyConfirmationDigest)?.textContent).toBe(NEXT.digest);
+    };
+
+    it.each([
+      { name: "recorded", answer: () => gate.request(APPROVE, "POST").json(RELEASED) },
+      { name: "lost", answer: lost },
+    ])("leaves the newer confirmation open: $name", async ({ answer }) => {
+      await openNext();
+      await answer();
+      expect(byId(TEST_IDS.keyConfirmationDigest)?.textContent).toBe(NEXT.digest);
+      await sign();
+      expect(gate.prompts.at(-1)!.digest).toBe(NEXT.digest);
+    });
+
+    it("doesn't take away what the panel says about the newer one", async () => {
+      await openNext();
+      await event("release.recorded");
+      await gate.request(`/release-requests/${NEXT.release_request_id}`).json({
+        ...NEXT,
+        approvals: RELEASED.approvals,
+        status: "released",
+        quorum: RELEASED.quorum,
+      });
+      await close();
+      expect(panel()).toBe(`Release\n${COMPLETE}`);
+      await gate.request(APPROVE, "POST").json(RELEASED);
+      expect(panel()).toBe(`Release\n${COMPLETE}`);
+    });
+  });
+
+  it.each([
+    { name: "409", status: 409, code: "conflict", read: REQUEST },
+    { name: "403", status: 403, code: "forbidden", read: `${PR}/explain` },
+  ])("doesn't say it is still sending once the gate has answered: $name", async ({ status, code, read }) => {
+    await openDialog();
+    await signAndSend();
+    expect(keyButton()?.textContent).toBe("Sending your signature…");
+    await gate.request(APPROVE, "POST").problem(status, code);
+    expect(gate.waiting(read)).toHaveLength(1);
+    expect(keyButton()?.textContent).toBe("Checking the latest state…");
+    expect(keyButton()?.getAttribute("aria-disabled")).toBe("true");
+    expect(closeButton()?.textContent).toBe("Close");
+    await sign();
+    expect(gate.prompts).toHaveLength(1);
+  });
+});
+
+describe("S-364-T14 closing and leaving", () => {
   it("before the prompt: nothing is signed and nothing is said", async () => {
     await openDialog();
     expect(closeButton()?.textContent).toBe("Cancel");

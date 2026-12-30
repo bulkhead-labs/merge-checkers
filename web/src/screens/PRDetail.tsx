@@ -26,7 +26,7 @@ import { CheckContext } from "../components/CheckContext";
 import { CodeText } from "../components/CodeText";
 import { Details } from "../components/Details";
 import { DiffView } from "../components/DiffView";
-import { LiveStatus } from "../components/LiveStatus";
+import { LIVE_UNHEALTHY_MESSAGE, LiveStatus } from "../components/LiveStatus";
 import { FieldList } from "../components/FieldList";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { ReleaseConfirmation } from "../components/ReleaseConfirmation";
@@ -54,7 +54,12 @@ import {
   prSummarySentence,
   releasePanelState,
 } from "../lib/prwords";
-import { releaseApprovalNotice, releaseBlock, requestMatchesPage } from "../lib/releasewords";
+import {
+  isComplete,
+  releaseApprovalNotice,
+  releaseBlock,
+  requestMatchesPage,
+} from "../lib/releasewords";
 import { screenTestId, TEST_IDS } from "../testids";
 import { shortSha } from "./Holds";
 
@@ -768,12 +773,46 @@ interface ReleaseRun {
   closed: "aborted" | "sent" | null;
 }
 
-/** What the panel says about a signature after its dialog has closed. */
+/**
+ * The last thing the confirmation knew, which the panel says after it has closed.
+ * The page's own read may be older, so only one that began later replaces it.
+ */
 interface ReleaseResult {
   decision: string;
-  /** "unconfirmed" stays until a read that began after it shows the result. */
-  state: "recorded" | "sent" | "unconfirmed" | "failed" | "notice";
+  /** The first three take the place of the page's own state and its button. */
+  state: "recorded" | "sent" | "stale" | "unconfirmed" | "failed" | "notice";
   text: string;
+  /** Enough people signed. */
+  complete?: boolean;
+}
+
+/** The line that stands in for the page's own state, or null. */
+function insteadOfState(result: ReleaseResult | null): ReleaseSigned | null {
+  return result?.state === "recorded" || result?.state === "sent" || result?.state === "stale"
+    ? { state: result.state, text: result.text }
+    : null;
+}
+
+const SEE_CHANGES = "Use Refresh to see what changed.";
+
+/** What the gate says this person may do about the page's decision, if it does. */
+function viewerOf(detail: PRDetail, explain: ExplainHold | null | undefined) {
+  return explain?.decision_id === detail.decision?.decision_id ? explain?.viewer : undefined;
+}
+
+/** True when the page itself already says as much as this line, or more. */
+function pageShows(
+  result: ReleaseResult,
+  detail: PRDetail,
+  explain: ExplainHold | null | undefined,
+): boolean {
+  const { decision } = detail;
+  return (
+    result.decision !== decision?.decision_id ||
+    decision.passes === true ||
+    (result.state === "stale" && !detail.current) ||
+    (!result.complete && viewerOf(detail, explain) === "already_signed")
+  );
 }
 
 /** "partial": the pull request itself was read, but not all that goes with it. */
@@ -830,6 +869,7 @@ export function PRDetailPage({
   onUnauthorized,
   navigate,
 }: PRDetailPageProps) {
+  const personId = session.person.person_id;
   const [view, setView] = useState<PRDetailView>({ kind: "loading" });
   const liveClient = useMemo(() => client.withTimeout(LIVE_REQUEST_TIMEOUT_MS), [client]);
   const { names, refreshNames } = usePeopleNames(client);
@@ -880,22 +920,52 @@ export function PRDetailPage({
     [],
   );
 
-  /** Drops the panel's line about a signature once the page itself shows more. */
-  const settleResult = useCallback(
-    (detail: PRDetail, explain: ExplainHold | null) => {
-      const decision = detail.decision;
-      const known = explain?.decision_id === decision?.decision_id ? explain?.viewer : undefined;
-      if (
-        resultRef.current &&
-        (resultRef.current.decision !== decision?.decision_id ||
-          decision.passes === true ||
-          known === "already_signed")
-      ) {
+  /** Hands the panel a line, unless the page already shows as much. */
+  const carry = useCallback(
+    (line: ReleaseResult) => {
+      const current = viewRef.current;
+      if (current.kind !== "loaded" || !pageShows(line, current.detail, current.explain)) {
+        setResult(line);
+      } else if (resultRef.current?.decision === line.decision) {
         setResult(null);
       }
     },
     [setResult],
   );
+
+  /**
+   * Lets a read of the page replace the panel's line. `before` is the line there
+   * was when the read began. The hint is missing while a release is being recorded,
+   * so only a hint that is there says that the line is out of date.
+   */
+  const settleResult = useCallback(
+    (
+      detail: PRDetail,
+      explain: ExplainHold | null,
+      before: ReleaseResult | null,
+      refresh: boolean,
+    ) => {
+      const result = resultRef.current;
+      if (!result) {
+        return;
+      }
+      const newer =
+        result === before && result.state !== "sent" && Boolean(viewerOf(detail, explain));
+      // The other lines are about an attempt: they stay until the reader moves on.
+      if (pageShows(result, detail, explain) || (newer && (refresh || insteadOfState(result)))) {
+        setResult(null);
+      }
+    },
+    [setResult],
+  );
+
+  /** Something newer is known, so the page no longer says that this person can sign. */
+  const forgetHint = useCallback(() => {
+    const current = viewRef.current;
+    if (current.kind === "loaded" && viewerOf(current.detail, current.explain) === "can_sign") {
+      show({ ...current, explain: null });
+    }
+  }, [show]);
 
   /** Rereads the page in place. It keeps the old view when that fails. */
   const reread = async (isCurrent: () => boolean): Promise<RereadResult> => {
@@ -947,7 +1017,8 @@ export function PRDetailPage({
       if (previousDecision && nextDecision && previousDecision !== nextDecision) {
         setChanged(true);
       }
-      settleResult(detail, explain);
+      // The gate drops reads that began before the line, so this one is newer.
+      settleResult(detail, explain, resultRef.current, false);
       show({ kind: "loaded", detail, content, explain });
       return side;
     } catch (error) {
@@ -968,7 +1039,7 @@ export function PRDetailPage({
     client,
     webauthn,
     storage,
-    personId: session.person.person_id,
+    personId,
     onUnauthorized,
     refetch: async (readRequest, isCurrent) => {
       if (!isCurrent()) {
@@ -995,37 +1066,52 @@ export function PRDetailPage({
         releaseBlock(request, {
           changed: false, // The hook checks this one itself.
           detail: current.detail,
-          personId: session.person.person_id,
+          personId,
         }) === null
       );
     },
   });
-  const { gate, request, reset } = signing;
+  const { gate, request, reset, latest } = signing;
 
-  /** Closes the confirmation, whatever it was doing. */
+  /**
+   * Closes the confirmation, whatever it was doing. The panel then says the last
+   * thing it knew, and the page is read again.
+   */
   const closeConfirmation = useCallback(() => {
+    const { request, changed, failure } = latest();
     const ended = reset();
     setReading(null);
-    const run = runRef.current;
-    if (!ended || !run) {
+    const current = viewRef.current;
+    if (!request || current.kind !== "loaded") {
       return;
     }
-    if (ended === "unconfirmed") {
-      setResult({ decision: run.decision, state: ended, text: SIGNATURE_UNCONFIRMED });
-      const current = viewRef.current;
-      if (current.kind === "loaded") {
-        settleResult(current.detail, current.explain ?? null);
+    const line = (state: ReleaseResult["state"], text: string) =>
+      carry({ decision: request.action.decision, state, text, complete: isComplete(request) });
+    if (ended === "sent" || ended === "aborted") {
+      if (runRef.current) {
+        runRef.current.closed = ended;
       }
-      return;
+      // Ending it has started a reread.
+      return ended === "sent"
+        ? line("sent", "Your signature was sent. Waiting for the gate's answer.")
+        : line("notice", "Nothing was signed.");
     }
-    run.closed = ended;
-    setResult({
-      decision: run.decision,
-      ...(ended === "sent"
-        ? { state: "sent", text: "Your signature was sent. Waiting for the gate's answer." }
-        : { state: "notice", text: "Nothing was signed." }),
-    });
-  }, [reset, setResult, settleResult]);
+    const block = releaseBlock(request, { changed, detail: current.detail, personId });
+    if (ended === "unconfirmed") {
+      line("unconfirmed", SIGNATURE_UNCONFIRMED);
+    } else if (block) {
+      line(block.panel, block.panel === "stale" ? `${block.text} ${SEE_CHANGES}` : block.text);
+    } else if (failure) {
+      line("failed", failure.message);
+    }
+    if (rereadsRef.current.page === "failed") {
+      forgetHint();
+    }
+    if (resultRef.current) {
+      // Also drops the page's answers in flight, which may be older than the line.
+      void gate.refresh();
+    }
+  }, [latest, reset, carry, forgetHint, gate, personId]);
 
   // Answers that arrive after the reader has left change nothing.
   useEffect(
@@ -1045,11 +1131,8 @@ export function PRDetailPage({
     gate.invalidate();
     startRef.current = null;
     setReleaseBusy(false);
-    if (resultRef.current?.state === "failed" || resultRef.current?.state === "notice") {
-      setResult(null);
-    }
-    // An answer lost during this load may be newer than what the load reads.
-    const lost = resultRef.current?.state === "unconfirmed" ? resultRef.current : null;
+    // An answer that arrives during this load may be newer than what it reads.
+    const before = resultRef.current;
     missedRef.current = false;
     refreshNames();
     show({ kind: "loading" });
@@ -1073,16 +1156,12 @@ export function PRDetailPage({
       contentKeyRef.current = missedRef.current
         ? null
         : contentKeyFor(result.detail, result.content);
-      settleResult(result.detail, explain);
-      if (
-        lost &&
-        explain?.viewer &&
-        explain.decision_id === lost.decision
-      ) {
-        // The gate says what this person may do now, so the signature isn't there.
-        setResult(null);
-      }
+      settleResult(result.detail, explain, before, true);
       noteReread("page", side);
+      if (side === "ok") {
+        // Every read of the page checks the event log, and there is no request.
+        noteReread("request", "shown");
+      }
       show({
         kind: "loaded",
         detail: result.detail,
@@ -1105,7 +1184,7 @@ export function PRDetailPage({
       show({ kind: "error", message: gateErrorMessage(error) });
       return false;
     }
-  }, [client, owner, repo, number, onUnauthorized, show, refreshNames, gate, closeConfirmation, setResult, settleResult, noteReread]);
+  }, [client, owner, repo, number, onUnauthorized, show, refreshNames, gate, closeConfirmation, settleResult, noteReread]);
 
   useEffect(() => {
     void load();
@@ -1157,7 +1236,7 @@ export function PRDetailPage({
     }
     const signed = resultRef.current?.state;
     const opens = releasePanelState(current.detail, current.explain ?? null).button?.opens;
-    if (!opens || signed === "recorded" || signed === "sent") {
+    if (!opens || insteadOfState(resultRef.current)) {
       return;
     }
     const start: ReleaseStart = { missed: false };
@@ -1209,6 +1288,9 @@ export function PRDetailPage({
     const run: ReleaseRun = { decision: request.action.decision, closed: null };
     runRef.current = run;
     const outcome = await signing.sign();
+    if (runRef.current === run && (outcome.kind === "failed" || outcome.kind === "unconfirmed")) {
+      forgetHint();
+    }
     // While the dialog is open it says itself what failed.
     if (
       runRef.current !== run ||
@@ -1218,22 +1300,25 @@ export function PRDetailPage({
     ) {
       return;
     }
-    if (outcome.kind === "failed" || outcome.kind === "unconfirmed") {
-      setResult({ decision: run.decision, state: outcome.kind, text: outcome.message });
+    if (outcome.kind !== "recorded") {
+      carry({ decision: run.decision, state: outcome.kind, text: outcome.message });
     } else {
-      closeConfirmation();
-      const { status, quorum } = outcome.request;
-      setResult({
+      if (!run.closed) {
+        // Otherwise another confirmation may be open by now.
+        reset();
+        setReading(null);
+      }
+      const { status } = outcome.request;
+      const complete = isComplete(outcome.request);
+      const stale = !complete && status === "superseded";
+      const notice = releaseApprovalNotice(outcome.request);
+      carry({
         decision: run.decision,
         // Once the request has run out, a new one may still need this person.
-        state: status === "released" || status === "open" || quorum.satisfied ? "recorded" : "notice",
-        text: releaseApprovalNotice(outcome.request),
+        state: stale ? "stale" : complete || status === "open" ? "recorded" : "notice",
+        text: stale ? `${notice} ${SEE_CHANGES}` : notice,
+        complete,
       });
-    }
-    const current = viewRef.current;
-    if (current.kind === "loaded") {
-      // The page may have moved on while the answer was on its way.
-      settleResult(current.detail, current.explain ?? null);
     }
     if (run.closed) {
       void gate.refresh();
@@ -1252,6 +1337,8 @@ export function PRDetailPage({
     return [...new Set([...reading.warnings, ...now])];
   }, [reading, request, view, showAll]);
   const lastReads = [rereads.page, rereads.request];
+  // A failed live feed says the same next to Refresh.
+  const badLog = lastReads.includes("chain_invalid") && liveStatus !== "unhealthy";
   const lostAnswer = result?.state === "unconfirmed" ? result.text : null;
   const failed = releaseError ?? (result?.state === "failed" ? result.text : null);
 
@@ -1260,13 +1347,9 @@ export function PRDetailPage({
       <PRDetailScreen
         view={view.kind === "loaded" ? { ...view, names } : view}
         releaseBusy={releaseBusy}
-        releaseError={[lostAnswer, failed].filter(Boolean).join(" ") || null}
+        releaseError={[badLog && LIVE_UNHEALTHY_MESSAGE, lostAnswer, failed].filter(Boolean).join(" ") || null}
         releaseNotice={result?.state === "notice" ? result.text : null}
-        releaseSigned={
-          result?.state === "recorded" || result?.state === "sent"
-            ? { state: result.state, text: result.text }
-            : null
-        }
+        releaseSigned={insteadOfState(result)}
         releasePanelRef={panelRef}
         releaseButtonRef={startButtonRef}
         changed={changed}
@@ -1293,8 +1376,7 @@ export function PRDetailPage({
                 : "ok"
           }
           live={liveStatus}
-          busy={signing.busy}
-          sending={signing.sending}
+          stage={signing.stage}
           failure={signing.failure}
           unconfirmed={signing.unconfirmed}
           onConfirm={() => void onConfirm()}

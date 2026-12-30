@@ -440,14 +440,29 @@ claim too.
 - After the reader signed, `data-state` is `recorded`, with what the gate
   answered, for example "Approval recorded — waiting for 1 more people."; after
   they closed the confirmation while the signature was on its way it is `sent`:
-  "Your signature was sent. Waiting for the gate's answer." Both take the button
-  away until the page itself shows the result.
-- If the answer is lost, the panel says "We couldn't confirm that your signature
-  arrived.", never that nothing was signed, also when the confirmation was closed
-  after it had said so. The line stays, whatever fails after it, until the page
-  shows the signature, the release or a new decision, a Refresh reads what the
-  reader may do now, or starting the release again opens the request, which has
-  every signature so far.
+  "Your signature was sent. Waiting for the gate's answer."
+- When the key confirmation closes, the panel says the last thing it knew, and
+  the page is read again. The page's own read may be older, so what it said
+  before never replaces that line:
+  - The reader has signed, enough people have, or the pull request changed
+    (`recorded` or `stale`): the line takes the place of the page's state and its
+    button. It goes when a later read of the page shows as much, or says what the
+    reader may do now.
+  - The result isn't known ("We couldn't confirm that your signature arrived."),
+    signing failed, the request expired or would sign something else: the line
+    stands below the page's state, and the reader can start again. It goes when
+    the page shows the signature, the release or a new decision, when a later
+    Refresh says what the reader may do now, or when they start again. A failed
+    start or a failed Refresh doesn't remove the line about a result that isn't
+    known.
+  - `sent` goes only with the gate's answer, or when the page shows the signature,
+    the release or a new decision.
+- After a failed signature, or when the page's last reread failed as the
+  confirmation closed, the panel doesn't repeat an older "You can release it.". It
+  says "Couldn't check who can release it. Use Refresh." until the page is read
+  again.
+- A failed event log ("Don't release anything until an admin has looked at it.")
+  shows here too, also after the confirmation has closed.
 - A released PR says who released it by login, using the summary only when it
   is for the decision shown and describes a release, or "Released with a key." It adds "GitHub hasn't
   been updated yet." until the check run is settled as a success.
@@ -498,7 +513,7 @@ claim too.
 - "Don't release anything until an admin has looked at it." shows when live
   updates or a reread report a failed event log. A failed reread, or closing and
   opening the dialog, doesn't clear it: only a good answer from what reported it
-  does.
+  does, or a Refresh in which every read of the page works.
 - "Exactly what your key signs" has the signed fields, text and digest. It
   starts closed.
 - The key button and any error stay in view while the rest scrolls. The button
@@ -515,6 +530,8 @@ claim too.
   the reader's signature.
 - When live updates are off or a reread failed it says that it may not notice a
   change, and that the gate checks again.
+- After the gate has answered with a failure the button says "Checking the latest
+  state…" until the reads that follow are done.
 - It can always be closed. Closing during the key prompt ends the prompt and
   sends nothing. A signature already sent can't be taken back, so the panel says
   what became of it.
@@ -537,7 +554,8 @@ claim too.
   with Back or Forward too, starts clean. An answer that arrives after the
   reader has left changes nothing and opens no page, except that a 401 still
   asks for sign-in. The same goes for a closed key confirmation, except that the
-  panel still says what became of a signature that was already sent.
+  panel still says what became of a signature that was already sent. That answer
+  never closes a newer confirmation.
 
 **Release confirmation** (`/release-requests/{request_id}`)
 
