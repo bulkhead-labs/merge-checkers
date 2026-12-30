@@ -19,6 +19,8 @@ const SIZES = [
   [390, 844],
 ] as const;
 
+const NO_DENIES = { state: "none", needed: 0, people: 0, items: [] };
+
 const DETAIL = {
   owner: "acme",
   repo: "app",
@@ -26,6 +28,7 @@ const DETAIL = {
   snapshot: null,
   input: { input_hash: INPUT, readable: true, reasons: [] },
   current: true,
+  denies: NO_DENIES,
   decision: {
     decision_id: DECISION,
     repo: "app",
@@ -46,6 +49,7 @@ const DETAIL = {
     reasons: [],
     verdicts: [],
     settlement: null,
+    denies: NO_DENIES,
   },
   history: [],
   history_truncated: false,
@@ -84,7 +88,9 @@ const request = (status: string) => ({
     policy_hash: POLICY,
     nonce: "n".repeat(43),
     expires: 4_070_908_800,
+    overrules: "",
   },
+  overrules: [],
   digest: "A".repeat(43),
   display: "Release acme/app #7\nExactly this text is signed.",
   approve_url: `/release-requests/${REQUEST}`,
@@ -149,6 +155,7 @@ async function openPR(page: Page, options: Options = {}): Promise<() => void> {
             held: true,
             summary: "Held.",
             viewer: "can_sign",
+            denies: NO_DENIES,
           });
         case "/v1/release-requests":
           expect(post).toBe(true);

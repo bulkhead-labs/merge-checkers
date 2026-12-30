@@ -778,8 +778,14 @@ fieldset.check-card.nested {
   gap: 8px;
 }
 
-.held-finding-message {
+.held-finding-message,
+.deny-reason {
   margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.held-card h4 {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 

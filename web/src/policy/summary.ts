@@ -351,7 +351,7 @@ export function policySummary(
     lines.push({
       segments: [
         text(
-          "When every check passes, no release is needed. If a check can't finish, the pull request is held.",
+          "When every check passes, no release is needed, unless someone denied the pull request. If a check can't finish, the pull request is held.",
         ),
       ],
     });

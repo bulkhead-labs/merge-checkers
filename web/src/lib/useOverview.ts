@@ -113,6 +113,7 @@ type SourceKey = "held" | "changes" | "policy" | "people" | "keys" | "events" | 
 const LIVE_EVENT_TYPES = [
   "decision.*",
   "release.recorded",
+  "deny.recorded",
   "policy.version",
   "pr.input",
   "run.recorded",
@@ -188,11 +189,11 @@ export function useOverview({
         }
         setReads((prev) => {
           if (quiet && prev.held.settled) {
-            return prev;
+            return { ...prev, held: { ...prev.held, stale: true } };
           }
           return {
             ...prev,
-            held: { ...prev.held, error: overviewErrorMessage(error), settled: true },
+            held: { ...prev.held, error: overviewErrorMessage(error), settled: true, stale: true },
           };
         });
         return undefined;
@@ -232,11 +233,11 @@ export function useOverview({
         }
         setReads((prev) => {
           if (quiet && prev.changes.settled) {
-            return prev;
+            return { ...prev, changes: { ...prev.changes, stale: true } };
           }
           return {
             ...prev,
-            changes: { ...prev.changes, error: overviewErrorMessage(error), settled: true },
+            changes: { ...prev.changes, error: overviewErrorMessage(error), settled: true, stale: true },
           };
         });
         return undefined;
@@ -272,11 +273,11 @@ export function useOverview({
         }
         setReads((prev) => {
           if (quiet && prev.policy.settled) {
-            return prev;
+            return { ...prev, policy: { ...prev.policy, stale: true } };
           }
           return {
             ...prev,
-            policy: { ...prev.policy, error: overviewErrorMessage(error), settled: true },
+            policy: { ...prev.policy, error: overviewErrorMessage(error), settled: true, stale: true },
           };
         });
         return undefined;
@@ -312,11 +313,11 @@ export function useOverview({
         }
         setReads((prev) => {
           if (quiet && prev.people.settled) {
-            return prev;
+            return { ...prev, people: { ...prev.people, stale: true } };
           }
           return {
             ...prev,
-            people: { ...prev.people, error: overviewErrorMessage(error), settled: true },
+            people: { ...prev.people, error: overviewErrorMessage(error), settled: true, stale: true },
           };
         });
         return undefined;
@@ -352,11 +353,11 @@ export function useOverview({
         }
         setReads((prev) => {
           if (quiet && prev.keys.settled) {
-            return prev;
+            return { ...prev, keys: { ...prev.keys, stale: true } };
           }
           return {
             ...prev,
-            keys: { ...prev.keys, error: overviewErrorMessage(error), settled: true },
+            keys: { ...prev.keys, error: overviewErrorMessage(error), settled: true, stale: true },
           };
         });
         return undefined;
@@ -401,11 +402,11 @@ export function useOverview({
         }
         setReads((prev) => {
           if (quiet && prev.events.settled) {
-            return prev;
+            return { ...prev, events: { ...prev.events, stale: true } };
           }
           return {
             ...prev,
-            events: { ...prev.events, error: overviewErrorMessage(error), settled: true },
+            events: { ...prev.events, error: overviewErrorMessage(error), settled: true, stale: true },
           };
         });
         return undefined;

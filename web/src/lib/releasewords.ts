@@ -1,6 +1,7 @@
 import type { ExplainHold, PRDetail, ReleaseAction, ReleaseRequest } from "../api/client";
 import type { SignedFieldRow } from "../components/SignedFields";
 import { checkContextFor } from "./checkname";
+import { denyCount, isDenied, isOverruled, missesDeny, overruledIds } from "./denywords";
 import { releasePanelState } from "./prwords";
 
 export function formatExpiresUnix(unixSeconds: number): string {
@@ -30,6 +31,8 @@ export function releaseActionRows(action: ReleaseAction): SignedFieldRow[] {
     { label: "policy_hash", value: action.policy_hash, mono: true },
     { label: "nonce", value: action.nonce, mono: true },
     { label: "expires", value: formatExpiresUnix(action.expires), mono: true },
+    // An ordinary release signs no such field.
+    ...overruledIds(action).map((id) => ({ label: "overrules", value: id, mono: true })),
   ];
 }
 
@@ -56,15 +59,19 @@ export interface ReleaseSentence {
   /** Null for an old request that doesn't name its branch. */
   branch: string | null;
   commit: string;
+  /** "This overrules 1 deny.", or null for a release that overrules none. */
+  overrules: string | null;
 }
 
 /** Says what a release does; `moreToSign` when one signature won't be enough. */
 export function releaseSentence(action: ReleaseAction, moreToSign: boolean): ReleaseSentence {
+  const denies = overruledIds(action).length;
   return {
     lead: moreToSign ? "You're agreeing to let" : "You're letting",
     pull: `${action.org}/${action.repo} #${action.pr}`,
     branch: action.base_ref || null,
     commit: action.head.slice(0, 7),
+    overrules: denies > 0 ? `This overrules ${denyCount(denies)}.` : null,
   };
 }
 
@@ -101,11 +108,16 @@ export function requestMatchesPage(action: ReleaseAction, detail: PRDetail): boo
 /** An expired request can't say whether another one released the pull request. */
 export const REQUEST_EXPIRED = "This request expired before enough people signed it.";
 
-/** True when the request, or a decision the page read, shows that this was released. */
+/**
+ * True when the request, or a decision the page read, shows that this was released.
+ * A denied pull request isn't, although its record can say for a moment that it passes.
+ */
 export function isReleased(request: ReleaseRequest, detail: PRDetail): boolean {
   return (
     isComplete(request) ||
-    (detail.decision?.decision_id === request.action.decision && detail.decision.passes === true)
+    (detail.decision?.decision_id === request.action.decision &&
+      !isDenied(detail) &&
+      (isOverruled(detail) || detail.decision.passes === true))
   );
 }
 
@@ -122,8 +134,9 @@ export interface ReleaseBlock {
   /**
    * What the release panel makes of it once the confirmation is closed. "recorded"
    * and "stale" leave nothing to sign; after a "notice" the reader can start again.
+   * Null when the page already says it: a new deny is on it, and can be overruled.
    */
-  panel: "recorded" | "stale" | "notice";
+  panel: "recorded" | "stale" | "notice" | null;
 }
 
 /**
@@ -145,9 +158,20 @@ export function releaseBlock(
       panel: "notice",
     };
   }
-  const movedOn = status === "superseded" || !requestMatchesPage(request.action, page.detail);
+  const pageMoved = !requestMatchesPage(request.action, page.detail);
+  const movedOn = pageMoved || status === "superseded";
+  // Whichever read saw it first, a deny that the request doesn't list ends it.
+  const newDeny = missesDeny(request.action, page.detail);
   if (isComplete(request)) {
     const complete = `Release complete: ${quorum.approved_people} of ${quorum.required_people} people approved this exact action.`;
+    if (!pageMoved && newDeny && isDenied(page.detail)) {
+      return {
+        tone: "warning",
+        text: `${complete} Someone has denied the pull request since.`,
+        advice: "Close this and read the new deny.",
+        panel: "notice",
+      };
+    }
     return movedOn
       ? {
           tone: "warning",
@@ -157,19 +181,29 @@ export function releaseBlock(
         }
       : { tone: "good", text: complete, panel: "recorded" };
   }
-  if (movedOn) {
-    return {
-      tone: "warning",
-      text: "This pull request changed, so this can't be signed any more.",
-      advice: "Close this and read what changed.",
-      panel: "stale",
-    };
-  }
-  if (isReleased(request, page.detail)) {
+  if (!pageMoved && isReleased(request, page.detail)) {
     return {
       tone: "good",
       text: "This is already released. There's nothing left to sign.",
       panel: "recorded",
+    };
+  }
+  if (!pageMoved && newDeny) {
+    return {
+      tone: "warning",
+      text: "Someone denied this pull request, so this can't be signed any more.",
+      advice: "Close this and read the new deny.",
+      panel: null,
+    };
+  }
+  if (movedOn) {
+    return {
+      tone: "warning",
+      text: pageMoved
+        ? "This pull request changed, so this can't be signed any more."
+        : "This pull request changed or was denied, so this can't be signed any more.",
+      advice: "Close this and read what changed.",
+      panel: "stale",
     };
   }
   if (status === "expired") {

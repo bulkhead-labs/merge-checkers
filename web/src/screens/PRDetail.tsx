@@ -24,6 +24,7 @@ import {
 import type { WebAuthnClient } from "../auth/webauthn";
 import { CheckContext } from "../components/CheckContext";
 import { CodeText } from "../components/CodeText";
+import { DenyCards } from "../components/DenyCards";
 import { Details } from "../components/Details";
 import { DiffView } from "../components/DiffView";
 import { LIVE_UNHEALTHY_MESSAGE, LiveStatus } from "../components/LiveStatus";
@@ -31,9 +32,11 @@ import { FieldList } from "../components/FieldList";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { ReleaseConfirmation } from "../components/ReleaseConfirmation";
 import { ReleasePanel, type ReleaseSigned } from "../components/ReleasePanel";
+import { StaleNote } from "../components/StaleNote";
 import { StatusBadge } from "../components/StatusBadge";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { TextBlock } from "../components/TextBlock";
+import { isDenied, withExplainedDenies } from "../lib/denywords";
 import { LIVE_REQUEST_TIMEOUT_MS, useEvents } from "../lib/useEvents";
 import { usePeopleNames } from "../lib/usePeopleNames";
 import { useReleaseSigning, type RequestReadResult } from "../lib/useReleaseSigning";
@@ -50,6 +53,7 @@ import {
 } from "../lib/prcontent";
 import {
   checkKindLabel,
+  historyBadgeStatus,
   prBadgeStatus,
   prSummarySentence,
   releasePanelState,
@@ -101,6 +105,8 @@ export interface PRDetailScreenProps {
   releaseButtonRef?: Ref<HTMLButtonElement>;
   /** The decision changed while the reader had the page open. */
   changed?: boolean;
+  /** The last reread of the pull request failed, so the page shows an older answer. */
+  stale?: boolean;
   /** Set by the page when it needs to know which diff lines are shown. */
   showAll?: boolean;
   onShowAll?: () => void;
@@ -123,6 +129,7 @@ export function PRDetailScreen({
   releasePanelRef,
   releaseButtonRef,
   changed = false,
+  stale = false,
   showAll: showAllProp,
   onShowAll,
   onStartRelease,
@@ -165,7 +172,10 @@ export function PRDetailScreen({
               <span className="mono">
                 {detail.repo} #{detail.number}
               </span>
-              <StatusBadge status={detail.decision ? prBadgeStatus(detail) : "not_checked"} label={detail.decision ? undefined : "Not checked"} />
+              <StatusBadge
+                status={prBadgeStatus(detail)}
+                label={prBadgeStatus(detail) === "not_checked" ? "Not checked" : undefined}
+              />
             </div>
           ) : null}
           {warnings?.titleHidden ? <p className="hint">{warnings.titleHidden.page}</p> : null}
@@ -185,6 +195,7 @@ export function PRDetailScreen({
         </div>
       </div>
 
+      <StaleNote stale={stale && loaded !== null} />
       {warnings?.changed ? (
         <div className="warning-banner" role="status" data-testid="pr-changed-notice">
           {warnings.changed.page}
@@ -219,6 +230,7 @@ export function PRDetailScreen({
           <div className="pr-detail-main">
             <LoadedPRDetail
               detail={loaded.detail}
+              names={names}
               content={content}
               pageDiff={diff}
               warnings={warnings}
@@ -234,6 +246,7 @@ export function PRDetailScreen({
 
 function LoadedPRDetail({
   detail,
+  names,
   content,
   pageDiff,
   warnings,
@@ -241,6 +254,7 @@ function LoadedPRDetail({
   onShowAll,
 }: {
   detail: PRDetail;
+  names: Record<string, string> | null;
   content: MatchedContent;
   pageDiff: PageDiff;
   warnings: PageWarnings;
@@ -318,6 +332,7 @@ function LoadedPRDetail({
 
       <section className="detail-section" aria-labelledby="pr-held-title" data-testid={TEST_IDS.prHeldReasons}>
         <h3 id="pr-held-title">Why it&#x27;s held</h3>
+        <DenyCards detail={detail} names={names} />
         {decision ? (
           heldVerdicts.length === 0 ? (
             <p className="status-text">No check objected.</p>
@@ -464,7 +479,7 @@ function LoadedPRDetail({
                     <tr key={item.decision_id}>
                       <td className="mono">{shortSha(item.head_sha)}</td>
                       <td>
-                        <StatusBadge status={item.status} />
+                        <StatusBadge status={historyBadgeStatus(item)} />
                       </td>
                       <td>
                         <StatusBadge status={item.class} />
@@ -508,11 +523,13 @@ function LoadedPRDetail({
                     decision.recorded_seq === null
                       ? "Deciding"
                       : `${decision.complete ? "complete" : "incomplete"}; ${decision.valid ? "valid" : "invalid"}; ${
-                          decision.passes === true
-                            ? "passes"
-                            : decision.passes === false
-                              ? "does not pass"
-                              : "passes unknown"
+                          decision.denies.state === "stops"
+                            ? "denied by a person"
+                            : decision.passes === true
+                              ? "passes"
+                              : decision.passes === false
+                                ? "does not pass"
+                                : "passes unknown"
                         }`,
                 },
                 {
@@ -888,6 +905,8 @@ export function PRDetailPage({
   const [reading, setReading] = useState<ReleaseReading | null>(null);
   const [rereads, setRereadsState] = useState<Rereads>({ page: "ok", request: "ok" });
   const rereadsRef = useRef(rereads);
+  /** The last read of the pull request itself failed; what goes with it says so itself. */
+  const [stale, setStale] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [result, setResultState] = useState<ReleaseResult | null>(null);
   // Clicks and late answers read these refs, never what was last rendered.
@@ -987,13 +1006,14 @@ export function PRDetailPage({
     // The page does without the other two reads, but not without their warning.
     let side: RereadResult = "ok";
     try {
-      const [detail, explain] = await Promise.all([
+      const [read, explain] = await Promise.all([
         loadPRDetail(liveClient, { owner, repo, number }),
         loadExplain(liveClient, { owner, repo, number }).catch((error: unknown) => {
           side = worseSide(side, error);
           return null;
         }),
       ]);
+      const detail = withExplainedDenies(read, explain);
       let content = previous.content;
       let nextKey = contentKeyRef.current;
       if (nextKey !== contentKey(detail)) {
@@ -1015,7 +1035,7 @@ export function PRDetailPage({
       contentKeyRef.current = nextKey;
       const previousDecision = previous.detail.decision?.decision_id;
       const nextDecision = detail.decision?.decision_id;
-      if (previousDecision !== nextDecision || detail.decision?.passes === true) {
+      if (previousDecision !== nextDecision || (detail.decision?.passes === true && !isDenied(detail))) {
         setReleaseError(null);
       }
       if (previousDecision && nextDecision && previousDecision !== nextDecision) {
@@ -1024,6 +1044,7 @@ export function PRDetailPage({
       // The gate drops reads that began before the line, so this one is newer.
       settleResult(detail, explain, resultRef.current, "live");
       show({ kind: "loaded", detail, content, explain });
+      setStale(false);
       return side;
     } catch (error) {
       if (dropped()) {
@@ -1032,7 +1053,8 @@ export function PRDetailPage({
       if (error instanceof FlowError && error.status === 401) {
         onUnauthorized();
       }
-      // Keep the old view when a quiet refresh fails.
+      // Keep the old view when a quiet refresh fails, and say that it is old.
+      setStale(true);
       return isChainInvalid(error) ? "chain_invalid" : "failed";
     }
   };
@@ -1109,9 +1131,9 @@ export function PRDetailPage({
     });
     if (ended === "unconfirmed") {
       line("unconfirmed", SIGNATURE_UNCONFIRMED);
-    } else if (block) {
+    } else if (block?.panel) {
       line(block.panel, block.panel === "stale" ? `${block.text} ${SEE_CHANGES}` : block.text);
-    } else if (failure) {
+    } else if (!block && failure) {
       line("failed", failure.message);
     }
     if (rereadsRef.current.page === "failed") {
@@ -1146,6 +1168,7 @@ export function PRDetailPage({
     missedRef.current = false;
     refreshNames();
     show({ kind: "loading" });
+    setStale(false);
     setChanged(false);
     setShowAll(false);
     setReleaseError(null);
@@ -1166,7 +1189,8 @@ export function PRDetailPage({
       contentKeyRef.current = missedRef.current
         ? null
         : contentKeyFor(result.detail, result.content);
-      settleResult(result.detail, explain, before, "refresh");
+      const detail = withExplainedDenies(result.detail, explain);
+      settleResult(detail, explain, before, "refresh");
       noteReread("page", side);
       if (side === "ok") {
         // Every read of the page checks the event log, and there is no request.
@@ -1174,7 +1198,7 @@ export function PRDetailPage({
       }
       show({
         kind: "loaded",
-        detail: result.detail,
+        detail,
         content: result.content,
         explain,
       });
@@ -1206,6 +1230,7 @@ export function PRDetailPage({
       "decision.*",
       "verdict.recorded",
       "release.recorded",
+      "deny.recorded",
       "policy.version",
       "pr.input",
       "pr.snapshot",
@@ -1363,6 +1388,7 @@ export function PRDetailPage({
         releasePanelRef={panelRef}
         releaseButtonRef={startButtonRef}
         changed={changed}
+        stale={stale}
         showAll={showAll}
         onShowAll={() => setShowAll(true)}
         onStartRelease={() => void onStartRelease()}

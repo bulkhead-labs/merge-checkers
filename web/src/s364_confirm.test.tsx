@@ -141,6 +141,8 @@ const OTHER: ReleaseRequest = { ...OPEN, digest: "Z".repeat(43), display: "anoth
 const CHANGED = "What your key would sign has changed. Close this and start again.";
 const MOVED_ON =
   "This pull request changed, so this can't be signed any more. Close this and read what changed.";
+const REPLACED =
+  "This pull request changed or was denied, so this can't be signed any more. Close this and read what changed.";
 const EXPIRED =
   "This request expired before enough people signed it. Close this and start again.";
 const ALREADY = "This is already released. There's nothing left to sign.";
@@ -356,16 +358,18 @@ describe("S-364-3 nothing is signed once it isn't what the dialog says", () => {
   });
 
   it("S-364-T2 the request is superseded, or the page's decision moves on", async () => {
-    const moves: Array<[ReleaseRequest, PRDetail]> = [
-      [{ ...OPEN, status: "superseded" }, DETAIL],
-      [OPEN, PUSHED],
-      [OPEN, { ...DETAIL, current: false }],
+    const moves: Array<[ReleaseRequest, PRDetail, string]> = [
+      // Only the page can say which of the two it was.
+      [{ ...OPEN, status: "superseded" }, DETAIL, REPLACED],
+      [{ ...OPEN, status: "superseded" }, PUSHED, MOVED_ON],
+      [OPEN, PUSHED, MOVED_ON],
+      [OPEN, { ...DETAIL, current: false }, MOVED_ON],
     ];
-    for (const [request, detail] of moves) {
+    for (const [request, detail, text] of moves) {
       await openDialog();
       await event();
       await answerReread(request, { detail, viewer: null });
-      await expectBlocked(MOVED_ON);
+      await expectBlocked(text);
       await gate.close();
       gate = new FakeGate();
     }
@@ -1281,7 +1285,7 @@ describe("S-364-4 closing never makes the panel say something older", () => {
     {
       name: "superseded",
       learned: () => learn({ ...OPEN, status: "superseded" }),
-      line: "This pull request changed, so this can't be signed any more. Use Refresh to see what changed.",
+      line: "This pull request changed or was denied, so this can't be signed any more. Use Refresh to see what changed.",
       state: "stale",
     },
     {

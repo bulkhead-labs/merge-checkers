@@ -167,7 +167,7 @@ describe("S-261-1 starter policy summary", () => {
       "Each of them needs a working key. People shows who can release now.",
       "Nobody can release a pull request they opened, have commits in or approved on GitHub.",
       "With only one person on the list, nobody can release a pull request that person opened, has commits in or approved.",
-      "When every check passes, no release is needed. If a check can't finish, the pull request is held.",
+      "When every check passes, no release is needed, unless someone denied the pull request. If a check can't finish, the pull request is held.",
       "These rules apply to acme/storefront.",
       "This is what the gate decides. Status shows whether GitHub enforces it.",
     ]);

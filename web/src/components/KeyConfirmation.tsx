@@ -23,6 +23,7 @@ export interface KeyConfirmationProps {
   points?: ReactNode[];
   /** Always in view, never inside the closed section. */
   warnings?: KeyWarning[];
+  /** Directly below the sentence. */
   children?: ReactNode;
   /** Exactly what the key signs, shown in a closed section. */
   signs: { rows: SignedFieldRow[]; text: string; digest: string };
@@ -109,6 +110,7 @@ export function KeyConfirmation({
       }
     >
       <p className="key-confirmation-sentence">{sentence}</p>
+      {children}
       {warnings.map((warning) => (
         <Callout key={warning.id} tone={warning.tone}>
           {warning.content}
@@ -121,7 +123,6 @@ export function KeyConfirmation({
           ))}
         </ul>
       ) : null}
-      {children}
       <Details summary="Exactly what your key signs" testId={TEST_IDS.keyConfirmationSigns}>
         <SignedFields rows={signs.rows} />
         <TextBlock

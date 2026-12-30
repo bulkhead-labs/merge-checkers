@@ -4,6 +4,15 @@ import type {
   PRSummary,
   PolicyView,
 } from "../api/client";
+import {
+  currentHint,
+  deniedBy,
+  isDenied,
+  isOverruled,
+  pageDenies,
+  rowDenyState,
+  theDenies,
+} from "./denywords";
 import type { MatchedContent } from "./prcontent";
 
 /** How many non-passing check phrases a list row shows before "and N more". */
@@ -44,16 +53,40 @@ export function rowPolicyKinds(
 }
 
 export function rowIsReleased(item: PRSummary): boolean {
+  const denied = rowDenyState(item);
+  if (denied === "stops" || denied === "overruled") {
+    return denied === "overruled";
+  }
   const status = item.decision?.status;
   return (status === "held" || status === "pending") && item.passes === true;
 }
 
+/** True while the row's checks have no recorded outcome. */
+function rowIsDeciding({ decision, passes }: PRSummary): boolean {
+  return (
+    decision?.status === "deciding" ||
+    passes === null ||
+    passes === undefined ||
+    decision?.recorded_seq === null
+  );
+}
+
 export function rowNeedsRelease(item: PRSummary): boolean {
+  const denied = rowDenyState(item);
+  if (denied === "stops") {
+    return !rowIsDeciding(item) && item.decision.complete && item.decision.valid;
+  }
+  if (denied === "overruled") {
+    return false;
+  }
   const status = item.decision?.status;
   return (status === "held" || status === "pending") && item.passes !== true;
 }
 
 export function rowBadgeStatus(item: PRSummary): string {
+  if (rowDenyState(item) === "stops") {
+    return "denied";
+  }
   if (rowIsReleased(item)) {
     return "released";
   }
@@ -106,17 +139,32 @@ export function rowHasAIObjection(
 
 /** One plain-language reason sentence (or list of sentences) for a list row. */
 export function rowReason(item: PRSummary, policy?: PolicyKinds | null): string {
+  switch (rowDenyState(item)) {
+    case "stops":
+      return `Denied by a person. ${
+        rowIsDeciding(item)
+          ? "Checks are still running."
+          : rowNeedsRelease(item)
+            ? "Needs a release that overrules it."
+            : "This decision is incomplete."
+      }`;
+    case "overruled":
+      return "Released with a key, overruling a deny.";
+    case "below":
+      return `${checksReason(item, policy)} Denied, but not by enough people to stop it.`;
+    default:
+      return checksReason(item, policy);
+  }
+}
+
+/** The reason without any deny: what the checks said, or that it was released. */
+function checksReason(item: PRSummary, policy?: PolicyKinds | null): string {
   const decision = item.decision;
   const status = decision?.status;
   if (rowIsReleased(item)) {
     return "Released with a key.";
   }
-  if (
-    status === "deciding" ||
-    item.passes === null ||
-    item.passes === undefined ||
-    decision?.recorded_seq === null
-  ) {
+  if (rowIsDeciding(item)) {
     return "Checks are still running.";
   }
   if (status === "approved" || item.passes === true) {
@@ -283,6 +331,12 @@ export function prCause(detail: PRDetail, content: MatchedContent): string | nul
 /** When explainHold failed, or answered for another decision. */
 const RELEASE_NOT_KNOWN = "Couldn't check who can release it. Use Refresh.";
 
+const OVERRULED = "Released for this commit, overruling a deny.";
+
+function isReleasedDecision({ status, passes }: NonNullable<PRDetail["decision"]>): boolean {
+  return (status === "held" || status === "pending") && passes === true;
+}
+
 /** One sentence on the PR page saying what happened or what is needed. */
 export function prSummarySentence(
   detail: PRDetail,
@@ -290,13 +344,18 @@ export function prSummarySentence(
   explain: ExplainHold | null,
 ): string {
   const decision = detail.decision;
+  const denied = isDenied(detail);
+  const lead = denied ? `${deniedBy(pageDenies(detail))} ` : "";
   if (!decision) {
-    return "The gate hasn't checked this pull request yet.";
+    return `${lead}The gate hasn't checked this pull request yet.`;
   }
-  if ((decision.status === "held" || decision.status === "pending") && decision.passes === true) {
+  if (isOverruled(detail)) {
+    return OVERRULED;
+  }
+  if (!denied && isReleasedDecision(decision)) {
     return "Released for this commit.";
   }
-  if (decision.status === "approved") {
+  if (!denied && decision.status === "approved") {
     return "Passed its checks.";
   }
   if (
@@ -304,29 +363,31 @@ export function prSummarySentence(
     decision.recorded_seq === null ||
     decision.passes === null
   ) {
-    return "Checks are still running.";
+    return `${lead}Checks are still running.`;
   }
   if (!detail.current) {
-    return "There's a newer commit, base or policy. Wait for the new checks.";
+    return `${lead}There's a newer commit, base or policy. Wait for the new checks.`;
   }
   if (!decision.complete || !decision.valid) {
-    return "This decision is incomplete.";
+    return `${lead}This decision is incomplete.`;
   }
-  const cause = prCause(detail, content);
+  // What the checks found stands in the cards; the deny is what stops it.
+  const cause = denied ? null : prCause(detail, content);
   const parts: string[] = [];
   if (cause) {
     parts.push(`${capitalize(cause)}.`);
   }
-  const scoped = explain?.decision_id === decision.decision_id ? explain : null;
+  const overrules = denied ? `, which overrules ${theDenies(pageDenies(detail))}` : "";
+  const scoped = currentHint(detail, explain);
   const required = scoped?.release?.required_approvals;
   if (!scoped) {
     parts.push(RELEASE_NOT_KNOWN);
   } else if (typeof required === "number" && required > 0) {
-    parts.push(`Needs ${required} ${required === 1 ? "person" : "people"} to release it.`);
+    parts.push(`Needs ${required} ${required === 1 ? "person" : "people"} to release it${overrules}.`);
   } else {
-    parts.push("A person with a key can release it.");
+    parts.push(`A person with a key can release it${overrules}.`);
   }
-  return parts.join(" ");
+  return lead + parts.join(" ");
 }
 
 export type ReleasePanelStateName =
@@ -348,18 +409,47 @@ export type ReleasePanelStateName =
 export interface ReleasePanelState {
   state: ReleasePanelStateName;
   text: string;
+  /** What `text` starts with when a deny stops the pull request, else "". */
+  denied: string;
   /** A person who may be able to sign gets the dialog; others the page to share. */
   button: { label: string; variant: "primary" | "secondary"; opens: "dialog" | "page" } | null;
   keysLink?: boolean;
   githubPending?: boolean;
 }
 
-/** Panel state for the PR page; first match wins. */
+/**
+ * Panel state for the PR page; first match wins. A deny doesn't change the names of
+ * the states, only which one matches: a denied pull request is never "approved" or
+ * "released".
+ */
 export function releasePanelState(
   detail: PRDetail,
   explain: ExplainHold | null,
 ): ReleasePanelState {
+  const state = panelState(detail, explain);
+  if (!isDenied(detail)) {
+    return { ...state, denied: "" };
+  }
+  const denies = pageDenies(detail);
+  const denied = `${deniedBy(denies)}${
+    state.button ? ` Releasing it overrules ${theDenies(denies)}.` : ""
+  } `;
+  const text =
+    state.state === "none"
+      ? "The gate hasn't checked this pull request yet, so it can't be released."
+      : state.state === "deciding"
+        ? "It can't be released until its checks finish."
+        : state.text;
+  return { ...state, denied, text: denied + text };
+}
+
+function panelState(
+  detail: PRDetail,
+  explain: ExplainHold | null,
+): Omit<ReleasePanelState, "denied"> {
   const decision = detail.decision;
+  const denied = isDenied(detail);
+  const overruled = isOverruled(detail);
   if (!decision) {
     return {
       state: "none",
@@ -367,18 +457,18 @@ export function releasePanelState(
       button: null,
     };
   }
-  if ((decision.status === "held" || decision.status === "pending") && decision.passes === true) {
+  if (overruled || (!denied && isReleasedDecision(decision))) {
     const githubPending = decision.settlement?.conclusion !== "success";
     return {
       state: "released",
       text:
-        "Released for this commit." +
+        (overruled ? OVERRULED : "Released for this commit.") +
         (githubPending ? " GitHub hasn't been updated yet." : ""),
       button: null,
       githubPending,
     };
   }
-  if (decision.status === "approved") {
+  if (!denied && decision.status === "approved") {
     return {
       state: "approved",
       text: "Passed its checks. Nothing to release.",
@@ -402,7 +492,7 @@ export function releasePanelState(
       button: null,
     };
   }
-  const scoped = explain && explain.decision_id === decision.decision_id ? explain : null;
+  const scoped = currentHint(detail, explain);
   const viewer = scoped?.viewer;
   switch (viewer) {
     case "can_sign":
@@ -477,12 +567,20 @@ export function viewerReasonText(viewer: string | null | undefined): string | nu
   }
 }
 
+/** The badge of a decision in the history, where only its deny state is known. */
+export function historyBadgeStatus({ status, deny_state }: PRDetail["history"][number]): string {
+  return deny_state === "stops" ? "denied" : deny_state === "overruled" ? "released" : status;
+}
+
 export function prBadgeStatus(detail: PRDetail): string {
   const decision = detail.decision;
-  if (!decision) {
-    return "unknown";
+  if (isDenied(detail)) {
+    return "denied";
   }
-  if ((decision.status === "held" || decision.status === "pending") && decision.passes === true) {
+  if (!decision) {
+    return "not_checked";
+  }
+  if (isOverruled(detail) || isReleasedDecision(decision)) {
     return "released";
   }
   if (decision.status === "deciding" || decision.recorded_seq === null) {

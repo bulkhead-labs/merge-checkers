@@ -6,6 +6,7 @@ import { LiveStatus } from "../components/LiveStatus";
 import { PageHeader } from "../components/PageHeader";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { PRRow } from "../components/PRRow";
+import { StaleNote } from "../components/StaleNote";
 import { Stepper } from "../components/Stepper";
 import {
   activityContext,
@@ -21,6 +22,7 @@ import {
   needsYouNothing,
   overviewAllFailed,
   overviewLoaded,
+  overviewStale,
   pendingChanges,
   setupView,
   viewerIsAdmin,
@@ -29,6 +31,7 @@ import {
   type PolicyRead,
   type SetupStepView,
 } from "../lib/overview";
+import { rowDenyState } from "../lib/denywords";
 import { policyKinds } from "../lib/prwords";
 import { useOverview, type OverviewReads } from "../lib/useOverview";
 import type { LiveFeedStatus } from "../lib/useEvents";
@@ -214,6 +217,7 @@ export function OverviewScreen({
         <ProblemBanner message={ALL_FAILED_MESSAGE} />
       ) : (
         <>
+          <StaleNote stale={overviewStale(reads)} />
           {!loaded ? (
             <p
               className="status-text"
@@ -244,6 +248,7 @@ export function OverviewScreen({
                       const hint = heldHint(
                         decisionId ? (reads.hints[decisionId] ?? null) : null,
                         decisionId,
+                        rowDenyState(item),
                       );
                       return (
                         <PRRow

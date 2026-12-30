@@ -30,6 +30,7 @@ import {
   setupSteps,
 } from "../setup/steps";
 import { formatWhen } from "./keystate";
+import type { DenyState } from "./denywords";
 import { viewerReasonText } from "./prwords";
 
 /** One read the Overview page knows the state of. */
@@ -40,6 +41,8 @@ export interface Read<T> {
   error: string | null;
   /** True once a request finished, whether it answered or failed. */
   settled: boolean;
+  /** The last request failed, so `data`, if there is any, is an older answer. */
+  stale?: boolean;
 }
 
 export interface PRPage {
@@ -82,6 +85,11 @@ export function overviewAllFailed(sources: OverviewSourceBundle): boolean {
   return SOURCE_KEYS.every(
     (key) => sources[key].settled && sources[key].data === undefined && sources[key].error !== null,
   );
+}
+
+/** True when a block shows an answer from before a read that failed. */
+export function overviewStale(sources: OverviewSourceBundle): boolean {
+  return SOURCE_KEYS.some((key) => sources[key].data !== undefined && sources[key].stale === true);
 }
 
 export const ROLE_CANNOT_SEE = "Your role can't see this.";
@@ -669,12 +677,21 @@ export interface HeldHint {
   canSign: boolean;
 }
 
-/** A held row's hint from explainHold, only when it describes this decision. */
+/**
+ * A held row's hint from explainHold, only when it describes this decision and
+ * agrees with the row about its denies: the two are separate reads.
+ */
 export function heldHint(
   explain: ExplainHold | null | undefined,
   decisionId: string | null | undefined,
+  denyState: DenyState = "none",
 ): HeldHint | null {
-  if (!explain || !decisionId || explain.decision_id !== decisionId) {
+  if (
+    !explain ||
+    !decisionId ||
+    explain.decision_id !== decisionId ||
+    (explain.denies?.state ?? "none") !== denyState
+  ) {
     return null;
   }
   const viewer = explain.viewer;

@@ -1,5 +1,6 @@
 import type { Ref } from "react";
 import type { ExplainHold, PRDetail } from "../api/client";
+import { currentHint, pageDenies } from "../lib/denywords";
 import { releasedLine, releasePanelState } from "../lib/prwords";
 import { TEST_IDS } from "../testids";
 import { Link } from "./Link";
@@ -40,7 +41,6 @@ export function ReleasePanel({
 }: ReleasePanelProps) {
   const state = releasePanelState(detail, explain);
   const released = state.state === "released";
-  const sameDecision = explain?.decision_id === detail.decision?.decision_id;
   return (
     <aside
       ref={panelRef}
@@ -48,6 +48,7 @@ export function ReleasePanel({
       className="release-panel"
       data-testid={TEST_IDS.releasePanel}
       data-state={signed ? signed.state : state.state}
+      data-deny={pageDenies(detail).state}
       aria-label="Release"
     >
       <h3 className="release-panel-title">Release</h3>
@@ -57,7 +58,7 @@ export function ReleasePanel({
         </p>
       ) : state.keysLink ? (
         <p className="release-panel-text">
-          Your key is too new to release yet. See <Link to="/keys">My keys</Link> for when it&apos;s
+          {state.denied}Your key is too new to release yet. See <Link to="/keys">My keys</Link> for when it&apos;s
           ready.
         </p>
       ) : (
@@ -65,7 +66,7 @@ export function ReleasePanel({
       )}
       {released && !signed ? (
         <p className="release-panel-released">
-          {releasedLine(sameDecision ? explain?.summary : null, names)}
+          {releasedLine(currentHint(detail, explain)?.summary, names)}
         </p>
       ) : null}
       {notice ? (

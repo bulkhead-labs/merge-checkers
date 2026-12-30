@@ -407,10 +407,15 @@
   font-size: 1.0625rem;
 }
 
-.key-confirmation-points {
+.key-confirmation-points,
+.deny-list {
   display: grid;
   gap: 6px;
   padding-left: 1.2rem;
+}
+
+.deny-list {
+  overflow-wrap: anywhere;
 }
 
 /* The dialog scrolls as a whole; what failed and the buttons stay in view. */

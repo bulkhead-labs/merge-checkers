@@ -17,8 +17,8 @@ export function SignedFields({ rows }: { rows: SignedFieldRow[] }) {
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => (
-            <tr key={row.label}>
+          {rows.map((row, index) => (
+            <tr key={`${row.label}-${index}`}>
               <th scope="row">{row.label}</th>
               <td className={row.mono ? "mono break-all" : undefined}>
                 {row.value}

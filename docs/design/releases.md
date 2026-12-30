@@ -91,7 +91,7 @@ A held PR should be released for one exact commit by the people the policy names
 
 ## Not built yet
 
-- Denying a PR through the API (#386), denies in the gate's screens (#423), and the Deny button (#365). The API and MCP show any deny in the log, a release can overrule it, and the engine, the flow and the signer enforce it, but nothing in the product writes one.
+- Denying a PR through the API (#386) and the Deny button (#365). The API, MCP and the gate's screens show any deny in the log, a release can overrule it, and the engine, the flow and the signer enforce it, but nothing in the product writes one.
 - Following a renamed repository: a deny stays with the repository name it was signed for.
 - Releasing a commit that is denied again after the key of an earlier release was revoked: that release can't be verified any more, so the check shows `Error` until a new push. Lists and the PR and decision reads say the commit is denied; `explainHold` and the release request answer `chain_invalid`.
 - Showing a release the signer no longer honours as held again, and letting people release it again (#192, #286).
