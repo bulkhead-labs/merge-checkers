@@ -233,9 +233,12 @@ request there. After reasoning is stripped:
 - An answer the provider cut off gives an empty `Text`, even if what arrived is
   valid JSON. That is a finish or stop reason of `length`, `max_tokens`,
   `max_output_tokens`, `model_length`, `model_context_window_exceeded`,
-  `insufficient_system_resource`, `abort` or `error`, in any case.
+  `insufficient_system_resource`, `network_error`, `sensitive`, `abort` or
+  `error`, in any case.
 
-An invalid answer gets the one repair retry and then becomes `invalid_output`.
+An invalid answer is thrown away, whatever verdict it held, a deny included. The
+one repair retry asks again and only its answer counts: a valid pass passes. If
+that answer is invalid too, the result is `invalid_output`.
 
 ### Reasoning output
 
@@ -812,7 +815,7 @@ cause a repair retry or record an error code:
 
 | Summary in the answer | Result |
 | --- | --- |
-| An array or object | The whole answer is invalid. Unescaped quoted text can open one that swallows the model's own verdict, so it is never dropped |
+| An array or object | The whole answer is invalid. Unescaped quoted text can open one that swallows the model's own verdict, so it is never dropped. The answer is thrown away, a deny included, and the repair retry's answer counts |
 | Missing, `null`, a number or a boolean | No summary |
 | A string | Every run of whitespace, newlines included, becomes one space; then it is trimmed |
 | Empty after that | No summary |

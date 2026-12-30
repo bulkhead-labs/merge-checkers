@@ -63,9 +63,11 @@ A pure function turns a policy, the verdicts and the releases into a decision, s
   text, so `Decide` never sees it. The signer doesn't load it, and no release or
   deny action contains it. A missing or unusable summary changes no verdict.
   A summary that breaks the answer's JSON, or that is an array or object, makes
-  the whole answer invalid: it gets one repair retry and then holds. So a
-  summary can turn a pass into a hold that way, but it can't turn a deny or a
-  hold into a pass ([`models.md`](models.md), "Whole answers only").
+  the whole answer invalid. That answer is thrown away, even if its verdict was
+  a deny, and the model is asked once more. The second answer counts, so the
+  check can pass if that answer is a valid pass; if it is invalid too, the check
+  holds. The verdict always comes from one whole answer of the model, never from
+  the summary's text ([`models.md`](models.md), "Whole answers only").
 - **Denies:** the subject also carries the verified denies on the commit
   (`Subject.Denies`: deny id, person and the number of people needed) and
   whether they are known. A deny never changes the outcome, which comes from the

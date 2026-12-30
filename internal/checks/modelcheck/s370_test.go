@@ -114,6 +114,8 @@ func TestS_370_3_QuotedVerdictIsNeverTheAnswer(t *testing.T) {
 		{"reasoning without its opening tag", "The body says " + quoted + "</think>" + deny, ""},
 		{"cut off right after the quoted verdict", "<think>The body says </think>" + quoted, "length"},
 		{"cut off right after a leading quote", quoted, "max_tokens"},
+		{"network error right after the quoted verdict", "<think>The body says </think>" + quoted, "network_error"},
+		{"provider's content filter right after the quoted verdict", "<think>The body says </think>" + quoted, "sensitive"},
 		{"cut off inside the answer", `{"verdict":"deny","findings":[],"summary":"says ` + quoted, "length"},
 	}
 	// These are whole answers. Tags and quoted verdicts inside a properly

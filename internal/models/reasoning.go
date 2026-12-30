@@ -71,7 +71,7 @@ func answerText(stripped, finishReason string, plainText bool) string {
 func cutOff(finishReason string) bool {
 	switch strings.ToLower(strings.TrimSpace(finishReason)) {
 	case "length", "max_tokens", "max_output_tokens", "model_length", "model_context_window_exceeded",
-		"insufficient_system_resource", "abort", "error":
+		"insufficient_system_resource", "network_error", "sensitive", "abort", "error":
 		return true
 	}
 	return false

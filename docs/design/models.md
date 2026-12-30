@@ -230,6 +230,7 @@ Nothing runs the probe automatically or checks the policy against it.
 
 - Model keys entered in the UI, stored in Postgres and encrypted to the worker (#214).
 - A live run of an Anthropic check; the live evidence covers only the OpenAI-compatible adapter.
+- A live run at tier 3 (plain text) under the whole-answer rule; the live evidence is tier 1 only, so how often real models add prose there, and so hold, isn't measured.
 - The egress allowlist for model hosts, including models on the team's own network (#151).
 - Model hosts are bound by host, not path.
 - Managed-tier default models.
