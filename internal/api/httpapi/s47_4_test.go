@@ -90,6 +90,9 @@ func TestS_47_4_NoScopedTokenCanReleaseApproveEnrollOrChangeSettings(t *testing.
 		"ListKeys":               {http.MethodGet, "/v1/keys"},
 		"ListPeople":             {http.MethodGet, "/v1/people"},
 		"RevokeKey":              {http.MethodPost, "/v1/keys/AQID/revoke"},
+		"BeginAddKey":            {http.MethodPost, "/v1/keys/add/begin"},
+		"ConfirmAddKey":          {http.MethodPost, "/v1/keys/add/confirm"},
+		"FinishAddKey":           {http.MethodPost, "/v1/keys/add/finish"},
 		"CreateReleaseRequest":   {http.MethodPost, "/v1/release-requests"},
 		"GetReleaseRequest":      {http.MethodGet, "/v1/release-requests/" + requestID},
 		"ApproveReleaseRequest":  {http.MethodPost, "/v1/release-requests/" + requestID + "/approve"},
@@ -101,8 +104,8 @@ func TestS_47_4_NoScopedTokenCanReleaseApproveEnrollOrChangeSettings(t *testing.
 	}
 
 	table := api.OperationScopes()
-	if len(table) != 30 || len(requests) != 30 {
-		t.Fatalf("credential table=%d, request table=%d, want 30", len(table), len(requests))
+	if len(table) != 33 || len(requests) != 33 {
+		t.Fatalf("credential table=%d, request table=%d, want 33", len(table), len(requests))
 	}
 	for name, op := range table {
 		req, ok := requests[name]

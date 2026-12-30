@@ -15,6 +15,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 	"github.com/bulkhead-labs/merge-checkers/internal/blob/pgblob"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
+	"github.com/bulkhead-labs/merge-checkers/internal/enroll"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	"github.com/bulkhead-labs/merge-checkers/internal/proposals"
 	"github.com/bulkhead-labs/merge-checkers/internal/store"
@@ -68,6 +69,7 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 	doctorClient, doctorTokens := newTestDoctorDeps(t)
 	svc := api.NewServiceWithOptions(app, api.Options{
 		Blobs: blobStore, DoctorClient: doctorClient, DoctorTokens: doctorTokens,
+		Enroll: enroll.NewService(app, enroll.Options{}),
 	})
 	seedPRContentFixture(t, ctx, app, signer, policy, policyHash, contentSeedOpts{
 		Org: "acme", Repo: "app", PR: 2,
@@ -243,6 +245,29 @@ func TestS_36_3_EveryServiceMethodChecksPrincipalAndScope(t *testing.T) {
 				return err
 			},
 		},
+		"BeginAddKey": {
+			sessionOnly: true,
+			call: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.BeginAddKey(ctx, p, "")
+				return err
+			},
+		},
+		"ConfirmAddKey": {
+			sessionOnly: true,
+			sessionErr:  api.ErrInvalidParameter,
+			call: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.ConfirmAddKey(ctx, p, facts.ReleaseAssertion{}, "")
+				return err
+			},
+		},
+		"FinishAddKey": {
+			sessionOnly: true,
+			sessionErr:  api.ErrInvalidState,
+			call: func(ctx context.Context, p api.Principal) error {
+				_, err := svc.FinishAddKey(ctx, p, enroll.RegisterInput{}, "")
+				return err
+			},
+		},
 	}
 
 	rt := reflect.TypeOf(svc)
@@ -324,8 +349,8 @@ func TestS_36_3_StaticReadOnlySurface(t *testing.T) {
 
 	forbidden := regexp.MustCompile(`(?i)(token|setting)`)
 	rt := reflect.TypeOf(&api.Service{})
-	if rt.NumMethod() != 23 {
-		t.Errorf("Service has %d exported methods, want reads/sessions/keys/policy plus release requests, proposals, enrollment invites, explain_hold and run_doctor", rt.NumMethod())
+	if rt.NumMethod() != 26 {
+		t.Errorf("Service has %d exported methods, want reads/sessions/keys/policy plus release requests, proposals, enrollment invites, adding a key, explain_hold and run_doctor", rt.NumMethod())
 	}
 	for i := 0; i < rt.NumMethod(); i++ {
 		if forbidden.MatchString(rt.Method(i).Name) {

@@ -15,6 +15,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/authz"
 	"github.com/bulkhead-labs/merge-checkers/internal/blob"
 	"github.com/bulkhead-labs/merge-checkers/internal/doctor"
+	"github.com/bulkhead-labs/merge-checkers/internal/enroll"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
@@ -52,6 +53,9 @@ type Options struct {
 	DoctorTokens doctor.TokenSource
 	// DoctorAppID is the pinned GitHub App id for the doctor check-pin probe.
 	DoctorAppID int64
+	// Enroll registers the new key when a signed-in person adds one. Nil fails
+	// closed.
+	Enroll *enroll.Service
 }
 
 // Service is the single door for API handlers and future MCP tools. Every
@@ -64,6 +68,8 @@ type Service struct {
 	doctorClient *gh.Client
 	doctorTokens doctor.TokenSource
 	doctorAppID  int64
+	enroll       *enroll.Service
+	addKeys      *addKeyStore
 }
 
 // NewService returns a Service reading pool.
@@ -86,6 +92,7 @@ func NewServiceWithOptions(pool *pgxpool.Pool, opts Options) *Service {
 	return &Service{
 		pool: pool, now: now, producer: opts.Producer, blobs: opts.Blobs,
 		doctorClient: opts.DoctorClient, doctorTokens: opts.DoctorTokens, doctorAppID: opts.DoctorAppID,
+		enroll: opts.Enroll, addKeys: newAddKeyStore(defaultMaxAddKeys),
 	}
 }
 

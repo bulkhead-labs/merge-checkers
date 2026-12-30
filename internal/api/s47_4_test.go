@@ -39,6 +39,7 @@ func TestS_47_4_CredentialTableRefusesScopedTokensOnPrivilegedOperations(t *test
 	wantFresh := map[string]bool{
 		"ApproveReleaseRequest": true,
 		"ApproveProposal":       true,
+		"ConfirmAddKey":         true,
 	}
 	for i := 0; i < iface.NumMethod(); i++ {
 		name := iface.Method(i).Name

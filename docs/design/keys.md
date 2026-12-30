@@ -63,6 +63,17 @@ Every release, approval and settings change is a WebAuthn signature over the exa
   `(org_id, type, subject)` index from `00002`, and nonce uniqueness is the
   `nonce_uses` primary key. Key projectors run on `mc serve` and `mc worker`, not on `mc signer`.
 
+### Confirming a new key
+
+- To add another key to their own account, a person signs with the key they
+  signed in with: `sha256(JCS({action: "key.add", org, person_id, proposal_id,
+  session_id, nonce, expires}))`, or the `key.enroll` request itself when their
+  approval is the last one missing. The accepted signature is a
+  `credential.asserted` with purpose `enroll` and the proposal id as `action`
+  (purpose `proposal` in the second case), so the log ties the confirmation to
+  its approval, and the nonce can't be used again. See
+  [enrollment](enrollment.md#add-another-key).
+
 ### Verifying
 
 - **What the verifier checks:** `internal/webauthn.VerifyAssertion` is a

@@ -2,8 +2,8 @@
 
 The REST API is served under `/v1`, defined first in `api/openapi.yaml`
 (OpenAPI 3.1) and generated with oapi-codegen v2.9.0. This document covers the
-full `/v1` contract (30 operations). All 30 are backed (#55, #54, #56,
-#58, #59, #125, #126 PR 1, #164, #195 PR2, #201 PR 2, #259 V6a): the ten read
+full `/v1` contract (33 operations). All 33 are backed (#55, #54, #56,
+#58, #59, #125, #126 PR 1, #164, #195 PR2, #201 PR 2, #259 V6a, #359): the ten read
 operations
 `streamEvents` (the SSE stream and its JSON page form), `listPRs`, `getPR`,
 `getPRContent`, `getDecision`, `getPolicy`, `listPeople`, `getProposalPolicy`,
@@ -13,7 +13,8 @@ sign-in (`beginSignIn`, `finishSignIn`) and browser sessions (`getSession`,
 four public enrollment operations (`beginEnrollGitHubLink`,
 `finishEnrollGitHubLink`, `redeemEnrollInvite`, `finishEnroll`) plus public
 `inspectEnrollInvite` and session-only `createEnrollInvite`; `listKeys` and
-`revokeKey`; the three release-request operations (`createReleaseRequest`,
+`revokeKey`; the three session-only steps for adding another key to your own
+account (`beginAddKey`, `confirmAddKey`, `finishAddKey`); the three release-request operations (`createReleaseRequest`,
 `getReleaseRequest`, `approveReleaseRequest`); and the five proposal
 operations (`createProposal`, `listProposals`, `getProposal`,
 `getProposalPolicy`, `approveProposal`). No operation returns `501 not_implemented`. Token issuance is host-only
@@ -247,7 +248,7 @@ each take a `Principal`, authorize it for the required permission by kind and
 then revalidate its token or session (verified facts and current roles), so a
 token or session revoked mid-request is refused. Read and propose-start
 service methods accept a session; `GetSession`, `EndSession`, `revokeKey`,
-`CreateEnrollInvite` and both approve methods are session-only and refuse
+`CreateEnrollInvite`, the three add-key methods and both approve methods are session-only and refuse
 bearers. Sign-in lives on a separate `api.SignInService` (`BeginSignIn`,
 `FinishSignIn`) so every `Service` method still takes a `Principal`; one-door
 tests cover both services and every exported service method.
@@ -282,6 +283,9 @@ tests cover both services and every exported service method.
 | `listPeople` | GET `/people` | read | `gate.read` | backed (#201 PR 2) |
 | `listKeys` | GET `/keys` | read | `gate.read` | backed (#59) |
 | `revokeKey` | POST `/keys/{credential_id}/revoke` | session | `people.propose` | backed (#126 PR 1) |
+| `beginAddKey` | POST `/keys/add/begin` | session | `people.propose` | backed (#359) |
+| `confirmAddKey` | POST `/keys/add/confirm` | session + fresh assertion | none (self, key-signed) | backed (#359) |
+| `finishAddKey` | POST `/keys/add/finish` | session | none (self, key-signed) | backed (#359) |
 | `createReleaseRequest` | POST `/release-requests` | propose | `release.request` | backed (#56) |
 | `getReleaseRequest` | GET `/release-requests/{request_id}` | read | `gate.read` | backed (#56) |
 | `approveReleaseRequest` | POST `/release-requests/{request_id}/approve` | session + fresh assertion | none (key-signed) | backed (#56) |
@@ -298,10 +302,10 @@ action itself arrives with #200 PR 5). The `none (key-signed)` approval
 operations still require a browser session, a fresh WebAuthn assertion and
 the policy's key lists/admin quorum; a role never grants signing power.
 
-`approveReleaseRequest` and `approveProposal` carry
+`approveReleaseRequest`, `approveProposal` and `confirmAddKey` carry
 `x-mc-fresh-assertion: true`; their body is only
 `AssertionApprovalRequest = {"assertion": WebAuthnAssertion}` over the
-server-computed `digest`, never a client-supplied action. All other
+server-computed digest, never a client-supplied action. All other
 privileged acts go through creating a release request or proposal first.
 
 ## Errors
@@ -323,7 +327,7 @@ string an agent can act on:
 | `invalid_parameter` | 400 | malformed query, header, body or path parameter, including binder errors, both cookie and bearer, malformed/duplicate session cookie, malformed sign-in body/assertion fields, bad limits/patterns |
 | `invalid_cursor` | 400 | malformed or out-of-range cursor |
 | `not_found` | 404 | no such operation or resource (another org's resource is 404) |
-| `invalid_state` | 409 | resource exists but its state refuses the act: expired/superseded/redeemed invite, request or proposal closed, decision not held, stale base policy hash, expired `key.enroll` action, current policy hash on `policy.change`, new policy governance admin that is not an existing admin person, invitation for a proposal that is not a verified applied `key.enroll` or `person.add` (with signed `first_key: true`) proposal, a `person.add` without `first_key`, a `person.add` invite under a current policy that no longer uses one approval round, a target who already enrolled a key (including a revoked one), an unlinked `key.enroll` target with no applied `person.add` approved login, already authorized invite, or revocation of an already revoked credential |
+| `invalid_state` | 409 | resource exists but its state refuses the act: expired/superseded/redeemed invite, request or proposal closed, decision not held, stale base policy hash, expired `key.enroll` action, current policy hash on `policy.change`, new policy governance admin that is not an existing admin person, invitation for a proposal that is not a verified applied `key.enroll` or `person.add` (with signed `first_key: true`) proposal, a `person.add` without `first_key`, a `person.add` invite under a current policy that no longer uses one approval round, a target who already enrolled a key (including a revoked one), an unlinked `key.enroll` target with no applied `person.add` approved login, already authorized invite, revocation of an already revoked credential, no open step for adding a key in this session (never begun, run out, used, or its approval used or changed), or a session key still in its waiting time |
 | `conflict` | 409 | duplicate, race, replay or idempotency conflict: nonce reuse, credential already enrolled, consumed/used registration challenge, duplicate `person.add` GitHub login (linked or waiting, ignoring case), a `person.add` first-key invite registering after a key already exists, same `Idempotency-Key` with a different body |
 | `method_not_allowed` | 405 | path exists, method does not (`Allow` lists every method declared for the path) |
 | `not_acceptable` | 406 | `Accept` allows neither `text/event-stream` nor `application/json` |
@@ -426,14 +430,15 @@ Sign-in and session (#55), the four public enrollment operations (#54), the
 three release-request operations (#56), the four #58 proposal operations plus
 `getProposalPolicy` (#195 PR2),
 `listKeys`/`getPRContent` (#59), `getPolicy` (#125), `listPeople` (#201 PR 2),
-key invite creation and revocation (#126 PR 1), and the read-only
+key invite creation and revocation (#126 PR 1), adding another key (#359), and the read-only
 `explainHold`/`runDoctor` (#164) are backed; no stubs remain. Every non-GET operation
 declares the optional `Idempotency-Key` header and validates it. On the create
 and request operations, replaying a key with the same body returns the same
 resource, and the same key with a different body is `409 conflict`.
 `createEnrollInvite` validates the header but does not replay it: the invite
 URL is shown once and only its hash is stored, so retrying the same proposal is
-`409 invalid_state`. `approveProposal` validates the header but does not replay approvals: each
+`409 invalid_state`. The three add-key operations validate the header and do
+not replay it either. `approveProposal` validates the header but does not replay approvals: each
 approval consumes the proposal nonce, so replaying the same assertion or
 `(credential_id, nonce)` is `409 conflict`, while a different valid assertion
 from the session credential is only accepted if the proposal is still open
@@ -511,8 +516,9 @@ proposal approval records one `proposal.approved` event (and one adjacent
 `Session = {org, person, expires_at}`;
 `Person = {person_id, github_login, github_id|null, roles:[admin|member]}`;
 `PersonSummary = {person_id, github_login}`. `x-mc-fresh-assertion` stays on
-`approveReleaseRequest` and `approveProposal` as session-only table entries;
-both verify the fresh assertion over the server-computed digest (#56, #58).
+`approveReleaseRequest`, `approveProposal` and `confirmAddKey` as session-only
+table entries; all verify the fresh assertion over the server-computed digest
+(#56, #58, #359).
 
 ### Enrollment
 
@@ -750,6 +756,51 @@ base64url) are `400 invalid_parameter`.
   active own-key rows only; it starts the `key.revoke` proposal and navigates
   only to the sanitized same-origin `approve_url` (fallback
   `/proposals/{id}`), with no direct revocation path.
+
+Three session-only operations add another key to the signed-in person's own
+account (#359). None takes a person or proposal id: both come from the session
+and the event log. Each needs the exact `Origin`, and a bearer token gets `403
+insufficient_scope`. There is no MCP tool.
+
+- `POST /v1/keys/add/begin` (`beginAddKey`, no body) — returns `200 {proposal:
+  ProposalSummary, confirm?: AddKeyConfirmation}` with `AddKeyConfirmation =
+  {display, expires_at, options: WebAuthnRequestOptions}`;
+  `allow_credential_ids` holds only the session's key. It continues with the
+  first that exists: the person's applied `key.enroll` proposal that gave no key
+  or link yet; an approved one still waiting to apply; the open request, or a
+  new one under the `createProposal` rules.
+
+  | The person's request | `confirm` | What it signs |
+  | --- | --- | --- |
+  | applied, not used | present | a new `key.add` action ([`key-events.md`](key-events.md#enrollment-notes-54)) |
+  | pending, and this person's approval is the only one missing and nothing delays it | present | the proposal's own digest |
+  | pending otherwise, or approved and waiting | absent | nothing: someone else approves at `approve_url`, or time passes; call it again |
+
+  A call replaces the step open in this session. `409 invalid_state` when the
+  session's key is still in its waiting time, with nothing created; `403
+  forbidden` when the person has not linked GitHub.
+- `POST /v1/keys/add/confirm` (`confirmAddKey`, `{assertion}`) — returns `200
+  {proposal_id, expires_at, options: WebAuthnCreationOptions}` and opens a
+  window of 5 minutes for this session. `expires_at` from begin is 5 minutes
+  ahead too, or the request's own expiry if sooner. The assertion must come from
+  the session's key. The first attempt uses up the confirmation, right or wrong.
+  When it signs the proposal, the approval is recorded and the proposal applied
+  in the same transaction, or nothing is kept. A wrong key or signature is `403
+  forbidden`; a counter regression is recorded and is `403 forbidden`.
+- `POST /v1/keys/add/finish` (`finishAddKey`, `{attestation}`) — returns `201
+  EnrollRegisterResponse`, with `usable_after`, and uses up the approval in the
+  same transaction. The current policy's waiting time, synced-passkey and AAGUID
+  rules apply, as in `finishEnroll`: a refused kind of key is `403 forbidden`
+  with a fixed reason and leaves the window open for another key. A key already
+  enrolled is `409 conflict`.
+
+Confirm and finish answer `409 invalid_state` with one fixed "start again"
+message whenever this session has no open step or its approval can't be used any
+more: it ran out, was used, belongs to another session, was lost in a restart,
+the approval made a link, someone else finished the approval, or the rules
+changed. The next step is always `beginAddKey`; an applied approval that gave
+nothing is offered again. After a lost `finishAddKey` answer, `listKeys` shows
+whether the key was added.
 
 ### Release requests
 
@@ -1368,9 +1419,10 @@ paths.
   500/network failures without leaking secrets. The operation count at that PR
   was 24 operations / 24 backed / 0 stubs; it is now 26 operations / 26
   backed / 0 stubs after #164 added `explainHold` and `runDoctor`, and it is
-  now 30 operations / 30 backed / 0 stubs after #195 PR2 added
+  now 33 operations / 33 backed / 0 stubs after #195 PR2 added
   `getProposalPolicy`, #259 V6a added `getSetupStatus` and
-  `inspectEnrollInvite`, and #201 PR 2 added `listPeople`.
+  `inspectEnrollInvite`, #201 PR 2 added `listPeople`, and #359 added
+  `beginAddKey`, `confirmAddKey` and `finishAddKey`.
 - The UI `/posture` view reads `getPolicy` for policy-derived posture
   (gated repositories, checks and model/vendor mapping, thresholds, class
   paths, raw release/governance values, sorted model cards) and `runDoctor`

@@ -90,6 +90,11 @@ Every action should be tied to a known person or token with one named permission
   incomplete/mixed refused); `api.Service` keeps taking a `Principal` with
   session accepted for reads/propose-starts and `GetSession`/`EndSession`
   session-only; `finishSignIn`/`beginSignIn` live on `api.SignInService`.
+  The three steps for adding your own next key are session-only too:
+  `beginAddKey` needs `people.propose`, as creating the `key.enroll` request
+  does, and `confirmAddKey`/`finishAddKey` need no permission because they only
+  act on the session's own person after a signature from its own key. They check
+  the session again after taking the org lock. No permission or role changed.
   Auth rejects both cookie and bearer `400 invalid_parameter` (also malformed
   or duplicate cookies), ignores session cookies on public operations, and
   enforces `http.CrossOriginProtection` plus an exact Origin equal to the
