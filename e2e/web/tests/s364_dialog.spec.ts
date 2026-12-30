@@ -70,7 +70,7 @@ const content = (warnings: boolean) => ({
   runs: [],
 });
 
-const request = (expiresAt: number, status: string) => ({
+const request = (status: string) => ({
   release_request_id: REQUEST,
   action: {
     action: "release",
@@ -83,13 +83,13 @@ const request = (expiresAt: number, status: string) => ({
     decision: DECISION,
     policy_hash: POLICY,
     nonce: "n".repeat(43),
-    expires: Math.floor(expiresAt / 1000),
+    expires: 4_070_908_800,
   },
   digest: "A".repeat(43),
   display: "Release acme/app #7\nExactly this text is signed.",
   approve_url: `/release-requests/${REQUEST}`,
   created_at: "2026-12-26T12:00:00Z",
-  expires_at: new Date(expiresAt).toISOString(),
+  expires_at: "2099-01-01T00:00:00Z",
   status,
   approvals: [],
   quorum: { required_people: 1, approved_people: 0, satisfied: false },
@@ -98,14 +98,20 @@ const request = (expiresAt: number, status: string) => ({
 interface Options {
   /** The content of the pull request has two things to warn about. */
   warnings?: boolean;
-  /** The request runs out this soon after it was made. */
-  expiresInMs?: number;
 }
 
-/** A page whose gate is played here, with a key prompt that waits to be touched. */
-async function openPR(page: Page, options: Options = {}): Promise<void> {
+/**
+ * A page whose gate is played here, with a key prompt that waits to be touched.
+ * Calling the result ends the request's life and lets the page's live feed open,
+ * which makes the page read again.
+ */
+async function openPR(page: Page, options: Options = {}): Promise<() => void> {
   await page.unrouteAll({ behavior: "ignoreErrors" });
-  let expires = 0;
+  let status = "open";
+  let openFeed = () => undefined as void;
+  const feedOpens = new Promise<void>((resolve) => {
+    openFeed = resolve;
+  });
   await page.route(
     (url) => url.pathname.startsWith("/v1/"),
     async (route) => {
@@ -125,7 +131,8 @@ async function openPR(page: Page, options: Options = {}): Promise<void> {
           });
         case "/v1/events":
           if (route.request().headers()["accept"]?.includes("text/event-stream")) {
-            return; // The live feed stays open and says nothing.
+            await feedOpens; // Waits, so nothing on the page changes by itself.
+            return route.fulfill({ contentType: "text/event-stream", body: ": hello\n\n" });
           }
           return answer({ events: [], head: 5, next_after: 5 });
         case `/v1${PATH}`:
@@ -143,10 +150,9 @@ async function openPR(page: Page, options: Options = {}): Promise<void> {
           });
         case "/v1/release-requests":
           expect(post).toBe(true);
-          expires = Date.now() + (options.expiresInMs ?? 600_000);
-          return answer(request(expires, "open"), 201);
+          return answer(request(status), 201);
         case `/v1/release-requests/${REQUEST}`:
-          return answer(request(expires, Date.now() < expires ? "open" : "expired"));
+          return answer(request(status));
         case `/v1/release-requests/${REQUEST}/approve`:
           return answer({ type: "about:blank", title: "broken", status: 500, code: "internal" }, 500);
         default:
@@ -158,6 +164,10 @@ async function openPR(page: Page, options: Options = {}): Promise<void> {
   await expect(page.getByTestId("release-start-button")).toHaveText("Review and release", {
     timeout: 15_000,
   });
+  return () => {
+    status = "expired";
+    openFeed();
+  };
 }
 
 /** Counts prompts; `touchKey()` answers the open one, and aborting ends it. */
@@ -289,20 +299,22 @@ test("S-364-6 the key confirmation by keyboard, its focus and its fit", async ({
       // Busy, but never `disabled`: some browsers drop the focus and the keys then.
       await expect(confirm).toHaveJSProperty("disabled", false);
       await expect(confirm).toBeFocused();
+      await expect.poll(() => keyPrompt(page)).toEqual({ prompts: 1, aborted: 0 });
       await page.keyboard.press("Enter");
       expect(await keyPrompt(page)).toEqual({ prompts: 1, aborted: 0 });
       await page.keyboard.press("Escape");
       await expect(dialog).toHaveCount(0);
-      expect(await keyPrompt(page)).toEqual({ prompts: 1, aborted: 1 });
+      await expect.poll(() => keyPrompt(page)).toEqual({ prompts: 1, aborted: 1 });
       await expect(panel).toContainText("Nothing was signed.");
       await expect(start).toBeFocused();
     });
 
     await test.step("once it can't be signed, the focus goes to Close", async () => {
-      await openPR(page, { expiresInMs: 3_000 });
+      const expire = await openPR(page);
       await start.click();
       await expect(title).toBeFocused();
       await confirm.focus();
+      expire();
       await expect(confirm).toHaveCount(0, { timeout: 15_000 });
       await expect(dialog).toContainText(
         "This request expired. Nothing was released. Close this and start again.",

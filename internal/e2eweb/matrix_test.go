@@ -75,6 +75,7 @@ func TestS_358_2_BrowserMatrixSelectsListedTests(t *testing.T) {
 			browser: BrowserFirefox,
 			files: []string{
 				"s259_11_setup_status_unknown.spec.ts",
+				"s364_dialog.spec.ts",
 				"s52_1_harness.spec.ts",
 				"s54_enroll.spec.ts",
 			},
@@ -82,6 +83,7 @@ func TestS_358_2_BrowserMatrixSelectsListedTests(t *testing.T) {
 			ids:      []string{"S-52-1", "S-54-4"},
 			goTests: []string{
 				"TestS_259_11_UnknownSetupStatusAndStoredInvites",
+				"TestS_364_KeyConfirmationDialog",
 				"TestS_52_1_PlaywrightHarnessRealStack",
 				"TestS_54_4_BrowserEnrollmentAndDevStack",
 			},
@@ -93,12 +95,14 @@ func TestS_358_2_BrowserMatrixSelectsListedTests(t *testing.T) {
 			// enrollment contract is left out of its list.
 			files: []string{
 				"s259_11_setup_status_unknown.spec.ts",
+				"s364_dialog.spec.ts",
 				"s52_1_harness.spec.ts",
 			},
 			selected: []string{"s52_1_harness.spec.ts"},
 			ids:      []string{"S-52-1"},
 			goTests: []string{
 				"TestS_259_11_UnknownSetupStatusAndStoredInvites",
+				"TestS_364_KeyConfirmationDialog",
 				"TestS_52_1_PlaywrightHarnessRealStack",
 			},
 		},

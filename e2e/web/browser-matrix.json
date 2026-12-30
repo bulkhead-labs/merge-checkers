@@ -33,11 +33,13 @@
     "firefox": {
       "s52_1_harness.spec.ts": ["S-52-1"],
       "s259_11_setup_status_unknown.spec.ts": ["S-259-11"],
-      "s54_enroll.spec.ts": ["S-54-4"]
+      "s54_enroll.spec.ts": ["S-54-4"],
+      "s364_dialog.spec.ts": ["S-364-6"]
     },
     "webkit": {
       "s52_1_harness.spec.ts": ["S-52-1"],
-      "s259_11_setup_status_unknown.spec.ts": ["S-259-11"]
+      "s259_11_setup_status_unknown.spec.ts": ["S-259-11"],
+      "s364_dialog.spec.ts": ["S-364-6"]
     },
     "brave": {
       "s125_policy_editor.spec.ts": ["S-125-4"],

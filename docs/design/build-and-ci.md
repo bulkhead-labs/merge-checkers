@@ -106,7 +106,7 @@ classified, and every spec passed by a runner is in the matrix.
 | `s54_enroll_register` (S-54-4b) | runs | out | out | runs | CDP virtual authenticator registration, replay and reuse refusals |
 | `s52_2_virtual_authenticator` (S-52-2) | runs | out | out | runs | CDP WebAuthn virtual authenticator |
 | `s357_lost_code` (S-357-1), `s357_lost_invite` (S-357-4) | runs | out | out | runs | setup/invite flows enroll through the CDP virtual authenticator (`newHuman`) |
-| `s364_dialog` (S-364-6) | runs | out | out | runs | mocked API and a stand-in key prompt, so nothing is signed; needs no passkey, but isn't listed for Firefox and WebKit yet |
+| `s364_dialog` (S-364-6) | runs | runs | runs | runs | mocked API; the key prompt is a stand-in that only counts and waits, so nothing is signed |
 | all other S-60/S-125/S-195/S-201/S-258/S-259/S-260/S-276/S-277/S-304/S-305/S-307/S-363/S-364 specs | runs | out | out | runs | passkey sign-in, approval or release through the CDP virtual authenticator |
 
 Firefox and WebKit have no CDP virtual authenticator and no other stdlib-free
