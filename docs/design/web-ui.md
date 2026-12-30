@@ -505,6 +505,10 @@ claim too.
   the bottom, at most 40vh, with padding so it never covers content or focus. A
   long reason scrolls and the button stays in view.
   The order in the page is the same at every width.
+- `web/src/s419_random_steps.test.tsx` checks after random steps that nothing here
+  or in the key confirmation contradicts a newer answer that the page has. The cases
+  that still do are named in `KNOWN_FAULTS` (`web/src/testing/releaseLines.ts`): #406
+  and #432.
 
 **Diff** (`DiffView`, `pr-diff`)
 
@@ -1290,4 +1294,6 @@ When a page can't load:
 - Host doctor findings and jurisdiction facts on Status, and Status checks of branches other than the default one (#127).
 - Showing price, limits and capability of added or removed models in the policy diff (#254).
 - A link from the GitHub check to the gate (#266).
+- A release panel and a key confirmation that drop every line that a newer answer contradicts (#406, #432).
+- The random-step test for the proposal page (#367).
 - Requesting direct attestation in the browser. `web/src/auth/webauthn.ts` always asks for `none`, so a key model on the allowlist that FIDO metadata knows is refused (#281).
