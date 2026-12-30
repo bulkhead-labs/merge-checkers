@@ -153,14 +153,23 @@ type signedAssertion struct {
 }
 
 func verifyAssertion(ctx context.Context, tx pgx.Tx, org string, rp facts.GateRPConfigured, in signedAssertion) (engine.Signature, error) {
+	state, err := facts.LoadCredentialState(ctx, tx, org, in.assertion.CredentialID)
+	if err != nil {
+		return engine.Signature{}, fmt.Errorf("load credential state: %w", err)
+	}
+	return verifyAssertionWith(ctx, tx, org, rp, state, in)
+}
+
+// verifyAssertionWith is verifyAssertion with the state of the assertion's
+// credential already loaded in tx.
+func verifyAssertionWith(ctx context.Context, tx pgx.Tx, org string, rp facts.GateRPConfigured, state facts.CredentialState, in signedAssertion) (engine.Signature, error) {
 	decoded := in.assertion
 	credID, err := facts.DecodeCanonicalBase64URL(decoded.CredentialID, 1, 1023)
 	if err != nil {
 		return engine.Signature{}, fmt.Errorf("credential_id %w", err)
 	}
-	state, err := facts.LoadCredentialState(ctx, tx, org, decoded.CredentialID)
-	if err != nil {
-		return engine.Signature{}, fmt.Errorf("load credential state: %w", err)
+	if state.Enrolled.CredentialID != decoded.CredentialID {
+		return engine.Signature{}, errors.New("credential state is for another credential")
 	}
 	if in.seq == 0 && state.Revoked && (in.countedAt == 0 || state.RevokedSeq < in.countedAt) {
 		return engine.Signature{}, ErrKeyRevoked

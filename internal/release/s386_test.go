@@ -165,6 +165,33 @@ func TestS386_8_ReaderMatchesLoadDenies(t *testing.T) {
 	})
 }
 
+// A key's history grows with every deny it signs, so it is loaded once however many
+// of them are on the commit. Otherwise one person's denies make the commit too slow
+// for anyone else to deny.
+func TestS386_1_ManyDeniesLoadTheKeyOnce(t *testing.T) {
+	w := newS356World(t, nil)
+	cost := func(want int) (n int) {
+		w.readTx(func(ctx context.Context, tx pgx.Tx) error {
+			c := &s386Counter{Tx: tx, key: w.creds[0].CredentialID}
+			denies, err := release.LoadDenies(ctx, c, w.org, testRepo, testHead, math.MaxInt64)
+			if err != nil || len(denies) != want {
+				t.Fatalf("%d denies, %v; want %d", len(denies), err, want)
+			}
+			n = c.queries
+			return nil
+		})
+		return n
+	}
+	w.mustDeny(w.creds[0])
+	one := cost(1)
+	for range 9 {
+		w.mustDeny(w.creds[0])
+	}
+	if ten := cost(10); one == 0 || ten != one {
+		t.Errorf("10 denies took %d key queries, want %d as for one", ten, one)
+	}
+}
+
 func (w *s356World) denySeq(id string) (seq int64) {
 	w.t.Helper()
 	w.readTx(func(ctx context.Context, tx pgx.Tx) error {
