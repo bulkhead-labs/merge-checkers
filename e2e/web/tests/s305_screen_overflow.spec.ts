@@ -283,6 +283,29 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
         }
       }
 
+      // Closed text isn't drawn, so it can't be cut off; the same text open can.
+      await page.evaluate(() => {
+        const box = document.createElement("div");
+        box.id = "s305-closed";
+        box.style.cssText = "height:40px;overflow:hidden;line-height:20px";
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = "More";
+        const text = document.createElement("p");
+        text.style.cssText = "margin:60px 0 0";
+        text.textContent = "text below the edge of its box";
+        details.append(summary, text);
+        box.append(details);
+        (document.querySelector(".app-main") ?? document.body).append(box);
+      });
+      const closedBox = { screen: "holds with a section", loaded: page.getByTestId("holds") };
+      await expectScreenFits(page, closedBox);
+      await page.locator("#s305-closed details").evaluate((el) => el.setAttribute("open", ""));
+      expect(await failureMessage(expectScreenFits(page, closedBox))).toContain(
+        "div#s305-closed clips its content vertically",
+      );
+      await page.locator("#s305-closed").evaluate((el) => el.remove());
+
       // A screen still loading cannot pass: the check waits for loaded content.
       let releaseHold!: () => void;
       const gate = new Promise<void>((resolve) => {

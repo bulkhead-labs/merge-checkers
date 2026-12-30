@@ -102,7 +102,8 @@ and the policy editor error summary stacks. The shared screen-fit check
 (`e2e/web/tests/support/overflow.ts`, `expectScreenFits`) waits for loaded
 content (fonts, layout frames, no visible loading view) and fails when the page
 scrolls sideways or a fixed or sticky element escapes the window (R1), a
-container that cannot scroll clips its content (R2), a
+container that cannot scroll clips its content (R2; text in a closed section
+is not drawn, so the sweep checks those screens again with it open), a
 scrolling container is too short for one line of text or collapsed to its
 border (R3), or visible content with text collapsed to no size (R4). Each
 failure names the screen, the viewport, the element and the rule. Content

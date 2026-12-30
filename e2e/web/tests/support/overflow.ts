@@ -284,6 +284,10 @@ export async function findOverflowViolations(
         if (!hasDirectText(leaf)) {
           continue;
         }
+        // Text in a closed <details> has a box but is never drawn.
+        if (!leaf.checkVisibility()) {
+          continue;
+        }
         const style = getComputedStyle(leaf);
         if (
           style.display === "none" ||

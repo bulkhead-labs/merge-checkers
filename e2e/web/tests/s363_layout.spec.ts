@@ -26,7 +26,7 @@ const ITEMS = [
   ["Status", "/posture", "posture", "Status"],
   ["Activity log", "/audit", "audit", "Activity log"],
   ["My keys", "/keys", "keys", "My keys"],
-  ["Setup", "/setup", "setup", "Setup"],
+  ["Setup", "/setup", "setup", "Set up your gate"],
 ] as const;
 
 /** As long as GitHub allows. */
