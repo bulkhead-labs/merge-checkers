@@ -94,7 +94,7 @@ func NewServiceWithOptions(pool *pgxpool.Pool, opts Options) *Service {
 		pool: pool, now: now, producer: opts.Producer, blobs: opts.Blobs,
 		doctorClient: opts.DoctorClient, doctorTokens: opts.DoctorTokens, doctorAppID: opts.DoctorAppID,
 		enroll: opts.Enroll, addKeys: newAddKeyStore(defaultMaxAddKeys),
-		denies: newDenyStore(defaultMaxPendingDenies),
+		denies: newDenyStore(),
 	}
 }
 

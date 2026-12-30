@@ -74,14 +74,19 @@ A held PR should be released for one exact commit by the people the policy names
   - `beginDeny` builds the action for the PR's latest commit and returns the text
     and digest to sign. It writes nothing. The begun deny lives in the app's
     memory for 5 minutes, one per session, so a restart loses it and the person
-    starts again.
+    starts again. A person keeps at most 16 over all their sessions; one more
+    drops their own oldest, never another person's.
   - `finishDeny` takes only the signature. It checks the person, the list, the
     rules and the key again under the org lock, and writes `credential.asserted`,
     `deny.recorded` and the `deny.apply` job in one transaction, or nothing. The
     first attempt uses up the begun deny. A push in between is fine, because a
     deny covers every commit of the PR; a rules change is a `conflict`.
-  - The same person can't deny a PR again while their deny isn't overruled, and a
-    commit takes no more than 64 denies.
+  - The same person can't deny a PR again while their deny isn't overruled. From
+    all the PRs on one commit, a person can sign at most 64 denies for it that no
+    release has overruled. The limit is each person's own: other people's denies,
+    and PRs that others push to the commit, never use it up. Whoever reaches it
+    already counts as denying the commit. The commit itself has no limit, and a
+    release lists and overrules every deny on it.
   - A deny doesn't undo a merge, and the gate doesn't know whether the PR has
     merged.
 - **Denied PRs:** a release request lists every deny on the commit, from any PR

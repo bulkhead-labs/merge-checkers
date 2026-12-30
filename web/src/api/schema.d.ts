@@ -157,9 +157,9 @@ export interface paths {
          *     session. Someone not on the list, or without a key the rules accept, is
          *     403. 409 invalid_state means that the person's key is still in its
          *     waiting time, that they already denied this PR and no release has
-         *     overruled that on its latest commit, that the commit already has 64
-         *     denies, or that
-         *     the gate hasn't stored the PR's base branch yet.
+         *     overruled that on its latest commit, that they signed 64 denies for this
+         *     commit that no release has overruled, or that the gate hasn't stored the
+         *     PR's base branch yet. Other people's denies never cause a 409.
          */
         post: operations["beginDeny"];
         delete?: never;

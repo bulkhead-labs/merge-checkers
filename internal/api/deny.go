@@ -21,9 +21,11 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
 
-// maxDeniesPerCommit is how many denies a commit may have before beginDeny and
-// finishDeny refuse another one from the PRs on it.
-const maxDeniesPerCommit = 64
+// maxStandingDenies is how many denies one person may sign for one commit, from
+// all the PRs on it, before a release overrules them. It counts only that
+// person's own, so nobody can use up another person's. At the limit their denies
+// already count on the commit, so the refusal never takes their say away.
+const maxStandingDenies = 64
 
 // BeginDeny starts denying a PR: it builds the action for the PR's latest commit
 // and returns what the person's key must sign. It writes nothing. No decision is
@@ -95,10 +97,8 @@ func (s *Service) BeginDeny(ctx context.Context, p Principal, params GetPRParams
 	if err != nil {
 		return apigen.DenyBeginResponse{}, mapRPError(err)
 	}
-	entry := denyEntry{action: action, expiresAt: time.Unix(action.Expires, 0).UTC()}
-	if err := s.denies.put(p.SessionID, entry, now); err != nil {
-		return apigen.DenyBeginResponse{}, err
-	}
+	entry := denyEntry{personID: p.PersonID, action: action, expiresAt: time.Unix(action.Expires, 0).UTC()}
+	s.denies.put(p.SessionID, entry, now)
 	return apigen.DenyBeginResponse{
 		DenyId: denyID,
 		Action: apigen.DenyAction{
@@ -305,9 +305,11 @@ func snapshotKey(org string, snap facts.PRSnapshot, policyHash string) engine.Ke
 	return engine.Key{Org: org, Repo: snap.Repo, Head: snap.Head, Base: snap.Base, BaseRef: snap.BaseRef, PolicyHash: policyHash}
 }
 
-// checkDenyRoom refuses a deny that would add nothing: the person already denied
-// this PR and no release has overruled that on its latest commit, or the commit
-// has as many denies as it may have.
+// checkDenyRoom refuses a deny that would add nothing, because of the person's own
+// denies that no release has overruled on the PR's latest commit: one is from this
+// PR, or maxStandingDenies of them were signed for this commit. Denies of PRs that
+// others pushed to this commit later don't count towards that limit, and neither
+// do other people's.
 func checkDenyRoom(ctx context.Context, tx pgx.Tx, p Principal, snap facts.PRSnapshot, policyHash string, now time.Time) error {
 	views, err := newDenyViews(ctx, tx, p.Org, now)
 	if err != nil {
@@ -317,13 +319,28 @@ func checkDenyRoom(ctx context.Context, tx pgx.Tx, p Principal, snap facts.PRSna
 	if err != nil {
 		return err
 	}
-	if len(view.Items) >= maxDeniesPerCommit {
-		return ErrInvalidState
+	denies, err := views.reader.Commit(ctx, snap.Repo, snap.Head)
+	if err != nil {
+		return denyError(err)
 	}
+	overruled := map[string]bool{}
 	for _, d := range view.Items {
-		if d.PersonId == p.PersonID && d.Pr == snap.PR && !d.Overruled {
+		overruled[d.DenyId] = d.Overruled
+	}
+	signed := 0
+	for _, d := range denies {
+		if d.Person != p.PersonID || overruled[d.ID] {
+			continue
+		}
+		if d.Record.Action.PR == snap.PR {
 			return ErrInvalidState
 		}
+		if d.Record.Action.Head == snap.Head {
+			signed++
+		}
+	}
+	if signed >= maxStandingDenies {
+		return ErrInvalidState
 	}
 	return nil
 }

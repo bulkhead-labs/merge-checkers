@@ -3636,9 +3636,9 @@ type ClientInterface interface {
 	// session. Someone not on the list, or without a key the rules accept, is
 	// 403. 409 invalid_state means that the person's key is still in its
 	// waiting time, that they already denied this PR and no release has
-	// overruled that on its latest commit, that the commit already has 64
-	// denies, or that
-	// the gate hasn't stored the PR's base branch yet.
+	// overruled that on its latest commit, that they signed 64 denies for this
+	// commit that no release has overruled, or that the gate hasn't stored the
+	// PR's base branch yet. Other people's denies never cause a 409.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -3657,9 +3657,9 @@ type ClientInterface interface {
 	// session. Someone not on the list, or without a key the rules accept, is
 	// 403. 409 invalid_state means that the person's key is still in its
 	// waiting time, that they already denied this PR and no release has
-	// overruled that on its latest commit, that the commit already has 64
-	// denies, or that
-	// the gate hasn't stored the PR's base branch yet.
+	// overruled that on its latest commit, that they signed 64 denies for this
+	// commit that no release has overruled, or that the gate hasn't stored the
+	// PR's base branch yet. Other people's denies never cause a 409.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -4755,9 +4755,9 @@ func (c *Client) GetPRContent(ctx context.Context, owner string, repo string, nu
 // session. Someone not on the list, or without a key the rules accept, is
 // 403. 409 invalid_state means that the person's key is still in its
 // waiting time, that they already denied this PR and no release has
-// overruled that on its latest commit, that the commit already has 64
-// denies, or that
-// the gate hasn't stored the PR's base branch yet.
+// overruled that on its latest commit, that they signed 64 denies for this
+// commit that no release has overruled, or that the gate hasn't stored the
+// PR's base branch yet. Other people's denies never cause a 409.
 //
 // Takes any type of body and a specified content type.
 //
@@ -4786,9 +4786,9 @@ func (c *Client) BeginDenyWithBody(ctx context.Context, owner string, repo strin
 // session. Someone not on the list, or without a key the rules accept, is
 // 403. 409 invalid_state means that the person's key is still in its
 // waiting time, that they already denied this PR and no release has
-// overruled that on its latest commit, that the commit already has 64
-// denies, or that
-// the gate hasn't stored the PR's base branch yet.
+// overruled that on its latest commit, that they signed 64 denies for this
+// commit that no release has overruled, or that the gate hasn't stored the
+// PR's base branch yet. Other people's denies never cause a 409.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -7520,9 +7520,9 @@ type ClientWithResponsesInterface interface {
 	// session. Someone not on the list, or without a key the rules accept, is
 	// 403. 409 invalid_state means that the person's key is still in its
 	// waiting time, that they already denied this PR and no release has
-	// overruled that on its latest commit, that the commit already has 64
-	// denies, or that
-	// the gate hasn't stored the PR's base branch yet.
+	// overruled that on its latest commit, that they signed 64 denies for this
+	// commit that no release has overruled, or that the gate hasn't stored the
+	// PR's base branch yet. Other people's denies never cause a 409.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -7541,9 +7541,9 @@ type ClientWithResponsesInterface interface {
 	// session. Someone not on the list, or without a key the rules accept, is
 	// 403. 409 invalid_state means that the person's key is still in its
 	// waiting time, that they already denied this PR and no release has
-	// overruled that on its latest commit, that the commit already has 64
-	// denies, or that
-	// the gate hasn't stored the PR's base branch yet.
+	// overruled that on its latest commit, that they signed 64 denies for this
+	// commit that no release has overruled, or that the gate hasn't stored the
+	// PR's base branch yet. Other people's denies never cause a 409.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -10225,9 +10225,9 @@ func (c *ClientWithResponses) GetPRContentWithResponse(ctx context.Context, owne
 // session. Someone not on the list, or without a key the rules accept, is
 // 403. 409 invalid_state means that the person's key is still in its
 // waiting time, that they already denied this PR and no release has
-// overruled that on its latest commit, that the commit already has 64
-// denies, or that
-// the gate hasn't stored the PR's base branch yet.
+// overruled that on its latest commit, that they signed 64 denies for this
+// commit that no release has overruled, or that the gate hasn't stored the
+// PR's base branch yet. Other people's denies never cause a 409.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10252,9 +10252,9 @@ func (c *ClientWithResponses) BeginDenyWithBodyWithResponse(ctx context.Context,
 // session. Someone not on the list, or without a key the rules accept, is
 // 403. 409 invalid_state means that the person's key is still in its
 // waiting time, that they already denied this PR and no release has
-// overruled that on its latest commit, that the commit already has 64
-// denies, or that
-// the gate hasn't stored the PR's base branch yet.
+// overruled that on its latest commit, that they signed 64 denies for this
+// commit that no release has overruled, or that the gate hasn't stored the
+// PR's base branch yet. Other people's denies never cause a 409.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
