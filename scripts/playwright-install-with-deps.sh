@@ -14,6 +14,8 @@
 set -eu
 
 grace_seconds=20
+recovery_timeout_seconds=25
+recovery_grace_seconds=5
 
 usage() {
 	echo "usage: $0 <attempts> <timeout-seconds> <playwright install args...>" >&2
@@ -55,9 +57,19 @@ while :; do
 		echo "Playwright install-deps failed after ${attempts} attempt(s)" >&2
 		exit 1
 	fi
-	# Give the killed process group time to exit and recover a partial dpkg run.
-	sleep 1
-	sudo -- dpkg --configure -a
+	# Stop any apt/dpkg process that escaped the timeout's process group (it
+	# would keep the apt/dpkg lock and fail the next attempt), then configure
+	# anything a killed mid-dpkg run left unpacked or half-configured. The
+	# whole recovery is bounded by timeout, and a non-zero dpkg exit (for
+	# example a half-installed package the next apt-get re-unpacks from the
+	# cached .deb) is logged so the remaining attempts still run.
+	recovery_status=0
+	sudo -- timeout -k "${recovery_grace_seconds}s" "${recovery_timeout_seconds}s" sh -c 'if pkill -KILL -x "apt-get|apt|dpkg|dpkg-deb|dpkg-query"; then echo "stopped leftover apt/dpkg process"; else echo "no leftover apt/dpkg process"; fi; sleep 1; dpkg --configure -a' || recovery_status=$?
+	if [ "$recovery_status" -eq 0 ]; then
+		echo "dpkg recovery exited 0"
+	else
+		echo "dpkg recovery exited ${recovery_status} (continuing)" >&2
+	fi
 	attempt=$((attempt + 1))
 done
 

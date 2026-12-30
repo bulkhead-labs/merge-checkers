@@ -18,6 +18,27 @@ import (
 // under timeout, recover dpkg between attempts, and then download browsers as
 // the runner user. Coverage, caps and the required e2e check stay unchanged.
 
+const (
+	installKillGraceSeconds = 20
+	// One recovery runs under `timeout -k 5s 25s`: pkill + sleep 1 + dpkg --configure -a.
+	installRecoveryBoundSeconds = 30
+	// Cold-cache browser downloads; warm/cached installs take a few seconds.
+	browserDownloadSecondsPerBrowser = 45
+	// At least three minutes of margin over the measured incident.
+	installMarginSeconds = 180
+	// Run 52777700096 (job 163358321868): the Chromium install took 3m48s on
+	// the slow mirror.
+	chromiumSlowMirrorSeconds = 228
+	// Same run: Firefox/WebKit fetched 179 packages (118 MB); 105 packages
+	// (80.83 MB) took 894 s (90.4 kB/s), so the download alone is ~1320 s
+	// (22 min). Each attempt also pays apt-get update (~5 s) and startup
+	// (~2 s); the proof run 52797998646 took ~17 s for dpkg.
+	firefoxWebkitIncidentDownloadSeconds = 1320
+	installAptUpdateSeconds              = 5
+	installStartupSeconds                = 2
+	installDpkgSeconds                   = 17
+)
+
 func TestS_418_1_WorkflowInstallRetriesWithinCaps(t *testing.T) {
 	doc, text := e2eWorkflow(t)
 	jobs := stringMap(t, doc["jobs"], "e2e.jobs")
@@ -63,21 +84,42 @@ func TestS_418_1_WorkflowInstallRetriesWithinCaps(t *testing.T) {
 		t.Errorf("%s is not executable", scriptRel)
 	}
 	for _, want := range []string{
-		"grace_seconds=20",
 		`sudo -- env "PATH=$PATH" timeout -k "${grace_seconds}s" "${timeout_seconds}s"`,
 		"playwright install-deps",
-		"sudo -- dpkg --configure -a",
+		"pkill -KILL -x",
+		"dpkg --configure -a",
+		`sudo -- timeout -k "${recovery_grace_seconds}s" "${recovery_timeout_seconds}s" sh -c`,
 		`npx --no-install playwright install "$@"`,
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("%s missing %q", scriptRel, want)
 		}
 	}
+	scriptInt := func(pattern, name string) int {
+		t.Helper()
+		m := regexp.MustCompile(pattern).FindStringSubmatch(script)
+		if m == nil {
+			t.Fatalf("%s missing %s", scriptRel, name)
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			t.Fatalf("%s %s: %v", scriptRel, name, err)
+		}
+		return n
+	}
+	if got := scriptInt(`(?m)^grace_seconds=([0-9]+)$`, "grace_seconds"); got != installKillGraceSeconds {
+		t.Errorf("%s grace_seconds = %d, test budget assumes %d", scriptRel, got, installKillGraceSeconds)
+	}
+	recoveryTimeout := scriptInt(`(?m)^recovery_timeout_seconds=([0-9]+)$`, "recovery_timeout_seconds")
+	recoveryGrace := scriptInt(`(?m)^recovery_grace_seconds=([0-9]+)$`, "recovery_grace_seconds")
+	if recoveryTimeout+recoveryGrace != installRecoveryBoundSeconds {
+		t.Errorf("%s recovery timeout + grace = %d + %d s, test budget assumes %d s", scriptRel, recoveryTimeout, recoveryGrace, installRecoveryBoundSeconds)
+	}
 
 	caps := map[string]int{
-		"scripts/playwright-install-with-deps.sh 3 150 --only-shell chromium": 10,
+		"scripts/playwright-install-with-deps.sh 3 140 --only-shell chromium": 10,
 		"make e2e": 30,
-		"scripts/playwright-install-with-deps.sh 3 450 firefox webkit": 25,
+		"scripts/playwright-install-with-deps.sh 3 520 firefox webkit": 30,
 		"make e2e-browser MC_E2E_BROWSER=firefox":                      15,
 		"make e2e-browser MC_E2E_BROWSER=webkit":                       15,
 	}
@@ -107,20 +149,22 @@ func TestS_418_1_WorkflowInstallRetriesWithinCaps(t *testing.T) {
 			if ifExpr, _ := step["if"].(string); ifExpr != "steps.scope.outputs.verdict != 'skip'" {
 				t.Errorf("make e2e if = %q, want only the verdict guard", ifExpr)
 			}
-		case "scripts/playwright-install-with-deps.sh 3 150 --only-shell chromium":
+		case "scripts/playwright-install-with-deps.sh 3 140 --only-shell chromium":
 			fields := strings.Fields(run)
 			attempts, _ := strconv.Atoi(fields[1])
 			seconds, _ := strconv.Atoi(fields[2])
-			if budget := attempts * (seconds + 20); budget >= capMinutes*60 {
-				t.Errorf("%q: %d attempts x (%d s + 20 s grace) = %d s leaves no room in the %d-minute step", run, attempts, seconds, budget, capMinutes)
-			}
-		case "scripts/playwright-install-with-deps.sh 3 450 firefox webkit":
+			checkInstallBudget(t, run, attempts, seconds, capMinutes, 1, chromiumSlowMirrorSeconds)
+		case "scripts/playwright-install-with-deps.sh 3 520 firefox webkit":
 			requireNonPRStepIf(t, step, "Firefox/WebKit install")
 			fields := strings.Fields(run)
 			attempts, _ := strconv.Atoi(fields[1])
 			seconds, _ := strconv.Atoi(fields[2])
-			if budget := attempts * (seconds + 20); budget >= capMinutes*60 {
-				t.Errorf("%q: %d attempts x (%d s + 20 s grace) = %d s leaves no room in the %d-minute step", run, attempts, seconds, budget, capMinutes)
+			incident := firefoxWebkitIncidentDownloadSeconds + attempts*(installAptUpdateSeconds+installStartupSeconds) + installDpkgSeconds
+			checkInstallBudget(t, run, attempts, seconds, capMinutes, 2, incident)
+			// Worst observed slow-mirror job total with the install step at its cap.
+			worstJob := (2*60 + 16) + (3*60 + 48) + (6*60 + 44) + capMinutes*60 + (1*60 + 8) + 3
+			if worstJob >= 45*60 {
+				t.Errorf("worst observed job total = %d s, want under the 45-minute (2700 s) job cap", worstJob)
 			}
 		default:
 			requireNonPRStepIf(t, step, run)
@@ -130,6 +174,24 @@ func TestS_418_1_WorkflowInstallRetriesWithinCaps(t *testing.T) {
 		if seen[run] != 1 {
 			t.Errorf("run step %q appears %d times, want once", run, seen[run])
 		}
+	}
+}
+
+// checkInstallBudget checks the attempt time against the measured incident
+// (with margin) and the whole step against attempts x (timeout + kill grace),
+// recovery and the browser download inside the step cap.
+func checkInstallBudget(t *testing.T, run string, attempts, seconds, capMinutes, browsers, incidentSeconds int) {
+	t.Helper()
+	if budget := attempts * seconds; budget < incidentSeconds+installMarginSeconds {
+		t.Errorf("%q: %d attempts x %d s = %d s, want at least %d s incident + %d s margin = %d s",
+			run, attempts, seconds, budget, incidentSeconds, installMarginSeconds, incidentSeconds+installMarginSeconds)
+	}
+	stepBudget := attempts*(seconds+installKillGraceSeconds) +
+		(attempts-1)*installRecoveryBoundSeconds +
+		browsers*browserDownloadSecondsPerBrowser
+	if stepBudget > capMinutes*60 {
+		t.Errorf("%q: %d attempts x (%d s + %d s grace) + %d recoveries x %d s + %d browser(s) x %d s = %d s, want within the %d-minute step cap (%d s)",
+			run, attempts, seconds, installKillGraceSeconds, attempts-1, installRecoveryBoundSeconds, browsers, browserDownloadSecondsPerBrowser, stepBudget, capMinutes, capMinutes*60)
 	}
 }
 
@@ -155,14 +217,28 @@ func installFixture(t *testing.T, npxScript string) (root, binDir, logPath strin
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	sudoScript := `#!/bin/sh
+	scripts := map[string]string{
+		"sudo": `#!/bin/sh
 printf 'sudo %s\n' "$*" >> "$FAKE_LOG"
 if [ "${1:-}" = "--" ]; then shift; fi
-if [ "${1:-}" = "dpkg" ]; then exit 0; fi
 exec "$@"
-`
-	if err := os.WriteFile(filepath.Join(binDir, "sudo"), []byte(sudoScript), 0o755); err != nil {
-		t.Fatal(err)
+`,
+		"pkill": `#!/bin/sh
+printf 'pkill %s\n' "$*" >> "$FAKE_LOG"
+if [ -n "${FAKE_LEFTOVER_PID:-}" ] && [ -f "$FAKE_LEFTOVER_PID" ] && kill -KILL "$(cat "$FAKE_LEFTOVER_PID")" 2>/dev/null; then
+  exit 0
+fi
+exit 1
+`,
+		"dpkg": `#!/bin/sh
+printf 'dpkg %s\n' "$*" >> "$FAKE_LOG"
+exit "${FAKE_DPKG_EXIT:-0}"
+`,
+	}
+	for name, body := range scripts {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.WriteFile(filepath.Join(binDir, "npx"), []byte(npxScript), 0o755); err != nil {
 		t.Fatal(err)
@@ -194,6 +270,8 @@ func runInstallScript(t *testing.T, root, binDir, logPath string, extra map[stri
 		"FAKE_LOG":          logPath,
 		"FAKE_COUNT":        filepath.Join(filepath.Dir(logPath), "count"),
 		"FAKE_DEP_FAILURES": "",
+		"FAKE_DPKG_EXIT":    "",
+		"FAKE_LEFTOVER_PID": "",
 	}
 	for k, v := range extra {
 		overrides[k] = v
@@ -251,8 +329,8 @@ func TestS_418_2_InstallScriptRetriesSplitsAptAndFailsHard(t *testing.T) {
 			t.Fatalf("exit = %d, want 0\n%s", code, out)
 		}
 		lines := readLog(t, logPath)
-		if len(lines) != 6 {
-			t.Fatalf("calls = %q, want 6 (sudo+npx install-deps, dpkg, sudo+npx install-deps, install)", lines)
+		if len(lines) != 8 {
+			t.Fatalf("calls = %q, want 8 (sudo+npx install-deps, sudo timeout recovery, pkill, dpkg, sudo+npx install-deps, install)", lines)
 		}
 		for _, want := range []string{"sudo -- env PATH=", "timeout -k 20s 5s npx --no-install playwright install-deps chromium"} {
 			if !strings.Contains(lines[0], want) {
@@ -265,14 +343,25 @@ func TestS_418_2_InstallScriptRetriesSplitsAptAndFailsHard(t *testing.T) {
 		if lines[1] != "npx --no-install playwright install-deps chromium" {
 			t.Errorf("second call = %q, want the first install-deps attempt", lines[1])
 		}
-		if !strings.Contains(lines[2], "sudo -- dpkg --configure -a") {
-			t.Errorf("third call = %q, want dpkg --configure -a between attempts", lines[2])
+		if !strings.Contains(lines[2], "sudo -- timeout -k 5s 25s sh -c") {
+			t.Errorf("third call = %q, want the bounded pkill + dpkg recovery", lines[2])
 		}
-		if !strings.Contains(lines[3], "timeout -k 20s 5s npx --no-install playwright install-deps chromium") {
-			t.Errorf("fourth call = %q, want the second install-deps attempt", lines[3])
+		if lines[3] != "pkill -KILL -x apt-get|apt|dpkg|dpkg-deb|dpkg-query" {
+			t.Errorf("fourth call = %q, want leftover apt/dpkg processes stopped", lines[3])
 		}
-		if lines[5] != "npx --no-install playwright install --only-shell chromium" {
-			t.Errorf("last call = %q, want the browser download as the runner user", lines[5])
+		if lines[4] != "dpkg --configure -a" {
+			t.Errorf("fifth call = %q, want dpkg --configure -a recovery", lines[4])
+		}
+		if !strings.Contains(lines[5], "timeout -k 20s 5s npx --no-install playwright install-deps chromium") {
+			t.Errorf("sixth call = %q, want the second install-deps attempt", lines[5])
+		}
+		if lines[7] != "npx --no-install playwright install --only-shell chromium" {
+			t.Errorf("last call = %q, want the browser download as the runner user", lines[7])
+		}
+		for _, want := range []string{"no leftover apt/dpkg process", "dpkg recovery exited 0"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("output = %q, missing %q", out, want)
+			}
 		}
 		for _, line := range lines {
 			if strings.Contains(line, "--with-deps") {
@@ -321,11 +410,75 @@ exit 0
 			t.Errorf("child sleep %d survived the killed attempt", pid)
 		}
 		lines := readLog(t, logPath)
-		if len(lines) != 6 {
-			t.Fatalf("calls = %q, want 6", lines)
+		if len(lines) == 0 {
+			t.Fatal("no calls logged")
 		}
-		if lines[5] != "npx --no-install playwright install firefox webkit" {
-			t.Errorf("last call = %q, want browser install after the retry", lines[5])
+		if last := lines[len(lines)-1]; last != "npx --no-install playwright install firefox webkit" {
+			t.Errorf("last call = %q, want browser install after the retry", last)
+		}
+	})
+
+	t.Run("a failing dpkg recovery is logged and the loop continues", func(t *testing.T) {
+		root, binDir, logPath := installFixture(t, countingNpx)
+		code, out := runInstallScript(t, root, binDir, logPath, map[string]string{"FAKE_DEP_FAILURES": "1", "FAKE_DPKG_EXIT": "1"}, "2", "5", "firefox", "webkit")
+		if code != 0 {
+			t.Fatalf("exit = %d, want 0 after the retry\n%s", code, out)
+		}
+		if !strings.Contains(out, "dpkg recovery exited 1 (continuing)") {
+			t.Errorf("output = %q, want the failed recovery logged as continuing", out)
+		}
+		lines := readLog(t, logPath)
+		if len(lines) == 0 {
+			t.Fatal("no calls logged")
+		}
+		if last := lines[len(lines)-1]; last != "npx --no-install playwright install firefox webkit" {
+			t.Errorf("last call = %q, want browser install after the retry", last)
+		}
+		// Every attempt failing still fails hard even when recovery fails.
+		root, binDir, logPath = installFixture(t, countingNpx)
+		code, out = runInstallScript(t, root, binDir, logPath, map[string]string{"FAKE_DEP_FAILURES": "1 2", "FAKE_DPKG_EXIT": "1"}, "2", "5", "firefox", "webkit")
+		if code != 1 || !strings.Contains(out, "failed after 2 attempt(s)") {
+			t.Errorf("exit = %d, out = %q, want hard failure after 2 attempts", code, out)
+		}
+	})
+
+	t.Run("a process that escaped the killed attempt's group is stopped before the next attempt", func(t *testing.T) {
+		npx := `#!/bin/sh
+printf 'npx %s\n' "$*" >> "$FAKE_LOG"
+case "$*" in
+  *"playwright install-deps"*)
+    n=0
+    [ -f "$FAKE_COUNT" ] && n=$(cat "$FAKE_COUNT")
+    n=$((n + 1))
+    echo "$n" > "$FAKE_COUNT"
+    if [ "$n" -eq 1 ]; then
+      setsid sleep 30 &
+      echo $! > "$FAKE_LEFTOVER_PID"
+      sleep 30
+    fi
+    ;;
+esac
+exit 0
+`
+		root, binDir, logPath := installFixture(t, npx)
+		leftoverPidFile := filepath.Join(root, "leftover.pid")
+		code, out := runInstallScript(t, root, binDir, logPath, map[string]string{"FAKE_LEFTOVER_PID": leftoverPidFile}, "2", "1", "firefox", "webkit")
+		if code != 0 {
+			t.Fatalf("exit = %d, want 0 after recovery stopped the leftover\n%s", code, out)
+		}
+		pidData, err := os.ReadFile(leftoverPidFile)
+		if err != nil {
+			t.Fatalf("read leftover pid: %v", err)
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(pidData)))
+		if err != nil {
+			t.Fatalf("parse leftover pid %q: %v", pidData, err)
+		}
+		if !processGone(pid) {
+			t.Errorf("leftover process %d survived recovery", pid)
+		}
+		if !strings.Contains(out, "stopped leftover apt/dpkg process") {
+			t.Errorf("output = %q, want the stopped leftover logged", out)
 		}
 	})
 
@@ -339,20 +492,20 @@ exit 0
 			t.Errorf("output = %q, want a hard failure after 3 attempts", out)
 		}
 		lines := readLog(t, logPath)
-		attempts, dpkg := 0, 0
+		attempts, recoveries := 0, 0
 		for _, line := range lines {
-			if strings.HasPrefix(line, "sudo ") && strings.Contains(line, "playwright install-deps") {
+			if line == "npx --no-install playwright install-deps firefox webkit" {
 				attempts++
 			}
-			if strings.Contains(line, "dpkg --configure -a") {
-				dpkg++
+			if line == "dpkg --configure -a" {
+				recoveries++
 			}
 			if strings.Contains(line, "playwright install firefox webkit") {
 				t.Errorf("downloaded browsers after install-deps failed: %q", line)
 			}
 		}
-		if attempts != 3 || dpkg != 2 {
-			t.Errorf("install-deps attempts = %d, dpkg calls = %d, want 3 and 2; log: %q", attempts, dpkg, lines)
+		if attempts != 3 || recoveries != 2 {
+			t.Errorf("install-deps attempts = %d, recoveries = %d, want 3 and 2; log: %q", attempts, recoveries, lines)
 		}
 	})
 
