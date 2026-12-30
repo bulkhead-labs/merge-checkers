@@ -277,7 +277,7 @@ function LoadedReleaseRequest({
               {request.overrules.some((deny) => textHasHiddenCharacters(deny.reason)) ? (
                 <p className="warning-banner">{REASON_HIDDEN}</p>
               ) : null}
-              <p>A new push needs a new release, because the deny stays.</p>
+              <p>A new push needs a new release, because the {denies === 1 ? "deny stays" : "denies stay"}.</p>
             </>
           ) : null}
         </section>

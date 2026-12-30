@@ -50,6 +50,8 @@ const LONG: Deny = {
 /** The gate that this test plays. */
 interface Gate {
   denies: Deny[];
+  /** The denies that the release request was opened with; a request never changes. */
+  requested: Deny[];
   /** Every read of pull requests and release requests fails. */
   broken: boolean;
   /** Lets the live feed open, which makes the page read again. */
@@ -176,15 +178,15 @@ function answerTo(path: string, gate: Gate): unknown {
           policy_hash: POLICY,
           nonce: "n".repeat(43),
           expires: 4_070_908_800,
-          overrules: gate.denies.map((deny) => deny.deny_id).join(","),
+          overrules: gate.requested.map((deny) => deny.deny_id).join(","),
         },
-        overrules: gate.denies,
+        overrules: gate.requested,
         digest: "A".repeat(43),
         display: "Release acme/app #7\nExactly this text is signed.",
         approve_url: `/release-requests/${REQUEST}`,
         created_at: "2026-12-27T12:00:00Z",
         expires_at: "2099-01-01T00:00:00Z",
-        status: "open",
+        status: gate.denies.length > gate.requested.length ? "superseded" : "open",
         approvals: [],
         quorum: { required_people: 1, approved_people: 0, satisfied: false },
       };
@@ -200,7 +202,7 @@ async function openPage(page: Page, path: string, denies: Deny[]): Promise<Gate>
   const told = new Promise<void>((resolve) => {
     tell = resolve;
   });
-  const gate: Gate = { denies, broken: false, tell };
+  const gate: Gate = { denies, requested: denies, broken: false, tell };
   await page.route(
     (url) => url.pathname.startsWith("/v1/"),
     async (route) => {

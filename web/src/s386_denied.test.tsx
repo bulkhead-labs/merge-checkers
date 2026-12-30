@@ -16,6 +16,7 @@ import type {
 } from "./api/client";
 import { withExplainedDenies } from "./lib/denywords";
 import { activityRows } from "./lib/activity";
+import { rowIsReleased } from "./lib/prwords";
 import { TEST_IDS } from "./testids";
 import {
   BOB,
@@ -174,6 +175,15 @@ describe("S-386-9 the lists look at the deny first", () => {
       expect(textOf(TEST_IDS.prRowReason), path).toBe(wanted.reason);
       expect(gate.text.includes("Review and release"), path).toBe(wanted.button);
     }
+  });
+
+  it.each([
+    ["none", true],
+    ["below", true],
+    ["stops", false],
+    ["overruled", true],
+  ] as const)("S-386-9 a held row that passes, %s, is released: %s", (state, released) => {
+    expect(rowIsReleased(rowOf(state, {}, true))).toBe(released);
   });
 
   it("S-386-9 rows 1 to 4 on Home, with a hint only when it knows the deny", async () => {
@@ -423,6 +433,25 @@ describe("S-386-9 the pull request page looks at the deny first", () => {
   });
 });
 
+it("S-386-9 a denied page keeps why the release couldn't start", async () => {
+  await openPage(detailOf(DENIED, RELEASED));
+  await gate.act(() => click(button()));
+  await gate.request("/release-requests", "POST").problem(500, "internal");
+  for (const read of gate.waiting(PR)) {
+    await read.json(detailOf(DENIED, RELEASED));
+  }
+  const failure = () => textOf(TEST_IDS.errorBanner);
+  expect(failure()).not.toBeNull();
+  const said = failure();
+  // The record says it passes, but there is still something to release.
+  await event();
+  await answerPage(detailOf(DENIED, RELEASED));
+  expect(failure()).toBe(said);
+  await event("release.recorded");
+  await answerPage(detailOf(VIEWS.overruled, RELEASED));
+  expect(failure()).toBeNull();
+});
+
 describe("S-386-9 a missing or old hint never hides the deny", () => {
   const LOST = "Couldn't check who can release it. Use Refresh.";
 
@@ -555,7 +584,8 @@ describe("S-386-5 both confirmations say that the release overrules a deny", () 
     }
     expect(text).toContain(line);
     expect(text).toContain(FIRST);
-    expect(text).toContain("A new push needs a new release, because the deny stays.");
+    const stays = request.overrules.length === 1 ? "deny stays" : "denies stay";
+    expect(text).toContain(`A new push needs a new release, because the ${stays}.`);
     expect(rows).toEqual(request.action.overrules.split(",").map((id) => ["overrules", id]));
   });
 
