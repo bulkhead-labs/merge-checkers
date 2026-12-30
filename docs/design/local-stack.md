@@ -179,8 +179,8 @@ it and its subtests) takes longer than 120 s, and always prints the five
 slowest top-level tests; `make e2e` runs noskip with no time limit. `make race`
 runs with cgo, runs in CI because it needs a C compiler, and runs on pushes to `main`, not on PRs; CI
 caches `~/.cache/mc/postgres`. The harness is Linux-only for now. In CI the
-`check` job allows 36 minutes with a 22-minute `make race` step cap; warm
-main-push `make race` steps take about 10.5-16.5 minutes.
+`check` job allows 45 minutes with a 30-minute `make race` step cap; warm
+main-push `make race` steps take about 15-19 minutes.
 
 ### Packages
 
