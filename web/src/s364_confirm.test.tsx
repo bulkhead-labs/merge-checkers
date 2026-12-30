@@ -186,7 +186,7 @@ async function answerPage(
   { detail = DETAIL, content = CONTENT, viewer = "can_sign" as string | null } = {},
 ): Promise<void> {
   await gate.request(PR).json(detail);
-  await (viewer
+  await (viewer !== null
     ? gate.request(`${PR}/explain`).json(explain(viewer))
     : gate.request(`${PR}/explain`).problem(500, "internal"));
   for (const read of gate.waiting(`${PR}/content`)) {
@@ -390,6 +390,70 @@ describe("S-364-3 nothing is signed once it isn't what the dialog says", () => {
     await gate.request(REQUEST).drop();
     await answerPage({ detail: RELEASED_PR });
     await expectBlocked(ALREADY);
+  });
+
+  describe("the page says this person has signed before the request does", () => {
+    const SIGNED = "You've signed. Waiting for someone else.";
+    /** The request's own read still lacks the signature, or fails. */
+    const pageKnows = async (read: "old" | "failed") => {
+      await (read === "old" ? gate.request(REQUEST).json(TWO) : gate.request(REQUEST).problem(500, "internal"));
+      await answerPage({ viewer: "already_signed" });
+    };
+
+    it.each(["old", "failed"] as const)("signed in another tab, request read: %s", async (read) => {
+      await openDialog(TWO);
+      await event("release.recorded");
+      await pageKnows(read);
+      await expectBlocked(SIGNED);
+      expect(said().join(" ")).not.toContain("0 of 2");
+      await close();
+      expect(panelState()).toBe("already_signed");
+    });
+
+    it("a lost answer whose first reload came too early", async () => {
+      await openDialog(TWO);
+      await signAndSend();
+      await gate.request(APPROVE, "POST").problem(504, "internal");
+      await gate.request(REQUEST).json(TWO);
+      expect(keyButton()).not.toBeNull();
+      await pageKnows("failed");
+      await expectBlocked(SIGNED);
+    });
+
+    it("drops 'Nothing was signed' and the advice to use Refresh", async () => {
+      await openDialog(TWO);
+      await sign();
+      await gate.prompts[0]!.cancel();
+      expect(said()).toContain(NOTHING_SIGNED);
+      await pageKnows("old");
+      await expectBlocked(SIGNED);
+      expect(said()).not.toContain(NOTHING_SIGNED);
+      await gate.close();
+      gate = new FakeGate();
+      await openDialog(TWO);
+      await signAndSend();
+      await gate.request(APPROVE, "POST").drop();
+      await gate.request(REQUEST).problem(500, "internal");
+      await pageKnows("failed");
+      await expectBlocked(SIGNED);
+      expect(said().join(" ")).not.toContain("use Refresh");
+    });
+
+    it("stops a click before it is drawn", async () => {
+      await openDialog(TWO);
+      await event("release.recorded");
+      await gate.request(REQUEST).json(TWO);
+      await gate.request(PR).json(DETAIL);
+      const button = keyButton()!;
+      await act(async () => {
+        await gate.request(`${PR}/explain`).json(explain("already_signed"));
+        // React draws the answer only after this click.
+        expect(keyButton()).toBe(button);
+        click(button);
+      });
+      expect(said()).toContain(SIGNED);
+      expect(gate.prompts).toHaveLength(0);
+    });
   });
 
   it("S-364-T7 the request expires", async () => {
@@ -1326,6 +1390,117 @@ describe("S-364-4 closing never makes the panel say something older", () => {
     await event();
     await answerPage();
     expect(panel()).toBe(`Release\n${CAN_SIGN}`);
+  });
+
+  /** What the page can read later, and what its panel says then without a line. */
+  const COLUMNS = {
+    "no hint": { answers: { viewer: "" }, text: "A person with a key can release it." },
+    "can sign": { answers: { viewer: "can_sign" }, text: CAN_SIGN },
+    "can't sign": { answers: { viewer: "not_on_release_list" }, text: "You're not on the list of people who can release." },
+    "has signed": { answers: { viewer: "already_signed" }, text: SIGNED },
+    stale: {
+      answers: { detail: { ...DETAIL, current: false }, viewer: "" },
+      text: "There's a newer commit, base or policy. Wait for the new checks.",
+    },
+    incomplete: {
+      answers: { detail: decided({ complete: false }), viewer: "" },
+      text: "This decision is incomplete, so it can't be released.",
+    },
+    released: {
+      answers: { detail: RELEASED_PR, viewer: "" },
+      text: "Released for this commit. GitHub hasn't been updated yet.\nReleased with a key.",
+    },
+    "new decision": { answers: { detail: PUSHED, viewer: null }, text: NOT_CHECKED },
+  };
+  /**
+   * Which read ends which line. "any": also one that began before the line.
+   * "live": any that began after it. "Refresh": only the reader's own Refresh.
+   * "none": the line stays. The columns are those above, in their order.
+   */
+  const ENDED_BY: Record<string, string> = {
+    "recorded, more to sign": "none live    live    any  any     any     any any",
+    "signed, seen on closing": "none live    live    any  any     any     any any",
+    "recorded, complete": "    none live    live    live any     any     any any",
+    stale: "                   none live    live    any  any     any     any any",
+    sent: "                    none none    none    any  none    none    any any",
+    unconfirmed: "             none Refresh Refresh any  Refresh Refresh any any",
+    failed: "                  none Refresh Refresh any  Refresh Refresh any any",
+    "recorded, ran out": "     none Refresh Refresh any  Refresh Refresh any any",
+  };
+  /**
+   * The lines, and the late answer that brings each, if one does. `instead`: it
+   * takes the place of the page's own state and its button.
+   */
+  const LINES: Record<string, { text: string; answer?: () => Promise<void>; instead?: boolean }> = {
+    "recorded, more to sign": {
+      text: "Approval recorded — waiting for 1 more people.",
+      answer: () => gate.request(APPROVE, "POST").json(LOST),
+      instead: true,
+    },
+    "signed, seen on closing": { text: SIGNED, instead: true },
+    "recorded, complete": {
+      text: "Release recorded.",
+      answer: () => gate.request(APPROVE, "POST").json(RELEASED),
+      instead: true,
+    },
+    stale: {
+      text: "Approval recorded — the request is no longer open. Use Refresh to see what changed.",
+      answer: () => gate.request(APPROVE, "POST").json({ ...LOST, status: "superseded" }),
+      instead: true,
+    },
+    sent: { text: SENT, instead: true },
+    unconfirmed: { text: UNCONFIRMED, answer: lost },
+    failed: { text: "This release request changed. problem conflict", answer: conflict },
+    "recorded, ran out": {
+      text: "Approval recorded — the request is no longer open.",
+      answer: () => gate.request(APPROVE, "POST").json({ ...LOST, status: "expired" }),
+    },
+  };
+  const CELLS = Object.entries(ENDED_BY).flatMap(([line, row]) =>
+    row.trim().split(/ +/).flatMap((endedBy, index) => {
+      const read = Object.keys(COLUMNS)[index] as keyof typeof COLUMNS;
+      return [
+        { line, read, how: "older", ends: endedBy === "any" },
+        { line, read, how: "live", ends: endedBy === "any" || endedBy === "live" },
+        { line, read, how: "Refresh", ends: endedBy !== "none" },
+      ].filter(({ how }) => how !== "older" || LINES[line]!.answer);
+    }),
+  );
+  it.each(CELLS)("$line, then the page reads $read ($how): ends is $ends", async ({ line, read, how, ends }) => {
+    const { text, answer, instead } = LINES[line]!;
+    const { answers, text: own } = COLUMNS[read];
+    await openDialog(TWO);
+    if (line === "signed, seen on closing") {
+      await learn(LOST);
+      await close();
+    } else {
+      await signAndSend();
+      await close();
+      if (answer) {
+        await answerPage(how === "older" ? answers : { viewer: "" });
+        await answer();
+      }
+    }
+    if (how !== "older") {
+      expect(panel()).toContain(text);
+      // A page read that began after the line is on its way.
+      expect(gate.waiting(PR)).toHaveLength(1);
+      if (how === "Refresh") {
+        await failPage();
+        await refresh();
+      }
+      await answerPage(answers);
+    }
+    if (ends) {
+      expect(panel()).toBe(`Release\n${own}`);
+    } else if (instead) {
+      expect(panel()).toBe(`Release\n${text}`);
+      expect(releaseButton()).toBeNull();
+    } else {
+      // A lost or failed answer also takes back an older "You can release it.".
+      const takenBack = how === "older" && read === "can sign" && line !== "recorded, ran out";
+      expect(panel()).toBe(`Release\n${takenBack ? NOT_CHECKED : own}\n${text}`);
+    }
   });
 
   it("a page read that began before the line doesn't replace it", async () => {

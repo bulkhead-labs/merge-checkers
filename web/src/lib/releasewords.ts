@@ -1,6 +1,7 @@
-import type { PRDetail, ReleaseAction, ReleaseRequest } from "../api/client";
+import type { ExplainHold, PRDetail, ReleaseAction, ReleaseRequest } from "../api/client";
 import type { SignedFieldRow } from "../components/SignedFields";
 import { checkContextFor } from "./checkname";
+import { releasePanelState } from "./prwords";
 
 export function formatExpiresUnix(unixSeconds: number): string {
   const date = new Date(unixSeconds * 1000);
@@ -72,6 +73,18 @@ export function hasSigned(request: ReleaseRequest, personId: string): boolean {
   return request.approvals.some((approval) => approval.person_id === personId);
 }
 
+/** True when the request, or the page, shows that this person has signed. */
+export function isSigned(
+  request: ReleaseRequest,
+  page: { detail: PRDetail; explain: ExplainHold | null; personId: string },
+): boolean {
+  return (
+    hasSigned(request, page.personId) ||
+    (page.detail.decision?.decision_id === request.action.decision &&
+      releasePanelState(page.detail, page.explain).state === "already_signed")
+  );
+}
+
 /** True when the request is for the decision and commit that the page shows as current. */
 export function requestMatchesPage(action: ReleaseAction, detail: PRDetail): boolean {
   const { decision } = detail;
@@ -121,7 +134,7 @@ export interface ReleaseBlock {
  */
 export function releaseBlock(
   request: ReleaseRequest,
-  page: { changed: boolean; detail: PRDetail; personId: string },
+  page: { changed: boolean; detail: PRDetail; explain: ExplainHold | null; personId: string },
 ): ReleaseBlock | null {
   const { quorum, status } = request;
   if (page.changed) {
@@ -167,7 +180,7 @@ export function releaseBlock(
       panel: "notice",
     };
   }
-  if (hasSigned(request, page.personId)) {
+  if (isSigned(request, page)) {
     return { tone: "good", text: "You've signed. Waiting for someone else.", panel: "recorded" };
   }
   return null;

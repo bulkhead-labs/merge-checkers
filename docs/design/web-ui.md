@@ -441,22 +441,25 @@ claim too.
   answered, for example "Approval recorded — waiting for 1 more people."; after
   they closed the confirmation while the signature was on its way it is `sent`:
   "Your signature was sent. Waiting for the gate's answer."
-- When the key confirmation closes, the panel says the last thing it knew, and
-  the page is read again. The page's own read may be older, so what it said
-  before never replaces that line:
+- When the key confirmation closes, or a late answer to a signature arrives, the
+  panel says that newer thing in a line of its own, and the page is read again.
+  The state that the page would show by itself decides when a line goes:
+  - At once, also when the page read it before the line: a new decision, the
+    release, or the reader's signature (that one doesn't replace a line that says
+    enough people signed).
   - The reader has signed, enough people have, or the pull request changed
     (`recorded` or `stale`): the line takes the place of the page's state and its
-    button. It goes when a later read of the page shows as much, or says what the
-    reader may do now.
+    button. Any later read of the page ends it. A page that already says that
+    nobody can sign this decision now, for example because there is a newer
+    commit, base or policy, is never covered by such a line.
   - The result isn't known ("We couldn't confirm that your signature arrived."),
-    signing failed, the request expired or would sign something else: the line
-    stands below the page's state, and the reader can start again. It goes when
-    the page shows the signature, the release or a new decision, when a later
-    Refresh says what the reader may do now, or when they start again. A failed
-    start or a failed Refresh doesn't remove the line about a result that isn't
-    known.
-  - `sent` goes only with the gate's answer, or when the page shows the signature,
-    the release or a new decision.
+    signing failed, or the request expired or would sign something else: the line
+    stands below the page's state. It stays through live updates, and goes with a
+    Refresh or when the reader starts again. A failed start doesn't remove the
+    line about a result that isn't known.
+  - `sent` goes only with the gate's answer, or with what ends every line at once.
+  - A read that fails, or that can't say who may sign the same decision (`unknown`),
+    ends no line. The gate gives no hint while it records a release.
 - After a failed signature, or when the page's last reread failed as the
   confirmation closed, the panel doesn't repeat an older "You can release it.". It
   says "Couldn't check who can release it. Use Refresh." until the page is read
@@ -521,7 +524,9 @@ claim too.
 - The key button goes away, with the reason beside it, when the pull request has
   a new decision, or the request ran out, was released, was replaced, would sign
   something else, or already has the reader's signature. A release comes before
-  running out, whether the request or the page shows it. What was being signed
+  running out. The page or the request can show the release, the new decision and
+  the signature first; either is enough. While only the page shows the signature,
+  the count of people who have signed is left out. What was being signed
   stays on screen; it is never swapped for something newer.
 - It also goes away while the result of a signature isn't known: after a lost
   answer, until a read of the request succeeds.
@@ -534,7 +539,7 @@ claim too.
   state…" until the reads that follow are done.
 - It can always be closed. Closing during the key prompt ends the prompt and
   sends nothing. A signature already sent can't be taken back, so the panel says
-  what became of it.
+  that it was sent, and then the answer as described under Release panel.
 
 **Signing pages** (Release confirmation and Approve a change)
 
@@ -554,7 +559,9 @@ claim too.
   with Back or Forward too, starts clean. An answer that arrives after the
   reader has left changes nothing and opens no page, except that a 401 still
   asks for sign-in. The same goes for a closed key confirmation, except that the
-  panel still says what became of a signature that was already sent. That answer
+  panel still says what became of a signature that was already sent, unless the page
+  already shows as much or, for one that was recorded, that nobody can sign that
+  decision any more. That answer
   never closes a newer confirmation.
 
 **Release confirmation** (`/release-requests/{request_id}`)

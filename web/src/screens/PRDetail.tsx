@@ -795,24 +795,32 @@ function insteadOfState(result: ReleaseResult | null): ReleaseSigned | null {
 
 const SEE_CHANGES = "Use Refresh to see what changed.";
 
-/** What the gate says this person may do about the page's decision, if it does. */
-function viewerOf(detail: PRDetail, explain: ExplainHold | null | undefined) {
-  return explain?.decision_id === detail.decision?.decision_id ? explain?.viewer : undefined;
-}
-
-/** True when the page itself already says as much as this line, or more. */
-function pageShows(
+/**
+ * True when the page's own state (`releasePanelState`) replaces this line. `read`
+ * says how that state was read: "older" when it may be older than the line, else
+ * by a live reread or a Refresh that began after the line.
+ */
+function pageReplaces(
   result: ReleaseResult,
   detail: PRDetail,
-  explain: ExplainHold | null | undefined,
+  explain: ExplainHold | null,
+  read: "older" | "live" | "refresh",
 ): boolean {
-  const { decision } = detail;
-  return (
-    result.decision !== decision?.decision_id ||
-    decision.passes === true ||
-    (result.state === "stale" && !detail.current) ||
-    (!result.complete && viewerOf(detail, explain) === "already_signed")
-  );
+  const { state, button } = releasePanelState(detail, explain);
+  // Whenever it was read, this shows what became of the signature.
+  if (
+    result.decision !== detail.decision?.decision_id ||
+    state === "released" ||
+    (state === "already_signed" && !result.complete)
+  ) {
+    return true;
+  }
+  // While a release is being recorded the page can't say who may sign: no news.
+  if (result.state === "sent" || state === "unknown") {
+    return false;
+  }
+  // The other lines are about an attempt: they stay until the reader moves on.
+  return insteadOfState(result) ? read !== "older" || button === null : read === "refresh";
 }
 
 /** "partial": the pull request itself was read, but not all that goes with it. */
@@ -920,11 +928,14 @@ export function PRDetailPage({
     [],
   );
 
-  /** Hands the panel a line, unless the page already shows as much. */
+  /** Hands the panel a line, unless what the page says already replaces it. */
   const carry = useCallback(
     (line: ReleaseResult) => {
       const current = viewRef.current;
-      if (current.kind !== "loaded" || !pageShows(line, current.detail, current.explain)) {
+      if (
+        current.kind !== "loaded" ||
+        !pageReplaces(line, current.detail, current.explain ?? null, "older")
+      ) {
         setResult(line);
       } else if (resultRef.current?.decision === line.decision) {
         setResult(null);
@@ -935,24 +946,17 @@ export function PRDetailPage({
 
   /**
    * Lets a read of the page replace the panel's line. `before` is the line there
-   * was when the read began. The hint is missing while a release is being recorded,
-   * so only a hint that is there says that the line is out of date.
+   * was when the read began.
    */
   const settleResult = useCallback(
     (
       detail: PRDetail,
       explain: ExplainHold | null,
       before: ReleaseResult | null,
-      refresh: boolean,
+      read: "live" | "refresh",
     ) => {
       const result = resultRef.current;
-      if (!result) {
-        return;
-      }
-      const newer =
-        result === before && result.state !== "sent" && Boolean(viewerOf(detail, explain));
-      // The other lines are about an attempt: they stay until the reader moves on.
-      if (pageShows(result, detail, explain) || (newer && (refresh || insteadOfState(result)))) {
+      if (result && pageReplaces(result, detail, explain, result === before ? read : "older")) {
         setResult(null);
       }
     },
@@ -962,7 +966,7 @@ export function PRDetailPage({
   /** Something newer is known, so the page no longer says that this person can sign. */
   const forgetHint = useCallback(() => {
     const current = viewRef.current;
-    if (current.kind === "loaded" && viewerOf(current.detail, current.explain) === "can_sign") {
+    if (current.kind === "loaded" && releasePanelState(current.detail, current.explain ?? null).state === "can_sign") {
       show({ ...current, explain: null });
     }
   }, [show]);
@@ -1018,7 +1022,7 @@ export function PRDetailPage({
         setChanged(true);
       }
       // The gate drops reads that began before the line, so this one is newer.
-      settleResult(detail, explain, resultRef.current, false);
+      settleResult(detail, explain, resultRef.current, "live");
       show({ kind: "loaded", detail, content, explain });
       return side;
     } catch (error) {
@@ -1066,6 +1070,7 @@ export function PRDetailPage({
         releaseBlock(request, {
           changed: false, // The hook checks this one itself.
           detail: current.detail,
+          explain: current.explain ?? null,
           personId,
         }) === null
       );
@@ -1096,7 +1101,12 @@ export function PRDetailPage({
         ? line("sent", "Your signature was sent. Waiting for the gate's answer.")
         : line("notice", "Nothing was signed.");
     }
-    const block = releaseBlock(request, { changed, detail: current.detail, personId });
+    const block = releaseBlock(request, {
+      changed,
+      detail: current.detail,
+      explain: current.explain ?? null,
+      personId,
+    });
     if (ended === "unconfirmed") {
       line("unconfirmed", SIGNATURE_UNCONFIRMED);
     } else if (block) {
@@ -1156,7 +1166,7 @@ export function PRDetailPage({
       contentKeyRef.current = missedRef.current
         ? null
         : contentKeyFor(result.detail, result.content);
-      settleResult(result.detail, explain, before, true);
+      settleResult(result.detail, explain, before, "refresh");
       noteReread("page", side);
       if (side === "ok") {
         // Every read of the page checks the event log, and there is no request.
@@ -1367,6 +1377,7 @@ export function PRDetailPage({
           title={reading.title}
           pageWarnings={warnings}
           detail={view.detail}
+          explain={view.explain ?? null}
           changed={signing.changed}
           reread={
             lastReads.includes("chain_invalid")

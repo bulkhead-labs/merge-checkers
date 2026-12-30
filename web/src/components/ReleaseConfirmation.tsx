@@ -1,8 +1,9 @@
-import type { PRDetail, ReleaseRequest, Session } from "../api/client";
+import type { ExplainHold, PRDetail, ReleaseRequest, Session } from "../api/client";
 import { personName } from "../lib/prwords";
 import {
   hasSigned,
   isReleased,
+  isSigned,
   releaseActionRows,
   releaseBlock,
   releaseSentence,
@@ -27,6 +28,7 @@ export interface ReleaseConfirmationProps {
   pageWarnings: string[];
   /** The pull request as the page last read it. */
   detail: PRDetail;
+  explain: ExplainHold | null;
   /** A reread found that the request would sign something else. */
   changed: boolean;
   /** The worse of the page's and the request's last reread. */
@@ -49,6 +51,7 @@ export function ReleaseConfirmation({
   title,
   pageWarnings,
   detail,
+  explain,
   changed,
   reread,
   live,
@@ -61,10 +64,13 @@ export function ReleaseConfirmation({
 }: ReleaseConfirmationProps) {
   const { action, quorum } = request;
   const { person } = session;
-  const block = releaseBlock(request, { changed, detail, personId: person.person_id });
+  const page = { changed, detail, explain, personId: person.person_id };
+  const block = releaseBlock(request, page);
+  // The page can know of a signature, a release or a new decision before the request does.
+  const signed = isSigned(request, page);
   const signers = [...new Set(request.approvals.map((approval) => approval.person_id))];
   const missing = quorum.required_people - quorum.approved_people;
-  const moreToSign = missing > (hasSigned(request, person.person_id) ? 0 : 1);
+  const moreToSign = missing > (signed ? 0 : 1);
   const { lead, pull, branch, commit } = releaseSentence(action, moreToSign);
 
   const warnings: KeyWarning[] = [
@@ -82,13 +88,12 @@ export function ReleaseConfirmation({
     ].map((content) => ({ id: content, tone: "warning" as const, content })),
   ];
 
-  // The page can know of a release or a new decision before the request does.
   const released = isReleased(request, detail);
   const outdated =
     failure !== null &&
     claimsNothing(failure.kind) &&
-    (released || !requestMatchesPage(action, detail));
-  const notReloaded = failure?.reloaded === "failed" && !released;
+    (released || signed || !requestMatchesPage(action, detail));
+  const notReloaded = failure?.reloaded === "failed" && !released && !signed;
   const error =
     failure && !outdated
       ? `${failure.message}${
@@ -160,7 +165,8 @@ export function ReleaseConfirmation({
           This covers commit <span className="mono">{commit}</span> only. If the code or the rules
           change, it is checked again.
         </>,
-        ...(quorum.required_people > 1
+        // Without the reader's own signature the count is out of date.
+        ...(quorum.required_people > 1 && signed === hasSigned(request, person.person_id)
           ? [
               <>
                 {quorum.approved_people} of {quorum.required_people} people have signed
