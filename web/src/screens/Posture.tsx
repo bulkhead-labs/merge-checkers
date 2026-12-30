@@ -16,10 +16,13 @@ import { FieldList } from "../components/FieldList";
 import { Link } from "../components/Link";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { StatusBadge } from "../components/StatusBadge";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { TextBlock } from "../components/TextBlock";
 import { formatWhen } from "../lib/keystate";
 import { overviewErrorMessage, ROLE_CANNOT_SEE, type DoctorRead } from "../lib/overview";
-import { endpointHost } from "../policy/summary";
+import { peopleLine } from "../lib/prwords";
+import { usePeopleNames } from "../lib/usePeopleNames";
+import { endpointHost, keyModelsLine } from "../policy/summary";
 import { repoPosture, type PostureRow } from "../setup/doctor";
 import { SETUP_COPY } from "../setup/enforce";
 import { gatedRepoList } from "../setup/steps";
@@ -342,10 +345,12 @@ function EnforceSection({
 
 function LoadedPosture({
   view,
+  names,
   doctorStates,
   onCheckRepo,
 }: {
   view: PolicyView;
+  names: Record<string, string> | null;
   doctorStates: Record<string, DoctorRead>;
   onCheckRepo?: (repo: string) => void;
 }) {
@@ -366,15 +371,6 @@ function LoadedPosture({
   return (
     <>
       <EnforceSection view={view} doctorStates={doctorStates} onCheckRepo={onCheckRepo} />
-
-      <div data-testid={TEST_IDS.posturePolicyVersion}>
-        <FieldList
-          fields={[
-            { label: "Policy hash", value: view.policy_hash, mono: true },
-            { label: "Policy version (seq)", value: String(view.policy_seq), mono: true },
-          ]}
-        />
-      </div>
 
       <section
         className="detail-section"
@@ -479,19 +475,14 @@ function LoadedPosture({
             { label: "Required people (release quorum)", value: rawNumber(release?.required) },
             {
               label: "Approvers",
-              value: rawList(approvers, "None"),
-              mono: approvers.length > 0,
+              value: approvers.length > 0 ? peopleLine(approvers, names) : "None",
             },
             { label: "Allow initiators", value: rawBoolean(release?.allow_initiators) },
             {
               label: "Allow synced passkeys",
               value: rawBoolean(release?.allow_synced_passkeys),
             },
-            {
-              label: "AAGUID allowlist",
-              value: rawList(aaguids, "None"),
-              mono: aaguids.length > 0,
-            },
+            { label: "Allowed key models", value: keyModelsLine(aaguids) },
             { label: "Release request TTL", value: rawSeconds(release?.request_ttl_seconds) },
           ]}
         />
@@ -500,8 +491,7 @@ function LoadedPosture({
           fields={[
             {
               label: "Admins",
-              value: rawList(admins, "Not set"),
-              mono: !!admins && admins.length > 0,
+              value: admins && admins.length > 0 ? peopleLine(admins, names) : "Not set",
             },
             { label: "Admin quorum", value: rawNumber(governance?.admin_quorum) },
             {
@@ -542,6 +532,31 @@ function LoadedPosture({
         )}
       </section>
 
+      <TechnicalDetails>
+        <div data-testid={TEST_IDS.posturePolicyVersion}>
+          <FieldList
+            fields={[
+              { label: "Rules fingerprint", value: view.policy_hash, mono: true },
+              { label: "Rules version", value: String(view.policy_seq), mono: true },
+              {
+                label: "Approver ids",
+                value: rawList(approvers, "None"),
+                mono: approvers.length > 0,
+              },
+              {
+                label: "Admin ids",
+                value: rawList(admins, "Not set"),
+                mono: !!admins && admins.length > 0,
+              },
+              {
+                label: "AAGUID allowlist",
+                value: rawList(aaguids, "None"),
+                mono: aaguids.length > 0,
+              },
+            ]}
+          />
+        </div>
+      </TechnicalDetails>
     </>
   );
 }
@@ -554,6 +569,7 @@ export type PostureViewState =
 
 export interface PostureScreenProps {
   view: PostureViewState;
+  names?: Record<string, string> | null;
   doctorStates?: Record<string, DoctorRead>;
   onRefresh?: () => void;
   onCheckRepo?: (repo: string) => void;
@@ -561,6 +577,7 @@ export interface PostureScreenProps {
 
 export function PostureScreen({
   view,
+  names = null,
   doctorStates = {},
   onRefresh,
   onCheckRepo,
@@ -573,10 +590,10 @@ export function PostureScreen({
     >
       <div className="screen-heading">
         <div>
-          <h2 id="posture-title">Posture</h2>
+          <h2 id="posture-title">Status</h2>
           <p>
             Whether GitHub enforces the gate on each connected repo, what the current verified
-            policy gates, and which checks run on which models and vendors.
+            rules gate, and which checks run on which models and vendors.
           </p>
         </div>
         {onRefresh ? (
@@ -594,7 +611,7 @@ export function PostureScreen({
 
       {view.kind === "loading" ? (
         <p className="status-text" role="status" data-testid={TEST_IDS.postureLoading}>
-          Loading posture…
+          Loading status…
         </p>
       ) : null}
       {view.kind === "error" ? (
@@ -605,13 +622,14 @@ export function PostureScreen({
       ) : null}
       {view.kind === "empty" ? (
         <div className="empty-state" data-testid={TEST_IDS.postureEmpty}>
-          No policy version has been recorded yet for this organization, so there is no posture to
+          No policy version has been recorded yet for this organization, so there is no status to
           show. <Link to="/setup">Open Setup</Link> to see what&apos;s left to do.
         </div>
       ) : null}
       {view.kind === "loaded" ? (
         <LoadedPosture
           view={view.view}
+          names={names}
           doctorStates={doctorStates}
           onCheckRepo={onCheckRepo}
         />
@@ -626,6 +644,7 @@ export interface PosturePageProps {
 }
 
 export function PosturePage({ client, onUnauthorized }: PosturePageProps) {
+  const { names, refreshNames } = usePeopleNames(client);
   const [view, setView] = useState<PostureViewState>({ kind: "loading" });
   const { states, start, checkRepo } = useRepoDoctors({ client, onUnauthorized });
 
@@ -633,6 +652,7 @@ export function PosturePage({ client, onUnauthorized }: PosturePageProps) {
     setView({ kind: "loading" });
     try {
       const loaded = await loadPolicy(client);
+      refreshNames();
       setView(loaded ? { kind: "loaded", view: loaded } : { kind: "empty" });
     } catch (err) {
       if (err instanceof FlowError && err.status === 401) {
@@ -641,7 +661,7 @@ export function PosturePage({ client, onUnauthorized }: PosturePageProps) {
       }
       setView({ kind: "error", message: overviewErrorMessage(err) });
     }
-  }, [client, onUnauthorized]);
+  }, [client, onUnauthorized, refreshNames]);
 
   useEffect(() => {
     void load();
@@ -658,6 +678,7 @@ export function PosturePage({ client, onUnauthorized }: PosturePageProps) {
   return (
     <PostureScreen
       view={view}
+      names={names}
       doctorStates={states}
       onRefresh={() => void load()}
       onCheckRepo={(repo) => void checkRepo(repo)}

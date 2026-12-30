@@ -169,14 +169,14 @@ describe("S-261-1 starter policy summary", () => {
       "With only one person on the list, nobody can release a pull request that person opened, has commits in or approved.",
       "When every check passes, no release is needed. If a check can't finish, the pull request is held.",
       "These rules apply to acme/storefront.",
-      "This is what the gate decides. Posture shows whether GitHub enforces it.",
+      "This is what the gate decides. Status shows whether GitHub enforces it.",
     ]);
     const peopleLine = lines(result)[3]!;
     expect(peopleLine.segments).toContainEqual({ link: { to: "/people", label: "People" } });
     const repoLine = lines(result)[7]!;
     expect(repoLine.segments).toContainEqual({ code: "acme/storefront" });
     const postureLine = lines(result)[8]!;
-    expect(postureLine.segments).toContainEqual({ link: { to: "/posture", label: "Posture" } });
+    expect(postureLine.segments).toContainEqual({ link: { to: "/posture", label: "Status" } });
   });
 });
 

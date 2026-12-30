@@ -77,8 +77,8 @@ personas and next steps.
   for a new one.
 - The terminal's "Next steps" list is numbered 1 to 8 and does not match the
   12 demo steps. Follow the lines that start with **Step N complete**.
-- The terminal sometimes says "Holds"; the menu has no Holds item. It is
-  **Pull requests**, tab **Needs release**.
+- When the terminal says "Pull requests -> PR #1", open **Pull requests**, tab
+  **Needs release**, and then that pull request.
 - From a checkout the command is `./bin/mc play`, not `mc play`.
 
 Keep the terminal visible: several steps show what `mc play` does there.
@@ -138,13 +138,13 @@ Use this second tab only to watch: do not sign there. Then click **Review and
 sign** in the first tab, and on the proposal page click **Approve with your
 key** and approve with your key.
 
-**You should see:** The proposal page (headed **Proposal approval**) shows the
+**You should see:** The proposal page (headed **Approve a change**) shows the
 **Starter rules** summary and **What you're approving** details. It is marked
 "May loosen the gate" because **No wait** removes the 24-hour delay for keys
 added later. After signing it says "Proposal applied." and the terminal prints
 `Step 4 complete: alice signed the starter rules (policy …) for
 acme/storefront.` Click **Next: require the check on GitHub** under the
-summary (or open **Setup** from the person menu). The **Require the check on
+summary (or open **Setup** below the menu). The **Require the check on
 GitHub** card shows "The check is required on GitHub and pinned to this
 App." It also shows "Command to run on the server"
 (`mc enforce --org acme acme/storefront`); in the playground the ruleset is
@@ -203,12 +203,12 @@ release is bound to this exact commit, so a new push would hold again."
 
 ### Step 8: approve the AI review check change
 
-**Do:** In your first tab, open **Overview**. Under **Needs you**, find the
+**Do:** In your first tab, open **Home**. Under **Needs you**, find the
 change "Rules change: May loosen the gate. Sends code or keys somewhere new."
 and click **Review change**. Read **What changes**, then click **Approve with
 your key** and approve.
 
-**You should see:** The proposal page is headed **Proposal approval** and
+**You should see:** The proposal page is headed **Approve a change** and
 shows **What changes** for adding `first-check` with the warning "Sends code
 or keys to a new destination." After signing it says "Proposal applied." The
 terminal prints `Step 8 complete: the AI review check first-check is now in
@@ -283,8 +283,8 @@ complete: 1 of 1 people approved this exact action." The terminal prints
 `Step 11 complete: PR #4 was released by carol and merged; main is now
 <sha>.`, then prints `Demo steps 1 to 11 are complete: PR #1 was released
 and merged; PR #2 is approved; PR #3 is held by first-check; PR #4 was
-released and merged.` and `Step 12: open Audit to read the whole log in
-words.` `mc play` stays running until Ctrl-C.
+released and merged.` and `Step 12: open Activity log to read the whole
+log in words.` `mc play` stays running until Ctrl-C.
 
 Note: allowing Carol is a change to the rules, so open pull requests are
 checked again under the new rules within about a minute. That is expected.
@@ -292,22 +292,22 @@ checked again under the new rules within about a minute. That is expected.
 **Say:** "Carol used her own key, and the merge happened only after her
 signed release. The gate recorded who released it."
 
-### Step 12: read the log and check posture
+### Step 12: read the log and check Status
 
-**Do:** Open **Audit**. Click **Load older** until the button is gone, so the
-whole log is on screen. Then open **Posture**.
+**Do:** Open **Activity log**. Click **Load older** until the button is gone, so the
+whole log is on screen. Then open **Status**.
 
-**You should see:** Audit shows the whole log in words, including a row
-naming carol and `storefront #4`. At the top, the status line says "The gate
-checked every one against the hash chain." Posture shows `acme/storefront`
-with "The check is required on GitHub and pinned to this App." and no
+**You should see:** Activity log shows the whole log in words, including a
+row naming carol and `storefront #4`. At the top, the status line says "The gate
+checked every one against the hash chain." Status shows
+`acme/storefront` with "The check is required on GitHub and pinned to this App." and no
 problems listed.
 
 **Say:** "The gate's decisions, proposals, approvals, keys and releases above
 are in a tamper-evident event log. Anyone can verify it from the database with
 `./bin/mc audit verify --org acme --dsn "$(sed -n 's/^  "database_url": "\(.*\)",$/\1/p' .mc/play/stack.json)"`.
 GitHub's refusal in step 6 and the merges happen in ghfake and appear only in
-the terminal. Posture says GitHub enforces the gate on this repo."
+the terminal. Status says GitHub enforces the gate on this repo."
 
 ## Add a second person (steps 10 and 11 on their own)
 
@@ -342,7 +342,7 @@ and AI model stand-ins are the same as above.
 
 Do this after Carol is allowed to release and before she releases PR #4:
 
-1. In Alice's first tab, open **Policy** and click **Edit policy**.
+1. In Alice's first tab, open **Rules** and click **Edit rules**.
 2. Under **Release rules**, change **Required people** to `2`.
 3. Click **Create policy change proposal**, then on the proposal page click
    **Approve with your key** and approve. Because the starter rules have no
@@ -426,7 +426,7 @@ Look at the browser quorum to see who is still needed.
   terminal's numbered "Next steps" block does not follow the 12 demo steps.
 - **`UI is not built; run make play (or make build)`.** Build the UI and
   binary with `make play` (or `make build`).
-- **An older playground fails to start or shows a Posture problem.** A
+- **An older playground fails to start or shows a problem on Status.** A
   playground from an earlier development build has an old world or ruleset.
   Stop it and run `./bin/mc play --fresh`.
 - **No hardware key on the machine.** Use Chromium's virtual authenticator as

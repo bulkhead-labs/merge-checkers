@@ -204,7 +204,7 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   `mc play` posts nothing until the starter rules are signed. It then pushes
   PR #1 (workflow edit, held) and PR #2 (docs edit, approved, left open) as
   bob, tries to merge PR #1 while held (GitHub refuses), waits for the person
-  to release PR #1 in Holds, merges it after the signed release, proposes
+  to release PR #1 in Pull requests, merges it after the signed release, proposes
   adding the AI review check (`first-check` on the loopback fake model with
   the production prompt and a scripted default pass plus a match that denies
   PR #3), waits for that change to be signed, then pushes PR #3 (speed up
@@ -215,7 +215,7 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   allowed her and she has enrolled her own key, waits for her signed release,
   merges PR #4 and
   prints Step 11 naming the releasers; it then prints the closing line for
-  steps 1 to 11 and points at step 12 (`Audit`). It prints an `ssh -N -L`
+  steps 1 to 11 and points at step 12 (`Activity log`). It prints an `ssh -N -L`
   forward command for another computer on every start. Tokens and the invite
   URLs stay in memory only; state is non-secret `.mc/<name>/play-state.json`
   (0600, version 3, including PR #4 fields); an old playground needs
@@ -251,7 +251,7 @@ The maintainer is Abdul (GitHub `abdulrabbani00`).
   policy-change waits poll verified applied policy and `policy.version` SSE
   state with a bounded timeout instead of sleeping. The M2 specs (S-60) drive the real
   browser UI and virtual authenticator for enrollment,
-  sign-in, Holds/PR detail, release confirmation and proposal approval. It
+  sign-in, Needs release/PR detail, release confirmation and proposal approval. It
   needs Node and the cached Chromium revision 1260 locally. `MC_E2E_BROWSER`
   (default `chromium`) selects `chromium`, `firefox`, `webkit` or `brave`;
   `make e2e-browser` runs only the browser tests listed for the selected

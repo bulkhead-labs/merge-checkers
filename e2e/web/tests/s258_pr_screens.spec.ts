@@ -508,15 +508,15 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       });
     });
 
-    await test.step("S-258-8 no sideways overflow on lists, proposal, Policy, Edit policy and Posture", async () => {
+    await test.step("S-258-8 no sideways overflow on lists, proposal, Rules, Edit rules and Status", async () => {
       await page.setViewportSize({ width: 390, height: 844 });
       for (const [path, ready] of [
         ["/prs", '[data-testid="prs-table"]'],
         ["/prs/local/app/2", '[data-testid="pr-summary"]'],
-        ["/policy", '[data-testid="policy-hash"]'],
+        ["/policy", '[data-testid="policy-release"]'],
         ["/policy", '[data-testid="policy-proposals-table"]'],
         ["/policy/edit", '[data-testid="policy-edit-form"]'],
-        ["/posture", '[data-testid="posture-policy-version"]'],
+        ["/posture", '[data-testid="posture-gated-repos"]'],
       ] as const) {
         await page.goto(appOrigin() + path, { waitUntil: "domcontentloaded" });
         await expectScreenFits(page, {
@@ -558,11 +558,11 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       expect(approveIndex).toBeGreaterThan(panelBody);
     });
 
-    await test.step("S-258-11 Edit policy button look, CopyField ring and nav wrap", async () => {
+    await test.step("S-258-11 Edit rules button look, CopyField ring and nav wrap", async () => {
       await page.setViewportSize({ width: 390, height: 844 });
       await page.goto(appOrigin() + "/policy", { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("policy")).toBeVisible({ timeout: 15_000 });
-      await expect(page.getByTestId("policy-hash")).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId("policy-release")).toBeVisible({ timeout: 15_000 });
       const editStyle = await page.getByTestId("policy-edit-link").evaluate((el) => {
         const style = getComputedStyle(el);
         const rect = el.getBoundingClientRect();

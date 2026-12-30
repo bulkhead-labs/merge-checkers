@@ -118,7 +118,7 @@ export interface OverviewScreenProps {
 }
 
 const ALL_FAILED_MESSAGE =
-  "None of the Overview's sources could be read. Use Refresh to try again.";
+  "None of Home's sources could be read. Use Refresh to try again.";
 
 /** Presentational Overview screen. OverviewPage owns the reads and state. */
 export function OverviewScreen({
@@ -193,7 +193,7 @@ export function OverviewScreen({
     >
       <PageHeader
         id="overview-title"
-        title="Overview"
+        title="Home"
         description="What needs you, how setup is going, and whether the gate is healthy."
         actions={
           <>
@@ -220,7 +220,7 @@ export function OverviewScreen({
               role="status"
               data-testid={TEST_IDS.overviewLoading}
             >
-              Loading the Overview…
+              Loading Home…
             </p>
           ) : null}
 
@@ -443,7 +443,7 @@ export function OverviewScreen({
                 </ul>
               )}
               <p className="overview-audit-link">
-                <Link to="/audit">Open audit log</Link>
+                <Link to="/audit">Open activity log</Link>
               </p>
             </section>
           </div>

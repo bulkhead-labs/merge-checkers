@@ -60,7 +60,7 @@
 }
 
 .app-nav a,
-.person-menu-link {
+.account-links a {
   display: inline-flex;
   align-items: center;
   flex: none;
@@ -79,36 +79,20 @@
 }
 
 .app-nav a:hover,
-.person-menu-link:hover {
+.account-links a:hover {
   background: var(--color-hover);
   color: var(--color-text);
 }
 
 .app-nav a[aria-current="page"],
-.person-menu-link[aria-current="page"] {
+.account-links a[aria-current="page"] {
   background: var(--color-hover);
   color: var(--color-text);
   font-weight: 700;
 }
 
-.app-nav a.nav-link-sub {
-  padding-left: 1.35rem;
-  color: var(--color-muted);
-  font-size: 0.875rem;
-  font-weight: 400;
-}
-
-.app-nav a.nav-link-sub:hover {
-  color: var(--color-text);
-}
-
-.app-nav a.nav-link-sub[aria-current="page"] {
-  color: var(--color-text);
-  font-weight: 700;
-}
-
 .app-nav a[aria-disabled="true"],
-.person-menu-link[aria-disabled="true"] {
+.account-links a[aria-disabled="true"] {
   cursor: not-allowed;
   color: var(--color-muted);
   background: var(--color-sunken);
@@ -117,16 +101,34 @@
 
 .nav-group {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
+  min-width: 0;
+}
+
+.nav-group-label {
+  padding: 0 4px 0 10px;
+  color: var(--color-muted);
+  font-size: 13.5px;
+}
+
+.nav-icon {
+  display: none;
   flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .app-account {
   order: 2;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   margin-left: auto;
   min-width: 0;
 }
@@ -151,70 +153,18 @@
   line-height: 1;
 }
 
-.person-menu {
-  position: relative;
-}
-
-.person-menu-summary {
+.app-person {
   display: flex;
   align-items: center;
   gap: 9px;
-  min-height: 34px;
-  padding: 5px 8px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text);
-  cursor: pointer;
-  font-size: 0.9375rem;
-  font-weight: 400;
-  list-style: none;
-  transition: background-color var(--motion-control), color var(--motion-control);
+  min-width: 0;
 }
 
-.person-menu-summary::-webkit-details-marker {
-  display: none;
-}
-
-.person-menu-summary::after {
-  content: "";
-  flex: none;
-  width: 6px;
-  height: 6px;
-  margin-left: 2px;
-  border-right: 1.5px solid var(--color-muted);
-  border-bottom: 1.5px solid var(--color-muted);
-  transform: translateY(-2px) rotate(45deg);
-  transition: transform var(--motion-control);
-}
-
-.person-menu[open] .person-menu-summary::after {
-  transform: translateY(1px) rotate(225deg);
-}
-
-.person-menu-summary:hover,
-.person-menu[open] .person-menu-summary {
-  background: var(--color-hover);
-}
-
-.person-menu-list {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  z-index: 20;
-  display: grid;
-  min-width: 170px;
-  padding: 4px;
-  border: 1px solid var(--color-input-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-overlay);
-}
-
-.person-menu-link {
-  width: 100%;
-  padding: 8px 10px;
-  color: var(--color-text);
+.account-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
 }
 
 .signed-in-user {
@@ -282,23 +232,28 @@
 
   .nav-group {
     flex-direction: column;
+    flex-wrap: nowrap;
     align-items: stretch;
-    gap: 2px;
+  }
+
+  .nav-group-label {
+    padding: 14px 10px 4px;
+  }
+
+  .nav-icon {
+    display: block;
   }
 
   .app-nav a,
-  .person-menu-link {
+  .account-links a {
     width: 100%;
     padding: 8px 10px;
-  }
-
-  .app-nav a.nav-link-sub {
-    padding-left: 1.35rem;
   }
 
   .app-account {
     order: initial;
     flex-direction: column;
+    flex-wrap: nowrap;
     align-items: stretch;
     gap: 8px;
     margin-top: auto;
@@ -311,25 +266,13 @@
     padding: 0 10px;
   }
 
-  .person-menu {
-    width: 100%;
+  .app-person {
+    padding: 0 10px;
   }
 
-  .person-menu-summary {
-    width: 100%;
-    justify-content: flex-start;
-    padding: 7px 10px;
-  }
-
-  .person-menu-summary::after {
-    margin-left: auto;
-  }
-
-  .person-menu-list {
-    top: auto;
-    bottom: calc(100% + 4px);
-    left: 0;
-    right: 0;
+  .account-links {
+    flex-direction: column;
+    align-items: stretch;
   }
 
   .app-account > button {

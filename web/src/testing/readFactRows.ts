@@ -308,6 +308,9 @@ const names: ReadFacts = {
   quiet: "web-ui.md: reads that only add names are silent when they fail",
 };
 
+/** How the page names the listed person when the names are gone. */
+const UNNAMED = "Unknown person (per_aaaa…)";
+
 /** The live feed's first read, made by every live screen. */
 const feed: ReadFacts = {
   answer: NO_EVENTS,
@@ -359,29 +362,31 @@ const WHOSE_KEY = [
 ];
 
 const ONLY_YOU = "It's only you so far";
-/** The People table's headings, and the help below it. */
-const PEOPLE_TABLE = ["GitHub login", "Role", "Status", "Keys", "Can release"];
+/** The People table's headings, and the help below it. "Status" is in the menu too. */
+const PEOPLE_TABLE = ["GitHub login", "Role", "Keys", "Can release"];
 const PEOPLE_HELP = [
   "Every change here is signed on the next page. Allowing someone to release changes the rules, so open pull requests are checked again under the new ones.",
   "People can't be removed and roles can't be changed yet. To stop someone, revoke their keys. An open invite link can't be cancelled and works until it is used or runs out.",
 ];
 
+/** The heading of the closed section; it says nothing about what is in it. */
+const TECHNICAL = "Technical details";
+
 const NO_KEYS = "No keys are enrolled for your account yet.";
-/** My keys' headings and what an old row may still say: nothing about using the key. */
+/** My keys' headings, without "Status", which is in the menu too, and what an old row may still say: nothing about using the key. */
 const KEY_TABLE = [
-  "Status", "Key type", "Algorithm", "AAGUID", "Sign count", "Enrolled", "Usable after", "Revoked",
-  "Credential ID", "Action",
+  "Key type", "Enrolled", "Usable after", "Revoked", "Action", TECHNICAL,
 ];
 const KEY_ROW = [
-  "active", "Hardware or device key", "ES256", "01020304050607080102030405060708", "1",
-  "2026-12-20T12:00:00Z", "Not revoked", "KeyOne",
+  "active", "Hardware or device key", "2026-12-20T12:00:00Z", "Not revoked",
 ];
 
 const WAITS = `Not yet usable until ${LATER}`;
 const REFUSED = "Refused by the release rules";
 
 const RULES_TEXT = ["Workflow edits are held.", "No model endpoints configured."];
-const NO_POLICY = "No policy version has been recorded";
+const NO_RULES = "No rules have been recorded for this organization yet";
+const NO_STATUS = "so there is no status to show";
 const NO_CHANGES = "No proposals recorded yet.";
 /** Three events' rows. Event 1 starts the log whatever comes later. */
 const EVENT_ROWS = [
@@ -392,12 +397,12 @@ const EVENT_ROWS = [
   "That's the start of the log.",
 ];
 const EDITOR = "Reload policy";
-const NO_EDITOR = "there is no policy to edit, so the page shows neither people nor keys";
+const NO_EDITOR = "there are no rules to edit, so the page shows neither people nor keys";
 const SETUP_RETRY = "Setup has no retry for this read; #372 redraws the page";
 
 export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
   home: {
-    screen: "Overview",
+    screen: "Home",
     path: "/",
     screenId: "overview",
     cases: [
@@ -610,7 +615,7 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
               "Commit 1111111",
               "Passing checks",
               "History",
-              "Technical details",
+              TECHNICAL,
             ],
           },
           "/people": names,
@@ -638,7 +643,7 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
     ],
   },
   proposal: {
-    screen: "Proposal approval",
+    screen: "Approve a change",
     path: `/proposals/${PROPOSAL}`,
     screenId: "proposal",
     cases: [
@@ -777,7 +782,7 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
               key("KeyTwo", ALICE, { backup_eligible: true }),
             ),
             needs: [WAITS, REFUSED],
-            stands: [...KEY_TABLE, ...KEY_ROW, LATER, "Synced passkey", "KeyTwo"],
+            stands: [...KEY_TABLE, ...KEY_ROW, LATER, "Synced passkey"],
           },
           // Whatever the rules say, a key can't be used before its wait ends.
           "/policy": { answer: NO_SYNCED, needs: [REFUSED], stands: [WAITS] },
@@ -787,7 +792,7 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
     ],
   },
   policy: {
-    screen: "Policy",
+    screen: "Rules",
     path: "/policy",
     screenId: "policy",
     cases: [
@@ -802,7 +807,7 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
           "/proposals": { answer: list(), needs: [NO_CHANGES], stands: RULES_TEXT },
           "/people": {
             ...names,
-            stands: ["1 person is on the release list: Unknown person (per_aaaa…)."],
+            stands: [`1 person is on the release list: ${UNNAMED}.`, UNNAMED],
           },
         },
       },
@@ -811,16 +816,16 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
         reads: {
           "/policy": {
             answer: new ProblemAnswer(404, "not_found"),
-            needs: [NO_POLICY],
+            needs: [NO_RULES],
           },
-          "/proposals": { answer: list(PENDING_CHANGE), needs: [], stands: [NO_POLICY] },
+          "/proposals": { answer: list(PENDING_CHANGE), needs: [], stands: [NO_RULES] },
           "/people": names,
         },
       },
     ],
   },
   "policy-edit": {
-    screen: "Policy editor",
+    screen: "Edit rules",
     path: "/policy/edit",
     screenId: "policyEdit",
     cases: [
@@ -829,14 +834,14 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
         reads: {
           "/policy": {
             answer: policyView(),
-            needs: ["Base policy seq"],
+            needs: ["Release rules"],
             refresh: EDITOR,
             noRetry: "the error replaces the editor and its button; reload the browser page",
           },
           "/people": {
             answer: list(ALICE, BEN),
             needs: ["alice Admin"],
-            stands: ["Base policy seq"],
+            stands: ["Release rules"],
             refresh: EDITOR,
           },
           "/keys": {
@@ -844,7 +849,7 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
             needs: ["no usable key yet"],
             // The lists wait for this read, then show without the note.
             stands: [
-              "Base policy seq",
+              "Release rules",
               "alice Admin",
               "Admins who approve changes",
               "Tick nobody to let every Admin approve. Only people with the Admin role are listed.",
@@ -861,20 +866,20 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
         reads: {
           "/policy": {
             answer: new ProblemAnswer(404, "not_found"),
-            needs: [NO_POLICY],
+            needs: [NO_RULES],
             refresh: { none: "there is no policy to reload" },
           },
           "/people": {
             answer: list(ALICE),
             needs: [],
-            stands: [NO_POLICY],
+            stands: [NO_RULES],
             refresh: { none: NO_EDITOR },
             quiet: NO_EDITOR,
           },
           "/keys": {
             answer: list(),
             needs: [],
-            stands: [NO_POLICY],
+            stands: [NO_RULES],
             refresh: { none: NO_EDITOR },
             quiet: NO_EDITOR,
           },
@@ -883,7 +888,7 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
     ],
   },
   posture: {
-    screen: "Posture",
+    screen: "Status",
     path: "/posture",
     screenId: "posture",
     cases: [
@@ -899,6 +904,7 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
             needs: ["The check is required on GitHub and pinned to this App.", "10 settings are OK"],
             stands: ["No model endpoints are configured in this policy."],
           },
+          "/people": { ...names, stands: [UNNAMED] },
         },
       },
       {
@@ -912,6 +918,7 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
               "No model endpoints are configured in this policy.",
             ],
           },
+          "/people": { ...names, stands: [UNNAMED] },
         },
       },
       {
@@ -919,14 +926,15 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
         reads: {
           "/policy": {
             answer: new ProblemAnswer(404, "not_found"),
-            needs: [NO_POLICY],
+            needs: [NO_STATUS],
           },
+          "/people": names,
         },
       },
     ],
   },
   audit: {
-    screen: "Audit",
+    screen: "Activity log",
     path: "/audit",
     screenId: "audit",
     cases: [

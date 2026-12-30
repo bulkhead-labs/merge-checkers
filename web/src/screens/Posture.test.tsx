@@ -266,7 +266,7 @@ describe("S-124-2 Posture screen", () => {
     expect(loading).toContain(`data-testid="${TEST_IDS.postureLoading}"`);
     expect(loading).not.toContain(`data-testid="${TEST_IDS.posture}"`);
     expect(loading).not.toContain(`data-testid="${TEST_IDS.statusBanner}"`);
-    expect(loading).toContain("Loading posture…");
+    expect(loading).toContain("Loading status…");
     expect(loading).toContain("Refreshing…");
     expect(loading).toContain("disabled");
     expect(loading).not.toContain(`data-testid="${TEST_IDS.postureChecks}"`);

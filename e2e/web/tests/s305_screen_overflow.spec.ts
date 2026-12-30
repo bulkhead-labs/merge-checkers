@@ -16,6 +16,7 @@ import {
   approveProposal,
   approveReleaseSuccess,
   newHuman,
+  openTechnicalDetails,
   preflightUI,
   startRelease,
 } from "./support/ui";
@@ -487,6 +488,11 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
             swept.add(`${vp.name}:${routeKind}`);
           }
         };
+        /** The same screen again with its ids and hashes on show. */
+        const fitsOpened = async (screen: string): Promise<void> => {
+          await openTechnicalDetails(page);
+          await fits(`${screen} with technical details open`, page.locator(".technical-details dl").first());
+        };
 
         // Overview: Not enforcing yet, a held PR and pending changes in Needs
         // you, and recent activity.
@@ -557,6 +563,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
         await page.getByTestId("people-keys-button").first().click();
         await expect(page.getByTestId("people-keys")).toBeVisible({ timeout: 15_000 });
         await fits("people with keys open", page.getByTestId("people-keys"));
+        await fitsOpened("people");
         await page.getByTestId("people-add-button").click();
         await expect(page.getByTestId("people-form")).toBeVisible({ timeout: 15_000 });
         await fits("people add form", page.getByTestId("people-form"));
@@ -572,6 +579,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
           timeout: 15_000,
         });
         await fits("keys", page.getByTestId("keys-table"), "keys");
+        await fitsOpened("keys");
         await page.getByTestId("keys-revoke-button").first().click();
         await expect(page.getByTestId("revoke-key-dialog")).toBeVisible({
           timeout: 15_000,
@@ -645,11 +653,12 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
 
         // Policy, Policy editor (form and error summary), Posture, Audit, Setup.
         await page.goto(appOrigin() + "/policy", { waitUntil: "domcontentloaded" });
-        await expect(page.getByTestId("policy-hash")).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByTestId("policy-release")).toBeVisible({ timeout: 15_000 });
         await expect(page.getByTestId("policy-proposals-table")).toBeVisible({
           timeout: 15_000,
         });
         await fits("policy", page.getByTestId("policy"), "policy");
+        await fitsOpened("policy");
 
         await page.goto(appOrigin() + "/policy/edit", {
           waitUntil: "domcontentloaded",
@@ -658,6 +667,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
           timeout: 15_000,
         });
         await fits("policy edit", page.getByTestId("policy-edit-form"), "policy-edit");
+        await fitsOpened("policy edit");
         await page.getByTestId("policy-edit-repos-text").fill("local/app\nbrokenrepo");
         await page.getByTestId("policy-edit-submit-button").click();
         await expect(page.getByTestId("policy-edit-error-summary")).toBeVisible({
@@ -666,7 +676,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
         await fits("policy edit error summary", page.getByTestId("policy-edit-error-summary"));
 
         await page.goto(appOrigin() + "/posture", { waitUntil: "domcontentloaded" });
-        await expect(page.getByTestId("posture-policy-version")).toBeVisible({
+        await expect(page.getByTestId("posture-gated-repos")).toBeVisible({
           timeout: 15_000,
         });
         const postureStatus = page.getByTestId("posture-repo-status").first();
@@ -676,14 +686,11 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
           { timeout: 20_000 },
         );
         await fits("posture", page.getByTestId("posture"), "posture");
+        await fitsOpened("posture");
 
         await page.goto(appOrigin() + "/audit", { waitUntil: "domcontentloaded" });
         await expect(page.getByTestId("audit-table")).toBeVisible({ timeout: 15_000 });
         await fits("audit", page.getByTestId("audit-table"), "audit");
-        await page.locator("details.person-menu summary").click();
-        await expect(page.locator("details.person-menu")).toHaveAttribute("open", "");
-        await fits("audit with person menu open", page.getByTestId("audit"));
-        await page.keyboard.press("Escape");
 
         await page.goto(appOrigin() + "/setup", { waitUntil: "domcontentloaded" });
         await expect(page.getByTestId("setup-steps")).toBeVisible({ timeout: 15_000 });

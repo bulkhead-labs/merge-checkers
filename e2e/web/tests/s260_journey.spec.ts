@@ -364,7 +364,7 @@ test("S-260-1 mc play follows the person through demo steps 1 to 12", async ({ b
       await screenshot(page, "11-audit.png");
 
       await page.goto(appOrigin() + "/posture", { waitUntil: "domcontentloaded" });
-      await expect(page.getByTestId("posture-policy-version")).toBeVisible();
+      await expect(page.getByTestId("posture-gated-repos")).toBeVisible();
       const repoCard = page.getByTestId("posture-repo").first();
       await expect(repoCard).toContainText(`${ORG}/${REPO}`);
       const status = page.getByTestId("posture-repo-status").first();

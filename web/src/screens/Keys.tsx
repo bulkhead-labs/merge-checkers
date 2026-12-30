@@ -18,11 +18,12 @@ import {
   requestKeyRevokeFlow,
 } from "../auth/flows";
 import { Button } from "../components/Button";
-import { backupKind } from "../components/KeyType";
+import { backupKind, keyLabel } from "../components/KeyType";
+import { KeyTechnicalDetails } from "../components/KeyTechnicalDetails";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { RevokeKeyDialog, type RevokeQuestion } from "../components/RevokeKeyDialog";
 import { StatusBadge } from "../components/StatusBadge";
-import { keyIsRefused, keyState, lastKeyWarning } from "../lib/keystate";
+import { formatTimestamp, keyIsRefused, keyState, lastKeyWarning } from "../lib/keystate";
 import { formatWait } from "../policy/setup";
 import { isAdminSession } from "../setup/steps";
 import { screenTestId, TEST_IDS } from "../testids";
@@ -52,15 +53,7 @@ export function classifyKeyRevokeFailure(error: unknown): KeyRevokeFailure {
   return "error";
 }
 
-export function formatTimestamp(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-  return date.toISOString().replace(".000Z", "Z");
-}
-
-export { backupKind };
+export { backupKind, formatTimestamp };
 
 export interface KeysScreenProps {
   items: CredentialSummary[] | null;
@@ -180,85 +173,80 @@ export function KeysScreen({
           </div>
         )
       ) : (
-        <div className="table-wrap">
-          <table className="data-table" data-testid={TEST_IDS.keysTable}>
-            <thead>
-              <tr>
-                <th scope="col">Status</th>
-                <th scope="col">Key type</th>
-                <th scope="col">Algorithm</th>
-                <th scope="col">AAGUID</th>
-                <th scope="col">Sign count</th>
-                <th scope="col">Enrolled</th>
-                <th scope="col">Usable after</th>
-                <th scope="col">Revoked</th>
-                <th scope="col">Credential ID</th>
-                {canRevoke ? <th scope="col">Action</th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => {
-                const usableAfterMs = Date.parse(item.usable_after);
-                // After a failed read the key may have been revoked since.
-                const known = error === null && item.status === "active";
-                const refused =
-                  known && keyIsRefused(item, policy?.policy.release ?? null);
-                const notYetUsable =
-                  known &&
-                  !Number.isNaN(usableAfterMs) &&
-                  usableAfterMs > now;
-                return (
-                  <tr key={item.credential_id}>
-                    <td>
-                      <StatusBadge status={item.status} />
-                      {notYetUsable ? (
-                        <div className="hint">Not yet usable until {formatTimestamp(item.usable_after)}</div>
-                      ) : null}
-                      {refused ? (
-                        <div className="hint">Refused by the release rules</div>
-                      ) : null}
-                    </td>
-                    <td>{backupKind(item.backup_eligible)}</td>
-                    <td>{item.algorithm}</td>
-                    <td className="mono break-all">{item.aaguid}</td>
-                    <td>{item.sign_count}</td>
-                    <td>{formatTimestamp(item.enrolled_at)}</td>
-                    <td>
-                      {formatTimestamp(item.usable_after)}
-                      {policy !== undefined &&
-                      known &&
-                      !refused &&
-                      !notYetUsable &&
-                      usableAfterMs <= now ? (
-                        <div className="hint">Usable now</div>
-                      ) : null}
-                    </td>
-                    <td>{item.revoked_at ? formatTimestamp(item.revoked_at) : "Not revoked"}</td>
-                    <td className="mono break-all">{item.credential_id}</td>
-                    {canRevoke ? (
+        <>
+          <div className="table-wrap">
+            <table className="data-table" data-testid={TEST_IDS.keysTable}>
+              <thead>
+                <tr>
+                  <th scope="col">Status</th>
+                  <th scope="col">Key type</th>
+                  <th scope="col">Enrolled</th>
+                  <th scope="col">Usable after</th>
+                  <th scope="col">Revoked</th>
+                  {canRevoke ? <th scope="col">Action</th> : null}
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((item) => {
+                  const usableAfterMs = Date.parse(item.usable_after);
+                  // After a failed read the key may have been revoked since.
+                  const known = error === null && item.status === "active";
+                  const refused =
+                    known && keyIsRefused(item, policy?.policy.release ?? null);
+                  const notYetUsable =
+                    known &&
+                    !Number.isNaN(usableAfterMs) &&
+                    usableAfterMs > now;
+                  return (
+                    <tr key={item.credential_id}>
                       <td>
-                        {item.status === "active" ? (
-                          <button
-                            type="button"
-                            className="button-secondary"
-                            data-testid={TEST_IDS.keysRevokeButton}
-                            aria-label={`Revoke key ${item.credential_id}`}
-                            onClick={() => onRevoke?.(item.credential_id)}
-                            disabled={revokeBusyId !== null || error !== null}
-                          >
-                            {revokeBusyId === item.credential_id ? "Requesting revocation…" : "Revoke key"}
-                          </button>
-                        ) : (
-                          <span className="hint">—</span>
-                        )}
+                        <StatusBadge status={item.status} />
+                        {notYetUsable ? (
+                          <div className="hint">Not yet usable until {formatTimestamp(item.usable_after)}</div>
+                        ) : null}
+                        {refused ? (
+                          <div className="hint">Refused by the release rules</div>
+                        ) : null}
                       </td>
-                    ) : null}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                      <td>{backupKind(item.backup_eligible)}</td>
+                      <td>{formatTimestamp(item.enrolled_at)}</td>
+                      <td>
+                        {formatTimestamp(item.usable_after)}
+                        {policy !== undefined &&
+                        known &&
+                        !refused &&
+                        !notYetUsable &&
+                        usableAfterMs <= now ? (
+                          <div className="hint">Usable now</div>
+                        ) : null}
+                      </td>
+                      <td>{item.revoked_at ? formatTimestamp(item.revoked_at) : "Not revoked"}</td>
+                      {canRevoke ? (
+                        <td>
+                          {item.status === "active" ? (
+                            <button
+                              type="button"
+                              className="button-secondary"
+                              data-testid={TEST_IDS.keysRevokeButton}
+                              aria-label={`Revoke key: ${keyLabel(item)}`}
+                              onClick={() => onRevoke?.(item.credential_id)}
+                              disabled={revokeBusyId !== null || error !== null}
+                            >
+                              {revokeBusyId === item.credential_id ? "Requesting revocation…" : "Revoke key"}
+                            </button>
+                          ) : (
+                            <span className="hint">—</span>
+                          )}
+                        </td>
+                      ) : null}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <KeyTechnicalDetails keys={items} />
+        </>
       )}
     </section>
   );

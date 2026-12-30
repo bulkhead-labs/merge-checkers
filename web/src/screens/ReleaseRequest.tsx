@@ -18,13 +18,13 @@ import {
   type StorageLike,
 } from "../auth/flows";
 import type { WebAuthnClient } from "../auth/webauthn";
-import { Details } from "../components/Details";
 import { FieldList } from "../components/FieldList";
 import { Link } from "../components/Link";
 import { LiveStatus } from "../components/LiveStatus";
 import { ProblemBanner } from "../components/ProblemBanner";
 import { SignPanel } from "../components/SignPanel";
 import { StatusBadge } from "../components/StatusBadge";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { screenTestId, TEST_IDS } from "../testids";
 import { checkContextFor } from "../lib/checkname";
 import { personName, viewerReasonText } from "../lib/prwords";
@@ -344,7 +344,7 @@ function LoadedReleaseRequest({
           />
         </section>
 
-        <Details summary="Technical details">
+        <TechnicalDetails>
           <FieldList
             fields={[
               {
@@ -378,7 +378,7 @@ function LoadedReleaseRequest({
               </table>
             </div>
           ) : null}
-        </Details>
+        </TechnicalDetails>
       </div>
 
       <SignPanel

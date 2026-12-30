@@ -31,11 +31,11 @@ people query are projections written in the same transaction.
   replica` (`ENABLE ALWAYS`). `event_heads` refuses delete/truncate and
   non-increasing seq the same way. `mc audit verify` walks the chain in a
   read-only `REPEATABLE READ` snapshot per org and compares the head.
-  The Audit screen shows server-verified event pages in plain words with the
+  The Activity log screen shows server-verified event pages in plain words with the
   raw JSON on demand, reports the whole log only for contiguous 1..head and
   otherwise a partial or gap indicator, and points at `mc audit verify` for
   full-log verification. A new event type needs a sentence in
-  `web/src/lib/auditwords.ts` (or `activity.ts` for Overview types) and a
+  `web/src/lib/auditwords.ts` (or `activity.ts` for Home types) and a
   realistic sample in `web/src/lib/testdata/auditEvents.json`; `make check`
   fails until both exist and the sample still decodes strictly into its Go
   struct.
