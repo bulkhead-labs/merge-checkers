@@ -516,28 +516,12 @@ func releaseViewer(ctx context.Context, tx pgx.Tx, p Principal, row queries.Deci
 	if err != nil {
 		return nil, ErrChainInvalid
 	}
-	rows, err := queries.New(tx).ListCredentialsByOrg(ctx, p.Org)
+	own, err := ownKeys(ctx, tx, p)
 	if err != nil {
-		return nil, fmt.Errorf("api: list credentials: %w", err)
+		return nil, err
 	}
 	keyRefusals := make([][]engine.Reason, 0, 1)
-	for _, cred := range rows {
-		if cred.PersonID != p.PersonID {
-			continue
-		}
-		state, err := facts.LoadCredentialState(ctx, tx, p.Org, cred.CredentialID)
-		if err != nil {
-			if errors.Is(err, facts.ErrNotFound) || errors.Is(err, facts.ErrInvalid) {
-				return nil, ErrChainInvalid
-			}
-			return nil, fmt.Errorf("api: load credential state: %w", err)
-		}
-		if err := checkCredentialProjection(p.Org, cred, state); err != nil {
-			return nil, ErrChainInvalid
-		}
-		if state.Revoked {
-			continue
-		}
+	for _, state := range own {
 		reasons, ok := signerRefusals(rc, action, engine.Signature{
 			Person:       state.Enrolled.PersonID,
 			GitHubID:     link.GitHubID,

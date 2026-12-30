@@ -70,6 +70,7 @@ type Service struct {
 	doctorAppID  int64
 	enroll       *enroll.Service
 	addKeys      *addKeyStore
+	denies       *denyStore
 }
 
 // NewService returns a Service reading pool.
@@ -93,6 +94,7 @@ func NewServiceWithOptions(pool *pgxpool.Pool, opts Options) *Service {
 		pool: pool, now: now, producer: opts.Producer, blobs: opts.Blobs,
 		doctorClient: opts.DoctorClient, doctorTokens: opts.DoctorTokens, doctorAppID: opts.DoctorAppID,
 		enroll: opts.Enroll, addKeys: newAddKeyStore(defaultMaxAddKeys),
+		denies: newDenyStore(),
 	}
 }
 

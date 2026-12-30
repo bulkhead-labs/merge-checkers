@@ -142,6 +142,23 @@ var operationScopes = map[string]Operation{
 		Implemented: true,
 		Permission:  authz.PermissionCodeRead,
 	},
+	"BeginDeny": {
+		ID:          "beginDeny",
+		Method:      http.MethodPost,
+		Path:        "/v1/prs/{owner}/{repo}/{number}/deny/begin",
+		Session:     true,
+		Implemented: true,
+		Permission:  authz.PermissionGateRead,
+	},
+	"FinishDeny": {
+		ID:             "finishDeny",
+		Method:         http.MethodPost,
+		Path:           "/v1/prs/{owner}/{repo}/{number}/deny/finish",
+		Session:        true,
+		FreshAssertion: true,
+		Implemented:    true,
+		Permission:     authz.PermissionNone,
+	},
 	"GetDecision": {
 		ID:          "getDecision",
 		Method:      http.MethodGet,

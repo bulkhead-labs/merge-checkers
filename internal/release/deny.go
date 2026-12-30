@@ -131,6 +131,10 @@ func LoadDenies(ctx context.Context, tx pgx.Tx, org, repo, head string, before i
 // for a release. The initiator rule does not apply, because a deny only stops a
 // change. A key revoked, or a person removed or taken off the list, later does
 // not undo a deny.
+//
+// Each key's history is loaded once for all of its denies. It holds an entry for
+// every deny the key signed, so loading it for each of them would let one person's
+// many denies make a commit too slow to judge for everyone.
 func VerifyDenies(ctx context.Context, tx pgx.Tx, org string, records []facts.DenyRecord, before int64) ([]engine.Deny, error) {
 	out := make([]engine.Deny, 0, len(records))
 	if len(records) == 0 {
@@ -140,12 +144,21 @@ func VerifyDenies(ctx context.Context, tx pgx.Tx, org string, records []facts.De
 	if err != nil {
 		return nil, fmt.Errorf("load gate.rp_configured: %w", err)
 	}
+	keys := map[string]facts.CredentialState{}
 	for _, rec := range records {
+		id := rec.Assertion.CredentialID
+		if _, ok := keys[id]; !ok {
+			state, err := facts.LoadCredentialState(ctx, tx, org, id)
+			if err != nil {
+				return nil, fmt.Errorf("deny.recorded seq %d: load credential state: %w", rec.Seq, err)
+			}
+			keys[id] = state
+		}
 		policies, err := facts.PoliciesSince(ctx, tx, org, rec.Seq, before)
 		if err != nil {
 			return nil, err
 		}
-		person, err := verifyDeny(ctx, tx, org, rp, rec, policies[0])
+		person, err := verifyDeny(ctx, tx, org, rp, rec, policies[0], keys[id])
 		if err != nil {
 			return nil, fmt.Errorf("deny.recorded seq %d: %w", rec.Seq, err)
 		}
@@ -158,7 +171,7 @@ func VerifyDenies(ctx context.Context, tx pgx.Tx, org string, records []facts.De
 	return out, nil
 }
 
-func verifyDeny(ctx context.Context, tx pgx.Tx, org string, rp facts.GateRPConfigured, rec facts.DenyRecord, inForce facts.PolicyAt) (string, error) {
+func verifyDeny(ctx context.Context, tx pgx.Tx, org string, rp facts.GateRPConfigured, rec facts.DenyRecord, inForce facts.PolicyAt, key facts.CredentialState) (string, error) {
 	action, rule := rec.Action, inForce.Policy.Release
 	if action.PolicyHash != inForce.Hash {
 		return "", errors.New("action policy was not in force when it was signed")
@@ -171,7 +184,7 @@ func verifyDeny(ctx context.Context, tx pgx.Tx, org string, rp facts.GateRPConfi
 	if err != nil {
 		return "", fmt.Errorf("action digest: %w", err)
 	}
-	sig, err := verifyAssertion(ctx, tx, org, rp, signedAssertion{
+	sig, err := verifyAssertionWith(ctx, tx, org, rp, key, signedAssertion{
 		assertion: rec.Assertion, purpose: facts.PurposeDeny, action: rec.ID,
 		nonce: action.Nonce, digest: digest, signedAt: rec.At, seq: rec.Seq,
 	})

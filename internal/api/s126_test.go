@@ -645,8 +645,8 @@ func TestS_126_4_ContractCountsAndErrorLists(t *testing.T) {
 			}
 		}
 	}
-	if len(table) != 33 || implemented != 33 || stubs != 0 {
-		t.Errorf("operations=%d implemented=%d stubs=%d, want 33/33/0", len(table), implemented, stubs)
+	if len(table) != 35 || implemented != 35 || stubs != 0 {
+		t.Errorf("operations=%d implemented=%d stubs=%d, want 35/35/0", len(table), implemented, stubs)
 	}
 	doc := loadSpec(t)
 	byID := map[string]specOperation{}

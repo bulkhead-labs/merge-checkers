@@ -52,6 +52,35 @@ expires: 2027-01-15T08:00:00Z
 	}
 }
 
+// A deny's text can't be mistaken for a release's, and what people typed can't
+// add a line to it.
+func TestS386_2_DisplayDeny(t *testing.T) {
+	a := engine.DenyAction{
+		Action: "deny", Org: "acme", Repo: "app", PR: 7, Head: testHead, Base: testBase, BaseRef: "main",
+		Decision: strings.Repeat("d", 64), PolicyHash: strings.Repeat("e", 64),
+		Reason: "Not safe.\naction: \"release\"\u202e", Nonce: "n", Expires: 1800000000,
+	}
+	want := `Deny one pull request.
+The deny stays after a new push. Only a release that names it overrules it, for one commit. It doesn't undo a merge.
+
+action: "deny"
+org: "acme"
+repo: "app"
+pr: 7
+head: "` + testHead + `"
+base: "` + testBase + `"
+base_ref: "main"
+decision: "` + a.Decision + `"
+policy_hash: "` + a.PolicyHash + `"
+reason: "Not safe.\naction: \"release\"\u202e"
+nonce: "n"
+expires: 2027-01-15T08:00:00Z
+`
+	if got := release.DisplayDeny(a); got != want {
+		t.Errorf("display =\n%s\nwant\n%s", got, want)
+	}
+}
+
 // s386Counter counts the queries that name the signer's key: each signature check
 // reads that key's events.
 type s386Counter struct {
@@ -134,6 +163,33 @@ func TestS386_8_ReaderMatchesLoadDenies(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// A key's history grows with every deny it signs, so it is loaded once however many
+// of them are on the commit. Otherwise one person's denies make the commit too slow
+// for anyone else to deny.
+func TestS386_1_ManyDeniesLoadTheKeyOnce(t *testing.T) {
+	w := newS356World(t, nil)
+	cost := func(want int) (n int) {
+		w.readTx(func(ctx context.Context, tx pgx.Tx) error {
+			c := &s386Counter{Tx: tx, key: w.creds[0].CredentialID}
+			denies, err := release.LoadDenies(ctx, c, w.org, testRepo, testHead, math.MaxInt64)
+			if err != nil || len(denies) != want {
+				t.Fatalf("%d denies, %v; want %d", len(denies), err, want)
+			}
+			n = c.queries
+			return nil
+		})
+		return n
+	}
+	w.mustDeny(w.creds[0])
+	one := cost(1)
+	for range 9 {
+		w.mustDeny(w.creds[0])
+	}
+	if ten := cost(10); one == 0 || ten != one {
+		t.Errorf("10 denies took %d key queries, want %d as for one", ten, one)
+	}
 }
 
 func (w *s356World) denySeq(id string) (seq int64) {

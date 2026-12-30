@@ -219,6 +219,10 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeProblem(w, http.StatusConflict, apigen.ProblemCodeInvalidState, addKeyRestartMessage)
 	case errors.Is(err, api.ErrKeyWaiting):
 		writeProblem(w, http.StatusConflict, apigen.ProblemCodeInvalidState, addKeyWaitingMessage)
+	case errors.Is(err, api.ErrDenyRestart):
+		writeProblem(w, http.StatusConflict, apigen.ProblemCodeInvalidState, denyRestartMessage)
+	case errors.Is(err, api.ErrDenyKeyWaiting):
+		writeProblem(w, http.StatusConflict, apigen.ProblemCodeInvalidState, denyKeyWaitingMessage)
 	case errors.Is(err, api.ErrInvalidState):
 		writeProblem(w, http.StatusConflict, apigen.ProblemCodeInvalidState, "resource state does not allow this operation")
 	case errors.Is(err, api.ErrConflict):

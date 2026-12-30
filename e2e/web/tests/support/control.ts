@@ -126,6 +126,8 @@ export interface PushPRBody {
   title: string;
   author?: string;
   existing_pr?: number;
+  /** What the gate's check must say before the answer; "failure" when left out. */
+  conclusion?: "success" | "failure";
 }
 
 export interface MergeResult {

@@ -94,6 +94,8 @@ func TestS_36_3_EveryOperationRequiresDeclaredCredential(t *testing.T) {
 		"BeginAddKey":            {http.MethodPost, "/v1/keys/add/begin", ""},
 		"ConfirmAddKey":          {http.MethodPost, "/v1/keys/add/confirm", ""},
 		"FinishAddKey":           {http.MethodPost, "/v1/keys/add/finish", ""},
+		"BeginDeny":              {http.MethodPost, "/v1/prs/acme/app/1/deny/begin", ""},
+		"FinishDeny":             {http.MethodPost, "/v1/prs/acme/app/1/deny/finish", ""},
 		"CreateReleaseRequest":   {http.MethodPost, "/v1/release-requests", ""},
 		"GetReleaseRequest":      {http.MethodGet, "/v1/release-requests/" + requestID, ""},
 		"ApproveReleaseRequest":  {http.MethodPost, "/v1/release-requests/" + requestID + "/approve", ""},

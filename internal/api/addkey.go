@@ -327,6 +327,15 @@ func recordKeyAddTx(ctx context.Context, tx pgx.Tx, p Principal, action enroll.K
 	if err != nil {
 		return fmt.Errorf("api: key.add digest: %w", err)
 	}
+	return recordOwnAssertion(ctx, tx, p, facts.PurposeEnroll, action.ProposalID, action.Nonce, digest, decoded, now)
+}
+
+// recordOwnAssertion verifies a signature over digest and records it as
+// credential.asserted for purpose and action. The key must be one of the caller's
+// own, past its waiting time, and must have verified the user. An error matching
+// keys.ErrCounterRegression must be committed by the caller; after any other the
+// caller must roll back.
+func recordOwnAssertion(ctx context.Context, tx pgx.Tx, p Principal, purpose, action, nonce string, digest [32]byte, decoded decodedReleaseAssertion, now time.Time) error {
 	rp, err := facts.LatestRP(ctx, tx, p.Org)
 	if err != nil {
 		return mapRPError(err)
@@ -335,9 +344,9 @@ func recordKeyAddTx(ctx context.Context, tx pgx.Tx, p Principal, action enroll.K
 		Org:          p.Org,
 		Actor:        actorApp,
 		CredentialID: decoded.CredentialID,
-		Nonce:        action.Nonce,
-		Purpose:      facts.PurposeEnroll,
-		Action:       action.ProposalID,
+		Nonce:        nonce,
+		Purpose:      purpose,
+		Action:       action,
 		Expect:       webauthn.Expect{RPID: rp.RPID, Origin: rp.Origin, Challenge: digest},
 		Assertion: webauthn.Assertion{
 			CredentialID:      decoded.CredentialIDBytes,
@@ -358,7 +367,7 @@ func recordKeyAddTx(ctx context.Context, tx pgx.Tx, p Principal, action enroll.K
 	case errors.Is(err, facts.ErrInvalid):
 		return ErrChainInvalid
 	case err != nil:
-		return fmt.Errorf("api: verify key.add assertion: %w", err)
+		return fmt.Errorf("api: verify %s assertion: %w", purpose, err)
 	}
 	if !rec.Result.UserVerified || rec.State.Enrolled.PersonID != p.PersonID {
 		return ErrForbidden

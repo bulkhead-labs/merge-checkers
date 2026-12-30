@@ -101,7 +101,7 @@ func TestS_231_1_FixedPermissionListAndRegistry(t *testing.T) {
 		"beginEnrollGitHubLink", "finishEnrollGitHubLink", "inspectEnrollInvite", "redeemEnrollInvite", "finishEnroll",
 		"getSession", "endSession",
 		"approveReleaseRequest", "approveProposal",
-		"confirmAddKey", "finishAddKey",
+		"confirmAddKey", "finishAddKey", "finishDeny",
 	}
 	var gotNone []string
 	for id, perm := range operationPermissions {
@@ -131,6 +131,7 @@ func TestS_231_1_FixedPermissionListAndRegistry(t *testing.T) {
 		"listProposals":        PermissionGateRead,
 		"getProposal":          PermissionGateRead,
 		"getProposalPolicy":    PermissionGateRead,
+		"beginDeny":            PermissionGateRead,
 		"createReleaseRequest": PermissionReleaseRequest,
 		"createProposal":       PermissionPolicyPropose,
 		"revokeKey":            PermissionPeoplePropose,

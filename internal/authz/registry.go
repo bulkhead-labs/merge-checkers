@@ -24,6 +24,7 @@ var operationPermissions = map[string]Permission{
 	"listProposals":     PermissionGateRead,
 	"getProposal":       PermissionGateRead,
 	"getProposalPolicy": PermissionGateRead,
+	"beginDeny":         PermissionGateRead, // writes nothing; the release list decides who may deny
 
 	// Current /v1 propose-start operations.
 	"createReleaseRequest": PermissionReleaseRequest,
@@ -50,6 +51,7 @@ var operationPermissions = map[string]Permission{
 	"endSession":            PermissionNone,
 	"approveReleaseRequest": PermissionNone,
 	"approveProposal":       PermissionNone,
+	"finishDeny":            PermissionNone,
 	"confirmAddKey":         PermissionNone,
 	"finishAddKey":          PermissionNone,
 

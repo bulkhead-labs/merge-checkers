@@ -136,6 +136,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/prs/{owner}/{repo}/{number}/deny/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start denying a PR with a key
+         * @description Session-only, for a person on the policy's release list with a key the
+         *     rules accept now, also when they worked on the PR. Returns the exact
+         *     action for the PR's latest commit and the options to sign it. Nothing
+         *     is recorded until finishDeny. No decision is needed: a PR can be denied
+         *     while its checks run, after they pass and after a release. The gate
+         *     doesn't know about merges, and a deny undoes none. The step runs out
+         *     after 5 minutes, and each call replaces the one that was open in this
+         *     session. Someone not on the list, or without a key the rules accept, is
+         *     403. 409 invalid_state means that the person's key is still in its
+         *     waiting time, that they already denied this PR and no release has
+         *     overruled that on its latest commit, that they signed 64 denies for this
+         *     commit that no release has overruled, or that the gate hasn't stored the
+         *     PR's base branch yet. Other people's denies never cause a 409.
+         */
+        post: operations["beginDeny"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/prs/{owner}/{repo}/{number}/deny/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deny a PR with a fresh WebAuthn assertion
+         * @description Session and fresh assertion only. The body is only the assertion over
+         *     the challenge from beginDeny; the action is never client-supplied. The
+         *     begun deny belongs to this session and this PR and is used up by the
+         *     first attempt, right or wrong. A valid one records one
+         *     `credential.asserted` and one `deny.recorded` in one transaction, and
+         *     the GitHub check follows a moment later. It covers every commit the PR
+         *     has had or gets, so a push since beginDeny doesn't matter. No open deny
+         *     (ran out, used, another session or PR, or a server restart) is 409
+         *     invalid_state: call beginDeny again. So is a deny that would now be a
+         *     repeat. A policy change since beginDeny is 409 conflict. A key that
+         *     isn't the person's own or that the rules don't accept, a bad signature
+         *     and a counter regression (which is recorded) are 403. If the answer is
+         *     lost, read getPR to see whether `deny_id` was recorded.
+         */
+        post: operations["finishDeny"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/decisions/{decision_id}": {
         parameters: {
             query?: never;
@@ -898,6 +962,53 @@ export interface components {
             /** @description Whether a counted release lists this deny. */
             overruled: boolean;
         };
+        /** @description Mirrors engine.DenyAction; exactly what a deny signs. */
+        DenyAction: {
+            /** @enum {string} */
+            action: "deny";
+            org: string;
+            repo: string;
+            /** Format: int64 */
+            pr: number;
+            head: string;
+            base: string;
+            base_ref: string;
+            /** @description The decision id for this commit, base and policy, whether or not the gate has opened it yet. */
+            decision: string;
+            policy_hash: string;
+            /** @description Untrusted text. */
+            reason: string;
+            nonce: string;
+            /** Format: int64 */
+            expires: number;
+        };
+        DenyBeginRequest: {
+            /**
+             * @description Why, in 1 to 500 characters on one line. Only spaces, and control,
+             *     bidirectional and invisible characters, are refused.
+             */
+            reason: string;
+        };
+        DenyBeginResponse: {
+            /** @description The id the deny will have once it is recorded. */
+            deny_id: string;
+            action: components["schemas"]["DenyAction"];
+            /** @description Plain text of the exact action being signed. */
+            display: string;
+            /** Format: date-time */
+            expires_at: string;
+            options: components["schemas"]["WebAuthnRequestOptions"];
+        };
+        DenyFinishResponse: {
+            deny_id: string;
+            /**
+             * Format: int64
+             * @description The sequence number of deny.recorded.
+             */
+            seq: number;
+            /** Format: date-time */
+            at: string;
+        };
         OverruledDeny: {
             deny_id: string;
             /** Format: int64 */
@@ -1424,7 +1535,7 @@ export interface components {
         KeyList: {
             items: components["schemas"]["CredentialSummary"][];
         };
-        /** @description A fresh WebAuthn assertion approving a stored release request or proposal, or confirming a new key. */
+        /** @description A fresh WebAuthn assertion approving a stored release request or proposal, confirming a new key or denying a PR. */
         AssertionApprovalRequest: {
             assertion: components["schemas"]["WebAuthnAssertion"];
         };
@@ -2065,6 +2176,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExplainHold"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    beginDeny: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key (1..128 bytes), validated but not replayed; each call replaces the previous step. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                owner: string;
+                repo: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DenyBeginRequest"];
+            };
+        };
+        responses: {
+            /** @description The action to sign and the WebAuthn request options. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DenyBeginResponse"];
+                };
+            };
+            /** @description A problem+json error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    finishDeny: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key (1..128 bytes), validated but not replayed; a begun deny works once. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                owner: string;
+                repo: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssertionApprovalRequest"];
+            };
+        };
+        responses: {
+            /** @description The recorded deny. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DenyFinishResponse"];
                 };
             };
             /** @description A problem+json error response. */

@@ -95,6 +95,10 @@ Every action should be tied to a known person or token with one named permission
   does, and `confirmAddKey`/`finishAddKey` need no permission because they only
   act on the session's own person after a signature from its own key. They check
   the session again after taking the org lock. No permission or role changed.
+  Denying a PR is session-only too: `beginDeny` needs `gate.read`, and
+  `finishDeny` needs no permission because the signature decides. Both ask for a
+  person on the release list with a key the release rules accept. No role lets
+  anyone deny, and a token can't.
   Auth rejects both cookie and bearer `400 invalid_parameter` (also malformed
   or duplicate cookies), ignores session cookies on public operations, and
   enforces `http.CrossOriginProtection` plus an exact Origin equal to the

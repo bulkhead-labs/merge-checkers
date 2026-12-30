@@ -42,6 +42,8 @@ func TestS_47_2_UnbackedOperationsDeclareNotImplemented(t *testing.T) {
 		"revokeKey":              true,
 		"beginAddKey":            true,
 		"confirmAddKey":          true,
+		"beginDeny":              true,
+		"finishDeny":             true,
 		"finishAddKey":           true,
 		"createReleaseRequest":   true,
 		"getReleaseRequest":      true,
@@ -53,8 +55,8 @@ func TestS_47_2_UnbackedOperationsDeclareNotImplemented(t *testing.T) {
 		"approveProposal":        true,
 	}
 	ops := specOperations(t)
-	if len(ops) != 33 {
-		t.Fatalf("spec has %d operations, want 33", len(ops))
+	if len(ops) != 35 {
+		t.Fatalf("spec has %d operations, want 35", len(ops))
 	}
 	for id, info := range ops {
 		raw, ok := info.Op["x-mc-error-codes"]

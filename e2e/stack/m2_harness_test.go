@@ -1187,6 +1187,7 @@ func (c *m2Controller) handlePRs(w http.ResponseWriter, r *http.Request) {
 		Title      string            `json:"title"`
 		Author     string            `json:"author"`
 		ExistingPR int               `json:"existing_pr"`
+		Conclusion string            `json:"conclusion"`
 	}
 	if err := decodeControlJSON(w, r, &req); err != nil {
 		c.writeErr(w, http.StatusBadRequest, err)
@@ -1194,6 +1195,13 @@ func (c *m2Controller) handlePRs(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Branch == "" || req.Title == "" || len(req.Files) == 0 {
 		c.writeErr(w, http.StatusBadRequest, fmt.Errorf("branch, title and files are required"))
+		return
+	}
+	if req.Conclusion == "" {
+		req.Conclusion = "failure"
+	}
+	if req.Conclusion != "failure" && req.Conclusion != "success" {
+		c.writeErr(w, http.StatusBadRequest, fmt.Errorf("conclusion must be success or failure"))
 		return
 	}
 	if req.Author == "" {
@@ -1260,7 +1268,7 @@ func (c *m2Controller) handlePRs(w http.ResponseWriter, r *http.Request) {
 		c.writeErr(w, http.StatusGatewayTimeout, err)
 		return
 	}
-	if err := c.fx.waitCheckRunCtx(ctx, head, decisionID, "failure", 30*time.Second); err != nil {
+	if err := c.fx.waitCheckRunCtx(ctx, head, decisionID, req.Conclusion, 30*time.Second); err != nil {
 		c.writeErr(w, http.StatusGatewayTimeout, err)
 		return
 	}

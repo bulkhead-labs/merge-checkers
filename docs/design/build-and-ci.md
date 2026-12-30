@@ -108,7 +108,7 @@ classified, and every spec passed by a runner is in the matrix.
 | `s357_lost_code` (S-357-1), `s357_lost_invite` (S-357-4) | runs | out | out | runs | setup/invite flows enroll through the CDP virtual authenticator (`newHuman`) |
 | `s364_dialog` (S-364-6) | runs | runs | runs | runs | mocked API; the key prompt is a stand-in that only counts and waits, so nothing is signed |
 | `s386_denied` (S-386-9) | runs | out | out | runs | mocked API and no key prompt; the dialog's focus rules are already checked in every browser by `s364_dialog` |
-| all other S-60/S-125/S-195/S-201/S-258/S-259/S-260/S-276/S-277/S-304/S-305/S-307/S-363/S-364 specs | runs | out | out | runs | passkey sign-in, approval or release through the CDP virtual authenticator |
+| all other S-60/S-125/S-195/S-201/S-258/S-259/S-260/S-276/S-277/S-304/S-305/S-307/S-363/S-364 specs, and `s386_deny` (S-386-11) | runs | out | out | runs | passkey sign-in, approval or release through the CDP virtual authenticator |
 
 Firefox and WebKit have no CDP virtual authenticator and no other stdlib-free
 WebAuthn fake is allowed, so their lists hold only the passkey-free specs; the
