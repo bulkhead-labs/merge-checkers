@@ -50,13 +50,17 @@ type s256Env struct {
 type s256Opts struct {
 	alice  keyWorldOpts
 	policy func(p *engine.Policy, alice, bob string)
+	limit  time.Duration // for the whole test, default 30 seconds
 }
 
 // newS256Env seeds alice (GitHub id 42) and bob (43), both approvers, with real
 // keys and sessions, and services on one fixed clock with a real blob store.
 func newS256Env(t *testing.T, opts s256Opts) *s256Env {
 	t.Helper()
-	_, admin, app, ctx := testDB(t)
+	if opts.limit == 0 {
+		opts.limit = 30 * time.Second
+	}
+	_, admin, app, ctx := testDBWithin(t, opts.limit)
 	e := &s256Env{t: t, ctx: ctx, admin: admin, app: app, clock: newTestClock(testBaseTime)}
 	opts.alice.GitHubLogin, opts.alice.CounterStep = "alice", 1
 	opts.alice.GitHubID = s256Alice

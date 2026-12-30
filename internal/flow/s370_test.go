@@ -21,10 +21,13 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/blob/pgblob"
 	"github.com/bulkhead-labs/merge-checkers/internal/checks"
 	"github.com/bulkhead-labs/merge-checkers/internal/checks/firstcheck"
+	"github.com/bulkhead-labs/merge-checkers/internal/checks/modelcheck"
+	"github.com/bulkhead-labs/merge-checkers/internal/checks/pathrule"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/llmcheck"
 	"github.com/bulkhead-labs/merge-checkers/internal/mcp"
+	"github.com/bulkhead-labs/merge-checkers/internal/models"
 )
 
 // s370Reader reads through a service built from nothing but the database, as a
@@ -90,7 +93,7 @@ func TestS_370_1_RuleHoldsAIPassesSummaryServed(t *testing.T) {
 	const text = "CI now runs on every push. It does not change permissions."
 	mf := newModelFlow(t, `{"v":1,"default":{"verdict":"pass","summary":"`+text+`"}}`, nil, nil)
 	pr, head, _ := createWorkflowPR(t, mf.e, "workflow edit")
-	id, evs := waitDecisionForHead(t, mf.e, head)
+	id, evs := waitChecksForHead(t, mf.e, head, pathrule.CheckName, firstcheck.CheckID)
 	if got := decisionRecordedFor(evs, id).Payload; got["outcome"] != "held" || got["passes"] != false {
 		t.Errorf("decision = %v, want held", got)
 	}
@@ -160,7 +163,20 @@ func TestS_370_2_SummaryNeverChangesTheDecision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mf := newModelFlow(t, string(script), nil, nil)
+	// The AI check answers last. A deny is recorded as soon as it comes, and the
+	// record says whether the rule had answered by then.
+	ruleDone := make(chan struct{})
+	mf := newModelFlow(t, string(script), nil, func(o *modelcheck.Options) {
+		keys := o.KeySource
+		o.KeySource = models.KeySourceFunc(func(name, baseURL string) (models.Secret, error) {
+			select {
+			case <-ruleDone:
+				return keys.Key(name, baseURL)
+			case <-t.Context().Done():
+				return models.Secret{}, t.Context().Err()
+			}
+		})
+	})
 	mf.e.appendPolicy(modelPolicy(mf.base, func(p *engine.Policy) { p.Checks[1].LLM.RateLimit.Runs = 100 }))
 	r := newS370Reader(t, mf.e)
 	wantConclusion := map[string]string{"pass": "success", "deny": "failure"}
@@ -168,6 +184,15 @@ func TestS_370_2_SummaryNeverChangesTheDecision(t *testing.T) {
 		var plain s370Result
 		for s, summary := range summaries {
 			pr, head, _ := mf.e.createPR(map[string]any{"docs/a.md": name(v, s) + "\n"}, "same title")
+			mf.e.waitEvents("the rule's verdict", func(evs []eventRow) bool {
+				op := decisionOpenedForHead(evs, head)
+				return op != nil && verdictForCheck(evs, op.Subject, pathrule.CheckName) != ""
+			})
+			select {
+			case ruleDone <- struct{}{}:
+			case <-time.After(20 * time.Second):
+				t.Fatal("the AI check never asked for its key")
+			}
 			id, evs := waitDecisionForHead(t, mf.e, head)
 			if got := verdictForCheck(evs, id, firstcheck.CheckID); got != verdict {
 				t.Fatalf("%s %q: AI verdict = %q", verdict, summary, got)
