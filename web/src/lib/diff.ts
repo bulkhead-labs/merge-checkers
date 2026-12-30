@@ -469,6 +469,46 @@ export function visibleDiffLimit(
   return Math.min(limit, totalLines);
 }
 
+/** What a reader of this diff has to know about it, in words; null when it's fine. */
+export interface DiffNotices {
+  /** How many lines are on the page. */
+  shown: number;
+  unnumbered: string | null;
+  hidden: string | null;
+  short: string | null;
+}
+
+export function diffNotices(
+  diff: ParsedDiff,
+  markedLineIndexes: number[],
+  findingCount: number,
+  showAll: boolean,
+): DiffNotices {
+  const total = diff.lines.length;
+  const shown = visibleDiffLimit(total, markedLineIndexes, showAll);
+  const hidden = diffHiddenLineCount(diff);
+  // Never claims marks on lines that aren't on the page.
+  const rest = diff.lines.slice(shown).filter((line) => line.hidden).length;
+  return {
+    shown,
+    unnumbered: diff.ok
+      ? null
+      : `Line numbers aren't available for this diff.${
+          findingCount > 0 ? " Findings can't be marked on it." : ""
+        }`,
+    hidden:
+      hidden === 0
+        ? null
+        : `${hidden === 1 ? "1 line has" : `${hidden} lines have`} hidden or direction-changing characters and ${
+            hidden === 1 ? "is" : "are"
+          } marked.${rest > 0 ? ` ${rest} of them ${rest === 1 ? "is" : "are"} past the lines shown.` : ""}`,
+    short:
+      shown < total
+        ? `Showing ${shown.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} lines`
+        : null,
+  };
+}
+
 export function diffHiddenLineCount(diff: ParsedDiff): number {
   return diff.lines.filter((line) => line.hidden).length;
 }

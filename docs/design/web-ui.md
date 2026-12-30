@@ -2,7 +2,7 @@
 
 ## Goal
 
-A person can see why a PR is held and sign for it in the browser, and hostile text from a PR must never become markup or a link.
+A person can see why a PR is held and sign for it in the browser without leaving the page they are reading, and hostile text from a PR must never become markup or a link.
 
 ## How it works today
 
@@ -92,7 +92,9 @@ Hand-written components with no new dependencies live in
 released adds a key icon), Card, PageHeader, Callout, EmptyState, Skeleton,
 Stepper (completed steps announced to screen readers), CopyField (copy
 success/failure announced and reset on value change), `<dialog>` Dialog (one
-close notification on Escape or parent close), Details and TechnicalDetails
+close notification on Escape or parent close; the focus goes to its title, so a
+key still held down presses nothing, and back when it closes or goes away),
+KeyConfirmation (below), Details and TechnicalDetails
 (the shared "Technical details" section, below). Sign-in and Enroll
 are restyled; other screens pick up the tokens and type through their existing
 class names, and exact signed-action row headers stay lower-case with no text
@@ -217,7 +219,9 @@ organization have a section called "Technical details"
 (`components/TechnicalDetails.tsx`) for hashes, ids and raw fields. It always
 starts closed and its summary never changes, so nothing outside it says that
 something inside needs attention. On the signing pages the exact signed fields,
-the signed text, the digest and the warnings are outside it. On PR detail it
+the signed text, the digest and the warnings are outside it. The key
+confirmation has its own closed section, "Exactly what your key signs"; its
+warnings are always outside it. On PR detail Technical details
 also holds things that are shown nowhere else: the recorded error and raw output
 of each check run, and a note on output that may be from another decision.
 Activity log has no such section: event numbers are in view and each row has its
@@ -429,8 +433,39 @@ claim too.
   authors_unknown) or unknown. "A person with a key can release it." shows only
   when `explainHold` answered for this decision; otherwise the panel and the
   summary say "Couldn't check who can release it. Use Refresh."
-- The hint never locks signing; the server decides. Someone who can't sign can
-  still open a request for someone else, except when the authors are unknown.
+- The hint never locks signing; the server decides. Review and release opens the
+  key confirmation on this page. Someone who can't sign can still open a request
+  for someone else, except when the authors are unknown; they get its own page,
+  to share.
+- After the reader signed, `data-state` is `recorded`, with what the gate
+  answered, for example "Approval recorded — waiting for 1 more people."; after
+  they closed the confirmation while the signature was on its way it is `sent`:
+  "Your signature was sent. Waiting for the gate's answer."
+- When the key confirmation closes, or a late answer to a signature arrives, the
+  panel says that newer thing in a line of its own, and the page is read again.
+  The state that the page would show by itself decides when a line goes:
+  - At once, also when the page read it before the line: a new decision, the
+    release, or the reader's signature (that one doesn't replace a line that says
+    enough people signed).
+  - The reader has signed, enough people have, or the pull request changed
+    (`recorded` or `stale`): the line takes the place of the page's state and its
+    button. Any later read of the page ends it. A page that already says that
+    nobody can sign this decision now, for example because there is a newer
+    commit, base or policy, is never covered by such a line.
+  - The result isn't known ("We couldn't confirm that your signature arrived."),
+    signing failed, or the request expired or would sign something else: the line
+    stands below the page's state. It stays through live updates, and goes with a
+    Refresh or when the reader starts again. A failed start doesn't remove the
+    line about a result that isn't known.
+  - `sent` goes only with the gate's answer, or with what ends every line at once.
+  - A read that fails, or that can't say who may sign the same decision (`unknown`),
+    ends no line. The gate gives no hint while it records a release.
+- After a failed signature, or when the page's last reread failed as the
+  confirmation closed, the panel doesn't repeat an older "You can release it.". It
+  says "Couldn't check who can release it. Use Refresh." until the page is read
+  again.
+- A failed event log ("Don't release anything until an admin has looked at it.")
+  shows here too, also after the confirmation has closed.
 - A released PR says who released it by login, using the summary only when it
   is for the decision shown and describes a release, or "Released with a key." It adds "GitHub hasn't
   been updated yet." until the check run is settled as a success.
@@ -461,6 +496,51 @@ claim too.
 - Lines with hidden or direction-changing characters are counted and marked,
   including a carriage return inside a line and blank fillers.
 
+**Key confirmation** (`KeyConfirmation`, `key-confirmation`; for a release
+`ReleaseConfirmation`)
+
+- A dialog over the pull request. It opens once the release request exists, and
+  only when that request is for the decision and commit on the page.
+- It says what will happen: "You're letting acme/app #7 merge into main.", or
+  "You're agreeing to let …" when more people must sign after this one. The
+  sentence, the commit and the exact text come from what is signed, never from
+  the page. The title in the heading comes from the page and isn't signed.
+- Below that: the commit it covers, who has signed when more than one person is
+  needed, and the login it is recorded as.
+- What the page says is missing, cut off, hidden or not as expected in the title,
+  the description, the findings of checks that didn't pass, the diff or its
+  commits is repeated here, and so is the line that the pull request changed while
+  it was read. Both take these lines from `pageWarnings` in `lib/prcontent.ts`.
+  The dialog has the ones from when it opened and any the page adds while it is
+  open.
+- "Don't release anything until an admin has looked at it." shows when live
+  updates or a reread report a failed event log. A failed reread, or closing and
+  opening the dialog, doesn't clear it: only a good answer from what reported it
+  does, or a Refresh in which every read of the page works.
+- "Exactly what your key signs" has the signed fields, text and digest. It
+  starts closed.
+- The key button and any error stay in view while the rest scrolls. The button
+  asks for a fresh assertion over the same digest as the request's own page.
+- The key button goes away, with the reason beside it, when the pull request has
+  a new decision, or the request ran out, was released, was replaced, would sign
+  something else, or already has the reader's signature. A release comes before
+  running out. The page or the request can show the release, the new decision and
+  the signature first; either is enough. While only the page shows the signature,
+  the count of people who have signed is left out. What was being signed
+  stays on screen; it is never swapped for something newer.
+- It also goes away while the result of a signature isn't known: after a lost
+  answer, until a read of the request succeeds.
+- "Nothing was signed" and "Nothing was released" are about one attempt. They go
+  once a later read shows a release, a new decision, that the request ran out, or
+  the reader's signature.
+- When live updates are off or a reread failed it says that it may not notice a
+  change, and that the gate checks again.
+- After the gate has answered with a failure the button says "Checking the latest
+  state…" until the reads that follow are done.
+- It can always be closed. Closing during the key prompt ends the prompt and
+  sends nothing. A signature already sent can't be taken back, so the panel says
+  that it was sent, and then the answer as described under Release panel.
+
 **Signing pages** (Release confirmation and Approve a change)
 
 - Both use one layout: what is being approved first, then `SignPanel`. From
@@ -478,14 +558,19 @@ claim too.
 - Each request, proposal and PR has its own page state: moving to another one,
   with Back or Forward too, starts clean. An answer that arrives after the
   reader has left changes nothing and opens no page, except that a 401 still
-  asks for sign-in.
+  asks for sign-in. The same goes for a closed key confirmation, except that the
+  panel still says what became of a signature that was already sent, unless the page
+  already shows as much or, for one that was recorded, that nobody can sign that
+  decision any more. That answer
+  never closes a newer confirmation.
 
 **Release confirmation** (`/release-requests/{request_id}`)
 
 - The main column links to the PR and shows the exact signed fields with
   Created and Expires.
-- States: open, released ("Release complete:"), expired ("This request expired.
-  Nothing was released." with a link back to the PR) and superseded. Expiry
+- States: open, released ("Release complete:"), expired ("This request expired
+  before enough people signed it." with a link back to the PR; it doesn't say that
+  nothing was released, because a newer request may have done it) and superseded. Expiry
   sends no event, so the page refetches just after `expires_at`.
 - Leaving while the key prompt is open closes the prompt and sends nothing, also
   when the key is touched just then. A signature already sent can't be taken
@@ -999,7 +1084,8 @@ returns)
   handling and no direct revocation path), the pull request lists and PR detail (release start only for releasable
   current decisions)
   render all untrusted strings as text only; release confirmation shows the
-  exact signed action fields, digest, display text, quorum and approvals, posts
+  exact signed action fields, digest, display text, quorum and approvals (on the
+  pull request page the key confirmation does, for the same request), posts
   only the fresh assertion over the digest, updates quorum/released state and
   reloads on 409 with 403/401 handling, supporting two-person quorum across
   sessions; proposal approval shows the exact signed action fields for all four
@@ -1087,17 +1173,24 @@ hook, `lib/useEvents.ts`, over the existing event stream.
   Until that commit's diff and findings are on the page it says "The decision
   shown is for commit abc1234." instead.
 
-Signing pages have a refresh gate, which is security-critical:
+The signing pages and the pull request page have a refresh gate, which is
+security-critical:
 
 - It locks before the key prompt until the answer is applied, and while an
   invite is being created or on screen.
-- While it is locked, no refetch starts and request or proposal answers already in
-  flight are dropped, those of an explicit Refresh too. One refetch runs when it unlocks, or
+- While it is locked, no refetch starts and request, proposal or pull request
+  answers already in flight are dropped, those of an explicit Refresh too. One refetch runs when it unlocks, or
   when the invite is dismissed.
 - The page never swaps what is being signed. A refetch, or the reload after a
   failed signature, applies only when `digest`, `display` and `action` are
   identical. Otherwise the old view stays, Sign is disabled and the page says
-  "This request changed. Reload the page before signing."
+  "This request changed. Reload the page before signing." (in the key
+  confirmation: "What your key would sign has changed. Close this and start
+  again.").
+- A click signs only when the request drawn on screen signs the same as the
+  newest answer. An answer that has arrived but isn't drawn yet is not signed.
+- In the key confirmation a click also checks the newest answer about the pull
+  request, so a new decision blocks it at once.
 
 What a failed signature says:
 
@@ -1107,12 +1200,23 @@ What a failed signature says:
 | Other key error | "Nothing was signed." and the reason |
 | 403 on a release | "Nothing was released. You're not allowed to release this." and the viewer reason, when the PR's latest decision is the one being signed |
 | 409, replay or changed state | What the server said, then a reload |
-| No answer or 5xx after the prompt | "We couldn't confirm that your signature arrived.", then a reload; it never retries by itself |
+| No answer, an unreadable one or 5xx after the prompt | "We couldn't confirm that your signature arrived.", then a reload; it never retries by itself |
+
+After the last one, neither signing page nor the key confirmation lets the reader
+sign again until a read of the request or proposal succeeds, because the signature
+may have counted.
 
 After a reload the message adds "The latest state is shown." only if the reload
 worked, and "We couldn't load the latest state. Use Refresh before you try
-again." if it didn't. If the reload found something else to sign, the message
-adds neither, because the page says the request changed.
+again." if it didn't. A later read corrects both: a good one changes the second to
+the first, and a failed one removes the first. If a read found something else to
+sign, the message adds neither, because the page says the request changed. "Nothing
+was signed" goes when a later read shows the reader's signature, or that the request
+or proposal is no longer open.
+
+The key confirmation shows the state it read itself, so it adds nothing when the
+newest read worked, and "We couldn't load the latest state. Close this and use Refresh
+before you try again." when it didn't.
 
 When a page can't load:
 

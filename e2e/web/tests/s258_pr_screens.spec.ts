@@ -8,6 +8,7 @@ import {
   enrollKey,
   expectNavInView,
   newHuman,
+  openReleasePage,
   preflightUI,
   signIn,
 } from "./support/ui";
@@ -201,9 +202,7 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
         await domBefore(page, '[data-testid="release-panel"]', '[data-testid="pr-held-reasons"]'),
       ).toBe(true);
 
-      await start.click();
-      await expect(page.getByTestId("release-request")).toBeVisible({ timeout: 15_000 });
-      const releasePath = new URL(page.url()).pathname;
+      const releasePath = await openReleasePage(page);
       const approve = page.getByTestId("release-approve-button");
       await expect(approve).toBeVisible();
       await expect(approve).toBeInViewport();
@@ -484,8 +483,7 @@ test("S-258-2 S-258-3 S-258-7 S-258-8 S-258-9 S-258-11 PR screens, diff, signing
       const start = page.getByTestId("release-start-button");
       await expect(start).toBeVisible();
       await expect(start).toBeInViewport();
-      await start.click();
-      await expect(page.getByTestId("release-request")).toBeVisible({ timeout: 15_000 });
+      await openReleasePage(page);
       await expectScreenFits(page, {
         screen: "release request",
         loaded: page.getByTestId("release-approve-button"),

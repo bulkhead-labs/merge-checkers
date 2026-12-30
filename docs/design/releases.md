@@ -7,7 +7,12 @@ A held PR should be released for one exact commit by the people the policy names
 ## How it works today
 
 - **What a release signs:** `sha256(JCS({action, org, repo, pr, head, base,
-  decision, policy_hash, nonce, expires}))`. The release screen puts the exact
+  base_ref, decision, policy_hash, nonce, expires}))`. A person signs it in the
+  key confirmation on the pull request page, or on the request's own page, the
+  link to share; both use the same request and sign the same digest. The
+  confirmation says in a sentence what will happen and keeps the exact fields,
+  text and digest one click away
+  ([web UI](web-ui.md#screens)). The request's own page puts the exact
   signed action fields and Created/Expires in the main column, and a signing
   panel beside them (sticky when the window is wide
   and high enough, below the fields on narrow ones)
@@ -15,12 +20,13 @@ A held PR should be released for one exact commit by the people the policy names
   in closed Technical details), the exact signed text, the digest, callouts
   and the Sign button; the sign counter is checked (0 means the authenticator
   keeps none). Request states are open, released, expired ("This request
-  expired. Nothing was released." with a link back to the pull request) and
+  expired before enough people signed it." with a link back to the pull request) and
   superseded; expiry refetches just after `expires_at`. A 403 adds the fresh
   `explainHold` viewer hint when its `decision_id` matches, a cancelled or
-  timed-out prompt says nothing was signed, and a network failure or 5xx after
-  the key prompt says the signature could not be confirmed and reloads without
-  retrying. Live updates lock while a signing answer is applied, discard
+  timed-out prompt says nothing was signed, and a network failure, a 5xx or an
+  unreadable answer after the key prompt says the signature could not be
+  confirmed and reloads without retrying; nobody can sign again there until a read
+  of the request succeeds. Live updates lock while a signing answer is applied, discard
   in-flight answers, never swap what is being signed, and show "This request
   changed. Reload the page before signing." when the digest, display or action
   changes.

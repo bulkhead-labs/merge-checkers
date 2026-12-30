@@ -8,6 +8,7 @@ import {
   type ReleaseRequest,
   type WebAuthnAssertion,
   type WebAuthnAttestation,
+  ApiError,
 } from "../api/client";
 import { decodeBase64Url } from "../lib/base64url";
 import {
@@ -1691,6 +1692,9 @@ describe("S-258-5 signing failure copy and signing page loads", () => {
       new FlowError("gateway", 503, "internal"),
       new FlowError("network request failed: failed to fetch", 0, undefined),
       new Error("network down"),
+      // The gate said yes, but the answer was cut off: the signature counted.
+      new ApiError(200, "invalid JSON response"),
+      new ApiError(200, "unexpected content type (none)"),
     ]) {
       const failure = signingFailure(err);
       expect(failure.kind).toBe("unconfirmed");

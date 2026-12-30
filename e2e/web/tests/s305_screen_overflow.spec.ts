@@ -16,6 +16,7 @@ import {
   approveProposal,
   approveReleaseSuccess,
   newHuman,
+  openReleaseDialog,
   openTechnicalDetails,
   preflightUI,
   startRelease,
@@ -146,6 +147,7 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
     let openReleasePath = "";
     let pr1: PRInfo;
     let pr2: PRInfo;
+    let pr3: PRInfo;
 
     await test.step("prepare signed-in screens with live data", async () => {
       await setUpGate(alice, "alice");
@@ -219,6 +221,13 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
         branch: "s305-second",
         files: { ".github/workflows/ci.yml": WORKFLOW("s305-two") },
         title: "Second held workflow change",
+        author: "carol",
+      });
+
+      pr3 = await pushPR({
+        branch: "s305-third",
+        files: { ".github/workflows/ci.yml": WORKFLOW("s305-three") },
+        title: `${LONG_TITLE}\u202e`,
         author: "carol",
       });
 
@@ -555,6 +564,32 @@ test("S-305-1 S-305-2 S-305-3 S-305-4 the shared screen-fit check catches cut-of
           timeout: 15_000,
         });
         await fits("open release request", page.getByTestId("release-approve-button"));
+
+        // The key confirmation over a pull request with a long title: as it
+        // opens, with the exact text open, then with an error as well.
+        await page.goto(appOrigin() + `/prs/local/app/${pr3.pr}`, {
+          waitUntil: "domcontentloaded",
+        });
+        await openReleaseDialog(page);
+        const keyButton = page.getByTestId("key-confirmation-confirm");
+        const dialogFits = async (state: string) => {
+          await fits(`release confirmation, ${state}`, page.getByTestId("key-confirmation"));
+          await expect(keyButton).toBeInViewport({ ratio: 1 });
+        };
+        await dialogFits("as it opens");
+        await page.getByTestId("key-confirmation-signs").locator("summary").click();
+        await expect(page.getByTestId("key-confirmation-text")).toBeVisible();
+        await dialogFits("exact text open");
+        await page.route("**/v1/release-requests/*/approve", (route) => route.abort());
+        await keyButton.click();
+        await expect(page.getByTestId("key-confirmation")).toContainText(
+          "We couldn't confirm that your signature arrived.",
+          { timeout: 15_000 },
+        );
+        await dialogFits("lost answer");
+        await page.unrouteAll({ behavior: "wait" });
+        await page.keyboard.press("Escape");
+        await expect(page.getByTestId("key-confirmation")).toHaveCount(0);
 
         // Pull request page, released.
         await page.goto(appOrigin() + `/prs/local/app/${pr1.pr}`, {

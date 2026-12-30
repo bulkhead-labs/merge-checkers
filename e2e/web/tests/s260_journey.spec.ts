@@ -2,7 +2,15 @@ import { expect as baseExpect, test } from "playwright/test";
 import type { Page } from "playwright";
 import path from "node:path";
 
-import { newHuman, preflightUI, appOrigin, enrollKey, signIn } from "./support/ui";
+import {
+  appOrigin,
+  enrollKey,
+  newHuman,
+  openReleaseDialog,
+  preflightUI,
+  signIn,
+  signReleaseDialog,
+} from "./support/ui";
 import { addPerson, openPeople, personRow, signChange } from "./support/people";
 import { restartPlay, waitPlayField, waitPlayStage } from "./support/control";
 import { expectScreenFits } from "./support/overflow";
@@ -34,28 +42,18 @@ async function screenshot(page: Page, name: string): Promise<void> {
 }
 
 // startAndSignRelease drives the release clicks for one held PR on a human's
-// page: start the release, wait for the request and quorum, then approve it.
+// page: open the key confirmation, sign in it, and wait for the released panel.
 async function startAndSignRelease(page: Page): Promise<void> {
-  const start = page.getByTestId("release-start-button");
-  await expect(start).toBeVisible();
-  await start.click();
-  await expect(page.getByTestId("release-request")).toBeVisible();
-  expect(new URL(page.url()).pathname).toMatch(/^\/release-requests\/rrq_[0-9a-f]{32}$/);
-  await expect(page.getByTestId("release-quorum")).toContainText("not yet satisfied");
-  const releaseApprove = page.getByTestId("release-approve-button");
-  await expect(releaseApprove).toBeEnabled();
+  await openReleaseDialog(page);
+  await expect(page.getByTestId("key-confirmation-confirm")).toBeEnabled();
   await expectScreenFits(page, {
-    screen: "release request",
-    loaded: page.getByTestId("release-request"),
+    screen: "release confirmation",
+    loaded: page.getByTestId("key-confirmation"),
   });
   if (RELEASE_SHIFT_MS > 0) {
     await page.waitForTimeout(RELEASE_SHIFT_MS);
   }
-  await releaseApprove.click();
-  await expect(page.getByText("Release complete:")).toBeVisible();
-  await expect(page.getByTestId("release-quorum")).toContainText(
-    "1 / 1 people approved · satisfied",
-  );
+  await signReleaseDialog(page);
 }
 
 test("S-260-1 mc play follows the person through demo steps 1 to 12", async ({ browser }) => {

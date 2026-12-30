@@ -196,6 +196,23 @@ export class MiniElement extends MiniNode {
   focus(): void {
     // No focus model.
   }
+
+  get open(): boolean {
+    return this.hasAttribute("open");
+  }
+
+  /** Opens a <dialog>, without a top layer, focus or an inert page behind it. */
+  showModal(): void {
+    this.setAttribute("open", "");
+  }
+
+  /** Closes a <dialog>; like a browser, it tells the page a moment later. */
+  close(): void {
+    if (this.open) {
+      this.removeAttribute("open");
+      queueMicrotask(() => this.dispatchEvent(miniEvent("close", this)));
+    }
+  }
 }
 
 class MiniDocument extends MiniNode {
@@ -316,6 +333,13 @@ export function findAll(root: MiniNode, match: (element: MiniElement) => boolean
 /** Tags that sit inside a line of text; every other element starts a new line. */
 const INLINE_TAGS = new Set(["A", "ABBR", "B", "BUTTON", "CODE", "EM", "I", "LABEL", "SMALL", "SPAN", "STRONG", "TIME"]);
 
+/** A <bdi> between words is part of their line; on its own it is a title or a name. */
+function isInline(element: MiniElement): boolean {
+  return element.tagName === "BDI"
+    ? (element.parentNode?.childNodes ?? []).some((child) => child.nodeType === 3 && child.nodeValue?.trim())
+    : INLINE_TAGS.has(element.tagName);
+}
+
 /**
  * Text a person can see, one line per block. It leaves out the body of a
  * closed <details>, a closed <dialog> and hidden elements. Styles don't exist
@@ -340,7 +364,7 @@ export function visibleText(node: MiniNode, options: { buttons?: boolean } = {})
       .filter((child) => !closed || (child instanceof MiniElement && child.tagName === "SUMMARY"))
       .map(read)
       .join("");
-    return from instanceof MiniElement && !INLINE_TAGS.has(from.tagName) ? `\n${text}\n` : text;
+    return from instanceof MiniElement && !isInline(from) ? `\n${text}\n` : text;
   };
   return read(node)
     .split("\n")

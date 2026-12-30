@@ -16,8 +16,10 @@ import {
   enrollKey,
   newHuman,
   openHeldPR,
+  openReleaseDialog,
   preflightUI,
   signIn,
+  signReleaseDialog,
   startRelease,
 } from "./support/ui";
 import { expectScreenFits } from "./support/overflow";
@@ -100,12 +102,12 @@ test("S-60-1 release with key, new push holds again", async ({ browser }) => {
     assertMergeRefused(refused, pr2.pr);
 
     await openHeldPR(alice, pr2);
-    const req2 = await startRelease(alice, pr2, 1, 0);
-    expect(req2.request_id).not.toBe(req1.request_id);
-    await approveReleaseSuccess(alice, 1);
+    // This one is signed on the pull request page itself.
+    expect(await openReleaseDialog(alice.page)).not.toBe(req1.path);
+    await signReleaseDialog(alice.page);
     await expectScreenFits(alice.page, {
-      screen: "second signed release",
-      loaded: alice.page.getByTestId("release-request"),
+      screen: "pull request released in place",
+      loaded: alice.page.getByTestId("pr-detail"),
     });
     await waitCheck({
       head: pr2.head,

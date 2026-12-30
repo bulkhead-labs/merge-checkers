@@ -3,7 +3,7 @@ import type { Page, Route } from "playwright";
 
 import { createProposal, pushPR } from "./support/control";
 import { setUpGate } from "./support/people";
-import { appOrigin, newHuman } from "./support/ui";
+import { appOrigin, newHuman, openReleasePage } from "./support/ui";
 import { expectScreenFits } from "./support/overflow";
 
 test.setTimeout(170_000);
@@ -100,9 +100,7 @@ test("S-304-1 S-304-3 S-304-4 screen test ids appear only once a screen has load
       waitUntil: "domcontentloaded",
     });
     await expect(page.getByTestId("pr-detail")).toBeVisible({ timeout: 15_000 });
-    await page.getByTestId("release-start-button").click();
-    await expect(page.getByTestId("release-request")).toBeVisible({ timeout: 15_000 });
-    const releasePath = new URL(page.url()).pathname;
+    const releasePath = await openReleasePage(page);
     expect(releasePath).toMatch(/^\/release-requests\/rrq_[0-9a-f]{32}$/);
 
     await test.step("S-304-1 a first load shows only the loading id, then the screen id, and keeps it off on a 500", async () => {

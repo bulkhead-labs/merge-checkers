@@ -8,6 +8,9 @@ export interface DialogProps {
   children: ReactNode;
   actions?: ReactNode;
   className?: string;
+  testId?: string;
+  /** What gets the focus once the dialog has closed or is gone; asked at that moment. */
+  returnFocus?: () => HTMLElement | null;
 }
 
 /** A close event only notifies the parent when the dialog was open and not closed by the open prop. */
@@ -15,8 +18,20 @@ export function shouldNotifyDialogClose(open: boolean, closingFromEffect: boolea
   return open && !closingFromEffect;
 }
 
-export function Dialog({ open, title, onClose, children, actions, className }: DialogProps) {
+export function Dialog({
+  open,
+  title,
+  onClose,
+  children,
+  actions,
+  className,
+  testId,
+  returnFocus,
+}: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const returnFocusRef = useRef(returnFocus);
+  returnFocusRef.current = returnFocus;
   const openRef = useRef(open);
   const closingFromEffectRef = useRef(false);
   const titleId = useId();
@@ -24,21 +39,26 @@ export function Dialog({ open, title, onClose, children, actions, className }: D
 
   useEffect(() => {
     const dialog = ref.current;
-    if (!dialog) {
+    if (!dialog || !open) {
       return;
     }
-    if (open) {
-      if (!dialog.open) {
-        if (typeof dialog.showModal === "function") {
-          dialog.showModal();
-        } else {
-          dialog.setAttribute("open", "");
-        }
+    if (!dialog.open) {
+      if (typeof dialog.showModal === "function") {
+        dialog.showModal();
+      } else {
+        dialog.setAttribute("open", "");
       }
-    } else if (dialog.open) {
-      closingFromEffectRef.current = true;
-      dialog.close();
     }
+    // Not a button: a key still held down from opening must not press it.
+    titleRef.current?.focus();
+    // Also runs when the dialog is taken off the page while it is open.
+    return () => {
+      if (dialog.open) {
+        closingFromEffectRef.current = true;
+        dialog.close();
+      }
+      returnFocusRef.current?.()?.focus();
+    };
   }, [open]);
 
   const classes = ["dialog", className].filter(Boolean).join(" ");
@@ -46,6 +66,7 @@ export function Dialog({ open, title, onClose, children, actions, className }: D
     <dialog
       ref={ref}
       className={classes}
+      data-testid={testId}
       aria-labelledby={titleId}
       data-open={open ? "true" : "false"}
       onClose={() => {
@@ -63,7 +84,9 @@ export function Dialog({ open, title, onClose, children, actions, className }: D
       }}
     >
       <div className="dialog-header">
-        <h2 id={titleId}>{title}</h2>
+        <h2 id={titleId} ref={titleRef} tabIndex={-1}>
+          {title}
+        </h2>
       </div>
       <div className="dialog-body">{children}</div>
       {actions ? <div className="dialog-actions">{actions}</div> : null}

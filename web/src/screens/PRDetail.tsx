@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { ApiClient, DecisionRun, ExplainHold, PRContent, PRDetail } from "../api/client";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import type {
+  ApiClient,
+  DecisionRun,
+  ExplainHold,
+  PRContent,
+  PRDetail,
+  ReleaseRequest,
+  Session,
+} from "../api/client";
 import {
   errorMessage,
   FlowError,
@@ -9,25 +17,49 @@ import {
   loadPRDetail,
   loadPRDetailContent,
   releaseStartPath,
+  SIGNATURE_UNCONFIRMED,
   startReleaseRequest,
+  type StorageLike,
 } from "../auth/flows";
+import type { WebAuthnClient } from "../auth/webauthn";
 import { CheckContext } from "../components/CheckContext";
 import { CodeText } from "../components/CodeText";
 import { Details } from "../components/Details";
 import { DiffView } from "../components/DiffView";
-import { LiveStatus } from "../components/LiveStatus";
+import { LIVE_UNHEALTHY_MESSAGE, LiveStatus } from "../components/LiveStatus";
 import { FieldList } from "../components/FieldList";
 import { ProblemBanner } from "../components/ProblemBanner";
-import { ReleasePanel } from "../components/ReleasePanel";
+import { ReleaseConfirmation } from "../components/ReleaseConfirmation";
+import { ReleasePanel, type ReleaseSigned } from "../components/ReleasePanel";
 import { StatusBadge } from "../components/StatusBadge";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { TextBlock } from "../components/TextBlock";
-import { parseDiff, placeFindings, visibleDiffLimit } from "../lib/diff";
 import { LIVE_REQUEST_TIMEOUT_MS, useEvents } from "../lib/useEvents";
 import { usePeopleNames } from "../lib/usePeopleNames";
-import { contentIsComplete, matchContent, notLoadedNotice, type MatchedContent } from "../lib/prcontent";
-import { checkKindLabel, prBadgeStatus, prSummarySentence } from "../lib/prwords";
-import { textHasHiddenCharacters } from "../lib/text";
+import { useReleaseSigning, type RequestReadResult } from "../lib/useReleaseSigning";
+import {
+  contentIsComplete,
+  dialogWarnings,
+  matchContent,
+  pageFindings,
+  pageWarnings,
+  readPageDiff,
+  type MatchedContent,
+  type PageDiff,
+  type PageWarnings,
+} from "../lib/prcontent";
+import {
+  checkKindLabel,
+  prBadgeStatus,
+  prSummarySentence,
+  releasePanelState,
+} from "../lib/prwords";
+import {
+  isComplete,
+  releaseApprovalNotice,
+  releaseBlock,
+  requestMatchesPage,
+} from "../lib/releasewords";
 import { screenTestId, TEST_IDS } from "../testids";
 import { shortSha } from "./Holds";
 
@@ -64,24 +96,17 @@ export interface PRDetailScreenProps {
   releaseBusy?: boolean;
   releaseError?: string | null;
   releaseNotice?: string | null;
+  releaseSigned?: ReleaseSigned | null;
+  releasePanelRef?: Ref<HTMLElement>;
+  releaseButtonRef?: Ref<HTMLButtonElement>;
   /** The decision changed while the reader had the page open. */
   changed?: boolean;
+  /** Set by the page when it needs to know which diff lines are shown. */
+  showAll?: boolean;
+  onShowAll?: () => void;
   onStartRelease?: () => void;
   onRefresh?: () => void;
   liveSlot?: ReactNode;
-}
-
-function DiffStateMessage({ state }: { state: PRContent["diff"]["state"] }) {
-  switch (state) {
-    case "binary":
-      return <p className="hint">The diff is binary and is not shown as readable review text.</p>;
-    case "too_large":
-      return <p className="hint">The diff was too large to record; a person must review the input without it.</p>;
-    case "unavailable":
-      return <p className="hint">The diff was unavailable when this input was recorded.</p>;
-    default:
-      return null;
-  }
 }
 
 function prTitle(detail: PRDetail, content: MatchedContent | null): string {
@@ -89,28 +114,23 @@ function prTitle(detail: PRDetail, content: MatchedContent | null): string {
   return typeof title === "string" && title !== "" ? title : `Pull request #${detail.number}`;
 }
 
-/** Says the reader is looking at a commit only when its diff is on the page. */
-function changedText(detail: PRDetail, content: MatchedContent): string | null {
-  const decision = detail.decision;
-  if (!decision) {
-    return null;
-  }
-  const shown = contentIsComplete(content) && content.diff?.head === decision.head_sha;
-  return `This pull request changed while you were reading. ${
-    shown ? "You're now looking at" : "The decision shown is for"
-  } commit ${shortSha(decision.head_sha)}.`;
-}
-
 export function PRDetailScreen({
   view,
   releaseBusy = false,
   releaseError = null,
   releaseNotice = null,
+  releaseSigned = null,
+  releasePanelRef,
+  releaseButtonRef,
   changed = false,
+  showAll: showAllProp,
+  onShowAll,
   onStartRelease,
   onRefresh,
   liveSlot,
 }: PRDetailScreenProps) {
+  const [showAllState, setShowAllState] = useState(false);
+  const showAll = showAllProp ?? showAllState;
   const loaded = view.kind === "loaded" ? view : null;
   const detail = loaded?.detail ?? null;
   const rawContent = loaded?.content ?? null;
@@ -118,8 +138,14 @@ export function PRDetailScreen({
     () => (detail ? matchContent(detail, rawContent) : null),
     [detail, rawContent],
   );
-  const changedNotice = changed && detail && content ? changedText(detail, content) : null;
-  const notLoaded = content ? notLoadedNotice(content) : null;
+  const diff = useMemo(
+    () => (detail && content ? readPageDiff(detail, content, showAll) : null),
+    [detail, content, showAll],
+  );
+  // Every line about something missing, cut off or hidden comes from here, so
+  // the key confirmation can repeat them all.
+  const warnings =
+    detail && content && diff ? pageWarnings(detail, content, { changed, diff }) : null;
   const explain = loaded?.explain ?? null;
   const names = loaded?.names ?? null;
   const title = detail ? prTitle(detail, content) : "Pull request";
@@ -142,9 +168,7 @@ export function PRDetailScreen({
               <StatusBadge status={detail.decision ? prBadgeStatus(detail) : "not_checked"} label={detail.decision ? undefined : "Not checked"} />
             </div>
           ) : null}
-          {textHasHiddenCharacters(title) ? (
-            <p className="hint">The title has hidden or direction-changing characters.</p>
-          ) : null}
+          {warnings?.titleHidden ? <p className="hint">{warnings.titleHidden.page}</p> : null}
           {loaded && content ? (
             <p className="pr-summary" data-testid={TEST_IDS.prSummary}>
               <CodeText text={prSummarySentence(loaded.detail, content, explain)} />
@@ -161,14 +185,14 @@ export function PRDetailScreen({
         </div>
       </div>
 
-      {changedNotice ? (
+      {warnings?.changed ? (
         <div className="warning-banner" role="status" data-testid="pr-changed-notice">
-          {changedNotice}
+          {warnings.changed.page}
         </div>
       ) : null}
-      {notLoaded ? (
+      {warnings?.notLoaded ? (
         <div className="warning-banner" role="status" data-testid="pr-content-not-loaded">
-          {notLoaded}
+          {warnings.notLoaded.page}
         </div>
       ) : null}
       {view.kind === "loading" ? (
@@ -178,7 +202,7 @@ export function PRDetailScreen({
       ) : null}
       {view.kind === "error" ? <ProblemBanner message={view.message} /> : null}
 
-      {loaded && content ? (
+      {loaded && content && diff && warnings ? (
         <div className="pr-detail-layout">
           <ReleasePanel
             detail={loaded.detail}
@@ -187,12 +211,19 @@ export function PRDetailScreen({
             busy={releaseBusy}
             error={releaseError}
             notice={releaseNotice}
+            signed={releaseSigned}
+            panelRef={releasePanelRef}
+            buttonRef={releaseButtonRef}
             onStartRelease={onStartRelease}
           />
           <div className="pr-detail-main">
             <LoadedPRDetail
               detail={loaded.detail}
               content={content}
+              pageDiff={diff}
+              warnings={warnings}
+              showAll={showAll}
+              onShowAll={onShowAll ?? (() => setShowAllState(true))}
             />
           </div>
         </div>
@@ -204,45 +235,25 @@ export function PRDetailScreen({
 function LoadedPRDetail({
   detail,
   content,
+  pageDiff,
+  warnings,
+  showAll,
+  onShowAll,
 }: {
   detail: PRDetail;
   content: MatchedContent;
+  pageDiff: PageDiff;
+  warnings: PageWarnings;
+  showAll: boolean;
+  onShowAll: () => void;
 }) {
   const { text, diff } = content;
   const decision = detail.decision;
   const inputReasons = detail.input?.reasons ?? [];
 
-  const allFindings = useMemo(
-    () =>
-      [...content.runs].flatMap(([check, run]) =>
-        run.findings.map((finding) => ({ ...finding, check })),
-      ),
-    [content],
-  );
-
-  const parsedDiff = useMemo(
-    () => (diff && diff.diff.state === "ok" ? parseDiff(diff.diff.text) : null),
-    [diff],
-  );
-  let markingsWarning: string | null = null;
-  if (decision && diff && diff.head !== decision.head_sha) {
-    markingsWarning = "This diff is for a different commit, so findings aren't marked on lines.";
-  } else if (decision && diff && diff.base !== decision.base_sha) {
-    markingsWarning = "This diff is against a different base, so findings aren't marked on lines.";
-  }
-  const markingsEnabled = Boolean(decision && diff && !markingsWarning);
-  const placement = useMemo(
-    () => (parsedDiff && markingsEnabled ? placeFindings(parsedDiff, allFindings) : []),
-    [parsedDiff, markingsEnabled, allFindings],
-  );
-  const [showAll, setShowAll] = useState(false);
-  const shownLines = parsedDiff
-    ? visibleDiffLimit(
-        parsedDiff.lines.length,
-        placement.filter((index) => index >= 0),
-        showAll,
-      )
-    : 0;
+  const allFindings = useMemo(() => pageFindings(content), [content]);
+  const { parsed: parsedDiff, markingsEnabled, placement } = pageDiff;
+  const shownLines = pageDiff.notices?.shown ?? 0;
   /** Links a finding to its marker, or says truthfully why there is none. */
   const findingPlace = (finding: { line: number }, index: number): ReactNode => {
     const name = finding.line === 0 ? "whole file" : `line ${finding.line}`;
@@ -335,8 +346,8 @@ function LoadedPRDetail({
                         : "No findings were recorded for this check."}
                     </p>
                   )}
-                  {runContent?.findings_truncated ? (
-                    <p className="hint">Findings were capped for display at 200 entries.</p>
+                  {runContent?.findings_truncated && warnings.findingsTruncated ? (
+                    <p className="hint">{warnings.findingsTruncated.page}</p>
                   ) : null}
                 </article>
               );
@@ -354,20 +365,22 @@ function LoadedPRDetail({
         <Details summary="Author's description (untrusted)">
           {text ? (
             <>
-              {textHasHiddenCharacters(text.body) ? (
+              {warnings.bodyHidden ? (
                 <p className="warning-banner" role="status">
-                  The description has hidden or direction-changing characters.
+                  {warnings.bodyHidden.page}
                 </p>
               ) : null}
-              {text.title_truncated ? <p className="hint">Title was truncated for display.</p> : null}
+              {warnings.titleTruncated ? (
+                <p className="hint">{warnings.titleTruncated.page}</p>
+              ) : null}
               <TextBlock text={text.body} label="Body" />
-              {text.body_truncated ? <p className="hint">Body was truncated for display.</p> : null}
+              {warnings.bodyTruncated ? (
+                <p className="hint">{warnings.bodyTruncated.page}</p>
+              ) : null}
             </>
           ) : (
             <div className="empty-state" data-testid={TEST_IDS.emptyState}>
-              {content.inputLoaded
-                ? "No recorded input for this pull request."
-                : "The description isn't loaded. Use Refresh."}
+              {warnings.noInput?.page ?? "The description isn't loaded. Use Refresh."}
             </div>
           )}
         </Details>
@@ -380,26 +393,24 @@ function LoadedPRDetail({
             <p className="hint">
               Commit <span className="mono">{shortSha(diff.head)}</span>
             </p>
-            <DiffStateMessage state={diff.diff.state} />
+            {warnings.diffState ? <p className="hint">{warnings.diffState.page}</p> : null}
             {diff.diff.state === "ok" ? (
               <DiffView
                 text={diff.diff.text}
                 findings={allFindings}
                 markingsEnabled={markingsEnabled}
-                markingsWarning={markingsWarning}
+                markingsWarning={warnings.otherCommit?.page}
                 showAll={showAll}
-                onShowAll={() => setShowAll(true)}
+                onShowAll={onShowAll}
               />
             ) : null}
-            {diff.diff.truncated ? (
-              <p className="hint">The diff was truncated for display at the gate&apos;s 1 MiB cap.</p>
+            {warnings.diffTruncated ? (
+              <p className="hint">{warnings.diffTruncated.page}</p>
             ) : null}
           </>
         ) : (
           <p className="status-text">
-            {content.inputLoaded
-              ? "No recorded input for this pull request."
-              : "The diff isn't loaded. Use Refresh."}
+            {warnings.noInput?.page ?? "The diff isn't loaded. Use Refresh."}
           </p>
         )}
       </section>
@@ -750,8 +761,104 @@ function contentKeyFor(detail: PRDetail, content: PRContent | null): string | nu
   return contentIsComplete(matchContent(detail, content)) ? contentKey(detail) : null;
 }
 
+/** One press of the release button, until its request is on screen. */
+interface ReleaseStart {
+  /** An event arrived meanwhile, so the request may be older than the page. */
+  missed: boolean;
+}
+
+/** One press of the key button; `closed` once the reader closed the dialog. */
+interface ReleaseRun {
+  decision: string;
+  closed: "aborted" | "sent" | null;
+}
+
+/**
+ * The last thing the confirmation knew, which the panel says after it has closed.
+ * The page's own read may be older, so only one that began later replaces it.
+ */
+interface ReleaseResult {
+  decision: string;
+  /** The first three take the place of the page's own state and its button. */
+  state: "recorded" | "sent" | "stale" | "unconfirmed" | "failed" | "notice";
+  text: string;
+  /** Enough people signed. */
+  complete?: boolean;
+}
+
+/** The line that stands in for the page's own state, or null. */
+function insteadOfState(result: ReleaseResult | null): ReleaseSigned | null {
+  return result?.state === "recorded" || result?.state === "sent" || result?.state === "stale"
+    ? { state: result.state, text: result.text }
+    : null;
+}
+
+const SEE_CHANGES = "Use Refresh to see what changed.";
+
+/**
+ * True when the page's own state (`releasePanelState`) replaces this line. `read`
+ * says how that state was read: "older" when it may be older than the line, else
+ * by a live reread or a Refresh that began after the line.
+ */
+function pageReplaces(
+  result: ReleaseResult,
+  detail: PRDetail,
+  explain: ExplainHold | null,
+  read: "older" | "live" | "refresh",
+): boolean {
+  const { state, button } = releasePanelState(detail, explain);
+  // Whenever it was read, this shows what became of the signature.
+  if (
+    result.decision !== detail.decision?.decision_id ||
+    state === "released" ||
+    (state === "already_signed" && !result.complete)
+  ) {
+    return true;
+  }
+  // While a release is being recorded the page can't say who may sign: no news.
+  if (result.state === "sent" || state === "unknown") {
+    return false;
+  }
+  // The other lines are about an attempt: they stay until the reader moves on.
+  return insteadOfState(result) ? read !== "older" || button === null : read === "refresh";
+}
+
+/** "partial": the pull request itself was read, but not all that goes with it. */
+type RereadResult = "ok" | "partial" | "failed" | "chain_invalid" | "dropped";
+
+/** How the last reread went, for the page and for the request. */
+type Rereads = Record<"page" | "request", "ok" | "failed" | "chain_invalid">;
+
+/** What the reader had on the page when they chose Release. */
+interface ReleaseReading {
+  title: string | null;
+  warnings: string[];
+}
+
+function isChainInvalid(error: unknown): boolean {
+  return error instanceof FlowError && error.code === "chain_invalid";
+}
+
+/** What the page says about the view, in the words of the confirmation. */
+function warningsOf(
+  { detail, content }: Extract<PRDetailView, { kind: "loaded" }>,
+  { changed, showAll }: { changed: boolean; showAll: boolean },
+): string[] {
+  const matched = matchContent(detail, content);
+  const diff = readPageDiff(detail, matched, showAll);
+  return dialogWarnings(pageWarnings(detail, matched, { changed, diff }));
+}
+
+/** What a failed read beside the pull request makes of the whole reread. */
+function worseSide(side: RereadResult, error: unknown): RereadResult {
+  return side === "chain_invalid" || isChainInvalid(error) ? "chain_invalid" : "partial";
+}
+
 export interface PRDetailPageProps {
   client: ApiClient;
+  webauthn: WebAuthnClient;
+  storage?: StorageLike | null;
+  session: Session;
   owner: string;
   repo: string;
   number: number;
@@ -761,94 +868,131 @@ export interface PRDetailPageProps {
 
 export function PRDetailPage({
   client,
+  webauthn,
+  storage,
+  session,
   owner,
   repo,
   number,
   onUnauthorized,
   navigate,
 }: PRDetailPageProps) {
+  const personId = session.person.person_id;
   const [view, setView] = useState<PRDetailView>({ kind: "loading" });
   const liveClient = useMemo(() => client.withTimeout(LIVE_REQUEST_TIMEOUT_MS), [client]);
   const { names, refreshNames } = usePeopleNames(client);
   const [releaseBusy, setReleaseBusy] = useState(false);
   const [releaseError, setReleaseError] = useState<string | null>(null);
   const [changed, setChanged] = useState(false);
+  /** Set while the key confirmation is open. */
+  const [reading, setReading] = useState<ReleaseReading | null>(null);
+  const [rereads, setRereadsState] = useState<Rereads>({ page: "ok", request: "ok" });
+  const rereadsRef = useRef(rereads);
+  const [showAll, setShowAll] = useState(false);
+  const [result, setResultState] = useState<ReleaseResult | null>(null);
+  // Clicks and late answers read these refs, never what was last rendered.
+  const resultRef = useRef<ReleaseResult | null>(null);
+  const startRef = useRef<ReleaseStart | null>(null);
+  const runRef = useRef<ReleaseRun | null>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const startButtonRef = useRef<HTMLButtonElement>(null);
   const viewRef = useRef<PRDetailView>(view);
   // Every load takes a number and only the newest may change the page.
   const seqRef = useRef(0);
   const missedRef = useRef(false);
   /** What the content was read for; null when it doesn't match, to reread it. */
   const contentKeyRef = useRef<string | null>(null);
-  const quietRef = useRef<() => Promise<void>>(async () => undefined);
 
   const show = useCallback((next: PRDetailView) => {
     viewRef.current = next;
     setView(next);
   }, []);
 
-  /** Loads the whole page; true when it is on screen. */
-  const load = useCallback(async (): Promise<boolean> => {
-    const seq = ++seqRef.current;
-    missedRef.current = false;
-    refreshNames();
-    show({ kind: "loading" });
-    setChanged(false);
-    setReleaseError(null);
-    try {
-      const [result, explain] = await Promise.all([
-        loadPRDetailContent(client, { owner, repo, number }),
-        loadExplain(client, { owner, repo, number }).catch(() => null),
-      ]);
-      if (seq !== seqRef.current) {
-        return false;
+  const setResult = useCallback((next: ReleaseResult | null) => {
+    resultRef.current = next;
+    setResultState(next);
+  }, []);
+
+  /** Only a good read of the same thing ends an event-log warning. */
+  const noteReread = useCallback(
+    (source: keyof Rereads, found: RereadResult | RequestReadResult) => {
+      const current = rereadsRef.current;
+      const good = found === "ok" || found === "shown" || found === "changed";
+      if (found === "dropped" || (!good && current[source] === "chain_invalid")) {
+        return;
       }
-      // An event during the load may be newer than the content just read, and
-      // the content may have been read before what getPR names was recorded.
-      contentKeyRef.current = missedRef.current
-        ? null
-        : contentKeyFor(result.detail, result.content);
-      show({
-        kind: "loaded",
-        detail: result.detail,
-        content: result.content,
-        explain,
-      });
-      if (missedRef.current) {
-        void quietRef.current();
+      const next = found === "failed" || found === "chain_invalid" ? found : "ok";
+      rereadsRef.current = { ...current, [source]: next };
+      setRereadsState(rereadsRef.current);
+    },
+    [],
+  );
+
+  /** Hands the panel a line, unless what the page says already replaces it. */
+  const carry = useCallback(
+    (line: ReleaseResult) => {
+      const current = viewRef.current;
+      if (
+        current.kind !== "loaded" ||
+        !pageReplaces(line, current.detail, current.explain ?? null, "older")
+      ) {
+        setResult(line);
+      } else if (resultRef.current?.decision === line.decision) {
+        setResult(null);
       }
-      return true;
-    } catch (error) {
-      if (seq !== seqRef.current) {
-        return false;
+    },
+    [setResult],
+  );
+
+  /**
+   * Lets a read of the page replace the panel's line. `before` is the line there
+   * was when the read began.
+   */
+  const settleResult = useCallback(
+    (
+      detail: PRDetail,
+      explain: ExplainHold | null,
+      before: ReleaseResult | null,
+      read: "live" | "refresh",
+    ) => {
+      const result = resultRef.current;
+      if (result && pageReplaces(result, detail, explain, result === before ? read : "older")) {
+        setResult(null);
       }
-      if (error instanceof FlowError && error.status === 401) {
-        onUnauthorized();
-        return false;
-      }
-      show({ kind: "error", message: gateErrorMessage(error) });
-      return false;
+    },
+    [setResult],
+  );
+
+  /** Something newer is known, so the page no longer says that this person can sign. */
+  const forgetHint = useCallback(() => {
+    const current = viewRef.current;
+    if (current.kind === "loaded" && releasePanelState(current.detail, current.explain ?? null).state === "can_sign") {
+      show({ ...current, explain: null });
     }
-  }, [client, owner, repo, number, onUnauthorized, show, refreshNames]);
+  }, [show]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  quietRef.current = async () => {
+  /** Rereads the page in place. It keeps the old view when that fails. */
+  const reread = async (isCurrent: () => boolean): Promise<RereadResult> => {
     const previous = viewRef.current;
     if (previous.kind === "loading") {
       missedRef.current = true;
-      return;
+      return "dropped";
     }
     if (previous.kind !== "loaded") {
-      return;
+      return "dropped";
     }
     const seq = ++seqRef.current;
+    const dropped = () => seq !== seqRef.current || !isCurrent();
     refreshNames();
+    // The page does without the other two reads, but not without their warning.
+    let side: RereadResult = "ok";
     try {
       const [detail, explain] = await Promise.all([
         loadPRDetail(liveClient, { owner, repo, number }),
-        loadExplain(liveClient, { owner, repo, number }).catch(() => null),
+        loadExplain(liveClient, { owner, repo, number }).catch((error: unknown) => {
+          side = worseSide(side, error);
+          return null;
+        }),
       ]);
       let content = previous.content;
       let nextKey = contentKeyRef.current;
@@ -860,30 +1004,201 @@ export function PRDetailPage({
           if (error instanceof FlowError && error.status === 401) {
             throw error;
           }
+          side = worseSide(side, error);
           // Keep the old key, so the next refetch tries again. The page shows
           // only the parts of the old content that match the new detail.
         }
       }
-      if (seq !== seqRef.current) {
-        return;
+      if (dropped()) {
+        return "dropped";
       }
       contentKeyRef.current = nextKey;
       const previousDecision = previous.detail.decision?.decision_id;
       const nextDecision = detail.decision?.decision_id;
-      if (previousDecision !== nextDecision) {
+      if (previousDecision !== nextDecision || detail.decision?.passes === true) {
         setReleaseError(null);
       }
       if (previousDecision && nextDecision && previousDecision !== nextDecision) {
         setChanged(true);
       }
+      // The gate drops reads that began before the line, so this one is newer.
+      settleResult(detail, explain, resultRef.current, "live");
       show({ kind: "loaded", detail, content, explain });
+      return side;
     } catch (error) {
-      if (seq === seqRef.current && error instanceof FlowError && error.status === 401) {
+      if (dropped()) {
+        return "dropped";
+      }
+      if (error instanceof FlowError && error.status === 401) {
         onUnauthorized();
       }
       // Keep the old view when a quiet refresh fails.
+      return isChainInvalid(error) ? "chain_invalid" : "failed";
     }
   };
+
+  // The page's own reads go through the gate that signing locks, so nothing on
+  // the page changes while the key prompt is open.
+  const signing = useReleaseSigning({
+    client,
+    webauthn,
+    storage,
+    personId,
+    onUnauthorized,
+    refetch: async (readRequest, isCurrent) => {
+      if (!isCurrent()) {
+        return;
+      }
+      if (startRef.current) {
+        startRef.current.missed = true;
+      }
+      // Each is noted as soon as it is known.
+      const note = (source: keyof Rereads) => (found: RereadResult | RequestReadResult) => {
+        if (isCurrent()) {
+          noteReread(source, found);
+        }
+      };
+      await Promise.all([
+        reread(isCurrent).then(note("page")),
+        readRequest?.().then(note("request")),
+      ]);
+    },
+    canSign: (request) => {
+      const current = viewRef.current;
+      return (
+        current.kind === "loaded" &&
+        releaseBlock(request, {
+          changed: false, // The hook checks this one itself.
+          detail: current.detail,
+          explain: current.explain ?? null,
+          personId,
+        }) === null
+      );
+    },
+  });
+  const { gate, request, reset, latest } = signing;
+
+  /**
+   * Closes the confirmation, whatever it was doing. The panel then says the last
+   * thing it knew, and the page is read again.
+   */
+  const closeConfirmation = useCallback(() => {
+    const { request, changed, failure } = latest();
+    const ended = reset();
+    setReading(null);
+    const current = viewRef.current;
+    if (!request || current.kind !== "loaded") {
+      return;
+    }
+    const line = (state: ReleaseResult["state"], text: string) =>
+      carry({ decision: request.action.decision, state, text, complete: isComplete(request) });
+    if (ended === "sent" || ended === "aborted") {
+      if (runRef.current) {
+        runRef.current.closed = ended;
+      }
+      // Ending it has started a reread.
+      return ended === "sent"
+        ? line("sent", "Your signature was sent. Waiting for the gate's answer.")
+        : line("notice", "Nothing was signed.");
+    }
+    const block = releaseBlock(request, {
+      changed,
+      detail: current.detail,
+      explain: current.explain ?? null,
+      personId,
+    });
+    if (ended === "unconfirmed") {
+      line("unconfirmed", SIGNATURE_UNCONFIRMED);
+    } else if (block) {
+      line(block.panel, block.panel === "stale" ? `${block.text} ${SEE_CHANGES}` : block.text);
+    } else if (failure) {
+      line("failed", failure.message);
+    }
+    if (rereadsRef.current.page === "failed") {
+      forgetHint();
+    }
+    if (resultRef.current) {
+      // Also drops the page's answers in flight, which may be older than the line.
+      void gate.refresh();
+    }
+  }, [latest, reset, carry, forgetHint, gate, personId]);
+
+  // Answers that arrive after the reader has left change nothing.
+  useEffect(
+    () => () => {
+      startRef.current = null;
+      runRef.current = null;
+    },
+    [],
+  );
+
+  /** Loads the whole page; true when it is on screen. */
+  const load = useCallback(async (): Promise<boolean> => {
+    const seq = ++seqRef.current;
+    // Ends any signing first: a load never runs under a locked gate. The load
+    // covers the refetch that unlocking starts.
+    closeConfirmation();
+    gate.invalidate();
+    startRef.current = null;
+    setReleaseBusy(false);
+    // An answer that arrives during this load may be newer than what it reads.
+    const before = resultRef.current;
+    missedRef.current = false;
+    refreshNames();
+    show({ kind: "loading" });
+    setChanged(false);
+    setShowAll(false);
+    setReleaseError(null);
+    let side: RereadResult = "ok";
+    try {
+      const [result, explain] = await Promise.all([
+        loadPRDetailContent(client, { owner, repo, number }),
+        loadExplain(client, { owner, repo, number }).catch((error: unknown) => {
+          side = worseSide(side, error);
+          return null;
+        }),
+      ]);
+      if (seq !== seqRef.current) {
+        return false;
+      }
+      // An event during the load may be newer than the content just read, and
+      // the content may have been read before what getPR names was recorded.
+      contentKeyRef.current = missedRef.current
+        ? null
+        : contentKeyFor(result.detail, result.content);
+      settleResult(result.detail, explain, before, "refresh");
+      noteReread("page", side);
+      if (side === "ok") {
+        // Every read of the page checks the event log, and there is no request.
+        noteReread("request", "shown");
+      }
+      show({
+        kind: "loaded",
+        detail: result.detail,
+        content: result.content,
+        explain,
+      });
+      if (missedRef.current) {
+        void gate.refresh();
+      }
+      return true;
+    } catch (error) {
+      if (seq !== seqRef.current) {
+        return false;
+      }
+      if (error instanceof FlowError && error.status === 401) {
+        onUnauthorized();
+        return false;
+      }
+      noteReread("page", isChainInvalid(error) ? "chain_invalid" : "failed");
+      show({ kind: "error", message: gateErrorMessage(error) });
+      return false;
+    }
+  }, [client, owner, repo, number, onUnauthorized, show, refreshNames, gate, closeConfirmation, settleResult, noteReread]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   const liveStatus = useEvents({
     client,
@@ -898,22 +1213,65 @@ export function PRDetailPage({
       "release.requested",
       "signer.settled",
     ],
-    onRefresh: () => quietRef.current(),
+    onRefresh: () => gate.refresh(),
   });
 
-  const onStartRelease = useCallback(async () => {
-    if (view.kind !== "loaded" || !view.detail.decision || releaseBusy) {
+  const openConfirmation = (next: ReleaseRequest, missed: boolean) => {
+    const current = viewRef.current;
+    if (current.kind !== "loaded" || !requestMatchesPage(next.action, current.detail)) {
+      setReleaseError(
+        "This pull request changed while the release was starting. Read what changed, then try again.",
+      );
       return;
     }
-    const decisionId = view.detail.decision.decision_id;
+    // The answer has every signature so far, so an earlier result is known now.
+    setResult(null);
+    setReading({
+      title: matchContent(current.detail, current.content).text?.title || null,
+      warnings: warningsOf(current, { changed, showAll }),
+    });
+    const logWarning = rereadsRef.current.request === "chain_invalid";
+    // Not a reread: this answer ends a failed one, but never an event-log warning.
+    noteReread("request", logWarning ? "chain_invalid" : "shown");
+    signing.show(next);
+    if (missed || logWarning) {
+      void gate.refresh();
+    }
+  };
+
+  const onStartRelease = async () => {
+    const current = viewRef.current;
+    if (current.kind !== "loaded" || !current.detail.decision || startRef.current) {
+      return;
+    }
+    const signed = resultRef.current?.state;
+    const opens = releasePanelState(current.detail, current.explain ?? null).button?.opens;
+    if (!opens || insteadOfState(resultRef.current)) {
+      return;
+    }
+    const start: ReleaseStart = { missed: false };
+    startRef.current = start;
     setReleaseBusy(true);
     setReleaseError(null);
+    if (signed !== "unconfirmed") {
+      setResult(null);
+    }
     try {
-      const request = await startReleaseRequest(decisionId, { client });
-      navigate(releaseStartPath(request));
+      const next = await startReleaseRequest(current.detail.decision.decision_id, { client });
+      if (startRef.current !== start) {
+        return;
+      }
+      if (opens === "page") {
+        navigate(releaseStartPath(next));
+      } else {
+        openConfirmation(next, start.missed);
+      }
     } catch (error) {
       if (error instanceof FlowError && error.status === 401) {
         onUnauthorized();
+        return;
+      }
+      if (startRef.current !== start) {
         return;
       }
       const message = errorMessage(error);
@@ -926,19 +1284,119 @@ export function PRDetailPage({
         setReleaseError(message);
       }
     } finally {
-      setReleaseBusy(false);
+      if (startRef.current === start) {
+        startRef.current = null;
+        setReleaseBusy(false);
+      }
     }
-  }, [view, releaseBusy, client, navigate, onUnauthorized, load]);
+  };
+
+  const onConfirm = async () => {
+    if (!request || gate.isLocked()) {
+      return;
+    }
+    const run: ReleaseRun = { decision: request.action.decision, closed: null };
+    runRef.current = run;
+    const outcome = await signing.sign();
+    if (runRef.current === run && (outcome.kind === "failed" || outcome.kind === "unconfirmed")) {
+      forgetHint();
+    }
+    // While the dialog is open it says itself what failed.
+    if (
+      runRef.current !== run ||
+      outcome.kind === "none" ||
+      run.closed === "aborted" ||
+      (outcome.kind !== "recorded" && !run.closed)
+    ) {
+      return;
+    }
+    if (outcome.kind !== "recorded") {
+      carry({ decision: run.decision, state: outcome.kind, text: outcome.message });
+    } else {
+      if (!run.closed) {
+        // Otherwise another confirmation may be open by now.
+        reset();
+        setReading(null);
+      }
+      const { status } = outcome.request;
+      const complete = isComplete(outcome.request);
+      const stale = !complete && status === "superseded";
+      const notice = releaseApprovalNotice(outcome.request);
+      carry({
+        decision: run.decision,
+        // Once the request has run out, a new one may still need this person.
+        state: stale ? "stale" : complete || status === "open" ? "recorded" : "notice",
+        text: stale ? `${notice} ${SEE_CHANGES}` : notice,
+        complete,
+      });
+    }
+    if (run.closed) {
+      void gate.refresh();
+    }
+  };
+
+  // What the page warned about when the dialog opened, and what it warns about
+  // now: the reader may have read either.
+  const warnings = useMemo(() => {
+    if (!reading || !request || view.kind !== "loaded") {
+      return [];
+    }
+    const now = requestMatchesPage(request.action, view.detail)
+      ? warningsOf(view, { changed: false, showAll })
+      : [];
+    return [...new Set([...reading.warnings, ...now])];
+  }, [reading, request, view, showAll]);
+  const lastReads = [rereads.page, rereads.request];
+  // A failed live feed says the same next to Refresh.
+  const badLog = lastReads.includes("chain_invalid") && liveStatus !== "unhealthy";
+  const lostAnswer = result?.state === "unconfirmed" ? result.text : null;
+  const failed = releaseError ?? (result?.state === "failed" ? result.text : null);
 
   return (
-    <PRDetailScreen
-      view={view.kind === "loaded" ? { ...view, names } : view}
-      releaseBusy={releaseBusy}
-      releaseError={releaseError}
-      changed={changed}
-      onStartRelease={() => void onStartRelease()}
-      onRefresh={() => void load()}
-      liveSlot={<LiveStatus status={liveStatus} />}
-    />
+    <>
+      <PRDetailScreen
+        view={view.kind === "loaded" ? { ...view, names } : view}
+        releaseBusy={releaseBusy}
+        releaseError={[badLog && LIVE_UNHEALTHY_MESSAGE, lostAnswer, failed].filter(Boolean).join(" ") || null}
+        releaseNotice={result?.state === "notice" ? result.text : null}
+        releaseSigned={insteadOfState(result)}
+        releasePanelRef={panelRef}
+        releaseButtonRef={startButtonRef}
+        changed={changed}
+        showAll={showAll}
+        onShowAll={() => setShowAll(true)}
+        onStartRelease={() => void onStartRelease()}
+        onRefresh={() => void load()}
+        liveSlot={<LiveStatus status={liveStatus} />}
+      />
+      {request && reading && view.kind === "loaded" ? (
+        <ReleaseConfirmation
+          request={request}
+          session={session}
+          names={names}
+          title={reading.title}
+          pageWarnings={warnings}
+          detail={view.detail}
+          explain={view.explain ?? null}
+          changed={signing.changed}
+          reread={
+            lastReads.includes("chain_invalid")
+              ? "chain_invalid"
+              : lastReads.includes("failed")
+                ? "failed"
+                : "ok"
+          }
+          live={liveStatus}
+          stage={signing.stage}
+          failure={signing.failure}
+          unconfirmed={signing.unconfirmed}
+          onConfirm={() => void onConfirm()}
+          onClose={closeConfirmation}
+          returnFocus={() =>
+            startButtonRef.current?.disabled === false ? startButtonRef.current : panelRef.current
+          }
+        />
+      ) : null}
+    </>
   );
 }

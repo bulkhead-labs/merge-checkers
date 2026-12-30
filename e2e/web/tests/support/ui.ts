@@ -411,6 +411,53 @@ export interface ReleaseRequestView {
   quorumText: string;
 }
 
+/**
+ * Presses "Review and release" on the pull request page and waits for the key
+ * confirmation. Returns the path of the request's own page, the link to share.
+ */
+export async function openReleaseDialog(page: Page): Promise<string> {
+  const start = page.getByTestId("release-start-button");
+  await expect(start).toHaveText("Review and release", { timeout: 15_000 });
+  const before = page.url();
+  const [created] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/v1/release-requests" &&
+        response.request().method() === "POST",
+    ),
+    start.click(),
+  ]);
+  const { release_request_id: id } = (await created.json()) as { release_request_id: string };
+  expect(id).toMatch(/^rrq_[0-9a-f]{32}$/);
+  await expect(page.getByTestId("key-confirmation")).toBeVisible({ timeout: 15_000 });
+  expect(page.url()).toBe(before);
+  return `/release-requests/${id}`;
+}
+
+/** Starts a release from the pull request page and goes on to the request's own page. */
+export async function openReleasePage(page: Page): Promise<string> {
+  const path = await openReleaseDialog(page);
+  await page.getByTestId("key-confirmation-close").click();
+  await expect(page.getByTestId("key-confirmation")).toHaveCount(0);
+  await page.goto(appOrigin() + path, { waitUntil: "domcontentloaded" });
+  await expect(page.getByTestId("release-request")).toBeVisible({ timeout: 15_000 });
+  return path;
+}
+
+/** Signs in the open key confirmation, and waits until the page shows the release. */
+export async function signReleaseDialog(page: Page): Promise<void> {
+  await page.getByTestId("key-confirmation-confirm").click();
+  await expect(page.getByTestId("key-confirmation")).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.getByTestId("release-panel")).toHaveAttribute("data-state", "released", {
+    timeout: 15_000,
+  });
+  await expect(page.getByTestId("release-start-button")).toHaveCount(0);
+}
+
+/**
+ * Starts a release from the pull request page and checks every signed field on
+ * the request's own page. People who can't sign it get there with the button.
+ */
 export async function startRelease(
   human: M2Human,
   pr: PRInfo,
@@ -423,7 +470,11 @@ export async function startRelease(
   const page = human.page;
   const start = page.getByTestId("release-start-button");
   await expect(start).toBeVisible({ timeout: 15_000 });
-  await start.click();
+  if ((await start.innerText()).trim() === "Review and release") {
+    await openReleasePage(page);
+  } else {
+    await start.click();
+  }
   await expect(page.getByTestId("release-request")).toBeVisible({
     timeout: 15_000,
   });

@@ -1,6 +1,7 @@
-import type { ReleaseAction, ReleaseRequest } from "../api/client";
+import type { ExplainHold, PRDetail, ReleaseAction, ReleaseRequest } from "../api/client";
 import type { SignedFieldRow } from "../components/SignedFields";
 import { checkContextFor } from "./checkname";
+import { releasePanelState } from "./prwords";
 
 export function formatExpiresUnix(unixSeconds: number): string {
   const date = new Date(unixSeconds * 1000);
@@ -46,4 +47,141 @@ export function releaseApprovalNotice(updated: ReleaseRequest): string {
 export function releaseRefusalMessage(viewerReason: string | null): string {
   const base = "Nothing was released. You're not allowed to release this.";
   return viewerReason ? `${base} ${viewerReason}` : base;
+}
+
+/** The parts of the confirmation's sentence. All of them come from what is signed. */
+export interface ReleaseSentence {
+  lead: string;
+  pull: string;
+  /** Null for an old request that doesn't name its branch. */
+  branch: string | null;
+  commit: string;
+}
+
+/** Says what a release does; `moreToSign` when one signature won't be enough. */
+export function releaseSentence(action: ReleaseAction, moreToSign: boolean): ReleaseSentence {
+  return {
+    lead: moreToSign ? "You're agreeing to let" : "You're letting",
+    pull: `${action.org}/${action.repo} #${action.pr}`,
+    branch: action.base_ref || null,
+    commit: action.head.slice(0, 7),
+  };
+}
+
+/** True when this person's signature is already on the request. */
+export function hasSigned(request: ReleaseRequest, personId: string): boolean {
+  return request.approvals.some((approval) => approval.person_id === personId);
+}
+
+/** True when the request, or the page, shows that this person has signed. */
+export function isSigned(
+  request: ReleaseRequest,
+  page: { detail: PRDetail; explain: ExplainHold | null; personId: string },
+): boolean {
+  return (
+    hasSigned(request, page.personId) ||
+    (page.detail.decision?.decision_id === request.action.decision &&
+      releasePanelState(page.detail, page.explain).state === "already_signed")
+  );
+}
+
+/** True when the request is for the decision and commit that the page shows as current. */
+export function requestMatchesPage(action: ReleaseAction, detail: PRDetail): boolean {
+  const { decision } = detail;
+  return (
+    action.org === detail.owner &&
+    action.repo === detail.repo &&
+    action.pr === detail.number &&
+    action.decision === decision?.decision_id &&
+    action.head === decision.head_sha &&
+    detail.current
+  );
+}
+
+/** An expired request can't say whether another one released the pull request. */
+export const REQUEST_EXPIRED = "This request expired before enough people signed it.";
+
+/** True when the request, or a decision the page read, shows that this was released. */
+export function isReleased(request: ReleaseRequest, detail: PRDetail): boolean {
+  return (
+    isComplete(request) ||
+    (detail.decision?.decision_id === request.action.decision && detail.decision.passes === true)
+  );
+}
+
+/** True when enough people signed it, whatever happened to the pull request since. */
+export function isComplete({ status, quorum }: ReleaseRequest): boolean {
+  return status === "released" || quorum.satisfied;
+}
+
+export interface ReleaseBlock {
+  tone: "good" | "warning";
+  text: string;
+  /** What to do about it while the confirmation is open. */
+  advice?: string;
+  /**
+   * What the release panel makes of it once the confirmation is closed. "recorded"
+   * and "stale" leave nothing to sign; after a "notice" the reader can start again.
+   */
+  panel: "recorded" | "stale" | "notice";
+}
+
+/**
+ * Why this request can't be signed from the pull request page any more, or null.
+ * The gate decides in any case; this keeps the page from offering a signature
+ * that can't count, or that isn't for what is on screen. What was released comes
+ * before what ran out, so no line says that nothing happened when something did.
+ */
+export function releaseBlock(
+  request: ReleaseRequest,
+  page: { changed: boolean; detail: PRDetail; explain: ExplainHold | null; personId: string },
+): ReleaseBlock | null {
+  const { quorum, status } = request;
+  if (page.changed) {
+    return {
+      tone: "warning",
+      text: "What your key would sign has changed.",
+      advice: "Close this and start again.",
+      panel: "notice",
+    };
+  }
+  const movedOn = status === "superseded" || !requestMatchesPage(request.action, page.detail);
+  if (isComplete(request)) {
+    const complete = `Release complete: ${quorum.approved_people} of ${quorum.required_people} people approved this exact action.`;
+    return movedOn
+      ? {
+          tone: "warning",
+          text: `${complete} The pull request has changed since.`,
+          advice: "Close this and read what changed.",
+          panel: "recorded",
+        }
+      : { tone: "good", text: complete, panel: "recorded" };
+  }
+  if (movedOn) {
+    return {
+      tone: "warning",
+      text: "This pull request changed, so this can't be signed any more.",
+      advice: "Close this and read what changed.",
+      panel: "stale",
+    };
+  }
+  if (isReleased(request, page.detail)) {
+    return {
+      tone: "good",
+      text: "This is already released. There's nothing left to sign.",
+      panel: "recorded",
+    };
+  }
+  if (status === "expired") {
+    return {
+      tone: "warning",
+      text: REQUEST_EXPIRED,
+      advice: "Close this and start again.",
+      panel: "notice",
+    };
+  }
+  if (isSigned(request, page)) {
+    return { tone: "good", text: "You've signed. Waiting for someone else.", panel: "recorded" };
+  }
+  return null;
 }

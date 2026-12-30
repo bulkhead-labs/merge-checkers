@@ -153,7 +153,8 @@ the team has set: 1 of 1 for a solo founder upward.
 - **The initiator rule:** by default nobody who authored, pushed to or approved
   the PR can release it.
 - **Bound to one action:** the key signs the repo, PR, commit, base branch,
-  decision and action, and the confirmation screen shows that text. The key
+  decision and action. The confirmation says it in a sentence, with the exact
+  text one click away or, on the request's own page, in view. The key
   must verify its user (PIN or touch).
 - **Seen in the gate:** the releaser reads the diff and findings in the gate.
 - **One commit:** a new push after a release gets a fresh decision.
@@ -331,9 +332,9 @@ repo public instead is the person's own choice, and it can't be undone.
 | People | Everyone on the gate with role, status, keys and who can release; admins add a person, get or renew an invite link, allow someone to release and revoke a key, each as a signed change |
 | My keys | Add another key; revoke one, with a question before the last usable or only active one; your enrolled keys with status, key type, enrolled, usable-after and revoked times, and credential ID, AAGUID, algorithm and sign count in technical details |
 | Pull requests | One menu item with Needs release (/holds) and All (/prs) tabs; each row shows the title, state, reason in words and Review and release when it needs a release; live updates; no open/closed filter yet |
-| PR detail | Title and status; one sentence what happened or is needed; why it's held with findings marked on diff lines; release panel with viewer-aware state; passing checks; history; live updates; technical details closed |
+| PR detail | Title and status; one sentence what happened or is needed; why it's held with findings marked on diff lines; release panel with viewer-aware state; Review and release opens a key confirmation on the page, which says what will happen and shows the exact signed text on demand; passing checks; history; live updates; technical details closed |
 | Pull requests: Needs release | Every held or pending PR that needs a release, newest first; released PRs leave it; release history with who and why and merge freeze (v0.2) |
-| Release confirmation | Exact signed action fields, digest, display text, quorum, approvals; sign with a fresh assertion |
+| Release confirmation | The request's own page, to share with whoever has to sign: exact signed action fields, digest, display text, quorum, approvals; sign with a fresh assertion |
 | Approve a change | What changes in plain language (loosening and new-destination callouts, full old and new prompts, rule fields, class weights and shortened values, including newly added checks, and full old/new policies whenever rule changes or any omitted change need them), the plain starter summary only for an exact starter change signed by its one approver, then the exact signed action fields, digest, display text, quorum, approvals and delay; sign with a fresh assertion. The diff informs and never blocks approval; nothing waits by default |
 | Rules | Plain-words summary first (held, needs a person or counts for each check from the engine's weights and thresholds, the release list and initiator rules, and the repo scope; a warning instead when the rules can't be put in plain words), then checks, prompts, models, weights, change classes, clocks; edits become key-approved proposals |
 | Status | One card per connected repo from doctor (default branch only): whether GitHub enforces the gate, problems with evidence and fix, settings that couldn't be checked, passing settings, `mc enforce` while not enforcing, checked time and Check again, and what the page doesn't check; then what is gated and what isn't, which vendors each check runs on, thresholds, class paths, release rules and models |
@@ -343,7 +344,10 @@ The menu has Home, Pull requests, Rules and People, then a "Gate" group with
 Status and Activity log. My keys and, for admins, Setup are links next to the
 signed-in person's name. Most hashes, ids and raw fields sit in a section called
 "Technical details" that starts closed. On the two pages where a person signs,
-the exact fields, the text, the digest and the warnings are outside it. On PR
+the exact fields, the text, the digest and the warnings are outside it. The key
+confirmation on a pull request keeps the fields, the text and the digest in a
+closed section. Outside it are the warnings that the page shows about the title,
+the description, the findings and the diff, and a failed event log. On PR
 detail it also holds what each check run recorded, including its error text.
 
 The UI follows the operating system's light/dark setting, uses the Bulkhead

@@ -104,7 +104,8 @@ export async function findOverflowViolations(
           const clamp =
             style.getPropertyValue("-webkit-line-clamp").trim() ||
             style.getPropertyValue("line-clamp").trim();
-          if (clamp === String(rule.lineClamp)) {
+          // WebKit reports the same clamp as "line-clamp: 3 ellipsis".
+          if (clamp === String(rule.lineClamp) || clamp === `${rule.lineClamp} ellipsis`) {
             return true;
           }
         }

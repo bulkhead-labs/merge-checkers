@@ -348,7 +348,8 @@ export type ReleasePanelStateName =
 export interface ReleasePanelState {
   state: ReleasePanelStateName;
   text: string;
-  button: { label: string; variant: "primary" | "secondary" } | null;
+  /** A person who may be able to sign gets the dialog; others the page to share. */
+  button: { label: string; variant: "primary" | "secondary"; opens: "dialog" | "page" } | null;
   keysLink?: boolean;
   githubPending?: boolean;
 }
@@ -408,38 +409,38 @@ export function releasePanelState(
       return {
         state: "can_sign",
         text: "You can release it.",
-        button: { label: "Review and release", variant: "primary" },
+        button: { label: "Review and release", variant: "primary", opens: "dialog" },
       };
     case "already_signed":
       return {
         state: "already_signed",
         text: "You've signed. Waiting for someone else.",
-        button: { label: "Open the request", variant: "secondary" },
+        button: { label: "Open the request", variant: "secondary", opens: "page" },
       };
     case "key_waiting":
       return {
         state: "key_waiting",
         text: "Your key is too new to release yet. See My keys for when it's ready.",
-        button: { label: "Open a request for someone else", variant: "secondary" },
+        button: { label: "Open a request for someone else", variant: "secondary", opens: "page" },
         keysLink: true,
       };
     case "key_type_refused":
       return {
         state: "key_type_refused",
         text: "The policy doesn't accept your type of key.",
-        button: { label: "Open a request for someone else", variant: "secondary" },
+        button: { label: "Open a request for someone else", variant: "secondary", opens: "page" },
       };
     case "not_on_release_list":
       return {
         state: "not_on_release_list",
         text: "You're not on the list of people who can release.",
-        button: { label: "Open a request for someone else", variant: "secondary" },
+        button: { label: "Open a request for someone else", variant: "secondary", opens: "page" },
       };
     case "worked_on_pr":
       return {
         state: "worked_on_pr",
         text: "You worked on this pull request, so someone else has to release it.",
-        button: { label: "Open a request for someone else", variant: "secondary" },
+        button: { label: "Open a request for someone else", variant: "secondary", opens: "page" },
       };
     case "authors_unknown":
       return {
@@ -451,7 +452,7 @@ export function releasePanelState(
       return {
         state: "unknown",
         text: scoped ? "A person with a key can release it." : RELEASE_NOT_KNOWN,
-        button: { label: "Review and release", variant: "primary" },
+        button: { label: "Review and release", variant: "primary", opens: "dialog" },
       };
   }
 }

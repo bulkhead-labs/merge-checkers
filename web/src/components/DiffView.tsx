@@ -1,9 +1,8 @@
 import { useMemo, useState } from "react";
 import {
-  diffHiddenLineCount,
+  diffNotices,
   parseDiff,
   placeFindings,
-  visibleDiffLimit,
   type DiffFindingRef,
   type DiffLineInfo,
 } from "../lib/diff";
@@ -19,21 +18,6 @@ export interface DiffViewProps {
   /** Set by the page when it needs to know which lines are rendered. */
   showAll?: boolean;
   onShowAll?: () => void;
-}
-
-/** Warns about hidden characters, without claiming marks on lines not shown. */
-function HiddenWarning({ total, shown }: { total: number; shown: number }) {
-  if (total === 0) {
-    return null;
-  }
-  const rest = total - shown;
-  return (
-    <p className="warning-banner diff-hidden-warning" role="status">
-      {total === 1 ? "1 line has" : `${total} lines have`} hidden or direction-changing characters
-      and {total === 1 ? "is" : "are"} marked.
-      {rest > 0 ? ` ${rest} of them ${rest === 1 ? "is" : "are"} past the lines shown.` : null}
-    </p>
-  );
 }
 
 function lineClass(line: DiffLineInfo, marked: boolean): string {
@@ -79,11 +63,8 @@ export function DiffView({
   const showAll = showAllProp ?? showAllState;
 
   const markedIndexes = placement.filter((index) => index >= 0);
-  const limit = visibleDiffLimit(diff.lines.length, markedIndexes, showAll);
-  const visible = diff.lines.slice(0, limit);
-  const truncated = limit < diff.lines.length;
-  const hidden = diffHiddenLineCount(diff);
-  const hiddenShown = visible.filter((line) => line.hidden).length;
+  const notices = diffNotices(diff, markedIndexes, findings.length, showAll);
+  const visible = diff.lines.slice(0, notices.shown);
 
   return (
     <div className="diff-view" data-testid={TEST_IDS.prDiff}>
@@ -92,17 +73,15 @@ export function DiffView({
           {markingsWarning}
         </p>
       ) : null}
-      {diff.ok ? null : (
-        <p className="hint">
-          Line numbers aren&apos;t available for this diff.
-          {findings.length > 0 ? " Findings can't be marked on it." : null}
+      {notices.unnumbered ? <p className="hint">{notices.unnumbered}</p> : null}
+      {notices.hidden ? (
+        <p className="warning-banner diff-hidden-warning" role="status">
+          {notices.hidden}
         </p>
-      )}
-      <HiddenWarning total={hidden} shown={hiddenShown} />
-      {truncated ? (
+      ) : null}
+      {notices.short ? (
         <p className="hint diff-truncation">
-          Showing {limit.toLocaleString("en-US")} of {diff.lines.length.toLocaleString("en-US")}{" "}
-          lines{" "}
+          {notices.short}{" "}
           <button
             type="button"
             className="button button-secondary"
@@ -158,12 +137,7 @@ export function DiffView({
           );
         })}
       </div>
-      {truncated ? (
-        <p className="hint diff-truncation">
-          Showing {limit.toLocaleString("en-US")} of {diff.lines.length.toLocaleString("en-US")}{" "}
-          lines.
-        </p>
-      ) : null}
+      {notices.short ? <p className="hint diff-truncation">{notices.short}.</p> : null}
     </div>
   );
 }

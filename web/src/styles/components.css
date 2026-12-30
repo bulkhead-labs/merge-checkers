@@ -379,6 +379,70 @@
   padding: 0 24px 20px;
 }
 
+.key-confirmation {
+  scroll-padding-bottom: 9rem;
+}
+
+.key-confirmation h2,
+.key-confirmation-sentence,
+.key-confirmation-points,
+.key-confirmation-message {
+  overflow-wrap: anywhere;
+}
+
+.key-confirmation .dialog-body {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.key-confirmation .dialog-body > * {
+  margin: 0;
+}
+
+.key-confirmation .details {
+  padding-top: 14px;
+}
+
+.key-confirmation-sentence {
+  font-size: 1.0625rem;
+}
+
+.key-confirmation-points {
+  display: grid;
+  gap: 6px;
+  padding-left: 1.2rem;
+}
+
+/* The dialog scrolls as a whole; what failed and the buttons stay in view. */
+.key-confirmation .dialog-actions {
+  position: sticky;
+  bottom: 0;
+  padding: 12px 24px 16px;
+  border-top: 1px solid var(--color-divider);
+  background: var(--color-surface);
+}
+
+.key-confirmation-message {
+  flex: 1 1 100%;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.key-confirmation-message > .problem-banner,
+.key-confirmation-message > [role="status"] > * {
+  margin: 0 0 8px;
+}
+
+.key-confirmation-block {
+  font-weight: 700;
+}
+
+@media (max-width: 480px) {
+  .key-confirmation .dialog-actions .button {
+    flex: 1 1 auto;
+  }
+}
+
 .details {
   margin: 1.5rem 0 0;
   padding-top: 14px;

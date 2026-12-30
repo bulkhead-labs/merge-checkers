@@ -18,7 +18,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { TechnicalDetails } from "../components/TechnicalDetails";
 import { screenTestId, TEST_IDS } from "../testids";
 import { personName } from "../lib/prwords";
-import { releaseActionRows, releaseApprovalNotice } from "../lib/releasewords";
+import { releaseActionRows, releaseApprovalNotice, REQUEST_EXPIRED } from "../lib/releasewords";
 import { useEvents } from "../lib/useEvents";
 import { usePeopleNames } from "../lib/usePeopleNames";
 import { useReleaseSigning } from "../lib/useReleaseSigning";
@@ -62,6 +62,8 @@ export interface ReleaseRequestScreenProps {
   error?: string | null;
   notice?: string | null;
   changed?: boolean;
+  /** An answer was lost and the request hasn't been read since. */
+  unconfirmed?: boolean;
   onApprove?: () => void;
   onRefresh?: () => void;
   liveSlot?: ReactNode;
@@ -75,6 +77,7 @@ export function ReleaseRequestScreen({
   error = null,
   notice = null,
   changed = false,
+  unconfirmed = false,
   onApprove,
   onRefresh,
   liveSlot,
@@ -120,6 +123,7 @@ export function ReleaseRequestScreen({
           error={error}
           notice={notice}
           changed={changed}
+          unconfirmed={unconfirmed}
           onApprove={onApprove}
         />
       ) : null}
@@ -135,6 +139,7 @@ function LoadedReleaseRequest({
   error,
   notice,
   changed,
+  unconfirmed,
   onApprove,
 }: {
   request: ReleaseRequest;
@@ -144,6 +149,7 @@ function LoadedReleaseRequest({
   error: string | null;
   notice: string | null;
   changed: boolean;
+  unconfirmed: boolean;
   onApprove?: () => void;
 }) {
   const action = request.action;
@@ -204,8 +210,7 @@ function LoadedReleaseRequest({
       ) : null}
       {request.status === "expired" ? (
         <p className="status-text">
-          This request expired. Nothing was released.{" "}
-          <Link to={prLink}>Back to the pull request</Link>
+          {REQUEST_EXPIRED} <Link to={prLink}>Back to the pull request</Link>
         </p>
       ) : null}
       {request.status === "superseded" ? (
@@ -232,7 +237,7 @@ function LoadedReleaseRequest({
       className="button button-primary"
       data-testid={TEST_IDS.releaseApproveButton}
       onClick={onApprove}
-      disabled={busy || changed}
+      disabled={busy || changed || unconfirmed}
     >
       {busy ? "Waiting for your key…" : "Sign release with your key"}
     </button>
@@ -349,6 +354,7 @@ export function ReleaseRequestPage({
     client,
     webauthn,
     storage,
+    personId: session.person.person_id,
     onUnauthorized,
     refetch: async (readRequest) => {
       if (loadingRef.current) {
@@ -419,6 +425,7 @@ export function ReleaseRequestPage({
       error={failure ? withReloadResult(failure.message, failure.reloaded) : null}
       notice={signed && request ? releaseApprovalNotice(request) : null}
       changed={changed}
+      unconfirmed={signing.unconfirmed}
       onApprove={() => void signing.sign()}
       onRefresh={() => void load()}
       liveSlot={<LiveStatus status={liveStatus} />}
