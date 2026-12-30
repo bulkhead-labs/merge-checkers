@@ -100,3 +100,20 @@ export async function openInvite(page: Page, url: string): Promise<void> {
   }
   await page.getByTestId("enroll-github-button").click();
 }
+
+/**
+ * Waits until the address is /enroll with nothing after it. The screen can draw
+ * its message just before it cleans the address (#384), so one read is too
+ * early. A failure prints the path and never the code or state after it.
+ */
+export async function expectCleanEnrollAddress(page: Page): Promise<void> {
+  await expect
+    .poll(
+      () => {
+        const url = new URL(page.url());
+        return { path: url.pathname, clean: url.search === "" && url.hash === "" };
+      },
+      { timeout: 5_000 },
+    )
+    .toEqual({ path: "/enroll", clean: true });
+}

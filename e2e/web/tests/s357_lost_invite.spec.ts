@@ -1,10 +1,10 @@
 import { test, expect } from "playwright/test";
-import type { Page } from "playwright";
 
 import { expireInvite } from "./support/control";
 import { expectScreenFits } from "./support/overflow";
 import {
   addPerson,
+  expectCleanEnrollAddress,
   openInvite,
   openPeople,
   personRow,
@@ -22,14 +22,24 @@ const NO_INVITE =
   "There's no invite open in this tab. Open your invite link again. If that link was refused, ask an admin for a new one.";
 const REFUSED = "This link has expired, was already used or isn't valid. Ask an admin for a new link.";
 
-/** The address is /enroll with nothing after it; a failure never prints the rest. */
-async function expectCleanEnrollAddress(page: Page): Promise<void> {
-  const url = new URL(page.url());
-  expect(url.pathname).toBe("/enroll");
-  expect(url.search === "" && url.hash === "", "clean address").toBe(true);
+/**
+ * In every page loaded from now on, storage is empty and the first address
+ * change lands 1.5 s late: longer than Playwright's longest gap between two
+ * looks, so a check that reads the address once always reads it too early.
+ */
+function loseInviteAndChangeAddressLate() {
+  sessionStorage.clear();
+  const replaceState = history.replaceState.bind(history);
+  history.replaceState = (...args) => {
+    history.replaceState = replaceState;
+    setTimeout(() => {
+      replaceState(...args);
+      Object.assign(window, { addressChangedLate: true });
+    }, 1_500);
+  };
 }
 
-test("S-357-4 S-357-5 S-357-7 expired, lost and replaced invites each say what happened", async ({
+test("S-357-4 S-357-5 S-357-7 S-384-2 expired, lost and replaced invites each say what happened", async ({
   browser,
 }) => {
   const alice = await newHuman(browser);
@@ -105,15 +115,16 @@ test("S-357-4 S-357-5 S-357-7 expired, lost and replaced invites each say what h
       }
     });
 
-    await test.step("S-357-5 bob's browser loses a good invite", async () => {
+    await test.step("S-357-5 S-384-2 bob's browser loses a good invite", async () => {
       const page = bob.page;
       await page.getByTestId("enroll-github-button").click();
       const picker = page.locator('button[name="login"][value="bob"]');
       await expect(picker).toBeVisible({ timeout: 15_000 });
-      const wipe = await page.addInitScript(() => sessionStorage.clear());
+      const wipe = await page.addInitScript(loseInviteAndChangeAddressLate);
       await picker.click();
       await expect(page.getByTestId("enroll-invalid")).toHaveText(LOST, { timeout: 15_000 });
       await expectCleanEnrollAddress(page);
+      expect(await page.evaluate(() => "addressChangedLate" in window)).toBe(true);
       await wipe.dispose();
 
       await openInvite(page, link);

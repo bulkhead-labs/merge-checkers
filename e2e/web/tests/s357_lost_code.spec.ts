@@ -3,6 +3,7 @@ import type { Page } from "playwright";
 
 import { getBootstrapInvite } from "./support/control";
 import { expectScreenFits } from "./support/overflow";
+import { expectCleanEnrollAddress } from "./support/people";
 import { appOrigin, newHuman } from "./support/ui";
 
 test.setTimeout(120_000);
@@ -104,9 +105,7 @@ test("S-357-1 S-357-2 S-357-3 a browser that can't keep the setup code says so",
       const lost = page.getByTestId("enroll-invalid");
       await expect(lost).toHaveText(LOST, { timeout: 15_000 });
       await expectScreenFits(page, { screen: "setup code lost", loaded: lost });
-      const url = new URL(page.url());
-      expect(url.pathname).toBe("/enroll");
-      expect(url.search === "" && url.hash === "", "clean address").toBe(true);
+      await expectCleanEnrollAddress(page);
       await wipe.dispose();
 
       await openSetupLink(page, setupURL);
