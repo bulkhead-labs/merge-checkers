@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -213,7 +214,7 @@ func (s *Service) Settle(ctx context.Context, req SettleRequest) (SettleResponse
 // its usual answer, and closes tx before it posts.
 func (s *Service) denyStaleSuccess(ctx context.Context, tx pgx.Tx, req SettleRequest) *APIError {
 	force := s.hasUnrecordedPost(req.Org, req.Repo, req.Head, req.BaseRef)
-	check, err := release.JudgeCommitCheck(ctx, tx, req.Org, req.Repo, req.Head, req.BaseRef, req.DecisionID, force)
+	check, err := release.JudgeCommitCheck(ctx, tx, req.Org, req.Repo, req.Head, req.BaseRef, req.DecisionID, time.Now(), force)
 	_ = tx.Rollback(ctx)
 	if err != nil {
 		// The database could not answer. The caller retries.

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -161,18 +163,20 @@ func decodeDenyRow(row queries.Event, org string) (DenyRecord, error) {
 
 // DeniesForCommit finds the denies that cover head in repo: those made on any
 // PR the gate has recorded pointing at head, open or not, on any base branch.
-// Only events before seq count. Every deny of the org and every snapshot of
-// each denied PR in repo must verify; any failure is an error, because a row
-// that can't be read could be the deny that matters. Repository names match
-// without case, as on GitHub.
+// Only events before seq count. Every deny of the org must verify, and so must
+// every snapshot of a denied PR in repo that names head. A snapshot of those PRs
+// whose hash is wrong is an error whatever it names, because it could be the one
+// that matters. Repository names match without case, as on GitHub.
 func DeniesForCommit(ctx context.Context, tx pgx.Tx, org, repo, head string, before int64) ([]DenyRecord, error) {
-	rows, err := queries.New(tx).EventsByTypeBefore(ctx, queries.EventsByTypeBeforeParams{OrgID: org, Type: TypeDenyRecorded, Seq: before})
+	q := queries.New(tx)
+	rows, err := q.EventsByTypeBefore(ctx, queries.EventsByTypeBeforeParams{OrgID: org, Type: TypeDenyRecorded, Seq: before})
 	if err != nil {
 		return nil, fmt.Errorf("facts: load deny.recorded: %w", err)
 	}
-	out := make([]DenyRecord, 0)
+	inRepo := make([]DenyRecord, 0)
 	seen := make(map[string]bool, len(rows))
-	covers := map[int64]bool{}
+	var subjects []string
+	listed := map[int64]bool{}
 	for _, row := range rows {
 		rec, err := decodeDenyRow(row, org)
 		if err != nil {
@@ -185,60 +189,112 @@ func DeniesForCommit(ctx context.Context, tx pgx.Tx, org, repo, head string, bef
 		if !strings.EqualFold(rec.Action.Repo, repo) {
 			continue
 		}
-		covered, known := covers[rec.Action.PR]
-		if !known {
-			heads, err := PRHeads(ctx, tx, org, rec.Action.Repo, rec.Action.PR, before)
-			if err != nil {
-				return nil, err
-			}
-			for _, h := range heads {
-				covered = covered || h == head
-			}
-			covers[rec.Action.PR] = covered
+		inRepo = append(inRepo, rec)
+		if !listed[rec.Action.PR] {
+			listed[rec.Action.PR] = true
+			subjects = append(subjects, DenySubject(rec.Action.Repo, rec.Action.PR))
 		}
-		if covered || rec.Action.Head == head {
+	}
+	out := make([]DenyRecord, 0)
+	if len(inRepo) == 0 {
+		return out, nil
+	}
+	snapshots, err := q.SnapshotsNamingHead(ctx, queries.SnapshotsNamingHeadParams{OrgID: org, Subjects: subjects, Before: before, Head: head})
+	if err != nil {
+		return nil, fmt.Errorf("facts: load pr.snapshot: %w", err)
+	}
+	covers := map[int64]bool{}
+	for _, row := range snapshots {
+		snap, err := decodeSnapshotRowFold(row, org)
+		if err != nil {
+			return nil, err
+		}
+		covers[snap.PR] = covers[snap.PR] || snap.Head == head
+	}
+	for _, rec := range inRepo {
+		if covers[rec.Action.PR] || rec.Action.Head == head {
 			out = append(out, rec)
 		}
 	}
 	return out, nil
 }
 
-// PRHeads returns every commit the PR has pointed at, as recorded by its
-// verified snapshots before seq, in log order without repeats.
-func PRHeads(ctx context.Context, tx pgx.Tx, org, repo string, pr, before int64) ([]string, error) {
-	rows, err := queries.New(tx).EventsByTypeSubjectFoldBefore(ctx, queries.EventsByTypeSubjectFoldBeforeParams{
-		OrgID: org, Type: TypePRSnapshot, Lower: DenySubject(repo, pr), Seq: before,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("facts: load pr.snapshot: %w", err)
-	}
-	var heads []string
+// PRCommits lists every commit the PR may have pointed at, to say which commits
+// to look at. It reads the commit out of rows that do not verify too, because
+// judging that commit then fails closed. known is false when a snapshot does not
+// verify: the commit it named can't be told, so the denies on every commit of
+// the repository are unknown.
+func PRCommits(ctx context.Context, tx pgx.Tx, org, repo string, pr int64) (heads []string, known bool, err error) {
+	q := queries.New(tx)
+	known = true
 	seen := map[string]bool{}
-	for _, row := range rows {
-		snap, err := decodeSnapshotRowFold(row, org, pr)
-		if err != nil {
-			return nil, err
-		}
-		if !seen[snap.Head] {
-			seen[snap.Head] = true
-			heads = append(heads, snap.Head)
+	add := func(head string) {
+		if head != "" && !seen[head] {
+			seen[head] = true
+			heads = append(heads, head)
 		}
 	}
-	return heads, nil
+	for _, typ := range []string{TypePRSnapshot, TypePRInput, TypeDenyRecorded} {
+		rows, err := q.EventsByTypeSubjectFold(ctx, queries.EventsByTypeSubjectFoldParams{OrgID: org, Type: typ, Lower: DenySubject(repo, pr)})
+		if err != nil {
+			return nil, false, fmt.Errorf("facts: load %s: %w", typ, err)
+		}
+		for _, row := range rows {
+			if typ == TypePRSnapshot {
+				if _, err := decodeSnapshotRowFold(row, org); err != nil {
+					known = false
+				}
+			}
+			var body struct {
+				Payload struct {
+					Head   string `json:"head"`
+					Action struct {
+						Head string `json:"head"`
+					} `json:"action"`
+				} `json:"payload"`
+			}
+			if json.Unmarshal(row.Body, &body) == nil {
+				add(body.Payload.Head)
+				add(body.Payload.Action.Head)
+			}
+		}
+	}
+	decided, err := q.ListHeadsDecidedForPR(ctx, queries.ListHeadsDecidedForPRParams{OrgID: org, Repo: repo, Pr: pr})
+	if err != nil {
+		return nil, false, fmt.Errorf("facts: list the PR's decided commits: %w", err)
+	}
+	for _, head := range decided {
+		add(head)
+	}
+	return heads, known, nil
 }
 
-func decodeSnapshotRowFold(row queries.Event, org string, pr int64) (PRSnapshot, error) {
-	storedRepo, ok := snapshotSubjectRepo(row.Subject, pr)
+// ParseDenySubject splits a "<repo>#<pr>" subject.
+func ParseDenySubject(subject string) (repo string, pr int64, ok bool) {
+	cut := strings.LastIndexByte(subject, '#')
+	if cut < 1 {
+		return "", 0, false
+	}
+	pr, err := strconv.ParseInt(subject[cut+1:], 10, 64)
+	if err != nil || pr < 1 || subject != DenySubject(subject[:cut], pr) {
+		return "", 0, false
+	}
+	return subject[:cut], pr, true
+}
+
+func decodeSnapshotRowFold(row queries.Event, org string) (PRSnapshot, error) {
+	repo, pr, ok := ParseDenySubject(row.Subject)
 	if !ok {
 		return PRSnapshot{}, fmt.Errorf("%w: pr.snapshot subject %q is malformed", ErrInvalid, row.Subject)
 	}
-	return decodeSnapshotRow(row, org, storedRepo, pr)
+	return decodeSnapshotRow(row, org, repo, pr)
 }
 
-// SnapshotForKey returns the latest verified pr.snapshot of key's PR before
-// seq that matches key. It is the snapshot a decision settled just before seq
-// was judged with, even if the PR has moved on.
-func SnapshotForKey(ctx context.Context, tx pgx.Tx, key engine.Key, pr, before int64) (PRSnapshot, error) {
+// SnapshotForKey returns the latest verified pr.snapshot of key's PR that
+// matches key, even if the PR has moved on since. Who worked on the commit is
+// judged by the newest answer, as it is for a decision that is still current.
+func SnapshotForKey(ctx context.Context, tx pgx.Tx, key engine.Key, pr int64) (PRSnapshot, error) {
+	before := int64(math.MaxInt64)
 	for {
 		snap, seq, err := snapshotBeforeWithSeq(ctx, tx, key.Org, key.Repo, pr, before)
 		if err != nil {
@@ -249,6 +305,28 @@ func SnapshotForKey(ctx context.Context, tx pgx.Tx, key engine.Key, pr, before i
 		}
 		before = seq
 	}
+}
+
+// RecordedPassSeq returns the seq of the latest decision.recorded for
+// decisionID when it verifies and passes, else 0. A row that does not verify is
+// no proof of a pass.
+func RecordedPassSeq(ctx context.Context, tx pgx.Tx, org, decisionID string) (int64, error) {
+	row, err := queries.New(tx).LatestEventByTypeSubject(ctx, queries.LatestEventByTypeSubjectParams{
+		OrgID: org, Type: TypeDecisionRecorded, Subject: decisionID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("facts: load decision.recorded: %w", err)
+	}
+	if verifyRow(row, org, TypeDecisionRecorded, decisionID, WriterApp) != nil {
+		return 0, nil
+	}
+	if d, err := DecodeDecisionRecorded(row.Body); err != nil || d.DecisionID != decisionID || !d.Passes {
+		return 0, nil
+	}
+	return row.Seq, nil
 }
 
 // PolicyAt is one verified policy.version row.
@@ -329,32 +407,31 @@ func LatestDecisionOpened(ctx context.Context, tx pgx.Tx, org, decisionID string
 }
 
 // SuccessOnCommit returns the decision whose success the GitHub check on (repo,
-// head, baseRef) may still show, and the seq up to which its facts were used.
-// That is the latest settlement when it passed, or a pass the app recorded after
-// it, whose post may have been made without being recorded. id is empty when
-// neither exists. A row that does not verify counts as a possible success: the
+// head, baseRef) may still show. That is the latest settlement when it passed, or
+// a pass the app recorded after it, whose post may have been made without being
+// recorded. It is empty when neither exists. A row that does not verify counts as a possible success: the
 // caller judges the decision again and never trusts this answer as a pass.
-func SuccessOnCommit(ctx context.Context, tx pgx.Tx, org, repo, head, baseRef string) (id string, seq int64, err error) {
+func SuccessOnCommit(ctx context.Context, tx pgx.Tx, org, repo, head, baseRef string) (string, error) {
 	q := queries.New(tx)
 	var settledSeq int64
 	row, err := q.LatestSettledOnCommit(ctx, queries.LatestSettledOnCommitParams{OrgID: org, Column2: repo, HeadSha: head, BaseRef: baseRef})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 	case err != nil:
-		return "", 0, err
+		return "", err
 	default:
 		settledSeq = row.Seq
 		settled, seq, err := LatestSettled(ctx, tx, org, row.DecisionID)
 		if err != nil && !errors.Is(err, ErrInvalid) {
-			return "", 0, err
+			return "", err
 		}
 		if err != nil || seq != row.Seq || settled.Passes || settled.Conclusion != "failure" {
-			return row.DecisionID, row.Seq, nil
+			return row.DecisionID, nil
 		}
 	}
 	decisions, err := q.ListDecisionsOnCommit(ctx, queries.ListDecisionsOnCommitParams{OrgID: org, Column2: repo, HeadSha: head})
 	if err != nil {
-		return "", 0, err
+		return "", err
 	}
 	for _, d := range decisions {
 		if d.BaseRef != baseRef || !d.RecordedSeq.Valid || d.RecordedSeq.Int64 < settledSeq {
@@ -362,11 +439,11 @@ func SuccessOnCommit(ctx context.Context, tx pgx.Tx, org, repo, head, baseRef st
 		}
 		recorded, err := LoadDecisionRecorded(ctx, tx, org, d.DecisionID, d.RecordedSeq.Int64)
 		if err != nil && !errors.Is(err, ErrInvalid) {
-			return "", 0, err
+			return "", err
 		}
 		if err != nil || recorded.Passes {
-			return d.DecisionID, MaxSafeInteger, nil
+			return d.DecisionID, nil
 		}
 	}
-	return "", 0, nil
+	return "", nil
 }

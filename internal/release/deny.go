@@ -8,6 +8,7 @@ import (
 	"math"
 	"net"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -106,13 +107,16 @@ func verifyDeny(ctx context.Context, tx pgx.Tx, org string, rp facts.GateRPConfi
 // in which case asking again may work. An error it does not know counts as
 // unverified, so callers fail closed.
 func unverified(doing string, err error) error {
-	if databaseUnavailable(err) {
+	if DatabaseUnavailable(err) {
 		return fmt.Errorf("release: %s: %w", doing, err)
 	}
 	return fmt.Errorf("%w: %s: %w", ErrUnverified, doing, err)
 }
 
-func databaseUnavailable(err error) bool {
+// DatabaseUnavailable reports whether err only says that the database could not
+// answer, so asking again may work. It is false for a fact that can't be read or
+// verified.
+func DatabaseUnavailable(err error) bool {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code[:min(2, len(pgErr.Code))] {
@@ -143,17 +147,17 @@ type CommitCheck struct {
 }
 
 // JudgeCommitCheck finds the decision whose success the GitHub check on (repo,
-// head, baseRef) may still show, and judges it again from its own policy,
-// snapshot, checks and releases plus the denies now on the commit. It returns
-// nil when no success can be showing, when no deny stops the commit, and when
+// head, baseRef) may still show, and judges it again from its own policy, checks
+// and releases, the newest snapshot of the same commit and base, and the denies
+// now on the commit. It returns nil when no success can be showing, when no deny stops the commit, and when
 // the decision still passes. Otherwise the check must turn into a failure:
 // either the denies stop it, or something could not be verified (Err).
 //
 // force says a success may be showing although none is recorded; decisionID is
 // then the decision to judge when the log names none. An error is returned only
 // when the database could not answer.
-func JudgeCommitCheck(ctx context.Context, tx pgx.Tx, org, repo, head, baseRef, decisionID string, force bool) (*CommitCheck, error) {
-	id, seq, err := facts.SuccessOnCommit(ctx, tx, org, repo, head, baseRef)
+func JudgeCommitCheck(ctx context.Context, tx pgx.Tx, org, repo, head, baseRef, decisionID string, now time.Time, force bool) (*CommitCheck, error) {
+	id, err := facts.SuccessOnCommit(ctx, tx, org, repo, head, baseRef)
 	if err != nil {
 		return nil, fmt.Errorf("release: load the commit's last settlement: %w", err)
 	}
@@ -161,12 +165,12 @@ func JudgeCommitCheck(ctx context.Context, tx pgx.Tx, org, repo, head, baseRef, 
 		if !force {
 			return nil, nil
 		}
-		id, seq = decisionID, math.MaxInt64
+		id = decisionID
 	}
 	check := &CommitCheck{DecisionID: id}
 	opened, err := facts.LatestDecisionOpened(ctx, tx, org, id)
 	if err != nil {
-		if databaseUnavailable(err) {
+		if DatabaseUnavailable(err) {
 			return nil, err
 		}
 		check.Err = err
@@ -186,9 +190,9 @@ func JudgeCommitCheck(ctx context.Context, tx pgx.Tx, org, repo, head, baseRef, 
 		return check, nil
 	}
 
-	d, err := judgeSettled(ctx, tx, check.Key, check.PR, seq, denies)
+	d, err := judgeSettled(ctx, tx, check.Key, check.PR, now, denies)
 	if err != nil {
-		if databaseUnavailable(err) {
+		if DatabaseUnavailable(err) {
 			return nil, err
 		}
 		check.Err = err
@@ -201,13 +205,13 @@ func JudgeCommitCheck(ctx context.Context, tx pgx.Tx, org, repo, head, baseRef, 
 	return check, nil
 }
 
-func judgeSettled(ctx context.Context, tx pgx.Tx, key engine.Key, pr, settledSeq int64, denies []engine.Deny) (engine.Decision, error) {
+func judgeSettled(ctx context.Context, tx pgx.Tx, key engine.Key, pr int64, now time.Time, denies []engine.Deny) (engine.Decision, error) {
 	id := engine.DecisionID(key)
 	policy, err := facts.PolicyByHash(ctx, tx, key.Org, key.PolicyHash)
 	if err != nil {
 		return engine.Decision{}, err
 	}
-	snap, err := facts.SnapshotForKey(ctx, tx, key, pr, settledSeq)
+	snap, err := facts.SnapshotForKey(ctx, tx, key, pr)
 	if err != nil {
 		return engine.Decision{}, err
 	}
@@ -219,7 +223,11 @@ func judgeSettled(ctx context.Context, tx pgx.Tx, key engine.Key, pr, settledSeq
 	if err != nil {
 		return engine.Decision{}, err
 	}
-	verified, err := VerifyAsSigned(ctx, tx, key.Org, id, records)
+	passSeq, err := facts.RecordedPassSeq(ctx, tx, key.Org, id)
+	if err != nil {
+		return engine.Decision{}, err
+	}
+	verified, err := VerifyCounted(ctx, tx, key.Org, id, records, now, passSeq)
 	if err != nil {
 		return engine.Decision{}, err
 	}

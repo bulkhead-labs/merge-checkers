@@ -230,9 +230,12 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 	now := s.now().UTC().Truncate(time.Microsecond)
 	// The releases the recorded decision was made with; none before that.
 	var verified release.Verified
-	deniesBefore := int64(math.MaxInt64)
+	deniesBefore, passSeq := int64(math.MaxInt64), int64(0)
 	if recorded != nil {
 		deniesBefore = row.RecordedSeq.Int64
+		if recorded.Passes {
+			passSeq = row.RecordedSeq.Int64
+		}
 	}
 	denies, err := loadDenies(ctx, tx, p.Org, row.Repo, row.HeadSha, deniesBefore)
 	if err != nil {
@@ -271,7 +274,7 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 	// What decision.combine would record now. A decision is current only when
 	// its policy hash and snapshot head/base still match the latest verified
 	// facts; a stale one cannot pass or be released until it is re-evaluated.
-	latest, latestVerified, err := release.DecideLatest(ctx, tx, key, row.Pr, now, recorded != nil && recorded.Passes)
+	latest, latestVerified, err := release.DecideLatest(ctx, tx, key, row.Pr, now, passSeq)
 	current := err == nil
 	switch {
 	case err == nil:
@@ -280,7 +283,10 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 	case errors.Is(err, facts.ErrStale):
 		// DecideLatest stops before it reads the releases, and every stored
 		// release must verify even when none can count.
-		if _, err := release.Verify(ctx, tx, p.Org, row.DecisionID, releaseRecords, now); err != nil {
+		if len(denies) == 0 {
+			passSeq = 0
+		}
+		if _, err := release.VerifyCounted(ctx, tx, p.Org, row.DecisionID, releaseRecords, now, passSeq); err != nil {
 			return apigen.ExplainHold{}, ErrChainInvalid
 		}
 	default:
@@ -411,8 +417,8 @@ func snapshotMatches(snap facts.PRSnapshot, row queries.Decision) bool {
 // log held when it was appended and returns the releases it was made with. Any
 // difference means a fact is wrong: ErrChainInvalid. Releases are verified as
 // of the newest one, so a recorded release stays released after its request
-// expires. On a commit with denies they are verified as of when each was signed,
-// as decision.combine does.
+// expires. On a commit with denies, the releases a recorded pass counted are
+// judged as they stood then, as decision.combine does.
 func checkRecordedDecision(ctx context.Context, tx pgx.Tx, key engine.Key, row queries.Decision, policy engine.Policy, snap facts.PRSnapshot, recorded facts.DecisionRecorded, records []facts.ReleaseRecord, denies []engine.Deny, now time.Time) (release.Verified, error) {
 	verdicts, err := facts.VerdictsForDecisionBefore(ctx, tx, key.Org, row.DecisionID, row.RecordedSeq.Int64)
 	if err != nil {
@@ -434,12 +440,11 @@ func checkRecordedDecision(ctx context.Context, tx pgx.Tx, key engine.Key, row q
 	if !newest.IsZero() && newest.Before(now) {
 		now = newest
 	}
-	var verified release.Verified
-	if len(denies) > 0 {
-		verified, err = release.VerifyAsSigned(ctx, tx, key.Org, row.DecisionID, before)
-	} else {
-		verified, err = release.Verify(ctx, tx, key.Org, row.DecisionID, before, now)
+	var passSeq int64
+	if len(denies) > 0 && recorded.Passes {
+		passSeq = row.RecordedSeq.Int64
 	}
+	verified, err := release.VerifyCounted(ctx, tx, key.Org, row.DecisionID, before, now, passSeq)
 	if err != nil {
 		return release.Verified{}, ErrChainInvalid
 	}

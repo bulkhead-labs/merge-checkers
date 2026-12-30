@@ -130,10 +130,12 @@ type SettleTarget struct {
 	DecisionID string `json:"decision_id"`
 }
 
-// SettleArgs carries the eight signer identifiers plus the app-only passes
-// discriminator that lets a held settle and a released settle for the same
-// decision coexist under River's unique-by-args constraint. Passes is never
-// sent to the signer.
+// SettleArgs carries the eight signer identifiers plus two app-only fields that
+// are never sent to the signer. Passes lets a held settle and a released settle
+// for the same decision coexist under River's unique-by-args constraint. Trigger
+// is unique per cause (the record or the deny it is for), so a settle queued
+// while an identical one is already running, and may have read older facts, is
+// never dropped. Only the recovery sweep leaves it empty or repeats it.
 type SettleArgs struct {
 	Org        string `json:"org"`
 	Repo       string `json:"repo"`
@@ -144,9 +146,10 @@ type SettleArgs struct {
 	PolicyHash string `json:"policy_hash"`
 	DecisionID string `json:"decision_id"`
 	Passes     bool   `json:"passes"`
+	Trigger    string `json:"trigger,omitempty"`
 }
 
-// Target drops the app-only passes discriminator and returns the eight
+// Target drops the app-only fields and returns the eight
 // identifiers sent to the signer.
 func (a SettleArgs) Target() SettleTarget {
 	return SettleTarget{

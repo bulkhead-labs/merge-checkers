@@ -48,6 +48,13 @@ func (e *s356Env) docsPR(title string) (int, string, string) {
 // deny signs a deny of d's PR and records it as the app will.
 func (e *s356Env) deny(who int, d flowDecisionRow) string {
 	e.t.Helper()
+	return e.denyWith(who, d, func() {})
+}
+
+// denyWith is deny with beforeCommit run while the deny is written but not yet
+// committed.
+func (e *s356Env) denyWith(who int, d flowDecisionRow, beforeCommit func()) string {
+	e.t.Helper()
 	p := e.people[who]
 	now := time.Now().UTC().Truncate(time.Second)
 	nonce, err := release.NewNonce()
@@ -90,6 +97,7 @@ func (e *s356Env) deny(who int, d flowDecisionRow) string {
 	if _, err := e.flowSvc.RecordDeny(ctx, tx, e.org, "app", action, wire, now); err != nil {
 		e.t.Fatalf("RecordDeny: %v", err)
 	}
+	beforeCommit()
 	if err := tx.Commit(ctx); err != nil {
 		e.t.Fatal(err)
 	}

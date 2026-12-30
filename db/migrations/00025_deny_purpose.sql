@@ -10,6 +10,12 @@ ALTER TABLE public.nonce_uses
         purpose IN ('sign_in', 'enroll', 'release', 'proposal', 'revoke', 'deny')
     );
 
+-- Denies are found by PR and by commit, and repository names match without case.
+CREATE INDEX events_org_type_subject_fold_idx
+    ON public.events (org_id, type, lower(subject));
+CREATE INDEX decisions_org_head_idx
+    ON public.decisions (org_id, head_sha);
+
 -- +goose Down
 -- Down refuses once a deny exists: old code does not know denies, so it would
 -- let a denied pull request pass.
@@ -32,3 +38,6 @@ ALTER TABLE public.nonce_uses
     ADD CONSTRAINT nonce_uses_purpose_check CHECK (
         purpose IN ('sign_in', 'enroll', 'release', 'proposal', 'revoke')
     );
+
+DROP INDEX public.decisions_org_head_idx;
+DROP INDEX public.events_org_type_subject_fold_idx;

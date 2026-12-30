@@ -15,6 +15,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/keys"
 	"github.com/bulkhead-labs/merge-checkers/internal/webauthn/webauthntest"
 )
 
@@ -94,6 +95,23 @@ func (e *s356Env) release(req SettleRequest, overrules string, signedAt time.Tim
 		s57DraftAsserted(e.cred.CredentialID, e.cred.PersonID, a.Nonce, s57Count(signed), facts.PurposeRelease, req.DecisionID),
 		s57DraftRelease(req.DecisionID, a, signedAt, raw),
 	)
+}
+
+// recordPass records req's decision as passing, as decision.combine does.
+func (e *s356Env) recordPass(req SettleRequest) {
+	e.t.Helper()
+	e.appendDrafts(events.Draft{Type: facts.TypeDecisionRecorded, Actor: "app", Subject: req.DecisionID, Payload: facts.DecisionRecorded{
+		DecisionID: req.DecisionID, Class: engine.ClassOrdinary, Outcome: engine.OutcomeApproved, Valid: true, Complete: true, Passes: true, Reasons: []engine.Reason{},
+	}})
+}
+
+func (e *s356Env) revokeKey() {
+	e.t.Helper()
+	draft, err := keys.DraftCredentialRevoked("app", e.cred.CredentialID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.appendDrafts(draft)
 }
 
 // tamperLast breaks the newest event of a type and turns the log's triggers on
@@ -233,6 +251,8 @@ func TestS356_13_StaleOverrulingReleaseKeepsItsSuccess(t *testing.T) {
 		t.Fatal(apiErr)
 	}
 	e.wantLatest(e.head, "success", "Released, overrules a deny")
+	e.recordPass(req)
+	e.revokeKey()
 	time.Sleep(time.Until(now.Add(3100 * time.Millisecond)))
 	next := e.fake.Push(t, "alice", "acme", "app", "feature", map[string]any{"feature.txt": "again\n"}, "next")
 	cur := e.decide(1, next, e.base, engine.VerdictPass)
@@ -245,6 +265,26 @@ func TestS356_13_StaleOverrulingReleaseKeepsItsSuccess(t *testing.T) {
 		t.Fatal(apiErr)
 	}
 	e.wantLatest(next, "failure", "Denied")
+}
+
+// Without a recorded pass that counted the release, a key revoked since is
+// revoked: the old success is taken away.
+func TestS356_14_StaleReleaseByARevokedKeyWithoutARecordedPass(t *testing.T) {
+	e := newS356Env(t, nil)
+	req := e.decide(1, e.head, e.base, engine.VerdictPass)
+	if apiErr := e.settle(req); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	e.recordPass(req)
+	id := e.deny(req)
+	now := s57Time(time.Now().Unix())
+	e.release(req, id, now, now.Unix()+600)
+	e.revokeKey()
+	e.seedSnapshot(defaultSnapshot("app", 1, strings.Repeat("7", 40), e.base))
+	if apiErr := e.settle(req); apiErr == nil || apiErr.Status != 409 {
+		t.Fatalf("stale settle = %v, want 409", apiErr)
+	}
+	e.wantLatest(e.head, "failure", "Error")
 }
 
 func TestS356_16_UnverifiableDenyPostsError(t *testing.T) {

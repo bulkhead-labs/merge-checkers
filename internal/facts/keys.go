@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -334,10 +335,16 @@ func LatestPersonAdded(ctx context.Context, tx pgx.Tx, org, personID string) (Pe
 // LatestPersonLink loads and verifies the latest person.github_linked event
 // for personID. It returns ErrNotFound when the person has no linked identity.
 func LatestPersonLink(ctx context.Context, tx pgx.Tx, org, personID string) (PersonGitHubLinked, error) {
-	row, err := queries.New(tx).LatestEventByTypeSubject(ctx, queries.LatestEventByTypeSubjectParams{
+	return PersonLinkBefore(ctx, tx, org, personID, math.MaxInt64)
+}
+
+// PersonLinkBefore is LatestPersonLink as of just before seq.
+func PersonLinkBefore(ctx context.Context, tx pgx.Tx, org, personID string, seq int64) (PersonGitHubLinked, error) {
+	row, err := queries.New(tx).LatestEventByTypeSubjectBefore(ctx, queries.LatestEventByTypeSubjectBeforeParams{
 		OrgID:   org,
 		Type:    TypePersonGitHubLinked,
 		Subject: personID,
+		Seq:     seq,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

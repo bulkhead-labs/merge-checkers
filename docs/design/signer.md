@@ -120,11 +120,23 @@ The signer recomputes every decision from verified facts and is the only role th
   verified is `recompute_error` and posts a failure. It is never read as "no deny".
 - **Taking an old success away:** when the request is not for the current
   decision, the check on the commit may still show success from an earlier one.
-  The signer judges the decision behind that success again, with the facts it was
-  settled on and today's denies. If denies stop it, or it can't be verified, the
+  The signer judges the decision behind that success again, with its own policy
+  and checks, the newest snapshot of the same commit and base, and today's
+  denies. If denies stop it, or it can't be verified, the
   signer posts `failure` (`Denied` or `Error`) and records `signer.settled` with
   it, then still answers 409. This path has no way to post a success. A database
   error answers 500, so the caller retries.
+- **A release that already counted:** when the app recorded a pass, the releases
+  before that record are judged as they stood at the record. A request that
+  expired, a key that was revoked or a GitHub account that was linked again since
+  doesn't undo them. Every other release is judged as of now, so a key revoked
+  before the pass was recorded never helps a decision to pass. Who worked on the
+  commit is always judged from the newest snapshot: a person whose release
+  overruled a deny and who is later found to be an initiator of the same commit
+  no longer counts, and the check goes back to `Denied`.
+- **Releases of the current decision** are judged as of now, denied or not. So
+  when an old policy comes back and the check must be posted again, a release that
+  overruled a deny and has expired or lost its key since doesn't give a success.
 - **Limits:** the signer acts only when serve asks it to settle. It can't notice
   a deny that someone with database access hides from it, and it can't undo a
   merge that happened before the deny. The gate doesn't record merges.

@@ -139,6 +139,9 @@ people query are projections written in the same transaction.
   the expected writer; any failure is an error, never a skip. The signer never
   reads `pr.input`; ingest and reconcile validate it through the same strict
   loader. A settle does not walk the whole chain (`mc audit verify` does).
+  Migration `00025_deny_purpose.sql` adds the indexes that find a denied PR's
+  events and decisions by commit: `events(org_id, type, lower(subject))` and
+  `decisions(org_id, head_sha)`.
 
 ### Entities
 

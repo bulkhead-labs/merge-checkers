@@ -2,12 +2,9 @@ package flow
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -61,115 +58,199 @@ func (s *Service) RecordDeny(ctx context.Context, tx pgx.Tx, org, actor string, 
 }
 
 // applyDenies brings every commit the PR has pointed at in line with the denies
-// on it. Current decisions are combined again. Where the GitHub check may still
-// show a success that the denies take away, or that can't be verified, the
-// decision behind it is settled, so the signer posts a failure. It decides
-// nothing itself: combine and the signer each judge the denies again.
+// on it. It decides nothing itself: combine and the signer each judge the denies
+// again. Each commit has its own transaction, so one that fails never holds back
+// the others, and complete runs only when every commit is done.
+//
+// When a snapshot of the PR does not verify, the denies on every commit of the
+// repository are unknown, so every commit there that may show a success is
+// looked at.
 //
 // recovery limits it to work that is still missing, so the periodic sweep adds
-// no jobs once everything is settled.
+// no jobs once everything is settled. It then also reports the rows that can't
+// be verified.
 func (s *Service) applyDenies(ctx context.Context, args DenyApplyArgs, recovery bool, complete completeFunc) error {
 	if args.Org == "" || args.Repo == "" || args.PR <= 0 {
 		return errors.New("flow: deny.apply args are incomplete")
 	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("flow: deny.apply begin: %w", err)
-	}
-	defer tx.Rollback(context.Background())
-
-	heads, err := coveredHeads(ctx, tx, args.Org, args.Repo, args.PR)
-	if err != nil {
-		return err
-	}
-	q := queries.New(tx)
-	for _, head := range heads {
-		rows, err := q.ListDecisionsOnCommit(ctx, queries.ListDecisionsOnCommitParams{OrgID: args.Org, Column2: args.Repo, HeadSha: head})
+	var commits []commitRef
+	known := true
+	if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		heads, ok, err := facts.PRCommits(ctx, tx, args.Org, args.Repo, args.PR)
 		if err != nil {
-			return fmt.Errorf("flow: list decisions on commit: %w", err)
+			return err
 		}
-		if len(rows) == 0 {
-			continue
+		known = ok
+		for _, head := range heads {
+			commits = append(commits, commitRef{Repo: args.Repo, Head: head})
 		}
-		byID := make(map[string]queries.Decision, len(rows))
-		current := map[string]bool{}
-		settled := map[string]bool{}
-		for _, row := range rows {
-			byID[row.DecisionID] = row
-			if current[row.DecisionID], err = decisionKeyCurrentTx(ctx, tx, row); err != nil {
-				return err
-			}
-			if !current[row.DecisionID] {
-				continue
-			}
-			if recovery {
-				if missing, err := s.denyUnrecorded(ctx, tx, row); err != nil {
-					return err
-				} else if !missing {
-					continue
-				}
-			}
-			if _, err := s.producer.InsertTx(ctx, tx, DecisionCombineArgs{
-				Org: row.OrgID, DecisionID: row.DecisionID, Trigger: args.Trigger,
-			}, nil); err != nil {
-				return fmt.Errorf("flow: enqueue combine: %w", err)
-			}
-		}
-		for _, row := range rows {
-			if settled[row.BaseRef] || checkname.ContextFor(row.BaseRef) == "" {
-				continue
-			}
-			settled[row.BaseRef] = true
-			check, err := release.JudgeCommitCheck(ctx, tx, args.Org, args.Repo, head, row.BaseRef, "", false)
+		if !known {
+			more, err := commitsShowingSuccess(ctx, tx, args.Org, args.Repo)
 			if err != nil {
 				return err
 			}
-			if check == nil || (check.Err == nil && current[check.DecisionID]) {
-				// Combine records and settles a current decision.
-				continue
-			}
-			target, ok := byID[check.DecisionID]
-			if !ok {
-				return errors.New("flow: settled decision has no row")
-			}
-			if _, err := s.producer.InsertTx(ctx, tx, SettleArgs{
-				Org:        target.OrgID,
-				Repo:       target.Repo,
-				PR:         target.Pr,
-				Head:       target.HeadSha,
-				Base:       target.BaseSha,
-				BaseRef:    target.BaseRef,
-				PolicyHash: target.PolicyHash,
-				DecisionID: target.DecisionID,
-			}, nil); err != nil {
-				return fmt.Errorf("flow: enqueue settle: %w", err)
-			}
+			commits = append(commits, more...)
 		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("flow: deny.apply list commits: %w", err)
 	}
-	if err := callComplete(ctx, tx, complete); err != nil {
+	var errs []error
+	if !known && recovery {
+		errs = append(errs, fmt.Errorf("flow: a pr.snapshot of %s does not verify", facts.DenySubject(args.Repo, args.PR)))
+	}
+	errs = append(errs, s.applyCommits(ctx, args.Org, commits, args.Trigger, recovery))
+	if recovery {
+		return errors.Join(errs...)
+	}
+	if err := errors.Join(errs...); err != nil {
 		return err
 	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return callComplete(ctx, tx, complete) })
+}
+
+// commitRef is a commit of one repository.
+type commitRef struct{ Repo, Head string }
+
+func (s *Service) applyCommits(ctx context.Context, org string, commits []commitRef, trigger string, recovery bool) error {
+	var errs []error
+	for _, c := range commits {
+		if err := ctx.Err(); err != nil {
+			errs = append(errs, err)
+			break
+		}
+		if err := s.applyCommit(ctx, org, c, trigger, recovery); err != nil {
+			errs = append(errs, fmt.Errorf("flow: apply denies to %s@%s: %w", c.Repo, c.Head, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// applyCommit queues what the denies on one commit still need. Every GitHub
+// check on it that may show a success which the denies take away, or which can't
+// be verified, gets a settle, and the signer turns it into a failure. That never
+// waits for the app to record anything, because it may not be able to. Current
+// decisions are also combined again, so the record says what the check says.
+//
+// A row that can't be read or verified never stops this: it is a reason to ask
+// the signer, which judges everything again and can't pass because it was asked
+// once too often. Only a database that does not answer is an error to retry.
+func (s *Service) applyCommit(ctx context.Context, org string, c commitRef, trigger string, recovery bool) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(context.Background())
+	rows, err := queries.New(tx).ListDecisionsOnCommit(ctx, queries.ListDecisionsOnCommitParams{OrgID: org, Column2: c.Repo, HeadSha: c.Head})
+	if err != nil {
+		return fmt.Errorf("list decisions: %w", err)
+	}
+	var unreadable []error
+	byID := make(map[string]queries.Decision, len(rows))
+	current := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		byID[row.DecisionID] = row
+		combine, err := decisionKeyCurrentTx(ctx, tx, row)
+		if err == nil {
+			current[row.DecisionID] = combine
+			if combine && recovery {
+				combine, err = s.denyUnrecorded(ctx, tx, row)
+			}
+		}
+		if err != nil {
+			if release.DatabaseUnavailable(err) {
+				return err
+			}
+			unreadable = append(unreadable, fmt.Errorf("decision %s: %w", row.DecisionID, err))
+			// The combine job retries for a while and says what is wrong. The
+			// sweep reports it instead of queueing one every minute.
+			combine = !recovery
+		}
+		if !combine {
+			continue
+		}
+		if _, err := s.producer.InsertTx(ctx, tx, DecisionCombineArgs{
+			Org: row.OrgID, DecisionID: row.DecisionID, Trigger: trigger,
+		}, nil); err != nil {
+			return fmt.Errorf("enqueue combine: %w", err)
+		}
+	}
+	done := map[string]bool{}
+	for _, row := range rows {
+		if done[row.BaseRef] || checkname.ContextFor(row.BaseRef) == "" {
+			continue
+		}
+		done[row.BaseRef] = true
+		check, err := release.JudgeCommitCheck(ctx, tx, org, c.Repo, c.Head, row.BaseRef, "", s.clock(), false)
+		if err != nil {
+			return err
+		}
+		if check == nil {
+			continue
+		}
+		target, ok := byID[check.DecisionID]
+		if !ok {
+			return errors.New("the decision behind the check has no row")
+		}
+		if check.Err != nil {
+			unreadable = append(unreadable, fmt.Errorf("success of decision %s: %w", check.DecisionID, check.Err))
+			if current[check.DecisionID] {
+				// The signer judges a current decision from its latest facts
+				// alone. When those verify and pass, asking would change nothing.
+				d, _, err := release.DecideLatest(ctx, tx, decisionKey(target), target.Pr, s.clock(), 0)
+				if err != nil && release.DatabaseUnavailable(err) {
+					return err
+				}
+				if err == nil && d.Passes() {
+					continue
+				}
+			}
+		}
+		if _, err := s.producer.InsertTx(ctx, tx, SettleArgs{
+			Org:        target.OrgID,
+			Repo:       target.Repo,
+			PR:         target.Pr,
+			Head:       target.HeadSha,
+			Base:       target.BaseSha,
+			BaseRef:    target.BaseRef,
+			PolicyHash: target.PolicyHash,
+			DecisionID: target.DecisionID,
+			Trigger:    trigger,
+		}, nil); err != nil {
+			return fmt.Errorf("enqueue settle: %w", err)
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("flow: commit deny.apply: %w", err)
+		return fmt.Errorf("commit: %w", err)
+	}
+	if recovery {
+		return errors.Join(unreadable...)
 	}
 	return nil
 }
 
+func decisionKey(row queries.Decision) engine.Key {
+	return engine.Key{Org: row.OrgID, Repo: row.Repo, Head: row.HeadSha, Base: row.BaseSha, BaseRef: row.BaseRef, PolicyHash: row.PolicyHash}
+}
+
 // denyUnrecorded reports whether combine would record another deny state for a
-// current decision than its latest decision.recorded has. While the denies don't
-// verify combine can record nothing, so it reports false.
+// current decision than its latest decision.recorded has. An error that isn't
+// the database's means combine can record nothing.
 func (s *Service) denyUnrecorded(ctx context.Context, tx pgx.Tx, row queries.Decision) (bool, error) {
 	var recorded facts.DecisionRecorded
+	var passSeq int64
 	if row.RecordedSeq.Valid {
 		var err error
 		recorded, err = facts.LoadDecisionRecorded(ctx, tx, row.OrgID, row.DecisionID, row.RecordedSeq.Int64)
 		if err != nil {
-			return false, fmt.Errorf("flow: load decision.recorded: %w", err)
+			return false, err
+		}
+		if recorded.Passes {
+			passSeq = row.RecordedSeq.Int64
 		}
 	}
-	key := engine.Key{Org: row.OrgID, Repo: row.Repo, Head: row.HeadSha, Base: row.BaseSha, BaseRef: row.BaseRef, PolicyHash: row.PolicyHash}
-	d, _, err := release.DecideLatest(ctx, tx, key, row.Pr, s.clock(), recorded.Passes)
-	if errors.Is(err, facts.ErrStale) || errors.Is(err, release.ErrUnverified) {
+	d, _, err := release.DecideLatest(ctx, tx, decisionKey(row), row.Pr, s.clock(), passSeq)
+	if errors.Is(err, facts.ErrStale) {
 		return false, nil
 	}
 	if err != nil {
@@ -178,88 +259,190 @@ func (s *Service) denyUnrecorded(ctx context.Context, tx pgx.Tx, row queries.Dec
 	return facts.RecordedDeny(d.Deny) != recorded.Deny, nil
 }
 
-// coveredHeads lists every commit the PR may have pointed at. It only picks the
-// commits to look at, so a row that does not verify still counts here: judging
-// that commit then fails closed.
-func coveredHeads(ctx context.Context, tx pgx.Tx, org, repo string, pr int64) ([]string, error) {
-	q := queries.New(tx)
-	var heads []string
-	seen := map[string]bool{}
-	add := func(head string) {
-		if head != "" && !seen[head] {
-			seen[head] = true
-			heads = append(heads, head)
-		}
-	}
-	for _, typ := range []string{facts.TypePRSnapshot, facts.TypeDenyRecorded} {
-		rows, err := q.EventsByTypeSubjectFoldBefore(ctx, queries.EventsByTypeSubjectFoldBeforeParams{
-			OrgID: org, Type: typ, Lower: facts.DenySubject(repo, pr), Seq: math.MaxInt64,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("flow: load %s: %w", typ, err)
-		}
-		for _, row := range rows {
-			var body struct {
-				Payload struct {
-					Head   string `json:"head"`
-					Action struct {
-						Head string `json:"head"`
-					} `json:"action"`
-				} `json:"payload"`
-			}
-			if json.Unmarshal(row.Body, &body) == nil {
-				add(body.Payload.Head)
-				add(body.Payload.Action.Head)
-			}
-		}
-	}
+// showsSuccessSQL says whether a GitHub check on the commit of decision d may
+// show a success: the latest settlement for its commit and base branch is not a
+// failure, or the app recorded something else than a failure after it. It covers
+// at least what facts.SuccessOnCommit finds. It only searches bytes and checks
+// the row's hash, so a damaged body counts as a possible success and can't make
+// the query fail.
+const showsSuccessSQL = `(
+    EXISTS (
+        SELECT 1 FROM (
+            SELECT ss.body, ss.prev_hash, ss.hash
+            FROM public.decisions o
+            JOIN public.events ss ON ss.org_id = o.org_id AND ss.type = 'signer.settled'
+                AND ss.subject = o.decision_id AND ss.writer = 'mc_signer'
+            WHERE o.org_id = d.org_id AND lower(o.repo) = lower(d.repo)
+              AND o.head_sha = d.head_sha AND o.base_ref = d.base_ref
+            ORDER BY ss.seq DESC LIMIT 1
+        ) last
+        WHERE position('"passes":false'::bytea IN last.body) = 0
+           OR position('"conclusion":"failure"'::bytea IN last.body) = 0
+           OR sha256(last.prev_hash || last.body) <> last.hash
+    )
+    OR (
+        d.recorded_seq >= COALESCE((
+            SELECT max(ss.seq)
+            FROM public.decisions o
+            JOIN public.events ss ON ss.org_id = o.org_id AND ss.type = 'signer.settled'
+                AND ss.subject = o.decision_id AND ss.writer = 'mc_signer'
+            WHERE o.org_id = d.org_id AND lower(o.repo) = lower(d.repo)
+              AND o.head_sha = d.head_sha AND o.base_ref = d.base_ref
+        ), 0)
+        AND NOT EXISTS (
+            SELECT 1 FROM public.events r
+            WHERE r.org_id = d.org_id AND r.seq = d.recorded_seq
+              AND position('"passes":false'::bytea IN r.body) > 0
+              AND sha256(r.prev_hash || r.body) = r.hash
+        )
+    )
+)`
+
+// commitsShowingSuccess lists the commits of repo, or of the whole org when repo
+// is empty, whose GitHub check may show a success.
+func commitsShowingSuccess(ctx context.Context, tx pgx.Tx, org, repo string) ([]commitRef, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT DISTINCT head_sha FROM public.decisions
-		WHERE org_id = $1 AND lower(repo) = lower($2::text) AND pr = $3
-		ORDER BY head_sha`, org, repo, pr)
+		SELECT DISTINCT d.repo, d.head_sha FROM public.decisions d
+		WHERE d.org_id = $1 AND ($2::text = '' OR lower(d.repo) = lower($2::text)) AND `+showsSuccessSQL+`
+		ORDER BY d.repo, d.head_sha`, org, repo)
 	if err != nil {
-		return nil, fmt.Errorf("flow: list the PR's decided commits: %w", err)
+		return nil, fmt.Errorf("list commits showing success: %w", err)
 	}
-	decided, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, fmt.Errorf("flow: list the PR's decided commits: %w", err)
-	}
-	for _, head := range decided {
-		add(head)
-	}
-	return heads, nil
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[commitRef])
 }
 
-// sweepDenies looks again at every denied PR and queues what is still missing,
-// so a lost deny.apply, combine or settle job never leaves a denied commit
-// showing success.
+// deniedPR is a denied pull request as deny.recorded names it.
+type deniedPR struct{ Org, Subject string }
+
+type denySweepRow struct {
+	deniedPR
+	Work bool
+}
+
+// listDeniedPRsSQL pages through the denied PRs and says which need a look: one
+// with a commit that may show a success, with a current decision that is not
+// recorded as stopped, or with a row that does not verify. A PR that is denied
+// everywhere needs none, so the sweep's cost follows the work that is left, not
+// the number of denies.
+const listDeniedPRsSQL = `
+WITH page AS (
+    SELECT DISTINCT org_id, subject
+    FROM public.events
+    WHERE type = 'deny.recorded' AND (org_id, subject) > ($1::text, $2::text)
+    ORDER BY org_id, subject
+    LIMIT $3::int
+),
+history AS MATERIALIZED (
+    SELECT p.org_id, p.subject,
+           e.type <> 'pr.input' AND sha256(e.prev_hash || e.body) <> e.hash AS damaged,
+           CASE WHEN position('"head":"'::bytea IN e.body) > 0 THEN
+               substring(encode(substring(e.body FROM position('"head":"'::bytea IN e.body) + 8 FOR 64), 'escape') FROM '^[0-9a-f]+')
+           END AS head
+    FROM page p
+    JOIN public.events e ON e.org_id = p.org_id
+        AND e.type IN ('pr.snapshot', 'pr.input', 'deny.recorded')
+        AND lower(e.subject) = lower(p.subject)
+),
+heads AS (
+    SELECT DISTINCT org_id, subject, head FROM history WHERE head IS NOT NULL
+)
+SELECT p.org_id, p.subject,
+    EXISTS (SELECT 1 FROM history h WHERE h.org_id = p.org_id AND h.subject = p.subject AND h.damaged)
+    OR EXISTS (
+        SELECT 1
+        FROM heads h
+        JOIN public.decisions d ON d.org_id = h.org_id AND d.head_sha = h.head
+            AND lower(d.repo) = lower(regexp_replace(p.subject, '#[0-9]+$', ''))
+        WHERE h.org_id = p.org_id AND h.subject = p.subject AND d.base_ref <> ''
+          AND (` + showsSuccessSQL + `
+              OR (
+                  NOT EXISTS (
+                      SELECT 1 FROM public.events r
+                      WHERE r.org_id = d.org_id AND r.seq = d.recorded_seq
+                        AND position('"deny":"stops"'::bytea IN r.body) > 0
+                  )
+                  AND d.policy_hash = (
+                      SELECT pe.subject FROM public.events pe
+                      WHERE pe.org_id = d.org_id AND pe.type = 'policy.version'
+                      ORDER BY pe.seq DESC LIMIT 1
+                  )
+                  AND (
+                      SELECT position(convert_to('"head":"' || d.head_sha || '"', 'UTF8') IN se.body) > 0
+                         AND position(convert_to('"base":"' || d.base_sha || '"', 'UTF8') IN se.body) > 0
+                      FROM public.events se
+                      WHERE se.org_id = d.org_id AND se.type = 'pr.snapshot'
+                        AND se.subject = d.repo || '#' || d.pr::text
+                      ORDER BY se.seq DESC LIMIT 1
+                  )
+              )
+          )
+    ) AS work
+FROM page p
+ORDER BY p.org_id, p.subject`
+
+// sweepDenies queues what is still missing for denied PRs, so a lost deny.apply,
+// combine or settle job never leaves a denied commit showing success. It goes on
+// after the PR the last sweep looked at, and moves on before it handles one, so
+// neither a long list nor one slow PR keeps the others from being reached.
 func (s *Service) sweepDenies(ctx context.Context) error {
-	rows, err := s.pool.Query(ctx, `
-		SELECT DISTINCT org_id, subject FROM public.events
-		WHERE type = $1 ORDER BY org_id, subject`, facts.TypeDenyRecorded)
-	if err != nil {
-		return fmt.Errorf("list denied pull requests: %w", err)
-	}
-	type denied struct{ Org, Subject string }
-	prs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[denied])
-	if err != nil {
-		return fmt.Errorf("list denied pull requests: %w", err)
-	}
+	s.denySweepMu.Lock()
+	start := s.denySweep
+	s.denySweepMu.Unlock()
 	var errs []error
-	for _, d := range prs {
+	cursor, wrapped := start, start == deniedPR{}
+	for {
 		if ctx.Err() != nil {
-			break
+			return errors.Join(errs...)
 		}
-		cut := strings.LastIndexByte(d.Subject, '#')
-		pr, err := strconv.ParseInt(d.Subject[cut+1:], 10, 64)
-		if cut < 1 || err != nil {
-			errs = append(errs, fmt.Errorf("flow: deny.recorded subject %q in %s is malformed", d.Subject, d.Org))
-			continue
+		rows, err := s.pool.Query(ctx, listDeniedPRsSQL, cursor.Org, cursor.Subject, sweepBatchSize)
+		if err != nil {
+			return errors.Join(append(errs, fmt.Errorf("list denied pull requests: %w", err))...)
 		}
-		args := DenyApplyArgs{Org: d.Org, Repo: d.Subject[:cut], PR: pr, Trigger: "sweep"}
-		if err := s.applyDenies(ctx, args, true, noComplete); err != nil {
-			errs = append(errs, fmt.Errorf("flow: recovery sweep denies %s %s: %w", d.Org, d.Subject, err))
+		page, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (r denySweepRow, err error) {
+			return r, row.Scan(&r.Org, &r.Subject, &r.Work)
+		})
+		if err != nil {
+			return errors.Join(append(errs, fmt.Errorf("list denied pull requests: %w", err))...)
+		}
+		for _, r := range page {
+			if ctx.Err() != nil {
+				return errors.Join(errs...)
+			}
+			cursor = r.deniedPR
+			s.denySweepMu.Lock()
+			s.denySweep = cursor
+			s.denySweepMu.Unlock()
+			if r.Work {
+				if err := s.recoverDenies(ctx, cursor); err != nil {
+					errs = append(errs, fmt.Errorf("flow: recovery sweep denies %s %s: %w", cursor.Org, cursor.Subject, err))
+				}
+			}
+			if wrapped && cursor == start {
+				return errors.Join(errs...)
+			}
+		}
+		if len(page) < sweepBatchSize {
+			if wrapped {
+				return errors.Join(errs...)
+			}
+			cursor, wrapped = deniedPR{}, true
 		}
 	}
-	return errors.Join(errs...)
+}
+
+func (s *Service) recoverDenies(ctx context.Context, d deniedPR) error {
+	repo, pr, ok := facts.ParseDenySubject(d.Subject)
+	if ok {
+		return s.applyDenies(ctx, DenyApplyArgs{Org: d.Org, Repo: repo, PR: pr, Trigger: "sweep"}, true, noComplete)
+	}
+	// Nobody can tell which PR this deny is on, so no commit of the org may keep
+	// a success.
+	var commits []commitRef
+	if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) (err error) {
+		commits, err = commitsShowingSuccess(ctx, tx, d.Org, "")
+		return err
+	}); err != nil {
+		return err
+	}
+	return errors.Join(errors.New("flow: the subject of a deny.recorded is malformed"), s.applyCommits(ctx, d.Org, commits, "sweep", true))
 }

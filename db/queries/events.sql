@@ -76,8 +76,26 @@ FROM public.events
 WHERE org_id = $1 AND type = $2 AND seq < $3
 ORDER BY seq ASC;
 
--- name: EventsByTypeSubjectFoldBefore :many
+-- name: EventsByTypeSubjectFold :many
 SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
 FROM public.events
-WHERE org_id = $1 AND type = $2 AND lower(subject) = lower($3) AND seq < $4
+WHERE org_id = $1 AND type = $2 AND lower(subject) = lower($3)
 ORDER BY seq ASC;
+
+-- name: SnapshotsNamingHead :many
+-- The pr.snapshot rows of these PRs that name the commit, and every one whose
+-- hash is wrong, whatever it names. The caller still verifies each row: this
+-- only leaves out rows with a right hash that can't name the commit. It searches
+-- bytes, so a damaged body is found and can't make the query fail.
+SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+FROM public.events
+WHERE org_id = sqlc.arg(org_id)
+  AND type = 'pr.snapshot'
+  AND lower(subject) IN (SELECT lower(s) FROM unnest(sqlc.arg(subjects)::text[]) AS s)
+  AND seq < sqlc.arg(before)
+  AND (position(convert_to(sqlc.arg(head)::text, 'UTF8') IN body) > 0
+       OR sha256(prev_hash || body) <> hash)
+ORDER BY seq ASC;
+
+-- name: OrgHasDeny :one
+SELECT EXISTS (SELECT 1 FROM public.events WHERE org_id = $1 AND type = 'deny.recorded');

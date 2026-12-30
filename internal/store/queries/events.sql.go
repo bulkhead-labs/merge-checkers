@@ -98,27 +98,21 @@ func (q *Queries) EventsByTypeSubject(ctx context.Context, arg EventsByTypeSubje
 	return items, nil
 }
 
-const eventsByTypeSubjectFoldBefore = `-- name: EventsByTypeSubjectFoldBefore :many
+const eventsByTypeSubjectFold = `-- name: EventsByTypeSubjectFold :many
 SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
 FROM public.events
-WHERE org_id = $1 AND type = $2 AND lower(subject) = lower($3) AND seq < $4
+WHERE org_id = $1 AND type = $2 AND lower(subject) = lower($3)
 ORDER BY seq ASC
 `
 
-type EventsByTypeSubjectFoldBeforeParams struct {
+type EventsByTypeSubjectFoldParams struct {
 	OrgID string
 	Type  string
 	Lower string
-	Seq   int64
 }
 
-func (q *Queries) EventsByTypeSubjectFoldBefore(ctx context.Context, arg EventsByTypeSubjectFoldBeforeParams) ([]Event, error) {
-	rows, err := q.db.Query(ctx, eventsByTypeSubjectFoldBefore,
-		arg.OrgID,
-		arg.Type,
-		arg.Lower,
-		arg.Seq,
-	)
+func (q *Queries) EventsByTypeSubjectFold(ctx context.Context, arg EventsByTypeSubjectFoldParams) ([]Event, error) {
+	rows, err := q.db.Query(ctx, eventsByTypeSubjectFold, arg.OrgID, arg.Type, arg.Lower)
 	if err != nil {
 		return nil, err
 	}
@@ -464,6 +458,76 @@ func (q *Queries) ListOrgs(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 		items = append(items, org_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const orgHasDeny = `-- name: OrgHasDeny :one
+SELECT EXISTS (SELECT 1 FROM public.events WHERE org_id = $1 AND type = 'deny.recorded')
+`
+
+func (q *Queries) OrgHasDeny(ctx context.Context, orgID string) (bool, error) {
+	row := q.db.QueryRow(ctx, orgHasDeny, orgID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const snapshotsNamingHead = `-- name: SnapshotsNamingHead :many
+SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+FROM public.events
+WHERE org_id = $1
+  AND type = 'pr.snapshot'
+  AND lower(subject) IN (SELECT lower(s) FROM unnest($2::text[]) AS s)
+  AND seq < $3
+  AND (position(convert_to($4::text, 'UTF8') IN body) > 0
+       OR sha256(prev_hash || body) <> hash)
+ORDER BY seq ASC
+`
+
+type SnapshotsNamingHeadParams struct {
+	OrgID    string
+	Subjects []string
+	Before   int64
+	Head     string
+}
+
+// The pr.snapshot rows of these PRs that name the commit, and every one whose
+// hash is wrong, whatever it names. The caller still verifies each row: this
+// only leaves out rows with a right hash that can't name the commit. It searches
+// bytes, so a damaged body is found and can't make the query fail.
+func (q *Queries) SnapshotsNamingHead(ctx context.Context, arg SnapshotsNamingHeadParams) ([]Event, error) {
+	rows, err := q.db.Query(ctx, snapshotsNamingHead,
+		arg.OrgID,
+		arg.Subjects,
+		arg.Before,
+		arg.Head,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Event
+	for rows.Next() {
+		var i Event
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.Seq,
+			&i.At,
+			&i.Type,
+			&i.Actor,
+			&i.Subject,
+			&i.Writer,
+			&i.Body,
+			&i.PrevHash,
+			&i.Hash,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

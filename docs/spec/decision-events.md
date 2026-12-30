@@ -17,11 +17,13 @@ one settle, in one `REPEATABLE READ, READ ONLY` transaction:
 - every `verdict.recorded` event for the decision id;
 - every `release.recorded` event for the decision id;
 - every `deny.recorded` event for the org, and for each denied PR of the
-  repository every `pr.snapshot` event;
+  repository every `pr.snapshot` event that contains the commit's SHA or whose
+  hash is wrong;
 - every `policy.version` event since the policy in force at the earliest deny on
   the commit;
 - when the request is stale, the `decision.opened`, `decision.recorded` and
-  `signer.settled` events of the decision whose success the check may still show.
+  `signer.settled` events of the decision whose success the check may still show,
+  and the newest `pr.snapshot` for that decision's commit and base.
 
 ## Row checks
 
@@ -231,7 +233,9 @@ boundary against a database writer.
   for every base branch. Repository names match without case.
 - There is no table for denies. The projector verifies the payload on append and
   on replay, and every reader loads and verifies the events. Any row that can't
-  be verified is an error, never "no deny".
+  be verified is an error, never "no deny". A `pr.snapshot` of a denied PR with a
+  wrong hash is an error for every commit of the repository, because it may have
+  named any of them.
 
 ### `pr.input` (ingest fact, not read by the signer)
 

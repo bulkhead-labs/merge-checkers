@@ -534,6 +534,38 @@ func (q *Queries) ListDecisionsOnCommit(ctx context.Context, arg ListDecisionsOn
 	return items, nil
 }
 
+const listHeadsDecidedForPR = `-- name: ListHeadsDecidedForPR :many
+SELECT DISTINCT head_sha FROM public.decisions
+WHERE org_id = $1 AND lower(repo) = lower($3::text) AND pr = $2
+ORDER BY head_sha
+`
+
+type ListHeadsDecidedForPRParams struct {
+	OrgID string
+	Pr    int64
+	Repo  string
+}
+
+func (q *Queries) ListHeadsDecidedForPR(ctx context.Context, arg ListHeadsDecidedForPRParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listHeadsDecidedForPR, arg.OrgID, arg.Pr, arg.Repo)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var head_sha string
+		if err := rows.Scan(&head_sha); err != nil {
+			return nil, err
+		}
+		items = append(items, head_sha)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLatestDecisionPerPRPage = `-- name: ListLatestDecisionPerPRPage :many
 WITH latest AS (
     SELECT DISTINCT ON (d.repo, d.pr)

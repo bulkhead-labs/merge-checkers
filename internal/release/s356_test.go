@@ -96,6 +96,7 @@ type s356Deny struct {
 	target   string                                     // default the deny id
 	raw      bool                                       // append without the writer's own verification
 	skip     bool                                       // no credential.asserted
+	late     bool                                       // credential.asserted after the deny
 	tamper   func(*facts.ReleaseAssertion)              // after signing
 	signOver func(engine.DenyAction) [32]byte           // default the action digest
 	before   func(ctx context.Context, tx pgx.Tx) error // before deny.recorded, same tx
@@ -135,11 +136,15 @@ func (w *s356World) deny(cred testCred, d s356Deny) (string, error) {
 		w.t.Fatal(err)
 	}
 	defer tx.Rollback(context.Background())
-	if !d.skip {
-		if _, err := w.keysWriter.RecordAssertion(w.ctx, tx, w.org, "app", facts.CredentialAsserted{
+	assert := func() error {
+		_, err := w.keysWriter.RecordAssertion(w.ctx, tx, w.org, "app", facts.CredentialAsserted{
 			CredentialID: cred.CredentialID, PersonID: cred.PersonID, Nonce: d.action.Nonce,
 			SignCount: int64(count), Purpose: d.purpose, Action: d.target,
-		}); err != nil {
+		})
+		return err
+	}
+	if !d.skip && !d.late {
+		if err := assert(); err != nil {
 			return id, err
 		}
 	}
@@ -159,6 +164,11 @@ func (w *s356World) deny(cred testCred, d s356Deny) (string, error) {
 		}
 	} else if _, err := w.pubWriter.AppendDenyRecorded(w.ctx, tx, w.org, "app", d.action, signed.wire, d.at); err != nil {
 		return id, err
+	}
+	if d.late {
+		if err := assert(); err != nil {
+			return id, err
+		}
 	}
 	return id, tx.Commit(w.ctx)
 }
@@ -222,6 +232,23 @@ func TestS356_4_DenyFollowsEveryCommitOfItsPR(t *testing.T) {
 	w.snapshot(1, later)
 	w.mustLoad(later, id)
 	w.mustLoad(testHead, id)
+}
+
+// GitHub repository names have no case, so a deny holds however the name is
+// written in the deny, the snapshots or the question.
+func TestS356_4_RepositoryNamesMatchWithoutCase(t *testing.T) {
+	other := strings.Repeat("2", 40)
+	w := newS356World(t, nil)
+	a := w.denyAction()
+	a.Repo = strings.ToUpper(testRepo)
+	a.Decision = engine.DecisionID(engine.Key{Org: a.Org, Repo: a.Repo, Head: a.Head, Base: a.Base, BaseRef: a.BaseRef, PolicyHash: a.PolicyHash})
+	id, err := w.deny(w.creds[0], s356Deny{action: a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.snapshot(1, other)
+	w.mustLoad(testHead, id)
+	w.mustLoad(other, id)
 }
 
 func TestS356_9_NeededIsTheLowestSinceTheDeny(t *testing.T) {
@@ -321,6 +348,7 @@ func TestS356_14_15_InvalidDeniesAreRefusedAndNeverIgnored(t *testing.T) {
 		"lives too long":    {deny: func(w *s356World, d *s356Deny) { d.action.Expires = w.clock.now.Unix() + 301 }},
 		"no user check":     {deny: func(_ *s356World, d *s356Deny) { d.mutate.UV = &no }},
 		"no assertion fact": {deny: func(_ *s356World, d *s356Deny) { d.skip = true }},
+		"assertion after":   {deny: func(_ *s356World, d *s356Deny) { d.late = true }},
 		"release purpose":   {deny: func(_ *s356World, d *s356Deny) { d.purpose = facts.PurposeRelease; d.target = d.action.Decision }},
 		"proposal purpose": {deny: func(_ *s356World, d *s356Deny) {
 			d.purpose = facts.PurposeProposal
@@ -464,8 +492,16 @@ func TestS356_16_UnreadableRowsAreNeverNoDeny(t *testing.T) {
 		})
 	}
 
-	// The database not answering is not the same as a bad row.
+	// A damaged snapshot of a denied PR could name any commit.
 	w := newS356World(t, nil)
+	w.mustDeny(w.creds[0])
+	other := w.snapshot(1, strings.Repeat("2", 40))
+	w.tamperEvent(facts.TypePRSnapshot, other.Seq, break1)
+	w.mustFail(testHead, "snapshot of another commit")
+	w.mustFail(strings.Repeat("9", 40), "commit it could have named")
+
+	// The database not answering is not the same as a bad row.
+	w = newS356World(t, nil)
 	w.mustDeny(w.creds[0])
 	w.readTx(func(_ context.Context, tx pgx.Tx) error {
 		ctx, cancel := context.WithCancel(context.Background())

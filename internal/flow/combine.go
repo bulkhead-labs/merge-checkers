@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
@@ -81,13 +82,17 @@ func (s *Service) combine(ctx context.Context, args DecisionCombineArgs, complet
 		return err
 	}
 	var prev facts.DecisionRecorded
+	var passSeq int64
 	if row.RecordedSeq.Valid {
 		prev, err = facts.LoadDecisionRecorded(ctx, tx, row.OrgID, row.DecisionID, row.RecordedSeq.Int64)
 		if err != nil {
 			return fmt.Errorf("flow: load previous decision.recorded: %w", err)
 		}
+		if prev.Passes {
+			passSeq = row.RecordedSeq.Int64
+		}
 	}
-	d, _, err := release.DecideLatest(ctx, tx, key, row.Pr, s.clock(), prev.Passes)
+	d, _, err := release.DecideLatest(ctx, tx, key, row.Pr, s.clock(), passSeq)
 	if err != nil {
 		if !errors.Is(err, release.ErrUnverified) && (errors.Is(err, facts.ErrStale) || errors.Is(err, facts.ErrNotFound)) {
 			// A newer decision exists or will; this one settles nothing.
@@ -126,7 +131,7 @@ func (s *Service) combine(ctx context.Context, args DecisionCombineArgs, complet
 		}
 	}
 
-	if _, err := s.log.Append(ctx, tx, row.OrgID, events.Draft{
+	recorded, err := s.log.Append(ctx, tx, row.OrgID, events.Draft{
 		Type:    facts.TypeDecisionRecorded,
 		Actor:   ActorApp,
 		Subject: row.DecisionID,
@@ -140,7 +145,8 @@ func (s *Service) combine(ctx context.Context, args DecisionCombineArgs, complet
 			Reasons:    append([]engine.Reason(nil), d.Reasons...),
 			Deny:       deny,
 		},
-	}); err != nil {
+	})
+	if err != nil {
 		return fmt.Errorf("flow: append decision.recorded: %w", err)
 	}
 	// A base_ref is valid for the log but may be too long to encode as a
@@ -159,6 +165,7 @@ func (s *Service) combine(ctx context.Context, args DecisionCombineArgs, complet
 			PolicyHash: row.PolicyHash,
 			DecisionID: row.DecisionID,
 			Passes:     passes,
+			Trigger:    "recorded:" + strconv.FormatInt(recorded[len(recorded)-1].Seq, 10),
 		}, nil); err != nil {
 			return fmt.Errorf("flow: enqueue settle: %w", err)
 		}

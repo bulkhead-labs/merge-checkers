@@ -712,7 +712,7 @@ func TestS_56_3_SettleArgsUniquenessDiscriminator(t *testing.T) {
 	if got := tags(reflect.TypeOf(signer.SettleRequest{})); !reflect.DeepEqual(got, wantTarget) {
 		t.Errorf("signer.SettleRequest tags = %v, want %v", got, wantTarget)
 	}
-	wantArgs := append(append([]string(nil), wantTarget...), "passes")
+	wantArgs := append(append([]string(nil), wantTarget...), "passes", "trigger,omitempty")
 	if got := tags(reflect.TypeOf(flow.SettleArgs{})); !reflect.DeepEqual(got, wantArgs) {
 		t.Errorf("SettleArgs tags = %v, want %v", got, wantArgs)
 	}

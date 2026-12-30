@@ -61,7 +61,9 @@ A held PR should be released for one exact commit by the people the policy names
 - **Denied PRs:** a release may list the denies it overrules (`overrules` in the
   signed action), and the engine and the signer accept it. Release requests don't
   list any yet, so while denies stop the commit the gate offers no release and
-  refuses new requests and approvals with `invalid_state`. The rules are in
+  refuses new requests and approvals with `invalid_state`. A release that
+  overruled a deny keeps counting after its request expires or its key is
+  revoked, but only if the pass was recorded before that. The rules are in
   [checks and engine](checks-and-engine.md) and [the signer](signer.md).
 
 ### Packages
@@ -72,6 +74,7 @@ A held PR should be released for one exact commit by the people the policy names
 
 - Denying a PR and overruling a deny through the API and the gate (#386), and the Deny button (#365). The engine, the flow and the signer enforce any deny in the log, but nothing in the product writes one.
 - Following a renamed repository: a deny stays with the repository name it was signed for.
+- Releasing a commit that is denied again after the key of an earlier release was revoked: that release can't be verified any more, so the check shows `Error` until a new push.
 - Showing a release the signer no longer honours as held again, and letting people release it again (#192, #286).
 
 - Counting pushers as initiators (#196).

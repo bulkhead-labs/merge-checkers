@@ -182,3 +182,8 @@ SELECT org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
 FROM public.decisions
 WHERE org_id = $1 AND lower(repo) = lower($2::text) AND head_sha = $3
 ORDER BY recorded_seq DESC NULLS LAST, decision_id;
+
+-- name: ListHeadsDecidedForPR :many
+SELECT DISTINCT head_sha FROM public.decisions
+WHERE org_id = $1 AND lower(repo) = lower(sqlc.arg(repo)::text) AND pr = $2
+ORDER BY head_sha;

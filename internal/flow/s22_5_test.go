@@ -55,7 +55,7 @@ func TestS_22_5_SettleIdentifiersOnly(t *testing.T) {
 	if got := structFieldTags(reflect.TypeOf(signer.SettleRequest{})); !reflect.DeepEqual(got, wantTags) {
 		t.Errorf("SettleRequest fields = %v, want exactly %v", got, wantTags)
 	}
-	wantArgs := []string{"org", "repo", "pr", "head", "base", "base_ref", "policy_hash", "decision_id", "passes"}
+	wantArgs := []string{"org", "repo", "pr", "head", "base", "base_ref", "policy_hash", "decision_id", "passes", "trigger,omitempty"}
 	if got := structFieldTags(reflect.TypeOf(flow.SettleArgs{})); !reflect.DeepEqual(got, wantArgs) {
 		t.Errorf("SettleArgs fields = %v, want exactly %v", got, wantArgs)
 	}

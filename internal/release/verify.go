@@ -3,6 +3,7 @@ package release
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -34,6 +35,7 @@ type Verified struct {
 type releaseGroup struct {
 	action engine.ReleaseAction
 	sigs   []engine.Signature
+	keep   bool
 }
 
 // Verify turns release.recorded facts into engine releases with verified
@@ -48,19 +50,20 @@ type releaseGroup struct {
 // poisons other actions for the same decision. Every verifier or fact error
 // fails closed.
 func Verify(ctx context.Context, tx pgx.Tx, org, decisionID string, records []facts.ReleaseRecord, now time.Time) (Verified, error) {
-	nowUnix := now.Unix()
-	return verifyReleases(ctx, tx, org, decisionID, records, func(a engine.ReleaseAction) bool { return nowUnix <= a.Expires })
+	return verifyReleases(ctx, tx, org, decisionID, records, now, 0)
 }
 
-// VerifyAsSigned is Verify without dropping actions that have expired since:
-// each signature is judged as of when it was made (the engine still refuses one
-// made after its action expired). Use it only to judge again a decision that
-// already passed, so an expired request never undoes the release it got.
-func VerifyAsSigned(ctx context.Context, tx pgx.Tx, org, decisionID string, records []facts.ReleaseRecord) (Verified, error) {
-	return verifyReleases(ctx, tx, org, decisionID, records, func(engine.ReleaseAction) bool { return true })
+// VerifyCounted is Verify for a decision that is recorded as passing at passSeq
+// (0 means it is not). Releases recorded before that are judged as they stood
+// then, because that pass already counted them: an action that expired, a key
+// that was revoked or a GitHub account that was linked again since does not undo
+// them. Every other release is judged as of now, so a key revoked before the
+// pass was recorded never helps a decision to pass.
+func VerifyCounted(ctx context.Context, tx pgx.Tx, org, decisionID string, records []facts.ReleaseRecord, now time.Time, passSeq int64) (Verified, error) {
+	return verifyReleases(ctx, tx, org, decisionID, records, now, passSeq)
 }
 
-func verifyReleases(ctx context.Context, tx pgx.Tx, org, decisionID string, records []facts.ReleaseRecord, keep func(engine.ReleaseAction) bool) (Verified, error) {
+func verifyReleases(ctx context.Context, tx pgx.Tx, org, decisionID string, records []facts.ReleaseRecord, now time.Time, passSeq int64) (Verified, error) {
 	if len(records) == 0 {
 		return Verified{Releases: []engine.Release{}, Approvals: []Approval{}}, nil
 	}
@@ -87,6 +90,12 @@ func verifyReleases(ctx context.Context, tx pgx.Tx, org, decisionID string, reco
 			index[action] = gi
 			groups = append(groups, &releaseGroup{action: action})
 		}
+		var countedAt int64
+		if rec.Seq < passSeq {
+			countedAt = passSeq
+		}
+		keep := countedAt != 0 || now.Unix() <= action.Expires
+		groups[gi].keep = groups[gi].keep || keep
 		for i, raw := range rec.Assertions {
 			decoded, err := facts.DecodeReleaseAssertion(raw)
 			if err != nil {
@@ -94,12 +103,14 @@ func verifyReleases(ctx context.Context, tx pgx.Tx, org, decisionID string, reco
 			}
 			sig, err := verifyAssertion(ctx, tx, org, rp, signedAssertion{
 				assertion: decoded, purpose: facts.PurposeRelease, action: decisionID,
-				nonce: action.Nonce, digest: digest, signedAt: rec.At,
+				nonce: action.Nonce, digest: digest, signedAt: rec.At, countedAt: countedAt,
 			})
 			if err != nil {
 				return Verified{}, fmt.Errorf("verify releases: seq %d assertion %d: %w", rec.Seq, i, err)
 			}
-			groups[gi].sigs = append(groups[gi].sigs, sig)
+			if keep {
+				groups[gi].sigs = append(groups[gi].sigs, sig)
+			}
 			approvals = append(approvals, Approval{
 				PersonID:     sig.Person,
 				CredentialID: sig.Credential,
@@ -111,7 +122,7 @@ func verifyReleases(ctx context.Context, tx pgx.Tx, org, decisionID string, reco
 	}
 	out := make([]engine.Release, 0, len(groups))
 	for _, g := range groups {
-		if !keep(g.action) {
+		if !g.keep {
 			continue
 		}
 		out = append(out, engine.Release{Action: g.action, Signatures: g.sigs})
@@ -122,7 +133,9 @@ func verifyReleases(ctx context.Context, tx pgx.Tx, org, decisionID string, reco
 // signedAssertion is one stored assertion and what it must have signed.
 // purpose, action and nonce name its single credential.asserted entry. seq is
 // set only for a deny: it is the deny.recorded event, and the key and person
-// facts are then judged as they were at that event.
+// facts are then judged as they were at that event. countedAt is set only for a
+// release that a recorded pass already counted: it is the seq of that pass, and
+// the key and GitHub link are judged as they were then.
 type signedAssertion struct {
 	assertion facts.ReleaseAssertion
 	purpose   string
@@ -131,6 +144,7 @@ type signedAssertion struct {
 	digest    [32]byte
 	signedAt  time.Time
 	seq       int64
+	countedAt int64
 }
 
 func verifyAssertion(ctx context.Context, tx pgx.Tx, org string, rp facts.GateRPConfigured, in signedAssertion) (engine.Signature, error) {
@@ -143,7 +157,7 @@ func verifyAssertion(ctx context.Context, tx pgx.Tx, org string, rp facts.GateRP
 	if err != nil {
 		return engine.Signature{}, fmt.Errorf("load credential state: %w", err)
 	}
-	if in.seq == 0 && state.Revoked {
+	if in.seq == 0 && state.Revoked && (in.countedAt == 0 || state.RevokedSeq < in.countedAt) {
 		return engine.Signature{}, fmt.Errorf("credential was revoked before settle")
 	}
 	if in.seq != 0 && state.Revoked && state.RevokedSeq <= in.seq {
@@ -156,7 +170,11 @@ func verifyAssertion(ctx context.Context, tx pgx.Tx, org string, rp facts.GateRP
 	// The GitHub link feeds the initiator rule, which a deny does not have.
 	var link facts.PersonGitHubLinked
 	if in.seq == 0 {
-		if link, err = facts.LatestPersonLink(ctx, tx, org, enrolled.PersonID); err != nil {
+		before := int64(math.MaxInt64)
+		if in.countedAt != 0 {
+			before = in.countedAt
+		}
+		if link, err = facts.PersonLinkBefore(ctx, tx, org, enrolled.PersonID, before); err != nil {
 			return engine.Signature{}, fmt.Errorf("load person link: %w", err)
 		}
 	} else {

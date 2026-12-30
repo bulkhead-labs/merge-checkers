@@ -3,6 +3,7 @@ package flow
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -47,6 +48,11 @@ type Service struct {
 	clock             func() time.Time
 	runDeadline       time.Duration
 	sweepPhaseTimeout time.Duration
+
+	// denySweep is the denied PR the denies phase looked at last. It is only a
+	// place to go on from: after a restart the phase starts from the first PR.
+	denySweepMu sync.Mutex
+	denySweep   deniedPR
 }
 
 // NewService validates options and builds a Service.

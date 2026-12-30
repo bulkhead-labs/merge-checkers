@@ -72,8 +72,9 @@ func (w *SweepWorker) Work(ctx context.Context, _ *river.Job[SweepArgs]) error {
 //   - for current recorded decisions, re-enqueues decision.combine when a
 //     release.recorded event after the latest decision.recorded has no
 //     completed or pending combine; and
-//   - for every denied PR, re-enqueues decision.combine or settle where a
-//     covered commit doesn't show the deny yet.
+//   - for denied PRs with a covered commit that may still show a success, or
+//     whose current decision doesn't record the deny yet, re-enqueues settle or
+//     decision.combine. This phase goes on where the last sweep stopped.
 //
 // Superseded decisions (whose policy, head or base is no longer current for
 // the PR) and stale-policy inputs are never selected or acted on, so repeated
@@ -801,8 +802,9 @@ func (s *Service) sweepUnsettledDecision(ctx context.Context, org, decisionID st
 // been superseded by an action that no longer reaches quorum) will always
 // settle as held; re-enqueueing settle every sweep would only repeat a
 // terminal no-op until new facts arrive (a fresh approval triggers combine; a
-// new push or policy changes the key). If recomputation itself fails here,
-// return true and let the signer fail closed as before.
+// new push or policy changes the key). If a fact can't be read or verified the
+// signer can only post a failure, so it is asked once, until that failure is
+// recorded, and again if the fact becomes readable.
 func (s *Service) recordedPassesRecomputable(ctx context.Context, tx pgx.Tx, row queries.Decision, recordedPasses bool) (bool, error) {
 	key := engine.Key{
 		Org:        row.OrgID,
@@ -812,9 +814,16 @@ func (s *Service) recordedPassesRecomputable(ctx context.Context, tx pgx.Tx, row
 		BaseRef:    row.BaseRef,
 		PolicyHash: row.PolicyHash,
 	}
-	d, _, err := release.DecideLatest(ctx, tx, key, row.Pr, s.clock(), false)
+	d, _, err := release.DecideLatest(ctx, tx, key, row.Pr, s.clock(), 0)
+	if errors.Is(err, facts.ErrStale) {
+		return false, nil
+	}
 	if err != nil {
-		return !errors.Is(err, facts.ErrStale), nil
+		if release.DatabaseUnavailable(err) {
+			return false, err
+		}
+		failed, err := hasCurrentSettledTx(ctx, tx, row.OrgID, row.DecisionID, row.RecordedSeq.Int64, false)
+		return !failed, err
 	}
 	return d.Passes() == recordedPasses, nil
 }
