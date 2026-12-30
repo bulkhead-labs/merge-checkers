@@ -286,6 +286,8 @@ test("S-364-6 the key confirmation by keyboard, its focus and its fit", async ({
       await confirm.focus();
       await page.keyboard.press("Enter");
       await expect(confirm).toHaveText("Waiting for your key…");
+      // Busy, but never `disabled`: some browsers drop the focus and the keys then.
+      await expect(confirm).toHaveJSProperty("disabled", false);
       await expect(confirm).toBeFocused();
       await page.keyboard.press("Enter");
       expect(await keyPrompt(page)).toEqual({ prompts: 1, aborted: 0 });
