@@ -1837,6 +1837,9 @@ type PolicyReleaseRule struct {
 	AllowSyncedPasskeys bool     `json:"allow_synced_passkeys"`
 	Approvers           []string `json:"approvers"`
 
+	// DeniesRequired How many people on the release list must deny a pull request to stop it, at most the number of approvers. Omitted means 1.
+	DeniesRequired *int `json:"denies_required,omitempty"`
+
 	// RequestTtlSeconds Optional release request lifetime in seconds; omitted or zero uses the 3600 second default.
 	RequestTtlSeconds *int `json:"request_ttl_seconds,omitempty"`
 	Required          int  `json:"required"`

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -229,6 +230,14 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 	now := s.now().UTC().Truncate(time.Microsecond)
 	// The releases the recorded decision was made with; none before that.
 	var verified release.Verified
+	deniesBefore := int64(math.MaxInt64)
+	if recorded != nil {
+		deniesBefore = row.RecordedSeq.Int64
+	}
+	denies, err := loadDenies(ctx, tx, p.Org, row.Repo, row.HeadSha, deniesBefore)
+	if err != nil {
+		return apigen.ExplainHold{}, err
+	}
 	if recorded != nil {
 		// Later snapshots of the same head can change the change class or who
 		// worked on the PR, so a recorded decision is explained with the
@@ -242,11 +251,11 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 		if !snapshotMatches(snap, row) {
 			return apigen.ExplainHold{}, ErrChainInvalid
 		}
-		if verified, err = checkRecordedDecision(ctx, tx, key, row, policy, snap, *recorded, releaseRecords, now); err != nil {
+		if verified, err = checkRecordedDecision(ctx, tx, key, row, policy, snap, *recorded, releaseRecords, denies, now); err != nil {
 			return apigen.ExplainHold{}, err
 		}
 	}
-	subject := facts.NewSubject(key, row.Pr, changeclass.Classify(policy, snap), snap)
+	subject := facts.NewSubject(key, row.Pr, changeclass.Classify(policy, snap), snap, denies)
 	d := engine.Decide(policy, verdicts, verified.Releases, subject)
 	if !d.Valid {
 		return apigen.ExplainHold{}, ErrChainInvalid
@@ -262,7 +271,7 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 	// What decision.combine would record now. A decision is current only when
 	// its policy hash and snapshot head/base still match the latest verified
 	// facts; a stale one cannot pass or be released until it is re-evaluated.
-	latest, latestVerified, err := release.DecideLatest(ctx, tx, key, row.Pr, now)
+	latest, latestVerified, err := release.DecideLatest(ctx, tx, key, row.Pr, now, recorded != nil && recorded.Passes)
 	current := err == nil
 	switch {
 	case err == nil:
@@ -288,10 +297,14 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 	case !recorded.Passes && current && latest.Passes() && latest.Released:
 		// Enough people have signed and combine will record the pass.
 		d, verified, passes = latest, latestVerified, true
+	case recorded.Passes && current && latest.Deny == engine.DenyStops:
+		// Someone denied it since and combine will record that.
+		d, passes = latest, false
 	}
 
 	requiresPerson := recorded != nil && d.Releasable && !passes
-	releaseAllowed := requiresPerson && current && latest.Releasable && !latest.Passes()
+	// No request can list a deny yet, so a release of a denied PR never counts.
+	releaseAllowed := requiresPerson && current && latest.Releasable && !latest.Passes() && latest.Deny != engine.DenyStops
 
 	reasons := make([]apigen.ExplainHoldReason, 0, len(d.Verdicts))
 	pending := make([]string, 0)
@@ -377,6 +390,19 @@ func (s *Service) ExplainHold(ctx context.Context, p Principal, params ExplainHo
 	return out, nil
 }
 
+// loadDenies loads the verified denies on a commit before seq. One that can't be
+// verified is ErrChainInvalid, never "no deny".
+func loadDenies(ctx context.Context, tx pgx.Tx, org, repo, head string, before int64) ([]engine.Deny, error) {
+	denies, err := release.LoadDenies(ctx, tx, org, repo, head, before)
+	if errors.Is(err, release.ErrUnverified) {
+		return nil, ErrChainInvalid
+	}
+	if err != nil {
+		return nil, fmt.Errorf("api: load denies: %w", err)
+	}
+	return denies, nil
+}
+
 func snapshotMatches(snap facts.PRSnapshot, row queries.Decision) bool {
 	return snap.Repo == row.Repo && snap.PR == row.Pr && snap.Head == row.HeadSha && snap.Base == row.BaseSha && snap.BaseRef == row.BaseRef
 }
@@ -385,8 +411,9 @@ func snapshotMatches(snap facts.PRSnapshot, row queries.Decision) bool {
 // log held when it was appended and returns the releases it was made with. Any
 // difference means a fact is wrong: ErrChainInvalid. Releases are verified as
 // of the newest one, so a recorded release stays released after its request
-// expires.
-func checkRecordedDecision(ctx context.Context, tx pgx.Tx, key engine.Key, row queries.Decision, policy engine.Policy, snap facts.PRSnapshot, recorded facts.DecisionRecorded, records []facts.ReleaseRecord, now time.Time) (release.Verified, error) {
+// expires. On a commit with denies they are verified as of when each was signed,
+// as decision.combine does.
+func checkRecordedDecision(ctx context.Context, tx pgx.Tx, key engine.Key, row queries.Decision, policy engine.Policy, snap facts.PRSnapshot, recorded facts.DecisionRecorded, records []facts.ReleaseRecord, denies []engine.Deny, now time.Time) (release.Verified, error) {
 	verdicts, err := facts.VerdictsForDecisionBefore(ctx, tx, key.Org, row.DecisionID, row.RecordedSeq.Int64)
 	if err != nil {
 		if errors.Is(err, facts.ErrInvalid) {
@@ -407,14 +434,20 @@ func checkRecordedDecision(ctx context.Context, tx pgx.Tx, key engine.Key, row q
 	if !newest.IsZero() && newest.Before(now) {
 		now = newest
 	}
-	verified, err := release.Verify(ctx, tx, key.Org, row.DecisionID, before, now)
+	var verified release.Verified
+	if len(denies) > 0 {
+		verified, err = release.VerifyAsSigned(ctx, tx, key.Org, row.DecisionID, before)
+	} else {
+		verified, err = release.Verify(ctx, tx, key.Org, row.DecisionID, before, now)
+	}
 	if err != nil {
 		return release.Verified{}, ErrChainInvalid
 	}
 	class := changeclass.Classify(policy, snap)
-	d := engine.Decide(policy, verdicts, verified.Releases, facts.NewSubject(key, row.Pr, class, snap))
+	d := engine.Decide(policy, verdicts, verified.Releases, facts.NewSubject(key, row.Pr, class, snap, denies))
 	if recorded.DecisionID != row.DecisionID || recorded.Class != class || recorded.Outcome != d.Outcome ||
-		recorded.Valid != d.Valid || recorded.Complete != d.Complete || recorded.Passes != d.Passes() {
+		recorded.Valid != d.Valid || recorded.Complete != d.Complete || recorded.Passes != d.Passes() ||
+		recorded.Deny != facts.RecordedDeny(d.Deny) {
 		return release.Verified{}, ErrChainInvalid
 	}
 	return verified, nil

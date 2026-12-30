@@ -217,6 +217,11 @@ func signForAction(t *testing.T, cred testCred, action engine.ReleaseAction, mut
 	if err != nil {
 		t.Fatalf("Digest: %v", err)
 	}
+	return signForDigest(t, cred, digest, mutate)
+}
+
+func signForDigest(t *testing.T, cred testCred, digest [32]byte, mutate webauthntest.Mutate) signedAssertion {
+	t.Helper()
 	a, err := cred.Auth.GetAssertion(testRPID, testOrigin, digest[:], mutate)
 	if err != nil {
 		t.Fatalf("GetAssertion: %v", err)

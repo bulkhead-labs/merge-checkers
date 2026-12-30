@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
@@ -13,6 +15,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/events"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
+	"github.com/bulkhead-labs/merge-checkers/internal/release"
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
 
@@ -72,6 +75,11 @@ func (s *Service) open(ctx context.Context, args DecisionOpenArgs, complete comp
 			}
 			return tx.Commit(ctx)
 		}
+		return err
+	}
+	// The PR may have moved onto a commit that already passed, or a denied one,
+	// whether or not a decision can be opened now.
+	if err := s.enqueueDenyApply(ctx, tx, args, snap.Head, snapSeq); err != nil {
 		return err
 	}
 	in, err := facts.LatestInput(ctx, tx, args.Org, args.Repo, args.PR)
@@ -203,6 +211,24 @@ func (s *Service) open(ctx context.Context, args DecisionOpenArgs, complete comp
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("flow: commit decision.open: %w", err)
+	}
+	return nil
+}
+
+// enqueueDenyApply queues deny.apply when head has a deny, or when that can't
+// be told because a row does not verify.
+func (s *Service) enqueueDenyApply(ctx context.Context, tx pgx.Tx, args DecisionOpenArgs, head string, snapSeq int64) error {
+	denies, err := release.LoadDenies(ctx, tx, args.Org, args.Repo, head, math.MaxInt64)
+	if err != nil && !errors.Is(err, release.ErrUnverified) {
+		return err
+	}
+	if err == nil && len(denies) == 0 {
+		return nil
+	}
+	if _, err := s.producer.InsertTx(ctx, tx, DenyApplyArgs{
+		Org: args.Org, Repo: args.Repo, PR: args.PR, Trigger: "open:" + strconv.FormatInt(snapSeq, 10),
+	}, nil); err != nil {
+		return fmt.Errorf("flow: enqueue deny.apply: %w", err)
 	}
 	return nil
 }

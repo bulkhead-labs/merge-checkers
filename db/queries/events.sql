@@ -69,3 +69,15 @@ FROM public.events
 WHERE org_id = $1 AND type = $2 AND lower(subject) = lower($3)
 ORDER BY seq DESC
 LIMIT 1;
+
+-- name: EventsByTypeBefore :many
+SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+FROM public.events
+WHERE org_id = $1 AND type = $2 AND seq < $3
+ORDER BY seq ASC;
+
+-- name: EventsByTypeSubjectFoldBefore :many
+SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+FROM public.events
+WHERE org_id = $1 AND type = $2 AND lower(subject) = lower($3) AND seq < $4
+ORDER BY seq ASC;

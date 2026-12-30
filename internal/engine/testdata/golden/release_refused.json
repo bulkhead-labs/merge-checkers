@@ -54,7 +54,9 @@
       "initiators": [
         101
       ],
-      "initiators_complete": true
+      "initiators_complete": true,
+      "denies": null,
+      "denies_known": true
     },
     "verdicts": [
       {
@@ -196,6 +198,7 @@
           }
         ]
       }
-    ]
+    ],
+    "deny": "none"
   }
 }

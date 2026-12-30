@@ -52,7 +52,7 @@ refused. The strict decoders are exported from `internal/facts`
 | `person.github_linked` | `person_id` | `{"person_id":"per_…","github_login":"alice","github_id":12345}` |
 | `credential.enrolled` | `credential_id` (canonical unpadded base64url of 1..1023 bytes) | `{"credential_id":"…","person_id":"per_…","alg":-7,"public_key":"<canonical unpadded base64url SPKI DER>","aaguid":"<32 lower hex>","backup_eligible":false,"usable_after":1766200000}` |
 | `credential.revoked` | `credential_id` | `{"credential_id":"…"}` |
-| `credential.asserted` | `credential_id` | `{"credential_id":"…","person_id":"per_…","nonce":"…","sign_count":5,"purpose":"sign_in|enroll|release|proposal|revoke","action":"<subject id or empty>"}` |
+| `credential.asserted` | `credential_id` | `{"credential_id":"…","person_id":"per_…","nonce":"…","sign_count":5,"purpose":"sign_in|enroll|release|proposal|revoke|deny","action":"<subject id or empty>"}` |
 | `credential.counter_regression` | `credential_id` | `{"credential_id":"…","person_id":"per_…","nonce":"…","presented_sign_count":4,"stored_sign_count":5,"purpose":"…","action":"…"}` |
 | `session.started` | `session_id` (`ses_` + 32 lower hex) | `{"session_id":"ses_…","person_id":"per_…","credential_id":"…","token_hash":"<64 lower hex sha256(token)>","expires_at":1766203600}` |
 | `session.ended` | `session_id` | `{"session_id":"ses_…"}` |
@@ -118,7 +118,7 @@ refused. The strict decoders are exported from `internal/facts`
   payload.
 - `nonce` is 1..256 bytes of valid UTF-8 with no control characters, compared
   byte for byte with no normalization. `purpose` is in the closed set
-  `sign_in`, `enroll`, `release`, `proposal`, `revoke`. `action` is 1..256
+  `sign_in`, `enroll`, `release`, `proposal`, `revoke`, `deny`. `action` is 1..256
   bytes of valid UTF-8 with no control characters, or empty when `purpose` is
   `sign_in`; any other purpose requires a non-empty action. For purpose
   `release`, `action` is the decision id (`engine.DecisionID(key)`) of the
@@ -129,7 +129,8 @@ refused. The strict decoders are exported from `internal/facts`
   the proposal action's nonce; proposal approval verification matches the
   single timeline entry with purpose `proposal`, that action and nonce for
   its counter baseline. For purpose `enroll` (#54), `action` is the target
-  person id; for `revoke` the target credential id.
+  person id; for `revoke` the target credential id; for `deny` the deny id
+  (the hex digest of the signed deny action), with the action's nonce.
 - `sign_count` is an integer `0..2^32-1` that satisfies the verifier's counter
   rule against the stored counter: stored `0` accepts `0` as "no counter";
   otherwise the new value must be strictly greater.

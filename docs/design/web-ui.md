@@ -808,7 +808,7 @@ returns)
   each row (`audit-row`) shows the event time, `#seq`, its sentence and a
   closed Raw JSON section, in three columns above 720 px and one column at 720
   px or less. Every event type the gate records has a sentence: the 11
-  Overview types share `web/src/lib/activity.ts` wording and the other 17 live
+  Overview types share `web/src/lib/activity.ts` wording and the other 18 live
   in `web/src/lib/auditwords.ts`, from an explicit `switch` whose default is
   the unknown row. A sentence contains only checked repos, logins, check ids
   (`^[a-z0-9][a-z0-9-]{0,62}$`), addresses, numbers and fixed words; never a

@@ -1391,6 +1391,8 @@ export interface components {
             aaguids: string[] | null;
             /** @description Optional release request lifetime in seconds; omitted or zero uses the 3600 second default. */
             request_ttl_seconds?: number;
+            /** @description How many people on the release list must deny a pull request to stop it, at most the number of approvers. Omitted means 1. */
+            denies_required?: number;
         };
         /**
          * @description Optional governance block per the M2 decisions (#46): admins,

@@ -11,8 +11,11 @@ import (
 
 // ReleaseAction is exactly what a release signs:
 // sha256(JCS(action, org, repo, pr, head, base, base_ref, decision,
-// policy_hash, nonce, expires)). BaseRef is omitted when empty so pre-#187
-// action digests still verify.
+// policy_hash, nonce, expires, overrules)). BaseRef is omitted when empty so
+// pre-#187 action digests still verify. Overrules lists the deny ids this
+// release overrules, sorted and joined by ","; it is a string because the
+// struct is a map key, and it is omitted when empty so an ordinary release
+// keeps its exact bytes.
 type ReleaseAction struct {
 	Action     string `json:"action"`
 	Org        string `json:"org"`
@@ -25,6 +28,7 @@ type ReleaseAction struct {
 	PolicyHash string `json:"policy_hash"`
 	Nonce      string `json:"nonce"`
 	Expires    int64  `json:"expires"`
+	Overrules  string `json:"overrules,omitempty"`
 }
 
 // Digest returns sha256(JCS(a)): the WebAuthn challenge. App, signer and the
@@ -133,7 +137,10 @@ func compareAction(a, b ReleaseAction) int {
 	if c := strings.Compare(a.Nonce, b.Nonce); c != 0 {
 		return c
 	}
-	return compareInt64(a.Expires, b.Expires)
+	if c := compareInt64(a.Expires, b.Expires); c != 0 {
+		return c
+	}
+	return strings.Compare(a.Overrules, b.Overrules)
 }
 
 func compareSignature(a, b Signature) int {
@@ -233,6 +240,10 @@ func evaluateReleases(p Policy, s Subject, id string, maxVerdictAt int64, rs []R
 		}
 		if r.Action.Decision != id {
 			reasons = append(reasons, Reason{Code: "decision_mismatch"})
+			actionOK = false
+		}
+		if !overrulesDenies(s.Denies, r.Action.Overrules) {
+			reasons = append(reasons, Reason{Code: "deny_not_overruled"})
 			actionOK = false
 		}
 		nonceBad := r.Action.Nonce == ""

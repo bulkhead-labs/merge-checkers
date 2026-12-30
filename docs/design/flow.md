@@ -10,11 +10,11 @@ One pass takes a PR from ingest through one run per check to a combined decision
     events, writes its projections and inserts the next job in one
     transaction. The live `events.Log` carries a `pr.input` enqueuer (only on
     the live log, never on `Replay`) that inserts `decision.open`. Serve's
-    `decide` queue runs `decision.open` and `decision.combine`; the `checks`
+    `decide` queue runs `decision.open`, `decision.combine` and `deny.apply`; the `checks`
     queue runs `check.run` in the worker; the `settle` queue runs `settle` in
     serve; `runs.sweep` is periodic in serve. Job args carry identifiers and
     the org only, never secrets, outcomes or snapshots. Critical flow jobs
-    (`decision.open`, `decision.combine`, `settle`) allow 20 attempts with the
+    (`decision.open`, `decision.combine`, `deny.apply`, `settle`) allow 20 attempts with the
     queue's bounded exponential backoff (1s base doubling to a 5-minute cap);
     `check.run` keeps its 2-attempt budget. For the 20-attempt plans the 19
     retry delays add up to about 58.5 minutes (511s plus 10 x 300s), plus
@@ -42,7 +42,10 @@ One pass takes a PR from ingest through one run per check to a combined decision
     verdict or an existing pending/completed `check.run` job, so a replay
     racing a completing check cannot enqueue a redundant job after the
     pending-only unique slot is freed. Missing policy or snapshot
-    records nothing (no decision, so the required check stays missing).
+    records nothing (no decision, so the required check stays missing). When the
+    commit has a deny, or its denies can't be verified, it also enqueues
+    `deny.apply`, whether or not a decision can be opened: another PR may already
+    have a success on that commit.
   - **`check.run`** loads the decision and the exact snapshot event by
     `snapshot_seq` (re-verifying hash, writer and strict payload), loads the
     decision's policy by hash, dispatches rule checks to the registry's runner
@@ -69,11 +72,15 @@ One pass takes a PR from ingest through one run per check to a combined decision
     shared `internal/release.Verify` (failing closed on any verifier or fact
     error) and recomputes with `engine.Decide` including the verified releases.
     It appends `decision.recorded` on the first record when the decision is
-    settleable (complete, or held), and later only when a release flips
-    `Passes()` from false to true (the outcome stays the same; a previous pass never
-    flips back to false and fails closed). Equal `Passes()` is a no-op; a stale
+    settleable (complete, held or stopped by denies), and later only when a release flips
+    `Passes()` from false to true (the outcome stays the same), when denies
+    start or stop holding the commit, or when the checks on a stopped commit give
+    another result. Only a deny takes a recorded pass away; any other
+    recomputation that no longer passes is an error. It takes the org head lock
+    before it reads, so a deny or release can't land between reading and
+    recording. Otherwise equal `Passes()` is a no-op; a stale
     decision (newer policy, head, base or base_ref) is a no-op. It enqueues `settle` only
-    on the first record or on that flip, with an app-only `passes` discriminator
+    on the first record or on such a change, with an app-only `passes` discriminator
     in `SettleArgs` (unique by args over pending River states, so the held
     `passes:false` and released `passes:true` jobs coexist, repeat combine
     adds none and a discarded settle can be re-enqueued). An approval enqueues
@@ -82,6 +89,13 @@ One pass takes a PR from ingest through one run per check to a combined decision
     the approval. Recording `decision.recorded` and enqueueing `settle` happen
     in the same transaction; `decisions.recorded_seq` advances to the newest
     record.
+  - **`deny.apply`** applies the denies on one PR to every commit the PR has
+    pointed at. A signed deny enqueues it in the transaction that appends
+    `deny.recorded`, with a trigger argument per deny so a running job can't
+    swallow a second one. For each commit it enqueues `decision.combine` for the
+    current decisions, and `settle` for a decision that is no longer current but
+    whose success the denies take away or can't be verified. It decides nothing:
+    combine and the signer each judge the denies again.
   - **`settle`** sends the signer only the eight `SettleTarget` identifiers
     from the decision row (including `base_ref`; the `passes` discriminator
     and combine trigger never cross that boundary); 200, 400, 404 and 409 are
@@ -117,7 +131,7 @@ One pass takes a PR from ingest through one run per check to a combined decision
     falls back to the guard and fails closed (two faults are required to reach
     it).
   - **`runs.sweep`** runs every minute in serve as the flow recovery sweep.
-    Each phase (`decision.open`, unrecorded, settle, release combine) has its
+    Each phase (`decision.open`, unrecorded, settle, release combine, denies) has its
     own 10-second budget inside the sweep job's 1-minute timeout so a slow
     phase cannot starve later phases. A phase that exhausts its budget returns
     an error that joins any row errors already collected, so the sweep job
@@ -150,7 +164,8 @@ One pass takes a PR from ingest through one run per check to a combined decision
       when all checks have verdicts or an early held verdict exists; past
       `RunDeadline` (10 minutes) a check with no verdict and no live
       `check.run` still gets an `error` verdict (`run_lost`, with a matching
-      `run.recorded`) and a combine;
+      `run.recorded`) and a combine. A decision recorded as stopped by denies
+      before its checks finished is handled the same way;
     - a current recorded decision whose latest `signer.settled` at or after
       the latest `decision.recorded` is missing, has the other `passes`
       value, or is followed by a later `signer.settled` on the same org,
@@ -177,7 +192,7 @@ One pass takes a PR from ingest through one run per check to a combined decision
       no-op every minute. When a cross-policy later settlement does exist,
       settle is enqueued even if the recorded `passes` can no longer be
       produced, so the current policy's held result replaces the other
-      policy's check on the head; and
+      policy's check on the head;
     - a current recorded decision with a `release.recorded` event after its
       latest `decision.recorded` whose release combine never completed (for
       example a discarded `release:<seq>` job) gets a recovery
@@ -185,7 +200,11 @@ One pass takes a PR from ingest through one run per check to a combined decision
       combine is pending. Completed River jobs are pruned after River's
       completed-job retention period (24h by default), so a release that
       never flips a current decision can be recombined at most about once per
-      retention period.
+      retention period; and
+    - every denied PR, open or closed, goes through the same steps as
+      `deny.apply`, limited to commits whose recorded decision or GitHub check
+      doesn't show the deny yet, so a lost job is repaired and a settled PR adds
+      no jobs.
     Re-settling is safe because the signer recomputes from verified facts;
     the sweep never appends events itself except the existing `run_lost`
     verdicts, so recovery cannot add duplicate decision or settlement events.

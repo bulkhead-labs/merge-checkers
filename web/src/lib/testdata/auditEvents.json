@@ -101,6 +101,35 @@
     }
   },
   {
+    "type": "deny.recorded",
+    "subject": "app#3",
+    "payload": {
+      "action": {
+        "action": "deny",
+        "base": "3333333333333333333333333333333333333333",
+        "base_ref": "main",
+        "decision": "fa4b181e3dc70c7a7acb5c08cb8186700ef35b03fed003604f5d96713a1a7c01",
+        "expires": 1797771606,
+        "head": "cccccccccccccccccccccccccccccccccccccccc",
+        "nonce": "MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTE",
+        "org": "acme",
+        "policy_hash": "518ac3b12f7828384b4949ff1e45c553fdfcf54227d67db4f8d392e3f23bafe9",
+        "pr": 3,
+        "reason": "This reason is never shown in Audit.",
+        "repo": "app"
+      },
+      "assertions": [
+        {
+          "authenticator_data": "2AdPMP6SGgvGDKXpXYlfp5wtq8DgvyF5fu21zWQoq9MFAAAAAg",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiYWpFcXFMdW1PYjY3cTZCckJBd2tkdnlobkNKakpxXzFQdlZ6bnFYV1NJOCIsIm9yaWdpbiI6Imh0dHBzOi8vZ2F0ZS5leGFtcGxlLmNvbSIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+          "credential_id": "0c_kDyosxXNIOOpFsIqY0mLIU7DciHhGbJojJP4Bi6o",
+          "signature": "MEUCIQC-wMYlQbLqpXOqYhnxZIj-2QRIu4mLnJAPqL--UkLOpQIgIKrGXeovZ7jHPN8y0TlNF2t9CVPu9BEWmuJkmVqoNj4",
+          "user_handle": "dXNlci1wZXJfNTEyOGQ5MjI3NTQyNzlkMzg1ZTk0MTUxNWJjNjg1MTY"
+        }
+      ]
+    }
+  },
+  {
     "type": "gate.rp_configured",
     "subject": "gate.example.com",
     "payload": {

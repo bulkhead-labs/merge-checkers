@@ -11,12 +11,13 @@ const (
 	KindDecisionOpen    = "decision.open"
 	KindCheckRun        = "check.run"
 	KindDecisionCombine = "decision.combine"
+	KindDenyApply       = "deny.apply"
 	KindSettle          = "settle"
 	KindRunsSweep       = "runs.sweep"
 )
 
 // DefaultFlowMaxAttempts is the attempt budget for critical flow jobs
-// (decision.open, decision.combine and settle). With the queue's bounded
+// (decision.open, decision.combine, deny.apply and settle). With the queue's bounded
 // exponential backoff (1s doubling to 5m) the 19 retry delays add up to about
 // 58.5 minutes (1+2+...+256s plus 10 x 300s), plus attempt time, before the
 // job is discarded; the periodic recovery sweep re-enqueues any discarded work
@@ -71,7 +72,7 @@ func (CheckRunArgs) InsertOpts() river.InsertOpts {
 
 // DecisionCombineArgs combines the verdicts recorded so far for a decision.
 // Trigger is empty for verdict/sweep combines (which coalesce while in
-// flight) and is set to a unique value for a release approval, so an approval
+// flight) and is set to a unique value for a release approval or a deny, so one
 // committing while another combine job is running still enqueues a fresh
 // combine and is never missed. It is app-only and never sent to the signer.
 type DecisionCombineArgs struct {
@@ -83,6 +84,29 @@ type DecisionCombineArgs struct {
 func (DecisionCombineArgs) Kind() string { return KindDecisionCombine }
 
 func (DecisionCombineArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{
+		Queue:       queue.QueueDecide,
+		MaxAttempts: DefaultFlowMaxAttempts,
+		UniqueOpts: river.UniqueOpts{
+			ByArgs:  true,
+			ByState: queue.PendingStates(),
+		},
+	}
+}
+
+// DenyApplyArgs applies the denies on a PR to every commit it has pointed at.
+// Trigger is unique per cause, so a second deny is never swallowed by a job
+// that is already running.
+type DenyApplyArgs struct {
+	Org     string `json:"org"`
+	Repo    string `json:"repo"`
+	PR      int64  `json:"pr"`
+	Trigger string `json:"trigger"`
+}
+
+func (DenyApplyArgs) Kind() string { return KindDenyApply }
+
+func (DenyApplyArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{
 		Queue:       queue.QueueDecide,
 		MaxAttempts: DefaultFlowMaxAttempts,

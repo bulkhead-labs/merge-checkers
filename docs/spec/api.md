@@ -850,7 +850,8 @@ with sorted unique classes; a legacy `ci-workflow-edits` check may omit it) and
 `spend_cap {micros, window_seconds}` and optional `fallback`), `thresholds` with
 `ordinary/sensitive/privileged`, `release` with
 `required/approvers/allow_initiators/allow_synced_passkeys/aaguids` and
-optional `request_ttl_seconds`, optional `class_paths`/`repos`, and optional
+optional `request_ttl_seconds` and `denies_required` (how many people must deny
+a PR to stop it, 1 when omitted), optional `class_paths`/`repos`, and optional
 `models` mapping a model ref to `{provider, model, base_url, key_name, price
 {input_micros_per_mtok, output_micros_per_mtok}, limits {context_tokens,
 max_output_tokens}, capability {v, structured_output_tier, reasoning_output

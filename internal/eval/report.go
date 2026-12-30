@@ -564,7 +564,7 @@ func evaluate(ctx context.Context, cfg *Config, inputCases []Case, set, setHash 
 		}
 
 		class := changeclass.Classify(cfg.Policy, in.Snapshot)
-		subject := facts.NewSubject(key, in.Snapshot.PR, class, in.Snapshot)
+		subject := facts.NewSubject(key, in.Snapshot.PR, class, in.Snapshot, []engine.Deny{})
 		decision := engine.Decide(cfg.Policy, verdicts, nil, subject)
 
 		hasError := false

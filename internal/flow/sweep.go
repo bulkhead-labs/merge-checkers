@@ -63,14 +63,17 @@ func (w *SweepWorker) Work(ctx context.Context, _ *river.Job[SweepArgs]) error {
 //     the current policy and no open job is pending;
 //   - for current unrecorded decisions, re-enqueues missing check.run jobs
 //     before RunDeadline, records run_lost error verdicts past the deadline as
-//     before, and re-enqueues a missing decision.combine;
+//     before, and re-enqueues a missing decision.combine; decisions a deny
+//     stopped before their checks finished are handled the same way;
 //   - for current recorded decisions, re-enqueues settle when the latest
 //     decision.recorded has no latest signer.settled at or after it with the
 //     same passes, or when a later signer.settled on the same head under a
 //     different policy hash exists (rollback); and
 //   - for current recorded decisions, re-enqueues decision.combine when a
 //     release.recorded event after the latest decision.recorded has no
-//     completed or pending combine.
+//     completed or pending combine; and
+//   - for every denied PR, re-enqueues decision.combine or settle where a
+//     covered commit doesn't show the deny yet.
 //
 // Superseded decisions (whose policy, head or base is no longer current for
 // the PR) and stale-policy inputs are never selected or acted on, so repeated
@@ -109,6 +112,7 @@ func (s *Service) RunSweep(ctx context.Context) error {
 	})
 	phase("settle", s.sweepUnsettledDecisions)
 	phase("combine", s.sweepReleaseCombines)
+	phase("denies", s.sweepDenies)
 	return errors.Join(errs...)
 }
 
@@ -317,7 +321,9 @@ SELECT d.org_id, d.decision_id, d.opened_seq, d.snapshot_seq, d.input_hash,
        e.at AS opened_at
 FROM public.decisions d
 JOIN public.events e ON e.org_id = d.org_id AND e.seq = d.opened_seq
-WHERE d.recorded_seq IS NULL
+LEFT JOIN public.events dr ON dr.org_id = d.org_id AND dr.seq = d.recorded_seq
+WHERE (d.recorded_seq IS NULL OR (NOT d.complete
+       AND convert_from(dr.body, 'UTF8')::jsonb -> 'payload' ->> 'deny' = 'stops'))
   AND (SELECT pe.subject FROM public.events pe
        WHERE pe.org_id = d.org_id AND pe.type = 'policy.version'
        ORDER BY pe.seq DESC LIMIT 1) = d.policy_hash
@@ -416,8 +422,15 @@ func (s *Service) sweepUnrecordedDecision(ctx context.Context, cand openDecision
 		}
 		return fmt.Errorf("sweep lock decision: %w", err)
 	}
-	if row.RecordedSeq.Valid {
-		return tx.Commit(ctx)
+	stopped := row.RecordedSeq.Valid
+	if stopped {
+		recorded, err := facts.LoadDecisionRecorded(ctx, tx, row.OrgID, row.DecisionID, row.RecordedSeq.Int64)
+		if err != nil {
+			return fmt.Errorf("sweep load decision.recorded: %w", err)
+		}
+		if recorded.Complete || recorded.Deny != facts.DecisionDenyStops {
+			return tx.Commit(ctx)
+		}
 	}
 	current, err := decisionKeyCurrentTx(ctx, tx, row)
 	if err != nil {
@@ -533,7 +546,7 @@ func (s *Service) sweepUnrecordedDecision(ctx context.Context, cand openDecision
 	// its combine job. Enqueue one when none is pending; combine itself is
 	// idempotent and records nothing when the outcome cannot change yet.
 	needCombine := len(missing) == 0
-	if !needCombine {
+	if !needCombine && !stopped {
 		for _, kind := range verdicts {
 			if kind == "error" || kind == "deny" {
 				needCombine = true
@@ -799,7 +812,7 @@ func (s *Service) recordedPassesRecomputable(ctx context.Context, tx pgx.Tx, row
 		BaseRef:    row.BaseRef,
 		PolicyHash: row.PolicyHash,
 	}
-	d, _, err := release.DecideLatest(ctx, tx, key, row.Pr, s.clock())
+	d, _, err := release.DecideLatest(ctx, tx, key, row.Pr, s.clock(), false)
 	if err != nil {
 		return !errors.Is(err, facts.ErrStale), nil
 	}

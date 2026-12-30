@@ -65,6 +65,7 @@ const EXPECTED_SAMPLE_SENTENCES: Record<string, string> = {
   "credential.revoked": "A key of ben was revoked",
   "decision.opened": "The gate opened a decision on app #1, with 1 check",
   "decision.recorded": "app #1 was held",
+  "deny.recorded": "ada denied app #3",
   "gate.rp_configured": "Keys for this gate were set up for the address gate.example.com",
   "person.added": "ada was added",
   "person.github_linked": "ada linked GitHub",
@@ -96,6 +97,7 @@ const EXPECTED_EMPTY_SENTENCES: Record<string, string> = {
   "credential.revoked": "A key was revoked",
   "decision.opened": "The gate opened a decision on a pull request",
   "decision.recorded": "A pull request had a decision recorded",
+  "deny.recorded": "A pull request was denied",
   "gate.rp_configured": "Keys for this gate were set up",
   "person.added": "A person was added",
   "person.github_linked": "A person linked GitHub",
@@ -387,6 +389,29 @@ describe("S-307-2b Audit sentences", () => {
       expect(row.text, type).not.toContain("null");
       expect(row.text, type).not.toContain("[object");
     }
+  });
+});
+
+describe("S-356-20 Audit names a deny and never its reason", () => {
+  const deny = (action: Record<string, unknown>, assertions: unknown[] = []) =>
+    auditRows([event("deny.recorded", { action, assertions })], CONTEXT)[0]!;
+
+  it("names who and which pull request", () => {
+    const reason = "do not show me";
+    const row = deny({ repo: "storefront", pr: 3, reason }, [{ credential_id: BEN_KEY }]);
+    expect(row.text).toBe("ben denied storefront #3");
+    expect(JSON.stringify({ text: row.text, code: row.code })).not.toContain(reason);
+  });
+
+  it("falls back when the person or the pull request is unknown", () => {
+    expect(deny({ repo: "storefront", pr: 3 }).text).toBe("storefront #3 was denied");
+    expect(deny({}, [{ credential_id: BEN_KEY }]).text).toBe("ben denied a pull request");
+    expect(deny({}).text).toBe("A pull request was denied");
+  });
+
+  it("says what the key was used for", () => {
+    const row = auditRows([event("credential.asserted", { person_id: ADA, purpose: "deny" })], CONTEXT)[0]!;
+    expect(row.text).toBe("ada used a key to deny a pull request");
   });
 });
 

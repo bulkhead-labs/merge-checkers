@@ -382,6 +382,42 @@ func (q *Queries) InsertVerdict(ctx context.Context, arg InsertVerdictParams) er
 	return err
 }
 
+const latestSettledOnCommit = `-- name: LatestSettledOnCommit :one
+SELECT d.decision_id, ss.seq
+FROM public.decisions d
+JOIN public.events ss ON ss.org_id = d.org_id AND ss.type = 'signer.settled'
+    AND ss.subject = d.decision_id AND ss.writer = 'mc_signer'
+WHERE d.org_id = $1 AND lower(d.repo) = lower($2::text) AND d.head_sha = $3 AND d.base_ref = $4
+ORDER BY ss.seq DESC
+LIMIT 1
+`
+
+type LatestSettledOnCommitParams struct {
+	OrgID   string
+	Column2 string
+	HeadSha string
+	BaseRef string
+}
+
+type LatestSettledOnCommitRow struct {
+	DecisionID string
+	Seq        int64
+}
+
+// The latest signer.settled for one commit and base branch, which is what the
+// GitHub check on that commit shows.
+func (q *Queries) LatestSettledOnCommit(ctx context.Context, arg LatestSettledOnCommitParams) (LatestSettledOnCommitRow, error) {
+	row := q.db.QueryRow(ctx, latestSettledOnCommit,
+		arg.OrgID,
+		arg.Column2,
+		arg.HeadSha,
+		arg.BaseRef,
+	)
+	var i LatestSettledOnCommitRow
+	err := row.Scan(&i.DecisionID, &i.Seq)
+	return i, err
+}
+
 const listDecisionsForPR = `-- name: ListDecisionsForPR :many
 SELECT d.org_id, d.decision_id, d.repo, d.pr, d.head_sha, d.base_sha, d.policy_hash,
        d.class, d.snapshot_seq, d.input_hash, d.opened_seq, d.outcome, d.complete,
@@ -412,6 +448,57 @@ func (q *Queries) ListDecisionsForPR(ctx context.Context, arg ListDecisionsForPR
 		arg.Column3,
 		arg.Column4,
 	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Decision
+	for rows.Next() {
+		var i Decision
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.DecisionID,
+			&i.Repo,
+			&i.Pr,
+			&i.HeadSha,
+			&i.BaseSha,
+			&i.PolicyHash,
+			&i.Class,
+			&i.SnapshotSeq,
+			&i.InputHash,
+			&i.OpenedSeq,
+			&i.Outcome,
+			&i.Complete,
+			&i.Valid,
+			&i.RecordedSeq,
+			&i.BaseRef,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDecisionsOnCommit = `-- name: ListDecisionsOnCommit :many
+SELECT org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
+       class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq, base_ref
+FROM public.decisions
+WHERE org_id = $1 AND lower(repo) = lower($2::text) AND head_sha = $3
+ORDER BY recorded_seq DESC NULLS LAST, decision_id
+`
+
+type ListDecisionsOnCommitParams struct {
+	OrgID   string
+	Column2 string
+	HeadSha string
+}
+
+func (q *Queries) ListDecisionsOnCommit(ctx context.Context, arg ListDecisionsOnCommitParams) ([]Decision, error) {
+	rows, err := q.db.Query(ctx, listDecisionsOnCommit, arg.OrgID, arg.Column2, arg.HeadSha)
 	if err != nil {
 		return nil, err
 	}

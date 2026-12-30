@@ -455,6 +455,14 @@ describe("S-125-3 policy validation parity: thresholds, release, paths, repos, g
     expect(validatePolicyDocument(maxTTL)).toEqual([]);
   });
 
+  it("S-356-19 refuses more denies than there are people to deny", () => {
+    const policy = validPolicy();
+    policy.release.denies_required = policy.release.approvers.length;
+    expect(validatePolicyDocument(policy)).toEqual([]);
+    policy.release.denies_required = policy.release.approvers.length + 1;
+    expectIssue(validatePolicyDocument(policy), "release.denies_required", "out of range");
+  });
+
   it("mirrors class path normalization and duplicate rules", () => {
     const cases: Array<[string[], string, string]> = [
       [["/leading"], "class_paths.sensitive", "not root-anchored"],

@@ -1191,6 +1191,13 @@ export function validatePolicyDocument(policy: PolicyDocument): PolicyIssue[] {
       message: `release request_ttl_seconds ${ttl} out of range 0..${MAX_RELEASE_REQUEST_TTL_SECONDS}`,
     });
   }
+  const denies = policy.release.denies_required ?? 0;
+  if (denies < 0 || denies > policy.release.approvers.length) {
+    issues.push({
+      path: "release.denies_required",
+      message: `release denies_required ${denies} out of range 0..${policy.release.approvers.length}`,
+    });
+  }
 
   validateClassPaths(policy.class_paths, issues);
   validateRepos(policy.repos, issues);

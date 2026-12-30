@@ -19,6 +19,7 @@ func Projectors() []events.Projector {
 	return []events.Projector{
 		releaseRequestedProjector{},
 		releaseRecordedValidator{},
+		denyRecordedValidator{},
 	}
 }
 
@@ -103,4 +104,26 @@ func (releaseRecordedValidator) Apply(_ context.Context, _ pgx.Tx, ev events.Eve
 		return err
 	}
 	return nil
+}
+
+type denyRecordedValidator struct{}
+
+func (denyRecordedValidator) Types() []string { return []string{facts.TypeDenyRecorded} }
+
+func (denyRecordedValidator) Apply(_ context.Context, _ pgx.Tx, ev events.Event) error {
+	if err := checkAppWriter(ev); err != nil {
+		return err
+	}
+	rec, err := facts.DecodeDenyRecorded(ev.Body)
+	if err != nil {
+		return fmt.Errorf("deny.recorded payload: %w", err)
+	}
+	if rec.Action.Org != ev.Org {
+		return errors.New("deny.recorded action org does not match event org")
+	}
+	if ev.Subject != facts.DenySubject(rec.Action.Repo, rec.Action.PR) {
+		return errors.New("deny.recorded subject does not match action repo and pr")
+	}
+	_, err = eventAt(ev)
+	return err
 }

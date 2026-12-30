@@ -253,7 +253,7 @@ func ValidateNonce(nonce string) error {
 // ValidPurpose reports whether p is in the closed purpose set.
 func ValidPurpose(p string) bool {
 	switch p {
-	case PurposeSignIn, PurposeEnroll, PurposeRelease, PurposeProposal, PurposeRevoke:
+	case PurposeSignIn, PurposeEnroll, PurposeRelease, PurposeProposal, PurposeRevoke, PurposeDeny:
 		return true
 	default:
 		return false
@@ -261,7 +261,7 @@ func ValidPurpose(p string) bool {
 }
 
 // ValidatePurposeAction checks the purpose and action pair. sign_in requires an
-// empty action; every other purpose requires 1..256 bytes of valid UTF-8 with
+// empty action; deny requires a deny id (64 lowercase hex); every other purpose requires 1..256 bytes of valid UTF-8 with
 // no control characters.
 func ValidatePurposeAction(purpose, action string) error {
 	if !ValidPurpose(purpose) {
@@ -272,6 +272,9 @@ func ValidatePurposeAction(purpose, action string) error {
 			return errors.New("action must be empty for sign_in")
 		}
 		return nil
+	}
+	if purpose == PurposeDeny && !validLowerHex(action, 64) {
+		return errors.New("action must be a deny id for deny")
 	}
 	if len(action) < 1 || len(action) > 256 {
 		return errors.New("action must be 1..256 bytes for this purpose")

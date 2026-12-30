@@ -30,7 +30,7 @@ The signer recomputes every decision from verified facts and is the only role th
   `settle(decision)` carries identifiers only (`org`, `repo`, `pr`, `head`,
   `base`, `base_ref`, `policy_hash`, `decision_id`) and rejects unknown fields;
   `base_ref` is required and must equal the latest snapshot's `base_ref`. It loads
-  the current policy, latest snapshot, verdicts and releases in one
+  the current policy, latest snapshot, verdicts, releases and the denies on the commit in one
   `REPEATABLE READ, READ ONLY` transaction, checks every loaded row's hash,
   copied columns, writer and strict payload (`docs/spec/decision-events.md`),
   builds the engine input from those facts (never from the request), including
@@ -51,7 +51,7 @@ The signer recomputes every decision from verified facts and is the only role th
   `engine.Signature` from an event or request, stays SELECT-only and writes no
   nonce rows; verifier failures fail closed as `recompute_error`. A
   request whose policy hash, head, base or base branch is not current is
-  stale: 409 and nothing posted; a missing/invalid/over-long `base_ref` is
+  stale: 409, and it can never post a success (see Denies); a missing/invalid/over-long `base_ref` is
   refused 400 before posting, and the app's settle client treats that 400 as
   terminal while `engine.Decide` records `base_ref_unencodable` for a branch
   name that is valid but cannot fit the check-name limit. It posts the per-base check
@@ -62,7 +62,8 @@ The signer recomputes every decision from verified facts and is the only role th
   `Decide(...).Passes()` and the decision id matches; held, pending,
   needs-person, invalid, load and recomputation failures on a current key all
   post `failure`, never `neutral`, with fixed minimal titles (`Approved`,
-  `Released`, `Held`, `Pending`, `Needs a person`, `Error`) followed by
+  `Released`, `Released, overrules a deny`, `Denied`, `Held`, `Pending`,
+  `Needs a person`, `Error`) followed by
   ` (base <7-char base SHA>)` and a summary with `base_ref` (a Markdown code
   span that safely fences backticks, `<`, `@` and other branch punctuation),
   full `base_sha`, the decision id and reason codes, so the gated base branch
@@ -99,7 +100,34 @@ The signer recomputes every decision from verified facts and is the only role th
   `usable_after`, backup-eligible, the AAGUID and the person's linked GitHub
   id all come from the event log, never from the request.
 - The signer never posts `neutral`, because GitHub counts a neutral check as passing.
-- A stale settle job posts nothing, so replaying an old job can never put an old success back.
+- A stale settle job never posts a success, so replaying an old job can never put an old success back. It posts nothing at all, except the failure described under Denies.
+
+### Denies
+
+- **What it verifies:** `internal/release.LoadDenies` finds every deny on the
+  commit and checks each signature the way a release is checked: the same key
+  loaders, counter baseline and WebAuthn verifier, over the deny action's digest,
+  with purpose `deny` and the deny id as the action. Each deny is judged as of its
+  own event, against the policy then in force: the person had to be on the release
+  list with a key that could release. Revoking the key, removing the person or
+  changing the list later leaves the deny standing. The initiator rule does not
+  apply, so an author can deny their own PR.
+- **What a deny covers:** every commit that the denied PR's snapshots name, and
+  the commit in the signed action, on every base branch, whether the PR is open
+  or closed and whichever PR now points at the commit. Repository names match
+  without case.
+- **When it can't tell:** a deny, snapshot or policy row that can't be read or
+  verified is `recompute_error` and posts a failure. It is never read as "no deny".
+- **Taking an old success away:** when the request is not for the current
+  decision, the check on the commit may still show success from an earlier one.
+  The signer judges the decision behind that success again, with the facts it was
+  settled on and today's denies. If denies stop it, or it can't be verified, the
+  signer posts `failure` (`Denied` or `Error`) and records `signer.settled` with
+  it, then still answers 409. This path has no way to post a success. A database
+  error answers 500, so the caller retries.
+- **Limits:** the signer acts only when serve asks it to settle. It can't notice
+  a deny that someone with database access hides from it, and it can't undo a
+  merge that happened before the deny. The gate doesn't record merges.
 
 ### Packages
 

@@ -48,6 +48,19 @@ type releaseGroup struct {
 // poisons other actions for the same decision. Every verifier or fact error
 // fails closed.
 func Verify(ctx context.Context, tx pgx.Tx, org, decisionID string, records []facts.ReleaseRecord, now time.Time) (Verified, error) {
+	nowUnix := now.Unix()
+	return verifyReleases(ctx, tx, org, decisionID, records, func(a engine.ReleaseAction) bool { return nowUnix <= a.Expires })
+}
+
+// VerifyAsSigned is Verify without dropping actions that have expired since:
+// each signature is judged as of when it was made (the engine still refuses one
+// made after its action expired). Use it only to judge again a decision that
+// already passed, so an expired request never undoes the release it got.
+func VerifyAsSigned(ctx context.Context, tx pgx.Tx, org, decisionID string, records []facts.ReleaseRecord) (Verified, error) {
+	return verifyReleases(ctx, tx, org, decisionID, records, func(engine.ReleaseAction) bool { return true })
+}
+
+func verifyReleases(ctx context.Context, tx pgx.Tx, org, decisionID string, records []facts.ReleaseRecord, keep func(engine.ReleaseAction) bool) (Verified, error) {
 	if len(records) == 0 {
 		return Verified{Releases: []engine.Release{}, Approvals: []Approval{}}, nil
 	}
@@ -75,7 +88,14 @@ func Verify(ctx context.Context, tx pgx.Tx, org, decisionID string, records []fa
 			groups = append(groups, &releaseGroup{action: action})
 		}
 		for i, raw := range rec.Assertions {
-			sig, err := verifyAssertion(ctx, tx, org, decisionID, rp, action, digest, rec.At, raw)
+			decoded, err := facts.DecodeReleaseAssertion(raw)
+			if err != nil {
+				return Verified{}, fmt.Errorf("verify releases: seq %d assertion %d: %w", rec.Seq, i, err)
+			}
+			sig, err := verifyAssertion(ctx, tx, org, rp, signedAssertion{
+				assertion: decoded, purpose: facts.PurposeRelease, action: decisionID,
+				nonce: action.Nonce, digest: digest, signedAt: rec.At,
+			})
 			if err != nil {
 				return Verified{}, fmt.Errorf("verify releases: seq %d assertion %d: %w", rec.Seq, i, err)
 			}
@@ -90,9 +110,8 @@ func Verify(ctx context.Context, tx pgx.Tx, org, decisionID string, records []fa
 		}
 	}
 	out := make([]engine.Release, 0, len(groups))
-	nowUnix := now.Unix()
 	for _, g := range groups {
-		if nowUnix > g.action.Expires {
+		if !keep(g.action) {
 			continue
 		}
 		out = append(out, engine.Release{Action: g.action, Signatures: g.sigs})
@@ -100,11 +119,22 @@ func Verify(ctx context.Context, tx pgx.Tx, org, decisionID string, records []fa
 	return Verified{Releases: out, Approvals: approvals}, nil
 }
 
-func verifyAssertion(ctx context.Context, tx pgx.Tx, org, decisionID string, rp facts.GateRPConfigured, action engine.ReleaseAction, digest [32]byte, signedAt time.Time, raw []byte) (engine.Signature, error) {
-	decoded, err := facts.DecodeReleaseAssertion(raw)
-	if err != nil {
-		return engine.Signature{}, err
-	}
+// signedAssertion is one stored assertion and what it must have signed.
+// purpose, action and nonce name its single credential.asserted entry. seq is
+// set only for a deny: it is the deny.recorded event, and the key and person
+// facts are then judged as they were at that event.
+type signedAssertion struct {
+	assertion facts.ReleaseAssertion
+	purpose   string
+	action    string
+	nonce     string
+	digest    [32]byte
+	signedAt  time.Time
+	seq       int64
+}
+
+func verifyAssertion(ctx context.Context, tx pgx.Tx, org string, rp facts.GateRPConfigured, in signedAssertion) (engine.Signature, error) {
+	decoded := in.assertion
 	credID, err := facts.DecodeCanonicalBase64URL(decoded.CredentialID, 1, 1023)
 	if err != nil {
 		return engine.Signature{}, fmt.Errorf("credential_id %w", err)
@@ -113,16 +143,30 @@ func verifyAssertion(ctx context.Context, tx pgx.Tx, org, decisionID string, rp 
 	if err != nil {
 		return engine.Signature{}, fmt.Errorf("load credential state: %w", err)
 	}
-	if state.Revoked {
+	if in.seq == 0 && state.Revoked {
 		return engine.Signature{}, fmt.Errorf("credential was revoked before settle")
+	}
+	if in.seq != 0 && state.Revoked && state.RevokedSeq <= in.seq {
+		return engine.Signature{}, fmt.Errorf("credential was revoked before signing")
 	}
 	enrolled := state.Enrolled
 	if _, err := facts.LatestPersonAdded(ctx, tx, org, enrolled.PersonID); err != nil {
 		return engine.Signature{}, fmt.Errorf("load person: %w", err)
 	}
-	link, err := facts.LatestPersonLink(ctx, tx, org, enrolled.PersonID)
-	if err != nil {
-		return engine.Signature{}, fmt.Errorf("load person link: %w", err)
+	// The GitHub link feeds the initiator rule, which a deny does not have.
+	var link facts.PersonGitHubLinked
+	if in.seq == 0 {
+		if link, err = facts.LatestPersonLink(ctx, tx, org, enrolled.PersonID); err != nil {
+			return engine.Signature{}, fmt.Errorf("load person link: %w", err)
+		}
+	} else {
+		removed, err := facts.PersonRemovedBefore(ctx, tx, org, enrolled.PersonID, in.seq)
+		if err != nil {
+			return engine.Signature{}, err
+		}
+		if removed {
+			return engine.Signature{}, fmt.Errorf("person was removed before signing")
+		}
 	}
 	publicKey, err := facts.DecodeCanonicalBase64URL(enrolled.PublicKey, 1, 1024)
 	if err != nil {
@@ -138,7 +182,7 @@ func verifyAssertion(ctx context.Context, tx pgx.Tx, org, decisionID string, rp 
 	prev := uint32(0)
 	for _, entry := range state.Assertions {
 		p := entry.Payload
-		if p.Nonce == action.Nonce && p.Purpose == facts.PurposeRelease && p.Action == decisionID {
+		if p.Nonce == in.nonce && p.Purpose == in.purpose && p.Action == in.action {
 			matches++
 			if matches == 1 {
 				baseline = prev
@@ -148,10 +192,13 @@ func verifyAssertion(ctx context.Context, tx pgx.Tx, org, decisionID string, rp 
 		prev = uint32(p.SignCount)
 	}
 	if matches == 0 {
-		return engine.Signature{}, fmt.Errorf("no matching credential.asserted entry for nonce and decision")
+		return engine.Signature{}, fmt.Errorf("no matching credential.asserted entry for nonce and action")
 	}
 	if matches > 1 {
-		return engine.Signature{}, fmt.Errorf("more than one credential.asserted entry matches nonce and decision")
+		return engine.Signature{}, fmt.Errorf("more than one credential.asserted entry matches nonce and action")
+	}
+	if in.seq != 0 && match.Seq >= in.seq {
+		return engine.Signature{}, fmt.Errorf("credential.asserted entry is not before the event it belongs to")
 	}
 
 	authData, err := facts.DecodeCanonicalBase64URL(decoded.AuthenticatorData, 1, 4096)
@@ -184,7 +231,7 @@ func verifyAssertion(ctx context.Context, tx pgx.Tx, org, decisionID string, rp 
 	expect := webauthn.Expect{
 		RPID:      rp.RPID,
 		Origin:    rp.Origin,
-		Challenge: digest,
+		Challenge: in.digest,
 	}
 	assertion := webauthn.Assertion{
 		CredentialID:      credID,
@@ -208,11 +255,11 @@ func verifyAssertion(ctx context.Context, tx pgx.Tx, org, decisionID string, rp 
 		Person:         enrolled.PersonID,
 		GitHubID:       link.GitHubID,
 		Credential:     enrolled.CredentialID,
-		Digest:         digest,
+		Digest:         in.digest,
 		UserVerified:   res.UserVerified,
 		BackupEligible: res.BackupEligible,
 		AAGUID:         enrolled.AAGUID,
 		UsableAfter:    enrolled.UsableAfter,
-		SignedAt:       signedAt.Unix(),
+		SignedAt:       in.signedAt.Unix(),
 	}, nil
 }

@@ -180,7 +180,7 @@ func TestS_90_5_ProductionPolicySeededOffline(t *testing.T) {
 			}
 		}
 		class := changeclass.Classify(policy, in.Snapshot)
-		subject := facts.NewSubject(key, in.Snapshot.PR, class, in.Snapshot)
+		subject := facts.NewSubject(key, in.Snapshot.PR, class, in.Snapshot, []engine.Deny{})
 		decision := engine.Decide(policy, verdicts, nil, subject)
 		if !decision.Valid || decision.Outcome != engine.OutcomeHeld {
 			t.Errorf("%s: decision valid=%v outcome=%v, want valid held", c.ID, decision.Valid, decision.Outcome)

@@ -44,7 +44,7 @@ func TestS_49_2_IncompleteInitiatorsRefusesRelease(t *testing.T) {
 			Key:        base.Key,
 			PR:         base.PR,
 			Class:      base.Class,
-			Initiators: base.Initiators,
+			Initiators: base.Initiators, DeniesKnown: true,
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -308,7 +308,7 @@ func TestS_236_1_E24RecordedPreA3LogReplaysUnchanged(t *testing.T) {
 		}
 		subject := facts.NewSubject(engine.Key{
 			Org: fx.Org, Repo: "app", Head: want.Head, Base: want.Base, PolicyHash: want.PolicyHash,
-		}, want.PR, engine.ClassOrdinary, in.Snapshot)
+		}, want.PR, engine.ClassOrdinary, in.Snapshot, []engine.Deny{})
 		d := engine.Decide(in.Policy, in.Verdicts, verifiedReleases, subject)
 		gotOutcome := map[engine.Outcome]string{
 			engine.OutcomeHeld: "held", engine.OutcomePending: "pending", engine.OutcomeApproved: "approved",

@@ -351,6 +351,7 @@ func (e *flowEnv) startQueues(clock func() time.Time) {
 	serveWorkers := river.NewWorkers()
 	river.AddWorker(serveWorkers, &flow.OpenWorker{Svc: e.flowSvc})
 	river.AddWorker(serveWorkers, &flow.CombineWorker{Svc: e.flowSvc})
+	river.AddWorker(serveWorkers, &flow.DenyApplyWorker{Svc: e.flowSvc})
 	river.AddWorker(serveWorkers, &flow.SettleWorker{Svc: e.flowSvc})
 	river.AddWorker(serveWorkers, &flow.SweepWorker{Svc: e.flowSvc})
 	river.AddWorker(serveWorkers, &checkrun.RescueOnlyWorker{})

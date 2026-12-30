@@ -3,6 +3,7 @@ package signer
 import (
 	"context"
 	"errors"
+	"math"
 	"unicode"
 	"unicode/utf8"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
 	"github.com/bulkhead-labs/merge-checkers/internal/facts"
 	gh "github.com/bulkhead-labs/merge-checkers/internal/github"
+	"github.com/bulkhead-labs/merge-checkers/internal/release"
 	"github.com/bulkhead-labs/merge-checkers/internal/store/queries"
 )
 
@@ -120,6 +122,11 @@ func (s *Service) Settle(ctx context.Context, req SettleRequest) (SettleResponse
 		PolicyHash: req.PolicyHash,
 		DecisionID: req.DecisionID,
 	})
+	if errors.Is(err, facts.ErrStale) || errors.Is(err, facts.ErrNotFound) {
+		if apiErr := s.denyStaleSuccess(ctx, tx, req); apiErr != nil {
+			return SettleResponse{}, apiErr
+		}
+	}
 	if err != nil {
 		_ = tx.Rollback(ctx)
 		if errors.Is(err, facts.ErrStale) {
@@ -135,6 +142,11 @@ func (s *Service) Settle(ctx context.Context, req SettleRequest) (SettleResponse
 		_ = tx.Rollback(ctx)
 		return SettleResponse{}, s.failClosed(ctx, req, "release verification failed")
 	}
+	denies, err := release.LoadDenies(ctx, tx, req.Org, req.Repo, req.Head, math.MaxInt64)
+	if err != nil {
+		_ = tx.Rollback(ctx)
+		return SettleResponse{}, s.failClosed(ctx, req, "deny verification failed")
+	}
 	_ = tx.Rollback(ctx)
 
 	class := changeclass.Classify(in.Policy, in.Snapshot)
@@ -145,7 +157,7 @@ func (s *Service) Settle(ctx context.Context, req SettleRequest) (SettleResponse
 		Base:       req.Base,
 		BaseRef:    req.BaseRef,
 		PolicyHash: req.PolicyHash,
-	}, req.PR, class, in.Snapshot)
+	}, req.PR, class, in.Snapshot, denies)
 	d := engine.Decide(in.Policy, in.Verdicts, releases, subject)
 	conclusion, title := conclusionFor(d, req.DecisionID)
 	title = checkTitle(title, req.Base)
@@ -191,6 +203,59 @@ func (s *Service) Settle(ctx context.Context, req SettleRequest) (SettleResponse
 		CheckRunID: run.ID,
 		Reasons:    append([]engine.Reason(nil), d.Reasons...),
 	}, nil
+}
+
+// denyStaleSuccess handles a request whose decision is no longer current. The
+// GitHub check on the commit may still show success from an older decision, and
+// a deny must take that away. When denies now stop that decision, or when it or
+// the denies cannot be verified, it posts a failure and records it under that
+// decision. It never posts success. It returns nil when the caller should give
+// its usual answer, and closes tx before it posts.
+func (s *Service) denyStaleSuccess(ctx context.Context, tx pgx.Tx, req SettleRequest) *APIError {
+	force := s.hasUnrecordedPost(req.Org, req.Repo, req.Head, req.BaseRef)
+	check, err := release.JudgeCommitCheck(ctx, tx, req.Org, req.Repo, req.Head, req.BaseRef, req.DecisionID, force)
+	_ = tx.Rollback(ctx)
+	if err != nil {
+		// The database could not answer. The caller retries.
+		return newAPIError(500, "recompute_error", "checking for a denied success failed")
+	}
+	if check == nil {
+		return nil
+	}
+	title := "Error"
+	settled := facts.SettledFact{
+		DecisionID: check.DecisionID,
+		Key:        check.Key,
+		Outcome:    engine.OutcomeHeld,
+		Reasons:    []engine.Reason{{Code: "recompute_error"}},
+	}
+	if check.Err == nil {
+		_, title = conclusionFor(check.Decision, check.DecisionID)
+		settled.Class = check.Decision.Class
+		settled.Outcome = check.Decision.Outcome
+		settled.Reasons = append([]engine.Reason(nil), check.Decision.Reasons...)
+	}
+	if engine.DecisionID(settled.Key) != settled.DecisionID {
+		// The decision behind the success cannot be read, so the failure is
+		// recorded under the one that was asked for.
+		settled.DecisionID = req.DecisionID
+		settled.Key = engine.Key{Org: req.Org, Repo: req.Repo, Head: req.Head, Base: req.Base, BaseRef: req.BaseRef, PolicyHash: req.PolicyHash}
+	}
+	settled.Passes = false
+	settled.Conclusion = "failure"
+	post := req
+	post.DecisionID = settled.DecisionID
+	run, err := s.postCheckRun(ctx, post, "failure", checkTitle(title, settled.Key.Base), checkSummary(settled.DecisionID, req.BaseRef, settled.Key.Base, settled.Reasons))
+	if err != nil {
+		return mapGitHubError("post check run", err)
+	}
+	s.markUnrecordedPost(req.Org, req.Repo, req.Head, req.BaseRef)
+	settled.CheckRunID = run.ID
+	if err := s.appendSettled(ctx, req.Org, settled); err != nil {
+		return newAPIError(500, "recompute_error", "recording signer.settled failed")
+	}
+	s.clearUnrecordedPost(req.Org, req.Repo, req.Head, req.BaseRef)
+	return nil
 }
 
 // failClosed posts a failure check run with title Error on a current key and

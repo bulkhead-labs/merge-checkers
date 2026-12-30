@@ -174,7 +174,7 @@ func subjectForClass(p engine.Policy, class engine.ChangeClass) engine.Subject {
 		Org: testOrg, Repo: testRepo, Head: testHead, Base: testBase, BaseRef: "main",
 		PolicyHash: engine.HashPolicy(p),
 	}
-	return engine.Subject{Key: key, PR: 1, Class: class, InitiatorsComplete: true}
+	return engine.Subject{Key: key, PR: 1, Class: class, InitiatorsComplete: true, DeniesKnown: true}
 }
 
 func verdictsForClass(p engine.Policy, class engine.ChangeClass, kinds map[string]engine.VerdictKind) []engine.Verdict {

@@ -15,7 +15,7 @@ import {
 
 /**
  * Plain words for every event type the gate records, for the Audit screen.
- * The 11 Overview types share activity.ts wording; the other 17 are here.
+ * The 11 Overview types share activity.ts wording; the other 18 are here.
  * Every sentence contains only checked repos, logins, check ids, addresses,
  * numbers and fixed words. A missing or malformed field falls back to a
  * general sentence, and an unknown type is named as text, never guessed.
@@ -193,6 +193,18 @@ function sentenceForEvent(
       const label = prLabel(checkedRepo(field(action, "repo")), intField(action, "pr"));
       return { text: label ? `A release of ${label} was requested` : "A release was requested", warning: false };
     }
+    case "deny.recorded": {
+      // The reason is hostile text and never shown here.
+      const action = payload && isObject(payload.action) ? payload.action : null;
+      const label = prLabel(checkedRepo(field(action, "repo")), intField(action, "pr"));
+      const assertions = payload?.assertions;
+      const first = Array.isArray(assertions) && isObject(assertions[0]) ? assertions[0] : null;
+      const login = lookup(context.credentialOwners, field(first, "credential_id"));
+      return {
+        text: login ? `${login} denied ${label ?? "a pull request"}` : `${label ?? "A pull request"} was denied`,
+        warning: false,
+      };
+    }
     case "signer.settled": {
       const key = payload && isObject(payload.key) ? payload.key : null;
       const decisionId = field(payload, "decision_id") ?? textField(event.subject);
@@ -224,6 +236,8 @@ function sentenceForEvent(
           : "used a key to sign a release";
       } else if (purpose === "proposal") {
         actionText = "used a key to approve a change";
+      } else if (purpose === "deny") {
+        actionText = "used a key to deny a pull request";
       } else {
         actionText = "used a key";
       }

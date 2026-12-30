@@ -10,6 +10,50 @@ import (
 	"time"
 )
 
+const eventsByTypeBefore = `-- name: EventsByTypeBefore :many
+SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+FROM public.events
+WHERE org_id = $1 AND type = $2 AND seq < $3
+ORDER BY seq ASC
+`
+
+type EventsByTypeBeforeParams struct {
+	OrgID string
+	Type  string
+	Seq   int64
+}
+
+func (q *Queries) EventsByTypeBefore(ctx context.Context, arg EventsByTypeBeforeParams) ([]Event, error) {
+	rows, err := q.db.Query(ctx, eventsByTypeBefore, arg.OrgID, arg.Type, arg.Seq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Event
+	for rows.Next() {
+		var i Event
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.Seq,
+			&i.At,
+			&i.Type,
+			&i.Actor,
+			&i.Subject,
+			&i.Writer,
+			&i.Body,
+			&i.PrevHash,
+			&i.Hash,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const eventsByTypeSubject = `-- name: EventsByTypeSubject :many
 SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
 FROM public.events
@@ -25,6 +69,56 @@ type EventsByTypeSubjectParams struct {
 
 func (q *Queries) EventsByTypeSubject(ctx context.Context, arg EventsByTypeSubjectParams) ([]Event, error) {
 	rows, err := q.db.Query(ctx, eventsByTypeSubject, arg.OrgID, arg.Type, arg.Subject)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Event
+	for rows.Next() {
+		var i Event
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.Seq,
+			&i.At,
+			&i.Type,
+			&i.Actor,
+			&i.Subject,
+			&i.Writer,
+			&i.Body,
+			&i.PrevHash,
+			&i.Hash,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const eventsByTypeSubjectFoldBefore = `-- name: EventsByTypeSubjectFoldBefore :many
+SELECT org_id, seq, at, type, actor, subject, writer, body, prev_hash, hash
+FROM public.events
+WHERE org_id = $1 AND type = $2 AND lower(subject) = lower($3) AND seq < $4
+ORDER BY seq ASC
+`
+
+type EventsByTypeSubjectFoldBeforeParams struct {
+	OrgID string
+	Type  string
+	Lower string
+	Seq   int64
+}
+
+func (q *Queries) EventsByTypeSubjectFoldBefore(ctx context.Context, arg EventsByTypeSubjectFoldBeforeParams) ([]Event, error) {
+	rows, err := q.db.Query(ctx, eventsByTypeSubjectFoldBefore,
+		arg.OrgID,
+		arg.Type,
+		arg.Lower,
+		arg.Seq,
+	)
 	if err != nil {
 		return nil, err
 	}

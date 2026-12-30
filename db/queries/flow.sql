@@ -164,3 +164,21 @@ JOIN public.events e ON e.org_id = r.org_id AND e.seq = r.seq
 WHERE r.org_id = $1
   AND r.check_id = $2::text
   AND e.at >= $3::timestamptz;
+
+-- name: LatestSettledOnCommit :one
+-- The latest signer.settled for one commit and base branch, which is what the
+-- GitHub check on that commit shows.
+SELECT d.decision_id, ss.seq
+FROM public.decisions d
+JOIN public.events ss ON ss.org_id = d.org_id AND ss.type = 'signer.settled'
+    AND ss.subject = d.decision_id AND ss.writer = 'mc_signer'
+WHERE d.org_id = $1 AND lower(d.repo) = lower($2::text) AND d.head_sha = $3 AND d.base_ref = $4
+ORDER BY ss.seq DESC
+LIMIT 1;
+
+-- name: ListDecisionsOnCommit :many
+SELECT org_id, decision_id, repo, pr, head_sha, base_sha, policy_hash,
+       class, snapshot_seq, input_hash, opened_seq, outcome, complete, valid, recorded_seq, base_ref
+FROM public.decisions
+WHERE org_id = $1 AND lower(repo) = lower($2::text) AND head_sha = $3
+ORDER BY recorded_seq DESC NULLS LAST, decision_id;

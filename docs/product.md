@@ -82,6 +82,7 @@ Each is immutable once written.
 | Verdict | A run's answer: pass, deny, grey or error, with findings. Error is never pass |
 | Decision | Every verdict for one (head, base, base branch, policy), combined. The only thing GitHub sees; each protected branch has its own required check, `merge-checkers/<branch>` |
 | Release | Key signatures, as many as the team set, releasing one held decision for one commit. It never edits a verdict |
+| Deny | One person's key signature stopping a pull request, with a reason. It covers every commit the PR has had or gets. It never edits a verdict |
 | Event log | Append-only and hash-chained; everything above is derived from it |
 
 A decision is fixed for its inputs, so rerunning the same commit doesn't
@@ -137,8 +138,11 @@ yet.
 
 - **Correct it:** fix and push (judged again), or approve with keys. (v0.1)
   Ask for a re-review. (v0.2)
-- **Lock down, as toggles:** no commit on a denied PR can pass (sticky deny),
-  the author's PRs are held until cleared, merge freeze for the org. (v0.2)
+- **Stay denied:** when enough people deny a PR with their keys (one by default),
+  no commit on it can pass, whatever the checks say, until a release overrules
+  the deny. (v0.1)
+- **Lock down, as toggles:** the author's PRs are held until cleared, merge
+  freeze for the org. (v0.2)
 
 ## Release
 
@@ -153,6 +157,8 @@ the team has set: 1 of 1 for a solo founder upward.
   must verify its user (PIN or touch).
 - **Seen in the gate:** the releaser reads the diff and findings in the gate.
 - **One commit:** a new push after a release gets a fresh decision.
+- **Overruling a deny:** a release of a denied PR must name the denies it
+  overrules, so one signed before a deny never counts against it.
 - **No ruleset edits, ever:** break-glass is a release, so any ruleset change
   is always an alarm.
 
@@ -392,8 +398,8 @@ is never used to train anything without its consent.
   runs, and recovering when every key is lost.
 - **v0.2: run it for real.** Gate real GitHub repositories, webhook and Slack
   alerts, Compose deploy on one VM, and open-sourcing once it gates Bulkhead's
-  own repos and holds every seeded PR. Also lockdown toggles (sticky deny,
-  author hold, merge freeze), re-review requests and behaviour signals.
+  own repos and holds every seeded PR. Also lockdown toggles (author hold,
+  merge freeze), re-review requests and behaviour signals.
 - **v0.3: managed tier.** Signed governance record, SSO, orgs and teams, one
   isolated cell per customer with its own App and keys in KMS or an HSM.
 - **v0.4: evals and models.** The replay set and per-model rates,

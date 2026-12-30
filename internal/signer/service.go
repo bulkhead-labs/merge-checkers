@@ -225,6 +225,9 @@ func checkTitle(title, baseSHA string) string {
 // id. Every other outcome is failure; neutral is never returned.
 func conclusionFor(d engine.Decision, requestedID string) (conclusion, title string) {
 	if d.Passes() && d.ID == requestedID {
+		if d.Deny == engine.DenyOverruled {
+			return "success", "Released, overrules a deny"
+		}
 		if d.Released {
 			return "success", "Released"
 		}
@@ -232,6 +235,9 @@ func conclusionFor(d engine.Decision, requestedID string) (conclusion, title str
 	}
 	if !d.Valid || d.ID != requestedID {
 		return "failure", "Error"
+	}
+	if d.Deny == engine.DenyStops {
+		return "failure", "Denied"
 	}
 	switch d.Outcome {
 	case engine.OutcomeHeld:

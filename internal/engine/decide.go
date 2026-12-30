@@ -37,6 +37,13 @@ func Decide(p Policy, vs []Verdict, rs []Release, s Subject) Decision {
 		}
 	}
 
+	if !s.DeniesKnown {
+		return invalidDecisionWithReason(s, "denies_unknown")
+	}
+	if !validDenies(s.Denies) {
+		return invalidDecision(s)
+	}
+
 	checkSet := make(map[string]bool, len(p.Checks))
 	for _, c := range p.Checks {
 		checkSet[c.ID] = true
@@ -141,7 +148,18 @@ func Decide(p Policy, vs []Verdict, rs []Release, s Subject) Decision {
 		outcome = OutcomePending
 	}
 
-	releasable := complete && (outcome == OutcomeHeld || outcome == OutcomePending)
+	// A deny never changes Outcome, which comes from the checks alone.
+	stopped := DeniesStop(s.Denies)
+	deny := DenyNone
+	switch {
+	case stopped:
+		deny = DenyStops
+		reasons = append(reasons, Reason{Code: "person_denied"})
+	case len(s.Denies) > 0:
+		deny = DenyBelow
+	}
+
+	releasable := complete && (outcome == OutcomeHeld || outcome == OutcomePending || stopped)
 
 	var maxVerdictAt int64
 	if len(verdicts) > 0 {
@@ -164,6 +182,9 @@ func Decide(p Policy, vs []Verdict, rs []Release, s Subject) Decision {
 			break
 		}
 	}
+	if stopped && released {
+		deny = DenyOverruled
+	}
 
 	return Decision{
 		ID:         id,
@@ -180,8 +201,9 @@ func Decide(p Policy, vs []Verdict, rs []Release, s Subject) Decision {
 		Releasable: releasable,
 		Released:   released,
 		Releases:   releases,
+		Deny:       deny,
 		decided:    true,
-		pass:       complete && (outcome == OutcomeApproved || (releasable && released)),
+		pass:       complete && ((outcome == OutcomeApproved && !stopped) || (releasable && released)),
 	}
 }
 

@@ -188,7 +188,7 @@ func TestS_11_6_DecisionPassesRequiresDecide(t *testing.T) {
 		BaseRef:    "main",
 		PolicyHash: engine.HashPolicy(pEdit),
 	}
-	sEdit := engine.Subject{Key: keyEdit, PR: 7, Class: engine.ClassOrdinary}
+	sEdit := engine.Subject{Key: keyEdit, PR: 7, Class: engine.ClassOrdinary, DeniesKnown: true}
 	vEdit := engine.Verdict{Check: "secrets", Decision: engine.DecisionID(keyEdit), Kind: engine.VerdictDeny, At: 10, Run: "run-1"}
 	dEdit := engine.Decide(pEdit, []engine.Verdict{vEdit}, nil, sEdit)
 	if dEdit.Passes() {
@@ -211,7 +211,7 @@ func TestS_11_6_DecisionPassesRequiresDecide(t *testing.T) {
 		BaseRef:    "main",
 		PolicyHash: engine.HashPolicy(p),
 	}
-	s := engine.Subject{Key: key, PR: 7, Class: engine.ClassOrdinary}
+	s := engine.Subject{Key: key, PR: 7, Class: engine.ClassOrdinary, DeniesKnown: true}
 	v := engine.Verdict{Check: "secrets", Decision: engine.DecisionID(key), Kind: engine.VerdictPass, At: 10, Run: "run-1"}
 	d := engine.Decide(p, []engine.Verdict{v}, nil, s)
 	if !d.Passes() {
@@ -250,7 +250,7 @@ func TestS_11_6_EngineImportableByAppAndSigner(t *testing.T) {
 		BaseRef:    "main",
 		PolicyHash: engine.HashPolicy(p),
 	}
-	d := engine.Decide(p, nil, nil, engine.Subject{Key: key, PR: 1, Class: engine.ClassOrdinary})
+	d := engine.Decide(p, nil, nil, engine.Subject{Key: key, PR: 1, Class: engine.ClassOrdinary, DeniesKnown: true})
 	if !d.Valid || d.Outcome != engine.OutcomePending || d.Complete || d.Passes() {
 		t.Fatalf("external package decision = %+v, want valid incomplete pending and not passing", d)
 	}

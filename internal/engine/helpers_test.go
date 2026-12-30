@@ -30,6 +30,7 @@ func testSubject(p Policy, class ChangeClass, pr int64, initiators []int64) Subj
 		Class:              class,
 		Initiators:         initiators,
 		InitiatorsComplete: true,
+		DeniesKnown:        true,
 	}
 }
 

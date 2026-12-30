@@ -246,7 +246,7 @@ func flowDecide(t *testing.T, e *flowEnv, decisionID string) engine.Decision {
 	class := changeclass.Classify(in.Policy, in.Snapshot)
 	return engine.Decide(in.Policy, in.Verdicts, verified.Releases, facts.NewSubject(engine.Key{
 		Org: d.Org, Repo: d.Repo, Head: d.Head, Base: d.Base, BaseRef: d.BaseRef, PolicyHash: d.PolicyHash,
-	}, d.PR, class, in.Snapshot))
+	}, d.PR, class, in.Snapshot, []engine.Deny{}))
 }
 
 func flowSeedPersonPolicy(t *testing.T, e *flowEnv, people []flowKeyPerson, mutate func(*engine.Policy)) engine.Policy {
