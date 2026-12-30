@@ -22,6 +22,7 @@ type CheckResult struct {
 	Provider   string
 	Model      string
 	Findings   []Finding
+	Summary    string
 	Error      string
 	CostMicros int64
 	TokensIn   int64
@@ -256,6 +257,7 @@ func (l *llmRunner) Run(ctx context.Context, in CheckInput) (CheckResult, error)
 				result.Outcome = verdictKind(v.Verdict)
 				result.Verdict = v.Verdict
 				result.Findings = v.Findings
+				result.Summary = v.Summary
 				result.Error = ""
 				return result, nil
 			}

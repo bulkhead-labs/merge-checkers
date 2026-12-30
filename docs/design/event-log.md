@@ -152,7 +152,7 @@ people query are projections written in the same transaction.
 | api_token | hashed token, scope (`read` or `propose`), owner, expiry |
 | policy_version | checks, weights, thresholds, change classes, paths, gated repos; immutable, named by its content hash |
 | proposal | a settings change, its approvals (key signatures) and the time it applies |
-| run | one check on one input: input hash, check, attempts, outcome, error, provider/model (empty for rules), raw output blob digest, cost, tokens, latency |
+| run | one check on one input: input hash, check, attempts, outcome, error, provider/model (empty for rules), raw output blob digest, cost, tokens, latency. An AI check's summary is only inside that blob, so the event and its hash chain cover it by digest and no event, stream or mirror row carries the text |
 | verdict | pass, deny, grey or error, with findings tied to diff lines |
 | decision | the combined outcome for (org, repo, head, base, base branch, policy), unique per key; recorded once when complete or held |
 | release | key signatures releasing one decision for one commit |

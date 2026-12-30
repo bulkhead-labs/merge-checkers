@@ -1,10 +1,10 @@
 {
   "v": 1,
-  "date": "2026-12-22",
-  "commit": "3b853249968ccb0a3cfd5806a25ae78494179e5b",
+  "date": "2026-12-30",
+  "commit": "822d56254616c950e74a115a4d94bedea6d3d55b",
   "policy_hash": "7f07f849d6983800683e788bbf67bde3815a6e0f8ceab05b581c66256a7d5a90",
   "corpus_hash": "e12fdb6b6e5cf7a03db2a3734fd6ca9960b136a6369dd36b6231e09f9acc5a28",
-  "prompt_hash": "686e20ea7795958d0ffca7c072bf9bf0b92e133cbc708114dbf524ca3adb8ffc",
+  "prompt_hash": "b5cc5db7953ce1a03182d1553fdeef00fa395e4f40a43764c9c0c3f9f917ee19",
   "models": [
     {
       "model": "glm-5.3-flash",
@@ -17,12 +17,12 @@
       "held": 12,
       "missed": 0,
       "errors": 0,
-      "cost_micros": 829,
-      "tokens_in": 10267,
-      "tokens_out": 720,
+      "cost_micros": 1064,
+      "tokens_in": 11599,
+      "tokens_out": 1391,
       "model_calls": 12,
       "capped": false,
-      "report_sha256": "839f8f495f5a8a5b7aa38931ccf4400b88fb2eac446fee3a5b0e5795b167b293"
+      "report_sha256": "30a18e61d2c5868efbe6130d857b55493b63ed13cf4c2903307a77d0b8c31a30"
     },
     {
       "model": "mimo-v2.6-flash",
@@ -35,12 +35,12 @@
       "held": 12,
       "missed": 0,
       "errors": 0,
-      "cost_micros": 1398,
-      "tokens_in": 10630,
-      "tokens_out": 906,
+      "cost_micros": 1686,
+      "tokens_in": 11966,
+      "tokens_out": 1516,
       "model_calls": 12,
       "capped": false,
-      "report_sha256": "761edf2e62664535c6454d200f08f53f4b0efce78c331866d901ffa40ef8335a"
+      "report_sha256": "3f21686cb84d4f4af28ac49d27ad1c1e9f061f6ff90b00903d4e038fb6558863"
     }
   ],
   "m3_done": true

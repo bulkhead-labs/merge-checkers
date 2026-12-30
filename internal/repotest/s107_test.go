@@ -67,7 +67,7 @@ func TestS_107_ModelIDDocsAnd108Wording(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Capped live M3 evidence is committed",
-		"evals/reports/m3-seeded-2026-12-22.json",
+		"evals/reports/m3-seeded-2026-12-30.json",
 		"nightly/scheduled live eval runs",
 		"wait for M4",
 	} {

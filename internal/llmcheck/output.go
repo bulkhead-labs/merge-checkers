@@ -242,11 +242,7 @@ func DecodeOutputRecord(data []byte) (OutputRecord, error) {
 		if !ok {
 			return OutputRecord{}, fmt.Errorf("%s: verdict must be null or an object", OutputSchemaV1)
 		}
-		vb, err := jcs.Marshal(vm)
-		if err != nil {
-			return OutputRecord{}, fmt.Errorf("%s: verdict: %w", OutputSchemaV1, err)
-		}
-		v, err := ParseVerdict(vb)
+		v, err := parseStoredVerdict(vm)
 		if err != nil {
 			return OutputRecord{}, fmt.Errorf("%s: %w", OutputSchemaV1, err)
 		}

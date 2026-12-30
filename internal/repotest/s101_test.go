@@ -75,7 +75,7 @@ func TestS_101_DocsAndStatus(t *testing.T) {
 	}
 	evalsDoc := readDesign(t, "evals.md")
 	for _, want := range []string{
-		"evals/reports/m3-seeded-2026-12-22.json",
+		"evals/reports/m3-seeded-2026-12-30.json",
 		"glm-5.3-flash", "mimo-v2.6-flash",
 	} {
 		if !strings.Contains(evalsDoc, want) {

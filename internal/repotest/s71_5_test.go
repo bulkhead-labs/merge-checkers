@@ -46,7 +46,7 @@ func TestS_71_5_EvalDocsAndIsolation(t *testing.T) {
 	}
 	evalsDoc := readDesign(t, "evals.md")
 	for _, want := range []string{
-		"internal/eval/", "evals/reports/m3-seeded-2026-12-22.json",
+		"internal/eval/", "evals/reports/m3-seeded-2026-12-30.json",
 		"eval-replay-fetch.sh", "eval-baseline-v1",
 		"sopsagetest", "OPENAI_API_KEY",
 		"Live evals on a schedule", "refresh of recorded fixtures",

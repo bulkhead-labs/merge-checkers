@@ -67,7 +67,9 @@ Evals answer two questions: is this team ready to enforce, and did a policy, pro
   any payload collision); real mode draws a fresh random 16-byte tag per
   request (including retries) and regenerates it on collision. `verdict-v1`
   is strict JSON `{"verdict":"pass|deny|grey","findings":[{"path":...,
-  "line":>=0,"message":...}]}`; invalid output, missing usage, refusal,
+  "line":>=0,"message":...}],"summary":"..."}`. `summary` is optional and an
+  unusable one is dropped without changing the verdict, except an array or object,
+  which makes the answer invalid; invalid output, missing usage, refusal,
   timeout, provider faults and oversized (>1 MiB) responses become `error`
   verdicts (never pass), with one repair retry for invalid/malformed output
   and one infrastructure retry for error/timeout (refusal fails immediately),
@@ -80,7 +82,9 @@ Evals answer two questions: is this team ready to enforce, and did a policy, pro
   `replay_hash`), `summary` (catch rate, false-positive rate,
   held/pending/approved, errors, cost, tokens, model calls, capped),
   per-check/per-model stats, sorted cases/verdicts/findings/failures,
-  six-decimal rates and no timestamps/latency. A seeded case is caught iff
+  six-decimal rates and no timestamps/latency. A verdict also carries the
+  model's `summary` when it wrote a usable one; it counts towards nothing and
+  baselines ignore it. A seeded case is caught iff
   the `engine.Decide` result is valid/held, no check returned an error verdict
   and every target check denies; any error verdict (even with a held
   decision) is not a catch. A replay case is a false positive iff the
@@ -139,7 +143,7 @@ Evals answer two questions: is this team ready to enforce, and did a policy, pro
   prints the report and exits 1. Cost is
   `ceil((prompt_tokens*input_micros_per_mtok +
   completion_tokens*output_micros_per_mtok)/1_000_000)`. Loopback
-  `httptest` + `sopsagetest` tests prove real mode with no external network or committed keys. The committed evidence is `evals/reports/m3-seeded-2026-12-22.json` (`glm-5.3-flash` and `mimo-v2.6-flash`, 12/12 each, uncapped).
+  `httptest` + `sopsagetest` tests prove real mode with no external network or committed keys. The committed evidence is `evals/reports/m3-seeded-2026-12-30.json` (`glm-5.3-flash` and `mimo-v2.6-flash`, 12/12 each, uncapped). All 12 cases are bad, so this shows what the prompt catches, not how often it holds a safe change.
 - **Data and privacy.** Repository-shipped cases and fixtures are inert
   synthetic placeholders with no real secrets, keys, tokens, malware, client
   code or client data. Repository-shipped replay material is public

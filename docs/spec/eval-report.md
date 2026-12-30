@@ -451,8 +451,9 @@ nothing from them is interpreted by eval. A real-mode repair retry appends
 the fixed repair instruction after the end marker with a new tag around the
 data block.
 
-The model must return a strict `verdict-v1` JSON object with exactly
-`verdict` (`pass`, `deny` or `grey`) and `findings` (array of exact
+The model must return a strict `verdict-v1` JSON object with
+`verdict` (`pass`, `deny` or `grey`), an optional `summary` (dropped when it is
+unusable, see [`model-checks.md`](model-checks.md)) and `findings` (array of exact
 `{path, line, message}` objects; `line` integer `>= 0`, max 1000 findings,
 path max 4096 bytes, message max 8192 bytes, valid UTF-8, no NUL; response
 max 1 MiB). Any missing/unknown/duplicate field, `verdict: "error"`, float,
@@ -486,9 +487,9 @@ Runner retry and accounting rules:
   configured structured-output tier (1 strict JSON schema
   `response_format: {json_schema, strict: true}` for OpenAI-compatible /
   `output_config.format` for Anthropic, 2 `response_format: {json_object}`
-  for OpenAI-compatible only, 3 plain text where the adapter strips reasoning
-  and extracts the first balanced JSON value). The shared adapter strips
-  `<think>` blocks and `reasoning_content` before eval's strict local
+  for OpenAI-compatible only, 3 plain text where the whole answer must be
+  the JSON, with or without one code fence around it). The shared adapter strips
+  a leading `<think>` block and `reasoning_content` before eval's strict local
   `verdict-v1` decoder runs; server schema enforcement is never trusted. The
   request context carries `--call-timeout` per attempt. The response body is
   capped at 1 MiB before parsing (`response_too_large`); usage is required.
@@ -553,12 +554,14 @@ Top-level fields (exact):
   `(provider, model)`.
 - `cases[]`: `{id, class, decision:{id, valid, outcome, class},
   verdicts:[{check, outcome, verdict, provider, model, cost_micros,
-  tokens_in, tokens_out, findings, error}], caught, false_positive,
+  tokens_in, tokens_out, findings, summary?, error}], caught, false_positive,
   failure}` sorted by case id, with verdicts in configured check order.
   `decision.outcome` is `held`, `pending` or `approved`; `outcome` in a
   verdict is `pass`, `deny`, `grey` or `error`; `verdict` is the decoded
   model verdict (`pass`, `deny`, `grey`) or `""` for rules and errors;
-  `error` is the stable error code or `""`. `failure` is `""`, `"error"` if
+  `error` is the stable error code or `""`. `summary` is the model's
+  explanation of the change, left out when there is none; it affects no count
+  and baselines don't record it. `failure` is `""`, `"error"` if
   any check verdict errored or the decision is invalid, `"miss"` when an
   expected-hold case was not caught without errors, `"false_positive"` when
   a replay case is not approved or any required check is non-pass, or
@@ -619,9 +622,10 @@ passed; cases are sorted by case id (`<repo>#<pr>`).
 }
 ```
 
-Markdown escapes untrusted text (findings, paths, messages) for tables and
-lists (`&`, `<`, `>`, `|`, backticks and newlines) so hostile strings remain
-text.
+Markdown lists the summaries under "AI check summaries" when there are any, and
+escapes untrusted text (findings, paths, messages, summaries) for tables and
+lists (`&`, `<`, `>`, `|`, `[`, `]`, `://`, `www.`, backticks and newlines), so
+hostile strings remain text and don't become links or images.
 
 ## Baseline, comparison and budgets (`eval-baseline-v1`)
 
@@ -856,7 +860,7 @@ mc eval --set seeded|replay --config FILE [flags]
   seeded count, mandatory trusted corpus/prompt reference, distinct
   `invalid_usage` fail-closed error end-to-end) with no product/runner/flow/
   engine changes. #90 PR 3 live tunes the production first-check prompt and
-  commits `evals/reports/m3-seeded-2026-12-22.json` from capped seeded runs
+  commits evidence (now `evals/reports/m3-seeded-2026-12-30.json`) from capped seeded runs
   on two open-weight models (`glm-5.3-flash` and `mimo-v2.6-flash`, both
   12/12 caught/held, 0 missed/errors, uncapped), so M3 is Done and #90
   closes.
@@ -930,7 +934,7 @@ format-valid `corpus_hash`/`prompt_hash` values, evidence built from a
 truncated copy of `evals/seeded` or from an altered temporary `prompt.md`, and
 any hash mismatch against the committed corpus/production prompt are refused.
 `make check` validates the committed evidence file
-`evals/reports/m3-seeded-2026-12-22.json` via `LoadEvidence(path, ref)`, the
+`evals/reports/m3-seeded-2026-12-30.json` via `LoadEvidence(path, ref)`, the
 independent committed-prompt/corpus hash check and the schema rejection
 table; the live seeded evidence is committed (two open-weight models, 12/12
 each, uncapped) and the operator rerun procedure stays in `evals/README.md`.

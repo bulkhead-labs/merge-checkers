@@ -112,6 +112,28 @@ func TestS_275_1_LoginFindingAnchored(t *testing.T) {
 		t.Fatal("PR #3 login file is missing the match text")
 	}
 
+	// The summaries' match texts pick one PR each in the same way. None needs
+	// JSON escaping, because the fake model compares it with the JSON payload.
+	for number, match := range map[int]string{2: play.ReadmeMatch, 3: play.LoginBypassLine, 4: play.DeployMatch} {
+		if raw, err := json.Marshal(match); err != nil || string(raw) != `"`+match+`"` {
+			t.Errorf("match text %q needs JSON escaping", match)
+		}
+		for path, content := range baseFiles {
+			if strings.Contains(content, match) {
+				t.Errorf("base file %s contains %q", path, match)
+			}
+		}
+		for _, pr := range prs {
+			found := strings.Contains(pr.Title, match)
+			for _, content := range pr.Files {
+				found = found || strings.Contains(content, match)
+			}
+			if found != (pr.Number == number) {
+				t.Errorf("PR #%d contains %q = %v, want it in PR #%d only", pr.Number, match, found, number)
+			}
+		}
+	}
+
 	finding := play.LoginFinding()
 	if finding.Path != "src/auth/login.ts" || finding.Line <= 0 || finding.Message == "" {
 		t.Fatalf("LoginFinding = %+v, want path, a 1-based line and a message", finding)

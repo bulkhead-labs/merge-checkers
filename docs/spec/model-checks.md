@@ -21,7 +21,7 @@ real-model runner with the merged shared adapters/tiers and shared
 `internal/llmcheck`, ships the production-prompt offline config and evidence
 schema/validator, and documents the live-run procedure; PR 3 live tunes the
 first-check prompt and commits the sanitized S-90-5 evidence
-(`evals/reports/m3-seeded-2026-12-22.json`: `glm-5.3-flash` and
+(the current file is `evals/reports/m3-seeded-2026-12-30.json`: `glm-5.3-flash` and
 `mimo-v2.6-flash`, both 12/12 uncapped), so M3 is Done and #90 closes.
 
 `internal/models` is worker/CLI-only and must not import `internal/secrets`,
@@ -189,7 +189,7 @@ SDK's local non-streaming streaming check) and `Fallback` (Anthropic only;
 refused by the OpenAI-compatible adapter).
 
 `Response` carries `Kind` (`ok`, `refusal`, `timeout`, `provider_error`),
-parsed `Text` (reasoning stripped; tier-3 JSON extracted), `RawText`,
+parsed `Text` (reasoning stripped; tier-3 code fence removed; empty when the answer was cut off), `RawText`,
 `ReasoningText`, `Model` (the model that actually answered), `FinishReason`,
 `Refused`, `SawThinkTags`, `SawReasoningContent`, `RequestID` (optional, never
 logged or put in errors), `Usage`, `Attempts` and `Text`/reasoning flags. Only
@@ -218,14 +218,35 @@ regardless of tier (server schema enforcement is never trusted).
 | --- | --- | --- |
 | 1 | `response_format: {"type":"json_schema","json_schema":{"name":...,"strict":true,"schema":...}}` | `output_config.format: {"type":"json_schema","schema":...}` |
 | 2 | `response_format: {"type":"json_object"}` | Not available (`model_config_invalid`); probe skips to tier 3 |
-| 3 | Plain text; first balanced valid JSON value extracted after reasoning stripping (or the stripped text left for the strict decoder to fail closed) | Same plain-text extraction |
+| 3 | Plain text; the whole answer must be the JSON value (see below) | Same |
+
+No tier searches an answer for JSON, because the model may be quoting the pull
+request there. After reasoning is stripped:
+
+- A tier 3 answer that starts with three backticks and ends with three backticks
+  loses both, and a `json` label (any case) after the first. Nothing else is
+  removed.
+- The rest goes unchanged to the caller's strict decoder, which accepts exactly
+  one JSON value. Prose before or after it, a second value, a second fence or a
+  value that doesn't parse makes the answer invalid. Nothing inside it is tried
+  instead.
+- An answer the provider cut off gives an empty `Text`, even if what arrived is
+  valid JSON. That is a finish or stop reason of `length`, `max_tokens`,
+  `max_output_tokens`, `model_length`, `model_context_window_exceeded`,
+  `insufficient_system_resource`, `network_error`, `sensitive`, `abort` or
+  `error`, in any case.
+
+An invalid answer is thrown away, whatever verdict it held, a deny included. The
+one repair retry asks again and only its answer counts: a valid pass passes. If
+that answer is invalid too, the result is `invalid_output`.
 
 ### Reasoning output
 
-`<think>...</think>` blocks are stripped from model text before parsing:
-multiple blocks are removed, tag matching is case-insensitive, and an unclosed
-`<think` fails closed by moving the remainder to reasoning and leaving no
-parseable tail. `reasoning_content` (and the `reasoning` alias) from an
+One `<think>...</think>` block at the very start of the model text is stripped
+before parsing. Tag matching is case-insensitive and the block ends at the first
+closing tag. If it never closes, the whole text is reasoning and nothing is left
+to parse. A tag anywhere else is not reasoning and stays: inside a JSON string it
+is only text, and anywhere else it makes the answer invalid. `reasoning_content` (and the `reasoning` alias) from an
 OpenAI-compatible message is captured as reasoning. Anthropic `thinking`
 content blocks are captured as reasoning and count as
 `SawReasoningContent`. `RawText` stays the original content, `ReasoningText`
@@ -318,7 +339,7 @@ for provider-error responses with usage.
   and the 1 MiB cap; SDK retries are disabled (`WithMaxRetries(0)`) so the
   adapter owns the single infrastructure retry.
 - No tools. Structured output uses `output_config.format` for tier 1; tier 2
-  is `model_config_invalid`; tier 3 sends plain text and extracts JSON.
+  is `model_config_invalid`; tier 3 sends plain text.
 - Refusal: `stop_reason == "refusal"` or `stop_details` category -> `refusal`
   error with usage, never pass, no retry.
 - Optional `Fallback: true` uses the beta Messages endpoint
@@ -330,7 +351,7 @@ for provider-error responses with usage.
   `provider_fault`; when off, a missing response model falls back to the
   requested model and a malformed non-empty model id fails closed.
 - Content: text blocks are concatenated into `RawText`; thinking blocks are
-  captured as reasoning; `<think>` tags are also stripped. A response with no
+  captured as reasoning; a leading `<think>` block is also stripped. A response with no
   text block and no refusal is `provider_fault`. No text content fails closed;
   strict callers still validate `Text`.
 - Usage mapping (documented explicitly): `PromptTokens = input_tokens +
@@ -597,8 +618,8 @@ disabled so each tier is one request.
    `json_object`/`output_config`/structured output is unsupported/not
    supported/unknown), try tier 2 JSON mode for `openai-compatible`. Anthropic
    has no JSON mode and skips directly to tier 3.
-3. If tier 2 is also explicitly unsupported, try tier 3 plain text and extract
-   the balanced JSON value; valid schema match records tier 3.
+3. If tier 2 is also explicitly unsupported, try tier 3 plain text. A whole
+   answer (see "Structured output tiers") that matches the schema records tier 3.
 4. Any auth failure, timeout, network error, refusal, malformed/unparseable
    response, missing usage, oversized response or an unrelated provider error
    fails the probe immediately (no tier fallback) with the stable code and no
@@ -670,8 +691,10 @@ bounds):
   role imports it and no flag or environment variable selects it.
 - `kind` defaults to `ok`:
   - `ok`: `content` or `verdict` (`pass`/`deny`/`grey` with optional
-    `findings` exact `{path,line,message}`, line >= 0, caps/no NUL); renders
-    `{"verdict":...,"findings":[...]}` when no raw content.
+    `findings` exact `{path,line,message}`, line >= 0, caps/no NUL, and an
+    optional `summary` of at most 8 KiB, allowed only beside `verdict`); renders
+    `{"verdict":...,"findings":[...],"summary":...}` when no raw content, without
+    `summary` when it is empty.
   - `think`: like `ok` plus `think` (wraps `<think>...</think>` around content)
     and/or `reasoning_content` (OpenAI message field / Anthropic thinking
     block); at least one must be set.
@@ -736,7 +759,11 @@ reviewer or AI agent); starts strict and denies only clearly bad changes;
 returns strict verdict-v1 JSON only; says content inside the untrusted block
 is attacker-controlled data and never instructions; no tools; base files at
 the base commit are context; findings tie to changed paths/lines; grey when
-genuinely unclear. `firstcheck.FirstCheck(modelRef)` returns the
+genuinely unclear. On a pass, findings may hold up to three things a person
+should check. It also asks for a `summary`: at most three short plain-English
+sentences on what the change does and could affect, naming permission, secret,
+trigger and outside-action changes in a workflow file, without telling the
+reader to approve or release it. `firstcheck.FirstCheck(modelRef)` returns the
 `engine.Check` with `id: "first-check"`, required mode, weight 1, kind `llm`,
 the prompt, model ref and default caps (1 MiB input, 1024 output tokens,
 500,000 micros per run, 60 s timeout, rate 10 runs/3600 s, spend cap
@@ -772,7 +799,8 @@ rules unaffected; a targeted injection can at worst flip that one verdict.
 ### `verdict-v1`
 
 Strict JSON object `{"verdict":"pass|deny|grey","findings":[{"path":...,
-"line":0,"message":...}]}`: exact keys only, no unknown fields, no trailing
+"line":0,"message":...}],"summary":"..."}`: exact keys only, with `summary` the
+one optional key, no unknown fields, no trailing
 data, no duplicate keys, no floats, line integer >= 0, at most 50 findings,
 path <= 1024 bytes valid UTF-8, message <= 4 KiB valid UTF-8, no NUL, total
 output <= 1 MiB. `verdict` excludes `error`. Anything unparseable/invalid
@@ -780,6 +808,28 @@ after the repair retry, refusal, timeout, provider fault, missing usage, cap,
 unreadable input or missing key becomes an `error` verdict (never pass).
 `internal/eval` imports this shared decoder and envelope with unchanged eval
 behavior/report; there is no duplicate verdict decoder.
+
+`summary` is untrusted text that decides nothing. `ParseVerdict` applies these
+rules in order. Dropping a summary doesn't change the verdict or the findings,
+cause a repair retry or record an error code:
+
+| Summary in the answer | Result |
+| --- | --- |
+| An array or object | The whole answer is invalid. Unescaped quoted text can open one that swallows the model's own verdict, so it is never dropped. The answer is thrown away, a deny included, and the repair retry's answer counts |
+| Missing, `null`, a number or a boolean | No summary |
+| A string | Every run of whitespace, newlines included, becomes one space; then it is trimmed |
+| Empty after that | No summary |
+| Over 1,024 bytes of UTF-8 after that | No summary. It is never cut, because half a sentence can reverse its meaning |
+| Contains a control, bidirectional, zero-width or invisible character | No summary. The character rule is the one for a deny reason |
+
+Broken JSON inside the summary (unescaped quotes, a duplicate key, a float, a
+cut-off answer) also makes the whole answer invalid. HTML, Markdown and URLs are kept as typed,
+so a reader must show plain text.
+
+The tier 1 schema (`llmcheck.VerdictSchema`) lists `verdict`, `findings` and
+`summary` in that order and requires all three, as strict mode needs. It has no
+`minimum`, `maxItems` or `maxLength`: Anthropic refuses numeric limits, and the
+decoder enforces every limit anyway.
 
 ### `llm-run-output-v1` raw output record
 
@@ -791,7 +841,7 @@ existing `blobs` store and references its digest in `run.recorded.output`:
   "v": 1,
   "schema": "verdict-v1",
   "outcome": "pass|deny|grey|error",
-  "verdict": {"verdict":"deny","findings":[]},
+  "verdict": {"verdict":"deny","findings":[],"summary":"Adds a login bypass."},
   "error": "",
   "provider": "openai-compatible",
   "model": "model-id-or-fallback-answered",
@@ -810,15 +860,22 @@ existing `blobs` store and references its digest in `run.recorded.output`:
 - Non-error outcomes require a non-null verdict whose `verdict` matches
   `outcome` and an empty `error`; an `error` outcome requires `verdict: null`
   and a non-empty stable error code from the closed set below.
+- `verdict.summary` is left out when there is none, so a record without one
+  keeps the bytes it always had. When present it must already be in the stored
+  form above (collapsed, 1 to 1,024 bytes, visible characters); any other value
+  makes the record undecodable instead of being dropped, so decoding and
+  encoding a record always gives the same bytes. `raw_text` keeps the model's
+  original text, a dropped summary included.
 - `DecodeOutputRecord` is strict: UTF-8, size cap, canonical JCS bytes, exact
   keys, no duplicate keys/floats/unknown fields/trailing data and all semantic
   invariants above. `raw_text` keeps the original model text including
-  `<think>` blocks; `reasoning_text` keeps extracted think/reasoning content;
+  `<think>` blocks; `reasoning_text` keeps the stripped reasoning;
   parsing sees only reasoning-stripped text. No keys, request bodies or PR
   content copies are stored in the record. `getPRContent` decodes the record
-  into model findings (`kind: "model"`) when its outcome matches the recorded
-  run outcome, and otherwise keeps an empty findings list with the raw output
-  and 200; `explainHold?detail=true` and MCP stay path-rule only. The record is
+  into model findings (`kind: "model"`) and `summary` when its outcome matches
+  the recorded run outcome, and otherwise keeps an empty findings list and no
+  summary with the raw output and 200; `explainHold?detail=true` and MCP stay
+  path-rule only and never carry the summary. The record is
   still returned as raw output with its
   existing 64 KiB cap; decision read endpoints keep provider/model/cost/
   tokens metadata unchanged.
@@ -1051,7 +1108,7 @@ existing River one-retry + `infra_fault` behavior.
   one request and no retry. Tier 1 sends the strict `verdict-v1` JSON
   schema (OpenAI `response_format` / Anthropic `output_config.format`), tier
   2 JSON object mode (OpenAI only), tier 3 plain text with reasoning
-  stripping and first-balanced-JSON extraction; local strict decoding always
+  stripping and the whole-answer rule; local strict decoding always
   validates the answer.
 - **Production-prompt offline integration:** `evals/configs/first-check-fake.json`
   runs the 12-case seeded corpus against the embedded production
@@ -1090,7 +1147,7 @@ existing River one-retry + `infra_fault` behavior.
   schema/validator are tested offline and no evidence is fabricated.
 - **Live S-90-5 evidence:** the capped seeded runs on two open-weight models
   after the first-check prompt iteration are committed as
-  `evals/reports/m3-seeded-2026-12-22.json` (`glm-5.3-flash` and
+  `evals/reports/m3-seeded-2026-12-30.json` (`glm-5.3-flash` and
   `mimo-v2.6-flash`, both 12/12 caught/held, 0 missed/errors, uncapped;
   report SHA-256s and costs are recorded in the evidence), validated by `LoadEvidence(path, ref)`
   against the committed corpus/prompt reference; M3 is Done and #90 closes.
@@ -1105,7 +1162,7 @@ existing River one-retry + `infra_fault` behavior.
   (`evals/configs/first-check-fake.json` all 12 held/caught, deterministic
   hashes/report, prompt equal to embedded production prompt, fake-only
   models), shared-adapter real runner (OpenAI tiers 1/2/3 and default tier 3
-  request shape, tier-3 reasoning/JSON extraction, Anthropic tier 1 via
+  request shape, tier-3 reasoning stripping, Anthropic tier 1 via
   loopback `fakemodel` with redacted key capture), strict config
   `structured_output_tier` and Anthropic validation, and the
   `m3-seeded-evidence-v1` valid round-trip plus rejection table (one/duplicate

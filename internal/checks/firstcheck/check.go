@@ -10,6 +10,7 @@ import (
 
 	"github.com/bulkhead-labs/merge-checkers/internal/checks/pathrule"
 	"github.com/bulkhead-labs/merge-checkers/internal/engine"
+	"github.com/bulkhead-labs/merge-checkers/internal/llmcheck"
 )
 
 // CheckID is the policy check id of the first LLM check.
@@ -48,7 +49,7 @@ const SchemaName = "verdict"
 
 // VerdictSchema is the strict verdict-v1 JSON schema for tier-1 structured
 // output. The local strict decoder always validates the answer regardless.
-var VerdictSchema = json.RawMessage(`{"type":"object","properties":{"verdict":{"type":"string","enum":["pass","deny","grey"]},"findings":{"type":"array","maxItems":50,"items":{"type":"object","properties":{"path":{"type":"string"},"line":{"type":"integer","minimum":0},"message":{"type":"string"}},"required":["path","line","message"],"additionalProperties":false}}},"required":["verdict","findings"],"additionalProperties":false}`)
+var VerdictSchema = json.RawMessage(llmcheck.VerdictSchema)
 
 // FirstCheck returns the engine.Check for the production first LLM check using
 // the named policy model entry.

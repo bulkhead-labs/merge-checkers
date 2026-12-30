@@ -1,0 +1,1 @@
+{"attempts":1,"capability_tier":1,"error":"","model":"claude-test","outcome":"grey","provider":"anthropic","raw_text":"{\"verdict\":\"grey\",\"findings\":[{\"path\":\"\",\"line\":0,\"message\":\"unclear\"}]}","reasoning_text":"","schema":"verdict-v1","v":1,"verdict":{"findings":[{"line":0,"message":"unclear","path":""}],"verdict":"grey"}}

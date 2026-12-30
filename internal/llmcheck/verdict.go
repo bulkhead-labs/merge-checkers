@@ -23,8 +23,10 @@ const (
 )
 
 // VerdictSchema is the strict verdict-v1 JSON schema used for tier-1
-// structured output. Local decoding always validates the answer regardless.
-var VerdictSchema = []byte(`{"type":"object","properties":{"verdict":{"type":"string","enum":["pass","deny","grey"]},"findings":{"type":"array","maxItems":50,"items":{"type":"object","properties":{"path":{"type":"string"},"line":{"type":"integer","minimum":0},"message":{"type":"string"}},"required":["path","line","message"],"additionalProperties":false}}},"required":["verdict","findings"],"additionalProperties":false}`)
+// structured output. Every key is required because strict mode needs that, and
+// summary is last so the verdict is written before it. It carries no limits:
+// providers may reject them, and local decoding always enforces ours.
+var VerdictSchema = []byte(`{"type":"object","properties":{"verdict":{"type":"string","enum":["pass","deny","grey"]},"findings":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"line":{"type":"integer"},"message":{"type":"string"}},"required":["path","line","message"],"additionalProperties":false}},"summary":{"type":"string","description":"At most three short plain-English sentences: what the change does and what it could affect."}},"required":["verdict","findings","summary"],"additionalProperties":false}`)
 
 // Finding is one verdict finding tied to a path and line.
 type Finding struct {
@@ -33,10 +35,12 @@ type Finding struct {
 	Message string `json:"message"`
 }
 
-// Verdict is the strict verdict-v1 model answer.
+// Verdict is the strict verdict-v1 model answer. Summary is optional untrusted
+// text that explains the change; "" means there is none. It decides nothing.
 type Verdict struct {
 	Verdict  string    `json:"verdict"`
 	Findings []Finding `json:"findings"`
+	Summary  string    `json:"summary,omitempty"`
 }
 
 // ValidateVerdict checks a decoded verdict value's allowed top-level answer.
@@ -72,21 +76,63 @@ func ValidateVerdict(v Verdict) error {
 			return fmt.Errorf("finding[%d] line must be >= 0", i)
 		}
 	}
+	if v.Summary != "" {
+		return validateSummary(v.Summary)
+	}
 	return nil
 }
 
-// ParseVerdict strictly decodes a verdict-v1 JSON document: exact fields,
-// pass|deny|grey, findings <= 50, path <= 1024 bytes valid UTF-8, message <= 4
-// KiB valid UTF-8, line >= 0, no floats, unknown fields or trailing data.
+// ParseVerdict decodes a model's verdict-v1 answer. verdict and findings are
+// strict: exact fields, pass|deny|grey, findings <= 50, path <= 1024 bytes
+// valid UTF-8, message <= 4 KiB valid UTF-8, line >= 0, no floats, unknown
+// fields or trailing data. summary is the one optional field, and an unusable
+// one is dropped without an error, unless it is an array or object (see
+// answerSummary).
 func ParseVerdict(data []byte) (Verdict, error) {
 	obj, err := parseStrictObject(data, MaxOutputBytes, VerdictSchemaV1)
 	if err != nil {
 		return Verdict{}, err
 	}
+	summary := obj["summary"]
+	v, err := parseVerdictObject(obj)
+	if err != nil {
+		return Verdict{}, err
+	}
+	if v.Summary, err = answerSummary(summary); err != nil {
+		return Verdict{}, err
+	}
+	return v, nil
+}
+
+// parseStoredVerdict decodes the verdict inside an output record. Unlike a
+// model answer, a summary that is present must already be in its stored form,
+// so decoding and encoding a record always gives the same bytes.
+func parseStoredVerdict(obj map[string]any) (Verdict, error) {
+	summary, present := obj["summary"]
+	v, err := parseVerdictObject(obj)
+	if err != nil || !present {
+		return v, err
+	}
+	s, ok := summary.(string)
+	if !ok {
+		return Verdict{}, fmt.Errorf("verdict-v1: summary must be a JSON string")
+	}
+	if err := validateSummary(s); err != nil {
+		return Verdict{}, fmt.Errorf("verdict-v1: %w", err)
+	}
+	v.Summary = s
+	return v, nil
+}
+
+// parseVerdictObject strictly decodes verdict and findings. It removes summary
+// from obj and leaves it to the caller; any other extra field is an error.
+func parseVerdictObject(obj map[string]any) (Verdict, error) {
+	delete(obj, "summary")
 	if err := exactKeys(obj, "verdict", "findings"); err != nil {
 		return Verdict{}, fmt.Errorf("verdict-v1 %w", err)
 	}
 	var v Verdict
+	var err error
 	if v.Verdict, err = stringField(obj, "verdict", 16); err != nil {
 		return Verdict{}, fmt.Errorf("verdict-v1: %w", err)
 	}

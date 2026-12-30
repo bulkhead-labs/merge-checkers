@@ -221,6 +221,7 @@ type VerdictReport struct {
 	TokensIn   int64     `json:"tokens_in"`
 	TokensOut  int64     `json:"tokens_out"`
 	Findings   []Finding `json:"findings"`
+	Summary    string    `json:"summary,omitempty"`
 	Error      string    `json:"error"`
 }
 
@@ -559,6 +560,7 @@ func evaluate(ctx context.Context, cfg *Config, inputCases []Case, set, setHash 
 				TokensIn:   res.TokensIn,
 				TokensOut:  res.TokensOut,
 				Findings:   findings,
+				Summary:    res.Summary,
 				Error:      res.Error,
 			})
 		}
@@ -916,6 +918,10 @@ func mdEscape(s string) string {
 		">", "&gt;",
 		"|", "\\|",
 		"`", "'",
+		"[", "&#91;",
+		"]", "&#93;",
+		"://", "&#58;//",
+		"www.", "www&#46;",
 		"\r", "\\r",
 		"\n", "\\n",
 	)
@@ -1038,6 +1044,18 @@ func RenderMarkdown(r *Report) ([]byte, error) {
 		b.WriteString("No findings.\n\n")
 	} else {
 		b.WriteByte('\n')
+	}
+
+	var summaries strings.Builder
+	for _, c := range r.Cases {
+		for _, v := range c.Verdicts {
+			if v.Summary != "" {
+				fmt.Fprintf(&summaries, "- `%s` / `%s`: %s\n", mdEscape(c.ID), mdEscape(v.Check), mdEscape(v.Summary))
+			}
+		}
+	}
+	if summaries.Len() > 0 {
+		fmt.Fprintf(&b, "## AI check summaries\n\n%s\n", summaries.String())
 	}
 
 	b.WriteString("## Failures\n\n")

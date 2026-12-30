@@ -376,7 +376,7 @@ row checks and strict envelope rules as the facts above.
   adapter attempt that carried usage (failed, refused and repaired attempts
   included) with the shared integer `CostMicros` formula, and `output` is the
   digest of the canonical JCS `llm-run-output-v1` record (streamed raw and
-  reasoning text, verdict or null, error code, provider/model/capability tier
+  reasoning text, verdict with its optional summary or null, error code, provider/model/capability tier
   and attempts; see [`docs/spec/model-checks.md`](model-checks.md)). LLM
   `error` codes are the closed set `model_key_unavailable`,
   `model_host_not_allowed`, `model_config_invalid`, `input_unreadable`, `input_invalid`,

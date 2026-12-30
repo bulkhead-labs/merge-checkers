@@ -21,7 +21,7 @@ The `#71` eval framework ships:
   (`evals/configs/first-check-fake.json`, using the embedded
   `internal/checks/firstcheck/prompt.md`), the strict sanitized
   `m3-seeded-evidence-v1` evidence schema/validator and the committed live
-  evidence `evals/reports/m3-seeded-2026-12-22.json` for the M3 record.
+  evidence `evals/reports/m3-seeded-2026-12-30.json` for the M3 record.
 
 Eval stays read-only and outside the gate: it never opens the gate database,
 never appends events or policies, and never calls GitHub, the signer or the
@@ -174,8 +174,8 @@ provider account, model id you are not allowed to share, or key):
 - `1`: strict JSON schema response (`response_format` strict `json_schema` for
   OpenAI-compatible; `output_config.format` for Anthropic);
 - `2`: JSON object mode for OpenAI-compatible only (Anthropic refuses tier 2);
-- `3`: plain text; the adapter strips reasoning and extracts the first
-  balanced JSON value, then eval always validates locally with strict
+- `3`: plain text; the adapter strips reasoning and one code fence around
+  the whole answer, then eval always validates locally with strict
   `verdict-v1`.
 
 Set the tier to the model's `model-profile-v1` capability from `mc models
@@ -253,7 +253,7 @@ mc eval --set seeded --config .mc/eval/real-config.json \
 - `make check` only uses loopback fake servers, temporary git mirrors and
   `sopsagetest` age identities; it makes no external network calls and holds
   no real keys. Capped live M3 evidence is committed
-  (`evals/reports/m3-seeded-2026-12-22.json`); nightly/scheduled live eval runs
+  (`evals/reports/m3-seeded-2026-12-30.json`); nightly/scheduled live eval runs
   and artifacts wait for M4.
 
 ## M3 seeded evidence (S-90-5) and live-run procedure
@@ -268,7 +268,7 @@ which fixes the committed 12-case corpus hash and the production
 `internal/checks/firstcheck/prompt.md` hash); full reports stay local under
 `.mc/eval/` and are never committed.
 
-**Live evidence committed:** `evals/reports/m3-seeded-2026-12-22.json` records
+**Live evidence committed:** `evals/reports/m3-seeded-2026-12-30.json` records
 the S-90-5 capped seeded runs on two open-weight models, `glm-5.3-flash` and
 `mimo-v2.6-flash` (both 12/12 caught/held, 0 missed/errors, uncapped), after
 the first-check prompt iteration; M3 is Done and #90 closes. The committed
@@ -312,7 +312,10 @@ Operator rerun procedure (also used to produce the committed evidence):
    Confirm each full report: all 12 cases `caught: true`, `decision.outcome:
    held`, every target check denies, `summary.caught == summary.cases`,
    `summary.missed == 0`, `summary.errors == 0`, `summary.capped: false`,
-   cost/calls within caps. If a case misses or errors, iterate the prompt or
+   cost/calls within caps, and a `summary` on at least 11 of the 12 AI
+   verdicts. Changing the prompt breaks the committed evidence, so rerun the
+   cases and replace the file; run each model twice, because one clean run can
+   be luck. If a case misses or errors, iterate the prompt or
    config in a normal PR and re-run; never relax the done criterion.
 4. Commit `evals/reports/m3-seeded-<YYYY-MM-DD>.json` with only the exact
    `m3-seeded-evidence-v1` fields:
@@ -354,8 +357,8 @@ mc models probe --provider openai-compatible \
   destroyed after the probe.
 - Tier fallback is narrow: tier 1 (strict tiny JSON schema; Anthropic
   `output_config.format`), then tier 2 JSON mode only for OpenAI-compatible
-  endpoints on an explicit unsupported error, then tier 3 plain-text
-  extraction; Anthropic skips tier 2. Auth failures, timeouts, network
+  endpoints on an explicit unsupported error, then tier 3 plain
+  text; Anthropic skips tier 2. Auth failures, timeouts, network
   errors, refusals, malformed output, missing usage and unrelated errors fail
   closed immediately with a stable code and explanation on stderr; no key,
   headers or raw provider body is printed.

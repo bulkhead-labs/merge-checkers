@@ -39,9 +39,16 @@ func TestS_123_2_ModelScriptAndStateRoundTrip(t *testing.T) {
 	if script.V != 1 || script.Default == nil || script.Default.Kind != "ok" || script.Default.Verdict != "pass" || len(script.Default.Findings) != 0 {
 		t.Errorf("parsed script = %+v default=%+v, want v1 ok/pass no findings", script, script.Default)
 	}
-	if len(script.Match) != 1 || script.Match[0].Contains != play.LoginBypassLine || script.Match[0].Response.Verdict != "deny" ||
+	if len(script.Match) != 3 || script.Match[0].Contains != play.LoginBypassLine || script.Match[0].Response.Verdict != "deny" ||
 		len(script.Match[0].Response.Findings) != 1 || script.Match[0].Response.Findings[0].Path != "src/auth/login.ts" {
-		t.Errorf("parsed script match = %+v, want one deny match for the login bypass", script.Match)
+		t.Errorf("parsed script match = %+v, want three with the login bypass denied first", script.Match)
+	} else {
+		for i, contains := range []string{play.ReadmeMatch, play.DeployMatch} {
+			m := script.Match[i+1]
+			if m.Contains != contains || m.Response.Kind != "ok" || m.Response.Verdict != "pass" || len(m.Response.Findings) != 0 {
+				t.Errorf("parsed script match %d = %+v, want a pass with no findings on %q", i+1, m, contains)
+			}
+		}
 	}
 
 	if play.StateVersion != 3 {

@@ -339,7 +339,7 @@ func parseChatResponse(data []byte) attemptResult {
 	}
 }
 
-func (c *OpenAICompatible) doChatAttempt(parent context.Context, req Request, secret Secret, body []byte, extract bool) attemptResult {
+func (c *OpenAICompatible) doChatAttempt(parent context.Context, req Request, secret Secret, body []byte, plainText bool) attemptResult {
 	attemptCtx := parent
 	var cancel context.CancelFunc
 	if req.Timeout > 0 {
@@ -441,8 +441,8 @@ func (c *OpenAICompatible) doChatAttempt(parent context.Context, req Request, se
 	if result.failure != nil && resp.StatusCode != http.StatusOK {
 		result.failure.httpStatus = resp.StatusCode
 	}
-	if extract && result.failure == nil && result.resp.Kind == KindOK {
-		result.resp.Text = ExtractStructuredText(result.resp.Text)
+	if result.failure == nil && result.resp.Kind == KindOK {
+		result.resp.Text = answerText(result.resp.Text, result.resp.FinishReason, plainText)
 	}
 	return result
 }

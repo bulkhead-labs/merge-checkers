@@ -289,9 +289,11 @@ GitHub. `mc demo` stays the deterministic walkthrough with its golden output.
   scripted non-secret `play-model-script.json` (mode 0600, built by
   `play.ModelScript()`)
   is written under the stack directory and passed as `devstack.Config.ModelScript`:
-  a default pass verdict plus one `match` entry that answers `deny` with the
-  finding on the computed line of PR #3 when a request contains the login skip
-  line. The fake model stays a dev-only loopback process (`cmd/mc/dev_model.go`
+  a default pass verdict plus three `match` entries, each on text that only one
+  pull request contains. PR #3's answers `deny` with the finding on the computed
+  line of the login skip; PR #2's and PR #4's answer `pass` with no findings.
+  Each answer has its own summary, which the API returns and `mc play` doesn't
+  print. The fake model stays a dev-only loopback process (`cmd/mc/dev_model.go`
   is the only non-test importer of `internal/models/fakemodel`) and the worker,
   engine and signer are unchanged.
 - **Timeouts, token expiry and failure:** there is no timeout on waiting for a

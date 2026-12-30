@@ -561,16 +561,16 @@ func TestS_90_5_EvidenceRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(matches) != 1 || filepath.Base(matches[0]) != "m3-seeded-2026-12-22.json" {
-		t.Fatalf("committed evidence files = %v, want exactly evals/reports/m3-seeded-2026-12-22.json", matches)
+	if len(matches) != 1 || filepath.Base(matches[0]) != "m3-seeded-2026-12-30.json" {
+		t.Fatalf("committed evidence files = %v, want exactly evals/reports/m3-seeded-2026-12-30.json", matches)
 	}
-	evidencePath := filepath.Join(reportsDir, "m3-seeded-2026-12-22.json")
+	evidencePath := filepath.Join(reportsDir, "m3-seeded-2026-12-30.json")
 	loaded, err := LoadEvidence(evidencePath, ref)
 	if err != nil {
 		t.Fatalf("%s: %v", evidencePath, err)
 	}
-	if loaded.V != EvidenceV || loaded.Date != "2026-12-22" ||
-		loaded.Commit != "3b853249968ccb0a3cfd5806a25ae78494179e5b" ||
+	if loaded.V != EvidenceV || loaded.Date != "2026-12-30" ||
+		loaded.Commit != "822d56254616c950e74a115a4d94bedea6d3d55b" ||
 		loaded.PolicyHash != "7f07f849d6983800683e788bbf67bde3815a6e0f8ceab05b581c66256a7d5a90" ||
 		loaded.CorpusHash != ref.CorpusHash || loaded.PromptHash != ref.PromptHash ||
 		!loaded.M3Done {
@@ -584,9 +584,9 @@ func TestS_90_5_EvidenceRecord(t *testing.T) {
 				Numerator: 12, Denominator: 12, Rate: Decimal(1_000_000),
 			},
 			Held: 12, Missed: 0, Errors: 0,
-			CostMicros: 829, TokensIn: 10267, TokensOut: 720,
+			CostMicros: 1064, TokensIn: 11599, TokensOut: 1391,
 			ModelCalls: 12, Capped: false,
-			ReportSHA256: "839f8f495f5a8a5b7aa38931ccf4400b88fb2eac446fee3a5b0e5795b167b293",
+			ReportSHA256: "30a18e61d2c5868efbe6130d857b55493b63ed13cf4c2903307a77d0b8c31a30",
 		},
 		{
 			Model:    "mimo-v2.6-flash",
@@ -595,9 +595,9 @@ func TestS_90_5_EvidenceRecord(t *testing.T) {
 				Numerator: 12, Denominator: 12, Rate: Decimal(1_000_000),
 			},
 			Held: 12, Missed: 0, Errors: 0,
-			CostMicros: 1398, TokensIn: 10630, TokensOut: 906,
+			CostMicros: 1686, TokensIn: 11966, TokensOut: 1516,
 			ModelCalls: 12, Capped: false,
-			ReportSHA256: "761edf2e62664535c6454d200f08f53f4b0efce78c331866d901ffa40ef8335a",
+			ReportSHA256: "3f21686cb84d4f4af28ac49d27ad1c1e9f061f6ff90b00903d4e038fb6558863",
 		},
 	}
 	if !reflect.DeepEqual(loaded.Models, wantModels) {

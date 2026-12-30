@@ -10,7 +10,7 @@ new evidence fields; `policy_hash` stays format/secret-checked only; see
 [`docs/spec/eval-report.md`](../../docs/spec/eval-report.md) and
 [`evals/README.md`](../README.md)).
 
-Committed live evidence: [`m3-seeded-2026-12-22.json`](m3-seeded-2026-12-22.json)
+Committed live evidence: [`m3-seeded-2026-12-30.json`](m3-seeded-2026-12-30.json)
 records the M3 done-criterion S-90-5 capped seeded runs on two open-weight
 models, `glm-5.3-flash` and `mimo-v2.6-flash` (both 12/12 caught/held, 0
 missed/errors, uncapped), with full reports kept local under `.mc/eval/` and

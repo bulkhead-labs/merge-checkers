@@ -17,7 +17,7 @@ whole tamper-evident log in words.
   hash-chained log, and recomputed before the check is posted.
 - Every passkey, security key, signature and approval. Nothing is seeded or
   bypassed.
-- The check prompt and the model pipeline. In this playground the model's two
+- The check prompt and the model pipeline. In this playground the model's
   answers come from a small script, described below.
 
 **Stand-ins:**
@@ -26,7 +26,8 @@ whole tamper-evident log in words.
   repositories, pull requests, rulesets and required check.
 - **The AI model** is a local fake model. For this demo it is scripted with
   the production prompt: it passes everything except PR #3, where it denies
-  the login change with a finding.
+  the login change with a finding. Each answer includes a scripted summary of
+  the change, which the API returns and Raw output shows.
 - **Bob** is a GitHub user the `mc play` process plays: it pushes branches,
   opens pull requests and tries merges as Bob. Bob is not a person on the gate
   and has no key.
@@ -234,7 +235,7 @@ check on PR #3: src/auth/login.ts line 8: …` and `Step 9 complete: PR #3
 "Speed up login" is held by the AI check; nobody releases this one.`
 
 **Say:** "This is the AI check's judgment with its evidence, on the exact
-line. Remember that the model's two answers are scripted in this playground;
+line. Remember that the model's answers are scripted in this playground;
 the check pipeline and finding are real. Nobody releases this one."
 
 ### Step 10: add Carol and invite her

@@ -20,6 +20,18 @@ const (
 	// LoginFindingMessage is the finding the scripted fake model returns for
 	// PR #3 so the terminal and PR page show why the AI check held it.
 	LoginFindingMessage = "This creates a session before the password is checked. Anyone who knows a returning customer's email could log in as them."
+
+	// ReadmeMatch and DeployMatch are text only PR #2 and only PR #4 add. The
+	// scripted fake model uses them to pick that PR's summary.
+	ReadmeMatch = "You need Node 22 or newer."
+	DeployMatch = "0 3 * * *"
+
+	// The scripted summaries, one for each PR the AI check reads and one for
+	// any other change.
+	ReadmeSummary  = "Rewrites the README's setup steps and says which files hold the server, the cart and sign-in. No code changes."
+	LoginSummary   = "Login now gives returning customers a session before it checks the password. This affects everyone who has logged in before."
+	DeploySummary  = "The deploy workflow now also runs every night at 03:00 UTC, not only on version tags. It does not change permissions, secrets or outside actions."
+	DefaultSummary = "This demo answer is scripted and does not describe this change."
 )
 
 // Finding is a model finding anchored to a path and 1-based line.
@@ -381,6 +393,7 @@ type modelResponse struct {
 	Kind     string         `json:"kind"`
 	Verdict  string         `json:"verdict"`
 	Findings []modelFinding `json:"findings"`
+	Summary  string         `json:"summary"`
 }
 
 type modelMatch struct {
@@ -395,22 +408,30 @@ type modelScript struct {
 }
 
 // ModelScript returns the scripted fakemodel-script-v1 document MC play
-// passes to the dev fake model: a default pass verdict, plus a match entry
-// that denies any request containing PR #3's password-check bypass with a
-// finding on its computed line. It is used only by the dev fake model, never
-// by a production role.
+// passes to the dev fake model: a default pass verdict, a match entry that
+// denies any request containing PR #3's password-check bypass with a finding on
+// its computed line, and a pass with its own summary for PR #2 and PR #4. It is
+// used only by the dev fake model, never by a production role.
 func ModelScript() string {
 	finding := LoginFinding()
+	pass := func(summary string) modelResponse {
+		return modelResponse{Kind: "ok", Verdict: "pass", Findings: []modelFinding{}, Summary: summary}
+	}
 	script := modelScript{
 		V:       1,
-		Default: modelResponse{Kind: "ok", Verdict: "pass", Findings: []modelFinding{}},
+		Default: pass(DefaultSummary),
 		Match: []modelMatch{{
 			Contains: loginBypassLine,
 			Response: modelResponse{
 				Kind:     "ok",
 				Verdict:  "deny",
 				Findings: []modelFinding{{Path: finding.Path, Line: finding.Line, Message: finding.Message}},
+				Summary:  LoginSummary,
 			},
+		}, {
+			Contains: ReadmeMatch, Response: pass(ReadmeSummary),
+		}, {
+			Contains: DeployMatch, Response: pass(DeploySummary),
 		}},
 	}
 	raw, err := json.Marshal(script)

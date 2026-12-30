@@ -2255,6 +2255,10 @@ components:
             $ref: '#/components/schemas/PRContentFinding'
         findings_truncated:
           type: boolean
+        summary:
+          type: string
+          maxLength: 1024
+          description: An AI check's short explanation of the change. Untrusted text steered by whoever wrote the pull request; show it as plain text. It decides nothing. Omitted when there is none.
     PRContent:
       type: object
       description: Verified PR detail content for the release screen; all text is untrusted.

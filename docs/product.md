@@ -79,7 +79,7 @@ Each is immutable once written.
 | Check | One named judgment (secrets, auth-changes, ci-workflow-edits): a rule, a signal, or an LLM prompt on a model |
 | Policy | The checks, weights, thresholds, change classes, clocks, and which repos, branches and paths they cover; versioned by content hash |
 | Run | One check against one (head commit, base commit, policy version); keeps the input hash, model, raw output and cost |
-| Verdict | A run's answer: pass, deny, grey or error, with findings. Error is never pass |
+| Verdict | A run's answer: pass, deny, grey or error, with findings. Error is never pass. An AI check's answer also has a short summary, which decides nothing |
 | Decision | Every verdict for one (head, base, base branch, policy), combined. The only thing GitHub sees; each protected branch has its own required check, `merge-checkers/<branch>` |
 | Release | Key signatures, as many as the team set, releasing one held decision for one commit. It never edits a verdict |
 | Deny | One person's key signature stopping a pull request, with a reason. It covers every commit the PR has had or gets. It never edits a verdict |
