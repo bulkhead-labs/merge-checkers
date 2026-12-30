@@ -106,7 +106,7 @@ func TestS_259_1_SetupCodeFormatNormalizationHashExpiryAndSingleUse(t *testing.T
 	}
 	for _, needle := range []string{code, res.Code, res.InviteURL} {
 		var leaked int
-		if err := w.admin.QueryRow(w.ctx, `SELECT count(*) FROM public.events WHERE org_id=$1 AND convert_from(body,'UTF8') LIKE '%'||$2||'%'`, testOrg, needle).Scan(&leaked); err != nil {
+		if err := w.admin.QueryRow(w.ctx, `SELECT count(*) FROM public.events WHERE org_id=$1 AND strpos(convert_from(body,'UTF8'), $2) > 0`, testOrg, needle).Scan(&leaked); err != nil {
 			t.Fatal(err)
 		}
 		if leaked != 0 {
@@ -114,7 +114,7 @@ func TestS_259_1_SetupCodeFormatNormalizationHashExpiryAndSingleUse(t *testing.T
 		}
 	}
 	var inviteLeak int
-	if err := w.admin.QueryRow(w.ctx, `SELECT count(*) FROM public.enroll_invites WHERE org_id=$1 AND (invite_id LIKE '%'||$2||'%' OR person_id LIKE '%'||$2||'%' OR approved_github_login LIKE '%'||$2||'%')`, testOrg, code).Scan(&inviteLeak); err != nil {
+	if err := w.admin.QueryRow(w.ctx, `SELECT count(*) FROM public.enroll_invites WHERE org_id=$1 AND (strpos(invite_id, $2) > 0 OR strpos(person_id, $2) > 0 OR strpos(approved_github_login, $2) > 0)`, testOrg, code).Scan(&inviteLeak); err != nil {
 		t.Fatal(err)
 	}
 	if inviteLeak != 0 {
@@ -682,7 +682,7 @@ func TestS_259_2_ConcurrentFirstRunsDifferentOrgsOnlyOneWins(t *testing.T) {
 		if err := w.admin.QueryRow(w.ctx, `
 			SELECT count(*) FROM pg_stat_activity
 			WHERE datname = current_database() AND state = 'active' AND wait_event_type = 'Lock'
-			  AND query ILIKE '%mc_lock_head%'`).Scan(&n); err != nil {
+			  AND query ILIKE '%mc\_lock\_head%'`).Scan(&n); err != nil {
 			t.Fatalf("query lock waiters: %v", err)
 		}
 		if n >= 1 {
@@ -953,7 +953,7 @@ func TestS_259_5_ConcurrentSetupCodeFinishesAndRerunsEnrollOneKey(t *testing.T) 
 					if err := w.admin.QueryRow(w.ctx, `
 						SELECT count(*) FROM pg_stat_activity
 						WHERE datname = current_database() AND state = 'active' AND wait_event_type = 'Lock'
-						  AND query ILIKE '%mc_lock_head%'`).Scan(&n); err != nil {
+						  AND query ILIKE '%mc\_lock\_head%'`).Scan(&n); err != nil {
 						t.Fatalf("query lock waiters: %v", err)
 					}
 					if n >= want {

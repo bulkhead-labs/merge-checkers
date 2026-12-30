@@ -585,7 +585,7 @@ func TestS_201_18_FirstKeyRecheckedUnderOrgLock(t *testing.T) {
 			if err := s.w.admin.QueryRow(s.w.ctx, `
 				SELECT count(*) FROM pg_stat_activity
 				WHERE datname = current_database() AND state = 'active' AND wait_event_type = 'Lock'
-				  AND (query ILIKE '%UPDATE public.enroll_invites%' OR query ILIKE '%mc_lock_head%')`).Scan(&n); err != nil {
+				  AND (query ILIKE '%UPDATE public.enroll\_invites%' OR query ILIKE '%mc\_lock\_head%')`).Scan(&n); err != nil {
 				t.Fatalf("query lock waiters: %v", err)
 			}
 			if n >= want {
