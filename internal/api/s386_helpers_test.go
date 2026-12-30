@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bulkhead-labs/merge-checkers/internal/api"
 	"github.com/bulkhead-labs/merge-checkers/internal/api/apigen"
@@ -22,7 +23,19 @@ import (
 
 func newS386Env(t *testing.T, needed int, mod func(p *engine.Policy)) *s256Env {
 	t.Helper()
-	return newS256Env(t, s256Opts{policy: func(p *engine.Policy, _, _ string) {
+	return newS386EnvWithin(t, 0, needed, mod)
+}
+
+// newS386VolumeEnv is for tests with 64 or more denies on one commit. Every read
+// verifies all of them, and the race detector on CI makes that 10 to 30 times slower.
+func newS386VolumeEnv(t *testing.T, needed int) *s256Env {
+	t.Helper()
+	return newS386EnvWithin(t, 5*time.Minute, needed, nil)
+}
+
+func newS386EnvWithin(t *testing.T, limit time.Duration, needed int, mod func(p *engine.Policy)) *s256Env {
+	t.Helper()
+	return newS256Env(t, s256Opts{limit: limit, policy: func(p *engine.Policy, _, _ string) {
 		p.Release.DeniesRequired = needed
 		if mod != nil {
 			mod(p)
@@ -126,6 +139,15 @@ func (e *s256Env) decision(id string) apigen.Decision {
 		e.t.Fatalf("GetDecision: %v", err)
 	}
 	return out
+}
+
+// head returns a decision's commit without reading the denies on it.
+func (e *s256Env) head(decisionID string) (head string) {
+	e.t.Helper()
+	if err := e.admin.QueryRow(e.ctx, `SELECT head_sha FROM public.decisions WHERE decision_id=$1`, decisionID).Scan(&head); err != nil {
+		e.t.Fatal(err)
+	}
+	return head
 }
 
 func (e *s256Env) get(requestID string) apigen.ReleaseRequest {

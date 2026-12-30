@@ -91,7 +91,7 @@ func TestS386_5_RequestListsEveryDeny(t *testing.T) {
 	})
 
 	t.Run("more than 64, from two pull requests", func(t *testing.T) {
-		e := newS386Env(t, 0, nil)
+		e := newS386VolumeEnv(t, 0)
 		id := e.passed(1)
 		e.snapshot(2, func(s *facts.PRSnapshot) { s.Head = strings.Repeat("0", 39) + "1" })
 		e.deny(e.alice, id, s386Deny{raw: true, times: 40})

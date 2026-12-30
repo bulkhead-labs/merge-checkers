@@ -266,7 +266,7 @@ func TestS386_1_TwoPeopleNeeded(t *testing.T) {
 // which point at it.
 func (e *s256Env) denyFromEach(w keyWorld, id string, from, to int64) (ids []string) {
 	e.t.Helper()
-	head := e.decision(id).HeadSha
+	head := e.head(id)
 	for pr := from; pr <= to; pr++ {
 		e.snapshot(pr, func(s *facts.PRSnapshot) { s.Head = head })
 		ids = append(ids, e.deny(w, id, s386Deny{raw: true, pr: pr}))
@@ -278,6 +278,10 @@ func (e *s256Env) denyFromEach(w keyWorld, id string, from, to int64) (ids []str
 // list can still deny, and a release still lists and overrules every deny.
 func TestS386_1_NobodyUsesUpAnotherPersonsDenies(t *testing.T) {
 	const limit = 64
+	atCommit := func(e *s256Env, id string) func(*facts.PRSnapshot) {
+		head := e.head(id)
+		return func(s *facts.PRSnapshot) { s.Head = head }
+	}
 	refused := func(e *s256Env, label string, p api.Principal, pr int64) {
 		e.t.Helper()
 		e.denyRefused(label, api.ErrInvalidState, func() error {
@@ -299,12 +303,12 @@ func TestS386_1_NobodyUsesUpAnotherPersonsDenies(t *testing.T) {
 	}
 
 	t.Run("two needed", func(t *testing.T) {
-		e := newS386Env(t, 2, nil)
+		e := newS386VolumeEnv(t, 2)
 		id := e.passed(1)
 		ids := e.denyFromEach(e.alice, id, 1, limit-1)
-		e.snapshot(limit, func(s *facts.PRSnapshot) { s.Head = e.decision(id).HeadSha })
+		e.snapshot(limit, atCommit(e, id))
 		ids = append(ids, e.denyByKey(e.aliceP, e.alice, limit).DenyId)
-		e.snapshot(limit+1, func(s *facts.PRSnapshot) { s.Head = e.decision(id).HeadSha })
+		e.snapshot(limit+1, atCommit(e, id))
 		refused(e, "alice's 65th", e.aliceP, limit+1)
 		if d := e.detail(1).Denies; d.State != apigen.DenyStateBelow || d.People != 1 || len(d.Items) != limit {
 			t.Fatalf("denies = %s by %d people, %d in all; want below by 1, %d", d.State, d.People, len(d.Items), limit)
@@ -316,7 +320,7 @@ func TestS386_1_NobodyUsesUpAnotherPersonsDenies(t *testing.T) {
 	})
 
 	t.Run("after a release overruled them", func(t *testing.T) {
-		e := newS386Env(t, 0, nil)
+		e := newS386VolumeEnv(t, 0)
 		id := e.passed(1)
 		ids := e.denyFromEach(e.alice, id, 1, limit)
 		e.combine(id)
@@ -333,7 +337,7 @@ func TestS386_1_NobodyUsesUpAnotherPersonsDenies(t *testing.T) {
 	})
 
 	t.Run("the limit is reached between begin and finish", func(t *testing.T) {
-		e := newS386Env(t, 0, nil)
+		e := newS386VolumeEnv(t, 0)
 		id := e.passed(1)
 		e.denyFromEach(e.alice, id, 2, limit)
 		wire := e.signDeny(e.alice, e.beginDeny(e.aliceP, 1))
@@ -343,12 +347,13 @@ func TestS386_1_NobodyUsesUpAnotherPersonsDenies(t *testing.T) {
 
 	// Whoever pushes other PRs that alice denied to this commit doesn't use up hers.
 	t.Run("denied pull requests pushed to one commit", func(t *testing.T) {
-		e := newS386Env(t, 0, nil)
+		e := newS386VolumeEnv(t, 0)
 		id := e.passed(1)
 		other := e.passed(500)
 		e.denyFromEach(e.alice, other, 2, limit+1)
+		move := atCommit(e, id)
 		for pr := int64(2); pr <= limit+1; pr++ {
-			e.snapshot(pr, func(s *facts.PRSnapshot) { s.Head = e.decision(id).HeadSha })
+			e.snapshot(pr, move)
 		}
 		e.denyByKey(e.aliceP, e.alice, 1)
 		if d := e.detail(1).Denies; d.State != apigen.DenyStateStops || len(d.Items) != limit+1 {

@@ -19,10 +19,15 @@ import (
 
 func testDB(t *testing.T) (*pgtest.DB, *pgxpool.Pool, *pgxpool.Pool, context.Context) {
 	t.Helper()
+	return testDBWithin(t, 30*time.Second)
+}
+
+func testDBWithin(t *testing.T, limit time.Duration) (*pgtest.DB, *pgxpool.Pool, *pgxpool.Pool, context.Context) {
+	t.Helper()
 	db := pgtest.NewDB(t)
 	admin := db.Pool(t)
 	app := db.PoolAs(t, store.RoleApp)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	t.Cleanup(cancel)
 	return db, admin, app, ctx
 }
