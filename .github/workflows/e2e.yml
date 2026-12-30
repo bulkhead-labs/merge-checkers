@@ -133,6 +133,36 @@ jobs:
         if: steps.scope.outputs.verdict != 'skip'
         run: make web-e2e-deps
         timeout-minutes: 5
+      - name: PROOF ONLY kill one too-short install attempt and check nothing is left running
+        if: steps.scope.outputs.verdict != 'skip'
+        timeout-minutes: 5
+        run: |
+          log="$RUNNER_TEMP/killed-install.log"
+          if scripts/playwright-install-with-deps.sh 1 4 firefox webkit >"$log" 2>&1; then
+            cat "$log"
+            echo "short install attempt unexpectedly succeeded" >&2
+            exit 1
+          fi
+          cat "$log"
+          grep -Eq 'Installing dependencies|^Get:|^Hit:|^Reading package lists' "$log" || {
+            echo "short install attempt never reached apt" >&2
+            exit 1
+          }
+          grep -Eq 'failed \(exit (124|137)\)' "$log" || {
+            echo "short install attempt failed before the timeout fired" >&2
+            exit 1
+          }
+          for _ in 1 2 3 4 5; do
+            pgrep -x apt-get >/dev/null || pgrep -x dpkg >/dev/null || break
+            sleep 1
+          done
+          if pgrep -x apt-get >/dev/null || pgrep -x dpkg >/dev/null; then
+            echo "apt-get or dpkg still running after the killed attempt" >&2
+            pgrep -a -x apt-get || true
+            pgrep -a -x dpkg || true
+            exit 1
+          fi
+          echo "killed install attempt left no apt-get or dpkg running"
       - name: Install Playwright Chromium headless shell (revision 1260)
         if: steps.scope.outputs.verdict != 'skip'
         run: scripts/playwright-install-with-deps.sh 3 150 --only-shell chromium
@@ -142,15 +172,15 @@ jobs:
         run: make e2e
         timeout-minutes: 30
       - name: Install Playwright Firefox and WebKit
-        if: steps.scope.outputs.verdict != 'skip' && github.event_name != 'pull_request'
+        if: steps.scope.outputs.verdict != 'skip'
         run: scripts/playwright-install-with-deps.sh 3 450 firefox webkit
         timeout-minutes: 25
       - name: Run real-stack e2e (Firefox)
-        if: steps.scope.outputs.verdict != 'skip' && github.event_name != 'pull_request'
+        if: steps.scope.outputs.verdict != 'skip'
         run: make e2e-browser MC_E2E_BROWSER=firefox
         timeout-minutes: 15
       - name: Run real-stack e2e (WebKit)
-        if: steps.scope.outputs.verdict != 'skip' && github.event_name != 'pull_request'
+        if: steps.scope.outputs.verdict != 'skip'
         run: make e2e-browser MC_E2E_BROWSER=webkit
         timeout-minutes: 15
       - name: Upload allowlisted e2e evidence
