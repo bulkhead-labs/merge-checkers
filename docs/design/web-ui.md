@@ -278,7 +278,10 @@ fails `make e2e` until it is swept at both widths.
   failed runs with an empty provider still match): "Last AI check finished
   YYYY-MM-DD HH:MM UTC" (or "at an unknown time"), amber "The last AI check
   couldn't finish" with the code and the run's time, grey "No AI check ran in
-  the last 100 events", or grey "No AI checks in the rules". A failed events
+  the last 100 events", or grey "No AI checks in the rules". Without the rules a
+  run with an empty provider may be a failed AI run, so unless a newer run names
+  its provider the row says "Checking…" while the policy loads and "Couldn't
+  check" after it failed. A failed events
   read or refresh, or a failed policy read or refresh (without a fresh
   provider match), makes the AI row "Couldn't check" with the error as detail
   and never shows the old AI line. **Event log** has no row unless any read
@@ -395,7 +398,9 @@ fails `make e2e` until it is swept at both widths.
   names the first state that matches: none, released, approved, deciding,
   stale, invalid, then the `explainHold` viewer hint (can_sign, already_signed,
   key_waiting, key_type_refused, not_on_release_list, worked_on_pr,
-  authors_unknown) or unknown.
+  authors_unknown) or unknown. "A person with a key can release it." shows only
+  when `explainHold` answered for this decision; otherwise the panel and the
+  summary say "Couldn't check who can release it. Use Refresh."
 - The hint never locks signing; the server decides. Someone who can't sign can
   still open a request for someone else, except when the authors are unknown.
 - A released PR says who released it by login, using the summary only when it
@@ -515,7 +520,9 @@ returns)
   anything.
 - **Add person** takes a GitHub username and Member or Admin. It checks the
   username like the server and that nobody on the list has it, then starts
-  `person.add`. A refetch never changes an open form.
+  `person.add`. A refetch never changes what was typed in an open form. While the
+  rules aren't loaded the form says that it can't tell when there is an invite
+  link, because the rules may ask for a second signed change first.
 - **Get invite link** opens the `person.add` change that brought the person in,
   where the first link is made. It shows while they have not linked GitHub and
   no link is open, unless the rules ask for two approval rounds. **New invite
@@ -547,8 +554,10 @@ returns)
 `lib/keystate.ts`)
 
 - It shows for the last usable key, for the only active key, for a waiting key
-  when the release rules refuse the others, and when the rules didn't load and
-  the person has other active keys. A waiting or refused key is never called
+  when the release rules refuse the others, and when the page doesn't have the
+  rules (still loading or failed) and the person has other active keys. On My
+  keys, a question asked only for that last reason closes when the rules arrive
+  and leave nothing to warn about. A waiting or refused key is never called
   usable. There is no warning when another usable key stays, or for a refused
   key when another active key stays.
 - It says what the person can't do without the key. They can still sign in with
@@ -687,7 +696,8 @@ returns)
   with GitHub · Create your key · Connect a repo and sign the starter rules ·
   Require the check on GitHub; steps 1–3 done once signed in, 4 when the
   current policy lists a repo, 5 only when MC-D-002 and MC-D-003 are `ok` for
-  the first gated repo). Step 4 takes a repo name with the org fixed (pasting
+  the first gated repo). The list shows only once the policy answered, because
+  only the policy says which step is next. Step 4 takes a repo name with the org fixed (pasting
   `ORG/name` works), runs `runDoctor`, allows Continue only when MC-D-010 is
   `ok` (missing or unknown shows "Couldn't check", never OK; MC-D-010 finding
   blocks Continue with "We can't find that repo, or the App isn't installed on

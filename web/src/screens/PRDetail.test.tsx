@@ -639,7 +639,7 @@ describe("S-258-4 release panel states", () => {
       detail: detail(),
       explain: null,
       state: "unknown",
-      text: "A person with a key can release it.",
+      text: "Couldn't check who can release it. Use Refresh.",
       button: "Review and release",
       variant: "primary",
     },
@@ -648,7 +648,7 @@ describe("S-258-4 release panel states", () => {
       detail: detail(),
       explain: explain({ decision_id: "e".repeat(64), viewer: "can_sign" }),
       state: "unknown",
-      text: "A person with a key can release it.",
+      text: "Couldn't check who can release it. Use Refresh.",
       button: "Review and release",
       variant: "primary",
     },
@@ -669,6 +669,10 @@ describe("S-258-4 release panel states", () => {
       );
       expect(html).toContain(`data-state="${testCase.state}"`);
       expect(html).toContain(escaped(testCase.text.split(" My keys ")[0]!));
+      if (testCase.text.startsWith("Couldn't check")) {
+        // S-331-4: neither the panel nor the summary guesses.
+        expect(html).not.toContain("A person with a key can release it.");
+      }
       const buttonMatch = html.match(
         /<button[^>]*data-testid="release-start-button"[^>]*>([^<]*)<\/button>/,
       );

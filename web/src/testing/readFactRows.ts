@@ -612,7 +612,6 @@ export const READ_FACT_ROWS: Record<string, ReadFactsRow> = {
               "History",
               "Technical details",
             ],
-            quiet: "#365 (S-365-5) adds words for a failed explainHold; the gate still decides",
           },
           "/people": names,
           "/events": feed,

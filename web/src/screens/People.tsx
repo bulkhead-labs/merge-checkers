@@ -194,7 +194,8 @@ function AddPersonForm({
   onClose,
 }: {
   form: PersonForm;
-  rounds: number;
+  /** Signed changes it takes to add someone; null while the rules aren't loaded. */
+  rounds: number | null;
   busy: boolean;
   canSubmit: boolean;
   onChange?: (form: PersonForm) => void;
@@ -276,9 +277,11 @@ function AddPersonForm({
           ))}
         </fieldset>
         <p className="hint">
-          {rounds === 2
-            ? "Next you sign this change. Your rules then ask for a second signed change before there is an invite link."
-            : "Next you sign this change with your key. Then you get an invite link to send them. It works once, for 15 minutes."}
+          {rounds === null
+            ? "Next you sign this change with your key. The rules aren't loaded, so this page can't say when there is an invite link."
+            : rounds === 2
+              ? "Next you sign this change. Your rules then ask for a second signed change before there is an invite link."
+              : "Next you sign this change with your key. Then you get an invite link to send them. It works once, for 15 minutes."}
         </p>
         <div className="enroll-actions">
           <Button
@@ -334,7 +337,9 @@ export function PeopleScreen({
   const isAdmin = isAdminSession(session);
   const ready = people !== null && facts.keys !== undefined && facts.policy !== undefined;
   const canAct = isAdmin && ready;
-  const rounds = facts.policy?.policy.governance?.person_add_rounds ?? 1;
+  // One round is the default of rules that loaded, not of rules that didn't.
+  const rounds =
+    facts.policy === undefined ? null : (facts.policy?.policy.governance?.person_add_rounds ?? 1);
   const names: Record<string, string> = {};
   for (const person of people ?? []) {
     names[person.person_id] = person.github_login;

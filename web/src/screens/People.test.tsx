@@ -350,6 +350,32 @@ describe("the People page", () => {
     expect(el(TEST_IDS.peopleAddButton).hasAttribute("disabled")).toBe(true);
   });
 
+  it("S-331-4 says how many signatures adding a person takes only while the rules are loaded", async () => {
+    const TWO = "Your rules then ask for a second signed change";
+    const ONE = "Then you get an invite link to send them.";
+    const NOT_KNOWN = "The rules aren't loaded, so this page can't say when there is an invite link.";
+    const said = () => [TWO, ONE, NOT_KNOWN].filter((words) => gate.text.includes(words));
+    const load = async () => {
+      await gate.request("/people").json({ items: [alice] });
+      await gate.request("/keys").json({ items: [key(alice, "KeyA")] });
+    };
+    await gate.open("/people");
+    await load();
+    await gate.request("/policy").json(rules({}, { person_add_rounds: 2 }));
+    await clickId(TEST_IDS.peopleAddButton);
+    expect(said()).toEqual([TWO]);
+    await clickId(TEST_IDS.peopleRefreshButton);
+    await load();
+    await gate.request("/policy").problem(500, "internal");
+    expect(said()).toEqual([NOT_KNOWN]);
+    // Still so while the next try runs.
+    await clickId(TEST_IDS.peopleRefreshButton);
+    await load();
+    expect(said()).toEqual([NOT_KNOWN]);
+    await gate.request("/policy").json(rules({}, { person_add_rounds: 2 }));
+    expect(said()).toEqual([TWO]);
+  });
+
   it.each(["/keys", "/policy"])("S-331-4 closes an open question when %s fails on Refresh", async (path) => {
     await gate.open("/people");
     await answer([alice], [key(alice, "KeyA")]);

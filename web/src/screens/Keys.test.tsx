@@ -419,4 +419,16 @@ describe("S-276-2 and S-276-3 My keys page", () => {
     expect(dialogText()).toBeNull();
     expect(gate.waiting("/keys/Main/revoke", "POST")).toHaveLength(1);
   });
+
+  it("S-331-4 doesn't say the rules failed while they load, and ends that question when they arrive", async () => {
+    await gate.open("/keys");
+    const items = [credential({ credential_id: "Main" }), credential({ credential_id: "Other" })];
+    await gate.request("/keys").json({ items });
+    await clickId(TEST_IDS.keysRevokeButton);
+    expect(dialogText()).toContain("This page doesn't have the release rules, so it can't tell");
+    expect(dialogText()).not.toContain("didn't load");
+    await gate.request("/policy").json(rules);
+    expect(dialogText()).toBeNull();
+    expect(gate.waiting("/keys/Main/revoke", "POST")).toHaveLength(0);
+  });
 });

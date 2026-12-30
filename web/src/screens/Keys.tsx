@@ -397,6 +397,19 @@ export function KeysPage({
   const warningFor = (credentialId: string) =>
     lastKeyWarning(credentialId, { keys: keys ?? [], policy: policy?.policy ?? null, people }, now());
 
+  /**
+   * What the open question says now: a read that fails or answers can change it.
+   * One that was asked only because the rules were missing ends when they arrive
+   * and leave nothing to warn about.
+   */
+  const openQuestion = (asked: RevokeQuestion): RevokeQuestion | null => {
+    const warning = warningFor(asked.credentialId);
+    if (warning) {
+      return { ...asked, warning };
+    }
+    return asked.warning.kind === "unknown" ? null : asked;
+  };
+
   const askOrRevoke = (credentialId: string) => {
     const warning = warningFor(credentialId);
     if (warning) {
@@ -448,10 +461,7 @@ export function KeysPage({
         onAddKey={() => void onAddKey()}
       />
       <RevokeKeyDialog
-        // A failed read of the rules or people changes what the open question may say.
-        question={
-          question && { ...question, warning: warningFor(question.credentialId) ?? question.warning }
-        }
+        question={question && openQuestion(question)}
         busy={revokingId !== null}
         onClose={() => setQuestion(null)}
         onConfirm={() => {

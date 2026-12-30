@@ -592,8 +592,15 @@ function aiHealthRow(input: HealthInput): HealthRowView {
       newest = event;
       break;
     }
+    if (llmChecks === null && check !== null) {
+      // A failed AI run can have no provider, so only the rules can tell.
+      break;
+    }
   }
   if (!newest) {
+    if (input.policy.kind === "loading") {
+      return { key: "ai", label, tone: "warning", text: "Checking…" };
+    }
     if (policyError) {
       return {
         key: "ai",
