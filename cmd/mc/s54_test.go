@@ -97,7 +97,7 @@ func TestS_54_1_InitKeysCLIIdempotenceHashAndRefusals(t *testing.T) {
 	}
 	for _, needle := range []string{setupCode, codeFormatted} {
 		var leaked int
-		if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.events WHERE convert_from(body,'UTF8') LIKE '%'||$1||'%'`, needle).Scan(&leaked); err != nil {
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM public.events WHERE strpos(convert_from(body,'UTF8'), $1) > 0`, needle).Scan(&leaked); err != nil {
 			t.Fatal(err)
 		}
 		if leaked != 0 {

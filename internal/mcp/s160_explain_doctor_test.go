@@ -40,6 +40,12 @@ import (
 	"github.com/bulkhead-labs/merge-checkers/internal/webauthn/webauthntest"
 )
 
+// tokenLeakLikePattern is the SQL LIKE pattern for a plaintext API token
+// prefix in an event body. The underscore is escaped because LIKE treats an
+// unescaped "_" as any single character, so random base64url text such as a
+// signature containing "mctA" would otherwise match the leak check (#402).
+const tokenLeakLikePattern = `%mct\_%`
+
 type mcpFakeClock struct {
 	mu  sync.Mutex
 	now time.Time
@@ -769,7 +775,7 @@ func TestS_160_6_MCPM6DoneCriterionScenario(t *testing.T) {
 	}
 	var leaked int
 	if err := w.admin.QueryRow(ctx, `SELECT count(*) FROM public.events WHERE org_id='acme' AND convert_from(body,'UTF8') LIKE $1`,
-		"%mct_%").Scan(&leaked); err != nil {
+		tokenLeakLikePattern).Scan(&leaked); err != nil {
 		t.Fatal(err)
 	}
 	if leaked != 0 {

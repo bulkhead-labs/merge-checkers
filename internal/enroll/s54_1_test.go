@@ -47,7 +47,7 @@ func TestS_54_1_BootstrapInviteHashExpiryAndRefusals(t *testing.T) {
 	var leaked int
 	if err := w.admin.QueryRow(w.ctx, `
 		SELECT count(*) FROM public.events
-		WHERE org_id=$1 AND convert_from(body, 'UTF8') LIKE '%' || $2 || '%'`, testOrg, token).Scan(&leaked); err != nil {
+		WHERE org_id=$1 AND strpos(convert_from(body, 'UTF8'), $2) > 0`, testOrg, token).Scan(&leaked); err != nil {
 		t.Fatalf("scan events for token: %v", err)
 	}
 	if leaked != 0 {
@@ -56,7 +56,7 @@ func TestS_54_1_BootstrapInviteHashExpiryAndRefusals(t *testing.T) {
 	var inviteLeaked int
 	if err := w.admin.QueryRow(w.ctx, `
 		SELECT count(*) FROM public.enroll_invites
-		WHERE org_id=$1 AND (invite_id LIKE '%' || $2 || '%' OR person_id LIKE '%' || $2 || '%')`, testOrg, token).Scan(&inviteLeaked); err != nil {
+		WHERE org_id=$1 AND (strpos(invite_id, $2) > 0 OR strpos(person_id, $2) > 0)`, testOrg, token).Scan(&inviteLeaked); err != nil {
 		t.Fatal(err)
 	}
 	if inviteLeaked != 0 {
@@ -202,7 +202,7 @@ func TestS_54_1_OAuthGitHubLinkAndFirstKey(t *testing.T) {
 		t.Errorf("person.github_linked events = %d, want 1", got)
 	}
 	var linkedEvCount int
-	if err := w.admin.QueryRow(w.ctx, `SELECT count(*) FROM public.events WHERE body LIKE '%ghu_%'`).Scan(&linkedEvCount); err != nil {
+	if err := w.admin.QueryRow(w.ctx, `SELECT count(*) FROM public.events WHERE strpos(convert_from(body, 'UTF8'), 'ghu_') > 0`).Scan(&linkedEvCount); err != nil {
 		t.Fatal(err)
 	}
 	if linkedEvCount != 0 {
